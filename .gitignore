@@ -1,0 +1,48 @@
+# Local dependency paths and game data
+/build.local.json
+/deps/
+/run/
+/config/
+/mods/
+/saves/
+/logs/
+/crash-reports/
+/options*.txt
+/servers.dat*
+/launcher_accounts*.json
+
+# Build outputs and dependencies
+/build/
+/out/
+*.class
+*.jar
+*.zip
+*.7z
+*.log
+*.tmp
+__pycache__/
+*.py[cod]
+.venv/
+
+# Credentials and private settings
+.env
+.env.*
+!.env.example
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+credentials.json
+secrets.json
+
+# Editors and OS
+.idea/
+.vscode/
+*.iml
+.project
+.classpath
+.settings/
+.DS_Store
+Thumbs.db

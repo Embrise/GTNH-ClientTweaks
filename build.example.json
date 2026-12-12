@@ -1,0 +1,6 @@
+{
+  "GTNH_SERVER": "deps/server",
+  "GTNH_ASM": "deps/asm",
+  "GTNH_SRG_DIR": "deps/rfg",
+  "GTNH_PACK": "deps/GT_New_Horizons_2.9.0_Java_17-26.zip"
+}
