@@ -1,7 +1,13 @@
 from pathlib import Path
-import json, os, subprocess, tempfile, zipfile, io
+import json, os, re, subprocess, tempfile, zipfile, io
 
 root = Path(__file__).resolve().parent
+version = json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["version"]
+if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+    raise SystemExit("Expected X.Y.Z in mcmod.info")
+changes = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+if not next((line for line in changes.splitlines() if line.startswith("## ")), "").startswith(f"## {version} "):
+    raise SystemExit(f"Add the {version} entry at the top of CHANGELOG.md")
 local = root / "build.local.json"
 settings = json.loads(local.read_text(encoding="utf-8-sig")) if local.exists() else {}
 
@@ -18,16 +24,16 @@ server = dependency("GTNH_SERVER")
 asm = dependency("GTNH_ASM")
 srg = dependency("GTNH_SRG_DIR") / "srg_merged_minecraft.jar"
 pack = dependency("GTNH_PACK")
-out = root / "build/GTNH-ClientTweaks-0.0.1.jar"
+out = root / f"build/GTNH-ClientTweaks-{version}.jar"
 out.parent.mkdir(exist_ok=True)
 deps = [next(server.glob("forge-*-universal.jar")),
         server / "libraries/net/minecraft/launchwrapper/1.12/launchwrapper-1.12.jar",
         *asm.rglob("*-9.9.1.jar")]
 cp = os.pathsep.join(map(str, reversed(deps)))
 
-def compile_sources(folder, dest, path):
+def compile_sources(folder, dest, path, *extra):
     subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-proc:none", "-encoding", "UTF-8",
-                    "-cp", path, "-d", dest, *sorted((root/folder).glob("*.java"))], check=True)
+                    "-cp", path, "-d", dest, *sorted((root/folder).glob("*.java")), *extra], check=True)
 
 with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
     work = Path(tmp)
@@ -36,11 +42,15 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         tc.write_bytes(z.read(next(n for n in z.namelist() if n.endswith("/mods/" + tc.name))))
     cp += os.pathsep + str(tc)
     classes = work / "classes"
-    compile_sources("src", classes, os.pathsep.join((str(srg),str(srg.with_name("recompiled_minecraft-1.7.10.jar")),cp)))
+    generated = work / "BuildVersion.java"
+    generated.write_text('package gtnhclienttweaks; final class BuildVersion { '
+                         f'static final String VALUE = "{version}"; }}\n', encoding="utf-8")
+    compile_sources("src", classes, os.pathsep.join((str(srg),str(srg.with_name("recompiled_minecraft-1.7.10.jar")),cp)), generated)
     compile_sources("template", work/"template", os.pathsep.join((cp,str(classes),str(srg))))
     jar = work / out.name
     with zipfile.ZipFile(jar, "w", zipfile.ZIP_DEFLATED) as z:
-        z.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\nFMLCorePlugin: gtnhclienttweaks.Plugin\r\nFMLCorePluginContainsFMLMod: true\r\n\r\n")
+        z.writestr("META-INF/MANIFEST.MF", f"Manifest-Version: 1.0\r\nImplementation-Version: {version}\r\n"
+                   "FMLCorePlugin: gtnhclienttweaks.Plugin\r\nFMLCorePluginContainsFMLMod: true\r\n\r\n")
         z.write(work/"template/tconstruct/tools/gui/CraftingStationGui.class", "station.bin")
         z.write(root/"mcmod.info", "mcmod.info")
         z.write(root/"LICENSE", "META-INF/LICENSE")

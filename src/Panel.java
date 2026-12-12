@@ -34,17 +34,11 @@ public final class Panel {
         totalRows = (slots - capacity + columns - 1)/columns;
     }
 
-    private int penalty(int count) {
-        int missing = topCount + 2*rows*columns - count;
-        int last = (count-capacity) % columns;
-        return (last==1 ? 100 : 0) + (missing>=columns ? 40 : 0) + missing*2 + Math.max(0,rows-10)*3;
-    }
-
     public int centerOffset() {
         return wing + GAP/2 + 7;
     }
 
-    // Choose width by capacity first. A perfect fit must never narrow a larger chest.
+    // GUI dimensions are already scaled, including fractional and automatic scales.
     public static Panel plan(int w, int h, int count, int header) {
         if (count <= 60) return null;
         int centerTop = (h - 166) / 2;
@@ -52,22 +46,37 @@ public final class Panel {
         int top = Math.min(8, (centerTop - 20 - header - 14) / 18);
         int visible = (h - 22 - centerTop) / 18;
         if (top < 1 || visible < 1 || w < 460) return null;
-        // Keep space for NEI on both sides. On wider screens let the wings
-        // grow beyond six columns only for inventories larger than the standard U.
-        int widthLimit = Math.max(3, (w-GAP-14-196)/36);
-        int limit = Math.min(widthLimit, Math.min(8, 6 + Math.max(0,w-732)/120));
-        // Nine lower rows approximately match the 166px crafting panel.
-        int cols = Math.min(4,limit);
-        while (cols < limit && count > Math.min(top,4)*(GAP/18+2*cols)+2*cols*Math.min(9,visible)) cols++;
-        int fixed = Math.min(top, Math.max(1,(count-6*cols)/(2*cols+GAP/18)));
-        Panel best = new Panel(cols,fixed,visible,count);
-        if (best.scroll) return best;
-        for (int t=fixed-1;t>=1;t--) {
-            Panel candidate = new Panel(cols,t,visible,count);
-            if (candidate.scroll) break;
-            if (candidate.penalty(count)<best.penalty(count)) best=candidate;
+        // Preserve the NEI margins where possible, with three columns on narrow screens.
+        int limit = Math.min(8,Math.max(3,(w-GAP-14-196)/36));
+        // Use the familiar four-row top and inventory height as a width preference.
+        int preferred = Math.min(4,limit);
+        while (preferred < limit && count > Math.min(top,4)*(GAP/18+2*preferred)
+                + 2*preferred*Math.min(9,visible)) preferred++;
+
+        Panel best = null;
+        int bestScore = Integer.MAX_VALUE;
+        for (int c=3; c<=limit; c++) {
+            int full = GAP/18 + 2*c;
+            // Keep at least three rows per side when the inventory allows it.
+            int maxTop = Math.min(top, (count-6*c)/full);
+            for (int t=maxTop; t>=1; t--) {
+                int remaining = count-full*t;
+                if (remaining > 2*c*visible) break;
+                int rows = (remaining+2*c-1)/(2*c);
+                int missing = 2*c*rows-remaining;
+                // Prefer equal heights and full last rows. Break close ties by
+                // staying near the usual width and the crafting panel's height.
+                int score = (missing>=c ? 300 : 0) + (remaining%c==1 ? 120 : 0)
+                        + missing*12 + Math.abs(c-preferred)*4 + Math.abs(rows-9)
+                        + Math.max(0,rows-17)*4;
+                if (score < bestScore) {
+                    best = new Panel(c,t,visible,count);
+                    bestScore = score;
+                }
+            }
         }
-        return best;
+        // Only scroll if even the largest U cannot show all slots.
+        return best != null ? best : new Panel(limit,top,visible,count);
     }
 
     public int col(int i, int first) {

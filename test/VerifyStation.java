@@ -21,8 +21,10 @@ public class VerifyStation extends ClassLoader {
     Class<?> load(byte[] b){return defineClass(null,b,0,b.length);}
     public static void main(String[] args) throws Exception { verifyButtons(); new VerifyStation().test(false); new VerifyStation().test(true); }
     static void verifyButtons() throws Exception {
+        check(Panel.plan(459,480,200,0)==null);
+        check(Panel.plan(854,480,60,0)==null);
         for(int[] size:new int[][]{{460,320},{552,320},{600,410},{480,300},{640,338},
-                {732,386},{854,451},{1280,676},{2560,1351},{512,320},{960,540},{549,309},{512,271},{480,270},{480,269},{640,360}})
+                {732,386},{854,451},{854,480},{854,500},{1280,676},{2560,1351},{512,320},{960,540},{549,309},{512,271},{480,270},{480,269},{640,360}})
             for(int header:new int[]{0,12})
                 for(int count=61;count<=512;count++){
                     int width=size[0], h=size[1];
@@ -33,11 +35,11 @@ public class VerifyStation extends ClassLoader {
                     check(p!=null && p.width+12<=width);
                     int extent=p.width+(p.scroll?12:0);
                     check(extent==2*p.centerOffset());
-                    if(count>61) {
-                        Panel prev=Panel.plan(width,h,count-1,header);
-                        check(extent>=prev.width+(prev.scroll?12:0));
-                        if(p.scroll) check(prev.scroll || count==prev.topCount+2*prev.columns*prev.rows+1);
-                    }
+                    int limit=Math.min(8,Math.max(3,(width-408)/36));
+                    int top=Math.min(8,((h-166)/2-34-header)/18);
+                    int visible=(h-22-(h-166)/2)/18;
+                    check(p.leftColumns<=limit);
+                    check(p.scroll==(count>(11+2*limit)*top+2*limit*visible));
                     check(p.scroll == (count>p.capacity+p.columns*p.rightRows));
                     check(p.topCount==p.topRows*p.topColumns);
                     check(p.capacity==p.topCount+p.leftColumns*p.rows);
@@ -55,8 +57,14 @@ public class VerifyStation extends ClassLoader {
                         used.set(key);
                     }
                 }
+        for(int count:new int[]{100,144,150,200,216,260,300,360,399,400}) {
+            Panel p=Panel.plan(854,500,count,0);
+            check(!p.scroll && p.rows==p.totalRows);
+            if(count==400) check(p.topRows==6 && p.columns==8 && p.rows==15 && count-p.capacity==118);
+            else check(p.capacity+p.rows*p.columns==count);
+        }
         check(Panel.plan(480,270,200,0).topRows==1);
-        check(Panel.plan(854,451,300,0).leftColumns==7);
+        check(Panel.plan(854,451,300,0).leftColumns==8);
         check(Panel.plan(1280,676,512,0).leftColumns==8);
         String target="com.cleanroommc.bogosorter.compat.DefaultCompat";
         byte[] bytes=java.nio.file.Files.readAllBytes(java.nio.file.Paths.get(target.replace('.','_')+".class"));
@@ -122,17 +130,18 @@ public class VerifyStation extends ClassLoader {
         Method pos=gui.getMethod("ct$positionChestSlot",ChestSlot.class,int.class,int.class);
         Method hit=gui.getMethod("ct$intersectsChest",Rectangle.class);
         {
-            gui.getField("field_146295_m").set(g,386);
-            gui.getField("craftingLeft").set(g,278);
             Method create=gui.getMethod("ct$create",Panel.class,int.class);
             GuiElementScalable el=new GuiElementScalable(0,0,12,18,64,64);
             gui.getField("slider").set(g,new GuiSliderWidget(el,el,el,el,el,el));
-            for(int total:new int[]{54,61,100,150,200,223,224,225,259,260,261,300,512}){
-                Panel p=Panel.plan(732,386,total,0);
+            for(int total:new int[]{54,61,100,150,200,223,224,225,259,260,261,300,332,333,512,400}){
+                boolean triple=total==400;
+                int center=triple?427:366, height=triple?500:386;
+                gui.getField("field_146295_m").set(g,height);
+                gui.getField("craftingLeft").set(g,center-88);
+                Panel p=Panel.plan(2*center,height,total,0);
                 if(total==54) {check(p==null);continue;}
-                int left=366-p.centerOffset();
-                check(left+p.centerOffset()==366);
-                if(total==150) check(p.columns==5 && !p.scroll && p.topCount==63 && p.capacity==108 && p.rows==9);
+                int left=center-p.centerOffset();
+                if(total==150) check(!p.scroll && p.capacity+p.rows*p.columns==150);
                 gui.getField("ct$panel").set(g,p);
                 gui.getField("chestSlotCount").set(g,total);
                 gui.getField("chestLayout").set(g,create.invoke(g,p,0));
@@ -142,8 +151,11 @@ public class VerifyStation extends ClassLoader {
                 check(((GuiBorderWidget)gui.getField("border").get(g)).width==p.width+(p.scroll?slider.width:0));
                 if(total==200)check(p.columns==6 && p.topCount==92 && p.capacity==146 && p.rightRows==9 && !p.scroll);
                 if(total==223 || total==224)check(!p.scroll && p.topCount==92 && p.capacity==158 && p.rightRows==11);
-                if(total>=200) check(p.leftColumns==6 && p.scroll==(total>260) && left==152);
-                if(total>260) check(p.topCount==68 && p.capacity==152 && p.rightRows==18 && p.columns==5);
+                if(triple) check(p.columns==8 && p.topCount==162 && p.capacity==282 && !p.scroll);
+                if(total==260) check(p.leftColumns==6 && p.rows==14 && left==152);
+                if(total==300) check(p.topCount==108 && p.rows==12 && p.columns==8);
+                if(!triple) check(p.scroll==(total>332));
+                if(p.scroll) check(p.topCount==76 && p.capacity==188 && p.rightRows==18 && p.columns==7);
                 int pages=Math.max(0,(total-p.capacity+p.columns-1)/p.columns-p.rightRows);
                 if(p.scroll) {
                     check(slider.xPos==left+p.width-7 && slider.yPos==7 && slider.height==18*p.rightRows);
@@ -175,10 +187,10 @@ public class VerifyStation extends ClassLoader {
                         check(drawn.remove(new java.awt.Point(x-1,y-1)));
                         check(slot.field_75223_e==x && slot.field_75221_f==y);
                         check((boolean)hit.invoke(g,new Rectangle(x,y,16,16)));
-                        if(!top)check(x+16<278 || x>454);
+                        if(!top)check(x+16<center-88 || x>center+88);
                     }
                     check(drawn.isEmpty());
-                    check(!(boolean)hit.invoke(g,new Rectangle(366,p.step+20,1,1)));
+                    check(!(boolean)hit.invoke(g,new Rectangle(center,p.step+20,1,1)));
                 }
             }
             System.out.println("Three zones, fixed top and left, scrolling, hit tests passed");
