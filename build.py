@@ -43,6 +43,7 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         z.writestr("META-INF/MANIFEST.MF", "Manifest-Version: 1.0\r\nFMLCorePlugin: gtnhclienttweaks.Plugin\r\nFMLCorePluginContainsFMLMod: true\r\n\r\n")
         z.write(work/"template/tconstruct/tools/gui/CraftingStationGui.class", "station.bin")
         z.write(root/"mcmod.info", "mcmod.info")
+        z.write(root/"LICENSE", "META-INF/LICENSE")
         for f in classes.rglob("*.class"):
             z.write(f, f.relative_to(classes).as_posix())
     cp = os.pathsep.join((str(work), str(jar), cp))

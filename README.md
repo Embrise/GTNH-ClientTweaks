@@ -1,5 +1,7 @@
 # GTNH-ClientTweaks 0.0.1
 
+这是面向 GT New Horizons 的非官方客户端模组，与 GTNH 团队、Mojang 和 Microsoft 无隶属关系。
+
 适用于 GTNH 2.9.0 正式版 Java 17–26 客户端，目标为 Angelica 2.2.43、TConstruct 1.14.123、BetterQuesting 3.8.92 和 BogoSorter 1.3.55。只安装一个 GTNH-ClientTweaks JAR 到客户端 mods 目录。
 
 ## 使用
@@ -30,3 +32,9 @@
 运行 `python build.py` 编译并执行检查。全部通过后生成 `build/GTNH-ClientTweaks-0.0.1.jar`。本地配置、`deps/` 和 `build/` 均由 Git 忽略。
 
 template 中的声明只供编译。station.bin 提供布局方法，加载时注入匠魂的原界面，沿用原容器及物品交互。测试覆盖配置开关、缩放及持久化、裁剪、贴图坐标、按钮注册、面板创建、槽位和滚动。日志可搜索 [GTNH-ClientTweaks]，整合包升级前应重新核对目标版本。
+
+## 许可证
+
+本项目的原创代码和文档采用 [MIT 许可证](LICENSE)。分发本软件的副本或实质性部分时，请保留版权声明和许可声明。构建生成的 JAR 在 `META-INF/LICENSE` 中包含完整许可文本。
+
+Minecraft、GTNH 整合包及第三方模组仍适用各自的许可条款。请自行准备构建依赖，发布时仅分发本项目的源码或独立模组 JAR。
