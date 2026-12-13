@@ -39,11 +39,24 @@ def compile_sources(folder, dest, path, *extra):
     subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-proc:none", "-encoding", "UTF-8",
                     "-cp", path, "-d", dest, *sorted((root/folder).glob("*.java")), *extra], check=True)
 
+def pack_mods(prefixes):
+    if pack.is_dir():
+        mods_dir = next((d for d in (pack / ".minecraft/mods", pack / "mods", pack) if d.is_dir()), pack)
+        for p in sorted(mods_dir.glob("*.jar")):
+            if p.name.startswith(prefixes):
+                yield p.name, p.read_bytes()
+    else:
+        with zipfile.ZipFile(pack) as z:
+            for n in sorted(z.namelist()):
+                name = n.split("/")[-1]
+                if (n.startswith("mods/") or "/mods/" in n) and name.startswith(prefixes) and name.endswith(".jar"):
+                    yield name, z.read(n)
+
 with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
     work = Path(tmp)
-    tc = work / "TConstruct-1.14.123-GTNH.jar"
-    with zipfile.ZipFile(pack) as z:
-        tc.write_bytes(z.read(next(n for n in z.namelist() if n.endswith("/mods/" + tc.name))))
+    tc_name, tc_bytes = next(pack_mods(("TConstruct-",)))
+    tc = work / tc_name
+    tc.write_bytes(tc_bytes)
     cp += os.pathsep + str(tc)
     classes = work / "classes"
     generated = work / "BuildVersion.java"
@@ -65,14 +78,12 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
     with zipfile.ZipFile(srg) as z:
         for path in ("gui/ScaledResolution", "LoadingScreenRenderer", "renderer/EntityRenderer"):
             (work/(Path(path).name+".class")).write_bytes(z.read("net/minecraft/client/"+path+".class"))
-    with zipfile.ZipFile(pack) as z:
-        for n in z.namelist():
-            if n.split("/")[-1].startswith(("bogosorter-1.3.55-", "angelica-2.2.43.", "NotEnoughItems-", "BetterQuesting-", "modularui-1.")) and n.endswith(".jar"):
-                with zipfile.ZipFile(io.BytesIO(z.read(n))) as mod:
-                    for file in mod.namelist():
-                        if file.split("/")[-1] in ("GuiHelper.class", "RenderUtils.class", "AbstractFrame.class", "HUDCaching.class",
-                                                   "SodiumGameOptionPages.class", "ControlValueFormatter.class", "GuiUtil.class", "SlicedTexture.class","DefaultCompat.class"):
-                            (work/file.replace("/", "_")).write_bytes(mod.read(file))
+    for _, mod_bytes in pack_mods(("bogosorter-", "angelica-", "NotEnoughItems-", "BetterQuesting-", "modularui-1.")):
+        with zipfile.ZipFile(io.BytesIO(mod_bytes)) as mod:
+            for file in mod.namelist():
+                if file.split("/")[-1] in ("GuiHelper.class", "RenderUtils.class", "AbstractFrame.class", "HUDCaching.class",
+                                           "SodiumGameOptionPages.class", "ControlValueFormatter.class", "GuiUtil.class", "SlicedTexture.class","DefaultCompat.class"):
+                    (work/file.replace("/", "_")).write_bytes(mod.read(file))
     def verify(*args):
         subprocess.run(["java", "-Xverify:all", "-cp", cp, *args], cwd=work, check=True)
 
@@ -80,6 +91,7 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
     verify("VerifyScale", "test")
     verify("VerifyScale", "restart")
     verify("VerifyStation")
+    verify("VerifyMigration")
     for scale, station in [(0,0), (1,0), (0,1), (1,1)]:
         config = work / "config/GTNH-ClientTweaks.properties"
         config.write_text(f"fractionalGuiScale={str(bool(scale)).lower()}\n"

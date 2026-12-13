@@ -19,12 +19,11 @@ public enum Layout {
     public static Layout read(Properties p) {
         String key = p.getProperty("storageLayout", "").trim();
         for (Layout mode : values()) if (mode.name().equalsIgnoreCase(key)) return mode;
-        return "false".equalsIgnoreCase(p.getProperty("balancedStorage","true").trim()) ? ORIGINAL : ADAPTIVE;
+        return ADAPTIVE;
     }
 
     void store(Properties p) {
         p.setProperty("storageLayout", name());
-        p.remove("balancedStorage");
     }
 
     public static Object storageButtons(Object setter) {

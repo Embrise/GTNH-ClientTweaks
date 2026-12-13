@@ -30,6 +30,7 @@ public final class SettingsScreen extends GuiScreen {
         button(3,x-134,y+54,88,"默认布局");
         button(4,x-42,y+54,86,"保存");
         button(5,x+48,y+54,86,"取消");
+        button(6,x-134,y+80,268,"数据迁移（探矿 / 地图 / 书签）...");
     }
 
     protected void func_146284_a(GuiButton b) {
@@ -38,14 +39,21 @@ public final class SettingsScreen extends GuiScreen {
             case 3: layout=Layout.ADAPTIVE; break;
             case 4:
                 try {
-                    Properties settings=Plugin.readSettings();
+                    Properties settings=ConfigStore.load();
                     layout.store(settings);
-                    Scale.write(settings);
+                    ConfigStore.write(settings);
                     Layout.current=layout;
                 } catch (IOException | IllegalArgumentException e) { error="无法保存配置"; break; }
                 field_146297_k.func_147108_a(parent);
                 return;
             case 5: field_146297_k.func_147108_a(parent); return;
+            case 6:
+                if (field_146297_k.field_71441_e != null) {
+                    error = "请先退回主菜单再执行数据迁移";
+                    return;
+                }
+                field_146297_k.func_147108_a(new MigrationScreen(this));
+                return;
         }
         func_73866_w_();
     }

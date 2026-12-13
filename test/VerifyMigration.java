@@ -1,0 +1,490 @@
+import gtnhclienttweaks.ConfigStore;
+import gtnhclienttweaks.DataMergers;
+import gtnhclienttweaks.Layout;
+import gtnhclienttweaks.MigrationEngine;
+import gtnhclienttweaks.MiniJson;
+import gtnhclienttweaks.NbtIo;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Arrays;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Properties;
+import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+import java.util.zip.ZipOutputStream;
+import javax.imageio.ImageIO;
+
+public class VerifyMigration {
+    private static void check(boolean cond, String msg) {
+        if (!cond) throw new AssertionError(msg);
+    }
+
+    public static void main(String[] args) throws Exception {
+        testNbtRoundTrip();
+        testMiniJsonRoundTrip();
+        testVpMergers();
+        testJmHelpers();
+        testTcNodesMerger();
+        testNeiMergers();
+        testServersDatMerger();
+        testEndToEndDirectoryImport();
+        testEndToEndSelectiveZipExportAndImport();
+        testZipSlipRejected();
+        testConfigStore();
+        System.out.println("VerifyMigration: all tests passed");
+    }
+
+    private static void testNbtRoundTrip() throws IOException {
+        NbtIo.Compound root = new NbtIo.Compound();
+        root.putByte("b", (byte) -42);
+        root.putShort("s", (short) 12345);
+        root.putInt("i", 0x12345678);
+        root.putLong("l", -9876543210123L);
+        root.putFloat("f", 3.5f);
+        root.putDouble("d", 123.456789);
+        root.putByteArray("ba", new byte[]{1, 2, -3, 127});
+        root.putString("str", "铁矿脉 \u2603 test");
+        root.putIntArray("ia", new int[]{10, -20, 300});
+
+        NbtIo.ListTag list = new NbtIo.ListTag((byte) NbtIo.TAG_STRING);
+        list.add(new NbtIo.StringTag("alpha"));
+        list.add(new NbtIo.StringTag("beta"));
+        root.put("list", list);
+
+        NbtIo.Compound nested = new NbtIo.Compound();
+        nested.putInt("x", 7);
+        nested.put("emptyList", new NbtIo.ListTag());
+        root.put("nested", nested);
+
+        byte[] gz = NbtIo.writeCompressed(root);
+        check(NbtIo.isGzipped(gz), "Expected gzipped NBT header");
+        NbtIo.Compound backGz = NbtIo.readAuto(gz);
+        check(root.equals(backGz), "Compressed NBT round-trip mismatch");
+
+        byte[] raw = NbtIo.writeUncompressed(root);
+        check(!NbtIo.isGzipped(raw), "Expected uncompressed NBT header");
+        NbtIo.Compound backRaw = NbtIo.readAuto(raw);
+        check(root.equals(backRaw), "Uncompressed NBT round-trip mismatch");
+    }
+
+    private static void testMiniJsonRoundTrip() {
+        String sample = "{\n"
+            + "  \"name\": \"铁\\n\\\"矿\\\"\\u4e2d\",\n"
+            + "  \"intVal\": -42,\n"
+            + "  \"floatVal\": 3.14159,\n"
+            + "  \"flag\": true,\n"
+            + "  \"none\": null,\n"
+            + "  \"arr\": [1, false, {\"k\": \"v\"}]\n"
+            + "}";
+        Object parsed = MiniJson.parse(sample);
+        String serialized = MiniJson.toJson(parsed, true);
+        Object reparsed = MiniJson.parse(serialized);
+        check(parsed.equals(reparsed), "MiniJson round-trip mismatch: " + serialized);
+        Map<String, Object> obj = MiniJson.asObject(reparsed);
+        check("铁\n\"矿\"中".equals(MiniJson.asString(obj.get("name"), "")), "Unicode/escape mismatch");
+    }
+
+    private static byte[] buildVpV3(int dim, String[] veins, int[] cx, int[] cz, byte[] dep, byte[] src, String fluidName, int fcx, int fcz, int fval) throws IOException {
+        NbtIo.Compound root = new NbtIo.Compound();
+        root.putInt("version", 3);
+        root.putInt("dim", dim);
+
+        NbtIo.Compound ores = new NbtIo.Compound();
+        NbtIo.ListTag palette = new NbtIo.ListTag((byte) NbtIo.TAG_STRING);
+        int[] idx = new int[veins.length];
+        for (int i = 0; i < veins.length; i++) {
+            palette.add(new NbtIo.StringTag(veins[i]));
+            idx[i] = i;
+        }
+        ores.put("palette", palette);
+        ores.putIntArray("chunkX", cx);
+        ores.putIntArray("chunkZ", cz);
+        ores.putIntArray("veinTypeIndex", idx);
+        ores.putByteArray("depleted", dep);
+        ores.putByteArray("source", src);
+        root.put("ores", ores);
+
+        NbtIo.Compound fluids = new NbtIo.Compound();
+        if (fluidName != null) {
+            NbtIo.ListTag fp = new NbtIo.ListTag((byte) NbtIo.TAG_STRING);
+            fp.add(new NbtIo.StringTag(fluidName));
+            fluids.put("palette", fp);
+            fluids.putIntArray("chunkX", new int[]{fcx});
+            fluids.putIntArray("chunkZ", new int[]{fcz});
+            fluids.putIntArray("fluidTypeIndex", new int[]{0});
+            int[] data = new int[64];
+            data[0] = fval;
+            fluids.putIntArray("chunkData", data);
+            fluids.putInt("chunkDataSize", 64);
+        }
+        root.put("fluids", fluids);
+        return NbtIo.writeCompressed(root);
+    }
+
+    private static byte[] buildVpV2(int dim, String[] veins, int[] cx, int[] cz, byte[] dep) throws IOException {
+        NbtIo.Compound root = new NbtIo.Compound();
+        root.putInt("dim", dim);
+        NbtIo.Compound ores = new NbtIo.Compound();
+        NbtIo.ListTag names = new NbtIo.ListTag((byte) NbtIo.TAG_STRING);
+        for (String v : veins) names.add(new NbtIo.StringTag(v));
+        ores.put("veinTypeNames", names);
+        ores.putIntArray("chunkX", cx);
+        ores.putIntArray("chunkZ", cz);
+        ores.putByteArray("depleted", dep);
+        root.put("ores", ores);
+        return NbtIo.writeCompressed(root);
+    }
+
+    private static void testVpMergers() throws IOException {
+        // v3 + v3: trust level + depleted OR + fluid merge
+        byte[] srcV3 = buildVpV3(0,
+            new String[]{"ore.mix.copper", "ore.mix.iron"},
+            new int[]{1, 10}, new int[]{1, 10},
+            new byte[]{1, 0},
+            new byte[]{1, 2}, // GENERATED(trust 3), RESCAN(trust 1)
+            "oil", 0, 0, 500
+        );
+        byte[] dstV3 = buildVpV3(0,
+            new String[]{"ore.mix.tin", "ore.mix.gold"},
+            new int[]{1, 20}, new int[]{1, 20},
+            new byte[]{0, 0},
+            new byte[]{2, 1}, // RESCAN(trust 1), GENERATED(trust 3)
+            "natural_gas", 8, 8, 300
+        );
+        DataMergers.MergeResult m1 = DataMergers.mergeVpDim(srcV3, dstV3);
+        check(m1.changed && m1.addedCount == 1 && m1.secondaryAddedCount == 1, "Expected 1 added vein and 1 fluid");
+        DataMergers.VpDimStats stats = DataMergers.inspectVpDim(m1.data);
+        check(stats.version == 3 && stats.oreVeins == 3 && stats.undergroundFluids == 2, "Unexpected merged VP stats");
+
+        NbtIo.Compound mergedRoot = NbtIo.readAuto(m1.data);
+        NbtIo.Compound ores = mergedRoot.getCompound("ores");
+        int[] mcx = ores.getIntArray("chunkX");
+        int[] mvidx = ores.getIntArray("veinTypeIndex");
+        byte[] mdep = ores.getByteArray("depleted");
+        NbtIo.ListTag mpal = ores.getList("palette");
+        boolean verified11 = false;
+        for (int i = 0; i < mcx.length; i++) {
+            if (mcx[i] == 1) {
+                check("ore.mix.copper".equals(mpal.getString(mvidx[i])), "Higher trust source should overwrite veinType");
+                check(mdep[i] == 1, "Depleted flag should be OR-merged");
+                verified11 = true;
+            }
+        }
+        check(verified11, "Missing chunkX=1 after merge");
+
+        // v2 + v3 merge
+        byte[] srcV2 = buildVpV2(-1, new String[]{"ore.mix.sulfur"}, new int[]{-3}, new int[]{5}, new byte[]{1});
+        DataMergers.MergeResult passthrough = DataMergers.mergeVpDim(srcV2, null);
+        check(Arrays.equals(srcV2, passthrough.data), "Missing dst should passthrough v2 bytes untouched");
+
+        byte[] dstV3Nether = buildVpV3(-1, new String[]{"ore.mix.netherquartz"}, new int[]{4}, new int[]{4}, new byte[]{0}, new byte[]{1}, null, 0, 0, 0);
+        DataMergers.MergeResult m2 = DataMergers.mergeVpDim(srcV2, dstV3Nether);
+        check(m2.changed && m2.addedCount == 1, "Expected v2 -> v3 merge");
+        check(DataMergers.inspectVpDim(m2.data).oreVeins == 2, "Expected 2 veins after v2+v3 merge");
+
+        // Unknown v4 safety
+        NbtIo.Compound v4 = new NbtIo.Compound();
+        v4.putInt("version", 4);
+        byte[] v4Bytes = NbtIo.writeCompressed(v4);
+        DataMergers.MergeResult skipV4 = DataMergers.mergeVpDim(v4Bytes, dstV3Nether);
+        check(!skipV4.changed && skipV4.warning != null && Arrays.equals(dstV3Nether, skipV4.data), "v4 must be skipped safely");
+    }
+
+    private static byte[] makePng(int leftColor, int rightColor) throws IOException {
+        BufferedImage img = new BufferedImage(4, 4, BufferedImage.TYPE_INT_ARGB);
+        for (int y = 0; y < 4; y++) {
+            img.setRGB(0, y, leftColor);
+            img.setRGB(1, y, leftColor);
+            img.setRGB(2, y, rightColor);
+            img.setRGB(3, y, rightColor);
+        }
+        ByteArrayOutputStream baos = new ByteArrayOutputStream();
+        ImageIO.write(img, "png", baos);
+        return baos.toByteArray();
+    }
+
+    private static void testJmHelpers() throws IOException {
+        String id = DataMergers.extractJmWorldId("Example~Old~_22222222~2222~4222~8222~222222222222");
+        check("22222222~2222~4222~8222~222222222222".equals(id), "WorldId extraction failed: " + id);
+        check(DataMergers.extractJmWorldId("LOCAL") == null, "Expected null worldId for LOCAL");
+
+        byte[] wp1 = "{\"name\":\"铁\",\"x\":10,\"y\":30,\"z\":-20,\"dimensions\":[0]}".getBytes(StandardCharsets.UTF_8);
+        byte[] wp2 = "{\"name\":\"铁\",\"x\":10,\"y\":30,\"z\":-20,\"dimensions\":[0]}".getBytes(StandardCharsets.UTF_8);
+        check(DataMergers.waypointDedupKey(wp1, "a.json").equals(DataMergers.waypointDedupKey(wp2, "b.json")), "Waypoint dedup key mismatch");
+
+        byte[] srcPng = makePng(0xFFFF0000, 0xFF00FF00);
+        byte[] dstPng = makePng(0xFF0000FF, 0x00000000);
+        byte[] mergedPng = DataMergers.mergeJmTilePng(srcPng, dstPng);
+        check(mergedPng != null, "Expected merged PNG bytes");
+        BufferedImage out = ImageIO.read(new ByteArrayInputStream(mergedPng));
+        check(out.getRGB(0, 0) == 0xFF0000FF, "Existing non-transparent dst pixel must be preserved");
+        check(out.getRGB(2, 0) == 0xFF00FF00, "Transparent dst pixel must be filled from src");
+        check(DataMergers.mergeJmTilePng(srcPng, mergedPng) == null, "No-op tile merge should return null");
+    }
+
+    private static void testTcNodesMerger() {
+        byte[] empty = "[]".getBytes(StandardCharsets.UTF_8);
+        check(DataMergers.countTcNodes(empty) == 0, "Empty TC node list count must be 0");
+        byte[] src = "[{\"x\":1,\"y\":64,\"z\":2,\"dimID\":0,\"type\":\"NORMAL\",\"compound\":{\"ignis\":10}},{\"x\":9,\"y\":70,\"z\":8,\"dimID\":-1,\"type\":\"HUNGRY\"}]".getBytes(StandardCharsets.UTF_8);
+        byte[] dst = "[{\"x\":1,\"y\":64,\"z\":2,\"dimID\":0,\"type\":\"PURE\"}]".getBytes(StandardCharsets.UTF_8);
+        DataMergers.MergeResult res = DataMergers.mergeTcNodes(src, dst);
+        check(res.changed && res.addedCount == 1 && DataMergers.countTcNodes(res.data) == 2, "Expected 2 nodes after dedup merge");
+        String outText = new String(res.data, StandardCharsets.UTF_8);
+        check(outText.contains("\"PURE\"") && outText.contains("\"HUNGRY\""), "Target node must stay and new node added");
+    }
+
+    private static void testNeiMergers() {
+        byte[] dstFav = "{\"item\":{\"strId\":\"minecraft:stone\"}}\n".getBytes(StandardCharsets.UTF_8);
+        byte[] srcFav = "{\"item\":{\"strId\":\"minecraft:stone\"}}\n{\"item\":{\"strId\":\"minecraft:iron_ingot\"}}\n".getBytes(StandardCharsets.UTF_8);
+        DataMergers.MergeResult favRes = DataMergers.mergeNeiFavorites(srcFav, dstFav);
+        check(favRes.changed && favRes.addedCount == 1, "Expected 1 new favorite");
+
+        byte[] dstBm = ("; {\"groups\":{\"0\":{\"viewmode\":\"DEFAULT\"},\"3\":{\"viewmode\":\"TODO_LIST\"}}}\n"
+            + "{\"item\":{\"strId\":\"a\"},\"groupId\":0}\n"
+            + "{\"item\":{\"strId\":\"b\"},\"groupId\":3}\n").getBytes(StandardCharsets.UTF_8);
+        byte[] srcBm = ("; {\"groups\":{\"0\":{\"viewmode\":\"DEFAULT\"},\"3\":{\"viewmode\":\"CUSTOM\"}}}\n"
+            + "{\"item\":{\"strId\":\"a\"},\"groupId\":0}\n"
+            + "{\"item\":{\"strId\":\"c\"},\"groupId\":3}\n").getBytes(StandardCharsets.UTF_8);
+        DataMergers.MergeResult bmRes = DataMergers.mergeNeiBookmarks(srcBm, dstBm);
+        check(bmRes.changed && bmRes.addedCount == 1, "Expected 1 new bookmark entry");
+        String bmText = new String(bmRes.data, StandardCharsets.UTF_8);
+        check(bmText.contains("\"4\"") && bmText.contains("\"groupId\":4"), "Conflicting non-zero groupId must be renumbered to 4");
+    }
+
+    private static void testServersDatMerger() throws IOException {
+        byte[] src = makeServersDat("OldServer", "192.0.2.24:25565", "iconA", (byte) 1,
+            "Shared", "play.example.com", "iconB", (byte) 0);
+        byte[] dst = makeServersDat("NewServer", "PLAY.EXAMPLE.COM", "iconNew", (byte) 1);
+        DataMergers.MergeResult res = DataMergers.mergeServersDat(src, dst);
+        check(res.changed && res.addedCount == 1, "Expected 1 new server");
+        check(DataMergers.countServers(res.data) == 2, "Expected 2 servers after IP-dedup merge");
+        NbtIo.ListTag servers = NbtIo.readAuto(res.data).getList("servers");
+        check("iconNew".equals(servers.getCompound(0).getString("icon", "")), "Target icon must be preserved");
+        check("iconA".equals(servers.getCompound(1).getString("icon", "")), "Added server icon must be preserved");
+    }
+
+    private static byte[] makeServersDat(Object... quads) throws IOException {
+        NbtIo.Compound root = new NbtIo.Compound();
+        NbtIo.ListTag list = new NbtIo.ListTag((byte) NbtIo.TAG_COMPOUND);
+        for (int i = 0; i < quads.length; i += 4) {
+            NbtIo.Compound s = new NbtIo.Compound();
+            s.putString("name", (String) quads[i]);
+            s.putString("ip", (String) quads[i + 1]);
+            s.putString("icon", (String) quads[i + 2]);
+            s.putByte("acceptTextures", ((Byte) quads[i + 3]).byteValue());
+            list.add(s);
+        }
+        root.put("servers", list);
+        return NbtIo.writeUncompressed(root);
+    }
+
+    private static void testEndToEndDirectoryImport() throws Exception {
+        Path tmp = Files.createTempDirectory("gtnh-mig-e2e-dir");
+        try {
+            Path oldInst = tmp.resolve("instances/GTNH_290");
+            Path oldMc = oldInst.resolve(".minecraft");
+            Files.createDirectories(oldInst);
+            Files.write(oldInst.resolve("instance.cfg"), Collections.singletonList("name=GTNH 2.9.0 Old"), StandardCharsets.UTF_8);
+
+            Path newInst = tmp.resolve("instances/GTNH_293");
+            Path newMc = newInst.resolve(".minecraft");
+            Files.createDirectories(newMc);
+
+            String pUuid = "11111111-1111-4111-8111-111111111111";
+            // Old data
+            Path oldVp = oldMc.resolve("visualprospecting/client/" + pUuid + "/World_old");
+            Files.createDirectories(oldVp);
+            Files.write(oldVp.resolve("DIM0.dat"), buildVpV3(0, new String[]{"ore.mix.copper"}, new int[]{1}, new int[]{2}, new byte[]{0}, new byte[]{1}, null, 0, 0, 0));
+
+            String jmWorldId = "22222222~2222~4222~8222~222222222222";
+            Path oldJm = oldMc.resolve("journeymap/data/mp/Example~Old~_" + jmWorldId);
+            Files.createDirectories(oldJm.resolve("DIM0/0"));
+            Files.createDirectories(oldJm.resolve("waypoints"));
+            Files.write(oldJm.resolve("DIM0/0/0,0.png"), makePng(0xFFFF0000, 0xFF00FF00));
+            Files.write(oldJm.resolve("waypoints/铁_1,64,2.json"), "{\"name\":\"铁\",\"x\":1,\"y\":64,\"z\":2,\"dimensions\":[0]}".getBytes(StandardCharsets.UTF_8));
+
+            Path oldTcEmpty = oldMc.resolve("TCNodeTracker/empty_srv");
+            Files.createDirectories(oldTcEmpty);
+            Files.write(oldTcEmpty.resolve("nodes.json"), "[]".getBytes(StandardCharsets.UTF_8));
+
+            Path oldTcData = oldMc.resolve("TCNodeTracker/active_srv");
+            Files.createDirectories(oldTcData);
+            Files.write(oldTcData.resolve("nodes.json"), "[{\"x\":5,\"y\":60,\"z\":6,\"dimID\":0}]".getBytes(StandardCharsets.UTF_8));
+
+            Files.createDirectories(oldMc.resolve("saves/NEI/global"));
+            Files.write(oldMc.resolve("saves/NEI/global/favorites.ini"), "{\"item\":{\"strId\":\"minecraft:diamond\"}}\n".getBytes(StandardCharsets.UTF_8));
+            Files.write(oldMc.resolve("servers.dat"), makeServersDat("Old", "192.0.2.1:25565", "ic", (byte) 1));
+
+            // New instance pre-existing data (renamed JM folder with same WorldID!)
+            Path newJm = newMc.resolve("journeymap/data/mp/Example~New~_" + jmWorldId);
+            Files.createDirectories(newJm.resolve("DIM0/0"));
+            Files.write(newJm.resolve("DIM0/0/0,0.png"), makePng(0xFF0000FF, 0x00000000));
+            Files.write(newMc.resolve("servers.dat"), makeServersDat("New", "192.0.2.2:25565", "ic2", (byte) 0));
+
+            List<MigrationEngine.DiscoveredSource> found = MigrationEngine.discoverSources(newMc);
+            check(found.size() == 1 && "GTNH 2.9.0 Old".equals(found.get(0).displayName), "Expected auto-discovered old instance");
+
+            try (MigrationEngine.DataSource src = MigrationEngine.openSource(oldInst)) {
+                List<MigrationEngine.MigrationItem> items = MigrationEngine.scanSource(src, newMc, pUuid);
+                MigrationEngine.MigrationItem jmItem = null;
+                MigrationEngine.MigrationItem emptyTcItem = null;
+                for (MigrationEngine.MigrationItem it : items) {
+                    if (it.category == MigrationEngine.Category.JM_MP) jmItem = it;
+                    if (it.category == MigrationEngine.Category.TC_NODES && "empty_srv".equals(it.sourceKey)) emptyTcItem = it;
+                }
+                check(jmItem != null && jmItem.autoMatched, "JM MP folder should auto-match renamed WorldID target");
+                check(("Example~New~_" + jmWorldId).equals(jmItem.selectedTargetId()), "Expected matched JM target");
+                check(emptyTcItem != null && emptyTcItem.empty && !emptyTcItem.selected, "Empty TC item must default unselected");
+
+                MigrationEngine.MigrationReport report = MigrationEngine.executeImport(src, items, newMc, pUuid, null);
+                check(report.backupDir != null && Files.isDirectory(report.backupDir), "Backup directory should exist");
+                check(Files.isRegularFile(report.backupDir.resolve("servers.dat")), "Existing servers.dat must be backed up");
+                check(Files.isRegularFile(newMc.resolve("visualprospecting/client/" + pUuid + "/World_old/DIM0.dat")), "VP file missing");
+                check(Files.isRegularFile(newJm.resolve("waypoints/铁_1,64,2.json")), "Waypoint missing in matched JM dir");
+                check(DataMergers.countServers(Files.readAllBytes(newMc.resolve("servers.dat"))) == 2, "Merged servers.dat should have 2 entries");
+                check(!Files.exists(newMc.resolve("TCNodeTracker/empty_srv")), "Unselected empty TC dir should not be written");
+            }
+        } finally {
+            deleteTree(tmp);
+        }
+    }
+
+    private static void testEndToEndSelectiveZipExportAndImport() throws Exception {
+        Path tmp = Files.createTempDirectory("gtnh-mig-e2e-zip");
+        try {
+            Path srcMc = tmp.resolve("src/.minecraft");
+            Path dstMc = tmp.resolve("dst/.minecraft");
+            Files.createDirectories(srcMc);
+            Files.createDirectories(dstMc);
+
+            String pUuid = "11111111-1111-4111-8111-111111111111";
+            Files.createDirectories(srcMc.resolve("visualprospecting/client/" + pUuid + "/W1"));
+            Files.write(srcMc.resolve("visualprospecting/client/" + pUuid + "/W1/DIM0.dat"),
+                buildVpV3(0, new String[]{"ore.mix.coal"}, new int[]{3}, new int[]{4}, new byte[]{0}, new byte[]{1}, null, 0, 0, 0));
+            Files.write(srcMc.resolve("servers.dat"), makeServersDat("Exported", "192.0.2.3:25565", "i", (byte) 1));
+
+            Path outZip = tmp.resolve("exports/bundle.zip");
+            try (MigrationEngine.DirDataSource src = new MigrationEngine.DirDataSource(srcMc, "TestSrc", srcMc.toString())) {
+                List<MigrationEngine.MigrationItem> items = MigrationEngine.scanSource(src, srcMc, pUuid);
+                for (MigrationEngine.MigrationItem it : items) {
+                    // Select only VP_CLIENT, unselect servers.dat
+                    it.selected = (it.category == MigrationEngine.Category.VP_CLIENT);
+                }
+                MigrationEngine.MigrationReport exportReport = MigrationEngine.executeExport(srcMc, items, outZip, "TestSrc", null);
+                check(exportReport.filesWritten == 1, "Expected exactly 1 exported file");
+            }
+
+            try (ZipFile zf = new ZipFile(outZip.toFile())) {
+                check(zf.getEntry(MigrationEngine.MANIFEST_ENTRY) != null, "Manifest missing in zip");
+                check(zf.getEntry("visualprospecting/client/" + pUuid + "/W1/DIM0.dat") != null, "VP entry missing in zip");
+                check(zf.getEntry("servers.dat") == null, "Unselected servers.dat must not be exported");
+            }
+
+            try (MigrationEngine.DataSource zipSrc = MigrationEngine.openSource(outZip)) {
+                List<MigrationEngine.MigrationItem> items = MigrationEngine.scanSource(zipSrc, dstMc, pUuid);
+                check(items.size() == 1 && items.get(0).category == MigrationEngine.Category.VP_CLIENT, "Expected 1 VP item in zip");
+                MigrationEngine.MigrationReport importReport = MigrationEngine.executeImport(zipSrc, items, dstMc, pUuid, null);
+                check(importReport.addedVeins == 1 && Files.isRegularFile(dstMc.resolve("visualprospecting/client/" + pUuid + "/W1/DIM0.dat")),
+                    "Zip import failed");
+                check(!Files.exists(dstMc.resolve(MigrationEngine.MANIFEST_ENTRY)), "Manifest must not be copied into .minecraft");
+            }
+        } finally {
+            deleteTree(tmp);
+        }
+    }
+
+    private static void testZipSlipRejected() throws Exception {
+        Path tmp = Files.createTempDirectory("gtnh-mig-zipslip");
+        try {
+            Path badZip = tmp.resolve("evil.zip");
+            try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(badZip), StandardCharsets.UTF_8)) {
+                zos.putNextEntry(new ZipEntry("../evil.txt"));
+                zos.write("nope".getBytes(StandardCharsets.UTF_8));
+                zos.closeEntry();
+            }
+            boolean rejected = false;
+            try (MigrationEngine.DataSource ignored = MigrationEngine.openSource(badZip)) {
+                // should fail
+            } catch (IOException expected) {
+                rejected = true;
+            }
+            check(rejected, "Zip Slip path must be rejected");
+        } finally {
+            deleteTree(tmp);
+        }
+    }
+
+    private static void testConfigStore() throws Exception {
+        Path tmp = Files.createTempDirectory("gtnh-configstore");
+        try {
+            // 1. Fresh creation writes configVersion=1 and default keys
+            Path f1 = tmp.resolve("fresh/GTNH-ClientTweaks.properties");
+            Properties p1 = ConfigStore.load(f1);
+            check("1".equals(p1.getProperty("configVersion")), "Expected configVersion=1 on create");
+            check("true".equals(p1.getProperty("fractionalGuiScale")), "Expected default fractionalGuiScale");
+            check("ADAPTIVE".equals(p1.getProperty("storageLayout")), "Expected default storageLayout");
+            check("3.0".equals(p1.getProperty("scale")), "Expected default scale");
+            check(Files.isRegularFile(f1), "Config file must be created");
+
+            // 2. 0.0.2 legacy config (balancedStorage=false, no configVersion) migrates to v1 & cleans old key on disk
+            Path f2 = tmp.resolve("legacy002.properties");
+            Files.write(f2, Arrays.asList("fractionalGuiScale=false", "balancedStorage=false"), StandardCharsets.UTF_8);
+            Properties p2 = ConfigStore.load(f2);
+            check(Layout.read(p2) == Layout.ORIGINAL, "balancedStorage=false should migrate to ORIGINAL");
+            check(!p2.containsKey("balancedStorage"), "balancedStorage must be removed in memory");
+            String disk2 = new String(Files.readAllBytes(f2), StandardCharsets.UTF_8);
+            check(disk2.contains("configVersion=1") && disk2.contains("storageLayout=ORIGINAL")
+                && !disk2.contains("balancedStorage"), "Migrated v1 config must be persisted without legacy key: " + disk2);
+
+            // 3. 0.1.0 config (no configVersion, scale=3.5) upgrades cleanly preserving user values
+            Path f3 = tmp.resolve("v010.properties");
+            Files.write(f3, Arrays.asList("fractionalGuiScale=true", "scale=3.5", "storageLayout=ADAPTIVE"), StandardCharsets.UTF_8);
+            Properties p3 = ConfigStore.load(f3);
+            check("1".equals(p3.getProperty("configVersion")), "0.1.0 config should receive configVersion=1");
+            check("3.5".equals(p3.getProperty("scale")), "User scale=3.5 must be preserved");
+            check(Layout.read(p3) == Layout.ADAPTIVE, "User storageLayout must be preserved");
+
+            // 4. Per-key fault tolerance: invalid scale resets only scale, keeping MIRROR and false
+            Path f4 = tmp.resolve("corrupt-key.properties");
+            Files.write(f4, Arrays.asList("configVersion=1", "fractionalGuiScale=false", "storageLayout=MIRROR", "scale=invalid"), StandardCharsets.UTF_8);
+            Properties p4 = ConfigStore.load(f4);
+            check("3.0".equals(p4.getProperty("scale")), "Invalid scale must fallback to 3.0");
+            check("false".equals(p4.getProperty("fractionalGuiScale")), "Valid fractionalGuiScale must survive");
+            check(Layout.read(p4) == Layout.MIRROR, "Valid storageLayout must survive");
+
+            // 5. Future version protection: configVersion > 1 must never be overwritten or downgraded
+            Path f5 = tmp.resolve("future.properties");
+            String futureRaw = "configVersion=99\nfutureKey=keep\nstorageLayout=SYMMETRIC\nfractionalGuiScale=true\nscale=3.5\n";
+            Files.write(f5, futureRaw.getBytes(StandardCharsets.UTF_8));
+            Properties p5 = ConfigStore.load(f5);
+            check(Layout.read(p5) == Layout.SYMMETRIC, "Future config should still be readable per key");
+            check("keep".equals(p5.getProperty("futureKey")), "Future key should remain readable");
+            check(futureRaw.equals(new String(Files.readAllBytes(f5), StandardCharsets.UTF_8)), "Future config file must not be modified on disk");
+
+            // 6. Clean v1 config is not rewritten on load (custom comment stays intact)
+            Path f6 = tmp.resolve("clean-v1.properties");
+            String cleanRaw = "# custom-keep\nconfigVersion=1\nfractionalGuiScale=true\nstorageLayout=ADAPTIVE\nscale=3.5\n";
+            Files.write(f6, cleanRaw.getBytes(StandardCharsets.UTF_8));
+            ConfigStore.load(f6);
+            check(cleanRaw.equals(new String(Files.readAllBytes(f6), StandardCharsets.UTF_8)), "Clean v1 config must not be rewritten");
+        } finally {
+            deleteTree(tmp);
+        }
+    }
+
+    private static void deleteTree(Path root) throws IOException {
+        if (!Files.exists(root)) return;
+        Files.walk(root).sorted((a, b) -> b.compareTo(a)).forEach(p -> {
+            try { Files.deleteIfExists(p); } catch (IOException ignored) {}
+        });
+    }
+}

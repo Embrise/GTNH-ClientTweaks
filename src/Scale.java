@@ -10,7 +10,7 @@ public final class Scale {
 
     private static int read() {
         try {
-            String value = Plugin.readSettings().getProperty("scale","3.0").trim();
+            String value = ConfigStore.normalizeScale(ConfigStore.load().getProperty("scale", "3.0"));
             for (int i = 0; i <= 1; i++)
                 if (Double.toString(3 + i / 2.0).equals(value)) return i;
         } catch (IOException | IllegalArgumentException e) {
@@ -20,21 +20,9 @@ public final class Scale {
     }
 
     private static void save(int next) throws IOException {
-        Properties settings = Plugin.readSettings();
+        Properties settings = ConfigStore.load();
         settings.setProperty("scale", Double.toString(3 + next / 2.0));
-        write(settings);
-    }
-
-    static void write(Properties settings) throws IOException {
-        Path tmp = Files.createTempFile(Plugin.CONFIG.getParent(), "clienttweaks", ".tmp");
-        try {
-            try (java.io.Writer writer = Files.newBufferedWriter(tmp)) {
-                settings.store(writer, "GTNH-ClientTweaks");
-            }
-            Files.move(tmp, Plugin.CONFIG, StandardCopyOption.REPLACE_EXISTING);
-        } finally {
-            Files.deleteIfExists(tmp);
-        }
+        ConfigStore.write(settings);
     }
 
     // Slider position 4 is the only extra stop. Vanilla only sees integers.
