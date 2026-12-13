@@ -21,6 +21,7 @@ public final class ConfigStore {
     private static final String KEY_FRACTIONAL_SCALE = "fractionalGuiScale";
     private static final String KEY_STORAGE_LAYOUT = "storageLayout";
     private static final String KEY_SCALE = "scale";
+    private static final String KEY_CHECK_UPDATES = "checkUpdates";
     private static final String LEGACY_BALANCED_STORAGE = "balancedStorage";
 
     private ConfigStore() {}
@@ -104,11 +105,20 @@ public final class ConfigStore {
         return "3.0";
     }
 
+    static boolean checkUpdatesEnabled(Properties p) {
+        return readBoolean(p, KEY_CHECK_UPDATES, true);
+    }
+
+    static void setCheckUpdates(Properties p, boolean enabled) {
+        p.setProperty(KEY_CHECK_UPDATES, Boolean.toString(enabled));
+    }
+
     private static void applyDefaults(Properties p) {
         p.setProperty(KEY_VERSION, Integer.toString(CURRENT_VERSION));
         p.setProperty(KEY_FRACTIONAL_SCALE, "true");
         p.setProperty(KEY_STORAGE_LAYOUT, Layout.ADAPTIVE.name());
         p.setProperty(KEY_SCALE, "3.0");
+        p.setProperty(KEY_CHECK_UPDATES, "true");
     }
 
     private static int parseVersion(String raw) {
@@ -157,6 +167,13 @@ public final class ConfigStore {
         String normScale = normalizeScale(rawScale);
         if (!normScale.equals(rawScale)) {
             p.setProperty(KEY_SCALE, normScale);
+            changed = true;
+        }
+
+        String rawUpdates = p.getProperty(KEY_CHECK_UPDATES);
+        String normUpdates = Boolean.toString(readBoolean(p, KEY_CHECK_UPDATES, true));
+        if (!normUpdates.equals(rawUpdates)) {
+            p.setProperty(KEY_CHECK_UPDATES, normUpdates);
             changed = true;
         }
 

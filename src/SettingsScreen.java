@@ -8,10 +8,19 @@ import net.minecraft.client.gui.GuiScreen;
 public final class SettingsScreen extends GuiScreen {
     private final GuiScreen parent;
     private Layout layout = Layout.current;
+    private boolean checkUpdates = readCheckUpdates();
     private String error = "";
 
     public SettingsScreen(GuiScreen parent) {
         this.parent = parent;
+    }
+
+    private static boolean readCheckUpdates() {
+        try {
+            return ConfigStore.checkUpdatesEnabled(ConfigStore.load());
+        } catch (IOException | IllegalArgumentException e) {
+            return true;
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -24,13 +33,15 @@ public final class SettingsScreen extends GuiScreen {
         int x=field_146294_l/2, y=field_146295_m/2;
         for (Layout mode : Layout.values()) {
             int i=mode.ordinal();
-            button(10+i,x-134+136*(i%2),y-34+24*(i/2),132,
+            button(10+i,x-134+136*(i%2),y-54+24*(i/2),132,
                 (mode==layout?"§a✓ §f":"")+mode.title);
         }
-        button(3,x-134,y+54,88,"默认布局");
-        button(4,x-42,y+54,86,"保存");
-        button(5,x+48,y+54,86,"取消");
-        button(6,x-134,y+80,268,"数据迁移（探矿 / 地图 / 书签）...");
+        button(3,x-134,y+28,88,"默认布局");
+        button(4,x-42,y+28,86,"保存");
+        button(5,x+48,y+28,86,"取消");
+        button(6,x-134,y+54,268,"数据迁移（探矿 / 地图 / 书签）...");
+        button(7,x-134,y+78,132,"启动检查更新: " + (checkUpdates ? "§a开" : "§7关"));
+        button(8,x+2,y+78,132,"检查更新...");
     }
 
     protected void func_146284_a(GuiButton b) {
@@ -41,6 +52,7 @@ public final class SettingsScreen extends GuiScreen {
                 try {
                     Properties settings=ConfigStore.load();
                     layout.store(settings);
+                    ConfigStore.setCheckUpdates(settings, checkUpdates);
                     ConfigStore.write(settings);
                     Layout.current=layout;
                 } catch (IOException | IllegalArgumentException e) { error="无法保存配置"; break; }
@@ -54,6 +66,12 @@ public final class SettingsScreen extends GuiScreen {
                 }
                 field_146297_k.func_147108_a(new MigrationScreen(this));
                 return;
+            case 7:
+                checkUpdates = !checkUpdates;
+                break;
+            case 8:
+                field_146297_k.func_147108_a(new UpdateScreen(this));
+                return;
         }
         func_73866_w_();
     }
@@ -61,10 +79,10 @@ public final class SettingsScreen extends GuiScreen {
     public void func_73863_a(int mx,int my,float dt) {
         func_146276_q_();
         int x=field_146294_l/2, y=field_146295_m/2;
-        func_73732_a(field_146289_q,"GTNH-ClientTweaks",x,y-76,0xffffff);
-        func_73732_a(field_146289_q,"合成站储物布局",x,y-53,0xffffff);
-        func_73732_a(field_146289_q,layout.hint,x,y+21,0xbadffc);
-        func_73732_a(field_146289_q,error.isEmpty()?"保存后重新打开合成站即可应用布局":error,x,y+36,0xffdb91);
+        func_73732_a(field_146289_q,"GTNH-ClientTweaks",x,y-90,0xffffff);
+        func_73732_a(field_146289_q,"合成站储物布局",x,y-72,0xffffff);
+        func_73732_a(field_146289_q,layout.hint,x,y-2,0xbadffc);
+        func_73732_a(field_146289_q,error.isEmpty()?"保存后重新打开合成站即可应用布局":error,x,y+12,0xffdb91);
         super.func_73863_a(mx,my,dt);
     }
 

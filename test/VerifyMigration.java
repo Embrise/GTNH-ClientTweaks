@@ -433,6 +433,7 @@ public class VerifyMigration {
             check("true".equals(p1.getProperty("fractionalGuiScale")), "Expected default fractionalGuiScale");
             check("ADAPTIVE".equals(p1.getProperty("storageLayout")), "Expected default storageLayout");
             check("3.0".equals(p1.getProperty("scale")), "Expected default scale");
+            check("true".equals(p1.getProperty("checkUpdates")), "Expected default checkUpdates");
             check(Files.isRegularFile(f1), "Config file must be created");
 
             // 2. 0.0.2 legacy config (balancedStorage=false, no configVersion) migrates to v1 & cleans old key on disk
@@ -451,6 +452,7 @@ public class VerifyMigration {
             Properties p3 = ConfigStore.load(f3);
             check("1".equals(p3.getProperty("configVersion")), "0.1.0 config should receive configVersion=1");
             check("3.5".equals(p3.getProperty("scale")), "User scale=3.5 must be preserved");
+            check("true".equals(p3.getProperty("checkUpdates")), "0.1.0 config should receive default checkUpdates=true");
             check(Layout.read(p3) == Layout.ADAPTIVE, "User storageLayout must be preserved");
 
             // 4. Per-key fault tolerance: invalid scale resets only scale, keeping MIRROR and false
@@ -463,7 +465,7 @@ public class VerifyMigration {
 
             // 5. Future version protection: configVersion > 1 must never be overwritten or downgraded
             Path f5 = tmp.resolve("future.properties");
-            String futureRaw = "configVersion=99\nfutureKey=keep\nstorageLayout=SYMMETRIC\nfractionalGuiScale=true\nscale=3.5\n";
+            String futureRaw = "configVersion=99\nfutureKey=keep\nstorageLayout=SYMMETRIC\nfractionalGuiScale=true\nscale=3.5\ncheckUpdates=false\n";
             Files.write(f5, futureRaw.getBytes(StandardCharsets.UTF_8));
             Properties p5 = ConfigStore.load(f5);
             check(Layout.read(p5) == Layout.SYMMETRIC, "Future config should still be readable per key");
@@ -472,7 +474,7 @@ public class VerifyMigration {
 
             // 6. Clean v1 config is not rewritten on load (custom comment stays intact)
             Path f6 = tmp.resolve("clean-v1.properties");
-            String cleanRaw = "# custom-keep\nconfigVersion=1\nfractionalGuiScale=true\nstorageLayout=ADAPTIVE\nscale=3.5\n";
+            String cleanRaw = "# custom-keep\nconfigVersion=1\nfractionalGuiScale=true\nstorageLayout=ADAPTIVE\nscale=3.5\ncheckUpdates=true\n";
             Files.write(f6, cleanRaw.getBytes(StandardCharsets.UTF_8));
             ConfigStore.load(f6);
             check(cleanRaw.equals(new String(Files.readAllBytes(f6), StandardCharsets.UTF_8)), "Clean v1 config must not be rewritten");

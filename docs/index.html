@@ -1,4 +1,4 @@
-<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>GTNH · 合成站布局预览 0.2.0-dev1</title>
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>GTNH · 合成站布局预览 0.2.0-dev2</title>
 <style>
 *{box-sizing:border-box}body{background:#10161c;color:#ecf2f6;font:15px/1.6 system-ui,"Microsoft YaHei",sans-serif;max-width:1160px;margin:0 auto;padding:2vw 3vw;color-scheme:dark}h1{font-size:24px;margin:0}small,p,label{color:#adbcca}small{letter-spacing:1px}section,nav,header,footer{display:flex;align-items:center;gap:9px;flex-wrap:wrap;margin:14px 0}header,footer{justify-content:space-between}input,select,button{background:#1d2833;color:inherit;border:1px solid #394756;border-radius:8px;padding:8px;font:inherit;cursor:pointer}input[type=number]{width:84px}button:hover,select:hover{border-color:#63d6c3}button[aria-pressed=true]{background:#9be5d5;color:#112622;border-color:transparent}b{color:#9be5d5}input[type=range]{flex:1;min-width:115px;accent-color:#86dbc7}canvas{display:block;width:100%;border-radius:10px;background:#19212a}p{font-size:13px}#reason{color:#cbd8e1}nav{border-top:1px solid #34404c;padding-top:15px}#dim{margin-left:auto}#left{color:#ffd596}#right{color:#a0c6ff}label{display:flex;align-items:center;gap:6px}#pageBox[hidden]{display:none}
 #quick{display:grid;gap:10px;width:100%;min-width:0}
@@ -21,7 +21,7 @@
 #gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:10px}#gallery button{display:grid;gap:7px;text-align:left}summary{cursor:pointer;color:#9be5d5;margin-bottom:12px}#gallery small{letter-spacing:0;white-space:normal}#gallery button:hover{background:#263846}select{max-width:100%}
 #physical{background:#19212a;border-left:3px solid #86dbc7;padding:8px 12px;color:#cbd8e1;font-size:14px;font-variant-numeric:tabular-nums}#physical strong{color:#fff}#physical b{white-space:nowrap}
 a{color:#9be5d5}h2{font-size:18px}h1 small{font-size:14px}button:focus-visible{outline:2px solid #86dbc7}</style>
-<header><h1>GTNH-ClientTweaks <small>0.2.0-dev1</small></h1><a href="https://github.com/Embrise/GTNH-ClientTweaks">GitHub ↗</a></header>
+<header><h1>GTNH-ClientTweaks <small>0.2.0-dev2</small></h1><a href="https://github.com/Embrise/GTNH-ClientTweaks">GitHub ↗</a></header>
 <p>GTNH 2.9.0 客户端界面调整 · 支持 3.5× 缩放、任务书纹理修正和合成站储物布局切换。</p>
 <h2>合成站布局预览</h2>
 <section><label>窗口<select id="size"></select></label><label>缩放<select id="scale"></select></label><small id="dim"></small></section>
@@ -32,7 +32,7 @@ a{color:#9be5d5}h2{font-size:18px}h1 small{font-size:14px}button:focus-visible{o
 <canvas id="screen" role="img" aria-label="箱子、合成站与两侧 NEI 可用空间示意"></canvas>
 <section id="pageBox" hidden><label for="page">滚动行</label><input id="page" type="range" min="0" value="0"><span id="pos"></span></section>
 <section id="reason"></section>
-<p>加载输出取自 0.2.0-dev1 的像素换算代码，随窗口和缩放变化。上方对照按钮只切换容器布局。网页模拟格线取整，无法复现游戏的 OpenGL 纹理采样、毛边或 HUD 文字叠加。</p>
+<p>加载输出取自 0.2.0-dev2 的像素换算代码，随窗口和缩放变化。上方对照按钮只切换容器布局。网页模拟格线取整，无法复现游戏的 OpenGL 纹理采样、毛边或 HUD 文字叠加。</p>
 <details open><summary>容器总览 · 点击小图查看大图</summary><section><select id="batch" aria-label="容量总览范围"><option value="0">常用容器与容量</option></select><button id="prev">上一组</button><button id="next">下一组</button></section><div id="gallery"></div></details>
 <p>预设容器按默认库存名显示标题，纯容量示例没有库存名。译名和自定义名称以游戏为准。缩略图按容量合并展示。按接触面开放的槽位模拟，可输入 1～1024 格。容器名称为容量参考，实际能否关联取决于方块实现、方向和配置。无限箱、IC2 个人箱在整合包黑名单内。熔炉、模具箱和工具站由匠魂单独处理，不计入普通储物格。</p><p>数据来自匠魂 1.14.123 与模组的布局选择器，书签最小列数采用默认值 4。左右色块表示按面板最宽处估算的可用整列，实际 NEI 会随内容和设置变化。图中槽位及边框为示意。</p>
 <script>

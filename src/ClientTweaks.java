@@ -11,6 +11,7 @@ public final class ClientTweaks {
     public void init(FMLInitializationEvent event) {
         if (event.getSide().isClient()) {
             MinecraftForge.EVENT_BUS.register(new MenuHook());
+            UpdateManager.initClient();
         }
     }
 }

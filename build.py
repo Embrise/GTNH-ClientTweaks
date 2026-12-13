@@ -1,5 +1,5 @@
 from pathlib import Path
-import csv, json, os, re, subprocess, tempfile, zipfile, io
+import csv, hashlib, json, os, re, subprocess, tempfile, zipfile, io
 
 root = Path(__file__).resolve().parent
 version = json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["version"]
@@ -92,6 +92,7 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
     verify("VerifyScale", "restart")
     verify("VerifyStation")
     verify("VerifyMigration")
+    verify("VerifyUpdater")
     for scale, station in [(0,0), (1,0), (0,1), (1,1)]:
         config = work / "config/GTNH-ClientTweaks.properties"
         config.write_text(f"fractionalGuiScale={str(bool(scale)).lower()}\n"
@@ -125,4 +126,45 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
     (root / "docs/index.html").write_bytes(preview.read_bytes())
     print(preview, len(metrics) * 2 * 1024, "layouts")
     jar.replace(out)
+
+jar_bytes = out.read_bytes()
+sha256_hex = hashlib.sha256(jar_bytes).hexdigest()
+if "-dev" not in version:
+    section_lines = []
+    in_top = False
+    for line in (root / "CHANGELOG.md").read_text(encoding="utf-8").splitlines():
+        if line.startswith("## "):
+            if in_top:
+                break
+            in_top = True
+            continue
+        if in_top and line.strip() and not line.startswith("### "):
+            section_lines.append(line.strip())
+    summary_text = "\n".join(section_lines[:6]) or json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["description"]
+else:
+    summary_text = json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["description"]
+
+update_payload = {
+    "schemaVersion": 1,
+    "version": version,
+    "releaseUrl": f"https://github.com/Embrise/GTNH-ClientTweaks/releases/tag/v{version}" if "-dev" not in version else "https://github.com/Embrise/GTNH-ClientTweaks/releases/latest",
+    "downloadUrl": f"https://github.com/Embrise/GTNH-ClientTweaks/releases/download/v{version}/{out.name}",
+    "fileName": out.name,
+    "sha256": sha256_hex,
+    "size": len(jar_bytes),
+    "mcVersion": "1.7.10",
+    "gtnhRange": "2.9.0–2.9.2",
+    "summary": summary_text,
+    "requiredMods": {
+        "TConstruct": {"min": "1.14.123", "max": "1.14.124"},
+        "angelica": {"min": "2.2.43", "max": "2.2.46"},
+        "betterquesting": {"min": "3.8.92", "max": "3.8.94"},
+        "bogosorter": {"min": "1.3.55", "max": "1.3.55"}
+    }
+}
+update_json_text = json.dumps(update_payload, ensure_ascii=False, indent=2) + "\n"
+update_out = out.with_name(out.stem + "-update.json")
+update_out.write_text(update_json_text, encoding="utf-8")
+if "-dev" not in version:
+    (root / "docs/update.json").write_text(update_json_text, encoding="utf-8")
 print(out)

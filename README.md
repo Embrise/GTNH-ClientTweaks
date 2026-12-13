@@ -53,6 +53,7 @@
 | fractionalGuiScale | 启动时加载缩放补丁，默认 true。保留旧配置中的 false，此时视频设置没有 3.5× 档位 |
 | storageLayout | 上表四个配置值之一。缺省或旧版本时自动从旧键 balancedStorage 迁移（true → ADAPTIVE，false → ORIGINAL）并清理旧键 |
 | scale | 3.0 或 3.5，由滑块维护，配合 options.txt 中的整数 3 使用 |
+| checkUpdates | 启动时异步检查新版本，默认 true，可在模组配置界面关闭 |
 
 ## 版本规则
 
