@@ -38,6 +38,28 @@ public final class Panel {
         return wing + GAP/2 + 7;
     }
 
+    // Reserve the bookmark group strip on the left. Count whole NEI columns,
+    // using the narrower side so that moving the obstruction cannot count as a gain.
+    private static int freeColumns(int left, int right) {
+        return Math.max(0,Math.min(left-9,right)/18);
+    }
+
+    public static Panel choose(int w, int h, int count, int header, int lowerWidth,
+                               int panelWidth, boolean scrolling, int minBookmarks) {
+        int craftingLeft = (w-176)/2;
+        int left = craftingLeft-lowerWidth;
+        int right = w-Math.max(craftingLeft+176,left+panelWidth);
+        int original = freeColumns(left,right);
+        int comfortable = Math.max(5,freeColumns(craftingLeft,w-craftingLeft-176)/2);
+        if (original >= comfortable) return null;
+
+        Panel candidate = plan(w,h,count,header);
+        if (candidate == null || (candidate.scroll && !scrolling)) return null;
+        int margin = w/2-candidate.centerOffset();
+        int improved = freeColumns(margin,margin+w%2);
+        return improved > original && improved >= minBookmarks ? candidate : null;
+    }
+
     // GUI dimensions are already scaled, including fractional and automatic scales.
     public static Panel plan(int w, int h, int count, int header) {
         if (count <= 60) return null;
@@ -139,6 +161,24 @@ public final class Panel {
         strip(x,y,w,7,30,56);
         strip(x,y+(top?1:4),w,2,30,top?1:62);
         strip(x,y+(top?0:6),w,1,30,0);
+    }
+
+    public static void mirrorBorder(GuiBorderWidget b,int shift,int top) {
+        int x=b.xPos, y=b.yPos, end=x+b.width, bottom=y+b.height;
+        int elbow=y+7+top, lower=x+shift;
+        b.cornerTopLeft.draw(x,y);
+        horizontal(x+7,y,b.width-14,true);
+        b.cornerTopRight.draw(end-7,y);
+        vertical(end-7,y+7,b.height-14,false);
+        vertical(x,y+7,top,true);
+        b.cornerBottomLeft.draw(x,elbow);
+        horizontal(x+7,elbow,shift-7,false);
+        strip(lower,elbow,7,7,30,56);
+        strip(lower,elbow+6,1,1,0,30);
+        vertical(lower,elbow+7,bottom-elbow-14,true);
+        b.cornerBottomLeft.draw(lower,bottom-7);
+        horizontal(lower+7,bottom-7,end-lower-14,false);
+        b.cornerBottomRight.draw(end-7,bottom-7);
     }
 
     public void border(GuiBorderWidget b, int header) {

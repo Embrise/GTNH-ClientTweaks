@@ -9,6 +9,7 @@ import java.util.*;
 @IFMLLoadingPlugin.SortingIndex(1100)
 @IFMLLoadingPlugin.TransformerExclusions("gtnhclienttweaks.")
 public final class Plugin implements IFMLLoadingPlugin {
+    static boolean scaleInstalled;
     static final Path CONFIG = Paths.get("config", "GTNH-ClientTweaks.properties");
 
     static Properties readSettings() throws IOException {
@@ -16,7 +17,7 @@ public final class Plugin implements IFMLLoadingPlugin {
         Files.createDirectories(CONFIG.getParent());
         if (Files.notExists(CONFIG)) {
             Files.write(CONFIG, Arrays.asList("# Restart Minecraft after editing.",
-                    "fractionalGuiScale=true", "balancedStorage=true", "scale=3.0"), StandardOpenOption.CREATE_NEW);
+                    "fractionalGuiScale=true", "storageLayout=ADAPTIVE", "scale=3.0"), StandardOpenOption.CREATE_NEW);
         }
         try (Reader reader = Files.newBufferedReader(CONFIG)) {
             settings.load(reader);
@@ -33,8 +34,10 @@ public final class Plugin implements IFMLLoadingPlugin {
             settings = new Properties();
         }
         List<String> patches = new ArrayList<>();
-        if (enabled(settings, "fractionalGuiScale")) patches.add("gtnhclienttweaks.ScalePatch");
-        if (enabled(settings, "balancedStorage")) patches.add("gtnhclienttweaks.StationPatch");
+        scaleInstalled = enabled(settings, "fractionalGuiScale");
+        if (scaleInstalled) patches.add("gtnhclienttweaks.ScalePatch");
+        Layout.current = Layout.read(settings);
+        patches.add("gtnhclienttweaks.StationPatch");
         System.out.println("[GTNH-ClientTweaks] Enabled: " + patches);
         return patches.toArray(new String[0]);
     }

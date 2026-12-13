@@ -17,6 +17,7 @@ public class VerifyScale extends ClassLoader {
         int total = 0;
         VerifyScale clips = new VerifyScale();
         List<ClassNode> helpers = new ArrayList<>();
+        List<ClassNode> renderers = new ArrayList<>();
         for (java.io.File f : new java.io.File(".").listFiles()) {
             if (!f.getName().endsWith(".class")) continue;
             byte[] bytes = Files.readAllBytes(f.toPath());
@@ -27,22 +28,129 @@ public class VerifyScale extends ClassLoader {
             ClassNode c = new ClassNode();
             new ClassReader(result).accept(c, 0);
             for (MethodNode m : c.methods) new Analyzer<>(new BasicVerifier()).analyze(c.name,m);
+            if (name.endsWith(".LoadingScreenRenderer")) {
+                check(calls(c,"outputWidth")==2 && calls(c,"outputHeight")==2 && calls(c,"limit")==8);
+                verifyFallback(patch, name, bytes);
+            }
+            if (calls(c,"limit")>0) renderers.add(c);
+            if (name.endsWith(".EntityRenderer") || name.endsWith(".HUDCaching")) check(calls(c,"limit")==4);
             if (name.endsWith(".ScaledResolution")) clips.exercise(result);
             if (name.endsWith(".GuiHelper")) helpers.add(c);
             if (name.endsWith(".ControlValueFormatter")) new VerifyScale().formatter(result);
         }
-        check(total == 14);
+        check(total == 16);
         check(helpers.size()==2);
         for (ClassNode helper : helpers) clips.testClip(helper);
+        int projections = 0;
+        for (ClassNode renderer : renderers) projections += clips.runProjections(renderer, projections);
+        check(projections == 5);
+        System.out.println("Executed " + projections + " projection paths");
+        testProjection();
         for(int i=0;i<=11;i++) check(Scale.position(Scale.select(i))==i);
         check(Scale.maximum(6,2560,1440)==7 && Scale.maximum(3,1100,840)==3);
         check(Scale.label("Auto",0).equals("Auto") && Scale.label("4x",4).equals("3.5x"));
-        check(Scale.select(4)==3 && Scale.pixels(100,14)==350);
+        net.minecraft.client.Minecraft.func_71410_x().field_71474_y.field_74335_Z=Scale.select(4);
+        check(GuiPixels.pixels(100,14)==350);
         check(Scale.inset(.5f,1f)>.5f && Scale.inset(.5f,-1f)<.5f);
         Scale.select(3);
         check(Scale.inset(.5f,1f)==.5f);
         Scale.select(4);
         System.out.println("Verified " + total + " class variants");
+    }
+
+    static void verifyFallback(ScalePatch patch, String name, byte[] bytes) {
+        ClassNode unknown = new ClassNode();
+        new ClassReader(bytes).accept(unknown,0);
+        unknown.methods.removeIf(m -> m.name.equals("func_73718_a"));
+        ClassWriter out = new ClassWriter(0);
+        unknown.accept(out);
+        byte[] incomplete = out.toByteArray();
+        check(patch.transform(name,name,incomplete)==incomplete);
+    }
+
+    // Execute the transformed glOrtho argument expressions. Replace just the GL sink
+    // and bind each original resolution local to the test's ScaledResolution.
+    int runProjections(ClassNode renderer, int firstId) throws Exception {
+        Class<?> sr = loadClass("net.minecraft.client.gui.ScaledResolution");
+        int count = 0;
+        for (MethodNode m : renderer.methods) {
+            if (!m.name.equals("func_78478_c") && !m.name.equals("setupOverlay")
+                    && !m.name.equals("func_73718_a") && !m.name.equals("func_73722_d")) continue;
+            AbstractInsnNode start = null;
+            for (AbstractInsnNode n : m.instructions.toArray()) {
+                if (n.getOpcode()==Opcodes.DCONST_0 && start==null) start=n;
+                if (!(n instanceof MethodInsnNode) || !((MethodInsnNode)n).name.equals("glOrtho")) continue;
+                boolean logical = false;
+                ClassWriter out = new ClassWriter(ClassWriter.COMPUTE_MAXS);
+                out.visit(Opcodes.V1_8,Opcodes.ACC_PUBLIC,renderer.name+"Probe"+(firstId+count),null,"java/lang/Object",null);
+                MethodVisitor probe = out.visitMethod(Opcodes.ACC_PUBLIC|Opcodes.ACC_STATIC,"run",
+                        "(Lnet/minecraft/client/gui/ScaledResolution;)V",null,null);
+                probe.visitCode();
+                for (AbstractInsnNode p=start; p!=n; p=p.getNext()) {
+                    if (p.getOpcode()<0) continue;
+                    if (p instanceof MethodInsnNode && ((MethodInsnNode)p).name.equals("limit")) logical=true;
+                    if (p.getOpcode()==Opcodes.ALOAD) probe.visitVarInsn(Opcodes.ALOAD,0);
+                    else p.accept(probe);
+                }
+                start=null;
+                if (!logical) continue;
+                probe.visitMethodInsn(Opcodes.INVOKESTATIC,"org/lwjgl/opengl/GL11","glOrtho","(DDDDDD)V",false);
+                probe.visitInsn(Opcodes.RETURN);
+                probe.visitMaxs(0,0);
+                probe.visitEnd();
+                out.visitEnd();
+                byte[] bytes=out.toByteArray();
+                Class<?> type=defineClass(null,bytes,0,bytes.length);
+                net.minecraft.client.Minecraft mc=net.minecraft.client.Minecraft.func_71410_x();
+                for (int pos : new int[]{0,1,2,3,4,5,6}) {
+                    mc.field_71474_y.field_74335_Z=Scale.select(pos);
+                    Object res=sr.getConstructors()[0].newInstance(mc,2560,1440);
+                    type.getMethod("run",sr).invoke(null,res);
+                    double factor=new double[]{6,1,2,3,3.5,4,5}[pos];
+                    double offset=pos==4 ? -0.125/factor : 0;
+                    boolean loading=renderer.name.endsWith("LoadingScreenRenderer");
+                    check(Arrays.equals(org.lwjgl.opengl.GL11.ortho,new double[]{
+                            offset,2560/factor+offset,1440/factor+offset,offset,
+                            loading?100:1000,loading?300:3000}));
+                }
+                count++;
+            }
+        }
+        return count;
+    }
+
+    static int calls(ClassNode c,String name) {
+        int count=0;
+        for(MethodNode m:c.methods) for(AbstractInsnNode n:m.instructions.toArray())
+            if(n instanceof MethodInsnNode && ((MethodInsnNode)n).owner.equals("gtnhclienttweaks/GuiPixels")
+                    && ((MethodInsnNode)n).name.equals(name)) count++;
+        return count;
+    }
+
+    static void testProjection() {
+        net.minecraft.client.Minecraft mc=net.minecraft.client.Minecraft.func_71410_x();
+        for(int[] size:new int[][]{{2560,1351},{2560,1440},{2560,1600},{1920,1080},{1120,840},{1919,1079}}) {
+            mc.field_71443_c=size[0];
+            mc.field_71440_d=size[1];
+            for(int q:new int[]{4,8,12,14,16,20,24}) {
+                double scale=q/4.0;
+                int w=(int)Math.ceil(size[0]/scale), h=(int)Math.ceil(size[1]/scale);
+                check(GuiPixels.outputWidth(w,q)==(q==14 ? size[0] : w*q/4));
+                check(GuiPixels.outputHeight(h,q)==(q==14 ? size[1] : h*q/4));
+                for(int extent:size) {
+                    double lo=GuiPixels.limit(0,q), hi=GuiPixels.limit(extent/scale,q);
+                    check(hi-lo==extent/scale);
+                    if(q!=14) check(lo==0 && hi==extent/scale);
+                    for(int x=0;x<extent/scale;x++) {
+                        double screen=(x-lo)*extent/(hi-lo);
+                        check(Math.abs(screen-Math.floor(screen)-.5)>.1);
+                        check(Math.round(screen)==GuiPixels.pixels(x,q));
+                    }
+                }
+            }
+        }
+        mc.field_71443_c=2560;
+        mc.field_71440_d=1440;
     }
 
     void testClip(ClassNode c) throws Exception {
@@ -58,8 +166,31 @@ public class VerifyScale extends ClassLoader {
         Class<?> type = defineClass(null,bytes,0,bytes.length);
         net.minecraft.client.Minecraft.func_71410_x().field_71474_y.field_74335_Z = Scale.select(4);
         type.getMethod("applyScissor",int.class,int.class,int.class,int.class).invoke(null,10,20,100,80);
-        int bottom = c.name.startsWith("codechicken") ? 1440 : 1442;
-        check(Arrays.equals(org.lwjgl.opengl.GL11.rect, new int[]{35,bottom-350,350,280}));
+        check(Arrays.equals(org.lwjgl.opengl.GL11.rect, new int[]{35,1090,350,280}));
+        java.lang.reflect.Method clip=type.getMethod("applyScissor",int.class,int.class,int.class,int.class);
+        clip.invoke(null,11,21,101,81);
+        check(Arrays.equals(org.lwjgl.opengl.GL11.rect,new int[]{39,1083,353,283}));
+        for(int pos:new int[]{0,1,2,3,5,6}) {
+            net.minecraft.client.Minecraft.func_71410_x().field_71474_y.field_74335_Z=Scale.select(pos);
+            int s=pos==0?6:pos>4?pos-1:pos;
+            clip.invoke(null,11,21,101,81);
+            check(Arrays.equals(org.lwjgl.opengl.GL11.rect,new int[]{11*s,1440-102*s,101*s,81*s}));
+        }
+        net.minecraft.client.Minecraft mc=net.minecraft.client.Minecraft.func_71410_x();
+        mc.field_71440_d=1351;
+        for (int pos : new int[]{3,4,5}) {
+            mc.field_71474_y.field_74335_Z=Scale.select(pos);
+            double s=pos==4 ? 3.5 : pos==3 ? 3 : 4;
+            int base=pos!=4 && c.name.startsWith("com/gtnewhorizons/modularui/")
+                    ? (int)(Math.ceil(1351/s)*s) : 1351;
+            clip.invoke(null,11,21,101,81);
+            int[] a=org.lwjgl.opengl.GL11.rect;
+            check(a[1]==base-(int)(102*s));
+            clip.invoke(null,112,102,13,17);
+            int[] b=org.lwjgl.opengl.GL11.rect;
+            check(a[0]+a[2]==b[0] && a[1]==b[1]+b[3]);
+        }
+        mc.field_71440_d=1440;
     }
 
     void formatter(byte[] bytes) throws Exception {

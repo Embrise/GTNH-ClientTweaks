@@ -1,10 +1,10 @@
 from pathlib import Path
-import json, os, re, subprocess, tempfile, zipfile, io
+import csv, json, os, re, subprocess, tempfile, zipfile, io
 
 root = Path(__file__).resolve().parent
 version = json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["version"]
-if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
-    raise SystemExit("Expected X.Y.Z in mcmod.info")
+if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-dev[1-9][0-9]*)?", version):
+    raise SystemExit("Expected X.Y.Z or X.Y.Z-devN in mcmod.info")
 changes = (root / "CHANGELOG.md").read_text(encoding="utf-8")
 if not next((line for line in changes.splitlines() if line.startswith("## ")), "").startswith(f"## {version} "):
     raise SystemExit(f"Add the {version} entry at the top of CHANGELOG.md")
@@ -59,7 +59,8 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
     cp = os.pathsep.join((str(work), str(jar), cp))
     compile_sources("test", work, cp)
     with zipfile.ZipFile(srg) as z:
-        (work/"ScaledResolution.class").write_bytes(z.read("net/minecraft/client/gui/ScaledResolution.class"))
+        for path in ("gui/ScaledResolution", "LoadingScreenRenderer", "renderer/EntityRenderer"):
+            (work/(Path(path).name+".class")).write_bytes(z.read("net/minecraft/client/"+path+".class"))
     with zipfile.ZipFile(pack) as z:
         for n in z.namelist():
             if n.split("/")[-1].startswith(("bogosorter-1.3.55-", "angelica-2.2.43.", "NotEnoughItems-", "BetterQuesting-", "modularui-1.")) and n.endswith(".jar"):
@@ -80,5 +81,32 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         config.write_text(f"fractionalGuiScale={str(bool(scale)).lower()}\n"
                           f"balancedStorage={str(bool(station)).lower()}\n")
         verify("VerifyPlugin", f"{scale}{station}")
+    # Generate the offline viewer from the same transformed selector tested above.
+    layouts, pool, ids = {}, [], {}
+    with (work / "layouts.csv").open() as rows:
+        for key, count, *values in csv.reader(rows):
+            size, scale, header = key.split("/")
+            runs = layouts.setdefault(size, {}).setdefault(scale, {}).setdefault(header, [])
+            entry = tuple(map(int, values))
+            if entry not in ids:
+                ids[entry] = len(pool)
+                pool.append(entry)
+            if runs and runs[-1][1] == ids[entry]:
+                runs[-1][0] = int(count)
+            else:
+                runs.append([int(count), ids[entry]])
+    with (work / "metrics.csv").open() as rows:
+        metrics = {key: list(map(int, values)) for key, *values in csv.reader(rows)}
+    if not metrics or any(layouts[size][scale][h][-1][0] != 1024
+                          for size in layouts for scale in layouts[size] for h in ("0", "10")):
+        raise ValueError("Incomplete preview data")
+    html = (root / "preview.html").read_text(encoding="utf-8").replace("@VERSION@", version)
+    for token, payload in (("@DATA@", layouts), ("@POOL@", pool), ("@METRICS@", metrics)):
+        html = html.replace(token, json.dumps(payload, separators=(",", ":")))
+    preview = out.with_name(out.stem + "-preview.html")
+    (work / preview.name).write_text(html, encoding="utf-8")
+    (work / preview.name).replace(preview)
+    (root / "docs/index.html").write_bytes(preview.read_bytes())
+    print(preview, len(metrics) * 2 * 1024, "layouts")
     jar.replace(out)
 print(out)

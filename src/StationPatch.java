@@ -33,8 +33,10 @@ public final class StationPatch implements IClassTransformer {
             if (!m.desc.startsWith("(Ltconstruct/tools/inventory/CraftingStationContainer;")) continue;
             for (AbstractInsnNode n:m.instructions.toArray()) {
                 if (n instanceof MethodInsnNode && ((MethodInsnNode)n).name.equals("buttonPosSetter")) {
-                    m.instructions.insertBefore(n,new InsnNode(POP));
-                    m.instructions.insertBefore(n,new InsnNode(ACONST_NULL));
+                    org.objectweb.asm.Type setter = org.objectweb.asm.Type.getArgumentTypes(((MethodInsnNode)n).desc)[0];
+                    m.instructions.insertBefore(n,new MethodInsnNode(INVOKESTATIC,"gtnhclienttweaks/Layout",
+                        "storageButtons","(Ljava/lang/Object;)Ljava/lang/Object;",false));
+                    m.instructions.insertBefore(n,new TypeInsnNode(CHECKCAST,setter.getInternalName()));
                     return true;
                 }
             }
@@ -73,7 +75,7 @@ public final class StationPatch implements IClassTransformer {
             if (call.owner.equals(c.name+"$ChestLayout") && call.name.equals("<init>")) ctor=call.desc;
         }
         if (ctor==null || !ctor.endsWith("L"+c.name+"$1;)V")) return false;
-        for (FieldNode f:template.fields) if (f.name.equals("ct$panel")) c.fields.add(f);
+        for (FieldNode f:template.fields) if (f.name.startsWith("ct$")) c.fields.add(f);
         for (MethodNode m:template.methods) if (m.name.startsWith("ct$")) {
             for (AbstractInsnNode n:m.instructions.toArray()) if (n instanceof MethodInsnNode) {
                 MethodInsnNode call=(MethodInsnNode)n;

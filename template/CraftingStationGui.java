@@ -1,6 +1,7 @@
 package tconstruct.tools.gui;
 
 import gtnhclienttweaks.Panel;
+import gtnhclienttweaks.Layout;
 import java.awt.Rectangle;
 import tconstruct.tools.logic.CraftingStationLogic;
 import tconstruct.util.config.PHConstruct;
@@ -8,10 +9,20 @@ import tconstruct.util.config.PHConstruct;
 // Compile-only declarations. The transformer copies only the ct$ methods and panel field.
 public class CraftingStationGui {
     private static class ChestLayout {
+        // TConstruct 1.14.123 synthetic accessors used by updateChest and the border.
+        static native int access$200(ChestLayout layout);
+        static native int access$800(ChestLayout layout);
+        static native int access$900(ChestLayout layout);
+        static native int access$1000(ChestLayout layout);
+        static native int access$1100(ChestLayout layout);
+        static native boolean access$400(ChestLayout layout);
+        static native int access$500(ChestLayout layout);
+        static native int access$1200(ChestLayout layout);
         ChestLayout(boolean l,boolean scroll,int cols,int topCols,int fixed,int overhang,int sep,
                     int visible,int total,int width,int lower,int height,int combined,int y,int offset,
                     int capacity,int unused,double score,boolean fits,Object marker) {}
     }
+    private static int MIN_BOOKMARK_COLUMNS;
     private int field_146294_l, field_146295_m, chestSlotCount, chestLeft, chestTop, craftingLeft, firstSlotId, lastSlotId;
     private CraftingStationLogic logic;
     private GuiBorderWidget border;
@@ -26,14 +37,49 @@ public class CraftingStationGui {
 
     private native void drawLShapedBorder();
     private native boolean intersectsChest(Rectangle rect);
+    private ChestLayout chestLayout;
+    private native void drawSlotRows(int x,int y,int columns,int count);
     private Panel ct$panel;
+    // Displacement of the lower rows relative to the top in a mirrored L.
+    private int ct$mirror;
 
     private ChestLayout ct$selectChestLayout() {
-        ct$panel = logic.tinkerTable || PHConstruct.classicCraftingStationLayout ? null :
-            Panel.plan(field_146294_l,field_146295_m,chestSlotCount,getHeaderHeight());
-        Panel p = ct$panel;
-        if (p == null) return selectChestLayout();
-        return ct$create(p,getHeaderHeight());
+        ct$panel = null;
+        ChestLayout original = selectChestLayout();
+        ct$mirror = -1;
+        Layout mode = Layout.current;
+        if (logic.tinkerTable || PHConstruct.classicCraftingStationLayout || mode == Layout.ORIGINAL)
+            return original;
+        if (mode == Layout.MIRROR) {
+            ct$mirror = ChestLayout.access$1200(original) - ChestLayout.access$500(original);
+            return original;
+        }
+        if (chestSlotCount<=60) return original;
+        int header = getHeaderHeight();
+        ct$panel = mode == Layout.SYMMETRIC
+            ? Panel.plan(field_146294_l,field_146295_m,chestSlotCount,header)
+            : Panel.choose(field_146294_l,field_146295_m,chestSlotCount,header,
+            ChestLayout.access$500(original),ChestLayout.access$1200(original),
+            ChestLayout.access$400(original),MIN_BOOKMARK_COLUMNS);
+        if (ct$panel != null) return ct$create(ct$panel,header);
+        if (mode == Layout.SYMMETRIC) return original;
+        // Exact L fits: 72 = 14*2 + 4*11, 81 = 13*2 + 5*11.
+        if ((chestSlotCount == 72 || chestSlotCount == 81) && !ChestLayout.access$400(original)) {
+            int side = chestSlotCount == 72 ? 4 : 5;
+            int top = (chestSlotCount - side*11)/2;
+            int width = 14 + top*18, lower = 14 + side*18;
+            int offset = 14 + header + 2*18;
+            int height = offset + 11*18;
+            int y = (field_146295_m-166)/2 - offset;
+            int oldLower = ChestLayout.access$500(original);
+            int oldOverhang = Math.max(176,ChestLayout.access$1200(original)-oldLower);
+            int rightEdge = field_146294_l - (field_146294_l-176)/2;
+            if (oldLower >= lower && (rightEdge-width+lower)/18 >= (rightEdge-oldOverhang)/18 &&
+                    y >= 22 && y+height <= field_146295_m-22)
+                return new ChestLayout(true,false,side,top,top*2,2,0,11,11,width,lower,height,height,
+                    0,offset,chestSlotCount,0,0.0,true,null);
+        }
+        return original;
     }
 
     private ChestLayout ct$create(Panel p,int header) {
@@ -49,30 +95,47 @@ public class CraftingStationGui {
     private void ct$configureChestWidgets() {
         Panel p = ct$panel;
         if (p != null) chestLeft = craftingLeft + 88 - p.centerOffset();
+        if (ct$mirror >= 0) chestLeft = craftingLeft + 176 - ct$mirror;
         configureChestWidgets();
+        if (ct$mirror > 0 && ChestLayout.access$400(chestLayout))
+            slider.setPosition(slider.xPos+ct$mirror,slider.yPos);
         if (p != null && p.scroll)
             slider.setPosition(chestLeft+p.width-7, chestTop+7+getHeaderHeight());
     }
 
     private void ct$positionChestSlot(ChestSlot slot, int x, int y) {
         Panel p=ct$panel;
-        if (p==null) { positionChestSlot(slot,x,y); return; }
+        if (p==null) {
+            positionChestSlot(slot,x,y);
+            if (ct$mirror>0 && slot.getVisualIndex()>=ChestLayout.access$200(chestLayout))
+                slot.field_75223_e+=ct$mirror;
+            return;
+        }
         int i=slot.getVisualIndex();
         slot.field_75223_e=x+1+p.slotX(i,firstSlotId);
         slot.field_75221_f=y+1+18*p.row(i,firstSlotId);
     }
 
     private void ct$drawChestSlots(int x,int y) {
-        if (ct$panel == null) drawChestSlots(x,y);
+        if (ct$mirror>0) {
+            int fixed=ChestLayout.access$200(chestLayout);
+            drawSlotRows(x,y,ChestLayout.access$900(chestLayout),Math.min(fixed,chestSlotCount));
+            int count=ChestLayout.access$400(chestLayout)?lastSlotId-firstSlotId:Math.max(0,chestSlotCount-fixed);
+            drawSlotRows(x+ct$mirror,y+18*ChestLayout.access$1000(chestLayout)+ChestLayout.access$1100(chestLayout),
+                ChestLayout.access$800(chestLayout),count);
+        } else if (ct$panel == null) drawChestSlots(x,y);
         else ct$panel.draw(slotElement,x,y,firstSlotId,lastSlotId);
     }
 
     private void ct$drawLShapedBorder() {
-        if (ct$panel == null) drawLShapedBorder();
+        if (ct$mirror>0) Panel.mirrorBorder(border,ct$mirror,getHeaderHeight()+18*ChestLayout.access$1000(chestLayout)
+            +ChestLayout.access$1100(chestLayout));
+        else if (ct$panel == null) drawLShapedBorder();
         else ct$panel.border(border,getHeaderHeight());
     }
 
     private boolean ct$intersectsChest(Rectangle area) {
+        if (ct$mirror>0) area=new Rectangle(2*chestLeft+border.width-area.x-area.width,area.y,area.width,area.height);
         if (ct$panel == null) return intersectsChest(area);
         return hasChest() && ct$panel.hit(area,chestLeft,chestTop,getHeaderHeight(),slider.width);
     }

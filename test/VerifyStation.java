@@ -25,7 +25,7 @@ public class VerifyStation extends ClassLoader {
         check(Panel.plan(854,480,60,0)==null);
         for(int[] size:new int[][]{{460,320},{552,320},{600,410},{480,300},{640,338},
                 {732,386},{854,451},{854,480},{854,500},{1280,676},{2560,1351},{512,320},{960,540},{549,309},{512,271},{480,270},{480,269},{640,360}})
-            for(int header:new int[]{0,12})
+            for(int header:new int[]{0,10,12})
                 for(int count=61;count<=512;count++){
                     int width=size[0], h=size[1];
                     Panel p=Panel.plan(width,h,count,header);
@@ -76,7 +76,7 @@ public class VerifyStation extends ClassLoader {
         for(MethodNode m:c.methods) {
             new Analyzer<>(new BasicVerifier()).analyze(c.name,m);
             for(AbstractInsnNode n:m.instructions.toArray()) if(n instanceof MethodInsnNode
-                    && ((MethodInsnNode)n).name.equals("buttonPosSetter") && n.getPrevious().getOpcode()==ACONST_NULL) {
+                    && ((MethodInsnNode)n).name.equals("buttonPosSetter") && n.getPrevious().getOpcode()==CHECKCAST) {
                 check(m.desc.contains("tconstruct/tools/inventory/CraftingStationContainer;"));
                 changes++;
             }
@@ -106,10 +106,12 @@ public class VerifyStation extends ClassLoader {
         // Execute the patched slot and hit-test methods without starting the GL client.
         ClassWriter w=new ClassWriter(ClassWriter.COMPUTE_FRAMES);
         w.visit(V1_8,ACC_PUBLIC,c.name,null,"java/lang/Object",null);
-        for(FieldNode f:c.fields) if(f.name.matches("chestLayout|chestLeft|chestTop|border|slotElement|firstSlotId|slider|ct[$]panel|craftingLeft|chestSlotCount"))
+        for(FieldNode f:c.fields) if(f.name.matches("logic|MIN_BOOKMARK_COLUMNS|chestLayout|chestLeft|chestTop|border|slotElement|firstSlotId|slider|ct[$]panel|ct[$]mirror|craftingLeft|chestSlotCount"))
             w.visitField(ACC_PUBLIC|(f.access&ACC_STATIC),f.name,f.desc,null,null).visitEnd();
+        w.visitField(ACC_PUBLIC,"field_146294_l","I",null,null).visitEnd();
+        w.visitField(ACC_PUBLIC,"header","I",null,null).visitEnd();
         w.visitField(ACC_PUBLIC,"field_146295_m","I",null,null).visitEnd();
-        for(MethodNode m:c.methods) if(m.name.matches("(ct[$])?(positionChestSlot|intersectsChest|configureChestWidgets)|ct[$]create|score|ceilDiv|fitsVertically")){
+        for(MethodNode m:c.methods) if(m.name.matches("(ct[$])?(positionChestSlot|intersectsChest|configureChestWidgets)|selectChestLayout|ct[$]selectChestLayout|createRectangularLayout|createLShapedLayout|selectBetterCompleteLayout|selectBetterScrollingLayout|ct[$]create|score|ceilDiv|fitsVertically")){
             m.access=ACC_PUBLIC|(m.access&ACC_STATIC);
             m.accept(w);
         }
@@ -120,7 +122,9 @@ public class VerifyStation extends ClassLoader {
         for(String s:new String[]{"hasChest","getHeaderHeight"}){
             boolean yes=s.equals("hasChest");
             MethodVisitor m=w.visitMethod(ACC_PUBLIC,s,yes?"()Z":"()I",null,null);
-            m.visitCode(); m.visitInsn(yes?ICONST_1:ICONST_0); m.visitInsn(IRETURN); m.visitMaxs(0,0); m.visitEnd();
+            m.visitCode(); if(yes) m.visitInsn(ICONST_1);
+            else { m.visitVarInsn(ALOAD,0); m.visitFieldInsn(GETFIELD,c.name,"header","I"); }
+            m.visitInsn(IRETURN); m.visitMaxs(0,0); m.visitEnd();
         }
         w.visitEnd();
         Class<?> layout=load(read(GUI+"$ChestLayout")), gui=load(w.toByteArray());
@@ -133,6 +137,97 @@ public class VerifyStation extends ClassLoader {
             Method create=gui.getMethod("ct$create",Panel.class,int.class);
             GuiElementScalable el=new GuiElementScalable(0,0,12,18,64,64);
             gui.getField("slider").set(g,new GuiSliderWidget(el,el,el,el,el,el));
+            gui.getField("MIN_BOOKMARK_COLUMNS").set(null,4);
+            gui.getField("logic").set(g,new tconstruct.tools.logic.CraftingStationLogic());
+            Method select=gui.getMethod("ct$selectChestLayout");
+            Field panel=gui.getField("ct$panel");
+            gui.getField("header").set(g,12);
+            if (!renumber) PreviewData.export(gui, layout, g, select, panel);
+            gui.getField("field_146294_l").set(g,732);
+            gui.getField("field_146295_m").set(g,412);
+            gui.getField("craftingLeft").set(g,278);
+            gui.getField("header").set(g,10);
+            for (Layout mode : new Layout[]{Layout.SYMMETRIC,Layout.MIRROR,Layout.ORIGINAL,Layout.ADAPTIVE}) {
+                Layout.current=mode;
+                java.util.Properties settings=new java.util.Properties();
+                settings.setProperty("storageLayout",mode.name());
+                check(Layout.read(settings)==mode);
+                check((Layout.storageButtons(g)==g)==(mode==Layout.ORIGINAL));
+                for (int count : new int[]{27,72,81,108,200,512}) {
+                    gui.getField("chestSlotCount").set(g,count);
+                    Object selected=select.invoke(g);
+                    gui.getField("chestLayout").set(g,selected);
+                    int shift=gui.getField("ct$mirror").getInt(g);
+                    check((shift>=0)==(mode==Layout.MIRROR));
+                    if (mode==Layout.SYMMETRIC) check((panel.get(g)!=null)==(count>60));
+                    if (mode==Layout.ORIGINAL) check(panel.get(g)==null);
+                    if (mode!=Layout.MIRROR) continue;
+                    gui.getMethod("ct$configureChestWidgets").invoke(g);
+                    int left=gui.getField("chestLeft").getInt(g);
+                    check(left+shift==454);
+                    Field fixed=layout.getDeclaredField("topCapacity"), visible=layout.getDeclaredField("visibleCapacity");
+                    fixed.setAccessible(true);
+                    visible.setAccessible(true);
+                    int prefix=fixed.getInt(selected);
+                    if (count==108) check(prefix>0 && shift>0);
+                    if (count==512) check(((GuiSliderWidget)gui.getField("slider").get(g)).xPos>454);
+                    gui.getField("firstSlotId").set(g,count==512?prefix:0);
+                    ChestSlot slot=new ChestSlot();
+                    for(int i=0;i<Math.min(count,visible.getInt(selected));i++) {
+                        slot.index=i;
+                        pos.invoke(g,slot,left+7,17);
+                        if (i>=prefix) check(slot.field_75223_e>=462);
+                        check((boolean)hit.invoke(g,new Rectangle(slot.field_75223_e,slot.field_75221_f,16,16)));
+                    }
+                }
+            }
+            gui.getField("firstSlotId").set(g,0);
+            System.out.println("Layout switching, mirror slots and button handling passed");
+            // Run the real TConstruct selector, alternating large and small chests
+            // on the same GUI to catch stale panels after a resize or chest change.
+            for(int title:new int[]{0,10,12})
+            for(int[] sample:new int[][]{
+                    {732,412,72,0},{732,458,72,0},{732,386,200,1},{732,386,81,0},{732,458,81,0},{732,386,108,0},{732,386,150,title==0?0:1},
+                    {854,500,150,0},{854,500,400,1},{854,500,81,0},
+                    {640,360,200,1},{640,360,81,0},{1280,720,200,0},
+                    {732,386,512,1},{732,386,54,0},{450,300,400,0}}) {
+                gui.getField("header").set(g,title);
+                gui.getField("field_146294_l").set(g,sample[0]);
+                gui.getField("field_146295_m").set(g,sample[1]);
+                gui.getField("chestSlotCount").set(g,sample[2]);
+                Object selected=select.invoke(g);
+                check((panel.get(g)!=null)==(sample[3]==1));
+                if(sample[2]==81 || sample[2]==72) {
+                    int top=sample[2]==72?14:13, side=sample[2]==72?4:5, fixed=2*top;
+                    gui.getField("chestLayout").set(g,selected);
+                    ChestSlot slot=new ChestSlot();
+                    for(int i=0;i<sample[2];i++){
+                        slot.index=i;
+                        pos.invoke(g,slot,7,7);
+                        check(slot.field_75223_e==8+18*(i<fixed?i%top:(i-fixed)%side));
+                        check(slot.field_75221_f==8+18*(i<fixed?i/top:2+(i-fixed)/side));
+                    }
+                    for(String name:new String[]{"topColumns","topCapacity","columns","visibleRows","visibleCapacity"}) {
+                        Field f=layout.getDeclaredField(name);
+                        f.setAccessible(true);
+                        check(f.getInt(selected)==(name.equals("topColumns")?top:name.equals("topCapacity")?fixed:
+                                name.equals("columns")?side:name.equals("visibleRows")?11:sample[2]));
+                    }
+                } else if(panel.get(g)==null) {
+                    Object original=gui.getMethod("selectChestLayout").invoke(g);
+                    for(Field f:layout.getDeclaredFields()) {
+                        f.setAccessible(true);
+                        check(f.get(original).equals(f.get(selected)));
+                    }
+                }
+            }
+            gui.getField("field_146294_l").set(g,732);
+            gui.getField("field_146295_m").set(g,386);
+            gui.getField("MIN_BOOKMARK_COLUMNS").set(null,9);
+            select.invoke(g);
+            check(panel.get(g)==null);
+            gui.getField("MIN_BOOKMARK_COLUMNS").set(null,4);
+            gui.getField("header").set(g,0);
             for(int total:new int[]{54,61,100,150,200,223,224,225,259,260,261,300,332,333,512,400}){
                 boolean triple=total==400;
                 int center=triple?427:366, height=triple?500:386;

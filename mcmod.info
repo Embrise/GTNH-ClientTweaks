@@ -2,10 +2,10 @@
   {
     "modid": "gtnhclienttweaks",
     "name": "GTNH-ClientTweaks",
-    "version": "0.0.2",
+    "version": "0.1.0-dev1",
     "license": "MIT",
     "mcversion": "1.7.10",
-    "description": "GTNH 2.9.0 客户端界面调整。支持 3.5× 缩放和适配各缩放档位的合成站倒 U 形储物布局。",
+    "description": "GTNH 2.9.0 客户端界面调整。支持 3.5× 缩放和四种可切换的合成站储物布局。",
     "authorList": ["GTNH-ClientTweaks contributors"]
   }
 ]

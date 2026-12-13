@@ -5,6 +5,7 @@ import java.nio.file.*;
 import java.util.Properties;
 
 public final class Scale {
+    private static final int MIN_WIDTH = 1120, MIN_HEIGHT = 840;
     private static volatile int extra = read();
 
     private static int read() {
@@ -60,27 +61,28 @@ public final class Scale {
         return (position - 1) + "x";
     }
 
+    private static boolean fits(int width, int height) {
+        return width >= MIN_WIDTH && height >= MIN_HEIGHT;
+    }
+
     public static int maximum(int base, int width, int height) {
         if (base >= 4) return base + 1;
-        return width >= 1120 && height >= 840 ? 4 : 3;
+        return fits(width, height) ? 4 : 3;
     }
 
     // Store the actual divisor per ScaledResolution in quarter units.
     public static int quarters(double vanilla, int setting, int width, int height) {
         int q = (int)vanilla * 4;
         if (vanilla != 3 || setting != 3) return q;
-        return extra == 1 && width >= 1120 && height >= 840 ? 14 : q;
+        return extra == 1 && fits(width, height) ? GuiPixels.HALF_STEP : q;
     }
 
     // Keep edge samples inside each atlas tile when a texel boundary falls on a pixel centre.
     public static float inset(float uv, float direction) {
         if (extra == 0) return uv;
         net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.func_71410_x();
-        if (mc == null || mc.field_71474_y == null || mc.field_71474_y.field_74335_Z != 3
-                || mc.field_71443_c < 1120 || mc.field_71440_d < 840) return uv;
+        if (mc == null || mc.field_71474_y == null || quarters(3, mc.field_71474_y.field_74335_Z,
+                mc.field_71443_c, mc.field_71440_d) != GuiPixels.HALF_STEP) return uv;
         return uv + direction * (0.04f/256f);
     }
-
-    public static int pixels(int coord, int q) { return Math.round(coord * (q / 4f)); }
-    public static float factor(int q) { return q / 4f; }
 }
