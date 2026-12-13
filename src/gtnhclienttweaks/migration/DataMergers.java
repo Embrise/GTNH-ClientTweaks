@@ -1,5 +1,7 @@
-package gtnhclienttweaks;
+package gtnhclienttweaks.migration;
 
+import gtnhclienttweaks.codec.MiniJson;
+import gtnhclienttweaks.codec.NbtIo;
 import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;

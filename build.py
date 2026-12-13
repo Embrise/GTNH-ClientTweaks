@@ -37,7 +37,7 @@ cp = os.pathsep.join(map(str, reversed(deps)))
 
 def compile_sources(folder, dest, path, *extra):
     subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-proc:none", "-encoding", "UTF-8",
-                    "-cp", path, "-d", dest, *sorted((root/folder).glob("*.java")), *extra], check=True)
+                    "-cp", path, "-d", dest, *sorted((root/folder).rglob("*.java")), *extra], check=True)
 
 def pack_mods(prefixes):
     if pack.is_dir():
@@ -60,8 +60,8 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
     cp += os.pathsep + str(tc)
     classes = work / "classes"
     generated = work / "BuildVersion.java"
-    generated.write_text('package gtnhclienttweaks; final class BuildVersion { '
-                         f'static final String VALUE = "{version}"; }}\n', encoding="utf-8")
+    generated.write_text('package gtnhclienttweaks; public final class BuildVersion { '
+                         f'public static final String VALUE = "{version}"; }}\n', encoding="utf-8")
     compile_sources("src", classes, os.pathsep.join((str(srg),str(srg.with_name("recompiled_minecraft-1.7.10.jar")),cp)), generated)
     compile_sources("template", work/"template", os.pathsep.join((cp,str(classes),str(srg))))
     jar = work / out.name

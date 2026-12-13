@@ -1,0 +1,270 @@
+package gtnhclienttweaks.migration;
+
+import gtnhclienttweaks.codec.MiniJson;
+import java.io.ByteArrayOutputStream;
+import java.io.Closeable;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.Enumeration;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Locale;
+import java.util.Map;
+import java.util.Set;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipFile;
+
+/**
+ * Unified read abstraction over a launcher .minecraft directory or exported migration .zip archive.
+ */
+public interface DataSource extends Closeable {
+    String displayName();
+    String subtitle();
+    boolean exists(String relPath);
+    List<String> listChildren(String relDir);
+    List<String> listFilesRecursive(String relDir);
+    byte[] readFile(String relPath) throws IOException;
+
+    final class DirDataSource implements DataSource {
+        public final Path root;
+        private final String name;
+        private final String sub;
+
+        public DirDataSource(Path mcDir, String displayName, String subtitle) {
+            this.root = mcDir.toAbsolutePath().normalize();
+            this.name = displayName;
+            this.sub = subtitle;
+        }
+
+        public String displayName() { return name; }
+        public String subtitle() { return sub; }
+
+        private Path resolveSafe(String relPath) {
+            String clean = normalizeRel(relPath);
+            Path resolved = clean.isEmpty() ? root : root.resolve(clean).normalize();
+            if (!resolved.startsWith(root)) {
+                throw new IllegalArgumentException("Path escapes source root: " + relPath);
+            }
+            return resolved;
+        }
+
+        public boolean exists(String relPath) {
+            return Files.exists(resolveSafe(relPath));
+        }
+
+        public List<String> listChildren(String relDir) {
+            Path dir = resolveSafe(relDir);
+            if (!Files.isDirectory(dir)) return Collections.emptyList();
+            List<String> out = new ArrayList<>();
+            try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir)) {
+                for (Path p : ds) out.add(p.getFileName().toString());
+            } catch (IOException ignored) {
+            }
+            Collections.sort(out);
+            return out;
+        }
+
+        public List<String> listFilesRecursive(String relDir) {
+            Path dir = resolveSafe(relDir);
+            if (!Files.isDirectory(dir)) return Collections.emptyList();
+            final List<String> out = new ArrayList<>();
+            try {
+                Files.walk(dir).forEach(p -> {
+                    if (Files.isRegularFile(p)) {
+                        out.add(root.relativize(p).toString().replace('\\', '/'));
+                    }
+                });
+            } catch (IOException ignored) {
+            }
+            Collections.sort(out);
+            return out;
+        }
+
+        public byte[] readFile(String relPath) throws IOException {
+            return Files.readAllBytes(resolveSafe(relPath));
+        }
+
+        public void close() {}
+    }
+
+    final class ZipDataSource implements DataSource {
+        public final Path zipPath;
+        private final ZipFile zip;
+        private final Map<String, ZipEntry> entries = new LinkedHashMap<>();
+        private String name;
+        private String sub;
+
+        public ZipDataSource(Path zipPath) throws IOException {
+            this.zipPath = zipPath.toAbsolutePath().normalize();
+            this.zip = new ZipFile(this.zipPath.toFile(), StandardCharsets.UTF_8);
+            this.name = this.zipPath.getFileName().toString();
+            this.sub = this.zipPath.toString();
+
+            Enumeration<? extends ZipEntry> en = zip.entries();
+            while (en.hasMoreElements()) {
+                ZipEntry e = en.nextElement();
+                String normalized = validateZipPath(e.getName());
+                if (!e.isDirectory() && !normalized.isEmpty()) {
+                    entries.put(normalized, e);
+                }
+            }
+            ZipEntry manifest = entries.get(MigrationEngine.MANIFEST_ENTRY);
+            if (manifest != null) {
+                try {
+                    String text = new String(readEntry(manifest), StandardCharsets.UTF_8);
+                    Map<String, Object> obj = MiniJson.asObject(MiniJson.parse(text));
+                    if (obj != null) {
+                        String src = MiniJson.asString(obj.get("sourceInstance"), null);
+                        String at = MiniJson.asString(obj.get("exportedAt"), null);
+                        if (src != null && !src.isEmpty()) {
+                            this.name = src + " (" + this.zipPath.getFileName() + ")";
+                        }
+                        if (at != null && !at.isEmpty()) {
+                            this.sub = "导出时间: " + at;
+                        }
+                    }
+                } catch (RuntimeException ignored) {
+                }
+            }
+        }
+
+        public String displayName() { return name; }
+        public String subtitle() { return sub; }
+
+        public boolean exists(String relPath) {
+            String p = normalizeRel(relPath);
+            if (entries.containsKey(p)) return true;
+            String prefix = p + "/";
+            for (String k : entries.keySet()) {
+                if (k.startsWith(prefix)) return true;
+            }
+            return false;
+        }
+
+        public List<String> listChildren(String relDir) {
+            String prefix = normalizeRel(relDir);
+            if (!prefix.isEmpty()) prefix += "/";
+            Set<String> children = new LinkedHashSet<>();
+            for (String k : entries.keySet()) {
+                if (k.startsWith(prefix)) {
+                    String rest = k.substring(prefix.length());
+                    int slash = rest.indexOf('/');
+                    children.add(slash >= 0 ? rest.substring(0, slash) : rest);
+                }
+            }
+            List<String> out = new ArrayList<>(children);
+            Collections.sort(out);
+            return out;
+        }
+
+        public List<String> listFilesRecursive(String relDir) {
+            String prefix = normalizeRel(relDir);
+            if (!prefix.isEmpty()) prefix += "/";
+            List<String> out = new ArrayList<>();
+            for (String k : entries.keySet()) {
+                if (k.startsWith(prefix)) out.add(k);
+            }
+            Collections.sort(out);
+            return out;
+        }
+
+        public byte[] readFile(String relPath) throws IOException {
+            ZipEntry e = entries.get(normalizeRel(relPath));
+            if (e == null) throw new IOException("Missing zip entry: " + relPath);
+            return readEntry(e);
+        }
+
+        private byte[] readEntry(ZipEntry e) throws IOException {
+            try (InputStream in = zip.getInputStream(e)) {
+                ByteArrayOutputStream out = new ByteArrayOutputStream();
+                byte[] buf = new byte[8192];
+                int n;
+                while ((n = in.read(buf)) >= 0) out.write(buf, 0, n);
+                return out.toByteArray();
+            }
+        }
+
+        public void close() throws IOException {
+            zip.close();
+        }
+    }
+
+    static String validateZipPath(String rawName) throws IOException {
+        if (rawName == null) throw new IOException("Null zip entry name");
+        String s = rawName.replace('\\', '/');
+        if (s.startsWith("/") || (s.length() >= 2 && s.charAt(1) == ':')) {
+            throw new IOException("Unsafe absolute zip entry: " + rawName);
+        }
+        String[] parts = s.split("/");
+        List<String> clean = new ArrayList<>();
+        for (String part : parts) {
+            if (part.isEmpty() || ".".equals(part)) continue;
+            if ("..".equals(part)) throw new IOException("Unsafe zip path traversal: " + rawName);
+            clean.add(part);
+        }
+        return String.join("/", clean);
+    }
+
+    static DataSource open(Path rawInput) throws IOException {
+        Path resolved = resolveSourcePath(rawInput);
+        if (Files.isRegularFile(resolved) && resolved.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".zip")) {
+            return new ZipDataSource(resolved);
+        }
+        if (Files.isDirectory(resolved)) {
+            Path parent = resolved.getParent();
+            String label = readInstanceName(parent, resolved.getFileName().toString());
+            return new DirDataSource(resolved, label, resolved.toString());
+        }
+        throw new IOException("找不到有效的实例目录或 .zip 迁移包: " + rawInput);
+    }
+
+    static Path resolveSourcePath(Path rawInput) {
+        if (rawInput == null) throw new IllegalArgumentException("路径不能为空");
+        Path p = rawInput.toAbsolutePath().normalize();
+        if (Files.isRegularFile(p) || !Files.isDirectory(p) || hasMigratableMarker(p)) return p;
+        Path dotMc = p.resolve(".minecraft");
+        if (Files.isDirectory(dotMc)) return dotMc;
+        Path mc = p.resolve("minecraft");
+        if (Files.isDirectory(mc)) return mc;
+        return p;
+    }
+
+    static boolean hasMigratableMarker(Path dir) {
+        return Files.isDirectory(dir.resolve("visualprospecting"))
+            || Files.isDirectory(dir.resolve("journeymap/data"))
+            || Files.isDirectory(dir.resolve("TCNodeTracker"))
+            || Files.isDirectory(dir.resolve("saves/NEI/global"))
+            || Files.isRegularFile(dir.resolve("servers.dat"));
+    }
+
+    static String readInstanceName(Path instanceDir, String fallback) {
+        if (instanceDir == null) return fallback;
+        Path cfg = instanceDir.resolve("instance.cfg");
+        if (Files.isRegularFile(cfg)) {
+            try {
+                for (String line : Files.readAllLines(cfg, StandardCharsets.UTF_8)) {
+                    if (line.startsWith("name=")) {
+                        String v = line.substring(5).trim();
+                        if (!v.isEmpty()) return v;
+                    }
+                }
+            } catch (IOException ignored) {
+            }
+        }
+        return fallback;
+    }
+
+    static String normalizeRel(String relPath) {
+        String s = relPath == null ? "" : relPath.replace('\\', '/');
+        while (s.startsWith("/")) s = s.substring(1);
+        while (s.endsWith("/")) s = s.substring(0, s.length() - 1);
+        return s;
+    }
+}

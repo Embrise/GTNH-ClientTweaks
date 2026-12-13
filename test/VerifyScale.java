@@ -1,4 +1,4 @@
-import gtnhclienttweaks.*;
+import gtnhclienttweaks.scale.*;
 import org.objectweb.asm.*;
 import org.objectweb.asm.tree.*;
 import org.objectweb.asm.tree.analysis.*;
@@ -122,7 +122,7 @@ public class VerifyScale extends ClassLoader {
     static int calls(ClassNode c,String name) {
         int count=0;
         for(MethodNode m:c.methods) for(AbstractInsnNode n:m.instructions.toArray())
-            if(n instanceof MethodInsnNode && ((MethodInsnNode)n).owner.equals("gtnhclienttweaks/GuiPixels")
+            if(n instanceof MethodInsnNode && ((MethodInsnNode)n).owner.equals("gtnhclienttweaks/scale/GuiPixels")
                     && ((MethodInsnNode)n).name.equals(name)) count++;
         return count;
     }

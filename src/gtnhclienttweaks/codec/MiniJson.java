@@ -1,4 +1,4 @@
-package gtnhclienttweaks;
+package gtnhclienttweaks.codec;
 
 import java.util.ArrayList;
 import java.util.LinkedHashMap;

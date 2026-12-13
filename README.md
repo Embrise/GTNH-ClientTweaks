@@ -6,7 +6,7 @@
 
 这是面向 GT New Horizons 的非官方客户端模组，与 GTNH 团队、Mojang 和 Microsoft 无隶属关系。
 
-适用于 GTNH 2.9.0 正式版 Java 17–26 客户端，目标为 Angelica 2.2.43、TConstruct 1.14.123、BetterQuesting 3.8.92 和 BogoSorter 1.3.55。只安装一个 GTNH-ClientTweaks JAR 到客户端 mods 目录。
+适用于 GTNH 2.9.0–2.9.2 Java 17–26 客户端，目标为 Angelica 2.2.43–2.2.46、TConstruct 1.14.123–1.14.124、BetterQuesting 3.8.92–3.8.94 和 BogoSorter 1.3.55。只安装一个 GTNH-ClientTweaks JAR 到客户端 mods 目录。
 
 ## 安装与升级
 
@@ -45,6 +45,20 @@
 
 两种倒 U 形模式均跳过小库存（60 格以内）和空间不足的窗口。经典模式和带工具说明的工作台保留原布局。选择原版以外的布局时，合成站不显示关联库存的整理与设置按钮，玩家背包按钮和快捷键沿用 BogoSorter 行为。
 
+### 数据迁移
+
+在主菜单右上角点击「数据迁移」，或从模组配置页进入（仅限未进入世界或服务器时操作）。支持自动发现同级 PrismLauncher/MultiMC 实例与已导出的 `.zip` 迁移包，也支持手动输入实例、`.minecraft` 或压缩包路径：
+
+- **覆盖数据类型**：VisualProspecting 矿脉与地下流体（支持 v2/v3 `DIM*.dat` 无损合并）、JourneyMap 地图瓦片与路标（按 WorldID UUID 自动匹配改名后的服务器目录并透明叠合瓦片）、TCNodeTracker 灵气节点、NEI 全局书签与收藏（自动重编号冲突 `groupId`）、以及 `servers.dat` 服务器列表。
+- **自由勾选与零依赖**：导出与导入均可自由勾选具体条目；所有产物均为各模组原生路径与原生格式，迁移完成后卸载 `GTNH-ClientTweaks` 仍可正常使用。
+- **自动备份**：导入覆盖或合并目标已有文件前，会自动将原文件备份至 `<游戏目录>/gtnh-migration-backups/<时间戳>/`，并采用临时文件原子写入。
+
+### 检查更新
+
+启动进入主菜单时，模组会在后台异步检查 GitHub Pages 发布的 `update.json` 清单（可在配置中关闭 `checkUpdates`）。检测到兼容的新版本时，主菜单右上角与配置页会显示更新入口，点击即可查看更新摘要、流式下载并校验 SHA-256 与 `mcmod.info`。
+
+下载校验通过的包先暂存为 `mods/<文件名>.pending`，点击「退出并应用更新」或正常退出游戏时，会由临时目录提取的独立进程等待 Minecraft 退出释放文件锁后再替换旧 JAR（失败自动从 `.old` 回滚）。若中途异常退出，下次启动仍以旧版正常进入并可继续应用或自动清理过期暂存文件。
+
 设置保存在 config/GTNH-ClientTweaks.properties。
 
 | 键 | 作用 |
@@ -72,6 +86,22 @@
 
 ## 构建与检查
 
+### 代码结构
+
+```text
+src/gtnhclienttweaks/
+├── ClientTweaks.java, Plugin.java   # Forge @Mod 入口与 FML CorePlugin
+├── config/                          # ConfigStore：配置版本管理、迁移、容错与原子写盘
+├── codec/                           # NbtIo、MiniJson：无第三方依赖 NBT 与 JSON 编解码
+├── scale/                           # Scale、GuiPixels、ScalePatch、RenderPatch、ClipPatch
+├── station/                         # Layout、Panel、StationPatch
+├── migration/                       # MigrationItem、DataSource、DataMergers、MigrationEngine
+├── update/                          # UpdateApplier、UpdateVersion、UpdateManifest、UpdateManager
+└── ui/                              # DesktopActions、MenuHook、SettingsFactory 及各配置/工具界面
+```
+
+编译桩位于 `test/stubs/`，验证套件位于 `test/`，交互模板与预览位于 `template/` 和 `preview.html`。
+
 ### 缩放实现
 
 `Scale` 负责设置和倍率选择，`ScalePatch` 把实际倍率记录在每个 `ScaledResolution` 实例上，保留原有整数接口。`GuiPixels` 统一计算物理像素、投影边界和裁剪跨度。`RenderPatch` 处理世界加载、游戏界面和 Angelica HUD，`ClipPatch` 处理各模组的裁剪调用。
@@ -87,13 +117,13 @@
 | `GTNH_SERVER` | GTNH 2.9.0 服务端根目录，包含 Forge universal JAR 和 `libraries` 下的 LaunchWrapper 1.12 |
 | `GTNH_ASM` | 包含 ASM 9.9.1 各模块 JAR 的目录，例如启动器的 `libraries/org/ow2/asm`，会递归搜索 |
 | `GTNH_SRG_DIR` | RetroFuturaGradle 构建缓存中包含 `srg_merged_minecraft.jar` 和 `recompiled_minecraft-1.7.10.jar` 的目录 |
-| `GTNH_PACK` | GTNH 2.9.0 Java 17–26 客户端 ZIP 文件，需包含模组 JAR |
+| `GTNH_PACK` | GTNH 2.9.0–2.9.2 Java 17–26 客户端 ZIP 文件，或包含 `mods/` 的实例目录 |
 
-运行 `python build.py` 编译并执行检查。全部通过后同时生成 `build/GTNH-ClientTweaks-<版本号>.jar` 和离线交互预览 `build/GTNH-ClientTweaks-<版本号>-preview.html`。同一份 HTML 会写入 [docs/index.html](docs/index.html)，随源代码一起提交，由 GitHub Pages 从 main 的 /docs 发布。修改 [模板](preview.html) 或 Java 算法后重新构建。预览可切换容器、窗口、缩放和布局，显示加载画面输出尺寸。浏览器只模拟槽位和边线，不能验证 OpenGL 纹理采样。本地配置、`deps/` 和 `build/` 均由 Git 忽略。
+运行 `python build.py` 编译并执行检查。全部通过后生成 `build/GTNH-ClientTweaks-<版本号>.jar`、更新清单 `build/GTNH-ClientTweaks-<版本号>-update.json` 与离线交互预览 `build/GTNH-ClientTweaks-<版本号>-preview.html`。同一份预览 HTML 会写入 [docs/index.html](docs/index.html)，随源代码一起提交，由 GitHub Pages 从 main 的 /docs 发布；仅正式版构建会同步写出 `docs/update.json`。修改 [模板](preview.html) 或 Java 算法后重新构建。预览可切换容器、窗口、缩放和布局，显示加载画面输出尺寸。浏览器只模拟槽位和边线，不能验证 OpenGL 纹理采样。本地配置、`deps/` 和 `build/` 均由 Git 忽略。
 
 版本号由 `mcmod.info` 的 `version` 字段统一管理。开发版构建跳过日志版本匹配。正式版构建要求更新日志首条版本与构建版本一致。两种构建均生成 Forge 注解使用的版本常量、JAR 清单和文件名。
 
-template 中的声明只供编译。station.bin 提供布局方法，加载时注入匠魂的原界面，沿用原容器及物品交互。测试覆盖配置开关、缩放及持久化、裁剪、贴图坐标、按钮注册、面板创建、槽位和滚动。日志可搜索 [GTNH-ClientTweaks]，整合包升级前应重新核对目标版本。
+template 中的声明只供编译。station.bin 提供布局方法，加载时注入匠魂的原界面，沿用原容器及物品交互。测试包含 `VerifyPlugin`、`VerifyScale`、`VerifyStation`、`VerifyMigration` 与 `VerifyUpdater`，覆盖配置迁移、缩放及持久化、裁剪、贴图坐标、按钮注册、面板与滚动、各模组无损合并、本地更新与回滚替换等流程。日志可搜索 [GTNH-ClientTweaks]，整合包升级前应重新核对目标版本。
 
 ## 许可证
 

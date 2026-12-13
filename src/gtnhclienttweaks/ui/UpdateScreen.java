@@ -1,8 +1,8 @@
-package gtnhclienttweaks;
+package gtnhclienttweaks.ui;
 
-import java.awt.Desktop;
-import java.io.IOException;
-import java.net.URI;
+import gtnhclienttweaks.BuildVersion;
+import gtnhclienttweaks.update.UpdateManager;
+import gtnhclienttweaks.update.UpdateManifest;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -125,28 +125,9 @@ public final class UpdateScreen extends GuiScreen {
     }
 
     private void openReleasePage(String url) {
-        if (url == null || (!url.startsWith("https://") && !url.startsWith("http://"))) {
-            url = UpdateManager.FALLBACK_RELEASE_URL;
-        }
-        try {
-            if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
-                Desktop.getDesktop().browse(URI.create(url));
-                localFeedback = "已在浏览器中打开发布页";
-                return;
-            }
-        } catch (Exception ignored) {
-        }
-        try {
-            String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
-            if (os.contains("win")) {
-                new ProcessBuilder("rundll32", "url.dll,FileProtocolHandler", url).start();
-            } else {
-                new ProcessBuilder(os.contains("mac") ? "open" : "xdg-open", url).start();
-            }
-            localFeedback = "已在浏览器中打开发布页";
-        } catch (IOException e) {
-            localFeedback = "发布页地址: " + url;
-        }
+        String target = (url == null || (!url.startsWith("https://") && !url.startsWith("http://")))
+            ? UpdateManifest.FALLBACK_RELEASE_URL : url;
+        localFeedback = DesktopActions.openUrl(target) ? "已在浏览器中打开发布页" : "发布页地址: " + target;
     }
 
     protected void func_73869_a(char key, int code) {
@@ -172,7 +153,7 @@ public final class UpdateScreen extends GuiScreen {
         y += 12;
 
         UpdateManager.State st = UpdateManager.getState();
-        UpdateManager.UpdateManifest m = UpdateManager.getLatestManifest();
+        UpdateManifest m = UpdateManager.getLatestManifest();
 
         String statusLine = stateLabel(st);
         int statusColor = stateColor(st);

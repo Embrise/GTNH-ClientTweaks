@@ -1,5 +1,6 @@
-package gtnhclienttweaks;
+package gtnhclienttweaks.config;
 
+import gtnhclienttweaks.station.Layout;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
@@ -14,8 +15,8 @@ import java.util.Properties;
  * and forward-version preservation.
  */
 public final class ConfigStore {
-    static final Path PATH = Paths.get("config", "GTNH-ClientTweaks.properties");
-    static final int CURRENT_VERSION = 1;
+    public static final Path PATH = Paths.get("config", "GTNH-ClientTweaks.properties");
+    public static final int CURRENT_VERSION = 1;
 
     private static final String KEY_VERSION = "configVersion";
     private static final String KEY_FRACTIONAL_SCALE = "fractionalGuiScale";
@@ -84,7 +85,7 @@ public final class ConfigStore {
         }
     }
 
-    static boolean readBoolean(Properties p, String key, boolean fallback) {
+    public static boolean readBoolean(Properties p, String key, boolean fallback) {
         String raw = p.getProperty(key);
         if (raw == null) return fallback;
         String trimmed = raw.trim();
@@ -93,7 +94,7 @@ public final class ConfigStore {
         return fallback;
     }
 
-    static String normalizeScale(String raw) {
+    public static String normalizeScale(String raw) {
         if (raw != null) {
             try {
                 double val = Double.parseDouble(raw.trim());
@@ -105,11 +106,11 @@ public final class ConfigStore {
         return "3.0";
     }
 
-    static boolean checkUpdatesEnabled(Properties p) {
+    public static boolean checkUpdatesEnabled(Properties p) {
         return readBoolean(p, KEY_CHECK_UPDATES, true);
     }
 
-    static void setCheckUpdates(Properties p, boolean enabled) {
+    public static void setCheckUpdates(Properties p, boolean enabled) {
         p.setProperty(KEY_CHECK_UPDATES, Boolean.toString(enabled));
     }
 

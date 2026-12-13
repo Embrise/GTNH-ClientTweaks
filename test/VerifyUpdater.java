@@ -1,10 +1,13 @@
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
+import gtnhclienttweaks.update.UpdateApplier;
+import gtnhclienttweaks.update.UpdateManager;
+import gtnhclienttweaks.update.UpdateManifest;
+import gtnhclienttweaks.update.UpdateVersion;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.lang.reflect.Method;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -33,17 +36,11 @@ public class VerifyUpdater {
     }
 
     private static void testVersionAndCompat() throws Exception {
-        Class<?> um = Class.forName("gtnhclienttweaks.UpdateManager");
-        Method cmp = um.getMethod("compareVersion", String.class, String.class);
-        check(((Integer) cmp.invoke(null, "0.1.0", "0.2.0-dev1")).intValue() < 0, "0.1.0 < 0.2.0-dev1");
-        check(((Integer) cmp.invoke(null, "0.2.0-dev1", "0.2.0-dev2")).intValue() < 0, "dev1 < dev2");
-        check(((Integer) cmp.invoke(null, "0.2.0-dev2", "0.2.0")).intValue() < 0, "dev2 < release");
-        check(((Integer) cmp.invoke(null, "0.2.0", "0.2.1")).intValue() < 0, "0.2.0 < 0.2.1");
-        check(((Integer) cmp.invoke(null, "0.2.0", "0.2.0")).intValue() == 0, "0.2.0 == 0.2.0");
-
-        Method parse = um.getDeclaredMethod("parseManifest", String.class);
-        parse.setAccessible(true);
-        Method compat = um.getMethod("checkCompatibility", Class.forName("gtnhclienttweaks.UpdateManager$UpdateManifest"), Map.class);
+        check(UpdateVersion.compareVersion("0.1.0", "0.2.0-dev1") < 0, "0.1.0 < 0.2.0-dev1");
+        check(UpdateVersion.compareVersion("0.2.0-dev1", "0.2.0-dev2") < 0, "dev1 < dev2");
+        check(UpdateVersion.compareVersion("0.2.0-dev2", "0.2.0") < 0, "dev2 < release");
+        check(UpdateVersion.compareVersion("0.2.0", "0.2.1") < 0, "0.2.0 < 0.2.1");
+        check(UpdateVersion.compareVersion("0.2.0", "0.2.0") == 0, "0.2.0 == 0.2.0");
 
         String json = "{"
             + "\"version\":\"0.2.0\","
@@ -54,22 +51,22 @@ public class VerifyUpdater {
             + "  \"TConstruct\":{\"min\":\"1.14.123\",\"max\":\"1.14.124\"},"
             + "  \"angelica\":{\"min\":\"2.2.43\",\"max\":\"2.2.46\"}"
             + "}}";
-        Object manifest = parse.invoke(null, json);
+        UpdateManifest manifest = UpdateManifest.parse(json);
 
         Map<String, String> ok290 = new LinkedHashMap<>();
         ok290.put("TConstruct", "1.14.123-GTNH");
         ok290.put("angelica", "2.2.43");
-        check(compat.invoke(null, manifest, ok290) == null, "2.9.0 should be compatible");
+        check(manifest.checkCompatibility(ok290) == null, "2.9.0 should be compatible");
 
         Map<String, String> ok292 = new LinkedHashMap<>();
         ok292.put("tconstruct", "1.14.124-GTNH");
         ok292.put("Angelica", "2.2.46");
-        check(compat.invoke(null, manifest, ok292) == null, "2.9.2 should be compatible (case-insensitive modid)");
+        check(manifest.checkCompatibility(ok292) == null, "2.9.2 should be compatible (case-insensitive modid)");
 
         Map<String, String> old284 = new LinkedHashMap<>();
         old284.put("TConstruct", "1.13.57-GTNH");
         old284.put("angelica", "2.2.43");
-        check(compat.invoke(null, manifest, old284) != null, "2.8.4 must be flagged incompatible");
+        check(manifest.checkCompatibility(old284) != null, "2.8.4 must be flagged incompatible");
     }
 
     private static void testCheck404AndEndToEndDownload() throws Exception {
@@ -106,34 +103,22 @@ public class VerifyUpdater {
 
             Path modsDir = tmp.resolve("mods");
             Files.createDirectories(modsDir);
-            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-0.2.0-dev2.jar");
-            Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "0.2.0-dev2"));
+            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-0.2.0-dev3.jar");
+            Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "0.2.0-dev3"));
 
-            Class<?> um = Class.forName("gtnhclienttweaks.UpdateManager");
-            Method init = um.getDeclaredMethod("initializeOnStartup", Path.class, Path.class, String.class, Map.class);
-            init.setAccessible(true);
-            Method checkSync = um.getDeclaredMethod("checkSync", String.class, String.class, Map.class, boolean.class);
-            checkSync.setAccessible(true);
-            Method downloadSync = um.getDeclaredMethod("downloadSync", Class.forName("gtnhclienttweaks.UpdateManager$UpdateManifest"), Path.class, Path.class);
-            downloadSync.setAccessible(true);
-            Method getState = um.getMethod("getState");
-            Method getDetail = um.getMethod("getStatusDetail");
-            Method getManifest = um.getMethod("getLatestManifest");
+            UpdateManager.initializeOnStartup(modsDir, oldJar, "0.2.0-dev3", null);
+            UpdateManager.checkSync("http://127.0.0.1:" + port + "/missing.json", "0.2.0-dev3", null, false);
+            check(UpdateManager.getState() == UpdateManager.State.NO_MANIFEST, "Expected NO_MANIFEST on 404");
+            check("".equals(UpdateManager.getStatusDetail()), "Auto 404 check must stay silent");
 
-            init.invoke(null, modsDir, oldJar, "0.2.0-dev2", null);
-            checkSync.invoke(null, "http://127.0.0.1:" + port + "/missing.json", "0.2.0-dev2", null, Boolean.FALSE);
-            check("NO_MANIFEST".equals(getState.invoke(null).toString()), "Expected NO_MANIFEST on 404");
-            check("".equals(getDetail.invoke(null)), "Auto 404 check must stay silent");
+            UpdateManager.checkSync("http://127.0.0.1:" + port + "/update.json", "0.2.0-dev3", null, true);
+            check(UpdateManager.getState() == UpdateManager.State.UPDATE_AVAILABLE, "Expected UPDATE_AVAILABLE");
 
-            checkSync.invoke(null, "http://127.0.0.1:" + port + "/update.json", "0.2.0-dev2", null, Boolean.TRUE);
-            check("UPDATE_AVAILABLE".equals(getState.invoke(null).toString()), "Expected UPDATE_AVAILABLE");
-
-            Object manifest = getManifest.invoke(null);
-            downloadSync.invoke(null, manifest, modsDir, oldJar);
-            check("READY_TO_APPLY".equals(getState.invoke(null).toString()), "Expected READY_TO_APPLY after download");
+            UpdateManager.downloadSync(UpdateManager.getLatestManifest(), modsDir, oldJar);
+            check(UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY, "Expected READY_TO_APPLY after download");
             check(Files.isRegularFile(modsDir.resolve("GTNH-ClientTweaks-0.2.0.jar.pending")), "Pending jar missing");
-            check(Files.isRegularFile(modsDir.resolve(".gtnh-clienttweaks-pending.properties")), "Sidecar missing");
-            check(!Files.exists(modsDir.resolve(".gtnh-clienttweaks-update.tmp")), "Temp download file must be gone");
+            check(Files.isRegularFile(modsDir.resolve(UpdateManager.SIDECAR_NAME)), "Sidecar missing");
+            check(!Files.exists(modsDir.resolve(UpdateManager.TMP_NAME)), "Temp download file must be gone");
         } finally {
             server.stop(0);
             deleteTree(tmp);
@@ -153,32 +138,24 @@ public class VerifyUpdater {
 
             Path modsDir = tmp.resolve("mods");
             Files.createDirectories(modsDir);
-            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-0.2.0-dev2.jar");
-            Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "0.2.0-dev2"));
+            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-0.2.0-dev3.jar");
+            Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "0.2.0-dev3"));
 
-            Class<?> um = Class.forName("gtnhclienttweaks.UpdateManager");
-            Method parse = um.getDeclaredMethod("parseManifest", String.class);
-            parse.setAccessible(true);
-            Method downloadSync = um.getDeclaredMethod("downloadSync", Class.forName("gtnhclienttweaks.UpdateManager$UpdateManifest"), Path.class, Path.class);
-            downloadSync.setAccessible(true);
-
-            // 1. Wrong SHA-256
             String badShaJson = "{\"version\":\"0.2.0\",\"downloadUrl\":\"http://127.0.0.1:" + port + "/evil.jar\",\"fileName\":\"GTNH-ClientTweaks-0.2.0.jar\",\"sha256\":\"" + repeatChar('f', 64) + "\"}";
             boolean rejectedSha = false;
             try {
-                downloadSync.invoke(null, parse.invoke(null, badShaJson), modsDir, oldJar);
-            } catch (Exception expected) {
+                UpdateManager.downloadSync(UpdateManifest.parse(badShaJson), modsDir, oldJar);
+            } catch (IOException expected) {
                 rejectedSha = true;
             }
             check(rejectedSha, "Wrong SHA-256 must fail");
-            check(!Files.exists(modsDir.resolve(".gtnh-clienttweaks-update.tmp")), "Tmp file must be deleted on SHA failure");
+            check(!Files.exists(modsDir.resolve(UpdateManager.TMP_NAME)), "Tmp file must be deleted on SHA failure");
 
-            // 2. Wrong modid even with matching SHA-256
             String wrongModJson = "{\"version\":\"0.2.0\",\"downloadUrl\":\"http://127.0.0.1:" + port + "/evil.jar\",\"fileName\":\"GTNH-ClientTweaks-0.2.0.jar\",\"sha256\":\"" + evilSha + "\"}";
             boolean rejectedModid = false;
             try {
-                downloadSync.invoke(null, parse.invoke(null, wrongModJson), modsDir, oldJar);
-            } catch (Exception expected) {
+                UpdateManager.downloadSync(UpdateManifest.parse(wrongModJson), modsDir, oldJar);
+            } catch (IOException expected) {
                 rejectedModid = true;
             }
             check(rejectedModid, "Foreign modid JAR must fail verification");
@@ -194,34 +171,27 @@ public class VerifyUpdater {
         try {
             Path modsDir = tmp.resolve("mods");
             Files.createDirectories(modsDir);
-            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-0.2.0-dev2.jar");
-            Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "0.2.0-dev2"));
+            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-0.2.0-dev3.jar");
+            Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "0.2.0-dev3"));
             byte[] validNew = buildDummyModJar("gtnhclienttweaks", "0.2.0");
             String newSha = sha256(validNew);
 
-            Path staleTmp = modsDir.resolve(".gtnh-clienttweaks-update.tmp");
+            Path staleTmp = modsDir.resolve(UpdateManager.TMP_NAME);
             Path staleOld = modsDir.resolve("GTNH-ClientTweaks-0.1.0.jar.old");
             Path pending = modsDir.resolve("GTNH-ClientTweaks-0.2.0.jar.pending");
-            Path sidecar = modsDir.resolve(".gtnh-clienttweaks-pending.properties");
+            Path sidecar = modsDir.resolve(UpdateManager.SIDECAR_NAME);
             Files.write(staleTmp, new byte[]{1, 2, 3});
             Files.write(staleOld, new byte[]{4, 5, 6});
             Files.write(pending, validNew);
             Files.write(sidecar, ("version=0.2.0\nfileName=GTNH-ClientTweaks-0.2.0.jar\nsha256=" + newSha + "\n").getBytes(StandardCharsets.UTF_8));
 
-            Class<?> um = Class.forName("gtnhclienttweaks.UpdateManager");
-            Method init = um.getDeclaredMethod("initializeOnStartup", Path.class, Path.class, String.class, Map.class);
-            init.setAccessible(true);
-            Method getState = um.getMethod("getState");
-
-            // Case 1: still running old version -> recovers READY_TO_APPLY and cleans .tmp/.old
-            init.invoke(null, modsDir, oldJar, "0.2.0-dev2", null);
+            UpdateManager.initializeOnStartup(modsDir, oldJar, "0.2.0-dev3", null);
             check(!Files.exists(staleTmp), "Stale .tmp must be cleaned on startup");
             check(!Files.exists(staleOld), "Stale .old must be cleaned on startup");
-            check("READY_TO_APPLY".equals(getState.invoke(null).toString()), "Valid pending update must resume to READY_TO_APPLY");
+            check(UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY, "Valid pending update must resume to READY_TO_APPLY");
 
-            // Case 2: already running 0.2.0 -> cleans obsolete pending and sidecar
-            init.invoke(null, modsDir, modsDir.resolve("GTNH-ClientTweaks-0.2.0.jar"), "0.2.0", null);
-            check("IDLE".equals(getState.invoke(null).toString()), "Already upgraded version must return to IDLE");
+            UpdateManager.initializeOnStartup(modsDir, modsDir.resolve("GTNH-ClientTweaks-0.2.0.jar"), "0.2.0", null);
+            check(UpdateManager.getState() == UpdateManager.State.IDLE, "Already upgraded version must return to IDLE");
             check(!Files.exists(pending) && !Files.exists(sidecar), "Obsolete pending files must be cleaned");
         } finally {
             deleteTree(tmp);
@@ -231,11 +201,6 @@ public class VerifyUpdater {
     private static void testApplyNowAndRollback() throws Exception {
         Path tmp = Files.createTempDirectory("gtnh-upd-apply");
         try {
-            Class<?> applier = Class.forName("gtnhclienttweaks.UpdateApplier");
-            Method applyNow = applier.getDeclaredMethod("applyNow", Path.class, Path.class, Path.class, String.class, Path.class, long.class);
-            applyNow.setAccessible(true);
-
-            // 1. Happy path swap
             Path dir1 = tmp.resolve("ok");
             Files.createDirectories(dir1);
             Path old1 = dir1.resolve("old.jar");
@@ -248,24 +213,21 @@ public class VerifyUpdater {
             Files.write(pend1, newBytes);
             Files.write(sc1, new byte[]{1});
 
-            boolean ok1 = ((Boolean) applyNow.invoke(null, old1, pend1, new1, sha256(newBytes), sc1, 1000L)).booleanValue();
-            check(ok1, "applyNow should succeed");
+            check(UpdateApplier.applyNow(old1, pend1, new1, sha256(newBytes), sc1, 1000L), "applyNow should succeed");
             check(!Files.exists(old1) && !Files.exists(pend1) && !Files.exists(sc1) && !Files.exists(dir1.resolve("old.jar.old")),
                 "Old, pending, backup, and sidecar must all be cleaned after success");
             check(java.util.Arrays.equals(newBytes, Files.readAllBytes(new1)), "New jar contents mismatch");
 
-            // 2. Bad SHA aborts without touching oldJar
             Path dir2 = tmp.resolve("badsha");
             Files.createDirectories(dir2);
             Path old2 = dir2.resolve("old.jar");
             Path pend2 = dir2.resolve("new.jar.pending");
             Files.write(old2, oldBytes);
             Files.write(pend2, newBytes);
-            boolean ok2 = ((Boolean) applyNow.invoke(null, old2, pend2, dir2.resolve("new.jar"), repeatChar('0', 64), null, 1000L)).booleanValue();
-            check(!ok2, "applyNow must abort on SHA mismatch");
+            check(!UpdateApplier.applyNow(old2, pend2, dir2.resolve("new.jar"), repeatChar('0', 64), null, 1000L),
+                "applyNow must abort on SHA mismatch");
             check(java.util.Arrays.equals(oldBytes, Files.readAllBytes(old2)), "oldJar must remain intact on SHA mismatch");
 
-            // 3. Move failure rolls back old.jar.old -> old.jar
             Path dir3 = tmp.resolve("rollback");
             Files.createDirectories(dir3);
             Path old3 = dir3.resolve("old.jar");
@@ -275,8 +237,8 @@ public class VerifyUpdater {
             Files.write(blockedNewDir.resolve("blocker.txt"), new byte[]{9});
             Files.write(old3, oldBytes);
             Files.write(pend3, newBytes);
-            boolean ok3 = ((Boolean) applyNow.invoke(null, old3, pend3, blockedNewDir, sha256(newBytes), null, 1000L)).booleanValue();
-            check(!ok3, "applyNow must fail when destination is non-empty directory");
+            check(!UpdateApplier.applyNow(old3, pend3, blockedNewDir, sha256(newBytes), null, 1000L),
+                "applyNow must fail when destination is non-empty directory");
             check(Files.isRegularFile(old3) && java.util.Arrays.equals(oldBytes, Files.readAllBytes(old3)),
                 "oldJar must be rolled back on move failure");
             check(Files.isRegularFile(pend3), "pendingJar must still exist after rollback");
@@ -288,26 +250,23 @@ public class VerifyUpdater {
     private static void testSubprocessApplier() throws Exception {
         Path tmp = Files.createTempDirectory("gtnh-upd-subproc");
         try {
-            Class<?> um = Class.forName("gtnhclienttweaks.UpdateManager");
-            Method extract = um.getDeclaredMethod("extractApplierToTemp");
-            extract.setAccessible(true);
-            Path tempDir = (Path) extract.invoke(null);
+            Path tempDir = UpdateManager.extractApplierToTemp();
 
             Path modsDir = tmp.resolve("mods");
             Files.createDirectories(modsDir);
-            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-0.2.0-dev1.jar");
+            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-0.2.0-dev2.jar");
             Path pendingJar = modsDir.resolve("GTNH-ClientTweaks-0.2.0.jar.pending");
             Path newJar = modsDir.resolve("GTNH-ClientTweaks-0.2.0.jar");
-            Path sidecar = modsDir.resolve(".gtnh-clienttweaks-pending.properties");
+            Path sidecar = modsDir.resolve(UpdateManager.SIDECAR_NAME);
             byte[] newBytes = buildDummyModJar("gtnhclienttweaks", "0.2.0");
-            Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "0.2.0-dev1"));
+            Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "0.2.0-dev2"));
             Files.write(pendingJar, newBytes);
             Files.write(sidecar, new byte[]{1, 2});
 
             String javaBin = Paths.get(System.getProperty("java.home"), "bin",
                 System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") ? "java.exe" : "java").toString();
             Process p = new ProcessBuilder(
-                javaBin, "-cp", tempDir.toString(), "gtnhclienttweaks.UpdateApplier",
+                javaBin, "-cp", tempDir.toString(), "gtnhclienttweaks.update.UpdateApplier",
                 "-1", oldJar.toString(), pendingJar.toString(), newJar.toString(),
                 sha256(newBytes), sidecar.toString(), tempDir.toString()
             ).start();

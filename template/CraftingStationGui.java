@@ -1,7 +1,7 @@
 package tconstruct.tools.gui;
 
-import gtnhclienttweaks.Panel;
-import gtnhclienttweaks.Layout;
+import gtnhclienttweaks.station.Panel;
+import gtnhclienttweaks.station.Layout;
 import java.awt.Rectangle;
 import tconstruct.tools.logic.CraftingStationLogic;
 import tconstruct.util.config.PHConstruct;

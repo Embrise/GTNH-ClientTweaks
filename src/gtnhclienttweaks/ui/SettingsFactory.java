@@ -1,4 +1,4 @@
-package gtnhclienttweaks;
+package gtnhclienttweaks.ui;
 
 import cpw.mods.fml.client.IModGuiFactory;
 import net.minecraft.client.Minecraft;

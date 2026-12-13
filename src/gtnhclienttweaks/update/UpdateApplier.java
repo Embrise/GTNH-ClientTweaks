@@ -1,4 +1,4 @@
-package gtnhclienttweaks;
+package gtnhclienttweaks.update;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -37,7 +37,7 @@ public final class UpdateApplier {
         }
     }
 
-    static boolean applyNow(
+    public static boolean applyNow(
         Path oldJar,
         Path pendingJar,
         Path newJar,
@@ -161,9 +161,10 @@ public final class UpdateApplier {
     private static void cleanupTempDir(Path tempDir) {
         if (tempDir == null) return;
         try {
-            Path pkgDir = tempDir.resolve("gtnhclienttweaks");
-            Files.deleteIfExists(pkgDir.resolve("UpdateApplier.class"));
-            Files.deleteIfExists(pkgDir);
+            Path updateDir = tempDir.resolve("gtnhclienttweaks/update");
+            Files.deleteIfExists(updateDir.resolve("UpdateApplier.class"));
+            Files.deleteIfExists(updateDir);
+            Files.deleteIfExists(tempDir.resolve("gtnhclienttweaks"));
             Files.deleteIfExists(tempDir);
         } catch (IOException ignored) {
         }

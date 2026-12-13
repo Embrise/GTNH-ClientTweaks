@@ -1,4 +1,6 @@
+import gtnhclienttweaks.ClientTweaks;
 import gtnhclienttweaks.Plugin;
+import gtnhclienttweaks.station.Layout;
 import net.minecraft.launchwrapper.IClassTransformer;
 import java.util.*;
 import java.util.jar.*;
@@ -12,7 +14,7 @@ public class VerifyPlugin {
             if (!Plugin.class.getName().equals(entry)) throw new AssertionError(entry);
             if (!"true".equals(jar.getManifest().getMainAttributes().getValue("FMLCorePluginContainsFMLMod"))
                     || jar.getEntry("mcmod.info")==null) throw new AssertionError("Missing FML metadata");
-            cpw.mods.fml.common.Mod mod = gtnhclienttweaks.ClientTweaks.class.getAnnotation(cpw.mods.fml.common.Mod.class);
+            cpw.mods.fml.common.Mod mod = ClientTweaks.class.getAnnotation(cpw.mods.fml.common.Mod.class);
             if (mod == null || !mod.name().equals("GTNH-ClientTweaks")) throw new AssertionError("Missing @Mod");
         }
         List<String> expected = new ArrayList<>();
@@ -23,7 +25,7 @@ public class VerifyPlugin {
             IClassTransformer t = (IClassTransformer)Class.forName(name).getConstructor().newInstance();
             actual.add(t.getClass().getSimpleName());
         }
-        if ((gtnhclienttweaks.Layout.current == gtnhclienttweaks.Layout.ORIGINAL) != (args[0].charAt(1)=='0')) throw new AssertionError();
+        if ((Layout.current == Layout.ORIGINAL) != (args[0].charAt(1)=='0')) throw new AssertionError();
         if (!actual.equals(expected)) throw new AssertionError(actual);
     }
 }

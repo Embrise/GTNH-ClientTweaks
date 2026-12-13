@@ -1,4 +1,4 @@
-import gtnhclienttweaks.*;
+import gtnhclienttweaks.station.*;
 import tconstruct.tools.gui.*;
 import java.awt.Rectangle;
 import java.lang.reflect.*;

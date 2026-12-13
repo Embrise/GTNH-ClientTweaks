@@ -1,0 +1,111 @@
+package gtnhclienttweaks.update;
+
+import gtnhclienttweaks.codec.MiniJson;
+import java.io.IOException;
+import java.util.LinkedHashMap;
+import java.util.Locale;
+import java.util.Map;
+
+/**
+ * Update manifest model parsed from update.json with requiredMods compatibility checking.
+ */
+public final class UpdateManifest {
+    public static final String FALLBACK_RELEASE_URL = "https://github.com/Embrise/GTNH-ClientTweaks/releases/latest";
+
+    public final String version;
+    public final String releaseUrl;
+    public final String downloadUrl;
+    public final String fileName;
+    public final String sha256;
+    public final long size;
+    public final String gtnhRange;
+    public final String summary;
+    public final Map<String, String[]> requiredMods;
+
+    public UpdateManifest(
+        String version,
+        String releaseUrl,
+        String downloadUrl,
+        String fileName,
+        String sha256,
+        long size,
+        String gtnhRange,
+        String summary,
+        Map<String, String[]> requiredMods
+    ) {
+        this.version = version;
+        this.releaseUrl = releaseUrl;
+        this.downloadUrl = downloadUrl;
+        this.fileName = fileName;
+        this.sha256 = sha256;
+        this.size = size;
+        this.gtnhRange = gtnhRange;
+        this.summary = summary;
+        this.requiredMods = requiredMods;
+    }
+
+    public static UpdateManifest parse(String jsonText) throws IOException {
+        Object parsed;
+        try {
+            parsed = MiniJson.parse(jsonText);
+        } catch (RuntimeException e) {
+            throw new IOException("更新清单 JSON 解析失败", e);
+        }
+        Map<String, Object> root = MiniJson.asObject(parsed);
+        if (root == null) throw new IOException("更新清单根节点必须是对象");
+        String version = MiniJson.asString(root.get("version"), "").trim();
+        String releaseUrl = MiniJson.asString(root.get("releaseUrl"), FALLBACK_RELEASE_URL).trim();
+        String downloadUrl = MiniJson.asString(root.get("downloadUrl"), "").trim();
+        String fileName = MiniJson.asString(root.get("fileName"), "").trim();
+        String sha256 = MiniJson.asString(root.get("sha256"), "").trim();
+        long size = root.get("size") instanceof Number ? ((Number) root.get("size")).longValue() : 0L;
+        String gtnhRange = MiniJson.asString(root.get("gtnhRange"), "").trim();
+        String summary = MiniJson.asString(root.get("summary"), "").trim();
+        if (version.isEmpty() || downloadUrl.isEmpty() || fileName.isEmpty() || sha256.isEmpty()) {
+            throw new IOException("更新清单缺少必填字段");
+        }
+
+        Map<String, String[]> reqMods = new LinkedHashMap<>();
+        Map<String, Object> rawMods = MiniJson.asObject(root.get("requiredMods"));
+        if (rawMods != null) {
+            for (Map.Entry<String, Object> e : rawMods.entrySet()) {
+                Map<String, Object> bounds = MiniJson.asObject(e.getValue());
+                if (bounds == null) continue;
+                reqMods.put(e.getKey(), new String[]{
+                    MiniJson.asString(bounds.get("min"), "").trim(),
+                    MiniJson.asString(bounds.get("max"), "").trim()
+                });
+            }
+        }
+        return new UpdateManifest(version, releaseUrl, downloadUrl, fileName, sha256, size, gtnhRange, summary, reqMods);
+    }
+
+    public String checkCompatibility(Map<String, String> installedMods) {
+        if (requiredMods == null || requiredMods.isEmpty()) return null;
+        Map<String, String> lowerLookup = new LinkedHashMap<>();
+        if (installedMods != null) {
+            for (Map.Entry<String, String> e : installedMods.entrySet()) {
+                if (e.getKey() != null && e.getValue() != null) {
+                    lowerLookup.put(e.getKey().toLowerCase(Locale.ROOT), e.getValue());
+                }
+            }
+        }
+        for (Map.Entry<String, String[]> e : requiredMods.entrySet()) {
+            String modId = e.getKey();
+            String[] bounds = e.getValue();
+            String min = bounds != null && bounds.length > 0 ? bounds[0] : "";
+            String max = bounds != null && bounds.length > 1 ? bounds[1] : "";
+            String actual = lowerLookup.get(modId.toLowerCase(Locale.ROOT));
+            if (actual == null || actual.isEmpty()) {
+                return "当前整合包缺少依赖模组: " + modId;
+            }
+            if (!min.isEmpty() && UpdateVersion.compareNumericVersion(actual, min) < 0) {
+                return "模组 " + modId + " 版本过低 (" + actual + "，需要 >= " + min + ")";
+            }
+            if (!max.isEmpty() && UpdateVersion.compareNumericVersion(actual, max) > 0) {
+                return "模组 " + modId + " 版本过新 (" + actual + "，仅支持 <= " + max + ")";
+            }
+        }
+        return null;
+    }
+}

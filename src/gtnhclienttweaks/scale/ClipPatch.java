@@ -1,9 +1,9 @@
-package gtnhclienttweaks;
+package gtnhclienttweaks.scale;
 
 import org.objectweb.asm.tree.*;
 import static org.objectweb.asm.Opcodes.*;
 
-import static gtnhclienttweaks.ScalePatch.*;
+import static gtnhclienttweaks.scale.ScalePatch.*;
 
 final class ClipPatch {
     static boolean apply(ClassNode c) {

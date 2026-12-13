@@ -1,9 +1,11 @@
-import gtnhclienttweaks.ConfigStore;
-import gtnhclienttweaks.DataMergers;
-import gtnhclienttweaks.Layout;
-import gtnhclienttweaks.MigrationEngine;
-import gtnhclienttweaks.MiniJson;
-import gtnhclienttweaks.NbtIo;
+import gtnhclienttweaks.codec.MiniJson;
+import gtnhclienttweaks.codec.NbtIo;
+import gtnhclienttweaks.config.ConfigStore;
+import gtnhclienttweaks.migration.DataMergers;
+import gtnhclienttweaks.migration.DataSource;
+import gtnhclienttweaks.migration.MigrationEngine;
+import gtnhclienttweaks.migration.MigrationItem;
+import gtnhclienttweaks.station.Layout;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -330,22 +332,22 @@ public class VerifyMigration {
             Files.write(newJm.resolve("DIM0/0/0,0.png"), makePng(0xFF0000FF, 0x00000000));
             Files.write(newMc.resolve("servers.dat"), makeServersDat("New", "192.0.2.2:25565", "ic2", (byte) 0));
 
-            List<MigrationEngine.DiscoveredSource> found = MigrationEngine.discoverSources(newMc);
+            List<MigrationItem.DiscoveredSource> found = MigrationEngine.discoverSources(newMc);
             check(found.size() == 1 && "GTNH 2.9.0 Old".equals(found.get(0).displayName), "Expected auto-discovered old instance");
 
-            try (MigrationEngine.DataSource src = MigrationEngine.openSource(oldInst)) {
-                List<MigrationEngine.MigrationItem> items = MigrationEngine.scanSource(src, newMc, pUuid);
-                MigrationEngine.MigrationItem jmItem = null;
-                MigrationEngine.MigrationItem emptyTcItem = null;
-                for (MigrationEngine.MigrationItem it : items) {
-                    if (it.category == MigrationEngine.Category.JM_MP) jmItem = it;
-                    if (it.category == MigrationEngine.Category.TC_NODES && "empty_srv".equals(it.sourceKey)) emptyTcItem = it;
+            try (DataSource src = DataSource.open(oldInst)) {
+                List<MigrationItem> items = MigrationEngine.scanSource(src, newMc, pUuid);
+                MigrationItem jmItem = null;
+                MigrationItem emptyTcItem = null;
+                for (MigrationItem it : items) {
+                    if (it.category == MigrationItem.Category.JM_MP) jmItem = it;
+                    if (it.category == MigrationItem.Category.TC_NODES && "empty_srv".equals(it.sourceKey)) emptyTcItem = it;
                 }
                 check(jmItem != null && jmItem.autoMatched, "JM MP folder should auto-match renamed WorldID target");
                 check(("Example~New~_" + jmWorldId).equals(jmItem.selectedTargetId()), "Expected matched JM target");
                 check(emptyTcItem != null && emptyTcItem.empty && !emptyTcItem.selected, "Empty TC item must default unselected");
 
-                MigrationEngine.MigrationReport report = MigrationEngine.executeImport(src, items, newMc, pUuid, null);
+                MigrationItem.Report report = MigrationEngine.executeImport(src, items, newMc, pUuid, null);
                 check(report.backupDir != null && Files.isDirectory(report.backupDir), "Backup directory should exist");
                 check(Files.isRegularFile(report.backupDir.resolve("servers.dat")), "Existing servers.dat must be backed up");
                 check(Files.isRegularFile(newMc.resolve("visualprospecting/client/" + pUuid + "/World_old/DIM0.dat")), "VP file missing");
@@ -373,13 +375,13 @@ public class VerifyMigration {
             Files.write(srcMc.resolve("servers.dat"), makeServersDat("Exported", "192.0.2.3:25565", "i", (byte) 1));
 
             Path outZip = tmp.resolve("exports/bundle.zip");
-            try (MigrationEngine.DirDataSource src = new MigrationEngine.DirDataSource(srcMc, "TestSrc", srcMc.toString())) {
-                List<MigrationEngine.MigrationItem> items = MigrationEngine.scanSource(src, srcMc, pUuid);
-                for (MigrationEngine.MigrationItem it : items) {
+            try (DataSource.DirDataSource src = new DataSource.DirDataSource(srcMc, "TestSrc", srcMc.toString())) {
+                List<MigrationItem> items = MigrationEngine.scanSource(src, srcMc, pUuid);
+                for (MigrationItem it : items) {
                     // Select only VP_CLIENT, unselect servers.dat
-                    it.selected = (it.category == MigrationEngine.Category.VP_CLIENT);
+                    it.selected = (it.category == MigrationItem.Category.VP_CLIENT);
                 }
-                MigrationEngine.MigrationReport exportReport = MigrationEngine.executeExport(srcMc, items, outZip, "TestSrc", null);
+                MigrationItem.Report exportReport = MigrationEngine.executeExport(srcMc, items, outZip, "TestSrc", null);
                 check(exportReport.filesWritten == 1, "Expected exactly 1 exported file");
             }
 
@@ -389,10 +391,10 @@ public class VerifyMigration {
                 check(zf.getEntry("servers.dat") == null, "Unselected servers.dat must not be exported");
             }
 
-            try (MigrationEngine.DataSource zipSrc = MigrationEngine.openSource(outZip)) {
-                List<MigrationEngine.MigrationItem> items = MigrationEngine.scanSource(zipSrc, dstMc, pUuid);
-                check(items.size() == 1 && items.get(0).category == MigrationEngine.Category.VP_CLIENT, "Expected 1 VP item in zip");
-                MigrationEngine.MigrationReport importReport = MigrationEngine.executeImport(zipSrc, items, dstMc, pUuid, null);
+            try (DataSource zipSrc = DataSource.open(outZip)) {
+                List<MigrationItem> items = MigrationEngine.scanSource(zipSrc, dstMc, pUuid);
+                check(items.size() == 1 && items.get(0).category == MigrationItem.Category.VP_CLIENT, "Expected 1 VP item in zip");
+                MigrationItem.Report importReport = MigrationEngine.executeImport(zipSrc, items, dstMc, pUuid, null);
                 check(importReport.addedVeins == 1 && Files.isRegularFile(dstMc.resolve("visualprospecting/client/" + pUuid + "/W1/DIM0.dat")),
                     "Zip import failed");
                 check(!Files.exists(dstMc.resolve(MigrationEngine.MANIFEST_ENTRY)), "Manifest must not be copied into .minecraft");
@@ -412,7 +414,7 @@ public class VerifyMigration {
                 zos.closeEntry();
             }
             boolean rejected = false;
-            try (MigrationEngine.DataSource ignored = MigrationEngine.openSource(badZip)) {
+            try (DataSource ignored = DataSource.open(badZip)) {
                 // should fail
             } catch (IOException expected) {
                 rejected = true;

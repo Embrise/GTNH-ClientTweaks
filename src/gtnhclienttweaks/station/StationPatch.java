@@ -1,4 +1,4 @@
-package gtnhclienttweaks;
+package gtnhclienttweaks.station;
 
 import java.io.*;
 import java.util.*;
@@ -34,7 +34,7 @@ public final class StationPatch implements IClassTransformer {
             for (AbstractInsnNode n:m.instructions.toArray()) {
                 if (n instanceof MethodInsnNode && ((MethodInsnNode)n).name.equals("buttonPosSetter")) {
                     org.objectweb.asm.Type setter = org.objectweb.asm.Type.getArgumentTypes(((MethodInsnNode)n).desc)[0];
-                    m.instructions.insertBefore(n,new MethodInsnNode(INVOKESTATIC,"gtnhclienttweaks/Layout",
+                    m.instructions.insertBefore(n,new MethodInsnNode(INVOKESTATIC,"gtnhclienttweaks/station/Layout",
                         "storageButtons","(Ljava/lang/Object;)Ljava/lang/Object;",false));
                     m.instructions.insertBefore(n,new TypeInsnNode(CHECKCAST,setter.getInternalName()));
                     return true;

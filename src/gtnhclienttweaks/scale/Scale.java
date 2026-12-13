@@ -1,5 +1,6 @@
-package gtnhclienttweaks;
+package gtnhclienttweaks.scale;
 
+import gtnhclienttweaks.config.ConfigStore;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.Properties;

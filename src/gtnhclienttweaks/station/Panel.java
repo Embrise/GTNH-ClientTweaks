@@ -1,4 +1,4 @@
-package gtnhclienttweaks;
+package gtnhclienttweaks.station;
 
 import java.awt.Rectangle;
 import net.minecraft.client.gui.Gui;

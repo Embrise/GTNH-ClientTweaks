@@ -1,5 +1,7 @@
-package gtnhclienttweaks;
+package gtnhclienttweaks.ui;
 
+import gtnhclienttweaks.config.ConfigStore;
+import gtnhclienttweaks.station.Layout;
 import java.util.Properties;
 import java.io.IOException;
 import net.minecraft.client.gui.GuiButton;

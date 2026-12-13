@@ -1,4 +1,5 @@
-import gtnhclienttweaks.*;
+import gtnhclienttweaks.scale.GuiPixels;
+import gtnhclienttweaks.station.Panel;
 import java.io.PrintWriter;
 import java.lang.reflect.*;
 import net.minecraft.client.Minecraft;

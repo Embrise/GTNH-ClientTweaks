@@ -1,4 +1,4 @@
-package gtnhclienttweaks;
+package gtnhclienttweaks.scale;
 
 import net.minecraft.client.Minecraft;
 

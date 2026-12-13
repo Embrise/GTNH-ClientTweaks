@@ -1,14 +1,14 @@
-package gtnhclienttweaks;
+package gtnhclienttweaks.ui;
 
-import java.awt.Desktop;
+import gtnhclienttweaks.migration.DataSource;
+import gtnhclienttweaks.migration.MigrationEngine;
+import gtnhclienttweaks.migration.MigrationItem;
 import java.io.IOException;
 import java.lang.reflect.Method;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.gui.GuiTextField;
@@ -31,10 +31,10 @@ public final class MigrationScreen extends GuiScreen {
     private GuiTextField pathField;
     private String lastPathInput = "";
 
-    private final List<MigrationEngine.DiscoveredSource> discovered = new ArrayList<>();
-    private final List<MigrationEngine.MigrationItem> items = new ArrayList<>();
-    private final List<MigrationEngine.MigrationItem> visibleItems = new ArrayList<>();
-    private MigrationEngine.DataSource activeSource;
+    private final List<MigrationItem.DiscoveredSource> discovered = new ArrayList<>();
+    private final List<MigrationItem> items = new ArrayList<>();
+    private final List<MigrationItem> visibleItems = new ArrayList<>();
+    private DataSource activeSource;
 
     private int scrollOffset = 0;
     private volatile boolean busy = false;
@@ -202,7 +202,7 @@ public final class MigrationScreen extends GuiScreen {
 
     private int countSelected() {
         int c = 0;
-        for (MigrationEngine.MigrationItem item : items) {
+        for (MigrationItem item : items) {
             if (item.selected) c++;
         }
         return c;
@@ -210,7 +210,7 @@ public final class MigrationScreen extends GuiScreen {
 
     private void rebuildVisibleItems() {
         visibleItems.clear();
-        for (MigrationEngine.MigrationItem item : items) {
+        for (MigrationItem item : items) {
             if (!hideEmpty || !item.empty) {
                 visibleItems.add(item);
             }
@@ -273,19 +273,19 @@ public final class MigrationScreen extends GuiScreen {
                 func_73866_w_();
                 break;
             case 31:
-                for (MigrationEngine.MigrationItem it : visibleItems) it.selected = true;
+                for (MigrationItem it : visibleItems) it.selected = true;
                 updateControls();
                 break;
             case 32:
-                for (MigrationEngine.MigrationItem it : items) {
-                    boolean isMap = it.category != MigrationEngine.Category.NEI_GLOBAL
-                        && it.category != MigrationEngine.Category.SERVERS_DAT;
+                for (MigrationItem it : items) {
+                    boolean isMap = it.category != MigrationItem.Category.NEI_GLOBAL
+                        && it.category != MigrationItem.Category.SERVERS_DAT;
                     it.selected = isMap && !it.empty;
                 }
                 updateControls();
                 break;
             case 33:
-                for (MigrationEngine.MigrationItem it : items) it.selected = false;
+                for (MigrationItem it : items) it.selected = false;
                 updateControls();
                 break;
             case 34:
@@ -320,7 +320,7 @@ public final class MigrationScreen extends GuiScreen {
         statusText = "正在扫描同级实例与迁移包...";
         updateControls();
         runWorker(() -> {
-            final List<MigrationEngine.DiscoveredSource> found = MigrationEngine.discoverSources(gd);
+            final List<MigrationItem.DiscoveredSource> found = MigrationEngine.discoverSources(gd);
             postUi(() -> {
                 discovered.clear();
                 discovered.addAll(found);
@@ -360,11 +360,11 @@ public final class MigrationScreen extends GuiScreen {
         updateControls();
 
         runWorker(() -> {
-            MigrationEngine.DataSource opened = null;
+            DataSource opened = null;
             try {
-                opened = MigrationEngine.openSource(path);
-                final List<MigrationEngine.MigrationItem> scanned = MigrationEngine.scanSource(opened, gd, uuid);
-                final MigrationEngine.DataSource finalSrc = opened;
+                opened = DataSource.open(path);
+                final List<MigrationItem> scanned = MigrationEngine.scanSource(opened, gd, uuid);
+                final DataSource finalSrc = opened;
                 opened = null;
                 postUi(() -> {
                     if (closed) {
@@ -406,9 +406,9 @@ public final class MigrationScreen extends GuiScreen {
         statusColor = 0xbadffc;
         statusText = "正在扫描当前实例的可导出数据...";
         runWorker(() -> {
-            String label = MigrationEngine.readInstanceName(gd.getParent(), gd.getFileName().toString());
-            try (MigrationEngine.DirDataSource src = new MigrationEngine.DirDataSource(gd, label, gd.toString())) {
-                final List<MigrationEngine.MigrationItem> scanned = MigrationEngine.scanSource(src, gd, uuid);
+            String label = DataSource.readInstanceName(gd.getParent(), gd.getFileName().toString());
+            try (DataSource.DirDataSource src = new DataSource.DirDataSource(gd, label, gd.toString())) {
+                final List<MigrationItem> scanned = MigrationEngine.scanSource(src, gd, uuid);
                 postUi(() -> {
                     items.clear();
                     items.addAll(scanned);
@@ -426,8 +426,8 @@ public final class MigrationScreen extends GuiScreen {
 
     private void startImport() {
         if (busy || activeSource == null || countSelected() == 0) return;
-        final MigrationEngine.DataSource src = activeSource;
-        final List<MigrationEngine.MigrationItem> snapshot = new ArrayList<>(items);
+        final DataSource src = activeSource;
+        final List<MigrationItem> snapshot = new ArrayList<>(items);
         final Path gd = gameDir();
         final String uuid = playerUuid();
         busy = true;
@@ -437,7 +437,7 @@ public final class MigrationScreen extends GuiScreen {
 
         runWorker(() -> {
             try {
-                final MigrationEngine.MigrationReport report = MigrationEngine.executeImport(
+                final MigrationItem.Report report = MigrationEngine.executeImport(
                     src, snapshot, gd, uuid, msg -> statusText = msg
                 );
                 postUi(() -> {
@@ -460,9 +460,9 @@ public final class MigrationScreen extends GuiScreen {
 
     private void startExport() {
         if (busy || countSelected() == 0) return;
-        final List<MigrationEngine.MigrationItem> snapshot = new ArrayList<>(items);
+        final List<MigrationItem> snapshot = new ArrayList<>(items);
         final Path gd = gameDir();
-        final String label = MigrationEngine.readInstanceName(gd.getParent(), gd.getFileName().toString());
+        final String label = DataSource.readInstanceName(gd.getParent(), gd.getFileName().toString());
         final Path outZip = MigrationEngine.defaultExportPath(gd);
         busy = true;
         statusColor = 0xffdb91;
@@ -471,7 +471,7 @@ public final class MigrationScreen extends GuiScreen {
 
         runWorker(() -> {
             try {
-                final MigrationEngine.MigrationReport report = MigrationEngine.executeExport(
+                final MigrationItem.Report report = MigrationEngine.executeExport(
                     gd, snapshot, outZip, label, msg -> statusText = msg
                 );
                 postUi(() -> {
@@ -494,23 +494,10 @@ public final class MigrationScreen extends GuiScreen {
 
     private void openExportsDirectory() {
         Path dir = gameDir().resolve(MigrationEngine.EXPORTS_DIR_NAME);
-        try {
-            Files.createDirectories(dir);
-            if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
-                Desktop.getDesktop().open(dir.toFile());
-                statusColor = 0xbadffc;
-                statusText = "已打开导出目录: " + dir;
-                return;
-            }
-        } catch (Exception ignored) {
-        }
-        try {
-            String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
-            String cmd = os.contains("win") ? "explorer.exe" : (os.contains("mac") ? "open" : "xdg-open");
-            new ProcessBuilder(cmd, dir.toString()).start();
+        if (DesktopActions.openDirectory(dir)) {
             statusColor = 0xbadffc;
             statusText = "已打开导出目录: " + dir;
-        } catch (IOException e) {
+        } else {
             statusColor = 0xffdb91;
             statusText = "导出目录位置: " + dir;
         }
@@ -563,7 +550,7 @@ public final class MigrationScreen extends GuiScreen {
         }
 
         if (rowIdx >= 0 && rowIdx < visibleItems.size()) {
-            MigrationEngine.MigrationItem item = visibleItems.get(rowIdx);
+            MigrationItem item = visibleItems.get(rowIdx);
             if (mode == Mode.IMPORT && item.hasTargetMapping() && mx >= listRight - 140) {
                 item.cycleTarget();
             } else {
@@ -636,7 +623,7 @@ public final class MigrationScreen extends GuiScreen {
         for (int r = 0; r < visibleRows; r++) {
             int idx = scrollOffset + r;
             if (idx >= discovered.size()) break;
-            MigrationEngine.DiscoveredSource src = discovered.get(idx);
+            MigrationItem.DiscoveredSource src = discovered.get(idx);
             int y0 = listTop + r * ROW_H;
             boolean hover = mx >= panelLeft && mx < listRight && my >= y0 && my < y0 + ROW_H;
             func_73734_a(panelLeft + 1, y0 + 1, listRight - 1, y0 + ROW_H - 1, hover ? 0x60446688 : 0x40182028);
@@ -660,7 +647,7 @@ public final class MigrationScreen extends GuiScreen {
         for (int r = 0; r < visibleRows; r++) {
             int idx = scrollOffset + r;
             if (idx >= visibleItems.size()) break;
-            MigrationEngine.MigrationItem item = visibleItems.get(idx);
+            MigrationItem item = visibleItems.get(idx);
             int y0 = listTop + r * ROW_H;
             boolean hover = mx >= panelLeft && mx < listRight && my >= y0 && my < y0 + ROW_H;
             int bg = hover ? 0x60385068 : (item.selected ? 0x501e3342 : 0x38151a20);
@@ -706,7 +693,7 @@ public final class MigrationScreen extends GuiScreen {
         activeSource = null;
     }
 
-    private static void closeQuietly(MigrationEngine.DataSource src) {
+    private static void closeQuietly(DataSource src) {
         if (src != null) {
             try {
                 src.close();

@@ -1,9 +1,9 @@
-package gtnhclienttweaks;
+package gtnhclienttweaks.scale;
 
 import org.objectweb.asm.tree.*;
 import static org.objectweb.asm.Opcodes.*;
 
-import static gtnhclienttweaks.ScalePatch.*;
+import static gtnhclienttweaks.scale.ScalePatch.*;
 
 final class RenderPatch {
     // Require both the physical and logical passes in each loading method.

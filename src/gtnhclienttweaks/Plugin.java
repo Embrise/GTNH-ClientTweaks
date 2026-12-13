@@ -1,6 +1,8 @@
 package gtnhclienttweaks;
 
 import cpw.mods.fml.relauncher.IFMLLoadingPlugin;
+import gtnhclienttweaks.config.ConfigStore;
+import gtnhclienttweaks.station.Layout;
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
@@ -9,9 +11,9 @@ import java.util.*;
 @IFMLLoadingPlugin.SortingIndex(1100)
 @IFMLLoadingPlugin.TransformerExclusions("gtnhclienttweaks.")
 public final class Plugin implements IFMLLoadingPlugin {
-    static final Path CONFIG = ConfigStore.PATH;
+    public static final Path CONFIG = ConfigStore.PATH;
 
-    static Properties readSettings() throws IOException {
+    public static Properties readSettings() throws IOException {
         return ConfigStore.load();
     }
 
@@ -24,9 +26,9 @@ public final class Plugin implements IFMLLoadingPlugin {
             settings = new Properties();
         }
         List<String> patches = new ArrayList<>();
-        if (ConfigStore.readBoolean(settings, "fractionalGuiScale", true)) patches.add("gtnhclienttweaks.ScalePatch");
+        if (ConfigStore.readBoolean(settings, "fractionalGuiScale", true)) patches.add("gtnhclienttweaks.scale.ScalePatch");
         Layout.current = Layout.read(settings);
-        patches.add("gtnhclienttweaks.StationPatch");
+        patches.add("gtnhclienttweaks.station.StationPatch");
         System.out.println("[GTNH-ClientTweaks] Enabled: " + patches);
         return patches.toArray(new String[0]);
     }

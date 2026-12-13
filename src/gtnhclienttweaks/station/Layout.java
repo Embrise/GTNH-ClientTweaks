@@ -1,4 +1,4 @@
-package gtnhclienttweaks;
+package gtnhclienttweaks.station;
 
 import java.util.Properties;
 
@@ -9,7 +9,7 @@ public enum Layout {
     ORIGINAL("原版", "沿用匠魂布局和整理按钮");
 
     public static volatile Layout current = ADAPTIVE;
-    final String title, hint;
+    public final String title, hint;
 
     Layout(String title, String hint) {
         this.title = title;
@@ -22,7 +22,7 @@ public enum Layout {
         return ADAPTIVE;
     }
 
-    void store(Properties p) {
+    public void store(Properties p) {
         p.setProperty("storageLayout", name());
     }
 

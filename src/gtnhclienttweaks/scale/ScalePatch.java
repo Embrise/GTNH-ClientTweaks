@@ -1,4 +1,4 @@
-package gtnhclienttweaks;
+package gtnhclienttweaks.scale;
 
 import net.minecraft.launchwrapper.IClassTransformer;
 import org.objectweb.asm.*;
@@ -13,11 +13,11 @@ public final class ScalePatch implements IClassTransformer {
     private static final String FIELD = "field_74335_Z";
 
     private static MethodInsnNode hook(String name, String desc) {
-        return new MethodInsnNode(INVOKESTATIC, "gtnhclienttweaks/Scale", name, desc, false);
+        return new MethodInsnNode(INVOKESTATIC, "gtnhclienttweaks/scale/Scale", name, desc, false);
     }
 
     static MethodInsnNode pixels(String name, String desc) {
-        return new MethodInsnNode(INVOKESTATIC, "gtnhclienttweaks/GuiPixels", name, desc, false);
+        return new MethodInsnNode(INVOKESTATIC, "gtnhclienttweaks/scale/GuiPixels", name, desc, false);
     }
 
     @Override
