@@ -16,7 +16,10 @@ get('modes').children = Array.from({length:4},element);
 get('range').value = 72;
 const run = new Function('document','Option',html.split('<script>')[1].split('</script>')[0]);
 run({getElementById:get,createElement:element},class {});
-const choices = get('quick').children.flatMap(row=>row.children.slice(1));
+const groups = get('quick').children.map(row=>row.children[1].children);
+assert.deepEqual(groups.map(group=>group.length), [19,8,7]);
+const choices = groups.flat();
+assert.equal(new Set(choices.map(b=>b.textContent)).size,34);
 for(const mode of get('modes').children) {
   mode.onclick();
   for(const b of choices) {

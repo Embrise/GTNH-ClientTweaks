@@ -2,10 +2,11 @@
   {
     "modid": "gtnhclienttweaks",
     "name": "GTNH-ClientTweaks",
-    "version": "0.1.0-dev1",
+    "version": "0.1.0",
     "license": "MIT",
     "mcversion": "1.7.10",
     "description": "GTNH 2.9.0 客户端界面调整。支持 3.5× 缩放和四种可切换的合成站储物布局。",
-    "authorList": ["GTNH-ClientTweaks contributors"]
+    "authorList": ["Embrise"],
+    "url": "https://github.com/Embrise/GTNH-ClientTweaks"
   }
 ]

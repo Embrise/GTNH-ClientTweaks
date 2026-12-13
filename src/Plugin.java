@@ -9,7 +9,6 @@ import java.util.*;
 @IFMLLoadingPlugin.SortingIndex(1100)
 @IFMLLoadingPlugin.TransformerExclusions("gtnhclienttweaks.")
 public final class Plugin implements IFMLLoadingPlugin {
-    static boolean scaleInstalled;
     static final Path CONFIG = Paths.get("config", "GTNH-ClientTweaks.properties");
 
     static Properties readSettings() throws IOException {
@@ -34,8 +33,7 @@ public final class Plugin implements IFMLLoadingPlugin {
             settings = new Properties();
         }
         List<String> patches = new ArrayList<>();
-        scaleInstalled = enabled(settings, "fractionalGuiScale");
-        if (scaleInstalled) patches.add("gtnhclienttweaks.ScalePatch");
+        if (enabled(settings, "fractionalGuiScale")) patches.add("gtnhclienttweaks.ScalePatch");
         Layout.current = Layout.read(settings);
         patches.add("gtnhclienttweaks.StationPatch");
         System.out.println("[GTNH-ClientTweaks] Enabled: " + patches);
