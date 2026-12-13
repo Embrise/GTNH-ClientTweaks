@@ -5,9 +5,13 @@ root = Path(__file__).resolve().parent
 version = json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["version"]
 if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-dev[1-9][0-9]*)?", version):
     raise SystemExit("Expected X.Y.Z or X.Y.Z-devN in mcmod.info")
-changes = (root / "CHANGELOG.md").read_text(encoding="utf-8")
-if not next((line for line in changes.splitlines() if line.startswith("## ")), "").startswith(f"## {version} "):
-    raise SystemExit(f"Add the {version} entry at the top of CHANGELOG.md")
+if "-dev" not in version:
+    changes = (root / "CHANGELOG.md").read_text(encoding="utf-8")
+    headings = [line for line in changes.splitlines() if line.startswith("## ")]
+    if any("-dev" in line for line in headings):
+        raise SystemExit("CHANGELOG.md must contain releases only")
+    if not headings or not headings[0].startswith(f"## {version} "):
+        raise SystemExit(f"Add the {version} entry at the top of CHANGELOG.md")
 local = root / "build.local.json"
 settings = json.loads(local.read_text(encoding="utf-8-sig")) if local.exists() else {}
 
