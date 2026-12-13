@@ -31,6 +31,8 @@ public interface DataSource extends Closeable {
     List<String> listChildren(String relDir);
     List<String> listFilesRecursive(String relDir);
     byte[] readFile(String relPath) throws IOException;
+    InputStream stream(String path) throws IOException;
+    long size(String path);
 
     final class DirDataSource implements DataSource {
         public final Path root;
@@ -45,6 +47,11 @@ public interface DataSource extends Closeable {
 
         public String displayName() { return name; }
         public String subtitle() { return sub; }
+
+        public InputStream stream(String path) throws IOException { return Files.newInputStream(resolveSafe(path)); }
+        public long size(String path) {
+            try { return Files.size(resolveSafe(path)); } catch (IOException e) { return 0; }
+        }
 
         private Path resolveSafe(String relPath) {
             String clean = normalizeRel(relPath);
@@ -75,9 +82,9 @@ public interface DataSource extends Closeable {
             Path dir = resolveSafe(relDir);
             if (!Files.isDirectory(dir)) return Collections.emptyList();
             final List<String> out = new ArrayList<>();
-            try {
-                Files.walk(dir).forEach(p -> {
-                    if (Files.isRegularFile(p)) {
+            try (java.util.stream.Stream<Path> paths = Files.walk(dir)) {
+                paths.forEach(p -> {
+                    if (Files.isRegularFile(p) && !Files.isSymbolicLink(p)) {
                         out.add(root.relativize(p).toString().replace('\\', '/'));
                     }
                 });
@@ -107,6 +114,15 @@ public interface DataSource extends Closeable {
             this.name = this.zipPath.getFileName().toString();
             this.sub = this.zipPath.toString();
 
+            try {
+                indexEntries();
+            } catch (IOException | RuntimeException e) {
+                zip.close();
+                throw e;
+            }
+        }
+
+        private void indexEntries() throws IOException {
             Enumeration<? extends ZipEntry> en = zip.entries();
             while (en.hasMoreElements()) {
                 ZipEntry e = en.nextElement();
@@ -181,6 +197,17 @@ public interface DataSource extends Closeable {
             return readEntry(e);
         }
 
+        public InputStream stream(String path) throws IOException {
+            ZipEntry entry = entries.get(normalizeRel(path));
+            if (entry == null) throw new IOException("找不到文件 " + path);
+            return zip.getInputStream(entry);
+        }
+
+        public long size(String path) {
+            ZipEntry entry = entries.get(normalizeRel(path));
+            return entry == null ? 0 : Math.max(0, entry.getSize());
+        }
+
         private byte[] readEntry(ZipEntry e) throws IOException {
             try (InputStream in = zip.getInputStream(e)) {
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
@@ -237,7 +264,9 @@ public interface DataSource extends Closeable {
     }
 
     static boolean hasMigratableMarker(Path dir) {
-        return Files.isDirectory(dir.resolve("visualprospecting"))
+        return Files.isRegularFile(dir.resolve("options.txt"))
+            || Files.isRegularFile(dir.resolve("config/GTNH-ClientTweaks.properties"))
+            || Files.isDirectory(dir.resolve("visualprospecting"))
             || Files.isDirectory(dir.resolve("journeymap/data"))
             || Files.isDirectory(dir.resolve("TCNodeTracker"))
             || Files.isDirectory(dir.resolve("saves/NEI/global"))

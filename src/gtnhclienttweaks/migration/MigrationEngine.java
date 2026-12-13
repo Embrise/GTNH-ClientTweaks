@@ -7,7 +7,6 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -197,6 +196,34 @@ public final class MigrationEngine {
             ));
         }
 
+        PersonalSettings.scan(src, items);
+        ExtraFiles.scan(src, items);
+        for (MigrationItem item : items) {
+            switch (item.category) {
+                case VP_CLIENT:
+                case VP_SERVER:
+                    for (String fn : src.listChildren(item.sourceRelDir)) {
+                        if (fn.startsWith("DIM") && fn.endsWith(".dat")) item.files.add(item.sourceRelDir + "/" + fn);
+                    }
+                    break;
+                case JM_MP:
+                case JM_SP:
+                    item.files.addAll(src.listFilesRecursive(item.sourceRelDir));
+                    break;
+                case TC_NODES:
+                    if (src.exists(item.sourceRelDir + "/nodes.json")) item.files.add(item.sourceRelDir + "/nodes.json");
+                    break;
+                case NEI_GLOBAL:
+                    if (src.exists("saves/NEI/global/bookmarks.ini")) item.files.add("saves/NEI/global/bookmarks.ini");
+                    if (src.exists("saves/NEI/global/favorites.ini")) item.files.add("saves/NEI/global/favorites.ini");
+                    break;
+                case SERVERS_DAT:
+                    if (src.exists("servers.dat")) item.files.add("servers.dat");
+                    break;
+            }
+            if (item.category.personal()) item.importSummary = PersonalSettings.preview(src, item, targetGameDir);
+            for (String path : item.files) item.bytes += src.size(path);
+        }
         Collections.sort(items, (a, b) -> {
             if (a.empty != b.empty) return a.empty ? 1 : -1;
             int catCmp = Integer.compare(a.category.ordinal(), b.category.ordinal());
@@ -252,7 +279,7 @@ public final class MigrationEngine {
         TargetChoiceList targets = buildTargetChoices(folder, existingTargets, cat == MigrationItem.Category.JM_MP);
         return new MigrationItem(
             cat, relDir, folder, null, null, folder,
-            dims.size() + "维度 · " + waypoints + "路标 · " + tiles + "瓦片",
+            dims.size() + " 个维度 · " + waypoints + " 个路标 · " + tiles + " 张地图",
             tiles == 0 && waypoints == 0, targets.ids, targets.labels, targets.defaultIndex, targets.autoMatched
         );
     }
@@ -299,28 +326,6 @@ public final class MigrationEngine {
         }
     }
 
-    private static final class BackupSession {
-        final Path targetRoot;
-        final String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date());
-        Path backupDir;
-        final Set<String> backedUp = new HashSet<>();
-
-        BackupSession(Path targetRoot) { this.targetRoot = targetRoot; }
-
-        void backupIfNeeded(Path targetFile) throws IOException {
-            if (!Files.exists(targetFile)) return;
-            String rel = targetRoot.relativize(targetFile).toString().replace('\\', '/');
-            if (!backedUp.add(rel)) return;
-            if (backupDir == null) {
-                backupDir = targetRoot.resolve(BACKUPS_DIR_NAME).resolve(stamp);
-                Files.createDirectories(backupDir);
-            }
-            Path dest = backupDir.resolve(rel);
-            Files.createDirectories(dest.getParent());
-            Files.copy(targetFile, dest, StandardCopyOption.REPLACE_EXISTING);
-        }
-    }
-
     public static MigrationItem.Report executeImport(
         DataSource src,
         List<MigrationItem> items,
@@ -329,7 +334,9 @@ public final class MigrationEngine {
         MigrationItem.ProgressListener progress
     ) throws IOException {
         Path targetRoot = targetGameDir.toAbsolutePath().normalize();
-        BackupSession backup = new BackupSession(targetRoot);
+        MigrationBackup backup = new MigrationBackup(targetRoot);
+        Set<MigrationItem.Category> chosen = selection(items);
+        Set<String> processed = new HashSet<>();
         List<String> warnings = new ArrayList<>();
 
         int itemsProcessed = 0, filesWritten = 0;
@@ -339,6 +346,24 @@ public final class MigrationEngine {
         for (MigrationItem item : items) {
             if (!item.selected) continue;
             itemsProcessed++;
+            if (item.category.personal()) {
+                notifyProgress(progress, "正在导入" + item.category.tag);
+                for (String path : item.files) {
+                    if (!processed.add(path)) continue;
+                    Path file = targetRoot.resolve(path);
+                    byte[] before = Files.isRegularFile(file) ? Files.readAllBytes(file) : null;
+                    byte[] after = PersonalSettings.merge(path, src.readFile(path), before, chosen, warnings);
+                    if (after != null && !java.util.Arrays.equals(before, after)) {
+                        backup.write(file, after);
+                        filesWritten++;
+                    }
+                }
+                continue;
+            }
+            if (item.category.extra()) {
+                filesWritten += ExtraFiles.copy(item, src, targetRoot, backup, warnings, progress);
+                continue;
+            }
             String targetKey = item.selectedTargetId();
 
             switch (item.category) {
@@ -355,8 +380,7 @@ public final class MigrationEngine {
                         DataMergers.MergeResult res = DataMergers.mergeVpDim(src.readFile(item.sourceRelDir + "/" + fn), dstBytes);
                         if (res.warning != null) warnings.add(item.displayName + "/" + fn + ": " + res.warning);
                         if (res.changed) {
-                            backup.backupIfNeeded(dstFile);
-                            writeAtomic(dstFile, res.data);
+                            backup.write(dstFile, res.data);
                             filesWritten++;
                         }
                         addedVeins += res.addedCount;
@@ -377,27 +401,26 @@ public final class MigrationEngine {
                         if (!f.startsWith(prefix)) continue;
                         String sub = f.substring(prefix.length());
                         if (idx == 1 || idx % 40 == 0 || idx == srcFiles.size()) {
-                            notifyProgress(progress, "正在迁移 " + item.displayName + " (" + idx + "/" + srcFiles.size() + ")...");
+                            notifyProgress(progress, "正在迁移 " + item.category.tag + " (" + idx + "/" + srcFiles.size() + ")...");
                         }
                         byte[] srcBytes = src.readFile(f);
                         if (sub.startsWith("waypoints/") && sub.endsWith(".json")) {
                             String wpFileName = sub.substring("waypoints/".length());
                             if (existingWaypointKeys.add(DataMergers.waypointDedupKey(srcBytes, wpFileName))) {
-                                writeAtomic(uniqueSibling(dstDir.resolve("waypoints"), wpFileName), srcBytes);
+                                backup.write(uniqueSibling(dstDir.resolve("waypoints"), wpFileName), srcBytes);
                                 filesWritten++;
                                 addedWaypoints++;
                             }
                         } else if (sub.endsWith(".png")) {
                             Path dstFile = dstDir.resolve(sub);
                             if (!Files.exists(dstFile)) {
-                                writeAtomic(dstFile, srcBytes);
+                                backup.write(dstFile, srcBytes);
                                 filesWritten++;
                                 mergedTiles++;
                             } else {
                                 byte[] merged = DataMergers.mergeJmTilePng(srcBytes, Files.readAllBytes(dstFile));
                                 if (merged != null) {
-                                    backup.backupIfNeeded(dstFile);
-                                    writeAtomic(dstFile, merged);
+                                    backup.write(dstFile, merged);
                                     filesWritten++;
                                     mergedTiles++;
                                 }
@@ -405,7 +428,7 @@ public final class MigrationEngine {
                         } else {
                             Path dstFile = dstDir.resolve(sub);
                             if (!Files.exists(dstFile)) {
-                                writeAtomic(dstFile, srcBytes);
+                                backup.write(dstFile, srcBytes);
                                 filesWritten++;
                             }
                         }
@@ -413,14 +436,13 @@ public final class MigrationEngine {
                     break;
                 }
                 case TC_NODES: {
-                    notifyProgress(progress, "正在合并 TC 节点: " + item.displayName + "...");
+                    notifyProgress(progress, "正在合并灵气节点 " + item.displayName + "...");
                     Path dstFile = targetRoot.resolve("TCNodeTracker").resolve(targetKey).resolve("nodes.json");
                     byte[] dstBytes = Files.isRegularFile(dstFile) ? Files.readAllBytes(dstFile) : null;
                     DataMergers.MergeResult res = DataMergers.mergeTcNodes(src.readFile(item.sourceRelDir + "/nodes.json"), dstBytes);
                     if (res.warning != null) warnings.add(item.displayName + ": " + res.warning);
                     if (res.changed) {
-                        backup.backupIfNeeded(dstFile);
-                        writeAtomic(dstFile, res.data);
+                        backup.write(dstFile, res.data);
                         filesWritten++;
                     }
                     addedNodes += res.addedCount;
@@ -437,8 +459,7 @@ public final class MigrationEngine {
                             ? DataMergers.mergeNeiBookmarks(src.readFile(rel), dstBytes)
                             : DataMergers.mergeNeiFavorites(src.readFile(rel), dstBytes);
                         if (res.changed) {
-                            backup.backupIfNeeded(dst);
-                            writeAtomic(dst, res.data);
+                            backup.write(dst, res.data);
                             filesWritten++;
                         }
                         addedNeiLines += res.addedCount;
@@ -451,8 +472,7 @@ public final class MigrationEngine {
                     byte[] dstBytes = Files.isRegularFile(dst) ? Files.readAllBytes(dst) : null;
                     DataMergers.MergeResult res = DataMergers.mergeServersDat(src.readFile("servers.dat"), dstBytes);
                     if (res.changed) {
-                        backup.backupIfNeeded(dst);
-                        writeAtomic(dst, res.data);
+                        backup.write(dst, res.data);
                         filesWritten++;
                     }
                     addedServers += res.addedCount;
@@ -464,8 +484,14 @@ public final class MigrationEngine {
         return new MigrationItem.Report(
             itemsProcessed, filesWritten, addedVeins, addedFluids,
             addedWaypoints, mergedTiles, addedNodes, addedNeiLines, addedServers,
-            backup.backupDir, null, warnings
+            backup.dir, null, warnings
         );
+    }
+
+    private static Set<MigrationItem.Category> selection(List<MigrationItem> items) {
+        Set<MigrationItem.Category> chosen = java.util.EnumSet.noneOf(MigrationItem.Category.class);
+        for (MigrationItem it : items) if (it.selected) chosen.add(it.category);
+        return chosen;
     }
 
     public static Path defaultExportPath(Path sourceGameDir) {
@@ -473,7 +499,7 @@ public final class MigrationEngine {
         String instName = DataSource.readInstanceName(norm.getParent(), "GTNH");
         String safeName = instName.replaceAll("[^a-zA-Z0-9._-]+", "_");
         if (safeName.isEmpty()) safeName = "GTNH";
-        String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date());
+        String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.ROOT).format(new Date());
         return norm.resolve(EXPORTS_DIR_NAME).resolve("GTNH-Migration-" + safeName + "-" + stamp + ".zip");
     }
 
@@ -487,7 +513,10 @@ public final class MigrationEngine {
         Path srcRoot = sourceGameDir.toAbsolutePath().normalize();
         Path zipTarget = outputZip.toAbsolutePath().normalize();
         Files.createDirectories(zipTarget.getParent());
-        Path tmpZip = zipTarget.resolveSibling(zipTarget.getFileName().toString() + ".gtnh-mig.tmp");
+        if (Files.exists(zipTarget)) throw new IOException("目标 ZIP 已存在，请换一个文件名");
+        Path tmpZip = Files.createTempFile(zipTarget.getParent(), "gtnh-mig-", ".tmp");
+        Set<MigrationItem.Category> chosen = selection(items);
+        Set<String> personal = new HashSet<>();
 
         Set<String> relFiles = new LinkedHashSet<>();
         List<Map<String, Object>> manifestItems = new ArrayList<>();
@@ -503,28 +532,8 @@ public final class MigrationEngine {
                 m.put("summary", item.detailSummary);
                 manifestItems.add(m);
 
-                switch (item.category) {
-                    case VP_CLIENT:
-                    case VP_SERVER:
-                        for (String fn : src.listChildren(item.sourceRelDir)) {
-                            if (fn.startsWith("DIM") && fn.endsWith(".dat")) relFiles.add(item.sourceRelDir + "/" + fn);
-                        }
-                        break;
-                    case JM_MP:
-                    case JM_SP:
-                        relFiles.addAll(src.listFilesRecursive(item.sourceRelDir));
-                        break;
-                    case TC_NODES:
-                        if (src.exists(item.sourceRelDir + "/nodes.json")) relFiles.add(item.sourceRelDir + "/nodes.json");
-                        break;
-                    case NEI_GLOBAL:
-                        if (src.exists("saves/NEI/global/bookmarks.ini")) relFiles.add("saves/NEI/global/bookmarks.ini");
-                        if (src.exists("saves/NEI/global/favorites.ini")) relFiles.add("saves/NEI/global/favorites.ini");
-                        break;
-                    case SERVERS_DAT:
-                        if (src.exists("servers.dat")) relFiles.add("servers.dat");
-                        break;
-                }
+                relFiles.addAll(item.files);
+                if (item.category.personal()) personal.addAll(item.files);
             }
 
             Map<String, Object> manifest = new LinkedHashMap<>();
@@ -545,11 +554,15 @@ public final class MigrationEngine {
                         notifyProgress(progress, "正在打包 (" + count + "/" + relFiles.size() + ")...");
                     }
                     zos.putNextEntry(new ZipEntry(rel));
-                    zos.write(src.readFile(rel));
+                    if (personal.contains(rel)) {
+                        zos.write(PersonalSettings.filter(rel, src.readFile(rel), chosen));
+                    } else {
+                        Files.copy(srcRoot.resolve(rel), zos);
+                    }
                     zos.closeEntry();
                 }
             }
-            Files.move(tmpZip, zipTarget, StandardCopyOption.REPLACE_EXISTING);
+            Files.move(tmpZip, zipTarget);
             return new MigrationItem.Report(
                 itemsProcessed, count, 0, 0, 0, 0, 0, 0, 0,
                 null, zipTarget, Collections.<String>emptyList()
@@ -585,18 +598,6 @@ public final class MigrationEngine {
             if (!Files.exists(cand)) return cand;
         }
         return dir.resolve(stem + "_" + System.currentTimeMillis() + ext);
-    }
-
-    private static void writeAtomic(Path target, byte[] data) throws IOException {
-        Path parent = target.getParent();
-        if (parent != null) Files.createDirectories(parent);
-        Path tmp = target.resolveSibling(target.getFileName().toString() + ".gtnh-mig.tmp");
-        try {
-            Files.write(tmp, data);
-            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
-        } finally {
-            Files.deleteIfExists(tmp);
-        }
     }
 
     private static List<String> listDirChildren(Path dir) {

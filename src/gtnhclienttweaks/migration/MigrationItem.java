@@ -9,13 +9,31 @@ import java.util.List;
  */
 public final class MigrationItem {
     public enum Category {
-        VP_CLIENT("VP联机", 0x55FFFF),
-        VP_SERVER("VP单人", 0x55FF55),
-        JM_MP("JM联机", 0xFFAA00),
-        JM_SP("JM单人", 0xFFFF55),
-        TC_NODES("TC节点", 0xDD77FF),
-        NEI_GLOBAL("NEI", 0xFF77AA),
-        SERVERS_DAT("服务器", 0xAAAAAA);
+        GAME("游戏设置", 0x82dcff),
+        KEYS("按键绑定", 0x82dcff),
+        TWEAKS("界面缩放与合成站", 0x82dcff),
+        NEI_PREFS("NEI 物品栏设置", 0x82dcff),
+        MAP_PREFS("地图显示设置", 0x82dcff),
+        VP_CLIENT("矿脉与地下流体", 0x55FFFF),
+        VP_SERVER("矿脉与地下流体", 0x55FF55),
+        JM_MP("地图与路标", 0xFFAA00),
+        JM_SP("地图与路标", 0xFFFF55),
+        TC_NODES("神秘时代灵气节点", 0xDD77FF),
+        NEI_GLOBAL("NEI 书签和收藏", 0xFF77AA),
+        SERVERS_DAT("服务器列表", 0xAAAAAA),
+        PLANS("建筑投影和蓝图", 0xffdb91),
+        PACKS("资源包", 0xffdb91),
+        SHADERS("光影包", 0xffdb91),
+        SHOTS("游戏截图", 0xffdb91),
+        WORLD("单人存档", 0xffdb91);
+
+        public boolean personal() {
+            return this == GAME || this == KEYS || this == TWEAKS || this == NEI_PREFS || this == MAP_PREFS;
+        }
+
+        public boolean extra() {
+            return this == PLANS || this == PACKS || this == SHADERS || this == SHOTS || this == WORLD;
+        }
 
         public final String tag;
         public final int color;
@@ -98,7 +116,7 @@ public final class MigrationItem {
             if (addedNodes > 0) parts.add("+" + addedNodes + "灵气节点");
             if (addedNeiLines > 0) parts.add("+" + addedNeiLines + "NEI条");
             if (addedServers > 0) parts.add("+" + addedServers + "服务器");
-            String delta = parts.isEmpty() ? "目标已包含全部数据 (无新增写入)" : String.join(" · ", parts);
+            String delta = parts.isEmpty() ? (filesWritten == 0 ? "未改动文件" : "已写入所选数据") : String.join(" · ", parts);
             String backupNote = backupDir != null ? " | 已备份至 " + backupDir.getFileName() : "";
             String warnNote = warnings.isEmpty() ? "" : " | " + warnings.size() + "条警告";
             return "导入完成 (" + filesWritten + "文件): " + delta + backupNote + warnNote;
@@ -114,6 +132,13 @@ public final class MigrationItem {
     public final String detailSummary;
     public final boolean empty;
     public boolean selected;
+    public final List<String> files = new ArrayList<>();
+    public long bytes;
+    public String importSummary;
+
+    static MigrationItem simple(Category cat, String key, String detail) {
+        return new MigrationItem(cat, key, key, null, null, cat.tag, detail, false, null, null, 0, false);
+    }
     public final List<String> targetIds;
     public final List<String> targetLabels;
     public int targetIndex;

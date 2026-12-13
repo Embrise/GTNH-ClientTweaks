@@ -5,6 +5,7 @@ import gtnhclienttweaks.migration.DataMergers;
 import gtnhclienttweaks.migration.DataSource;
 import gtnhclienttweaks.migration.MigrationEngine;
 import gtnhclienttweaks.migration.MigrationItem;
+import gtnhclienttweaks.migration.MigrationBackup;
 import gtnhclienttweaks.station.Layout;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
@@ -42,6 +43,7 @@ public class VerifyMigration {
         testEndToEndSelectiveZipExportAndImport();
         testZipSlipRejected();
         testConfigStore();
+        testPlayerMigration();
         System.out.println("VerifyMigration: all tests passed");
     }
 
@@ -483,6 +485,83 @@ public class VerifyMigration {
         } finally {
             deleteTree(tmp);
         }
+    }
+
+    private static void put(Path dir, String name, String text) throws IOException {
+        Path file = dir.resolve(name);
+        Files.createDirectories(file.getParent());
+        Files.write(file, text.getBytes(StandardCharsets.UTF_8));
+    }
+
+    private static String get(Path dir, String name) throws IOException {
+        return new String(Files.readAllBytes(dir.resolve(name)), StandardCharsets.UTF_8);
+    }
+
+    private static void testPlayerMigration() throws Exception {
+        Path root = Files.createTempDirectory("test-migration-settings");
+        try {
+            Path old = root.resolve("old/.minecraft"), current = root.resolve("new/.minecraft");
+            String nei = "config/NEI/client.cfg", tweaks = "config/GTNH-ClientTweaks.properties";
+            String map = "journeymap/config/5.2/journeymap.minimap.config";
+            String options = "key_key.jump:1\nkey_new:2\nmouseSensitivity:0.1\nlastServer:mine\n";
+            put(old, "options.txt", "key_key.jump:-98:CONTROL\nkey_old:3\nmouseSensitivity:0.9\nlastServer:private\n");
+            put(current, "options.txt", options);
+            put(old, tweaks, "configVersion=1\nscale=3.5\nstorageLayout=MIRROR\nsecret=no\n");
+            put(current, tweaks, "configVersion=1\nscale=3.0\nnewSetting=true\n");
+            put(old, nei, "inventory\n{\n hidden=true\n bookmarks\n {\n  enabled=true\n }\n cheatmode=2\n}\n");
+            put(current, nei, "inventory\n{\n hidden=false\n bookmarks\n {\n  enabled=false\n }\n cheatmode=0\n}\n");
+            put(old, map, "// old\n{\n  \"showBiome\": true,\n  \"secret\": 9\n}\n");
+            put(current, map, "// new\r\n{\n  \"showBiome\": false,\n  \"newKey\": 5\n}\n");
+            put(old, "screenshots/a.png", "old");
+            put(old, "screenshots/b.png", "new");
+            put(old, "screenshots/c.png", "new");
+            put(current, "screenshots/a.png", "keep");
+            put(old, "saves/Home/level.dat", "old save");
+            put(current, "saves/Home/level.dat", "keep save");
+            Path keys = root.resolve("keys.zip"), all = root.resolve("all.zip");
+            try (DataSource src = DataSource.open(old.getParent())) {
+                List<MigrationItem> items = MigrationEngine.scanSource(src, current, "");
+                for (MigrationItem it : items) it.selected = it.category == MigrationItem.Category.KEYS;
+                MigrationEngine.executeExport(old, items, keys, "keys", null);
+                for (MigrationItem it : items) it.selected = true;
+                MigrationEngine.executeExport(old, items, all, "all", null);
+            }
+            try (DataSource src = DataSource.open(keys)) {
+                String text = new String(src.readFile("options.txt"), StandardCharsets.UTF_8);
+                check(text.contains("CONTROL") && !text.contains("mouseSensitivity") && !text.contains("private"),
+                    "keys-only archive leaked personal settings");
+                List<MigrationItem> items = MigrationEngine.scanSource(src, current, "");
+                check(items.size() == 1, "keys-only category count");
+                check(items.get(0).importSummary.contains("更新 1 项") && items.get(0).importSummary.contains("缺少 1 项"),
+                    "preview changed and unsupported keys");
+                MigrationItem.Report report = MigrationEngine.executeImport(src, items, current, "", null);
+                check(get(current, "options.txt").equals(options.replace("jump:1", "jump:-98:CONTROL")), "key merge");
+                MigrationBackup.restore(current, report.backupDir);
+                check(get(current, "options.txt").equals(options), "restore keys");
+            }
+            try (DataSource src = DataSource.open(all)) {
+                for (String f : new String[]{"options.txt", tweaks, nei, map}) {
+                    String data = new String(src.readFile(f), StandardCharsets.UTF_8);
+                    check(!data.contains("private") && !data.contains("secret") && !data.contains("cheatmode"), "filter "+f);
+                }
+                List<MigrationItem> items = MigrationEngine.scanSource(src, current, "");
+                for (MigrationItem it : items) it.selected = it.category != MigrationItem.Category.KEYS;
+                MigrationItem.Report report = MigrationEngine.executeImport(src, items, current, "", null);
+                check(get(current, "options.txt").equals(options.replace("0.1","0.9")), "settings only import");
+                check(get(current, tweaks).contains("scale=3.5") && get(current, tweaks).contains("newSetting=true")
+                    && get(current, tweaks).contains("storageLayout=MIRROR"), "client tweaks merge");
+                check(get(current, nei).contains("enabled=true") && get(current, nei).contains("cheatmode=0"), "NEI nested preferences");
+                check(get(current, map).contains("\"showBiome\": true") && get(current, map).startsWith("// new\r\n{\n"), "JM preferences");
+                check(get(current, "saves/Home/level.dat").equals("keep save")
+                    && get(current, "saves/Home-import-1/level.dat").equals("old save"), "separate world");
+                check(get(current, "screenshots/a.png").equals("keep"), "preserve local files");
+                put(current, "screenshots/b.png", "changed");
+                MigrationBackup.restore(current, report.backupDir);
+                check(get(current, "options.txt").equals(options) && get(current, "screenshots/b.png").equals("changed")
+                    && !Files.exists(current.resolve("screenshots/c.png")), "undo additions");
+                check(Files.exists(current.resolve("saves/Home-import-1/level.dat")), "do not split save on undo");
+            }
+        } finally { deleteTree(root); }
     }
 
     private static void deleteTree(Path root) throws IOException {

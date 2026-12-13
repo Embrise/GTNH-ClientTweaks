@@ -41,7 +41,7 @@ public final class SettingsScreen extends GuiScreen {
         button(3,x-134,y+28,88,"默认布局");
         button(4,x-42,y+28,86,"保存");
         button(5,x+48,y+28,86,"取消");
-        button(6,x-134,y+54,268,"数据迁移（探矿 / 地图 / 书签）...");
+        button(6,x-134,y+54,268,"导入或导出个人设置和游戏数据...");
         button(7,x-134,y+78,132,"启动检查更新: " + (checkUpdates ? "§a开" : "§7关"));
         button(8,x+2,y+78,132,"检查更新...");
     }

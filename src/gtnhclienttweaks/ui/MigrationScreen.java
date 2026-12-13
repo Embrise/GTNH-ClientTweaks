@@ -1,714 +1,585 @@
 package gtnhclienttweaks.ui;
 
-import gtnhclienttweaks.migration.DataSource;
-import gtnhclienttweaks.migration.MigrationEngine;
-import gtnhclienttweaks.migration.MigrationItem;
+import gtnhclienttweaks.migration.*;
+import gtnhclienttweaks.migration.MigrationItem.Category;
 import java.io.IOException;
 import java.lang.reflect.Method;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.util.ArrayList;
-import java.util.List;
+import java.nio.file.*;
+import java.util.*;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.gui.GuiTextField;
 
-/**
- * Main-menu GUI for discovering instances/archives, selectively exporting .zip bundles,
- * and losslessly importing/merging VisualProspecting, JourneyMap, TCNodeTracker, NEI, and servers.dat.
- */
+/** One task per page. Only the final confirmation may write files. */
 public final class MigrationScreen extends GuiScreen {
-    private static final int ROW_H = 22;
-    private static final Method MOUSE_WHEEL_METHOD = resolveMouseWheelMethod();
-
-    private enum Mode { IMPORT, EXPORT }
-
+    private enum Page { HOME, SOURCE, SELECT, GROUP, DETAIL, REVIEW, BACKUPS, RESTORE, DONE }
+    private enum Task { EXPORT, INSTANCE, ZIP, RESTORE }
+    private static final int BLUE = 0xbadffc, GREEN = 0x8de6ac, GOLD = 0xffd280;
+    private static final Method WHEEL = wheelMethod();
     private final GuiScreen parent;
-    private Mode mode = Mode.IMPORT;
-    private boolean importPickingSource = true;
-    private boolean hideEmpty = true;
+    private Page page = Page.HOME;
+    private Task task;
+    private List<MigrationItem> items = Collections.emptyList();
+    private final List<Row> rows = new ArrayList<>();
+    private final List<MigrationItem.DiscoveredSource> sources = new ArrayList<>();
+    private List<Path> backups = Collections.emptyList();
+    private List<MigrationItem> group;
+    private String groupName;
+    private MigrationItem detail;
+    private Path source, destination, backup, resultDir;
+    private String instance, sourceName, title, hint, input = "", result;
+    private List<String> notes;
+    private int left, right, top, bottom, listY, rowH, capacity, offset, savedOffset, groupOffset;
+    private GuiTextField field;
+    private boolean busy, editPath;
+    private volatile String progress = "";
+    private volatile Runnable completed;
+    private String error = "";
 
-    private GuiTextField pathField;
-    private String lastPathInput = "";
-
-    private final List<MigrationItem.DiscoveredSource> discovered = new ArrayList<>();
-    private final List<MigrationItem> items = new ArrayList<>();
-    private final List<MigrationItem> visibleItems = new ArrayList<>();
-    private DataSource activeSource;
-
-    private int scrollOffset = 0;
-    private volatile boolean busy = false;
-    private volatile String statusText = "";
-    private volatile int statusColor = 0xbadffc;
-    private volatile boolean closed = false;
-    private Runnable pendingUiTask;
-
-    private int panelLeft;
-    private int panelRight;
-    private int panelTop;
-    private int panelBottom;
-    private int listTop;
-    private int listBottom;
-    private int visibleRows;
-
-    private GuiButton btnImportTab;
-    private GuiButton btnExportTab;
-    private GuiButton btnOpenExports;
-    private GuiButton btnBack;
-    private GuiButton btnLoadPath;
-    private GuiButton btnRefresh;
-    private GuiButton btnScrollUp;
-    private GuiButton btnScrollDown;
-    private GuiButton btnChangeSource;
-    private GuiButton btnSelectAll;
-    private GuiButton btnSelectMaps;
-    private GuiButton btnSelectNone;
-    private GuiButton btnToggleEmpty;
-    private GuiButton btnRunImport;
-    private GuiButton btnRunExport;
-
-    public MigrationScreen(GuiScreen parent) {
-        this.parent = parent;
-    }
-
-    private static Method resolveMouseWheelMethod() {
-        try {
-            return Class.forName("org.lwjgl.input.Mouse").getMethod("getEventDWheel");
-        } catch (ReflectiveOperationException e) {
-            return null;
+    private static final class Row {
+        final String name, description, action;
+        final int color;
+        final Runnable click, more;
+        Row(String name, String description, int color, Runnable click, String action, Runnable more) {
+            this.name = name;
+            this.description = description;
+            this.color = color;
+            this.click = click;
+            this.action = action;
+            this.more = more;
         }
     }
 
+    public MigrationScreen(GuiScreen parent) { this.parent = parent; }
+
+    private static Method wheelMethod() {
+        try { return Class.forName("org.lwjgl.input.Mouse").getMethod("getEventDWheel"); }
+        catch (ReflectiveOperationException e) { return null; }
+    }
+
+    private Path gameDir() { return field_146297_k.field_71412_D.toPath().toAbsolutePath().normalize(); }
+
+    private String playerUuid() {
+        try { return MigrationEngine.normalizeUuid(field_146297_k.func_110432_I().func_148255_b()); }
+        catch (RuntimeException e) { return ""; }
+    }
+
+    private boolean exporting() { return task == Task.EXPORT; }
+
+    private void go(Page next) { go(next, 0); }
+    private void go(Page next, int scroll) {
+        page = next;
+        offset = scroll;
+        error = "";
+        func_73866_w_();
+    }
+
     @SuppressWarnings("unchecked")
-    private GuiButton addBtn(int id, int x, int y, int w, int h, String text) {
-        GuiButton b = new GuiButton(id, x, y, w, h, text);
+    private void button(int id, int x, int y, int width, String text, boolean enabled) {
+        GuiButton b = new GuiButton(id, x, y, width, 20, text);
+        b.field_146124_l = enabled && !busy;
         field_146292_n.add(b);
-        return b;
+    }
+
+    private void row(String name, String desc, Runnable click) {
+        rows.add(new Row(name, desc, 0xffffff, click, click == null ? "" : "进入 >", null));
+    }
+
+    private void info(String name, String desc) { row(name, desc, null); }
+
+    private void pathRows(String label, String path) {
+        while (!path.isEmpty()) {
+            String part = field_146289_q.func_78269_a(path, right-left-44);
+            if (part.isEmpty()) break;
+            info(label, part);
+            path = path.substring(part.length());
+            label = "路径（续）";
+        }
+    }
+
+    private void textField(int width) {
+        field = new GuiTextField(field_146289_q, left+3, bottom-57, width-6, 16);
+        field.func_146203_f(1024);
+        field.func_146180_a(input);
     }
 
     public void func_73866_w_() {
         field_146292_n.clear();
+        field = null;
+        rows.clear();
+        int w = Math.min(page == Page.HOME ? 390 : 520, field_146294_l-22);
+        left = (field_146294_l-w)/2;
+        right = left+w;
+        int h = Math.min(page == Page.HOME ? 224 : 414, field_146295_m-16);
+        top = (field_146295_m-h)/2;
+        bottom = top+h;
+        listY = top+34;
+        rowH = page == Page.HOME ? 35 : 27;
+        int listEnd = bottom-43;
+        if (instance == null) instance = DataSource.readInstanceName(gameDir().getParent(), gameDir().getFileName().toString());
         if (field_146297_k.field_71441_e != null) {
-            addBtn(4, field_146294_l / 2 - 50, field_146295_m / 2 + 16, 100, 20, "返回");
+            title = "请先退出世界或服务器";
+            hint = "返回主菜单后再迁移数据";
+            button(0, left, bottom-20, 64, "返回", true);
             return;
         }
-
-        int panelW = Math.min(Math.max(336, field_146294_l - 20), 560);
-        panelLeft = (field_146294_l - panelW) / 2;
-        panelRight = panelLeft + panelW;
-        panelTop = 10;
-        panelBottom = field_146295_m - 10;
-
-        int bx = panelRight - 48;
-        btnBack = addBtn(4, bx, panelTop, 48, 20, "返回");
-        bx -= 66;
-        btnOpenExports = addBtn(3, bx, panelTop, 62, 20, "导出目录");
-        bx -= 60;
-        btnExportTab = addBtn(2, bx, panelTop, 56, 20, "导出包");
-        bx -= 70;
-        btnImportTab = addBtn(1, bx, panelTop, 66, 20, "导入数据");
-
-        int toolY = panelTop + 26;
-        btnChangeSource = addBtn(30, panelLeft, toolY, 52, 18, "换来源");
-        btnSelectAll = addBtn(31, panelLeft + 55, toolY, 36, 18, "全选");
-        btnSelectMaps = addBtn(32, panelLeft + 94, toolY, 48, 18, "仅矿图");
-        btnSelectNone = addBtn(33, panelLeft + 145, toolY, 46, 18, "全不选");
-        btnToggleEmpty = addBtn(34, panelLeft + 194, toolY, 54, 18, hideEmpty ? "隐空项" : "显空项");
-
-        if (mode == Mode.IMPORT && importPickingSource) {
-            listTop = panelTop + 40;
-            listBottom = panelBottom - 54;
-        } else {
-            listTop = panelTop + 48;
-            listBottom = panelBottom - 44;
-        }
-        visibleRows = Math.max(2, (listBottom - listTop) / ROW_H);
-
-        btnScrollUp = addBtn(20, panelRight - 18, listTop, 18, 18, "▲");
-        btnScrollDown = addBtn(21, panelRight - 18, Math.max(listTop + 20, listBottom - 18), 18, 18, "▼");
-
-        pathField = new GuiTextField(field_146289_q, panelLeft, panelBottom - 46, Math.max(100, panelW - 114), 18);
-        pathField.func_146203_f(512);
-        pathField.func_146180_a(lastPathInput);
-        btnLoadPath = addBtn(10, panelRight - 110, panelBottom - 47, 62, 20, "加载路径");
-        btnRefresh = addBtn(11, panelRight - 44, panelBottom - 47, 44, 20, "刷新");
-
-        btnRunImport = addBtn(40, panelLeft, panelBottom - 39, 78, 20, "开始导入");
-        btnRunExport = addBtn(41, panelLeft, panelBottom - 39, 86, 20, "导出 .zip");
-
-        if (discovered.isEmpty() && mode == Mode.IMPORT && importPickingSource && !busy) {
-            refreshDiscovered();
-        }
-        updateControls();
-    }
-
-    private void updateControls() {
-        if (btnImportTab == null) return;
-        btnImportTab.field_146124_l = !busy && mode != Mode.IMPORT;
-        btnExportTab.field_146124_l = !busy && mode != Mode.EXPORT;
-        btnOpenExports.field_146124_l = true;
-        btnBack.field_146124_l = true;
-
-        boolean sourcePick = mode == Mode.IMPORT && importPickingSource;
-        boolean itemPick = !sourcePick;
-
-        btnChangeSource.field_146125_m = mode == Mode.IMPORT && !importPickingSource;
-        btnChangeSource.field_146124_l = !busy;
-        btnSelectAll.field_146125_m = itemPick;
-        btnSelectMaps.field_146125_m = itemPick;
-        btnSelectNone.field_146125_m = itemPick;
-        btnToggleEmpty.field_146125_m = itemPick;
-
-        if (mode == Mode.EXPORT) {
-            btnSelectAll.field_146128_h = panelLeft;
-            btnSelectMaps.field_146128_h = panelLeft + 39;
-            btnSelectNone.field_146128_h = panelLeft + 90;
-            btnToggleEmpty.field_146128_h = panelLeft + 139;
-        } else {
-            btnSelectAll.field_146128_h = panelLeft + 55;
-            btnSelectMaps.field_146128_h = panelLeft + 94;
-            btnSelectNone.field_146128_h = panelLeft + 145;
-            btnToggleEmpty.field_146128_h = panelLeft + 194;
-        }
-
-        btnSelectAll.field_146124_l = !busy && !visibleItems.isEmpty();
-        btnSelectMaps.field_146124_l = !busy && !visibleItems.isEmpty();
-        btnSelectNone.field_146124_l = !busy && !visibleItems.isEmpty();
-        btnToggleEmpty.field_146124_l = !busy;
-        btnToggleEmpty.field_146126_j = hideEmpty ? "隐空项" : "显空项";
-
-        pathField.func_146184_c(sourcePick && !busy);
-        btnLoadPath.field_146125_m = sourcePick;
-        btnLoadPath.field_146124_l = !busy;
-        btnRefresh.field_146125_m = sourcePick;
-        btnRefresh.field_146124_l = !busy;
-
-        int selectedCount = countSelected();
-        btnRunImport.field_146125_m = mode == Mode.IMPORT && !importPickingSource;
-        btnRunImport.field_146124_l = !busy && selectedCount > 0;
-        btnRunExport.field_146125_m = mode == Mode.EXPORT;
-        btnRunExport.field_146124_l = !busy && selectedCount > 0;
-
-        int totalRows = sourcePick ? discovered.size() : visibleItems.size();
-        int maxScroll = Math.max(0, totalRows - visibleRows);
-        if (scrollOffset > maxScroll) scrollOffset = maxScroll;
-        if (scrollOffset < 0) scrollOffset = 0;
-
-        btnScrollUp.field_146125_m = totalRows > visibleRows;
-        btnScrollDown.field_146125_m = totalRows > visibleRows;
-        btnScrollUp.field_146124_l = scrollOffset > 0;
-        btnScrollDown.field_146124_l = scrollOffset < maxScroll;
-    }
-
-    private int countSelected() {
-        int c = 0;
-        for (MigrationItem item : items) {
-            if (item.selected) c++;
-        }
-        return c;
-    }
-
-    private void rebuildVisibleItems() {
-        visibleItems.clear();
-        for (MigrationItem item : items) {
-            if (!hideEmpty || !item.empty) {
-                visibleItems.add(item);
-            }
-        }
-        scrollOffset = 0;
-        updateControls();
-    }
-
-    protected void func_146284_a(GuiButton b) {
-        if (field_146297_k.field_71441_e != null) {
-            if (b.field_146127_k == 4) field_146297_k.func_147108_a(parent);
-            return;
-        }
-        switch (b.field_146127_k) {
-            case 1:
-                if (busy) return;
-                mode = Mode.IMPORT;
-                importPickingSource = true;
-                closeActiveSource();
-                items.clear();
-                visibleItems.clear();
-                statusText = "";
-                func_73866_w_();
+        String next = "";
+        switch (page) {
+            case HOME:
+                title = "数据迁移与备份";
+                hint = "当前游戏  ·  " + instance;
+                row("导出当前游戏的设置和数据", "选择按键、个人设置或地图，保存为 ZIP 文件", () -> start(Task.EXPORT));
+                row("从旧版本迁移到这里", "在这台电脑上查找旧游戏，选择要带过来的内容", () -> start(Task.INSTANCE));
+                row("导入 ZIP 迁移包", "读取之前导出的设置、书签或探索记录", () -> start(Task.ZIP));
+                row("恢复备份", "查看导入前的备份，撤销文件改动", () -> start(Task.RESTORE));
                 break;
-            case 2:
-                if (busy) return;
-                mode = Mode.EXPORT;
-                closeActiveSource();
-                scanCurrentInstanceForExport();
-                func_73866_w_();
+            case SOURCE:
+                title = task == Task.ZIP ? "选择 ZIP 迁移包" : "选择旧游戏";
+                hint = task == Task.ZIP ? "只导入可信来源的文件。也可在下方粘贴 ZIP 路径" : "点击旧游戏，或在下方粘贴旧游戏文件夹路径";
+                for (MigrationItem.DiscoveredSource s : sources) row(s.displayName, s.subtitle, () -> scan(s.path));
+                if (rows.isEmpty()) info("没有自动找到来源", "请在下方粘贴路径，再点「读取」");
+                textField(w-104);
+                button(10, right-99, bottom-59, 48, "读取", true);
+                button(11, right-48, bottom-59, 48, "刷新", true);
+                listEnd -= 22;
                 break;
-            case 3:
-                openExportsDirectory();
+            case SELECT:
+                title = exporting() ? "选择要导出的内容" : "选择要导入的内容";
+                hint = exporting() ? "当前游戏  ·  "+instance : sourceName+"  →  "+instance;
+                String[] labels = {"仅个人设置", "仅探索数据", "全选", "清空"};
+                for (int i = 0; i < 4; i++)
+                    button(20+i, left+i*w/4, listY, w/4-3, labels[i], true);
+                listY += 24;
+                selectionRows();
+                next = "下一步";
                 break;
-            case 4:
-                closeActiveSource();
-                field_146297_k.func_147108_a(parent);
+            case GROUP:
+                title = groupName;
+                hint = "点击勾选。名称相似时请查看详情，核对数据目录";
+                for (MigrationItem item : group) itemRow(item);
+                button(25, left+72, bottom-20, 58, "全选本组", true);
+                button(26, left+134, bottom-20, 58, "清空本组", true);
+                next = "选好了";
                 break;
-            case 10:
-                loadManualPath();
-                break;
-            case 11:
-                refreshDiscovered();
-                break;
-            case 20:
-                scrollOffset = Math.max(0, scrollOffset - 1);
-                updateControls();
-                break;
-            case 21:
-                scrollOffset++;
-                updateControls();
-                break;
-            case 30:
-                if (busy) return;
-                importPickingSource = true;
-                closeActiveSource();
-                items.clear();
-                visibleItems.clear();
-                statusText = "";
-                func_73866_w_();
-                break;
-            case 31:
-                for (MigrationItem it : visibleItems) it.selected = true;
-                updateControls();
-                break;
-            case 32:
-                for (MigrationItem it : items) {
-                    boolean isMap = it.category != MigrationItem.Category.NEI_GLOBAL
-                        && it.category != MigrationItem.Category.SERVERS_DAT;
-                    it.selected = isMap && !it.empty;
-                }
-                updateControls();
-                break;
-            case 33:
-                for (MigrationItem it : items) it.selected = false;
-                updateControls();
-                break;
-            case 34:
-                hideEmpty = !hideEmpty;
-                rebuildVisibleItems();
-                break;
-            case 40:
-                startImport();
-                break;
-            case 41:
-                startExport();
-                break;
-        }
-    }
-
-    private Path gameDir() {
-        return field_146297_k.field_71412_D.toPath().toAbsolutePath().normalize();
-    }
-
-    private String playerUuid() {
-        try {
-            return MigrationEngine.normalizeUuid(field_146297_k.func_110432_I().func_148255_b());
-        } catch (RuntimeException e) {
-            return "";
-        }
-    }
-
-    private void refreshDiscovered() {
-        final Path gd = gameDir();
-        busy = true;
-        statusColor = 0xbadffc;
-        statusText = "正在扫描同级实例与迁移包...";
-        updateControls();
-        runWorker(() -> {
-            final List<MigrationItem.DiscoveredSource> found = MigrationEngine.discoverSources(gd);
-            postUi(() -> {
-                discovered.clear();
-                discovered.addAll(found);
-                scrollOffset = 0;
-                busy = false;
-                statusColor = 0xbadffc;
-                statusText = found.isEmpty()
-                    ? "未自动发现旧实例或迁移包，请在下方粘贴实例/.minecraft/.zip 路径"
-                    : "已发现 " + found.size() + " 个可迁移来源";
-                updateControls();
-            });
-        });
-    }
-
-    private void loadManualPath() {
-        if (busy) return;
-        String raw = pathField != null ? pathField.func_146179_b().trim() : "";
-        if (raw.length() >= 2 && ((raw.startsWith("\"") && raw.endsWith("\"")) || (raw.startsWith("'") && raw.endsWith("'")))) {
-            raw = raw.substring(1, raw.length() - 1).trim();
-        }
-        if (raw.isEmpty()) {
-            statusColor = 0xff7777;
-            statusText = "请输入旧实例目录、.minecraft 目录或 .zip 压缩包路径";
-            return;
-        }
-        lastPathInput = raw;
-        openAndScanSource(Paths.get(raw));
-    }
-
-    private void openAndScanSource(final Path path) {
-        if (busy) return;
-        final Path gd = gameDir();
-        final String uuid = playerUuid();
-        busy = true;
-        statusColor = 0xbadffc;
-        statusText = "正在扫描来源数据...";
-        updateControls();
-
-        runWorker(() -> {
-            DataSource opened = null;
-            try {
-                opened = DataSource.open(path);
-                final List<MigrationItem> scanned = MigrationEngine.scanSource(opened, gd, uuid);
-                final DataSource finalSrc = opened;
-                opened = null;
-                postUi(() -> {
-                    if (closed) {
-                        closeQuietly(finalSrc);
-                        return;
+            case DETAIL:
+                title = name(detail);
+                hint = detail.detailSummary;
+                pathRows("来源位置", detail.sourceRelDir);
+                if (detail.playerUuid != null) pathRows("玩家编号", detail.playerUuid);
+                if (!exporting() && detail.targetIds != null) {
+                    pathRows("将写入", detail.selectedTargetId());
+                    if (detail.hasTargetMapping()) {
+                        info("选择合并位置", "只合并同一个世界的数据。点下面的目标切换");
+                        for (int i = 0; i < detail.targetIds.size(); i++) {
+                            final int index = i;
+                            String key = detail.targetIds.get(i);
+                            row((i == detail.targetIndex ? "[已选] " : "") + friendly(key),
+                                detail.targetLabels.get(i), () -> { detail.targetIndex = index; refresh(); });
+                        }
                     }
-                    closeActiveSource();
-                    activeSource = finalSrc;
-                    items.clear();
-                    items.addAll(scanned);
-                    importPickingSource = false;
-                    busy = false;
-                    rebuildVisibleItems();
-                    func_73866_w_();
-                    statusColor = scanned.isEmpty() ? 0xffdb91 : 0xbadffc;
-                    statusText = scanned.isEmpty()
-                        ? "未在此来源中检测到矿脉、地图、节点或书签数据"
-                        : "来源: " + finalSrc.displayName() + " | 请勾选并确认目标映射";
-                });
-            } catch (Exception e) {
-                closeQuietly(opened);
-                final String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-                postUi(() -> {
-                    busy = false;
-                    statusColor = 0xff7777;
-                    statusText = "加载失败: " + msg;
-                    updateControls();
-                });
-            }
-        });
-    }
-
-    private void scanCurrentInstanceForExport() {
-        final Path gd = gameDir();
-        final String uuid = playerUuid();
-        busy = true;
-        items.clear();
-        visibleItems.clear();
-        statusColor = 0xbadffc;
-        statusText = "正在扫描当前实例的可导出数据...";
-        runWorker(() -> {
-            String label = DataSource.readInstanceName(gd.getParent(), gd.getFileName().toString());
-            try (DataSource.DirDataSource src = new DataSource.DirDataSource(gd, label, gd.toString())) {
-                final List<MigrationItem> scanned = MigrationEngine.scanSource(src, gd, uuid);
-                postUi(() -> {
-                    items.clear();
-                    items.addAll(scanned);
-                    busy = false;
-                    rebuildVisibleItems();
-                    statusColor = scanned.isEmpty() ? 0xffdb91 : 0xbadffc;
-                    statusText = scanned.isEmpty()
-                        ? "当前实例暂无可导出数据"
-                        : "请自由勾选需要打包导出的条目";
-                    updateControls();
-                });
-            }
-        });
-    }
-
-    private void startImport() {
-        if (busy || activeSource == null || countSelected() == 0) return;
-        final DataSource src = activeSource;
-        final List<MigrationItem> snapshot = new ArrayList<>(items);
-        final Path gd = gameDir();
-        final String uuid = playerUuid();
-        busy = true;
-        statusColor = 0xffdb91;
-        statusText = "准备导入...";
-        updateControls();
-
-        runWorker(() -> {
-            try {
-                final MigrationItem.Report report = MigrationEngine.executeImport(
-                    src, snapshot, gd, uuid, msg -> statusText = msg
-                );
-                postUi(() -> {
-                    busy = false;
-                    statusColor = report.warnings.isEmpty() ? 0x77ff77 : 0xffdb91;
-                    statusText = report.toSummaryText();
-                    updateControls();
-                });
-            } catch (Exception e) {
-                final String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-                postUi(() -> {
-                    busy = false;
-                    statusColor = 0xff7777;
-                    statusText = "导入失败: " + msg;
-                    updateControls();
-                });
-            }
-        });
-    }
-
-    private void startExport() {
-        if (busy || countSelected() == 0) return;
-        final List<MigrationItem> snapshot = new ArrayList<>(items);
-        final Path gd = gameDir();
-        final String label = DataSource.readInstanceName(gd.getParent(), gd.getFileName().toString());
-        final Path outZip = MigrationEngine.defaultExportPath(gd);
-        busy = true;
-        statusColor = 0xffdb91;
-        statusText = "准备打包导出...";
-        updateControls();
-
-        runWorker(() -> {
-            try {
-                final MigrationItem.Report report = MigrationEngine.executeExport(
-                    gd, snapshot, outZip, label, msg -> statusText = msg
-                );
-                postUi(() -> {
-                    busy = false;
-                    statusColor = 0x77ff77;
-                    statusText = report.toSummaryText();
-                    updateControls();
-                });
-            } catch (Exception e) {
-                final String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-                postUi(() -> {
-                    busy = false;
-                    statusColor = 0xff7777;
-                    statusText = "导出失败: " + msg;
-                    updateControls();
-                });
-            }
-        });
-    }
-
-    private void openExportsDirectory() {
-        Path dir = gameDir().resolve(MigrationEngine.EXPORTS_DIR_NAME);
-        if (DesktopActions.openDirectory(dir)) {
-            statusColor = 0xbadffc;
-            statusText = "已打开导出目录: " + dir;
-        } else {
-            statusColor = 0xffdb91;
-            statusText = "导出目录位置: " + dir;
+                }
+                next = "完成";
+                break;
+            case REVIEW:
+                title = exporting() ? "确认导出 ZIP" : "确认导入到当前游戏";
+                hint = exporting() ? "分享前请检查服务器地址、地图和私人数据" : "导入前自动备份。完成后请直接退出并重启游戏";
+                if (exporting()) {
+                    button(31, left+72, bottom-20, 82, editPath ? "查看完整路径" : "更改保存路径", true);
+                    if (editPath) {
+                        textField(w);
+                        listEnd -= 22;
+                        info("在下方输入新的保存路径", "请包含文件名和 .zip 后缀");
+                    } else pathRows("保存到", input);
+                } else {
+                    info("来源  ·  "+sourceName, "目标  ·  "+instance);
+                }
+                for (MigrationItem item : items) if (item.selected) {
+                    info(name(item), exporting() ? item.detailSummary : policy(item));
+                }
+                next = exporting() ? "确认导出" : "确认导入";
+                break;
+            case BACKUPS:
+                title = "恢复备份";
+                hint = "按备份时间从新到旧排列。选择后还需确认";
+                for (Path p : backups) row(stamp(p), p.getFileName().toString(), () -> { backup = p; go(Page.RESTORE); });
+                if (rows.isEmpty()) info("这里还没有备份", "导入改变文件时会自动创建备份");
+                button(30, right-96, bottom-20, 96, "打开备份文件夹", true);
+                break;
+            case RESTORE:
+                title = "确认恢复备份";
+                hint = stamp(backup) + "  ·  " + instance;
+                info("还原被替换的文件", "会覆盖备份之后的更改。当前文件会先另存为新备份");
+                info("撤销新增文件", "仅移除未改动的新增文件，单人存档副本始终保留");
+                info("请确认备份时间", "建议从最新备份开始。完成后请直接退出并重启");
+                next = "确认恢复";
+                break;
+            case DONE:
+                title = result;
+                hint = exporting() ? "迁移包已保存。可用「导入 ZIP 迁移包」读取" : "请直接退出并重启游戏，让设置和数据生效";
+                if (!exporting()) button(32, left+72, bottom-20, 80, "退出游戏", true);
+                for (String note : notes) pathRows("处理结果", note);
+                if (resultDir != null) button(30, right-96, bottom-20, 96, "打开所在文件夹", true);
+                break;
         }
+        capacity = Math.max(1, (listEnd-listY)/rowH);
+        offset = Math.min(Math.max(0, offset), Math.max(0, rows.size()-capacity));
+        if (rows.size() > capacity) {
+            button(1, right-19, listY, 19, "▲", offset > 0);
+            button(2, right-19, listY+capacity*rowH-21, 19, "▼", offset+capacity < rows.size());
+        }
+        button(0, left, bottom-20, 65, page == Page.DONE ? "回到首页" : "返回", true);
+        if (!next.isEmpty()) button(3, right-80, bottom-20, 80, next, page != Page.SELECT || count(items) > 0);
+    }
+
+    private static String stamp(Path path) {
+        return path.getFileName().toString().replaceFirst(
+            "(....)(..)(..)-(..)(..)(..).*", "$1-$2-$3  $4:$5:$6");
+    }
+
+    private static String policy(MigrationItem it) {
+        if (it.importSummary != null) return it.importSummary;
+        if (it.category.extra()) return it.detailSummary;
+        if (it.targetIds == null) return "合并并去重，保留已有记录";
+        if (it.targetIndex == 0) return "按原目录导入，已有数据将合并";
+        return "合并到 " + friendly(it.selectedTargetId());
+    }
+
+    private static String friendly(String key) {
+        String clean = key.replaceFirst("(?i)_?[0-9a-f]{8}[-~][0-9a-f]{4}[-~][0-9a-f]{4}[-~][0-9a-f]{4}[-~][0-9a-f]{12}$", "")
+            .replace('~',' ').trim();
+        return clean.isEmpty() || clean.equals("World") ? "未命名世界" : clean;
+    }
+
+    private static String name(MigrationItem it) {
+        if (it.category == Category.WORLD) return "单人存档 · " + it.sourceKey.substring(6);
+        if (it.targetIds == null) return it.category.tag;
+        String label = friendly(it.sourceKey);
+        if (!label.equals(it.sourceKey) && it.sourceKey.length() > 8)
+            label += " (" + it.sourceKey.substring(it.sourceKey.length()-6) + ")";
+        return label + " · " + it.category.tag;
+    }
+
+    private void selectionRows() {
+        for (MigrationItem it : items) if (it.category.personal()) itemRow(it);
+        for (MigrationItem it : items)
+            if (it.category == Category.NEI_GLOBAL || it.category == Category.SERVERS_DAT) itemRow(it);
+        groupRow("多人服务器探索记录", "矿脉、地下流体、地图和路标", Category.VP_CLIENT, Category.JM_MP);
+        groupRow("单人世界探索记录", "矿脉、地下流体、地图和路标", Category.VP_SERVER, Category.JM_SP);
+        groupRow("神秘时代灵气节点", "已记录的节点位置", Category.TC_NODES);
+        groupRow("单人世界存档", "导入时创建独立副本", Category.WORLD);
+        for (MigrationItem it : items) if (it.category.extra() && it.category != Category.WORLD) itemRow(it);
+        if (rows.isEmpty()) info("未找到支持的数据", "请检查来源，或先在旧游戏中保存设置");
+        else info("为什么有些项目没出现？", "只列出检测到的数据。请先在来源游戏里保存设置");
+    }
+
+    private void groupRow(String label, String desc, Category... types) {
+        List<MigrationItem> list = new ArrayList<>();
+        for (MigrationItem it : items) if (Arrays.asList(types).contains(it.category)) list.add(it);
+        if (list.isEmpty()) return;
+        list.sort(Comparator.comparing(it -> friendly(it.sourceKey)));
+        int n = count(list);
+        Runnable open = () -> { group = list; groupName = label; savedOffset = offset; go(Page.GROUP); };
+        rows.add(new Row(label + "  ·  已选 " + n + "/" + list.size(), desc, n > 0 ? GREEN : 0xffffff, open, "选择 >", null));
+    }
+
+    private void itemRow(MigrationItem it) {
+        String title = (it.selected ? "[✓] " : "[  ] ") + name(it);
+        rows.add(new Row(title, it.detailSummary, it.selected ? GREEN : 0xffffff,
+            () -> { it.selected = !it.selected; refresh(); }, it.targetIds == null ? size(it.bytes) : "详情 >",
+            it.targetIds == null ? null : () -> { detail = it; groupOffset = offset; go(Page.DETAIL); }));
+    }
+
+    private static int count(List<MigrationItem> list) {
+        int n = 0;
+        for (MigrationItem it : list) if (it.selected) n++;
+        return n;
+    }
+
+    private static String size(long bytes) {
+        if (bytes < 1024) return bytes+" B";
+        if (bytes < 1048576) return (bytes+1023)/1024+" KB";
+        return String.format(Locale.ROOT, "%.1f MB", bytes / 1048576.0);
+    }
+
+    private void refresh() { go(page, offset); }
+
+    private void back() {
+        if (busy) return;
+        switch (page) {
+            case HOME: field_146297_k.func_147108_a(parent); break;
+            case SELECT: go(exporting() ? Page.HOME : Page.SOURCE); break;
+            case DETAIL: go(Page.GROUP, groupOffset); break;
+            case GROUP: go(Page.SELECT, savedOffset); break;
+            case REVIEW:
+                if (exporting()) destination = enteredPath();
+                go(Page.SELECT, savedOffset);
+                break;
+            case RESTORE: go(Page.BACKUPS); break;
+            default: go(Page.HOME);
+        }
+    }
+
+    private interface Work { Runnable run() throws Exception; }
+
+    private void worker(String label, Work work) {
+        busy = true;
+        progress = label;
+        refresh();
+        Thread thread = new Thread(() -> {
+            try { completed = work.run(); }
+            catch (Exception e) {
+                System.err.println("[GTNH-ClientTweaks] Migration: " + e);
+                completed = () -> {
+                    refresh();
+                    error = (page == Page.REVIEW && !exporting() || page == Page.RESTORE
+                        ? "操作中断，请检查备份。 " : "操作失败。 ") + e.getMessage();
+                };
+            }
+        }, "GTNH-Migration");
+        thread.setDaemon(true);
+        thread.start();
     }
 
     public void func_73876_c() {
-        Runnable task;
-        synchronized (this) {
-            task = pendingUiTask;
-            pendingUiTask = null;
+        Runnable ui = completed;
+        if (ui != null) {
+            completed = null;
+            busy = false;
+            ui.run();
         }
-        if (task != null) task.run();
     }
+
+    private void start(Task action) {
+        task = action;
+        input = "";
+        resultDir = null;
+        editPath = false;
+        Path game = gameDir();
+        if (exporting()) { scan(game); return; }
+        if (task == Task.RESTORE) {
+            worker("查找备份...", () -> {
+                List<Path> found = MigrationBackup.list(game);
+                return () -> { backups = found; go(Page.BACKUPS); };
+            });
+            return;
+        }
+        worker("查找旧游戏和迁移包...", () -> {
+            List<MigrationItem.DiscoveredSource> found = MigrationEngine.discoverSources(game);
+            return () -> {
+                sources.clear();
+                for (MigrationItem.DiscoveredSource s : found) if (s.isZip == (task == Task.ZIP)) sources.add(s);
+                go(Page.SOURCE);
+            };
+        });
+    }
+
+    private void scan(Path path) {
+        Path game = gameDir();
+        String uuid = playerUuid();
+        worker("正在读取个人设置、地图和存档...", () -> {
+            Path actual = DataSource.resolveSourcePath(path);
+            if (!Files.exists(actual)) throw new IOException("找不到该路径，请检查文件或文件夹");
+            if (!exporting() && Files.isSameFile(game, actual)) throw new IOException("请选择其他游戏目录");
+            if (task == Task.ZIP && !Files.isRegularFile(actual)) throw new IOException("请选择 ZIP 文件");
+            if (task == Task.INSTANCE && !Files.isDirectory(actual)) throw new IOException("请选择旧游戏文件夹");
+            try (DataSource src = DataSource.open(actual)) {
+                String label = src.displayName();
+                List<MigrationItem> list = MigrationEngine.scanSource(src, game, uuid);
+                list.removeIf(it -> it.empty && it.category != Category.VP_CLIENT && it.category != Category.VP_SERVER);
+                for (MigrationItem it : list) it.selected = it.category.personal()
+                    || !exporting() && (it.category == Category.NEI_GLOBAL || it.category == Category.SERVERS_DAT);
+                return () -> {
+                    items = list;
+                    source = actual;
+                    sourceName = label;
+                    destination = null;
+                    go(Page.SELECT);
+                };
+            }
+        });
+    }
+
+    private Path enteredPath() {
+        String text = input.trim().replaceAll("^\"|\"$", "");
+        if (text.isEmpty()) { error = "请先粘贴路径"; return null; }
+        try { return Paths.get(text).toAbsolutePath().normalize(); }
+        catch (InvalidPathException e) { error = "路径无效，请检查后重试"; return null; }
+    }
+
+    private void confirm() {
+        Path game = gameDir();
+        String uuid = playerUuid();
+        if (page == Page.RESTORE) {
+            worker("正在恢复备份...", () -> {
+                String summary = MigrationBackup.restore(game, backup);
+                return () -> {
+                    result = "备份已恢复";
+                    resultDir = backup;
+                    notes = Arrays.asList(summary, backup.toString());
+                    go(Page.DONE);
+                };
+            });
+            return;
+        }
+        if (exporting()) {
+            destination = enteredPath();
+            if (destination == null) return;
+            if (!destination.toString().toLowerCase(Locale.ROOT).endsWith(".zip")) {
+                error = "请填写完整路径，文件名以 .zip 结尾";
+                return;
+            }
+        }
+        worker(exporting() ? "正在创建迁移包..." : "正在备份并导入...", () -> {
+            MigrationItem.Report report;
+            if (exporting()) {
+                report = MigrationEngine.executeExport(game, items, destination, instance, s -> progress = s);
+            } else {
+                try (DataSource src = DataSource.open(source)) {
+                    report = MigrationEngine.executeImport(src, items, game, uuid, s -> progress = s);
+                }
+            }
+            return () -> {
+                result = (exporting() ? "导出完成" : "导入完成") + "  ·  写入 " + report.filesWritten + " 个文件";
+                notes = new ArrayList<>();
+                if (exporting()) {
+                    resultDir = destination.getParent();
+                    notes.add(destination.toString());
+                } else {
+                    resultDir = report.backupDir;
+                    notes.add(report.toSummaryText());
+                    if (resultDir != null) notes.add("备份位置  " + resultDir);
+                }
+                notes.addAll(report.warnings);
+                go(Page.DONE);
+            };
+        });
+    }
+
+    protected void func_146284_a(GuiButton b) {
+        if (busy) return;
+        if (field_146297_k.field_71441_e != null) { field_146297_k.func_147108_a(parent); return; }
+        int id = b.field_146127_k;
+        switch (id) {
+            case 0: back(); break;
+            case 1: go(page, offset-1); break;
+            case 2: go(page, offset+1); break;
+            case 3:
+                if (page == Page.SELECT) {
+                    savedOffset = offset;
+                    if (exporting()) {
+                        if (destination == null) destination = MigrationEngine.defaultExportPath(gameDir());
+                        input = destination.toString();
+                    }
+                    go(Page.REVIEW);
+                } else if (page == Page.GROUP || page == Page.DETAIL) back();
+                else confirm();
+                break;
+            case 10:
+                Path path = enteredPath();
+                if (path != null) scan(path);
+                break;
+            case 11: start(task); break;
+            case 20: case 21: case 22: case 23:
+                for (MigrationItem it : items) it.selected = id == 22 || id == 20 && it.category.personal()
+                    || id == 21 && it.targetIds != null;
+                refresh();
+                break;
+            case 25: case 26:
+                for (MigrationItem it : group) it.selected = id == 25;
+                refresh();
+                break;
+            case 31: editPath = !editPath; refresh(); break;
+            case 32: field_146297_k.func_71400_g(); break;
+            case 30:
+                Path dir = page == Page.BACKUPS ? gameDir().resolve(MigrationEngine.BACKUPS_DIR_NAME) : resultDir;
+                if (!DesktopActions.openDirectory(dir)) error = dir.toString();
+                break;
+        }
+    }
+
+    private int listRight() { return right - (rows.size() > capacity ? 23 : 0); }
 
     public void func_146274_d() {
         super.func_146274_d();
-        if (MOUSE_WHEEL_METHOD != null && field_146297_k.field_71441_e == null) {
-            try {
-                int wheel = ((Integer) MOUSE_WHEEL_METHOD.invoke(null)).intValue();
-                if (wheel != 0) {
-                    int step = wheel > 0 ? -1 : 1;
-                    int total = (mode == Mode.IMPORT && importPickingSource) ? discovered.size() : visibleItems.size();
-                    int maxScroll = Math.max(0, total - visibleRows);
-                    scrollOffset = Math.max(0, Math.min(maxScroll, scrollOffset + step));
-                    updateControls();
-                }
-            } catch (ReflectiveOperationException ignored) {
-            }
-        }
+        if (busy || WHEEL == null || rows.size() <= capacity) return;
+        try {
+            int delta = (Integer) WHEEL.invoke(null);
+            offset = Math.max(0, Math.min(rows.size()-capacity, offset-Integer.signum(delta)));
+            if (delta != 0) refresh();
+        } catch (ReflectiveOperationException ignored) {}
     }
 
-    protected void func_73864_a(int mx, int my, int button) {
-        super.func_73864_a(mx, my, button);
-        if (field_146297_k.field_71441_e != null) return;
-        if (mode == Mode.IMPORT && importPickingSource && pathField != null) {
-            pathField.func_146192_a(mx, my, button);
-        }
-        if (button != 0 || busy) return;
-
-        int listRight = panelRight - 20;
-        if (mx < panelLeft || mx > listRight || my < listTop || my >= listTop + visibleRows * ROW_H) {
-            return;
-        }
-        int rowIdx = scrollOffset + (my - listTop) / ROW_H;
-        if (mode == Mode.IMPORT && importPickingSource) {
-            if (rowIdx >= 0 && rowIdx < discovered.size()) {
-                openAndScanSource(discovered.get(rowIdx).path);
+    protected void func_73864_a(int x, int y, int button) {
+        if (busy) return;
+        if (field != null) field.func_146192_a(x,y,button);
+        if (button == 0 && x >= left && x < listRight() && y >= listY && y < listY+capacity*rowH) {
+            int index = offset+(y-listY)/rowH;
+            if (index < rows.size()) {
+                Row r = rows.get(index);
+                if (x >= listRight()-55 && r.more != null) r.more.run();
+                else if (r.click != null) r.click.run();
+                return;
             }
-            return;
         }
-
-        if (rowIdx >= 0 && rowIdx < visibleItems.size()) {
-            MigrationItem item = visibleItems.get(rowIdx);
-            if (mode == Mode.IMPORT && item.hasTargetMapping() && mx >= listRight - 140) {
-                item.cycleTarget();
-            } else {
-                item.selected = !item.selected;
-            }
-            updateControls();
-        }
+        super.func_73864_a(x,y,button);
     }
 
     protected void func_73869_a(char key, int code) {
-        if (code == 1) {
-            closeActiveSource();
-            field_146297_k.func_147108_a(parent);
-            return;
-        }
-        if (mode == Mode.IMPORT && importPickingSource && pathField != null && pathField.func_146206_l()) {
-            pathField.func_146201_a(key, code);
-            lastPathInput = pathField.func_146179_b();
-            if (code == 28 || code == 156) {
-                loadManualPath();
+        if (busy) return;
+        if (code == 1) { back(); return; }
+        if (field != null && field.func_146206_l()) {
+            field.func_146201_a(key, code);
+            input = field.func_146179_b();
+            if (page == Page.SOURCE && (code == 28 || code == 156)) {
+                Path path = enteredPath();
+                if (path != null) scan(path);
             }
         }
+    }
+
+    private void text(String s, int x, int y, int width, int color) {
+        func_73731_b(field_146289_q, field_146289_q.func_78269_a(s, Math.max(1,width)), x,y,color);
     }
 
     public void func_73863_a(int mx, int my, float dt) {
         func_146276_q_();
-        if (field_146297_k.field_71441_e != null) {
-            int cx = field_146294_l / 2;
-            int cy = field_146295_m / 2;
-            func_73732_a(field_146289_q, "GTNH 数据迁移", cx, cy - 28, 0xffffff);
-            func_73732_a(field_146289_q, "当前已进入世界或服务器，请先退回主菜单再执行迁移", cx, cy - 8, 0xffdb91);
-            super.func_73863_a(mx, my, dt);
-            return;
+        func_73734_a(left-7, top-5, right+7, bottom+5, 0xb810151c);
+        int w = right-left;
+        text(title, left,top+2,w,0xffffff);
+        text(hint,left,top+17,w,BLUE);
+        int end = listRight();
+        for (int i=0; i<capacity && i+offset<rows.size(); i++) {
+            Row row = rows.get(i+offset);
+            int y = listY+i*rowH;
+            boolean hover = !busy && row.click != null && mx>=left && mx<end && my>=y && my<y+rowH;
+            func_73734_a(left,y,end,y+rowH-2,hover ? 0xe337516b : 0xb8222c38);
+            int accent = row.color == GREEN ? GREEN : hover ? GOLD : 0x6587a1;
+            func_73734_a(left,y,left+2,y+rowH-2,0xff000000 | accent);
+            int tw = end-left-(row.action.isEmpty() ? 12 : 66);
+            int ty = y+(rowH-21)/2;
+            text(row.name,left+7,ty,tw,row.color);
+            text(row.description,left+7,ty+11,tw,BLUE);
+            if (row.more != null && hover && mx>=end-55) func_73734_a(end-55,y,end,y+rowH-2,0x604ba6e6);
+            text(row.action,end-51,ty+5,50,row.click == null ? BLUE : GOLD);
         }
-
-        func_73731_b(field_146289_q, "GTNH 数据迁移", panelLeft, panelTop + 6, 0xffffff);
-        if (mode == Mode.IMPORT && importPickingSource) {
-            func_73731_b(field_146289_q, "选择旧实例或迁移压缩包 (点击直接扫描):", panelLeft, panelTop + 28, 0xbadffc);
-        }
-
-        int listRight = panelRight - 20;
-        func_73734_a(panelLeft, listTop - 1, listRight, listTop + visibleRows * ROW_H + 1, 0x80000000);
-
-        if (mode == Mode.IMPORT && importPickingSource) {
-            drawDiscoveredList(mx, my, listRight);
-            if (pathField != null) pathField.func_146194_f();
-        } else {
-            drawItemList(mx, my, listRight);
-        }
-
-        int statusX = (mode == Mode.IMPORT && importPickingSource) ? panelLeft : panelLeft + 92;
-        int statusY = (mode == Mode.IMPORT && importPickingSource) ? panelBottom - 16 : panelBottom - 33;
-        int statusMaxW = Math.max(80, panelRight - statusX);
-        String trimmedStatus = field_146289_q.func_78269_a(statusText, statusMaxW);
-        func_73731_b(field_146289_q, trimmedStatus, statusX, statusY, statusColor);
-
-        if (!(mode == Mode.IMPORT && importPickingSource)) {
-            String tip = "生成产物均为模组原生文件，迁移后卸载本模组也可正常使用";
-            func_73731_b(field_146289_q, field_146289_q.func_78269_a(tip, panelRight - panelLeft), panelLeft, panelBottom - 12, 0x88aacc);
-        }
-
-        super.func_73863_a(mx, my, dt);
-    }
-
-    private void drawDiscoveredList(int mx, int my, int listRight) {
-        if (discovered.isEmpty()) {
-            func_73732_a(field_146289_q, busy ? "正在扫描..." : "未发现同级实例或迁移包", (panelLeft + listRight) / 2, listTop + 16, 0xaaaaaa);
-            return;
-        }
-        for (int r = 0; r < visibleRows; r++) {
-            int idx = scrollOffset + r;
-            if (idx >= discovered.size()) break;
-            MigrationItem.DiscoveredSource src = discovered.get(idx);
-            int y0 = listTop + r * ROW_H;
-            boolean hover = mx >= panelLeft && mx < listRight && my >= y0 && my < y0 + ROW_H;
-            func_73734_a(panelLeft + 1, y0 + 1, listRight - 1, y0 + ROW_H - 1, hover ? 0x60446688 : 0x40182028);
-
-            String tag = src.isZip ? "[压缩包]" : "[实例]";
-            int tagColor = src.isZip ? 0xffcc55 : 0x55ffff;
-            func_73731_b(field_146289_q, tag, panelLeft + 4, y0 + 2, tagColor);
-            int tagW = field_146289_q.func_78256_a(tag) + 8;
-            String title = field_146289_q.func_78269_a(src.displayName, Math.max(40, listRight - panelLeft - tagW - 6));
-            func_73731_b(field_146289_q, title, panelLeft + 4 + tagW, y0 + 2, 0xffffff);
-            String sub = field_146289_q.func_78269_a(src.subtitle, Math.max(40, listRight - panelLeft - 10));
-            func_73731_b(field_146289_q, sub, panelLeft + 6, y0 + 12, 0x99aabb);
-        }
-    }
-
-    private void drawItemList(int mx, int my, int listRight) {
-        if (visibleItems.isEmpty()) {
-            func_73732_a(field_146289_q, busy ? "正在扫描..." : "没有可显示的数据条目", (panelLeft + listRight) / 2, listTop + 16, 0xaaaaaa);
-            return;
-        }
-        for (int r = 0; r < visibleRows; r++) {
-            int idx = scrollOffset + r;
-            if (idx >= visibleItems.size()) break;
-            MigrationItem item = visibleItems.get(idx);
-            int y0 = listTop + r * ROW_H;
-            boolean hover = mx >= panelLeft && mx < listRight && my >= y0 && my < y0 + ROW_H;
-            int bg = hover ? 0x60385068 : (item.selected ? 0x501e3342 : 0x38151a20);
-            func_73734_a(panelLeft + 1, y0 + 1, listRight - 1, y0 + ROW_H - 1, bg);
-
-            String check = item.selected ? "§a[✓]" : "§7[ ]";
-            func_73731_b(field_146289_q, check, panelLeft + 4, y0 + 2, 0xffffff);
-            String cat = "[" + item.category.tag + "]";
-            func_73731_b(field_146289_q, cat, panelLeft + 24, y0 + 2, item.category.color);
-            int catEnd = panelLeft + 26 + field_146289_q.func_78256_a(cat) + 4;
-
-            boolean showTarget = mode == Mode.IMPORT && item.hasTargetMapping();
-            int targetZoneW = showTarget ? 136 : 0;
-            int nameMaxW = Math.max(40, listRight - catEnd - targetZoneW - 6);
-            String nameStr = field_146289_q.func_78269_a(item.displayName, nameMaxW);
-            func_73731_b(field_146289_q, nameStr, catEnd, y0 + 2, item.empty ? 0x888888 : 0xffffff);
-
-            String detail = field_146289_q.func_78269_a(item.detailSummary, Math.max(40, listRight - panelLeft - targetZoneW - 28));
-            func_73731_b(field_146289_q, detail, panelLeft + 24, y0 + 12, item.empty ? 0x777777 : 0xbadffc);
-
-            if (showTarget) {
-                int tx = listRight - targetZoneW;
-                boolean hoverTarget = hover && mx >= tx;
-                func_73734_a(tx, y0 + 2, listRight - 3, y0 + ROW_H - 2, hoverTarget ? 0x80447799 : 0x60223344);
-                String tLabel = "→ " + item.selectedTargetLabel();
-                String trimmedTarget = field_146289_q.func_78269_a(tLabel, targetZoneW - 8);
-                int tColor = item.autoMatched ? 0x77ff99 : 0xffdb91;
-                func_73731_b(field_146289_q, trimmedTarget, tx + 4, y0 + 7, tColor);
+        if (field != null) field.func_146194_f();
+        String status = "";
+        if (page == Page.SELECT || page == Page.GROUP || page == Page.REVIEW) {
+            long bytes = 0;
+            boolean options = false;
+            for (MigrationItem it : items) if (it.selected) {
+                if (it.category == Category.GAME || it.category == Category.KEYS) {
+                    if (options) continue;
+                    options = true;
+                }
+                bytes += it.bytes;
             }
+            status = "已选 " + count(items) + " 项  ·  源文件约 " + size(bytes);
         }
-    }
-
-    public void func_146281_b() {
-        closed = true;
-        if (!busy) {
-            closeActiveSource();
-        }
-        super.func_146281_b();
-    }
-
-    private void closeActiveSource() {
-        closeQuietly(activeSource);
-        activeSource = null;
-    }
-
-    private static void closeQuietly(DataSource src) {
-        if (src != null) {
-            try {
-                src.close();
-            } catch (IOException ignored) {
-            }
-        }
-    }
-
-    private void runWorker(Runnable job) {
-        Thread t = new Thread(job, "GTNH-Migration-Worker");
-        t.setDaemon(true);
-        t.start();
-    }
-
-    private synchronized void postUi(Runnable task) {
-        pendingUiTask = task;
+        if (rows.size() > capacity) status += "    " + (offset+1) + "-" + (offset+capacity) + " / " + rows.size();
+        if (busy) status = progress;
+        else if (!error.isEmpty()) status = error;
+        text(status,left,bottom-(field == null ? 35 : 38),w,error.isEmpty() ? GOLD : 0xff918b);
+        super.func_73863_a(mx,my,dt);
     }
 }
