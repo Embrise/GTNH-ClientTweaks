@@ -127,15 +127,15 @@ public final class MigrationScreen extends GuiScreen {
         switch (page) {
             case HOME:
                 title = "数据迁移与备份";
-                hint = "当前游戏  ·  " + instance;
-                row("导出当前游戏的设置和数据", "选择按键、个人设置或地图，保存为 ZIP 文件", () -> start(Task.EXPORT));
-                row("从旧版本迁移到这里", "在这台电脑上查找旧游戏，选择要带过来的内容", () -> start(Task.INSTANCE));
-                row("导入 ZIP 迁移包", "读取之前导出的设置、书签或探索记录", () -> start(Task.ZIP));
-                row("恢复备份", "查看导入前的备份，撤销文件改动", () -> start(Task.RESTORE));
+                hint = "当前游戏：" + instance + "  ·  请在目标新版本里执行搬运";
+                row("从旧版本搬运到当前游戏", "把旧版本的设置、矿脉、大地图和书签搬进「" + instance + "」（不改旧版）", () -> start(Task.INSTANCE));
+                row("导出备份包（换电脑 / 备份）", "将当前游戏的设置或地图打包为 ZIP，方便带到其他电脑", () -> start(Task.EXPORT));
+                row("导入 ZIP 迁移包", "读取之前导出的 ZIP 迁移包并合并进「" + instance + "」", () -> start(Task.ZIP));
+                row("恢复备份（撤销导入）", "查看导入前的自动备份，随时还原文件改动", () -> start(Task.RESTORE));
                 break;
             case SOURCE:
-                title = task == Task.ZIP ? "选择 ZIP 迁移包" : "选择旧游戏";
-                hint = task == Task.ZIP ? "只导入可信来源的文件。也可在下方粘贴 ZIP 路径" : "点击旧游戏，或在下方粘贴旧游戏文件夹路径";
+                title = task == Task.ZIP ? "第 1 步：选择 ZIP 迁移包" : "第 1 步：选择旧版本游戏";
+                hint = task == Task.ZIP ? "只导入可信来源的文件。也可在下方粘贴 ZIP 路径" : "点击下方发现的旧游戏，或直接粘贴旧游戏文件夹路径";
                 for (MigrationItem.DiscoveredSource s : sources) row(s.displayName, s.subtitle, () -> scan(s.path));
                 if (rows.isEmpty()) info("没有自动找到来源", "请在下方粘贴路径，再点「读取」");
                 textField(w-104);
@@ -144,19 +144,26 @@ public final class MigrationScreen extends GuiScreen {
                 listEnd -= 22;
                 break;
             case SELECT:
-                title = exporting() ? "选择要导出的内容" : "选择要导入的内容";
-                hint = exporting() ? "当前游戏  ·  "+instance : sourceName+"  →  "+instance;
-                String[] labels = {"仅个人设置", "仅探索数据", "全选", "清空"};
-                for (int i = 0; i < 4; i++)
-                    button(20+i, left+i*w/4, listY, w/4-3, labels[i], true);
+                title = exporting() ? "第 1 步：选择要导出的内容" : "第 2 步：选择要搬运的内容";
+                hint = exporting()
+                    ? "当前游戏：" + instance + "  ·  点左侧勾选，点右侧「明细」单独挑选"
+                    : "搬运方向：" + sourceName + "  →  " + instance + "（已有数据自动合并）";
+                String[] labels = {"常用搬家（推荐）", "仅个人设置", "清空"};
+                int bw = (w - 6) / 3;
+                for (int i = 0; i < 3; i++)
+                    button(20 + i, left + i * (bw + 3), listY, bw, labels[i], true);
                 listY += 24;
                 selectionRows();
                 next = "下一步";
                 break;
             case GROUP:
                 title = groupName;
-                hint = "点击勾选。名称相似时请查看详情，核对数据目录";
-                for (MigrationItem item : group) itemRow(item);
+                hint = "按数据量从多到少排列。点击勾选，右侧「详情」查看目录或合并目标";
+                Map<String, Integer> worldCounts = countWorldIds(group);
+                for (MigrationItem item : group) {
+                    int same = item.worldId == null ? 0 : worldCounts.getOrDefault(item.worldId, 0);
+                    itemRow(item, same);
+                }
                 button(25, left+72, bottom-20, 58, "全选本组", true);
                 button(26, left+134, bottom-20, 58, "清空本组", true);
                 next = "选好了";
@@ -181,7 +188,7 @@ public final class MigrationScreen extends GuiScreen {
                 next = "完成";
                 break;
             case REVIEW:
-                title = exporting() ? "确认导出 ZIP" : "确认导入到当前游戏";
+                title = exporting() ? "第 2 步：确认导出 ZIP" : "第 3 步：确认搬运到当前游戏";
                 hint = exporting() ? "分享前请检查服务器地址、地图和私人数据" : "导入前自动备份。完成后请直接退出并重启游戏";
                 if (exporting()) {
                     button(31, left+72, bottom-20, 82, editPath ? "查看完整路径" : "更改保存路径", true);
@@ -246,45 +253,106 @@ public final class MigrationScreen extends GuiScreen {
 
     private static String friendly(String key) {
         String clean = key.replaceFirst("(?i)_?[0-9a-f]{8}[-~][0-9a-f]{4}[-~][0-9a-f]{4}[-~][0-9a-f]{4}[-~][0-9a-f]{12}$", "")
-            .replace('~',' ').trim();
-        return clean.isEmpty() || clean.equals("World") ? "未命名世界" : clean;
+            .replace('~', ' ').replaceAll("\\s+", " ").trim();
+        return clean.isEmpty() ? "未命名世界" : clean;
     }
 
     private static String name(MigrationItem it) {
         if (it.category == Category.WORLD) return "单人存档 · " + it.sourceKey.substring(6);
         if (it.targetIds == null) return it.category.tag;
         String label = friendly(it.sourceKey);
-        if (!label.equals(it.sourceKey) && it.sourceKey.length() > 8)
-            label += " (" + it.sourceKey.substring(it.sourceKey.length()-6) + ")";
-        return label + " · " + it.category.tag;
+        if (it.worldId != null && it.worldId.length() >= 6) {
+            label += " [" + it.worldId.substring(it.worldId.length() - 6) + "]";
+        } else if (it.category == Category.JM_MP) {
+            label += " (无世界ID)";
+        }
+        String tag = (it.category == Category.VP_CLIENT && it.singleplayerVp) ? "矿脉缓存" : it.category.tag;
+        return label + " · " + tag;
+    }
+
+    private static boolean isRecommendedMove(MigrationItem it) {
+        return !it.empty && !it.category.extra();
     }
 
     private void selectionRows() {
         for (MigrationItem it : items) if (it.category.personal()) itemRow(it);
         for (MigrationItem it : items)
             if (it.category == Category.NEI_GLOBAL || it.category == Category.SERVERS_DAT) itemRow(it);
-        groupRow("多人服务器探索记录", "矿脉、地下流体、地图和路标", Category.VP_CLIENT, Category.JM_MP);
-        groupRow("单人世界探索记录", "矿脉、地下流体、地图和路标", Category.VP_SERVER, Category.JM_SP);
-        groupRow("神秘时代灵气节点", "已记录的节点位置", Category.TC_NODES);
-        groupRow("单人世界存档", "导入时创建独立副本", Category.WORLD);
+        List<MigrationItem> mp = new ArrayList<>();
+        List<MigrationItem> sp = new ArrayList<>();
+        List<MigrationItem> tc = new ArrayList<>();
+        List<MigrationItem> worlds = new ArrayList<>();
+        for (MigrationItem it : items) {
+            if (it.category == Category.JM_MP || (it.category == Category.VP_CLIENT && !it.singleplayerVp)) mp.add(it);
+            else if (it.category == Category.JM_SP || it.category == Category.VP_SERVER || (it.category == Category.VP_CLIENT && it.singleplayerVp)) sp.add(it);
+            else if (it.category == Category.TC_NODES) tc.add(it);
+            else if (it.category == Category.WORLD) worlds.add(it);
+        }
+        groupRow("多人服务器探索记录", "矿脉、大地图与路标  ·  点左侧开关，点右侧看明细", true, mp);
+        groupRow("单人世界探索记录", "矿脉、大地图与路标  ·  点左侧开关，点右侧看明细", true, sp);
+        groupRow("神秘时代灵气节点", "已扫描记录的灵气节点  ·  点左侧开关，点右侧看明细", true, tc);
+        groupRow("单人世界存档", "导入时创建独立副本，默认不选", false, worlds);
         for (MigrationItem it : items) if (it.category.extra() && it.category != Category.WORLD) itemRow(it);
         if (rows.isEmpty()) info("未找到支持的数据", "请检查来源，或先在旧游戏中保存设置");
-        else info("为什么有些项目没出现？", "只列出检测到的数据。请先在来源游戏里保存设置");
+        else info("为什么有些项目没出现？", "只列出非空且受支持的数据。请先在来源游戏里保存设置");
     }
 
-    private void groupRow(String label, String desc, Category... types) {
-        List<MigrationItem> list = new ArrayList<>();
-        for (MigrationItem it : items) if (Arrays.asList(types).contains(it.category)) list.add(it);
+    private void groupRow(String label, String desc, boolean toggleable, List<MigrationItem> list) {
         if (list.isEmpty()) return;
-        list.sort(Comparator.comparing(it -> friendly(it.sourceKey)));
+        sortGroup(list);
         int n = count(list);
         Runnable open = () -> { group = list; groupName = label; savedOffset = offset; go(Page.GROUP); };
-        rows.add(new Row(label + "  ·  已选 " + n + "/" + list.size(), desc, n > 0 ? GREEN : 0xffffff, open, "选择 >", null));
+        if (toggleable) {
+            String prefix = n == 0 ? "[  ] " : (n == list.size() ? "[✓] " : "[-] ");
+            Runnable toggle = () -> {
+                boolean target = n < list.size();
+                for (MigrationItem it : list) it.selected = target;
+                refresh();
+            };
+            rows.add(new Row(prefix + label + "  ·  已选 " + n + "/" + list.size(), desc, n > 0 ? GREEN : 0xffffff, toggle, "明细 >", open));
+        } else {
+            rows.add(new Row(label + "  ·  已选 " + n + "/" + list.size(), desc, n > 0 ? GREEN : 0xffffff, open, "选择 >", null));
+        }
+    }
+
+    private static Map<String, Integer> countWorldIds(List<MigrationItem> list) {
+        Map<String, Integer> counts = new HashMap<>();
+        for (MigrationItem it : list) {
+            if (it.worldId != null) counts.put(it.worldId, counts.getOrDefault(it.worldId, 0) + 1);
+        }
+        return counts;
+    }
+
+    private static void sortGroup(List<MigrationItem> list) {
+        Map<String, Integer> maxScore = new HashMap<>();
+        for (MigrationItem it : list) {
+            if (it.worldId != null) {
+                int prev = maxScore.getOrDefault(it.worldId, 0);
+                if (it.dataScore > prev) maxScore.put(it.worldId, it.dataScore);
+            }
+        }
+        list.sort((a, b) -> {
+            int sa = a.worldId != null ? maxScore.getOrDefault(a.worldId, a.dataScore) : a.dataScore;
+            int sb = b.worldId != null ? maxScore.getOrDefault(b.worldId, b.dataScore) : b.dataScore;
+            if (sa != sb) return Integer.compare(sb, sa);
+            if (a.worldId != null && b.worldId == null) return -1;
+            if (a.worldId == null && b.worldId != null) return 1;
+            if (a.worldId != null && !a.worldId.equals(b.worldId)) return a.worldId.compareTo(b.worldId);
+            if (a.dataScore != b.dataScore) return Integer.compare(b.dataScore, a.dataScore);
+            return friendly(a.sourceKey).compareToIgnoreCase(friendly(b.sourceKey));
+        });
     }
 
     private void itemRow(MigrationItem it) {
+        itemRow(it, 0);
+    }
+
+    private void itemRow(MigrationItem it, int sameWorldCount) {
         String title = (it.selected ? "[✓] " : "[  ] ") + name(it);
-        rows.add(new Row(title, it.detailSummary, it.selected ? GREEN : 0xffffff,
+        String desc = it.detailSummary;
+        if (sameWorldCount > 1) desc += " · 同世界(" + sameWorldCount + "条)";
+        if (!exporting() && it.autoMatched) desc += " · 自动合并到现有地图";
+        rows.add(new Row(title, desc, it.selected ? GREEN : 0xffffff,
             () -> { it.selected = !it.selected; refresh(); }, it.targetIds == null ? size(it.bytes) : "详情 >",
             it.targetIds == null ? null : () -> { detail = it; groupOffset = offset; go(Page.DETAIL); }));
     }
@@ -329,10 +397,13 @@ public final class MigrationScreen extends GuiScreen {
             try { completed = work.run(); }
             catch (Exception e) {
                 System.err.println("[GTNH-ClientTweaks] Migration: " + e);
+                String detailMsg = e.getMessage();
+                if (detailMsg == null || detailMsg.trim().isEmpty()) detailMsg = e.getClass().getSimpleName();
+                final String finalMsg = detailMsg;
                 completed = () -> {
                     refresh();
                     error = (page == Page.REVIEW && !exporting() || page == Page.RESTORE
-                        ? "操作中断，请检查备份。 " : "操作失败。 ") + e.getMessage();
+                        ? "操作中断，请检查备份。 " : "操作失败。 ") + finalMsg;
                 };
             }
         }, "GTNH-Migration");
@@ -385,9 +456,8 @@ public final class MigrationScreen extends GuiScreen {
             try (DataSource src = DataSource.open(actual)) {
                 String label = src.displayName();
                 List<MigrationItem> list = MigrationEngine.scanSource(src, game, uuid);
-                list.removeIf(it -> it.empty && it.category != Category.VP_CLIENT && it.category != Category.VP_SERVER);
-                for (MigrationItem it : list) it.selected = it.category.personal()
-                    || !exporting() && (it.category == Category.NEI_GLOBAL || it.category == Category.SERVERS_DAT);
+                list.removeIf(it -> it.empty);
+                for (MigrationItem it : list) it.selected = isRecommendedMove(it);
                 return () -> {
                     items = list;
                     source = actual;
@@ -479,9 +549,16 @@ public final class MigrationScreen extends GuiScreen {
                 if (path != null) scan(path);
                 break;
             case 11: start(task); break;
-            case 20: case 21: case 22: case 23:
-                for (MigrationItem it : items) it.selected = id == 22 || id == 20 && it.category.personal()
-                    || id == 21 && it.targetIds != null;
+            case 20:
+                for (MigrationItem it : items) it.selected = isRecommendedMove(it);
+                refresh();
+                break;
+            case 21:
+                for (MigrationItem it : items) it.selected = it.category.personal();
+                refresh();
+                break;
+            case 22:
+                for (MigrationItem it : items) it.selected = false;
                 refresh();
                 break;
             case 25: case 26:

@@ -1,6 +1,12 @@
 package gtnhclienttweaks.ui;
 
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
+import cpw.mods.fml.common.gameevent.InputEvent;
+import gtnhclienttweaks.config.ConfigStore;
+import java.io.IOException;
+import java.util.Properties;
+import net.minecraft.client.gui.GuiIngameMenu;
+import net.minecraft.client.settings.KeyBinding;
 import gtnhclienttweaks.update.UpdateManager;
 import java.lang.reflect.Field;
 import net.minecraft.client.Minecraft;
@@ -10,11 +16,28 @@ import net.minecraft.client.gui.GuiScreen;
 import net.minecraftforge.client.event.GuiScreenEvent;
 
 /**
- * Adds non-intrusive "数据迁移" and dynamic update buttons on the main menu (including GTNH CustomMainMenu).
+ * Shortcuts for GTNH CustomMainMenu, vanilla menus and gameplay.
  */
 public final class MenuHook {
     static final int MIGRATION_BUTTON_ID = 79021;
     static final int UPDATE_BUTTON_ID = 79022;
+
+    static final int SETTINGS_BUTTON_ID = 79023;
+    public final KeyBinding openSettings = new KeyBinding("key.gtnhclienttweaks.settings", 0, "GTNH-ClientTweaks");
+
+    @SubscribeEvent
+    public void onKey(InputEvent.KeyInputEvent event) { onInput(); }
+
+    @SubscribeEvent
+    public void onMouse(InputEvent.MouseInputEvent event) { onInput(); }
+
+    private void onInput() {
+        if (!openSettings.func_151468_f()) return;
+        Minecraft mc = Minecraft.func_71410_x();
+        if (mc.field_71441_e != null && mc.field_71462_r == null && openSettings.func_151463_i() != 0) {
+            mc.func_147108_a(new SettingsScreen(null));
+        }
+    }
 
     private GuiScreen hookedMenu;
     private GuiButton updateButton;
@@ -22,7 +45,22 @@ public final class MenuHook {
     @SubscribeEvent
     @SuppressWarnings("unchecked")
     public void onInitGui(GuiScreenEvent.InitGuiEvent.Post event) {
-        if (!isMainMenu(event.gui)) return;
+        boolean main = isMainMenu(event.gui);
+        if (!main && !(event.gui instanceof GuiIngameMenu)) return;
+        Properties config;
+        try {
+            config = ConfigStore.load();
+        } catch (IOException | IllegalArgumentException ex) {
+            config = new Properties();
+        }
+        boolean visible = ConfigStore.readBoolean(config, main ? ConfigStore.MAIN_BUTTON : ConfigStore.PAUSE_BUTTON, true);
+        event.buttonList.removeIf(obj -> obj instanceof GuiButton && ((GuiButton)obj).field_146127_k == SETTINGS_BUTTON_ID);
+        int right = event.gui.field_146294_l - (main ? 78 : 8);
+        if (visible) {
+            event.buttonList.add(new GuiButton(SETTINGS_BUTTON_ID, right - 78, 8, 78, 20, "客户端设置"));
+            right -= 82;
+        }
+        if (!main) return;
         GuiButton existingUpdate = null;
         boolean hasMigration = false;
         for (Object obj : event.buttonList) {
@@ -45,15 +83,16 @@ public final class MenuHook {
         if (existingUpdate == null) {
             existingUpdate = new GuiButton(
                 UPDATE_BUTTON_ID,
-                event.gui.field_146294_l - 166,
+                right - 104,
                 8,
-                88,
+                104,
                 20,
                 "更新"
             );
             existingUpdate.field_146125_m = false;
             event.buttonList.add(existingUpdate);
         }
+        existingUpdate.field_146128_h = right - 104;
         hookedMenu = event.gui;
         updateButton = existingUpdate;
     }
@@ -76,7 +115,12 @@ public final class MenuHook {
 
     @SubscribeEvent
     public void onActionPerformed(GuiScreenEvent.ActionPerformedEvent.Post event) {
-        if (event.button == null || !isMainMenu(event.gui)) return;
+        if (event.button == null) return;
+        if (event.button.field_146127_k == SETTINGS_BUTTON_ID && (event.gui instanceof GuiIngameMenu || isMainMenu(event.gui))) {
+            Minecraft.func_71410_x().func_147108_a(new SettingsScreen(event.gui));
+            return;
+        }
+        if (!isMainMenu(event.gui)) return;
         if (event.button.field_146127_k == MIGRATION_BUTTON_ID) {
             Minecraft.func_71410_x().func_147108_a(new MigrationScreen(event.gui));
         } else if (event.button.field_146127_k == UPDATE_BUTTON_ID) {

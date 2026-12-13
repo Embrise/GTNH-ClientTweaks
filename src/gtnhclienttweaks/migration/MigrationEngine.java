@@ -18,6 +18,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -29,6 +31,9 @@ public final class MigrationEngine {
     public static final String EXPORTS_DIR_NAME = "gtnh-migration-exports";
     public static final String BACKUPS_DIR_NAME = "gtnh-migration-backups";
     public static final String MANIFEST_ENTRY = "gtnh-migration-manifest.json";
+    private static final Pattern VP_WORLD_ID_PATTERN = Pattern.compile(
+        "([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
+    );
 
     private MigrationEngine() {}
 
@@ -111,6 +116,13 @@ public final class MigrationEngine {
     public static List<MigrationItem> scanSource(DataSource src, Path targetGameDir, String currentPlayerUuid) {
         String normPlayerUuid = normalizeUuid(currentPlayerUuid);
         List<MigrationItem> items = new ArrayList<>();
+        Set<String> vpServerDirs = new HashSet<>(src.listChildren("visualprospecting/server"));
+        Set<String> saveNames = new HashSet<>();
+        for (String name : src.listChildren("saves")) {
+            if (!name.equalsIgnoreCase("NEI") && src.exists("saves/" + name + "/level.dat")) {
+                saveNames.add(name);
+            }
+        }
 
         List<String> vpPlayers = src.listChildren("visualprospecting/client");
         for (String pUuid : vpPlayers) {
@@ -128,7 +140,10 @@ public final class MigrationEngine {
                     MigrationItem.Category.VP_CLIENT, src,
                     "visualprospecting/client/" + pUuid + "/" + worldDir, worldDir, pUuid, effUuid, existingTargets
                 );
-                if (item != null) items.add(item);
+                if (item != null) {
+                    item.singleplayerVp = vpServerDirs.contains(worldDir) || matchesAnySave(worldDir, saveNames);
+                    items.add(item);
+                }
             }
         }
 
@@ -160,10 +175,12 @@ public final class MigrationEngine {
             int count = 0;
             try { count = DataMergers.countTcNodes(src.readFile(jsonRel)); } catch (IOException ignored) {}
             TargetChoiceList targets = buildTargetChoices(folder, tcTargets, false);
-            items.add(new MigrationItem(
+            MigrationItem tcItem = new MigrationItem(
                 MigrationItem.Category.TC_NODES, "TCNodeTracker/" + folder, folder, null, null,
                 folder, count + "节点", count == 0, targets.ids, targets.labels, targets.defaultIndex, false
-            ));
+            );
+            tcItem.dataScore = count;
+            items.add(tcItem);
         }
 
         boolean hasBookmarks = src.exists("saves/NEI/global/bookmarks.ini");
@@ -208,7 +225,7 @@ public final class MigrationEngine {
                     break;
                 case JM_MP:
                 case JM_SP:
-                    item.files.addAll(src.listFilesRecursive(item.sourceRelDir));
+                    if (item.files.isEmpty()) item.files.addAll(src.listFilesRecursive(item.sourceRelDir));
                     break;
                 case TC_NODES:
                     if (src.exists(item.sourceRelDir + "/nodes.json")) item.files.add(item.sourceRelDir + "/nodes.json");
@@ -250,11 +267,28 @@ public final class MigrationEngine {
         }
         if (dimCount == 0) return null;
         TargetChoiceList targets = buildTargetChoices(worldDir, existingTargets, false);
-        return new MigrationItem(
+        MigrationItem item = new MigrationItem(
             cat, relDir, worldDir, playerUuid, effUuid, worldDir,
             dimCount + "维度 · " + veins + "矿脉 · " + fluids + "流体",
             veins == 0 && fluids == 0, targets.ids, targets.labels, targets.defaultIndex, false
         );
+        item.dataScore = veins + fluids * 5;
+        item.worldId = extractVpWorldId(worldDir);
+        return item;
+    }
+
+    private static String extractVpWorldId(String worldDir) {
+        if (worldDir == null) return null;
+        Matcher m = VP_WORLD_ID_PATTERN.matcher(worldDir);
+        return m.find() ? m.group(1).toLowerCase(Locale.ROOT) : null;
+    }
+
+    private static boolean matchesAnySave(String worldDir, Set<String> saveNames) {
+        if (worldDir == null || saveNames.isEmpty()) return false;
+        for (String save : saveNames) {
+            if (worldDir.equals(save) || worldDir.startsWith(save + "_")) return true;
+        }
+        return false;
     }
 
     private static MigrationItem buildJmItem(
@@ -277,11 +311,15 @@ public final class MigrationEngine {
             }
         }
         TargetChoiceList targets = buildTargetChoices(folder, existingTargets, cat == MigrationItem.Category.JM_MP);
-        return new MigrationItem(
+        MigrationItem item = new MigrationItem(
             cat, relDir, folder, null, null, folder,
             dims.size() + " 个维度 · " + waypoints + " 个路标 · " + tiles + " 张地图",
             tiles == 0 && waypoints == 0, targets.ids, targets.labels, targets.defaultIndex, targets.autoMatched
         );
+        item.files.addAll(files);
+        item.dataScore = tiles + waypoints * 20;
+        item.worldId = cat == MigrationItem.Category.JM_MP ? DataMergers.extractJmWorldId(folder) : null;
+        return item;
     }
 
     private static final class TargetChoiceList {

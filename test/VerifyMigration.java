@@ -309,6 +309,15 @@ public class VerifyMigration {
             Files.createDirectories(oldVp);
             Files.write(oldVp.resolve("DIM0.dat"), buildVpV3(0, new String[]{"ore.mix.copper"}, new int[]{1}, new int[]{2}, new byte[]{0}, new byte[]{1}, null, 0, 0, 0));
 
+            String spVpWorld = "World_33333333-3333-4333-8333-333333333333";
+            Path oldVpSpClient = oldMc.resolve("visualprospecting/client/" + pUuid + "/" + spVpWorld);
+            Path oldVpSpServer = oldMc.resolve("visualprospecting/server/" + spVpWorld);
+            Files.createDirectories(oldVpSpClient);
+            Files.createDirectories(oldVpSpServer);
+            byte[] spVpDat = buildVpV3(0, new String[]{"ore.mix.tin"}, new int[]{2}, new int[]{3}, new byte[]{0}, new byte[]{1}, null, 0, 0, 0);
+            Files.write(oldVpSpClient.resolve("DIM0.dat"), spVpDat);
+            Files.write(oldVpSpServer.resolve("DIM0.dat"), spVpDat);
+
             String jmWorldId = "22222222~2222~4222~8222~222222222222";
             Path oldJm = oldMc.resolve("journeymap/data/mp/Example~Old~_" + jmWorldId);
             Files.createDirectories(oldJm.resolve("DIM0/0"));
@@ -341,11 +350,18 @@ public class VerifyMigration {
                 List<MigrationItem> items = MigrationEngine.scanSource(src, newMc, pUuid);
                 MigrationItem jmItem = null;
                 MigrationItem emptyTcItem = null;
+                MigrationItem vpMpItem = null;
+                MigrationItem vpSpClientItem = null;
                 for (MigrationItem it : items) {
                     if (it.category == MigrationItem.Category.JM_MP) jmItem = it;
                     if (it.category == MigrationItem.Category.TC_NODES && "empty_srv".equals(it.sourceKey)) emptyTcItem = it;
+                    if (it.category == MigrationItem.Category.VP_CLIENT && "World_old".equals(it.sourceKey)) vpMpItem = it;
+                    if (it.category == MigrationItem.Category.VP_CLIENT && spVpWorld.equals(it.sourceKey)) vpSpClientItem = it;
                 }
                 check(jmItem != null && jmItem.autoMatched, "JM MP folder should auto-match renamed WorldID target");
+                check(jmWorldId.equals(jmItem.worldId) && jmItem.dataScore == 21, "Expected JM worldId and dataScore");
+                check(vpMpItem != null && !vpMpItem.singleplayerVp && vpMpItem.worldId == null && vpMpItem.dataScore > 0, "Expected MP VP metadata");
+                check(vpSpClientItem != null && vpSpClientItem.singleplayerVp && "33333333-3333-4333-8333-333333333333".equals(vpSpClientItem.worldId) && vpSpClientItem.dataScore > 0, "Expected SP VP metadata");
                 check(("Example~New~_" + jmWorldId).equals(jmItem.selectedTargetId()), "Expected matched JM target");
                 check(emptyTcItem != null && emptyTcItem.empty && !emptyTcItem.selected, "Empty TC item must default unselected");
 
@@ -456,6 +472,8 @@ public class VerifyMigration {
             Properties p3 = ConfigStore.load(f3);
             check("1".equals(p3.getProperty("configVersion")), "0.1.0 config should receive configVersion=1");
             check("3.5".equals(p3.getProperty("scale")), "User scale=3.5 must be preserved");
+            check("true".equals(p3.getProperty("showMainSettings")) && "true".equals(p3.getProperty("showPauseSettings")),
+                "Existing installations should see both shortcuts");
             check("true".equals(p3.getProperty("checkUpdates")), "0.1.0 config should receive default checkUpdates=true");
             check(Layout.read(p3) == Layout.ADAPTIVE, "User storageLayout must be preserved");
 
@@ -478,7 +496,7 @@ public class VerifyMigration {
 
             // 6. Clean v1 config is not rewritten on load (custom comment stays intact)
             Path f6 = tmp.resolve("clean-v1.properties");
-            String cleanRaw = "# custom-keep\nconfigVersion=1\nfractionalGuiScale=true\nstorageLayout=ADAPTIVE\nscale=3.5\ncheckUpdates=true\n";
+            String cleanRaw = "# custom-keep\nconfigVersion=1\nfractionalGuiScale=true\nstorageLayout=ADAPTIVE\nscale=3.5\ncheckUpdates=true\nshowMainSettings=true\nshowPauseSettings=true\n";
             Files.write(f6, cleanRaw.getBytes(StandardCharsets.UTF_8));
             ConfigStore.load(f6);
             check(cleanRaw.equals(new String(Files.readAllBytes(f6), StandardCharsets.UTF_8)), "Clean v1 config must not be rewritten");
@@ -510,8 +528,8 @@ public class VerifyMigration {
             put(current, tweaks, "configVersion=1\nscale=3.0\nnewSetting=true\n");
             put(old, nei, "inventory\n{\n hidden=true\n bookmarks\n {\n  enabled=true\n }\n cheatmode=2\n}\n");
             put(current, nei, "inventory\n{\n hidden=false\n bookmarks\n {\n  enabled=false\n }\n cheatmode=0\n}\n");
-            put(old, map, "// old\n{\n  \"showBiome\": true,\n  \"secret\": 9\n}\n");
-            put(current, map, "// new\r\n{\n  \"showBiome\": false,\n  \"newKey\": 5\n}\n");
+            put(old, map, "// old\n{\n  \"showBiome\": true,\n  \"locationFormat\": \"x, z, y\",\n  \"secret\": 9\n}\n");
+            put(current, map, "// new\r\n{\n  \"showBiome\": false,\n  \"locationFormat\": \"xzyv\",\n  \"newKey\": 5\n}\n");
             put(old, "screenshots/a.png", "old");
             put(old, "screenshots/b.png", "new");
             put(old, "screenshots/c.png", "new");
@@ -551,7 +569,9 @@ public class VerifyMigration {
                 check(get(current, tweaks).contains("scale=3.5") && get(current, tweaks).contains("newSetting=true")
                     && get(current, tweaks).contains("storageLayout=MIRROR"), "client tweaks merge");
                 check(get(current, nei).contains("enabled=true") && get(current, nei).contains("cheatmode=0"), "NEI nested preferences");
-                check(get(current, map).contains("\"showBiome\": true") && get(current, map).startsWith("// new\r\n{\n"), "JM preferences");
+                check(get(current, map).contains("\"showBiome\": true")
+                    && get(current, map).contains("\"locationFormat\": \"x, z, y\"")
+                    && get(current, map).startsWith("// new\r\n{\n"), "JM preferences");
                 check(get(current, "saves/Home/level.dat").equals("keep save")
                     && get(current, "saves/Home-import-1/level.dat").equals("old save"), "separate world");
                 check(get(current, "screenshots/a.png").equals("keep"), "preserve local files");

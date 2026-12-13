@@ -135,6 +135,9 @@ public final class MigrationItem {
     public final List<String> files = new ArrayList<>();
     public long bytes;
     public String importSummary;
+    public int dataScore;
+    public String worldId;
+    public boolean singleplayerVp;
 
     static MigrationItem simple(Category cat, String key, String detail) {
         return new MigrationItem(cat, key, key, null, null, cat.tag, detail, false, null, null, 0, false);

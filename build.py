@@ -70,6 +70,8 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
                    "FMLCorePlugin: gtnhclienttweaks.Plugin\r\nFMLCorePluginContainsFMLMod: true\r\n\r\n")
         z.write(work/"template/tconstruct/tools/gui/CraftingStationGui.class", "station.bin")
         z.write(root/"mcmod.info", "mcmod.info")
+        for lang in sorted((root/"assets/gtnhclienttweaks/lang").glob("*.lang")):
+            z.write(lang, lang.relative_to(root).as_posix())
         z.write(root/"LICENSE", "META-INF/LICENSE")
         for f in classes.rglob("*.class"):
             z.write(f, f.relative_to(classes).as_posix())

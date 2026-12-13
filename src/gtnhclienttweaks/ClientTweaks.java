@@ -1,6 +1,8 @@
 package gtnhclienttweaks;
 
 import cpw.mods.fml.common.Mod;
+import cpw.mods.fml.client.registry.ClientRegistry;
+import cpw.mods.fml.common.FMLCommonHandler;
 import cpw.mods.fml.common.event.FMLInitializationEvent;
 import gtnhclienttweaks.ui.MenuHook;
 import gtnhclienttweaks.update.UpdateManager;
@@ -12,7 +14,10 @@ public final class ClientTweaks {
     @Mod.EventHandler
     public void init(FMLInitializationEvent event) {
         if (event.getSide().isClient()) {
-            MinecraftForge.EVENT_BUS.register(new MenuHook());
+            MenuHook menus = new MenuHook();
+            MinecraftForge.EVENT_BUS.register(menus);
+            ClientRegistry.registerKeyBinding(menus.openSettings);
+            FMLCommonHandler.instance().bus().register(menus);
             UpdateManager.initClient();
         }
     }

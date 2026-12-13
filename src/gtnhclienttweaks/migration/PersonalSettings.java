@@ -24,7 +24,7 @@ final class PersonalSettings {
         "pauseOnLostFocus showCape touchscreen heldItemTooltips chatHeightFocused chatHeightUnfocused " +
         "chatScale chatWidth mipmapLevels anisotropicFiltering forceUnicodeFont").split(" ")));
     private static final Pattern JSON_LINE = Pattern.compile(
-        "^(\\s*\"(\\w+)\"\\s*:\\s*)(true|false|-?\\d+(?:\\.\\d+)?|\"[\\w .-]+\")\\s*,?\\s*$");
+        "^(\\s*\"(\\w+)\"\\s*:\\s*)(true|false|-?\\d+(?:\\.\\d+)?|\"[\\w .,:;/()+-]+\")\\s*,?\\s*$");
     private static final Pattern DISPLAY = Pattern.compile(
         "show[A-Z]\\w*|enabled|shape|position|timeFormat|sizePercent|frameAlpha|terrainAlpha|orientation|" +
         "rotationSmoothing|compassFontScale|reticleOrientation|preferredMapType|fontScale|textureSmall|" +
@@ -34,7 +34,7 @@ final class PersonalSettings {
     static void scan(DataSource src, List<MigrationItem> items) {
         add(src, items, Category.GAME, "视频、音量、语言、鼠标和聊天", Collections.singletonList(OPTIONS));
         add(src, items, Category.KEYS, "游戏和模组的快捷键", Collections.singletonList(OPTIONS));
-        add(src, items, Category.TWEAKS, "ClientTweaks 的缩放、布局和更新偏好", Collections.singletonList(TWEAKS));
+        add(src, items, Category.TWEAKS, "ClientTweaks 的缩放、布局、菜单和更新偏好", Collections.singletonList(TWEAKS));
         add(src, items, Category.NEI_PREFS, "物品面板、书签显示、搜索和提示", Collections.singletonList(NEI));
         add(src, items, Category.MAP_PREFS, "JourneyMap 小地图、大地图和路标外观", MAP_FILES);
     }
@@ -92,7 +92,8 @@ final class PersonalSettings {
             if (!chosen.contains(Category.TWEAKS)) return false;
             if (key.equals("storageLayout")) return value.matches("ORIGINAL|MIRROR|ADAPTIVE|SYMMETRIC");
             if (key.equals("scale")) return value.matches("\\d(\\.\\d+)?");
-            return (key.equals("fractionalGuiScale") || key.equals("checkUpdates")) && value.matches("true|false");
+            return (key.equals("fractionalGuiScale") || key.equals("checkUpdates")
+                || key.equals("showMainSettings") || key.equals("showPauseSettings")) && value.matches("true|false");
         }
         if (NEI.equals(path)) {
             return chosen.contains(Category.NEI_PREFS) && value.matches("true|false|-?\\d+|0x[0-9a-fA-F]+")
