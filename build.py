@@ -98,6 +98,7 @@ asm = dependency("GTNH_ASM")
 srg = dependency("GTNH_SRG_DIR") / "srg_merged_minecraft.jar"
 pack = dependency("GTNH_PACK")
 out = root / f"build/GTNH-ClientTweaks-{version}.jar"
+pages = out.parent / "pages"
 out.parent.mkdir(exist_ok=True)
 deps = [next(server.glob("forge-*-universal.jar")),
         server / "libraries/net/minecraft/launchwrapper/1.12/launchwrapper-1.12.jar",
@@ -197,7 +198,8 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
     preview = out.with_name(out.stem + "-preview.html")
     (work / preview.name).write_bytes(html.replace("\r\n", "\n").encode("utf-8"))
     (work / preview.name).replace(preview)
-    (root / "docs/index.html").write_bytes(preview.read_bytes())
+    pages.mkdir(parents=True, exist_ok=True)
+    (pages / "index.html").write_bytes(preview.read_bytes())
     print(preview, len(metrics) * 2 * 1024, "layouts")
     jar.replace(out)
 
@@ -242,7 +244,7 @@ update_json_text = json.dumps(update_payload, ensure_ascii=False, indent=2) + "\
 update_out = out.with_name(out.stem + "-update.json")
 update_out.write_bytes(update_json_text.replace("\r\n", "\n").encode("utf-8"))
 if "-dev" not in version:
-    track_update = root / "docs/update" / track / f"v{update_schema_version}.json"
+    track_update = pages / "update" / track / f"v{update_schema_version}.json"
     track_update.parent.mkdir(parents=True, exist_ok=True)
     track_update.write_bytes(update_json_text.replace("\r\n", "\n").encode("utf-8"))
 print(out)

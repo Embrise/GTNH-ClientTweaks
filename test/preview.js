@@ -1,6 +1,6 @@
-// Run with node test/preview.js after building the self-contained Pages site.
+// Run with node test/preview.js [path/to/index.html] after python build.py.
 const assert = require('node:assert/strict');
-const html = require('node:fs').readFileSync('docs/index.html','utf8');
+const html = require('node:fs').readFileSync(process.argv[2] || 'build/pages/index.html', 'utf8');
 assert(!/titleMode|0[.]0[.]2 对照|@VERSION@/.test(html));
 const labels = [];
 const ctx = {
