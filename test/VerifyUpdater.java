@@ -48,11 +48,11 @@ public class VerifyUpdater {
         check("2.10".equals(UpdateVersion.extractTrack("2.10-0.2.0")), "extractTrack 2.10");
         check("".equals(UpdateVersion.extractTrack("0.2.0")), "extractTrack legacy");
 
-        check("https://embrise.github.io/GTNH-ClientTweaks/update/2.9.json".equals(
-            UpdateManager.manifestUrlForVersion("2.9-0.2.0-dev24")), "manifestUrl 2.9");
-        check("https://embrise.github.io/GTNH-ClientTweaks/update/2.9.4.json".equals(
+        check("https://embrise.github.io/GTNH-ClientTweaks/update/2.9/v1.json".equals(
+            UpdateManager.manifestUrlForVersion("2.9-0.2.0-dev25")), "manifestUrl 2.9");
+        check("https://embrise.github.io/GTNH-ClientTweaks/update/2.9.4/v1.json".equals(
             UpdateManager.manifestUrlForVersion("2.9.4-0.3.0")), "manifestUrl 2.9.4");
-        check("https://embrise.github.io/GTNH-ClientTweaks/update/2.10.json".equals(
+        check("https://embrise.github.io/GTNH-ClientTweaks/update/2.10/v1.json".equals(
             UpdateManager.manifestUrlForVersion("2.10-0.2.0")), "manifestUrl 2.10");
         check("https://embrise.github.io/GTNH-ClientTweaks/update.json".equals(
             UpdateManager.manifestUrlForVersion("0.2.0")), "manifestUrl legacy fallback");
@@ -130,7 +130,7 @@ public class VerifyUpdater {
                 exchange.sendResponseHeaders(404, -1);
                 exchange.close();
             });
-            server.createContext("/update/2.9.json", sendBytesHandler(200, manifestJson.getBytes(StandardCharsets.UTF_8)));
+            server.createContext("/update/2.9/v1.json", sendBytesHandler(200, manifestJson.getBytes(StandardCharsets.UTF_8)));
             server.createContext("/redirect", exchange -> {
                 exchange.getResponseHeaders().add("Location", "http://127.0.0.1:" + port + "/jar/GTNH-ClientTweaks-2.9-0.2.0.jar");
                 exchange.sendResponseHeaders(302, -1);
@@ -149,7 +149,7 @@ public class VerifyUpdater {
             check(UpdateManager.getState() == UpdateManager.State.NO_MANIFEST, "Expected NO_MANIFEST on 404");
             check("".equals(UpdateManager.getStatusDetail()), "Auto 404 check must stay silent");
 
-            UpdateManager.checkSync("http://127.0.0.1:" + port + "/update/2.9.json", "2.9-0.2.0-dev3", null, true);
+            UpdateManager.checkSync("http://127.0.0.1:" + port + "/update/2.9/v1.json", "2.9-0.2.0-dev3", null, true);
             check(UpdateManager.getState() == UpdateManager.State.UPDATE_AVAILABLE, "Expected UPDATE_AVAILABLE");
 
             UpdateManager.downloadSync(UpdateManager.getLatestManifest(), modsDir, oldJar);

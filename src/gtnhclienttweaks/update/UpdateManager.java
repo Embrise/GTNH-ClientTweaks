@@ -39,6 +39,7 @@ import net.minecraft.client.Minecraft;
  * download into a non-.jar .pending file, and launching UpdateApplier on exit.
  */
 public final class UpdateManager {
+    public static final int SCHEMA_VERSION = 1;
     public static final String MANIFEST_BASE_URL = "https://embrise.github.io/GTNH-ClientTweaks/update/";
     public static final String MANIFEST_URL = manifestUrlForVersion(BuildVersion.VALUE);
     public static final String TMP_NAME = ".gtnh-clienttweaks-update.tmp";
@@ -209,7 +210,7 @@ public final class UpdateManager {
         String track = UpdateVersion.extractTrack(version);
         return track.isEmpty()
             ? "https://embrise.github.io/GTNH-ClientTweaks/update.json"
-            : MANIFEST_BASE_URL + track + ".json";
+            : MANIFEST_BASE_URL + track + "/v" + SCHEMA_VERSION + ".json";
     }
 
     public static void checkAsync(final boolean manual) {

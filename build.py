@@ -218,8 +218,9 @@ if "-dev" not in version:
 else:
     summary_text = json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["description"]
 
+update_schema_version = 1
 update_payload = {
-    "schemaVersion": 1,
+    "schemaVersion": update_schema_version,
     "track": track,
     "version": version,
     "releaseUrl": f"https://github.com/Embrise/GTNH-ClientTweaks/releases/tag/v{version}" if "-dev" not in version else "https://github.com/Embrise/GTNH-ClientTweaks/releases/latest",
@@ -241,7 +242,7 @@ update_json_text = json.dumps(update_payload, ensure_ascii=False, indent=2) + "\
 update_out = out.with_name(out.stem + "-update.json")
 update_out.write_bytes(update_json_text.replace("\r\n", "\n").encode("utf-8"))
 if "-dev" not in version:
-    track_update = root / "docs/update" / f"{track}.json"
+    track_update = root / "docs/update" / track / f"v{update_schema_version}.json"
     track_update.parent.mkdir(parents=True, exist_ok=True)
     track_update.write_bytes(update_json_text.replace("\r\n", "\n").encode("utf-8"))
 print(out)
