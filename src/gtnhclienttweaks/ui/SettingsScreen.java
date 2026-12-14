@@ -100,7 +100,7 @@ public final class SettingsScreen extends GuiScreen {
             Layout.values()[id - 10].store(next);
         } else if (id == 4) {
             next = ConfigStore.defaults();
-            next.setProperty("scale", settings.getProperty("scale"));
+            next.setProperty("scale", ConfigStore.normalizeScale(settings.getProperty("scale")));
         } else {
             String key = id == 1 ? ConfigStore.SCALE_PATCH : id == 2 ? ConfigStore.STATION_PATCH : ConfigStore.UPDATES;
             next.setProperty(key, Boolean.toString(!on(key)));
