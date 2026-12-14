@@ -111,11 +111,10 @@ public final class MenuHook {
     }
 
     @SubscribeEvent
-    public void onActionPerformed(GuiScreenEvent.ActionPerformedEvent.Pre event) {
+    public void onActionPerformed(GuiScreenEvent.ActionPerformedEvent.Post event) {
         if (!(event.gui instanceof GuiOptions) || event.button == null) return;
         int id = event.button.field_146127_k;
         if (id != SETTINGS_BUTTON_ID && id != MIGRATION_BUTTON_ID) return;
-        event.setCanceled(true);
         Minecraft mc = Minecraft.func_71410_x();
         if (id == SETTINGS_BUTTON_ID) mc.func_147108_a(new SettingsScreen(event.gui));
         else if (mc.field_71441_e == null) mc.func_147108_a(new MigrationScreen(event.gui));
