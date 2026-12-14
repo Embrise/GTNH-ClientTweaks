@@ -65,7 +65,7 @@ public final class UpdateScreen extends GuiScreen {
         String action;
         boolean enabled = true;
         if (confirmation != null) {
-            action = L10n.tr("gtnhclienttweaks.update.btn.confirmPreview");
+            action = L10n.tr("gtnhclienttweaks.update.btn.confirmPreview", UpdateVersion.stageName(confirmation.version));
             enabled = UpdateManager.getPreviewConflict() == null && UpdateManager.getActiveRunningJar() != null;
         } else switch (shown) {
             case CHECKING: action = L10n.tr("gtnhclienttweaks.update.btn.checking"); enabled = false; break;
@@ -86,8 +86,9 @@ public final class UpdateScreen extends GuiScreen {
         addBtn(3, center + 5, row, 150, L10n.tr("gtnhclienttweaks.update.btn.openRelease")).field_146124_l = true;
         boolean offer = confirmation == null && UpdateManager.canOfferPreview();
         if (offer) {
+            String version = UpdateManager.getPreview().version;
             addBtn(5, center - 155, row + 26, 206,
-                L10n.tr("gtnhclienttweaks.update.btn.preview", UpdateVersion.displayVersion(UpdateManager.getPreview().version))).field_146124_l = true;
+                L10n.tr("gtnhclienttweaks.update.btn.preview", UpdateVersion.stageName(version), UpdateVersion.displayVersion(version))).field_146124_l = true;
         }
         addBtn(4, center + (offer ? 55 : -100), row + 26, offer ? 100 : 200,
             L10n.tr(confirmation == null ? "gtnhclienttweaks.update.btn.back" : "gtnhclienttweaks.update.btn.cancel")).field_146124_l = true;
@@ -140,16 +141,16 @@ public final class UpdateScreen extends GuiScreen {
         refresh();
         line(L10n.tr("gtnhclienttweaks.update.title"), 0, UiChrome.TEXT_PRIMARY);
         String current = UpdateManager.getCurrentVersion();
-        String installed = UpdateVersion.isPrerelease(current) ? "gtnhclienttweaks.update.currentPreview"
-            : current.contains("-dev") ? "gtnhclienttweaks.update.currentDev" : "gtnhclienttweaks.update.current";
-        line(L10n.tr(installed, UpdateVersion.displayVersion(current)), 16, UiChrome.TEXT_SUB);
+        line(L10n.tr("gtnhclienttweaks.update.current", UpdateVersion.displayVersion(current),
+            UpdateVersion.stageName(current)), 16, UiChrome.TEXT_SUB);
         String target = confirmation == null ? UpdateManager.getEffectiveTargetVersion() : confirmation.version;
         if (!target.isEmpty() && shown != State.ERROR && shown != State.NO_MANIFEST && shown != State.CHECKING) {
             boolean preview = UpdateVersion.isPrerelease(target);
-            line(L10n.tr(preview ? "gtnhclienttweaks.update.previewTarget" : "gtnhclienttweaks.update.latest",
-                UpdateVersion.displayVersion(target)), 28, UiChrome.TEXT_SUB);
+            String number = UpdateVersion.displayVersion(target);
+            line(preview ? L10n.tr("gtnhclienttweaks.update.previewTarget", UpdateVersion.stageName(target), number)
+                : L10n.tr("gtnhclienttweaks.update.latest", number), 28, UiChrome.TEXT_SUB);
             if (manifest != null && target.equals(manifest.version) && !manifest.gtnhRange.isEmpty())
-                line(L10n.tr(preview ? "gtnhclienttweaks.update.previewRange" : "gtnhclienttweaks.update.latestRange",
+                line(L10n.tr("gtnhclienttweaks.update.testedRange", UpdateVersion.stageName(target),
                     manifest.gtnhRange), 40, UiChrome.TEXT_SUB);
         }
         if (confirmation != null) {

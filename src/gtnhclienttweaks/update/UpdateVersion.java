@@ -71,6 +71,15 @@ public final class UpdateVersion {
         return new int[]{major, minor, patch, rank, number, dev};
     }
 
+    public static String stageName(String version) {
+        Matcher m = VERSION_PATTERN.matcher(version);
+        if (!m.matches()) return "";
+        if (m.group(7) != null) return L10n.tr("gtnhclienttweaks.update.stage.dev");
+        if ("beta".equals(m.group(5))) return L10n.tr("gtnhclienttweaks.update.stage.beta");
+        if ("rc".equals(m.group(5))) return L10n.tr("gtnhclienttweaks.update.stage.rc");
+        return L10n.tr("gtnhclienttweaks.update.stage.stable");
+    }
+
     public static boolean isPrerelease(String version) {
         Matcher m = VERSION_PATTERN.matcher(version);
         return m.matches() && m.group(5) != null && m.group(7) == null;
