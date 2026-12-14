@@ -16,9 +16,10 @@ public final class SettingsScreen extends GuiScreen {
     private final GuiScreen parent;
     private GuiButton btnUpdate;
     private Properties settings;
-    private boolean editable;
+    private boolean editable, confirmReset;
     private String error = "";
     private int center, first;
+    private int patchRow, header2, layoutRow1, layoutRow2, hintY, header3, updateRow, errorY, actionRow;
 
     public SettingsScreen(GuiScreen parent) {
         this.parent = parent;
@@ -33,6 +34,7 @@ public final class SettingsScreen extends GuiScreen {
     }
 
     public void func_73866_w_() {
+        confirmReset = false;
         try {
             settings = ConfigStore.load();
             editable = !ConfigStore.newer(settings);
@@ -56,28 +58,59 @@ public final class SettingsScreen extends GuiScreen {
     private void rebuild() {
         field_146292_n.clear();
         center = field_146294_l / 2;
-        first = Math.max(52, Math.min(UiChrome.firstRow(field_146295_m), field_146295_m - 184));
+        boolean tight = field_146295_m < 280;
+        if (tight) {
+            int totalH = 169;
+            first = Math.max(52, Math.min(68, field_146295_m - totalH - 10));
+            patchRow = first + 11;
+            header2 = first + 35;
+            layoutRow1 = first + 46;
+            layoutRow2 = first + 69;
+            hintY = first + 91;
+            header3 = first + 104;
+            updateRow = first + 115;
+            errorY = first + 138;
+            actionRow = first + 149;
+        } else {
+            int totalH = 190;
+            first = Math.max(54, Math.min(UiChrome.firstRow(field_146295_m) - 6, field_146295_m - totalH - 12));
+            patchRow = first + 12;
+            header2 = first + 41;
+            layoutRow1 = first + 53;
+            layoutRow2 = first + 77;
+            hintY = first + 100;
+            header3 = first + 118;
+            updateRow = first + 130;
+            errorY = first + 156;
+            actionRow = first + 170;
+        }
+
         int left = center - 155, right = center + 5;
-        addBtn(1, left, first, 150, toggle("3.5× 界面缩放", ConfigStore.SCALE_PATCH)).field_146124_l = editable;
-        addBtn(2, right, first, 150, toggle("合成站布局增强", ConfigStore.STATION_PATCH)).field_146124_l = editable;
+        addBtn(1, left, patchRow, 150, toggle("3.5× 界面缩放", ConfigStore.SCALE_PATCH)).field_146124_l = editable;
+        addBtn(2, right, patchRow, 150, toggle("合成站布局增强", ConfigStore.STATION_PATCH)).field_146124_l = editable;
+
         boolean station = on(ConfigStore.STATION_PATCH);
         for (Layout mode : Layout.values()) {
             int i = mode.ordinal();
-            String marker = mode == Layout.read(settings) ? (station ? "§a✓ " : "✓ ") : "";
-            addBtn(10 + i, left + i % 2 * 160, first + 42 + i / 2 * 24, 150, marker + mode.title)
+            String marker = mode == Layout.read(settings) ? (station ? "§a✓ §f" : "✓ ") : "";
+            int rowY = i < 2 ? layoutRow1 : layoutRow2;
+            addBtn(10 + i, left + i % 2 * 160, rowY, 150, marker + mode.title)
                 .field_146124_l = editable && station;
         }
-        addBtn(3, left, first + 108, 150, toggle("启动时检查更新", ConfigStore.UPDATES)).field_146124_l = editable;
-        btnUpdate = addBtn(6, right, first + 108, 150, updateButtonLabel());
-        addBtn(4, left, first + 152, 150, "恢复默认设置").field_146124_l = editable;
-        addBtn(0, right, first + 152, 150, "完成");
+
+        addBtn(3, left, updateRow, 150, toggle("启动时自动检查", ConfigStore.UPDATES)).field_146124_l = editable;
+        btnUpdate = addBtn(6, right, updateRow, 150, updateButtonLabel());
+
+        addBtn(4, left, actionRow, 150, confirmReset ? "§e再次点击确认恢复" : "恢复默认设置")
+            .field_146124_l = editable;
+        addBtn(0, right, actionRow, 150, "完成");
     }
 
     private static String updateButtonLabel() {
         UpdateManager.State st = UpdateManager.getState();
-        if (st == UpdateManager.State.READY_TO_APPLY) return "检查更新... §a(待应用)";
-        if (st == UpdateManager.State.UPDATE_AVAILABLE) return "检查更新... §e(有新版本)";
-        return "检查更新...";
+        if (st == UpdateManager.State.READY_TO_APPLY) return "版本与更新 §a(待应用)";
+        if (st == UpdateManager.State.UPDATE_AVAILABLE) return "版本与更新 §e(有新版本)";
+        return "版本与更新...";
     }
 
     public void func_73876_c() {
@@ -87,14 +120,33 @@ public final class SettingsScreen extends GuiScreen {
     protected void func_146284_a(GuiButton b) {
         int id = b.field_146127_k;
         if (id == 0) {
+            confirmReset = false;
             field_146297_k.func_147108_a(parent);
             return;
         }
         if (id == 6) {
+            confirmReset = false;
             field_146297_k.func_147108_a(new UpdateScreen(this));
             return;
         }
         if (!editable || !b.field_146124_l) return;
+
+        if (id == 4) {
+            if (!confirmReset) {
+                confirmReset = true;
+                rebuild();
+                return;
+            }
+            confirmReset = false;
+        } else {
+            boolean wasConfirming = confirmReset;
+            confirmReset = false;
+            if (id >= 10 && id < 10 + Layout.values().length && Layout.values()[id - 10] == Layout.read(settings)) {
+                if (wasConfirming) rebuild();
+                return;
+            }
+        }
+
         Properties next = (Properties) settings.clone();
         if (id >= 10 && id < 10 + Layout.values().length) {
             Layout.values()[id - 10].store(next);
@@ -113,47 +165,95 @@ public final class SettingsScreen extends GuiScreen {
             rebuild();
         } catch (IOException | IllegalArgumentException ex) {
             error = "保存失败，请检查配置版本和文件权限";
+            rebuild();
         }
     }
 
     public void func_73863_a(int mx, int my, float dt) {
         func_146276_q_();
         UiChrome.entryTitle(field_146289_q, field_146294_l, UiChrome.SETTINGS);
+
         boolean station = on(ConfigStore.STATION_PATCH);
-        line("合成站储物布局", 27, station ? UiChrome.TEXT_PRIMARY : UiChrome.TEXT_MUTED);
-        String hint = station ? Layout.read(settings).hint : "布局增强已关闭，保留上次选择";
-        if (my >= first && my < first + 20) {
-            if (mx >= center - 155 && mx < center - 5) hint = "重启后在视频设置中添加或移除 3.5× 档位";
-            if (mx >= center + 5 && mx < center + 155) hint = "开关需重启，切换布局只需重新打开合成站";
-        } else if (my >= first + 108 && my < first + 128 && mx >= center - 155 && mx < center - 5) {
-            hint = "下次启动时自动检查本模组的更新";
-        } else if (my >= first + 152 && my < first + 172 && mx >= center - 155 && mx < center - 5) {
-            hint = "仅重置本页开关和布局，保留视频设置中的倍率";
+        boolean needRestart = station != Plugin.stationLoaded || on(ConfigStore.SCALE_PATCH) != Plugin.scaleLoaded;
+        if (needRestart) {
+            lineAt("功能开关  §e·  部分设置将在重启游戏后生效", first, UiChrome.TEXT_PRIMARY);
+        } else {
+            lineAt("功能开关  §7·  修改后需重启", first, UiChrome.TEXT_PRIMARY);
         }
-        line(hint, 93, UiChrome.TEXT_SUB);
-        if (!error.isEmpty()) line(error, 135, UiChrome.ACCENT_RED);
-        else if (station != Plugin.stationLoaded || on(ConfigStore.SCALE_PATCH) != Plugin.scaleLoaded)
-            line("部分设置将在重启游戏后生效", 135, UiChrome.ACCENT_GOLD);
-        else if (station) line("重新打开合成站后应用布局", 135, UiChrome.TEXT_SUB);
+
+        String stationHeader = station ? "合成站储物布局  §7·  重新打开合成站生效" : "合成站储物布局  §7·  增强已关闭";
+        lineAt(stationHeader, header2, station ? UiChrome.TEXT_PRIMARY : UiChrome.TEXT_MUTED);
+        lineAt(station ? Layout.read(settings).hint : "布局增强已关闭，保留上次选择", hintY, UiChrome.TEXT_SUB);
+
+        lineAt("本模组更新", header3, UiChrome.TEXT_PRIMARY);
+        if (!error.isEmpty()) lineAt(error, errorY, UiChrome.ACCENT_RED);
+
         super.func_73863_a(mx, my, dt);
 
-        if (!station) return;
-        int activeIndex = Layout.read(settings).ordinal();
-        int bx = center - 155 + (activeIndex % 2) * 160;
-        int by = first + 42 + (activeIndex / 2) * 24;
-        int bw = 150, bh = 20;
-        func_73734_a(bx + 1, by + 1, bx + bw - 1, by + bh - 1, 0x2055ff55);
-        func_73734_a(bx, by, bx + bw, by + 1, 0xff55ff55);
-        func_73734_a(bx, by + bh - 1, bx + bw, by + bh, 0xff55ff55);
-        func_73734_a(bx, by, bx + 1, by + bh, 0xff55ff55);
-        func_73734_a(bx + bw - 1, by, bx + bw, by + bh, 0xff55ff55);
+        if (station) {
+            int activeIndex = Layout.read(settings).ordinal();
+            int bx = center - 155 + (activeIndex % 2) * 160;
+            int by = activeIndex < 2 ? layoutRow1 : layoutRow2;
+            int bw = 150, bh = 20;
+            func_73734_a(bx + 1, by + 1, bx + bw - 1, by + bh - 1, 0x2055ff55);
+            func_73734_a(bx, by, bx + bw, by + 1, 0xff55ff55);
+            func_73734_a(bx, by + bh - 1, bx + bw, by + bh, 0xff55ff55);
+            func_73734_a(bx, by, bx + 1, by + bh, 0xff55ff55);
+            func_73734_a(bx + bw - 1, by, bx + bw, by + bh, 0xff55ff55);
+        }
+
+        String hoverTip = hoverHint(mx, my);
+        if (hoverTip != null) {
+            drawHoverTip(hoverTip, mx, my);
+        }
     }
 
-    private void line(String text, int dy, int color) {
-        UiChrome.centered(field_146289_q, text, center, first + dy, field_146294_l - 12, color);
+    private String hoverHint(int mx, int my) {
+        for (Object obj : field_146292_n) {
+            GuiButton b = (GuiButton) obj;
+            if (!b.field_146125_m) continue;
+            if (mx >= b.field_146128_h && mx < b.field_146128_h + b.field_146120_f
+                    && my >= b.field_146129_i && my < b.field_146129_i + b.field_146121_g) {
+                switch (b.field_146127_k) {
+                    case 1: return "开启并重启后，在视频设置中提供 3.5× 档位";
+                    case 2: return "控制是否加载合成站增强补丁；开关需重启，切换布局无需重启";
+                    case 3: return "启动游戏时自动检查 GTNH-ClientTweaks 的正式版更新";
+                    case 4: return confirmReset
+                        ? "再次点击将重置本页开关和布局，保留当前缩放倍率"
+                        : "仅重置本页开关和布局，保留当前缩放倍率";
+                    default: return null;
+                }
+            }
+        }
+        return null;
+    }
+
+    private void drawHoverTip(String text, int mx, int my) {
+        int limit = Math.max(120, Math.min(280, field_146294_l - 20));
+        java.util.List<?> lines = field_146289_q.func_78271_c(text, limit);
+        int width = 0;
+        for (Object line : lines) {
+            width = Math.max(width, field_146289_q.func_78256_a(String.valueOf(line)));
+        }
+        int height = lines.size() * 11;
+        int x = Math.max(8, Math.min(mx + 10, field_146294_l - width - 8));
+        int y = my + height + 22 < field_146295_m ? my + 14 : Math.max(8, my - height - 10);
+        func_73734_a(x - 5, y - 5, x + width + 5, y + height + 4, 0xff553388);
+        func_73734_a(x - 4, y - 4, x + width + 4, y + height + 3, 0xff100010);
+        for (Object line : lines) {
+            field_146289_q.func_78261_a(String.valueOf(line), x, y, UiChrome.TEXT_PRIMARY);
+            y += 11;
+        }
+    }
+
+    private void lineAt(String text, int y, int color) {
+        UiChrome.centered(field_146289_q, text, center, y, field_146294_l - 12, color);
     }
 
     protected void func_73869_a(char key, int code) {
-        if (code == 1) field_146297_k.func_147108_a(parent);
+        if (code == 1) {
+            confirmReset = false;
+            field_146297_k.func_147108_a(parent);
+        }
     }
 }

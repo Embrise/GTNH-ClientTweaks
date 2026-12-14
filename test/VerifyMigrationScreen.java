@@ -137,10 +137,16 @@ public final class VerifyMigrationScreen {
             settings.func_146284_a(settings.field_146292_n.get(6));
             if (ConfigStore.checkUpdatesEnabled(ConfigStore.load())) throw new AssertionError("Startup check toggle");
             settings.func_146284_a(settings.field_146292_n.get(8));
+            if (ConfigStore.checkUpdatesEnabled(ConfigStore.load())
+                    || !settings.field_146292_n.get(8).field_146126_j.contains("确认"))
+                throw new AssertionError("First reset click must require confirmation");
+            settings.func_146284_a(settings.field_146292_n.get(8));
             settings.field_146289_q.lines.clear();
             settings.func_73863_a(0, 0, 0);
             if (settings.field_146289_q.lines.toString().contains("重启游戏") || !settings.field_146292_n.get(2).field_146124_l
-                    || !ConfigStore.checkUpdatesEnabled(ConfigStore.load())) throw new AssertionError("Reset toggles");
+                    || !ConfigStore.checkUpdatesEnabled(ConfigStore.load())
+                    || !"恢复默认设置".equals(settings.field_146292_n.get(8).field_146126_j))
+                throw new AssertionError("Reset toggles");
             checkUpdates(width, screen.field_146295_m);
             field("instance").set(screen, "test");
             screen.func_73866_w_();

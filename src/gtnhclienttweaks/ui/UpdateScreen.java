@@ -108,7 +108,7 @@ public final class UpdateScreen extends GuiScreen {
     public void func_73863_a(int mx, int my, float dt) {
         func_146276_q_();
         refresh();
-        line("检查更新", 0, UiChrome.TEXT_PRIMARY);
+        line("版本与更新", 0, UiChrome.TEXT_PRIMARY);
         line("当前版本 v" + BuildVersion.VALUE, 21, UiChrome.TEXT_SUB);
         String target = UpdateManager.getEffectiveTargetVersion();
         if (!target.isEmpty() && shown != State.ERROR && shown != State.NO_MANIFEST && shown != State.CHECKING) {
