@@ -155,13 +155,13 @@ update_payload = {
     "sha256": sha256_hex,
     "size": len(jar_bytes),
     "mcVersion": "1.7.10",
-    "gtnhRange": "2.9.0–2.9.2",
+    "gtnhRange": "2.9.0–2.9.3",
     "summary": summary_text,
     "requiredMods": {
-        "TConstruct": {"min": "1.14.123", "max": "1.14.124"},
-        "angelica": {"min": "2.2.43", "max": "2.2.46"},
-        "betterquesting": {"min": "3.8.92", "max": "3.8.94"},
-        "bogosorter": {"min": "1.3.55", "max": "1.3.55"}
+        "TConstruct": {"min": "1.14.123", "max": "1.14.126"},
+        "angelica": {"min": "2.2.43", "max": "2.2.53"},
+        "betterquesting": {"min": "3.8.92", "max": "3.8.96"},
+        "bogosorter": {"min": "1.3.55", "max": "1.3.57"}
     }
 }
 update_json_text = json.dumps(update_payload, ensure_ascii=False, indent=2) + "\n"

@@ -171,12 +171,23 @@ final class PersonalSettings {
         return text.getBytes(StandardCharsets.UTF_8);
     }
 
+    private static String label(String path) {
+        if (path.equals(OPTIONS)) return "游戏设置与按键";
+        if (path.equals(NEI)) return "NEI 界面";
+        if (path.endsWith(".minimap2.config")) return "第二套小地图";
+        if (path.endsWith(".minimap.config")) return "小地图";
+        if (path.endsWith(".waypoint.config")) return "路标显示";
+        if (path.endsWith(".fullmap.config")) return "大地图";
+        return "客户端设置";
+    }
+
     static byte[] merge(String path, byte[] source, byte[] target, Set<Category> chosen, List<String> warnings) {
         Map<String,String> values = read(path, source, chosen);
         if (values.isEmpty()) return target;
         if (target == null || target.length == 0) {
             if (NEI.equals(path) || MAP_FILES.contains(path)) {
-                warnings.add("请先启动对应模组生成设置，再导入 " + path);
+                warnings.add(label(path) + "未生成，跳过 " + values.size()
+                    + " 项。请先在新版中保存对应设置，再单独导入。");
                 return target;
             }
             return filter(path, source, chosen);
@@ -188,7 +199,7 @@ final class PersonalSettings {
             if (!values.isEmpty() && !result.endsWith("\n")) result += "\n";
             for (Map.Entry<String,String> e : values.entrySet()) result += e.getKey()+"="+e.getValue()+"\n";
         } else if (!values.isEmpty()) {
-            warnings.add(path + " 跳过 " + values.size() + " 个本机没有的选项");
+            warnings.add(label(path) + "跳过 " + values.size() + " 个本机没有的选项，已保留新版配置");
         }
         return result.getBytes(StandardCharsets.UTF_8);
     }

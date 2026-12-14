@@ -44,6 +44,7 @@ public class VerifyMigration {
         testZipSlipRejected();
         testConfigStore();
         testPlayerMigration();
+        testRecommendations();
         System.out.println("VerifyMigration: all tests passed");
     }
 
@@ -358,18 +359,19 @@ public class VerifyMigration {
                     if (it.category == MigrationItem.Category.VP_CLIENT && "World_old".equals(it.sourceKey)) vpMpItem = it;
                     if (it.category == MigrationItem.Category.VP_CLIENT && spVpWorld.equals(it.sourceKey)) vpSpClientItem = it;
                 }
-                check(jmItem != null && jmItem.autoMatched, "JM MP folder should auto-match renamed WorldID target");
+                check(jmItem != null && jmItem.selected, "New map should default to its own directory");
                 check(jmWorldId.equals(jmItem.worldId) && jmItem.dataScore == 21, "Expected JM worldId and dataScore");
-                check(vpMpItem != null && !vpMpItem.singleplayerVp && vpMpItem.worldId == null && vpMpItem.dataScore > 0, "Expected MP VP metadata");
-                check(vpSpClientItem != null && vpSpClientItem.singleplayerVp && "33333333-3333-4333-8333-333333333333".equals(vpSpClientItem.worldId) && vpSpClientItem.dataScore > 0, "Expected SP VP metadata");
-                check(("Example~New~_" + jmWorldId).equals(jmItem.selectedTargetId()), "Expected matched JM target");
+                check(vpMpItem != null && vpMpItem.worldId == null && vpMpItem.dataScore > 0, "Expected MP VP metadata");
+                check(vpSpClientItem == null, "Singleplayer cache must be excluded");
                 check(emptyTcItem != null && emptyTcItem.empty && !emptyTcItem.selected, "Empty TC item must default unselected");
 
                 MigrationItem.Report report = MigrationEngine.executeImport(src, items, newMc, pUuid, null);
                 check(report.backupDir != null && Files.isDirectory(report.backupDir), "Backup directory should exist");
                 check(Files.isRegularFile(report.backupDir.resolve("servers.dat")), "Existing servers.dat must be backed up");
                 check(Files.isRegularFile(newMc.resolve("visualprospecting/client/" + pUuid + "/World_old/DIM0.dat")), "VP file missing");
-                check(Files.isRegularFile(newJm.resolve("waypoints/铁_1,64,2.json")), "Waypoint missing in matched JM dir");
+                check(!Files.exists(newJm.resolve("waypoints/铁_1,64,2.json")), "Do not auto-merge renamed map");
+                check(Files.isRegularFile(newMc.resolve(jmItem.sourceRelDir).resolve("waypoints/铁_1,64,2.json")), "Keep original map");
+                check(!Files.exists(newMc.resolve("TCNodeTracker/active_srv")), "Nodes require consent");
                 check(DataMergers.countServers(Files.readAllBytes(newMc.resolve("servers.dat"))) == 2, "Merged servers.dat should have 2 entries");
                 check(!Files.exists(newMc.resolve("TCNodeTracker/empty_srv")), "Unselected empty TC dir should not be written");
             }
@@ -515,6 +517,83 @@ public class VerifyMigration {
         return new String(Files.readAllBytes(dir.resolve(name)), StandardCharsets.UTF_8);
     }
 
+    private static void testRecommendations() throws Exception {
+        Path root = Files.createTempDirectory("dev7-policy");
+        try {
+            Path old = root.resolve("old"), target = root.resolve("target");
+            String bm = "saves/NEI/global/bookmarks.ini";
+            String header = "; {\"groups\":{}}\n";
+            String pages = header + "{\"item\":1}\n" + header + "{\"item\":2}\n";
+            put(old, bm, pages);
+            put(old, "options.txt", "lang:zh_CN\n");
+            put(old, "TCNodeTracker/old/nodes.json", "[{\"x\":1,\"y\":2,\"z\":3,\"dimID\":0}]");
+            put(old, "journeymap/data/sp/Home/waypoints/a.json", "{}");
+            put(old, "journeymap/data/mp/Server/waypoints/a.json", "{}");
+            put(old, "screenshots/one.png", "photo");
+            put(old, "visualprospecting/client/other/World_a/DIM0.dat", "");
+            Files.write(old.resolve("visualprospecting/client/other/World_a/DIM0.dat"),
+                buildVpV3(0, new String[]{"ore.mix.iron"}, new int[]{1}, new int[]{3},
+                    new byte[]{0}, new byte[]{1}, null, 0, 0, 0));
+            put(target, bm, header + "{\"item\":3}\n");
+            byte[] first = makeServersDat("First", "a.test", "", (byte)0);
+            byte[] second = makeServersDat("Second", "b.test", "", (byte)0);
+            Files.write(old.resolve("servers.dat"), DataMergers.mergeServersDat(first, second).data);
+            try (DataSource src = DataSource.open(old)) {
+                List<MigrationItem> items = MigrationEngine.scanSource(src, target, "");
+                MigrationItem bookmarks = null, vp = null;
+                for (MigrationItem it : items) {
+                    if (it.category == MigrationItem.Category.VP_CLIENT) vp = it;
+                    check(!it.sourceRelDir.contains("/sp/"), "SP maps excluded");
+                    if (it.category == MigrationItem.Category.NEI_GLOBAL) bookmarks = it;
+                    if (it.category == MigrationItem.Category.SHOTS) check(!it.selected && it.risk()==null, "Optional files");
+                    if (it.category == MigrationItem.Category.TC_NODES) check(!it.selected && it.risk()!=null, "Nodes risk");
+                    if (it.category == MigrationItem.Category.SERVERS_DAT) it.choose(it.sourceKey.equals("a.test"));
+                }
+                check(vp != null && !vp.selected && vp.risk()!=null, "Other account must not be remapped");
+                check(bookmarks != null && !bookmarks.selected && bookmarks.risk()!=null, "Conflicting pages");
+                bookmarks.choose(true);
+                check(!bookmarks.selected, "Bulk select must not consent");
+                bookmarks.selected = true;
+                try {
+                    MigrationEngine.executeImport(src, items, target, "", null);
+                    throw new AssertionError("Must reject missing risk consent");
+                } catch (IOException expected) {
+                    check(!Files.exists(target.resolve("options.txt")), "Preflight before first write");
+                }
+                bookmarks.acceptRisk();
+                put(target, "journeymap/data/mp/Server/waypoints/a.json", "{\"x\":1}");
+                try {
+                    MigrationEngine.executeImport(src, items, target, "", null);
+                    throw new AssertionError("Late map conflict accepted");
+                } catch (IOException expected) {
+                    check(!Files.exists(target.resolve("options.txt")), "Late conflict must block before writes");
+                }
+                Files.delete(target.resolve("journeymap/data/mp/Server/waypoints/a.json"));
+                Files.delete(target.resolve("journeymap/data/mp/Server/waypoints"));
+                Files.delete(target.resolve("journeymap/data/mp/Server"));
+                MigrationEngine.executeImport(src, items, target, "", null);
+                check(get(target,bm).endsWith(pages), "Second bookmark page lost");
+                check(DataMergers.countServers(Files.readAllBytes(target.resolve("servers.dat"))) == 1, "Address selection");
+                check(!Files.exists(target.resolve("TCNodeTracker")), "Nodes skipped");
+                check(!Files.exists(target.resolve("screenshots")), "Extras skipped");
+                Path zip = root.resolve("partial.zip");
+                MigrationEngine.executeExport(old, items, zip, "test", null);
+                try (DataSource archive = DataSource.open(zip)) {
+                    check(DataMergers.countServers(archive.readFile("servers.dat")) == 1, "Partial ZIP");
+                }
+                List<MigrationItem> repeated = MigrationEngine.scanSource(src, target, "");
+                for (MigrationItem it : repeated) {
+                    if (it.category == MigrationItem.Category.NEI_GLOBAL) it.acceptRisk();
+                    if (it.category == MigrationItem.Category.SERVERS_DAT) {
+                        check(it.selected, "Servers recommended on fresh scan");
+                        it.choose(it.sourceKey.equals("a.test"));
+                    }
+                }
+                check(MigrationEngine.executeImport(src, repeated, target, "", null).filesWritten == 0, "Repeat import");
+            }
+        } finally { deleteTree(root); }
+    }
+
     private static void testPlayerMigration() throws Exception {
         Path root = Files.createTempDirectory("test-migration-settings");
         try {
@@ -573,13 +652,13 @@ public class VerifyMigration {
                     && get(current, map).contains("\"locationFormat\": \"x, z, y\"")
                     && get(current, map).startsWith("// new\r\n{\n"), "JM preferences");
                 check(get(current, "saves/Home/level.dat").equals("keep save")
-                    && get(current, "saves/Home-import-1/level.dat").equals("old save"), "separate world");
+                    && !Files.exists(current.resolve("saves/Home-import-1")), "No world imports");
                 check(get(current, "screenshots/a.png").equals("keep"), "preserve local files");
                 put(current, "screenshots/b.png", "changed");
                 MigrationBackup.restore(current, report.backupDir);
                 check(get(current, "options.txt").equals(options) && get(current, "screenshots/b.png").equals("changed")
                     && !Files.exists(current.resolve("screenshots/c.png")), "undo additions");
-                check(Files.exists(current.resolve("saves/Home-import-1/level.dat")), "do not split save on undo");
+                check(!src.exists("saves/Home/level.dat"), "No world exports");
             }
         } finally { deleteTree(root); }
     }

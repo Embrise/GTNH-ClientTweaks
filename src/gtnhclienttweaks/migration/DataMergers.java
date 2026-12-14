@@ -11,6 +11,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -543,6 +544,16 @@ public final class DataMergers {
             return new MergeResult(srcBytes, true, countBookmarkEntries(srcLines), 0, null);
         }
 
+        // A second header starts another NEI page. Never flatten those groups into page one.
+        if (srcLines.stream().filter(l -> l.startsWith(";")).count() > 1
+                || dstLines.stream().filter(l -> l.startsWith(";")).count() > 1) {
+            if (Collections.indexOfSubList(dstLines, srcLines) >= 0)
+                return new MergeResult(dstBytes, false, 0, 0, null);
+            List<String> pages = new ArrayList<>(dstLines);
+            if (!srcLines.get(0).startsWith(";")) pages.add("; {\"groups\":{}}");
+            pages.addAll(srcLines);
+            return new MergeResult(joinLines(pages), true, countBookmarkEntries(srcLines), 0, null);
+        }
         Map<String, Object> dstGroups = new LinkedHashMap<>();
         List<String> dstEntries = new ArrayList<>();
         parseBookmarksFile(dstLines, dstGroups, dstEntries);
@@ -694,7 +705,7 @@ public final class DataMergers {
         return list;
     }
 
-    private static byte[] joinLines(Set<String> lines) {
+    private static byte[] joinLines(java.util.Collection<String> lines) {
         StringBuilder sb = new StringBuilder();
         for (String line : lines) sb.append(line).append('\n');
         return sb.toString().getBytes(StandardCharsets.UTF_8);
