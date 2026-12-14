@@ -80,6 +80,15 @@ public final class VerifyMigrationScreen {
             settings.func_73866_w_();
             settings.func_73863_a(0, 0, 0);
             checkEntry(settings, 6);
+            int checkedCount = 0;
+            for (int i = 0; i < 4; i++) {
+                GuiButton b = settings.field_146292_n.get(i);
+                if (!b.field_146124_l) throw new AssertionError("Active layout button must stay enabled");
+                boolean isCurrent = i == gtnhclienttweaks.station.Layout.current.ordinal();
+                if (isCurrent != b.field_146126_j.contains("✓")) throw new AssertionError("Active layout marker mismatch");
+                if (b.field_146126_j.contains("✓")) checkedCount++;
+            }
+            if (checkedCount != 1) throw new AssertionError("Expected exactly one checked layout button");
             field("instance").set(screen, "test");
             screen.func_73866_w_();
             screen.func_73863_a(0, 0, 0);

@@ -24,6 +24,7 @@ public final class SettingsScreen extends GuiScreen {
     @SuppressWarnings("unchecked")
     private GuiButton addBtn(int id, int bx, int by, int bw, String text) {
         GuiButton b = new GuiButton(id, bx, by, bw, 20, text);
+        b.field_146124_l = true;
         field_146292_n.add(b);
         return b;
     }
@@ -35,8 +36,10 @@ public final class SettingsScreen extends GuiScreen {
         for (Layout mode : Layout.values()) {
             int i = mode.ordinal();
             int x = center - 155 + (i % 2) * 160;
-            GuiButton choice = addBtn(10 + i, x, first + (i / 2) * 24, 150, mode.title);
-            choice.field_146124_l = mode != Layout.current;
+            boolean active = mode == Layout.current;
+            String label = active ? "§a✓ " + mode.title : mode.title;
+            GuiButton choice = addBtn(10 + i, x, first + (i / 2) * 24, 150, label);
+            choice.field_146124_l = true;
         }
         btnUpdate = addBtn(6, center - 100, first + 92, 200, updateButtonLabel());
         addBtn(0, center - 100, first + 134, 200, "完成");
@@ -65,6 +68,7 @@ public final class SettingsScreen extends GuiScreen {
         }
         if (id >= 10 && id < 10 + Layout.values().length) {
             Layout layout = Layout.values()[id - 10];
+            if (layout == Layout.current) return;
             try {
                 Properties p = ConfigStore.load();
                 layout.store(p);
@@ -83,7 +87,7 @@ public final class SettingsScreen extends GuiScreen {
         if (btnUpdate != null) btnUpdate.field_146126_j = updateButtonLabel();
 
         UiChrome.entryTitle(field_146289_q, field_146294_l, UiChrome.SETTINGS);
-        line("合成站储物布局  §e" + Layout.current.title, -15, UiChrome.TEXT_PRIMARY);
+        line("合成站储物布局：§a" + Layout.current.title, -15, UiChrome.TEXT_PRIMARY);
         line(Layout.current.hint, 50, UiChrome.TEXT_SUB);
         line("重新打开合成站后生效", 62, UiChrome.TEXT_SUB);
         line("界面缩放可在「视频设置」中调至 3.5 倍", 77, UiChrome.TEXT_SUB);
@@ -92,6 +96,16 @@ public final class SettingsScreen extends GuiScreen {
             line("应用更新需先退出当前世界", 117, UiChrome.ACCENT_GOLD);
         }
         super.func_73863_a(mx, my, dt);
+
+        int activeIndex = Layout.current.ordinal();
+        int bx = center - 155 + (activeIndex % 2) * 160;
+        int by = first + (activeIndex / 2) * 24;
+        int bw = 150, bh = 20;
+        func_73734_a(bx + 1, by + 1, bx + bw - 1, by + bh - 1, 0x2055ff55);
+        func_73734_a(bx, by, bx + bw, by + 1, 0xff55ff55);
+        func_73734_a(bx, by + bh - 1, bx + bw, by + bh, 0xff55ff55);
+        func_73734_a(bx, by, bx + 1, by + bh, 0xff55ff55);
+        func_73734_a(bx + bw - 1, by, bx + bw, by + bh, 0xff55ff55);
     }
 
     private void line(String text, int dy, int color) {
