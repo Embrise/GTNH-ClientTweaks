@@ -86,7 +86,7 @@
 
 > 以下功能处于 `0.2.0` 开发版，可在「客户端增强设置...」页面内切换 `启动时检查更新`。
 
-启动时模组会在后台异步检查 GitHub Pages 发布的分线清单 `update/<兼容线>.json`（如 `update/2.9.json`，将不同 GTNH 大版本物理隔离）。发现兼容新版本或已待应用的更新时，仅在「选项 → 客户端增强设置...」及设置页按钮上显示轻量提示，不打扰主菜单；进入「版本与更新...」即可滚动查看更新摘要、流式下载并校验 SHA-256 与 `mcmod.info`。
+启动时模组会在后台异步检查 GitHub Pages 发布的分线清单 `update/<兼容线>/v<N>.json`（如 `update/2.9/v1.json`，将不同 GTNH 大版本与更新协议版本物理隔离）。发现兼容新版本或已待应用的更新时，仅在「选项 → 客户端增强设置...」及设置页按钮上显示轻量提示，不打扰主菜单；进入「版本与更新...」即可滚动查看更新摘要、流式下载并校验 SHA-256 与 `mcmod.info`。
 
 校验通过的安装包暂存为 `mods/<文件名>.pending`，点击「退出并应用更新」或正常退出游戏时，由临时目录独立替换进程在释放文件锁后完成替换（失败自动通过 `.old` 回滚）；异常退出后下次启动仍可安全继续或清理过期暂存。
 
@@ -138,7 +138,7 @@ src/gtnhclienttweaks/
 python build.py
 ```
 
-构建产物输出在 `build/` 目录（已被 Git 忽略），[`docs/index.html`](docs/index.html) 随源码提交由 GitHub Pages 发布，正式版构建同步更新 `docs/update/<兼容线>.json`。
+构建产物输出在 `build/` 目录（已被 Git 忽略），[`docs/index.html`](docs/index.html) 随源码提交由 GitHub Pages 发布，正式版构建同步更新 `docs/update/<兼容线>/v<N>.json`。
 
 > 完整的 Git 及时提交与 Conventional Commits 规范、`-devN` 与正式版发布清单、`ConfigStore` 与迁移设计规范、实机验收及本地实例安装策略，请参阅 **[CONTRIBUTING.md](CONTRIBUTING.md)** 与 **[AGENTS.md](AGENTS.md)**。
 
