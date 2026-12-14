@@ -1,5 +1,6 @@
 package gtnhclienttweaks.update;
 
+import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.codec.MiniJson;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -153,7 +154,7 @@ public final class UpdateVersion {
         int n;
         while ((n = in.read(buf)) >= 0) {
             total += n;
-            if (total > maxBytes) throw new IOException("响应内容超出长度限制");
+            if (total > maxBytes) throw new IOException(L10n.tr("gtnhclienttweaks.update.streamTooLarge"));
             out.write(buf, 0, n);
         }
         return out.toByteArray();

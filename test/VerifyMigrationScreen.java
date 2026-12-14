@@ -1,11 +1,13 @@
 package gtnhclienttweaks.ui;
 
 import gtnhclienttweaks.migration.MigrationItem;
+import gtnhclienttweaks.L10n;
 import java.lang.reflect.Field;
 import java.util.List;
 import org.lwjgl.input.Mouse;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
+import net.minecraft.client.resources.I18n;
 import gtnhclienttweaks.BuildVersion;
 import gtnhclienttweaks.Plugin;
 import gtnhclienttweaks.config.ConfigStore;
@@ -58,7 +60,8 @@ public final class VerifyMigrationScreen {
         updates.field_146295_m = height;
         updates.func_73866_w_();
         updates.func_73863_a(0, 0, 0);
-        if (updates.field_146292_n.size() != 3 || !updates.field_146292_n.get(0).field_146126_j.equals("立即检查"))
+        if (updates.field_146292_n.size() != 3
+                || !updates.field_146292_n.get(0).field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.checkNow")))
             throw new AssertionError("Compact update page");
         Field state = UpdateManager.class.getDeclaredField("state");
         Field latest = UpdateManager.class.getDeclaredField("latestManifest");
@@ -84,10 +87,16 @@ public final class VerifyMigrationScreen {
 
     private static void checkEntry(GuiScreen screen, int count) {
         String header = String.join(" ", screen.field_146289_q.lines.values());
-        if (screen.field_146292_n.size() != count || !header.contains("由 GTNH-ClientTweaks")
-                || !header.contains("提供") || !header.contains("v" + BuildVersion.VALUE))
+        if (screen.field_146292_n.size() != count || !header.contains("GTNH-ClientTweaks")
+                || !header.contains("v" + BuildVersion.VALUE))
             throw new AssertionError("Entry header");
+        for (String lineText : screen.field_146289_q.lines.values()) {
+            if (lineText.contains("gtnhclienttweaks.") || lineText.contains("Format error:"))
+                throw new AssertionError("Untranslated text in line: " + lineText);
+        }
         for (GuiButton b : screen.field_146292_n) {
+            if (b.field_146126_j.contains("gtnhclienttweaks.") || b.field_146126_j.contains("Format error:"))
+                throw new AssertionError("Untranslated button label: " + b.field_146126_j);
             int y = b.field_146129_i;
             if (y < 0 || y + 20 > screen.field_146295_m || b.field_146128_h < 0
                     || b.field_146128_h + b.field_146120_f > screen.field_146294_l)
@@ -100,6 +109,23 @@ public final class VerifyMigrationScreen {
 
     // Exercise the scanned fixture through real click handlers without starting Minecraft.
     public static void check(List<MigrationItem> items) throws Exception {
+        String previousLang = I18n.getLanguage();
+        try {
+            I18n.setLanguage("ja_JP");
+            if (!"Client Tweaks".equals(L10n.tr("gtnhclienttweaks.chrome.settings"))
+                    || !"Migration & Backup".equals(L10n.tr("gtnhclienttweaks.chrome.migration"))) {
+                throw new AssertionError("Third language must fall back to en_US");
+            }
+            for (String lang : new String[]{"en_US", "zh_CN"}) {
+                I18n.setLanguage(lang);
+                checkInLanguage(items);
+            }
+        } finally {
+            I18n.setLanguage(previousLang);
+        }
+    }
+
+    private static void checkInLanguage(List<MigrationItem> items) throws Exception {
         for (int width : new int[]{320, 732, 1280}) {
             MigrationScreen screen = new MigrationScreen(null);
             screen.field_146294_l = width;
@@ -130,7 +156,8 @@ public final class VerifyMigrationScreen {
                 throw new AssertionError("Station toggle should disable choices without unloading");
             settings.field_146289_q.lines.clear();
             settings.func_73863_a(0, 0, 0);
-            if (!settings.field_146289_q.lines.toString().contains("重启游戏")) throw new AssertionError("Restart hint");
+            if (!settings.field_146289_q.lines.containsValue(L10n.tr("gtnhclienttweaks.settings.section.patches.restart")))
+                throw new AssertionError("Restart hint");
             settings.func_146284_a(settings.field_146292_n.get(0));
             if (Plugin.scaleLoaded || !ConfigStore.enabled(ConfigStore.load(), ConfigStore.SCALE_PATCH))
                 throw new AssertionError("Scale patch must wait for restart");
@@ -138,14 +165,15 @@ public final class VerifyMigrationScreen {
             if (ConfigStore.checkUpdatesEnabled(ConfigStore.load())) throw new AssertionError("Startup check toggle");
             settings.func_146284_a(settings.field_146292_n.get(8));
             if (ConfigStore.checkUpdatesEnabled(ConfigStore.load())
-                    || !settings.field_146292_n.get(8).field_146126_j.contains("确认"))
+                    || !L10n.tr("gtnhclienttweaks.settings.resetConfirm").equals(settings.field_146292_n.get(8).field_146126_j))
                 throw new AssertionError("First reset click must require confirmation");
             settings.func_146284_a(settings.field_146292_n.get(8));
             settings.field_146289_q.lines.clear();
             settings.func_73863_a(0, 0, 0);
-            if (settings.field_146289_q.lines.toString().contains("重启游戏") || !settings.field_146292_n.get(2).field_146124_l
+            if (settings.field_146289_q.lines.containsValue(L10n.tr("gtnhclienttweaks.settings.section.patches.restart"))
+                    || !settings.field_146292_n.get(2).field_146124_l
                     || !ConfigStore.checkUpdatesEnabled(ConfigStore.load())
-                    || !"恢复默认设置".equals(settings.field_146292_n.get(8).field_146126_j))
+                    || !L10n.tr("gtnhclienttweaks.settings.reset").equals(settings.field_146292_n.get(8).field_146126_j))
                 throw new AssertionError("Reset toggles");
             checkUpdates(width, screen.field_146295_m);
             field("instance").set(screen, "test");
@@ -178,14 +206,15 @@ public final class VerifyMigrationScreen {
             Object placeholder = ((List<?>) field("rows").get(screen)).get(2);
             Field name = placeholder.getClass().getDeclaredField("name");
             name.setAccessible(true);
-            if (!"单人存档与数据".equals(name.get(placeholder))) throw new AssertionError("Singleplayer placeholder");
+            if (!L10n.tr("gtnhclienttweaks.migration.group.singleplayer").equals(name.get(placeholder)))
+                throw new AssertionError("Singleplayer placeholder");
             click(screen, 2, false);
             click(screen, 2, true);
             if (!"SELECT".equals(field("page").get(screen).toString())
                     || items.stream().anyMatch(i -> i.selected != i.recommended()))
                 throw new AssertionError("Disabled row changed selection or page");
             click(screen, 1, true);
-            pick(screen, "服务器列表", 1, true);
+            pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.serversDat"), 1, true);
             if (!"SELECT".equals(field("page").get(screen).toString())) throw new AssertionError("Inline tree");
             int initial = field("offset").getInt(screen);
             Mouse.event = Mouse.accumulated = -120;
@@ -203,7 +232,7 @@ public final class VerifyMigrationScreen {
             screen.func_146286_b(x, y + h - 24, 0);
             if (field("offset").getInt(screen) + h / 28 != ((List<?>)field("rows").get(screen)).size())
                 throw new AssertionError("Drag to bottom");
-            pick(screen, "服务器列表", 1, false);
+            pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.serversDat"), 1, false);
             for (MigrationItem item : items) {
                 if (item.category == MigrationItem.Category.SERVERS_DAT && item.selected) throw new AssertionError("Address");
                 if (item.category == MigrationItem.Category.JM_MP && !item.selected) throw new AssertionError("Map");
@@ -211,16 +240,16 @@ public final class VerifyMigrationScreen {
             pick(screen, "First", 2, false);
             if (items.stream().filter(i -> i.category == MigrationItem.Category.SERVERS_DAT && i.selected).count() != 1)
                 throw new AssertionError("Single address");
-            pick(screen, "服务器列表", 1, true);
-            pick(screen, "地图与路标", 1, true);
+            pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.serversDat"), 1, true);
+            pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.jmMp"), 1, true);
             pick(screen, "Server", 2, false);
             if (items.stream().anyMatch(i -> i.category == MigrationItem.Category.JM_MP && i.selected))
                 throw new AssertionError("Map toggle");
-            pick(screen, "多人联机数据", 0, true);
-            pick(screen, "附加资源文件", 0, true);
-            pick(screen, "游戏截图", 1, true);
+            pick(screen, L10n.tr("gtnhclienttweaks.migration.group.multiplayer"), 0, true);
+            pick(screen, L10n.tr("gtnhclienttweaks.migration.group.extras"), 0, true);
+            pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.shots"), 1, true);
             pick(screen, "screenshots/one.png", 2, false);
-            pick(screen, "需手动确认", 0, true);
+            pick(screen, L10n.tr("gtnhclienttweaks.migration.group.warnings"), 0, true);
             pick(screen, "World_a", 1, false);
             press(screen, 0);
             if (items.stream().anyMatch(i -> i.risk() != null && i.selected)) throw new AssertionError("Cancel");
@@ -252,7 +281,7 @@ public final class VerifyMigrationScreen {
             GuiButton btnExport = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 3).findFirst().get();
             GuiButton btnPick = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 31).findFirst().get();
             if (btnExport.field_146124_l) throw new AssertionError("Export button must be disabled without destination");
-            if (!btnPick.field_146124_l || !"选择位置...".equals(btnPick.field_146126_j))
+            if (!btnPick.field_146124_l || !L10n.tr("gtnhclienttweaks.migration.btn.chooseLoc").equals(btnPick.field_146126_j))
                 throw new AssertionError("Pick location button mismatch");
             int cardTop = field("cardTop").getInt(screen);
             if (btnPick.field_146129_i < cardTop || btnPick.field_146129_i + 20 > cardTop + 38)
@@ -264,7 +293,7 @@ public final class VerifyMigrationScreen {
             btnExport = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 3).findFirst().get();
             btnPick = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 31).findFirst().get();
             if (!btnExport.field_146124_l) throw new AssertionError("Export button must enable after picking destination");
-            if (!"更改位置...".equals(btnPick.field_146126_j))
+            if (!L10n.tr("gtnhclienttweaks.migration.btn.changeLoc").equals(btnPick.field_146126_j))
                 throw new AssertionError("Pick button label after choosing");
         }
     }

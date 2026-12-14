@@ -3,6 +3,7 @@ package gtnhclienttweaks.ui;
 import cpw.mods.fml.common.eventhandler.EventPriority;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import cpw.mods.fml.common.gameevent.InputEvent;
+import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.update.UpdateManager;
 import java.util.List;
 import net.minecraft.client.Minecraft;
@@ -66,11 +67,12 @@ public final class MenuHook {
             int x = slot[0], top = slot[1];
             if (x < 4 || x + 150 > w - 4 || top < 4 || top + 20 > h - 4 || !free(buttons, x, top, 150)) continue;
             if (settings == null) {
-                settings = new GuiButton(SETTINGS_BUTTON_ID, x, top, 150, 20, UiChrome.SETTINGS + "...");
+                settings = new GuiButton(SETTINGS_BUTTON_ID, x, top, 150, 20,
+                    L10n.tr("gtnhclienttweaks.menu.settings"));
                 buttons.add(settings);
             } else {
                 GuiButton migration = new GuiButton(MIGRATION_BUTTON_ID, x, top, 150, 20,
-                    atTitle ? UiChrome.MIGRATION + "..." : UiChrome.MIGRATION + "（需退出世界）");
+                    L10n.tr(atTitle ? "gtnhclienttweaks.menu.migration" : "gtnhclienttweaks.menu.migrationDisabled"));
                 migration.field_146124_l = atTitle;
                 buttons.add(migration);
                 break;
@@ -92,13 +94,12 @@ public final class MenuHook {
     private void syncOptionsLabel() {
         if (optionsButton == null) return;
         UpdateManager.State st = UpdateManager.getState();
-        String label = UiChrome.SETTINGS;
         if (st == UpdateManager.State.READY_TO_APPLY) {
-            optionsButton.field_146126_j = label + " §a(待应用)";
+            optionsButton.field_146126_j = L10n.tr("gtnhclienttweaks.menu.settingsReady");
         } else if (st == UpdateManager.State.UPDATE_AVAILABLE) {
-            optionsButton.field_146126_j = label + " §e(有新版本)";
+            optionsButton.field_146126_j = L10n.tr("gtnhclienttweaks.menu.settingsUpdate");
         } else {
-            optionsButton.field_146126_j = label + "...";
+            optionsButton.field_146126_j = L10n.tr("gtnhclienttweaks.menu.settings");
         }
     }
 

@@ -1,19 +1,28 @@
 package gtnhclienttweaks.station;
 
+import gtnhclienttweaks.L10n;
 import java.util.Properties;
 
 public enum Layout {
-    ADAPTIVE("倒 U 形 · 自适应", "优先保留书签和物品列表的空间"),
-    SYMMETRIC("倒 U 形 · 对称", "超过 60 格且空间足够时，两侧等宽展开"),
-    MIRROR("原版镜像", "将储物区移到右侧，保留左侧书签空间"),
-    ORIGINAL("原版", "沿用匠魂布局和整理按钮");
+    ADAPTIVE("gtnhclienttweaks.layout.adaptive.title", "gtnhclienttweaks.layout.adaptive.hint"),
+    SYMMETRIC("gtnhclienttweaks.layout.symmetric.title", "gtnhclienttweaks.layout.symmetric.hint"),
+    MIRROR("gtnhclienttweaks.layout.mirror.title", "gtnhclienttweaks.layout.mirror.hint"),
+    ORIGINAL("gtnhclienttweaks.layout.original.title", "gtnhclienttweaks.layout.original.hint");
 
     public static volatile Layout current = ADAPTIVE;
-    public final String title, hint;
+    private final String titleKey, hintKey;
 
-    Layout(String title, String hint) {
-        this.title = title;
-        this.hint = hint;
+    Layout(String titleKey, String hintKey) {
+        this.titleKey = titleKey;
+        this.hintKey = hintKey;
+    }
+
+    public String title() {
+        return L10n.tr(titleKey);
+    }
+
+    public String hint() {
+        return L10n.tr(hintKey);
     }
 
     public static Layout read(Properties p) {

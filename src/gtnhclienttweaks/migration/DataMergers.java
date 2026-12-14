@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration;
 
+import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.codec.NbtIo;
 import java.awt.Graphics2D;
@@ -141,7 +142,7 @@ public final class DataMergers {
         int dstVer = dstRoot.getInt("version", 2);
         if (srcVer > 3 || dstVer > 3) {
             return new MergeResult(dstRaw, false, 0, 0,
-                "不支持的 VisualProspecting 数据版本 (" + Math.max(srcVer, dstVer) + ")，已跳过");
+                L10n.tr("gtnhclienttweaks.migration.warn.vpVersion", Math.max(srcVer, dstVer)));
         }
 
         int dimId = dstRoot.hasKey("dim") ? dstRoot.getInt("dim", 0) : srcRoot.getInt("dim", 0);
@@ -468,7 +469,7 @@ public final class DataMergers {
         }
         List<Object> dstList = parseJsonArraySafe(dstBytes);
         if (dstList == null) {
-            return new MergeResult(dstBytes, false, 0, 0, "目标灵气节点文件格式异常，已跳过");
+            return new MergeResult(dstBytes, false, 0, 0, L10n.tr("gtnhclienttweaks.migration.warn.tcInvalid"));
         }
 
         Set<String> seen = new HashSet<>();

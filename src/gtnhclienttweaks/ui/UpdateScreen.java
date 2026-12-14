@@ -1,6 +1,7 @@
 package gtnhclienttweaks.ui;
 
 import gtnhclienttweaks.BuildVersion;
+import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.update.UpdateManager.State;
 import gtnhclienttweaks.update.UpdateVersion;
 import org.lwjgl.input.Mouse;
@@ -62,22 +63,23 @@ public final class UpdateScreen extends GuiScreen {
         String action;
         boolean enabled = true;
         switch (shown) {
-            case CHECKING: action = "正在检查..."; enabled = false; break;
-            case DOWNLOADING: action = "正在下载..."; enabled = false; break;
+            case CHECKING: action = L10n.tr("gtnhclienttweaks.update.btn.checking"); enabled = false; break;
+            case DOWNLOADING: action = L10n.tr("gtnhclienttweaks.update.btn.downloading"); enabled = false; break;
             case READY_TO_APPLY:
                 enabled = field_146297_k.field_71441_e == null;
-                action = enabled ? "退出并应用更新" : "请先退出世界";
+                action = L10n.tr(enabled ? "gtnhclienttweaks.update.btn.apply" : "gtnhclienttweaks.update.btn.exitWorld");
                 break;
             case UPDATE_AVAILABLE:
-                action = UpdateManager.getActiveRunningJar() != null ? "下载更新" : "重新检查";
+                action = L10n.tr(UpdateManager.getActiveRunningJar() != null
+                    ? "gtnhclienttweaks.update.btn.download" : "gtnhclienttweaks.update.btn.recheck");
                 break;
-            case ERROR: action = "重试"; break;
-            case IDLE: action = "立即检查"; break;
-            default: action = "重新检查";
+            case ERROR: action = L10n.tr("gtnhclienttweaks.update.btn.retry"); break;
+            case IDLE: action = L10n.tr("gtnhclienttweaks.update.btn.checkNow"); break;
+            default: action = L10n.tr("gtnhclienttweaks.update.btn.recheck");
         }
         addBtn(1, center - 155, row, 150, action).field_146124_l = enabled;
-        addBtn(3, center + 5, row, 150, "打开发布页").field_146124_l = true;
-        addBtn(4, center - 100, row + 26, 200, "返回").field_146124_l = true;
+        addBtn(3, center + 5, row, 150, L10n.tr("gtnhclienttweaks.update.btn.openRelease")).field_146124_l = true;
+        addBtn(4, center - 100, row + 26, 200, L10n.tr("gtnhclienttweaks.update.btn.back")).field_146124_l = true;
     }
 
     protected void func_146284_a(GuiButton b) {
@@ -88,7 +90,7 @@ public final class UpdateScreen extends GuiScreen {
             localFeedback = "";
             if (shown == State.READY_TO_APPLY) {
                 if (field_146297_k.field_71441_e == null && !UpdateManager.applyAndShutdownMinecraft())
-                    localFeedback = "启动更新程序失败，请前往发布页手动下载";
+                    localFeedback = L10n.tr("gtnhclienttweaks.update.launchApplierFailed");
             } else if (shown == State.UPDATE_AVAILABLE && UpdateManager.getActiveRunningJar() != null) {
                 UpdateManager.downloadAsync();
             } else UpdateManager.checkAsync(true);
@@ -98,7 +100,9 @@ public final class UpdateScreen extends GuiScreen {
     private void openReleasePage(String url) {
         String target = (url == null || (!url.startsWith("https://") && !url.startsWith("http://")))
             ? UpdateManifest.FALLBACK_RELEASE_URL : url;
-        localFeedback = DesktopActions.openUrl(target) ? "已在浏览器中打开发布页" : "发布页：" + target;
+        localFeedback = DesktopActions.openUrl(target)
+            ? L10n.tr("gtnhclienttweaks.update.openedRelease")
+            : L10n.tr("gtnhclienttweaks.update.releaseUrlFallback", target);
     }
 
     protected void func_73869_a(char key, int code) {
@@ -108,19 +112,21 @@ public final class UpdateScreen extends GuiScreen {
     public void func_73863_a(int mx, int my, float dt) {
         func_146276_q_();
         refresh();
-        line("版本与更新", 0, UiChrome.TEXT_PRIMARY);
-        line("当前版本 v" + BuildVersion.VALUE, 21, UiChrome.TEXT_SUB);
+        line(L10n.tr("gtnhclienttweaks.update.title"), 0, UiChrome.TEXT_PRIMARY);
+        line(L10n.tr("gtnhclienttweaks.update.current", BuildVersion.VALUE), 21, UiChrome.TEXT_SUB);
         String target = UpdateManager.getEffectiveTargetVersion();
         if (!target.isEmpty() && shown != State.ERROR && shown != State.NO_MANIFEST && shown != State.CHECKING) {
-            String range = manifest != null && !manifest.gtnhRange.isEmpty() ? "  ·  GTNH " + manifest.gtnhRange : "";
-            line("最新版本 v" + target + range, 35, UiChrome.TEXT_SUB);
+            String latestText = (manifest != null && !manifest.gtnhRange.isEmpty())
+                ? L10n.tr("gtnhclienttweaks.update.latestRange", target, manifest.gtnhRange)
+                : L10n.tr("gtnhclienttweaks.update.latest", target);
+            line(latestText, 35, UiChrome.TEXT_SUB);
         }
         line(stateLabel(target), 54, stateColor(shown));
         String detail = localFeedback;
         if (detail.isEmpty() && (shown == State.ERROR || shown == State.INCOMPATIBLE_UPDATE))
             detail = UpdateManager.getStatusDetail();
         if (detail.isEmpty() && shown == State.UPDATE_AVAILABLE && UpdateManager.getActiveRunningJar() == null)
-            detail = "请前往发布页手动下载";
+            detail = L10n.tr("gtnhclienttweaks.update.manualDownloadHint");
         if (shown == State.DOWNLOADING) {
             long dl = UpdateManager.getDownloadedBytes(), total = UpdateManager.getTotalBytes();
             int y = top + 70;
@@ -134,8 +140,10 @@ public final class UpdateScreen extends GuiScreen {
         }
         if (capacity > 0) {
             int left = center - notesWidth / 2;
-            String range = notes.size() > capacity ? "  " + (offset + 1) + "–" + (offset + capacity) + " / " + notes.size() : "";
-            line("更新内容" + range, 67, UiChrome.TEXT_PRIMARY);
+            String notesTitle = notes.size() > capacity
+                ? L10n.tr("gtnhclienttweaks.update.notesRange", offset + 1, offset + capacity, notes.size())
+                : L10n.tr("gtnhclienttweaks.update.notes");
+            line(notesTitle, 67, UiChrome.TEXT_PRIMARY);
             func_73734_a(left, notesTop, left + notesWidth, notesTop + capacity * 11 + 7, UiChrome.CARD_BG);
             for (int i = 0; i < capacity; i++)
                 UiChrome.drawTrimmed(field_146289_q, notes.get(offset + i), left + 8, notesTop + 4 + i * 11,
@@ -177,19 +185,19 @@ public final class UpdateScreen extends GuiScreen {
 
     private String stateLabel(String target) {
         switch (shown) {
-            case CHECKING: return "正在检查更新...";
+            case CHECKING: return L10n.tr("gtnhclienttweaks.update.state.checking");
             case UP_TO_DATE:
                 if (BuildVersion.VALUE.contains("-dev") && !target.isEmpty() &&
                         UpdateVersion.compareVersion(BuildVersion.VALUE, target) > 0)
-                    return "当前开发版领先于已发布版本";
-                return "当前已是最新版本";
-            case NO_MANIFEST: return "发布页尚未提供自动更新信息";
-            case UPDATE_AVAILABLE: return "发现新版本";
-            case INCOMPATIBLE_UPDATE: return "新版本与当前整合包不兼容";
-            case DOWNLOADING: return "正在下载并校验文件...";
-            case READY_TO_APPLY: return "更新已就绪，退出游戏后自动安装";
-            case ERROR: return "检查或下载失败";
-            default: return "尚未检查更新";
+                    return L10n.tr("gtnhclienttweaks.update.state.devAhead");
+                return L10n.tr("gtnhclienttweaks.update.state.upToDate");
+            case NO_MANIFEST: return L10n.tr("gtnhclienttweaks.update.state.noManifest");
+            case UPDATE_AVAILABLE: return L10n.tr("gtnhclienttweaks.update.state.available");
+            case INCOMPATIBLE_UPDATE: return L10n.tr("gtnhclienttweaks.update.state.incompatible");
+            case DOWNLOADING: return L10n.tr("gtnhclienttweaks.update.state.downloading");
+            case READY_TO_APPLY: return L10n.tr("gtnhclienttweaks.update.state.ready");
+            case ERROR: return L10n.tr("gtnhclienttweaks.update.state.error");
+            default: return L10n.tr("gtnhclienttweaks.update.state.idle");
         }
     }
 

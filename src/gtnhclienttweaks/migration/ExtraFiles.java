@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration;
 
+import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.MigrationItem.Category;
 import java.io.IOException;
 import java.io.InputStream;
@@ -27,7 +28,7 @@ final class ExtraFiles {
                 String key = (type == Category.PACKS || type == Category.SHADERS) && slash >= 0
                     ? path.substring(0, slash) : path;
                 entries.computeIfAbsent(key, k -> MigrationItem.simple(type, k,
-                    "仅补充缺失文件，不覆盖已有文件")).files.add(path);
+                    L10n.tr("gtnhclienttweaks.migration.item.extra"))).files.add(path);
             }
         }
         items.addAll(entries.values());
@@ -40,11 +41,12 @@ final class ExtraFiles {
             Path dest = root.resolve(path);
             if (Files.exists(dest)) { skipped++; continue; }
             if (progress != null && (count + skipped) % 32 == 0)
-                progress.onProgress("正在复制" + category.tag + " " + (count + skipped + 1) + "/" + files.size());
+                progress.onProgress(L10n.tr("gtnhclienttweaks.migration.progress.copyExtra",
+                    category.tag(), count + skipped + 1, files.size()));
             try (InputStream in = src.stream(path)) { backup.write(dest, in); }
             count++;
         }
-        if (skipped > 0) warnings.add(category.tag + "已跳过 " + skipped + " 个已有文件");
+        if (skipped > 0) warnings.add(L10n.tr("gtnhclienttweaks.migration.warn.extraSkipped", category.tag(), skipped));
         return count;
     }
 }

@@ -3,6 +3,7 @@ package gtnhclienttweaks.update;
 import cpw.mods.fml.common.Loader;
 import cpw.mods.fml.common.ModContainer;
 import gtnhclienttweaks.BuildVersion;
+import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.Plugin;
 import gtnhclienttweaks.config.ConfigStore;
 import java.io.IOException;
@@ -192,7 +193,7 @@ public final class UpdateManager {
             pendingSha256 = pSha.toLowerCase(Locale.ROOT);
             pendingReleaseUrl = pUrl.isEmpty() ? UpdateManifest.FALLBACK_RELEASE_URL : pUrl;
             state = State.READY_TO_APPLY;
-            statusDetail = "新版本 v" + pVer + " 已就绪，退出游戏后将自动更新";
+            statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.ready", pVer);
             ensureShutdownHook();
         } else {
             try { Files.deleteIfExists(pending); } catch (IOException ignored) {}
@@ -217,26 +218,26 @@ public final class UpdateManager {
         if (state == State.DOWNLOADING || state == State.READY_TO_APPLY) return;
         if (!manual && state == State.CHECKING) return;
         state = State.CHECKING;
-        statusDetail = "正在检查更新...";
+        statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.checking");
         incompatibilityReason = "";
 
         try {
             HttpResult res = fetchUrl(manifestUrl, 5000, 10000, 2 * 1024 * 1024L);
             if (res.code == 404) {
                 state = State.NO_MANIFEST;
-                statusDetail = manual ? "暂未发布更新信息 (404)" : "";
+                statusDetail = manual ? L10n.tr("gtnhclienttweaks.update.mgr.noManifestManual") : "";
                 return;
             }
             if (res.code < 200 || res.code >= 300) {
                 state = State.ERROR;
-                statusDetail = "检查更新失败 (HTTP " + res.code + ")";
+                statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.httpError", res.code);
                 return;
             }
             UpdateManifest m = UpdateManifest.parse(new String(res.body, StandardCharsets.UTF_8));
             latestManifest = m;
             if (UpdateVersion.compareVersion(m.version, curVer) <= 0) {
                 state = State.UP_TO_DATE;
-                statusDetail = "当前已是最新版本 (v" + curVer + ")";
+                statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.upToDate", curVer);
                 return;
             }
             String incompat = m.checkCompatibility(installedMods);
@@ -247,11 +248,11 @@ public final class UpdateManager {
                 return;
             }
             state = State.UPDATE_AVAILABLE;
-            statusDetail = "发现新版本 v" + m.version;
+            statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.available", m.version);
         } catch (Exception e) {
             state = State.ERROR;
             String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-            statusDetail = "检查更新失败：" + msg;
+            statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.checkFailed", msg);
         }
     }
 
@@ -264,7 +265,7 @@ public final class UpdateManager {
             } catch (Exception e) {
                 state = State.ERROR;
                 String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-                statusDetail = "下载失败：" + msg;
+                statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.downloadFailed", msg);
             }
         }, "GTNH-Update-Downloader");
         t.setDaemon(true);
@@ -272,11 +273,11 @@ public final class UpdateManager {
     }
 
     public static void downloadSync(UpdateManifest m, Path modsDir, Path runningJar) throws IOException {
-        if (m == null) throw new IllegalArgumentException("没有可下载的更新信息");
-        if (modsDir == null) throw new IOException("无法确定 mods 目录");
-        if (!UpdateVersion.isSafeJarName(m.fileName)) throw new IOException("非法更新文件名: " + m.fileName);
-        if (!UpdateVersion.isValidSha256(m.sha256)) throw new IOException("更新清单缺少有效的 SHA-256 校验值");
-        if (!UpdateVersion.isHttpUrl(m.downloadUrl)) throw new IOException("非法下载地址协议");
+        if (m == null) throw new IllegalArgumentException(L10n.tr("gtnhclienttweaks.update.mgr.noManifestDownload"));
+        if (modsDir == null) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.noModsDir"));
+        if (!UpdateVersion.isSafeJarName(m.fileName)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.invalidFileName", m.fileName));
+        if (!UpdateVersion.isValidSha256(m.sha256)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.invalidSha"));
+        if (!UpdateVersion.isHttpUrl(m.downloadUrl)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.invalidUrl"));
 
         Files.createDirectories(modsDir);
         Path tmp = modsDir.resolve(TMP_NAME);
@@ -285,16 +286,16 @@ public final class UpdateManager {
         state = State.DOWNLOADING;
         downloadedBytes = 0L;
         totalBytes = Math.max(0L, m.size);
-        statusDetail = "正在下载 v" + m.version + "...";
+        statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.downloading", m.version);
 
         boolean success = false;
         try {
             HttpURLConnection conn = openWithRedirects(m.downloadUrl, 5000, 15000);
             try {
                 int code = conn.getResponseCode();
-                if (code < 200 || code >= 300) throw new IOException("下载服务器返回 HTTP " + code);
+                if (code < 200 || code >= 300) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.downloadHttpError", code));
                 long contentLen = conn.getContentLengthLong();
-                if (contentLen > MAX_DOWNLOAD_BYTES) throw new IOException("更新文件大小超出安全上限");
+                if (contentLen > MAX_DOWNLOAD_BYTES) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.tooLarge"));
                 if (contentLen > 0L && totalBytes <= 0L) totalBytes = contentLen;
 
                 MessageDigest md = UpdateVersion.sha256Digest();
@@ -304,16 +305,16 @@ public final class UpdateManager {
                     int n;
                     while ((n = in.read(buf)) >= 0) {
                         downloadedBytes += n;
-                        if (downloadedBytes > MAX_DOWNLOAD_BYTES) throw new IOException("下载内容超出 20MB 安全上限");
+                        if (downloadedBytes > MAX_DOWNLOAD_BYTES) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.tooLargeLimit"));
                         md.update(buf, 0, n);
                         out.write(buf, 0, n);
                     }
                 }
                 if (!UpdateVersion.toHex(md.digest()).equalsIgnoreCase(m.sha256)) {
-                    throw new IOException("SHA-256 校验失败");
+                    throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.shaMismatch"));
                 }
                 if (!UpdateVersion.verifyJar(tmp, m.version, m.sha256)) {
-                    throw new IOException("更新包校验失败");
+                    throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.verifyFailed"));
                 }
             } finally {
                 conn.disconnect();
@@ -337,7 +338,7 @@ public final class UpdateManager {
             pendingReleaseUrl = m.releaseUrl != null && !m.releaseUrl.isEmpty() ? m.releaseUrl : UpdateManifest.FALLBACK_RELEASE_URL;
             ensureShutdownHook();
             state = State.READY_TO_APPLY;
-            statusDetail = "v" + m.version + " 已就绪，退出游戏后将自动更新";
+            statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.ready", m.version);
             success = true;
         } finally {
             if (!success) {
@@ -378,7 +379,7 @@ public final class UpdateManager {
             return true;
         } catch (IOException e) {
             applierLaunched.set(false);
-            statusDetail = "启动更新程序失败：" + e.getMessage();
+            statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.launchFailed", e.getMessage());
             return false;
         }
     }
@@ -394,7 +395,7 @@ public final class UpdateManager {
         Path pkgDir = tempDir.resolve("gtnhclienttweaks/update");
         Files.createDirectories(pkgDir);
         try (InputStream in = UpdateManager.class.getResourceAsStream("/gtnhclienttweaks/update/UpdateApplier.class")) {
-            if (in == null) throw new IOException("缺少 UpdateApplier.class 资源");
+            if (in == null) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.missingApplier"));
             Files.copy(in, pkgDir.resolve("UpdateApplier.class"), StandardCopyOption.REPLACE_EXISTING);
         }
         return tempDir;
@@ -466,7 +467,7 @@ public final class UpdateManager {
     private static HttpURLConnection openWithRedirects(String rawUrl, int connectTimeoutMs, int readTimeoutMs) throws IOException {
         String current = rawUrl;
         for (int i = 0; i <= 5; i++) {
-            if (!UpdateVersion.isHttpUrl(current)) throw new IOException("不支持的协议: " + current);
+            if (!UpdateVersion.isHttpUrl(current)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.unsupportedProtocol", current));
             HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(connectTimeoutMs);
@@ -476,13 +477,13 @@ public final class UpdateManager {
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 String location = conn.getHeaderField("Location");
                 conn.disconnect();
-                if (location == null || location.trim().isEmpty()) throw new IOException("重定向缺少 Location 头");
+                if (location == null || location.trim().isEmpty()) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.missingRedirect"));
                 current = new URL(new URL(current), location.trim()).toString();
                 continue;
             }
             return conn;
         }
-        throw new IOException("重定向次数过多");
+        throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.tooManyRedirects"));
     }
 
     private static void writePropertiesAtomic(Path target, Properties props) throws IOException {

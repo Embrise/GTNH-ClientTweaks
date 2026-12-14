@@ -1,11 +1,10 @@
 package gtnhclienttweaks.ui;
 
 import gtnhclienttweaks.BuildVersion;
+import gtnhclienttweaks.L10n;
 import net.minecraft.client.gui.FontRenderer;
 
 final class UiChrome {
-    static final String SETTINGS = "客户端增强设置";
-    static final String MIGRATION = "数据迁移与备份";
     static final int CARD_BG = 0x70000000;
     static final int CARD_HOVER = 0x99555555;
     static final int TEXT_PRIMARY = 0xffffff;
@@ -17,17 +16,25 @@ final class UiChrome {
 
     private UiChrome() {}
 
+    static String settingsTitle() {
+        return L10n.tr("gtnhclienttweaks.chrome.settings");
+    }
+
+    static String migrationTitle() {
+        return L10n.tr("gtnhclienttweaks.chrome.migration");
+    }
+
     static int firstRow(int height) {
         return Math.max(68, height / 6 + 32);
     }
 
     static void entryTitle(FontRenderer fr, int width, String title) {
         centered(fr, title, width / 2, 15, width - 12, TEXT_PRIMARY);
-        String credit = "由 GTNH-ClientTweaks v" + BuildVersion.VALUE + " 提供";
+        String credit = L10n.tr("gtnhclienttweaks.chrome.credit", BuildVersion.VALUE);
         if (fr.func_78256_a(credit) <= width - 12) {
             centered(fr, credit, width / 2, 30, width - 12, TEXT_SUB);
         } else {
-            centered(fr, "由 GTNH-ClientTweaks 提供", width / 2, 28, width - 12, TEXT_SUB);
+            centered(fr, L10n.tr("gtnhclienttweaks.chrome.creditShort"), width / 2, 28, width - 12, TEXT_SUB);
             centered(fr, "v" + BuildVersion.VALUE, width / 2, 39, width - 12, TEXT_SUB);
         }
     }

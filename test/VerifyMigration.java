@@ -1,3 +1,4 @@
+import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.config.ConfigStore;
@@ -754,7 +755,7 @@ public class VerifyMigration {
                     "keys-only archive leaked personal settings");
                 List<MigrationItem> items = MigrationEngine.scanSource(src, current, "");
                 check(items.size() == 1, "keys-only category count");
-                check(items.get(0).importSummary.contains("更新 1 项") && items.get(0).importSummary.contains("缺少 1 项"),
+                check(items.get(0).importSummary.equals(L10n.tr("gtnhclienttweaks.migration.personal.previewSkip", 1, 0, 1)),
                     "preview changed and unsupported keys");
                 MigrationItem.Report report = MigrationEngine.executeImport(src, items, current, "", null);
                 check(get(current, "options.txt").equals(options.replace("jump:1", "jump:-98:CONTROL")), "key merge");

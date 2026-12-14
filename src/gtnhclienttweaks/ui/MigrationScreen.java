@@ -1,5 +1,6 @@
 package gtnhclienttweaks.ui;
 
+import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.*;
 import gtnhclienttweaks.migration.MigrationItem.Category;
 import java.io.IOException;
@@ -167,153 +168,182 @@ public final class MigrationScreen extends GuiScreen {
             instance = DataSource.readInstanceName(gameDir().getParent(), gameDir().getFileName().toString());
         }
         if (field_146297_k.field_71441_e != null) {
-            title = "请先退出世界或服务器";
-            hint = "迁移与备份需要在主菜单进行";
-            info("当前位于游戏中", "请先保存并退回主菜单");
-            button(0, left, footerY, 76, "返回", true);
+            title = L10n.tr("gtnhclienttweaks.migration.inWorld.title");
+            hint = L10n.tr("gtnhclienttweaks.migration.inWorld.hint");
+            info(L10n.tr("gtnhclienttweaks.migration.inWorld.infoTitle"),
+                L10n.tr("gtnhclienttweaks.migration.inWorld.infoDesc"));
+            button(0, left, footerY, 76, L10n.tr("gtnhclienttweaks.migration.btn.back"), true);
             return;
         }
 
         String next = "";
         int nextWidth = 84;
-        String backLabel = "返回";
+        String backLabel = L10n.tr("gtnhclienttweaks.migration.btn.back");
 
         switch (page) {
             case HOME:
                 int mid = field_146294_l / 2;
                 int first = UiChrome.firstRow(field_146295_m);
-                button(50, mid - 100, first, 200, "从旧客户端迁移...", !busy);
-                button(51, mid - 155, first + 46, 150, "导出迁移包...", !busy);
-                button(52, mid + 5, first + 46, 150, "导入迁移包...", !busy);
-                button(53, mid - 100, first + 88, 200, "恢复备份...", !busy);
-                button(0, mid - 100, first + 134, 200, "完成", !busy);
+                button(50, mid - 100, first, 200, L10n.tr("gtnhclienttweaks.migration.home.fromOld"), !busy);
+                button(51, mid - 155, first + 46, 150, L10n.tr("gtnhclienttweaks.migration.home.export"), !busy);
+                button(52, mid + 5, first + 46, 150, L10n.tr("gtnhclienttweaks.migration.home.import"), !busy);
+                button(53, mid - 100, first + 88, 200, L10n.tr("gtnhclienttweaks.migration.home.restore"), !busy);
+                button(0, mid - 100, first + 134, 200, L10n.tr("gtnhclienttweaks.migration.home.done"), !busy);
                 capacity = 1;
                 offset = 0;
                 return;
 
             case SOURCE:
-                title = task == Task.ZIP ? "第 1 步：选择迁移包" : "第 1 步：选择旧客户端";
-                hint = task == Task.ZIP
-                    ? "点击下方迁移包、点「浏览...」挑选文件，或粘贴路径"
-                    : "点击下方旧客户端，或粘贴客户端目录路径";
+                title = L10n.tr(task == Task.ZIP
+                    ? "gtnhclienttweaks.migration.source.zipTitle"
+                    : "gtnhclienttweaks.migration.source.dirTitle");
+                hint = L10n.tr(task == Task.ZIP
+                    ? "gtnhclienttweaks.migration.source.zipHint"
+                    : "gtnhclienttweaks.migration.source.dirHint");
                 for (MigrationItem.DiscoveredSource s : sources) row(s.displayName, s.subtitle, () -> scan(s.path));
-                if (rows.isEmpty()) info("未自动找到来源",
-                    task == Task.ZIP ? "可点击下方「浏览...」，或粘贴 .zip 路径后点击「读取」" : "请在下方粘贴路径后点击「读取」");
+                if (rows.isEmpty()) info(L10n.tr("gtnhclienttweaks.migration.source.noneTitle"),
+                    L10n.tr(task == Task.ZIP
+                        ? "gtnhclienttweaks.migration.source.noneZipDesc"
+                        : "gtnhclienttweaks.migration.source.noneDirDesc"));
                 if (task == Task.ZIP) {
-                    textField(innerW - 156);
-                    button(12, right - 152, panelBottom - 73, 50, "浏览...", !busy);
+                    textField(innerW - 162);
+                    button(12, right - 158, panelBottom - 73, 56, L10n.tr("gtnhclienttweaks.migration.btn.browse"), !busy);
                 } else {
                     textField(innerW - 104);
                 }
-                button(10, right - 99, panelBottom - 73, 48, "读取", !busy);
-                button(11, right - 48, panelBottom - 73, 48, "刷新", !busy);
+                button(10, right - 99, panelBottom - 73, 48, L10n.tr("gtnhclienttweaks.migration.btn.load"), !busy);
+                button(11, right - 48, panelBottom - 73, 48, L10n.tr("gtnhclienttweaks.migration.btn.refresh"), !busy);
                 listEnd = panelBottom - 76;
                 break;
 
             case SELECT:
-                title = exporting() ? "第 1 步：选择导出内容" : "第 2 步：选择迁移内容";
-                hint = (exporting() ? "当前客户端：" + instance : sourceName + "  →  " + instance)
-                    + "  ·  勾选方框，点击名称展开";
-                String[] labels = {"恢复推荐", "仅设置和书签", "清空"};
+                title = L10n.tr(exporting()
+                    ? "gtnhclienttweaks.migration.select.exportTitle"
+                    : "gtnhclienttweaks.migration.select.importTitle");
+                hint = exporting()
+                    ? L10n.tr("gtnhclienttweaks.migration.select.exportHint", instance)
+                    : L10n.tr("gtnhclienttweaks.migration.select.importHint", sourceName, instance);
+                String[] labels = {
+                    L10n.tr("gtnhclienttweaks.migration.preset.recommended"),
+                    L10n.tr("gtnhclienttweaks.migration.preset.settingsOnly"),
+                    L10n.tr("gtnhclienttweaks.migration.preset.clear")
+                };
                 int bw = (innerW - 8) / 3;
                 for (int i = 0; i < 3; i++) {
                     button(20 + i, left + i * (bw + 4), listY, bw, labels[i], true);
                 }
                 listY += 24;
                 selectionRows();
-                next = "下一步";
+                next = L10n.tr("gtnhclienttweaks.migration.btn.next");
                 break;
 
             case WARNING:
-                title = "确认勾选此项";
+                title = L10n.tr("gtnhclienttweaks.migration.warning.title");
                 hint = name(detail);
-                pathRows("位置", detail.sourceRelDir);
-                pathRows("注意事项", detail.risk());
-                info("操作提示", "如不确定可先取消，不影响其他已选内容");
-                backLabel = "取消";
-                next = "确认勾选";
+                pathRows(L10n.tr("gtnhclienttweaks.migration.warning.locLabel"), detail.sourceRelDir);
+                pathRows(L10n.tr("gtnhclienttweaks.migration.warning.riskLabel"), detail.risk());
+                info(L10n.tr("gtnhclienttweaks.migration.warning.tipTitle"),
+                    L10n.tr("gtnhclienttweaks.migration.warning.tipDesc"));
+                backLabel = L10n.tr("gtnhclienttweaks.migration.btn.cancel");
+                next = L10n.tr("gtnhclienttweaks.migration.btn.confirmPick");
                 break;
 
             case REVIEW:
-                title = exporting() ? "第 2 步：确认导出" : "第 3 步：确认导入";
-                hint = exporting()
-                    ? "选择保存位置并确认下方打包内容"
-                    : "导入前会自动备份当前文件，完成后请重启游戏";
+                title = L10n.tr(exporting()
+                    ? "gtnhclienttweaks.migration.review.exportTitle"
+                    : "gtnhclienttweaks.migration.review.importTitle");
+                hint = L10n.tr(exporting()
+                    ? "gtnhclienttweaks.migration.review.exportHint"
+                    : "gtnhclienttweaks.migration.review.importHint");
                 if (exporting()) {
                     listY = cardTop + CARD_HEIGHT + 6;
                     button(31, right - 6 - PICK_WIDTH, cardTop + 9, PICK_WIDTH,
-                        destination == null ? "选择位置..." : "更改位置...", !busy);
+                        L10n.tr(destination == null
+                            ? "gtnhclienttweaks.migration.btn.chooseLoc"
+                            : "gtnhclienttweaks.migration.btn.changeLoc"), !busy);
                     if (editPath) {
                         textField(innerW);
                         listEnd = panelBottom - 76;
                     }
                 } else {
-                    info("来源  ·  " + sourceName, "目标  ·  " + instance);
+                    info(L10n.tr("gtnhclienttweaks.migration.review.fromToTitle", sourceName),
+                        L10n.tr("gtnhclienttweaks.migration.review.fromToDesc", instance));
                 }
                 for (MigrationItem item : items) if (item.selected && item.risk() != null) {
-                    pathRows("§6已确认 · " + name(item), item.risk());
+                    pathRows(L10n.tr("gtnhclienttweaks.migration.review.riskItem", name(item)), item.risk());
                 }
                 for (Category cat : ONLINE) {
                     List<MigrationItem> records = records(items, cat);
                     if (records.isEmpty()) continue;
                     int number = count(records);
-                    info(cat.tag + "  ·  已选 " + number + "/" + records.size(),
-                        number == 0 ? "本次跳过" : onlinePolicy(cat));
+                    info(L10n.tr("gtnhclienttweaks.migration.review.groupCount", cat.tag(), number, records.size()),
+                        number == 0 ? L10n.tr("gtnhclienttweaks.migration.review.skipped") : onlinePolicy(cat));
                 }
                 for (Category cat : Category.values()) if (cat.extra()) {
                     List<MigrationItem> list = records(items, cat);
                     int selected = count(list);
-                    if (selected > 0) info(cat.tag + "  ·  已选 " + selected + "/" + list.size(),
-                        exporting() ? "打包所选文件和目录" : "仅补充缺失文件，不覆盖已有文件");
+                    if (selected > 0) info(
+                        L10n.tr("gtnhclienttweaks.migration.review.groupCount", cat.tag(), selected, list.size()),
+                        L10n.tr(exporting()
+                            ? "gtnhclienttweaks.migration.review.extraExport"
+                            : "gtnhclienttweaks.migration.review.extraImport"));
                 }
                 for (MigrationItem item : items) if (item.selected && item.risk() == null
                         && !online(item.category) && !item.category.extra()) {
                     pathRows(name(item), exporting() ? item.detailSummary : policy(item));
                 }
-                next = exporting() ? "确认导出" : "确认导入";
+                next = L10n.tr(exporting()
+                    ? "gtnhclienttweaks.migration.btn.confirmExport"
+                    : "gtnhclienttweaks.migration.btn.confirmImport");
                 break;
 
             case BACKUPS:
-                title = "恢复备份";
-                hint = "按时间从新到旧排列，恢复前会先备份当前文件";
+                title = L10n.tr("gtnhclienttweaks.migration.backups.title");
+                hint = L10n.tr("gtnhclienttweaks.migration.backups.hint");
                 for (Path p : backups) {
                     row(stamp(p), p.getFileName().toString(), () -> { backup = p; go(Page.RESTORE); });
                 }
-                if (rows.isEmpty()) info("暂无备份", "导入并改动文件时会自动创建备份");
-                button(30, right - 96, footerY, 96, "打开备份文件夹", true);
+                if (rows.isEmpty()) info(L10n.tr("gtnhclienttweaks.migration.backups.emptyTitle"),
+                    L10n.tr("gtnhclienttweaks.migration.backups.emptyDesc"));
+                button(30, right - 96, footerY, 96, L10n.tr("gtnhclienttweaks.migration.btn.openBackups"), true);
                 break;
 
             case RESTORE:
-                title = "确认恢复备份";
-                hint = stamp(backup) + "  ·  " + instance;
-                info("还原备份文件", "恢复当时覆盖的文件，当前文件会先另存为新备份");
-                info("清理新增文件", "移除导入时新增且未修改过的文件");
-                info("完成后请重启游戏", "让恢复后的设置和数据正确加载");
-                next = "确认恢复";
+                title = L10n.tr("gtnhclienttweaks.migration.restore.title");
+                hint = L10n.tr("gtnhclienttweaks.migration.restore.hint", stamp(backup), instance);
+                info(L10n.tr("gtnhclienttweaks.migration.restore.overwriteTitle"),
+                    L10n.tr("gtnhclienttweaks.migration.restore.overwriteDesc"));
+                info(L10n.tr("gtnhclienttweaks.migration.restore.cleanupTitle"),
+                    L10n.tr("gtnhclienttweaks.migration.restore.cleanupDesc"));
+                info(L10n.tr("gtnhclienttweaks.migration.restore.restartTitle"),
+                    L10n.tr("gtnhclienttweaks.migration.restore.restartDesc"));
+                next = L10n.tr("gtnhclienttweaks.migration.btn.confirmRestore");
                 break;
 
             case DONE:
                 title = result;
-                hint = exporting() ? "迁移包已保存，可在新客户端通过「导入迁移包」读取" : "请退出并重启游戏，让设置和数据生效";
+                hint = L10n.tr(exporting()
+                    ? "gtnhclienttweaks.migration.done.exportHint"
+                    : "gtnhclienttweaks.migration.done.importHint");
                 if (exporting() && destination != null) {
-                    info("迁移包文件", destination.getFileName().toString());
+                    info(L10n.tr("gtnhclienttweaks.migration.done.exportFile"), destination.getFileName().toString());
                     if (destination.getParent() != null) {
-                        pathInfo("保存位置", destination.getParent().toString());
+                        pathInfo(L10n.tr("gtnhclienttweaks.migration.done.saveDir"), destination.getParent().toString());
                     }
                 } else {
-                    for (String note : notes) pathRows("结果", note);
+                    for (String note : notes) pathRows(L10n.tr("gtnhclienttweaks.migration.done.result"), note);
                     if (resultDir != null) {
-                        pathInfo("备份位置", resultDir.toString());
+                        pathInfo(L10n.tr("gtnhclienttweaks.migration.done.backupDir"), resultDir.toString());
                     }
                 }
-                backLabel = "返回选项";
+                backLabel = L10n.tr("gtnhclienttweaks.migration.btn.backToOptions");
                 if (resultDir != null) {
-                    button(30, right - 84 - 6 - 96, footerY, 96, "打开所在文件夹", true);
+                    button(30, right - 84 - 6 - 96, footerY, 96, L10n.tr("gtnhclienttweaks.migration.btn.openResultDir"), true);
                 }
                 if (exporting()) {
-                    button(33, right - 84, footerY, 84, "迁移首页", true);
+                    button(33, right - 84, footerY, 84, L10n.tr("gtnhclienttweaks.migration.btn.home"), true);
                 } else {
-                    button(32, right - 84, footerY, 84, "退出游戏", true);
+                    button(32, right - 84, footerY, 84, L10n.tr("gtnhclienttweaks.migration.btn.quitGame"), true);
                 }
                 break;
         }
@@ -363,24 +393,32 @@ public final class MigrationScreen extends GuiScreen {
     }
 
     private String onlinePolicy(Category cat) {
-        if (cat == Category.SERVERS_DAT) return exporting() ? "打包所选服务器地址" : "补充缺少的服务器地址";
-        if (cat == Category.JM_MP) return exporting() ? "打包所选地图与路标" : "按原目录补充地图与路标";
-        return exporting() ? "打包所选矿脉与地下流体" : "按原目录合并矿脉与地下流体";
+        if (cat == Category.SERVERS_DAT) return L10n.tr(exporting()
+            ? "gtnhclienttweaks.migration.policy.serversExport"
+            : "gtnhclienttweaks.migration.policy.serversImport");
+        if (cat == Category.JM_MP) return L10n.tr(exporting()
+            ? "gtnhclienttweaks.migration.policy.jmExport"
+            : "gtnhclienttweaks.migration.policy.jmImport");
+        return L10n.tr(exporting()
+            ? "gtnhclienttweaks.migration.policy.vpExport"
+            : "gtnhclienttweaks.migration.policy.vpImport");
     }
 
     private static String policy(MigrationItem it) {
         if (it.importSummary != null) return it.importSummary;
         if (it.risk() != null) return it.risk();
-        if (it.category == Category.NEI_GLOBAL) return "合并书签与收藏，保留原有分组";
-        return "按原目录合并";
+        if (it.category == Category.NEI_GLOBAL) return L10n.tr("gtnhclienttweaks.migration.policy.neiGlobal");
+        return L10n.tr("gtnhclienttweaks.migration.policy.default");
     }
 
     private static String name(MigrationItem it) {
         if (it.category == Category.SERVERS_DAT) return it.serverLabel;
         if (it.category == Category.NEI_GLOBAL) {
-            return it.sourceKey.endsWith("bookmarks.ini") ? "NEI 书签" : "NEI 收藏";
+            return L10n.tr(it.sourceKey.endsWith("bookmarks.ini")
+                ? "gtnhclienttweaks.migration.nei.bookmarks"
+                : "gtnhclienttweaks.migration.nei.favorites");
         }
-        if (it.category.personal()) return it.category.tag;
+        if (it.category.personal()) return it.category.tag();
         return it.sourceKey;
     }
 
@@ -399,33 +437,41 @@ public final class MigrationScreen extends GuiScreen {
             }
         }
 
-        if (branch("个人设置与书签", "游戏选项、按键、模组设置与 NEI 书签", personal, 0, false)) leaves(personal, 1);
-        if (branch("多人联机数据", "服务器列表、地图路标与矿脉记录", multiplayer, 0, false)) {
+        if (branch("personal", L10n.tr("gtnhclienttweaks.migration.group.personal"),
+                L10n.tr("gtnhclienttweaks.migration.group.personalDesc"), personal, 0, false)) leaves(personal, 1);
+        if (branch("multiplayer", L10n.tr("gtnhclienttweaks.migration.group.multiplayer"),
+                L10n.tr("gtnhclienttweaks.migration.group.multiplayerDesc"), multiplayer, 0, false)) {
             for (Category cat : ONLINE) {
                 List<MigrationItem> list = records(multiplayer, cat);
-                if (branch(cat.tag, onlinePolicy(cat), list, 1, false)) leaves(list, 2);
+                if (branch("online:" + cat.name(), cat.tag(), onlinePolicy(cat), list, 1, false)) leaves(list, 2);
             }
         }
-        row("单人存档与数据", "单人世界、地图与矿脉记录", UiChrome.TEXT_MUTED, null, "暂未开放", null);
-        if (branch("附加资源文件", "蓝图、截图、资源包与光影", extras, 0, false)) {
+        row(L10n.tr("gtnhclienttweaks.migration.group.singleplayer"),
+            L10n.tr("gtnhclienttweaks.migration.group.singleplayerDesc"),
+            UiChrome.TEXT_MUTED, null, L10n.tr("gtnhclienttweaks.migration.btn.comingSoon"), null);
+        if (branch("extras", L10n.tr("gtnhclienttweaks.migration.group.extras"),
+                L10n.tr("gtnhclienttweaks.migration.group.extrasDesc"), extras, 0, false)) {
             for (Category cat : Category.values()) if (cat.extra()) {
                 List<MigrationItem> list = records(extras, cat);
-                if (branch(cat.tag, "按文件或目录选择", list, 1, false)) leaves(list, 2);
+                if (branch("extra:" + cat.name(), cat.tag(),
+                        L10n.tr("gtnhclienttweaks.migration.group.extrasFolder"), list, 1, false)) leaves(list, 2);
             }
         }
-        if (branch("需手动确认", "存在冲突或差异，展开后按需勾选", warnings, 0, true)) leaves(warnings, 1);
-        if (items.isEmpty()) info("未找到可迁移的数据", "请检查所选路径是否正确");
+        if (branch("warnings", L10n.tr("gtnhclienttweaks.migration.group.warnings"),
+                L10n.tr("gtnhclienttweaks.migration.group.warningsDesc"), warnings, 0, true)) leaves(warnings, 1);
+        if (items.isEmpty()) info(L10n.tr("gtnhclienttweaks.migration.emptyList"),
+            L10n.tr("gtnhclienttweaks.migration.emptyListDesc"));
     }
 
-    private boolean branch(String label, String desc, List<MigrationItem> list, int depth, boolean risky) {
+    private boolean branch(String key, String label, String desc, List<MigrationItem> list, int depth, boolean risky) {
         if (list.isEmpty()) return false;
         int n = count(list);
-        boolean open = expanded.contains(label);
+        boolean open = expanded.contains(key);
         int index = rows.size();
         Runnable expand = () -> {
-            if (open) expanded.remove(label);
+            if (open) expanded.remove(key);
             else {
-                expanded.add(label);
+                expanded.add(key);
                 // Reveal the first child even when expanding the last visible row.
                 offset = Math.max(offset, index + 2 - capacity);
             }
@@ -438,7 +484,8 @@ public final class MigrationScreen extends GuiScreen {
         String prefix = n == 0 ? "[  ] " : n == list.size() ? "[✓] " : "[-] ";
         int color = risky ? UiChrome.ACCENT_GOLD : n > 0 ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY;
         Row row = new Row((risky ? "" : prefix) + label + "  ·  " + n + "/" + list.size(),
-            desc, color, risky ? expand : toggle, open ? "收起 ▲" : "展开 ▼", expand);
+            desc, color, risky ? expand : toggle,
+            L10n.tr(open ? "gtnhclienttweaks.migration.btn.collapse" : "gtnhclienttweaks.migration.btn.expand"), expand);
         row.depth = depth;
         rows.add(row);
         return open;
@@ -449,7 +496,7 @@ public final class MigrationScreen extends GuiScreen {
             boolean risk = it.risk() != null;
             String label = name(it);
             if (risk && !it.category.personal() && it.category != Category.NEI_GLOBAL)
-                label = it.category.tag + "  ·  " + label;
+                label = it.category.tag() + "  ·  " + label;
             String desc = risk ? it.risk() : !exporting() && it.importSummary != null ? it.importSummary : it.detailSummary;
             boolean file = it.category.extra() || it.category == Category.JM_MP
                 || it.category == Category.VP_CLIENT || it.category == Category.TC_NODES;
@@ -530,8 +577,9 @@ public final class MigrationScreen extends GuiScreen {
                 final String finalMsg = detailMsg;
                 completed = () -> {
                     refresh();
-                    error = (page == Page.REVIEW && !exporting() || page == Page.RESTORE
-                        ? "操作中断，请检查备份：" : "操作失败：") + finalMsg;
+                    error = L10n.tr(page == Page.REVIEW && !exporting() || page == Page.RESTORE
+                        ? "gtnhclienttweaks.migration.worker.interrupted"
+                        : "gtnhclienttweaks.migration.worker.failed", finalMsg);
                 };
             }
         }, "GTNH-Migration");
@@ -558,13 +606,13 @@ public final class MigrationScreen extends GuiScreen {
         Path game = gameDir();
         if (exporting()) { scan(game); return; }
         if (task == Task.RESTORE) {
-            worker("正在查找备份...", () -> {
+            worker(L10n.tr("gtnhclienttweaks.migration.worker.findingBackups"), () -> {
                 List<Path> found = MigrationBackup.list(game);
                 return () -> { backups = found; go(Page.BACKUPS); };
             });
             return;
         }
-        worker("正在查找旧客户端和迁移包...", () -> {
+        worker(L10n.tr("gtnhclienttweaks.migration.worker.findingSources"), () -> {
             List<MigrationItem.DiscoveredSource> found = MigrationEngine.discoverSources(game);
             return () -> {
                 sources.clear();
@@ -577,12 +625,12 @@ public final class MigrationScreen extends GuiScreen {
     private void scan(Path path) {
         Path game = gameDir();
         String uuid = playerUuid();
-        worker("正在读取设置与联机数据...", () -> {
+        worker(L10n.tr("gtnhclienttweaks.migration.worker.scanning"), () -> {
             Path actual = DataSource.resolveSourcePath(path);
-            if (!Files.exists(actual)) throw new IOException("找不到该路径，请检查后重试");
-            if (!exporting() && Files.isSameFile(game, actual)) throw new IOException("请选择其他客户端目录");
-            if (task == Task.ZIP && !Files.isRegularFile(actual)) throw new IOException("请选择 .zip 迁移包文件");
-            if (task == Task.INSTANCE && !Files.isDirectory(actual)) throw new IOException("请选择旧客户端目录");
+            if (!Files.exists(actual)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.err.notFound"));
+            if (!exporting() && Files.isSameFile(game, actual)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.err.sameDir"));
+            if (task == Task.ZIP && !Files.isRegularFile(actual)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.err.notZip"));
+            if (task == Task.INSTANCE && !Files.isDirectory(actual)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.err.notDir"));
             try (DataSource src = DataSource.open(actual)) {
                 String label = src.displayName();
                 List<MigrationItem> list = MigrationEngine.scanSource(src, game, uuid);
@@ -603,19 +651,19 @@ public final class MigrationScreen extends GuiScreen {
 
     private Path enteredPath() {
         String text = input.trim().replaceAll("^\"|\"$", "");
-        if (text.isEmpty()) { error = "请输入路径"; return null; }
+        if (text.isEmpty()) { error = L10n.tr("gtnhclienttweaks.migration.err.emptyPath"); return null; }
         try { return Paths.get(text).toAbsolutePath().normalize(); }
-        catch (InvalidPathException e) { error = "路径格式无效，请检查后重试"; return null; }
+        catch (InvalidPathException e) { error = L10n.tr("gtnhclienttweaks.migration.err.invalidPath"); return null; }
     }
 
     private void confirm() {
         Path game = gameDir();
         String uuid = playerUuid();
         if (page == Page.RESTORE) {
-            worker("正在恢复备份...", () -> {
+            worker(L10n.tr("gtnhclienttweaks.migration.worker.restoring"), () -> {
                 String summary = MigrationBackup.restore(game, backup);
                 return () -> {
-                    result = "备份已恢复";
+                    result = L10n.tr("gtnhclienttweaks.migration.done.restoredTitle");
                     resultDir = backup;
                     notes = Arrays.asList(summary, backup.toString());
                     go(Page.DONE);
@@ -629,15 +677,17 @@ public final class MigrationScreen extends GuiScreen {
                 destinationFromDialog = false;
             }
             if (destination == null) {
-                error = "请先选择保存位置";
+                error = L10n.tr("gtnhclienttweaks.migration.err.noDest");
                 return;
             }
             if (!destination.toString().toLowerCase(Locale.ROOT).endsWith(".zip")) {
-                error = "请填写以 .zip 结尾的完整文件路径";
+                error = L10n.tr("gtnhclienttweaks.migration.err.needZipExt");
                 return;
             }
         }
-        worker(exporting() ? "正在导出迁移包..." : "正在备份并导入...", () -> {
+        worker(L10n.tr(exporting()
+            ? "gtnhclienttweaks.migration.worker.exporting"
+            : "gtnhclienttweaks.migration.worker.importing"), () -> {
             MigrationItem.Report report;
             if (exporting()) {
                 report = MigrationEngine.executeExport(game, items, destination, instance, destinationFromDialog, s -> progress = s);
@@ -647,8 +697,11 @@ public final class MigrationScreen extends GuiScreen {
                 }
             }
             return () -> {
-                result = (exporting() ? "导出完成" : !report.warnings.isEmpty() ? "导入完成，请查看提示"
-                    : report.filesWritten == 0 ? "没有需要更新的文件" : "导入完成") + "  ·  写入 " + report.filesWritten + " 个文件";
+                String titleKey = exporting() ? "gtnhclienttweaks.migration.done.exportTitle"
+                    : !report.warnings.isEmpty() ? "gtnhclienttweaks.migration.done.importWarnTitle"
+                    : report.filesWritten == 0 ? "gtnhclienttweaks.migration.done.noChangeTitle"
+                    : "gtnhclienttweaks.migration.done.importTitle";
+                result = L10n.tr(titleKey, report.filesWritten);
                 notes = new ArrayList<>();
                 if (exporting()) {
                     resultDir = destination.getParent();
@@ -844,12 +897,12 @@ public final class MigrationScreen extends GuiScreen {
     public void func_73863_a(int mx, int my, float dt) {
         func_146276_q_();
         if (page == Page.HOME && field_146297_k.field_71441_e == null) {
-            UiChrome.entryTitle(field_146289_q, field_146294_l, UiChrome.MIGRATION);
+            UiChrome.entryTitle(field_146289_q, field_146294_l, UiChrome.migrationTitle());
             int y = UiChrome.firstRow(field_146295_m);
-            homeLine("当前客户端  " + instance, y - 15);
-            homeLine("旧客户端无需安装本模组", y + 24);
-            homeLine("用 ZIP 文件备份或转移设置和联机数据", y + 70);
-            homeLine("恢复导入前的自动备份", y + 112);
+            homeLine(L10n.tr("gtnhclienttweaks.migration.home.current", instance), y - 15);
+            homeLine(L10n.tr("gtnhclienttweaks.migration.home.fromOldHint"), y + 24);
+            homeLine(L10n.tr("gtnhclienttweaks.migration.home.zipHint"), y + 70);
+            homeLine(L10n.tr("gtnhclienttweaks.migration.home.restoreHint"), y + 112);
             String note = busy ? progress : error;
             if (!note.isEmpty()) {
                 UiChrome.centered(field_146289_q, note, field_146294_l / 2, y + 158, field_146294_l - 12,
@@ -878,8 +931,12 @@ public final class MigrationScreen extends GuiScreen {
                     pathCardTooltip.tooltip = destination.toString();
                 }
             } else {
-                UiChrome.drawTrimmed(field_146289_q, "保存位置  ·  尚未选择", textX, cardTop + 7, textW, UiChrome.ACCENT_GOLD);
-                UiChrome.drawTrimmed(field_146289_q, editPath ? "请在下方输入框填写完整 .zip 路径" : "点击右侧按钮选择 .zip 保存位置",
+                UiChrome.drawTrimmed(field_146289_q, L10n.tr("gtnhclienttweaks.migration.review.destEmpty"),
+                    textX, cardTop + 7, textW, UiChrome.ACCENT_GOLD);
+                UiChrome.drawTrimmed(field_146289_q,
+                    L10n.tr(editPath
+                        ? "gtnhclienttweaks.migration.review.destEditHint"
+                        : "gtnhclienttweaks.migration.review.destPickHint"),
                     textX, cardTop + 21, textW, UiChrome.TEXT_SUB);
             }
         }
@@ -944,7 +1001,7 @@ public final class MigrationScreen extends GuiScreen {
                 }
                 bytes += it.bytes;
             }
-            status = "已选 " + count(items) + " 项  ·  源文件约 " + size(bytes);
+            status = L10n.tr("gtnhclienttweaks.migration.status.selected", count(items), size(bytes));
         }
         if (rows.size() > capacity) status += "    " + (offset + 1) + "-" + (offset + capacity) + " / " + rows.size();
         if (busy) status = progress;
@@ -959,7 +1016,7 @@ public final class MigrationScreen extends GuiScreen {
     private void pickExportDestination() {
         String suggested = MigrationEngine.defaultExportFileName(gameDir());
         Path initialDir = destination != null ? destination.getParent() : null;
-        worker("请在系统窗口中选择保存位置...", () -> {
+        worker(L10n.tr("gtnhclienttweaks.migration.worker.pickingSave"), () -> {
             try {
                 Path chosen = DesktopActions.chooseSaveZip(suggested, initialDir);
                 return () -> {
@@ -976,14 +1033,14 @@ public final class MigrationScreen extends GuiScreen {
                 return () -> {
                     editPath = true;
                     refresh();
-                    error = "无法打开系统文件窗口，请在下方输入 .zip 路径";
+                    error = L10n.tr("gtnhclienttweaks.migration.err.saveDialogUnavailable");
                 };
             }
         });
     }
 
     private void pickImportZip() {
-        worker("请在系统窗口中选择迁移包...", () -> {
+        worker(L10n.tr("gtnhclienttweaks.migration.worker.pickingOpen"), () -> {
             try {
                 Path chosen = DesktopActions.chooseOpenZip(null);
                 return () -> {
@@ -997,7 +1054,7 @@ public final class MigrationScreen extends GuiScreen {
             } catch (UnsupportedOperationException ex) {
                 return () -> {
                     refresh();
-                    error = "无法打开系统文件窗口，请在下方粘贴 ZIP 路径";
+                    error = L10n.tr("gtnhclienttweaks.migration.err.openDialogUnavailable");
                 };
             }
         });

@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration;
 
+import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.MigrationItem.Category;
 import gtnhclienttweaks.config.ConfigStore;
 import java.io.IOException;
@@ -33,14 +34,14 @@ final class PersonalSettings {
         "managerEnabled|beaconEnabled|autoHideLabel|boldLabel|maxDistance|createDeathpoints|deleteDeathpointOnArrival");
 
     static void scan(DataSource src, List<MigrationItem> items) {
-        add(src, items, Category.GAME, "视频、音量、语言、鼠标和聊天", Collections.singletonList(OPTIONS));
-        add(src, items, Category.KEYS, "游戏和模组的快捷键", Collections.singletonList(OPTIONS));
-        add(src, items, Category.TWEAKS, "本模组的缩放、布局与更新设置", Collections.singletonList(TWEAKS));
-        add(src, items, Category.NEI_PREFS, "物品面板、书签显示、搜索和提示", Collections.singletonList(NEI));
-        add(src, items, Category.MAP_PREFS, "JourneyMap 小地图、大地图和路标外观", MAP_FILES);
+        add(src, items, Category.GAME, "gtnhclienttweaks.migration.personal.gameDesc", Collections.singletonList(OPTIONS));
+        add(src, items, Category.KEYS, "gtnhclienttweaks.migration.personal.keysDesc", Collections.singletonList(OPTIONS));
+        add(src, items, Category.TWEAKS, "gtnhclienttweaks.migration.personal.tweaksDesc", Collections.singletonList(TWEAKS));
+        add(src, items, Category.NEI_PREFS, "gtnhclienttweaks.migration.personal.neiDesc", Collections.singletonList(NEI));
+        add(src, items, Category.MAP_PREFS, "gtnhclienttweaks.migration.personal.mapDesc", MAP_FILES);
     }
 
-    private static void add(DataSource src, List<MigrationItem> items, Category cat, String label, List<String> paths) {
+    private static void add(DataSource src, List<MigrationItem> items, Category cat, String descKey, List<String> paths) {
         List<String> files = new ArrayList<>();
         int count = 0;
         for (String path : paths) {
@@ -54,7 +55,8 @@ final class PersonalSettings {
             } catch (IOException ignored) { }
         }
         if (count == 0) return;
-        MigrationItem item = MigrationItem.simple(cat, files.get(0), count + " 项 · " + label);
+        MigrationItem item = MigrationItem.simple(cat, files.get(0),
+            L10n.tr("gtnhclienttweaks.migration.personal.summary", count, L10n.tr(descKey)));
         item.files.addAll(files);
         items.add(item);
     }
@@ -68,7 +70,7 @@ final class PersonalSettings {
                 Path file = game.resolve(path);
                 boolean absent = !Files.exists(file) || Files.size(file) == 0;
                 byte[] target = absent ? null : Files.readAllBytes(file);
-                if (protectedConfig(path, target)) return "本机配置版本较新或无法读取，将跳过";
+                if (protectedConfig(path, target)) return L10n.tr("gtnhclienttweaks.migration.personal.previewNewer");
                 Map<String,String> current = absent ? Collections.emptyMap() : read(path, target, chosen);
                 for (Map.Entry<String,String> e : from.entrySet()) {
                     if (e.getValue().equals(current.get(e.getKey()))) same++;
@@ -76,11 +78,12 @@ final class PersonalSettings {
                     else skipped++;
                 }
             } catch (IOException e) {
-                return "无法预览 " + path + "，请检查文件";
+                return L10n.tr("gtnhclienttweaks.migration.personal.previewError", path);
             }
         }
-        return "预计更新 " + changed + " 项，保持相同 " + same + " 项"
-            + (skipped == 0 ? "" : "，本机缺少 " + skipped + " 项将跳过");
+        return skipped == 0
+            ? L10n.tr("gtnhclienttweaks.migration.personal.preview", changed, same)
+            : L10n.tr("gtnhclienttweaks.migration.personal.previewSkip", changed, same, skipped);
     }
 
     private static boolean allowed(String path, String key, String value, Set<Category> chosen) {
@@ -180,13 +183,13 @@ final class PersonalSettings {
     }
 
     private static String label(String path) {
-        if (path.equals(OPTIONS)) return "游戏设置与按键";
-        if (path.equals(NEI)) return "NEI 界面";
-        if (path.endsWith(".minimap2.config")) return "第二套小地图";
-        if (path.endsWith(".minimap.config")) return "小地图";
-        if (path.endsWith(".waypoint.config")) return "路标显示";
-        if (path.endsWith(".fullmap.config")) return "大地图";
-        return "客户端设置";
+        if (path.equals(OPTIONS)) return L10n.tr("gtnhclienttweaks.migration.personal.label.options");
+        if (path.equals(NEI)) return L10n.tr("gtnhclienttweaks.migration.personal.label.nei");
+        if (path.endsWith(".minimap2.config")) return L10n.tr("gtnhclienttweaks.migration.personal.label.minimap2");
+        if (path.endsWith(".minimap.config")) return L10n.tr("gtnhclienttweaks.migration.personal.label.minimap");
+        if (path.endsWith(".waypoint.config")) return L10n.tr("gtnhclienttweaks.migration.personal.label.waypoint");
+        if (path.endsWith(".fullmap.config")) return L10n.tr("gtnhclienttweaks.migration.personal.label.fullmap");
+        return L10n.tr("gtnhclienttweaks.migration.personal.label.tweaks");
     }
 
     private static boolean protectedConfig(String path, byte[] target) {
@@ -203,14 +206,13 @@ final class PersonalSettings {
     static byte[] merge(String path, byte[] source, byte[] target, Set<Category> chosen, List<String> warnings) {
         Map<String,String> values = read(path, source, chosen);
         if (protectedConfig(path, target)) {
-            warnings.add("本机客户端增强配置版本较新或无法读取，已跳过");
+            warnings.add(L10n.tr("gtnhclienttweaks.migration.personal.warnNewer"));
             return target;
         }
         if (values.isEmpty()) return target;
         if (target == null || target.length == 0) {
             if (NEI.equals(path) || MAP_FILES.contains(path)) {
-                warnings.add(label(path) + "尚未生成配置文件，已跳过 " + values.size()
-                    + " 项（进入游戏生成后再导入即可）");
+                warnings.add(L10n.tr("gtnhclienttweaks.migration.personal.warnNoFile", label(path), values.size()));
                 return target;
             }
             return filter(path, source, chosen);
@@ -222,7 +224,7 @@ final class PersonalSettings {
             if (!values.isEmpty() && !result.endsWith("\n")) result += "\n";
             for (Map.Entry<String,String> e : values.entrySet()) result += e.getKey()+"="+e.getValue()+"\n";
         } else if (!values.isEmpty()) {
-            warnings.add(label(path) + "已跳过 " + values.size() + " 个新版中不存在的选项");
+            warnings.add(L10n.tr("gtnhclienttweaks.migration.personal.warnSkippedKeys", label(path), values.size()));
         }
         return result.getBytes(StandardCharsets.UTF_8);
     }

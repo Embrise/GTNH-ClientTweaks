@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration;
 
+import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.codec.MiniJson;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -146,7 +147,7 @@ public final class MigrationEngine {
             int count = 0;
             try { count = DataMergers.countTcNodes(src.readFile(jsonRel)); } catch (IOException ignored) {}
             MigrationItem tcItem = new MigrationItem(MigrationItem.Category.TC_NODES,
-                "TCNodeTracker/" + folder, folder, null, count + " 个节点", count == 0);
+                "TCNodeTracker/" + folder, folder, null, L10n.tr("gtnhclienttweaks.migration.item.tcNodes", count), count == 0);
             items.add(tcItem);
         }
 
@@ -156,7 +157,9 @@ public final class MigrationEngine {
             int count = countNonCommentLines(src, file);
             if (count == 0) continue;
             MigrationItem item = MigrationItem.simple(MigrationItem.Category.NEI_GLOBAL, file,
-                count + " 条 · " + (name.equals("bookmarks.ini") ? "物品书签和分组" : "收藏的配方"));
+                L10n.tr(name.equals("bookmarks.ini")
+                    ? "gtnhclienttweaks.migration.item.neiBookmarks"
+                    : "gtnhclienttweaks.migration.item.neiFavorites", count));
             item.files.add(file);
             items.add(item);
         }
@@ -202,7 +205,7 @@ public final class MigrationEngine {
         }
         if (dimCount == 0) return null;
         MigrationItem item = new MigrationItem(cat, relDir, worldDir, playerUuid,
-            dimCount + " 个维度 · " + veins + " 条矿脉 · " + fluids + " 处流体", veins == 0 && fluids == 0);
+            L10n.tr("gtnhclienttweaks.migration.item.vp", dimCount, veins, fluids), veins == 0 && fluids == 0);
         item.files.addAll(files);
         return item;
     }
@@ -235,7 +238,7 @@ public final class MigrationEngine {
             }
         }
         MigrationItem item = new MigrationItem(cat, relDir, folder, null,
-            dims.size() + " 个维度 · " + waypoints + " 个路标 · " + tiles + " 张地图", tiles == 0 && waypoints == 0);
+            L10n.tr("gtnhclienttweaks.migration.item.jm", dims.size(), waypoints, tiles), tiles == 0 && waypoints == 0);
         for (String file : files) {
             if (!file.startsWith(prefix)) continue;
             String part = file.substring(prefix.length());
@@ -283,7 +286,7 @@ public final class MigrationEngine {
             if (!item.selected) continue;
             itemsProcessed++;
             if (item.category.personal()) {
-                notifyProgress(progress, "正在导入" + item.category.tag);
+                notifyProgress(progress, L10n.tr("gtnhclienttweaks.migration.progress.importItem", item.category.tag()));
                 for (String path : item.files) {
                     if (!processed.add(path)) continue;
                     Path file = targetRoot.resolve(path);
@@ -307,7 +310,7 @@ public final class MigrationEngine {
                     for (String file : item.files) {
                         String fn = file.substring(item.sourceRelDir.length()+1);
                         if (!fn.startsWith("DIM") || !fn.endsWith(".dat")) continue;
-                        notifyProgress(progress, "正在合并 " + item.category.tag + " " + fn + "...");
+                        notifyProgress(progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeVp", item.category.tag(), fn));
                         Path dstFile = dstDir.resolve(fn);
                         byte[] dstBytes = Files.isRegularFile(dstFile) ? Files.readAllBytes(dstFile) : null;
                         byte[] input = src.readFile(item.sourceRelDir + "/" + fn);
@@ -335,7 +338,8 @@ public final class MigrationEngine {
                         if (!f.startsWith(prefix)) continue;
                         String sub = f.substring(prefix.length());
                         if (idx == 1 || idx % 40 == 0 || idx == srcFiles.size()) {
-                            notifyProgress(progress, "正在迁移 " + item.category.tag + " (" + idx + "/" + srcFiles.size() + ")...");
+                            notifyProgress(progress, L10n.tr("gtnhclienttweaks.migration.progress.migrateJm",
+                                item.category.tag(), idx, srcFiles.size()));
                         }
                         byte[] srcBytes = src.readFile(f);
                         if (sub.startsWith("waypoints/") && sub.endsWith(".json")) {
@@ -369,7 +373,7 @@ public final class MigrationEngine {
                     break;
                 }
                 case TC_NODES: {
-                    notifyProgress(progress, "正在合并灵气节点 " + item.displayName + "...");
+                    notifyProgress(progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeTc", item.displayName));
                     Path dstFile = targetRoot.resolve(item.sourceRelDir).resolve("nodes.json");
                     byte[] dstBytes = Files.isRegularFile(dstFile) ? Files.readAllBytes(dstFile) : null;
                     DataMergers.MergeResult res = DataMergers.mergeTcNodes(src.readFile(item.sourceRelDir + "/nodes.json"), dstBytes);
@@ -382,7 +386,7 @@ public final class MigrationEngine {
                     break;
                 }
                 case NEI_GLOBAL: {
-                    notifyProgress(progress, "正在合并 NEI 全局书签与收藏...");
+                    notifyProgress(progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeNei"));
                     for (String rel : item.files) {
                         boolean isBookmarks = rel.endsWith("bookmarks.ini");
                         Path dst = targetRoot.resolve(rel);
@@ -401,7 +405,7 @@ public final class MigrationEngine {
                     break;
                 }
                 case SERVERS_DAT: {
-                    notifyProgress(progress, "正在合并服务器列表...");
+                    notifyProgress(progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeServers"));
                     if (!processed.add("servers.dat")) break;
                     Path dst = targetRoot.resolve("servers.dat");
                     byte[] dstBytes = Files.isRegularFile(dst) ? Files.readAllBytes(dst) : null;
@@ -433,7 +437,7 @@ public final class MigrationEngine {
         try {
             Files.setLastModifiedTime(dst, java.nio.file.attribute.FileTime.fromMillis(modified));
         } catch (IOException | UnsupportedOperationException ex) {
-            String note = "部分探索记录已写入，但未能保留原始修改时间";
+            String note = L10n.tr("gtnhclienttweaks.migration.warn.preserveDate");
             if (!warnings.contains(note)) warnings.add(note);
         }
     }
@@ -479,7 +483,7 @@ public final class MigrationEngine {
         Path srcRoot = sourceGameDir.toAbsolutePath().normalize();
         Path zipTarget = outputZip.toAbsolutePath().normalize();
         Files.createDirectories(zipTarget.getParent());
-        if (!overwrite && Files.exists(zipTarget)) throw new IOException("目标 ZIP 已存在，请换一个文件名");
+        if (!overwrite && Files.exists(zipTarget)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.exportExists"));
         Path tmpZip = Files.createTempFile(zipTarget.getParent(), "gtnh-mig-", ".tmp");
         Set<MigrationItem.Category> chosen = selection(items);
         Set<String> personal = new HashSet<>();
@@ -517,7 +521,7 @@ public final class MigrationEngine {
                 for (String rel : relFiles) {
                     count++;
                     if (count == 1 || count % 40 == 0 || count == relFiles.size()) {
-                        notifyProgress(progress, "正在打包 (" + count + "/" + relFiles.size() + ")...");
+                        notifyProgress(progress, L10n.tr("gtnhclienttweaks.migration.progress.pack", count, relFiles.size()));
                     }
                     ZipEntry entry = new ZipEntry(rel);
                     long modified = src.lastModified(rel);

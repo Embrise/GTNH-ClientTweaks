@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration;
 
+import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.migration.MigrationItem.Category;
 import java.io.IOException;
@@ -22,7 +23,7 @@ final class MigrationPolicy {
                 String address = server.getString("ip", "").trim();
                 if (address.isEmpty()) continue;
                 MigrationItem row = new MigrationItem(Category.SERVERS_DAT, "servers.dat", address,
-                    null, address + " · 补充缺少的地址", false);
+                    null, L10n.tr("gtnhclienttweaks.migration.item.server", address), false);
                 row.serverIndex = index;
                 row.serverLabel = server.getString("name", "").trim();
                 if (row.serverLabel.isEmpty()) row.serverLabel = address;
@@ -43,7 +44,7 @@ final class MigrationPolicy {
             int i = item.serverIndex;
             if (i < 0 || i >= servers.size() || !(servers.items.get(i) instanceof NbtIo.Compound)
                 || !item.sourceKey.equals(((NbtIo.Compound)servers.items.get(i)).getString("ip", "").trim()))
-                throw new IOException("服务器列表已变化，请重新读取");
+                throw new IOException(L10n.tr("gtnhclienttweaks.migration.policy.serversChanged"));
             selected.add(i);
         }
         for (int i = servers.size() - 1; i >= 0; i--) if (!selected.contains(i)) servers.items.remove(i);
@@ -57,7 +58,7 @@ final class MigrationPolicy {
             try {
                 it.assess(export ? null : risk(src, it, target, player));
             } catch (IOException ex) {
-                it.assess("无法读取原文件，请检查来源后重试");
+                it.assess(L10n.tr("gtnhclienttweaks.migration.policy.readError"));
             }
         }
     }
@@ -68,7 +69,7 @@ final class MigrationPolicy {
             if (!it.selected) continue;
             if (it.category == Category.SERVERS_DAT) hasServers = true;
             if (!it.approved(risk(src, it, target, player)))
-                throw new IOException(it.category.tag + " 存在变化，请重新读取并确认");
+                throw new IOException(L10n.tr("gtnhclienttweaks.migration.policy.needsConfirm", it.category.tag()));
         }
         if (hasServers) servers(src, items);
     }
@@ -76,10 +77,10 @@ final class MigrationPolicy {
     private static String risk(DataSource src, MigrationItem it, Path target, String player) throws IOException {
         switch (it.category) {
             case TC_NODES:
-                return "换档或更换地址后可能混入旧节点，请确认仍是同一世界";
+                return L10n.tr("gtnhclienttweaks.migration.risk.tcNodes");
             case VP_CLIENT:
                 if (!MigrationEngine.normalizeUuid(it.playerUuid).equals(MigrationEngine.normalizeUuid(player)))
-                    return "该记录属于其他账号目录，当前账号可能无法直接读取";
+                    return L10n.tr("gtnhclienttweaks.migration.risk.vpPlayer");
                 break;
             case NEI_GLOBAL:
             case JM_MP:
@@ -93,12 +94,12 @@ final class MigrationPolicy {
             Path file = target.resolve(path);
             if (!unknownWorld && (!Files.exists(file) || Files.size(file) == 0)) continue;
             if (Files.isRegularFile(file) && Files.size(file) == src.size(path) && Arrays.equals(Files.readAllBytes(file), src.readFile(path))) continue;
-            if (unknownWorld) return "该地图目录缺少世界标识，请确认与当前服务器为同一世界";
+            if (unknownWorld) return L10n.tr("gtnhclienttweaks.migration.risk.jmUnknownWorld");
             if (it.category == Category.NEI_GLOBAL)
-                return "本机已有不同书签或收藏，合并后可能出现重复项";
+                return L10n.tr("gtnhclienttweaks.migration.risk.neiConflict");
             if (it.category == Category.VP_CLIENT)
-                return "本机已有不同的矿脉记录，请确认服务器未换档";
-            return "本机已有该世界的地图或路标，合并时将保留本机已探索区域";
+                return L10n.tr("gtnhclienttweaks.migration.risk.vpConflict");
+            return L10n.tr("gtnhclienttweaks.migration.risk.jmConflict");
         }
         return null;
     }

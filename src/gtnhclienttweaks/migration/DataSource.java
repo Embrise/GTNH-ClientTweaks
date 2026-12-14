@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration;
 
+import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.codec.MiniJson;
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
@@ -147,7 +148,7 @@ public interface DataSource extends Closeable {
                             this.name = src + " (" + this.zipPath.getFileName() + ")";
                         }
                         if (at != null && !at.isEmpty()) {
-                            this.sub = "导出时间：" + at;
+                            this.sub = L10n.tr("gtnhclienttweaks.migration.ds.exportedAt", at);
                         }
                     }
                 } catch (RuntimeException ignored) {
@@ -203,7 +204,7 @@ public interface DataSource extends Closeable {
 
         public InputStream stream(String path) throws IOException {
             ZipEntry entry = entries.get(normalizeRel(path));
-            if (entry == null) throw new IOException("找不到文件 " + path);
+            if (entry == null) throw new IOException(L10n.tr("gtnhclienttweaks.migration.ds.missingZipEntry", path));
             return zip.getInputStream(entry);
         }
 
@@ -257,11 +258,11 @@ public interface DataSource extends Closeable {
             String label = readInstanceName(parent, resolved.getFileName().toString());
             return new DirDataSource(resolved, label, resolved.toString());
         }
-        throw new IOException("找不到有效的客户端目录或 .zip 迁移包：" + rawInput);
+        throw new IOException(L10n.tr("gtnhclienttweaks.migration.ds.invalidSource", rawInput));
     }
 
     static Path resolveSourcePath(Path rawInput) {
-        if (rawInput == null) throw new IllegalArgumentException("路径不能为空");
+        if (rawInput == null) throw new IllegalArgumentException(L10n.tr("gtnhclienttweaks.migration.ds.emptyPath"));
         Path p = rawInput.toAbsolutePath().normalize();
         if (Files.isRegularFile(p) || !Files.isDirectory(p) || hasMigratableMarker(p)) return p;
         Path dotMc = p.resolve(".minecraft");

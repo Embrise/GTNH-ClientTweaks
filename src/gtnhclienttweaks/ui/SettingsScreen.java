@@ -1,5 +1,6 @@
 package gtnhclienttweaks.ui;
 
+import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.Plugin;
 import gtnhclienttweaks.config.ConfigStore;
 import gtnhclienttweaks.station.Layout;
@@ -38,11 +39,11 @@ public final class SettingsScreen extends GuiScreen {
         try {
             settings = ConfigStore.load();
             editable = !ConfigStore.newer(settings);
-            error = editable ? "" : "配置来自更高版本，仅可查看";
+            error = editable ? "" : L10n.tr("gtnhclienttweaks.settings.readonly");
         } catch (IOException | IllegalArgumentException ex) {
             settings = ConfigStore.defaults();
             editable = false;
-            error = "无法读取配置，请检查文件及权限";
+            error = L10n.tr("gtnhclienttweaks.settings.readError");
         }
         rebuild();
     }
@@ -51,8 +52,9 @@ public final class SettingsScreen extends GuiScreen {
         return ConfigStore.enabled(settings, key);
     }
 
-    private String toggle(String title, String key) {
-        return title + (on(key) ? "：§a开" : "：关");
+    private String toggle(String titleKey, String key) {
+        return L10n.tr(on(key) ? "gtnhclienttweaks.settings.toggleOn" : "gtnhclienttweaks.settings.toggleOff",
+            L10n.tr(titleKey));
     }
 
     private void rebuild() {
@@ -86,31 +88,31 @@ public final class SettingsScreen extends GuiScreen {
         }
 
         int left = center - 155, right = center + 5;
-        addBtn(1, left, patchRow, 150, toggle("3.5× 界面缩放", ConfigStore.SCALE_PATCH)).field_146124_l = editable;
-        addBtn(2, right, patchRow, 150, toggle("合成站布局增强", ConfigStore.STATION_PATCH)).field_146124_l = editable;
+        addBtn(1, left, patchRow, 150, toggle("gtnhclienttweaks.settings.scalePatch", ConfigStore.SCALE_PATCH)).field_146124_l = editable;
+        addBtn(2, right, patchRow, 150, toggle("gtnhclienttweaks.settings.stationPatch", ConfigStore.STATION_PATCH)).field_146124_l = editable;
 
         boolean station = on(ConfigStore.STATION_PATCH);
         for (Layout mode : Layout.values()) {
             int i = mode.ordinal();
             String marker = mode == Layout.read(settings) ? (station ? "§a✓ §f" : "✓ ") : "";
             int rowY = i < 2 ? layoutRow1 : layoutRow2;
-            addBtn(10 + i, left + i % 2 * 160, rowY, 150, marker + mode.title)
+            addBtn(10 + i, left + i % 2 * 160, rowY, 150, marker + mode.title())
                 .field_146124_l = editable && station;
         }
 
-        addBtn(3, left, updateRow, 150, toggle("启动时自动检查", ConfigStore.UPDATES)).field_146124_l = editable;
+        addBtn(3, left, updateRow, 150, toggle("gtnhclienttweaks.settings.autoCheck", ConfigStore.UPDATES)).field_146124_l = editable;
         btnUpdate = addBtn(6, right, updateRow, 150, updateButtonLabel());
 
-        addBtn(4, left, actionRow, 150, confirmReset ? "§e再次点击确认恢复" : "恢复默认设置")
+        addBtn(4, left, actionRow, 150, L10n.tr(confirmReset ? "gtnhclienttweaks.settings.resetConfirm" : "gtnhclienttweaks.settings.reset"))
             .field_146124_l = editable;
-        addBtn(0, right, actionRow, 150, "完成");
+        addBtn(0, right, actionRow, 150, L10n.tr("gtnhclienttweaks.settings.done"));
     }
 
     private static String updateButtonLabel() {
         UpdateManager.State st = UpdateManager.getState();
-        if (st == UpdateManager.State.READY_TO_APPLY) return "版本与更新 §a(待应用)";
-        if (st == UpdateManager.State.UPDATE_AVAILABLE) return "版本与更新 §e(有新版本)";
-        return "版本与更新...";
+        if (st == UpdateManager.State.READY_TO_APPLY) return L10n.tr("gtnhclienttweaks.settings.updatesReady");
+        if (st == UpdateManager.State.UPDATE_AVAILABLE) return L10n.tr("gtnhclienttweaks.settings.updatesAvailable");
+        return L10n.tr("gtnhclienttweaks.settings.updates");
     }
 
     public void func_73876_c() {
@@ -164,28 +166,27 @@ public final class SettingsScreen extends GuiScreen {
             error = "";
             rebuild();
         } catch (IOException | IllegalArgumentException ex) {
-            error = "保存失败，请检查配置版本和文件权限";
+            error = L10n.tr("gtnhclienttweaks.settings.saveError");
             rebuild();
         }
     }
 
     public void func_73863_a(int mx, int my, float dt) {
         func_146276_q_();
-        UiChrome.entryTitle(field_146289_q, field_146294_l, UiChrome.SETTINGS);
+        UiChrome.entryTitle(field_146289_q, field_146294_l, UiChrome.settingsTitle());
 
         boolean station = on(ConfigStore.STATION_PATCH);
         boolean needRestart = station != Plugin.stationLoaded || on(ConfigStore.SCALE_PATCH) != Plugin.scaleLoaded;
-        if (needRestart) {
-            lineAt("功能开关  §e·  部分设置将在重启游戏后生效", first, UiChrome.TEXT_PRIMARY);
-        } else {
-            lineAt("功能开关  §7·  修改后需重启", first, UiChrome.TEXT_PRIMARY);
-        }
+        lineAt(L10n.tr(needRestart ? "gtnhclienttweaks.settings.section.patches.restart"
+            : "gtnhclienttweaks.settings.section.patches"), first, UiChrome.TEXT_PRIMARY);
 
-        String stationHeader = station ? "合成站储物布局  §7·  重新打开合成站生效" : "合成站储物布局  §7·  增强已关闭";
+        String stationHeader = L10n.tr(station ? "gtnhclienttweaks.settings.section.layout"
+            : "gtnhclienttweaks.settings.section.layoutOff");
         lineAt(stationHeader, header2, station ? UiChrome.TEXT_PRIMARY : UiChrome.TEXT_MUTED);
-        lineAt(station ? Layout.read(settings).hint : "布局增强已关闭，保留上次选择", hintY, UiChrome.TEXT_SUB);
+        lineAt(station ? Layout.read(settings).hint() : L10n.tr("gtnhclienttweaks.settings.layoutOffHint"),
+            hintY, UiChrome.TEXT_SUB);
 
-        lineAt("本模组更新", header3, UiChrome.TEXT_PRIMARY);
+        lineAt(L10n.tr("gtnhclienttweaks.settings.section.updates"), header3, UiChrome.TEXT_PRIMARY);
         if (!error.isEmpty()) lineAt(error, errorY, UiChrome.ACCENT_RED);
 
         super.func_73863_a(mx, my, dt);
@@ -215,12 +216,11 @@ public final class SettingsScreen extends GuiScreen {
             if (mx >= b.field_146128_h && mx < b.field_146128_h + b.field_146120_f
                     && my >= b.field_146129_i && my < b.field_146129_i + b.field_146121_g) {
                 switch (b.field_146127_k) {
-                    case 1: return "开启并重启后，在视频设置中提供 3.5× 档位";
-                    case 2: return "控制是否加载合成站增强补丁；开关需重启，切换布局无需重启";
-                    case 3: return "启动游戏时自动检查 GTNH-ClientTweaks 的正式版更新";
-                    case 4: return confirmReset
-                        ? "再次点击将重置本页开关和布局，保留当前缩放倍率"
-                        : "仅重置本页开关和布局，保留当前缩放倍率";
+                    case 1: return L10n.tr("gtnhclienttweaks.settings.tip.scale");
+                    case 2: return L10n.tr("gtnhclienttweaks.settings.tip.station");
+                    case 3: return L10n.tr("gtnhclienttweaks.settings.tip.autoCheck");
+                    case 4: return L10n.tr(confirmReset ? "gtnhclienttweaks.settings.tip.resetConfirm"
+                        : "gtnhclienttweaks.settings.tip.reset");
                     default: return null;
                 }
             }

@@ -1,5 +1,6 @@
 package gtnhclienttweaks.ui;
 
+import gtnhclienttweaks.L10n;
 import java.awt.Desktop;
 import java.awt.FileDialog;
 import java.awt.Frame;
@@ -78,7 +79,7 @@ final class DesktopActions {
             Path linux = chooseZipViaLinuxTool(true, fileName, initialDir);
             if (linux != null || linuxDialogAvailable()) return linux;
         }
-        Path selected = awtFileDialog("选择迁移包保存位置", FileDialog.SAVE, fileName, initialDir);
+        Path selected = awtFileDialog(L10n.tr("gtnhclienttweaks.dialog.saveTitle"), FileDialog.SAVE, fileName, initialDir);
         if (selected == null) return null;
         return Paths.get(ensureZipSuffix(selected.toString())).toAbsolutePath().normalize();
     }
@@ -92,12 +93,12 @@ final class DesktopActions {
             Path linux = chooseZipViaLinuxTool(false, null, initialDir);
             if (linux != null || linuxDialogAvailable()) return linux;
         }
-        return awtFileDialog("选择迁移包 (.zip)", FileDialog.LOAD, "*.zip", initialDir);
+        return awtFileDialog(L10n.tr("gtnhclienttweaks.dialog.openTitle"), FileDialog.LOAD, "*.zip", initialDir);
     }
 
     private static Path awtFileDialog(String title, int mode, String fileFilterOrName, Path initialDir) {
         if (GraphicsEnvironment.isHeadless()) {
-            throw new UnsupportedOperationException("无法打开系统文件窗口");
+            throw new UnsupportedOperationException(L10n.tr("gtnhclienttweaks.dialog.unavailable"));
         }
         Frame owner = null;
         FileDialog dialog = null;
@@ -130,7 +131,7 @@ final class DesktopActions {
         } catch (UnsupportedOperationException e) {
             throw e;
         } catch (Throwable t) {
-            throw new UnsupportedOperationException("无法打开系统文件窗口", t);
+            throw new UnsupportedOperationException(L10n.tr("gtnhclienttweaks.dialog.unavailable"), t);
         } finally {
             if (dialog != null) dialog.dispose();
             if (owner != null) owner.dispose();
@@ -140,14 +141,18 @@ final class DesktopActions {
     private static Path chooseZipViaMacScript(boolean save, String suggestedFileName, Path initialDir) {
         StringBuilder script = new StringBuilder();
         if (save) {
-            script.append("POSIX path of (choose file name with prompt \"选择迁移包保存位置\" default name \"")
+            script.append("POSIX path of (choose file name with prompt \"")
+                .append(escapeAppleScript(L10n.tr("gtnhclienttweaks.dialog.saveTitle")))
+                .append("\" default name \"")
                 .append(escapeAppleScript(suggestedFileName)).append("\"");
             if (initialDir != null && Files.isDirectory(initialDir)) {
                 script.append(" default location POSIX file \"").append(escapeAppleScript(initialDir.toString())).append("\"");
             }
             script.append(")");
         } else {
-            script.append("POSIX path of (choose file with prompt \"选择迁移包 (.zip)\" of type {\"zip\", \"public.zip-archive\"}");
+            script.append("POSIX path of (choose file with prompt \"")
+                .append(escapeAppleScript(L10n.tr("gtnhclienttweaks.dialog.openTitle")))
+                .append("\" of type {\"zip\", \"public.zip-archive\"}");
             if (initialDir != null && Files.isDirectory(initialDir)) {
                 script.append(" default location POSIX file \"").append(escapeAppleScript(initialDir.toString())).append("\"");
             }
@@ -164,27 +169,25 @@ final class DesktopActions {
             }
         } catch (IOException ignored) {
         }
-        throw new UnsupportedOperationException("无法打开系统文件窗口");
+        throw new UnsupportedOperationException(L10n.tr("gtnhclienttweaks.dialog.unavailable"));
     }
 
     private static Path chooseZipViaLinuxTool(boolean save, String suggestedFileName, Path initialDir) {
         String init = initialDir != null && Files.isDirectory(initialDir)
             ? (save ? initialDir.resolve(suggestedFileName).toString() : initialDir.toString() + "/")
             : (save ? suggestedFileName : "");
+        String saveTitle = L10n.tr("gtnhclienttweaks.dialog.saveTitle");
+        String openTitle = L10n.tr("gtnhclienttweaks.dialog.openTitle");
+        String filter = L10n.tr("gtnhclienttweaks.dialog.zipFilter");
         List<String[]> commands = new ArrayList<>();
         if (save) {
-            if (!init.isEmpty()) {
-                commands.add(new String[]{"zenity", "--file-selection", "--save", "--confirm-overwrite",
-                    "--title=选择迁移包保存位置", "--filename=" + init, "--file-filter=ZIP 迁移包 (*.zip) | *.zip"});
-                commands.add(new String[]{"kdialog", "--getsavefilename", init, "*.zip"});
-            } else {
-                commands.add(new String[]{"zenity", "--file-selection", "--save", "--confirm-overwrite",
-                    "--title=选择迁移包保存位置", "--filename=" + suggestedFileName, "--file-filter=ZIP 迁移包 (*.zip) | *.zip"});
-                commands.add(new String[]{"kdialog", "--getsavefilename", suggestedFileName, "*.zip"});
-            }
+            String target = init.isEmpty() ? suggestedFileName : init;
+            commands.add(new String[]{"zenity", "--file-selection", "--save", "--confirm-overwrite",
+                "--title=" + saveTitle, "--filename=" + target, "--file-filter=" + filter});
+            commands.add(new String[]{"kdialog", "--getsavefilename", target, "*.zip"});
         } else {
             commands.add(new String[]{"zenity", "--file-selection",
-                "--title=选择迁移包 (.zip)", "--filename=" + init, "--file-filter=ZIP 迁移包 (*.zip) | *.zip"});
+                "--title=" + openTitle, "--filename=" + init, "--file-filter=" + filter});
             commands.add(new String[]{"kdialog", "--getopenfilename", init.isEmpty() ? "." : init, "*.zip"});
         }
         for (String[] cmd : commands) {
@@ -237,7 +240,7 @@ final class DesktopActions {
                 new String(err.toByteArray(), StandardCharsets.UTF_8).trim());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
-            throw new IOException("等待系统文件窗口被中断", e);
+            throw new IOException(L10n.tr("gtnhclienttweaks.dialog.interrupted"), e);
         }
     }
 

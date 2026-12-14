@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration;
 
+import gtnhclienttweaks.L10n;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -9,20 +10,20 @@ import java.util.List;
  */
 public final class MigrationItem {
     public enum Category {
-        GAME("游戏设置", 0x82dcff),
-        KEYS("按键绑定", 0x82dcff),
-        TWEAKS("客户端增强设置", 0x82dcff),
-        NEI_PREFS("NEI 物品栏设置", 0x82dcff),
-        MAP_PREFS("地图显示设置", 0x82dcff),
-        VP_CLIENT("矿脉与地下流体", 0x55FFFF),
-        JM_MP("地图与路标", 0xFFAA00),
-        TC_NODES("神秘时代灵气节点", 0xDD77FF),
-        NEI_GLOBAL("NEI 书签和收藏", 0xFF77AA),
-        SERVERS_DAT("服务器列表", 0xAAAAAA),
-        PLANS("建筑投影和蓝图", 0xffdb91),
-        PACKS("资源包", 0xffdb91),
-        SHADERS("光影包", 0xffdb91),
-        SHOTS("游戏截图", 0xffdb91);
+        GAME("gtnhclienttweaks.migration.cat.game", 0x82dcff),
+        KEYS("gtnhclienttweaks.migration.cat.keys", 0x82dcff),
+        TWEAKS("gtnhclienttweaks.migration.cat.tweaks", 0x82dcff),
+        NEI_PREFS("gtnhclienttweaks.migration.cat.neiPrefs", 0x82dcff),
+        MAP_PREFS("gtnhclienttweaks.migration.cat.mapPrefs", 0x82dcff),
+        VP_CLIENT("gtnhclienttweaks.migration.cat.vpClient", 0x55FFFF),
+        JM_MP("gtnhclienttweaks.migration.cat.jmMp", 0xFFAA00),
+        TC_NODES("gtnhclienttweaks.migration.cat.tcNodes", 0xDD77FF),
+        NEI_GLOBAL("gtnhclienttweaks.migration.cat.neiGlobal", 0xFF77AA),
+        SERVERS_DAT("gtnhclienttweaks.migration.cat.serversDat", 0xAAAAAA),
+        PLANS("gtnhclienttweaks.migration.cat.plans", 0xffdb91),
+        PACKS("gtnhclienttweaks.migration.cat.packs", 0xffdb91),
+        SHADERS("gtnhclienttweaks.migration.cat.shaders", 0xffdb91),
+        SHOTS("gtnhclienttweaks.migration.cat.shots", 0xffdb91);
 
         public boolean personal() {
             return this == GAME || this == KEYS || this == TWEAKS || this == NEI_PREFS || this == MAP_PREFS;
@@ -32,12 +33,16 @@ public final class MigrationItem {
             return this == PLANS || this == PACKS || this == SHADERS || this == SHOTS;
         }
 
-        public final String tag;
+        private final String tagKey;
         public final int color;
 
-        Category(String tag, int color) {
-            this.tag = tag;
+        Category(String tagKey, int color) {
+            this.tagKey = tagKey;
             this.color = color;
+        }
+
+        public String tag() {
+            return L10n.tr(tagKey);
         }
     }
 
@@ -106,22 +111,24 @@ public final class MigrationItem {
 
         public String toSummaryText() {
             if (outputZip != null) {
-                return "导出完成：" + outputZip.getFileName() + "（" + filesWritten + " 个文件）";
+                return L10n.tr("gtnhclienttweaks.migration.report.export", outputZip.getFileName(), filesWritten);
             }
             List<String> parts = new ArrayList<>();
-            if (settingsFiles > 0) parts.add("更新 " + settingsFiles + " 个设置文件");
-            if (extraFiles > 0) parts.add("补充 " + extraFiles + " 个资源文件");
-            if (addedVeins > 0) parts.add("+" + addedVeins + " 条矿脉");
-            if (addedFluids > 0) parts.add("+" + addedFluids + " 处流体");
-            if (addedWaypoints > 0) parts.add("+" + addedWaypoints + " 个路标");
-            if (mergedTiles > 0) parts.add("+" + mergedTiles + " 张地图");
-            if (addedNodes > 0) parts.add("+" + addedNodes + " 个灵气节点");
-            if (addedNeiLines > 0) parts.add("+" + addedNeiLines + " 条书签与收藏");
-            if (addedServers > 0) parts.add("+" + addedServers + " 个服务器");
-            String delta = parts.isEmpty() ? (filesWritten == 0 ? "未改动文件" : "已写入所选数据") : String.join(" · ", parts);
-            String backupNote = backupDir != null ? "  ·  已备份至 " + backupDir.getFileName() : "";
-            String warnNote = warnings.isEmpty() ? "" : "  ·  " + warnings.size() + " 条提示";
-            return "导入完成（" + filesWritten + " 个文件）：" + delta + backupNote + warnNote;
+            if (settingsFiles > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.settings", settingsFiles));
+            if (extraFiles > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.extra", extraFiles));
+            if (addedVeins > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.veins", addedVeins));
+            if (addedFluids > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.fluids", addedFluids));
+            if (addedWaypoints > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.waypoints", addedWaypoints));
+            if (mergedTiles > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.tiles", mergedTiles));
+            if (addedNodes > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.nodes", addedNodes));
+            if (addedNeiLines > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.neiLines", addedNeiLines));
+            if (addedServers > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.servers", addedServers));
+            String delta = parts.isEmpty()
+                ? L10n.tr(filesWritten == 0 ? "gtnhclienttweaks.migration.report.noChange" : "gtnhclienttweaks.migration.report.written")
+                : String.join(" · ", parts);
+            String backupNote = backupDir != null ? L10n.tr("gtnhclienttweaks.migration.report.backup", backupDir.getFileName()) : "";
+            String warnNote = warnings.isEmpty() ? "" : L10n.tr("gtnhclienttweaks.migration.report.warnings", warnings.size());
+            return L10n.tr("gtnhclienttweaks.migration.report.import", filesWritten, delta, backupNote, warnNote);
         }
     }
 

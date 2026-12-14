@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration;
 
+import gtnhclienttweaks.L10n;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
@@ -20,9 +21,9 @@ public final class MigrationBackup {
 
     private Path relative(Path file) throws IOException {
         Path path = file.toAbsolutePath().normalize();
-        if (!path.startsWith(root) || path.equals(root)) throw new IOException("目标路径无效");
+        if (!path.startsWith(root) || path.equals(root)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.invalidTarget"));
         for (Path p = path; !p.equals(root); p = p.getParent()) {
-            if (Files.isSymbolicLink(p)) throw new IOException("跳过链接文件 " + p);
+            if (Files.isSymbolicLink(p)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.symlink", p));
         }
         Path rel = root.relativize(path);
         String name = rel.toString().replace('\\','/');
@@ -30,7 +31,7 @@ public final class MigrationBackup {
             || name.equals(PersonalSettings.NEI) || PersonalSettings.MAP_FILES.contains(name)
             || name.matches("(visualprospecting|journeymap/data|TCNodeTracker|saves|screenshots|resourcepacks|shaderpacks|blueprints|schematics)/.+"))
             || name.contains(":") || name.contains("\n") || name.contains("\r") || name.contains("\t")) {
-            throw new IOException("无效的备份路径 " + name);
+            throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.invalidPath", name));
         }
         return rel;
     }
@@ -99,7 +100,7 @@ public final class MigrationBackup {
     }
 
     public static String restore(Path game, Path backup) throws IOException {
-        if (!list(game).contains(backup)) throw new IOException("找不到所选备份");
+        if (!list(game).contains(backup)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.missing"));
         MigrationBackup undo = new MigrationBackup(game);
         int restored = 0, removed = 0, kept = 0;
         Path journal = backup.resolve(JOURNAL);
@@ -136,6 +137,6 @@ public final class MigrationBackup {
                 }
             }
         }
-        return "已还原 " + restored + " 个文件，撤销新增 " + removed + " 个，保留 " + kept + " 个";
+        return L10n.tr("gtnhclienttweaks.migration.backup.restored", restored, removed, kept);
     }
 }

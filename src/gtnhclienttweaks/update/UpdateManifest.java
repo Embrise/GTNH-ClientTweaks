@@ -1,5 +1,6 @@
 package gtnhclienttweaks.update;
 
+import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.codec.MiniJson;
 import java.io.IOException;
 import java.util.LinkedHashMap;
@@ -49,10 +50,10 @@ public final class UpdateManifest {
         try {
             parsed = MiniJson.parse(jsonText);
         } catch (RuntimeException e) {
-            throw new IOException("更新清单 JSON 解析失败", e);
+            throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"), e);
         }
         Map<String, Object> root = MiniJson.asObject(parsed);
-        if (root == null) throw new IOException("更新清单根节点必须是对象");
+        if (root == null) throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.rootObject"));
         String version = MiniJson.asString(root.get("version"), "").trim();
         String releaseUrl = MiniJson.asString(root.get("releaseUrl"), FALLBACK_RELEASE_URL).trim();
         String downloadUrl = MiniJson.asString(root.get("downloadUrl"), "").trim();
@@ -62,7 +63,7 @@ public final class UpdateManifest {
         String gtnhRange = MiniJson.asString(root.get("gtnhRange"), "").trim();
         String summary = MiniJson.asString(root.get("summary"), "").trim();
         if (version.isEmpty() || downloadUrl.isEmpty() || fileName.isEmpty() || sha256.isEmpty()) {
-            throw new IOException("更新清单缺少必填字段");
+            throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.missingFields"));
         }
 
         Map<String, String[]> reqMods = new LinkedHashMap<>();
@@ -97,13 +98,13 @@ public final class UpdateManifest {
             String max = bounds != null && bounds.length > 1 ? bounds[1] : "";
             String actual = lowerLookup.get(modId.toLowerCase(Locale.ROOT));
             if (actual == null || actual.isEmpty()) {
-                return "当前整合包缺少依赖模组：" + modId;
+                return L10n.tr("gtnhclienttweaks.update.manifest.missingMod", modId);
             }
             if (!min.isEmpty() && UpdateVersion.compareNumericVersion(actual, min) < 0) {
-                return "模组 " + modId + " 版本过低 (" + actual + "，需要 >= " + min + ")";
+                return L10n.tr("gtnhclienttweaks.update.manifest.modTooOld", modId, actual, min);
             }
             if (!max.isEmpty() && UpdateVersion.compareNumericVersion(actual, max) > 0) {
-                return "模组 " + modId + " 版本过新 (" + actual + "，仅支持 <= " + max + ")";
+                return L10n.tr("gtnhclienttweaks.update.manifest.modTooNew", modId, actual, max);
             }
         }
         return null;
