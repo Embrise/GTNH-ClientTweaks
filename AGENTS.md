@@ -14,7 +14,7 @@
    - 开发版不写 [`CHANGELOG.md`](CHANGELOG.md)、不打 Tag、不发 GitHub Release、不提交 `docs/update.json`。
 5. **编码与设计底线**：
    - 所有文本文件保持 **UTF-8（无 BOM）+ LF（`\n`）**。
-   - 配置版本与兼容迁移集中维护在 [`ConfigStore`](src/gtnhclienttweaks/config/ConfigStore.java)，业务类不留旧键逻辑。
+   - 配置版本与兼容迁移集中维护在 [`ConfigStore`](src/gtnhclienttweaks/config/ConfigStore.java)，业务类不留旧键逻辑。专用转换须按 [开发规范第 3.2 节](CONTRIBUTING.md#32-配置集中迁移configstore) 标记 `CONFIG_REVIEW` 并在正式发布前复查、淘汰或说明延期依据。
    - 数据迁移产物必须保持 100% 模组原生文件，卸载本模组后游戏与所有迁移数据仍可正常使用。
    - **不要**自动同步构建产物到用户的 PrismLauncher 实例目录，仅在用户明确要求安装到指定实例时操作，并注意检查游戏是否关闭与唯一 JAR 校验。
 
