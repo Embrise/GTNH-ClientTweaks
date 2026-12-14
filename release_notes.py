@@ -20,13 +20,25 @@ def release_notes(text, stable_version=None):
     else:
         lines = []
         for title, content in zip(headings[1::2], headings[2::2]):
-            if title.strip() in ("更新内容", "新增", "优化", "修复"):
-                lines.extend(line.strip() for line in content.splitlines() if line.strip())
+            section = title.strip()
+            if section in ("更新内容", "新增", "优化", "修复"):
+                for raw in content.splitlines():
+                    stripped = raw.strip()
+                    if not stripped:
+                        continue
+                    if section == "更新内容":
+                        lines.append(stripped)
+                    else:
+                        item = re.sub(r"^[-*]\s+", "", stripped)
+                        if not item.startswith("【"):
+                            item = f"【{section}】{item}"
+                        lines.append("- " + item)
         summary = "\n".join(lines)
     if not summary:
         raise ValueError("Missing release notes: add a non-empty 更新内容 / 新增 / 优化 / 修复 section")
 
-    # Minecraft displays plain text, without Markdown links or inline code.
+    # Minecraft displays plain text, without Markdown links, inline code, or bold markers.
     summary = re.sub(r"\[([^\]\n]+)\]\([^)]+\)", r"\1", summary)
     summary = re.sub(r"`([^`\n]+)`", r"\1", summary)
+    summary = re.sub(r"\*\*([^*\n]+)\*\*", r"\1", summary)
     return summary, body + "\n"
