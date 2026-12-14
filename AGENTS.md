@@ -12,6 +12,7 @@
 4. **版本号管理**：
    - 开发迭代递增 [`mcmod.info`](mcmod.info) 的 `-devN`；纯文档/规范修改不递增 `devN`。
    - 开发版不写 [`CHANGELOG.md`](CHANGELOG.md)、不打 Tag、不发 GitHub Release、不提交 `docs/update.json`。
+   - 正式发布必须严格遵循 [开发规范第 2.2 节](CONTRIBUTING.md#22-正式发布xyz)的**推 Tag → 发布 GitHub Release 并上传 JAR → 推 `main`** 顺序：因为 `docs/update.json` 随 `main` 在 GitHub Pages 上线，先推 `main` 会导致客户端检查到新版本但 `downloadUrl` 返回 `404`。
 5. **编码与设计底线**：
    - 所有文本文件保持 **UTF-8（无 BOM）+ LF（`\n`）**。
    - 配置版本与兼容迁移集中维护在 [`ConfigStore`](src/gtnhclienttweaks/config/ConfigStore.java)，业务类不留旧键逻辑。专用转换须按 [开发规范第 3.2 节](CONTRIBUTING.md#32-配置集中迁移configstore) 标记 `CONFIG_REVIEW` 并在正式发布前复查、淘汰或说明延期依据。

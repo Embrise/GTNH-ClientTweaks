@@ -91,14 +91,19 @@ update code
 2. 更新 [`README.md`](README.md) 顶部与对应说明中的最新正式版号及功能状态。
 3. 对照上一个正式版，按 **新增 / 优化 / 修复** 汇总本轮最终生效的变化，写入 [`CHANGELOG.md`](CHANGELOG.md) 顶部 `## X.Y.Z — YYYY-MM-DD`。
 4. 按第 3.2 节复查配置兼容期限，运行 `python build.py`，确认全部编译与测试通过，`build.py` 会同步更新 `docs/index.html` 与正式版 `docs/update.json`。
-5. 按 Conventional Commits 规范提交发布改动（例如 `chore(release): 发布 0.2.0`），为同一提交创建 `vX.Y.Z` 标签并推送到远程：
+5. 按 Conventional Commits 规范在本地提交发布改动（例如 `chore(release): 发布 0.2.0`），并为同一提交创建 `vX.Y.Z` 标签（此时先不要推送 `main`）：
 
 ```bash
+git commit -m "chore(release): 发布 X.Y.Z"
 git tag vX.Y.Z
-git push origin main --tags
 ```
 
-6. 基于对应 Tag 与 `build/GTNH-ClientTweaks-X.Y.Z.jar` 发布 GitHub Release。
+6. **严格按以下顺序推送与发布（先推 Tag 并上传 Release 附件，再推 `main`）**：
+   1. 先仅推送标签到远程：`git push origin vX.Y.Z`（这会把发布提交对象和标签推上 GitHub，但不会更新 `main` 分支）。
+   2. 在 GitHub 上基于刚推送的 `vX.Y.Z` 标签创建 Release，上传 `build/GTNH-ClientTweaks-X.Y.Z.jar` 并发布，确认下载链接可访问。
+   3. 最后再推送 `main` 分支：`git push origin main`（触发 GitHub Pages 部署新版 `docs/update.json` 与 `docs/index.html`）。
+
+> **为什么必须先发 Release 再推 `main`**：模组启动时请求 GitHub Pages 上的 `docs/update.json`（随 `main` 分支部署），而其中的 `downloadUrl` 指向 GitHub Release 附件（`releases/download/vX.Y.Z/GTNH-ClientTweaks-X.Y.Z.jar`）。如果先推送 `main` 再建 Release，GitHub Pages 会立刻向所有在线客户端广播新版本，导致玩家在上传完成前的窗口期内点击「下载更新」拿到 `404`。先只推 `vX.Y.Z` 标签、待 Release 附件就绪后再推 `main`，可确保新版本一上线就能正常下载。
 
 ### 2.3 下一轮开发
 
