@@ -308,7 +308,9 @@ public final class MigrationScreen extends SingleClickScreen {
                 title = L10n.tr("gtnhclienttweaks.migration.backups.title");
                 hint = L10n.tr("gtnhclienttweaks.migration.backups.hint");
                 for (Path p : backups) {
-                    row(stamp(p), entryLabel(p, p.getFileName().toString()), () -> { backup = p; go(Page.RESTORE); });
+                    String title = MigrationBackup.interrupted(p)
+                        ? L10n.tr("gtnhclienttweaks.migration.backup.pending", stamp(p)) : stamp(p);
+                    row(title, entryLabel(p, p.getFileName().toString()), () -> { backup = p; go(Page.RESTORE); });
                 }
                 if (rows.isEmpty()) info(L10n.tr("gtnhclienttweaks.migration.backups.emptyTitle"),
                     L10n.tr("gtnhclienttweaks.migration.backups.emptyDesc"));

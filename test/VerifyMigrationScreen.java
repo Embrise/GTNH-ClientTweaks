@@ -304,6 +304,31 @@ public final class VerifyMigrationScreen {
             if (!btnExport.field_146124_l) throw new AssertionError("Export button must enable after picking destination");
             if (!L10n.tr("gtnhclienttweaks.migration.btn.changeLoc").equals(btnPick.field_146126_j))
                 throw new AssertionError("Pick button label after choosing");
+
+            // Exercise the backup selection and confirmation screens in both languages and all sizes.
+            java.nio.file.Path old = java.nio.file.Paths.get("gtnh-migration-backups/20260101-010101");
+            java.nio.file.Path pending = java.nio.file.Paths.get("clienttweaks/backups/20260101-010102-001-123-v1");
+            for (Object t : field("task").getType().getEnumConstants()) {
+                if ("RESTORE".equals(t.toString())) field("task").set(screen, t);
+            }
+            field("backups").set(screen, java.util.Arrays.asList(pending, old));
+            for (Object page : field("page").getType().getEnumConstants()) {
+                if ("BACKUPS".equals(page.toString())) field("page").set(screen, page);
+            }
+            screen.func_73866_w_();
+            List<?> history = (List<?>)field("rows").get(screen);
+            if (!name.get(history.get(0)).equals(L10n.tr("gtnhclienttweaks.migration.backup.pending", "2026-01-01  01:01:02")))
+                throw new AssertionError("Missing interruption label");
+            Field description = placeholder.getClass().getDeclaredField("description");
+            description.setAccessible(true);
+            for (int i = 0; i < 2; i++) {
+                click(screen, i, false);
+                if (!"RESTORE".equals(field("page").get(screen).toString())) throw new AssertionError("Restore confirmation");
+                String message = L10n.tr(i == 0 ? "gtnhclienttweaks.migration.restore.overwriteDesc"
+                    : "gtnhclienttweaks.migration.restore.legacy");
+                if (!message.equals(description.get(history.get(0)))) throw new AssertionError("Wrong restore policy");
+                press(screen, 0);
+            }
         }
     }
 }

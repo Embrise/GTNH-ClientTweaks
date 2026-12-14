@@ -51,6 +51,7 @@ public class VerifyMigration {
         testConfigBackupLimit();
         testPlayerMigration();
         testProtectedRestore();
+        testRecoveryAndRetry();
         testRecommendations();
         System.out.println("VerifyMigration: all tests passed");
     }
@@ -812,6 +813,77 @@ public class VerifyMigration {
                     }
                 }
                 check(MigrationEngine.executeImport(src, repeated, target, "", null).filesWritten == 0, "Repeat import");
+            }
+        } finally { deleteTree(root); }
+    }
+
+    private static void testRecoveryAndRetry() throws Exception {
+        Path root = Files.createTempDirectory("recovery");
+        try {
+            Path source = root.resolve("src/.minecraft"), game = root.resolve("dst/.minecraft");
+            String first = "options.txt", second = "screenshots/sample.png";
+            put(source, first, "mouseSensitivity:0.9\n");
+            put(source, second, "image");
+            put(game, first, "mouseSensitivity:0.1\n");
+            Path temp = game.resolve("clienttweaks/temp");
+            put(temp, "txn-123/.clienttweaks-staging-v1", "");
+            put(temp, "txn-123/next/unfinished", "partial");
+            put(temp, "txn-124/personal", "preserve");
+            Path zip = MigrationEngine.defaultExportPath(source);
+            try (DataSource src = DataSource.open(source)) {
+                List<MigrationItem> items = MigrationEngine.scanSource(src, source, "");
+                for (MigrationItem item : items) item.selected = true;
+                MigrationEngine.executeExport(source, items, zip, "demo", null);
+                byte[] original = Files.readAllBytes(zip);
+                Files.delete(source.resolve(second));
+                try {
+                    MigrationEngine.executeExport(source, items, zip, "demo", true, null);
+                    throw new AssertionError("Missing export input");
+                } catch (IOException expected) {}
+                check(Arrays.equals(original, Files.readAllBytes(zip)), "Failed overwrite damaged the pack");
+                put(source, second, "image");
+                MigrationEngine.executeExport(source, items, zip, "demo", true, null);
+            }
+            String applying = L10n.tr("gtnhclienttweaks.migration.backup.applying", 2, 2);
+            try (DataSource src = DataSource.open(zip)) {
+                List<MigrationItem> items = MigrationEngine.scanSource(src, game, "");
+                for (MigrationItem item : items) item.selected = true;
+                boolean[] reached = {false};
+                try {
+                    MigrationEngine.executeImport(src, items, game, "", msg -> {
+                        if (!applying.equals(msg)) return;
+                        reached[0] = true;
+                        try {
+                            check(get(game, first).contains("0.9"), "First write must have occurred");
+                            try {
+                                MigrationEngine.executeImport(src, items, game, "", null);
+                                throw new AssertionError("Concurrent writer accepted");
+                            } catch (IOException busy) {
+                                check(busy.getMessage().equals(L10n.tr("gtnhclienttweaks.migration.backup.busy")), "Writer lock");
+                            }
+                        } catch (IOException ex) { throw new AssertionError(ex); }
+                        Thread.currentThread().interrupt();
+                    });
+                    throw new AssertionError("Interrupted commit continued");
+                } catch (IOException expected) {
+                    check(Thread.interrupted() && reached[0], "Interrupt flag preserved");
+                }
+                check(get(game, first).contains("0.1") && !Files.exists(game.resolve(second))
+                    && MigrationBackup.list(game).isEmpty(), "Partial commit rolled back");
+                check(!Files.exists(temp.resolve("txn-123")) && get(temp, "txn-124/personal").equals("preserve"),
+                    "Cleanup must only touch owned work");
+                MigrationItem.Report result = MigrationEngine.executeImport(src, items, game, "", null);
+                check(result.filesWritten == 2 && !MigrationBackup.interrupted(result.backupDir), "Retry completed");
+                // Reproduce an interrupted commit on disk: first change present, second never applied.
+                Files.delete(result.backupDir.resolve("complete"));
+                Files.delete(game.resolve(second));
+                check(MigrationBackup.interrupted(result.backupDir), "Interrupted backup marked");
+                MigrationBackup.restore(game, result.backupDir);
+                check(get(game, first).contains("0.1") && !Files.exists(game.resolve(second))
+                    && !MigrationBackup.interrupted(result.backupDir), "Partial backup recovered");
+                try (java.util.stream.Stream<Path> dirs = Files.list(temp)) {
+                    check(dirs.noneMatch(p -> Files.isDirectory(p) && !p.endsWith("txn-124")), "Staging leaked");
+                }
             }
         } finally { deleteTree(root); }
     }

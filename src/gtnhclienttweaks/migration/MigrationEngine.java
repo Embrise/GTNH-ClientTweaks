@@ -426,7 +426,7 @@ public final class MigrationEngine {
         for (Map.Entry<MigrationItem.Category, List<String>> entry : extras.entrySet()) {
             extraFiles += ExtraFiles.copy(entry.getKey(), entry.getValue(), src, targetRoot, backup, warnings, progress);
         }
-        backup.commit();
+        backup.commit(progress);
         return new MigrationItem.Report(
             itemsProcessed, filesWritten + extraFiles, settingsFiles, extraFiles, addedVeins, addedFluids,
             addedWaypoints, mergedTiles, addedNodes, addedNeiLines, addedServers,
@@ -486,9 +486,23 @@ public final class MigrationEngine {
     ) throws IOException {
         Path srcRoot = sourceGameDir.toAbsolutePath().normalize();
         Path zipTarget = outputZip.toAbsolutePath().normalize();
-        Files.createDirectories(zipTarget.getParent());
+        boolean managed = zipTarget.getParent().equals(ClientTweaksPaths.packages(srcRoot));
+        if (managed) MigrationWork.managed(srcRoot, zipTarget.getParent());
+        else Files.createDirectories(zipTarget.getParent());
         if (!overwrite && Files.exists(zipTarget)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.exportExists"));
-        Path tmpZip = Files.createTempFile(zipTarget.getParent(), "gtnh-mig-", ".tmp");
+        try (MigrationWork work = managed ? new MigrationWork(srcRoot) : null) {
+            Path parent = managed ? work.dir : zipTarget.getParent();
+            Path tmpZip = Files.createTempFile(parent, "gtnh-mig-", ".tmp");
+            try {
+                return pack(srcRoot, items, zipTarget, instanceLabel, overwrite, progress, tmpZip);
+            } finally {
+                Files.deleteIfExists(tmpZip);
+            }
+        }
+    }
+
+    private static MigrationItem.Report pack(Path srcRoot, List<MigrationItem> items, Path zipTarget,
+            String instanceLabel, boolean overwrite, MigrationItem.ProgressListener progress, Path tmpZip) throws IOException {
         Set<MigrationItem.Category> chosen = selection(items);
         Set<String> personal = new HashSet<>();
 
@@ -550,14 +564,12 @@ public final class MigrationEngine {
             try (DataSource.ZipDataSource validated = new DataSource.ZipDataSource(tmpZip)) {
                 validated.verifyContents();
             }
-            if (overwrite) Files.move(tmpZip, zipTarget, StandardCopyOption.REPLACE_EXISTING);
+            if (overwrite) Files.move(tmpZip, zipTarget, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             else Files.move(tmpZip, zipTarget);
             return new MigrationItem.Report(
                 itemsProcessed, count, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                 null, zipTarget, Collections.<String>emptyList()
             );
-        } finally {
-            Files.deleteIfExists(tmpZip);
         }
     }
 

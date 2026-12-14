@@ -20,6 +20,7 @@ public final class MigrationBackup implements AutoCloseable {
     private final Path root;
     private final String operation;
     private final Map<Path, Change> changes = new LinkedHashMap<>();
+    private MigrationWork session;
     private Path work;
     Path dir;
 
@@ -81,19 +82,15 @@ public final class MigrationBackup implements AutoCloseable {
     private Path prepare(Path file) throws IOException {
         Path rel = relative(file);
         if (changes.containsKey(rel)) throw invalid();
-        if (work == null) {
-            Path temp = ClientTweaksPaths.temp(root);
-            managed(temp);
-            work = Files.createTempDirectory(temp, "txn-");
-            Files.createDirectory(work.resolve("backup"));
-        }
+        begin();
         return rel;
     }
 
-    private void managed(Path path) throws IOException {
-        if (Files.isSymbolicLink(path.getParent()) || Files.isSymbolicLink(path)) throw invalid();
-        Files.createDirectories(path);
-        if (!path.toRealPath().startsWith(root.toRealPath())) throw invalid();
+    private void begin() throws IOException {
+        if (work != null) return;
+        session = new MigrationWork(root);
+        work = session.dir;
+        Files.createDirectory(work.resolve("backup"));
     }
 
     boolean reserved(Path file) { return changes.containsKey(root.relativize(file)); }
@@ -145,44 +142,89 @@ public final class MigrationBackup implements AutoCloseable {
         Files.write(folder.resolve("manifest.sha256"), digest(manifest).getBytes(StandardCharsets.US_ASCII));
     }
 
-    void commit() throws IOException {
+    void commit(MigrationItem.ProgressListener progress) throws IOException {
         if (changes.isEmpty()) return;
         Path folder = work.resolve("backup");
         saveManifest(folder);
         Path parent = ClientTweaksPaths.backups(root);
-        managed(parent);
+        MigrationWork.managed(root, parent);
         String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"));
         Path published = parent.resolve(stamp + "-" + work.getFileName().toString().substring(4) + "-v1");
-        Files.move(folder, published);
+        Files.move(folder, published, StandardCopyOption.ATOMIC_MOVE);
         dir = published;
-        for (Change c : changes.values()) {
+        List<Change> applied = new ArrayList<>();
+        try {
+            for (Change c : changes.values()) {
+                if (progress != null) progress.onProgress(L10n.tr("gtnhclienttweaks.migration.backup.applying",
+                    applied.size() + 1, changes.size()));
+                if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+                Path file = root.resolve(c.rel);
+                relative(file);
+                if (!state(file).equals(c.before))
+                    throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.changed"));
+                if (ABSENT.equals(c.after)) Files.delete(file);
+                else {
+                    Files.createDirectories(file.getParent());
+                    replace(staged(file), file);
+                }
+                applied.add(c);
+            }
+            Files.createFile(dir.resolve("complete"));
+        } catch (IOException | RuntimeException failure) {
+            boolean interrupted = Thread.interrupted();
+            try {
+                rollback(applied);
+            } catch (IOException | RuntimeException problem) {
+                failure.addSuppressed(problem);
+                throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.recovery"), failure);
+            } finally {
+                if (interrupted) Thread.currentThread().interrupt();
+            }
+            throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.rolledBack",
+                failure.getMessage() == null ? "" : failure.getMessage()), failure);
+        }
+    }
+
+    private static void replace(Path from, Path to) throws IOException {
+        // Fail closed if the destination cannot be replaced atomically on this filesystem.
+        Files.move(from, to, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+    }
+
+    private void rollback(List<Change> applied) throws IOException {
+        Collections.reverse(applied);
+        boolean conflict = false;
+        for (Change c : applied) {
             Path file = root.resolve(c.rel);
             relative(file);
-            if (!state(file).equals(c.before))
-                throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.changed"));
-            if (ABSENT.equals(c.after)) Files.delete(file);
+            if (!state(file).equals(c.after)) { conflict = true; continue; }
+            if (ABSENT.equals(c.before)) Files.delete(file);
             else {
-                Files.createDirectories(file.getParent());
-                Files.move(staged(file), file, StandardCopyOption.REPLACE_EXISTING);
+                Path copy = work.resolve("rollback");
+                Files.copy(dir.resolve("files").resolve(c.rel), copy);
+                if (!digest(copy).equals(c.before)) throw invalid();
+                replace(copy, file);
             }
         }
-        Files.createFile(dir.resolve("complete"));
+        if (conflict) throw invalid();
+        Files.createFile(dir.resolve("rolled-back"));
     }
 
     @Override public void close() throws IOException {
-        if (work == null) return;
-        try (Stream<Path> paths = Files.walk(work)) {
-            Iterator<Path> it = paths.sorted(Comparator.reverseOrder()).iterator();
-            while (it.hasNext()) Files.deleteIfExists(it.next());
-        }
+        if (session != null) session.close();
+    }
+
+    public static boolean interrupted(Path backup) {
+        return !isLegacy(backup) && !Files.isRegularFile(backup.resolve("complete"), LinkOption.NOFOLLOW_LINKS);
     }
 
     public static List<Path> list(Path game) throws IOException {
         List<Path> result = new ArrayList<>();
         for (Path parent : ClientTweaksPaths.backupRoots(game)) {
-            if (!Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)) continue;
+            if (!Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)
+                    || !parent.toRealPath().equals(game.toRealPath().resolve(game.relativize(parent)))) continue;
             try (DirectoryStream<Path> ds = Files.newDirectoryStream(parent)) {
                 for (Path p : ds) if (Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)
+                    && !Files.exists(p.resolve("rolled-back"), LinkOption.NOFOLLOW_LINKS)
                     && p.getFileName().toString().matches("\\d{8}-\\d{6}(-\\d+-\\d+)?(-v1)?")) result.add(p);
             }
         }
@@ -234,6 +276,8 @@ public final class MigrationBackup implements AutoCloseable {
     public static String restore(Path game, Path backup) throws IOException {
         if (!list(game).contains(backup)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.missing"));
         try (MigrationBackup undo = new MigrationBackup(game, "restore")) {
+            undo.begin();
+            if (!list(game).contains(backup)) throw invalid();
             if (isLegacy(backup)) return restoreLegacy(game, backup, undo);
             int restored = 0, removed = 0, kept = 0;
             for (Change c : undo.readChanges(backup)) {
@@ -255,7 +299,9 @@ public final class MigrationBackup implements AutoCloseable {
                 Change inverse = undo.changes.get(c.rel);
                 if (!inverse.before.equals(c.after) || !inverse.after.equals(c.before)) throw invalid();
             }
-            undo.commit();
+            boolean recovery = interrupted(backup);
+            undo.commit(null);
+            if (recovery) Files.createFile(backup.resolve("complete"));
             return L10n.tr("gtnhclienttweaks.migration.backup.restored", restored, removed, kept);
         }
     }
@@ -295,7 +341,7 @@ public final class MigrationBackup implements AutoCloseable {
                 }
             }
         }
-        undo.commit();
+        undo.commit(null);
         return L10n.tr("gtnhclienttweaks.migration.backup.restored", restored, removed, kept);
     }
 }
