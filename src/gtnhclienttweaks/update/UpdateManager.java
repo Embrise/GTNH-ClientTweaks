@@ -39,7 +39,8 @@ import net.minecraft.client.Minecraft;
  * download into a non-.jar .pending file, and launching UpdateApplier on exit.
  */
 public final class UpdateManager {
-    public static final String MANIFEST_URL = "https://embrise.github.io/GTNH-ClientTweaks/update.json";
+    public static final String MANIFEST_BASE_URL = "https://embrise.github.io/GTNH-ClientTweaks/update/";
+    public static final String MANIFEST_URL = manifestUrlForVersion(BuildVersion.VALUE);
     public static final String TMP_NAME = ".gtnh-clienttweaks-update.tmp";
     public static final String SIDECAR_NAME = ".gtnh-clienttweaks-pending.properties";
     private static final long MAX_DOWNLOAD_BYTES = 20L * 1024L * 1024L;
@@ -204,8 +205,15 @@ public final class UpdateManager {
         }
     }
 
+    public static String manifestUrlForVersion(String version) {
+        String track = UpdateVersion.extractTrack(version);
+        return track.isEmpty()
+            ? "https://embrise.github.io/GTNH-ClientTweaks/update.json"
+            : MANIFEST_BASE_URL + track + ".json";
+    }
+
     public static void checkAsync(final boolean manual) {
-        checkAsync(MANIFEST_URL, manual);
+        checkAsync(manifestUrlForVersion(currentVersion), manual);
     }
 
     public static void checkAsync(final String manifestUrl, final boolean manual) {

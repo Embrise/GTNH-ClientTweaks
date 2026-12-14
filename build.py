@@ -5,12 +5,14 @@ import csv, hashlib, json, os, re, subprocess, tempfile, zipfile, io
 root = Path(__file__).resolve().parent
 subprocess.run([sys.executable, str(root / "privacy_check.py"), "worktree"], check=True)
 version = json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["version"]
-if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-dev[1-9][0-9]*)?", version):
-    raise SystemExit("Expected X.Y.Z or X.Y.Z-devN in mcmod.info")
+ver_match = re.fullmatch(r"([0-9]+\.[0-9]+(?:\.[0-9]+)?)-([0-9]+\.[0-9]+\.[0-9]+)(?:-dev[1-9][0-9]*)?", version)
+if not ver_match:
+    raise SystemExit("Expected <track>-X.Y.Z or <track>-X.Y.Z-devN in mcmod.info (e.g. 2.9-0.2.0)")
+track, mod_version = ver_match.group(1), ver_match.group(2)
 
-def check_config_reviews(source, version):
+def check_config_reviews(source, version, mod_version):
     lines = source.splitlines()
-    release = tuple(map(int, version.split("-")[0].split(".")))
+    release = tuple(map(int, mod_version.split(".")))
     for i, line in enumerate(lines):
         method = re.search(r"\bstatic\s+void\s+(migrate\w*)\s*\(", line)
         if not method:
@@ -24,7 +26,7 @@ def check_config_reviews(source, version):
                 raise SystemExit(message)
             print(message, file=sys.stderr)
 
-check_config_reviews((root / "src/gtnhclienttweaks/config/ConfigStore.java").read_text(encoding="utf-8"), version)
+check_config_reviews((root / "src/gtnhclienttweaks/config/ConfigStore.java").read_text(encoding="utf-8"), version, mod_version)
 
 def check_lang_files():
     def load_lang(path):
@@ -218,6 +220,7 @@ else:
 
 update_payload = {
     "schemaVersion": 1,
+    "track": track,
     "version": version,
     "releaseUrl": f"https://github.com/Embrise/GTNH-ClientTweaks/releases/tag/v{version}" if "-dev" not in version else "https://github.com/Embrise/GTNH-ClientTweaks/releases/latest",
     "downloadUrl": f"https://github.com/Embrise/GTNH-ClientTweaks/releases/download/v{version}/{out.name}",
@@ -228,15 +231,17 @@ update_payload = {
     "gtnhRange": "2.9.0–2.9.3",
     "summary": summary_text,
     "requiredMods": {
-        "TConstruct": {"min": "1.14.123", "max": "1.14.126"},
-        "angelica": {"min": "2.2.43", "max": "2.2.53"},
-        "betterquesting": {"min": "3.8.92", "max": "3.8.96"},
-        "bogosorter": {"min": "1.3.55", "max": "1.3.57"}
+        "TConstruct": {"min": "1.14.123"},
+        "angelica": {"min": "2.2.43"},
+        "betterquesting": {"min": "3.8.92"},
+        "bogosorter": {"min": "1.3.55"}
     }
 }
 update_json_text = json.dumps(update_payload, ensure_ascii=False, indent=2) + "\n"
 update_out = out.with_name(out.stem + "-update.json")
 update_out.write_bytes(update_json_text.replace("\r\n", "\n").encode("utf-8"))
 if "-dev" not in version:
-    (root / "docs/update.json").write_bytes(update_json_text.replace("\r\n", "\n").encode("utf-8"))
+    track_update = root / "docs/update" / f"{track}.json"
+    track_update.parent.mkdir(parents=True, exist_ok=True)
+    track_update.write_bytes(update_json_text.replace("\r\n", "\n").encode("utf-8"))
 print(out)

@@ -42,37 +42,69 @@ public class VerifyUpdater {
     }
 
     private static void testVersionAndCompat() throws Exception {
-        check(UpdateVersion.compareVersion("0.1.0", "0.2.0-dev1") < 0, "0.1.0 < 0.2.0-dev1");
-        check(UpdateVersion.compareVersion("0.2.0-dev1", "0.2.0-dev2") < 0, "dev1 < dev2");
-        check(UpdateVersion.compareVersion("0.2.0-dev2", "0.2.0") < 0, "dev2 < release");
-        check(UpdateVersion.compareVersion("0.2.0", "0.2.1") < 0, "0.2.0 < 0.2.1");
-        check(UpdateVersion.compareVersion("0.2.0", "0.2.0") == 0, "0.2.0 == 0.2.0");
+        check("2.9".equals(UpdateVersion.extractTrack("2.9-0.2.0")), "extractTrack 2.9 release");
+        check("2.9".equals(UpdateVersion.extractTrack("2.9-0.2.0-dev24")), "extractTrack 2.9 dev");
+        check("2.9.4".equals(UpdateVersion.extractTrack("2.9.4-0.3.0")), "extractTrack 2.9.4 escape track");
+        check("2.10".equals(UpdateVersion.extractTrack("2.10-0.2.0")), "extractTrack 2.10");
+        check("".equals(UpdateVersion.extractTrack("0.2.0")), "extractTrack legacy");
 
-        String json = "{"
-            + "\"version\":\"0.2.0\","
+        check("https://embrise.github.io/GTNH-ClientTweaks/update/2.9.json".equals(
+            UpdateManager.manifestUrlForVersion("2.9-0.2.0-dev24")), "manifestUrl 2.9");
+        check("https://embrise.github.io/GTNH-ClientTweaks/update/2.9.4.json".equals(
+            UpdateManager.manifestUrlForVersion("2.9.4-0.3.0")), "manifestUrl 2.9.4");
+        check("https://embrise.github.io/GTNH-ClientTweaks/update/2.10.json".equals(
+            UpdateManager.manifestUrlForVersion("2.10-0.2.0")), "manifestUrl 2.10");
+        check("https://embrise.github.io/GTNH-ClientTweaks/update.json".equals(
+            UpdateManager.manifestUrlForVersion("0.2.0")), "manifestUrl legacy fallback");
+
+        check(UpdateVersion.compareVersion("0.1.0", "2.9-0.2.0-dev1") < 0, "0.1.0 < 2.9-0.2.0-dev1");
+        check(UpdateVersion.compareVersion("0.2.0-dev23", "2.9-0.2.0") < 0, "0.2.0-dev23 < 2.9-0.2.0");
+        check(UpdateVersion.compareVersion("2.9-0.2.0-dev1", "2.9-0.2.0-dev24") < 0, "dev1 < dev24");
+        check(UpdateVersion.compareVersion("2.9-0.2.0-dev24", "2.9-0.2.0") < 0, "dev24 < release");
+        check(UpdateVersion.compareVersion("2.9-0.2.0", "2.9-0.2.1") < 0, "2.9-0.2.0 < 2.9-0.2.1");
+        check(UpdateVersion.compareVersion("2.9-0.2.0", "2.9-0.2.0") == 0, "2.9-0.2.0 == 2.9-0.2.0");
+
+        String minOnlyJson = "{"
+            + "\"version\":\"2.9-0.2.0\","
             + "\"downloadUrl\":\"https://example.com/a.jar\","
-            + "\"fileName\":\"GTNH-ClientTweaks-0.2.0.jar\","
+            + "\"fileName\":\"GTNH-ClientTweaks-2.9-0.2.0.jar\","
             + "\"sha256\":\"" + repeatChar('a', 64) + "\","
             + "\"requiredMods\":{"
-            + "  \"TConstruct\":{\"min\":\"1.14.123\",\"max\":\"1.14.124\"},"
-            + "  \"angelica\":{\"min\":\"2.2.43\",\"max\":\"2.2.46\"}"
+            + "  \"TConstruct\":{\"min\":\"1.14.123\"},"
+            + "  \"angelica\":{\"min\":\"2.2.43\"}"
             + "}}";
-        UpdateManifest manifest = UpdateManifest.parse(json);
+        UpdateManifest openManifest = UpdateManifest.parse(minOnlyJson);
 
         Map<String, String> ok290 = new LinkedHashMap<>();
         ok290.put("TConstruct", "1.14.123-GTNH");
         ok290.put("angelica", "2.2.43");
-        check(manifest.checkCompatibility(ok290) == null, "2.9.0 should be compatible");
+        check(openManifest.checkCompatibility(ok290) == null, "2.9.0 should be compatible");
 
-        Map<String, String> ok292 = new LinkedHashMap<>();
-        ok292.put("tconstruct", "1.14.124-GTNH");
-        ok292.put("Angelica", "2.2.46");
-        check(manifest.checkCompatibility(ok292) == null, "2.9.2 should be compatible (case-insensitive modid)");
+        Map<String, String> ok293 = new LinkedHashMap<>();
+        ok293.put("tconstruct", "1.14.126-GTNH");
+        ok293.put("Angelica", "2.2.53");
+        check(openManifest.checkCompatibility(ok293) == null, "2.9.3 should be compatible (case-insensitive modid)");
+
+        Map<String, String> untested294 = new LinkedHashMap<>();
+        untested294.put("TConstruct", "1.14.127-GTNH");
+        untested294.put("angelica", "2.2.55");
+        check(openManifest.checkCompatibility(untested294) == null, "Untested 2.9.4 should not be hard-blocked when max is omitted");
 
         Map<String, String> old284 = new LinkedHashMap<>();
         old284.put("TConstruct", "1.13.57-GTNH");
         old284.put("angelica", "2.2.43");
-        check(manifest.checkCompatibility(old284) != null, "2.8.4 must be flagged incompatible");
+        check(openManifest.checkCompatibility(old284) != null, "2.8.4 must be flagged incompatible");
+
+        String cappedJson = "{"
+            + "\"version\":\"2.9-0.2.1\","
+            + "\"downloadUrl\":\"https://example.com/a.jar\","
+            + "\"fileName\":\"GTNH-ClientTweaks-2.9-0.2.1.jar\","
+            + "\"sha256\":\"" + repeatChar('a', 64) + "\","
+            + "\"requiredMods\":{"
+            + "  \"TConstruct\":{\"min\":\"1.14.123\",\"max\":\"1.14.126\"}"
+            + "}}";
+        UpdateManifest cappedManifest = UpdateManifest.parse(cappedJson);
+        check(cappedManifest.checkCompatibility(untested294) != null, "Explicit max must block when a track is capped");
     }
 
     private static void testCheck404AndEndToEndDownload() throws Exception {
@@ -80,17 +112,17 @@ public class VerifyUpdater {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         try {
             final int port = server.getAddress().getPort();
-            final byte[] newJarBytes = buildDummyModJar("gtnhclienttweaks", "0.2.0");
+            final byte[] newJarBytes = buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0");
             final String newSha = sha256(newJarBytes);
 
             final String manifestJson = "{"
-                + "\"version\":\"0.2.0\","
+                + "\"version\":\"2.9-0.2.0\","
                 + "\"releaseUrl\":\"http://127.0.0.1:" + port + "/release\","
                 + "\"downloadUrl\":\"http://127.0.0.1:" + port + "/redirect\","
-                + "\"fileName\":\"GTNH-ClientTweaks-0.2.0.jar\","
+                + "\"fileName\":\"GTNH-ClientTweaks-2.9-0.2.0.jar\","
                 + "\"sha256\":\"" + newSha + "\","
                 + "\"size\":" + newJarBytes.length + ","
-                + "\"gtnhRange\":\"2.9.0–2.9.2\","
+                + "\"gtnhRange\":\"2.9.0–2.9.3\","
                 + "\"summary\":\"新增数据迁移\""
                 + "}";
 
@@ -98,31 +130,31 @@ public class VerifyUpdater {
                 exchange.sendResponseHeaders(404, -1);
                 exchange.close();
             });
-            server.createContext("/update.json", sendBytesHandler(200, manifestJson.getBytes(StandardCharsets.UTF_8)));
+            server.createContext("/update/2.9.json", sendBytesHandler(200, manifestJson.getBytes(StandardCharsets.UTF_8)));
             server.createContext("/redirect", exchange -> {
-                exchange.getResponseHeaders().add("Location", "http://127.0.0.1:" + port + "/jar/GTNH-ClientTweaks-0.2.0.jar");
+                exchange.getResponseHeaders().add("Location", "http://127.0.0.1:" + port + "/jar/GTNH-ClientTweaks-2.9-0.2.0.jar");
                 exchange.sendResponseHeaders(302, -1);
                 exchange.close();
             });
-            server.createContext("/jar/GTNH-ClientTweaks-0.2.0.jar", sendBytesHandler(200, newJarBytes));
+            server.createContext("/jar/GTNH-ClientTweaks-2.9-0.2.0.jar", sendBytesHandler(200, newJarBytes));
             server.start();
 
             Path modsDir = tmp.resolve("mods");
             Files.createDirectories(modsDir);
-            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-0.2.0-dev3.jar");
-            Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "0.2.0-dev3"));
+            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0-dev3.jar");
+            Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-dev3"));
 
-            UpdateManager.initializeOnStartup(modsDir, oldJar, "0.2.0-dev3", null);
-            UpdateManager.checkSync("http://127.0.0.1:" + port + "/missing.json", "0.2.0-dev3", null, false);
+            UpdateManager.initializeOnStartup(modsDir, oldJar, "2.9-0.2.0-dev3", null);
+            UpdateManager.checkSync("http://127.0.0.1:" + port + "/missing.json", "2.9-0.2.0-dev3", null, false);
             check(UpdateManager.getState() == UpdateManager.State.NO_MANIFEST, "Expected NO_MANIFEST on 404");
             check("".equals(UpdateManager.getStatusDetail()), "Auto 404 check must stay silent");
 
-            UpdateManager.checkSync("http://127.0.0.1:" + port + "/update.json", "0.2.0-dev3", null, true);
+            UpdateManager.checkSync("http://127.0.0.1:" + port + "/update/2.9.json", "2.9-0.2.0-dev3", null, true);
             check(UpdateManager.getState() == UpdateManager.State.UPDATE_AVAILABLE, "Expected UPDATE_AVAILABLE");
 
             UpdateManager.downloadSync(UpdateManager.getLatestManifest(), modsDir, oldJar);
             check(UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY, "Expected READY_TO_APPLY after download");
-            check(Files.isRegularFile(modsDir.resolve("GTNH-ClientTweaks-0.2.0.jar.pending")), "Pending jar missing");
+            check(Files.isRegularFile(modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0.jar.pending")), "Pending jar missing");
             check(Files.isRegularFile(modsDir.resolve(UpdateManager.SIDECAR_NAME)), "Sidecar missing");
             check(!Files.exists(modsDir.resolve(UpdateManager.TMP_NAME)), "Temp download file must be gone");
         } finally {
@@ -136,7 +168,7 @@ public class VerifyUpdater {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         try {
             final int port = server.getAddress().getPort();
-            final byte[] evilJar = buildDummyModJar("evilmod", "0.2.0");
+            final byte[] evilJar = buildDummyModJar("evilmod", "2.9-0.2.0");
             final String evilSha = sha256(evilJar);
 
             server.createContext("/evil.jar", sendBytesHandler(200, evilJar));
@@ -144,10 +176,10 @@ public class VerifyUpdater {
 
             Path modsDir = tmp.resolve("mods");
             Files.createDirectories(modsDir);
-            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-0.2.0-dev3.jar");
-            Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "0.2.0-dev3"));
+            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0-dev3.jar");
+            Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-dev3"));
 
-            String badShaJson = "{\"version\":\"0.2.0\",\"downloadUrl\":\"http://127.0.0.1:" + port + "/evil.jar\",\"fileName\":\"GTNH-ClientTweaks-0.2.0.jar\",\"sha256\":\"" + repeatChar('f', 64) + "\"}";
+            String badShaJson = "{\"version\":\"2.9-0.2.0\",\"downloadUrl\":\"http://127.0.0.1:" + port + "/evil.jar\",\"fileName\":\"GTNH-ClientTweaks-2.9-0.2.0.jar\",\"sha256\":\"" + repeatChar('f', 64) + "\"}";
             boolean rejectedSha = false;
             try {
                 UpdateManager.downloadSync(UpdateManifest.parse(badShaJson), modsDir, oldJar);
@@ -157,7 +189,7 @@ public class VerifyUpdater {
             check(rejectedSha, "Wrong SHA-256 must fail");
             check(!Files.exists(modsDir.resolve(UpdateManager.TMP_NAME)), "Tmp file must be deleted on SHA failure");
 
-            String wrongModJson = "{\"version\":\"0.2.0\",\"downloadUrl\":\"http://127.0.0.1:" + port + "/evil.jar\",\"fileName\":\"GTNH-ClientTweaks-0.2.0.jar\",\"sha256\":\"" + evilSha + "\"}";
+            String wrongModJson = "{\"version\":\"2.9-0.2.0\",\"downloadUrl\":\"http://127.0.0.1:" + port + "/evil.jar\",\"fileName\":\"GTNH-ClientTweaks-2.9-0.2.0.jar\",\"sha256\":\"" + evilSha + "\"}";
             boolean rejectedModid = false;
             try {
                 UpdateManager.downloadSync(UpdateManifest.parse(wrongModJson), modsDir, oldJar);
@@ -165,7 +197,7 @@ public class VerifyUpdater {
                 rejectedModid = true;
             }
             check(rejectedModid, "Foreign modid JAR must fail verification");
-            check(!Files.exists(modsDir.resolve("GTNH-ClientTweaks-0.2.0.jar.pending")), "Pending jar must not be created for invalid modid");
+            check(!Files.exists(modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0.jar.pending")), "Pending jar must not be created for invalid modid");
         } finally {
             server.stop(0);
             deleteTree(tmp);
@@ -177,26 +209,26 @@ public class VerifyUpdater {
         try {
             Path modsDir = tmp.resolve("mods");
             Files.createDirectories(modsDir);
-            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-0.2.0-dev3.jar");
-            Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "0.2.0-dev3"));
-            byte[] validNew = buildDummyModJar("gtnhclienttweaks", "0.2.0");
+            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0-dev3.jar");
+            Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-dev3"));
+            byte[] validNew = buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0");
             String newSha = sha256(validNew);
 
             Path staleTmp = modsDir.resolve(UpdateManager.TMP_NAME);
             Path staleOld = modsDir.resolve("GTNH-ClientTweaks-0.1.0.jar.old");
-            Path pending = modsDir.resolve("GTNH-ClientTweaks-0.2.0.jar.pending");
+            Path pending = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0.jar.pending");
             Path sidecar = modsDir.resolve(UpdateManager.SIDECAR_NAME);
             Files.write(staleTmp, new byte[]{1, 2, 3});
             Files.write(staleOld, new byte[]{4, 5, 6});
             Files.write(pending, validNew);
-            Files.write(sidecar, ("version=0.2.0\nfileName=GTNH-ClientTweaks-0.2.0.jar\nsha256=" + newSha + "\n").getBytes(StandardCharsets.UTF_8));
+            Files.write(sidecar, ("version=2.9-0.2.0\nfileName=GTNH-ClientTweaks-2.9-0.2.0.jar\nsha256=" + newSha + "\n").getBytes(StandardCharsets.UTF_8));
 
-            UpdateManager.initializeOnStartup(modsDir, oldJar, "0.2.0-dev3", null);
+            UpdateManager.initializeOnStartup(modsDir, oldJar, "2.9-0.2.0-dev3", null);
             check(!Files.exists(staleTmp), "Stale .tmp must be cleaned on startup");
             check(!Files.exists(staleOld), "Stale .old must be cleaned on startup");
             check(UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY, "Valid pending update must resume to READY_TO_APPLY");
 
-            UpdateManager.initializeOnStartup(modsDir, modsDir.resolve("GTNH-ClientTweaks-0.2.0.jar"), "0.2.0", null);
+            UpdateManager.initializeOnStartup(modsDir, modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0.jar"), "2.9-0.2.0", null);
             check(UpdateManager.getState() == UpdateManager.State.IDLE, "Already upgraded version must return to IDLE");
             check(!Files.exists(pending) && !Files.exists(sidecar), "Obsolete pending files must be cleaned");
         } finally {
@@ -260,12 +292,12 @@ public class VerifyUpdater {
 
             Path modsDir = tmp.resolve("mods");
             Files.createDirectories(modsDir);
-            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-0.2.0-dev2.jar");
-            Path pendingJar = modsDir.resolve("GTNH-ClientTweaks-0.2.0.jar.pending");
-            Path newJar = modsDir.resolve("GTNH-ClientTweaks-0.2.0.jar");
+            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0-dev2.jar");
+            Path pendingJar = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0.jar.pending");
+            Path newJar = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0.jar");
             Path sidecar = modsDir.resolve(UpdateManager.SIDECAR_NAME);
-            byte[] newBytes = buildDummyModJar("gtnhclienttweaks", "0.2.0");
-            Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "0.2.0-dev2"));
+            byte[] newBytes = buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0");
+            Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-dev2"));
             Files.write(pendingJar, newBytes);
             Files.write(sidecar, new byte[]{1, 2});
 
@@ -298,16 +330,16 @@ public class VerifyUpdater {
         final CountDownLatch releaseDl = new CountDownLatch(1);
         try {
             final int port = server.getAddress().getPort();
-            final byte[] newJarBytes = buildDummyModJar("gtnhclienttweaks", "0.2.0");
+            final byte[] newJarBytes = buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0");
             final String newSha = sha256(newJarBytes);
             final AtomicInteger checkHits = new AtomicInteger();
             final AtomicInteger dlHits = new AtomicInteger();
 
             final String manifestJson = "{"
-                + "\"version\":\"0.2.0\","
+                + "\"version\":\"2.9-0.2.0\","
                 + "\"releaseUrl\":\"http://127.0.0.1:" + port + "/release\","
                 + "\"downloadUrl\":\"http://127.0.0.1:" + port + "/slow.jar\","
-                + "\"fileName\":\"GTNH-ClientTweaks-0.2.0.jar\","
+                + "\"fileName\":\"GTNH-ClientTweaks-2.9-0.2.0.jar\","
                 + "\"sha256\":\"" + newSha + "\","
                 + "\"size\":" + newJarBytes.length
                 + "}";
@@ -343,10 +375,10 @@ public class VerifyUpdater {
 
             Path modsDir = tmp.resolve("mods");
             Files.createDirectories(modsDir);
-            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-0.2.0-dev3.jar");
-            Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "0.2.0-dev3"));
+            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0-dev3.jar");
+            Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-dev3"));
 
-            UpdateManager.initializeOnStartup(modsDir, oldJar, "0.2.0-dev3", null);
+            UpdateManager.initializeOnStartup(modsDir, oldJar, "2.9-0.2.0-dev3", null);
             String url = "http://127.0.0.1:" + port + "/slow.json";
             UpdateManager.checkAsync(url, true);
             UpdateManager.checkAsync(url, true);
@@ -363,7 +395,7 @@ public class VerifyUpdater {
             releaseDl.countDown();
             waitForState(UpdateManager.State.READY_TO_APPLY, 5000L);
             check(dlHits.get() == 1, "Concurrent downloadAsync calls must trigger only 1 request, got " + dlHits.get());
-            check(Files.isRegularFile(modsDir.resolve("GTNH-ClientTweaks-0.2.0.jar.pending")), "Pending jar missing after async download");
+            check(Files.isRegularFile(modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0.jar.pending")), "Pending jar missing after async download");
         } finally {
             releaseCheck.countDown();
             releaseDl.countDown();

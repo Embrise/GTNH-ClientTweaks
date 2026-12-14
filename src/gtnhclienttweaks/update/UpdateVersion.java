@@ -24,11 +24,21 @@ import java.util.zip.ZipFile;
  * Pure stateless version comparison, checksum, URL/filename validation, and JAR inspection helpers.
  */
 public final class UpdateVersion {
-    private static final Pattern VERSION_PATTERN = Pattern.compile("^(\\d+)\\.(\\d+)\\.(\\d+)(?:-dev(\\d+))?$");
+    private static final Pattern VERSION_PATTERN = Pattern.compile(
+        "^(?:(\\d+\\.\\d+(?:\\.\\d+)?)-)?(\\d+)\\.(\\d+)\\.(\\d+)(?:-dev(\\d+))?$"
+    );
     private static final Pattern SAFE_FILE_PATTERN = Pattern.compile("^GTNH-ClientTweaks-[A-Za-z0-9._-]+\\.jar$");
     private static final Pattern SHA256_PATTERN = Pattern.compile("^[0-9a-fA-F]{64}$");
 
     private UpdateVersion() {}
+
+    public static String extractTrack(String raw) {
+        if (raw == null) return "";
+        Matcher m = VERSION_PATTERN.matcher(raw.trim());
+        if (!m.matches()) return "";
+        String track = m.group(1);
+        return track != null ? track : "";
+    }
 
     public static int compareVersion(String a, String b) {
         int[] pa = parseSemVer(a);
@@ -46,10 +56,10 @@ public final class UpdateVersion {
         if (raw == null) return null;
         Matcher m = VERSION_PATTERN.matcher(raw.trim());
         if (!m.matches()) return null;
-        int major = Integer.parseInt(m.group(1));
-        int minor = Integer.parseInt(m.group(2));
-        int patch = Integer.parseInt(m.group(3));
-        int dev = m.group(4) != null ? Integer.parseInt(m.group(4)) : Integer.MAX_VALUE;
+        int major = Integer.parseInt(m.group(2));
+        int minor = Integer.parseInt(m.group(3));
+        int patch = Integer.parseInt(m.group(4));
+        int dev = m.group(5) != null ? Integer.parseInt(m.group(5)) : Integer.MAX_VALUE;
         return new int[]{major, minor, patch, dev};
     }
 
