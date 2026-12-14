@@ -4,7 +4,7 @@
 
 当前正式版 **0.1.0**。面向 GT New Horizons 的非官方客户端辅助模组，提供 3.5× 界面缩放与渲染修正、合成站储物布局重构，以及（开发版中的）零绑定数据迁移、备份恢复与游戏内检查更新。
 
-> 本项目与 GTNH 团队、Mojang 和 Microsoft 无隶属关系。在线预览跟随 `main` 分支，可能包含尚未正式发布的功能。
+> 本项目与 GTNH 团队、Mojang 和 Microsoft 无隶属关系。在线预览由 `gh-pages` 分支托管，可能包含尚未正式发布的功能。
 
 ## 适用范围与安装
 
@@ -138,7 +138,7 @@ src/gtnhclienttweaks/
 python build.py
 ```
 
-构建产物输出在 `build/` 目录（已被 Git 忽略），[`docs/index.html`](docs/index.html) 随源码提交由 GitHub Pages 发布，正式版构建同步更新 `docs/update/<兼容线>/v<N>.json`。
+构建产物输出在 `build/` 目录（已被 Git 忽略），GitHub Pages 所需的 `index.html` 与正式版 `update/<兼容线>/v<N>.json` 暂存于 `build/pages/`，正式发布时统一推送到独立的 `gh-pages` 分支托管。
 
 > 完整的 Git 及时提交与 Conventional Commits 规范、`-devN` 与正式版发布清单、`ConfigStore` 与迁移设计规范、实机验收及本地实例安装策略，请参阅 **[CONTRIBUTING.md](CONTRIBUTING.md)** 与 **[AGENTS.md](AGENTS.md)**。
 
