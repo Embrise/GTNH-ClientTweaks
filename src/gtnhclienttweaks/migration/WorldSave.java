@@ -2,6 +2,9 @@ package gtnhclienttweaks.migration;
 
 import gtnhclienttweaks.codec.NbtIo;
 import java.io.*;
+import java.nio.file.*;
+import java.nio.file.attribute.FileTime;
+import gtnhclienttweaks.L10n;
 import java.util.*;
 
 /** World identity comes from native metadata. Never resolve a display name as a path. */
@@ -50,6 +53,43 @@ final class WorldSave {
         }
     }
 
+    void verify(DataSource src) throws IOException {
+        WorldSave now = new WorldSave(src, folder);
+        if (!now.stamps.equals(stamps) || !now.id.equals(id) || !now.label.equals(label) || now.played != played)
+            throw new IOException(L10n.tr("gtnhclienttweaks.migration.world.changed", folder));
+    }
+
+    List<String> payload() {
+        List<String> files = new ArrayList<>();
+        for (String path : stamps.keySet()) {
+            if (!path.equalsIgnoreCase(root + "/session.lock")) files.add(path);
+        }
+        return files;
+    }
+
+    int stage(DataSource src, MigrationBackup backup, MigrationItem.ProgressListener progress) throws IOException {
+        verify(src);
+        List<String> files = payload();
+        Path dest = backup.newTree(root);
+        byte[] buffer = new byte[65536];
+        int n = 0;
+        for (String file : files) {
+            if (progress != null && n % 32 == 0)
+                progress.onProgress(L10n.tr("gtnhclienttweaks.migration.world.copy", folder, n + 1, files.size()));
+            Path target = dest.resolve(file.substring(root.length() + 1)).normalize();
+            if (!target.startsWith(dest)) throw DataSource.ZipDataSource.invalid();
+            Files.createDirectories(target.getParent());
+            try (OutputStream out = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW)) {
+                src.transfer(file, out, buffer);
+            }
+            long modified = src.lastModified(file);
+            if (modified > 0) Files.setLastModifiedTime(target, FileTime.fromMillis(modified));
+            n++;
+        }
+        verify(src);
+        return n;
+    }
+
     static void scan(DataSource src, String folder, List<MigrationItem> items, Set<String> vpIds) {
         try {
             WorldSave save = new WorldSave(src, folder);
@@ -58,9 +98,7 @@ final class WorldSave {
                 null, save.label, false);
             item.world = save;
             item.worldId = save.id;
-            for (String path : save.stamps.keySet()) {
-                if (!path.equalsIgnoreCase(save.root + "/session.lock")) item.files.add(path);
-            }
+            item.files.addAll(save.payload());
             items.add(item);
         } catch (IOException | IllegalArgumentException ignored) {
             // A damaged save must never become a partial copy or hide other valid saves.

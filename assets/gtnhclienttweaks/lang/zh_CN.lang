@@ -377,3 +377,6 @@ gtnhclienttweaks.migration.backup.busy=另一个迁移操作正在进行，请�
 gtnhclienttweaks.migration.backup.recovery=回滚未完成，请在「恢复备份」中检查中断记录
 gtnhclienttweaks.migration.backup.rolledBack=写入失败，已撤销本次更改。%s
 gtnhclienttweaks.migration.backup.applying=正在写入文件 %d/%d
+gtnhclienttweaks.migration.world.changed=存档 %s 已变化，请关闭源游戏并重新扫描。
+gtnhclienttweaks.migration.world.copy=正在复制 %s（%s/%s）
+gtnhclienttweaks.migration.world.conflict=目标已存在，未覆盖 %s。

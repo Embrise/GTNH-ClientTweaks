@@ -310,6 +310,9 @@ public final class MigrationEngine {
                 continue;
             }
             switch (item.category) {
+                case WORLD:
+                    filesWritten += item.world.stage(src, backup, progress);
+                    break;
                 case VP_CLIENT: {
                     Path dstDir = targetRoot.resolve(item.sourceRelDir);
                     for (String file : item.files) {
@@ -522,7 +525,10 @@ public final class MigrationEngine {
                 m.put("summary", item.detailSummary);
                 manifestItems.add(m);
 
-                relFiles.addAll(item.files);
+                if (item.world != null) {
+                    item.world.verify(src);
+                    relFiles.addAll(item.world.payload());
+                } else relFiles.addAll(item.files);
                 if (item.category.personal()) personal.addAll(item.files);
             }
 
@@ -567,6 +573,7 @@ public final class MigrationEngine {
             try (DataSource.ZipDataSource validated = new DataSource.ZipDataSource(tmpZip)) {
                 validated.verifyContents();
             }
+            for (MigrationItem item : items) if (item.selected && item.world != null) item.world.verify(src);
             if (overwrite) Files.move(tmpZip, zipTarget, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             else Files.move(tmpZip, zipTarget);
             return new MigrationItem.Report(

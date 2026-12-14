@@ -377,3 +377,6 @@ gtnhclienttweaks.migration.backup.busy=Another migration is running. Try again l
 gtnhclienttweaks.migration.backup.recovery=Rollback incomplete. Check interrupted entries in Restore Backup.
 gtnhclienttweaks.migration.backup.rolledBack=Write failed. Changes rolled back. %s
 gtnhclienttweaks.migration.backup.applying=Applying files %d/%d
+gtnhclienttweaks.migration.world.changed=Save %s changed. Close the source game and scan again.
+gtnhclienttweaks.migration.world.copy=Copying %s (%s/%s)
+gtnhclienttweaks.migration.world.conflict=Destination exists. Kept %s.

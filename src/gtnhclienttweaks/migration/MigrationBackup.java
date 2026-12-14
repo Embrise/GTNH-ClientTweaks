@@ -20,6 +20,8 @@ public final class MigrationBackup implements AutoCloseable {
     private final Path root;
     private final String operation;
     private final Map<Path, Change> changes = new LinkedHashMap<>();
+    // A copied world is a new, independent save. File-level restore must never prune it.
+    private final Map<Path, Path> trees = new LinkedHashMap<>();
     private MigrationWork session;
     private Path work;
     Path dir;
@@ -93,6 +95,36 @@ public final class MigrationBackup implements AutoCloseable {
         Files.createDirectory(work.resolve("backup"));
     }
 
+    boolean taken(String name) {
+        Path target = root.resolve(name);
+        return trees.containsKey(target) || !Files.notExists(target, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    Path newTree(String name) throws IOException {
+        begin();
+        Path target = root.resolve(name);
+        relative(target);
+        if (taken(name)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.world.conflict", name));
+        Path staging = Files.createTempDirectory(work, "tree-");
+        trees.put(target, staging);
+        return staging;
+    }
+
+    private void publishTrees() throws IOException {
+        for (Path target : trees.keySet()) {
+            relative(target);
+            Files.createDirectories(target.getParent());
+            if (!Files.notExists(target, LinkOption.NOFOLLOW_LINKS)
+                    || !target.getParent().toRealPath().equals(root.toRealPath().resolve(root.relativize(target.getParent()))))
+                throw invalid();
+        }
+        for (Map.Entry<Path, Path> entry : trees.entrySet()) {
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+            if (!Files.notExists(entry.getKey(), LinkOption.NOFOLLOW_LINKS)) throw invalid();
+            Files.move(entry.getValue(), entry.getKey(), StandardCopyOption.ATOMIC_MOVE);
+        }
+    }
+
     boolean reserved(Path file) { return changes.containsKey(root.relativize(file)); }
 
     Path staged(Path file) throws IOException {
@@ -143,7 +175,10 @@ public final class MigrationBackup implements AutoCloseable {
     }
 
     void commit(MigrationItem.ProgressListener progress) throws IOException {
-        if (changes.isEmpty()) return;
+        if (changes.isEmpty()) {
+            publishTrees();
+            return;
+        }
         Path folder = work.resolve("backup");
         saveManifest(folder);
         Path parent = ClientTweaksPaths.backups(root);
@@ -169,6 +204,7 @@ public final class MigrationBackup implements AutoCloseable {
                 }
                 applied.add(c);
             }
+            publishTrees();
             Files.createFile(dir.resolve("complete"));
         } catch (IOException | RuntimeException failure) {
             boolean interrupted = Thread.interrupted();

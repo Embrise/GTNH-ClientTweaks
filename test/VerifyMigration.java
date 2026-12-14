@@ -35,6 +35,7 @@ public class VerifyMigration {
 
     public static void main(String[] args) throws Exception {
         testWorldScan();
+        testWorldCopy();
         testCompleteTree();
         testNbtRoundTrip();
         testMiniJsonRoundTrip();
@@ -74,6 +75,32 @@ public class VerifyMigration {
             Files.createDirectories(world.resolve("data"));
             Files.write(world.resolve("data/visualprospecting.dat"), NbtIo.writeCompressed(vp));
         }
+    }
+
+    private static void testWorldCopy() throws Exception {
+        Path root = Files.createTempDirectory("world-copy");
+        Path src = root.resolve("source"), zip = root.resolve("out.zip");
+        try {
+            makeWorld(src, "A", "");
+            makeWorld(src, "B", "");
+            byte[] bytes = new byte[1024 * 1024 + 1];
+            bytes[bytes.length - 1] = 42;
+            Files.write(src.resolve("saves/A/payload.bin"), bytes);
+            for (Path input : Arrays.asList(src, zip)) {
+                Path target = root.resolve(input.equals(src) ? "direct" : "unpacked");
+                try (DataSource ds = DataSource.open(input)) {
+                    List<MigrationItem> list = MigrationEngine.scanSource(ds, target, "");
+                    for (MigrationItem it : list) it.choose(true);
+                    if (input.equals(src)) MigrationEngine.executeExport(src, list, zip, "source", null);
+                    else check(!ds.exists("saves/A/session.lock"), "No packaged lock");
+                    MigrationEngine.executeImport(ds, list, target, "", null);
+                    check(Arrays.equals(bytes, Files.readAllBytes(target.resolve("saves/A/payload.bin"))), "Streamed file");
+                    check(get(target, "saves/B/DIM1/region/a.mca").equals("test chunk")
+                        && !Files.exists(target.resolve("saves/B/session.lock")), "Multiple complete worlds");
+                }
+            }
+            check(get(src, "saves/A/session.lock").equals("old lock"), "Source preserved");
+        } finally { deleteTree(root); }
     }
 
     private static void testWorldScan() throws Exception {
