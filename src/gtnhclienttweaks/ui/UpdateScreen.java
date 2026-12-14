@@ -126,7 +126,7 @@ public final class UpdateScreen extends GuiScreen {
                         return;
                     }
                     if (!UpdateManager.applyAndShutdownMinecraft()) {
-                        localFeedback = "启动替换进程失败，请手动下载更新";
+                        localFeedback = "启动更新程序失败，请前往发布页手动下载";
                     }
                 } else if (UpdateManager.getState() == UpdateManager.State.UPDATE_AVAILABLE) {
                     UpdateManager.downloadAsync();
@@ -145,10 +145,10 @@ public final class UpdateScreen extends GuiScreen {
                     ConfigStore.setCheckUpdates(p, !autoCheck);
                     ConfigStore.write(p);
                     autoCheck = !autoCheck;
-                    localFeedback = autoCheck ? "已开启启动时自动检查正式版更新" : "已关闭启动时自动检查更新";
+                    localFeedback = autoCheck ? "已开启启动时检查更新" : "已关闭启动时检查更新";
                     syncButtonState();
                 } catch (IOException | IllegalArgumentException ex) {
-                    localFeedback = "未保存，请检查配置文件权限";
+                    localFeedback = "保存失败，请检查配置文件权限";
                 }
                 break;
         }
@@ -157,7 +157,7 @@ public final class UpdateScreen extends GuiScreen {
     private void openReleasePage(String url) {
         String target = (url == null || (!url.startsWith("https://") && !url.startsWith("http://")))
             ? UpdateManifest.FALLBACK_RELEASE_URL : url;
-        localFeedback = DesktopActions.openUrl(target) ? "已在浏览器中打开发布页" : "发布页地址: " + target;
+        localFeedback = DesktopActions.openUrl(target) ? "已在浏览器中打开发布页" : "发布页：" + target;
     }
 
     protected void func_73869_a(char key, int code) {
@@ -169,7 +169,7 @@ public final class UpdateScreen extends GuiScreen {
         syncButtonState();
 
         UiChrome.drawHeader(field_146289_q, left, top, right, "检查更新",
-            "当前版本 v" + BuildVersion.VALUE + "  ·  仅自动检查正式版");
+            "当前版本 v" + BuildVersion.VALUE);
 
         int boxLeft = left + 12;
         int boxRight = right - 12;
@@ -190,7 +190,7 @@ public final class UpdateScreen extends GuiScreen {
         String targetVer = UpdateManager.getEffectiveTargetVersion();
         if (!targetVer.isEmpty()) {
             String range = (m != null && !m.gtnhRange.isEmpty()) ? ("  (适用 GTNH " + m.gtnhRange + ")") : "";
-            UiChrome.drawTrimmed(field_146289_q, "目标版本: v" + targetVer + range, textX, y, innerW, UiChrome.TEXT_SUB);
+            UiChrome.drawTrimmed(field_146289_q, "目标版本：v" + targetVer + range, textX, y, innerW, UiChrome.TEXT_SUB);
             y += 13;
         }
 
@@ -208,13 +208,13 @@ public final class UpdateScreen extends GuiScreen {
             UiChrome.drawTrimmed(field_146289_q, prog, textX, y + 13, innerW, UiChrome.ACCENT_GOLD);
             y += 26;
         } else if (st == UpdateManager.State.READY_TO_APPLY) {
-            UiChrome.drawTrimmed(field_146289_q, "正常退出游戏也会自动替换，无需重复下载", textX, y, innerW, UiChrome.ACCENT_GREEN);
+            UiChrome.drawTrimmed(field_146289_q, "退出游戏后会自动完成更新", textX, y, innerW, UiChrome.ACCENT_GREEN);
             y += 13;
         }
 
         String summary = (m != null && !m.summary.isEmpty()) ? m.summary : "";
         if (!summary.isEmpty() && y + 16 < boxBottom) {
-            UiChrome.drawTrimmed(field_146289_q, "更新内容:", textX, y + 2, innerW, UiChrome.TEXT_PRIMARY);
+            UiChrome.drawTrimmed(field_146289_q, "更新内容：", textX, y + 2, innerW, UiChrome.TEXT_PRIMARY);
             y += 14;
             for (String line : wrapText(field_146289_q, summary, innerW)) {
                 if (y + 12 > boxBottom - 16) break;
@@ -235,15 +235,15 @@ public final class UpdateScreen extends GuiScreen {
 
     private static String stateLabel(UpdateManager.State st) {
         switch (st) {
-            case CHECKING: return "状态: 正在从 GitHub Pages 检查更新...";
-            case UP_TO_DATE: return "状态: 已是最新版本";
-            case NO_MANIFEST: return "状态: 线上尚未发布正式更新清单";
-            case UPDATE_AVAILABLE: return "状态: 发现兼容的新版本";
-            case INCOMPATIBLE_UPDATE: return "状态: 发现新版本，但与当前整合包不兼容";
-            case DOWNLOADING: return "状态: 正在下载并校验 SHA-256...";
-            case READY_TO_APPLY: return "状态: 新版本已准备就绪";
-            case ERROR: return "状态: 检查或下载失败";
-            default: return "状态: 待检查";
+            case CHECKING: return "状态：正在检查更新...";
+            case UP_TO_DATE: return "状态：已是最新版本";
+            case NO_MANIFEST: return "状态：暂未发布更新信息";
+            case UPDATE_AVAILABLE: return "状态：发现兼容的新版本";
+            case INCOMPATIBLE_UPDATE: return "状态：发现新版本，但与当前整合包不兼容";
+            case DOWNLOADING: return "状态：正在下载并校验文件...";
+            case READY_TO_APPLY: return "状态：新版本已准备就绪";
+            case ERROR: return "状态：检查或下载失败";
+            default: return "状态：待检查";
         }
     }
 

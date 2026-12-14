@@ -141,7 +141,7 @@ public final class DataMergers {
         int dstVer = dstRoot.getInt("version", 2);
         if (srcVer > 3 || dstVer > 3) {
             return new MergeResult(dstRaw, false, 0, 0,
-                "Unsupported VisualProspecting format version (" + Math.max(srcVer, dstVer) + "), skipped");
+                "不支持的 VisualProspecting 数据版本 (" + Math.max(srcVer, dstVer) + ")，已跳过");
         }
 
         int dimId = dstRoot.hasKey("dim") ? dstRoot.getInt("dim", 0) : srcRoot.getInt("dim", 0);
@@ -468,7 +468,7 @@ public final class DataMergers {
         }
         List<Object> dstList = parseJsonArraySafe(dstBytes);
         if (dstList == null) {
-            return new MergeResult(dstBytes, false, 0, 0, "Invalid target TCNodeTracker nodes.json, skipped");
+            return new MergeResult(dstBytes, false, 0, 0, "目标灵气节点文件格式异常，已跳过");
         }
 
         Set<String> seen = new HashSet<>();

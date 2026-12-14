@@ -73,7 +73,7 @@ public final class SettingsScreen extends GuiScreen {
                 error = "";
                 func_73866_w_();
             } catch (IOException | IllegalArgumentException ex) {
-                error = "未保存，请检查配置文件权限";
+                error = "保存失败，请检查配置文件权限";
             }
         }
     }
@@ -88,7 +88,9 @@ public final class SettingsScreen extends GuiScreen {
         line("重新打开合成站后生效", 62, UiChrome.TEXT_SUB);
         line("界面缩放可在「视频设置」中调至 3.5 倍", 77, UiChrome.TEXT_SUB);
         if (!error.isEmpty()) line(error, 117, UiChrome.ACCENT_RED);
-        else if (field_146297_k.field_71441_e != null) line("应用更新需先退出当前世界", 117, UiChrome.ACCENT_GOLD);
+        else if (field_146297_k.field_71441_e != null && UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY) {
+            line("应用更新需先退出当前世界", 117, UiChrome.ACCENT_GOLD);
+        }
         super.func_73863_a(mx, my, dt);
     }
 

@@ -432,7 +432,7 @@ public final class MigrationEngine {
         try {
             Files.setLastModifiedTime(dst, java.nio.file.attribute.FileTime.fromMillis(modified));
         } catch (IOException | UnsupportedOperationException ex) {
-            String note = "部分探索记录已写入，但无法保留原日期";
+            String note = "部分探索记录已写入，但未能保留原始修改时间";
             if (!warnings.contains(note)) warnings.add(note);
         }
     }

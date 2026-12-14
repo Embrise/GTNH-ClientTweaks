@@ -148,8 +148,8 @@ public final class MigrationScreen extends GuiScreen {
         }
         if (field_146297_k.field_71441_e != null) {
             title = "请先退出世界或服务器";
-            hint = "数据迁移与备份只能从主菜单进入";
-            info("当前处于游戏中", "请先保存并退回主菜单后再操作");
+            hint = "迁移与备份需要在主菜单进行";
+            info("当前位于游戏中", "请先保存并退回主菜单");
             button(0, left, footerY, 76, "返回", true);
             return;
         }
@@ -172,10 +172,10 @@ public final class MigrationScreen extends GuiScreen {
                 return;
 
             case SOURCE:
-                title = task == Task.ZIP ? "第 1 步：选择 ZIP 迁移包" : "第 1 步：选择旧版本游戏";
-                hint = task == Task.ZIP ? "只导入可信来源的包；也可在下方粘贴完整 ZIP 路径" : "点击下方旧实例，或粘贴旧实例 / .minecraft 文件夹路径";
+                title = task == Task.ZIP ? "第 1 步：选择迁移包" : "第 1 步：选择旧客户端";
+                hint = task == Task.ZIP ? "点击下方迁移包，或粘贴 ZIP 文件路径" : "点击下方旧客户端，或粘贴客户端目录路径";
                 for (MigrationItem.DiscoveredSource s : sources) row(s.displayName, s.subtitle, () -> scan(s.path));
-                if (rows.isEmpty()) info("没有自动找到来源", "请在下方粘贴路径，然后点击「读取」");
+                if (rows.isEmpty()) info("未自动找到来源", "请在下方粘贴路径后点击「读取」");
                 textField(innerW - 104);
                 button(10, right - 99, panelBottom - 73, 48, "读取", true);
                 button(11, right - 48, panelBottom - 73, 48, "刷新", true);
@@ -184,10 +184,9 @@ public final class MigrationScreen extends GuiScreen {
 
             case SELECT:
                 title = exporting() ? "第 1 步：选择导出内容" : "第 2 步：选择迁移内容";
-                hint = exporting()
-                    ? "当前游戏：" + instance + "  ·  勾选方框，点击标题展开"
-                    : sourceName + "  →  " + instance + "  ·  点击标题展开，风险项默认跳过";
-                String[] labels = {"恢复推荐选择", "仅设置和书签", "清空"};
+                hint = (exporting() ? "当前客户端：" + instance : sourceName + "  →  " + instance)
+                    + "  ·  勾选方框，点击名称展开";
+                String[] labels = {"恢复推荐", "仅设置和书签", "清空"};
                 int bw = (innerW - 8) / 3;
                 for (int i = 0; i < 3; i++) {
                     button(20 + i, left + i * (bw + 4), listY, bw, labels[i], true);
@@ -198,27 +197,26 @@ public final class MigrationScreen extends GuiScreen {
                 break;
 
             case WARNING:
-                title = "确认选择风险项目";
+                title = "确认勾选此项";
                 hint = name(detail);
-                pathRows("来源", detail.sourceRelDir);
-                pathRows("可能的影响", detail.risk());
-                info("兼容性未经保证", "无法判断时，建议取消。");
-                info("仅修改本次选择", exporting() ? "确认导出后才会生成 ZIP。" : "确认导入后才会备份并写入。");
+                pathRows("位置", detail.sourceRelDir);
+                pathRows("注意事项", detail.risk());
+                info("操作提示", "如不确定可先取消，不影响其他已选内容");
                 backLabel = "取消";
-                next = "确认选择";
+                next = "确认勾选";
                 break;
 
             case REVIEW:
-                title = exporting() ? "第 2 步：确认导出 ZIP" : "第 3 步：确认导入";
+                title = exporting() ? "第 2 步：确认导出" : "第 3 步：确认导入";
                 hint = exporting()
-                    ? "打包范围如下，分享前请核对服务器地址与个人数据"
-                    : "导入前会自动备份；完成后请直接退出并重启游戏";
+                    ? "确认导出内容与保存路径"
+                    : "导入前会自动备份当前文件，完成后请重启游戏";
                 if (exporting()) {
                     button(31, left + 82, footerY, 86, editPath ? "查看完整路径" : "更改保存路径", true);
                     if (editPath) {
                         textField(innerW);
                         listEnd = panelBottom - 76;
-                        info("请在下方输入新的保存路径", "需包含完整文件名和 .zip 后缀");
+                        info("请在下方输入保存路径", "需包含完整文件名和 .zip 后缀");
                     } else {
                         pathRows("保存到", input);
                     }
@@ -226,7 +224,7 @@ public final class MigrationScreen extends GuiScreen {
                     info("来源  ·  " + sourceName, "目标  ·  " + instance);
                 }
                 for (MigrationItem item : items) if (item.selected && item.risk() != null) {
-                    pathRows("§6已确认风险 · " + name(item), item.risk());
+                    pathRows("§6已确认 · " + name(item), item.risk());
                 }
                 for (Category cat : ONLINE) {
                     List<MigrationItem> records = records(items, cat);
@@ -239,7 +237,7 @@ public final class MigrationScreen extends GuiScreen {
                     List<MigrationItem> list = records(items, cat);
                     int selected = count(list);
                     if (selected > 0) info(cat.tag + "  ·  已选 " + selected + "/" + list.size(),
-                        exporting() ? "仅打包选中的文件和目录" : "仅补充缺失文件，跳过同名文件");
+                        exporting() ? "打包所选文件和目录" : "仅补充缺失文件，不覆盖已有文件");
                 }
                 for (MigrationItem item : items) if (item.selected && item.risk() == null
                         && !online(item.category) && !item.category.extra()) {
@@ -250,27 +248,27 @@ public final class MigrationScreen extends GuiScreen {
 
             case BACKUPS:
                 title = "恢复备份";
-                hint = "按时间从新到旧排列；恢复前当前文件也会先另存备份";
+                hint = "按时间从新到旧排列，恢复前会先备份当前文件";
                 for (Path p : backups) {
                     row(stamp(p), p.getFileName().toString(), () -> { backup = p; go(Page.RESTORE); });
                 }
-                if (rows.isEmpty()) info("这里还没有备份", "执行导入并改动文件时会自动创建备份");
+                if (rows.isEmpty()) info("暂无备份", "导入并改动文件时会自动创建备份");
                 button(30, right - 96, footerY, 96, "打开备份文件夹", true);
                 break;
 
             case RESTORE:
                 title = "确认恢复备份";
                 hint = stamp(backup) + "  ·  " + instance;
-                info("还原被替换的文件", "覆盖备份后的改动，并先把当前状态另存为新备份");
-                info("撤销新增文件", "仅移除仍与当时导入一致的新增文件，保留后来改过的文件");
-                info("恢复后请重启", "建议直接退出并重启游戏，避免旧内存状态回写");
+                info("还原备份文件", "恢复当时覆盖的文件，当前文件会先另存为新备份");
+                info("清理新增文件", "移除导入时新增且未修改过的文件");
+                info("完成后请重启游戏", "让恢复后的设置和数据正确加载");
                 next = "确认恢复";
                 break;
 
             case DONE:
                 title = result;
-                hint = exporting() ? "迁移包已保存，可使用「导入迁移包（ZIP）」读取" : "请直接退出并重启游戏，让设置和数据生效";
-                for (String note : notes) pathRows("处理结果", note);
+                hint = exporting() ? "迁移包已保存，可在新客户端通过「导入迁移包」读取" : "请退出并重启游戏，让设置和数据生效";
+                for (String note : notes) pathRows("结果", note);
                 backLabel = "返回选项";
                 if (resultDir != null) {
                     button(30, right - 84 - 6 - 96, footerY, 96, "打开所在文件夹", true);
@@ -324,16 +322,16 @@ public final class MigrationScreen extends GuiScreen {
     }
 
     private String onlinePolicy(Category cat) {
-        if (cat == Category.SERVERS_DAT) return exporting() ? "仅打包勾选的服务器地址" : "只添加缺少的地址，不影响地图与矿脉";
-        if (cat == Category.JM_MP) return exporting() ? "打包所选地图与路标" : "按原目录补充地图与路标，保留历史目录";
-        return exporting() ? "打包所选矿脉与地下流体记录" : "按原玩家和世界编号合并，不更换账号";
+        if (cat == Category.SERVERS_DAT) return exporting() ? "打包所选服务器地址" : "补充缺少的服务器地址";
+        if (cat == Category.JM_MP) return exporting() ? "打包所选地图与路标" : "按原目录补充地图与路标";
+        return exporting() ? "打包所选矿脉与地下流体" : "按原目录合并矿脉与地下流体";
     }
 
     private static String policy(MigrationItem it) {
         if (it.importSummary != null) return it.importSummary;
         if (it.risk() != null) return it.risk();
-        if (it.category == Category.NEI_GLOBAL) return "保留原有分组，相同文件跳过";
-        return "保留原目录，不更改玩家和世界编号";
+        if (it.category == Category.NEI_GLOBAL) return "合并书签与收藏，保留原有分组";
+        return "按原目录合并";
     }
 
     private static String name(MigrationItem it) {
@@ -360,22 +358,22 @@ public final class MigrationScreen extends GuiScreen {
             }
         }
 
-        if (branch("个人设置与书签", "游戏选项、按键绑定、模组偏好与 NEI 全局书签", personal, 0, false)) leaves(personal, 1);
-        if (branch("多人联机数据", "服务器地址、地图与矿脉可分别选择", multiplayer, 0, false)) {
+        if (branch("个人设置与书签", "游戏选项、按键、模组设置与 NEI 书签", personal, 0, false)) leaves(personal, 1);
+        if (branch("多人联机数据", "服务器列表、地图路标与矿脉记录", multiplayer, 0, false)) {
             for (Category cat : ONLINE) {
                 List<MigrationItem> list = records(multiplayer, cat);
                 if (branch(cat.tag, onlinePolicy(cat), list, 1, false)) leaves(list, 2);
             }
         }
-        row("单人存档与数据", "暂不支持单人世界及其探索记录", UiChrome.TEXT_MUTED, null, "暂未开放", null);
-        if (branch("附加资源文件", "蓝图、截图、资源包与光影，导入时只补充缺失文件", extras, 0, false)) {
+        row("单人存档与数据", "单人世界、地图与矿脉记录", UiChrome.TEXT_MUTED, null, "暂未开放", null);
+        if (branch("附加资源文件", "蓝图、截图、资源包与光影", extras, 0, false)) {
             for (Category cat : Category.values()) if (cat.extra()) {
                 List<MigrationItem> list = records(extras, cat);
                 if (branch(cat.tag, "按文件或目录选择", list, 1, false)) leaves(list, 2);
             }
         }
-        if (branch("需手动确认的项目", "默认跳过，展开后逐项确认风险", warnings, 0, true)) leaves(warnings, 1);
-        if (items.isEmpty()) info("未找到可迁移的数据", "请检查来源路径，或先在旧游戏中保存设置");
+        if (branch("需手动确认", "存在冲突或差异，展开后按需勾选", warnings, 0, true)) leaves(warnings, 1);
+        if (items.isEmpty()) info("未找到可迁移的数据", "请检查所选路径是否正确");
     }
 
     private boolean branch(String label, String desc, List<MigrationItem> list, int depth, boolean risky) {
@@ -493,7 +491,7 @@ public final class MigrationScreen extends GuiScreen {
                 completed = () -> {
                     refresh();
                     error = (page == Page.REVIEW && !exporting() || page == Page.RESTORE
-                        ? "操作中断，请检查备份。 " : "操作失败。 ") + finalMsg;
+                        ? "操作中断，请检查备份：" : "操作失败：") + finalMsg;
                 };
             }
         }, "GTNH-Migration");
@@ -518,13 +516,13 @@ public final class MigrationScreen extends GuiScreen {
         Path game = gameDir();
         if (exporting()) { scan(game); return; }
         if (task == Task.RESTORE) {
-            worker("查找备份...", () -> {
+            worker("正在查找备份...", () -> {
                 List<Path> found = MigrationBackup.list(game);
                 return () -> { backups = found; go(Page.BACKUPS); };
             });
             return;
         }
-        worker("查找旧游戏和迁移包...", () -> {
+        worker("正在查找旧客户端和迁移包...", () -> {
             List<MigrationItem.DiscoveredSource> found = MigrationEngine.discoverSources(game);
             return () -> {
                 sources.clear();
@@ -537,12 +535,12 @@ public final class MigrationScreen extends GuiScreen {
     private void scan(Path path) {
         Path game = gameDir();
         String uuid = playerUuid();
-        worker("正在读取个人设置、服务器和探索记录...", () -> {
+        worker("正在读取设置与联机数据...", () -> {
             Path actual = DataSource.resolveSourcePath(path);
-            if (!Files.exists(actual)) throw new IOException("找不到该路径，请检查文件或文件夹");
-            if (!exporting() && Files.isSameFile(game, actual)) throw new IOException("请选择其他游戏目录");
-            if (task == Task.ZIP && !Files.isRegularFile(actual)) throw new IOException("请选择 ZIP 文件");
-            if (task == Task.INSTANCE && !Files.isDirectory(actual)) throw new IOException("请选择旧游戏文件夹");
+            if (!Files.exists(actual)) throw new IOException("找不到该路径，请检查后重试");
+            if (!exporting() && Files.isSameFile(game, actual)) throw new IOException("请选择其他客户端目录");
+            if (task == Task.ZIP && !Files.isRegularFile(actual)) throw new IOException("请选择 .zip 迁移包文件");
+            if (task == Task.INSTANCE && !Files.isDirectory(actual)) throw new IOException("请选择旧客户端目录");
             try (DataSource src = DataSource.open(actual)) {
                 String label = src.displayName();
                 List<MigrationItem> list = MigrationEngine.scanSource(src, game, uuid);
@@ -561,9 +559,9 @@ public final class MigrationScreen extends GuiScreen {
 
     private Path enteredPath() {
         String text = input.trim().replaceAll("^\"|\"$", "");
-        if (text.isEmpty()) { error = "请先粘贴路径"; return null; }
+        if (text.isEmpty()) { error = "请输入路径"; return null; }
         try { return Paths.get(text).toAbsolutePath().normalize(); }
-        catch (InvalidPathException e) { error = "路径无效，请检查后重试"; return null; }
+        catch (InvalidPathException e) { error = "路径格式无效，请检查后重试"; return null; }
     }
 
     private void confirm() {
@@ -585,11 +583,11 @@ public final class MigrationScreen extends GuiScreen {
             destination = enteredPath();
             if (destination == null) return;
             if (!destination.toString().toLowerCase(Locale.ROOT).endsWith(".zip")) {
-                error = "请填写完整路径，文件名以 .zip 结尾";
+                error = "请填写以 .zip 结尾的完整文件路径";
                 return;
             }
         }
-        worker(exporting() ? "正在创建迁移包..." : "正在备份并导入...", () -> {
+        worker(exporting() ? "正在导出迁移包..." : "正在备份并导入...", () -> {
             MigrationItem.Report report;
             if (exporting()) {
                 report = MigrationEngine.executeExport(game, items, destination, instance, s -> progress = s);
@@ -599,7 +597,7 @@ public final class MigrationScreen extends GuiScreen {
                 }
             }
             return () -> {
-                result = (exporting() ? "导出完成" : !report.warnings.isEmpty() ? "导入结束，请检查提示"
+                result = (exporting() ? "导出完成" : !report.warnings.isEmpty() ? "导入完成，请查看提示"
                     : report.filesWritten == 0 ? "没有需要更新的文件" : "导入完成") + "  ·  写入 " + report.filesWritten + " 个文件";
                 notes = new ArrayList<>();
                 if (exporting()) {
@@ -609,7 +607,7 @@ public final class MigrationScreen extends GuiScreen {
                     resultDir = report.backupDir;
                     notes.add(report.toSummaryText());
                     notes.addAll(report.warnings);
-                    if (resultDir != null) notes.add("备份位置  " + resultDir);
+                    if (resultDir != null) notes.add("备份位置：" + resultDir);
                 }
                 go(Page.DONE);
             };
@@ -802,9 +800,11 @@ public final class MigrationScreen extends GuiScreen {
             homeLine("旧客户端无需安装本模组", y + 24);
             homeLine("用 ZIP 文件备份或转移设置和联机数据", y + 70);
             homeLine("恢复导入前的自动备份", y + 112);
-            String note = busy ? progress : error.isEmpty() ? "不含单人存档及单人地图" : error;
-            UiChrome.centered(field_146289_q, note, field_146294_l / 2, y + 158, field_146294_l - 12,
-                error.isEmpty() ? UiChrome.TEXT_SUB : UiChrome.ACCENT_RED);
+            String note = busy ? progress : error;
+            if (!note.isEmpty()) {
+                UiChrome.centered(field_146289_q, note, field_146294_l / 2, y + 158, field_146294_l - 12,
+                    error.isEmpty() ? UiChrome.TEXT_SUB : UiChrome.ACCENT_RED);
+            }
             super.func_73863_a(mx, my, dt);
             return;
         }

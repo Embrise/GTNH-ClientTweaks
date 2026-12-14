@@ -34,7 +34,7 @@ final class PersonalSettings {
     static void scan(DataSource src, List<MigrationItem> items) {
         add(src, items, Category.GAME, "视频、音量、语言、鼠标和聊天", Collections.singletonList(OPTIONS));
         add(src, items, Category.KEYS, "游戏和模组的快捷键", Collections.singletonList(OPTIONS));
-        add(src, items, Category.TWEAKS, "ClientTweaks 的缩放、布局与更新偏好", Collections.singletonList(TWEAKS));
+        add(src, items, Category.TWEAKS, "本模组的缩放、布局与更新设置", Collections.singletonList(TWEAKS));
         add(src, items, Category.NEI_PREFS, "物品面板、书签显示、搜索和提示", Collections.singletonList(NEI));
         add(src, items, Category.MAP_PREFS, "JourneyMap 小地图、大地图和路标外观", MAP_FILES);
     }
@@ -185,8 +185,8 @@ final class PersonalSettings {
         if (values.isEmpty()) return target;
         if (target == null || target.length == 0) {
             if (NEI.equals(path) || MAP_FILES.contains(path)) {
-                warnings.add(label(path) + "未生成，跳过 " + values.size()
-                    + " 项。请先在新版中保存对应设置，再单独导入。");
+                warnings.add(label(path) + "尚未生成配置文件，已跳过 " + values.size()
+                    + " 项（进入游戏生成后再导入即可）");
                 return target;
             }
             return filter(path, source, chosen);
@@ -198,7 +198,7 @@ final class PersonalSettings {
             if (!values.isEmpty() && !result.endsWith("\n")) result += "\n";
             for (Map.Entry<String,String> e : values.entrySet()) result += e.getKey()+"="+e.getValue()+"\n";
         } else if (!values.isEmpty()) {
-            warnings.add(label(path) + "跳过 " + values.size() + " 个本机没有的选项，已保留新版配置");
+            warnings.add(label(path) + "已跳过 " + values.size() + " 个新版中不存在的选项");
         }
         return result.getBytes(StandardCharsets.UTF_8);
     }

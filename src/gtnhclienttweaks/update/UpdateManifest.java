@@ -97,7 +97,7 @@ public final class UpdateManifest {
             String max = bounds != null && bounds.length > 1 ? bounds[1] : "";
             String actual = lowerLookup.get(modId.toLowerCase(Locale.ROOT));
             if (actual == null || actual.isEmpty()) {
-                return "当前整合包缺少依赖模组: " + modId;
+                return "当前整合包缺少依赖模组：" + modId;
             }
             if (!min.isEmpty() && UpdateVersion.compareNumericVersion(actual, min) < 0) {
                 return "模组 " + modId + " 版本过低 (" + actual + "，需要 >= " + min + ")";

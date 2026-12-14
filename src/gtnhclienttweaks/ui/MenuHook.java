@@ -94,7 +94,7 @@ public final class MenuHook {
         UpdateManager.State st = UpdateManager.getState();
         String label = UiChrome.SETTINGS;
         if (st == UpdateManager.State.READY_TO_APPLY) {
-            optionsButton.field_146126_j = label + " §a(待应用更新)";
+            optionsButton.field_146126_j = label + " §a(待应用)";
         } else if (st == UpdateManager.State.UPDATE_AVAILABLE) {
             optionsButton.field_146126_j = label + " §e(有新版本)";
         } else {

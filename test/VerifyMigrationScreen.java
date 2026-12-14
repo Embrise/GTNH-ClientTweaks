@@ -84,6 +84,8 @@ public final class VerifyMigrationScreen {
             screen.func_73866_w_();
             screen.func_73863_a(0, 0, 0);
             checkEntry(screen, 5);
+            if (screen.field_146289_q.lines.values().stream().anyMatch(t -> t.contains("不含单人")))
+                throw new AssertionError("Unexpected defensive home footer");
             screen.field_146289_q.lines.clear();
             for (boolean title : new boolean[]{true, false}) {
                 List<GuiButton> buttons = new java.util.ArrayList<>();

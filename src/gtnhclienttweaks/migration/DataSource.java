@@ -147,7 +147,7 @@ public interface DataSource extends Closeable {
                             this.name = src + " (" + this.zipPath.getFileName() + ")";
                         }
                         if (at != null && !at.isEmpty()) {
-                            this.sub = "导出时间: " + at;
+                            this.sub = "导出时间：" + at;
                         }
                     }
                 } catch (RuntimeException ignored) {
@@ -257,7 +257,7 @@ public interface DataSource extends Closeable {
             String label = readInstanceName(parent, resolved.getFileName().toString());
             return new DirDataSource(resolved, label, resolved.toString());
         }
-        throw new IOException("找不到有效的实例目录或 .zip 迁移包: " + rawInput);
+        throw new IOException("找不到有效的客户端目录或 .zip 迁移包：" + rawInput);
     }
 
     static Path resolveSourcePath(Path rawInput) {

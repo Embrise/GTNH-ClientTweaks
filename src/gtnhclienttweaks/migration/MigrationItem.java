@@ -106,7 +106,7 @@ public final class MigrationItem {
 
         public String toSummaryText() {
             if (outputZip != null) {
-                return "导出完成: " + outputZip.getFileName() + " (" + filesWritten + " 个文件)";
+                return "导出完成：" + outputZip.getFileName() + "（" + filesWritten + " 个文件）";
             }
             List<String> parts = new ArrayList<>();
             if (settingsFiles > 0) parts.add("更新 " + settingsFiles + " 个设置文件");
@@ -115,13 +115,13 @@ public final class MigrationItem {
             if (addedFluids > 0) parts.add("+" + addedFluids + " 处流体");
             if (addedWaypoints > 0) parts.add("+" + addedWaypoints + " 个路标");
             if (mergedTiles > 0) parts.add("+" + mergedTiles + " 张地图");
-            if (addedNodes > 0) parts.add("+" + addedNodes + "灵气节点");
+            if (addedNodes > 0) parts.add("+" + addedNodes + " 个灵气节点");
             if (addedNeiLines > 0) parts.add("+" + addedNeiLines + " 条书签与收藏");
             if (addedServers > 0) parts.add("+" + addedServers + " 个服务器");
             String delta = parts.isEmpty() ? (filesWritten == 0 ? "未改动文件" : "已写入所选数据") : String.join(" · ", parts);
-            String backupNote = backupDir != null ? " | 已备份至 " + backupDir.getFileName() : "";
-            String warnNote = warnings.isEmpty() ? "" : " | " + warnings.size() + "条警告";
-            return "导入完成 (" + filesWritten + "文件): " + delta + backupNote + warnNote;
+            String backupNote = backupDir != null ? "  ·  已备份至 " + backupDir.getFileName() : "";
+            String warnNote = warnings.isEmpty() ? "" : "  ·  " + warnings.size() + " 条提示";
+            return "导入完成（" + filesWritten + " 个文件）：" + delta + backupNote + warnNote;
         }
     }
 

@@ -22,7 +22,7 @@ final class MigrationPolicy {
                 String address = server.getString("ip", "").trim();
                 if (address.isEmpty()) continue;
                 MigrationItem row = new MigrationItem(Category.SERVERS_DAT, "servers.dat", address,
-                    null, address + " · 仅添加缺少的地址", false);
+                    null, address + " · 补充缺少的地址", false);
                 row.serverIndex = index;
                 row.serverLabel = server.getString("name", "").trim();
                 if (row.serverLabel.isEmpty()) row.serverLabel = address;
@@ -57,7 +57,7 @@ final class MigrationPolicy {
             try {
                 it.assess(export ? null : risk(src, it, target, player));
             } catch (IOException ex) {
-                it.assess("无法核对原文件，请检查来源后重新读取");
+                it.assess("无法读取原文件，请检查来源后重试");
             }
         }
     }
@@ -68,7 +68,7 @@ final class MigrationPolicy {
             if (!it.selected) continue;
             if (it.category == Category.SERVERS_DAT) hasServers = true;
             if (!it.approved(risk(src, it, target, player)))
-                throw new IOException(it.category.tag + " 需要确认，请重新读取并检查冲突");
+                throw new IOException(it.category.tag + " 存在变化，请重新读取并确认");
         }
         if (hasServers) servers(src, items);
     }
@@ -76,10 +76,10 @@ final class MigrationPolicy {
     private static String risk(DataSource src, MigrationItem it, Path target, String player) throws IOException {
         switch (it.category) {
             case TC_NODES:
-                return "换档或地址复用可能混入旧节点，请确认仍是原世界";
+                return "换档或更换地址后可能混入旧节点，请确认仍是同一世界";
             case VP_CLIENT:
                 if (!MigrationEngine.normalizeUuid(it.playerUuid).equals(MigrationEngine.normalizeUuid(player)))
-                    return "玩家身份不同或未知，保留原账号目录，当前角色可能无法读取";
+                    return "该记录属于其他账号目录，当前账号可能无法直接读取";
                 break;
             case NEI_GLOBAL:
             case JM_MP:
@@ -93,12 +93,12 @@ final class MigrationPolicy {
             Path file = target.resolve(path);
             if (!unknownWorld && (!Files.exists(file) || Files.size(file) == 0)) continue;
             if (Files.isRegularFile(file) && Files.size(file) == src.size(path) && Arrays.equals(Files.readAllBytes(file), src.readFile(path))) continue;
-            if (unknownWorld) return "地图缺少世界编号，无法确认同名目录是否属于同一世界";
+            if (unknownWorld) return "该地图目录缺少世界标识，请确认与当前服务器为同一世界";
             if (it.category == Category.NEI_GLOBAL)
-                return "本机已有不同记录，合并可能产生重复条目或分组";
+                return "本机已有不同书签或收藏，合并后可能出现重复项";
             if (it.category == Category.VP_CLIENT)
-                return "本机已有不同的勘探数据，合并前请确认服务器没有换档";
-            return "同一位置已有不同地图或路标，合并会保留本机已探索区域";
+                return "本机已有不同的矿脉记录，请确认服务器未换档";
+            return "本机已有该世界的地图或路标，合并时将保留本机已探索区域";
         }
         return null;
     }

@@ -27,7 +27,7 @@ final class ExtraFiles {
                 String key = (type == Category.PACKS || type == Category.SHADERS) && slash >= 0
                     ? path.substring(0, slash) : path;
                 entries.computeIfAbsent(key, k -> MigrationItem.simple(type, k,
-                    "仅复制缺少的文件，跳过同名文件")).files.add(path);
+                    "仅补充缺失文件，不覆盖已有文件")).files.add(path);
             }
         }
         items.addAll(entries.values());
@@ -44,7 +44,7 @@ final class ExtraFiles {
             try (InputStream in = src.stream(path)) { backup.write(dest, in); }
             count++;
         }
-        if (skipped > 0) warnings.add(category.tag + "已跳过 " + skipped + " 个同名文件");
+        if (skipped > 0) warnings.add(category.tag + "已跳过 " + skipped + " 个已有文件");
         return count;
     }
 }

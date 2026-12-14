@@ -192,7 +192,7 @@ public final class UpdateManager {
             pendingSha256 = pSha.toLowerCase(Locale.ROOT);
             pendingReleaseUrl = pUrl.isEmpty() ? UpdateManifest.FALLBACK_RELEASE_URL : pUrl;
             state = State.READY_TO_APPLY;
-            statusDetail = "新版本 v" + pVer + " 已就绪，退出游戏后将自动完成替换";
+            statusDetail = "新版本 v" + pVer + " 已就绪，退出游戏后将自动更新";
             ensureShutdownHook();
         } else {
             try { Files.deleteIfExists(pending); } catch (IOException ignored) {}
@@ -224,7 +224,7 @@ public final class UpdateManager {
             HttpResult res = fetchUrl(manifestUrl, 5000, 10000, 2 * 1024 * 1024L);
             if (res.code == 404) {
                 state = State.NO_MANIFEST;
-                statusDetail = manual ? "线上尚未发布更新清单 (404)" : "";
+                statusDetail = manual ? "暂未发布更新信息 (404)" : "";
                 return;
             }
             if (res.code < 200 || res.code >= 300) {
@@ -251,7 +251,7 @@ public final class UpdateManager {
         } catch (Exception e) {
             state = State.ERROR;
             String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-            statusDetail = "检查更新失败: " + msg;
+            statusDetail = "检查更新失败：" + msg;
         }
     }
 
@@ -264,7 +264,7 @@ public final class UpdateManager {
             } catch (Exception e) {
                 state = State.ERROR;
                 String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-                statusDetail = "下载失败: " + msg;
+                statusDetail = "下载失败：" + msg;
             }
         }, "GTNH-Update-Downloader");
         t.setDaemon(true);
@@ -272,7 +272,7 @@ public final class UpdateManager {
     }
 
     public static void downloadSync(UpdateManifest m, Path modsDir, Path runningJar) throws IOException {
-        if (m == null) throw new IllegalArgumentException("没有可下载的更新清单");
+        if (m == null) throw new IllegalArgumentException("没有可下载的更新信息");
         if (modsDir == null) throw new IOException("无法确定 mods 目录");
         if (!UpdateVersion.isSafeJarName(m.fileName)) throw new IOException("非法更新文件名: " + m.fileName);
         if (!UpdateVersion.isValidSha256(m.sha256)) throw new IOException("更新清单缺少有效的 SHA-256 校验值");
@@ -313,7 +313,7 @@ public final class UpdateManager {
                     throw new IOException("SHA-256 校验失败");
                 }
                 if (!UpdateVersion.verifyJar(tmp, m.version, m.sha256)) {
-                    throw new IOException("更新包完整性或 mcmod.info 校验失败");
+                    throw new IOException("更新包校验失败");
                 }
             } finally {
                 conn.disconnect();
@@ -337,7 +337,7 @@ public final class UpdateManager {
             pendingReleaseUrl = m.releaseUrl != null && !m.releaseUrl.isEmpty() ? m.releaseUrl : UpdateManifest.FALLBACK_RELEASE_URL;
             ensureShutdownHook();
             state = State.READY_TO_APPLY;
-            statusDetail = "v" + m.version + " 已校验就绪，退出游戏后将自动完成替换";
+            statusDetail = "v" + m.version + " 已就绪，退出游戏后将自动更新";
             success = true;
         } finally {
             if (!success) {
@@ -378,7 +378,7 @@ public final class UpdateManager {
             return true;
         } catch (IOException e) {
             applierLaunched.set(false);
-            statusDetail = "启动更新程序失败: " + e.getMessage();
+            statusDetail = "启动更新程序失败：" + e.getMessage();
             return false;
         }
     }
