@@ -36,6 +36,7 @@ public class VerifyMigration {
     public static void main(String[] args) throws Exception {
         testWorldScan();
         testWorldCopy();
+        testCompanions();
         testCompleteTree();
         testNbtRoundTrip();
         testMiniJsonRoundTrip();
@@ -75,6 +76,43 @@ public class VerifyMigration {
             Files.createDirectories(world.resolve("data"));
             Files.write(world.resolve("data/visualprospecting.dat"), NbtIo.writeCompressed(vp));
         }
+    }
+
+    private static void testCompanions() throws Exception {
+        Path root = Files.createTempDirectory("world-data");
+        Path src = root.resolve("source"), zip = root.resolve("out.zip"), target = root.resolve("target");
+        String map = "journeymap/data/sp/A/tile.png", nodes = "TCNodeTracker/A/nodes.json";
+        String server = "visualprospecting/server/unique-id/dim.dat";
+        String client = "visualprospecting/client/test-player/unique-id/dim.dat";
+        try {
+            makeWorld(src, "A", "unique-id");
+            for (String path : Arrays.asList(map, nodes, server, client,
+                    "TCNodeTracker/sp_world/nodes.json", "TCNodeTracker/A/unrelated.txt",
+                    "visualprospecting/server/A_other/dim.dat")) put(src, path, "sample");
+            try (DataSource ds = DataSource.open(src)) {
+                List<MigrationItem> list = MigrationEngine.scanSource(ds, target, "");
+                MigrationItem it = list.stream().filter(i -> i.category == MigrationItem.Category.WORLD).findFirst().get();
+                check(!it.files.contains(nodes) && it.files.containsAll(Arrays.asList(map, server, client)), "Linked by ID");
+                long total = it.bytes;
+                it.include(MigrationItem.Companion.MAP, false);
+                check(!it.files.contains(map) && it.bytes < total, "Unlink map");
+                it.include(MigrationItem.Companion.MAP, true);
+                it.include(MigrationItem.Companion.NODES, true);
+                it.choose(true);
+                MigrationEngine.executeExport(src, list, zip, "test", null);
+            }
+            try (DataSource ds = DataSource.open(zip)) {
+                check(!ds.exists("TCNodeTracker/sp_world") && !ds.exists("TCNodeTracker/A/unrelated.txt")
+                    && !ds.exists("visualprospecting/server/A_other"), "No guessed links");
+                List<MigrationItem> list = MigrationEngine.scanSource(ds, target, "");
+                check(list.size() == 1, "No duplicate multiplayer items");
+                list.get(0).choose(true);
+                list.get(0).include(MigrationItem.Companion.NODES, true);
+                MigrationEngine.executeImport(ds, list, target, "", null);
+                for (String path : Arrays.asList(map, nodes, server, client))
+                    check(get(target, path).equals("sample"), "Companion " + path);
+            }
+        } finally { deleteTree(root); }
     }
 
     private static void testWorldCopy() throws Exception {

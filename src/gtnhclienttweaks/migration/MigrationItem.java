@@ -147,7 +147,28 @@ public final class MigrationItem {
     public String importSummary;
     public String worldId;
     public String serverLabel;
+    public enum Companion { MAP, PROSPECTING, NODES }
+
     WorldSave world;
+
+    public boolean available(Companion part) {
+        return world != null && world.parts.containsValue(part);
+    }
+
+    public boolean includes(Companion part) {
+        return available(part) && world.selected.contains(part);
+    }
+
+    public void include(Companion part, boolean enabled) {
+        if (!available(part)) return;
+        if (enabled) world.selected.add(part);
+        else world.selected.remove(part);
+        files.clear();
+        files.addAll(world.payload());
+        bytes = 0;
+        for (String path : files) bytes += world.stamps.get(path).get(0);
+    }
+
     int serverIndex = -1;
     private String risk;
     private boolean accepted;

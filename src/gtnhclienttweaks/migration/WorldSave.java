@@ -2,6 +2,7 @@ package gtnhclienttweaks.migration;
 
 import gtnhclienttweaks.codec.NbtIo;
 import java.io.*;
+import gtnhclienttweaks.migration.MigrationItem.Companion;
 import java.nio.file.*;
 import java.nio.file.attribute.FileTime;
 import gtnhclienttweaks.L10n;
@@ -12,7 +13,18 @@ final class WorldSave {
     final String folder, root, label, id;
     final long played;
     final Map<String, List<Long>> stamps = new LinkedHashMap<>();
-    final List<String> companions = new ArrayList<>();
+    final Map<String, Companion> parts = new LinkedHashMap<>();
+    final EnumSet<Companion> selected = EnumSet.of(Companion.MAP, Companion.PROSPECTING);
+
+    private void link(DataSource src, String dir, Companion part) throws IOException {
+        if (!src.exists(dir)) return;
+        if (!DataSource.validateZipPath(dir).equals(dir)) throw DataSource.ZipDataSource.invalid();
+        List<String> files = part == Companion.NODES
+            ? Collections.singletonList(dir + "/nodes.json") : src.completeTree(dir);
+        if (files.isEmpty()) return;
+        parts.put(dir, part);
+        for (String file : files) stamps.put(file, Arrays.asList(src.size(file), src.lastModified(file)));
+    }
 
     private static NbtIo.Compound metadata(DataSource src, String path) throws IOException {
         if (src.size(path) > 16777216) throw DataSource.ZipDataSource.invalid();
@@ -40,15 +52,15 @@ final class WorldSave {
         if (!id.isEmpty() && (id.contains("/") || !DataSource.validateZipPath(id).equals(id)))
             throw DataSource.ZipDataSource.invalid();
         String map = "journeymap/data/sp/" + folder;
-        if (src.exists(map)) companions.add(map);
+        link(src, map, Companion.MAP);
         String nodes = "TCNodeTracker/" + folder;
-        if (!folder.equalsIgnoreCase("sp_world") && src.exists(nodes + "/nodes.json")) companions.add(nodes);
+        if (!folder.equalsIgnoreCase("sp_world") && src.exists(nodes + "/nodes.json")) link(src, nodes, Companion.NODES);
         if (!id.isEmpty()) {
             String server = "visualprospecting/server/" + id;
-            if (src.exists(server)) companions.add(server);
+            link(src, server, Companion.PROSPECTING);
             for (String player : src.listChildren("visualprospecting/client")) {
                 String client = "visualprospecting/client/" + player + "/" + id;
-                if (src.exists(client)) companions.add(client);
+                link(src, client, Companion.PROSPECTING);
             }
         }
     }
@@ -59,32 +71,47 @@ final class WorldSave {
             throw new IOException(L10n.tr("gtnhclienttweaks.migration.world.changed", folder));
     }
 
-    List<String> payload() {
+    private List<String> roots() {
+        List<String> roots = new ArrayList<>();
+        for (Map.Entry<String, Companion> part : parts.entrySet())
+            if (selected.contains(part.getValue())) roots.add(part.getKey());
+        roots.add(root); // Publish level.dat and the entire save last.
+        return roots;
+    }
+
+    private List<String> files(String dir) {
         List<String> files = new ArrayList<>();
         for (String path : stamps.keySet()) {
-            if (!path.equalsIgnoreCase(root + "/session.lock")) files.add(path);
+            if (path.startsWith(dir + "/") && !path.equalsIgnoreCase(root + "/session.lock")) files.add(path);
         }
         return files;
     }
 
+    List<String> payload() {
+        List<String> result = new ArrayList<>();
+        for (String dir : roots()) result.addAll(files(dir));
+        return result;
+    }
+
     int stage(DataSource src, MigrationBackup backup, MigrationItem.ProgressListener progress) throws IOException {
         verify(src);
-        List<String> files = payload();
-        Path dest = backup.newTree(root);
+        int total = payload().size(), n = 0;
         byte[] buffer = new byte[65536];
-        int n = 0;
-        for (String file : files) {
-            if (progress != null && n % 32 == 0)
-                progress.onProgress(L10n.tr("gtnhclienttweaks.migration.world.copy", folder, n + 1, files.size()));
-            Path target = dest.resolve(file.substring(root.length() + 1)).normalize();
-            if (!target.startsWith(dest)) throw DataSource.ZipDataSource.invalid();
-            Files.createDirectories(target.getParent());
-            try (OutputStream out = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW)) {
-                src.transfer(file, out, buffer);
+        for (String dir : roots()) {
+            Path dest = backup.newTree(dir);
+            for (String file : files(dir)) {
+                if (progress != null && n % 32 == 0)
+                    progress.onProgress(L10n.tr("gtnhclienttweaks.migration.world.copy", folder, n + 1, total));
+                Path target = dest.resolve(file.substring(dir.length() + 1)).normalize();
+                if (!target.startsWith(dest)) throw DataSource.ZipDataSource.invalid();
+                Files.createDirectories(target.getParent());
+                try (OutputStream out = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW)) {
+                    src.transfer(file, out, buffer);
+                }
+                long modified = src.lastModified(file);
+                if (modified > 0) Files.setLastModifiedTime(target, FileTime.fromMillis(modified));
+                n++;
             }
-            long modified = src.lastModified(file);
-            if (modified > 0) Files.setLastModifiedTime(target, FileTime.fromMillis(modified));
-            n++;
         }
         verify(src);
         return n;
