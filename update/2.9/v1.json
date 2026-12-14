@@ -27,15 +27,15 @@
   "prerelease": {
     "schemaVersion": 1,
     "track": "2.9",
-    "version": "2.9-0.2.1-beta3",
-    "releaseUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/tag/v2.9-0.2.1-beta3",
-    "downloadUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/download/v2.9-0.2.1-beta3/GTNH-ClientTweaks-2.9-0.2.1-beta3.jar",
-    "fileName": "GTNH-ClientTweaks-2.9-0.2.1-beta3.jar",
-    "sha256": "35027a84e5c10d4602d53378a1ecc2c53e0eaf32d497d08b74d7251afc6eb14c",
-    "size": 195884,
+    "version": "2.9-0.2.1-beta4",
+    "releaseUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/tag/v2.9-0.2.1-beta4",
+    "downloadUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/download/v2.9-0.2.1-beta4/GTNH-ClientTweaks-2.9-0.2.1-beta4.jar",
+    "fileName": "GTNH-ClientTweaks-2.9-0.2.1-beta4.jar",
+    "sha256": "95a5183fb96275c32601b3b68709d8177fa404b895fe0dbef71ff090ace233ae",
+    "size": 195886,
     "mcVersion": "1.7.10",
     "gtnhRange": "2.9.0–2.9.3",
-    "summary": "下载 Beta 或 RC 时统一显示确认页，确认按钮短暂禁用，避免双击误下载。\n下载失败后，「打开发布页」会跳转到本次下载的版本。",
+    "summary": "- 游戏内和 GitHub 发布页的更新条目现在由同一份文案生成，安装说明等补充信息保留在发布页。\n- 今后发布正式版时，游戏内更新摘要会保留全部更新条目，取消原先的六行限制。",
     "requiredMods": {
       "TConstruct": {
         "min": "1.14.123"
