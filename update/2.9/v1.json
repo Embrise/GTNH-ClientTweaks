@@ -27,15 +27,15 @@
   "prerelease": {
     "schemaVersion": 1,
     "track": "2.9",
-    "version": "2.9-0.2.1-beta4",
-    "releaseUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/tag/v2.9-0.2.1-beta4",
-    "downloadUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/download/v2.9-0.2.1-beta4/GTNH-ClientTweaks-2.9-0.2.1-beta4.jar",
-    "fileName": "GTNH-ClientTweaks-2.9-0.2.1-beta4.jar",
-    "sha256": "95a5183fb96275c32601b3b68709d8177fa404b895fe0dbef71ff090ace233ae",
-    "size": 195886,
+    "version": "2.9-0.2.1-beta5",
+    "releaseUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/tag/v2.9-0.2.1-beta5",
+    "downloadUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/download/v2.9-0.2.1-beta5/GTNH-ClientTweaks-2.9-0.2.1-beta5.jar",
+    "fileName": "GTNH-ClientTweaks-2.9-0.2.1-beta5.jar",
+    "sha256": "5b3976f3faa3a4ff20aebc5783d2dea573877f7ccc092ef661b47b42d1486802",
+    "size": 196184,
     "mcVersion": "1.7.10",
     "gtnhRange": "2.9.0–2.9.3",
-    "summary": "- 游戏内和 GitHub 发布页的更新条目现在由同一份文案生成，安装说明等补充信息保留在发布页。\n- 今后发布正式版时，游戏内更新摘要会保留全部更新条目，取消原先的六行限制。",
+    "summary": "- 精简「客户端增强」按钮文字，减少长标题拥挤。\n- 调整更新说明列表宽度与行距，换行后与正文对齐。",
     "requiredMods": {
       "TConstruct": {
         "min": "1.14.123"
