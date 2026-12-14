@@ -335,7 +335,7 @@ public final class UpdateScreen extends GuiScreen {
             }
             addBtn(BTN_CHECK, center - 155, footerY, 100, checkLabel).field_146124_l = checkEnabled;
             addBtn(BTN_RELEASE, center - 50, footerY, 100,
-                L10n.tr("gtnhclienttweaks.update.btn.openRelease")).field_146124_l = shown != State.DOWNLOADING;
+                L10n.tr("gtnhclienttweaks.update.btn.openRelease")).field_146124_l = true;
             addBtn(BTN_BACK, center + 55, footerY, 100,
                 L10n.tr("gtnhclienttweaks.update.btn.back")).field_146124_l = true;
         }
@@ -364,8 +364,6 @@ public final class UpdateScreen extends GuiScreen {
             return;
         }
         if (id == BTN_RELEASE) {
-            // The footer can move under the original click when a download starts.
-            if (UpdateManager.getState() == State.DOWNLOADING) return;
             openReleasePage(confirmation != null ? confirmation.releaseUrl : UpdateManager.getEffectiveReleaseUrl());
             return;
         }
@@ -385,20 +383,20 @@ public final class UpdateScreen extends GuiScreen {
             return;
         }
         if (id == BTN_DOWNLOAD && shown == UpdateManager.getState()) {
+            // GuiScreen continues hit-testing after this callback. Let the next draw
+            // refresh the layout so the same click cannot hit the new footer.
             localFeedback = "";
             if (confirmation != null) {
                 if (confirmDelay > 0) return;
                 UpdateManifest target = confirmation;
                 confirmation = null;
                 UpdateManager.downloadAsync(target);
-                refresh();
             } else if (shown == State.READY_TO_APPLY) {
                 if (field_146297_k.field_71441_e == null && !UpdateManager.applyAndShutdownMinecraft()) {
                     localFeedback = L10n.tr("gtnhclienttweaks.update.launchApplierFailed");
                 }
             } else if (shown == State.UPDATE_AVAILABLE && UpdateManager.getActiveRunningJar() != null) {
                 UpdateManager.downloadAsync(shownStable);
-                refresh();
             }
         }
     }
