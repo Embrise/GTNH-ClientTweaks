@@ -1,0 +1,27 @@
+{
+  "schemaVersion": 1,
+  "track": "2.9",
+  "version": "2.9-0.2.0",
+  "releaseUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/tag/v2.9-0.2.0",
+  "downloadUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/download/v2.9-0.2.0/GTNH-ClientTweaks-2.9-0.2.0.jar",
+  "fileName": "GTNH-ClientTweaks-2.9-0.2.0.jar",
+  "sha256": "9779da756e89c3021671378a8bb2c634c6ee87ceb9159befa1987a0c9c335727",
+  "size": 191154,
+  "mcVersion": "1.7.10",
+  "gtnhRange": "2.9.0–2.9.3",
+  "summary": "- 选项页新增「客户端增强设置...」与「数据迁移与备份...」快捷入口，支持独立开关 3.5× 缩放与合成站布局增强，并可绑定快捷键。\n- 新增零绑定数据迁移与备份恢复工具：支持旧客户端直导、ZIP 迁移包导入导出、风险项确认与自动备份还原，产物全部为模组原生文件。\n- 新增游戏内检查更新、SHA-256 与包内元数据双重校验，以及退出游戏自动安全替换与失败回滚。\n- 全模组界面与提示文本接入多语言支持，完整适配简体中文与英文（其他语言自动回退英文）。\n- 启用平行兼容线版本号（2.9-0.2.0）与分线更新清单，正式覆盖已实测的 GTNH 2.9.0–2.9.3 客户端。\n- 全新安装默认关闭 3.5× 缩放增强、开启合成站布局增强，从 0.0.1、0.0.2 与 0.1.0 升级将自动保留并转换原有偏好。",
+  "requiredMods": {
+    "TConstruct": {
+      "min": "1.14.123"
+    },
+    "angelica": {
+      "min": "2.2.43"
+    },
+    "betterquesting": {
+      "min": "3.8.92"
+    },
+    "bogosorter": {
+      "min": "1.3.55"
+    }
+  }
+}
