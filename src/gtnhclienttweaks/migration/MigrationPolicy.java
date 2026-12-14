@@ -53,21 +53,7 @@ final class MigrationPolicy {
     static void prepare(DataSource src, List<MigrationItem> items, Path target, String player) {
         boolean export = src instanceof DataSource.DirDataSource
             && ((DataSource.DirDataSource)src).root.toAbsolutePath().normalize().equals(target.toAbsolutePath().normalize());
-        Map<String,List<String>> names = new HashMap<>();
-        for (MigrationItem it : items) if (it.category == Category.SERVERS_DAT) {
-            String key = it.serverLabel.replaceAll("\\W+", "~");
-            if (key.replace("~", "").isEmpty()) key = it.sourceKey.replace(':', '_');
-            names.computeIfAbsent(key, k -> new ArrayList<>()).add(it.serverLabel);
-        }
         for (MigrationItem it : items) {
-            if (it.category == Category.JM_MP) {
-                String prefix = it.worldId == null ? it.sourceKey
-                    : it.sourceKey.substring(0, it.sourceKey.length() - it.worldId.length() - 1);
-                List<String> candidates = names.get(prefix);
-                if (candidates != null)
-                    it.serverLabel = candidates.size() == 1 ? candidates.get(0) + "（名称匹配）"
-                        : "同名地图（" + candidates.size() + " 个候选）";
-            }
             try {
                 it.assess(export ? null : risk(src, it, target, player));
             } catch (IOException ex) {

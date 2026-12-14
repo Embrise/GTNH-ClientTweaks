@@ -17,9 +17,8 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.EnumMap;
 import java.util.Set;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -31,10 +30,6 @@ public final class MigrationEngine {
     public static final String EXPORTS_DIR_NAME = "gtnh-migration-exports";
     public static final String BACKUPS_DIR_NAME = "gtnh-migration-backups";
     public static final String MANIFEST_ENTRY = "gtnh-migration-manifest.json";
-    private static final Pattern VP_WORLD_ID_PATTERN = Pattern.compile(
-        "([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})$"
-    );
-
     private MigrationEngine() {}
 
     public static List<MigrationItem.DiscoveredSource> discoverSources(Path currentGameDir) {
@@ -151,7 +146,6 @@ public final class MigrationEngine {
             try { count = DataMergers.countTcNodes(src.readFile(jsonRel)); } catch (IOException ignored) {}
             MigrationItem tcItem = new MigrationItem(MigrationItem.Category.TC_NODES,
                 "TCNodeTracker/" + folder, folder, null, count + " 个节点", count == 0);
-            tcItem.dataScore = count;
             items.add(tcItem);
         }
 
@@ -209,15 +203,7 @@ public final class MigrationEngine {
         MigrationItem item = new MigrationItem(cat, relDir, worldDir, playerUuid,
             dimCount + " 个维度 · " + veins + " 条矿脉 · " + fluids + " 处流体", veins == 0 && fluids == 0);
         item.files.addAll(files);
-        item.dataScore = veins + fluids * 5;
-        item.worldId = extractVpWorldId(worldDir);
         return item;
-    }
-
-    private static String extractVpWorldId(String worldDir) {
-        if (worldDir == null) return null;
-        Matcher m = VP_WORLD_ID_PATTERN.matcher(worldDir);
-        return m.find() ? m.group(1).toLowerCase(Locale.ROOT) : null;
     }
 
     private static boolean matchesAnySave(String worldDir, Set<String> saveNames) {
@@ -255,7 +241,6 @@ public final class MigrationEngine {
             if ((part.startsWith("waypoints/") && part.endsWith(".json"))
                 || (part.startsWith("DIM") && part.endsWith(".png"))) item.files.add(file);
         }
-        item.dataScore = tiles + waypoints * 20;
         item.worldId = DataMergers.extractJmWorldId(folder);
         return item;
     }
@@ -288,6 +273,7 @@ public final class MigrationEngine {
         Set<String> processed = new HashSet<>();
         List<String> warnings = new ArrayList<>();
 
+        Map<MigrationItem.Category, List<String>> extras = new EnumMap<>(MigrationItem.Category.class);
         int itemsProcessed = 0, filesWritten = 0, settingsFiles = 0, extraFiles = 0;
         int addedVeins = 0, addedFluids = 0, addedWaypoints = 0, mergedTiles = 0;
         int addedNodes = 0, addedNeiLines = 0, addedServers = 0;
@@ -311,7 +297,7 @@ public final class MigrationEngine {
                 continue;
             }
             if (item.category.extra()) {
-                extraFiles += ExtraFiles.copy(item, src, targetRoot, backup, warnings, progress);
+                extras.computeIfAbsent(item.category, k -> new ArrayList<>()).addAll(item.files);
                 continue;
             }
             switch (item.category) {
@@ -429,6 +415,9 @@ public final class MigrationEngine {
             }
         }
 
+        for (Map.Entry<MigrationItem.Category, List<String>> entry : extras.entrySet()) {
+            extraFiles += ExtraFiles.copy(entry.getKey(), entry.getValue(), src, targetRoot, backup, warnings, progress);
+        }
         return new MigrationItem.Report(
             itemsProcessed, filesWritten + extraFiles, settingsFiles, extraFiles, addedVeins, addedFluids,
             addedWaypoints, mergedTiles, addedNodes, addedNeiLines, addedServers,

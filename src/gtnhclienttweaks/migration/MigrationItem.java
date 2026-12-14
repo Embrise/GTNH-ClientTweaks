@@ -137,7 +137,6 @@ public final class MigrationItem {
     public long bytes;
     public long lastModified;
     public String importSummary;
-    public int dataScore;
     public String worldId;
     public String serverLabel;
     int serverIndex = -1;

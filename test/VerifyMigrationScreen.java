@@ -20,6 +20,26 @@ public final class VerifyMigrationScreen {
         screen.func_73864_a(x, field("listY").getInt(screen) + index * 28 + 8, 0);
     }
 
+    private static void pick(MigrationScreen screen, String label, int depth, boolean expand) throws Exception {
+        List<?> rows = (List<?>)field("rows").get(screen);
+        for (int i = 0; i < rows.size(); i++) {
+            Object row = rows.get(i);
+            Field name = row.getClass().getDeclaredField("name");
+            Field level = row.getClass().getDeclaredField("depth");
+            name.setAccessible(true);
+            level.setAccessible(true);
+            if (level.getInt(row) != depth || !name.get(row).toString().contains(label)) continue;
+            while (i < field("offset").getInt(screen)) press(screen, 1);
+            while (i >= field("offset").getInt(screen) + field("capacity").getInt(screen)) press(screen, 2);
+            int x = expand ? field("right").getInt(screen) - 30 : field("left").getInt(screen) + 16 * depth + 8;
+            int y = field("listY").getInt(screen) + (i - field("offset").getInt(screen)) * 28 + 8;
+            screen.func_73863_a(x, y, 0);
+            screen.func_73864_a(x, y, 0);
+            return;
+        }
+        throw new AssertionError("Missing row " + label);
+    }
+
     private static void press(MigrationScreen screen, int id) {
         for (GuiButton b : screen.field_146292_n) if (b.field_146127_k == id && b.field_146124_l) {
             screen.func_146284_a(b);
@@ -95,46 +115,48 @@ public final class VerifyMigrationScreen {
                     || items.stream().anyMatch(i -> i.selected != i.recommended()))
                 throw new AssertionError("Disabled row changed selection or page");
             click(screen, 1, true);
+            pick(screen, "服务器列表", 1, true);
+            if (!"SELECT".equals(field("page").get(screen).toString())) throw new AssertionError("Inline tree");
+            int initial = field("offset").getInt(screen);
             Mouse.event = Mouse.accumulated = -120;
             screen.func_146269_k();
-            if (field("offset").getInt(screen) != 1) throw new AssertionError("Multiplayer wheel");
+            if (field("offset").getInt(screen) != initial + 1) throw new AssertionError("Multiplayer wheel");
             Mouse.event = 0;
             Mouse.accumulated = -120;
             screen.func_146269_k();
-            if (field("offset").getInt(screen) != 2) throw new AssertionError("Multiplayer fallback");
-            press(screen, 26);
+            if (field("offset").getInt(screen) != initial + 2) throw new AssertionError("Multiplayer fallback");
+            int x = field("right").getInt(screen) - 10;
+            int y = field("listY").getInt(screen);
+            int h = field("capacity").getInt(screen) * 28;
+            screen.func_73864_a(x, y + 24, 0);
+            screen.func_146273_a(x, y + h - 24, 0, 50);
+            screen.func_146286_b(x, y + h - 24, 0);
+            if (field("offset").getInt(screen) + h / 28 != ((List<?>)field("rows").get(screen)).size())
+                throw new AssertionError("Drag to bottom");
+            pick(screen, "服务器列表", 1, false);
             for (MigrationItem item : items) {
                 if (item.category == MigrationItem.Category.SERVERS_DAT && item.selected) throw new AssertionError("Address");
                 if (item.category == MigrationItem.Category.JM_MP && !item.selected) throw new AssertionError("Map");
             }
-            press(screen, 41);
-            if (field("offset").getInt(screen) != 0) throw new AssertionError("Tab scroll reset");
-            press(screen, 40);
-            click(screen, 0, false);
+            pick(screen, "First", 2, false);
             if (items.stream().filter(i -> i.category == MigrationItem.Category.SERVERS_DAT && i.selected).count() != 1)
                 throw new AssertionError("Single address");
-            press(screen, 0);
-            if (width == 320) {
-                Mouse.event = Mouse.accumulated = -120;
-                screen.func_146269_k();
-                if (field("offset").getInt(screen) != 1) throw new AssertionError("Double scroll");
-                Mouse.event = 0;
-                Mouse.accumulated = 120;
-                screen.func_146269_k();
-                if (field("offset").getInt(screen) != 0) throw new AssertionError("Scroll up");
-                for (int i = 0; i < 2; i++) {
-                    Mouse.accumulated = -120;
-                    screen.func_146269_k();
-                }
-            }
-            click(screen, width == 320 ? 2 : 4, false);
-            click(screen, 0, false);
+            pick(screen, "服务器列表", 1, true);
+            pick(screen, "地图与路标", 1, true);
+            pick(screen, "Server", 2, false);
+            if (items.stream().anyMatch(i -> i.category == MigrationItem.Category.JM_MP && i.selected))
+                throw new AssertionError("Map toggle");
+            pick(screen, "多人联机数据", 0, true);
+            pick(screen, "附加资源文件", 0, true);
+            pick(screen, "游戏截图", 1, true);
+            pick(screen, "screenshots/one.png", 2, false);
+            pick(screen, "需手动确认", 0, true);
+            pick(screen, "World_a", 1, false);
             press(screen, 0);
             if (items.stream().anyMatch(i -> i.risk() != null && i.selected)) throw new AssertionError("Cancel");
-            click(screen, 0, false);
+            pick(screen, "World_a", 1, false);
             press(screen, 3);
             if (items.stream().noneMatch(i -> i.risk() != null && i.selected)) throw new AssertionError("Confirm");
-            press(screen, 0);
             press(screen, 20);
             if (items.stream().anyMatch(i -> i.risk() != null && i.selected)) throw new AssertionError("Reset");
             press(screen, 3);

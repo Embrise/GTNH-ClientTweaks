@@ -360,8 +360,8 @@ public class VerifyMigration {
                     if (it.category == MigrationItem.Category.VP_CLIENT && spVpWorld.equals(it.sourceKey)) vpSpClientItem = it;
                 }
                 check(jmItem != null && jmItem.selected, "New map should default to its own directory");
-                check(jmWorldId.equals(jmItem.worldId) && jmItem.dataScore == 21, "Expected JM worldId and dataScore");
-                check(vpMpItem != null && vpMpItem.worldId == null && vpMpItem.dataScore > 0, "Expected MP VP metadata");
+                check(jmWorldId.equals(jmItem.worldId), "Expected JM worldId");
+                check(vpMpItem != null && !vpMpItem.files.isEmpty(), "Expected MP VP metadata");
                 check(vpSpClientItem == null, "Singleplayer cache must be excluded");
                 check(emptyTcItem != null && emptyTcItem.empty && !emptyTcItem.selected, "Empty TC item must default unselected");
 
@@ -547,13 +547,14 @@ public class VerifyMigration {
                     new byte[]{0}, new byte[]{1}, null, 0, 0, 0));
             put(target, bm, header + "{\"item\":3}\n");
             byte[] first = makeServersDat("First", "a.test", "", (byte)0);
-            byte[] second = makeServersDat("Second", "b.test", "", (byte)0);
+            byte[] second = makeServersDat("Server", "b.test", "", (byte)0);
             Files.write(old.resolve("servers.dat"), DataMergers.mergeServersDat(first, second).data);
             try (DataSource src = DataSource.open(old)) {
                 List<MigrationItem> items = MigrationEngine.scanSource(src, target, "");
                 MigrationItem bookmarks = null, vp = null;
                 for (MigrationItem it : items) {
                     if (it.category == MigrationItem.Category.VP_CLIENT) vp = it;
+                    if (it.category == MigrationItem.Category.JM_MP) check(it.serverLabel == null, "No name matching");
                     check(!it.sourceRelDir.contains("/sp/"), "SP maps excluded");
                     if (it.category == MigrationItem.Category.NEI_GLOBAL) bookmarks = it;
                     if (it.category == MigrationItem.Category.SHOTS) check(!it.selected && it.risk()==null, "Optional files");
@@ -635,6 +636,8 @@ public class VerifyMigration {
             put(current, nei, "inventory\n{\n hidden=false\n bookmarks\n {\n  enabled=false\n }\n cheatmode=0\n}\n");
             put(old, map, "// old\n{\n  \"showBiome\": true,\n  \"locationFormat\": \"x, z, y\",\n  \"secret\": 9\n}\n");
             put(current, map, "// new\r\n{\n  \"showBiome\": false,\n  \"locationFormat\": \"xzyv\",\n  \"newKey\": 5\n}\n");
+            put(old, "resourcepacks/demo/pack.mcmeta", "{}");
+            put(old, "resourcepacks/demo/assets/demo/a.png", "texture");
             put(old, "screenshots/a.png", "old");
             put(old, "screenshots/b.png", "new");
             put(old, "screenshots/c.png", "new");
@@ -644,6 +647,19 @@ public class VerifyMigration {
             Path keys = root.resolve("keys.zip"), all = root.resolve("all.zip");
             try (DataSource src = DataSource.open(old.getParent())) {
                 List<MigrationItem> items = MigrationEngine.scanSource(src, current, "");
+                check(items.stream().filter(i -> i.category == MigrationItem.Category.SHOTS).count() == 3,
+                    "Screenshots individually selectable");
+                check(items.stream().anyMatch(i -> i.sourceKey.equals("resourcepacks/demo") && i.files.size() == 2),
+                    "Unpacked pack stays together");
+                Path subset = root.resolve("subset.zip");
+                for (MigrationItem it : items) it.choose(it.sourceKey.equals("screenshots/b.png")
+                    || it.sourceKey.equals("resourcepacks/demo"));
+                MigrationEngine.executeExport(old, items, subset, "subset", null);
+                try (DataSource selected = DataSource.open(subset)) {
+                    check(selected.exists("screenshots/b.png") && !selected.exists("screenshots/a.png")
+                        && !selected.exists("screenshots/c.png") && selected.exists("resourcepacks/demo/pack.mcmeta")
+                        && selected.exists("resourcepacks/demo/assets/demo/a.png"), "Only selected extras exported");
+                }
                 for (MigrationItem it : items) it.selected = it.category == MigrationItem.Category.KEYS;
                 MigrationEngine.executeExport(old, items, keys, "keys", null);
                 for (MigrationItem it : items) it.selected = true;

@@ -15,7 +15,7 @@ import net.minecraft.client.gui.GuiTextField;
  * Unified migration and backup flow built on UiChrome. Only final confirmation writes files.
  */
 public final class MigrationScreen extends GuiScreen {
-    private enum Page { HOME, SOURCE, SELECT, GROUP, DETAIL, WARNING, REVIEW, BACKUPS, RESTORE, DONE }
+    private enum Page { HOME, SOURCE, SELECT, WARNING, REVIEW, BACKUPS, RESTORE, DONE }
     private enum Task { EXPORT, INSTANCE, ZIP, RESTORE }
 
     private boolean wheelHandled, mouseReady;
@@ -27,20 +27,18 @@ public final class MigrationScreen extends GuiScreen {
     private final List<Row> rows = new ArrayList<>();
     private final List<MigrationItem.DiscoveredSource> sources = new ArrayList<>();
     private List<Path> backups = Collections.emptyList();
-    private List<MigrationItem> group, history;
-    private Category activeTab;
-    private List<MigrationItem> visibleGroup;
-    private static final String[] TAB_NAMES = {"服务器", "地图路标", "矿脉流体"};
+    private final Set<String> expanded = new HashSet<>();
     private static final Category[] ONLINE = {Category.SERVERS_DAT, Category.JM_MP, Category.VP_CLIENT};
-    private String groupName;
+    private Row hovered;
+    private long hoverStart;
     private MigrationItem detail;
-    private boolean dragging, experimental;
+    private boolean dragging;
     private GuiButton up, down;
     private Path source, destination, backup, resultDir;
     private String instance, sourceName, title, hint, input = "", result;
     private List<String> notes;
     private int panelLeft, panelTop, panelRight, panelBottom;
-    private int left, right, top, bottom, listY, rowH, capacity, offset, savedOffset, groupOffset;
+    private int left, right, top, bottom, listY, rowH, capacity, offset, savedOffset;
     private GuiTextField field;
     private boolean busy, editPath;
     private volatile String progress = "";
@@ -51,6 +49,8 @@ public final class MigrationScreen extends GuiScreen {
         final String name, description, action;
         final int color;
         final Runnable click, more;
+        int depth;
+        String tooltip;
 
         Row(String name, String description, int color,
                 Runnable click, String action, Runnable more) {
@@ -185,8 +185,8 @@ public final class MigrationScreen extends GuiScreen {
             case SELECT:
                 title = exporting() ? "第 1 步：选择导出内容" : "第 2 步：选择迁移内容";
                 hint = exporting()
-                    ? "当前游戏：" + instance + "  ·  左侧勾选整类，右侧单独挑选"
-                    : sourceName + "  →  " + instance + "  ·  默认跳过冲突与风险项";
+                    ? "当前游戏：" + instance + "  ·  勾选方框，点击标题展开"
+                    : sourceName + "  →  " + instance + "  ·  点击标题展开，风险项默认跳过";
                 String[] labels = {"恢复推荐选择", "仅设置和书签", "清空"};
                 int bw = (innerW - 8) / 3;
                 for (int i = 0; i < 3; i++) {
@@ -197,49 +197,10 @@ public final class MigrationScreen extends GuiScreen {
                 next = "下一步";
                 break;
 
-            case GROUP:
-                title = groupName;
-                if (experimental) {
-                    hint = "默认跳过。请逐项查看风险后决定是否确认选择，兼容性未经保证";
-                } else if (online(group.get(0).category)) {
-                    title += "  /  " + activeTab.tag;
-                    hint = "三类独立选择，勾选服务器地址不会联动地图或矿脉。";
-                } else {
-                    hint = "点击勾选，详情可查看来源。最后确认后才会写入。";
-                }
-                groupRows(innerW);
-                if (!experimental) {
-                    button(25, left + 82, footerY, 64, activeTab != null ? "全选本类" : "全选本组", true);
-                    button(26, left + 150, footerY, 64, activeTab != null ? "清空本类" : "清空本组", true);
-                } else {
-                    button(26, left + 82, footerY, 64, "清空本组", true);
-                }
-                break;
-
-            case DETAIL:
-                title = name(detail);
-                hint = detail.detailSummary;
-                if (history != null) {
-                    hint = "同一世界的多份历史地图独立保存，点击可单独勾选";
-                    for (MigrationItem record : history) {
-                        row((record.selected ? "[✓] " : "[  ] ") + friendly(record.sourceKey),
-                            withRecentDate(record.detailSummary, record.lastModified),
-                            record.selected ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY,
-                            () -> { record.choose(!record.selected); refresh(); }, "", null);
-                    }
-                    break;
-                }
-                pathRows("来源位置", detail.sourceRelDir);
-                if (detail.worldId != null) pathRows("世界编号", detail.worldId);
-                if (detail.playerUuid != null) pathRows("玩家编号", detail.playerUuid);
-                if (detail.lastModified > 0) info("最近修改", formatFullDate(detail.lastModified));
-                if (detail.risk() != null) pathRows("请留意", detail.risk());
-                else pathRows("处理方式", exporting() ? "打包选中的数据" : policy(detail));
-                break;
-
             case WARNING:
                 title = "确认选择风险项目";
                 hint = name(detail);
+                pathRows("来源", detail.sourceRelDir);
                 pathRows("可能的影响", detail.risk());
                 info("兼容性未经保证", "无法判断时，建议取消。");
                 info("仅修改本次选择", exporting() ? "确认导出后才会生成 ZIP。" : "确认导入后才会备份并写入。");
@@ -274,7 +235,14 @@ public final class MigrationScreen extends GuiScreen {
                     info(cat.tag + "  ·  已选 " + number + "/" + records.size(),
                         number == 0 ? "本次跳过" : onlinePolicy(cat));
                 }
-                for (MigrationItem item : items) if (item.selected && item.risk() == null && !online(item.category)) {
+                for (Category cat : Category.values()) if (cat.extra()) {
+                    List<MigrationItem> list = records(items, cat);
+                    int selected = count(list);
+                    if (selected > 0) info(cat.tag + "  ·  已选 " + selected + "/" + list.size(),
+                        exporting() ? "仅打包选中的文件和目录" : "仅补充缺失文件，跳过同名文件");
+                }
+                for (MigrationItem item : items) if (item.selected && item.risk() == null
+                        && !online(item.category) && !item.category.extra()) {
                     pathRows(name(item), exporting() ? item.detailSummary : policy(item));
                 }
                 next = exporting() ? "确认导出" : "确认导入";
@@ -345,11 +313,6 @@ public final class MigrationScreen extends GuiScreen {
         return new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(new Date(millis));
     }
 
-    private static String withRecentDate(String summary, long millis) {
-        if (millis <= 0L) return summary;
-        return summary + " · 最近 " + formatRecentDate(millis);
-    }
-
     private static boolean online(Category cat) {
         return cat == Category.SERVERS_DAT || cat == Category.JM_MP || cat == Category.VP_CLIENT;
     }
@@ -369,15 +332,8 @@ public final class MigrationScreen extends GuiScreen {
     private static String policy(MigrationItem it) {
         if (it.importSummary != null) return it.importSummary;
         if (it.risk() != null) return it.risk();
-        if (it.category.extra() || it.category == Category.SERVERS_DAT) return it.detailSummary;
         if (it.category == Category.NEI_GLOBAL) return "保留原有分组，相同文件跳过";
         return "保留原目录，不更改玩家和世界编号";
-    }
-
-    private static String friendly(String key) {
-        String clean = key.replaceFirst("(?i)_?[0-9a-f]{8}[-~][0-9a-f]{4}[-~][0-9a-f]{4}[-~][0-9a-f]{4}[-~][0-9a-f]{12}$", "")
-            .replace('~', ' ').replaceAll("\\s+", " ").trim();
-        return clean.isEmpty() ? "未命名世界" : clean;
     }
 
     private static String name(MigrationItem it) {
@@ -385,9 +341,8 @@ public final class MigrationScreen extends GuiScreen {
         if (it.category == Category.NEI_GLOBAL) {
             return it.sourceKey.endsWith("bookmarks.ini") ? "NEI 书签" : "NEI 收藏";
         }
-        if (it.category.personal() || it.category.extra()) return it.category.tag;
-        String label = it.serverLabel != null ? it.serverLabel : friendly(it.sourceKey);
-        return label + " · " + it.category.tag;
+        if (it.category.personal()) return it.category.tag;
+        return it.sourceKey;
     }
 
     private void selectionRows() {
@@ -405,142 +360,81 @@ public final class MigrationScreen extends GuiScreen {
             }
         }
 
-        groupRow("个人设置与书签", "游戏选项、按键绑定、小地图偏好、模组设置与 NEI 全局书签", personal, false);
-        List<String> parts = new ArrayList<>();
-        String[] names = {"地址", "地图", "矿脉"};
-        for (int i = 0; i < ONLINE.length; i++) {
-            List<MigrationItem> matches = records(multiplayer, ONLINE[i]);
-            if (!matches.isEmpty()) parts.add(names[i] + " " + count(matches) + "/" + matches.size());
+        if (branch("个人设置与书签", "游戏选项、按键绑定、模组偏好与 NEI 全局书签", personal, 0, false)) leaves(personal, 1);
+        if (branch("多人联机数据", "服务器地址、地图与矿脉可分别选择", multiplayer, 0, false)) {
+            for (Category cat : ONLINE) {
+                List<MigrationItem> list = records(multiplayer, cat);
+                if (branch(cat.tag, onlinePolicy(cat), list, 1, false)) leaves(list, 2);
+            }
         }
-        groupRow("多人联机数据", String.join("  ·  ", parts), multiplayer, false);
         row("单人存档与数据", "暂不支持单人世界及其探索记录", UiChrome.TEXT_MUTED, null, "暂未开放", null);
-        groupRow("附加资源文件", "建筑投影/蓝图、截图、资源包与光影（仅补充缺失文件）", extras, false);
-        groupRow("需手动确认的项目", "目标已有冲突、账号不同或灵气节点，默认跳过，点此逐项确认", warnings, true);
-
+        if (branch("附加资源文件", "蓝图、截图、资源包与光影，导入时只补充缺失文件", extras, 0, false)) {
+            for (Category cat : Category.values()) if (cat.extra()) {
+                List<MigrationItem> list = records(extras, cat);
+                if (branch(cat.tag, "按文件或目录选择", list, 1, false)) leaves(list, 2);
+            }
+        }
+        if (branch("需手动确认的项目", "默认跳过，展开后逐项确认风险", warnings, 0, true)) leaves(warnings, 1);
         if (items.isEmpty()) info("未找到可迁移的数据", "请检查来源路径，或先在旧游戏中保存设置");
     }
 
-    private void groupRow(String label, String desc, List<MigrationItem> list, boolean risky) {
-        if (list.isEmpty()) return;
+    private boolean branch(String label, String desc, List<MigrationItem> list, int depth, boolean risky) {
+        if (list.isEmpty()) return false;
         int n = count(list);
-        Runnable open = () -> {
-            activeTab = null;
-            if (!risky && online(list.get(0).category)) {
-                for (Category cat : ONLINE) if (!records(list, cat).isEmpty()) {
-                    activeTab = cat;
-                    break;
-                }
+        boolean open = expanded.contains(label);
+        int index = rows.size();
+        Runnable expand = () -> {
+            if (open) expanded.remove(label);
+            else {
+                expanded.add(label);
+                // Reveal the first child even when expanding the last visible row.
+                offset = Math.max(offset, index + 2 - capacity);
             }
-            group = list;
-            groupName = label;
-            experimental = risky;
-            savedOffset = offset;
-            go(Page.GROUP);
+            refresh();
         };
-        String prefix = n == 0 ? "[  ] " : (n == list.size() ? "[✓] " : "[-] ");
         Runnable toggle = () -> {
             for (MigrationItem it : list) it.choose(n < list.size());
             refresh();
         };
-        int color = risky ? UiChrome.ACCENT_GOLD : (n > 0 ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY);
-        rows.add(new Row((risky ? "" : prefix) + label + "  ·  " + n + "/" + list.size(),
-            desc, color, risky ? open : toggle, online(list.get(0).category) && !risky ? "自定义 >" : "明细 >", open));
+        String prefix = n == 0 ? "[  ] " : n == list.size() ? "[✓] " : "[-] ";
+        int color = risky ? UiChrome.ACCENT_GOLD : n > 0 ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY;
+        Row row = new Row((risky ? "" : prefix) + label + "  ·  " + n + "/" + list.size(),
+            desc, color, risky ? expand : toggle, open ? "收起 ▲" : "展开 ▼", expand);
+        row.depth = depth;
+        rows.add(row);
+        return open;
     }
 
-    private void groupRows(int width) {
-        visibleGroup = group;
-        if (activeTab == null) {
-            for (MigrationItem it : group) itemRow(it);
-            return;
-        }
-        int bw = (width - 8) / 3;
-        for (int i = 0; i < ONLINE.length; i++) {
-            List<MigrationItem> list = records(group, ONLINE[i]);
-            boolean current = activeTab == ONLINE[i];
-            String label = TAB_NAMES[i] + " " + count(list) + "/" + list.size();
-            button(40 + i, left + i * (bw + 4), listY, bw, current ? "§a" + label : label,
-                !current && !list.isEmpty());
-            if (current) visibleGroup = list;
-        }
-        listY += 26;
-        if (activeTab != Category.SERVERS_DAT) sortGroup(visibleGroup);
-        emitMapRows(visibleGroup);
-    }
-
-    private String recordName(MigrationItem item) {
-        if (activeTab == null || item.category == Category.SERVERS_DAT) return name(item);
-        return item.serverLabel != null ? item.serverLabel : friendly(item.sourceKey);
-    }
-
-    private void emitMapRows(List<MigrationItem> list) {
-        // Group only maps with the same JourneyMap ID. VP has an independent ID namespace.
-        Map<String, List<MigrationItem>> maps = new LinkedHashMap<>();
+    private void leaves(List<MigrationItem> list, int depth) {
         for (MigrationItem it : list) {
-            if (!experimental && it.category == Category.JM_MP && it.worldId != null) {
-                maps.computeIfAbsent(it.worldId, k -> new ArrayList<>()).add(it);
+            boolean risk = it.risk() != null;
+            String label = name(it);
+            if (risk && !it.category.personal() && it.category != Category.NEI_GLOBAL)
+                label = it.category.tag + "  ·  " + label;
+            String desc = risk ? it.risk() : !exporting() && it.importSummary != null ? it.importSummary : it.detailSummary;
+            boolean file = it.category.extra() || it.category == Category.JM_MP
+                || it.category == Category.VP_CLIENT || it.category == Category.TC_NODES;
+            if (it.category == Category.SERVERS_DAT) desc = it.sourceKey;
+            if (file && !risk) {
+                desc = size(it.bytes) + (it.lastModified > 0 ? "  ·  " + formatRecentDate(it.lastModified) : "");
+                if (!it.category.extra()) desc += "  ·  " + it.detailSummary;
             }
-        }
-        for (MigrationItem it : list) {
-            List<MigrationItem> same = (!experimental && it.category == Category.JM_MP) ? maps.get(it.worldId) : null;
-            if (same == null || same.size() == 1) {
-                itemRow(it);
-                continue;
-            }
-            if (same.get(0) != it) continue;
-            int n = count(same);
-            long latest = 0L;
-            for (MigrationItem record : same) {
-                if (record.lastModified > latest) latest = record.lastModified;
-            }
-            String prefix = n == 0 ? "[  ] " : n == same.size() ? "[✓] " : "[-] ";
-            String desc = withRecentDate("同一世界 · 已选 " + n + "/" + same.size() + " 份历史地图，分别保存", latest);
-            rows.add(new Row(prefix + recordName(it), desc, n == 0 ? UiChrome.TEXT_PRIMARY : UiChrome.ACCENT_GREEN,
-                () -> {
-                    for (MigrationItem record : same) record.choose(n < same.size());
-                    refresh();
-                }, "明细 >", () -> { history = same; detail = it; groupOffset = offset; go(Page.DETAIL); }));
-        }
-    }
-
-    private static void sortGroup(List<MigrationItem> list) {
-        Map<String, Integer> maxScore = new HashMap<>();
-        for (MigrationItem it : list) {
-            if (it.worldId != null) {
-                int prev = maxScore.getOrDefault(it.worldId, 0);
-                if (it.dataScore > prev) maxScore.put(it.worldId, it.dataScore);
-            }
-        }
-        list.sort((a, b) -> {
-            int sa = a.worldId != null ? maxScore.getOrDefault(a.worldId, a.dataScore) : a.dataScore;
-            int sb = b.worldId != null ? maxScore.getOrDefault(b.worldId, b.dataScore) : b.dataScore;
-            if (sa != sb) return Integer.compare(sb, sa);
-            if (a.worldId != null && b.worldId == null) return -1;
-            if (a.worldId == null && b.worldId != null) return 1;
-            if (a.worldId != null && !a.worldId.equals(b.worldId)) return a.worldId.compareTo(b.worldId);
-            if (a.dataScore != b.dataScore) return Integer.compare(b.dataScore, a.dataScore);
-            if (a.lastModified != b.lastModified) return Long.compare(b.lastModified, a.lastModified);
-            return friendly(a.sourceKey).compareToIgnoreCase(friendly(b.sourceKey));
-        });
-    }
-
-    private void itemRow(MigrationItem it) {
-        String rowTitle = (it.selected ? "[✓] " : "[  ] ") + recordName(it);
-        String desc = it.risk() != null ? it.risk() : !exporting() && it.importSummary != null ? it.importSummary : it.detailSummary;
-        if (it.category == Category.JM_MP || it.category == Category.VP_CLIENT || it.category == Category.TC_NODES) {
-            desc = withRecentDate(desc, it.lastModified);
-        }
-        int color = it.selected ? UiChrome.ACCENT_GREEN : (it.risk() == null ? UiChrome.TEXT_PRIMARY : UiChrome.ACCENT_GOLD);
-        rows.add(new Row(rowTitle, desc, color,
-            () -> {
-                if (!it.selected && it.risk() != null) {
+            int color = it.selected ? UiChrome.ACCENT_GREEN : risk ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY;
+            Row row = new Row((it.selected ? "[✓] " : "[  ] ") + label, desc, color, () -> {
+                if (!it.selected && risk) {
                     detail = it;
-                    groupOffset = offset;
+                    savedOffset = offset;
                     go(Page.WARNING);
                 } else {
                     it.choose(!it.selected);
                     refresh();
                 }
-            }, "详情 >", () -> { detail = it; groupOffset = offset; go(Page.DETAIL); }));
+            }, "", null);
+            row.depth = depth;
+            row.tooltip = it.sourceRelDir + "\n" + (it.category == Category.SERVERS_DAT ? it.sourceKey : it.detailSummary);
+            if (it.lastModified > 0) row.tooltip += "\n" + formatFullDate(it.lastModified) + "  ·  " + size(it.bytes);
+            rows.add(row);
+        }
     }
 
     private static int count(List<MigrationItem> list) {
@@ -568,11 +462,6 @@ public final class MigrationScreen extends GuiScreen {
                 go(exporting() ? Page.HOME : Page.SOURCE);
                 break;
             case WARNING:
-            case DETAIL:
-                history = null;
-                go(Page.GROUP, groupOffset);
-                break;
-            case GROUP:
                 go(Page.SELECT, savedOffset);
                 break;
             case REVIEW:
@@ -659,6 +548,7 @@ public final class MigrationScreen extends GuiScreen {
                 List<MigrationItem> list = MigrationEngine.scanSource(src, game, uuid);
                 list.removeIf(it -> it.empty);
                 return () -> {
+                    expanded.clear();
                     items = list;
                     source = actual;
                     sourceName = label;
@@ -770,14 +660,6 @@ public final class MigrationScreen extends GuiScreen {
                 for (MigrationItem it : items) it.choose(false);
                 refresh();
                 break;
-            case 25: case 26:
-                for (MigrationItem it : visibleGroup) it.choose(id == 25);
-                refresh();
-                break;
-            case 40: case 41: case 42:
-                activeTab = ONLINE[id - 40];
-                go(Page.GROUP);
-                break;
             case 31: editPath = !editPath; refresh(); break;
             case 32: field_146297_k.func_71400_g(); break;
             case 33: go(Page.HOME); break;
@@ -785,6 +667,35 @@ public final class MigrationScreen extends GuiScreen {
                 Path dir = page == Page.BACKUPS ? gameDir().resolve(MigrationEngine.BACKUPS_DIR_NAME) : resultDir;
                 if (!DesktopActions.openDirectory(dir)) error = dir.toString();
                 break;
+        }
+    }
+
+    private int rowLeft(Row row) { return left + 16 * row.depth; }
+
+    private void tooltip(Row row, int mx, int my) {
+        if (row != hovered) {
+            hovered = row;
+            hoverStart = System.nanoTime();
+        }
+        if (row == null || row.tooltip == null || System.nanoTime() - hoverStart < 400000000L) return;
+        List<String> lines = new ArrayList<>();
+        int limit = Math.min(390, field_146294_l - 24);
+        int width = 0;
+        for (String part : row.tooltip.split("\n")) {
+            for (Object value : field_146289_q.func_78271_c(part, limit)) {
+                String line = value.toString();
+                lines.add(line);
+                width = Math.max(width, field_146289_q.func_78256_a(line));
+            }
+        }
+        int height = lines.size() * 11;
+        int x = Math.max(8, Math.min(mx + 10, field_146294_l - width - 8));
+        int y = my + height + 22 < field_146295_m ? my + 14 : Math.max(8, my - height - 10);
+        func_73734_a(x - 5, y - 5, x + width + 5, y + height + 4, 0xff553388);
+        func_73734_a(x - 4, y - 4, x + width + 4, y + height + 3, 0xff100010);
+        for (String line : lines) {
+            field_146289_q.func_78261_a(line, x, y, UiChrome.TEXT_PRIMARY);
+            y += 11;
         }
     }
 
@@ -856,8 +767,8 @@ public final class MigrationScreen extends GuiScreen {
             int index = offset + (y - listY) / rowH;
             if (index < rows.size()) {
                 Row r = rows.get(index);
-                int aw = actionWidth(r);
-                if (r.more != null && x >= end - aw) r.more.run();
+                if (x < rowLeft(r)) return;
+                if (r.more != null && x >= rowLeft(r) + 8 + field_146289_q.func_78256_a("[✓] ")) r.more.run();
                 else if (r.click != null) r.click.run();
                 return;
             }
@@ -900,22 +811,30 @@ public final class MigrationScreen extends GuiScreen {
         UiChrome.drawHeader(field_146289_q, panelLeft, panelTop, panelRight, title, hint);
 
         int end = listRight();
+        Row highlight = null;
         for (int i = 0; i < capacity && i + offset < rows.size(); i++) {
             Row row = rows.get(i + offset);
             int y = listY + i * rowH;
+            int startX = rowLeft(row);
+            for (int level = 0; level < row.depth; level++) {
+                int x = left + level * 16 + 7;
+                func_73734_a(x, y - 1, x + 1, y + rowH, 0xff999999);
+            }
+            if (row.depth > 0) func_73734_a(startX - 9, y + rowH / 2, startX, y + rowH / 2 + 1, 0xff999999);
             boolean hover = !busy && row.click != null
-                && mx >= left && mx < end && my >= y && my < y + rowH - 2;
+                && mx >= startX && mx < end && my >= y && my < y + rowH - 2;
+            if (hover) highlight = row;
             boolean disabled = row.click == null && row.more == null && !row.action.isEmpty();
-            if (hover) func_73734_a(left, y, end, y + rowH - 2, 0xff808080);
+            if (hover) func_73734_a(startX, y, end, y + rowH - 2, 0xff808080);
             int inset = hover ? 1 : 0;
-            func_73734_a(left + inset, y + inset, end - inset, y + rowH - 2 - inset,
+            func_73734_a(startX + inset, y + inset, end - inset, y + rowH - 2 - inset,
                 disabled ? 0x44000000 : hover ? 0xff222222 : UiChrome.CARD_BG);
 
             int aw = actionWidth(row);
-            int tw = end - left - 10 - aw;
+            int tw = end - startX - 10 - aw;
             int ty = y + (rowH - 20) / 2;
-            UiChrome.drawTrimmed(field_146289_q, row.name, left + 8, ty, tw, row.color);
-            UiChrome.drawTrimmed(field_146289_q, row.description, left + 8, ty + 11, tw,
+            UiChrome.drawTrimmed(field_146289_q, row.name, startX + 8, ty, tw, row.color);
+            UiChrome.drawTrimmed(field_146289_q, row.description, startX + 8, ty + 11, tw,
                 disabled ? UiChrome.TEXT_MUTED : UiChrome.TEXT_SUB);
 
             if (!row.action.isEmpty()) {
@@ -937,7 +856,7 @@ public final class MigrationScreen extends GuiScreen {
         if (field != null) field.func_146194_f();
 
         String status = "";
-        if (page == Page.SELECT || page == Page.GROUP || page == Page.REVIEW) {
+        if (page == Page.SELECT || page == Page.REVIEW) {
             long bytes = 0;
             boolean options = false, servers = false;
             for (MigrationItem it : items) if (it.selected) {
@@ -951,8 +870,7 @@ public final class MigrationScreen extends GuiScreen {
                 }
                 bytes += it.bytes;
             }
-            status = page == Page.GROUP ? (activeTab == null ? "本组已选 " : "本类已选 ") + count(visibleGroup) + "/" + visibleGroup.size()
-                : "已选 " + count(items) + " 项  ·  源文件约 " + size(bytes);
+            status = "已选 " + count(items) + " 项  ·  源文件约 " + size(bytes);
         }
         if (rows.size() > capacity) status += "    " + (offset + 1) + "-" + (offset + capacity) + " / " + rows.size();
         if (busy) status = progress;
@@ -961,5 +879,6 @@ public final class MigrationScreen extends GuiScreen {
         UiChrome.drawTrimmed(field_146289_q, status, left, panelBottom - 49, right - left,
             error.isEmpty() ? UiChrome.ACCENT_GOLD : UiChrome.ACCENT_RED);
         super.func_73863_a(mx, my, dt);
+        tooltip(highlight, mx, my);
     }
 }

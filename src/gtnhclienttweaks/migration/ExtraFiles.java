@@ -15,33 +15,36 @@ final class ExtraFiles {
     }
 
     private static void add(DataSource src, List<MigrationItem> items, Category type, String... dirs) {
-        MigrationItem item = MigrationItem.simple(type, dirs[0],
-            "仅复制缺少的文件，跳过同名文件");
-        item.selected = false;
+        Map<String, MigrationItem> entries = new LinkedHashMap<>();
         for (String dir : dirs) {
             for (String path : src.listFilesRecursive(dir)) {
                 String lower = path.toLowerCase(Locale.ROOT);
                 if (type == Category.SHOTS && !lower.matches(".*\\.(png|jpe?g)")) continue;
                 if (type == Category.PLANS && !lower.matches(".*\\.(schematic|schem|blueprint|nbt|json|bpt|dat)")) continue;
                 if (lower.matches(".*\\.(exe|lnk|cmd|bat|ps1|jar|dll|com|scr|sh|url)")) continue;
-                item.files.add(path);
+                // Keep unpacked packs intact, even when they contain many nested files.
+                int slash = path.indexOf('/', dir.length() + 1);
+                String key = (type == Category.PACKS || type == Category.SHADERS) && slash >= 0
+                    ? path.substring(0, slash) : path;
+                entries.computeIfAbsent(key, k -> MigrationItem.simple(type, k,
+                    "仅复制缺少的文件，跳过同名文件")).files.add(path);
             }
         }
-        if (!item.files.isEmpty()) items.add(item);
+        items.addAll(entries.values());
     }
 
-    static int copy(MigrationItem item, DataSource src, Path root, MigrationBackup backup,
+    static int copy(Category category, List<String> files, DataSource src, Path root, MigrationBackup backup,
                     List<String> warnings, MigrationItem.ProgressListener progress) throws IOException {
         int count = 0, skipped = 0;
-        for (String path : item.files) {
+        for (String path : files) {
             Path dest = root.resolve(path);
             if (Files.exists(dest)) { skipped++; continue; }
-            if (progress != null && count % 32 == 0)
-                progress.onProgress("正在复制" + item.category.tag + " " + (count+1) + "/" + item.files.size());
+            if (progress != null && (count + skipped) % 32 == 0)
+                progress.onProgress("正在复制" + category.tag + " " + (count + skipped + 1) + "/" + files.size());
             try (InputStream in = src.stream(path)) { backup.write(dest, in); }
             count++;
         }
-        if (skipped > 0) warnings.add(item.category.tag + "已跳过 " + skipped + " 个同名文件");
+        if (skipped > 0) warnings.add(category.tag + "已跳过 " + skipped + " 个同名文件");
         return count;
     }
 }
