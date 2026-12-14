@@ -13,8 +13,6 @@ final class UiChrome {
 
     static final int CARD_BG = 0xb81c2430;
     static final int CARD_HOVER = 0xe02c4158;
-    static final int CARD_DISABLED = 0x70161c24;
-    static final int SECTION_BG = 0x90182230;
 
     static final int TEXT_PRIMARY = 0xffffff;
     static final int TEXT_SUB = 0x9fb5cc;

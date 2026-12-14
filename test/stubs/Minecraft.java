@@ -1,6 +1,8 @@
 package net.minecraft.client;
 import net.minecraft.client.settings.GameSettings;
 public class Minecraft {
+    public java.io.File field_71412_D = new java.io.File(".");
+    public net.minecraft.client.multiplayer.WorldClient field_71441_e;
     private static final Minecraft INSTANCE = new Minecraft();
     public static Minecraft func_71410_x() { return INSTANCE; }
     public int field_71443_c = 2560, field_71440_d = 1440;

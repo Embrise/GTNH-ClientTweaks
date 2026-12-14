@@ -288,7 +288,7 @@ public final class MigrationEngine {
         Set<String> processed = new HashSet<>();
         List<String> warnings = new ArrayList<>();
 
-        int itemsProcessed = 0, filesWritten = 0;
+        int itemsProcessed = 0, filesWritten = 0, settingsFiles = 0, extraFiles = 0;
         int addedVeins = 0, addedFluids = 0, addedWaypoints = 0, mergedTiles = 0;
         int addedNodes = 0, addedNeiLines = 0, addedServers = 0;
 
@@ -304,13 +304,14 @@ public final class MigrationEngine {
                     byte[] after = PersonalSettings.merge(path, src.readFile(path), before, chosen, warnings);
                     if (after != null && !java.util.Arrays.equals(before, after)) {
                         backup.write(file, after);
+                        settingsFiles++;
                         filesWritten++;
                     }
                 }
                 continue;
             }
             if (item.category.extra()) {
-                filesWritten += ExtraFiles.copy(item, src, targetRoot, backup, warnings, progress);
+                extraFiles += ExtraFiles.copy(item, src, targetRoot, backup, warnings, progress);
                 continue;
             }
             switch (item.category) {
@@ -328,6 +329,7 @@ public final class MigrationEngine {
                         if (res.warning != null) warnings.add(item.displayName + "/" + fn + ": " + res.warning);
                         if (res.changed) {
                             backup.write(dstFile, res.data);
+                            if (dstBytes == null) preserveDate(src, file, dstFile, warnings);
                             filesWritten++;
                         }
                         addedVeins += res.addedCount;
@@ -352,7 +354,9 @@ public final class MigrationEngine {
                         if (sub.startsWith("waypoints/") && sub.endsWith(".json")) {
                             String wpFileName = sub.substring("waypoints/".length());
                             if (existingWaypointKeys.add(DataMergers.waypointDedupKey(srcBytes, wpFileName))) {
-                                backup.write(uniqueSibling(dstDir.resolve("waypoints"), wpFileName), srcBytes);
+                                Path dst = uniqueSibling(dstDir.resolve("waypoints"), wpFileName);
+                                backup.write(dst, srcBytes);
+                                preserveDate(src, f, dst, warnings);
                                 filesWritten++;
                                 addedWaypoints++;
                             }
@@ -360,6 +364,7 @@ public final class MigrationEngine {
                             Path dstFile = dstDir.resolve(sub);
                             if (!Files.exists(dstFile)) {
                                 backup.write(dstFile, srcBytes);
+                                preserveDate(src, f, dstFile, warnings);
                                 filesWritten++;
                                 mergedTiles++;
                             } else {
@@ -425,10 +430,22 @@ public final class MigrationEngine {
         }
 
         return new MigrationItem.Report(
-            itemsProcessed, filesWritten, addedVeins, addedFluids,
+            itemsProcessed, filesWritten + extraFiles, settingsFiles, extraFiles, addedVeins, addedFluids,
             addedWaypoints, mergedTiles, addedNodes, addedNeiLines, addedServers,
             backup.dir, null, warnings
         );
+    }
+
+    // Only new exploration files keep the source date. A real merge is a new revision.
+    private static void preserveDate(DataSource src, String path, Path dst, List<String> warnings) {
+        long modified = src.lastModified(path);
+        if (modified <= 0) return;
+        try {
+            Files.setLastModifiedTime(dst, java.nio.file.attribute.FileTime.fromMillis(modified));
+        } catch (IOException | UnsupportedOperationException ex) {
+            String note = "部分探索记录已写入，但无法保留原日期";
+            if (!warnings.contains(note)) warnings.add(note);
+        }
     }
 
     private static Set<MigrationItem.Category> selection(List<MigrationItem> items) {
@@ -496,7 +513,10 @@ public final class MigrationEngine {
                     if (count == 1 || count % 40 == 0 || count == relFiles.size()) {
                         notifyProgress(progress, "正在打包 (" + count + "/" + relFiles.size() + ")...");
                     }
-                    zos.putNextEntry(new ZipEntry(rel));
+                    ZipEntry entry = new ZipEntry(rel);
+                    long modified = src.lastModified(rel);
+                    if (modified > 0) entry.setLastModifiedTime(java.nio.file.attribute.FileTime.fromMillis(modified));
+                    zos.putNextEntry(entry);
                     if (rel.equals("servers.dat")) {
                         zos.write(MigrationPolicy.servers(src, items));
                     } else if (personal.contains(rel)) {
@@ -509,7 +529,7 @@ public final class MigrationEngine {
             }
             Files.move(tmpZip, zipTarget);
             return new MigrationItem.Report(
-                itemsProcessed, count, 0, 0, 0, 0, 0, 0, 0,
+                itemsProcessed, count, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                 null, zipTarget, Collections.<String>emptyList()
             );
         } finally {

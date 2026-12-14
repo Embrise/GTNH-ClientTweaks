@@ -62,6 +62,7 @@ public final class MigrationItem {
     public static final class Report {
         public final int itemsProcessed;
         public final int filesWritten;
+        public final int settingsFiles, extraFiles;
         public final int addedVeins;
         public final int addedFluids;
         public final int addedWaypoints;
@@ -75,7 +76,7 @@ public final class MigrationItem {
 
         public Report(
             int itemsProcessed,
-            int filesWritten,
+            int filesWritten, int settingsFiles, int extraFiles,
             int addedVeins,
             int addedFluids,
             int addedWaypoints,
@@ -89,6 +90,8 @@ public final class MigrationItem {
         ) {
             this.itemsProcessed = itemsProcessed;
             this.filesWritten = filesWritten;
+            this.settingsFiles = settingsFiles;
+            this.extraFiles = extraFiles;
             this.addedVeins = addedVeins;
             this.addedFluids = addedFluids;
             this.addedWaypoints = addedWaypoints;
@@ -106,6 +109,8 @@ public final class MigrationItem {
                 return "导出完成: " + outputZip.getFileName() + " (" + filesWritten + " 个文件)";
             }
             List<String> parts = new ArrayList<>();
+            if (settingsFiles > 0) parts.add("更新 " + settingsFiles + " 个设置文件");
+            if (extraFiles > 0) parts.add("补充 " + extraFiles + " 个资源文件");
             if (addedVeins > 0) parts.add("+" + addedVeins + " 条矿脉");
             if (addedFluids > 0) parts.add("+" + addedFluids + " 处流体");
             if (addedWaypoints > 0) parts.add("+" + addedWaypoints + " 个路标");

@@ -536,7 +536,10 @@ public class VerifyMigration {
             put(old, "options.txt", "lang:zh_CN\n");
             put(old, "TCNodeTracker/old/nodes.json", "[{\"x\":1,\"y\":2,\"z\":3,\"dimID\":0}]");
             put(old, "journeymap/data/sp/Home/waypoints/a.json", "{}");
-            put(old, "journeymap/data/mp/Server/waypoints/a.json", "{}");
+            String waypoint = "journeymap/data/mp/Server/waypoints/a.json";
+            put(old, waypoint, "{}");
+            long originalDate = 1609459201000L;
+            Files.setLastModifiedTime(old.resolve(waypoint), java.nio.file.attribute.FileTime.fromMillis(originalDate));
             put(old, "screenshots/one.png", "photo");
             put(old, "visualprospecting/client/other/World_a/DIM0.dat", "");
             Files.write(old.resolve("visualprospecting/client/other/World_a/DIM0.dat"),
@@ -560,6 +563,10 @@ public class VerifyMigration {
                 check(vp != null && !vp.selected && vp.risk()!=null && vp.lastModified > 0L,
                     "Other account must not be remapped and should record lastModified");
                 check(bookmarks != null && !bookmarks.selected && bookmarks.risk()!=null, "Conflicting pages");
+                gtnhclienttweaks.ui.VerifyMigrationScreen.check(items);
+                for (MigrationItem it : items) {
+                    if (it.category == MigrationItem.Category.SERVERS_DAT) it.choose(it.sourceKey.equals("a.test"));
+                }
                 bookmarks.choose(true);
                 check(!bookmarks.selected, "Bulk select must not consent");
                 bookmarks.selected = true;
@@ -581,6 +588,7 @@ public class VerifyMigration {
                 Files.delete(target.resolve("journeymap/data/mp/Server/waypoints"));
                 Files.delete(target.resolve("journeymap/data/mp/Server"));
                 MigrationEngine.executeImport(src, items, target, "", null);
+                check(Files.getLastModifiedTime(target.resolve(waypoint)).toMillis() == originalDate, "Direct map date");
                 check(get(target,bm).endsWith(pages), "Second bookmark page lost");
                 check(DataMergers.countServers(Files.readAllBytes(target.resolve("servers.dat"))) == 1, "Address selection");
                 check(!Files.exists(target.resolve("TCNodeTracker")), "Nodes skipped");
@@ -589,9 +597,13 @@ public class VerifyMigration {
                 MigrationEngine.executeExport(old, items, zip, "test", null);
                 try (DataSource archive = DataSource.open(zip)) {
                     check(DataMergers.countServers(archive.readFile("servers.dat")) == 1, "Partial ZIP");
-                    for (MigrationItem zi : MigrationEngine.scanSource(archive, target, "")) {
+                    Path restored = root.resolve("fromZip");
+                    List<MigrationItem> packed = MigrationEngine.scanSource(archive, restored, "");
+                    MigrationEngine.executeImport(archive, packed, restored, "", null);
+                    check(Files.getLastModifiedTime(restored.resolve(waypoint)).toMillis() == originalDate, "ZIP map date");
+                    for (MigrationItem zi : packed) {
                         if (zi.category == MigrationItem.Category.JM_MP) {
-                            check(zi.lastModified > 0L, "Expected ZIP JM_MP lastModified > 0");
+                            check(zi.lastModified == originalDate, "ZIP must retain original map date");
                         }
                     }
                 }

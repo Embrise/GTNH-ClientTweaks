@@ -53,9 +53,13 @@ public final class MenuHook {
             {w / 2 - 155, h / 6 + 42, 310},
             {w / 2 - 155, h / 6 + 42, 150},
             {w / 2 + 5,   h / 6 + 42, 150},
-            {w / 2 - 155, h / 6 + 18, 310}
+            {w / 2 - 155, h / 6 + 18, 310},
+            {w - 158, h - 28, 150},
+            {8, h - 28, 150},
+            {w - 158, 8, 150},
+            {8, 8, 150}
         };
-        int bx = Math.max(8, w - 158);
+        int bx = -1;
         int by = 8;
         int bw = 150;
         for (int[] c : candidates) {
@@ -67,6 +71,7 @@ public final class MenuHook {
                 break;
             }
         }
+        if (bx < 0) return;
         optionsButton = new GuiButton(SETTINGS_BUTTON_ID, bx, by, bw, 20, "GTNH 客户端设置...");
         buttons.add(optionsButton);
         hookedOptions = event.gui;
@@ -86,10 +91,11 @@ public final class MenuHook {
     private void syncOptionsLabel() {
         if (optionsButton == null) return;
         UpdateManager.State st = UpdateManager.getState();
+        String label = optionsButton.field_146120_f < 200 ? "GTNH 设置" : "GTNH 客户端设置...";
         if (st == UpdateManager.State.READY_TO_APPLY) {
-            optionsButton.field_146126_j = "GTNH 客户端设置... §a(待应用更新)";
+            optionsButton.field_146126_j = label + " §a(待应用更新)";
         } else if (st == UpdateManager.State.UPDATE_AVAILABLE) {
-            optionsButton.field_146126_j = "GTNH 客户端设置... §e(有新版本)";
+            optionsButton.field_146126_j = label + " §e(有新版本)";
         } else {
             optionsButton.field_146126_j = "GTNH 客户端设置...";
         }
