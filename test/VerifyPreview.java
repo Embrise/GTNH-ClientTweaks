@@ -33,6 +33,7 @@ public final class VerifyPreview {
         assertTrue(hasButton(screen, 1) && !hasButton(screen, 2) && hasButton(screen, 3)
             && hasButton(screen, 4) && !hasButton(screen, 5), "Unexpected buttons on confirmation view");
 
+        checkClickGuard(screen);
         screen.func_146284_a(button(screen, accept ? 1 : 4));
         if (!accept) {
             screen.field_146289_q.lines.clear();
@@ -61,17 +62,18 @@ public final class VerifyPreview {
         assertTrue(hasButton(screen, 1) && hasButton(screen, 2) && hasButton(screen, 3)
             && hasButton(screen, 4) && !hasButton(screen, 5), "Unexpected buttons on tracked preview");
 
-        // Arm inline confirmation via first click, then cancel via Esc.
         screen.func_146284_a(button(screen, 1));
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
         checkInvariants(screen);
-        assertTrue(UpdateManager.getState() == UpdateManager.State.UP_TO_DATE, "First click must only arm");
-        assertTrue(button(screen, 1).field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.confirmPreviewGold", stage)),
-            "Armed button must show gold confirm label");
-        String armedText = String.join("\n", screen.field_146289_q.lines.values());
-        assertTrue(armedText.contains(L10n.tr("gtnhclienttweaks.update.previewWarning", stage)),
-            "Armed state must show risk warning");
+        assertTrue(!hasButton(screen, 2), "Tracked preview must use the confirmation page");
+        String text = String.join("\n", screen.field_146289_q.lines.values());
+        assertTrue(text.contains(L10n.tr("gtnhclienttweaks.update.previewWarning", stage))
+            && text.contains(L10n.tr("gtnhclienttweaks.update.previewTarget", stage, prevDisp)),
+            "Expected warning and target on confirmation page");
+        checkClickGuard(screen);
+        assertTrue(button(screen, 1).field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.confirmPreview", stage)),
+            "Confirmation should be enabled after delay");
 
         screen.func_73869_a('\0', 1);
         screen.field_146289_q.lines.clear();
@@ -83,11 +85,24 @@ public final class VerifyPreview {
 
         if (accept) {
             screen.func_146284_a(button(screen, 1));
+            checkClickGuard(screen);
             screen.func_146284_a(button(screen, 1));
             screen.field_146289_q.lines.clear();
             screen.func_73863_a(0, 0, 0);
             checkInvariants(screen);
         }
+    }
+
+    private static void checkClickGuard(UpdateScreen screen) {
+        for (GuiButton b : screen.field_146292_n) {
+            if (b.field_146127_k != 1) continue;
+            assertTrue(!b.field_146124_l, "Immediate confirmation must be disabled");
+            screen.func_146284_a(b);
+            assertTrue(UpdateManager.getState() == UpdateManager.State.UP_TO_DATE, "Double click must not download");
+            break;
+        }
+        for (int i = 0; i < 12; i++) screen.func_73876_c();
+        button(screen, 1);
     }
 
     public static void checkStableAndPreviewAvailable() {

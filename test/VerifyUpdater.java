@@ -74,6 +74,10 @@ public class VerifyUpdater {
                 preview.replace(target, "2.9-0.3.0-rc1"), preview};
             for (int i = 0; i < entries.length; i++)
                 server.createContext("/v" + i, sendBytesHandler(200, (start + entries[i] + "}").getBytes(StandardCharsets.UTF_8)));
+            String failedPreview = preview.replace("/file", "/absent")
+                .replace("{", "{\"releaseUrl\":\"" + url + "/preview-release\",");
+            server.createContext("/failed-preview", sendBytesHandler(200,
+                (start + failedPreview + "}").getBytes(StandardCharsets.UTF_8)));
             server.createContext("/file", sendBytesHandler(200, bytes));
             server.start();
             Path old = dir.resolve("old.jar");
@@ -102,7 +106,14 @@ public class VerifyUpdater {
             gtnhclienttweaks.ui.VerifyPreview.checkStableAndPreviewAvailable();
 
             UpdateManager.initializeOnStartup(dir, old, "2.9-0.2.0", null);
+            UpdateManager.checkSync(url + "/failed-preview", "2.9-0.2.0", null, false);
+            UpdateManager.downloadAsync(UpdateManager.getPreview());
+            waitForState(UpdateManager.State.ERROR, 5000);
+            check(UpdateManager.isDownloadError() && (url + "/preview-release").equals(UpdateManager.getEffectiveReleaseUrl())
+                && target.equals(UpdateManager.getEffectiveTargetVersion()), "Retain failed preview release and version");
             UpdateManager.checkSync(url + "/v6", "2.9-0.2.0", null, false);
+            check(UpdateManager.getEffectiveReleaseUrl().equals(UpdateManager.getLatestManifest().releaseUrl),
+                "Rechecking must clear the failed target");
             gtnhclienttweaks.ui.VerifyPreview.checkStableMain("2.9-0.2.0", target, true);
             waitForState(UpdateManager.State.READY_TO_APPLY, 5000);
             check(target.equals(UpdateManager.getPendingVersion()), "Stable confirmation preview downloaded");

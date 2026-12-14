@@ -60,7 +60,6 @@ gtnhclienttweaks.update.btn.apply=Apply & Quit
 gtnhclienttweaks.update.btn.exitWorld=Exit World First
 gtnhclienttweaks.update.btn.downloadVersion=Download %s
 gtnhclienttweaks.update.btn.confirmPreview=Confirm %s
-gtnhclienttweaks.update.btn.confirmPreviewGold=§eConfirm %s
 gtnhclienttweaks.update.btn.preview=View %s %s
 gtnhclienttweaks.update.btn.previewPair=%s %s
 gtnhclienttweaks.update.btn.checkNow=Check

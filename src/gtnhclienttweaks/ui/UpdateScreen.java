@@ -30,7 +30,8 @@ public final class UpdateScreen extends GuiScreen {
     private UpdateManifest shownPreview;
     private UpdateManifest shownActive;
     private UpdateManifest confirmation;
-    private boolean confirmTrackedPreview;
+    private static final int CONFIRM_DELAY_TICKS = 12;
+    private int confirmDelay;
     private String localFeedback = "";
     private List<String> notes = Collections.emptyList();
     private int lastWidth, lastHeight;
@@ -66,18 +67,12 @@ public final class UpdateScreen extends GuiScreen {
         UpdateManifest stable = UpdateManager.getLatestManifest();
         UpdateManifest preview = UpdateManager.getPreview();
         UpdateManifest active = UpdateManager.getActiveManifest();
-        if (confirmation != null && (!UpdateManager.canOfferPreview() || confirmation != preview || isTrackedPreviewMain())) {
+        if (confirmation != null && (!UpdateManager.canOfferPreview() || confirmation != preview)) {
             confirmation = null;
         }
         if (state == shown && stable == shownStable && preview == shownPreview && active == shownActive
                 && field_146294_l == lastWidth && field_146295_m == lastHeight) {
             return;
-        }
-        if (state != shown || preview != shownPreview) {
-            confirmTrackedPreview = false;
-        }
-        if (!UpdateManager.hasTrackedPrereleaseUpdate()) {
-            confirmTrackedPreview = false;
         }
         if (state != shown || stable != shownStable || preview != shownPreview || active != shownActive) {
             localFeedback = "";
@@ -121,7 +116,7 @@ public final class UpdateScreen extends GuiScreen {
             || trackedOk || shown == State.READY_TO_APPLY;
         boolean showPreviewEntry = confirmation == null && UpdateManager.canOfferPreview() && !trackedOk && !trackedBad;
         boolean hasActionRow = hasDownloadBtn || showPreviewEntry;
-        boolean hasDetailSlot = !detailText.isEmpty() || trackedOk;
+        boolean hasDetailSlot = !detailText.isEmpty();
         boolean downloading = confirmation == null && shown == State.DOWNLOADING;
 
         int cursor = hasHeader2 ? 42 : 30;
@@ -197,9 +192,7 @@ public final class UpdateScreen extends GuiScreen {
             statusText = L10n.tr("gtnhclienttweaks.update.state.previewAvailable", stage,
                 UpdateVersion.displayVersion(preview.version));
             statusColor = UiChrome.ACCENT_GOLD;
-            if (confirmTrackedPreview) {
-                detailText = L10n.tr("gtnhclienttweaks.update.previewWarning", stage);
-            } else if (UpdateManager.getActiveRunningJar() == null) {
+            if (UpdateManager.getActiveRunningJar() == null) {
                 detailText = L10n.tr("gtnhclienttweaks.update.manualDownloadHint");
             }
             return;
@@ -284,18 +277,14 @@ public final class UpdateScreen extends GuiScreen {
             if (confirmation != null) {
                 label = L10n.tr("gtnhclienttweaks.update.btn.confirmPreview",
                     UpdateVersion.stageName(confirmation.version));
-                enabled = UpdateManager.getPreviewConflict() == null && UpdateManager.getActiveRunningJar() != null;
+                enabled = confirmDelay == 0 && UpdateManager.getPreviewConflict() == null
+                    && UpdateManager.getActiveRunningJar() != null;
             } else if (shown == State.READY_TO_APPLY) {
                 enabled = field_146297_k.field_71441_e == null;
                 label = L10n.tr(enabled ? "gtnhclienttweaks.update.btn.apply" : "gtnhclienttweaks.update.btn.exitWorld");
             } else if (trackedOk) {
-                if (confirmTrackedPreview) {
-                    label = L10n.tr("gtnhclienttweaks.update.btn.confirmPreviewGold",
-                        UpdateVersion.stageName(preview.version));
-                } else {
-                    label = L10n.tr("gtnhclienttweaks.update.btn.downloadVersion",
-                        UpdateVersion.displayVersion(preview.version));
-                }
+                label = L10n.tr("gtnhclienttweaks.update.btn.downloadVersion",
+                    UpdateVersion.displayVersion(preview.version));
                 enabled = UpdateManager.getActiveRunningJar() != null;
             } else {
                 label = L10n.tr("gtnhclienttweaks.update.btn.downloadVersion",
@@ -348,13 +337,15 @@ public final class UpdateScreen extends GuiScreen {
         }
     }
 
+    // Keep rapid clicks on the original download button from confirming the new page.
+    public void func_73876_c() {
+        if (confirmation != null && confirmDelay > 0 && --confirmDelay == 0) rebuild();
+    }
+
     private void back() {
         if (confirmation != null) {
             confirmation = null;
             offset = 0;
-            rebuild();
-        } else if (confirmTrackedPreview) {
-            confirmTrackedPreview = false;
             rebuild();
         } else {
             field_146297_k.func_147108_a(parent);
@@ -372,16 +363,16 @@ public final class UpdateScreen extends GuiScreen {
             openReleasePage(confirmation != null ? confirmation.releaseUrl : UpdateManager.getEffectiveReleaseUrl());
             return;
         }
-        if (id == BTN_PREVIEW && confirmation == null && UpdateManager.canOfferPreview() && !isTrackedPreviewMain()) {
-            confirmTrackedPreview = false;
+        if (confirmation == null && (id == BTN_PREVIEW || (id == BTN_DOWNLOAD && UpdateManager.hasTrackedPrereleaseUpdate()))
+                && UpdateManager.canOfferPreview() && shownPreview == UpdateManager.getPreview()) {
             localFeedback = "";
-            confirmation = UpdateManager.getPreview();
+            confirmation = shownPreview;
+            confirmDelay = CONFIRM_DELAY_TICKS;
             offset = 0;
             rebuild();
             return;
         }
         if (id == BTN_CHECK && confirmation == null && shown == UpdateManager.getState()) {
-            confirmTrackedPreview = false;
             localFeedback = "";
             UpdateManager.checkAsync(true);
             refresh();
@@ -390,6 +381,7 @@ public final class UpdateScreen extends GuiScreen {
         if (id == BTN_DOWNLOAD && shown == UpdateManager.getState()) {
             localFeedback = "";
             if (confirmation != null) {
+                if (confirmDelay > 0) return;
                 UpdateManifest target = confirmation;
                 confirmation = null;
                 UpdateManager.downloadAsync(target);
@@ -397,15 +389,6 @@ public final class UpdateScreen extends GuiScreen {
             } else if (shown == State.READY_TO_APPLY) {
                 if (field_146297_k.field_71441_e == null && !UpdateManager.applyAndShutdownMinecraft()) {
                     localFeedback = L10n.tr("gtnhclienttweaks.update.launchApplierFailed");
-                }
-            } else if (UpdateManager.hasTrackedPrereleaseUpdate()) {
-                if (!confirmTrackedPreview) {
-                    confirmTrackedPreview = true;
-                    rebuild();
-                } else {
-                    confirmTrackedPreview = false;
-                    UpdateManager.downloadAsync(shownPreview);
-                    refresh();
                 }
             } else if (shown == State.UPDATE_AVAILABLE && UpdateManager.getActiveRunningJar() != null) {
                 UpdateManager.downloadAsync(shownStable);

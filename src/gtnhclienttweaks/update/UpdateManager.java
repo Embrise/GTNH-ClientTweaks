@@ -113,9 +113,13 @@ public final class UpdateManager {
         return state == State.UPDATE_AVAILABLE || hasTrackedPrereleaseUpdate();
     }
 
+    private static boolean hasDownloadTarget() {
+        return (state == State.DOWNLOADING || (state == State.ERROR && downloadError)) && activeManifest != null;
+    }
+
     public static String getEffectiveTargetVersion() {
         if (state == State.READY_TO_APPLY && !pendingVersion.isEmpty()) return pendingVersion;
-        if (state == State.DOWNLOADING && activeManifest != null) return activeManifest.version;
+        if (hasDownloadTarget()) return activeManifest.version;
         if (hasTrackedPrereleaseUpdate() || hasTrackedIncompatiblePrerelease()) return preview.version;
         return latestManifest != null ? latestManifest.version : "";
     }
@@ -124,9 +128,9 @@ public final class UpdateManager {
         if (state == State.READY_TO_APPLY && pendingReleaseUrl != null && !pendingReleaseUrl.isEmpty()) {
             return pendingReleaseUrl;
         }
-        if (state == State.DOWNLOADING && activeManifest != null
-            && activeManifest.releaseUrl != null && !activeManifest.releaseUrl.isEmpty()) {
-            return activeManifest.releaseUrl;
+        if (hasDownloadTarget()) {
+            String url = activeManifest.releaseUrl;
+            return url == null || url.isEmpty() ? UpdateManifest.FALLBACK_RELEASE_URL : url;
         }
         if ((hasTrackedPrereleaseUpdate() || hasTrackedIncompatiblePrerelease()) && preview != null
             && preview.releaseUrl != null && !preview.releaseUrl.isEmpty()) {
