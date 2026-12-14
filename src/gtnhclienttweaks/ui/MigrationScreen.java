@@ -305,7 +305,7 @@ public final class MigrationScreen extends GuiScreen {
                 title = result;
                 hint = exporting() ? "迁移包已保存，可使用「导入迁移包（ZIP）」读取" : "请直接退出并重启游戏，让设置和数据生效";
                 for (String note : notes) pathRows("处理结果", note);
-                backLabel = "返回设置";
+                backLabel = "返回选项";
                 if (resultDir != null) {
                     button(30, right - 84 - 6 - 96, footerY, 96, "打开所在文件夹", true);
                 }

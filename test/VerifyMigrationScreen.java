@@ -36,6 +36,17 @@ public final class VerifyMigrationScreen {
             MigrationItem address = items.stream().filter(i -> i.category == MigrationItem.Category.SERVERS_DAT)
                 .findFirst().get();
             longList.addAll(java.util.Collections.nCopies(12, address));
+            for (boolean title : new boolean[]{true, false}) {
+                List<GuiButton> buttons = new java.util.ArrayList<>();
+                MenuHook.addShortcuts(buttons, width, screen.field_146295_m, title);
+                GuiButton left = buttons.get(0), right = buttons.get(1);
+                if (left.field_146128_h != width / 2 - 155 || right.field_146128_h != width / 2 + 5
+                        || left.field_146129_i != screen.field_146295_m / 6 + 42
+                        || left.field_146129_i != right.field_146129_i || right.field_146124_l != title
+                        || left.field_146127_k != MenuHook.SETTINGS_BUTTON_ID
+                        || right.field_146127_k != MenuHook.MIGRATION_BUTTON_ID)
+                    throw new AssertionError("Options shortcuts");
+            }
             field("items").set(screen, longList);
             field("instance").set(screen, "test");
             for (Object page : field("page").getType().getEnumConstants()) {

@@ -50,10 +50,7 @@ public final class SettingsScreen extends GuiScreen {
             addBtn(10 + i, bx, by, halfW, (mode == Layout.current ? "§a✓ " : "") + mode.title);
         }
 
-        boolean inWorld = field_146297_k != null && field_146297_k.field_71441_e != null;
-        GuiButton migrationBtn = addBtn(5, col1X, top + 139, halfW, "数据迁移与备份...");
-        migrationBtn.field_146124_l = !inWorld;
-        btnUpdate = addBtn(6, col2X, top + 139, halfW, updateButtonLabel());
+        btnUpdate = addBtn(6, col1X, top + 139, innerW, updateButtonLabel());
 
         addBtn(0, col1X, bottom - 29, 76, parent != null ? "返回" : "关闭");
     }
@@ -73,10 +70,6 @@ public final class SettingsScreen extends GuiScreen {
         int id = b.field_146127_k;
         if (id == 0) {
             field_146297_k.func_147108_a(parent);
-            return;
-        }
-        if (id == 5) {
-            if (field_146297_k.field_71441_e == null) field_146297_k.func_147108_a(new MigrationScreen(this));
             return;
         }
         if (id == 6) {
@@ -109,13 +102,13 @@ public final class SettingsScreen extends GuiScreen {
         int x = left + 12;
         UiChrome.drawSectionHeader(field_146289_q, x, top + 46, innerW, "合成站储物布局", "重新打开合成站生效");
         UiChrome.drawTrimmed(field_146289_q, Layout.current.hint, x, top + 109, innerW, UiChrome.TEXT_SUB);
-        UiChrome.drawSectionHeader(field_146289_q, x, top + 126, innerW, "数据与更新", "可在控制设置中绑定快捷键");
+        UiChrome.drawSectionHeader(field_146289_q, x, top + 126, innerW, "模组更新", "可在控制设置中绑定快捷键");
 
         boolean inWorld = field_146297_k != null && field_146297_k.field_71441_e != null;
         if (!error.isEmpty()) {
             UiChrome.drawTrimmed(field_146289_q, error, x, bottom - 49, innerW, UiChrome.ACCENT_RED);
         } else if (inWorld) {
-            UiChrome.drawTrimmed(field_146289_q, "数据迁移与应用更新需先退出当前世界", x, bottom - 49, innerW, UiChrome.ACCENT_GOLD);
+            UiChrome.drawTrimmed(field_146289_q, "应用更新需先退出当前世界", x, bottom - 49, innerW, UiChrome.ACCENT_GOLD);
         }
 
         UiChrome.drawFooterDivider(left, right, bottom - 29);

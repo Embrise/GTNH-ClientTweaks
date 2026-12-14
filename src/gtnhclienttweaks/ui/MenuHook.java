@@ -13,11 +13,12 @@ import net.minecraft.client.settings.KeyBinding;
 import net.minecraftforge.client.event.GuiScreenEvent;
 
 /**
- * Integrates a single native entry into vanilla Options (shared by main menu and pause menu)
+ * Integrates settings and migration shortcuts into vanilla Options (shared by main menu and pause menu)
  * plus an optional keybinding for opening GTNH-ClientTweaks settings directly in-game.
  */
 public final class MenuHook {
     static final int SETTINGS_BUTTON_ID = 79023;
+    static final int MIGRATION_BUTTON_ID = 79024;
     public final KeyBinding openSettings = new KeyBinding("key.gtnhclienttweaks.settings", 0, "GTNH-ClientTweaks");
 
     private GuiScreen hookedOptions;
@@ -45,37 +46,37 @@ public final class MenuHook {
         if (!(event.gui instanceof GuiOptions)) return;
 
         List<GuiButton> buttons = event.buttonList;
-        buttons.removeIf(b -> b.field_146127_k == SETTINGS_BUTTON_ID);
+        buttons.removeIf(b -> b.field_146127_k == SETTINGS_BUTTON_ID || b.field_146127_k == MIGRATION_BUTTON_ID);
+        optionsButton = addShortcuts(buttons, event.gui.field_146294_l, event.gui.field_146295_m,
+            Minecraft.func_71410_x().field_71441_e == null);
+        hookedOptions = event.gui;
+        syncOptionsLabel();
+    }
 
-        int w = event.gui.field_146294_l;
-        int h = event.gui.field_146295_m;
-        int[][] candidates = {
-            {w / 2 - 155, h / 6 + 42, 310},
-            {w / 2 - 155, h / 6 + 42, 150},
-            {w / 2 + 5,   h / 6 + 42, 150},
-            {w / 2 - 155, h / 6 + 18, 310},
-            {w - 158, h - 28, 150},
-            {8, h - 28, 150},
-            {w - 158, 8, 150},
-            {8, 8, 150}
+    static GuiButton addShortcuts(List<GuiButton> buttons, int w, int h, boolean atTitle) {
+        int left = w / 2 - 155, right = w / 2 + 5, y = h / 6 + 42;
+        // Prefer a complete row before falling back to separate free slots.
+        if (!free(buttons, left, y, 310) && free(buttons, left, y - 24, 310)) y -= 24;
+        int[][] slots = {
+            {left, y}, {right, y}, {left, h / 6 + 18}, {right, h / 6 + 18},
+            {8, h - 28}, {w - 158, h - 28}, {8, 8}, {w - 158, 8}
         };
-        int bx = -1;
-        int by = 8;
-        int bw = 150;
-        for (int[] c : candidates) {
-            if (c[0] >= 4 && c[0] + c[2] <= w - 4 && c[1] >= 4 && c[1] + 20 <= h - 4
-                    && free(buttons, c[0], c[1], c[2])) {
-                bx = c[0];
-                by = c[1];
-                bw = c[2];
+        GuiButton settings = null;
+        for (int[] slot : slots) {
+            int x = slot[0], top = slot[1];
+            if (x < 4 || x + 150 > w - 4 || top < 4 || top + 20 > h - 4 || !free(buttons, x, top, 150)) continue;
+            if (settings == null) {
+                settings = new GuiButton(SETTINGS_BUTTON_ID, x, top, 150, 20, "GTNH 客户端设置...");
+                buttons.add(settings);
+            } else {
+                GuiButton migration = new GuiButton(MIGRATION_BUTTON_ID, x, top, 150, 20,
+                    atTitle ? "数据迁移与备份..." : "数据迁移与备份（需退出世界）");
+                migration.field_146124_l = atTitle;
+                buttons.add(migration);
                 break;
             }
         }
-        if (bx < 0) return;
-        optionsButton = new GuiButton(SETTINGS_BUTTON_ID, bx, by, bw, 20, "GTNH 客户端设置...");
-        buttons.add(optionsButton);
-        hookedOptions = event.gui;
-        syncOptionsLabel();
+        return settings;
     }
 
     private static boolean free(List<GuiButton> buttons, int x, int y, int width) {
@@ -110,10 +111,12 @@ public final class MenuHook {
 
     @SubscribeEvent
     public void onActionPerformed(GuiScreenEvent.ActionPerformedEvent.Pre event) {
-        if (event.button == null || event.button.field_146127_k != SETTINGS_BUTTON_ID) return;
-        if (event.gui instanceof GuiOptions) {
-            event.setCanceled(true);
-            Minecraft.func_71410_x().func_147108_a(new SettingsScreen(event.gui));
-        }
+        if (!(event.gui instanceof GuiOptions) || event.button == null) return;
+        int id = event.button.field_146127_k;
+        if (id != SETTINGS_BUTTON_ID && id != MIGRATION_BUTTON_ID) return;
+        event.setCanceled(true);
+        Minecraft mc = Minecraft.func_71410_x();
+        if (id == SETTINGS_BUTTON_ID) mc.func_147108_a(new SettingsScreen(event.gui));
+        else if (mc.field_71441_e == null) mc.func_147108_a(new MigrationScreen(event.gui));
     }
 }
