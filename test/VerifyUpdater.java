@@ -50,6 +50,8 @@ public class VerifyUpdater {
         }
         check(!UpdateVersion.isPrerelease("2.9-0.2.1-beta1-dev1"), "Internal build");
         check(UpdateManager.manifestUrlForVersion("2.9-0.2.1-rc1").endsWith("/2.9/v1.json"), "RC track");
+        check("0.2.1-beta1".equals(UpdateVersion.displayVersion("2.9-0.2.1-beta1")), "Hide pack prefix");
+        check("0.2.1-rc2".equals(UpdateVersion.displayVersion("0.2.1-rc2")), "Keep unprefixed RC");
         Path dir = Files.createTempDirectory("preview-test");
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         try {
@@ -90,6 +92,9 @@ public class VerifyUpdater {
                 UpdateManager.downloadAsync();
                 check(UpdateManager.canOfferPreview() && UpdateManager.getState() == UpdateManager.State.UP_TO_DATE,
                     "No automatic preview promotion for " + current);
+                String status = UpdateVersion.isStable(current) ? "upToDate" : "previewAvailable";
+                check(gtnhclienttweaks.L10n.tr("gtnhclienttweaks.update.state." + status)
+                    .equals(UpdateManager.getStatusDetail()), "Update message for " + current);
                 gtnhclienttweaks.ui.VerifyPreview.confirm(false);
             }
             gtnhclienttweaks.ui.VerifyPreview.confirm(true);
@@ -100,6 +105,8 @@ public class VerifyUpdater {
             UpdateManager.initializeOnStartup(dir, old, target, null);
             UpdateManager.checkSync(url + "/v6", target, null, true);
             check(!UpdateManager.canOfferPreview(), "Hide installed preview");
+            check(gtnhclienttweaks.L10n.tr("gtnhclienttweaks.update.state.noUpdates")
+                .equals(UpdateManager.getStatusDetail()), "Installed preview is not a stable release");
         } finally {
             server.stop(0);
             deleteTree(dir);

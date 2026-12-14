@@ -87,7 +87,7 @@ public final class UpdateScreen extends GuiScreen {
         boolean offer = confirmation == null && UpdateManager.canOfferPreview();
         if (offer) {
             addBtn(5, center - 155, row + 26, 206,
-                L10n.tr("gtnhclienttweaks.update.btn.preview", UpdateManager.getPreview().version)).field_146124_l = true;
+                L10n.tr("gtnhclienttweaks.update.btn.preview", UpdateVersion.displayVersion(UpdateManager.getPreview().version))).field_146124_l = true;
         }
         addBtn(4, center + (offer ? 55 : -100), row + 26, offer ? 100 : 200,
             L10n.tr(confirmation == null ? "gtnhclienttweaks.update.btn.back" : "gtnhclienttweaks.update.btn.cancel")).field_146124_l = true;
@@ -139,19 +139,22 @@ public final class UpdateScreen extends GuiScreen {
         func_146276_q_();
         refresh();
         line(L10n.tr("gtnhclienttweaks.update.title"), 0, UiChrome.TEXT_PRIMARY);
-        line(L10n.tr("gtnhclienttweaks.update.current", UpdateManager.getCurrentVersion()), 21, UiChrome.TEXT_SUB);
+        String current = UpdateManager.getCurrentVersion();
+        String installed = UpdateVersion.isPrerelease(current) ? "gtnhclienttweaks.update.currentPreview"
+            : current.contains("-dev") ? "gtnhclienttweaks.update.currentDev" : "gtnhclienttweaks.update.current";
+        line(L10n.tr(installed, UpdateVersion.displayVersion(current)), 16, UiChrome.TEXT_SUB);
         String target = confirmation == null ? UpdateManager.getEffectiveTargetVersion() : confirmation.version;
         if (!target.isEmpty() && shown != State.ERROR && shown != State.NO_MANIFEST && shown != State.CHECKING) {
-            String latestText = (manifest != null && !manifest.gtnhRange.isEmpty())
-                ? L10n.tr("gtnhclienttweaks.update.latestRange", target, manifest.gtnhRange)
-                : L10n.tr("gtnhclienttweaks.update.latest", target);
-            if (UpdateVersion.isPrerelease(target))
-                latestText = L10n.tr("gtnhclienttweaks.update.previewTarget", target);
-            line(latestText, 35, UiChrome.TEXT_SUB);
+            boolean preview = UpdateVersion.isPrerelease(target);
+            line(L10n.tr(preview ? "gtnhclienttweaks.update.previewTarget" : "gtnhclienttweaks.update.latest",
+                UpdateVersion.displayVersion(target)), 28, UiChrome.TEXT_SUB);
+            if (manifest != null && target.equals(manifest.version) && !manifest.gtnhRange.isEmpty())
+                line(L10n.tr(preview ? "gtnhclienttweaks.update.previewRange" : "gtnhclienttweaks.update.latestRange",
+                    manifest.gtnhRange), 40, UiChrome.TEXT_SUB);
         }
         if (confirmation != null) {
             line(L10n.tr("gtnhclienttweaks.update.previewWarning"), 54, UiChrome.ACCENT_GOLD);
-        } else line(stateLabel(target), 54, stateColor(shown));
+        } else line(stateLabel(), 54, stateColor(shown));
         String detail = localFeedback;
         if (confirmation != null && detail.isEmpty()) {
             if (UpdateManager.getPreviewConflict() != null) detail = UpdateManager.getPreviewConflict();
@@ -218,16 +221,10 @@ public final class UpdateScreen extends GuiScreen {
         offset = Math.max(0, Math.min(notes.size() - capacity, offset - Integer.signum(delta)));
     }
 
-    private String stateLabel(String target) {
+    private String stateLabel() {
         switch (shown) {
             case CHECKING: return L10n.tr("gtnhclienttweaks.update.state.checking");
-            case UP_TO_DATE:
-                if (UpdateVersion.isPrerelease(UpdateManager.getCurrentVersion()))
-                    return L10n.tr("gtnhclienttweaks.update.state.noNewStable");
-                if (UpdateManager.getCurrentVersion().contains("-dev") && !target.isEmpty() &&
-                        UpdateVersion.compareVersion(UpdateManager.getCurrentVersion(), target) > 0)
-                    return L10n.tr("gtnhclienttweaks.update.state.devAhead");
-                return L10n.tr("gtnhclienttweaks.update.state.upToDate");
+            case UP_TO_DATE: return UpdateManager.getStatusDetail();
             case NO_MANIFEST: return L10n.tr("gtnhclienttweaks.update.state.noManifest");
             case UPDATE_AVAILABLE: return L10n.tr("gtnhclienttweaks.update.state.available");
             case INCOMPATIBLE_UPDATE: return L10n.tr("gtnhclienttweaks.update.state.incompatible");

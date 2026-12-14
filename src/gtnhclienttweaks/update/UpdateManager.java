@@ -285,11 +285,14 @@ public final class UpdateManager {
             preview = UpdateManifest.preview(root, m.version, curVer);
             previewConflict = preview == null ? null : preview.checkCompatibility(installedMods);
             latestManifest = m;
-            if (UpdateVersion.compareVersion(m.version, curVer) <= 0) {
+            int comparison = UpdateVersion.compareVersion(m.version, curVer);
+            if (comparison <= 0) {
+                String key = "gtnhclienttweaks.update.state.upToDate";
+                if (comparison < 0)
+                    key = preview != null ? "gtnhclienttweaks.update.state.previewAvailable"
+                        : "gtnhclienttweaks.update.state.noUpdates";
+                statusDetail = L10n.tr(key);
                 state = State.UP_TO_DATE;
-                statusDetail = UpdateVersion.isPrerelease(curVer)
-                    ? L10n.tr("gtnhclienttweaks.update.state.noNewStable")
-                    : L10n.tr("gtnhclienttweaks.update.mgr.upToDate", curVer);
                 return;
             }
             String incompat = m.checkCompatibility(installedMods);

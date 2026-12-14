@@ -40,6 +40,11 @@ public final class UpdateVersion {
         return track != null ? track : "";
     }
 
+    public static String displayVersion(String raw) {
+        String track = extractTrack(raw);
+        return track.isEmpty() ? raw : raw.trim().substring(track.length() + 1);
+    }
+
     public static int compareVersion(String a, String b) {
         int[] pa = parseSemVer(a);
         int[] pb = parseSemVer(b);
