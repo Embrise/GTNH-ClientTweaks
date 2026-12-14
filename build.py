@@ -1,7 +1,9 @@
 from pathlib import Path
+import sys
 import csv, hashlib, json, os, re, subprocess, tempfile, zipfile, io
 
 root = Path(__file__).resolve().parent
+subprocess.run([sys.executable, str(root / "privacy_check.py"), "worktree"], check=True)
 version = json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["version"]
 if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-dev[1-9][0-9]*)?", version):
     raise SystemExit("Expected X.Y.Z or X.Y.Z-devN in mcmod.info")

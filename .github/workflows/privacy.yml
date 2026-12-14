@@ -1,0 +1,14 @@
+name: Privacy
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  privacy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - run: python3 privacy_check.py history
+      - run: python3 test_privacy.py

@@ -46,3 +46,10 @@ secrets.json
 .settings/
 .DS_Store
 Thumbs.db
+
+# Private data and repository backups
+*.bundle
+/gtnh-migration-exports/
+/gtnh-migration-backups/
+/journeymap/data/
+/visualprospecting/client/
