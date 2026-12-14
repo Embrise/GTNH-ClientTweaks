@@ -60,11 +60,14 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
     tc = work / tc_name
     tc.write_bytes(tc_bytes)
     cp += os.pathsep + str(tc)
+    mouse_name, mouse_bytes = next(pack_mods(("lwjgl3ify-",)))
+    mouse = work / mouse_name
+    mouse.write_bytes(mouse_bytes)
     classes = work / "classes"
     generated = work / "BuildVersion.java"
     generated.write_text('package gtnhclienttweaks; public final class BuildVersion { '
                          f'public static final String VALUE = "{version}"; }}\n', encoding="utf-8")
-    compile_sources("src", classes, os.pathsep.join((str(srg),str(srg.with_name("recompiled_minecraft-1.7.10.jar")),cp)), generated)
+    compile_sources("src", classes, os.pathsep.join((str(mouse),str(srg),str(srg.with_name("recompiled_minecraft-1.7.10.jar")),cp)), generated)
     compile_sources("template", work/"template", os.pathsep.join((cp,str(classes),str(srg))))
     jar = work / out.name
     with zipfile.ZipFile(jar, "w", zipfile.ZIP_DEFLATED) as z:
