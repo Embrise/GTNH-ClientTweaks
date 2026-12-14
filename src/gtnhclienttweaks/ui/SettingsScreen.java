@@ -111,7 +111,7 @@ public final class SettingsScreen extends GuiScreen {
     private static String updateButtonLabel() {
         UpdateManager.State st = UpdateManager.getState();
         if (st == UpdateManager.State.READY_TO_APPLY) return L10n.tr("gtnhclienttweaks.settings.updatesReady");
-        if (st == UpdateManager.State.UPDATE_AVAILABLE) return L10n.tr("gtnhclienttweaks.settings.updatesAvailable");
+        if (UpdateManager.hasBadgeUpdate()) return L10n.tr("gtnhclienttweaks.settings.updatesAvailable");
         return L10n.tr("gtnhclienttweaks.settings.updates");
     }
 

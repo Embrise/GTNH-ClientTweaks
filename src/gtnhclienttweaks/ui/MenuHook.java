@@ -96,7 +96,7 @@ public final class MenuHook {
         UpdateManager.State st = UpdateManager.getState();
         if (st == UpdateManager.State.READY_TO_APPLY) {
             optionsButton.field_146126_j = L10n.tr("gtnhclienttweaks.menu.settingsReady");
-        } else if (st == UpdateManager.State.UPDATE_AVAILABLE) {
+        } else if (UpdateManager.hasBadgeUpdate()) {
             optionsButton.field_146126_j = L10n.tr("gtnhclienttweaks.menu.settingsUpdate");
         } else {
             optionsButton.field_146126_j = L10n.tr("gtnhclienttweaks.menu.settings");

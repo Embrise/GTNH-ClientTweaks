@@ -1,28 +1,44 @@
 package gtnhclienttweaks.ui;
 
 import gtnhclienttweaks.L10n;
-import gtnhclienttweaks.update.UpdateManager.State;
-import gtnhclienttweaks.update.UpdateVersion;
-import org.lwjgl.input.Mouse;
 import gtnhclienttweaks.update.UpdateManager;
+import gtnhclienttweaks.update.UpdateManager.State;
 import gtnhclienttweaks.update.UpdateManifest;
+import gtnhclienttweaks.update.UpdateVersion;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
-import java.util.Collections;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
+import org.lwjgl.input.Mouse;
 
+/**
+ * Single-page version status, release notes, download, and prerelease opt-in screen.
+ */
 public final class UpdateScreen extends GuiScreen {
+    private static final int BTN_DOWNLOAD = 1;
+    private static final int BTN_CHECK = 2;
+    private static final int BTN_RELEASE = 3;
+    private static final int BTN_BACK = 4;
+    private static final int BTN_PREVIEW = 5;
+
     private final GuiScreen parent;
     private State shown;
+    private UpdateManifest shownStable;
+    private UpdateManifest shownPreview;
+    private UpdateManifest shownActive;
     private UpdateManifest confirmation;
-    private UpdateManifest manifest;
+    private boolean confirmTrackedPreview;
     private String localFeedback = "";
     private List<String> notes = Collections.emptyList();
+    private int lastWidth, lastHeight;
     private int top, center, capacity, offset, notesTop, notesWidth;
-    private boolean wheelHandled;
+    private int statusY, progressY, detailY, feedbackY;
+    private boolean hasHeader2, hasStatus, wheelHandled;
+    private String statusText = "", detailText = "";
+    private int statusColor, detailColor;
 
     public UpdateScreen(GuiScreen parent) {
         this.parent = parent;
@@ -41,86 +57,360 @@ public final class UpdateScreen extends GuiScreen {
         Mouse.getDWheel();
     }
 
+    private boolean isTrackedPreviewMain() {
+        return UpdateManager.hasTrackedPrereleaseUpdate() || UpdateManager.hasTrackedIncompatiblePrerelease();
+    }
+
     private void refresh() {
         State state = UpdateManager.getState();
-        if (confirmation != null && (!UpdateManager.canOfferPreview() || confirmation != UpdateManager.getPreview()))
+        UpdateManifest stable = UpdateManager.getLatestManifest();
+        UpdateManifest preview = UpdateManager.getPreview();
+        UpdateManifest active = UpdateManager.getActiveManifest();
+        if (confirmation != null && (!UpdateManager.canOfferPreview() || confirmation != preview || isTrackedPreviewMain())) {
             confirmation = null;
-        UpdateManifest latest = confirmation != null ? confirmation : UpdateManager.getLatestManifest();
-        if (state == shown && manifest == latest) return;
+        }
+        if (state == shown && stable == shownStable && preview == shownPreview && active == shownActive
+                && field_146294_l == lastWidth && field_146295_m == lastHeight) {
+            return;
+        }
+        if (state != shown || preview != shownPreview) {
+            confirmTrackedPreview = false;
+        }
+        if (!UpdateManager.hasTrackedPrereleaseUpdate()) {
+            confirmTrackedPreview = false;
+        }
+        if (state != shown || stable != shownStable || preview != shownPreview || active != shownActive) {
+            localFeedback = "";
+            offset = 0;
+        }
         shown = state;
-        manifest = latest;
-        localFeedback = "";
+        shownStable = stable;
+        shownPreview = preview;
+        shownActive = active;
+        lastWidth = field_146294_l;
+        lastHeight = field_146295_m;
+        rebuild();
+    }
+
+    private void rebuild() {
         center = field_146294_l / 2;
         notesWidth = Math.min(400, field_146294_l - 16);
-        notes = manifest != null && !manifest.summary.isEmpty() &&
-            (confirmation != null || shown == State.UPDATE_AVAILABLE || shown == State.INCOMPATIBLE_UPDATE || shown == State.READY_TO_APPLY)
-            ? wrapText(field_146289_q, manifest.summary, notesWidth - 22) : Collections.emptyList();
-        offset = 0;
-        capacity = Math.min(notes.size(), Math.max(1, Math.min(12, (field_146295_m - 180) / 11)));
-        int height = 144 + (capacity == 0 ? 0 : 26 + capacity * 11);
-        top = (field_146295_m - height) / 2;
-        notesTop = top + 78;
-        int row = top + height - 46;
+        UpdateManifest stable = shownStable;
+        UpdateManifest preview = shownPreview;
+        UpdateManifest active = shownActive;
+        String current = UpdateManager.getCurrentVersion();
+        boolean trackedOk = confirmation == null && UpdateManager.hasTrackedPrereleaseUpdate();
+        boolean trackedBad = confirmation == null && UpdateManager.hasTrackedIncompatiblePrerelease();
+        boolean upToDateMain = confirmation == null && shown == State.UP_TO_DATE && !trackedOk && !trackedBad;
+        boolean onLatestStable = upToDateMain && UpdateVersion.isStable(current)
+            && stable != null && UpdateVersion.compareVersion(stable.version, current) == 0;
+        boolean showStableLine = confirmation == null && !onLatestStable && stable != null
+            && shown != State.CHECKING && shown != State.NO_MANIFEST && shown != State.IDLE
+            && !(shown == State.ERROR && !UpdateManager.isDownloadError());
+        hasHeader2 = confirmation != null || showStableLine;
+
+        resolveStatusAndDetail(stable, preview, trackedOk, trackedBad, upToDateMain);
+        hasStatus = !statusText.isEmpty();
+
+        UpdateManifest notesSource = resolveNotesSource(stable, preview, active, trackedOk, trackedBad);
+        notes = notesSource != null && !notesSource.summary.isEmpty()
+            ? wrapText(field_146289_q, notesSource.summary, notesWidth - 22)
+            : Collections.emptyList();
+
+        boolean hasDownloadBtn = confirmation != null || shown == State.UPDATE_AVAILABLE
+            || trackedOk || shown == State.READY_TO_APPLY;
+        boolean showPreviewEntry = confirmation == null && UpdateManager.canOfferPreview() && !trackedOk && !trackedBad;
+        boolean hasActionRow = hasDownloadBtn || showPreviewEntry;
+        boolean hasDetailSlot = !detailText.isEmpty() || trackedOk;
+        boolean downloading = confirmation == null && shown == State.DOWNLOADING;
+
+        int cursor = hasHeader2 ? 42 : 30;
+        int statusOffset = cursor;
+        cursor += hasStatus ? 15 : 4;
+        int progressOffset = cursor + 2;
+        if (downloading) cursor += 25;
+        int notesHeaderOffset = cursor;
+        int baseAfterNotes = (hasDetailSlot ? 13 : 0) + (hasActionRow ? 26 : 4) + 20;
+
+        if (notes.isEmpty()) {
+            capacity = 0;
+            offset = 0;
+        } else {
+            int avail = field_146295_m - 28 - (cursor + 23 + baseAfterNotes);
+            capacity = Math.min(notes.size(), Math.max(1, Math.min(12, avail / 11)));
+            offset = Math.max(0, Math.min(notes.size() - capacity, offset));
+            cursor += 12 + capacity * 11 + 11;
+        }
+        int detailOffset = cursor;
+        if (hasDetailSlot) cursor += 13;
+        int actionOffset = cursor;
+        cursor += hasActionRow ? 26 : 4;
+        int footerOffset = cursor;
+        int totalHeight = cursor + 20;
+
+        top = Math.max(6, (field_146295_m - totalHeight) / 2);
+        statusY = top + statusOffset;
+        progressY = top + progressOffset;
+        notesTop = top + notesHeaderOffset + 12;
+        detailY = top + detailOffset;
+        int actionY = top + actionOffset;
+        int footerY = top + footerOffset;
+        feedbackY = footerY + 24;
+
         field_146292_n.clear();
-        String action;
-        boolean enabled = true;
+        buildButtons(stable, preview, trackedOk, hasDownloadBtn, showPreviewEntry, actionY, footerY);
+    }
+
+    private void resolveStatusAndDetail(
+        UpdateManifest stable,
+        UpdateManifest preview,
+        boolean trackedOk,
+        boolean trackedBad,
+        boolean upToDateMain
+    ) {
+        statusText = "";
+        statusColor = UiChrome.TEXT_SUB;
+        detailText = "";
+        detailColor = UiChrome.ACCENT_GOLD;
+
         if (confirmation != null) {
-            action = L10n.tr("gtnhclienttweaks.update.btn.confirmPreview", UpdateVersion.stageName(confirmation.version));
-            enabled = UpdateManager.getPreviewConflict() == null && UpdateManager.getActiveRunningJar() != null;
-        } else switch (shown) {
-            case CHECKING: action = L10n.tr("gtnhclienttweaks.update.btn.checking"); enabled = false; break;
-            case DOWNLOADING: action = L10n.tr("gtnhclienttweaks.update.btn.downloading"); enabled = false; break;
-            case READY_TO_APPLY:
-                enabled = field_146297_k.field_71441_e == null;
-                action = L10n.tr(enabled ? "gtnhclienttweaks.update.btn.apply" : "gtnhclienttweaks.update.btn.exitWorld");
+            String stage = UpdateVersion.stageName(confirmation.version);
+            String conflict = UpdateManager.getPreviewConflict();
+            if (conflict != null) {
+                statusText = L10n.tr("gtnhclienttweaks.update.state.previewIncompatible", stage);
+                statusColor = UiChrome.ACCENT_RED;
+                detailText = conflict;
+                detailColor = UiChrome.ACCENT_RED;
+            } else {
+                statusText = L10n.tr("gtnhclienttweaks.update.previewWarning", stage);
+                statusColor = UiChrome.ACCENT_GOLD;
+                if (UpdateManager.getActiveRunningJar() == null) {
+                    detailText = L10n.tr("gtnhclienttweaks.update.manualDownloadHint");
+                }
+            }
+            return;
+        }
+
+        if (upToDateMain) return;
+        if (trackedOk) {
+            String stage = UpdateVersion.stageName(preview.version);
+            statusText = L10n.tr("gtnhclienttweaks.update.state.previewAvailable", stage,
+                UpdateVersion.displayVersion(preview.version));
+            statusColor = UiChrome.ACCENT_GOLD;
+            if (confirmTrackedPreview) {
+                detailText = L10n.tr("gtnhclienttweaks.update.previewWarning", stage);
+            } else if (UpdateManager.getActiveRunningJar() == null) {
+                detailText = L10n.tr("gtnhclienttweaks.update.manualDownloadHint");
+            }
+            return;
+        }
+        if (trackedBad) {
+            statusText = L10n.tr("gtnhclienttweaks.update.state.previewIncompatible",
+                UpdateVersion.stageName(preview.version));
+            statusColor = UiChrome.ACCENT_RED;
+            detailText = UpdateManager.getPreviewConflict() != null ? UpdateManager.getPreviewConflict() : "";
+            detailColor = UiChrome.ACCENT_RED;
+            return;
+        }
+
+        switch (shown) {
+            case CHECKING:
+                statusText = L10n.tr("gtnhclienttweaks.update.state.checking");
+                break;
+            case NO_MANIFEST:
+                statusText = L10n.tr("gtnhclienttweaks.update.state.noManifest");
                 break;
             case UPDATE_AVAILABLE:
-                action = L10n.tr(UpdateManager.getActiveRunningJar() != null
-                    ? "gtnhclienttweaks.update.btn.download" : "gtnhclienttweaks.update.btn.recheck");
+                statusText = L10n.tr("gtnhclienttweaks.update.state.available");
+                statusColor = UiChrome.ACCENT_GOLD;
+                if (UpdateManager.getActiveRunningJar() == null) {
+                    detailText = L10n.tr("gtnhclienttweaks.update.manualDownloadHint");
+                }
                 break;
-            case ERROR: action = L10n.tr("gtnhclienttweaks.update.btn.retry"); break;
-            case IDLE: action = L10n.tr("gtnhclienttweaks.update.btn.checkNow"); break;
-            default: action = L10n.tr("gtnhclienttweaks.update.btn.recheck");
+            case INCOMPATIBLE_UPDATE:
+                statusText = L10n.tr("gtnhclienttweaks.update.state.incompatible");
+                statusColor = UiChrome.ACCENT_RED;
+                detailText = UpdateManager.getStatusDetail();
+                detailColor = UiChrome.ACCENT_RED;
+                break;
+            case DOWNLOADING:
+                String dlTarget = UpdateVersion.displayVersion(UpdateManager.getEffectiveTargetVersion());
+                statusText = L10n.tr("gtnhclienttweaks.update.state.downloading", dlTarget);
+                statusColor = UiChrome.ACCENT_GOLD;
+                break;
+            case READY_TO_APPLY:
+                String readyTarget = UpdateVersion.displayVersion(UpdateManager.getEffectiveTargetVersion());
+                statusText = L10n.tr("gtnhclienttweaks.update.state.ready", readyTarget);
+                statusColor = UiChrome.ACCENT_GREEN;
+                break;
+            case ERROR:
+                statusText = L10n.tr(UpdateManager.isDownloadError()
+                    ? "gtnhclienttweaks.update.state.downloadError" : "gtnhclienttweaks.update.state.checkError");
+                statusColor = UiChrome.ACCENT_RED;
+                detailText = UpdateManager.getStatusDetail();
+                detailColor = UiChrome.ACCENT_RED;
+                break;
+            default:
+                statusText = L10n.tr("gtnhclienttweaks.update.state.idle");
         }
-        addBtn(1, center - 155, row, 150, action).field_146124_l = enabled;
-        addBtn(3, center + 5, row, 150, L10n.tr("gtnhclienttweaks.update.btn.openRelease")).field_146124_l = true;
-        boolean offer = confirmation == null && UpdateManager.canOfferPreview();
-        if (offer) {
-            String version = UpdateManager.getPreview().version;
-            addBtn(5, center - 155, row + 26, 206,
-                L10n.tr("gtnhclienttweaks.update.btn.preview", UpdateVersion.stageName(version), UpdateVersion.displayVersion(version))).field_146124_l = true;
+    }
+
+    private UpdateManifest resolveNotesSource(
+        UpdateManifest stable,
+        UpdateManifest preview,
+        UpdateManifest active,
+        boolean trackedOk,
+        boolean trackedBad
+    ) {
+        if (confirmation != null) return confirmation;
+        if (trackedOk || trackedBad) return preview;
+        if (shown == State.UPDATE_AVAILABLE || shown == State.INCOMPATIBLE_UPDATE) return stable;
+        if (shown == State.READY_TO_APPLY) return active;
+        return null;
+    }
+
+    private void buildButtons(
+        UpdateManifest stable,
+        UpdateManifest preview,
+        boolean trackedOk,
+        boolean hasDownloadBtn,
+        boolean showPreviewEntry,
+        int actionY,
+        int footerY
+    ) {
+        if (hasDownloadBtn) {
+            String label;
+            boolean enabled = true;
+            if (confirmation != null) {
+                label = L10n.tr("gtnhclienttweaks.update.btn.confirmPreview",
+                    UpdateVersion.stageName(confirmation.version));
+                enabled = UpdateManager.getPreviewConflict() == null && UpdateManager.getActiveRunningJar() != null;
+            } else if (shown == State.READY_TO_APPLY) {
+                enabled = field_146297_k.field_71441_e == null;
+                label = L10n.tr(enabled ? "gtnhclienttweaks.update.btn.apply" : "gtnhclienttweaks.update.btn.exitWorld");
+            } else if (trackedOk) {
+                if (confirmTrackedPreview) {
+                    label = L10n.tr("gtnhclienttweaks.update.btn.confirmPreviewGold",
+                        UpdateVersion.stageName(preview.version));
+                } else {
+                    label = L10n.tr("gtnhclienttweaks.update.btn.downloadVersion",
+                        UpdateVersion.displayVersion(preview.version));
+                }
+                enabled = UpdateManager.getActiveRunningJar() != null;
+            } else {
+                label = L10n.tr("gtnhclienttweaks.update.btn.downloadVersion",
+                    UpdateVersion.displayVersion(stable.version));
+                enabled = UpdateManager.getActiveRunningJar() != null;
+            }
+
+            if (showPreviewEntry) {
+                addBtn(BTN_DOWNLOAD, center - 155, actionY, 150, label).field_146124_l = enabled;
+                addBtn(BTN_PREVIEW, center + 5, actionY, 150,
+                    L10n.tr("gtnhclienttweaks.update.btn.previewPair",
+                        UpdateVersion.stageName(preview.version), UpdateVersion.displayVersion(preview.version)))
+                    .field_146124_l = true;
+            } else {
+                addBtn(BTN_DOWNLOAD, center - 100, actionY, 200, label).field_146124_l = enabled;
+            }
+        } else if (showPreviewEntry) {
+            addBtn(BTN_PREVIEW, center - 100, actionY, 200,
+                L10n.tr("gtnhclienttweaks.update.btn.preview",
+                    UpdateVersion.stageName(preview.version), UpdateVersion.displayVersion(preview.version)))
+                .field_146124_l = true;
         }
-        addBtn(4, center + (offer ? 55 : -100), row + 26, offer ? 100 : 200,
-            L10n.tr(confirmation == null ? "gtnhclienttweaks.update.btn.back" : "gtnhclienttweaks.update.btn.cancel")).field_146124_l = true;
+
+        if (confirmation != null) {
+            addBtn(BTN_RELEASE, center - 155, footerY, 150,
+                L10n.tr("gtnhclienttweaks.update.btn.openRelease")).field_146124_l = true;
+            addBtn(BTN_BACK, center + 5, footerY, 150,
+                L10n.tr("gtnhclienttweaks.update.btn.back")).field_146124_l = true;
+        } else {
+            String checkLabel;
+            boolean checkEnabled;
+            if (shown == State.CHECKING) {
+                checkLabel = L10n.tr("gtnhclienttweaks.update.btn.checking");
+                checkEnabled = false;
+            } else if (shown == State.DOWNLOADING) {
+                checkLabel = L10n.tr("gtnhclienttweaks.update.btn.downloading");
+                checkEnabled = false;
+            } else if (shown == State.READY_TO_APPLY) {
+                checkLabel = L10n.tr("gtnhclienttweaks.update.btn.checkNow");
+                checkEnabled = false;
+            } else {
+                checkLabel = L10n.tr("gtnhclienttweaks.update.btn.checkNow");
+                checkEnabled = true;
+            }
+            addBtn(BTN_CHECK, center - 155, footerY, 100, checkLabel).field_146124_l = checkEnabled;
+            addBtn(BTN_RELEASE, center - 50, footerY, 100,
+                L10n.tr("gtnhclienttweaks.update.btn.openRelease")).field_146124_l = true;
+            addBtn(BTN_BACK, center + 55, footerY, 100,
+                L10n.tr("gtnhclienttweaks.update.btn.back")).field_146124_l = true;
+        }
     }
 
     private void back() {
-        if (confirmation == null) field_146297_k.func_147108_a(parent);
-        else {
+        if (confirmation != null) {
             confirmation = null;
-            refresh();
+            offset = 0;
+            rebuild();
+        } else if (confirmTrackedPreview) {
+            confirmTrackedPreview = false;
+            rebuild();
+        } else {
+            field_146297_k.func_147108_a(parent);
         }
     }
 
     protected void func_146284_a(GuiButton b) {
         if (!b.field_146124_l) return;
-        if (b.field_146127_k == 4) back();
-        else if (b.field_146127_k == 5 && UpdateManager.canOfferPreview()) {
-            confirmation = UpdateManager.getPreview();
-            refresh();
+        int id = b.field_146127_k;
+        if (id == BTN_BACK) {
+            back();
+            return;
         }
-        else if (b.field_146127_k == 3) openReleasePage(confirmation == null ? UpdateManager.getEffectiveReleaseUrl() : confirmation.releaseUrl);
-        else if (b.field_146127_k == 1 && shown == UpdateManager.getState()) {
+        if (id == BTN_RELEASE) {
+            openReleasePage(confirmation != null ? confirmation.releaseUrl : UpdateManager.getEffectiveReleaseUrl());
+            return;
+        }
+        if (id == BTN_PREVIEW && confirmation == null && UpdateManager.canOfferPreview() && !isTrackedPreviewMain()) {
+            confirmTrackedPreview = false;
+            localFeedback = "";
+            confirmation = UpdateManager.getPreview();
+            offset = 0;
+            rebuild();
+            return;
+        }
+        if (id == BTN_CHECK && confirmation == null && shown == UpdateManager.getState()) {
+            confirmTrackedPreview = false;
+            localFeedback = "";
+            UpdateManager.checkAsync(true);
+            refresh();
+            return;
+        }
+        if (id == BTN_DOWNLOAD && shown == UpdateManager.getState()) {
             localFeedback = "";
             if (confirmation != null) {
-                UpdateManager.downloadAsync(confirmation);
+                UpdateManifest target = confirmation;
+                confirmation = null;
+                UpdateManager.downloadAsync(target);
                 refresh();
             } else if (shown == State.READY_TO_APPLY) {
-                if (field_146297_k.field_71441_e == null && !UpdateManager.applyAndShutdownMinecraft())
+                if (field_146297_k.field_71441_e == null && !UpdateManager.applyAndShutdownMinecraft()) {
                     localFeedback = L10n.tr("gtnhclienttweaks.update.launchApplierFailed");
+                }
+            } else if (UpdateManager.hasTrackedPrereleaseUpdate()) {
+                if (!confirmTrackedPreview) {
+                    confirmTrackedPreview = true;
+                    rebuild();
+                } else {
+                    confirmTrackedPreview = false;
+                    UpdateManager.downloadAsync(shownPreview);
+                    refresh();
+                }
             } else if (shown == State.UPDATE_AVAILABLE && UpdateManager.getActiveRunningJar() != null) {
-                UpdateManager.downloadAsync(manifest);
-            } else UpdateManager.checkAsync(true);
+                UpdateManager.downloadAsync(shownStable);
+                refresh();
+            }
         }
     }
 
@@ -140,53 +430,37 @@ public final class UpdateScreen extends GuiScreen {
         func_146276_q_();
         refresh();
         line(L10n.tr("gtnhclienttweaks.update.title"), 0, UiChrome.TEXT_PRIMARY);
-        String current = UpdateManager.getCurrentVersion();
-        line(L10n.tr("gtnhclienttweaks.update.current", UpdateVersion.displayVersion(current),
-            UpdateVersion.stageName(current)), 16, UiChrome.TEXT_SUB);
-        String target = confirmation == null ? UpdateManager.getEffectiveTargetVersion() : confirmation.version;
-        if (!target.isEmpty() && shown != State.ERROR && shown != State.NO_MANIFEST && shown != State.CHECKING) {
-            boolean preview = UpdateVersion.isPrerelease(target);
-            String number = UpdateVersion.displayVersion(target);
-            line(preview ? L10n.tr("gtnhclienttweaks.update.previewTarget", UpdateVersion.stageName(target), number)
-                : L10n.tr("gtnhclienttweaks.update.latest", number), 28, UiChrome.TEXT_SUB);
-            if (manifest != null && target.equals(manifest.version) && !manifest.gtnhRange.isEmpty())
-                line(L10n.tr("gtnhclienttweaks.update.testedRange", UpdateVersion.stageName(target),
-                    manifest.gtnhRange), 40, UiChrome.TEXT_SUB);
+        drawHeader();
+
+        if (hasStatus) {
+            UiChrome.centered(field_146289_q, statusText, center, statusY, field_146294_l - 12, statusColor);
         }
-        if (confirmation != null) {
-            line(L10n.tr("gtnhclienttweaks.update.previewWarning"), 54, UiChrome.ACCENT_GOLD);
-        } else line(stateLabel(), 54, stateColor(shown));
-        String detail = localFeedback;
-        if (confirmation != null && detail.isEmpty()) {
-            if (UpdateManager.getPreviewConflict() != null) detail = UpdateManager.getPreviewConflict();
-            else if (UpdateManager.getActiveRunningJar() == null) detail = L10n.tr("gtnhclienttweaks.update.manualDownloadHint");
-            else detail = L10n.tr("gtnhclienttweaks.update.previewExit");
-        }
-        if (detail.isEmpty() && (shown == State.ERROR || shown == State.INCOMPATIBLE_UPDATE))
-            detail = UpdateManager.getStatusDetail();
-        if (detail.isEmpty() && shown == State.UPDATE_AVAILABLE && UpdateManager.getActiveRunningJar() == null)
-            detail = L10n.tr("gtnhclienttweaks.update.manualDownloadHint");
-        if (shown == State.DOWNLOADING) {
+
+        if (confirmation == null && shown == State.DOWNLOADING) {
             long dl = UpdateManager.getDownloadedBytes(), total = UpdateManager.getTotalBytes();
-            int y = top + 70;
-            func_73734_a(center - 150, y, center + 150, y + 5, 0xff404040);
+            func_73734_a(center - 150, progressY, center + 150, progressY + 5, 0xff404040);
             if (total > 0) {
                 int fill = (int) Math.min(300, 300.0 * dl / total);
-                func_73734_a(center - 150, y, center - 150 + fill, y + 5, 0xff80ff20);
+                func_73734_a(center - 150, progressY, center - 150 + fill, progressY + 5, 0xff80ff20);
             }
-            detail = String.format(Locale.ROOT, "%.1f KB", dl / 1024.0)
-                + (total > 0 ? String.format(Locale.ROOT, " / %.1f KB", total / 1024.0) : "");
+            String progressText = total > 0
+                ? String.format(Locale.ROOT, "%d%%  ·  %.1f / %.1f KB",
+                    (int) Math.min(100L, 100L * dl / total), dl / 1024.0, total / 1024.0)
+                : String.format(Locale.ROOT, "%.1f KB", dl / 1024.0);
+            UiChrome.centered(field_146289_q, progressText, center, progressY + 10, field_146294_l - 12, UiChrome.TEXT_SUB);
         }
+
         if (capacity > 0) {
             int left = center - notesWidth / 2;
             String notesTitle = notes.size() > capacity
                 ? L10n.tr("gtnhclienttweaks.update.notesRange", offset + 1, offset + capacity, notes.size())
                 : L10n.tr("gtnhclienttweaks.update.notes");
-            line(notesTitle, 67, UiChrome.TEXT_PRIMARY);
+            UiChrome.centered(field_146289_q, notesTitle, center, notesTop - 12, field_146294_l - 12, UiChrome.TEXT_PRIMARY);
             func_73734_a(left, notesTop, left + notesWidth, notesTop + capacity * 11 + 7, UiChrome.CARD_BG);
-            for (int i = 0; i < capacity; i++)
+            for (int i = 0; i < capacity; i++) {
                 UiChrome.drawTrimmed(field_146289_q, notes.get(offset + i), left + 8, notesTop + 4 + i * 11,
                     notesWidth - 22, UiChrome.TEXT_SUB);
+            }
             if (notes.size() > capacity) {
                 int h = capacity * 11;
                 int thumb = Math.max(6, h * capacity / notes.size());
@@ -194,8 +468,39 @@ public final class UpdateScreen extends GuiScreen {
                 func_73734_a(left + notesWidth - 5, y, left + notesWidth - 2, y + thumb, 0xffaaaaaa);
             }
         }
-        line(detail, 84 + (capacity == 0 ? 0 : 26 + capacity * 11), UiChrome.ACCENT_GOLD);
+
+        if (!detailText.isEmpty()) {
+            UiChrome.centered(field_146289_q, detailText, center, detailY, field_146294_l - 12, detailColor);
+        }
+        if (!localFeedback.isEmpty()) {
+            UiChrome.centered(field_146289_q, localFeedback, center, feedbackY, field_146294_l - 12, UiChrome.ACCENT_GOLD);
+        }
         super.func_73863_a(mx, my, dt);
+    }
+
+    private void drawHeader() {
+        String current = UpdateVersion.displayVersion(UpdateManager.getCurrentVersion());
+        if (confirmation != null) {
+            line(L10n.tr("gtnhclienttweaks.update.current", current), 16, UiChrome.TEXT_SUB);
+            line(L10n.tr("gtnhclienttweaks.update.previewTarget",
+                UpdateVersion.stageName(confirmation.version), UpdateVersion.displayVersion(confirmation.version)),
+                28, UiChrome.TEXT_SUB);
+            return;
+        }
+        boolean tracked = isTrackedPreviewMain();
+        boolean upToDateMain = shown == State.UP_TO_DATE && !tracked;
+        boolean onLatestStable = upToDateMain && UpdateVersion.isStable(UpdateManager.getCurrentVersion())
+            && shownStable != null && UpdateVersion.compareVersion(shownStable.version, UpdateManager.getCurrentVersion()) == 0;
+        if (onLatestStable) {
+            line(L10n.tr("gtnhclienttweaks.update.onLatestStable", current), 16, UiChrome.ACCENT_GREEN);
+            return;
+        }
+        line(L10n.tr(upToDateMain ? "gtnhclienttweaks.update.currentUpToDate" : "gtnhclienttweaks.update.current",
+            current), 16, UiChrome.TEXT_SUB);
+        if (hasHeader2 && shownStable != null) {
+            line(L10n.tr("gtnhclienttweaks.update.latest", UpdateVersion.displayVersion(shownStable.version)),
+                28, UiChrome.TEXT_SUB);
+        }
     }
 
     private void line(String text, int dy, int color) {
@@ -219,33 +524,7 @@ public final class UpdateScreen extends GuiScreen {
     }
 
     private void wheel(int delta) {
-        offset = Math.max(0, Math.min(notes.size() - capacity, offset - Integer.signum(delta)));
-    }
-
-    private String stateLabel() {
-        switch (shown) {
-            case CHECKING: return L10n.tr("gtnhclienttweaks.update.state.checking");
-            case UP_TO_DATE: return UpdateManager.getStatusDetail();
-            case NO_MANIFEST: return L10n.tr("gtnhclienttweaks.update.state.noManifest");
-            case UPDATE_AVAILABLE: return L10n.tr("gtnhclienttweaks.update.state.available");
-            case INCOMPATIBLE_UPDATE: return L10n.tr("gtnhclienttweaks.update.state.incompatible");
-            case DOWNLOADING: return L10n.tr("gtnhclienttweaks.update.state.downloading");
-            case READY_TO_APPLY: return L10n.tr("gtnhclienttweaks.update.state.ready");
-            case ERROR: return L10n.tr("gtnhclienttweaks.update.state.error");
-            default: return L10n.tr("gtnhclienttweaks.update.state.idle");
-        }
-    }
-
-    private static int stateColor(UpdateManager.State st) {
-        switch (st) {
-            case UP_TO_DATE:
-            case READY_TO_APPLY: return UiChrome.ACCENT_GREEN;
-            case UPDATE_AVAILABLE:
-            case DOWNLOADING: return UiChrome.ACCENT_GOLD;
-            case INCOMPATIBLE_UPDATE:
-            case ERROR: return UiChrome.ACCENT_RED;
-            default: return UiChrome.TEXT_SUB;
-        }
+        offset = Math.max(0, Math.min(Math.max(0, notes.size() - capacity), offset - Integer.signum(delta)));
     }
 
     private static List<String> wrapText(FontRenderer fr, String text, int maxWidth) {

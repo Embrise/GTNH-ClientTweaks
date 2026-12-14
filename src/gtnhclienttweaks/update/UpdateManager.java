@@ -63,7 +63,9 @@ public final class UpdateManager {
     private static volatile State state = State.IDLE;
     private static volatile UpdateManifest latestManifest;
     private static volatile UpdateManifest preview;
+    private static volatile UpdateManifest activeManifest;
     private static volatile String previewConflict;
+    private static volatile boolean downloadError = false;
     private static volatile String statusDetail = "";
     private static volatile String incompatibilityReason = "";
     private static volatile long downloadedBytes = 0L;
@@ -84,7 +86,9 @@ public final class UpdateManager {
     public static State getState() { return state; }
     public static UpdateManifest getLatestManifest() { return latestManifest; }
     public static UpdateManifest getPreview() { return preview; }
+    public static UpdateManifest getActiveManifest() { return activeManifest; }
     public static String getPreviewConflict() { return previewConflict; }
+    public static boolean isDownloadError() { return downloadError; }
     public static String getCurrentVersion() { return currentVersion; }
     public static String getStatusDetail() { return statusDetail; }
     public static String getIncompatibilityReason() { return incompatibilityReason; }
@@ -93,14 +97,40 @@ public final class UpdateManager {
     public static Path getActiveRunningJar() { return activeRunningJar; }
     public static String getPendingVersion() { return pendingVersion; }
 
+    public static boolean tracksPrerelease() {
+        return !UpdateVersion.isStable(currentVersion);
+    }
+
+    public static boolean hasTrackedPrereleaseUpdate() {
+        return tracksPrerelease() && state == State.UP_TO_DATE && preview != null && previewConflict == null;
+    }
+
+    public static boolean hasTrackedIncompatiblePrerelease() {
+        return tracksPrerelease() && state == State.UP_TO_DATE && preview != null && previewConflict != null;
+    }
+
+    public static boolean hasBadgeUpdate() {
+        return state == State.UPDATE_AVAILABLE || hasTrackedPrereleaseUpdate();
+    }
+
     public static String getEffectiveTargetVersion() {
         if (state == State.READY_TO_APPLY && !pendingVersion.isEmpty()) return pendingVersion;
+        if (state == State.DOWNLOADING && activeManifest != null) return activeManifest.version;
+        if (hasTrackedPrereleaseUpdate() || hasTrackedIncompatiblePrerelease()) return preview.version;
         return latestManifest != null ? latestManifest.version : "";
     }
 
     public static String getEffectiveReleaseUrl() {
         if (state == State.READY_TO_APPLY && pendingReleaseUrl != null && !pendingReleaseUrl.isEmpty()) {
             return pendingReleaseUrl;
+        }
+        if (state == State.DOWNLOADING && activeManifest != null
+            && activeManifest.releaseUrl != null && !activeManifest.releaseUrl.isEmpty()) {
+            return activeManifest.releaseUrl;
+        }
+        if ((hasTrackedPrereleaseUpdate() || hasTrackedIncompatiblePrerelease()) && preview != null
+            && preview.releaseUrl != null && !preview.releaseUrl.isEmpty()) {
+            return preview.releaseUrl;
         }
         if (latestManifest != null && latestManifest.releaseUrl != null && !latestManifest.releaseUrl.isEmpty()) {
             return latestManifest.releaseUrl;
@@ -146,8 +176,9 @@ public final class UpdateManager {
         installedModsSnapshot = installedMods != null ? installedMods : Collections.<String, String>emptyMap();
 
         applierLaunched.set(false);
-        latestManifest = preview = null;
+        latestManifest = preview = activeManifest = null;
         previewConflict = null;
+        downloadError = false;
         incompatibilityReason = "";
         downloadedBytes = 0L;
         totalBytes = 0L;
@@ -227,8 +258,9 @@ public final class UpdateManager {
         synchronized (WORK_LOCK) {
             if (state == State.CHECKING || state == State.DOWNLOADING || state == State.READY_TO_APPLY) return;
             state = State.CHECKING;
-            latestManifest = preview = null;
+            latestManifest = preview = activeManifest = null;
             previewConflict = null;
+            downloadError = false;
             statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.checking");
             incompatibilityReason = "";
         }
@@ -251,8 +283,9 @@ public final class UpdateManager {
         synchronized (WORK_LOCK) {
             if (state == State.CHECKING || state == State.DOWNLOADING || state == State.READY_TO_APPLY) return;
             state = State.CHECKING;
-            latestManifest = preview = null;
+            latestManifest = preview = activeManifest = null;
             previewConflict = null;
+            downloadError = false;
             statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.checking");
             incompatibilityReason = "";
         }
@@ -287,10 +320,7 @@ public final class UpdateManager {
             latestManifest = m;
             int comparison = UpdateVersion.compareVersion(m.version, curVer);
             if (comparison <= 0) {
-                if (comparison == 0) statusDetail = L10n.tr("gtnhclienttweaks.update.state.upToDate");
-                else if (preview != null) statusDetail = L10n.tr("gtnhclienttweaks.update.state.previewAvailable",
-                    UpdateVersion.stageName(preview.version));
-                else statusDetail = L10n.tr("gtnhclienttweaks.update.state.noUpdates");
+                statusDetail = "";
                 state = State.UP_TO_DATE;
                 return;
             }
@@ -304,6 +334,7 @@ public final class UpdateManager {
             state = State.UPDATE_AVAILABLE;
             statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.available", m.version);
         } catch (Exception e) {
+            downloadError = false;
             state = State.ERROR;
             String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
             statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.checkFailed", msg);
@@ -325,7 +356,8 @@ public final class UpdateManager {
             if (m == preview) {
                 if (previewConflict != null || !canOfferPreview()) return;
             } else if (m != latestManifest || state != State.UPDATE_AVAILABLE) return;
-            latestManifest = m;
+            activeManifest = m;
+            downloadError = false;
             state = State.DOWNLOADING;
             downloadedBytes = 0L;
             totalBytes = Math.max(0L, m.size);
@@ -335,6 +367,7 @@ public final class UpdateManager {
             try {
                 runDownload(m, activeModsDir, activeRunningJar);
             } catch (Exception e) {
+                downloadError = true;
                 state = State.ERROR;
                 String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
                 statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.downloadFailed", msg);
@@ -352,6 +385,8 @@ public final class UpdateManager {
     public static void downloadSync(UpdateManifest m, Path modsDir, Path runningJar) throws IOException {
         if (m == null) throw new IllegalArgumentException(L10n.tr("gtnhclienttweaks.update.mgr.noManifestDownload"));
         synchronized (WORK_LOCK) {
+            activeManifest = m;
+            downloadError = false;
             state = State.DOWNLOADING;
             downloadedBytes = 0L;
             totalBytes = Math.max(0L, m.size);
@@ -425,6 +460,7 @@ public final class UpdateManager {
             success = true;
         } finally {
             if (!success) {
+                downloadError = true;
                 try { Files.deleteIfExists(tmp); } catch (IOException ignored) {}
                 if (state == State.DOWNLOADING) {
                     state = State.ERROR;

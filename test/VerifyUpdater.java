@@ -65,7 +65,7 @@ public class VerifyUpdater {
             byte[] bytes = buildDummyModJar("gtnhclienttweaks", target);
             String preview = "{\"version\":\"" + target + "\",\"fileName\":\"GTNH-ClientTweaks-" + target
                 + ".jar\",\"downloadUrl\":\"" + url + "/file\",\"size\":" + bytes.length
-                + ",\"sha256\":\"" + sha256(bytes) + "\"}";
+                + ",\"sha256\":\"" + sha256(bytes) + "\",\"gtnhRange\":\"2.9.0-2.9.3\",\"summary\":\"- Fix\"}";
             String stable = preview.replace(target, "2.9-0.2.0");
             String start = stable.substring(0, stable.length()-1) + ",\"prerelease\":";
             String[] entries = {"{}", preview.replace(target, "2.10-0.3.0-rc1"),
@@ -85,33 +85,56 @@ public class VerifyUpdater {
                     "Invalid preview must not disrupt stable update " + i);
             }
             UpdateManager.checkSync(url + "/v4", "2.9-0.2.0", null, true);
-            check(UpdateManager.getPreviewConflict() != null, "Independent compatibility");
+            check(UpdateManager.getPreviewConflict() != null && !UpdateManager.hasBadgeUpdate(), "Independent compatibility");
             UpdateManager.downloadAsync(UpdateManager.getPreview());
             check(UpdateManager.getState() == UpdateManager.State.UP_TO_DATE, "Block incompatible preview");
+
+            UpdateManager.initializeOnStartup(dir, old, "2.9-0.2.1-beta2", null);
+            UpdateManager.checkSync(url + "/v4", "2.9-0.2.1-beta2", null, true);
+            check(UpdateManager.hasTrackedIncompatiblePrerelease() && !UpdateManager.hasTrackedPrereleaseUpdate()
+                && !UpdateManager.hasBadgeUpdate(), "Incompatible preview must not set badge");
+
+            UpdateManager.initializeOnStartup(dir, old, "2.9-0.2.0-rc1", null);
             UpdateManager.checkSync(url + "/v5", "2.9-0.2.0-rc1", null, false);
             check(UpdateManager.canOfferPreview() && UpdateManager.getState() == UpdateManager.State.UPDATE_AVAILABLE
+                && UpdateManager.hasBadgeUpdate()
                 && "2.9-0.2.0".equals(UpdateManager.getEffectiveTargetVersion()), "Stable takes priority over RC");
+            gtnhclienttweaks.ui.VerifyPreview.checkStableAndPreviewAvailable();
+
+            UpdateManager.initializeOnStartup(dir, old, "2.9-0.2.0", null);
+            UpdateManager.checkSync(url + "/v6", "2.9-0.2.0", null, false);
+            gtnhclienttweaks.ui.VerifyPreview.checkStableMain("2.9-0.2.0", target, true);
+            waitForState(UpdateManager.State.READY_TO_APPLY, 5000);
+            check(target.equals(UpdateManager.getPendingVersion()), "Stable confirmation preview downloaded");
+            Files.deleteIfExists(dir.resolve(UpdateManager.SIDECAR_NAME));
+            Files.deleteIfExists(dir.resolve("GTNH-ClientTweaks-" + target + ".jar.pending"));
+
             for (String current : new String[]{"2.9-0.2.0", "2.9-0.2.1-rc1", "2.9-0.2.1-beta2"}) {
                 UpdateManager.initializeOnStartup(dir, old, current, null);
                 UpdateManager.checkSync(url + "/v6", current, null, false);
                 UpdateManager.downloadAsync();
                 check(UpdateManager.canOfferPreview() && UpdateManager.getState() == UpdateManager.State.UP_TO_DATE,
                     "No automatic preview promotion for " + current);
-                String status = UpdateVersion.isStable(current) ? "upToDate" : "previewAvailable";
-                check(gtnhclienttweaks.L10n.tr("gtnhclienttweaks.update.state." + status, UpdateVersion.stageName(target))
-                    .equals(UpdateManager.getStatusDetail()), "Update message for " + current);
-                gtnhclienttweaks.ui.VerifyPreview.confirm(false);
+                boolean stableUser = UpdateVersion.isStable(current);
+                check(UpdateManager.hasBadgeUpdate() == !stableUser, "Badge update for " + current);
+                if (stableUser) {
+                    gtnhclienttweaks.ui.VerifyPreview.checkStableMain("2.9-0.2.0", target, false);
+                } else {
+                    gtnhclienttweaks.ui.VerifyPreview.checkTrackedPreview(current, "2.9-0.2.0", target, false);
+                }
             }
-            gtnhclienttweaks.ui.VerifyPreview.confirm(true);
+            gtnhclienttweaks.ui.VerifyPreview.checkTrackedPreview("2.9-0.2.1-beta2", "2.9-0.2.0", target, true);
             waitForState(UpdateManager.State.READY_TO_APPLY, 5000);
             check(target.equals(UpdateManager.getPendingVersion()), "Confirmed preview downloaded");
+            check(UpdateManager.getLatestManifest() != null
+                && "2.9-0.2.0".equals(UpdateManager.getLatestManifest().version),
+                "Latest stable manifest must remain preserved");
             UpdateManager.initializeOnStartup(dir, old, "2.9-0.2.1-beta2", null);
             check(target.equals(UpdateManager.getPendingVersion()), "Recover pending preview");
             UpdateManager.initializeOnStartup(dir, old, target, null);
             UpdateManager.checkSync(url + "/v6", target, null, true);
-            check(!UpdateManager.canOfferPreview(), "Hide installed preview");
-            check(gtnhclienttweaks.L10n.tr("gtnhclienttweaks.update.state.noUpdates")
-                .equals(UpdateManager.getStatusDetail()), "Installed preview is not a stable release");
+            check(!UpdateManager.canOfferPreview() && !UpdateManager.hasBadgeUpdate(), "Hide installed preview");
+            gtnhclienttweaks.ui.VerifyPreview.checkTrackedUpToDate(target, "2.9-0.2.0");
         } finally {
             server.stop(0);
             deleteTree(dir);

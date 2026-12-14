@@ -1,29 +1,161 @@
 package gtnhclienttweaks.ui;
 
+import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.update.UpdateManager;
+import gtnhclienttweaks.update.UpdateVersion;
 import net.minecraft.client.gui.GuiButton;
 
 public final class VerifyPreview {
-    public static void confirm(boolean accept) {
-        UpdateScreen screen = new UpdateScreen(null);
-        screen.field_146294_l = 320;
-        screen.field_146295_m = 240;
-        screen.func_73866_w_();
+    public static void checkStableMain(String stableVer, String previewVer, boolean accept) {
+        UpdateScreen screen = openScreen();
+        String joined = String.join("\n", screen.field_146289_q.lines.values());
+        String stableDisp = UpdateVersion.displayVersion(stableVer);
+        assertTrue(joined.contains(L10n.tr("gtnhclienttweaks.update.onLatestStable", stableDisp)),
+            "Expected single latest-stable line: " + joined);
+        assertTrue(!joined.contains(L10n.tr("gtnhclienttweaks.update.latest", stableDisp)),
+            "Stable user must not see duplicate latest line: " + joined);
+        assertTrue(!joined.contains("GTNH "), "Must not show GTNH range in UI: " + joined);
+        assertTrue(!hasButton(screen, 1) && hasButton(screen, 2) && hasButton(screen, 3)
+            && hasButton(screen, 4) && hasButton(screen, 5), "Unexpected buttons on up-to-date stable");
+
         screen.func_146284_a(button(screen, 5));
+        screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
+        checkInvariants(screen);
         if (UpdateManager.getState() != UpdateManager.State.UP_TO_DATE)
             throw new AssertionError("First click must not download");
+        String stage = UpdateVersion.stageName(previewVer);
+        String confirmText = String.join("\n", screen.field_146289_q.lines.values());
+        assertTrue(confirmText.contains(L10n.tr("gtnhclienttweaks.update.previewTarget",
+            stage, UpdateVersion.displayVersion(previewVer))), "Missing confirmation target: " + confirmText);
+        assertTrue(confirmText.contains(L10n.tr("gtnhclienttweaks.update.previewWarning", stage)),
+            "Missing risk warning: " + confirmText);
+        assertTrue(hasButton(screen, 1) && !hasButton(screen, 2) && hasButton(screen, 3)
+            && hasButton(screen, 4) && !hasButton(screen, 5), "Unexpected buttons on confirmation view");
+
         screen.func_146284_a(button(screen, accept ? 1 : 4));
         if (!accept) {
+            screen.field_146289_q.lines.clear();
+            screen.func_73863_a(0, 0, 0);
+            checkInvariants(screen);
             button(screen, 5);
             if (UpdateManager.getState() != UpdateManager.State.UP_TO_DATE)
                 throw new AssertionError("Cancel must not download");
         }
     }
 
+    public static void checkTrackedPreview(String currentVer, String stableVer, String previewVer, boolean accept) {
+        UpdateScreen screen = openScreen();
+        String joined = String.join("\n", screen.field_146289_q.lines.values());
+        String curDisp = UpdateVersion.displayVersion(currentVer);
+        String stableDisp = UpdateVersion.displayVersion(stableVer);
+        String prevDisp = UpdateVersion.displayVersion(previewVer);
+        String stage = UpdateVersion.stageName(previewVer);
+        assertTrue(joined.contains(L10n.tr("gtnhclienttweaks.update.current", curDisp)),
+            "Missing current version line: " + joined);
+        assertTrue(joined.contains(L10n.tr("gtnhclienttweaks.update.latest", stableDisp)),
+            "Missing latest stable line: " + joined);
+        assertTrue(joined.contains(L10n.tr("gtnhclienttweaks.update.state.previewAvailable", stage, prevDisp)),
+            "Missing tracked prerelease status: " + joined);
+        assertTrue(!joined.contains("GTNH "), "Must not show GTNH range in UI: " + joined);
+        assertTrue(hasButton(screen, 1) && hasButton(screen, 2) && hasButton(screen, 3)
+            && hasButton(screen, 4) && !hasButton(screen, 5), "Unexpected buttons on tracked preview");
+
+        // Arm inline confirmation via first click, then cancel via Esc.
+        screen.func_146284_a(button(screen, 1));
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(0, 0, 0);
+        checkInvariants(screen);
+        assertTrue(UpdateManager.getState() == UpdateManager.State.UP_TO_DATE, "First click must only arm");
+        assertTrue(button(screen, 1).field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.confirmPreviewGold", stage)),
+            "Armed button must show gold confirm label");
+        String armedText = String.join("\n", screen.field_146289_q.lines.values());
+        assertTrue(armedText.contains(L10n.tr("gtnhclienttweaks.update.previewWarning", stage)),
+            "Armed state must show risk warning");
+
+        screen.func_73869_a('\0', 1);
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(0, 0, 0);
+        checkInvariants(screen);
+        assertTrue(UpdateManager.getState() == UpdateManager.State.UP_TO_DATE, "Esc must cancel armed state");
+        assertTrue(button(screen, 1).field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.downloadVersion", prevDisp)),
+            "Esc must restore download label");
+
+        if (accept) {
+            screen.func_146284_a(button(screen, 1));
+            screen.func_146284_a(button(screen, 1));
+            screen.field_146289_q.lines.clear();
+            screen.func_73863_a(0, 0, 0);
+            checkInvariants(screen);
+        }
+    }
+
+    public static void checkStableAndPreviewAvailable() {
+        UpdateScreen screen = openScreen();
+        assertTrue(hasButton(screen, 1) && hasButton(screen, 2) && hasButton(screen, 3)
+            && hasButton(screen, 4) && hasButton(screen, 5), "Both download and preview buttons expected");
+    }
+
+    public static void checkTrackedUpToDate(String currentVer, String stableVer) {
+        UpdateScreen screen = openScreen();
+        String joined = String.join("\n", screen.field_146289_q.lines.values());
+        assertTrue(joined.contains(L10n.tr("gtnhclienttweaks.update.currentUpToDate",
+            UpdateVersion.displayVersion(currentVer))), "Missing current up-to-date line: " + joined);
+        assertTrue(joined.contains(L10n.tr("gtnhclienttweaks.update.latest",
+            UpdateVersion.displayVersion(stableVer))), "Missing latest stable line: " + joined);
+        assertTrue(!hasButton(screen, 1) && hasButton(screen, 2) && hasButton(screen, 3)
+            && hasButton(screen, 4) && !hasButton(screen, 5), "Unexpected action buttons when up-to-date");
+    }
+
+    private static UpdateScreen openScreen() {
+        UpdateScreen screen = new UpdateScreen(null);
+        screen.field_146294_l = 320;
+        screen.field_146295_m = 240;
+        screen.func_73866_w_();
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(0, 0, 0);
+        checkInvariants(screen);
+        return screen;
+    }
+
+    private static void checkInvariants(UpdateScreen screen) {
+        for (String text : screen.field_146289_q.lines.values()) {
+            assertTrue(!text.contains("gtnhclienttweaks.") && !text.contains("Format error:"),
+                "Untranslated text: " + text);
+        }
+        for (int i = 0; i < screen.field_146292_n.size(); i++) {
+            GuiButton b = screen.field_146292_n.get(i);
+            assertTrue(!b.field_146126_j.contains("gtnhclienttweaks.") && !b.field_146126_j.contains("Format error:"),
+                "Untranslated button: " + b.field_146126_j);
+            int x = b.field_146128_h, y = b.field_146129_i, w = b.field_146120_f, h = b.field_146121_g;
+            assertTrue(x >= 0 && x + w <= screen.field_146294_l && y >= 0 && y + h <= screen.field_146295_m,
+                "Button outside screen: " + b.field_146126_j);
+            for (int lineY : screen.field_146289_q.lines.keySet()) {
+                assertTrue(!(lineY < y + h && lineY + 9 > y),
+                    "Line at y=" + lineY + " overlaps button " + b.field_146126_j + " at y=" + y);
+            }
+            for (int j = i + 1; j < screen.field_146292_n.size(); j++) {
+                GuiButton o = screen.field_146292_n.get(j);
+                boolean overlap = x < o.field_146128_h + o.field_146120_f && x + w > o.field_146128_h
+                    && y < o.field_146129_i + o.field_146121_g && y + h > o.field_146129_i;
+                assertTrue(!overlap, "Buttons overlap: " + b.field_146126_j + " and " + o.field_146126_j);
+            }
+        }
+    }
+
+    private static boolean hasButton(UpdateScreen screen, int id) {
+        for (GuiButton button : screen.field_146292_n)
+            if (button.field_146127_k == id) return true;
+        return false;
+    }
+
     private static GuiButton button(UpdateScreen screen, int id) {
         for (GuiButton button : screen.field_146292_n)
             if (button.field_146127_k == id && button.field_146124_l) return button;
         throw new AssertionError("Missing button " + id);
+    }
+
+    private static void assertTrue(boolean cond, String msg) {
+        if (!cond) throw new AssertionError(msg);
     }
 }
