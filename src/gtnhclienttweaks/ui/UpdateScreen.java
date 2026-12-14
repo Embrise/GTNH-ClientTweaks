@@ -6,6 +6,7 @@ import gtnhclienttweaks.update.UpdateManager.State;
 import gtnhclienttweaks.update.UpdateManifest;
 import gtnhclienttweaks.update.UpdateVersion;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -33,6 +34,9 @@ public final class UpdateScreen extends GuiScreen {
     private static final int CONFIRM_DELAY_TICKS = 12;
     private int confirmDelay;
     private String localFeedback = "";
+    private static final int NOTE_STEP = 13;
+    private static final int NOTE_INSET = 18;
+    private final BitSet itemStarts = new BitSet();
     private List<String> notes = Collections.emptyList();
     private int lastWidth, lastHeight;
     private int top, center, capacity, offset, notesTop, notesWidth;
@@ -89,7 +93,7 @@ public final class UpdateScreen extends GuiScreen {
 
     private void rebuild() {
         center = field_146294_l / 2;
-        notesWidth = Math.min(400, field_146294_l - 16);
+        notesWidth = Math.min(310, field_146294_l - 10);
         UpdateManifest stable = shownStable;
         UpdateManifest preview = shownPreview;
         UpdateManifest active = shownActive;
@@ -109,7 +113,7 @@ public final class UpdateScreen extends GuiScreen {
 
         UpdateManifest notesSource = resolveNotesSource(stable, preview, active, trackedOk, trackedBad);
         notes = notesSource != null && !notesSource.summary.isEmpty()
-            ? wrapText(field_146289_q, notesSource.summary, notesWidth - 22)
+            ? wrapText(field_146289_q, notesSource.summary, notesWidth - NOTE_INSET - 12)
             : Collections.emptyList();
 
         boolean hasDownloadBtn = confirmation != null || shown == State.UPDATE_AVAILABLE
@@ -131,10 +135,10 @@ public final class UpdateScreen extends GuiScreen {
             capacity = 0;
             offset = 0;
         } else {
-            int avail = field_146295_m - 28 - (cursor + 23 + baseAfterNotes);
-            capacity = Math.min(notes.size(), Math.max(1, Math.min(12, avail / 11)));
+            int avail = field_146295_m - 28 - (cursor + 28 + baseAfterNotes);
+            capacity = Math.min(notes.size(), Math.max(1, Math.min(12, avail / NOTE_STEP)));
             offset = Math.max(0, Math.min(notes.size() - capacity, offset));
-            cursor += 12 + capacity * 11 + 11;
+            cursor += 28 + capacity * NOTE_STEP;
         }
         int detailOffset = cursor;
         if (hasDetailSlot) cursor += 13;
@@ -439,13 +443,18 @@ public final class UpdateScreen extends GuiScreen {
                 ? L10n.tr("gtnhclienttweaks.update.notesRange", offset + 1, offset + capacity, notes.size())
                 : L10n.tr("gtnhclienttweaks.update.notes");
             UiChrome.centered(field_146289_q, notesTitle, center, notesTop - 12, field_146294_l - 12, UiChrome.TEXT_PRIMARY);
-            func_73734_a(left, notesTop, left + notesWidth, notesTop + capacity * 11 + 7, UiChrome.CARD_BG);
+            func_73734_a(left, notesTop, left + notesWidth, notesTop + capacity * NOTE_STEP + 7, UiChrome.CARD_BG);
             for (int i = 0; i < capacity; i++) {
-                UiChrome.drawTrimmed(field_146289_q, notes.get(offset + i), left + 8, notesTop + 4 + i * 11,
-                    notesWidth - 22, UiChrome.TEXT_SUB);
+                int row = offset + i;
+                int y = notesTop + 5 + i * NOTE_STEP;
+                if (itemStarts.get(row)) {
+                    field_146289_q.func_78261_a("\u00b7", left + 7, y, UiChrome.TEXT_MUTED);
+                }
+                UiChrome.drawTrimmed(field_146289_q, notes.get(row), left + NOTE_INSET, y,
+                    notesWidth - NOTE_INSET - 12, 0xeeeeee);
             }
             if (notes.size() > capacity) {
-                int h = capacity * 11;
+                int h = capacity * NOTE_STEP;
                 int thumb = Math.max(6, h * capacity / notes.size());
                 int y = notesTop + 3 + (h - thumb) * offset / (notes.size() - capacity);
                 func_73734_a(left + notesWidth - 5, y, left + notesWidth - 2, y + thumb, 0xffaaaaaa);
@@ -510,13 +519,13 @@ public final class UpdateScreen extends GuiScreen {
         offset = Math.max(0, Math.min(Math.max(0, notes.size() - capacity), offset - Integer.signum(delta)));
     }
 
-    private static List<String> wrapText(FontRenderer fr, String text, int maxWidth) {
+    private List<String> wrapText(FontRenderer fr, String text, int maxWidth) {
+        itemStarts.clear();
         List<String> lines = new ArrayList<>();
         for (String para : text.split("\\r?\\n")) {
-            if (para.isEmpty()) {
-                lines.add("");
-                continue;
-            }
+            para = para.trim().replaceFirst("^[-*\\u2022\\u00b7]\\s+", "");
+            if (para.isEmpty()) continue;
+            itemStarts.set(lines.size());
             StringBuilder cur = new StringBuilder();
             for (int i = 0; i < para.length(); i++) {
                 char c = para.charAt(i);

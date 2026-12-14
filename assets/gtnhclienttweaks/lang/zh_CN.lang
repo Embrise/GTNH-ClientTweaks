@@ -5,9 +5,9 @@ gtnhclienttweaks.chrome.migration=数据迁移与备份
 gtnhclienttweaks.chrome.credit=由 GTNH-ClientTweaks v%s 提供
 gtnhclienttweaks.chrome.creditShort=由 GTNH-ClientTweaks 提供
 
-gtnhclienttweaks.menu.settings=客户端增强设置...
-gtnhclienttweaks.menu.settingsReady=客户端增强设置 §a(待应用)
-gtnhclienttweaks.menu.settingsUpdate=客户端增强设置 §e(有新版本)
+gtnhclienttweaks.menu.settings=客户端增强...
+gtnhclienttweaks.menu.settingsReady=客户端增强 §a(待应用)
+gtnhclienttweaks.menu.settingsUpdate=客户端增强 §e(有新版本)
 gtnhclienttweaks.menu.migration=数据迁移与备份...
 gtnhclienttweaks.menu.migrationDisabled=数据迁移与备份（需退出世界）
 
