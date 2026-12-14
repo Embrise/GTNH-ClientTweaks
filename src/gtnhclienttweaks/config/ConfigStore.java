@@ -57,7 +57,8 @@ public final class ConfigStore {
     }
 
     // 0.0.1/0.0.2 and unsaved 0.1.0 used a patch switch, not a layout choice.
-    // CONFIG_REVIEW 0.3.0
+    // Keep direct upgrades through the 0.3.x directory transition.
+    // CONFIG_REVIEW 0.4.0
     private static void migrateLegacyStorage(Properties p) {
         if (parseVersion(p.getProperty(KEY_VERSION)) != 0 || p.containsKey(STATION_PATCH)
                 || p.containsKey("storageLayout")) return;

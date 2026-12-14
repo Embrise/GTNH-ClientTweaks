@@ -40,7 +40,7 @@ public final class MigrationBackup {
         Path rel = relative(file);
         if (recorded.contains(rel)) return;
         if (dir == null) {
-            Path parent = root.resolve(MigrationEngine.BACKUPS_DIR_NAME);
+            Path parent = ClientTweaksPaths.backups(root);
             Files.createDirectories(parent);
             String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"));
             dir = Files.createTempDirectory(parent, stamp+"-");
@@ -87,15 +87,15 @@ public final class MigrationBackup {
     }
 
     public static List<Path> list(Path game) throws IOException {
-        Path parent = game.resolve(MigrationEngine.BACKUPS_DIR_NAME);
         List<Path> result = new ArrayList<>();
-        if (Files.isDirectory(parent)) {
+        for (Path parent : ClientTweaksPaths.backupRoots(game)) {
+            if (!Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)) continue;
             try (DirectoryStream<Path> ds = Files.newDirectoryStream(parent)) {
                 for (Path p : ds) if (Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)
                     && p.getFileName().toString().matches("\\d{8}-\\d{6}(-\\d+-\\d+)?")) result.add(p);
             }
         }
-        result.sort(Collections.reverseOrder());
+        result.sort(Comparator.comparing(Path::getFileName).reversed());
         return result;
     }
 

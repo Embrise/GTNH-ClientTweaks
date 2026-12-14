@@ -2,6 +2,7 @@ import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.config.ConfigStore;
+import gtnhclienttweaks.migration.ClientTweaksPaths;
 import gtnhclienttweaks.migration.DataMergers;
 import gtnhclienttweaks.migration.DataSource;
 import gtnhclienttweaks.migration.MigrationEngine;
@@ -40,6 +41,7 @@ public class VerifyMigration {
         testTcNodesMerger();
         testNeiMergers();
         testServersDatMerger();
+        testStorageTransition();
         testEndToEndDirectoryImport();
         testEndToEndSelectiveZipExportAndImport();
         testZipSlipRejected();
@@ -295,6 +297,47 @@ public class VerifyMigration {
         return NbtIo.writeUncompressed(root);
     }
 
+    private static void testStorageTransition() throws Exception {
+        Path tmp = Files.createTempDirectory("migration-paths");
+        String home = System.getProperty("user.home");
+        try {
+            Path game = Files.createDirectories(tmp.resolve("instances/current/.minecraft"));
+            Path other = Files.createDirectories(tmp.resolve("instances/other/.minecraft"));
+            System.setProperty("user.home", tmp.toString());
+            put(tmp, "Desktop/GTNH-Migration-ignore.zip", "");
+            put(tmp, "Downloads/GTNH-Migration-ignore.zip", "");
+            put(tmp, "instances/GTNH-Migration-ignore.zip", "");
+            check(MigrationEngine.discoverSources(game).isEmpty() && MigrationBackup.list(game).isEmpty()
+                && !Files.exists(game.resolve("clienttweaks")), "Discovery must be scoped and read-only");
+            for (Path root : Arrays.asList(game, other)) {
+                put(root, "clienttweaks/packages/new.zip", "");
+                put(root, "gtnh-migration-exports/old.zip", "");
+            }
+            List<MigrationItem.DiscoveredSource> packages = MigrationEngine.discoverSources(game);
+            check(packages.size() == 4, "Discover current and sibling packs in both layouts");
+            for (MigrationItem.DiscoveredSource pack : packages) {
+                check(pack.isZip && !ClientTweaksPaths.warnLegacy(pack.path, "0.2.2")
+                    && ClientTweaksPaths.warnLegacy(pack.path, "0.3.1") == pack.path.endsWith("old.zip"),
+                    "Only legacy packages warn during transition");
+            }
+            Path legacy = game.resolve("gtnh-migration-backups/20250102-030405");
+            put(legacy, "options.txt", "old");
+            put(game, "options.txt", "current");
+            MigrationBackup.restore(game, legacy);
+            check(get(game, "options.txt").equals("old") && get(legacy, "options.txt").equals("old"),
+                "Restore legacy backup in place without altering it");
+            List<Path> backups = MigrationBackup.list(game);
+            check(backups.size() == 2 && backups.get(1).equals(legacy)
+                && backups.get(0).getParent().equals(game.resolve("clienttweaks/backups"))
+                && get(backups.get(0), "options.txt").equals("current")
+                && ClientTweaksPaths.warnLegacy(legacy, "0.3.0-beta1")
+                && !ClientTweaksPaths.warnLegacy(backups.get(0), "0.3.0"), "Mixed backups sorted by timestamp");
+        } finally {
+            if (home == null) System.clearProperty("user.home"); else System.setProperty("user.home", home);
+            deleteTree(tmp);
+        }
+    }
+
     private static void testEndToEndDirectoryImport() throws Exception {
         Path tmp = Files.createTempDirectory("gtnh-mig-e2e-dir");
         try {
@@ -397,7 +440,9 @@ public class VerifyMigration {
                 buildVpV3(0, new String[]{"ore.mix.coal"}, new int[]{3}, new int[]{4}, new byte[]{0}, new byte[]{1}, null, 0, 0, 0));
             Files.write(srcMc.resolve("servers.dat"), makeServersDat("Exported", "192.0.2.3:25565", "i", (byte) 1));
 
-            Path outZip = tmp.resolve("exports/bundle.zip");
+            Path outZip = MigrationEngine.defaultExportPath(srcMc);
+            check(outZip.getParent().equals(srcMc.resolve("clienttweaks/packages"))
+                && !Files.exists(outZip.getParent()), "Default export preview is lazy");
             try (DataSource.DirDataSource src = new DataSource.DirDataSource(srcMc, "TestSrc", srcMc.toString())) {
                 List<MigrationItem> items = MigrationEngine.scanSource(src, srcMc, pUuid);
                 for (MigrationItem it : items) {

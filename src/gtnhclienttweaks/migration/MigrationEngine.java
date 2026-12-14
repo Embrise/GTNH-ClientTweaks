@@ -7,7 +7,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
@@ -29,8 +28,6 @@ import java.util.zip.ZipOutputStream;
  * and performs per-file import with backup and selective ZIP export.
  */
 public final class MigrationEngine {
-    public static final String EXPORTS_DIR_NAME = "gtnh-migration-exports";
-    public static final String BACKUPS_DIR_NAME = "gtnh-migration-backups";
     public static final String MANIFEST_ENTRY = "gtnh-migration-manifest.json";
     private MigrationEngine() {}
 
@@ -41,7 +38,7 @@ public final class MigrationEngine {
 
         List<MigrationItem.DiscoveredSource> result = new ArrayList<>();
         Set<Path> exportDirs = new LinkedHashSet<>();
-        exportDirs.add(current.resolve(EXPORTS_DIR_NAME).normalize());
+        exportDirs.addAll(ClientTweaksPaths.packageRoots(current));
 
         if (instancesRoot != null && Files.isDirectory(instancesRoot)) {
             List<MigrationItem.DiscoveredSource> instances = new ArrayList<>();
@@ -50,7 +47,7 @@ public final class MigrationEngine {
                     if (!Files.isDirectory(candidate) || isSamePathSafe(candidate, currentInstance)) continue;
                     Path mcDir = findInstanceMcDir(candidate);
                     if (mcDir == null) continue;
-                    exportDirs.add(mcDir.resolve(EXPORTS_DIR_NAME).normalize());
+                    exportDirs.addAll(ClientTweaksPaths.packageRoots(mcDir));
                     if (!DataSource.hasMigratableMarker(mcDir)) continue;
                     String instName = DataSource.readInstanceName(candidate, candidate.getFileName().toString());
                     instances.add(new MigrationItem.DiscoveredSource(mcDir, false, instName, candidate.getFileName().toString()));
@@ -63,26 +60,19 @@ public final class MigrationEngine {
 
         List<MigrationItem.DiscoveredSource> zips = new ArrayList<>();
         Set<Path> seenZips = new HashSet<>();
-        for (Path exportDir : exportDirs) collectZips(exportDir, false, seenZips, zips);
-        if (instancesRoot != null) collectZips(instancesRoot, true, seenZips, zips);
-        String home = System.getProperty("user.home");
-        if (home != null && !home.isEmpty()) {
-            collectZips(Paths.get(home, "Desktop"), true, seenZips, zips);
-            collectZips(Paths.get(home, "Downloads"), true, seenZips, zips);
-        }
+        for (Path exportDir : exportDirs) collectZips(exportDir, seenZips, zips);
         Collections.sort(zips, (a, b) -> Long.compare(lastModifiedSafe(b.path), lastModifiedSafe(a.path)));
         result.addAll(zips);
         return result;
     }
 
-    private static void collectZips(Path dir, boolean prefixOnly, Set<Path> seen, List<MigrationItem.DiscoveredSource> out) {
+    private static void collectZips(Path dir, Set<Path> seen, List<MigrationItem.DiscoveredSource> out) {
         if (dir == null || !Files.isDirectory(dir)) return;
         try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir)) {
             for (Path p : ds) {
                 if (!Files.isRegularFile(p)) continue;
                 String fn = p.getFileName().toString();
                 if (!fn.toLowerCase(Locale.ROOT).endsWith(".zip")) continue;
-                if (prefixOnly && !fn.startsWith("GTNH-Migration-")) continue;
                 Path norm = p.toAbsolutePath().normalize();
                 if (seen.add(norm)) {
                     out.add(new MigrationItem.DiscoveredSource(norm, true, fn, norm.getParent().toString()));
@@ -459,7 +449,7 @@ public final class MigrationEngine {
 
     public static Path defaultExportPath(Path sourceGameDir) {
         Path norm = sourceGameDir.toAbsolutePath().normalize();
-        return norm.resolve(EXPORTS_DIR_NAME).resolve(defaultExportFileName(norm));
+        return ClientTweaksPaths.packages(norm).resolve(defaultExportFileName(norm));
     }
 
     public static MigrationItem.Report executeExport(

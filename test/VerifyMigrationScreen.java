@@ -272,10 +272,17 @@ public final class VerifyMigrationScreen {
             if (!shortened.startsWith("/...") || !shortened.contains("pack.zip") || screen.field_146289_q.func_78256_a(shortened) > 160)
                 throw new AssertionError("Long path shorten mismatch: " + shortened);
 
-            // Test EXPORT REVIEW path card (no default destination)
+            // Enter export review with a usable default, keeping manual fallback available.
             for (Object t : field("task").getType().getEnumConstants()) {
                 if ("EXPORT".equals(t.toString())) field("task").set(screen, t);
             }
+            press(screen, 0);
+            press(screen, 3);
+            java.nio.file.Path defaultZip = (java.nio.file.Path) field("destination").get(screen);
+            if (!defaultZip.getParent().endsWith("clienttweaks/packages") || field("destinationFromDialog").getBoolean(screen))
+                throw new AssertionError("Unsafe default destination");
+            if (!screen.field_146292_n.stream().anyMatch(b -> b.field_146127_k == 3 && b.field_146124_l))
+                throw new AssertionError("Default export must be enabled");
             field("destination").set(screen, null);
             field("editPath").set(screen, false);
             screen.func_73866_w_();

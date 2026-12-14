@@ -40,23 +40,25 @@ if channel in ("beta", "rc"):
 elif args.stable_manifest or args.notes:
     raise SystemExit("--stable-manifest and --notes only apply to Beta and RC builds")
 
-def check_config_reviews(source, channel, mod_version):
+def check_reviews(file, declaration, label):
+    source = (root / "src/gtnhclienttweaks" / file).read_text(encoding="utf-8")
     lines = source.splitlines()
     release = tuple(map(int, mod_version.split(".")))
     for i, line in enumerate(lines):
-        method = re.search(r"\bstatic\s+void\s+(migrate\w*)\s*\(", line)
+        method = re.search(declaration, line)
         if not method:
             continue
-        marker = re.fullmatch(r"// CONFIG_REVIEW (\d+\.\d+\.\d+)", lines[i-1].strip()) if i else None
+        marker = re.fullmatch(r"// " + label + r" (\d+\.\d+\.\d+)", lines[i-1].strip()) if i else None
         if not marker:
-            raise SystemExit(f"{method[1]} needs // CONFIG_REVIEW X.Y.Z immediately above its declaration")
+            raise SystemExit(f"{method[1]} needs // {label} X.Y.Z immediately above its declaration")
         if release >= tuple(map(int, marker[1].split("."))):
             message = f"Review {method[1]} before {marker[1]}: retire it or document and reschedule it"
             if channel == "stable":
                 raise SystemExit(message)
             print(message, file=sys.stderr)
 
-check_config_reviews((root / "src/gtnhclienttweaks/config/ConfigStore.java").read_text(encoding="utf-8"), channel, mod_version)
+check_reviews("config/ConfigStore.java", r"\bstatic\s+void\s+(migrate\w*)\s*\(", "CONFIG_REVIEW")
+check_reviews("migration/ClientTweaksPaths.java", r"\bstatic\s+Path\s+(legacy\w*)\s*\(", "STORAGE_REVIEW")
 
 def check_lang_files():
     def load_lang(path):
