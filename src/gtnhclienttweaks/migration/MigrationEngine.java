@@ -271,6 +271,7 @@ public final class MigrationEngine {
             ((DataSource.ZipDataSource) src).verifyContents();
         }
         MigrationPolicy.verify(src, items, targetRoot, currentPlayerUuid);
+        WorldTargets.space(items, targetRoot);
         try (MigrationBackup backup = new MigrationBackup(targetRoot, "import")) {
             return applyImport(src, items, targetRoot, progress, backup);
         }
@@ -280,6 +281,7 @@ public final class MigrationEngine {
             MigrationItem.ProgressListener progress, MigrationBackup backup) throws IOException {
         Set<MigrationItem.Category> chosen = selection(items);
         Set<String> processed = new HashSet<>();
+        WorldTargets targets = null;
         List<String> warnings = new ArrayList<>();
 
         Map<MigrationItem.Category, List<String>> extras = new EnumMap<>(MigrationItem.Category.class);
@@ -311,7 +313,9 @@ public final class MigrationEngine {
             }
             switch (item.category) {
                 case WORLD:
-                    filesWritten += item.world.stage(src, backup, progress);
+                    if (targets == null) targets = new WorldTargets(targetRoot);
+                    WorldTargets.Copy copy = targets.new Copy(item.world);
+                    filesWritten += item.world.stage(src, backup, copy, progress);
                     break;
                 case VP_CLIENT: {
                     Path dstDir = targetRoot.resolve(item.sourceRelDir);
@@ -431,6 +435,7 @@ public final class MigrationEngine {
         for (Map.Entry<MigrationItem.Category, List<String>> entry : extras.entrySet()) {
             extraFiles += ExtraFiles.copy(entry.getKey(), entry.getValue(), src, targetRoot, backup, warnings, progress);
         }
+        for (MigrationItem item : items) if (item.selected && item.world != null) item.world.verify(src);
         backup.commit(progress);
         return new MigrationItem.Report(
             itemsProcessed, filesWritten + extraFiles, settingsFiles, extraFiles, addedVeins, addedFluids,
@@ -491,6 +496,8 @@ public final class MigrationEngine {
     ) throws IOException {
         Path srcRoot = sourceGameDir.toAbsolutePath().normalize();
         Path zipTarget = outputZip.toAbsolutePath().normalize();
+        if (zipTarget.startsWith(srcRoot.resolve("saves"))) throw DataSource.ZipDataSource.invalid();
+        WorldTargets.space(items, zipTarget.getParent());
         boolean managed = zipTarget.getParent().equals(ClientTweaksPaths.packages(srcRoot));
         if (managed) MigrationWork.managed(srcRoot, zipTarget.getParent());
         else Files.createDirectories(zipTarget.getParent());

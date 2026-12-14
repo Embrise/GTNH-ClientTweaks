@@ -380,3 +380,5 @@ gtnhclienttweaks.migration.backup.applying=Applying files %d/%d
 gtnhclienttweaks.migration.world.changed=Save %s changed. Close the source game and scan again.
 gtnhclienttweaks.migration.world.copy=Copying %s (%s/%s)
 gtnhclienttweaks.migration.world.conflict=Destination exists. Kept %s.
+gtnhclienttweaks.migration.world.space=Not enough space for the selected saves.
+gtnhclienttweaks.migration.world.partial=Interrupted. Published folders were kept. Check worlds and linked data before retrying.

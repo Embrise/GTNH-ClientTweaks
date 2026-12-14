@@ -19,14 +19,14 @@ final class WorldSave {
     private void link(DataSource src, String dir, Companion part) throws IOException {
         if (!src.exists(dir)) return;
         if (!DataSource.validateZipPath(dir).equals(dir)) throw DataSource.ZipDataSource.invalid();
-        List<String> files = part == Companion.NODES
-            ? Collections.singletonList(dir + "/nodes.json") : src.completeTree(dir);
+        List<String> files = src.completeTree(dir);
+        if (part == Companion.NODES) files.removeIf(file -> !file.equals(dir + "/nodes.json"));
         if (files.isEmpty()) return;
         parts.put(dir, part);
         for (String file : files) stamps.put(file, Arrays.asList(src.size(file), src.lastModified(file)));
     }
 
-    private static NbtIo.Compound metadata(DataSource src, String path) throws IOException {
+    static NbtIo.Compound metadata(DataSource src, String path) throws IOException {
         if (src.size(path) > 16777216) throw DataSource.ZipDataSource.invalid();
         ByteArrayOutputStream bytes = new ByteArrayOutputStream();
         src.transfer(path, bytes, new byte[8192]);
@@ -40,6 +40,7 @@ final class WorldSave {
         for (String path : src.completeTree(root)) {
             stamps.put(path, Arrays.asList(src.size(path), src.lastModified(path)));
         }
+        session = session(src);
         String level = root + "/level.dat";
         if (!stamps.containsKey(level)) throw DataSource.ZipDataSource.invalid();
         NbtIo.Compound data = metadata(src, level).getCompound("Data");
@@ -65,9 +66,25 @@ final class WorldSave {
         }
     }
 
+    private byte[] session;
+
+    private byte[] session(DataSource src) throws IOException {
+        String path = root + "/session.lock";
+        if (!(src instanceof DataSource.DirDataSource) || !src.exists(path)) return null;
+        Path file = ((DataSource.DirDataSource) src).root.resolve(path);
+        if (Files.size(file) > 4096) throw DataSource.ZipDataSource.invalid();
+        try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(file, StandardOpenOption.READ);
+             java.nio.channels.FileLock lock = channel.tryLock(0, Long.MAX_VALUE, true)) {
+            if (lock != null) return Files.readAllBytes(file);
+        } catch (java.nio.channels.OverlappingFileLockException busy) {
+            // Another integrated server holds the lock.
+        }
+        throw new IOException(L10n.tr("gtnhclienttweaks.migration.world.changed", folder));
+    }
+
     void verify(DataSource src) throws IOException {
         WorldSave now = new WorldSave(src, folder);
-        if (!now.stamps.equals(stamps) || !now.id.equals(id) || !now.label.equals(label) || now.played != played)
+        if (!Arrays.equals(session, now.session) || !now.stamps.equals(stamps) || !now.id.equals(id) || !now.label.equals(label) || now.played != played)
             throw new IOException(L10n.tr("gtnhclienttweaks.migration.world.changed", folder));
     }
 
@@ -93,12 +110,12 @@ final class WorldSave {
         return result;
     }
 
-    int stage(DataSource src, MigrationBackup backup, MigrationItem.ProgressListener progress) throws IOException {
+    int stage(DataSource src, MigrationBackup backup, WorldTargets.Copy copy, MigrationItem.ProgressListener progress) throws IOException {
         verify(src);
         int total = payload().size(), n = 0;
         byte[] buffer = new byte[65536];
         for (String dir : roots()) {
-            Path dest = backup.newTree(dir);
+            Path dest = backup.newTree(copy.destination(dir));
             for (String file : files(dir)) {
                 if (progress != null && n % 32 == 0)
                     progress.onProgress(L10n.tr("gtnhclienttweaks.migration.world.copy", folder, n + 1, total));
@@ -112,6 +129,7 @@ final class WorldSave {
                 if (modified > 0) Files.setLastModifiedTime(target, FileTime.fromMillis(modified));
                 n++;
             }
+            if (dir.equals(root)) copy.adjust(dest);
         }
         verify(src);
         return n;

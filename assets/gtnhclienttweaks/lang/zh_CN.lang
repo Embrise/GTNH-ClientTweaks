@@ -380,3 +380,5 @@ gtnhclienttweaks.migration.backup.applying=正在写入文件 %d/%d
 gtnhclienttweaks.migration.world.changed=存档 %s 已变化，请关闭源游戏并重新扫描。
 gtnhclienttweaks.migration.world.copy=正在复制 %s（%s/%s）
 gtnhclienttweaks.migration.world.conflict=目标已存在，未覆盖 %s。
+gtnhclienttweaks.migration.world.space=可用空间不足，请先腾出存档所需的空间。
+gtnhclienttweaks.migration.world.partial=操作中断，已写入的独立目录已保留。请检查存档和关联数据后再重试。

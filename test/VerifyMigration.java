@@ -37,6 +37,7 @@ public class VerifyMigration {
         testWorldScan();
         testWorldCopy();
         testCompanions();
+        testWorldProtection();
         testCompleteTree();
         testNbtRoundTrip();
         testMiniJsonRoundTrip();
@@ -76,6 +77,74 @@ public class VerifyMigration {
             Files.createDirectories(world.resolve("data"));
             Files.write(world.resolve("data/visualprospecting.dat"), NbtIo.writeCompressed(vp));
         }
+    }
+
+    private static void testWorldProtection() throws Exception {
+        Path root = Files.createTempDirectory("world-protection");
+        Path source = root.resolve("source"), target = root.resolve("target");
+        String map = "journeymap/data/sp/A/tile.png", vp = "visualprospecting/server/same/data";
+        try {
+            makeWorld(source, "A", "same");
+            makeWorld(target, "A", "same");
+            put(source, map, "new");
+            put(source, vp, "new");
+            put(target, map, "old");
+            put(target, vp, "old");
+            put(source, "options.txt", "fov:0.7\n");
+            put(target, "options.txt", "fov:0.1\n");
+            try (DataSource ds = DataSource.open(source)) {
+                List<MigrationItem> items = MigrationEngine.scanSource(ds, target, "");
+                for (MigrationItem it : items) it.choose(true);
+                MigrationItem.Report report = MigrationEngine.executeImport(ds, items, target, "", null);
+                Path copy = target.resolve("saves/A-import-1");
+                String id = NbtIo.readAuto(Files.readAllBytes(copy.resolve("data/visualprospecting.dat")))
+                    .getCompound("data").getString("wId", "");
+                check(!id.equals("same") && get(target, "visualprospecting/server/" + id + "/data").equals("new"),
+                    "Unique VP identity and cache");
+                check(get(target, map).equals("old") && get(target, vp).equals("old")
+                    && get(target, "journeymap/data/sp/A-import-1/tile.png").equals("new"), "Isolated maps");
+                check(NbtIo.readAuto(Files.readAllBytes(copy.resolve("level.dat"))).getCompound("Data")
+                    .getString("LevelName", "").equals("Test World (1)"), "Unique title");
+                put(copy, "DIM1/region/a.mca", "played");
+                check(report.backupDir != null, "Mixed backup");
+                MigrationBackup.restore(target, report.backupDir);
+                check(get(copy, "DIM1/region/a.mca").equals("played") && Files.exists(copy.resolve("level.dat"))
+                    && get(target, "journeymap/data/sp/A-import-1/tile.png").equals("new"), "Whole save retained");
+
+                Path other = root.resolve("other");
+                try {
+                    MigrationEngine.executeImport(ds, items, other, "", message -> {
+                        try { put(source, "saves/A/session.lock", "new session"); }
+                        catch (Exception e) { throw new AssertionError(e); }
+                    });
+                    throw new AssertionError("Changed world accepted");
+                } catch (IOException expected) {}
+                check(!Files.exists(other.resolve("saves/A")) && !Files.exists(other.resolve(map)), "No partial world");
+                try {
+                    MigrationEngine.executeExport(source, items, root.resolve("bad.zip"), "test", null);
+                    throw new AssertionError("Stale scan exported");
+                } catch (IOException expected) {}
+                check(!Files.exists(root.resolve("bad.zip")), "No invalid ZIP");
+                items = MigrationEngine.scanSource(ds, other, "");
+                for (MigrationItem it : items) it.choose(true);
+                try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(
+                        source.resolve("saves/A/session.lock"), java.nio.file.StandardOpenOption.WRITE);
+                     java.nio.channels.FileLock lock = channel.lock()) {
+                    try {
+                        MigrationEngine.executeImport(ds, items, other, "", null);
+                        throw new AssertionError("Locked world accepted");
+                    } catch (IOException expected) {}
+                }
+                try {
+                    MigrationEngine.executeImport(ds, items, other, "", message -> Thread.currentThread().interrupt());
+                    throw new AssertionError("Interrupted copy succeeded");
+                } catch (IOException expected) {
+                } finally { Thread.interrupted(); }
+                check(!Files.exists(other.resolve("saves/A")), "Interrupted staging invisible");
+                MigrationEngine.executeImport(ds, items, other, "", null);
+                check(Files.exists(other.resolve("saves/A/level.dat")), "Retry succeeded");
+            }
+        } finally { deleteTree(root); }
     }
 
     private static void testCompanions() throws Exception {

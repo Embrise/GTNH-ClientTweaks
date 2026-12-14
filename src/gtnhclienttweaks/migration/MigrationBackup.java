@@ -110,18 +110,35 @@ public final class MigrationBackup implements AutoCloseable {
         return staging;
     }
 
+    private boolean publishedTrees;
+
     private void publishTrees() throws IOException {
         for (Path target : trees.keySet()) {
             relative(target);
-            Files.createDirectories(target.getParent());
+            Path parent = root;
+            Path base = root.toRealPath();
+            for (Path segment : root.relativize(target.getParent())) {
+                parent = parent.resolve(segment);
+                if (Files.notExists(parent, LinkOption.NOFOLLOW_LINKS)) Files.createDirectory(parent);
+                if (!parent.toRealPath().equals(base.resolve(root.relativize(parent)))) throw invalid();
+            }
+            for (Path changed : changes.keySet()) if (root.resolve(changed).startsWith(target)) throw invalid();
+            if (!Files.getFileStore(parent).equals(Files.getFileStore(work))) throw invalid();
             if (!Files.notExists(target, LinkOption.NOFOLLOW_LINKS)
                     || !target.getParent().toRealPath().equals(root.toRealPath().resolve(root.relativize(target.getParent()))))
                 throw invalid();
         }
-        for (Map.Entry<Path, Path> entry : trees.entrySet()) {
-            if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
-            if (!Files.notExists(entry.getKey(), LinkOption.NOFOLLOW_LINKS)) throw invalid();
-            Files.move(entry.getValue(), entry.getKey(), StandardCopyOption.ATOMIC_MOVE);
+        // After the last cancellation point finish each bundle, external folders before the world.
+        if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+        try {
+            for (Map.Entry<Path, Path> entry : trees.entrySet()) {
+                if (!Files.notExists(entry.getKey(), LinkOption.NOFOLLOW_LINKS)) throw invalid();
+                Files.move(entry.getValue(), entry.getKey(), StandardCopyOption.ATOMIC_MOVE);
+                publishedTrees = true;
+            }
+        } catch (IOException failure) {
+            if (!publishedTrees) throw failure;
+            throw new IOException(L10n.tr("gtnhclienttweaks.migration.world.partial"), failure);
         }
     }
 
@@ -216,6 +233,7 @@ public final class MigrationBackup implements AutoCloseable {
             } finally {
                 if (interrupted) Thread.currentThread().interrupt();
             }
+            if (publishedTrees) throw new IOException(L10n.tr("gtnhclienttweaks.migration.world.partial"), failure);
             throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.rolledBack",
                 failure.getMessage() == null ? "" : failure.getMessage()), failure);
         }

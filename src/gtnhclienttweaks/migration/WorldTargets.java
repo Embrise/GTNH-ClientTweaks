@@ -1,0 +1,81 @@
+package gtnhclienttweaks.migration;
+
+import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.codec.NbtIo;
+import java.io.IOException;
+import java.nio.file.*;
+import java.util.*;
+
+/** Reserve native identities across the whole batch, including worlds without external caches. */
+final class WorldTargets {
+    private final Set<String> folders = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+    private final Set<String> labels = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+    private final Set<String> ids = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+
+    WorldTargets(Path root) throws IOException {
+        DataSource src = new DataSource.DirDataSource(root, "", "");
+        for (String dir : Arrays.asList("saves", "journeymap/data/sp", "TCNodeTracker"))
+            folders.addAll(src.listChildren(dir));
+        for (String name : src.listChildren("saves")) {
+            String base = "saves/" + name + "/";
+            if (src.exists(base + "level.dat")) {
+                try {
+                    labels.add(WorldSave.metadata(src, base + "level.dat").getCompound("Data").getString("LevelName", name));
+                } catch (IOException unreadable) { labels.add(name); }
+            }
+            String vp = base + "data/visualprospecting.dat";
+            if (src.exists(vp)) ids.add(WorldSave.metadata(src, vp).getCompound("data").getString("wId", ""));
+        }
+        ids.addAll(src.listChildren("visualprospecting/server"));
+        for (String player : src.listChildren("visualprospecting/client"))
+            ids.addAll(src.listChildren("visualprospecting/client/" + player));
+    }
+
+    final class Copy {
+        final WorldSave save;
+        final String folder, label, id;
+
+        Copy(WorldSave save) {
+            this.save = save;
+            String next = save.folder;
+            for (int i = 1; !folders.add(next); i++) next = save.folder + "-import-" + i;
+            folder = next;
+            String title = save.label;
+            for (int i = 1; !labels.add(title); i++) title = save.label + " (" + i + ")";
+            label = title;
+            String key = save.id;
+            if (!key.isEmpty()) {
+                while (!ids.add(key)) key = folder + "_" + UUID.randomUUID();
+            }
+            id = key;
+        }
+
+        String destination(String dir) {
+            String key = save.parts.get(dir) == MigrationItem.Companion.PROSPECTING ? id : folder;
+            return dir.substring(0, dir.lastIndexOf('/') + 1) + key;
+        }
+
+        void adjust(Path staged) throws IOException {
+            if (!label.equals(save.label)) patch(staged.resolve("level.dat"), "Data", "LevelName", label);
+            if (!id.equals(save.id)) patch(staged.resolve("data/visualprospecting.dat"), "data", "wId", id);
+        }
+
+        private void patch(Path path, String group, String field, String value) throws IOException {
+            byte[] raw = Files.readAllBytes(path);
+            NbtIo.Compound root = NbtIo.readAuto(raw);
+            root.getCompound(group).putString(field, value);
+            Files.write(path, NbtIo.isGzipped(raw) ? NbtIo.writeCompressed(root) : NbtIo.writeUncompressed(root));
+        }
+    }
+
+    static void space(List<MigrationItem> list, Path destination) throws IOException {
+        long needed = 0;
+        for (MigrationItem it : list) if (it.selected && it.world != null)
+            needed = Math.addExact(needed, it.bytes);
+        if (needed == 0) return;
+        Path existing = destination;
+        while (!Files.exists(existing)) existing = existing.getParent();
+        if (Files.getFileStore(existing).getUsableSpace() < needed)
+            throw new IOException(L10n.tr("gtnhclienttweaks.migration.world.space"));
+    }
+}
