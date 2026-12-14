@@ -33,6 +33,24 @@ public interface DataSource extends Closeable {
     boolean exists(String relPath);
     List<String> listChildren(String relDir);
     List<String> listFilesRecursive(String relDir);
+    // Whole-world copies must fail on unreadable subtrees instead of silently losing chunks.
+    default List<String> completeTree(String dir) throws IOException {
+        return listFilesRecursive(dir);
+    }
+
+    default void transfer(String path, java.io.OutputStream out, byte[] buffer) throws IOException {
+        long expected = size(path), count = 0;
+        try (InputStream in = stream(path)) {
+            int n;
+            while ((n = in.read(buffer)) != -1) {
+                if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
+                if ((count += n) > expected) throw ZipDataSource.invalid();
+                out.write(buffer, 0, n);
+            }
+        }
+        if (count != expected) throw ZipDataSource.invalid();
+    }
+
     byte[] readFile(String relPath) throws IOException;
     InputStream stream(String path) throws IOException;
     long size(String path);
@@ -103,6 +121,29 @@ public interface DataSource extends Closeable {
 
         public byte[] readFile(String relPath) throws IOException {
             return Files.readAllBytes(resolveSafe(relPath));
+        }
+
+        @Override public List<String> completeTree(String dir) throws IOException {
+            Path base = root.toRealPath();
+            List<String> result = new ArrayList<>();
+            Path start = resolveSafe(dir);
+            if (!Files.isDirectory(start)) throw ZipDataSource.invalid();
+            try (java.util.stream.Stream<Path> paths = Files.walk(start)) {
+                java.util.Iterator<Path> it = paths.iterator();
+                while (it.hasNext()) {
+                    Path p = it.next();
+                    Path rel = root.relativize(p);
+                    if (Files.isSymbolicLink(p) || !p.toRealPath().equals(base.resolve(rel)))
+                        throw ZipDataSource.invalid();
+                    if (Files.isDirectory(p)) continue;
+                    String name = rel.toString().replace(java.io.File.separatorChar, '/');
+                    if (!Files.isRegularFile(p) || !validateZipPath(name).equals(name))
+                        throw ZipDataSource.invalid();
+                    result.add(name);
+                }
+            } catch (java.io.UncheckedIOException e) { throw e.getCause(); }
+            Collections.sort(result);
+            return result;
         }
 
         public void close() {}
@@ -342,7 +383,7 @@ public interface DataSource extends Closeable {
             || Files.isDirectory(dir.resolve("visualprospecting"))
             || Files.isDirectory(dir.resolve("journeymap/data"))
             || Files.isDirectory(dir.resolve("TCNodeTracker"))
-            || Files.isDirectory(dir.resolve("saves/NEI/global"))
+            || Files.isDirectory(dir.resolve("saves"))
             || Files.isRegularFile(dir.resolve("servers.dat"));
     }
 

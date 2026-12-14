@@ -34,6 +34,7 @@ public class VerifyMigration {
     }
 
     public static void main(String[] args) throws Exception {
+        testCompleteTree();
         testNbtRoundTrip();
         testMiniJsonRoundTrip();
         testVpMergers();
@@ -54,6 +55,23 @@ public class VerifyMigration {
         testRecoveryAndRetry();
         testRecommendations();
         System.out.println("VerifyMigration: all tests passed");
+    }
+
+    private static void testCompleteTree() throws Exception {
+        Path root = Files.createTempDirectory("world-tree");
+        try (DataSource src = DataSource.open(root)) {
+            put(root, "saves/A/DIM1/region/a.mca", "payload");
+            check(DataSource.hasMigratableMarker(root), "World-only instance");
+            List<String> files = src.completeTree("saves/A");
+            check(files.equals(Collections.singletonList("saves/A/DIM1/region/a.mca")), "Complete tree");
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            src.transfer(files.get(0), out, new byte[2]);
+            check("payload".equals(out.toString("UTF-8")), "Streaming copy");
+            try {
+                src.completeTree("saves/missing");
+                throw new AssertionError("Missing tree accepted");
+            } catch (IOException expected) {}
+        } finally { deleteTree(root); }
     }
 
     private static void testNbtRoundTrip() throws IOException {

@@ -536,6 +536,7 @@ public final class MigrationEngine {
             int count = 0;
             try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(tmpZip), StandardCharsets.UTF_8)) {
                 DigestOutputStream payload = new DigestOutputStream(zos, UpdateVersion.sha256Digest());
+                byte[] buffer = new byte[65536];
                 for (String rel : relFiles) {
                     count++;
                     if (count == 1 || count % 40 == 0 || count == relFiles.size()) {
@@ -550,7 +551,7 @@ public final class MigrationEngine {
                     } else if (personal.contains(rel)) {
                         payload.write(PersonalSettings.filter(rel, src.readFile(rel), chosen));
                     } else {
-                        Files.copy(srcRoot.resolve(rel), payload);
+                        src.transfer(rel, payload, buffer);
                     }
                     zos.closeEntry();
                     hashes.put(rel, UpdateVersion.toHex(payload.getMessageDigest().digest()));
