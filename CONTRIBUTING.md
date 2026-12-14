@@ -139,7 +139,7 @@ src/gtnhclienttweaks/
 ├── station/                         # Layout、Panel、StationPatch
 ├── migration/                       # MigrationItem、MigrationPolicy、DataSource、DataMergers、MigrationEngine、PersonalSettings、ExtraFiles、MigrationBackup
 ├── update/                          # UpdateApplier、UpdateVersion、UpdateManifest、UpdateManager
-└── ui/                              # DesktopActions、MenuHook、SettingsFactory 及各配置/工具界面
+└── ui/                              # UiChrome、DesktopActions、MenuHook、SettingsFactory 及各配置/工具界面
 ```
 
 编译桩位于 [`test/stubs/`](test/stubs/)，验证套件位于 [`test/`](test/)，交互式布局预览源码位于 [`template/`](template/) 与 [`preview.html`](preview.html)。

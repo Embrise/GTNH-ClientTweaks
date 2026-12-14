@@ -130,6 +130,7 @@ public final class MigrationItem {
     public boolean selected;
     public final List<String> files = new ArrayList<>();
     public long bytes;
+    public long lastModified;
     public String importSummary;
     public int dataScore;
     public String worldId;

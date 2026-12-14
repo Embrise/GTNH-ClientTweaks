@@ -474,8 +474,6 @@ public class VerifyMigration {
             Properties p3 = ConfigStore.load(f3);
             check("1".equals(p3.getProperty("configVersion")), "0.1.0 config should receive configVersion=1");
             check("3.5".equals(p3.getProperty("scale")), "User scale=3.5 must be preserved");
-            check("true".equals(p3.getProperty("showMainSettings")) && "true".equals(p3.getProperty("showPauseSettings")),
-                "Existing installations should see both shortcuts");
             check("true".equals(p3.getProperty("checkUpdates")), "0.1.0 config should receive default checkUpdates=true");
             check(Layout.read(p3) == Layout.ADAPTIVE, "User storageLayout must be preserved");
 
@@ -498,10 +496,20 @@ public class VerifyMigration {
 
             // 6. Clean v1 config is not rewritten on load (custom comment stays intact)
             Path f6 = tmp.resolve("clean-v1.properties");
-            String cleanRaw = "# custom-keep\nconfigVersion=1\nfractionalGuiScale=true\nstorageLayout=ADAPTIVE\nscale=3.5\ncheckUpdates=true\nshowMainSettings=true\nshowPauseSettings=true\n";
+            String cleanRaw = "# custom-keep\nconfigVersion=1\nfractionalGuiScale=true\nstorageLayout=ADAPTIVE\nscale=3.5\ncheckUpdates=true\n";
             Files.write(f6, cleanRaw.getBytes(StandardCharsets.UTF_8));
             ConfigStore.load(f6);
             check(cleanRaw.equals(new String(Files.readAllBytes(f6), StandardCharsets.UTF_8)), "Clean v1 config must not be rewritten");
+
+            // 7. Deprecated dev-only menu toggle keys are automatically stripped on load
+            Path f7 = tmp.resolve("legacy-dev.properties");
+            Files.write(f7, Arrays.asList("configVersion=1", "scale=3.5", "showMainSettings=false", "showPauseSettings=true"), StandardCharsets.UTF_8);
+            Properties p7 = ConfigStore.load(f7);
+            check(!p7.containsKey("showMainSettings") && !p7.containsKey("showPauseSettings"),
+                "Deprecated dev menu toggle keys must be removed");
+            String disk7 = new String(Files.readAllBytes(f7), StandardCharsets.UTF_8);
+            check(!disk7.contains("showMainSettings") && !disk7.contains("showPauseSettings") && disk7.contains("scale=3.5"),
+                "Cleaned config must be persisted without deprecated menu keys: " + disk7);
         } finally {
             deleteTree(tmp);
         }
@@ -549,7 +557,8 @@ public class VerifyMigration {
                     if (it.category == MigrationItem.Category.TC_NODES) check(!it.selected && it.risk()!=null, "Nodes risk");
                     if (it.category == MigrationItem.Category.SERVERS_DAT) it.choose(it.sourceKey.equals("a.test"));
                 }
-                check(vp != null && !vp.selected && vp.risk()!=null, "Other account must not be remapped");
+                check(vp != null && !vp.selected && vp.risk()!=null && vp.lastModified > 0L,
+                    "Other account must not be remapped and should record lastModified");
                 check(bookmarks != null && !bookmarks.selected && bookmarks.risk()!=null, "Conflicting pages");
                 bookmarks.choose(true);
                 check(!bookmarks.selected, "Bulk select must not consent");
@@ -580,6 +589,11 @@ public class VerifyMigration {
                 MigrationEngine.executeExport(old, items, zip, "test", null);
                 try (DataSource archive = DataSource.open(zip)) {
                     check(DataMergers.countServers(archive.readFile("servers.dat")) == 1, "Partial ZIP");
+                    for (MigrationItem zi : MigrationEngine.scanSource(archive, target, "")) {
+                        if (zi.category == MigrationItem.Category.JM_MP) {
+                            check(zi.lastModified > 0L, "Expected ZIP JM_MP lastModified > 0");
+                        }
+                    }
                 }
                 List<MigrationItem> repeated = MigrationEngine.scanSource(src, target, "");
                 for (MigrationItem it : repeated) {

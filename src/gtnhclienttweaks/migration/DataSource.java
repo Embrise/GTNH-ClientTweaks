@@ -33,6 +33,7 @@ public interface DataSource extends Closeable {
     byte[] readFile(String relPath) throws IOException;
     InputStream stream(String path) throws IOException;
     long size(String path);
+    long lastModified(String path);
 
     final class DirDataSource implements DataSource {
         public final Path root;
@@ -51,6 +52,9 @@ public interface DataSource extends Closeable {
         public InputStream stream(String path) throws IOException { return Files.newInputStream(resolveSafe(path)); }
         public long size(String path) {
             try { return Files.size(resolveSafe(path)); } catch (IOException e) { return 0; }
+        }
+        public long lastModified(String path) {
+            try { return Files.getLastModifiedTime(resolveSafe(path)).toMillis(); } catch (IOException e) { return 0L; }
         }
 
         private Path resolveSafe(String relPath) {
@@ -206,6 +210,10 @@ public interface DataSource extends Closeable {
         public long size(String path) {
             ZipEntry entry = entries.get(normalizeRel(path));
             return entry == null ? 0 : Math.max(0, entry.getSize());
+        }
+        public long lastModified(String path) {
+            ZipEntry entry = entries.get(normalizeRel(path));
+            return entry == null ? 0L : Math.max(0L, entry.getTime());
         }
 
         private byte[] readEntry(ZipEntry e) throws IOException {

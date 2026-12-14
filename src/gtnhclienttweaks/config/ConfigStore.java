@@ -23,9 +23,9 @@ public final class ConfigStore {
     private static final String KEY_STORAGE_LAYOUT = "storageLayout";
     private static final String KEY_SCALE = "scale";
     private static final String KEY_CHECK_UPDATES = "checkUpdates";
-    public static final String MAIN_BUTTON = "showMainSettings";
-    public static final String PAUSE_BUTTON = "showPauseSettings";
     private static final String LEGACY_BALANCED_STORAGE = "balancedStorage";
+    private static final String LEGACY_MAIN_BUTTON = "showMainSettings";
+    private static final String LEGACY_PAUSE_BUTTON = "showPauseSettings";
 
     private ConfigStore() {}
 
@@ -122,8 +122,6 @@ public final class ConfigStore {
         p.setProperty(KEY_STORAGE_LAYOUT, Layout.ADAPTIVE.name());
         p.setProperty(KEY_SCALE, "3.0");
         p.setProperty(KEY_CHECK_UPDATES, "true");
-        p.setProperty(MAIN_BUTTON, "true");
-        p.setProperty(PAUSE_BUTTON, "true");
     }
 
     private static int parseVersion(String raw) {
@@ -182,10 +180,8 @@ public final class ConfigStore {
             changed = true;
         }
 
-        for (String key : new String[]{MAIN_BUTTON, PAUSE_BUTTON}) {
-            String value = Boolean.toString(readBoolean(p, key, true));
-            if (!value.equals(p.getProperty(key))) {
-                p.setProperty(key, value);
+        for (String legacyKey : new String[]{LEGACY_MAIN_BUTTON, LEGACY_PAUSE_BUTTON}) {
+            if (p.remove(legacyKey) != null) {
                 changed = true;
             }
         }

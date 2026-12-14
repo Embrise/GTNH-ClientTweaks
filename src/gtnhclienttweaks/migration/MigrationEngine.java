@@ -171,7 +171,11 @@ public final class MigrationEngine {
         for (MigrationItem item : items) {
             if (item.category == MigrationItem.Category.TC_NODES) item.files.add(item.sourceRelDir + "/nodes.json");
             if (item.category.personal()) item.importSummary = PersonalSettings.preview(src, item, targetGameDir);
-            for (String path : item.files) item.bytes += src.size(path);
+            for (String path : item.files) {
+                item.bytes += src.size(path);
+                long mtime = src.lastModified(path);
+                if (mtime > item.lastModified) item.lastModified = mtime;
+            }
         }
         MigrationPolicy.prepare(src, items, targetGameDir, currentPlayerUuid);
         Collections.sort(items, (a, b) -> {
