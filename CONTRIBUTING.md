@@ -71,54 +71,57 @@ update code
 
 ## 2. 版本号与发布规范
 
-版本号统一由 [`mcmod.info`](mcmod.info) 的 `version` 字段维护，[`build.py`](build.py) 会自动将其注入 `BuildVersion`、JAR `MANIFEST.MF` 与产出文件名。
+自 `2.9-0.2.0` 起，版本号统一采用 **`<兼容线>-<X.Y.Z>`**（开发版为 **`<兼容线>-<X.Y.Z>-devN`**，如 `2.9-0.2.0-dev24` → `2.9-0.2.0`；历史版本 `0.0.1`、`0.0.2`、`0.1.0` 保持原样）。版本号由 [`mcmod.info`](mcmod.info) 的 `version` 字段维护，[`build.py`](build.py) 会自动将其注入 `BuildVersion`、JAR `MANIFEST.MF`、产出文件名与分线更新清单路径。
 
-### 2.1 开发阶段（`X.Y.Z-devN`）
+- **日常大版本分轨**：`<兼容线>` 默认填写 GTNH 大版本系列（如 `2.9`、`2.10`），更新器按轨道自动请求 `docs/update/<兼容线>.json`（如 `docs/update/2.9.json`），跨大代更新物理隔离、互不干扰；`<X.Y.Z>` 代表模组自身功能演进与补丁号。
+- **同大版内分裂退路**：仅当同一大版本内出现无法共用同一个 JAR 的小版本断代（例如未来 `2.9.4` 不兼容 `2.9.0–2.9.3`）时，原有路线保持 `<旧大版>-<X.Y.Z>` + `docs/update/2.9.json`（并在 `2.9.json` 事后补全 `max` 上限锁死在旧范围），新适配路线以断代起点命名（如 `2.9.4-0.2.0`），对应 `docs/update/2.9.4.json`。
 
-- 每次有实际功能、修复、资源或构建行为变更的迭代递增一次 `N`（例如 `0.2.0-dev6` → `0.2.0-dev7`）。
+### 2.1 开发阶段（`<兼容线>-<X.Y.Z>-devN`）
+
+- 每次有实际功能、修复、资源或构建行为变更的迭代递增一次 `N`（例如 `2.9-0.2.0-dev23` → `2.9-0.2.0-dev24`）。
 - 同一轮未交付的修复重编沿用当前 `devN`；纯文档或注释/规范修改**无需**递增 `devN`。
 - 开发阶段构建：
   - `README.md` 顶部保持显示最新**正式版**号；
   - 不向 [`CHANGELOG.md`](CHANGELOG.md) 添加条目；
   - 不创建 Git Tag，不发布 GitHub Release；
-  - 不写出或提交 `docs/update.json`（仅在正式版构建时生成）。
+  - 不写出或提交 `docs/update/<兼容线>.json`（仅在正式版构建时生成）。
 
-### 2.2 正式发布（`X.Y.Z`）
+### 2.2 正式发布
 
 准备发布正式版时按以下清单执行：
 
-1. 将 [`mcmod.info`](mcmod.info) 的 `version` 移除 `-devN` 后缀（例如 `0.2.0-dev7` → `0.2.0`）。
+1. 将 [`mcmod.info`](mcmod.info) 的 `version` 移除 `-devN` 后缀（例如 `2.9-0.2.0-dev24` → `2.9-0.2.0`）。
 2. 更新 [`README.md`](README.md) 顶部与对应说明中的最新正式版号及功能状态。
-3. 对照上一个正式版，按 **新增 / 优化 / 修复** 汇总本轮最终生效的变化，写入 [`CHANGELOG.md`](CHANGELOG.md) 顶部 `## X.Y.Z — YYYY-MM-DD`。
-4. 按第 3.2 节复查配置兼容期限，运行 `python build.py`，确认全部编译与测试通过，`build.py` 会同步更新 `docs/index.html` 与正式版 `docs/update.json`。
-5. 按 Conventional Commits 规范在本地提交发布改动（例如 `chore(release): 发布 0.2.0`），并为同一提交创建 `vX.Y.Z` 标签（此时先不要推送 `main`）：
+3. 对照上一个正式版，按 **新增 / 优化 / 修复** 汇总本轮最终生效的变化，写入 [`CHANGELOG.md`](CHANGELOG.md) 顶部 `## <兼容线>-<X.Y.Z> — YYYY-MM-DD`。
+4. 按第 3.2 节复查配置兼容期限（以 `<X.Y.Z>` 判定），运行 `python build.py`，确认全部编译与测试通过，`build.py` 会同步更新 `docs/index.html` 与正式版 `docs/update/<兼容线>.json`。
+5. 按 Conventional Commits 规范在本地提交发布改动（例如 `chore(release): 发布 2.9-0.2.0`），并为同一提交创建 `v<兼容线>-<X.Y.Z>` 标签（此时先不要推送 `main`）：
 
 ```bash
-git commit -m "chore(release): 发布 X.Y.Z"
-git tag vX.Y.Z
+git commit -m "chore(release): 发布 2.9-0.2.0"
+git tag v2.9-0.2.0
 ```
 
 6. **严格按以下顺序推送与发布（先推 Tag 并上传 Release 附件，再推 `main`）**：
-   1. 先仅推送标签到远程：`git push origin vX.Y.Z`（这会把发布提交对象和标签推上 GitHub，但不会更新 `main` 分支）。
-   2. 在 GitHub 上基于刚推送的 `vX.Y.Z` 标签创建 Release，上传 `build/GTNH-ClientTweaks-X.Y.Z.jar` 并发布，确认下载链接可访问。
-   3. 最后再推送 `main` 分支：`git push origin main`（触发 GitHub Pages 部署新版 `docs/update.json` 与 `docs/index.html`）。
+   1. 先仅推送标签到远程：`git push origin v2.9-0.2.0`（这会把发布提交对象和标签推上 GitHub，但不会更新 `main` 分支）。
+   2. 在 GitHub 上基于刚推送的 `v2.9-0.2.0` 标签创建 Release，上传 `build/GTNH-ClientTweaks-2.9-0.2.0.jar` 并发布，确认下载链接可访问。
+   3. 最后再推送 `main` 分支：`git push origin main`（触发 GitHub Pages 部署新版 `docs/update/<兼容线>.json` 与 `docs/index.html`）。
 
-> **为什么必须先发 Release 再推 `main`**：模组启动时请求 GitHub Pages 上的 `docs/update.json`（随 `main` 分支部署），而其中的 `downloadUrl` 指向 GitHub Release 附件（`releases/download/vX.Y.Z/GTNH-ClientTweaks-X.Y.Z.jar`）。如果先推送 `main` 再建 Release，GitHub Pages 会立刻向所有在线客户端广播新版本，导致玩家在上传完成前的窗口期内点击「下载更新」拿到 `404`。先只推 `vX.Y.Z` 标签、待 Release 附件就绪后再推 `main`，可确保新版本一上线就能正常下载。
+> **为什么必须先发 Release 再推 `main`**：模组启动时请求 GitHub Pages 上的 `docs/update/<兼容线>.json`（随 `main` 分支部署），而其中的 `downloadUrl` 指向 GitHub Release 附件（`releases/download/v<兼容线>-<X.Y.Z>/GTNH-ClientTweaks-<兼容线>-<X.Y.Z>.jar`）。如果先推送 `main` 再建 Release，GitHub Pages 会立刻向所有在线客户端广播新版本，导致玩家在上传完成前的窗口期内点击「下载更新」拿到 `404`。先只推 `v<兼容线>-<X.Y.Z>` 标签、待 Release 附件就绪后再推 `main`，可确保新版本一上线就能正常下载。
 
 ### 2.3 下一轮开发
 
-- 新一轮开发从 `dev1` 起步；仅做问题修复或兼容小更新时提升补丁号，包含较大功能或不兼容改动时提升次版本号。
-- 若开发途中调整目标版本号，可延续当前 `devN` 序列（例如 `0.1.0-dev1 → 0.1.0-dev2 → 0.1.0`，随后 `0.1.1-dev1 → 0.2.0-dev2 → 0.2.0`）。
+- 新一轮开发从 `dev1` 起步；仅做问题修复或兼容小更新时提升 `<X.Y.Z>` 的补丁号，包含较大功能或不兼容改动时提升次版本号。
+- 若开发途中调整目标模组版本号，可延续当前 `devN` 序列（例如 `2.9-0.2.0-dev1 → 2.9-0.2.0-dev2 → 2.9-0.2.0`，随后 `2.9-0.2.1-dev1 → 2.9-0.3.0-dev2 → 2.9-0.3.0`）。
 
 ---
 
 ## 3. 整合包适配、配置与迁移维护规范
 
-### 3.1 模组版本与整合包版本解耦
+### 3.1 兼容线与兼容边界声明
 
-- `X.Y.Z` 仅代表本模组自身版本，不将 GTNH 整合包版本号拼入模组号。
-- 目标 GTNH 范围与依赖模组兼容区间统一在 [`README.md`](README.md)、[`mcmod.info`](mcmod.info)、[`build.py`](build.py)（`gtnhRange` / `requiredMods`）和 [`CHANGELOG.md`](CHANGELOG.md) 中同步声明。
-- 仅向后兼容新小版本 GTNH 适配时提升补丁号；新增较大功能或放弃旧版本兼容时提升次版本号。
+- **双轴分离**：`<兼容线>` 隔离不同大版本或断代的 GTNH 整合包（如 `2.9` 与未来 `2.10`），`<X.Y.Z>` 跟踪模组自身功能演进与配置结构兼容窗口（`ConfigStore` 复查只看 `<X.Y.Z>`）。
+- **保证实测范围、开放未测小版本**：`gtnhRange` 与 [`README.md`](README.md) 仅承诺**已真机实测**的范围（例如 `2.9.0–2.9.3`）；[`build.py`](build.py) 的 `requiredMods` 默认只写最低兼容下限 `min`（挡住 `2.8.x` 等旧版），不预先猜填 `max` 强行拦截同系列后续未测试的小版本（如未来的 `2.9.4`、`2.9.5`）。若后续实测兼容则直接扩展 `gtnhRange` 说明；若事后确认某旧版本线存在不可兼容的上限，再为对应 `docs/update/<兼容线>.json` 补填 `max`。
+- 若不跨整合包大代且需扩展新功能或调整兼容范围，按第 2.3 节递增 `<X.Y.Z>` 并同步更新 [`README.md`](README.md)、[`mcmod.info`](mcmod.info)、[`build.py`](build.py) 与 [`CHANGELOG.md`](CHANGELOG.md)。
 
 ### 3.2 配置集中迁移（`ConfigStore`）
 
@@ -188,7 +191,7 @@ python build.py
 - `build/GTNH-ClientTweaks-<版本号>-update.json`
 - `build/GTNH-ClientTweaks-<版本号>-preview.html`
 - [`docs/index.html`](docs/index.html)（随源码提交，由 GitHub Pages 发布）
-- [`docs/update.json`](docs/update.json)（仅正式版生成）
+- `docs/update/<兼容线>.json`（仅正式版生成，如 `docs/update/2.9.json`）
 
 ### 4.3 实机验收与本地实例安装策略
 

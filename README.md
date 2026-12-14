@@ -8,8 +8,8 @@
 
 ## 适用范围与安装
 
-- **适用客户端**：GTNH `2.9.0–2.9.3`（Java `17–26`）
-- **目标模组范围**：Angelica `2.2.43–2.2.53`、TConstruct `1.14.123–1.14.126`、BetterQuesting `3.8.92–3.8.96`、BogoSorter `1.3.55–1.3.57`
+- **已实测客户端**：GTNH `2.9.0–2.9.3`（Java `17–26`；仅对已实测版本做兼容保证，同系列更高小版本不预先硬拦截）
+- **目标模组基线**：Angelica `>= 2.2.43`（实测至 `2.2.53`）、TConstruct `>= 1.14.123`（实测至 `1.14.126`）、BetterQuesting `>= 3.8.92`（实测至 `3.8.96`）、BogoSorter `>= 1.3.55`（实测至 `1.3.57`）
 - **安装方式**：退出游戏后，将新版 JAR 放入客户端 `mods/` 目录并移走旧版，确保只保留一个 `GTNH-ClientTweaks` JAR。无需修改服务端或存档。
 - **升级与验证**：从 `0.0.x` 或 `0.1.0` 开发版升级至 `0.1.0` 可直接沿用原配置；启动后可在模组列表中搜索 `GTNH-ClientTweaks` 核对版本号。
 
@@ -86,7 +86,7 @@
 
 > 以下功能处于 `0.2.0` 开发版，可在「客户端增强设置...」页面内切换 `启动时检查更新`。
 
-启动时模组会在后台异步检查 GitHub Pages 发布的 `update.json`。发现兼容新版本或已待应用的更新时，仅在「选项 → 客户端增强设置...」及设置页按钮上显示轻量提示，不打扰主菜单；进入「检查更新...」即可滚动查看更新摘要、流式下载并校验 SHA-256 与 `mcmod.info`。
+启动时模组会在后台异步检查 GitHub Pages 发布的分线清单 `update/<兼容线>.json`（如 `update/2.9.json`，将不同 GTNH 大版本物理隔离）。发现兼容新版本或已待应用的更新时，仅在「选项 → 客户端增强设置...」及设置页按钮上显示轻量提示，不打扰主菜单；进入「版本与更新...」即可滚动查看更新摘要、流式下载并校验 SHA-256 与 `mcmod.info`。
 
 校验通过的安装包暂存为 `mods/<文件名>.pending`，点击「退出并应用更新」或正常退出游戏时，由临时目录独立替换进程在释放文件锁后完成替换（失败自动通过 `.old` 回滚）；异常退出后下次启动仍可安全继续或清理过期暂存。
 
@@ -138,7 +138,7 @@ src/gtnhclienttweaks/
 python build.py
 ```
 
-构建产物输出在 `build/` 目录（已被 Git 忽略），[`docs/index.html`](docs/index.html) 随源码提交由 GitHub Pages 发布，正式版构建同步更新 `docs/update.json`。
+构建产物输出在 `build/` 目录（已被 Git 忽略），[`docs/index.html`](docs/index.html) 随源码提交由 GitHub Pages 发布，正式版构建同步更新 `docs/update/<兼容线>.json`。
 
 > 完整的 Git 及时提交与 Conventional Commits 规范、`-devN` 与正式版发布清单、`ConfigStore` 与迁移设计规范、实机验收及本地实例安装策略，请参阅 **[CONTRIBUTING.md](CONTRIBUTING.md)** 与 **[AGENTS.md](AGENTS.md)**。
 
