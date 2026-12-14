@@ -15,7 +15,7 @@ import net.minecraft.client.gui.GuiTextField;
 /**
  * Unified migration and backup flow built on UiChrome. Only final confirmation writes files.
  */
-public final class MigrationScreen extends GuiScreen {
+public final class MigrationScreen extends SingleClickScreen {
     private enum Page { HOME, SOURCE, SELECT, WARNING, REVIEW, BACKUPS, RESTORE, DONE }
     private enum Task { EXPORT, INSTANCE, ZIP, RESTORE }
 
@@ -715,7 +715,8 @@ public final class MigrationScreen extends GuiScreen {
         });
     }
 
-    protected void func_146284_a(GuiButton b) {
+    @Override
+    protected void onButton(GuiButton b) {
         if (busy) return;
         if (field_146297_k.field_71441_e != null) { field_146297_k.func_147108_a(parent); return; }
         int id = b.field_146127_k;

@@ -190,8 +190,8 @@ public final class UpdateManager {
         pendingVersion = "";
         pendingSha256 = "";
         pendingReleaseUrl = UpdateManifest.FALLBACK_RELEASE_URL;
-        state = State.IDLE;
         statusDetail = "";
+        state = State.IDLE;
 
         if (activeModsDir == null || !Files.isDirectory(activeModsDir)) return;
 
@@ -238,8 +238,8 @@ public final class UpdateManager {
             pendingVersion = pVer;
             pendingSha256 = pSha.toLowerCase(Locale.ROOT);
             pendingReleaseUrl = pUrl.isEmpty() ? UpdateManifest.FALLBACK_RELEASE_URL : pUrl;
-            state = State.READY_TO_APPLY;
             statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.ready", pVer);
+            state = State.READY_TO_APPLY;
             ensureShutdownHook();
         } else {
             try { Files.deleteIfExists(pending); } catch (IOException ignored) {}
@@ -273,6 +273,7 @@ public final class UpdateManager {
         try {
             t.start();
         } catch (Throwable err) {
+            statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.checkFailed", err.toString());
             state = State.ERROR;
             throw err;
         }
@@ -305,13 +306,13 @@ public final class UpdateManager {
         try {
             HttpResult res = fetchUrl(manifestUrl, 5000, 10000, 2 * 1024 * 1024L);
             if (res.code == 404) {
-                state = State.NO_MANIFEST;
                 statusDetail = manual ? L10n.tr("gtnhclienttweaks.update.mgr.noManifestManual") : "";
+                state = State.NO_MANIFEST;
                 return;
             }
             if (res.code < 200 || res.code >= 300) {
-                state = State.ERROR;
                 statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.httpError", res.code);
+                state = State.ERROR;
                 return;
             }
             Map<String, Object> root = UpdateManifest.parseRoot(new String(res.body, StandardCharsets.UTF_8));
@@ -331,17 +332,17 @@ public final class UpdateManager {
             String incompat = m.checkCompatibility(installedMods);
             if (incompat != null) {
                 incompatibilityReason = incompat;
-                state = State.INCOMPATIBLE_UPDATE;
                 statusDetail = incompat;
+                state = State.INCOMPATIBLE_UPDATE;
                 return;
             }
-            state = State.UPDATE_AVAILABLE;
             statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.available", m.version);
+            state = State.UPDATE_AVAILABLE;
         } catch (Exception e) {
             downloadError = false;
-            state = State.ERROR;
             String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
             statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.checkFailed", msg);
+            state = State.ERROR;
         }
     }
 
@@ -371,17 +372,14 @@ public final class UpdateManager {
             try {
                 runDownload(m, activeModsDir, activeRunningJar);
             } catch (Exception e) {
-                downloadError = true;
-                state = State.ERROR;
-                String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-                statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.downloadFailed", msg);
+                downloadFailed(e);
             }
         }, "GTNH-Update-Downloader");
         t.setDaemon(true);
         try {
             t.start();
         } catch (Throwable err) {
-            state = State.ERROR;
+            downloadFailed(err);
             throw err;
         }
     }
@@ -396,7 +394,20 @@ public final class UpdateManager {
             totalBytes = Math.max(0L, m.size);
             statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.downloading", m.version);
         }
-        runDownload(m, modsDir, runningJar);
+        try {
+            runDownload(m, modsDir, runningJar);
+        } catch (IOException | RuntimeException e) {
+            downloadFailed(e);
+            throw e;
+        }
+    }
+
+    private static void downloadFailed(Throwable error) {
+        String msg = error.getMessage() != null ? error.getMessage() : error.getClass().getSimpleName();
+        downloadError = true;
+        statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.downloadFailed", msg);
+        // Publish the terminal state last. The screen caches details on transition.
+        state = State.ERROR;
     }
 
     private static void runDownload(UpdateManifest m, Path modsDir, Path runningJar) throws IOException {
@@ -459,16 +470,12 @@ public final class UpdateManager {
             pendingSha256 = m.sha256.toLowerCase(Locale.ROOT);
             pendingReleaseUrl = m.releaseUrl != null && !m.releaseUrl.isEmpty() ? m.releaseUrl : UpdateManifest.FALLBACK_RELEASE_URL;
             ensureShutdownHook();
-            state = State.READY_TO_APPLY;
             statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.ready", m.version);
+            state = State.READY_TO_APPLY;
             success = true;
         } finally {
             if (!success) {
-                downloadError = true;
                 try { Files.deleteIfExists(tmp); } catch (IOException ignored) {}
-                if (state == State.DOWNLOADING) {
-                    state = State.ERROR;
-                }
             }
         }
     }

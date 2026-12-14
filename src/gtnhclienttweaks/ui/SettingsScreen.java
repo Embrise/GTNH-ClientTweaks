@@ -13,7 +13,7 @@ import net.minecraft.client.gui.GuiScreen;
 /**
  * Unified single-page settings screen opened from vanilla Options or keybinding.
  */
-public final class SettingsScreen extends GuiScreen {
+public final class SettingsScreen extends SingleClickScreen {
     private final GuiScreen parent;
     private GuiButton btnUpdate;
     private Properties settings;
@@ -119,7 +119,8 @@ public final class SettingsScreen extends GuiScreen {
         if (btnUpdate != null) btnUpdate.field_146126_j = updateButtonLabel();
     }
 
-    protected void func_146284_a(GuiButton b) {
+    @Override
+    protected void onButton(GuiButton b) {
         int id = b.field_146127_k;
         if (id == 0) {
             confirmReset = false;

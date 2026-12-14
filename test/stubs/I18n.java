@@ -21,7 +21,11 @@ public class I18n {
         return language;
     }
 
+    public static volatile java.util.function.Consumer<String> beforeFormat;
+
     public static String func_135052_a(String key, Object... args) {
+        java.util.function.Consumer<String> observer = beforeFormat;
+        if (observer != null) observer.accept(key);
         Map<String, String> merged = messages(language);
         String pattern = merged.get(key);
         if (pattern == null) return key;

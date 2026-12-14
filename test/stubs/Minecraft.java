@@ -7,5 +7,7 @@ public class Minecraft {
     public static Minecraft func_71410_x() { return INSTANCE; }
     public int field_71443_c = 2560, field_71440_d = 1440;
     public GameSettings field_71474_y = new GameSettings();
+    public int screenChanges;
+    public void func_147108_a(net.minecraft.client.gui.GuiScreen screen) { screenChanges++; }
     public boolean func_152349_b() { return false; }
 }

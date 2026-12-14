@@ -1,6 +1,8 @@
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
+import gtnhclienttweaks.L10n;
+import net.minecraft.client.resources.I18n;
 import gtnhclienttweaks.update.UpdateApplier;
 import gtnhclienttweaks.update.UpdateManager;
 import gtnhclienttweaks.update.UpdateManifest;
@@ -21,6 +23,7 @@ import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -107,8 +110,20 @@ public class VerifyUpdater {
 
             UpdateManager.initializeOnStartup(dir, old, "2.9-0.2.0", null);
             UpdateManager.checkSync(url + "/failed-preview", "2.9-0.2.0", null, false);
-            UpdateManager.downloadAsync(UpdateManager.getPreview());
-            waitForState(UpdateManager.State.ERROR, 5000);
+            AtomicReference<UpdateManager.State> duringFormat = new AtomicReference<>();
+            I18n.beforeFormat = key -> {
+                if (key.equals("gtnhclienttweaks.update.mgr.downloadFailed")) duringFormat.set(UpdateManager.getState());
+            };
+            try {
+                UpdateManager.downloadAsync(UpdateManager.getPreview());
+                waitForState(UpdateManager.State.ERROR, 5000);
+                check(duringFormat.get() == UpdateManager.State.DOWNLOADING, "ERROR published before detail was ready");
+                check(L10n.tr("gtnhclienttweaks.update.mgr.downloadFailed",
+                    L10n.tr("gtnhclienttweaks.update.mgr.downloadHttpError", 404)).equals(UpdateManager.getStatusDetail()),
+                    "First ERROR observation must include download failure detail");
+            } finally {
+                I18n.beforeFormat = null;
+            }
             check(UpdateManager.isDownloadError() && (url + "/preview-release").equals(UpdateManager.getEffectiveReleaseUrl())
                 && target.equals(UpdateManager.getEffectiveTargetVersion()), "Retain failed preview release and version");
             UpdateManager.checkSync(url + "/v6", "2.9-0.2.0", null, false);
@@ -296,6 +311,9 @@ public class VerifyUpdater {
                 UpdateManager.downloadSync(UpdateManifest.parse(badShaJson), modsDir, oldJar);
             } catch (IOException expected) {
                 rejectedSha = true;
+                check(UpdateManager.getState() == UpdateManager.State.ERROR && UpdateManager.isDownloadError()
+                    && L10n.tr("gtnhclienttweaks.update.mgr.downloadFailed", expected.getMessage())
+                        .equals(UpdateManager.getStatusDetail()), "Synchronous download error detail");
             }
             check(rejectedSha, "Wrong SHA-256 must fail");
             check(!Files.exists(modsDir.resolve(UpdateManager.TMP_NAME)), "Tmp file must be deleted on SHA failure");
@@ -499,7 +517,7 @@ public class VerifyUpdater {
             waitForState(UpdateManager.State.UPDATE_AVAILABLE, 5000L);
             check(checkHits.get() == 1, "Concurrent checkAsync calls must trigger only 1 request, got " + checkHits.get());
 
-            UpdateManager.downloadAsync();
+            gtnhclienttweaks.ui.VerifyPreview.startStableDownload();
             UpdateManager.downloadAsync();
             check(UpdateManager.getState() == UpdateManager.State.DOWNLOADING, "State must transition to DOWNLOADING immediately");
             check(dlEntered.await(5, TimeUnit.SECONDS), "Downloader thread did not hit server");

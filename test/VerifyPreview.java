@@ -18,7 +18,7 @@ public final class VerifyPreview {
         assertTrue(!hasButton(screen, 1) && hasButton(screen, 2) && hasButton(screen, 3)
             && hasButton(screen, 4) && hasButton(screen, 5), "Unexpected buttons on up-to-date stable");
 
-        screen.func_146284_a(button(screen, 5));
+        screen.clickCenter(button(screen, 5));
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
         checkInvariants(screen);
@@ -34,7 +34,7 @@ public final class VerifyPreview {
             && hasButton(screen, 4) && !hasButton(screen, 5), "Unexpected buttons on confirmation view");
 
         checkClickGuard(screen);
-        screen.func_146284_a(button(screen, accept ? 1 : 4));
+        screen.clickCenter(button(screen, accept ? 1 : 4));
         if (!accept) {
             screen.field_146289_q.lines.clear();
             screen.func_73863_a(0, 0, 0);
@@ -62,7 +62,7 @@ public final class VerifyPreview {
         assertTrue(hasButton(screen, 1) && hasButton(screen, 2) && hasButton(screen, 3)
             && hasButton(screen, 4) && !hasButton(screen, 5), "Unexpected buttons on tracked preview");
 
-        screen.func_146284_a(button(screen, 1));
+        screen.clickCenter(button(screen, 1));
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
         checkInvariants(screen);
@@ -83,14 +83,32 @@ public final class VerifyPreview {
         assertTrue(button(screen, 1).field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.downloadVersion", prevDisp)),
             "Esc must restore download label");
 
+        int changes = screen.field_146297_k.screenChanges;
+        screen.clickCenter(button(screen, 1));
+        screen.clickCenter(button(screen, 4));
+        assertTrue(screen.field_146297_k.screenChanges == changes, "Back must not close the update screen");
+        button(screen, 2);
+
         if (accept) {
-            screen.func_146284_a(button(screen, 1));
+            screen.clickCenter(button(screen, 1));
             checkClickGuard(screen);
-            screen.func_146284_a(button(screen, 1));
+            screen.clickCenter(button(screen, 1));
             screen.field_146289_q.lines.clear();
             screen.func_73863_a(0, 0, 0);
             checkInvariants(screen);
         }
+    }
+
+    public static void startStableDownload() {
+        UpdateScreen screen = openScreen();
+        GuiButton release = button(screen, 3);
+        screen.clickCenter(button(screen, 1));
+        assertTrue(UpdateManager.getState() == UpdateManager.State.DOWNLOADING, "Click must start the download");
+        assertTrue(button(screen, 3) == release, "Download must not move the footer during the click");
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(0, 0, 0);
+        checkInvariants(screen);
+        assertTrue(button(screen, 3).field_146124_l, "Release page must remain available during download");
     }
 
     private static void checkClickGuard(UpdateScreen screen) {

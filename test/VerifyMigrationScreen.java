@@ -48,7 +48,7 @@ public final class VerifyMigrationScreen {
 
     private static void press(MigrationScreen screen, int id) {
         for (GuiButton b : screen.field_146292_n) if (b.field_146127_k == id && b.field_146124_l) {
-            screen.func_146284_a(b);
+            screen.clickCenter(b);
             return;
         }
         throw new AssertionError("Missing button " + id);
@@ -252,9 +252,11 @@ public final class VerifyMigrationScreen {
             pick(screen, L10n.tr("gtnhclienttweaks.migration.group.warnings"), 0, true);
             pick(screen, "World_a", 1, false);
             press(screen, 0);
+            if (!"SELECT".equals(field("page").get(screen).toString())) throw new AssertionError("Cancel skipped selection");
             if (items.stream().anyMatch(i -> i.risk() != null && i.selected)) throw new AssertionError("Cancel");
             pick(screen, "World_a", 1, false);
             press(screen, 3);
+            if (!"SELECT".equals(field("page").get(screen).toString())) throw new AssertionError("Confirm skipped selection");
             if (items.stream().noneMatch(i -> i.risk() != null && i.selected)) throw new AssertionError("Confirm");
             press(screen, 20);
             if (items.stream().anyMatch(i -> i.risk() != null && i.selected)) throw new AssertionError("Reset");

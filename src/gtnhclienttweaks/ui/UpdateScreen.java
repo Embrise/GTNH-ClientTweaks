@@ -18,7 +18,7 @@ import org.lwjgl.input.Mouse;
 /**
  * Single-page version status, release notes, download, and prerelease opt-in screen.
  */
-public final class UpdateScreen extends GuiScreen {
+public final class UpdateScreen extends SingleClickScreen {
     private static final int BTN_DOWNLOAD = 1;
     private static final int BTN_CHECK = 2;
     private static final int BTN_RELEASE = 3;
@@ -356,7 +356,8 @@ public final class UpdateScreen extends GuiScreen {
         }
     }
 
-    protected void func_146284_a(GuiButton b) {
+    @Override
+    protected void onButton(GuiButton b) {
         if (!b.field_146124_l) return;
         int id = b.field_146127_k;
         if (id == BTN_BACK) {
