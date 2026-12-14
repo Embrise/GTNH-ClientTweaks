@@ -1,6 +1,5 @@
 package gtnhclienttweaks.ui;
 
-import gtnhclienttweaks.BuildVersion;
 import gtnhclienttweaks.migration.*;
 import gtnhclienttweaks.migration.MigrationItem.Category;
 import java.io.IOException;
@@ -139,7 +138,7 @@ public final class MigrationScreen extends GuiScreen {
         top = panelTop;
         bottom = panelBottom;
         listY = panelTop + 46;
-        rowH = page == Page.HOME ? 36 : 28;
+        rowH = 28;
         int innerW = right - left;
         int footerY = panelBottom - 29;
         int listEnd = panelBottom - 53;
@@ -161,17 +160,16 @@ public final class MigrationScreen extends GuiScreen {
 
         switch (page) {
             case HOME:
-                title = "数据迁移与备份";
-                hint = "不含单人存档及地图  ·  当前游戏：" + instance + "";
-                row("从旧客户端迁移（推荐）", "读取同级 PrismLauncher / MultiMC 实例，迁移设置与多人数据（旧版无需装本模组）",
-                    () -> start(Task.INSTANCE));
-                row("导出迁移包（ZIP）", "将当前游戏的个人设置与多人数据打包为 ZIP，方便换电脑或备份",
-                    () -> start(Task.EXPORT));
-                row("导入迁移包（ZIP）", "读取之前导出的 ZIP 迁移包并合并进「" + instance + "」",
-                    () -> start(Task.ZIP));
-                row("恢复备份（撤销导入）", "查看导入前的自动备份，随时还原文件改动",
-                    () -> start(Task.RESTORE));
-                break;
+                int mid = field_146294_l / 2;
+                int first = UiChrome.firstRow(field_146295_m);
+                button(50, mid - 100, first, 200, "从旧客户端迁移...", !busy);
+                button(51, mid - 155, first + 46, 150, "导出迁移包...", !busy);
+                button(52, mid + 5, first + 46, 150, "导入迁移包...", !busy);
+                button(53, mid - 100, first + 88, 200, "恢复备份...", !busy);
+                button(0, mid - 100, first + 134, 200, "完成", !busy);
+                capacity = 1;
+                offset = 0;
+                return;
 
             case SOURCE:
                 title = task == Task.ZIP ? "第 1 步：选择 ZIP 迁移包" : "第 1 步：选择旧版本游戏";
@@ -733,6 +731,10 @@ public final class MigrationScreen extends GuiScreen {
         if (field_146297_k.field_71441_e != null) { field_146297_k.func_147108_a(parent); return; }
         int id = b.field_146127_k;
         switch (id) {
+            case 50: start(Task.INSTANCE); break;
+            case 51: start(Task.EXPORT); break;
+            case 52: start(Task.ZIP); break;
+            case 53: start(Task.RESTORE); break;
             case 0: back(); break;
             case 1: go(page, offset - 1); break;
             case 2: go(page, offset + 1); break;
@@ -876,10 +878,26 @@ public final class MigrationScreen extends GuiScreen {
         }
     }
 
+    private void homeLine(String text, int y) {
+        UiChrome.centered(field_146289_q, text, field_146294_l / 2, y, field_146294_l - 12, UiChrome.TEXT_SUB);
+    }
+
     public void func_73863_a(int mx, int my, float dt) {
         func_146276_q_();
-        UiChrome.drawPanel(panelLeft, panelTop, panelRight, panelBottom);
-        UiChrome.drawHeader(field_146289_q, panelLeft, panelTop, panelRight, title, "v" + BuildVersion.VALUE, hint);
+        if (page == Page.HOME && field_146297_k.field_71441_e == null) {
+            UiChrome.entryTitle(field_146289_q, field_146294_l, UiChrome.MIGRATION);
+            int y = UiChrome.firstRow(field_146295_m);
+            homeLine("当前客户端  " + instance, y - 15);
+            homeLine("旧客户端无需安装本模组", y + 24);
+            homeLine("用 ZIP 文件备份或转移设置和联机数据", y + 70);
+            homeLine("恢复导入前的自动备份", y + 112);
+            String note = busy ? progress : error.isEmpty() ? "不含单人存档及单人地图" : error;
+            UiChrome.centered(field_146289_q, note, field_146294_l / 2, y + 158, field_146294_l - 12,
+                error.isEmpty() ? UiChrome.TEXT_SUB : UiChrome.ACCENT_RED);
+            super.func_73863_a(mx, my, dt);
+            return;
+        }
+        UiChrome.drawHeader(field_146289_q, panelLeft, panelTop, panelRight, title, hint);
 
         int end = listRight();
         for (int i = 0; i < capacity && i + offset < rows.size(); i++) {
@@ -888,11 +906,10 @@ public final class MigrationScreen extends GuiScreen {
             boolean hover = !busy && row.click != null
                 && mx >= left && mx < end && my >= y && my < y + rowH - 2;
             boolean disabled = row.click == null && row.more == null && !row.action.isEmpty();
-            int bg = disabled ? 0x70161c24 : hover ? UiChrome.CARD_HOVER : UiChrome.CARD_BG;
-            func_73734_a(left, y, end, y + rowH - 2, bg);
-            int accent = disabled ? UiChrome.TEXT_MUTED : row.color == UiChrome.ACCENT_GREEN ? UiChrome.ACCENT_GREEN
-                    : hover ? UiChrome.ACCENT_GOLD : UiChrome.ACCENT_BAR_IDLE;
-            func_73734_a(left, y, left + 2, y + rowH - 2, 0xff000000 | accent);
+            if (hover) func_73734_a(left, y, end, y + rowH - 2, 0xff808080);
+            int inset = hover ? 1 : 0;
+            func_73734_a(left + inset, y + inset, end - inset, y + rowH - 2 - inset,
+                disabled ? 0x44000000 : hover ? 0xff222222 : UiChrome.CARD_BG);
 
             int aw = actionWidth(row);
             int tw = end - left - 10 - aw;
@@ -903,7 +920,7 @@ public final class MigrationScreen extends GuiScreen {
 
             if (!row.action.isEmpty()) {
                 if (row.more != null && hover && mx >= end - aw) {
-                    func_73734_a(end - aw, y, end, y + rowH - 2, 0x554ba6e6);
+                    func_73734_a(end - aw, y, end, y + rowH - 2, 0x44ffffff);
                 }
                 int actionColor = disabled ? UiChrome.TEXT_MUTED : UiChrome.ACCENT_GOLD;
                 int actionW = field_146289_q.func_78256_a(row.action);
@@ -914,8 +931,8 @@ public final class MigrationScreen extends GuiScreen {
         if (rows.size() > capacity && track() > 8) {
             int start = listY + 23;
             int y = start + offset * (track() - thumb()) / (rows.size() - capacity);
-            func_73734_a(right - 13, start, right - 6, start + track(), 0x90253240);
-            func_73734_a(right - 13, y, right - 6, y + thumb(), dragging ? 0xffffd280 : 0xff95b4ca);
+            func_73734_a(right - 13, start, right - 6, start + track(), 0xff000000);
+            func_73734_a(right - 13, y, right - 6, y + thumb(), dragging ? 0xffffffff : 0xffc0c0c0);
         }
         if (field != null) field.func_146194_f();
 
@@ -943,7 +960,6 @@ public final class MigrationScreen extends GuiScreen {
 
         UiChrome.drawTrimmed(field_146289_q, status, left, panelBottom - 49, right - left,
             error.isEmpty() ? UiChrome.ACCENT_GOLD : UiChrome.ACCENT_RED);
-        UiChrome.drawFooterDivider(panelLeft, panelRight, panelBottom - 29);
         super.func_73863_a(mx, my, dt);
     }
 }

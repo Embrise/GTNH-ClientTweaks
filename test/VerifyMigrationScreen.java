@@ -5,6 +5,8 @@ import java.lang.reflect.Field;
 import java.util.List;
 import org.lwjgl.input.Mouse;
 import net.minecraft.client.gui.GuiButton;
+import net.minecraft.client.gui.GuiScreen;
+import gtnhclienttweaks.BuildVersion;
 
 public final class VerifyMigrationScreen {
     private static Field field(String name) throws Exception {
@@ -26,6 +28,22 @@ public final class VerifyMigrationScreen {
         throw new AssertionError("Missing button " + id);
     }
 
+    private static void checkEntry(GuiScreen screen, int count) {
+        String header = String.join(" ", screen.field_146289_q.lines.values());
+        if (screen.field_146292_n.size() != count || !header.contains("由 GTNH-ClientTweaks")
+                || !header.contains("提供") || !header.contains("v" + BuildVersion.VALUE))
+            throw new AssertionError("Entry header");
+        for (GuiButton b : screen.field_146292_n) {
+            int y = b.field_146129_i;
+            if (y < 0 || y + 20 > screen.field_146295_m || b.field_146128_h < 0
+                    || b.field_146128_h + b.field_146120_f > screen.field_146294_l)
+                throw new AssertionError("Button outside screen");
+            for (int line : screen.field_146289_q.lines.keySet()) {
+                if (line < y + 20 && line + 9 > y) throw new AssertionError("Caption overlaps button");
+            }
+        }
+    }
+
     // Exercise the scanned fixture through real click handlers without starting Minecraft.
     public static void check(List<MigrationItem> items) throws Exception {
         for (int width : new int[]{320, 732, 1280}) {
@@ -36,6 +54,17 @@ public final class VerifyMigrationScreen {
             MigrationItem address = items.stream().filter(i -> i.category == MigrationItem.Category.SERVERS_DAT)
                 .findFirst().get();
             longList.addAll(java.util.Collections.nCopies(12, address));
+            SettingsScreen settings = new SettingsScreen(null);
+            settings.field_146294_l = width;
+            settings.field_146295_m = screen.field_146295_m;
+            settings.func_73866_w_();
+            settings.func_73863_a(0, 0, 0);
+            checkEntry(settings, 6);
+            field("instance").set(screen, "test");
+            screen.func_73866_w_();
+            screen.func_73863_a(0, 0, 0);
+            checkEntry(screen, 5);
+            screen.field_146289_q.lines.clear();
             for (boolean title : new boolean[]{true, false}) {
                 List<GuiButton> buttons = new java.util.ArrayList<>();
                 MenuHook.addShortcuts(buttons, width, screen.field_146295_m, title);
@@ -48,12 +77,14 @@ public final class VerifyMigrationScreen {
                     throw new AssertionError("Options shortcuts");
             }
             field("items").set(screen, longList);
-            field("instance").set(screen, "test");
             for (Object page : field("page").getType().getEnumConstants()) {
                 if ("SELECT".equals(page.toString())) field("page").set(screen, page);
             }
             screen.func_73866_w_();
             press(screen, 20);
+            screen.func_73863_a(0, 0, 0);
+            if (screen.field_146289_q.lines.values().stream().anyMatch(t -> t.contains("GTNH-ClientTweaks")))
+                throw new AssertionError("Repeated credit");
             Object placeholder = ((List<?>) field("rows").get(screen)).get(2);
             Field name = placeholder.getClass().getDeclaredField("name");
             name.setAccessible(true);

@@ -65,7 +65,7 @@ public final class UpdateScreen extends GuiScreen {
 
         int footerY = bottom - 29;
         btnBack = addBtn(4, left + 12, footerY, 76, "返回");
-        int actionW = 124;
+        int actionW = Math.min(124, innerW - 164);
         int checkW = 76;
         btnAction = addBtn(2, right - 12 - actionW, footerY, actionW, "暂无可用更新");
         btnCheck = addBtn(1, right - 12 - actionW - 6 - checkW, footerY, checkW, "立即检查");
@@ -168,19 +168,14 @@ public final class UpdateScreen extends GuiScreen {
         func_146276_q_();
         syncButtonState();
 
-        UiChrome.drawPanel(left, top, right, bottom);
-        UiChrome.drawHeader(field_146289_q, left, top, right, "检查更新", "v" + BuildVersion.VALUE,
-            "自动检查仅推送正式版更新，下载前会校验 SHA-256");
+        UiChrome.drawHeader(field_146289_q, left, top, right, "检查更新",
+            "当前版本 v" + BuildVersion.VALUE + "  ·  仅自动检查正式版");
 
         int boxLeft = left + 12;
         int boxRight = right - 12;
         int boxTop = top + 46;
         int boxBottom = bottom - 67;
         Gui.func_73734_a(boxLeft, boxTop, boxRight, boxBottom, UiChrome.CARD_BG);
-        Gui.func_73734_a(boxLeft, boxTop, boxRight, boxTop + 1, UiChrome.DIVIDER);
-        Gui.func_73734_a(boxLeft, boxBottom - 1, boxRight, boxBottom, UiChrome.DIVIDER);
-        Gui.func_73734_a(boxLeft, boxTop, boxLeft + 1, boxBottom, UiChrome.DIVIDER);
-        Gui.func_73734_a(boxRight - 1, boxTop, boxRight, boxBottom, UiChrome.DIVIDER);
 
         int textX = boxLeft + 10;
         int innerW = (boxRight - boxLeft) - 20;
@@ -202,10 +197,10 @@ public final class UpdateScreen extends GuiScreen {
         if (st == UpdateManager.State.DOWNLOADING) {
             long dl = UpdateManager.getDownloadedBytes();
             long tot = UpdateManager.getTotalBytes();
-            Gui.func_73734_a(textX, y + 2, textX + innerW, y + 10, 0xff22303c);
+            Gui.func_73734_a(textX, y + 2, textX + innerW, y + 10, 0xff404040);
             if (tot > 0L) {
                 int fill = (int) Math.min(innerW, (innerW * dl) / tot);
-                Gui.func_73734_a(textX, y + 2, textX + fill, y + 10, 0xff44cc88);
+                Gui.func_73734_a(textX, y + 2, textX + fill, y + 10, 0xff80ff20);
             }
             String prog = tot > 0L
                 ? String.format(Locale.ROOT, "%.1f / %.1f KB", dl / 1024.0, tot / 1024.0)
@@ -235,7 +230,6 @@ public final class UpdateScreen extends GuiScreen {
             UiChrome.drawTrimmed(field_146289_q, bottomNote, textX, boxBottom - 14, innerW, noteColor);
         }
 
-        UiChrome.drawFooterDivider(left, right, bottom - 29);
         super.func_73863_a(mx, my, dt);
     }
 

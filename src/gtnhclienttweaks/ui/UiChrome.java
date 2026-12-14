@@ -1,69 +1,50 @@
 package gtnhclienttweaks.ui;
 
+import gtnhclienttweaks.BuildVersion;
 import net.minecraft.client.gui.FontRenderer;
-import net.minecraft.client.gui.Gui;
 
-/**
- * Shared dark panel frame, header, divider, and semantic color palette across mod screens.
- */
 final class UiChrome {
-    static final int PANEL_BG = 0xc8121720;
-    static final int PANEL_BORDER = 0xff2c3a4c;
-    static final int DIVIDER = 0xff263344;
-
-    static final int CARD_BG = 0xb81c2430;
-    static final int CARD_HOVER = 0xe02c4158;
-
+    static final String SETTINGS = "界面与布局";
+    static final String MIGRATION = "迁移与备份";
+    static final int CARD_BG = 0x70000000;
+    static final int CARD_HOVER = 0x99555555;
     static final int TEXT_PRIMARY = 0xffffff;
-    static final int TEXT_SUB = 0x9fb5cc;
-    static final int TEXT_MUTED = 0x76889c;
-
-    static final int ACCENT_GREEN = 0x8de6ac;
-    static final int ACCENT_GOLD = 0xffd280;
-    static final int ACCENT_RED = 0xff8a80;
-    static final int ACCENT_BAR_IDLE = 0xff4e6882;
-
-    static final int HEADER_HEIGHT = 42;
+    static final int TEXT_SUB = 0xcccccc;
+    static final int TEXT_MUTED = 0x999999;
+    static final int ACCENT_GREEN = 0x55ff55;
+    static final int ACCENT_GOLD = 0xffff55;
+    static final int ACCENT_RED = 0xff5555;
 
     private UiChrome() {}
 
-    static void drawPanel(int left, int top, int right, int bottom) {
-        Gui.func_73734_a(left, top, right, bottom, PANEL_BG);
-        Gui.func_73734_a(left, top, right, top + 1, PANEL_BORDER);
-        Gui.func_73734_a(left, bottom - 1, right, bottom, PANEL_BORDER);
-        Gui.func_73734_a(left, top, left + 1, bottom, PANEL_BORDER);
-        Gui.func_73734_a(right - 1, top, right, bottom, PANEL_BORDER);
+    static int firstRow(int height) {
+        return Math.max(68, height / 6 + 32);
     }
 
-    static void drawHeader(FontRenderer fr, int left, int top, int right, String title, String badge, String subtitle) {
-        int badgeWidth = 0;
-        if (badge != null && !badge.isEmpty()) {
-            badgeWidth = fr.func_78256_a(badge);
-            fr.func_78276_b(badge, right - 12 - badgeWidth, top + 10, TEXT_MUTED);
+    static void entryTitle(FontRenderer fr, int width, String title) {
+        centered(fr, title, width / 2, 15, width - 12, TEXT_PRIMARY);
+        String credit = "由 GTNH-ClientTweaks v" + BuildVersion.VALUE + " 提供";
+        if (fr.func_78256_a(credit) <= width - 12) {
+            centered(fr, credit, width / 2, 30, width - 12, TEXT_SUB);
+        } else {
+            centered(fr, "由 GTNH-ClientTweaks 提供", width / 2, 28, width - 12, TEXT_SUB);
+            centered(fr, "v" + BuildVersion.VALUE, width / 2, 39, width - 12, TEXT_SUB);
         }
-        int titleMax = Math.max(1, (right - left) - 24 - (badgeWidth > 0 ? badgeWidth + 8 : 0));
-        drawTrimmed(fr, title, left + 12, top + 10, titleMax, TEXT_PRIMARY);
-        if (subtitle != null && !subtitle.isEmpty()) {
-            drawTrimmed(fr, subtitle, left + 12, top + 24, Math.max(1, (right - left) - 24), TEXT_SUB);
-        }
-        Gui.func_73734_a(left + 10, top + 38, right - 10, top + 39, DIVIDER);
     }
 
-    static void drawFooterDivider(int left, int right, int footerButtonY) {
-        Gui.func_73734_a(left + 10, footerButtonY - 7, right - 10, footerButtonY - 6, DIVIDER);
+    static void drawHeader(FontRenderer fr, int left, int top, int right, String title, String subtitle) {
+        centered(fr, title, (left + right) / 2, top + 6, right - left - 16, TEXT_PRIMARY);
+        centered(fr, subtitle, (left + right) / 2, top + 23, right - left - 16, TEXT_SUB);
+    }
+
+    static void centered(FontRenderer fr, String text, int center, int y, int maxWidth, int color) {
+        if (text == null || text.isEmpty()) return;
+        String line = fr.func_78269_a(text, Math.max(1, maxWidth));
+        fr.func_78261_a(line, center - fr.func_78256_a(line) / 2, y, color);
     }
 
     static void drawTrimmed(FontRenderer fr, String text, int x, int y, int maxWidth, int color) {
         if (text == null || text.isEmpty()) return;
-        fr.func_78276_b(fr.func_78269_a(text, Math.max(1, maxWidth)), x, y, color);
-    }
-
-    static void drawSectionHeader(FontRenderer fr, int x, int y, int maxWidth, String title, String note) {
-        String label = title == null ? "" : title;
-        int titleWidth = fr.func_78256_a(label);
-        drawTrimmed(fr, label, x, y, maxWidth, ACCENT_GREEN);
-        if (note != null && !note.isEmpty() && titleWidth + 12 < maxWidth) {
-            drawTrimmed(fr, "  ·  " + note, x + titleWidth, y, maxWidth - titleWidth, TEXT_MUTED);
-        }
+        fr.func_78261_a(fr.func_78269_a(text, Math.max(1, maxWidth)), x, y, color);
     }
 }

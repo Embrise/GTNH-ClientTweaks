@@ -1,6 +1,5 @@
 package gtnhclienttweaks.ui;
 
-import gtnhclienttweaks.BuildVersion;
 import gtnhclienttweaks.config.ConfigStore;
 import gtnhclienttweaks.station.Layout;
 import gtnhclienttweaks.update.UpdateManager;
@@ -16,7 +15,7 @@ public final class SettingsScreen extends GuiScreen {
     private final GuiScreen parent;
     private GuiButton btnUpdate;
     private String error = "";
-    private int left, top, right, bottom, innerW;
+    private int center, first;
 
     public SettingsScreen(GuiScreen parent) {
         this.parent = parent;
@@ -31,28 +30,16 @@ public final class SettingsScreen extends GuiScreen {
 
     public void func_73866_w_() {
         field_146292_n.clear();
-        int w = Math.min(360, field_146294_l - 20);
-        int h = Math.min(228, field_146295_m - 20);
-        left = (field_146294_l - w) / 2;
-        top = (field_146295_m - h) / 2;
-        right = left + w;
-        bottom = top + h;
-        innerW = w - 24;
-
-        int halfW = (innerW - 8) / 2;
-        int col1X = left + 12;
-        int col2X = col1X + halfW + 8;
-
+        center = field_146294_l / 2;
+        first = UiChrome.firstRow(field_146295_m);
         for (Layout mode : Layout.values()) {
             int i = mode.ordinal();
-            int bx = (i % 2 == 0) ? col1X : col2X;
-            int by = top + 59 + (i / 2) * 24;
-            addBtn(10 + i, bx, by, halfW, (mode == Layout.current ? "§a✓ " : "") + mode.title);
+            int x = center - 155 + (i % 2) * 160;
+            GuiButton choice = addBtn(10 + i, x, first + (i / 2) * 24, 150, mode.title);
+            choice.field_146124_l = mode != Layout.current;
         }
-
-        btnUpdate = addBtn(6, col1X, top + 139, innerW, updateButtonLabel());
-
-        addBtn(0, col1X, bottom - 29, 76, parent != null ? "返回" : "关闭");
+        btnUpdate = addBtn(6, center - 100, first + 92, 200, updateButtonLabel());
+        addBtn(0, center - 100, first + 134, 200, "完成");
     }
 
     private static String updateButtonLabel() {
@@ -95,24 +82,18 @@ public final class SettingsScreen extends GuiScreen {
         func_146276_q_();
         if (btnUpdate != null) btnUpdate.field_146126_j = updateButtonLabel();
 
-        UiChrome.drawPanel(left, top, right, bottom);
-        UiChrome.drawHeader(field_146289_q, left, top, right, "GTNH 客户端设置", "v" + BuildVersion.VALUE,
-            "合成站布局即时保存 · 3.5× 缩放请在「视频设置」调整");
-
-        int x = left + 12;
-        UiChrome.drawSectionHeader(field_146289_q, x, top + 46, innerW, "合成站储物布局", "重新打开合成站生效");
-        UiChrome.drawTrimmed(field_146289_q, Layout.current.hint, x, top + 109, innerW, UiChrome.TEXT_SUB);
-        UiChrome.drawSectionHeader(field_146289_q, x, top + 126, innerW, "模组更新", "可在控制设置中绑定快捷键");
-
-        boolean inWorld = field_146297_k != null && field_146297_k.field_71441_e != null;
-        if (!error.isEmpty()) {
-            UiChrome.drawTrimmed(field_146289_q, error, x, bottom - 49, innerW, UiChrome.ACCENT_RED);
-        } else if (inWorld) {
-            UiChrome.drawTrimmed(field_146289_q, "应用更新需先退出当前世界", x, bottom - 49, innerW, UiChrome.ACCENT_GOLD);
-        }
-
-        UiChrome.drawFooterDivider(left, right, bottom - 29);
+        UiChrome.entryTitle(field_146289_q, field_146294_l, UiChrome.SETTINGS);
+        line("合成站储物布局  §e" + Layout.current.title, -15, UiChrome.TEXT_PRIMARY);
+        line(Layout.current.hint, 50, UiChrome.TEXT_SUB);
+        line("重新打开合成站后生效", 62, UiChrome.TEXT_SUB);
+        line("界面缩放可在「视频设置」中调至 3.5 倍", 77, UiChrome.TEXT_SUB);
+        if (!error.isEmpty()) line(error, 117, UiChrome.ACCENT_RED);
+        else if (field_146297_k.field_71441_e != null) line("应用更新需先退出当前世界", 117, UiChrome.ACCENT_GOLD);
         super.func_73863_a(mx, my, dt);
+    }
+
+    private void line(String text, int dy, int color) {
+        UiChrome.centered(field_146289_q, text, center, first + dy, field_146294_l - 12, color);
     }
 
     protected void func_73869_a(char key, int code) {
