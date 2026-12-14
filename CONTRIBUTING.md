@@ -160,16 +160,16 @@ update code
 
 #### 配置与目录过渡期
 
-0.0.1、0.0.2 和沿用旧文件的 0.1.0 可能仍使用 `balancedStorage`。为允许这些用户在整个 0.3.x 期间直接升级，该转换与两个旧目录统一于 **0.4.0 正式版**清理。
+0.0.1、0.0.2 和沿用旧文件的 0.1.0 可能仍使用 `balancedStorage`。该转换与两个旧目录默认保持轻量静默兼容，当前在 `CONFIG_REVIEW` / `STORAGE_REVIEW` 标记为 `0.4.0`，届时由构建提醒复查，再由维护者决定清理或延期，不预先定死移除版本。
 
-| 对象 | 0.2.2 与 0.3.x | 0.4.0 正式发布前 |
+| 对象 | 当前静默兼容 | 后续确认清理时 |
 | --- | --- | --- |
 | `balancedStorage` | 继续由 `migrateLegacyStorage` 转换，新键优先 | 移除专用转换，保留通用配置校验和高版本只读保护 |
 | `gtnh-migration-exports/` | 在当前及同级实例发现旧 ZIP | 移除旧路径扫描，保留手动选取受支持的 ZIP |
 | `gtnh-migration-backups/` | 仅在本实例列出并允许恢复 | 移除旧路径读取，保留新目录恢复功能 |
 
-- `ClientTweaksPaths` 集中管理工作目录。旧路径用单行 `private static Path legacy名称(Path game)` 声明，紧上一行写 `// STORAGE_REVIEW X.Y.Z`。构建规则与 `CONFIG_REVIEW` 一致。到期时同步清理旧路径调用、提示、翻译及专用测试，保留新路径回归测试。
-- 0.2.2 静默兼容。0.3.x 仅在旧目录条目上提示停止支持的版本。禁止自动搬运、删除或改写历史文件，不开发旧备份转换工具。
+- `ClientTweaksPaths` 集中管理工作目录。旧路径用单行 `private static Path legacy名称(Path game)` 声明，紧上一行写 `// STORAGE_REVIEW X.Y.Z`。构建规则与 `CONFIG_REVIEW` 一致。确认清理时同步移除旧路径调用及专用测试，保留新路径回归测试。
+- 保持轻量静默兼容，不额外添加过渡期界面提示。禁止自动搬运、删除或改写历史文件，不开发旧备份转换工具。
 - 默认导出到 `clienttweaks/packages/`，允许自选路径。自动备份写入 `clienttweaks/backups/`。发现及预览不创建目录，不将工作目录打入迁移包。目录不引入版本号，文件格式按各自兼容性独立演进。
 
 #### 0.2.2 开发进度
