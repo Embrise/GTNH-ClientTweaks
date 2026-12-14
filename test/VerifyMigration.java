@@ -43,6 +43,8 @@ public class VerifyMigration {
         testEndToEndSelectiveZipExportAndImport();
         testZipSlipRejected();
         testConfigStore();
+        testReleaseUpgrades();
+        testConfigBackupLimit();
         testPlayerMigration();
         testRecommendations();
         System.out.println("VerifyMigration: all tests passed");
@@ -443,6 +445,81 @@ public class VerifyMigration {
         } finally {
             deleteTree(tmp);
         }
+    }
+
+    private static void testReleaseUpgrades() throws Exception {
+        Path root = Files.createTempDirectory("release-preferences");
+        String config = "config/GTNH-ClientTweaks.properties";
+        try {
+            // 0.1.0 could keep the 0.0.x file unchanged until a layout was saved.
+            String[] versions = {"0.0.1", "0.0.2", "0.1.0-unsaved", "0.1.0", "0.1.0-mixed", "v2"};
+            String[] layouts = {"balancedStorage=false", "balancedStorage=true", "balancedStorage=false",
+                "storageLayout=ORIGINAL", "storageLayout=MIRROR\nbalancedStorage=false",
+                "configVersion=2\nstorageLayoutEnabled=false\nbalancedStorage=true"};
+            for (int i = 0; i < versions.length; i++) {
+                String version = versions[i];
+                Path base = root.resolve(version), old = base.resolve("old/.minecraft");
+                String raw = "scale=3.5\nfractionalGuiScale=false\n" + layouts[i] + "\n";
+                put(old, config, raw);
+                Path upgrade = base.resolve("local.properties");
+                Files.write(upgrade, raw.getBytes(StandardCharsets.UTF_8));
+                Properties p = ConfigStore.load(upgrade);
+                boolean enabled = i == 1 || i == 3 || i == 4;
+                Layout layout = i == 3 ? Layout.ORIGINAL : i == 4 ? Layout.MIRROR : Layout.ADAPTIVE;
+                check(ConfigStore.enabled(p, ConfigStore.STATION_PATCH) == enabled && Layout.read(p) == layout
+                    && !p.containsKey("balancedStorage") && "3.5".equals(p.getProperty("scale"))
+                    && !ConfigStore.enabled(p, ConfigStore.SCALE_PATCH), "Startup upgrade " + version);
+                Path zip = base.resolve("preferences.zip");
+                for (Path source : Arrays.asList(old, zip)) {
+                    Path target = base.resolve(source == old ? "direct" : "archive");
+                    String original = "configVersion=2\nstorageLayoutEnabled=" + !enabled
+                        + "\nstorageLayout=SYMMETRIC\ncheckUpdates=false\nfractionalGuiScale=true\nscale=3.0\n";
+                    put(target, config, original);
+                    try (DataSource src = DataSource.open(source)) {
+                        List<MigrationItem> items = MigrationEngine.scanSource(src, target, "");
+                        check(items.size() == 1 && items.get(0).category == MigrationItem.Category.TWEAKS,
+                            "Recognize preferences " + version);
+                        items.get(0).choose(true);
+                        if (source == old) MigrationEngine.executeExport(old, items, zip, "preferences", null);
+                        else {
+                            String exported = new String(src.readFile(config), StandardCharsets.UTF_8);
+                            check(!exported.contains("balancedStorage") && !exported.contains("configVersion")
+                                && !exported.contains("checkUpdates"), "Sparse export " + version);
+                        }
+                        MigrationItem.Report report = MigrationEngine.executeImport(src, items, target, "", null);
+                        String result = get(target, config);
+                        // 0.1.0 only stores layout, so keep the target's explicit switch.
+                        boolean importedSwitch = i == 3 || i == 4 ? !enabled : enabled;
+                        check(result.contains("storageLayoutEnabled=" + importedSwitch) && result.contains("checkUpdates=false")
+                            && result.contains("storageLayout=" + (i == 3 || i == 4 ? layout : Layout.SYMMETRIC))
+                            && result.contains("scale=3.5") && result.contains("fractionalGuiScale=false"),
+                            "Imported preferences " + version + " " + result);
+                        MigrationBackup.restore(target, report.backupDir);
+                        check(get(target, config).equals(original), "Undo " + version);
+                        put(target, config, "configVersion=99\nfuture=true\n");
+                        MigrationEngine.executeImport(src, items, target, "", null);
+                        check(get(target, config).equals("configVersion=99\nfuture=true\n"), "Protect future target");
+                    }
+                }
+                check(get(old, config).equals(raw), "Unchanged source " + version);
+            }
+        } finally { deleteTree(root); }
+    }
+
+    private static void testConfigBackupLimit() throws Exception {
+        Path root = Files.createTempDirectory("config-backups");
+        try {
+            Path file = root.resolve("settings.properties");
+            put(root, "settings.properties.manual.bak", "keep");
+            for (int i = 0; i < 5; i++) {
+                put(root, "settings.properties", "configVersion=1\nsample=" + i);
+                ConfigStore.load(file);
+            }
+            try (java.util.stream.Stream<Path> files = Files.list(root)) {
+                check(files.filter(f -> f.toString().endsWith(".bak")).count() == 4, "Three backups and manual copy");
+            }
+            check(get(root, "settings.properties.manual.bak").equals("keep"), "Manual copy preserved");
+        } finally { deleteTree(root); }
     }
 
     private static void testConfigStore() throws Exception {

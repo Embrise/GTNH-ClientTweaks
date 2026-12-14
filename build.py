@@ -7,6 +7,24 @@ subprocess.run([sys.executable, str(root / "privacy_check.py"), "worktree"], che
 version = json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["version"]
 if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+(?:-dev[1-9][0-9]*)?", version):
     raise SystemExit("Expected X.Y.Z or X.Y.Z-devN in mcmod.info")
+
+def check_config_reviews(source, version):
+    lines = source.splitlines()
+    release = tuple(map(int, version.split("-")[0].split(".")))
+    for i, line in enumerate(lines):
+        method = re.search(r"\bstatic\s+void\s+(migrate\w*)\s*\(", line)
+        if not method:
+            continue
+        marker = re.fullmatch(r"// CONFIG_REVIEW (\d+\.\d+\.\d+)", lines[i-1].strip()) if i else None
+        if not marker:
+            raise SystemExit(f"{method[1]} needs // CONFIG_REVIEW X.Y.Z immediately above its declaration")
+        if release >= tuple(map(int, marker[1].split("."))):
+            message = f"Review {method[1]} before {marker[1]}: retire it or document and reschedule it"
+            if "-dev" not in version:
+                raise SystemExit(message)
+            print(message, file=sys.stderr)
+
+check_config_reviews((root / "src/gtnhclienttweaks/config/ConfigStore.java").read_text(encoding="utf-8"), version)
 if "-dev" not in version:
     changes = (root / "CHANGELOG.md").read_text(encoding="utf-8")
     headings = [line for line in changes.splitlines() if line.startswith("## ")]

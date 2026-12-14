@@ -92,7 +92,7 @@ final class PersonalSettings {
                 && value.matches("true|false|-?\\d+(\\.\\d+)?([Ee][+-]?\\d+)?|[a-zA-Z]{2,3}_[a-zA-Z]{2,4}");
         }
         if (TWEAKS.equals(path)) {
-            return chosen.contains(Category.TWEAKS) && ConfigStore.validPreference(key, value);
+            return chosen.contains(Category.TWEAKS) && ConfigStore.isPreference(key);
         }
         if (NEI.equals(path)) {
             return chosen.contains(Category.NEI_PREFS) && value.matches("true|false|-?\\d+|0x[0-9a-fA-F]+")
@@ -104,6 +104,15 @@ final class PersonalSettings {
     }
 
     private static Map<String,String> read(String path, byte[] data, Set<Category> chosen) {
+        if (TWEAKS.equals(path) && chosen.contains(Category.TWEAKS)) {
+            Properties p = new Properties();
+            try {
+                p.load(new java.io.StringReader(new String(data, StandardCharsets.UTF_8)));
+                return ConfigStore.preferences(p);
+            } catch (IOException | IllegalArgumentException e) {
+                return Collections.emptyMap();
+            }
+        }
         Map<String,String> values = new LinkedHashMap<>();
         process(path, data, chosen, values, null);
         return values;
@@ -206,8 +215,8 @@ final class PersonalSettings {
             }
             return filter(path, source, chosen);
         }
-        Map<String,String> existing = read(path, target, chosen);
-        String result = process(path, target, chosen, null, values);
+        Map<String,String> existing = new LinkedHashMap<>();
+        String result = process(path, target, chosen, existing, values);
         values.keySet().removeAll(existing.keySet());
         if (TWEAKS.equals(path)) {
             if (!values.isEmpty() && !result.endsWith("\n")) result += "\n";

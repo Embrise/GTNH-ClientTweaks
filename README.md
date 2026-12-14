@@ -96,9 +96,9 @@
 
 | 键 | 作用 |
 |---|---|
-| `configVersion` | 配置结构版本（当前为 `2`）。旧配置升级前在原目录备份为 `.bak`，保留有效同名偏好，移除废弃字段。高版本配置只读 |
+| `configVersion` | 配置结构版本（当前为 `2`）。旧配置升级前在原目录备份，保留最近 3 份 `.upgrade-<UUID>.bak`。高版本配置只读 |
 | `fractionalGuiScale` | 是否启用 `3.5×` 缩放补丁，默认 `false`，已有开关值保留 |
-| `storageLayoutEnabled` | 是否启用合成站布局增强，默认 `true` |
+| `storageLayoutEnabled` | 是否启用合成站布局增强，默认 `true`。兼容 0.0.1、0.0.2 及 0.1.0 遗留的 `balancedStorage` 开关，已有布局或新开关优先 |
 | `storageLayout` | 合成站布局模式（见上表），默认 `ADAPTIVE` |
 | `scale` | 视频设置缩放值（`3.0` 或 `3.5`），配合 `options.txt` 整数 `3` 使用 |
 | `checkUpdates` | 启动时是否后台检查新版本，默认 `true` |
