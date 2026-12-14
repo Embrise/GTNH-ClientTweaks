@@ -27,15 +27,15 @@
   "prerelease": {
     "schemaVersion": 1,
     "track": "2.9",
-    "version": "2.9-0.2.1-beta5",
-    "releaseUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/tag/v2.9-0.2.1-beta5",
-    "downloadUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/download/v2.9-0.2.1-beta5/GTNH-ClientTweaks-2.9-0.2.1-beta5.jar",
-    "fileName": "GTNH-ClientTweaks-2.9-0.2.1-beta5.jar",
-    "sha256": "5b3976f3faa3a4ff20aebc5783d2dea573877f7ccc092ef661b47b42d1486802",
-    "size": 196184,
+    "version": "2.9-0.2.1-beta6",
+    "releaseUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/tag/v2.9-0.2.1-beta6",
+    "downloadUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/download/v2.9-0.2.1-beta6/GTNH-ClientTweaks-2.9-0.2.1-beta6.jar",
+    "fileName": "GTNH-ClientTweaks-2.9-0.2.1-beta6.jar",
+    "sha256": "01d5afd0acbaf70e2b4a6cfa391601541d75dd7adfbf488faf2f69661252dbcd",
+    "size": 196897,
     "mcVersion": "1.7.10",
     "gtnhRange": "2.9.0–2.9.3",
-    "summary": "- 精简「客户端增强」按钮文字，减少长标题拥挤。\n- 调整更新说明列表宽度与行距，换行后与正文对齐。",
+    "summary": "- 点击下载时不再意外打开发布页。\n- 测试版确认页点击「返回」只退回更新页。\n- 迁移风险提示页确认或取消后，均返回选择页。\n- 下载失败时显示失败原因，不再残留下载中的提示。",
     "requiredMods": {
       "TConstruct": {
         "min": "1.14.123"
