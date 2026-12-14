@@ -335,7 +335,7 @@ public final class UpdateScreen extends GuiScreen {
             }
             addBtn(BTN_CHECK, center - 155, footerY, 100, checkLabel).field_146124_l = checkEnabled;
             addBtn(BTN_RELEASE, center - 50, footerY, 100,
-                L10n.tr("gtnhclienttweaks.update.btn.openRelease")).field_146124_l = true;
+                L10n.tr("gtnhclienttweaks.update.btn.openRelease")).field_146124_l = shown != State.DOWNLOADING;
             addBtn(BTN_BACK, center + 55, footerY, 100,
                 L10n.tr("gtnhclienttweaks.update.btn.back")).field_146124_l = true;
         }
@@ -364,6 +364,8 @@ public final class UpdateScreen extends GuiScreen {
             return;
         }
         if (id == BTN_RELEASE) {
+            // The footer can move under the original click when a download starts.
+            if (UpdateManager.getState() == State.DOWNLOADING) return;
             openReleasePage(confirmation != null ? confirmation.releaseUrl : UpdateManager.getEffectiveReleaseUrl());
             return;
         }
