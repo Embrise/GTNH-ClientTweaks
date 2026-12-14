@@ -46,6 +46,10 @@ public final class UpdateManifest {
     }
 
     public static UpdateManifest parse(String jsonText) throws IOException {
+        return parseEntry(parseRoot(jsonText));
+    }
+
+    static Map<String, Object> parseRoot(String jsonText) throws IOException {
         Object parsed;
         try {
             parsed = MiniJson.parse(jsonText);
@@ -54,6 +58,10 @@ public final class UpdateManifest {
         }
         Map<String, Object> root = MiniJson.asObject(parsed);
         if (root == null) throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.rootObject"));
+        return root;
+    }
+
+    static UpdateManifest parseEntry(Map<String, Object> root) throws IOException {
         String version = MiniJson.asString(root.get("version"), "").trim();
         String releaseUrl = MiniJson.asString(root.get("releaseUrl"), FALLBACK_RELEASE_URL).trim();
         String downloadUrl = MiniJson.asString(root.get("downloadUrl"), "").trim();
@@ -79,6 +87,34 @@ public final class UpdateManifest {
             }
         }
         return new UpdateManifest(version, releaseUrl, downloadUrl, fileName, sha256, size, gtnhRange, summary, reqMods);
+    }
+
+    // Optional metadata must never prevent a stable update.
+    static UpdateManifest preview(Map<String, Object> root, String stable, String current) {
+        Map<String, Object> entry = MiniJson.asObject(root.get("prerelease"));
+        if (entry == null) return null;
+        try {
+            if (entry.containsKey("requiredMods")) {
+                Map<String, Object> mods = MiniJson.asObject(entry.get("requiredMods"));
+                if (mods == null) return null;
+                for (Object value : mods.values()) {
+                    Map<String, Object> bounds = MiniJson.asObject(value);
+                    if (bounds == null || (bounds.containsKey("min") && !(bounds.get("min") instanceof String))
+                        || (bounds.containsKey("max") && !(bounds.get("max") instanceof String))) return null;
+                }
+            }
+            UpdateManifest p = parseEntry(entry);
+            if (!UpdateVersion.isPrerelease(p.version)
+                || !UpdateVersion.extractTrack(current).equals(UpdateVersion.extractTrack(p.version))
+                || UpdateVersion.compareVersion(p.version, stable) <= 0
+                || UpdateVersion.compareVersion(p.version, current) <= 0
+                || !UpdateVersion.isValidSha256(p.sha256) || !UpdateVersion.isHttpUrl(p.downloadUrl)
+                || !UpdateVersion.isSafeJarName(p.fileName) || p.size <= 0
+                || !p.fileName.equals("GTNH-ClientTweaks-" + p.version + ".jar")) return null;
+            return p;
+        } catch (IOException | NumberFormatException invalid) {
+            return null;
+        }
     }
 
     public String checkCompatibility(Map<String, String> installedMods) {

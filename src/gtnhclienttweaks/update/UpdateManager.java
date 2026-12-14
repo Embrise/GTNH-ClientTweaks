@@ -6,7 +6,6 @@ import gtnhclienttweaks.BuildVersion;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.Plugin;
 import gtnhclienttweaks.config.ConfigStore;
-import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -15,7 +14,6 @@ import java.io.Writer;
 import java.lang.management.ManagementFactory;
 import java.net.HttpURLConnection;
 import java.net.URI;
-import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
@@ -64,6 +62,8 @@ public final class UpdateManager {
 
     private static volatile State state = State.IDLE;
     private static volatile UpdateManifest latestManifest;
+    private static volatile UpdateManifest preview;
+    private static volatile String previewConflict;
     private static volatile String statusDetail = "";
     private static volatile String incompatibilityReason = "";
     private static volatile long downloadedBytes = 0L;
@@ -83,6 +83,9 @@ public final class UpdateManager {
 
     public static State getState() { return state; }
     public static UpdateManifest getLatestManifest() { return latestManifest; }
+    public static UpdateManifest getPreview() { return preview; }
+    public static String getPreviewConflict() { return previewConflict; }
+    public static String getCurrentVersion() { return currentVersion; }
     public static String getStatusDetail() { return statusDetail; }
     public static String getIncompatibilityReason() { return incompatibilityReason; }
     public static long getDownloadedBytes() { return downloadedBytes; }
@@ -143,7 +146,8 @@ public final class UpdateManager {
         installedModsSnapshot = installedMods != null ? installedMods : Collections.<String, String>emptyMap();
 
         applierLaunched.set(false);
-        latestManifest = null;
+        latestManifest = preview = null;
+        previewConflict = null;
         incompatibilityReason = "";
         downloadedBytes = 0L;
         totalBytes = 0L;
@@ -186,7 +190,9 @@ public final class UpdateManager {
         }
 
         Path pending = activeModsDir.resolve(pFile + ".pending");
-        if (UpdateVersion.compareVersion(pVer, currentVersion) <= 0) {
+        if ((!UpdateVersion.isStable(pVer) && !UpdateVersion.isPrerelease(pVer))
+            || !UpdateVersion.extractTrack(pVer).equals(UpdateVersion.extractTrack(currentVersion))
+            || UpdateVersion.compareVersion(pVer, currentVersion) <= 0) {
             try { Files.deleteIfExists(pending); } catch (IOException ignored) {}
             try { Files.deleteIfExists(sidecar); } catch (IOException ignored) {}
             return;
@@ -221,6 +227,8 @@ public final class UpdateManager {
         synchronized (WORK_LOCK) {
             if (state == State.CHECKING || state == State.DOWNLOADING || state == State.READY_TO_APPLY) return;
             state = State.CHECKING;
+            latestManifest = preview = null;
+            previewConflict = null;
             statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.checking");
             incompatibilityReason = "";
         }
@@ -243,6 +251,8 @@ public final class UpdateManager {
         synchronized (WORK_LOCK) {
             if (state == State.CHECKING || state == State.DOWNLOADING || state == State.READY_TO_APPLY) return;
             state = State.CHECKING;
+            latestManifest = preview = null;
+            previewConflict = null;
             statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.checking");
             incompatibilityReason = "";
         }
@@ -267,11 +277,19 @@ public final class UpdateManager {
                 statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.httpError", res.code);
                 return;
             }
-            UpdateManifest m = UpdateManifest.parse(new String(res.body, StandardCharsets.UTF_8));
+            Map<String, Object> root = UpdateManifest.parseRoot(new String(res.body, StandardCharsets.UTF_8));
+            UpdateManifest m = UpdateManifest.parseEntry(root);
+            if (!UpdateVersion.isStable(m.version)
+                || !UpdateVersion.extractTrack(curVer).equals(UpdateVersion.extractTrack(m.version)))
+                throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"));
+            preview = UpdateManifest.preview(root, m.version, curVer);
+            previewConflict = preview == null ? null : preview.checkCompatibility(installedMods);
             latestManifest = m;
             if (UpdateVersion.compareVersion(m.version, curVer) <= 0) {
                 state = State.UP_TO_DATE;
-                statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.upToDate", curVer);
+                statusDetail = UpdateVersion.isPrerelease(curVer)
+                    ? L10n.tr("gtnhclienttweaks.update.state.noNewStable")
+                    : L10n.tr("gtnhclienttweaks.update.mgr.upToDate", curVer);
                 return;
             }
             String incompat = m.checkCompatibility(installedMods);
@@ -290,11 +308,22 @@ public final class UpdateManager {
         }
     }
 
+    public static boolean canOfferPreview() {
+        return preview != null && (state == State.UP_TO_DATE || state == State.UPDATE_AVAILABLE
+            || state == State.INCOMPATIBLE_UPDATE);
+    }
+
     public static void downloadAsync() {
-        final UpdateManifest m;
+        if (state == State.UPDATE_AVAILABLE) downloadAsync(latestManifest);
+    }
+
+    public static void downloadAsync(final UpdateManifest m) {
         synchronized (WORK_LOCK) {
-            m = latestManifest;
-            if (m == null || state != State.UPDATE_AVAILABLE) return;
+            if (m == null) return;
+            if (m == preview) {
+                if (previewConflict != null || !canOfferPreview()) return;
+            } else if (m != latestManifest || state != State.UPDATE_AVAILABLE) return;
+            latestManifest = m;
             state = State.DOWNLOADING;
             downloadedBytes = 0L;
             totalBytes = Math.max(0L, m.size);
@@ -495,12 +524,8 @@ public final class UpdateManager {
                 s = bang > 0 ? s.substring(4, bang) : s.substring(4);
             }
             if (!s.startsWith("file:")) return null;
-            Path p;
-            try {
-                p = Paths.get(new URI(s));
-            } catch (URISyntaxException e) {
-                p = new File(new URL(s).getPath()).toPath();
-            }
+            // Escape literal spaces without decoding '+' or double-encoding existing escapes.
+            Path p = Paths.get(new URI(s.replace(" ", "%20")));
             p = p.toAbsolutePath().normalize();
             return isExistingJar(p) ? p : null;
         } catch (Exception ignored) {

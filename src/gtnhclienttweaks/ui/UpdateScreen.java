@@ -1,6 +1,5 @@
 package gtnhclienttweaks.ui;
 
-import gtnhclienttweaks.BuildVersion;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.update.UpdateManager.State;
 import gtnhclienttweaks.update.UpdateVersion;
@@ -18,6 +17,7 @@ import net.minecraft.client.gui.GuiScreen;
 public final class UpdateScreen extends GuiScreen {
     private final GuiScreen parent;
     private State shown;
+    private UpdateManifest confirmation;
     private UpdateManifest manifest;
     private String localFeedback = "";
     private List<String> notes = Collections.emptyList();
@@ -43,7 +43,9 @@ public final class UpdateScreen extends GuiScreen {
 
     private void refresh() {
         State state = UpdateManager.getState();
-        UpdateManifest latest = UpdateManager.getLatestManifest();
+        if (confirmation != null && (!UpdateManager.canOfferPreview() || confirmation != UpdateManager.getPreview()))
+            confirmation = null;
+        UpdateManifest latest = confirmation != null ? confirmation : UpdateManager.getLatestManifest();
         if (state == shown && manifest == latest) return;
         shown = state;
         manifest = latest;
@@ -51,7 +53,7 @@ public final class UpdateScreen extends GuiScreen {
         center = field_146294_l / 2;
         notesWidth = Math.min(400, field_146294_l - 16);
         notes = manifest != null && !manifest.summary.isEmpty() &&
-            (shown == State.UPDATE_AVAILABLE || shown == State.INCOMPATIBLE_UPDATE || shown == State.READY_TO_APPLY)
+            (confirmation != null || shown == State.UPDATE_AVAILABLE || shown == State.INCOMPATIBLE_UPDATE || shown == State.READY_TO_APPLY)
             ? wrapText(field_146289_q, manifest.summary, notesWidth - 22) : Collections.emptyList();
         offset = 0;
         capacity = Math.min(notes.size(), Math.max(1, Math.min(12, (field_146295_m - 180) / 11)));
@@ -62,7 +64,10 @@ public final class UpdateScreen extends GuiScreen {
         field_146292_n.clear();
         String action;
         boolean enabled = true;
-        switch (shown) {
+        if (confirmation != null) {
+            action = L10n.tr("gtnhclienttweaks.update.btn.confirmPreview");
+            enabled = UpdateManager.getPreviewConflict() == null && UpdateManager.getActiveRunningJar() != null;
+        } else switch (shown) {
             case CHECKING: action = L10n.tr("gtnhclienttweaks.update.btn.checking"); enabled = false; break;
             case DOWNLOADING: action = L10n.tr("gtnhclienttweaks.update.btn.downloading"); enabled = false; break;
             case READY_TO_APPLY:
@@ -79,20 +84,41 @@ public final class UpdateScreen extends GuiScreen {
         }
         addBtn(1, center - 155, row, 150, action).field_146124_l = enabled;
         addBtn(3, center + 5, row, 150, L10n.tr("gtnhclienttweaks.update.btn.openRelease")).field_146124_l = true;
-        addBtn(4, center - 100, row + 26, 200, L10n.tr("gtnhclienttweaks.update.btn.back")).field_146124_l = true;
+        boolean offer = confirmation == null && UpdateManager.canOfferPreview();
+        if (offer) {
+            addBtn(5, center - 155, row + 26, 206,
+                L10n.tr("gtnhclienttweaks.update.btn.preview", UpdateManager.getPreview().version)).field_146124_l = true;
+        }
+        addBtn(4, center + (offer ? 55 : -100), row + 26, offer ? 100 : 200,
+            L10n.tr(confirmation == null ? "gtnhclienttweaks.update.btn.back" : "gtnhclienttweaks.update.btn.cancel")).field_146124_l = true;
+    }
+
+    private void back() {
+        if (confirmation == null) field_146297_k.func_147108_a(parent);
+        else {
+            confirmation = null;
+            refresh();
+        }
     }
 
     protected void func_146284_a(GuiButton b) {
         if (!b.field_146124_l) return;
-        if (b.field_146127_k == 4) field_146297_k.func_147108_a(parent);
-        else if (b.field_146127_k == 3) openReleasePage(UpdateManager.getEffectiveReleaseUrl());
+        if (b.field_146127_k == 4) back();
+        else if (b.field_146127_k == 5 && UpdateManager.canOfferPreview()) {
+            confirmation = UpdateManager.getPreview();
+            refresh();
+        }
+        else if (b.field_146127_k == 3) openReleasePage(confirmation == null ? UpdateManager.getEffectiveReleaseUrl() : confirmation.releaseUrl);
         else if (b.field_146127_k == 1 && shown == UpdateManager.getState()) {
             localFeedback = "";
-            if (shown == State.READY_TO_APPLY) {
+            if (confirmation != null) {
+                UpdateManager.downloadAsync(confirmation);
+                refresh();
+            } else if (shown == State.READY_TO_APPLY) {
                 if (field_146297_k.field_71441_e == null && !UpdateManager.applyAndShutdownMinecraft())
                     localFeedback = L10n.tr("gtnhclienttweaks.update.launchApplierFailed");
             } else if (shown == State.UPDATE_AVAILABLE && UpdateManager.getActiveRunningJar() != null) {
-                UpdateManager.downloadAsync();
+                UpdateManager.downloadAsync(manifest);
             } else UpdateManager.checkAsync(true);
         }
     }
@@ -106,23 +132,32 @@ public final class UpdateScreen extends GuiScreen {
     }
 
     protected void func_73869_a(char key, int code) {
-        if (code == 1) field_146297_k.func_147108_a(parent);
+        if (code == 1) back();
     }
 
     public void func_73863_a(int mx, int my, float dt) {
         func_146276_q_();
         refresh();
         line(L10n.tr("gtnhclienttweaks.update.title"), 0, UiChrome.TEXT_PRIMARY);
-        line(L10n.tr("gtnhclienttweaks.update.current", BuildVersion.VALUE), 21, UiChrome.TEXT_SUB);
-        String target = UpdateManager.getEffectiveTargetVersion();
+        line(L10n.tr("gtnhclienttweaks.update.current", UpdateManager.getCurrentVersion()), 21, UiChrome.TEXT_SUB);
+        String target = confirmation == null ? UpdateManager.getEffectiveTargetVersion() : confirmation.version;
         if (!target.isEmpty() && shown != State.ERROR && shown != State.NO_MANIFEST && shown != State.CHECKING) {
             String latestText = (manifest != null && !manifest.gtnhRange.isEmpty())
                 ? L10n.tr("gtnhclienttweaks.update.latestRange", target, manifest.gtnhRange)
                 : L10n.tr("gtnhclienttweaks.update.latest", target);
+            if (UpdateVersion.isPrerelease(target))
+                latestText = L10n.tr("gtnhclienttweaks.update.previewTarget", target);
             line(latestText, 35, UiChrome.TEXT_SUB);
         }
-        line(stateLabel(target), 54, stateColor(shown));
+        if (confirmation != null) {
+            line(L10n.tr("gtnhclienttweaks.update.previewWarning"), 54, UiChrome.ACCENT_GOLD);
+        } else line(stateLabel(target), 54, stateColor(shown));
         String detail = localFeedback;
+        if (confirmation != null && detail.isEmpty()) {
+            if (UpdateManager.getPreviewConflict() != null) detail = UpdateManager.getPreviewConflict();
+            else if (UpdateManager.getActiveRunningJar() == null) detail = L10n.tr("gtnhclienttweaks.update.manualDownloadHint");
+            else detail = L10n.tr("gtnhclienttweaks.update.previewExit");
+        }
         if (detail.isEmpty() && (shown == State.ERROR || shown == State.INCOMPATIBLE_UPDATE))
             detail = UpdateManager.getStatusDetail();
         if (detail.isEmpty() && shown == State.UPDATE_AVAILABLE && UpdateManager.getActiveRunningJar() == null)
@@ -187,8 +222,10 @@ public final class UpdateScreen extends GuiScreen {
         switch (shown) {
             case CHECKING: return L10n.tr("gtnhclienttweaks.update.state.checking");
             case UP_TO_DATE:
-                if (BuildVersion.VALUE.contains("-dev") && !target.isEmpty() &&
-                        UpdateVersion.compareVersion(BuildVersion.VALUE, target) > 0)
+                if (UpdateVersion.isPrerelease(UpdateManager.getCurrentVersion()))
+                    return L10n.tr("gtnhclienttweaks.update.state.noNewStable");
+                if (UpdateManager.getCurrentVersion().contains("-dev") && !target.isEmpty() &&
+                        UpdateVersion.compareVersion(UpdateManager.getCurrentVersion(), target) > 0)
                     return L10n.tr("gtnhclienttweaks.update.state.devAhead");
                 return L10n.tr("gtnhclienttweaks.update.state.upToDate");
             case NO_MANIFEST: return L10n.tr("gtnhclienttweaks.update.state.noManifest");

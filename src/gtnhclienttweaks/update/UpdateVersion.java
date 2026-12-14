@@ -25,7 +25,7 @@ import java.util.zip.ZipFile;
  */
 public final class UpdateVersion {
     private static final Pattern VERSION_PATTERN = Pattern.compile(
-        "^(?:(\\d+\\.\\d+(?:\\.\\d+)?)-)?(\\d+)\\.(\\d+)\\.(\\d+)(?:-dev(\\d+))?$"
+        "^(?:(\\d+\\.\\d+(?:\\.\\d+)?)-)?(\\d+)\\.(\\d+)\\.(\\d+)(?:-(beta|rc)([1-9]\\d*))?(?:-dev([1-9]\\d*))?$"
     );
     private static final Pattern SAFE_FILE_PATTERN = Pattern.compile("^GTNH-ClientTweaks-[A-Za-z0-9._-]+\\.jar$");
     private static final Pattern SHA256_PATTERN = Pattern.compile("^[0-9a-fA-F]{64}$");
@@ -44,7 +44,7 @@ public final class UpdateVersion {
         int[] pa = parseSemVer(a);
         int[] pb = parseSemVer(b);
         if (pa != null && pb != null) {
-            for (int i = 0; i < 4; i++) {
+            for (int i = 0; i < pa.length; i++) {
                 if (pa[i] != pb[i]) return Integer.compare(pa[i], pb[i]);
             }
             return 0;
@@ -59,8 +59,21 @@ public final class UpdateVersion {
         int major = Integer.parseInt(m.group(2));
         int minor = Integer.parseInt(m.group(3));
         int patch = Integer.parseInt(m.group(4));
-        int dev = m.group(5) != null ? Integer.parseInt(m.group(5)) : Integer.MAX_VALUE;
-        return new int[]{major, minor, patch, dev};
+        String stage = m.group(5);
+        int rank = "beta".equals(stage) ? 1 : "rc".equals(stage) ? 2 : m.group(7) == null ? 3 : 0;
+        int number = m.group(6) == null ? 0 : Integer.parseInt(m.group(6));
+        int dev = m.group(7) == null ? Integer.MAX_VALUE : Integer.parseInt(m.group(7));
+        return new int[]{major, minor, patch, rank, number, dev};
+    }
+
+    public static boolean isPrerelease(String version) {
+        Matcher m = VERSION_PATTERN.matcher(version);
+        return m.matches() && m.group(5) != null && m.group(7) == null;
+    }
+
+    public static boolean isStable(String version) {
+        Matcher m = VERSION_PATTERN.matcher(version);
+        return m.matches() && m.group(5) == null && m.group(7) == null;
     }
 
     public static int compareNumericVersion(String a, String b) {

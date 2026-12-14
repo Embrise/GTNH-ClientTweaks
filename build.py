@@ -1,16 +1,45 @@
 from pathlib import Path
 import sys
+import argparse
 import csv, hashlib, json, os, re, subprocess, tempfile, zipfile, io
 
 root = Path(__file__).resolve().parent
 subprocess.run([sys.executable, str(root / "privacy_check.py"), "worktree"], check=True)
 version = json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["version"]
-ver_match = re.fullmatch(r"([0-9]+\.[0-9]+(?:\.[0-9]+)?)-([0-9]+\.[0-9]+\.[0-9]+)(?:-dev[1-9][0-9]*)?", version)
-if not ver_match:
-    raise SystemExit("Expected <track>-X.Y.Z or <track>-X.Y.Z-devN in mcmod.info (e.g. 2.9-0.2.0)")
-track, mod_version = ver_match.group(1), ver_match.group(2)
 
-def check_config_reviews(source, version, mod_version):
+def parse_version(value):
+    match = re.fullmatch(r"(\d+\.\d+(?:\.\d+)?)-(\d+\.\d+\.\d+)(?:-(beta|rc)([1-9]\d*))?(-dev[1-9]\d*)?", value)
+    if not match:
+        raise SystemExit(f"Invalid version {value!r}, expected <track>-X.Y.Z[-betaN|-rcN][-devN]")
+    line, base, stage, number, dev = match.groups()
+    rank = {None: 3, "beta": 1, "rc": 2}[stage]
+    return line, base, "dev" if dev else stage or "stable", (*map(int, base.split(".")), rank, int(number or 0))
+
+track, mod_version, channel, order = parse_version(version)
+parser = argparse.ArgumentParser()
+parser.add_argument("--stable-manifest", type=Path, help="Published v1.json to preserve when staging a Beta or RC")
+parser.add_argument("--notes", type=Path, help="UTF-8 pre-release summary")
+args = parser.parse_args()
+baseline = None
+if channel in ("beta", "rc"):
+    if args.stable_manifest:
+        baseline = json.loads(args.stable_manifest.read_text(encoding="utf-8"))
+        line, _, kind, prior = parse_version(baseline["version"])
+        if (kind != "stable" or line != track or baseline.get("track") != track
+                or baseline.get("schemaVersion") != 1 or prior >= order
+                or not re.fullmatch("[0-9a-fA-F]{64}", baseline.get("sha256", ""))
+                or not all(baseline.get(k) for k in ("fileName", "downloadUrl", "size"))):
+            raise SystemExit("Expected the published stable v1 manifest for this track, older than the preview")
+        if baseline.get("prerelease"):
+            previous = parse_version(baseline["prerelease"]["version"])
+            if previous[0] != track or previous[2] not in ("beta", "rc") or previous[3] >= order:
+                raise SystemExit("Preview must advance beyond the published preview on this track")
+        if not args.notes or not args.notes.read_text(encoding="utf-8").strip():
+            raise SystemExit("Provide --notes with the pre-release summary when staging")
+elif args.stable_manifest or args.notes:
+    raise SystemExit("--stable-manifest and --notes only apply to Beta and RC builds")
+
+def check_config_reviews(source, channel, mod_version):
     lines = source.splitlines()
     release = tuple(map(int, mod_version.split(".")))
     for i, line in enumerate(lines):
@@ -22,11 +51,11 @@ def check_config_reviews(source, version, mod_version):
             raise SystemExit(f"{method[1]} needs // CONFIG_REVIEW X.Y.Z immediately above its declaration")
         if release >= tuple(map(int, marker[1].split("."))):
             message = f"Review {method[1]} before {marker[1]}: retire it or document and reschedule it"
-            if "-dev" not in version:
+            if channel == "stable":
                 raise SystemExit(message)
             print(message, file=sys.stderr)
 
-check_config_reviews((root / "src/gtnhclienttweaks/config/ConfigStore.java").read_text(encoding="utf-8"), version, mod_version)
+check_config_reviews((root / "src/gtnhclienttweaks/config/ConfigStore.java").read_text(encoding="utf-8"), channel, mod_version)
 
 def check_lang_files():
     def load_lang(path):
@@ -74,10 +103,10 @@ def check_lang_files():
                     raise SystemExit(f"Missing lang key in {java.relative_to(root)}: {lit}")
 
 check_lang_files()
-if "-dev" not in version:
+if channel == "stable":
     changes = (root / "CHANGELOG.md").read_text(encoding="utf-8")
     headings = [line for line in changes.splitlines() if line.startswith("## ")]
-    if any("-dev" in line for line in headings):
+    if any(re.search(r"-(dev|beta|rc)\d+", line) for line in headings):
         raise SystemExit("CHANGELOG.md must contain releases only")
     if not headings or not headings[0].startswith(f"## {version} "):
         raise SystemExit(f"Add the {version} entry at the top of CHANGELOG.md")
@@ -205,7 +234,7 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
 
 jar_bytes = out.read_bytes()
 sha256_hex = hashlib.sha256(jar_bytes).hexdigest()
-if "-dev" not in version:
+if channel == "stable":
     section_lines = []
     in_top = False
     for line in (root / "CHANGELOG.md").read_text(encoding="utf-8").splitlines():
@@ -217,6 +246,8 @@ if "-dev" not in version:
         if in_top and line.strip() and not line.startswith("### "):
             section_lines.append(line.strip())
     summary_text = "\n".join(section_lines[:6]) or json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["description"]
+elif args.notes:
+    summary_text = args.notes.read_text(encoding="utf-8").strip()
 else:
     summary_text = json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["description"]
 
@@ -225,7 +256,7 @@ update_payload = {
     "schemaVersion": update_schema_version,
     "track": track,
     "version": version,
-    "releaseUrl": f"https://github.com/Embrise/GTNH-ClientTweaks/releases/tag/v{version}" if "-dev" not in version else "https://github.com/Embrise/GTNH-ClientTweaks/releases/latest",
+    "releaseUrl": f"https://github.com/Embrise/GTNH-ClientTweaks/releases/tag/v{version}" if channel != "dev" else "https://github.com/Embrise/GTNH-ClientTweaks/releases/latest",
     "downloadUrl": f"https://github.com/Embrise/GTNH-ClientTweaks/releases/download/v{version}/{out.name}",
     "fileName": out.name,
     "sha256": sha256_hex,
@@ -243,8 +274,13 @@ update_payload = {
 update_json_text = json.dumps(update_payload, ensure_ascii=False, indent=2) + "\n"
 update_out = out.with_name(out.stem + "-update.json")
 update_out.write_bytes(update_json_text.replace("\r\n", "\n").encode("utf-8"))
-if "-dev" not in version:
+if channel == "stable" or baseline is not None:
+    if baseline is not None:
+        baseline["prerelease"] = update_payload
+        update_json_text = json.dumps(baseline, ensure_ascii=False, indent=2) + "\n"
     track_update = pages / "update" / track / f"v{update_schema_version}.json"
     track_update.parent.mkdir(parents=True, exist_ok=True)
     track_update.write_bytes(update_json_text.replace("\r\n", "\n").encode("utf-8"))
+elif channel in ("beta", "rc"):
+    print("Local preview only. Pages manifest unchanged. Stage with --stable-manifest and --notes.")
 print(out)

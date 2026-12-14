@@ -31,6 +31,7 @@ public class VerifyUpdater {
 
     public static void main(String[] args) throws Exception {
         testVersionAndCompat();
+        testOptionalPreview();
         testCheck404AndEndToEndDownload();
         testRejectedTamperedDownloads();
         testCrashRecoveryAndCleanup();
@@ -39,6 +40,70 @@ public class VerifyUpdater {
         testConcurrentAsyncGuards();
         testJarPathFromUrl();
         System.out.println("VerifyUpdater: all tests passed");
+    }
+
+    private static void testOptionalPreview() throws Exception {
+        String[] order = {"0.2.0", "0.2.1-dev10", "0.2.1-beta1", "0.2.1-beta2-dev1", "0.2.1-beta2",
+            "0.2.1-beta10", "0.2.1-rc1", "0.2.1-rc2", "0.2.1-rc10", "0.2.1", "0.3.0-beta3"};
+        for (int i = 1; i < order.length; i++) {
+            check(UpdateVersion.compareVersion("2.9-" + order[i-1], "2.9-" + order[i]) < 0, order[i]);
+        }
+        check(!UpdateVersion.isPrerelease("2.9-0.2.1-beta1-dev1"), "Internal build");
+        check(UpdateManager.manifestUrlForVersion("2.9-0.2.1-rc1").endsWith("/2.9/v1.json"), "RC track");
+        Path dir = Files.createTempDirectory("preview-test");
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try {
+            String url = "http://127.0.0.1:" + server.getAddress().getPort();
+            String target = "2.9-0.3.0-beta3";
+            byte[] bytes = buildDummyModJar("gtnhclienttweaks", target);
+            String preview = "{\"version\":\"" + target + "\",\"fileName\":\"GTNH-ClientTweaks-" + target
+                + ".jar\",\"downloadUrl\":\"" + url + "/file\",\"size\":" + bytes.length
+                + ",\"sha256\":\"" + sha256(bytes) + "\"}";
+            String stable = preview.replace(target, "2.9-0.2.0");
+            String start = stable.substring(0, stable.length()-1) + ",\"prerelease\":";
+            String[] entries = {"{}", preview.replace(target, "2.10-0.3.0-rc1"),
+                preview.replace(target, "2.9-0.2.0-rc1"), preview.replace(target, "2.9-0.3.0-dev1"),
+                preview.replace("{", "{\"requiredMods\":{\"missing\":{}},"),
+                preview.replace(target, "2.9-0.3.0-rc1"), preview};
+            for (int i = 0; i < entries.length; i++)
+                server.createContext("/v" + i, sendBytesHandler(200, (start + entries[i] + "}").getBytes(StandardCharsets.UTF_8)));
+            server.createContext("/file", sendBytesHandler(200, bytes));
+            server.start();
+            Path old = dir.resolve("old.jar");
+            Files.write(old, buildDummyModJar("gtnhclienttweaks", "2.9-0.2.1-beta2"));
+            UpdateManager.initializeOnStartup(dir, old, "2.9-0.2.0", null);
+            for (int i = 0; i < 4; i++) {
+                UpdateManager.checkSync(url + "/v" + i, "2.9-0.1.0", null, true);
+                check(!UpdateManager.canOfferPreview() && UpdateManager.getState() == UpdateManager.State.UPDATE_AVAILABLE,
+                    "Invalid preview must not disrupt stable update " + i);
+            }
+            UpdateManager.checkSync(url + "/v4", "2.9-0.2.0", null, true);
+            check(UpdateManager.getPreviewConflict() != null, "Independent compatibility");
+            UpdateManager.downloadAsync(UpdateManager.getPreview());
+            check(UpdateManager.getState() == UpdateManager.State.UP_TO_DATE, "Block incompatible preview");
+            UpdateManager.checkSync(url + "/v5", "2.9-0.2.0-rc1", null, false);
+            check(UpdateManager.canOfferPreview() && UpdateManager.getState() == UpdateManager.State.UPDATE_AVAILABLE
+                && "2.9-0.2.0".equals(UpdateManager.getEffectiveTargetVersion()), "Stable takes priority over RC");
+            for (String current : new String[]{"2.9-0.2.0", "2.9-0.2.1-rc1", "2.9-0.2.1-beta2"}) {
+                UpdateManager.initializeOnStartup(dir, old, current, null);
+                UpdateManager.checkSync(url + "/v6", current, null, false);
+                UpdateManager.downloadAsync();
+                check(UpdateManager.canOfferPreview() && UpdateManager.getState() == UpdateManager.State.UP_TO_DATE,
+                    "No automatic preview promotion for " + current);
+                gtnhclienttweaks.ui.VerifyPreview.confirm(false);
+            }
+            gtnhclienttweaks.ui.VerifyPreview.confirm(true);
+            waitForState(UpdateManager.State.READY_TO_APPLY, 5000);
+            check(target.equals(UpdateManager.getPendingVersion()), "Confirmed preview downloaded");
+            UpdateManager.initializeOnStartup(dir, old, "2.9-0.2.1-beta2", null);
+            check(target.equals(UpdateManager.getPendingVersion()), "Recover pending preview");
+            UpdateManager.initializeOnStartup(dir, old, target, null);
+            UpdateManager.checkSync(url + "/v6", target, null, true);
+            check(!UpdateManager.canOfferPreview(), "Hide installed preview");
+        } finally {
+            server.stop(0);
+            deleteTree(dir);
+        }
     }
 
     private static void testVersionAndCompat() throws Exception {
@@ -405,6 +470,7 @@ public class VerifyUpdater {
     }
 
     private static void testJarPathFromUrl() throws Exception {
+        // A raw # in java.io.tmpdir starts a URL fragment before the jar !/ separator.
         Path tmp = Files.createTempDirectory("gtnh jar+path");
         try {
             Path jar = tmp.resolve("GTNH-ClientTweaks-0.2.0.jar").toAbsolutePath().normalize();
@@ -413,7 +479,7 @@ public class VerifyUpdater {
             URL encodedFileUrl = jar.toUri().toURL();
             check(jar.equals(UpdateManager.jarPathFromUrl(encodedFileUrl)), "Encoded file URL must resolve");
 
-            String slashPath = jar.toString().replace('\\', '/');
+            String slashPath = jar.toUri().getRawPath().replace("%20", " ");
             if (!slashPath.startsWith("/")) slashPath = "/" + slashPath;
             URL unencodedFileUrl = new URL("file", "", slashPath);
             check(jar.equals(UpdateManager.jarPathFromUrl(unencodedFileUrl)), "Unencoded file URL with space and + must resolve");
