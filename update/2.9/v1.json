@@ -27,15 +27,15 @@
   "prerelease": {
     "schemaVersion": 1,
     "track": "2.9",
-    "version": "2.9-0.2.1-beta2",
-    "releaseUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/tag/v2.9-0.2.1-beta2",
-    "downloadUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/download/v2.9-0.2.1-beta2/GTNH-ClientTweaks-2.9-0.2.1-beta2.jar",
-    "fileName": "GTNH-ClientTweaks-2.9-0.2.1-beta2.jar",
-    "sha256": "dc769cb87ab6b2c6463529816cdf708b4bba3ef0e0700f01560fd1bd89952de2",
-    "size": 195895,
+    "version": "2.9-0.2.1-beta3",
+    "releaseUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/tag/v2.9-0.2.1-beta3",
+    "downloadUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/download/v2.9-0.2.1-beta3/GTNH-ClientTweaks-2.9-0.2.1-beta3.jar",
+    "fileName": "GTNH-ClientTweaks-2.9-0.2.1-beta3.jar",
+    "sha256": "35027a84e5c10d4602d53378a1ecc2c53e0eaf32d497d08b74d7251afc6eb14c",
+    "size": 195884,
     "mcVersion": "1.7.10",
     "gtnhRange": "2.9.0–2.9.3",
-    "summary": "- 重构「版本与更新」页面布局：顶部简化版本显示，更新内容下方居中展示下载按钮，底部常驻「检查更新」「打开发布页」「返回」。\n- 正式版玩家仅在有新正式版时收到提醒，并可通过入口查看和二次确认下载测试版或候选版。\n- 已安装测试版或候选版的玩家将自动收到更新的非正式版提醒，支持就地二次确认后追更。\n- 修复下载非正式版时顶部正式版信息被覆盖的问题，并区分检查失败与下载失败提示。",
+    "summary": "下载 Beta 或 RC 时统一显示确认页，确认按钮短暂禁用，避免双击误下载。\n下载失败后，「打开发布页」会跳转到本次下载的版本。",
     "requiredMods": {
       "TConstruct": {
         "min": "1.14.123"
