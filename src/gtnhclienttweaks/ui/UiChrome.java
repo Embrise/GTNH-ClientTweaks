@@ -47,4 +47,63 @@ final class UiChrome {
         if (text == null || text.isEmpty()) return;
         fr.func_78261_a(fr.func_78269_a(text, Math.max(1, maxWidth)), x, y, color);
     }
+
+    static String shortenPath(FontRenderer fr, String path, int maxWidth) {
+        if (path == null || path.isEmpty()) return "";
+        int limit = Math.max(1, maxWidth);
+        if (fr.func_78256_a(path) <= limit) return path;
+
+        String sep = path.indexOf('\\') >= 0 ? "\\" : "/";
+        String prefix = "";
+        String body = path;
+        if (path.length() >= 3 && path.charAt(1) == ':' && (path.charAt(2) == '\\' || path.charAt(2) == '/')) {
+            prefix = path.substring(0, 3);
+            body = path.substring(3);
+        } else if (path.startsWith("\\\\")) {
+            int next = path.indexOf('\\', 2);
+            int share = next > 0 ? path.indexOf('\\', next + 1) : -1;
+            if (share > 0) {
+                prefix = path.substring(0, share + 1);
+                body = path.substring(share + 1);
+            }
+        } else if (path.startsWith("/")) {
+            prefix = "/";
+            body = path.substring(1);
+        }
+
+        String[] rawParts = body.split("[\\\\/]+");
+        java.util.List<String> parts = new java.util.ArrayList<>();
+        for (String p : rawParts) {
+            if (!p.isEmpty()) parts.add(p);
+        }
+        if (parts.isEmpty()) {
+            return tailEllipsis(fr, path, limit);
+        }
+
+        String ellipsis = prefix + "...";
+        String tail = parts.get(parts.size() - 1);
+        for (int i = parts.size() - 2; i >= 0; i--) {
+            String candidateTail = parts.get(i) + sep + tail;
+            if (fr.func_78256_a(ellipsis + sep + candidateTail) <= limit) {
+                tail = candidateTail;
+            } else {
+                break;
+            }
+        }
+        String joined = ellipsis + sep + tail;
+        if (fr.func_78256_a(joined) <= limit) return joined;
+
+        String noPrefix = "..." + sep + parts.get(parts.size() - 1);
+        if (fr.func_78256_a(noPrefix) <= limit) return noPrefix;
+        return tailEllipsis(fr, path, limit);
+    }
+
+    private static String tailEllipsis(FontRenderer fr, String text, int limit) {
+        if (fr.func_78256_a(text) <= limit) return text;
+        for (int i = 1; i < text.length(); i++) {
+            String candidate = "..." + text.substring(i);
+            if (fr.func_78256_a(candidate) <= limit) return candidate;
+        }
+        return fr.func_78269_a("...", limit);
+    }
 }

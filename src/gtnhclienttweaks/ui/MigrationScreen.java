@@ -33,14 +33,16 @@ public final class MigrationScreen extends GuiScreen {
     private long hoverStart;
     private MigrationItem detail;
     private boolean dragging;
+    private static final int CARD_HEIGHT = 38;
+    private static final int PICK_WIDTH = 72;
     private GuiButton up, down;
     private Path source, destination, backup, resultDir;
     private String instance, sourceName, title, hint, input = "", result;
     private List<String> notes;
-    private int panelLeft, panelTop, panelRight, panelBottom;
+    private int panelLeft, panelTop, panelRight, panelBottom, cardTop;
     private int left, right, top, bottom, listY, rowH, capacity, offset, savedOffset;
     private GuiTextField field;
-    private boolean busy, editPath;
+    private boolean busy, editPath, destinationFromDialog;
     private volatile String progress = "";
     private volatile Runnable completed;
     private String error = "";
@@ -103,10 +105,27 @@ public final class MigrationScreen extends GuiScreen {
         rows.add(new Row(name, desc, UiChrome.TEXT_PRIMARY, null, "", null));
     }
 
+    private void pathInfo(String name, String rawPath) {
+        if (rawPath == null || rawPath.isEmpty()) return;
+        String shown = UiChrome.shortenPath(field_146289_q, rawPath, Math.max(100, (right - left) - 36));
+        Row row = new Row(name, shown, UiChrome.TEXT_PRIMARY, null, "", null);
+        row.tooltip = rawPath;
+        rows.add(row);
+    }
+
+    @SuppressWarnings("unchecked")
     private void pathRows(String name, String text) {
-        for (Object line : field_146289_q.func_78271_c(text, Math.max(100, (right - left) - 46))) {
-            info(name, String.valueOf(line));
-            name = "";
+        int wrapW = Math.max(100, (right - left) - 36);
+        List<String> lines = new ArrayList<>();
+        for (Object line : field_146289_q.func_78271_c(text, wrapW)) {
+            lines.add(String.valueOf(line));
+        }
+        if (lines.isEmpty()) return;
+        info(name, lines.get(0));
+        for (int i = 1; i < lines.size(); i += 2) {
+            String first = lines.get(i);
+            String second = (i + 1 < lines.size()) ? lines.get(i + 1) : "";
+            rows.add(new Row(first, second, UiChrome.TEXT_SUB, null, "", null));
         }
     }
 
@@ -138,6 +157,7 @@ public final class MigrationScreen extends GuiScreen {
         top = panelTop;
         bottom = panelBottom;
         listY = panelTop + 46;
+        cardTop = panelTop + 42;
         rowH = 28;
         int innerW = right - left;
         int footerY = panelBottom - 29;
@@ -173,12 +193,20 @@ public final class MigrationScreen extends GuiScreen {
 
             case SOURCE:
                 title = task == Task.ZIP ? "第 1 步：选择迁移包" : "第 1 步：选择旧客户端";
-                hint = task == Task.ZIP ? "点击下方迁移包，或粘贴 ZIP 文件路径" : "点击下方旧客户端，或粘贴客户端目录路径";
+                hint = task == Task.ZIP
+                    ? "点击下方迁移包、点「浏览...」挑选文件，或粘贴路径"
+                    : "点击下方旧客户端，或粘贴客户端目录路径";
                 for (MigrationItem.DiscoveredSource s : sources) row(s.displayName, s.subtitle, () -> scan(s.path));
-                if (rows.isEmpty()) info("未自动找到来源", "请在下方粘贴路径后点击「读取」");
-                textField(innerW - 104);
-                button(10, right - 99, panelBottom - 73, 48, "读取", true);
-                button(11, right - 48, panelBottom - 73, 48, "刷新", true);
+                if (rows.isEmpty()) info("未自动找到来源",
+                    task == Task.ZIP ? "可点击下方「浏览...」，或粘贴 .zip 路径后点击「读取」" : "请在下方粘贴路径后点击「读取」");
+                if (task == Task.ZIP) {
+                    textField(innerW - 156);
+                    button(12, right - 152, panelBottom - 73, 50, "浏览...", !busy);
+                } else {
+                    textField(innerW - 104);
+                }
+                button(10, right - 99, panelBottom - 73, 48, "读取", !busy);
+                button(11, right - 48, panelBottom - 73, 48, "刷新", !busy);
                 listEnd = panelBottom - 76;
                 break;
 
@@ -209,16 +237,15 @@ public final class MigrationScreen extends GuiScreen {
             case REVIEW:
                 title = exporting() ? "第 2 步：确认导出" : "第 3 步：确认导入";
                 hint = exporting()
-                    ? "确认导出内容与保存路径"
+                    ? "选择保存位置并确认下方打包内容"
                     : "导入前会自动备份当前文件，完成后请重启游戏";
                 if (exporting()) {
-                    button(31, left + 82, footerY, 86, editPath ? "查看完整路径" : "更改保存路径", true);
+                    listY = cardTop + CARD_HEIGHT + 6;
+                    button(31, right - 6 - PICK_WIDTH, cardTop + 9, PICK_WIDTH,
+                        destination == null ? "选择位置..." : "更改位置...", !busy);
                     if (editPath) {
                         textField(innerW);
                         listEnd = panelBottom - 76;
-                        info("请在下方输入保存路径", "需包含完整文件名和 .zip 后缀");
-                    } else {
-                        pathRows("保存到", input);
                     }
                 } else {
                     info("来源  ·  " + sourceName, "目标  ·  " + instance);
@@ -268,7 +295,17 @@ public final class MigrationScreen extends GuiScreen {
             case DONE:
                 title = result;
                 hint = exporting() ? "迁移包已保存，可在新客户端通过「导入迁移包」读取" : "请退出并重启游戏，让设置和数据生效";
-                for (String note : notes) pathRows("结果", note);
+                if (exporting() && destination != null) {
+                    info("迁移包文件", destination.getFileName().toString());
+                    if (destination.getParent() != null) {
+                        pathInfo("保存位置", destination.getParent().toString());
+                    }
+                } else {
+                    for (String note : notes) pathRows("结果", note);
+                    if (resultDir != null) {
+                        pathInfo("备份位置", resultDir.toString());
+                    }
+                }
                 backLabel = "返回选项";
                 if (resultDir != null) {
                     button(30, right - 84 - 6 - 96, footerY, 96, "打开所在文件夹", true);
@@ -289,7 +326,11 @@ public final class MigrationScreen extends GuiScreen {
         }
         button(0, left, footerY, 76, backLabel, true);
         if (!next.isEmpty()) {
-            button(3, right - nextWidth, footerY, nextWidth, next, page != Page.SELECT || count(items) > 0);
+            boolean nextEnabled = !busy && (page != Page.SELECT || count(items) > 0);
+            if (page == Page.REVIEW && exporting()) {
+                nextEnabled = !busy && (destination != null || (editPath && !input.trim().isEmpty()));
+            }
+            button(3, right - nextWidth, footerY, nextWidth, next, nextEnabled);
         }
     }
 
@@ -463,7 +504,6 @@ public final class MigrationScreen extends GuiScreen {
                 go(Page.SELECT, savedOffset);
                 break;
             case REVIEW:
-                if (exporting()) destination = enteredPath();
                 go(Page.SELECT, savedOffset);
                 break;
             case RESTORE:
@@ -511,6 +551,8 @@ public final class MigrationScreen extends GuiScreen {
     private void start(Task action) {
         task = action;
         input = "";
+        destination = null;
+        destinationFromDialog = false;
         resultDir = null;
         editPath = false;
         Path game = gameDir();
@@ -551,6 +593,8 @@ public final class MigrationScreen extends GuiScreen {
                     source = actual;
                     sourceName = label;
                     destination = null;
+                    destinationFromDialog = false;
+                    editPath = false;
                     go(Page.SELECT);
                 };
             }
@@ -580,8 +624,14 @@ public final class MigrationScreen extends GuiScreen {
             return;
         }
         if (exporting()) {
-            destination = enteredPath();
-            if (destination == null) return;
+            if (editPath) {
+                destination = enteredPath();
+                destinationFromDialog = false;
+            }
+            if (destination == null) {
+                error = "请先选择保存位置";
+                return;
+            }
             if (!destination.toString().toLowerCase(Locale.ROOT).endsWith(".zip")) {
                 error = "请填写以 .zip 结尾的完整文件路径";
                 return;
@@ -590,7 +640,7 @@ public final class MigrationScreen extends GuiScreen {
         worker(exporting() ? "正在导出迁移包..." : "正在备份并导入...", () -> {
             MigrationItem.Report report;
             if (exporting()) {
-                report = MigrationEngine.executeExport(game, items, destination, instance, s -> progress = s);
+                report = MigrationEngine.executeExport(game, items, destination, instance, destinationFromDialog, s -> progress = s);
             } else {
                 try (DataSource src = DataSource.open(source)) {
                     report = MigrationEngine.executeImport(src, items, game, uuid, s -> progress = s);
@@ -602,12 +652,10 @@ public final class MigrationScreen extends GuiScreen {
                 notes = new ArrayList<>();
                 if (exporting()) {
                     resultDir = destination.getParent();
-                    notes.add(destination.toString());
                 } else {
                     resultDir = report.backupDir;
                     notes.add(report.toSummaryText());
                     notes.addAll(report.warnings);
-                    if (resultDir != null) notes.add("备份位置：" + resultDir);
                 }
                 go(Page.DONE);
             };
@@ -629,10 +677,6 @@ public final class MigrationScreen extends GuiScreen {
             case 3:
                 if (page == Page.SELECT) {
                     savedOffset = offset;
-                    if (exporting()) {
-                        if (destination == null) destination = MigrationEngine.defaultExportPath(gameDir());
-                        input = destination.toString();
-                    }
                     go(Page.REVIEW);
                 } else if (page == Page.WARNING) {
                     detail.acceptRisk();
@@ -646,6 +690,7 @@ public final class MigrationScreen extends GuiScreen {
                 if (path != null) scan(path);
                 break;
             case 11: start(task); break;
+            case 12: pickImportZip(); break;
             case 20:
                 for (MigrationItem it : items) it.choose(it.recommended());
                 refresh();
@@ -658,7 +703,7 @@ public final class MigrationScreen extends GuiScreen {
                 for (MigrationItem it : items) it.choose(false);
                 refresh();
                 break;
-            case 31: editPath = !editPath; refresh(); break;
+            case 31: pickExportDestination(); break;
             case 32: field_146297_k.func_71400_g(); break;
             case 33: go(Page.HOME); break;
             case 30:
@@ -760,6 +805,11 @@ public final class MigrationScreen extends GuiScreen {
             return;
         }
         if (field != null) field.func_146192_a(x, y, button);
+        if (button == 0 && page == Page.REVIEW && exporting() && destination == null && !editPath
+                && x >= left && x < right - 6 - PICK_WIDTH && y >= cardTop && y < cardTop + CARD_HEIGHT) {
+            pickExportDestination();
+            return;
+        }
         int end = listRight();
         if (button == 0 && x >= left && x < end && y >= listY && y < listY + capacity * rowH) {
             int index = offset + (y - listY) / rowH;
@@ -809,6 +859,30 @@ public final class MigrationScreen extends GuiScreen {
             return;
         }
         UiChrome.drawHeader(field_146289_q, panelLeft, panelTop, panelRight, title, hint);
+
+        Row pathCardTooltip = null;
+        if (page == Page.REVIEW && exporting()) {
+            boolean chosen = destination != null;
+            int borderColor = chosen ? 0xff55aa55 : 0xffaa8833;
+            func_73734_a(left, cardTop, right, cardTop + CARD_HEIGHT, borderColor);
+            func_73734_a(left + 1, cardTop + 1, right - 1, cardTop + CARD_HEIGHT - 1, 0x88000000);
+            int textX = left + 8;
+            int textW = (right - 6 - PICK_WIDTH) - textX - 8;
+            if (chosen) {
+                String dirStr = destination.getParent() != null ? destination.getParent().toString() : destination.toString();
+                UiChrome.drawTrimmed(field_146289_q, destination.getFileName().toString(), textX, cardTop + 7, textW, UiChrome.ACCENT_GREEN);
+                UiChrome.drawTrimmed(field_146289_q, UiChrome.shortenPath(field_146289_q, dirStr, textW),
+                    textX, cardTop + 21, textW, UiChrome.TEXT_SUB);
+                if (!busy && mx >= left && mx < right - 6 - PICK_WIDTH && my >= cardTop && my < cardTop + CARD_HEIGHT) {
+                    pathCardTooltip = new Row("", "", 0, null, "", null);
+                    pathCardTooltip.tooltip = destination.toString();
+                }
+            } else {
+                UiChrome.drawTrimmed(field_146289_q, "保存位置  ·  尚未选择", textX, cardTop + 7, textW, UiChrome.ACCENT_GOLD);
+                UiChrome.drawTrimmed(field_146289_q, editPath ? "请在下方输入框填写完整 .zip 路径" : "点击右侧按钮选择 .zip 保存位置",
+                    textX, cardTop + 21, textW, UiChrome.TEXT_SUB);
+            }
+        }
 
         int end = listRight();
         Row highlight = null;
@@ -879,6 +953,53 @@ public final class MigrationScreen extends GuiScreen {
         UiChrome.drawTrimmed(field_146289_q, status, left, panelBottom - 49, right - left,
             error.isEmpty() ? UiChrome.ACCENT_GOLD : UiChrome.ACCENT_RED);
         super.func_73863_a(mx, my, dt);
-        tooltip(highlight, mx, my);
+        tooltip(pathCardTooltip != null ? pathCardTooltip : highlight, mx, my);
+    }
+
+    private void pickExportDestination() {
+        String suggested = MigrationEngine.defaultExportFileName(gameDir());
+        Path initialDir = destination != null ? destination.getParent() : null;
+        worker("请在系统窗口中选择保存位置...", () -> {
+            try {
+                Path chosen = DesktopActions.chooseSaveZip(suggested, initialDir);
+                return () -> {
+                    if (chosen != null) {
+                        destination = chosen;
+                        input = chosen.toString();
+                        destinationFromDialog = true;
+                        editPath = false;
+                        error = "";
+                    }
+                    refresh();
+                };
+            } catch (UnsupportedOperationException ex) {
+                return () -> {
+                    editPath = true;
+                    refresh();
+                    error = "无法打开系统文件窗口，请在下方输入 .zip 路径";
+                };
+            }
+        });
+    }
+
+    private void pickImportZip() {
+        worker("请在系统窗口中选择迁移包...", () -> {
+            try {
+                Path chosen = DesktopActions.chooseOpenZip(null);
+                return () -> {
+                    if (chosen != null) {
+                        input = chosen.toString();
+                        scan(chosen);
+                    } else {
+                        refresh();
+                    }
+                };
+            } catch (UnsupportedOperationException ex) {
+                return () -> {
+                    refresh();
+                    error = "无法打开系统文件窗口，请在下方粘贴 ZIP 路径";
+                };
+            }
+        });
     }
 }

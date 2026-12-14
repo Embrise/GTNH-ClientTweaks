@@ -7,6 +7,7 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -443,13 +444,18 @@ public final class MigrationEngine {
         return chosen;
     }
 
-    public static Path defaultExportPath(Path sourceGameDir) {
+    public static String defaultExportFileName(Path sourceGameDir) {
         Path norm = sourceGameDir.toAbsolutePath().normalize();
         String instName = DataSource.readInstanceName(norm.getParent(), "GTNH");
         String safeName = instName.replaceAll("[^a-zA-Z0-9._-]+", "_");
         if (safeName.isEmpty()) safeName = "GTNH";
-        String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss-SSS", Locale.ROOT).format(new Date());
-        return norm.resolve(EXPORTS_DIR_NAME).resolve("GTNH-Migration-" + safeName + "-" + stamp + ".zip");
+        String stamp = new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.ROOT).format(new Date());
+        return "GTNH-Migration-" + safeName + "-" + stamp + ".zip";
+    }
+
+    public static Path defaultExportPath(Path sourceGameDir) {
+        Path norm = sourceGameDir.toAbsolutePath().normalize();
+        return norm.resolve(EXPORTS_DIR_NAME).resolve(defaultExportFileName(norm));
     }
 
     public static MigrationItem.Report executeExport(
@@ -459,10 +465,21 @@ public final class MigrationEngine {
         String instanceLabel,
         MigrationItem.ProgressListener progress
     ) throws IOException {
+        return executeExport(sourceGameDir, items, outputZip, instanceLabel, false, progress);
+    }
+
+    public static MigrationItem.Report executeExport(
+        Path sourceGameDir,
+        List<MigrationItem> items,
+        Path outputZip,
+        String instanceLabel,
+        boolean overwrite,
+        MigrationItem.ProgressListener progress
+    ) throws IOException {
         Path srcRoot = sourceGameDir.toAbsolutePath().normalize();
         Path zipTarget = outputZip.toAbsolutePath().normalize();
         Files.createDirectories(zipTarget.getParent());
-        if (Files.exists(zipTarget)) throw new IOException("目标 ZIP 已存在，请换一个文件名");
+        if (!overwrite && Files.exists(zipTarget)) throw new IOException("目标 ZIP 已存在，请换一个文件名");
         Path tmpZip = Files.createTempFile(zipTarget.getParent(), "gtnh-mig-", ".tmp");
         Set<MigrationItem.Category> chosen = selection(items);
         Set<String> personal = new HashSet<>();
@@ -516,7 +533,8 @@ public final class MigrationEngine {
                     zos.closeEntry();
                 }
             }
-            Files.move(tmpZip, zipTarget);
+            if (overwrite) Files.move(tmpZip, zipTarget, StandardCopyOption.REPLACE_EXISTING);
+            else Files.move(tmpZip, zipTarget);
             return new MigrationItem.Report(
                 itemsProcessed, count, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                 null, zipTarget, Collections.<String>emptyList()

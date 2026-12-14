@@ -172,6 +172,41 @@ public final class VerifyMigrationScreen {
             if (items.stream().anyMatch(i -> i.risk() != null && i.selected)) throw new AssertionError("Reset");
             press(screen, 3);
             if (!"REVIEW".equals(field("page").get(screen).toString())) throw new AssertionError("Review");
+
+            // Test UiChrome.shortenPath
+            String shortPath = "/games/pack.zip";
+            if (!shortPath.equals(UiChrome.shortenPath(screen.field_146289_q, shortPath, 400)))
+                throw new AssertionError("Short path must remain unchanged");
+            String longPath = "/opt/ExampleLauncher/instances/ExamplePack/.minecraft/exports/pack.zip";
+            String shortened = UiChrome.shortenPath(screen.field_146289_q, longPath, 160);
+            if (!shortened.startsWith("/...") || !shortened.contains("pack.zip") || screen.field_146289_q.func_78256_a(shortened) > 160)
+                throw new AssertionError("Long path shorten mismatch: " + shortened);
+
+            // Test EXPORT REVIEW path card (no default destination)
+            for (Object t : field("task").getType().getEnumConstants()) {
+                if ("EXPORT".equals(t.toString())) field("task").set(screen, t);
+            }
+            field("destination").set(screen, null);
+            field("editPath").set(screen, false);
+            screen.func_73866_w_();
+            screen.func_73863_a(0, 0, 0);
+            GuiButton btnExport = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 3).findFirst().get();
+            GuiButton btnPick = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 31).findFirst().get();
+            if (btnExport.field_146124_l) throw new AssertionError("Export button must be disabled without destination");
+            if (!btnPick.field_146124_l || !"选择位置...".equals(btnPick.field_146126_j))
+                throw new AssertionError("Pick location button mismatch");
+            int cardTop = field("cardTop").getInt(screen);
+            if (btnPick.field_146129_i < cardTop || btnPick.field_146129_i + 20 > cardTop + 38)
+                throw new AssertionError("Pick button outside path card");
+
+            field("destination").set(screen, java.nio.file.Paths.get(longPath));
+            screen.func_73866_w_();
+            screen.func_73863_a(0, 0, 0);
+            btnExport = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 3).findFirst().get();
+            btnPick = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 31).findFirst().get();
+            if (!btnExport.field_146124_l) throw new AssertionError("Export button must enable after picking destination");
+            if (!"更改位置...".equals(btnPick.field_146126_j))
+                throw new AssertionError("Pick button label after choosing");
         }
     }
 }
