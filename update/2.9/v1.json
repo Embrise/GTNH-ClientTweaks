@@ -1,15 +1,15 @@
 {
   "schemaVersion": 1,
   "track": "2.9",
-  "version": "2.9-0.2.0",
-  "releaseUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/tag/v2.9-0.2.0",
-  "downloadUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/download/v2.9-0.2.0/GTNH-ClientTweaks-2.9-0.2.0.jar",
-  "fileName": "GTNH-ClientTweaks-2.9-0.2.0.jar",
-  "sha256": "9779da756e89c3021671378a8bb2c634c6ee87ceb9159befa1987a0c9c335727",
-  "size": 191154,
+  "version": "2.9-0.2.1",
+  "releaseUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/tag/v2.9-0.2.1",
+  "downloadUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/download/v2.9-0.2.1/GTNH-ClientTweaks-2.9-0.2.1.jar",
+  "fileName": "GTNH-ClientTweaks-2.9-0.2.1.jar",
+  "sha256": "ee6588e2b70a6f2351b95382448a4a3f552e085707cbf4d0e8296492a78eb50b",
+  "size": 196860,
   "mcVersion": "1.7.10",
   "gtnhRange": "2.9.0–2.9.3",
-  "summary": "- 选项页新增「客户端增强设置...」与「数据迁移与备份...」快捷入口，支持独立开关 3.5× 缩放与合成站布局增强，并可绑定快捷键。\n- 新增零绑定数据迁移与备份恢复工具：支持旧客户端直导、ZIP 迁移包导入导出、风险项确认与自动备份还原，产物全部为模组原生文件。\n- 新增游戏内检查更新、SHA-256 与包内元数据双重校验，以及退出游戏自动安全替换与失败回滚。\n- 全模组界面与提示文本接入多语言支持，完整适配简体中文与英文（其他语言自动回退英文）。\n- 启用平行兼容线版本号（2.9-0.2.0）与分线更新清单，正式覆盖已实测的 GTNH 2.9.0–2.9.3 客户端。\n- 全新安装默认关闭 3.5× 缩放增强、开启合成站布局增强，从 0.0.1、0.0.2 与 0.1.0 升级将自动保留并转换原有偏好。",
+  "summary": "- 正式版只提醒正式更新，可主动选择 Beta 或 RC。\n- 测试版和开发版也会提醒有更新的兼容 Beta 或 RC。\n- 下载 Beta 或 RC 前需再次确认，支持按 Esc 取消。\n- 将选项页入口简化为「客户端增强」。\n- 精简版本提示，更新内容支持滚动查看全部条目。\n- 游戏内和 GitHub 发布页使用同一份更新条目。\n- 修复点击下载时意外打开发布页的问题。\n- 修复更新和迁移确认页一次点击跳过多个页面的问题。\n- 下载失败时显示正确原因，发布页指向本次下载的版本。\n- 修复安装路径含空格或加号时可能无法识别 JAR 的问题。",
   "requiredMods": {
     "TConstruct": {
       "min": "1.14.123"
@@ -22,33 +22,6 @@
     },
     "bogosorter": {
       "min": "1.3.55"
-    }
-  },
-  "prerelease": {
-    "schemaVersion": 1,
-    "track": "2.9",
-    "version": "2.9-0.2.1-beta6",
-    "releaseUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/tag/v2.9-0.2.1-beta6",
-    "downloadUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/download/v2.9-0.2.1-beta6/GTNH-ClientTweaks-2.9-0.2.1-beta6.jar",
-    "fileName": "GTNH-ClientTweaks-2.9-0.2.1-beta6.jar",
-    "sha256": "01d5afd0acbaf70e2b4a6cfa391601541d75dd7adfbf488faf2f69661252dbcd",
-    "size": 196897,
-    "mcVersion": "1.7.10",
-    "gtnhRange": "2.9.0–2.9.3",
-    "summary": "- 点击下载时不再意外打开发布页。\n- 测试版确认页点击「返回」只退回更新页。\n- 迁移风险提示页确认或取消后，均返回选择页。\n- 下载失败时显示失败原因，不再残留下载中的提示。",
-    "requiredMods": {
-      "TConstruct": {
-        "min": "1.14.123"
-      },
-      "angelica": {
-        "min": "2.2.43"
-      },
-      "betterquesting": {
-        "min": "3.8.92"
-      },
-      "bogosorter": {
-        "min": "1.3.55"
-      }
     }
   }
 }
