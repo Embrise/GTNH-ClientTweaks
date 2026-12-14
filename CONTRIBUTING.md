@@ -89,13 +89,23 @@ update code
   - `README.md` 顶部保持显示最新**正式版**号；
   - 不向 [`CHANGELOG.md`](CHANGELOG.md) 添加条目；
   - 不创建 Git Tag，不发布 GitHub Release；
-  - 不生成 `build/pages/update/<兼容线>/v<N>.json`，也不向 `gh-pages` 推送更新清单（仅在正式版构建时生成并发布）。
+  - 不生成 `build/pages/update/<兼容线>/v<N>.json`，也不向 `gh-pages` 推送更新清单。
+
+#### 可选的 Beta 与 RC
+
+发布类型、目标版本及编号由维护者明确指定。Beta 用于公开测试，RC 用于候选发布验证，两个阶段均可跳过。预发布使用 `<兼容线>-<X.Y.Z>-betaN` 或 `-rcN`，N 从 1 起按数字比较。同一目标版本按 `dev < beta < rc < 正式版` 排序。可从 `2.9-0.2.1-beta2` 直接升到 `2.9-0.3.0-beta3`。准备下一次预发布时可使用 `-beta3-dev1` 或 `-rc1-dev1`，此类构建仍遵守开发版规则。
+
+更新清单沿用 v1，根节点始终为最新正式版，`prerelease` 最多存一份可选预发布信息。所有玩家只收到正式版更新提醒。每次下载预发布版都需手动选择并确认，已安装 Beta 或 RC 也一样。预发布版必须高于当前版本和清单中的正式版，并独立检查依赖。旧版 2.9-0.2.0 忽略扩展字段，首次体验需手动安装支持此功能的版本。
+
+1. 保留 README 最新正式版号及正式 CHANGELOG。准备 UTF-8 预发布摘要，从当前线上同兼容线的 gh-pages 取得最新 `v1.json`，不要用旧构建重新生成正式包信息。
+2. 修改 mcmod.info 后运行 `python build.py --stable-manifest build/published-v1.json --notes build/preview-notes.txt` 和 `node test/preview.js`。不传清单时仅构建本地预发布包，不更新 Pages 清单。核对 `build/pages/update/<兼容线>/v1.json` 除 `prerelease` 外的内容与线上一致。单包的 `*-update.json` 不可直接作为预发布 Pages 清单。
+3. 获得发布指令后按完整版本号提交并推送源码和 Tag，创建 GitHub Pre-release、上传本次构建的 JAR，核对下载与 SHA-256 后再推送合并后的 Pages 清单。撤回时只移除 `prerelease`。正式发布时构建会生成仅含正式版的清单。
 
 ### 2.2 正式发布
 
 准备发布正式版时按以下清单执行：
 
-1. 将 [`mcmod.info`](mcmod.info) 的 `version` 移除 `-devN` 后缀（例如 `2.9-0.2.0-dev25` → `2.9-0.2.0`）。
+1. 将 [`mcmod.info`](mcmod.info) 的 `version` 移除全部开发或预发布后缀（例如 `2.9-0.2.0-dev25` → `2.9-0.2.0`）。
 2. 更新 [`README.md`](README.md) 顶部与对应说明中的最新正式版号及功能状态。
 3. 对照上一个正式版，按 **新增 / 优化 / 修复** 汇总本轮最终生效的变化，写入 [`CHANGELOG.md`](CHANGELOG.md) 顶部 `## <兼容线>-<X.Y.Z> — YYYY-MM-DD`。
 4. 按第 3.2 节复查配置兼容期限（以 `<X.Y.Z>` 判定），运行 `python build.py` 与 `node test/preview.js`，确认全部编译与测试通过，`build.py` 会在 `build/pages/` 下同步生成 `index.html` 与正式版 `update/<兼容线>/v<N>.json`。
