@@ -1,5 +1,6 @@
 from pathlib import Path
 import sys
+from release_notes import release_notes
 import argparse
 import csv, hashlib, json, os, re, subprocess, tempfile, zipfile, io
 
@@ -18,7 +19,7 @@ def parse_version(value):
 track, mod_version, channel, order = parse_version(version)
 parser = argparse.ArgumentParser()
 parser.add_argument("--stable-manifest", type=Path, help="Published v1.json to preserve when staging a Beta or RC")
-parser.add_argument("--notes", type=Path, help="UTF-8 pre-release summary")
+parser.add_argument("--notes", type=Path, help="UTF-8 Beta/RC release notes (Markdown or plain text)")
 args = parser.parse_args()
 baseline = None
 if channel in ("beta", "rc"):
@@ -34,8 +35,8 @@ if channel in ("beta", "rc"):
             previous = parse_version(baseline["prerelease"]["version"])
             if previous[0] != track or previous[2] not in ("beta", "rc") or previous[3] >= order:
                 raise SystemExit("Preview must advance beyond the published preview on this track")
-        if not args.notes or not args.notes.read_text(encoding="utf-8").strip():
-            raise SystemExit("Provide --notes with the pre-release summary when staging")
+        if not args.notes:
+            raise SystemExit("Provide --notes with the pre-release notes when staging")
 elif args.stable_manifest or args.notes:
     raise SystemExit("--stable-manifest and --notes only apply to Beta and RC builds")
 
@@ -103,13 +104,19 @@ def check_lang_files():
                     raise SystemExit(f"Missing lang key in {java.relative_to(root)}: {lit}")
 
 check_lang_files()
-if channel == "stable":
-    changes = (root / "CHANGELOG.md").read_text(encoding="utf-8")
-    headings = [line for line in changes.splitlines() if line.startswith("## ")]
-    if any(re.search(r"-(dev|beta|rc)\d+", line) for line in headings):
-        raise SystemExit("CHANGELOG.md must contain releases only")
-    if not headings or not headings[0].startswith(f"## {version} "):
-        raise SystemExit(f"Add the {version} entry at the top of CHANGELOG.md")
+subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "test", "-p", "test_release_notes.py"],
+               cwd=root, check=True)
+release_body = None
+try:
+    if channel == "stable":
+        summary_text, release_body = release_notes((root / "CHANGELOG.md").read_text(encoding="utf-8"), version)
+    elif args.notes:
+        summary_text, release_body = release_notes(args.notes.read_text(encoding="utf-8-sig"))
+    else:
+        summary_text = json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["description"]
+except ValueError as error:
+    raise SystemExit(str(error)) from error
+
 local = root / "build.local.json"
 settings = json.loads(local.read_text(encoding="utf-8-sig")) if local.exists() else {}
 
@@ -234,22 +241,10 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
 
 jar_bytes = out.read_bytes()
 sha256_hex = hashlib.sha256(jar_bytes).hexdigest()
-if channel == "stable":
-    section_lines = []
-    in_top = False
-    for line in (root / "CHANGELOG.md").read_text(encoding="utf-8").splitlines():
-        if line.startswith("## "):
-            if in_top:
-                break
-            in_top = True
-            continue
-        if in_top and line.strip() and not line.startswith("### "):
-            section_lines.append(line.strip())
-    summary_text = "\n".join(section_lines[:6]) or json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["description"]
-elif args.notes:
-    summary_text = args.notes.read_text(encoding="utf-8").strip()
-else:
-    summary_text = json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["description"]
+if release_body:
+    release_out = out.with_name(out.stem + "-release.md")
+    release_out.write_bytes(release_body.encode("utf-8"))
+    print("GitHub release notes:", release_out)
 
 update_schema_version = 1
 update_payload = {

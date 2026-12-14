@@ -91,15 +91,33 @@ update code
   - 不创建 Git Tag，不发布 GitHub Release；
   - 不生成 `build/pages/update/<兼容线>/v<N>.json`，也不向 `gh-pages` 推送更新清单。
 
+#### 一份文案生成游戏摘要和 GitHub 正文
+
+正式版读取 `CHANGELOG.md` 顶部当前版本章节，Beta 和 RC 通过 `--notes` 读取单个版本的 Markdown 文件。两者都用三级标题分段，例如
+
+```markdown
+### 更新内容
+
+- 下载 Beta 或 RC 前统一显示确认页，防止双击误下载。
+- 下载失败后，「打开发布页」会跳转到本次下载的版本。
+
+### 补充说明
+
+确认按钮约 0.6 秒后可用。按 Esc 可以取消。
+```
+
+- 游戏内的 `summary` 依次收录「更新内容」「新增」「优化」「修复」下的所有非空行，每条写一行。请用简明文字，链接只保留文字，行内代码去掉反引号。没有有效更新内容时构建失败。旧版无标题的纯文本预发布摘要仍可使用，全文同时用于两处。
+- GitHub 正文保留整个版本的 Markdown，包括开头介绍、补充说明和安装说明。使用本次生成的 `*-release.md` 发布，发布前对照 `*-update.json` 检查。需要修改时编辑源文件并重新构建，GitHub 网页编辑不会回写清单。
+
 #### 可选的 Beta 与 RC
 
 发布类型、目标版本及编号由维护者明确指定。Beta 用于公开测试，RC 用于候选发布验证，两个阶段均可跳过。预发布使用 `<兼容线>-<X.Y.Z>-betaN` 或 `-rcN`，N 从 1 起按数字比较。同一目标版本按 `dev < beta < rc < 正式版` 排序。可从 `2.9-0.2.1-beta2` 直接升到 `2.9-0.3.0-beta3`。准备下一次预发布时可使用 `-beta3-dev1` 或 `-rc1-dev1`，此类构建仍遵守开发版规则。
 
 更新清单沿用 v1，根节点始终为最新正式版，`prerelease` 最多存一份可选预发布信息。正式版玩家只收到正式版更新提醒，已安装预发布或开发版的玩家还会收到更新的兼容预发布版提醒。每次下载预发布版都需手动选择并确认，已安装 Beta 或 RC 也一样。预发布版必须高于当前版本和清单中的正式版，并独立检查依赖。旧版 2.9-0.2.0 忽略扩展字段，首次体验需手动安装支持此功能的版本。
 
-1. 保留 README 最新正式版号及正式 CHANGELOG。准备 UTF-8 预发布摘要，从当前线上同兼容线的 gh-pages 取得最新 `v1.json`，不要用旧构建重新生成正式包信息。
-2. 修改 mcmod.info 后运行 `python build.py --stable-manifest build/published-v1.json --notes build/preview-notes.txt` 和 `node test/preview.js`。不传清单时仅构建本地预发布包，不更新 Pages 清单。核对 `build/pages/update/<兼容线>/v1.json` 除 `prerelease` 外的内容与线上一致。单包的 `*-update.json` 不可直接作为预发布 Pages 清单。
-3. 获得发布指令后按完整版本号提交并推送源码和 Tag，创建 GitHub Pre-release、上传本次构建的 JAR，核对下载与 SHA-256 后再推送合并后的 Pages 清单。撤回时只移除 `prerelease`。正式发布时构建会生成仅含正式版的清单。
+1. 保留 README 最新正式版号及正式 CHANGELOG。在 `releases/<完整版本号>.md` 编写并随源码提交本次预发布正文，从当前线上同兼容线的 gh-pages 取得最新 `v1.json`，不要用旧构建重新生成正式包信息。
+2. 修改 mcmod.info 后运行 `python build.py --stable-manifest build/published-v1.json --notes releases/<完整版本号>.md` 和 `node test/preview.js`。不传清单时仅构建本地预发布包，不更新 Pages 清单。核对 `build/pages/update/<兼容线>/v1.json` 除 `prerelease` 外的内容与线上一致。单包的 `*-update.json` 不可直接作为预发布 Pages 清单。
+3. 获得发布指令后按完整版本号提交并推送源码和 Tag，用构建生成的 `build/GTNH-ClientTweaks-<完整版本号>-release.md` 作为 GitHub Pre-release 正文、上传本次构建的 JAR，核对下载与 SHA-256 后再推送合并后的 Pages 清单。撤回时只移除 `prerelease`。正式发布时构建会生成仅含正式版的清单。
 
 ### 2.2 正式发布
 
@@ -118,7 +136,7 @@ git tag v2.9-0.2.0
 
 6. **严格按以下顺序推送与发布（先推源码分支与 Tag 并上传 Release 附件，再更新 `gh-pages`）**：
    1. 先推送源码分支与发布标签到远程：`git push origin 2.9 v2.9-0.2.0`（仅发布源码与标签，不会修改 GitHub Pages 线上清单）。
-   2. 在 GitHub 上基于刚推送的 `v2.9-0.2.0` 标签创建 Release，上传 `build/GTNH-ClientTweaks-2.9-0.2.0.jar` 并发布，确认下载链接可访问。
+   2. 在 GitHub 上基于刚推送的 `v2.9-0.2.0` 标签创建 Release，使用本次构建的 `build/GTNH-ClientTweaks-2.9-0.2.0-release.md` 作为正文，上传 `build/GTNH-ClientTweaks-2.9-0.2.0.jar` 并发布，确认下载链接可访问。
    3. 最后更新并推送 `gh-pages` 分支：通过临时 worktree（或切换分支）将 `build/pages/index.html` 与 `build/pages/update/<兼容线>/v<N>.json` 复制到 `gh-pages` 根目录对应路径，确认无隐私信息与多余文件后提交（若因孤儿分支不含 `.githooks/` 触发提交钩子报错，可在确认内容安全后使用 `git -c core.hooksPath= commit`）并执行 `git push origin gh-pages`，触发 GitHub Pages 部署新版 `update/<兼容线>/v<N>.json` 与 `index.html`。
 
 > **为什么必须先发 Release 再推 `gh-pages`**：模组启动时请求 GitHub Pages 上的 `update/<兼容线>/v<N>.json`（随 `gh-pages` 分支部署），而其中的 `downloadUrl` 指向 GitHub Release 附件（`releases/download/v<兼容线>-<X.Y.Z>/GTNH-ClientTweaks-<兼容线>-<X.Y.Z>.jar`）。如果先推送 `gh-pages` 再建 Release，GitHub Pages 会立刻向所有在线客户端广播新版本，导致玩家在上传完成前的窗口期内点击「下载更新」拿到 `404`。先推源码与 `v<兼容线>-<X.Y.Z>` 标签并待 Release 附件就绪后再推 `gh-pages`，可确保新版本一上线就能正常下载。
