@@ -15,7 +15,7 @@
    - 正式发布必须严格遵循 [开发规范第 2.2 节](CONTRIBUTING.md#22-正式发布)的**推源码分支与 Tag → 发布 GitHub Release 并上传 JAR → 推送 `gh-pages`** 顺序：因为 `update/<兼容线>/v<N>.json` 随 `gh-pages` 分支在 GitHub Pages 上线，先推 `gh-pages` 会导致客户端检查到新版本但 `downloadUrl` 返回 `404`。
 5. **编码与设计底线**：
    - 所有文本文件保持 **UTF-8（无 BOM）+ LF（`\n`）**。
-   - 配置版本与兼容迁移集中维护在 [`ConfigStore`](src/gtnhclienttweaks/config/ConfigStore.java)，业务类不留旧键逻辑。专用转换须按 [开发规范第 3.2 节](CONTRIBUTING.md#32-配置集中迁移configstore) 标记 `CONFIG_REVIEW` 并在正式发布前复查、淘汰或说明延期依据。
+   - 配置版本与兼容迁移集中维护在 [`ConfigStore`](src/gtnhclienttweaks/config/ConfigStore.java)，业务类不留旧键逻辑。专用转换须按 [开发规范第 3.2 节](CONTRIBUTING.md#32-配置集中迁移configstore) 标记 `CONFIG_REVIEW`。旧路径集中在 `ClientTweaksPaths`，标记 `STORAGE_REVIEW`。0.3.x 过渡，0.4.0 正式发布前统一清理旧配置转换与旧目录识别，不删除历史文件。
    - 数据迁移产物必须保持 100% 模组原生文件，卸载本模组后游戏与所有迁移数据仍可正常使用。
    - **不要**自动同步构建产物到用户的 PrismLauncher 实例目录，仅在用户明确要求安装到指定实例时操作，并注意检查游戏是否关闭与唯一 JAR 校验。
 
