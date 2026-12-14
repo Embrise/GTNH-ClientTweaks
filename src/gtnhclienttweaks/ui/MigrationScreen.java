@@ -319,7 +319,9 @@ public final class MigrationScreen extends SingleClickScreen {
                 title = L10n.tr("gtnhclienttweaks.migration.restore.title");
                 hint = L10n.tr("gtnhclienttweaks.migration.restore.hint", stamp(backup), instance);
                 info(L10n.tr("gtnhclienttweaks.migration.restore.overwriteTitle"),
-                    L10n.tr("gtnhclienttweaks.migration.restore.overwriteDesc"));
+                    L10n.tr(MigrationBackup.isLegacy(backup)
+                        ? "gtnhclienttweaks.migration.restore.legacy"
+                        : "gtnhclienttweaks.migration.restore.overwriteDesc"));
                 info(L10n.tr("gtnhclienttweaks.migration.restore.cleanupTitle"),
                     L10n.tr("gtnhclienttweaks.migration.restore.cleanupDesc"));
                 info(L10n.tr("gtnhclienttweaks.migration.restore.restartTitle"),

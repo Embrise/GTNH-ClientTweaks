@@ -50,6 +50,7 @@ public class VerifyMigration {
         testReleaseUpgrades();
         testConfigBackupLimit();
         testPlayerMigration();
+        testProtectedRestore();
         testRecommendations();
         System.out.println("VerifyMigration: all tests passed");
     }
@@ -330,7 +331,7 @@ public class VerifyMigration {
             List<Path> backups = MigrationBackup.list(game);
             check(backups.size() == 2 && backups.get(1).equals(legacy)
                 && backups.get(0).getParent().equals(game.resolve("clienttweaks/backups"))
-                && get(backups.get(0), "options.txt").equals("current")
+                && get(backups.get(0), "files/options.txt").equals("current")
                 && ClientTweaksPaths.warnLegacy(legacy, "0.3.0-beta1")
                 && !ClientTweaksPaths.warnLegacy(backups.get(0), "0.3.0"), "Mixed backups sorted by timestamp");
         } finally {
@@ -414,7 +415,7 @@ public class VerifyMigration {
 
                 MigrationItem.Report report = MigrationEngine.executeImport(src, items, newMc, pUuid, null);
                 check(report.backupDir != null && Files.isDirectory(report.backupDir), "Backup directory should exist");
-                check(Files.isRegularFile(report.backupDir.resolve("servers.dat")), "Existing servers.dat must be backed up");
+                check(Files.isRegularFile(report.backupDir.resolve("files/servers.dat")), "Existing servers.dat must be backed up");
                 check(Files.isRegularFile(newMc.resolve("visualprospecting/client/" + pUuid + "/World_old/DIM0.dat")), "VP file missing");
                 check(!Files.exists(newJm.resolve("waypoints/铁_1,64,2.json")), "Do not auto-merge renamed map");
                 check(Files.isRegularFile(newMc.resolve(jmItem.sourceRelDir).resolve("waypoints/铁_1,64,2.json")), "Keep original map");
@@ -812,6 +813,49 @@ public class VerifyMigration {
                 }
                 check(MigrationEngine.executeImport(src, repeated, target, "", null).filesWritten == 0, "Repeat import");
             }
+        } finally { deleteTree(root); }
+    }
+
+    private static void testProtectedRestore() throws Exception {
+        Path root = Files.createTempDirectory("protected-restore");
+        try {
+            Path source = root.resolve("source"), game = root.resolve("target");
+            String settings = "config/GTNH-ClientTweaks.properties";
+            put(source, settings, "scale=3.5\n");
+            put(source, "options.txt", "mouseSensitivity:0.9\n");
+            put(source, "screenshots/demo.png", "sample");
+            put(game, settings, "scale=3.0\n");
+            put(game, "options.txt", "mouseSensitivity:0.1\n");
+            Path backup;
+            try (DataSource src = DataSource.open(source)) {
+                List<MigrationItem> items = MigrationEngine.scanSource(src, game, "");
+                for (MigrationItem item : items) item.selected = true;
+                backup = MigrationEngine.executeImport(src, items, game, "", null).backupDir;
+            }
+            check(!MigrationBackup.isLegacy(backup) && Files.exists(backup.resolve("complete"))
+                && get(backup, "manifest.json").contains("import") && get(game, settings).contains("3.5")
+                && get(game, "options.txt").contains("0.9"), "Versioned import backup");
+            String meta = get(backup, "manifest.json");
+            put(backup, "manifest.json", "{}");
+            try { MigrationBackup.restore(game, backup); throw new AssertionError("Bad metadata"); }
+            catch (IOException expected) {}
+            put(backup, "manifest.json", meta);
+            put(backup, "files/options.txt", "damaged");
+            try { MigrationBackup.restore(game, backup); throw new AssertionError("Bad payload"); }
+            catch (IOException expected) {}
+            check(get(game, settings).contains("3.5") && Files.exists(game.resolve("screenshots/demo.png"))
+                && MigrationBackup.list(game).size() == 1, "Preflight failure changed files");
+            put(backup, "files/options.txt", "mouseSensitivity:0.1\n");
+            put(game, "options.txt", "my edits");
+            Files.delete(game.resolve(settings));
+            MigrationBackup.restore(game, backup);
+            check(get(game, "options.txt").equals("my edits") && !Files.exists(game.resolve(settings))
+                && !Files.exists(game.resolve("screenshots/demo.png")), "Keep later edits and deletions");
+            List<Path> history = MigrationBackup.list(game);
+            history.remove(backup);
+            check(history.size() == 1 && get(history.get(0), "manifest.json").contains("restore"), "Undo restore recorded");
+            MigrationBackup.restore(game, history.get(0));
+            check(get(game, "screenshots/demo.png").equals("sample"), "Undo restore recreated addition");
         } finally { deleteTree(root); }
     }
 

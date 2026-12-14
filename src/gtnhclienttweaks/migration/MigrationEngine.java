@@ -269,7 +269,13 @@ public final class MigrationEngine {
             ((DataSource.ZipDataSource) src).verifyContents();
         }
         MigrationPolicy.verify(src, items, targetRoot, currentPlayerUuid);
-        MigrationBackup backup = new MigrationBackup(targetRoot);
+        try (MigrationBackup backup = new MigrationBackup(targetRoot, "import")) {
+            return applyImport(src, items, targetRoot, progress, backup);
+        }
+    }
+
+    private static MigrationItem.Report applyImport(DataSource src, List<MigrationItem> items, Path targetRoot,
+            MigrationItem.ProgressListener progress, MigrationBackup backup) throws IOException {
         Set<MigrationItem.Category> chosen = selection(items);
         Set<String> processed = new HashSet<>();
         List<String> warnings = new ArrayList<>();
@@ -316,7 +322,7 @@ public final class MigrationEngine {
                         if (res.warning != null) warnings.add(item.displayName + "/" + fn + ": " + res.warning);
                         if (res.changed) {
                             backup.write(dstFile, res.data);
-                            if (dstBytes == null) preserveDate(src, file, dstFile, warnings);
+                            if (dstBytes == null) preserveDate(src, file, backup.staged(dstFile), warnings);
                             filesWritten++;
                         }
                         addedVeins += res.addedCount;
@@ -342,9 +348,9 @@ public final class MigrationEngine {
                         if (sub.startsWith("waypoints/") && sub.endsWith(".json")) {
                             String wpFileName = sub.substring("waypoints/".length());
                             if (existingWaypointKeys.add(DataMergers.waypointDedupKey(srcBytes, wpFileName))) {
-                                Path dst = uniqueSibling(dstDir.resolve("waypoints"), wpFileName);
+                                Path dst = uniqueSibling(backup, dstDir.resolve("waypoints"), wpFileName);
                                 backup.write(dst, srcBytes);
-                                preserveDate(src, f, dst, warnings);
+                                preserveDate(src, f, backup.staged(dst), warnings);
                                 filesWritten++;
                                 addedWaypoints++;
                             }
@@ -352,7 +358,7 @@ public final class MigrationEngine {
                             Path dstFile = dstDir.resolve(sub);
                             if (!Files.exists(dstFile)) {
                                 backup.write(dstFile, srcBytes);
-                                preserveDate(src, f, dstFile, warnings);
+                                preserveDate(src, f, backup.staged(dstFile), warnings);
                                 filesWritten++;
                                 mergedTiles++;
                             } else {
@@ -420,6 +426,7 @@ public final class MigrationEngine {
         for (Map.Entry<MigrationItem.Category, List<String>> entry : extras.entrySet()) {
             extraFiles += ExtraFiles.copy(entry.getKey(), entry.getValue(), src, targetRoot, backup, warnings, progress);
         }
+        backup.commit();
         return new MigrationItem.Report(
             itemsProcessed, filesWritten + extraFiles, settingsFiles, extraFiles, addedVeins, addedFluids,
             addedWaypoints, mergedTiles, addedNodes, addedNeiLines, addedServers,
@@ -569,15 +576,15 @@ public final class MigrationEngine {
         return keys;
     }
 
-    private static Path uniqueSibling(Path dir, String fileName) {
+    private static Path uniqueSibling(MigrationBackup backup, Path dir, String fileName) {
         Path p = dir.resolve(fileName);
-        if (!Files.exists(p)) return p;
+        if (!Files.exists(p) && !backup.reserved(p)) return p;
         int dot = fileName.lastIndexOf('.');
         String stem = dot > 0 ? fileName.substring(0, dot) : fileName;
         String ext = dot > 0 ? fileName.substring(dot) : "";
         for (int i = 2; i < 10000; i++) {
             Path cand = dir.resolve(stem + "_" + i + ext);
-            if (!Files.exists(cand)) return cand;
+            if (!Files.exists(cand) && !backup.reserved(cand)) return cand;
         }
         return dir.resolve(stem + "_" + System.currentTimeMillis() + ext);
     }

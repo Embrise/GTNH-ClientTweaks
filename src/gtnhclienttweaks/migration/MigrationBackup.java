@@ -1,6 +1,8 @@
 package gtnhclienttweaks.migration;
 
 import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.BuildVersion;
+import gtnhclienttweaks.codec.MiniJson;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
@@ -10,14 +12,36 @@ import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.stream.Stream;
 
-/** Keep original files plus hashes of additions so undo never removes a subsequently edited file. */
-public final class MigrationBackup {
+/** Stage a whole operation, then publish its recovery data before touching the game. */
+public final class MigrationBackup implements AutoCloseable {
     private static final String JOURNAL = "added.tsv";
+    private static final String ABSENT = "-";
+    private static final String MANIFEST = "manifest.json";
     private final Path root;
-    private final Set<Path> recorded = new HashSet<>();
+    private final String operation;
+    private final Map<Path, Change> changes = new LinkedHashMap<>();
+    private Path work;
     Path dir;
 
-    MigrationBackup(Path root) { this.root = root.toAbsolutePath().normalize(); }
+    private static final class Change {
+        final Path rel;
+        final String before, after;
+
+        Change(Path rel, String before, String after) {
+            this.rel = rel;
+            this.before = before;
+            this.after = after;
+        }
+    }
+
+    MigrationBackup(Path root, String operation) {
+        this.root = root.toAbsolutePath().normalize();
+        this.operation = operation;
+    }
+
+    private static IOException invalid() {
+        return new IOException(L10n.tr("gtnhclienttweaks.migration.backup.invalid"));
+    }
 
     private Path relative(Path file) throws IOException {
         Path path = file.toAbsolutePath().normalize();
@@ -36,27 +60,6 @@ public final class MigrationBackup {
         return rel;
     }
 
-    private void record(Path file, Path temp) throws IOException {
-        Path rel = relative(file);
-        if (recorded.contains(rel)) return;
-        if (dir == null) {
-            Path parent = ClientTweaksPaths.backups(root);
-            Files.createDirectories(parent);
-            String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"));
-            dir = Files.createTempDirectory(parent, stamp+"-");
-        }
-        if (Files.exists(file)) {
-            Path out = dir.resolve(rel);
-            Files.createDirectories(out.getParent());
-            Files.copy(file, out);
-        } else {
-            String line = digest(temp) + "\t" + rel.toString().replace('\\','/') + "\n";
-            Files.write(dir.resolve(JOURNAL), line.getBytes(StandardCharsets.UTF_8),
-                StandardOpenOption.CREATE, StandardOpenOption.APPEND);
-        }
-        recorded.add(rel);
-    }
-
     private static String digest(Path p) throws IOException {
         try {
             MessageDigest md = MessageDigest.getInstance("SHA-256");
@@ -69,20 +72,108 @@ public final class MigrationBackup {
         } catch (NoSuchAlgorithmException e) { throw new AssertionError(e); }
     }
 
+    private static String state(Path file) throws IOException {
+        if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) return ABSENT;
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw invalid();
+        return digest(file);
+    }
+
+    private Path prepare(Path file) throws IOException {
+        Path rel = relative(file);
+        if (changes.containsKey(rel)) throw invalid();
+        if (work == null) {
+            Path temp = ClientTweaksPaths.temp(root);
+            managed(temp);
+            work = Files.createTempDirectory(temp, "txn-");
+            Files.createDirectory(work.resolve("backup"));
+        }
+        return rel;
+    }
+
+    private void managed(Path path) throws IOException {
+        if (Files.isSymbolicLink(path.getParent()) || Files.isSymbolicLink(path)) throw invalid();
+        Files.createDirectories(path);
+        if (!path.toRealPath().startsWith(root.toRealPath())) throw invalid();
+    }
+
+    boolean reserved(Path file) { return changes.containsKey(root.relativize(file)); }
+
+    Path staged(Path file) throws IOException {
+        return work.resolve("next").resolve(relative(file));
+    }
+
     void write(Path file, byte[] bytes) throws IOException {
         write(file, new ByteArrayInputStream(bytes));
     }
 
     void write(Path file, InputStream in) throws IOException {
-        relative(file);
-        Files.createDirectories(file.getParent());
-        Path tmp = Files.createTempFile(file.getParent(), ".gtnh-", ".tmp");
-        try {
-            Files.copy(in, tmp, StandardCopyOption.REPLACE_EXISTING);
-            record(file, tmp);
-            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
-        } finally {
-            Files.deleteIfExists(tmp);
+        Path rel = prepare(file);
+        Path next = staged(file);
+        Files.createDirectories(next.getParent());
+        Files.copy(in, next);
+        record(rel, digest(next));
+    }
+
+    private void remove(Path file) throws IOException {
+        record(prepare(file), ABSENT);
+    }
+
+    private void record(Path rel, String after) throws IOException {
+        Path file = root.resolve(rel);
+        String before = ABSENT;
+        if (!Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) {
+            Path copy = work.resolve("backup/files").resolve(rel);
+            Files.createDirectories(copy.getParent());
+            Files.copy(file, copy);
+            before = digest(copy);
+        }
+        changes.put(rel, new Change(rel, before, after));
+    }
+
+    private void saveManifest(Path folder) throws IOException {
+        Map<String,Object> meta = new LinkedHashMap<>();
+        meta.put("formatVersion", 1);
+        meta.put("modVersion", BuildVersion.VALUE);
+        meta.put("operation", operation);
+        meta.put("createdAt", java.time.Instant.now().toString());
+        List<Object> rows = new ArrayList<>();
+        for (Change c : changes.values())
+            rows.add(Arrays.asList(c.rel.toString().replace('\\','/'), c.before, c.after));
+        meta.put("changes", rows);
+        Path manifest = folder.resolve(MANIFEST);
+        Files.write(manifest, MiniJson.toJson(meta, false).getBytes(StandardCharsets.UTF_8));
+        Files.write(folder.resolve("manifest.sha256"), digest(manifest).getBytes(StandardCharsets.US_ASCII));
+    }
+
+    void commit() throws IOException {
+        if (changes.isEmpty()) return;
+        Path folder = work.resolve("backup");
+        saveManifest(folder);
+        Path parent = ClientTweaksPaths.backups(root);
+        managed(parent);
+        String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"));
+        Path published = parent.resolve(stamp + "-" + work.getFileName().toString().substring(4) + "-v1");
+        Files.move(folder, published);
+        dir = published;
+        for (Change c : changes.values()) {
+            Path file = root.resolve(c.rel);
+            relative(file);
+            if (!state(file).equals(c.before))
+                throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.changed"));
+            if (ABSENT.equals(c.after)) Files.delete(file);
+            else {
+                Files.createDirectories(file.getParent());
+                Files.move(staged(file), file, StandardCopyOption.REPLACE_EXISTING);
+            }
+        }
+        Files.createFile(dir.resolve("complete"));
+    }
+
+    @Override public void close() throws IOException {
+        if (work == null) return;
+        try (Stream<Path> paths = Files.walk(work)) {
+            Iterator<Path> it = paths.sorted(Comparator.reverseOrder()).iterator();
+            while (it.hasNext()) Files.deleteIfExists(it.next());
         }
     }
 
@@ -92,16 +183,84 @@ public final class MigrationBackup {
             if (!Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)) continue;
             try (DirectoryStream<Path> ds = Files.newDirectoryStream(parent)) {
                 for (Path p : ds) if (Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)
-                    && p.getFileName().toString().matches("\\d{8}-\\d{6}(-\\d+-\\d+)?")) result.add(p);
+                    && p.getFileName().toString().matches("\\d{8}-\\d{6}(-\\d+-\\d+)?(-v1)?")) result.add(p);
             }
         }
         result.sort(Comparator.comparing(Path::getFileName).reversed());
         return result;
     }
 
+    public static boolean isLegacy(Path backup) {
+        return !backup.getFileName().toString().endsWith("-v1");
+    }
+
+    private List<Change> readChanges(Path backup) throws IOException {
+        Path manifest = backup.resolve(MANIFEST);
+        Path hash = backup.resolve("manifest.sha256");
+        if (!Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS)
+                || !Files.isRegularFile(hash, LinkOption.NOFOLLOW_LINKS) || Files.size(hash) != 44
+                || !digest(manifest).equals(new String(Files.readAllBytes(hash), StandardCharsets.US_ASCII))) throw invalid();
+        List<Change> result = new ArrayList<>();
+        Set<Path> seen = new HashSet<>();
+        try {
+            Map<String,Object> meta = MiniJson.asObject(MiniJson.parseMetadata(
+                new String(Files.readAllBytes(manifest), StandardCharsets.UTF_8)));
+            if (meta == null || !(meta.get("formatVersion") instanceof Number)
+                    || !"1".equals(meta.get("formatVersion").toString())) throw invalid();
+            List<Object> rows = MiniJson.asArray(meta.get("changes"));
+            if (rows == null || rows.isEmpty()) throw invalid();
+            for (Object row : rows) {
+                List<Object> fields = MiniJson.asArray(row);
+                if (fields == null || fields.size() != 3) throw invalid();
+                String path = MiniJson.asString(fields.get(0), "");
+                String before = MiniJson.asString(fields.get(1), "");
+                String after = MiniJson.asString(fields.get(2), "");
+                if (path.isEmpty() || !path.equals(DataSource.validateZipPath(path))
+                        || !before.matches("-|[A-Za-z0-9+/]{43}=") || !after.matches("-|[A-Za-z0-9+/]{43}=")) throw invalid();
+                Path rel = relative(root.resolve(path));
+                if (!seen.add(rel)) throw invalid();
+                if (!ABSENT.equals(before)) {
+                    Path copy = backup.resolve("files").resolve(rel);
+                    for (Path p = copy; !p.equals(backup); p = p.getParent())
+                        if (Files.isSymbolicLink(p)) throw invalid();
+                    if (!state(copy).equals(before)) throw invalid();
+                }
+                result.add(new Change(rel, before, after));
+            }
+        } catch (IllegalArgumentException e) { throw invalid(); }
+        return result;
+    }
+
     public static String restore(Path game, Path backup) throws IOException {
         if (!list(game).contains(backup)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.missing"));
-        MigrationBackup undo = new MigrationBackup(game);
+        try (MigrationBackup undo = new MigrationBackup(game, "restore")) {
+            if (isLegacy(backup)) return restoreLegacy(game, backup, undo);
+            int restored = 0, removed = 0, kept = 0;
+            for (Change c : undo.readChanges(backup)) {
+                Path file = undo.root.resolve(c.rel);
+                if (!state(file).equals(c.after) || (c.rel.startsWith("saves")
+                        && !c.rel.startsWith(Paths.get("saves/NEI/global")))) {
+                    kept++;
+                    continue;
+                }
+                if (ABSENT.equals(c.before)) {
+                    undo.remove(file);
+                    removed++;
+                } else {
+                    try (InputStream in = Files.newInputStream(backup.resolve("files").resolve(c.rel))) {
+                        undo.write(file, in);
+                    }
+                    restored++;
+                }
+                Change inverse = undo.changes.get(c.rel);
+                if (!inverse.before.equals(c.after) || !inverse.after.equals(c.before)) throw invalid();
+            }
+            undo.commit();
+            return L10n.tr("gtnhclienttweaks.migration.backup.restored", restored, removed, kept);
+        }
+    }
+
+    private static String restoreLegacy(Path game, Path backup, MigrationBackup undo) throws IOException {
         int restored = 0, removed = 0, kept = 0;
         Path journal = backup.resolve(JOURNAL);
         try (Stream<Path> files = Files.walk(backup)) {
@@ -131,12 +290,12 @@ public final class MigrationBackup {
                         continue;
                     }
                     if (!digest(path).equals(line.substring(0, sep))) { kept++; continue; }
-                    undo.record(path, null);
-                    Files.delete(path);
+                    undo.remove(path);
                     removed++;
                 }
             }
         }
+        undo.commit();
         return L10n.tr("gtnhclienttweaks.migration.backup.restored", restored, removed, kept);
     }
 }

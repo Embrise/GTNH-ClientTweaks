@@ -9,6 +9,7 @@ public final class ClientTweaksPaths {
     private ClientTweaksPaths() {}
 
     public static Path packages(Path game) { return game.resolve("clienttweaks/packages"); }
+    static Path temp(Path game) { return game.resolve("clienttweaks/temp"); }
     public static Path backups(Path game) { return game.resolve("clienttweaks/backups"); }
 
     // Discover 0.2.1 and earlier data in place. Never move or delete it.
