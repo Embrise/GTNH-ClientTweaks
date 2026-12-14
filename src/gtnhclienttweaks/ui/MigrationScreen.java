@@ -1,8 +1,6 @@
 package gtnhclienttweaks.ui;
 
-import gtnhclienttweaks.BuildVersion;
 import gtnhclienttweaks.L10n;
-import gtnhclienttweaks.update.UpdateVersion;
 import gtnhclienttweaks.migration.*;
 import gtnhclienttweaks.migration.MigrationItem.Category;
 import java.io.IOException;
@@ -69,11 +67,6 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     public MigrationScreen(GuiScreen parent) { this.parent = parent; }
-
-    private static String entryLabel(Path path, String label) {
-        return ClientTweaksPaths.warnLegacy(path, UpdateVersion.displayVersion(BuildVersion.VALUE))
-            ? L10n.tr("gtnhclienttweaks.migration.legacyNotice", label) : label;
-    }
 
     private Path gameDir() { return field_146297_k.field_71412_D.toPath().toAbsolutePath().normalize(); }
 
@@ -207,7 +200,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 hint = L10n.tr(task == Task.ZIP
                     ? "gtnhclienttweaks.migration.source.zipHint"
                     : "gtnhclienttweaks.migration.source.dirHint");
-                for (MigrationItem.DiscoveredSource s : sources) row(s.isZip ? entryLabel(s.path, s.displayName) : s.displayName, s.subtitle, () -> scan(s.path));
+                for (MigrationItem.DiscoveredSource s : sources) row(s.displayName, s.subtitle, () -> scan(s.path));
                 if (rows.isEmpty()) info(L10n.tr("gtnhclienttweaks.migration.source.noneTitle"),
                     L10n.tr(task == Task.ZIP
                         ? "gtnhclienttweaks.migration.source.noneZipDesc"
@@ -310,7 +303,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 for (Path p : backups) {
                     String title = MigrationBackup.interrupted(p)
                         ? L10n.tr("gtnhclienttweaks.migration.backup.pending", stamp(p)) : stamp(p);
-                    row(title, entryLabel(p, p.getFileName().toString()), () -> { backup = p; go(Page.RESTORE); });
+                    row(title, p.getFileName().toString(), () -> { backup = p; go(Page.RESTORE); });
                 }
                 if (rows.isEmpty()) info(L10n.tr("gtnhclienttweaks.migration.backups.emptyTitle"),
                     L10n.tr("gtnhclienttweaks.migration.backups.emptyDesc"));

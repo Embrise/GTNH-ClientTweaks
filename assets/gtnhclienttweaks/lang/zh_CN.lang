@@ -200,7 +200,6 @@ gtnhclienttweaks.migration.warning.tipDesc=如不确定可先取消，不影响�
 gtnhclienttweaks.migration.review.exportTitle=第 2 步：确认导出
 gtnhclienttweaks.migration.review.importTitle=第 3 步：确认导入
 gtnhclienttweaks.migration.review.exportHint=确认保存位置和导出内容
-gtnhclienttweaks.migration.legacyNotice=旧目录将在 0.4.0 停止支持 · %s
 gtnhclienttweaks.migration.review.importHint=导入前会自动备份当前文件，完成后请重启游戏
 gtnhclienttweaks.migration.review.fromToTitle=来源  ·  %s
 gtnhclienttweaks.migration.review.fromToDesc=目标  ·  %s

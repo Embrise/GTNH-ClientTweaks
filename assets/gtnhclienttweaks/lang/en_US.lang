@@ -200,7 +200,6 @@ gtnhclienttweaks.migration.warning.tipDesc=Cancel if unsure; your other selectio
 gtnhclienttweaks.migration.review.exportTitle=Step 2: Confirm Export
 gtnhclienttweaks.migration.review.importTitle=Step 3: Confirm Import
 gtnhclienttweaks.migration.review.exportHint=Review the save location and selected items
-gtnhclienttweaks.migration.legacyNotice=Legacy folder support ends in 0.4.0 · %s
 gtnhclienttweaks.migration.review.importHint=Backups are created automatically; restart game after import
 gtnhclienttweaks.migration.review.fromToTitle=Source  ·  %s
 gtnhclienttweaks.migration.review.fromToDesc=Target  ·  %s

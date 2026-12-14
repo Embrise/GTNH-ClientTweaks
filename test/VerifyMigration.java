@@ -319,9 +319,7 @@ public class VerifyMigration {
             List<MigrationItem.DiscoveredSource> packages = MigrationEngine.discoverSources(game);
             check(packages.size() == 4, "Discover current and sibling packs in both layouts");
             for (MigrationItem.DiscoveredSource pack : packages) {
-                check(pack.isZip && !ClientTweaksPaths.warnLegacy(pack.path, "0.2.2")
-                    && ClientTweaksPaths.warnLegacy(pack.path, "0.3.1") == pack.path.endsWith("old.zip"),
-                    "Only legacy packages warn during transition");
+                check(pack.isZip, "Discovered package entries must be ZIP sources");
             }
             Path legacy = game.resolve("gtnh-migration-backups/20250102-030405");
             put(legacy, "options.txt", "old");
@@ -332,9 +330,7 @@ public class VerifyMigration {
             List<Path> backups = MigrationBackup.list(game);
             check(backups.size() == 2 && backups.get(1).equals(legacy)
                 && backups.get(0).getParent().equals(game.resolve("clienttweaks/backups"))
-                && get(backups.get(0), "files/options.txt").equals("current")
-                && ClientTweaksPaths.warnLegacy(legacy, "0.3.0-beta1")
-                && !ClientTweaksPaths.warnLegacy(backups.get(0), "0.3.0"), "Mixed backups sorted by timestamp");
+                && get(backups.get(0), "files/options.txt").equals("current"), "Mixed backups sorted by timestamp");
         } finally {
             if (home == null) System.clearProperty("user.home"); else System.setProperty("user.home", home);
             deleteTree(tmp);

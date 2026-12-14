@@ -26,11 +26,4 @@ public final class ClientTweaksPaths {
     static List<Path> backupRoots(Path game) {
         return Arrays.asList(backups(game), legacyBackups(game));
     }
-
-    public static boolean warnLegacy(Path entry, String version) {
-        Path parent = entry.getParent();
-        if (parent == null || parent.getParent() == null || !version.startsWith("0.3.")) return false;
-        Path game = parent.getParent();
-        return parent.equals(legacyPackages(game)) || parent.equals(legacyBackups(game));
-    }
 }
