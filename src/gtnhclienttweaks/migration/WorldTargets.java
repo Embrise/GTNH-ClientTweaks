@@ -74,7 +74,8 @@ final class WorldTargets {
             needed = Math.addExact(needed, it.bytes);
         if (needed == 0) return;
         Path existing = destination;
-        while (!Files.exists(existing)) existing = existing.getParent();
+        while (existing != null && Files.notExists(existing)) existing = existing.getParent();
+        if (existing == null) throw DataSource.ZipDataSource.invalid();
         if (Files.getFileStore(existing).getUsableSpace() < needed)
             throw new IOException(L10n.tr("gtnhclienttweaks.migration.world.space"));
     }

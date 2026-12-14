@@ -39,13 +39,23 @@ public interface DataSource extends Closeable {
     }
 
     default void transfer(String path, java.io.OutputStream out, byte[] buffer) throws IOException {
-        long expected = size(path), count = 0;
+        transfer(path, out, buffer, null);
+    }
+
+    default void transfer(String path, java.io.OutputStream out, byte[] buffer,
+            MigrationItem.ProgressListener progress) throws IOException {
+        long expected = size(path), count = 0, next = 16L << 20;
         try (InputStream in = stream(path)) {
             int n;
             while ((n = in.read(buffer)) != -1) {
                 if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
                 if ((count += n) > expected) throw ZipDataSource.invalid();
                 out.write(buffer, 0, n);
+                if (progress != null && count >= next) {
+                    progress.onProgress(L10n.tr("gtnhclienttweaks.migration.world.bytes",
+                        count >> 20, expected >> 20, path.substring(path.lastIndexOf('/') + 1)));
+                    next = count + (16L << 20);
+                }
             }
         }
         if (count != expected) throw ZipDataSource.invalid();
@@ -233,11 +243,15 @@ public interface DataSource extends Closeable {
         }
 
         // ZipFile does not guarantee CRC checks. Finish verification before the first target write.
-        void verifyContents() throws IOException {
+        void verifyContents(MigrationItem.ProgressListener progress) throws IOException {
+            int count = 0;
             byte[] buf = new byte[65536];
             java.security.MessageDigest sha = UpdateVersion.sha256Digest();
             for (Map.Entry<String, ZipEntry> entry : entries.entrySet()) {
                 if (entry.getKey().equals(MigrationEngine.MANIFEST_ENTRY)) continue;
+                if (progress != null && count % 64 == 0)
+                    progress.onProgress(L10n.tr("gtnhclienttweaks.migration.world.check", count + 1, entries.size() - 1));
+                count++;
                 ZipEntry e = entry.getValue();
                 CRC32 crc = new CRC32();
                 long bytes = 0;
@@ -245,6 +259,7 @@ public interface DataSource extends Closeable {
                     int n;
                     while ((n = in.read(buf)) != -1) {
                         if ((bytes += n) > e.getSize()) throw invalid();
+                        if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
                         crc.update(buf, 0, n);
                         if (hashes != null) sha.update(buf, 0, n);
                     }

@@ -145,6 +145,7 @@ public final class MigrationItem {
     public long bytes;
     public long lastModified;
     public String importSummary;
+    public String importedWorld;
     public String worldId;
     public String serverLabel;
     public enum Companion { MAP, PROSPECTING, NODES }

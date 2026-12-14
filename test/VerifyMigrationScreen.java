@@ -203,17 +203,31 @@ public final class VerifyMigrationScreen {
             screen.func_73863_a(0, 0, 0);
             if (screen.field_146289_q.lines.values().stream().anyMatch(t -> t.contains("GTNH-ClientTweaks")))
                 throw new AssertionError("Repeated credit");
-            Object placeholder = ((List<?>) field("rows").get(screen)).get(2);
-            Field name = placeholder.getClass().getDeclaredField("name");
+            Object group = ((List<?>) field("rows").get(screen)).get(2);
+            Field name = group.getClass().getDeclaredField("name");
             name.setAccessible(true);
-            if (!L10n.tr("gtnhclienttweaks.migration.group.singleplayer").equals(name.get(placeholder)))
-                throw new AssertionError("Singleplayer placeholder");
-            click(screen, 2, false);
-            click(screen, 2, true);
-            if (!"SELECT".equals(field("page").get(screen).toString())
-                    || items.stream().anyMatch(i -> i.selected != i.recommended()))
-                throw new AssertionError("Disabled row changed selection or page");
-            click(screen, 1, true);
+            for (Object task : field("task").getType().getEnumConstants())
+                if ("INSTANCE".equals(task.toString())) field("task").set(screen, task);
+            String worlds = L10n.tr("gtnhclienttweaks.migration.group.singleplayer");
+            pick(screen, worlds, 0, true);
+            pick(screen, "Test World", 1, false);
+            MigrationItem world = items.stream().filter(i -> i.category == MigrationItem.Category.WORLD).findFirst().get();
+            if (!world.selected || !world.includes(MigrationItem.Companion.MAP)) throw new AssertionError("World toggle");
+            String map = L10n.tr("gtnhclienttweaks.migration.world.map");
+            pick(screen, map, 2, false);
+            if (world.includes(MigrationItem.Companion.MAP)) throw new AssertionError("Map exclusion");
+            pick(screen, map, 2, false);
+            press(screen, 3);
+            if (screen.field_146292_n.stream().anyMatch(b -> b.field_146127_k == 3 && b.field_146124_l))
+                throw new AssertionError("Must confirm closed source");
+            pick(screen, L10n.tr("gtnhclienttweaks.migration.world.closed"), 0, false);
+            if (screen.field_146292_n.stream().noneMatch(b -> b.field_146127_k == 3 && b.field_146124_l))
+                throw new AssertionError("Closed source confirmation");
+            press(screen, 0);
+            press(screen, 20);
+            if (world.selected) throw new AssertionError("World must be opt-in");
+            pick(screen, worlds, 0, true);
+            pick(screen, L10n.tr("gtnhclienttweaks.migration.group.multiplayer"), 0, true);
             pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.serversDat"), 1, true);
             if (!"SELECT".equals(field("page").get(screen).toString())) throw new AssertionError("Inline tree");
             int initial = field("offset").getInt(screen);
@@ -319,7 +333,7 @@ public final class VerifyMigrationScreen {
             List<?> history = (List<?>)field("rows").get(screen);
             if (!name.get(history.get(0)).equals(L10n.tr("gtnhclienttweaks.migration.backup.pending", "2026-01-01  01:01:02")))
                 throw new AssertionError("Missing interruption label");
-            Field description = placeholder.getClass().getDeclaredField("description");
+            Field description = group.getClass().getDeclaredField("description");
             description.setAccessible(true);
             for (int i = 0; i < 2; i++) {
                 click(screen, i, false);

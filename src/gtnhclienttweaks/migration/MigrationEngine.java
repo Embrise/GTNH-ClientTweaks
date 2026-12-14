@@ -268,7 +268,7 @@ public final class MigrationEngine {
         Path targetRoot = targetGameDir.toAbsolutePath().normalize();
         if (src instanceof DataSource.ZipDataSource) {
             notifyProgress(progress, L10n.tr("gtnhclienttweaks.migration.ds.checking"));
-            ((DataSource.ZipDataSource) src).verifyContents();
+            ((DataSource.ZipDataSource) src).verifyContents(progress);
         }
         MigrationPolicy.verify(src, items, targetRoot, currentPlayerUuid);
         WorldTargets.space(items, targetRoot);
@@ -316,6 +316,7 @@ public final class MigrationEngine {
                     if (targets == null) targets = new WorldTargets(targetRoot);
                     WorldTargets.Copy copy = targets.new Copy(item.world);
                     filesWritten += item.world.stage(src, backup, copy, progress);
+                    item.importedWorld = L10n.tr("gtnhclienttweaks.migration.world.added", copy.label, "saves/" + copy.folder);
                     break;
                 case VP_CLIENT: {
                     Path dstDir = targetRoot.resolve(item.sourceRelDir);
@@ -566,7 +567,7 @@ public final class MigrationEngine {
                     } else if (personal.contains(rel)) {
                         payload.write(PersonalSettings.filter(rel, src.readFile(rel), chosen));
                     } else {
-                        src.transfer(rel, payload, buffer);
+                        src.transfer(rel, payload, buffer, progress);
                     }
                     zos.closeEntry();
                     hashes.put(rel, UpdateVersion.toHex(payload.getMessageDigest().digest()));
@@ -578,7 +579,7 @@ public final class MigrationEngine {
                 zos.closeEntry();
             }
             try (DataSource.ZipDataSource validated = new DataSource.ZipDataSource(tmpZip)) {
-                validated.verifyContents();
+                validated.verifyContents(progress);
             }
             for (MigrationItem item : items) if (item.selected && item.world != null) item.world.verify(src);
             if (overwrite) Files.move(tmpZip, zipTarget, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);

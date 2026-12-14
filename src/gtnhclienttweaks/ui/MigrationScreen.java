@@ -33,7 +33,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private Row hovered;
     private long hoverStart;
     private MigrationItem detail;
-    private boolean dragging;
+    private boolean dragging, sourceClosed;
     private static final int CARD_HEIGHT = 38;
     private static final int PICK_WIDTH = 72;
     private GuiButton up, down;
@@ -269,6 +269,21 @@ public final class MigrationScreen extends SingleClickScreen {
                     info(L10n.tr("gtnhclienttweaks.migration.review.fromToTitle", sourceName),
                         L10n.tr("gtnhclienttweaks.migration.review.fromToDesc", instance));
                 }
+                if (needsClosedSource()) {
+                    row((sourceClosed ? "[✓] " : "[  ] ") + L10n.tr("gtnhclienttweaks.migration.world.closed"),
+                        L10n.tr("gtnhclienttweaks.migration.world.closeHint"),
+                        sourceClosed ? UiChrome.ACCENT_GREEN : UiChrome.ACCENT_GOLD,
+                        () -> { sourceClosed = !sourceClosed; refresh(); }, "", null);
+                }
+                for (MigrationItem it : records(items, Category.WORLD)) if (it.selected) {
+                    String summary = size(it.bytes);
+                    for (MigrationItem.Companion part : MigrationItem.Companion.values())
+                        if (it.includes(part)) summary += " · " + companionName(part);
+                    pathRows(worldName(it), summary);
+                }
+                if (!exporting() && count(records(items, Category.WORLD)) > 0)
+                    pathRows(L10n.tr("gtnhclienttweaks.migration.world.copyTitle"),
+                        L10n.tr("gtnhclienttweaks.migration.world.copyHint"));
                 for (MigrationItem item : items) if (item.selected && item.risk() != null) {
                     pathRows(L10n.tr("gtnhclienttweaks.migration.review.riskItem", name(item)), item.risk());
                 }
@@ -289,7 +304,7 @@ public final class MigrationScreen extends SingleClickScreen {
                             : "gtnhclienttweaks.migration.review.extraImport"));
                 }
                 for (MigrationItem item : items) if (item.selected && item.risk() == null
-                        && !online(item.category) && !item.category.extra()) {
+                        && item.category != Category.WORLD && !online(item.category) && !item.category.extra()) {
                     pathRows(name(item), exporting() ? item.detailSummary : policy(item));
                 }
                 next = L10n.tr(exporting()
@@ -364,6 +379,7 @@ public final class MigrationScreen extends SingleClickScreen {
             if (page == Page.REVIEW && exporting()) {
                 nextEnabled = !busy && (destination != null || (editPath && !input.trim().isEmpty()));
             }
+            if (page == Page.REVIEW && needsClosedSource() && !sourceClosed) nextEnabled = false;
             button(3, right - nextWidth, footerY, nextWidth, next, nextEnabled);
         }
     }
@@ -426,10 +442,61 @@ public final class MigrationScreen extends SingleClickScreen {
         return it.sourceKey;
     }
 
+    private static String companionName(MigrationItem.Companion part) {
+        switch (part) {
+            case MAP: return L10n.tr("gtnhclienttweaks.migration.world.map");
+            case NODES: return L10n.tr("gtnhclienttweaks.migration.world.nodes");
+            default: return L10n.tr("gtnhclienttweaks.migration.world.vp");
+        }
+    }
+
+    private static String worldName(MigrationItem it) {
+        return it.detailSummary.equals(it.sourceKey) ? it.sourceKey : it.detailSummary + " (" + it.sourceKey + ")";
+    }
+
+    private boolean needsClosedSource() {
+        return task == Task.INSTANCE && count(records(items, Category.WORLD)) > 0;
+    }
+
+    private void worlds() {
+        List<MigrationItem> worlds = records(items, Category.WORLD);
+        String title = L10n.tr("gtnhclienttweaks.migration.group.singleplayer");
+        if (worlds.isEmpty()) {
+            info(title, L10n.tr("gtnhclienttweaks.migration.world.empty"));
+            return;
+        }
+        if (!branch("worlds", title, L10n.tr("gtnhclienttweaks.migration.group.singleplayerDesc"),
+                worlds, 0, false)) return;
+        for (MigrationItem it : worlds) {
+            String desc = size(it.bytes);
+            if (it.lastModified > 0) desc += "  ·  " + formatFullDate(it.lastModified);
+            String label = (it.selected ? "[✓] " : "[  ] ") + worldName(it);
+            Row row = new Row(label, desc, it.selected ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY,
+                () -> { it.choose(!it.selected); refresh(); }, "", null);
+            row.depth = 1;
+            row.tooltip = it.sourceRelDir + "\n" + desc;
+            rows.add(row);
+            if (!it.selected) continue;
+            for (MigrationItem.Companion part : MigrationItem.Companion.values()) {
+                if (!it.available(part)) continue;
+                boolean on = it.includes(part);
+                Row child = new Row((on ? "[✓] " : "[  ] ") + companionName(part),
+                    L10n.tr(part == MigrationItem.Companion.NODES ? "gtnhclienttweaks.migration.world.checkNodes"
+                        : part == MigrationItem.Companion.PROSPECTING ? "gtnhclienttweaks.migration.world.accounts"
+                        : "gtnhclienttweaks.migration.world.linked"),
+                    on ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY,
+                    () -> { it.include(part, !on); refresh(); }, "", null);
+                child.depth = 2;
+                rows.add(child);
+            }
+        }
+    }
+
     private void selectionRows() {
         List<MigrationItem> personal = new ArrayList<>(), multiplayer = new ArrayList<>();
         List<MigrationItem> extras = new ArrayList<>(), warnings = new ArrayList<>();
         for (MigrationItem it : items) {
+            if (it.category == Category.WORLD) continue;
             if (it.risk() != null) {
                 warnings.add(it);
             } else if (it.category.personal() || it.category == Category.NEI_GLOBAL) {
@@ -450,9 +517,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 if (branch("online:" + cat.name(), cat.tag(), onlinePolicy(cat), list, 1, false)) leaves(list, 2);
             }
         }
-        row(L10n.tr("gtnhclienttweaks.migration.group.singleplayer"),
-            L10n.tr("gtnhclienttweaks.migration.group.singleplayerDesc"),
-            UiChrome.TEXT_MUTED, null, L10n.tr("gtnhclienttweaks.migration.btn.comingSoon"), null);
+        worlds();
         if (branch("extras", L10n.tr("gtnhclienttweaks.migration.group.extras"),
                 L10n.tr("gtnhclienttweaks.migration.group.extrasDesc"), extras, 0, false)) {
             for (Category cat : Category.values()) if (cat.extra()) {
@@ -534,6 +599,7 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private static String size(long bytes) {
+        if (bytes >= 1073741824L) return String.format(Locale.ROOT, "%.2f GB", bytes / 1073741824.0);
         if (bytes < 1024) return bytes + " B";
         if (bytes < 1048576) return (bytes + 1023) / 1024 + " KB";
         return String.format(Locale.ROOT, "%.1f MB", bytes / 1048576.0);
@@ -712,6 +778,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 } else {
                     resultDir = report.backupDir;
                     notes.add(report.toSummaryText());
+                    for (MigrationItem it : items) if (it.selected && it.importedWorld != null) notes.add(it.importedWorld);
                     notes.addAll(report.warnings);
                 }
                 go(Page.DONE);
@@ -735,6 +802,7 @@ public final class MigrationScreen extends SingleClickScreen {
             case 3:
                 if (page == Page.SELECT) {
                     savedOffset = offset;
+                    sourceClosed = false;
                     if (exporting() && destination == null && !editPath) {
                         destination = MigrationEngine.defaultExportPath(gameDir());
                         destinationFromDialog = false;

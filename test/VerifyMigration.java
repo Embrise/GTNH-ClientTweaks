@@ -34,6 +34,7 @@ public class VerifyMigration {
     }
 
     public static void main(String[] args) throws Exception {
+        if ("1".equals(System.getenv("CLIENTTWEAKS_LARGE_WORLD_TEST"))) testLargeWorld();
         testWorldScan();
         testWorldCopy();
         testCompanions();
@@ -77,6 +78,37 @@ public class VerifyMigration {
             Files.createDirectories(world.resolve("data"));
             Files.write(world.resolve("data/visualprospecting.dat"), NbtIo.writeCompressed(vp));
         }
+    }
+
+    private static void testLargeWorld() throws Exception {
+        Path tmp = Files.createTempDirectory("large-world");
+        try {
+            Path src = tmp.resolve("source"), dest = tmp.resolve("target"), zip = tmp.resolve("world.zip");
+            makeWorld(src, "Large", "");
+            String path = "saves/Large/DIM1/region/large.mca";
+            try (java.io.RandomAccessFile file = new java.io.RandomAccessFile(src.resolve(path).toFile(), "rw")) {
+                file.seek(1073741824L);
+                file.write(42);
+            }
+            try (DataSource data = DataSource.open(src)) {
+                List<MigrationItem> list = MigrationEngine.scanSource(data, src, "");
+                list.get(0).choose(true);
+                MigrationEngine.executeExport(src, list, zip, "large", null);
+            }
+            try (DataSource data = DataSource.open(zip)) {
+                List<MigrationItem> list = MigrationEngine.scanSource(data, dest, "");
+                list.get(0).choose(true);
+                int[] ticks = {0};
+                MigrationEngine.executeImport(data, list, dest, "", message -> ticks[0]++);
+                check(ticks[0] >= 64, "Progress while copying a large region");
+            }
+            try (java.io.RandomAccessFile file = new java.io.RandomAccessFile(dest.resolve(path).toFile(), "r")) {
+                check(file.length() == 1073741825L, "Large world length");
+                file.seek(1073741824L);
+                check(file.read() == 42, "Large world tail");
+            }
+            System.out.println("Large world ZIP round trip OK, heap limit " + Runtime.getRuntime().maxMemory());
+        } finally { deleteTree(tmp); }
     }
 
     private static void testWorldProtection() throws Exception {
@@ -915,6 +947,7 @@ public class VerifyMigration {
             put(old, bm, pages);
             put(old, "options.txt", "lang:zh_CN\n");
             put(old, "TCNodeTracker/old/nodes.json", "[{\"x\":1,\"y\":2,\"z\":3,\"dimID\":0}]");
+            makeWorld(old, "Home", "");
             put(old, "journeymap/data/sp/Home/waypoints/a.json", "{}");
             String waypoint = "journeymap/data/mp/Server/waypoints/a.json";
             put(old, waypoint, "{}");

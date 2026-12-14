@@ -12,6 +12,7 @@ import java.util.*;
 final class WorldSave {
     final String folder, root, label, id;
     final long played;
+    private final byte[] session;
     final Map<String, List<Long>> stamps = new LinkedHashMap<>();
     final Map<String, Companion> parts = new LinkedHashMap<>();
     final EnumSet<Companion> selected = EnumSet.of(Companion.MAP, Companion.PROSPECTING);
@@ -40,7 +41,7 @@ final class WorldSave {
         for (String path : src.completeTree(root)) {
             stamps.put(path, Arrays.asList(src.size(path), src.lastModified(path)));
         }
-        session = session(src);
+        session = readSession(src);
         String level = root + "/level.dat";
         if (!stamps.containsKey(level)) throw DataSource.ZipDataSource.invalid();
         NbtIo.Compound data = metadata(src, level).getCompound("Data");
@@ -66,9 +67,7 @@ final class WorldSave {
         }
     }
 
-    private byte[] session;
-
-    private byte[] session(DataSource src) throws IOException {
+    private byte[] readSession(DataSource src) throws IOException {
         String path = root + "/session.lock";
         if (!(src instanceof DataSource.DirDataSource) || !src.exists(path)) return null;
         Path file = ((DataSource.DirDataSource) src).root.resolve(path);
@@ -84,7 +83,8 @@ final class WorldSave {
 
     void verify(DataSource src) throws IOException {
         WorldSave now = new WorldSave(src, folder);
-        if (!Arrays.equals(session, now.session) || !now.stamps.equals(stamps) || !now.id.equals(id) || !now.label.equals(label) || now.played != played)
+        if (!Arrays.equals(session, now.session) || !now.stamps.equals(stamps)
+                || !now.id.equals(id) || !now.label.equals(label) || now.played != played)
             throw new IOException(L10n.tr("gtnhclienttweaks.migration.world.changed", folder));
     }
 
@@ -123,7 +123,7 @@ final class WorldSave {
                 if (!target.startsWith(dest)) throw DataSource.ZipDataSource.invalid();
                 Files.createDirectories(target.getParent());
                 try (OutputStream out = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW)) {
-                    src.transfer(file, out, buffer);
+                    src.transfer(file, out, buffer, progress);
                 }
                 long modified = src.lastModified(file);
                 if (modified > 0) Files.setLastModifiedTime(target, FileTime.fromMillis(modified));
