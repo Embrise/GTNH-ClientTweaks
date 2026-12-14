@@ -1,0 +1,19 @@
+# AGENTS.md
+
+在本仓库工作的所有 AI 编程助手必须遵守以下协作约定（完整规则见 [CONTRIBUTING.md](CONTRIBUTING.md)）：
+
+1. **开始前先检查工作区**：修改文件前运行 `git status --short` 与 `git log -n 5 --oneline`，确认是否有并发/未提交改动，避免互相覆盖。
+2. **改完必须验证**：凡涉及 `src/`、`assets/`、`test/`、`template/`、`preview.html`、`mcmod.info` 或 `build.py` 的改动，提交前必须运行 `python build.py` 并确认全部测试通过。
+3. **及时、规范地提交**：
+   - 每完成一个明确迭代（`devN`）、功能修复或文档整理且验证通过后，**立即提交**（按需推送到 `origin/main`），不要留存已完成改动在工作区。
+   - 使用 **Conventional Commits** 格式：`<type>(<scope>): <简明描述>`（如 `feat(migration): ...`、`fix(ui): ...`、`docs: ...`）。
+   - **禁止**在提交标题前写版本号（如禁止 `0.2.0-dev7：...`）。
+   - 代码改动与独立文档整理尽量分拆提交。
+4. **版本号管理**：
+   - 开发迭代递增 [`mcmod.info`](mcmod.info) 的 `-devN`；纯文档/规范修改不递增 `devN`。
+   - 开发版不写 [`CHANGELOG.md`](CHANGELOG.md)、不打 Tag、不发 GitHub Release、不提交 `docs/update.json`。
+5. **编码与设计底线**：
+   - 所有文本文件保持 **UTF-8（无 BOM）+ LF（`\n`）**。
+   - 配置版本与兼容迁移集中维护在 [`ConfigStore`](src/gtnhclienttweaks/config/ConfigStore.java)，业务类不留旧键逻辑。
+   - 数据迁移产物必须保持 100% 模组原生文件，卸载本模组后游戏与所有迁移数据仍可正常使用。
+   - **不要**自动同步构建产物到用户的 PrismLauncher 实例目录，仅在用户明确要求安装到指定实例时操作，并注意检查游戏是否关闭与唯一 JAR 校验。

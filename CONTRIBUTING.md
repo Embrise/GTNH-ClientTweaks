@@ -1,0 +1,175 @@
+# 开发与贡献规范
+
+本文档记录 `GTNH-ClientTweaks` 项目的 Git 提交规范、版本号与发布流程、配置与迁移维护约定，以及本地构建与验证标准。
+
+## 1. Git 提交与协作规范
+
+### 1.1 及时提交原则
+
+- 每完成一个明确的功能迭代（`devN`）、问题修复、重构或文档整理，并在验证通过后**立即提交**（按需推送到远程），不要把已完成的改动长期遗留在工作区。
+- 多人或多助手协作前，先检查仓库状态，避免在同一工作区互相覆盖改动：
+
+```bash
+git status --short
+git log -n 5 --oneline
+```
+
+### 1.2 提交信息格式（Conventional Commits）
+
+所有新提交统一遵循 Conventional Commits 格式：
+
+```text
+<type>(<scope>): <简明中文或英文描述>
+```
+
+`<scope>` 可选，涉及单个明确模块时建议填写。
+
+| type | 适用场景 |
+|---|---|
+| `feat` | 新增功能或扩展面向玩家的能力 |
+| `fix` | 修复 Bug、崩溃、兼容性或界面显示问题 |
+| `refactor` | 不改变外部行为的代码整理与重构 |
+| `docs` | 文档、规范、`README.md`、`CHANGELOG.md` 等改动 |
+| `test` | 新增或修正 `test/` 验证用例 |
+| `build` | `build.py`、编译脚本或依赖范围配置调整 |
+| `chore` | 版本号递增、杂项维护等工程事务 |
+| `style` | 格式、行尾符、排版调整（无语义变更） |
+
+常用 `scope`：`scale`、`station`、`migration`、`update`、`ui`、`config`、`codec`、`build`、`docs`。
+
+**格式规定**：
+- **禁止在提交标题前加版本号**（版本号由 `mcmod.info` 管理，正式版本由 `vX.Y.Z` Tag 标记）。
+- 标题应简洁明确（建议不超过 50 个汉字或 72 个字符），说明改动目的与核心内容；需要补充原因或影响范围时可在空一行后写正文。
+- 功能开发、重要修复与独立的文档规范整理尽量分拆为独立提交，便于审查与回溯。
+
+**示例**：
+
+```text
+# 推荐
+feat(migration,ui): 适配 GTNH 2.9.3 并按风险分级重构迁移策略
+fix(station): 修复 3.5x 下 81 格容器末行单格排版问题
+docs: 新增开发与提交规范并整理 README
+
+# 不规范（禁止）
+0.2.0-dev7：改了迁移界面和 README
+update code
+```
+
+### 1.3 仓库卫生
+
+- 统一使用 **UTF-8（无 BOM）** 编码与 **LF（`\n`）** 行尾符（遵循 [`.gitattributes`](.gitattributes)）。
+- 严禁提交 [`.gitignore`](.gitignore) 中的本地配置、构建产物、依赖缓存、玩家存档/服务器列表或密钥文件（如 `build/`、`deps/`、`build.local.json`、`servers.dat` 等）。
+- 提交任何代码、资源、配置或 `build.py` 改动前，必须先跑通 `python build.py` 全部测试。
+
+---
+
+## 2. 版本号与发布规范
+
+版本号统一由 [`mcmod.info`](mcmod.info) 的 `version` 字段维护，[`build.py`](build.py) 会自动将其注入 `BuildVersion`、JAR `MANIFEST.MF` 与产出文件名。
+
+### 2.1 开发阶段（`X.Y.Z-devN`）
+
+- 每次有实际功能、修复、资源或构建行为变更的迭代递增一次 `N`（例如 `0.2.0-dev6` → `0.2.0-dev7`）。
+- 同一轮未交付的修复重编沿用当前 `devN`；纯文档或注释/规范修改**无需**递增 `devN`。
+- 开发阶段构建：
+  - `README.md` 顶部保持显示最新**正式版**号；
+  - 不向 [`CHANGELOG.md`](CHANGELOG.md) 添加条目；
+  - 不创建 Git Tag，不发布 GitHub Release；
+  - 不写出或提交 `docs/update.json`（仅在正式版构建时生成）。
+
+### 2.2 正式发布（`X.Y.Z`）
+
+准备发布正式版时按以下清单执行：
+
+1. 将 [`mcmod.info`](mcmod.info) 的 `version` 移除 `-devN` 后缀（例如 `0.2.0-dev7` → `0.2.0`）。
+2. 更新 [`README.md`](README.md) 顶部与对应说明中的最新正式版号及功能状态。
+3. 对照上一个正式版，按 **新增 / 优化 / 修复** 汇总本轮最终生效的变化，写入 [`CHANGELOG.md`](CHANGELOG.md) 顶部 `## X.Y.Z — YYYY-MM-DD`。
+4. 运行 `python build.py`，确认全部编译与测试通过，`build.py` 会同步更新 `docs/index.html` 与正式版 `docs/update.json`。
+5. 按 Conventional Commits 规范提交发布改动（例如 `chore(release): 发布 0.2.0`），为同一提交创建 `vX.Y.Z` 标签并推送到远程：
+
+```bash
+git tag vX.Y.Z
+git push origin main --tags
+```
+
+6. 基于对应 Tag 与 `build/GTNH-ClientTweaks-X.Y.Z.jar` 发布 GitHub Release。
+
+### 2.3 下一轮开发
+
+- 新一轮开发从 `dev1` 起步；仅做问题修复或兼容小更新时提升补丁号，包含较大功能或不兼容改动时提升次版本号。
+- 若开发途中调整目标版本号，可延续当前 `devN` 序列（例如 `0.1.0-dev1 → 0.1.0-dev2 → 0.1.0`，随后 `0.1.1-dev1 → 0.2.0-dev2 → 0.2.0`）。
+
+---
+
+## 3. 整合包适配、配置与迁移维护规范
+
+### 3.1 模组版本与整合包版本解耦
+
+- `X.Y.Z` 仅代表本模组自身版本，不将 GTNH 整合包版本号拼入模组号。
+- 目标 GTNH 范围与依赖模组兼容区间统一在 [`README.md`](README.md)、[`mcmod.info`](mcmod.info)、[`build.py`](build.py)（`gtnhRange` / `requiredMods`）和 [`CHANGELOG.md`](CHANGELOG.md) 中同步声明。
+- 仅向后兼容新小版本 GTNH 适配时提升补丁号；新增较大功能或放弃旧版本兼容时提升次版本号。
+
+### 3.2 配置集中迁移（`ConfigStore`）
+
+`config/GTNH-ClientTweaks.properties` 的版本判定、结构迁移、容错和原子写盘统一由 [`ConfigStore`](src/gtnhclienttweaks/config/ConfigStore.java) 负责：
+
+- `Layout`、`Scale` 等业务类只读写当前版本键，禁止在业务代码中散落旧键兼容逻辑。
+- 新增配置键时提供合理默认值，并在启动加载时自动补齐写盘。
+- 配置键改名或语义拆分时递增 `ConfigStore.CURRENT_VERSION`，在 `ConfigStore` 中新增对应迁移分支并清理废弃旧键。
+- 单个键解析失败仅回退该键默认值，不能破坏其余配置；遇到高于当前版本的 `configVersion` 时只读使用、禁止覆盖或降级磁盘文件。
+- 旧版本迁移分支通常保留 **1–2 个次版本**以覆盖跨版本直升；超过窗口期后整段删除旧迁移代码及对应兼容测试，并在 [`CHANGELOG.md`](CHANGELOG.md) 中注明。
+
+### 3.3 数据迁移设计底线
+
+- **零运行时绑定**：所有迁移、合并、备份恢复输出的目录与文件必须 100% 符合原模组原生格式，玩家在完成迁移后即便卸载 `GTNH-ClientTweaks`，地图、矿脉、书签、设置等仍可正常加载使用。
+- **不破坏现有数据**：默认只勾选安全项目；高风险或冲突项需明确提示并要求人工逐项确认；合并不得破坏未选定项，不得强制拼接不同世界的数据。
+
+---
+
+## 4. 构建、测试与本地实例安装规范
+
+### 4.1 代码目录结构
+
+```text
+src/gtnhclienttweaks/
+├── ClientTweaks.java, Plugin.java   # Forge @Mod 入口与 FML CorePlugin
+├── config/                          # ConfigStore：配置版本管理、迁移、容错与原子写盘
+├── codec/                           # NbtIo、MiniJson：无第三方依赖 NBT 与 JSON 编解码
+├── scale/                           # Scale、GuiPixels、ScalePatch、RenderPatch、ClipPatch
+├── station/                         # Layout、Panel、StationPatch
+├── migration/                       # MigrationItem、MigrationPolicy、DataSource、DataMergers、MigrationEngine、PersonalSettings、ExtraFiles、MigrationBackup
+├── update/                          # UpdateApplier、UpdateVersion、UpdateManifest、UpdateManager
+└── ui/                              # DesktopActions、MenuHook、SettingsFactory 及各配置/工具界面
+```
+
+编译桩位于 [`test/stubs/`](test/stubs/)，验证套件位于 [`test/`](test/)，交互式布局预览源码位于 [`template/`](template/) 与 [`preview.html`](preview.html)。
+
+### 4.2 构建依赖与命令
+
+准备 Python 3.9+ 与 JDK 17+，确保命令行可执行 `python`、`java` 与 `javac`。将 [`build.example.json`](build.example.json) 复制为本地忽略文件 `build.local.json` 并配置路径（同名环境变量优先，Windows 路径可使用正斜杠）：
+
+| 配置项 | 所需文件或目录 |
+|---|---|
+| `GTNH_SERVER` | GTNH 服务端根目录，包含 Forge universal JAR 与 `libraries` 下的 LaunchWrapper 1.12 |
+| `GTNH_ASM` | 包含 ASM 9.9.1 各模块 JAR 的目录（如启动器的 `libraries/org/ow2/asm`，会递归搜索） |
+| `GTNH_SRG_DIR` | RetroFuturaGradle 缓存目录，包含 `srg_merged_minecraft.jar` 与 `recompiled_minecraft-1.7.10.jar` |
+| `GTNH_PACK` | 目标 GTNH Java 17–26 客户端 ZIP 文件，或包含 `mods/` 的实例目录 |
+
+运行构建与全部校验：
+
+```bash
+python build.py
+```
+
+构建脚本会编译核心模组与补丁，并依次执行 `VerifyScale`、`VerifyStation`、`VerifyMigration`、`VerifyUpdater` 与 `VerifyPlugin` 测试，全部通过后生成：
+- `build/GTNH-ClientTweaks-<版本号>.jar`
+- `build/GTNH-ClientTweaks-<版本号>-update.json`
+- `build/GTNH-ClientTweaks-<版本号>-preview.html`
+- [`docs/index.html`](docs/index.html)（随源码提交，由 GitHub Pages 发布）
+- [`docs/update.json`](docs/update.json)（仅正式版生成）
+
+### 4.3 实机验收与本地实例安装策略
+
+- **缩放与渲染实机验收**：涉及缩放或布局渲染修改时，应在游戏中切换 `3×`、`3.5×`、`4×` 及窗口分辨率，实际核对世界加载画面、箱子标题栏、槽位格线、NEI/ModularUI 裁剪区与 Angelica HUD。
+- **不自动同步本地游戏实例**：每次构建或提交完成后，**不要**自动把 `build/` 产物复制到用户的 PrismLauncher / MultiMC 实例目录，仅在用户明确指定安装目标实例时执行替换。
+- **替换实例前检查**：确保目标游戏实例已完全关闭（避免 Windows 文件锁占用旧 JAR），移除旧版本后放入新版，确认 `mods/` 下仅保留一个 `GTNH-ClientTweaks-*.jar` 并核对 SHA-256 校验值。
