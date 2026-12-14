@@ -9,6 +9,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
+import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -17,6 +18,9 @@ import java.security.MessageDigest;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -32,6 +36,8 @@ public class VerifyUpdater {
         testCrashRecoveryAndCleanup();
         testApplyNowAndRollback();
         testSubprocessApplier();
+        testConcurrentAsyncGuards();
+        testJarPathFromUrl();
         System.out.println("VerifyUpdater: all tests passed");
     }
 
@@ -281,6 +287,127 @@ public class VerifyUpdater {
         } finally {
             deleteTree(tmp);
         }
+    }
+
+    private static void testConcurrentAsyncGuards() throws Exception {
+        Path tmp = Files.createTempDirectory("gtnh-upd-concurrent");
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        final CountDownLatch checkEntered = new CountDownLatch(1);
+        final CountDownLatch releaseCheck = new CountDownLatch(1);
+        final CountDownLatch dlEntered = new CountDownLatch(1);
+        final CountDownLatch releaseDl = new CountDownLatch(1);
+        try {
+            final int port = server.getAddress().getPort();
+            final byte[] newJarBytes = buildDummyModJar("gtnhclienttweaks", "0.2.0");
+            final String newSha = sha256(newJarBytes);
+            final AtomicInteger checkHits = new AtomicInteger();
+            final AtomicInteger dlHits = new AtomicInteger();
+
+            final String manifestJson = "{"
+                + "\"version\":\"0.2.0\","
+                + "\"releaseUrl\":\"http://127.0.0.1:" + port + "/release\","
+                + "\"downloadUrl\":\"http://127.0.0.1:" + port + "/slow.jar\","
+                + "\"fileName\":\"GTNH-ClientTweaks-0.2.0.jar\","
+                + "\"sha256\":\"" + newSha + "\","
+                + "\"size\":" + newJarBytes.length
+                + "}";
+
+            server.createContext("/slow.json", exchange -> {
+                checkHits.incrementAndGet();
+                checkEntered.countDown();
+                try {
+                    releaseCheck.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                byte[] body = manifestJson.getBytes(StandardCharsets.UTF_8);
+                exchange.sendResponseHeaders(200, body.length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(body);
+                }
+            });
+            server.createContext("/slow.jar", exchange -> {
+                dlHits.incrementAndGet();
+                dlEntered.countDown();
+                try {
+                    releaseDl.await(5, TimeUnit.SECONDS);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                exchange.sendResponseHeaders(200, newJarBytes.length);
+                try (OutputStream os = exchange.getResponseBody()) {
+                    os.write(newJarBytes);
+                }
+            });
+            server.start();
+
+            Path modsDir = tmp.resolve("mods");
+            Files.createDirectories(modsDir);
+            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-0.2.0-dev3.jar");
+            Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "0.2.0-dev3"));
+
+            UpdateManager.initializeOnStartup(modsDir, oldJar, "0.2.0-dev3", null);
+            String url = "http://127.0.0.1:" + port + "/slow.json";
+            UpdateManager.checkAsync(url, true);
+            UpdateManager.checkAsync(url, true);
+            check(UpdateManager.getState() == UpdateManager.State.CHECKING, "State must transition to CHECKING immediately");
+            check(checkEntered.await(5, TimeUnit.SECONDS), "Checker thread did not hit server");
+            releaseCheck.countDown();
+            waitForState(UpdateManager.State.UPDATE_AVAILABLE, 5000L);
+            check(checkHits.get() == 1, "Concurrent checkAsync calls must trigger only 1 request, got " + checkHits.get());
+
+            UpdateManager.downloadAsync();
+            UpdateManager.downloadAsync();
+            check(UpdateManager.getState() == UpdateManager.State.DOWNLOADING, "State must transition to DOWNLOADING immediately");
+            check(dlEntered.await(5, TimeUnit.SECONDS), "Downloader thread did not hit server");
+            releaseDl.countDown();
+            waitForState(UpdateManager.State.READY_TO_APPLY, 5000L);
+            check(dlHits.get() == 1, "Concurrent downloadAsync calls must trigger only 1 request, got " + dlHits.get());
+            check(Files.isRegularFile(modsDir.resolve("GTNH-ClientTweaks-0.2.0.jar.pending")), "Pending jar missing after async download");
+        } finally {
+            releaseCheck.countDown();
+            releaseDl.countDown();
+            server.stop(0);
+            deleteTree(tmp);
+        }
+    }
+
+    private static void testJarPathFromUrl() throws Exception {
+        Path tmp = Files.createTempDirectory("gtnh jar+path");
+        try {
+            Path jar = tmp.resolve("GTNH-ClientTweaks-0.2.0.jar").toAbsolutePath().normalize();
+            Files.write(jar, buildDummyModJar("gtnhclienttweaks", "0.2.0"));
+
+            URL encodedFileUrl = jar.toUri().toURL();
+            check(jar.equals(UpdateManager.jarPathFromUrl(encodedFileUrl)), "Encoded file URL must resolve");
+
+            String slashPath = jar.toString().replace('\\', '/');
+            if (!slashPath.startsWith("/")) slashPath = "/" + slashPath;
+            URL unencodedFileUrl = new URL("file", "", slashPath);
+            check(jar.equals(UpdateManager.jarPathFromUrl(unencodedFileUrl)), "Unencoded file URL with space and + must resolve");
+
+            URL encodedJarUrl = new URL("jar:" + encodedFileUrl.toExternalForm() + "!/gtnhclienttweaks/Plugin.class");
+            check(jar.equals(UpdateManager.jarPathFromUrl(encodedJarUrl)), "Encoded jar:file URL must resolve");
+
+            URL unencodedJarUrl = new URL("jar:" + unencodedFileUrl.toExternalForm() + "!/gtnhclienttweaks/Plugin.class");
+            check(jar.equals(UpdateManager.jarPathFromUrl(unencodedJarUrl)), "Unencoded jar:file URL must resolve");
+
+            Path txt = tmp.resolve("notes.txt");
+            Files.write(txt, new byte[]{1});
+            check(UpdateManager.jarPathFromUrl(txt.toUri().toURL()) == null, "Non-jar file URL must return null");
+            check(UpdateManager.jarPathFromUrl(tmp.resolve("missing.jar").toUri().toURL()) == null, "Missing jar URL must return null");
+        } finally {
+            deleteTree(tmp);
+        }
+    }
+
+    private static void waitForState(UpdateManager.State target, long timeoutMs) throws InterruptedException {
+        long deadline = System.currentTimeMillis() + timeoutMs;
+        while (System.currentTimeMillis() < deadline) {
+            if (UpdateManager.getState() == target) return;
+            Thread.sleep(10L);
+        }
+        throw new AssertionError("Timed out waiting for state " + target + ", current=" + UpdateManager.getState() + " detail=" + UpdateManager.getStatusDetail());
     }
 
     private static HttpHandler sendBytesHandler(final int code, final byte[] bytes) {

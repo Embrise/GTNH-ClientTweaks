@@ -6,6 +6,7 @@ import gtnhclienttweaks.BuildVersion;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.Plugin;
 import gtnhclienttweaks.config.ConfigStore;
+import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -14,6 +15,7 @@ import java.io.Writer;
 import java.lang.management.ManagementFactory;
 import java.net.HttpURLConnection;
 import java.net.URI;
+import java.net.URISyntaxException;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
@@ -55,6 +57,7 @@ public final class UpdateManager {
     }
 
     private static final AtomicBoolean applierLaunched = new AtomicBoolean(false);
+    private static final Object WORK_LOCK = new Object();
     private static volatile boolean shutdownHookRegistered = false;
 
     private static volatile State state = State.IDLE;
@@ -202,11 +205,24 @@ public final class UpdateManager {
     }
 
     public static void checkAsync(final boolean manual) {
-        if (state == State.DOWNLOADING || state == State.READY_TO_APPLY) return;
-        if (!manual && state == State.CHECKING) return;
-        Thread t = new Thread(() -> checkSync(MANIFEST_URL, currentVersion, installedModsSnapshot, manual), "GTNH-Update-Checker");
+        checkAsync(MANIFEST_URL, manual);
+    }
+
+    public static void checkAsync(final String manifestUrl, final boolean manual) {
+        synchronized (WORK_LOCK) {
+            if (state == State.CHECKING || state == State.DOWNLOADING || state == State.READY_TO_APPLY) return;
+            state = State.CHECKING;
+            statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.checking");
+            incompatibilityReason = "";
+        }
+        Thread t = new Thread(() -> runCheck(manifestUrl, currentVersion, installedModsSnapshot, manual), "GTNH-Update-Checker");
         t.setDaemon(true);
-        t.start();
+        try {
+            t.start();
+        } catch (Throwable err) {
+            state = State.ERROR;
+            throw err;
+        }
     }
 
     public static void checkSync(
@@ -215,12 +231,21 @@ public final class UpdateManager {
         Map<String, String> installedMods,
         boolean manual
     ) {
-        if (state == State.DOWNLOADING || state == State.READY_TO_APPLY) return;
-        if (!manual && state == State.CHECKING) return;
-        state = State.CHECKING;
-        statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.checking");
-        incompatibilityReason = "";
+        synchronized (WORK_LOCK) {
+            if (state == State.CHECKING || state == State.DOWNLOADING || state == State.READY_TO_APPLY) return;
+            state = State.CHECKING;
+            statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.checking");
+            incompatibilityReason = "";
+        }
+        runCheck(manifestUrl, curVer, installedMods, manual);
+    }
 
+    private static void runCheck(
+        String manifestUrl,
+        String curVer,
+        Map<String, String> installedMods,
+        boolean manual
+    ) {
         try {
             HttpResult res = fetchUrl(manifestUrl, 5000, 10000, 2 * 1024 * 1024L);
             if (res.code == 404) {
@@ -257,11 +282,18 @@ public final class UpdateManager {
     }
 
     public static void downloadAsync() {
-        final UpdateManifest m = latestManifest;
-        if (m == null || state != State.UPDATE_AVAILABLE) return;
+        final UpdateManifest m;
+        synchronized (WORK_LOCK) {
+            m = latestManifest;
+            if (m == null || state != State.UPDATE_AVAILABLE) return;
+            state = State.DOWNLOADING;
+            downloadedBytes = 0L;
+            totalBytes = Math.max(0L, m.size);
+            statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.downloading", m.version);
+        }
         Thread t = new Thread(() -> {
             try {
-                downloadSync(m, activeModsDir, activeRunningJar);
+                runDownload(m, activeModsDir, activeRunningJar);
             } catch (Exception e) {
                 state = State.ERROR;
                 String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
@@ -269,10 +301,26 @@ public final class UpdateManager {
             }
         }, "GTNH-Update-Downloader");
         t.setDaemon(true);
-        t.start();
+        try {
+            t.start();
+        } catch (Throwable err) {
+            state = State.ERROR;
+            throw err;
+        }
     }
 
     public static void downloadSync(UpdateManifest m, Path modsDir, Path runningJar) throws IOException {
+        if (m == null) throw new IllegalArgumentException(L10n.tr("gtnhclienttweaks.update.mgr.noManifestDownload"));
+        synchronized (WORK_LOCK) {
+            state = State.DOWNLOADING;
+            downloadedBytes = 0L;
+            totalBytes = Math.max(0L, m.size);
+            statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.downloading", m.version);
+        }
+        runDownload(m, modsDir, runningJar);
+    }
+
+    private static void runDownload(UpdateManifest m, Path modsDir, Path runningJar) throws IOException {
         if (m == null) throw new IllegalArgumentException(L10n.tr("gtnhclienttweaks.update.mgr.noManifestDownload"));
         if (modsDir == null) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.noModsDir"));
         if (!UpdateVersion.isSafeJarName(m.fileName)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.invalidFileName", m.fileName));
@@ -282,11 +330,6 @@ public final class UpdateManager {
         Files.createDirectories(modsDir);
         Path tmp = modsDir.resolve(TMP_NAME);
         Files.deleteIfExists(tmp);
-
-        state = State.DOWNLOADING;
-        downloadedBytes = 0L;
-        totalBytes = Math.max(0L, m.size);
-        statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.downloading", m.version);
 
         boolean success = false;
         try {
@@ -343,6 +386,9 @@ public final class UpdateManager {
         } finally {
             if (!success) {
                 try { Files.deleteIfExists(tmp); } catch (IOException ignored) {}
+                if (state == State.DOWNLOADING) {
+                    state = State.ERROR;
+                }
             }
         }
     }
@@ -412,22 +458,51 @@ public final class UpdateManager {
 
     static Path locateRunningJar() {
         try {
-            URL url = Plugin.class.getProtectionDomain().getCodeSource().getLocation();
-            if (url == null) return null;
+            ModContainer mc = Loader.instance().getIndexedModList().get("gtnhclienttweaks");
+            if (mc != null && mc.getSource() != null) {
+                Path p = mc.getSource().toPath().toAbsolutePath().normalize();
+                if (isExistingJar(p)) return p;
+            }
+        } catch (Throwable ignored) {
+        }
+        try {
+            Path p = jarPathFromUrl(Plugin.class.getProtectionDomain().getCodeSource().getLocation());
+            if (p != null) return p;
+        } catch (Throwable ignored) {
+        }
+        try {
+            return jarPathFromUrl(UpdateManager.class.getProtectionDomain().getCodeSource().getLocation());
+        } catch (Throwable ignored) {
+        }
+        return null;
+    }
+
+    public static Path jarPathFromUrl(URL url) {
+        if (url == null) return null;
+        try {
             String s = url.toString();
             if (s.startsWith("jar:file:")) {
                 int bang = s.indexOf("!/");
                 s = bang > 0 ? s.substring(4, bang) : s.substring(4);
             }
-            if (s.startsWith("file:")) {
-                Path p = Paths.get(new URI(s)).toAbsolutePath().normalize();
-                if (Files.isRegularFile(p) && p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar")) {
-                    return p;
-                }
+            if (!s.startsWith("file:")) return null;
+            Path p;
+            try {
+                p = Paths.get(new URI(s));
+            } catch (URISyntaxException e) {
+                p = new File(new URL(s).getPath()).toPath();
             }
+            p = p.toAbsolutePath().normalize();
+            return isExistingJar(p) ? p : null;
         } catch (Exception ignored) {
+            return null;
         }
-        return null;
+    }
+
+    private static boolean isExistingJar(Path p) {
+        return p != null
+            && Files.isRegularFile(p)
+            && p.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".jar");
     }
 
     private static Map<String, String> loadInstalledModVersions() {

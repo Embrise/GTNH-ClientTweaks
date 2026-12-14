@@ -193,7 +193,7 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
     for token, payload in (("@DATA@", layouts), ("@POOL@", pool), ("@METRICS@", metrics)):
         html = html.replace(token, json.dumps(payload, separators=(",", ":")))
     preview = out.with_name(out.stem + "-preview.html")
-    (work / preview.name).write_text(html, encoding="utf-8")
+    (work / preview.name).write_bytes(html.replace("\r\n", "\n").encode("utf-8"))
     (work / preview.name).replace(preview)
     (root / "docs/index.html").write_bytes(preview.read_bytes())
     print(preview, len(metrics) * 2 * 1024, "layouts")
@@ -236,7 +236,7 @@ update_payload = {
 }
 update_json_text = json.dumps(update_payload, ensure_ascii=False, indent=2) + "\n"
 update_out = out.with_name(out.stem + "-update.json")
-update_out.write_text(update_json_text, encoding="utf-8")
+update_out.write_bytes(update_json_text.replace("\r\n", "\n").encode("utf-8"))
 if "-dev" not in version:
-    (root / "docs/update.json").write_text(update_json_text, encoding="utf-8")
+    (root / "docs/update.json").write_bytes(update_json_text.replace("\r\n", "\n").encode("utf-8"))
 print(out)
