@@ -367,3 +367,6 @@ gtnhclienttweaks.migration.backup.symlink=Skipped symlink: %s
 gtnhclienttweaks.migration.backup.invalidPath=Invalid backup path: %s
 gtnhclienttweaks.migration.backup.missing=Selected backup not found
 gtnhclienttweaks.migration.backup.restored=Restored %d files, removed %d added, kept %d modified
+gtnhclienttweaks.migration.ds.invalidPack=Invalid pack or missing manifest. Export the pack again.
+gtnhclienttweaks.migration.ds.version=Unsupported pack format. Check your mod version.
+gtnhclienttweaks.migration.ds.checking=Verifying migration pack...

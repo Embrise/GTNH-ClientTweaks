@@ -367,3 +367,6 @@ gtnhclienttweaks.migration.backup.symlink=跳过链接文件 %s
 gtnhclienttweaks.migration.backup.invalidPath=无效的备份路径 %s
 gtnhclienttweaks.migration.backup.missing=找不到所选备份
 gtnhclienttweaks.migration.backup.restored=已还原 %d 个文件，撤销新增 %d 个，保留 %d 个
+gtnhclienttweaks.migration.ds.invalidPack=迁移包损坏或缺少有效清单，请重新导出
+gtnhclienttweaks.migration.ds.version=不支持该迁移包格式，请检查模组版本
+gtnhclienttweaks.migration.ds.checking=正在校验迁移包…

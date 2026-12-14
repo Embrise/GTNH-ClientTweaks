@@ -53,7 +53,16 @@ public final class MiniJson {
 
     public static Object parse(String text) {
         if (text == null) throw new IllegalArgumentException("JSON text is null");
-        Parser p = new Parser(text);
+        return parse(text, false);
+    }
+
+    /** Reject ambiguous keys and excessive nesting for migration control files. */
+    public static Object parseMetadata(String text) {
+        return parse(text, true);
+    }
+
+    private static Object parse(String text, boolean strict) {
+        Parser p = new Parser(text, strict);
         p.skipWhitespace();
         Object value = p.readValue();
         p.skipWhitespace();
@@ -166,7 +175,11 @@ public final class MiniJson {
         final String s;
         int pos;
 
-        Parser(String s) {
+        final boolean strict;
+        int depth;
+
+        Parser(String s, boolean strict) {
+            this.strict = strict;
             this.s = s;
             if (!s.isEmpty() && s.charAt(0) == '\uFEFF') {
                 this.pos = 1;
@@ -195,6 +208,12 @@ public final class MiniJson {
         }
 
         Object readValue() {
+            if (!strict) return value();
+            if (++depth > 32) throw new IllegalArgumentException("Metadata nesting limit");
+            try { return value(); } finally { depth--; }
+        }
+
+        Object value() {
             skipWhitespace();
             char c = peek();
             switch (c) {
@@ -225,6 +244,7 @@ public final class MiniJson {
                 skipWhitespace();
                 expect(':');
                 Object val = readValue();
+                if (strict && map.containsKey(key)) throw new IllegalArgumentException("Duplicate metadata key");
                 map.put(key, val);
                 skipWhitespace();
                 char c = next();
@@ -277,6 +297,7 @@ public final class MiniJson {
                             throw new IllegalArgumentException("Invalid escape '\\" + esc + "' at index " + (pos - 1));
                     }
                 } else {
+                    if (strict && c < 32) throw new IllegalArgumentException("Invalid string");
                     sb.append(c);
                 }
             }

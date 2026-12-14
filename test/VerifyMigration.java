@@ -45,6 +45,7 @@ public class VerifyMigration {
         testEndToEndDirectoryImport();
         testEndToEndSelectiveZipExportAndImport();
         testZipSlipRejected();
+        testPackIntegrity();
         testConfigStore();
         testReleaseUpgrades();
         testConfigBackupLimit();
@@ -470,6 +471,70 @@ public class VerifyMigration {
         } finally {
             deleteTree(tmp);
         }
+    }
+
+    private static void pack(Path file, String manifest, String... paths) throws IOException {
+        try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(file))) {
+            if (manifest != null) {
+                out.putNextEntry(new ZipEntry(MigrationEngine.MANIFEST_ENTRY));
+                out.write(manifest.getBytes(StandardCharsets.UTF_8));
+                out.closeEntry();
+            }
+            for (String path : paths) {
+                out.putNextEntry(new ZipEntry(path));
+                out.write("sample".getBytes(StandardCharsets.UTF_8));
+                out.closeEntry();
+            }
+        }
+    }
+
+    private static void testPackIntegrity() throws Exception {
+        Path root = Files.createTempDirectory("pack-integrity");
+        try {
+            Path file = root.resolve("pack.zip"), game = root.resolve("game");
+            String v1 = "{\"formatVersion\":1,\"items\":[{\"category\":\"SHOTS\"}]}";
+            String path = "screenshots/example.png";
+            for (String invalid : new String[]{null, "{", "{}", v1.replace(":1", ":2"),
+                    v1.replace(":1", ":2,\"formatVersion\":1"), v1.replace(":1", ":\"1\"")}) {
+                pack(file, invalid, path);
+                try (DataSource ignored = DataSource.open(file)) { throw new AssertionError("Invalid manifest"); }
+                catch (IOException expected) {}
+            }
+            for (String alias : new String[]{"screenshots/./example.png", "screenshots", "Screenshots/EXAMPLE.png"}) {
+                pack(file, v1, path, alias);
+                try (DataSource ignored = DataSource.open(file)) { throw new AssertionError("Ambiguous path"); }
+                catch (IOException expected) {}
+            }
+            String hash = String.join("", Collections.nCopies(64, "0"));
+            pack(file, v1.replace(":1", ":1,\"sha256\":{\"" + path + "\":\"" + hash + "\"}"), path);
+            try (DataSource src = DataSource.open(file)) {
+                List<MigrationItem> items = MigrationEngine.scanSource(src, game, "");
+                items.get(0).selected = true;
+                try {
+                    MigrationEngine.executeImport(src, items, game, "", null);
+                    throw new AssertionError("Bad hash accepted");
+                } catch (IOException expected) { check(!Files.exists(game), "Rejected pack wrote data"); }
+            }
+            pack(file, v1, path);
+            try (DataSource src = DataSource.open(file)) {
+                List<MigrationItem> items = MigrationEngine.scanSource(src, game, "");
+                items.get(0).selected = true;
+                MigrationEngine.executeImport(src, items, game, "", null);
+                check(get(game, path).equals("sample"), "v1 without SHA-256");
+            }
+            byte[] bytes = Files.readAllBytes(file);
+            for (int i = bytes.length - 46; i >= 0; i--) {
+                if (bytes[i] == 80 && bytes[i+1] == 75 && bytes[i+2] == 1 && bytes[i+3] == 2) {
+                    bytes[i+16] ^= 1; // Last central directory entry's CRC
+                    break;
+                }
+            }
+            Files.write(file, bytes);
+            try (DataSource src = DataSource.open(file)) {
+                MigrationEngine.executeImport(src, Collections.emptyList(), game, "", null);
+                throw new AssertionError("Bad legacy CRC accepted");
+            } catch (IOException expected) {}
+        } finally { deleteTree(root); }
     }
 
     private static void testZipSlipRejected() throws Exception {

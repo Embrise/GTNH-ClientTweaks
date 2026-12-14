@@ -1,6 +1,9 @@
 package gtnhclienttweaks.migration;
 
 import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.BuildVersion;
+import gtnhclienttweaks.update.UpdateVersion;
+import java.security.DigestOutputStream;
 import gtnhclienttweaks.codec.MiniJson;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -261,6 +264,10 @@ public final class MigrationEngine {
         MigrationItem.ProgressListener progress
     ) throws IOException {
         Path targetRoot = targetGameDir.toAbsolutePath().normalize();
+        if (src instanceof DataSource.ZipDataSource) {
+            notifyProgress(progress, L10n.tr("gtnhclienttweaks.migration.ds.checking"));
+            ((DataSource.ZipDataSource) src).verifyContents();
+        }
         MigrationPolicy.verify(src, items, targetRoot, currentPlayerUuid);
         MigrationBackup backup = new MigrationBackup(targetRoot);
         Set<MigrationItem.Category> chosen = selection(items);
@@ -498,16 +505,16 @@ public final class MigrationEngine {
 
             Map<String, Object> manifest = new LinkedHashMap<>();
             manifest.put("formatVersion", 1);
+            manifest.put("modVersion", BuildVersion.VALUE);
+            Map<String, String> hashes = new LinkedHashMap<>();
+            manifest.put("sha256", hashes);
             manifest.put("exportedAt", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date()));
             manifest.put("sourceInstance", instanceLabel != null ? instanceLabel : "");
             manifest.put("items", manifestItems);
 
             int count = 0;
             try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(tmpZip), StandardCharsets.UTF_8)) {
-                zos.putNextEntry(new ZipEntry(MANIFEST_ENTRY));
-                zos.write((MiniJson.toJson(manifest, true) + "\n").getBytes(StandardCharsets.UTF_8));
-                zos.closeEntry();
-
+                DigestOutputStream payload = new DigestOutputStream(zos, UpdateVersion.sha256Digest());
                 for (String rel : relFiles) {
                     count++;
                     if (count == 1 || count % 40 == 0 || count == relFiles.size()) {
@@ -518,14 +525,23 @@ public final class MigrationEngine {
                     if (modified > 0) entry.setLastModifiedTime(java.nio.file.attribute.FileTime.fromMillis(modified));
                     zos.putNextEntry(entry);
                     if (rel.equals("servers.dat")) {
-                        zos.write(MigrationPolicy.servers(src, items));
+                        payload.write(MigrationPolicy.servers(src, items));
                     } else if (personal.contains(rel)) {
-                        zos.write(PersonalSettings.filter(rel, src.readFile(rel), chosen));
+                        payload.write(PersonalSettings.filter(rel, src.readFile(rel), chosen));
                     } else {
-                        Files.copy(srcRoot.resolve(rel), zos);
+                        Files.copy(srcRoot.resolve(rel), payload);
                     }
                     zos.closeEntry();
+                    hashes.put(rel, UpdateVersion.toHex(payload.getMessageDigest().digest()));
                 }
+                byte[] metadata = (MiniJson.toJson(manifest, false) + "\n").getBytes(StandardCharsets.UTF_8);
+                if (metadata.length > DataSource.ZipDataSource.MAX_MANIFEST) throw DataSource.ZipDataSource.invalid();
+                zos.putNextEntry(new ZipEntry(MANIFEST_ENTRY));
+                zos.write(metadata);
+                zos.closeEntry();
+            }
+            try (DataSource.ZipDataSource validated = new DataSource.ZipDataSource(tmpZip)) {
+                validated.verifyContents();
             }
             if (overwrite) Files.move(tmpZip, zipTarget, StandardCopyOption.REPLACE_EXISTING);
             else Files.move(tmpZip, zipTarget);
