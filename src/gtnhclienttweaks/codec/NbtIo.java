@@ -321,7 +321,7 @@ public final class NbtIo {
             case TAG_DOUBLE: return new DoubleTag(in.readDouble());
             case TAG_BYTE_ARRAY: {
                 int len = in.readInt();
-                if (len < 0) throw new IOException("Negative byte array length: " + len);
+                if (len < 0 || len > 67108864) throw new IOException("Invalid byte array length: " + len);
                 byte[] arr = new byte[len];
                 in.readFully(arr);
                 return new ByteArrayTag(arr);
@@ -350,7 +350,7 @@ public final class NbtIo {
             }
             case TAG_INT_ARRAY: {
                 int len = in.readInt();
-                if (len < 0) throw new IOException("Negative int array length: " + len);
+                if (len < 0 || len > 16777216) throw new IOException("Invalid int array length: " + len);
                 int[] arr = new int[len];
                 for (int i = 0; i < len; i++) arr[i] = in.readInt();
                 return new IntArrayTag(arr);

@@ -110,6 +110,7 @@ public final class MigrationEngine {
         for (String name : src.listChildren("saves")) {
             if (!name.equalsIgnoreCase("NEI") && src.exists("saves/" + name + "/level.dat")) {
                 saveNames.add(name);
+                WorldSave.scan(src, name, items, vpServerDirs);
             }
         }
 
@@ -167,6 +168,7 @@ public final class MigrationEngine {
                 long mtime = src.lastModified(path);
                 if (mtime > item.lastModified) item.lastModified = mtime;
             }
+            if (item.world != null) item.lastModified = item.world.played;
         }
         MigrationPolicy.prepare(src, items, targetGameDir, currentPlayerUuid);
         Collections.sort(items, (a, b) -> {

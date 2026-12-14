@@ -34,6 +34,7 @@ public class VerifyMigration {
     }
 
     public static void main(String[] args) throws Exception {
+        testWorldScan();
         testCompleteTree();
         testNbtRoundTrip();
         testMiniJsonRoundTrip();
@@ -55,6 +56,41 @@ public class VerifyMigration {
         testRecoveryAndRetry();
         testRecommendations();
         System.out.println("VerifyMigration: all tests passed");
+    }
+
+    private static void makeWorld(Path src, String folder, String id) throws IOException {
+        Path world = Files.createDirectories(src.resolve("saves/" + folder));
+        NbtIo.Compound root = new NbtIo.Compound(), data = new NbtIo.Compound();
+        data.putString("LevelName", "Test World");
+        data.putLong("LastPlayed", 12345L);
+        root.put("Data", data);
+        Files.write(world.resolve("level.dat"), NbtIo.writeCompressed(root));
+        put(world, "session.lock", "old lock");
+        put(world, "DIM1/region/a.mca", "test chunk");
+        if (!id.isEmpty()) {
+            NbtIo.Compound vp = new NbtIo.Compound(), info = new NbtIo.Compound();
+            info.putString("wId", id);
+            vp.put("data", info);
+            Files.createDirectories(world.resolve("data"));
+            Files.write(world.resolve("data/visualprospecting.dat"), NbtIo.writeCompressed(vp));
+        }
+    }
+
+    private static void testWorldScan() throws Exception {
+        Path root = Files.createTempDirectory("scan-world");
+        try (DataSource src = DataSource.open(root)) {
+            makeWorld(root, "A", "unique-id");
+            makeWorld(root, "NEI", "");
+            makeWorld(root, "Unsafe", "../bad");
+            put(root, "saves/Broken/level.dat", "bad");
+            List<MigrationItem> list = MigrationEngine.scanSource(src, root, "");
+            check(list.size() == 1, "Only valid saves");
+            MigrationItem it = list.get(0);
+            check(it.category == MigrationItem.Category.WORLD && !it.selected && !it.recommended(), "Opt in");
+            check(it.detailSummary.equals("Test World") && it.worldId.equals("unique-id")
+                && it.lastModified == 12345 && it.bytes > 0 && it.files.size() == 3, "Native metadata");
+            check(!it.files.contains("saves/A/session.lock"), "Never copy session lock");
+        } finally { deleteTree(root); }
     }
 
     private static void testCompleteTree() throws Exception {

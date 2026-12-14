@@ -23,6 +23,7 @@ public final class MigrationItem {
         PLANS("gtnhclienttweaks.migration.cat.plans", 0xffdb91),
         PACKS("gtnhclienttweaks.migration.cat.packs", 0xffdb91),
         SHADERS("gtnhclienttweaks.migration.cat.shaders", 0xffdb91),
+        WORLD("gtnhclienttweaks.migration.group.singleplayer", 0x82dcff),
         SHOTS("gtnhclienttweaks.migration.cat.shots", 0xffdb91);
 
         public boolean personal() {
@@ -146,12 +147,13 @@ public final class MigrationItem {
     public String importSummary;
     public String worldId;
     public String serverLabel;
+    WorldSave world;
     int serverIndex = -1;
     private String risk;
     private boolean accepted;
 
     public boolean recommended() {
-        return !empty && !category.extra() && category != Category.TC_NODES && risk == null;
+        return !empty && category != Category.WORLD && !category.extra() && category != Category.TC_NODES && risk == null;
     }
 
     public String risk() { return risk; }
