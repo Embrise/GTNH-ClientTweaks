@@ -91,23 +91,9 @@ update code
   - 不创建 Git Tag，不发布 GitHub Release；
   - 不生成 `build/pages/update/<兼容线>/v<N>.json`，也不向 `gh-pages` 推送更新清单。
 
-#### 一份文案生成游戏摘要和 GitHub 正文
+#### 发布入口
 
-正式版读取 `CHANGELOG.md` 顶部当前版本章节，Beta 和 RC 通过 `--notes` 读取单个版本的 Markdown 文件。两者都用三级标题分段，例如
-
-```markdown
-### 更新内容
-
-- 下载 Beta 或 RC 前统一显示确认页，防止双击误下载。
-- 下载失败后，「打开发布页」会跳转到本次下载的版本。
-
-### 补充说明
-
-确认按钮约 0.6 秒后可用。按 Esc 可以取消。
-```
-
-- 游戏内的 `summary` 依次收录「更新内容」「新增」「优化」「修复」下的所有非空行，每条写一行。请用简明文字，链接只保留文字，行内代码去掉反引号。没有有效更新内容时构建失败。旧版无标题的纯文本预发布摘要仍可使用，全文同时用于两处。
-- GitHub 正文保留整个版本的 Markdown，包括开头介绍、补充说明和安装说明。使用本次生成的 `*-release.md` 发布，发布前对照 `*-update.json` 检查。需要修改时编辑源文件并重新构建，GitHub 网页编辑不会回写清单。
+日常检查运行 `python release.py`。准备发布时只维护一份文案，格式、参数、验证与续跑见 [发布手册](RELEASE.md)。维护者明确指定发布版本后，准备文件并审阅差异，运行 `python release.py --publish <完整版本号>`。脚本包含构建、测试、提交、推送和线上验证。避免重复运行各个子步骤。
 
 #### 可选的 Beta 与 RC
 
@@ -115,31 +101,13 @@ update code
 
 更新清单沿用 v1，根节点始终为最新正式版，`prerelease` 最多存一份可选预发布信息。正式版玩家只收到正式版更新提醒，已安装预发布或开发版的玩家还会收到更新的兼容预发布版提醒。每次下载预发布版都需手动选择并确认，已安装 Beta 或 RC 也一样。预发布版必须高于当前版本和清单中的正式版，并独立检查依赖。旧版 2.9-0.2.0 忽略扩展字段，首次体验需手动安装支持此功能的版本。
 
-1. 保留 README 最新正式版号及正式 CHANGELOG。在 `releases/<完整版本号>.md` 编写并随源码提交本次预发布正文，从当前线上同兼容线的 gh-pages 取得最新 `v1.json`，不要用旧构建重新生成正式包信息。
-2. 修改 mcmod.info 后运行 `python build.py --stable-manifest build/published-v1.json --notes releases/<完整版本号>.md` 和 `node test/preview.js`。不传清单时仅构建本地预发布包，不更新 Pages 清单。核对 `build/pages/update/<兼容线>/v1.json` 除 `prerelease` 外的内容与线上一致。单包的 `*-update.json` 不可直接作为预发布 Pages 清单。
-3. 获得发布指令后按完整版本号提交并推送源码和 Tag，用构建生成的 `build/GTNH-ClientTweaks-<完整版本号>-release.md` 作为 GitHub Pre-release 正文、上传本次构建的 JAR，核对下载与 SHA-256 后再推送合并后的 Pages 清单。撤回时只移除 `prerelease`。正式发布时构建会生成仅含正式版的清单。
+保留 README 正式版号与正式 CHANGELOG，修改 `mcmod.info` 并编写 `releases/<完整版本号>.md`。撤回时只移除清单中的 `prerelease`。
 
 ### 2.2 正式发布
 
-准备发布正式版时按以下清单执行：
-
-1. 将 [`mcmod.info`](mcmod.info) 的 `version` 移除全部开发或预发布后缀（例如 `2.9-0.2.0-dev25` → `2.9-0.2.0`）。
-2. 更新 [`README.md`](README.md) 顶部与对应说明中的最新正式版号及功能状态。
-3. 对照上一个正式版，按 **新增 / 优化 / 修复** 汇总本轮最终生效的变化，写入 [`CHANGELOG.md`](CHANGELOG.md) 顶部 `## <兼容线>-<X.Y.Z> — YYYY-MM-DD`。
-4. 按第 3.2 节复查配置兼容期限（以 `<X.Y.Z>` 判定），运行 `python build.py` 与 `node test/preview.js`，确认全部编译与测试通过，`build.py` 会在 `build/pages/` 下同步生成 `index.html` 与正式版 `update/<兼容线>/v<N>.json`。
-5. 在当前兼容线源码分支（如 `2.9`）按 Conventional Commits 规范提交发布改动（例如 `chore(release): 发布 2.9-0.2.0`），并为同一提交创建 `v<兼容线>-<X.Y.Z>` 标签（此时先不要更新 `gh-pages`）：
-
-```bash
-git commit -m "chore(release): 发布 2.9-0.2.0"
-git tag v2.9-0.2.0
-```
-
-6. **严格按以下顺序推送与发布（先推源码分支与 Tag 并上传 Release 附件，再更新 `gh-pages`）**：
-   1. 先推送源码分支与发布标签到远程：`git push origin 2.9 v2.9-0.2.0`（仅发布源码与标签，不会修改 GitHub Pages 线上清单）。
-   2. 在 GitHub 上基于刚推送的 `v2.9-0.2.0` 标签创建 Release，使用本次构建的 `build/GTNH-ClientTweaks-2.9-0.2.0-release.md` 作为正文，上传 `build/GTNH-ClientTweaks-2.9-0.2.0.jar` 并发布，确认下载链接可访问。
-   3. 最后更新并推送 `gh-pages` 分支：通过临时 worktree（或切换分支）将 `build/pages/index.html` 与 `build/pages/update/<兼容线>/v<N>.json` 复制到 `gh-pages` 根目录对应路径，确认无隐私信息与多余文件后提交（若因孤儿分支不含 `.githooks/` 触发提交钩子报错，可在确认内容安全后使用 `git -c core.hooksPath= commit`）并执行 `git push origin gh-pages`，触发 GitHub Pages 部署新版 `update/<兼容线>/v<N>.json` 与 `index.html`。
-
-> **为什么必须先发 Release 再推 `gh-pages`**：模组启动时请求 GitHub Pages 上的 `update/<兼容线>/v<N>.json`（随 `gh-pages` 分支部署），而其中的 `downloadUrl` 指向 GitHub Release 附件（`releases/download/v<兼容线>-<X.Y.Z>/GTNH-ClientTweaks-<兼容线>-<X.Y.Z>.jar`）。如果先推送 `gh-pages` 再建 Release，GitHub Pages 会立刻向所有在线客户端广播新版本，导致玩家在上传完成前的窗口期内点击「下载更新」拿到 `404`。先推源码与 `v<兼容线>-<X.Y.Z>` 标签并待 Release 附件就绪后再推 `gh-pages`，可确保新版本一上线就能正常下载。
+1. 移除 `mcmod.info` 中的开发及预发布后缀，更新 README 的当前正式版号及相关功能说明。
+2. 对照上一正式版，在 [CHANGELOG.md](CHANGELOG.md) 顶部以 `## <兼容线>-<X.Y.Z> — YYYY-MM-DD` 汇总本轮最终生效的新增、优化、修复。按第 3.2 节复查配置兼容期限。
+3. 执行 [发布手册](RELEASE.md) 的发布命令。正式清单只保留正式版。所有发布必须遵守 **先推源码分支与标签 → 发布 GitHub Release 并验证公开 JAR → 推送 gh-pages 并验证在线清单** 的顺序，避免客户端先看到更新却下载失败。
 
 ### 2.3 下一轮开发
 
@@ -228,18 +196,18 @@ src/gtnhclienttweaks/
 | `GTNH_SRG_DIR` | RetroFuturaGradle 缓存目录，包含 `srg_merged_minecraft.jar` 与 `recompiled_minecraft-1.7.10.jar` |
 | `GTNH_PACK` | 目标 GTNH Java 17–26 客户端 ZIP 文件，或包含 `mods/` 的实例目录 |
 
-运行构建与全部校验：
+运行本地构建、预览与发布模拟检查
 
 ```bash
-python build.py
+python release.py
 ```
 
-构建脚本会编译核心模组与补丁，并依次执行 `VerifyScale`、`VerifyStation`、`VerifyMigration`、`VerifyUpdater` 与 `VerifyPlugin` 测试，全部通过后生成：
+其中 `python build.py` 构建脚本会编译核心模组与补丁，并依次执行 `VerifyScale`、`VerifyStation`、`VerifyMigration`、`VerifyUpdater` 与 `VerifyPlugin` 测试，全部通过后生成：
 - `build/GTNH-ClientTweaks-<版本号>.jar`
 - `build/GTNH-ClientTweaks-<版本号>-update.json`
 - `build/GTNH-ClientTweaks-<版本号>-preview.html`
 - `build/pages/index.html`（可用 `node test/preview.js` 验证，正式发布时同步至 `gh-pages` 分支根目录）
-- `build/pages/update/<兼容线>/v<N>.json`（仅正式版生成，如 `build/pages/update/2.9/v1.json`，发布时同步至 `gh-pages` 分支 `update/` 下；源码分支中的 `docs/images/` 仅保留 README 配图）
+- `build/pages/update/<兼容线>/v<N>.json`（正式版或传入正式基线与文案的预发布构建生成，如 `build/pages/update/2.9/v1.json`，发布时同步至 `gh-pages` 分支 `update/` 下；源码分支中的 `docs/images/` 仅保留 README 配图）
 
 ### 4.3 实机验收与本地实例安装策略
 

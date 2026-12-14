@@ -1,6 +1,6 @@
 # GTNH-ClientTweaks
 
-[打开交互预览](https://embrise.github.io/GTNH-ClientTweaks/) · [正式版下载](https://github.com/Embrise/GTNH-ClientTweaks/releases/latest) · [更新日志](CHANGELOG.md) · [开发与提交规范](CONTRIBUTING.md)
+[打开交互预览](https://embrise.github.io/GTNH-ClientTweaks/) · [正式版下载](https://github.com/Embrise/GTNH-ClientTweaks/releases/latest) · [更新日志](CHANGELOG.md) · [开发与提交规范](CONTRIBUTING.md) · [发布手册](RELEASE.md)
 
 当前正式版 **2.9-0.2.0**。面向 GT New Horizons 的非官方客户端辅助模组，提供 3.5× 界面缩放与渲染修正、合成站储物布局重构、零绑定数据迁移与备份恢复，以及游戏内检查更新。
 
