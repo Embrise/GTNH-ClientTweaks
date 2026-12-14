@@ -11,7 +11,7 @@ public final class MigrationItem {
     public enum Category {
         GAME("游戏设置", 0x82dcff),
         KEYS("按键绑定", 0x82dcff),
-        TWEAKS("界面缩放与合成站", 0x82dcff),
+        TWEAKS("客户端增强设置", 0x82dcff),
         NEI_PREFS("NEI 物品栏设置", 0x82dcff),
         MAP_PREFS("地图显示设置", 0x82dcff),
         VP_CLIENT("矿脉与地下流体", 0x55FFFF),

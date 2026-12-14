@@ -16,16 +16,45 @@ import java.util.Properties;
  */
 public final class ConfigStore {
     public static final Path PATH = Paths.get("config", "GTNH-ClientTweaks.properties");
-    public static final int CURRENT_VERSION = 1;
+    public static final int CURRENT_VERSION = 2;
 
     private static final String KEY_VERSION = "configVersion";
-    private static final String KEY_FRACTIONAL_SCALE = "fractionalGuiScale";
-    private static final String KEY_STORAGE_LAYOUT = "storageLayout";
-    private static final String KEY_SCALE = "scale";
-    private static final String KEY_CHECK_UPDATES = "checkUpdates";
-    private static final String LEGACY_BALANCED_STORAGE = "balancedStorage";
-    private static final String LEGACY_MAIN_BUTTON = "showMainSettings";
-    private static final String LEGACY_PAUSE_BUTTON = "showPauseSettings";
+    public static final String SCALE_PATCH = "fractionalGuiScale";
+    public static final String STATION_PATCH = "storageLayoutEnabled";
+    public static final String UPDATES = "checkUpdates";
+
+    public static boolean enabled(Properties p, String key) {
+        return readBoolean(p, key, !SCALE_PATCH.equals(key));
+    }
+
+    public static boolean checkUpdatesEnabled(Properties p) {
+        return enabled(p, UPDATES);
+    }
+
+    public static Properties defaults() {
+        return normalized(new Properties());
+    }
+
+    private static Properties normalized(Properties source) {
+        Properties p = new Properties();
+        p.setProperty(KEY_VERSION, Integer.toString(CURRENT_VERSION));
+        for (String key : new String[]{SCALE_PATCH, STATION_PATCH, UPDATES})
+            p.setProperty(key, Boolean.toString(enabled(source, key)));
+        Layout.read(source).store(p);
+        p.setProperty("scale", normalizeScale(source.getProperty("scale")));
+        return p;
+    }
+
+    public static boolean validPreference(String key, String value) {
+        if (KEY_VERSION.equals(key)) return false;
+        Properties p = new Properties();
+        p.setProperty(key, value);
+        return value.equals(normalized(p).getProperty(key));
+    }
+
+    public static boolean newer(Properties p) {
+        return parseVersion(p.getProperty(KEY_VERSION)) > CURRENT_VERSION;
+    }
 
     private ConfigStore() {}
 
@@ -34,36 +63,22 @@ public final class ConfigStore {
     }
 
     public static Properties load(Path file) throws IOException {
-        Properties p = new Properties();
         if (Files.notExists(file)) {
-            applyDefaults(p);
+            Properties p = defaults();
             write(file, p);
             return p;
         }
+        Properties raw = read(file);
+        if (newer(raw)) return raw;
+        Properties p = normalized(raw);
+        if (!raw.equals(p)) write(file, p);
+        return p;
+    }
+
+    private static Properties read(Path file) throws IOException {
+        Properties p = new Properties();
         try (Reader reader = Files.newBufferedReader(file)) {
             p.load(reader);
-        }
-        int version = parseVersion(p.getProperty(KEY_VERSION));
-        if (version > CURRENT_VERSION) {
-            // Preserve newer config files untouched on disk; callers use per-key fallbacks.
-            return p;
-        }
-        boolean changed = false;
-        if (version < CURRENT_VERSION) {
-            if (version <= 0) {
-                migrateV0ToV1(p);
-            }
-            changed = true;
-        }
-        if (normalizeKeys(p)) {
-            changed = true;
-        }
-        if (changed) {
-            try {
-                write(file, p);
-            } catch (IOException e) {
-                System.err.println("[GTNH-ClientTweaks] Cannot write migrated configuration: " + e);
-            }
         }
         return p;
     }
@@ -73,9 +88,16 @@ public final class ConfigStore {
     }
 
     public static void write(Path file, Properties settings) throws IOException {
-        settings.setProperty(KEY_VERSION, Integer.toString(CURRENT_VERSION));
+        Properties old = Files.exists(file) ? read(file) : null;
+        if (newer(settings) || old != null && newer(old))
+            throw new IOException("Newer configuration is read-only");
+        settings = normalized(settings);
         Path parent = file.toAbsolutePath().getParent();
         if (parent != null) Files.createDirectories(parent);
+        if (old != null && parseVersion(old.getProperty(KEY_VERSION)) < CURRENT_VERSION) {
+            Path backup = Files.createTempFile(parent, file.getFileName() + ".", ".bak");
+            Files.copy(file, backup, StandardCopyOption.REPLACE_EXISTING);
+        }
         Path tmp = Files.createTempFile(parent, "clienttweaks", ".tmp");
         try {
             try (Writer writer = Files.newBufferedWriter(tmp)) {
@@ -108,22 +130,6 @@ public final class ConfigStore {
         return "3.0";
     }
 
-    public static boolean checkUpdatesEnabled(Properties p) {
-        return readBoolean(p, KEY_CHECK_UPDATES, true);
-    }
-
-    public static void setCheckUpdates(Properties p, boolean enabled) {
-        p.setProperty(KEY_CHECK_UPDATES, Boolean.toString(enabled));
-    }
-
-    private static void applyDefaults(Properties p) {
-        p.setProperty(KEY_VERSION, Integer.toString(CURRENT_VERSION));
-        p.setProperty(KEY_FRACTIONAL_SCALE, "true");
-        p.setProperty(KEY_STORAGE_LAYOUT, Layout.ADAPTIVE.name());
-        p.setProperty(KEY_SCALE, "3.0");
-        p.setProperty(KEY_CHECK_UPDATES, "true");
-    }
-
     private static int parseVersion(String raw) {
         if (raw == null || raw.trim().isEmpty()) return 0;
         try {
@@ -131,69 +137,5 @@ public final class ConfigStore {
         } catch (NumberFormatException e) {
             return 0;
         }
-    }
-
-    private static void migrateV0ToV1(Properties p) {
-        String existingLayout = p.getProperty(KEY_STORAGE_LAYOUT);
-        if (parseLayoutOrNull(existingLayout) == null && p.containsKey(LEGACY_BALANCED_STORAGE)) {
-            boolean balanced = readBoolean(p, LEGACY_BALANCED_STORAGE, true);
-            p.setProperty(KEY_STORAGE_LAYOUT, (balanced ? Layout.ADAPTIVE : Layout.ORIGINAL).name());
-        }
-        p.remove(LEGACY_BALANCED_STORAGE);
-    }
-
-    private static boolean normalizeKeys(Properties p) {
-        boolean changed = false;
-
-        String verStr = Integer.toString(CURRENT_VERSION);
-        if (!verStr.equals(p.getProperty(KEY_VERSION))) {
-            p.setProperty(KEY_VERSION, verStr);
-            changed = true;
-        }
-
-        String rawFrac = p.getProperty(KEY_FRACTIONAL_SCALE);
-        String normFrac = Boolean.toString(readBoolean(p, KEY_FRACTIONAL_SCALE, true));
-        if (!normFrac.equals(rawFrac)) {
-            p.setProperty(KEY_FRACTIONAL_SCALE, normFrac);
-            changed = true;
-        }
-
-        String rawLayout = p.getProperty(KEY_STORAGE_LAYOUT);
-        Layout layout = parseLayoutOrNull(rawLayout);
-        String normLayout = (layout != null ? layout : Layout.ADAPTIVE).name();
-        if (!normLayout.equals(rawLayout)) {
-            p.setProperty(KEY_STORAGE_LAYOUT, normLayout);
-            changed = true;
-        }
-
-        String rawScale = p.getProperty(KEY_SCALE);
-        String normScale = normalizeScale(rawScale);
-        if (!normScale.equals(rawScale)) {
-            p.setProperty(KEY_SCALE, normScale);
-            changed = true;
-        }
-
-        String rawUpdates = p.getProperty(KEY_CHECK_UPDATES);
-        String normUpdates = Boolean.toString(readBoolean(p, KEY_CHECK_UPDATES, true));
-        if (!normUpdates.equals(rawUpdates)) {
-            p.setProperty(KEY_CHECK_UPDATES, normUpdates);
-            changed = true;
-        }
-
-        for (String legacyKey : new String[]{LEGACY_MAIN_BUTTON, LEGACY_PAUSE_BUTTON}) {
-            if (p.remove(legacyKey) != null) {
-                changed = true;
-            }
-        }
-        return changed;
-    }
-
-    private static Layout parseLayoutOrNull(String raw) {
-        if (raw == null) return null;
-        String trimmed = raw.trim();
-        for (Layout mode : Layout.values()) {
-            if (mode.name().equalsIgnoreCase(trimmed)) return mode;
-        }
-        return null;
     }
 }

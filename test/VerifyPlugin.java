@@ -19,13 +19,13 @@ public class VerifyPlugin {
         }
         List<String> expected = new ArrayList<>();
         if (args[0].charAt(0)=='1') expected.add("ScalePatch");
-        expected.add("StationPatch");
+        if (args[0].charAt(1)=='1') expected.add("StationPatch");
         List<String> actual = new ArrayList<>();
         for (String name : new Plugin().getASMTransformerClass()) {
             IClassTransformer t = (IClassTransformer)Class.forName(name).getConstructor().newInstance();
             actual.add(t.getClass().getSimpleName());
         }
-        if ((Layout.current == Layout.ORIGINAL) != (args[0].charAt(1)=='0')) throw new AssertionError();
+        if (Layout.current != Layout.ADAPTIVE) throw new AssertionError();
         if (!actual.equals(expected)) throw new AssertionError(actual);
     }
 }

@@ -448,31 +448,33 @@ public class VerifyMigration {
     private static void testConfigStore() throws Exception {
         Path tmp = Files.createTempDirectory("gtnh-configstore");
         try {
-            // 1. Fresh creation writes configVersion=1 and default keys
+            // 1. Fresh creation writes configVersion=2 and default keys
             Path f1 = tmp.resolve("fresh/GTNH-ClientTweaks.properties");
             Properties p1 = ConfigStore.load(f1);
-            check("1".equals(p1.getProperty("configVersion")), "Expected configVersion=1 on create");
-            check("true".equals(p1.getProperty("fractionalGuiScale")), "Expected default fractionalGuiScale");
+            check("2".equals(p1.getProperty("configVersion")), "Expected configVersion=2 on create");
+            check("false".equals(p1.getProperty("fractionalGuiScale")) && ConfigStore.enabled(p1, ConfigStore.STATION_PATCH), "Expected default fractionalGuiScale");
             check("ADAPTIVE".equals(p1.getProperty("storageLayout")), "Expected default storageLayout");
             check("3.0".equals(p1.getProperty("scale")), "Expected default scale");
             check("true".equals(p1.getProperty("checkUpdates")), "Expected default checkUpdates");
             check(Files.isRegularFile(f1), "Config file must be created");
 
-            // 2. 0.0.2 legacy config (balancedStorage=false, no configVersion) migrates to v1 & cleans old key on disk
-            Path f2 = tmp.resolve("legacy002.properties");
-            Files.write(f2, Arrays.asList("fractionalGuiScale=false", "balancedStorage=false"), StandardCharsets.UTF_8);
+            // 2. Rebuild once, preserving the original in a backup
+            Path f2 = tmp.resolve("legacy.properties");
+            String before = "fractionalGuiScale=false\nobsolete=false\n";
+            Files.write(f2, before.getBytes(StandardCharsets.UTF_8));
             Properties p2 = ConfigStore.load(f2);
-            check(Layout.read(p2) == Layout.ORIGINAL, "balancedStorage=false should migrate to ORIGINAL");
-            check(!p2.containsKey("balancedStorage"), "balancedStorage must be removed in memory");
-            String disk2 = new String(Files.readAllBytes(f2), StandardCharsets.UTF_8);
-            check(disk2.contains("configVersion=1") && disk2.contains("storageLayout=ORIGINAL")
-                && !disk2.contains("balancedStorage"), "Migrated v1 config must be persisted without legacy key: " + disk2);
+            check(p2.equals(p1) && ConfigStore.load(f2).equals(p1), "Discard obsolete settings");
+            try (java.util.stream.Stream<Path> files = Files.list(tmp)) {
+                List<Path> backups = files.filter(f -> f.toString().endsWith(".bak")).collect(java.util.stream.Collectors.toList());
+                check(backups.size() == 1 && before.equals(new String(Files.readAllBytes(backups.get(0)), StandardCharsets.UTF_8)),
+                    "Keep one exact backup");
+            }
 
             // 3. 0.1.0 config (no configVersion, scale=3.5) upgrades cleanly preserving user values
             Path f3 = tmp.resolve("v010.properties");
             Files.write(f3, Arrays.asList("fractionalGuiScale=true", "scale=3.5", "storageLayout=ADAPTIVE"), StandardCharsets.UTF_8);
             Properties p3 = ConfigStore.load(f3);
-            check("1".equals(p3.getProperty("configVersion")), "0.1.0 config should receive configVersion=1");
+            check("2".equals(p3.getProperty("configVersion")) && ConfigStore.enabled(p3, ConfigStore.SCALE_PATCH), "Existing scale patch preserved");
             check("3.5".equals(p3.getProperty("scale")), "User scale=3.5 must be preserved");
             check("true".equals(p3.getProperty("checkUpdates")), "0.1.0 config should receive default checkUpdates=true");
             check(Layout.read(p3) == Layout.ADAPTIVE, "User storageLayout must be preserved");
@@ -485,21 +487,25 @@ public class VerifyMigration {
             check("false".equals(p4.getProperty("fractionalGuiScale")), "Valid fractionalGuiScale must survive");
             check(Layout.read(p4) == Layout.MIRROR, "Valid storageLayout must survive");
 
-            // 5. Future version protection: configVersion > 1 must never be overwritten or downgraded
+            // 5. Future version protection: configVersion > 2 must never be overwritten or downgraded
             Path f5 = tmp.resolve("future.properties");
             String futureRaw = "configVersion=99\nfutureKey=keep\nstorageLayout=SYMMETRIC\nfractionalGuiScale=true\nscale=3.5\ncheckUpdates=false\n";
             Files.write(f5, futureRaw.getBytes(StandardCharsets.UTF_8));
             Properties p5 = ConfigStore.load(f5);
             check(Layout.read(p5) == Layout.SYMMETRIC, "Future config should still be readable per key");
             check("keep".equals(p5.getProperty("futureKey")), "Future key should remain readable");
+            try {
+                ConfigStore.write(f5, p1);
+                throw new AssertionError("Future config overwritten");
+            } catch (java.io.IOException expected) { }
             check(futureRaw.equals(new String(Files.readAllBytes(f5), StandardCharsets.UTF_8)), "Future config file must not be modified on disk");
 
-            // 6. Clean v1 config is not rewritten on load (custom comment stays intact)
-            Path f6 = tmp.resolve("clean-v1.properties");
-            String cleanRaw = "# custom-keep\nconfigVersion=1\nfractionalGuiScale=true\nstorageLayout=ADAPTIVE\nscale=3.5\ncheckUpdates=true\n";
+            // 6. Clean v2 config is not rewritten on load (custom comment stays intact)
+            Path f6 = tmp.resolve("clean-v2.properties");
+            String cleanRaw = "# custom-keep\nconfigVersion=2\nstorageLayoutEnabled=true\nfractionalGuiScale=true\nstorageLayout=ADAPTIVE\nscale=3.5\ncheckUpdates=true\n";
             Files.write(f6, cleanRaw.getBytes(StandardCharsets.UTF_8));
             ConfigStore.load(f6);
-            check(cleanRaw.equals(new String(Files.readAllBytes(f6), StandardCharsets.UTF_8)), "Clean v1 config must not be rewritten");
+            check(cleanRaw.equals(new String(Files.readAllBytes(f6), StandardCharsets.UTF_8)), "Clean v2 config must not be rewritten");
 
             // 7. Deprecated dev-only menu toggle keys are automatically stripped on load
             Path f7 = tmp.resolve("legacy-dev.properties");
@@ -630,7 +636,7 @@ public class VerifyMigration {
             String options = "key_key.jump:1\nkey_new:2\nmouseSensitivity:0.1\nlastServer:mine\n";
             put(old, "options.txt", "key_key.jump:-98:CONTROL\nkey_old:3\nmouseSensitivity:0.9\nlastServer:private\n");
             put(current, "options.txt", options);
-            put(old, tweaks, "configVersion=1\nscale=3.5\nstorageLayout=MIRROR\nsecret=no\n");
+            put(old, tweaks, "configVersion=1\nscale=3.5\nstorageLayout=MIRROR\nstorageLayoutEnabled=false\nsecret=no\n");
             put(current, tweaks, "configVersion=1\nscale=3.0\nnewSetting=true\n");
             put(old, nei, "inventory\n{\n hidden=true\n bookmarks\n {\n  enabled=true\n }\n cheatmode=2\n}\n");
             put(current, nei, "inventory\n{\n hidden=false\n bookmarks\n {\n  enabled=false\n }\n cheatmode=0\n}\n");
@@ -688,7 +694,7 @@ public class VerifyMigration {
                 MigrationItem.Report report = MigrationEngine.executeImport(src, items, current, "", null);
                 check(get(current, "options.txt").equals(options.replace("0.1","0.9")), "settings only import");
                 check(get(current, tweaks).contains("scale=3.5") && get(current, tweaks).contains("newSetting=true")
-                    && get(current, tweaks).contains("storageLayout=MIRROR"), "client tweaks merge");
+                    && get(current, tweaks).contains("storageLayoutEnabled=false") && get(current, tweaks).contains("storageLayout=MIRROR"), "client tweaks merge");
                 check(get(current, nei).contains("enabled=true") && get(current, nei).contains("cheatmode=0"), "NEI nested preferences");
                 check(get(current, map).contains("\"showBiome\": true")
                     && get(current, map).contains("\"locationFormat\": \"x, z, y\"")

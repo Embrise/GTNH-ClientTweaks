@@ -1,6 +1,7 @@
 package gtnhclienttweaks.migration;
 
 import gtnhclienttweaks.migration.MigrationItem.Category;
+import gtnhclienttweaks.config.ConfigStore;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -66,7 +67,9 @@ final class PersonalSettings {
                 Map<String,String> from = read(path, src.readFile(path), chosen);
                 Path file = game.resolve(path);
                 boolean absent = !Files.exists(file) || Files.size(file) == 0;
-                Map<String,String> current = absent ? Collections.emptyMap() : read(path, Files.readAllBytes(file), chosen);
+                byte[] target = absent ? null : Files.readAllBytes(file);
+                if (protectedConfig(path, target)) return "本机配置版本较新或无法读取，将跳过";
+                Map<String,String> current = absent ? Collections.emptyMap() : read(path, target, chosen);
                 for (Map.Entry<String,String> e : from.entrySet()) {
                     if (e.getValue().equals(current.get(e.getKey()))) same++;
                     else if (current.containsKey(e.getKey()) || TWEAKS.equals(path) || absent && OPTIONS.equals(path)) changed++;
@@ -89,10 +92,7 @@ final class PersonalSettings {
                 && value.matches("true|false|-?\\d+(\\.\\d+)?([Ee][+-]?\\d+)?|[a-zA-Z]{2,3}_[a-zA-Z]{2,4}");
         }
         if (TWEAKS.equals(path)) {
-            if (!chosen.contains(Category.TWEAKS)) return false;
-            if (key.equals("storageLayout")) return value.matches("ORIGINAL|MIRROR|ADAPTIVE|SYMMETRIC");
-            if (key.equals("scale")) return value.matches("\\d(\\.\\d+)?");
-            return (key.equals("fractionalGuiScale") || key.equals("checkUpdates")) && value.matches("true|false");
+            return chosen.contains(Category.TWEAKS) && ConfigStore.validPreference(key, value);
         }
         if (NEI.equals(path)) {
             return chosen.contains(Category.NEI_PREFS) && value.matches("true|false|-?\\d+|0x[0-9a-fA-F]+")
@@ -180,8 +180,23 @@ final class PersonalSettings {
         return "客户端设置";
     }
 
+    private static boolean protectedConfig(String path, byte[] target) {
+        if (!TWEAKS.equals(path) || target == null) return false;
+        Properties p = new Properties();
+        try {
+            p.load(new java.io.StringReader(new String(target, StandardCharsets.UTF_8)));
+            return ConfigStore.newer(p);
+        } catch (IOException | IllegalArgumentException e) {
+            return true;
+        }
+    }
+
     static byte[] merge(String path, byte[] source, byte[] target, Set<Category> chosen, List<String> warnings) {
         Map<String,String> values = read(path, source, chosen);
+        if (protectedConfig(path, target)) {
+            warnings.add("本机客户端增强配置版本较新或无法读取，已跳过");
+            return target;
+        }
         if (values.isEmpty()) return target;
         if (target == null || target.length == 0) {
             if (NEI.equals(path) || MAP_FILES.contains(path)) {

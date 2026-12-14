@@ -1,35 +1,27 @@
 package gtnhclienttweaks.ui;
 
 import gtnhclienttweaks.BuildVersion;
-import gtnhclienttweaks.config.ConfigStore;
+import gtnhclienttweaks.update.UpdateManager.State;
+import gtnhclienttweaks.update.UpdateVersion;
+import org.lwjgl.input.Mouse;
 import gtnhclienttweaks.update.UpdateManager;
 import gtnhclienttweaks.update.UpdateManifest;
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
-import java.util.Properties;
+import java.util.Collections;
 import net.minecraft.client.gui.FontRenderer;
-import net.minecraft.client.gui.Gui;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
 
-/**
- * In-game update status, startup auto-check toggle, release notes, download progress,
- * and safe apply-on-exit UI styled consistently with UiChrome.
- */
 public final class UpdateScreen extends GuiScreen {
     private final GuiScreen parent;
+    private State shown;
+    private UpdateManifest manifest;
     private String localFeedback = "";
-    private boolean autoCheck = true;
-
-    private GuiButton btnCheck;
-    private GuiButton btnAction;
-    private GuiButton btnOpenRelease;
-    private GuiButton btnAutoCheck;
-    private GuiButton btnBack;
-
-    private int left, top, right, bottom;
+    private List<String> notes = Collections.emptyList();
+    private int top, center, capacity, offset, notesTop, notesWidth;
+    private boolean wheelHandled;
 
     public UpdateScreen(GuiScreen parent) {
         this.parent = parent;
@@ -43,114 +35,63 @@ public final class UpdateScreen extends GuiScreen {
     }
 
     public void func_73866_w_() {
+        shown = null;
+        refresh();
+        Mouse.getDWheel();
+    }
+
+    private void refresh() {
+        State state = UpdateManager.getState();
+        UpdateManifest latest = UpdateManager.getLatestManifest();
+        if (state == shown && manifest == latest) return;
+        shown = state;
+        manifest = latest;
+        localFeedback = "";
+        center = field_146294_l / 2;
+        notesWidth = Math.min(400, field_146294_l - 16);
+        notes = manifest != null && !manifest.summary.isEmpty() &&
+            (shown == State.UPDATE_AVAILABLE || shown == State.INCOMPATIBLE_UPDATE || shown == State.READY_TO_APPLY)
+            ? wrapText(field_146289_q, manifest.summary, notesWidth - 22) : Collections.emptyList();
+        offset = 0;
+        capacity = Math.min(notes.size(), Math.max(1, Math.min(12, (field_146295_m - 180) / 11)));
+        int height = 144 + (capacity == 0 ? 0 : 26 + capacity * 11);
+        top = (field_146295_m - height) / 2;
+        notesTop = top + 78;
+        int row = top + height - 46;
         field_146292_n.clear();
-        int w = Math.min(440, field_146294_l - 20);
-        int h = Math.min(290, field_146295_m - 20);
-        left = (field_146294_l - w) / 2;
-        top = (field_146295_m - h) / 2;
-        right = left + w;
-        bottom = top + h;
-
-        try {
-            autoCheck = ConfigStore.checkUpdatesEnabled(ConfigStore.load());
-        } catch (IOException | IllegalArgumentException e) {
-            autoCheck = true;
+        String action;
+        boolean enabled = true;
+        switch (shown) {
+            case CHECKING: action = "正在检查..."; enabled = false; break;
+            case DOWNLOADING: action = "正在下载..."; enabled = false; break;
+            case READY_TO_APPLY:
+                enabled = field_146297_k.field_71441_e == null;
+                action = enabled ? "退出并应用更新" : "请先退出世界";
+                break;
+            case UPDATE_AVAILABLE:
+                action = UpdateManager.getActiveRunningJar() != null ? "下载更新" : "重新检查";
+                break;
+            case ERROR: action = "重试"; break;
+            case IDLE: action = "立即检查"; break;
+            default: action = "重新检查";
         }
-
-        int innerW = w - 24;
-        int halfW = (innerW - 8) / 2;
-        int secY = bottom - 59;
-        btnAutoCheck = addBtn(5, left + 12, secY, halfW, autoCheckLabel());
-        btnOpenRelease = addBtn(3, left + 12 + halfW + 8, secY, halfW, "打开发布页");
-
-        int footerY = bottom - 29;
-        btnBack = addBtn(4, left + 12, footerY, 76, "返回");
-        int actionW = Math.min(124, innerW - 164);
-        int checkW = 76;
-        btnAction = addBtn(2, right - 12 - actionW, footerY, actionW, "暂无可用更新");
-        btnCheck = addBtn(1, right - 12 - actionW - 6 - checkW, footerY, checkW, "立即检查");
-
-        syncButtonState();
-    }
-
-    private String autoCheckLabel() {
-        return "启动时检查更新  " + (autoCheck ? "§a开" : "§7关");
-    }
-
-    private void syncButtonState() {
-        if (btnCheck == null) return;
-        UpdateManager.State st = UpdateManager.getState();
-        boolean inWorld = field_146297_k != null && field_146297_k.field_71441_e != null;
-        boolean hasJar = UpdateManager.getActiveRunningJar() != null;
-
-        btnCheck.field_146124_l = st != UpdateManager.State.CHECKING && st != UpdateManager.State.DOWNLOADING;
-
-        if (st == UpdateManager.State.READY_TO_APPLY) {
-            btnAction.field_146126_j = inWorld ? "请先退回主菜单" : "退出并应用更新";
-            btnAction.field_146124_l = !inWorld;
-        } else if (st == UpdateManager.State.DOWNLOADING) {
-            btnAction.field_146126_j = "正在下载...";
-            btnAction.field_146124_l = false;
-        } else if (st == UpdateManager.State.UPDATE_AVAILABLE) {
-            btnAction.field_146126_j = hasJar ? "下载更新" : "请手动下载";
-            btnAction.field_146124_l = hasJar;
-        } else if (st == UpdateManager.State.INCOMPATIBLE_UPDATE) {
-            btnAction.field_146126_j = "版本不兼容";
-            btnAction.field_146124_l = false;
-        } else {
-            btnAction.field_146126_j = "暂无可用更新";
-            btnAction.field_146124_l = false;
-        }
-
-        if (btnAutoCheck != null) btnAutoCheck.field_146126_j = autoCheckLabel();
-        btnOpenRelease.field_146124_l = true;
-        btnBack.field_146124_l = true;
-    }
-
-    public void func_73876_c() {
-        syncButtonState();
+        addBtn(1, center - 155, row, 150, action).field_146124_l = enabled;
+        addBtn(3, center + 5, row, 150, "打开发布页").field_146124_l = true;
+        addBtn(4, center - 100, row + 26, 200, "返回").field_146124_l = true;
     }
 
     protected void func_146284_a(GuiButton b) {
-        switch (b.field_146127_k) {
-            case 1:
-                localFeedback = "";
-                UpdateManager.checkAsync(true);
-                syncButtonState();
-                break;
-            case 2:
-                localFeedback = "";
-                if (UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY) {
-                    if (field_146297_k.field_71441_e != null) {
-                        localFeedback = "请先保存并退回主菜单再应用更新";
-                        return;
-                    }
-                    if (!UpdateManager.applyAndShutdownMinecraft()) {
-                        localFeedback = "启动更新程序失败，请前往发布页手动下载";
-                    }
-                } else if (UpdateManager.getState() == UpdateManager.State.UPDATE_AVAILABLE) {
-                    UpdateManager.downloadAsync();
-                }
-                syncButtonState();
-                break;
-            case 3:
-                openReleasePage(UpdateManager.getEffectiveReleaseUrl());
-                break;
-            case 4:
-                field_146297_k.func_147108_a(parent);
-                break;
-            case 5:
-                try {
-                    Properties p = ConfigStore.load();
-                    ConfigStore.setCheckUpdates(p, !autoCheck);
-                    ConfigStore.write(p);
-                    autoCheck = !autoCheck;
-                    localFeedback = autoCheck ? "已开启启动时检查更新" : "已关闭启动时检查更新";
-                    syncButtonState();
-                } catch (IOException | IllegalArgumentException ex) {
-                    localFeedback = "保存失败，请检查配置文件权限";
-                }
-                break;
+        if (!b.field_146124_l) return;
+        if (b.field_146127_k == 4) field_146297_k.func_147108_a(parent);
+        else if (b.field_146127_k == 3) openReleasePage(UpdateManager.getEffectiveReleaseUrl());
+        else if (b.field_146127_k == 1 && shown == UpdateManager.getState()) {
+            localFeedback = "";
+            if (shown == State.READY_TO_APPLY) {
+                if (field_146297_k.field_71441_e == null && !UpdateManager.applyAndShutdownMinecraft())
+                    localFeedback = "启动更新程序失败，请前往发布页手动下载";
+            } else if (shown == State.UPDATE_AVAILABLE && UpdateManager.getActiveRunningJar() != null) {
+                UpdateManager.downloadAsync();
+            } else UpdateManager.checkAsync(true);
         }
     }
 
@@ -166,84 +107,89 @@ public final class UpdateScreen extends GuiScreen {
 
     public void func_73863_a(int mx, int my, float dt) {
         func_146276_q_();
-        syncButtonState();
-
-        UiChrome.drawHeader(field_146289_q, left, top, right, "检查更新",
-            "当前版本 v" + BuildVersion.VALUE);
-
-        int boxLeft = left + 12;
-        int boxRight = right - 12;
-        int boxTop = top + 46;
-        int boxBottom = bottom - 67;
-        Gui.func_73734_a(boxLeft, boxTop, boxRight, boxBottom, UiChrome.CARD_BG);
-
-        int textX = boxLeft + 10;
-        int innerW = (boxRight - boxLeft) - 20;
-        int y = boxTop + 9;
-
-        UpdateManager.State st = UpdateManager.getState();
-        UpdateManifest m = UpdateManager.getLatestManifest();
-
-        UiChrome.drawTrimmed(field_146289_q, stateLabel(st), textX, y, innerW, stateColor(st));
-        y += 13;
-
-        String targetVer = UpdateManager.getEffectiveTargetVersion();
-        if (!targetVer.isEmpty()) {
-            String range = (m != null && !m.gtnhRange.isEmpty()) ? ("  (适用 GTNH " + m.gtnhRange + ")") : "";
-            UiChrome.drawTrimmed(field_146289_q, "目标版本：v" + targetVer + range, textX, y, innerW, UiChrome.TEXT_SUB);
-            y += 13;
+        refresh();
+        line("检查更新", 0, UiChrome.TEXT_PRIMARY);
+        line("当前版本 v" + BuildVersion.VALUE, 21, UiChrome.TEXT_SUB);
+        String target = UpdateManager.getEffectiveTargetVersion();
+        if (!target.isEmpty() && shown != State.ERROR && shown != State.NO_MANIFEST && shown != State.CHECKING) {
+            String range = manifest != null && !manifest.gtnhRange.isEmpty() ? "  ·  GTNH " + manifest.gtnhRange : "";
+            line("最新版本 v" + target + range, 35, UiChrome.TEXT_SUB);
         }
-
-        if (st == UpdateManager.State.DOWNLOADING) {
-            long dl = UpdateManager.getDownloadedBytes();
-            long tot = UpdateManager.getTotalBytes();
-            Gui.func_73734_a(textX, y + 2, textX + innerW, y + 10, 0xff404040);
-            if (tot > 0L) {
-                int fill = (int) Math.min(innerW, (innerW * dl) / tot);
-                Gui.func_73734_a(textX, y + 2, textX + fill, y + 10, 0xff80ff20);
+        line(stateLabel(target), 54, stateColor(shown));
+        String detail = localFeedback;
+        if (detail.isEmpty() && (shown == State.ERROR || shown == State.INCOMPATIBLE_UPDATE))
+            detail = UpdateManager.getStatusDetail();
+        if (detail.isEmpty() && shown == State.UPDATE_AVAILABLE && UpdateManager.getActiveRunningJar() == null)
+            detail = "请前往发布页手动下载";
+        if (shown == State.DOWNLOADING) {
+            long dl = UpdateManager.getDownloadedBytes(), total = UpdateManager.getTotalBytes();
+            int y = top + 70;
+            func_73734_a(center - 150, y, center + 150, y + 5, 0xff404040);
+            if (total > 0) {
+                int fill = (int) Math.min(300, 300.0 * dl / total);
+                func_73734_a(center - 150, y, center - 150 + fill, y + 5, 0xff80ff20);
             }
-            String prog = tot > 0L
-                ? String.format(Locale.ROOT, "%.1f / %.1f KB", dl / 1024.0, tot / 1024.0)
-                : String.format(Locale.ROOT, "%.1f KB", dl / 1024.0);
-            UiChrome.drawTrimmed(field_146289_q, prog, textX, y + 13, innerW, UiChrome.ACCENT_GOLD);
-            y += 26;
-        } else if (st == UpdateManager.State.READY_TO_APPLY) {
-            UiChrome.drawTrimmed(field_146289_q, "退出游戏后会自动完成更新", textX, y, innerW, UiChrome.ACCENT_GREEN);
-            y += 13;
+            detail = String.format(Locale.ROOT, "%.1f KB", dl / 1024.0)
+                + (total > 0 ? String.format(Locale.ROOT, " / %.1f KB", total / 1024.0) : "");
         }
-
-        String summary = (m != null && !m.summary.isEmpty()) ? m.summary : "";
-        if (!summary.isEmpty() && y + 16 < boxBottom) {
-            UiChrome.drawTrimmed(field_146289_q, "更新内容：", textX, y + 2, innerW, UiChrome.TEXT_PRIMARY);
-            y += 14;
-            for (String line : wrapText(field_146289_q, summary, innerW)) {
-                if (y + 12 > boxBottom - 16) break;
-                UiChrome.drawTrimmed(field_146289_q, line, textX, y, innerW, UiChrome.TEXT_SUB);
-                y += 11;
+        if (capacity > 0) {
+            int left = center - notesWidth / 2;
+            String range = notes.size() > capacity ? "  " + (offset + 1) + "–" + (offset + capacity) + " / " + notes.size() : "";
+            line("更新内容" + range, 67, UiChrome.TEXT_PRIMARY);
+            func_73734_a(left, notesTop, left + notesWidth, notesTop + capacity * 11 + 7, UiChrome.CARD_BG);
+            for (int i = 0; i < capacity; i++)
+                UiChrome.drawTrimmed(field_146289_q, notes.get(offset + i), left + 8, notesTop + 4 + i * 11,
+                    notesWidth - 22, UiChrome.TEXT_SUB);
+            if (notes.size() > capacity) {
+                int h = capacity * 11;
+                int thumb = Math.max(6, h * capacity / notes.size());
+                int y = notesTop + 3 + (h - thumb) * offset / (notes.size() - capacity);
+                func_73734_a(left + notesWidth - 5, y, left + notesWidth - 2, y + thumb, 0xffaaaaaa);
             }
         }
-
-        String bottomNote = !localFeedback.isEmpty() ? localFeedback : UpdateManager.getStatusDetail();
-        if (bottomNote != null && !bottomNote.isEmpty()) {
-            int noteColor = (st == UpdateManager.State.ERROR || st == UpdateManager.State.INCOMPATIBLE_UPDATE)
-                ? UiChrome.ACCENT_RED : UiChrome.ACCENT_GOLD;
-            UiChrome.drawTrimmed(field_146289_q, bottomNote, textX, boxBottom - 14, innerW, noteColor);
-        }
-
+        line(detail, 84 + (capacity == 0 ? 0 : 26 + capacity * 11), UiChrome.ACCENT_GOLD);
         super.func_73863_a(mx, my, dt);
     }
 
-    private static String stateLabel(UpdateManager.State st) {
-        switch (st) {
-            case CHECKING: return "状态：正在检查更新...";
-            case UP_TO_DATE: return "状态：已是最新版本";
-            case NO_MANIFEST: return "状态：暂未发布更新信息";
-            case UPDATE_AVAILABLE: return "状态：发现兼容的新版本";
-            case INCOMPATIBLE_UPDATE: return "状态：发现新版本，但与当前整合包不兼容";
-            case DOWNLOADING: return "状态：正在下载并校验文件...";
-            case READY_TO_APPLY: return "状态：新版本已准备就绪";
-            case ERROR: return "状态：检查或下载失败";
-            default: return "状态：待检查";
+    private void line(String text, int dy, int color) {
+        UiChrome.centered(field_146289_q, text, center, top + dy, field_146294_l - 12, color);
+    }
+
+    public void func_146269_k() {
+        int accumulated = Mouse.getDWheel();
+        wheelHandled = false;
+        super.func_146269_k();
+        if (!wheelHandled) wheel(accumulated);
+    }
+
+    public void func_146274_d() {
+        int delta = Mouse.getEventDWheel();
+        super.func_146274_d();
+        if (delta != 0) {
+            wheelHandled = true;
+            wheel(delta);
+        }
+    }
+
+    private void wheel(int delta) {
+        offset = Math.max(0, Math.min(notes.size() - capacity, offset - Integer.signum(delta)));
+    }
+
+    private String stateLabel(String target) {
+        switch (shown) {
+            case CHECKING: return "正在检查更新...";
+            case UP_TO_DATE:
+                if (BuildVersion.VALUE.contains("-dev") && !target.isEmpty() &&
+                        UpdateVersion.compareVersion(BuildVersion.VALUE, target) > 0)
+                    return "当前开发版领先于已发布版本";
+                return "当前已是最新版本";
+            case NO_MANIFEST: return "发布页尚未提供自动更新信息";
+            case UPDATE_AVAILABLE: return "发现新版本";
+            case INCOMPATIBLE_UPDATE: return "新版本与当前整合包不兼容";
+            case DOWNLOADING: return "正在下载并校验文件...";
+            case READY_TO_APPLY: return "更新已就绪，退出游戏后自动安装";
+            case ERROR: return "检查或下载失败";
+            default: return "尚未检查更新";
         }
     }
 

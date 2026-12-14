@@ -94,16 +94,16 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
     def verify(*args):
         subprocess.run(["java", "-Xverify:all", "-cp", cp, *args], cwd=work, check=True)
 
-    verify("VerifyPlugin", "11")
+    verify("VerifyPlugin", "01")
     verify("VerifyScale", "test")
     verify("VerifyScale", "restart")
     verify("VerifyStation")
-    verify("VerifyMigration")
+    verify(f"-Duser.home={work}", "VerifyMigration")
     verify("VerifyUpdater")
     for scale, station in [(0,0), (1,0), (0,1), (1,1)]:
         config = work / "config/GTNH-ClientTweaks.properties"
         config.write_text(f"fractionalGuiScale={str(bool(scale)).lower()}\n"
-                          f"balancedStorage={str(bool(station)).lower()}\n")
+                          f"storageLayoutEnabled={str(bool(station)).lower()}\n")
         verify("VerifyPlugin", f"{scale}{station}")
     # Generate the offline viewer from the same transformed selector tested above.
     layouts, pool, ids = {}, [], {}

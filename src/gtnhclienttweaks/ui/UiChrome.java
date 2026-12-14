@@ -4,8 +4,8 @@ import gtnhclienttweaks.BuildVersion;
 import net.minecraft.client.gui.FontRenderer;
 
 final class UiChrome {
-    static final String SETTINGS = "界面与布局";
-    static final String MIGRATION = "迁移与备份";
+    static final String SETTINGS = "客户端增强设置";
+    static final String MIGRATION = "数据迁移与备份";
     static final int CARD_BG = 0x70000000;
     static final int CARD_HOVER = 0x99555555;
     static final int TEXT_PRIMARY = 0xffffff;

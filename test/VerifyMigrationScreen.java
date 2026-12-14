@@ -7,6 +7,10 @@ import org.lwjgl.input.Mouse;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
 import gtnhclienttweaks.BuildVersion;
+import gtnhclienttweaks.Plugin;
+import gtnhclienttweaks.config.ConfigStore;
+import gtnhclienttweaks.update.UpdateManager;
+import gtnhclienttweaks.update.UpdateManifest;
 
 public final class VerifyMigrationScreen {
     private static Field field(String name) throws Exception {
@@ -48,6 +52,36 @@ public final class VerifyMigrationScreen {
         throw new AssertionError("Missing button " + id);
     }
 
+    private static void checkUpdates(int width, int height) throws Exception {
+        UpdateScreen updates = new UpdateScreen(null);
+        updates.field_146294_l = width;
+        updates.field_146295_m = height;
+        updates.func_73866_w_();
+        updates.func_73863_a(0, 0, 0);
+        if (updates.field_146292_n.size() != 3 || !updates.field_146292_n.get(0).field_146126_j.equals("立即检查"))
+            throw new AssertionError("Compact update page");
+        Field state = UpdateManager.class.getDeclaredField("state");
+        Field latest = UpdateManager.class.getDeclaredField("latestManifest");
+        state.setAccessible(true);
+        latest.setAccessible(true);
+        try {
+            state.set(null, UpdateManager.State.UPDATE_AVAILABLE);
+            latest.set(null, new UpdateManifest("1.0.0", "", "", "", "", 0, "",
+                "first\n" + String.join("\n", java.util.Collections.nCopies(20, "more")), java.util.Collections.emptyMap()));
+            updates.field_146289_q.lines.clear();
+            updates.func_73863_a(0, 0, 0);
+            if (!updates.field_146289_q.lines.containsValue("first")) throw new AssertionError("Missing notes");
+            Mouse.accumulated = -120;
+            updates.func_146269_k();
+            updates.field_146289_q.lines.clear();
+            updates.func_73863_a(0, 0, 0);
+            if (updates.field_146289_q.lines.containsValue("first")) throw new AssertionError("Scroll notes");
+        } finally {
+            latest.set(null, null);
+            state.set(null, UpdateManager.State.IDLE);
+        }
+    }
+
     private static void checkEntry(GuiScreen screen, int count) {
         String header = String.join(" ", screen.field_146289_q.lines.values());
         if (screen.field_146292_n.size() != count || !header.contains("由 GTNH-ClientTweaks")
@@ -74,21 +108,40 @@ public final class VerifyMigrationScreen {
             MigrationItem address = items.stream().filter(i -> i.category == MigrationItem.Category.SERVERS_DAT)
                 .findFirst().get();
             longList.addAll(java.util.Collections.nCopies(12, address));
+            new Plugin().getASMTransformerClass();
             SettingsScreen settings = new SettingsScreen(null);
             settings.field_146294_l = width;
             settings.field_146295_m = screen.field_146295_m;
             settings.func_73866_w_();
             settings.func_73863_a(0, 0, 0);
-            checkEntry(settings, 6);
+            checkEntry(settings, 10);
             int checkedCount = 0;
             for (int i = 0; i < 4; i++) {
-                GuiButton b = settings.field_146292_n.get(i);
+                GuiButton b = settings.field_146292_n.get(i + 2);
                 if (!b.field_146124_l) throw new AssertionError("Active layout button must stay enabled");
                 boolean isCurrent = i == gtnhclienttweaks.station.Layout.current.ordinal();
                 if (isCurrent != b.field_146126_j.contains("✓")) throw new AssertionError("Active layout marker mismatch");
                 if (b.field_146126_j.contains("✓")) checkedCount++;
             }
             if (checkedCount != 1) throw new AssertionError("Expected exactly one checked layout button");
+            settings.func_146284_a(settings.field_146292_n.get(1));
+            if (settings.field_146292_n.get(2).field_146124_l || !Plugin.stationLoaded
+                    || ConfigStore.enabled(ConfigStore.load(), ConfigStore.STATION_PATCH))
+                throw new AssertionError("Station toggle should disable choices without unloading");
+            settings.field_146289_q.lines.clear();
+            settings.func_73863_a(0, 0, 0);
+            if (!settings.field_146289_q.lines.toString().contains("重启游戏")) throw new AssertionError("Restart hint");
+            settings.func_146284_a(settings.field_146292_n.get(0));
+            if (Plugin.scaleLoaded || !ConfigStore.enabled(ConfigStore.load(), ConfigStore.SCALE_PATCH))
+                throw new AssertionError("Scale patch must wait for restart");
+            settings.func_146284_a(settings.field_146292_n.get(6));
+            if (ConfigStore.checkUpdatesEnabled(ConfigStore.load())) throw new AssertionError("Startup check toggle");
+            settings.func_146284_a(settings.field_146292_n.get(8));
+            settings.field_146289_q.lines.clear();
+            settings.func_73863_a(0, 0, 0);
+            if (settings.field_146289_q.lines.toString().contains("重启游戏") || !settings.field_146292_n.get(2).field_146124_l
+                    || !ConfigStore.checkUpdatesEnabled(ConfigStore.load())) throw new AssertionError("Reset toggles");
+            checkUpdates(width, screen.field_146295_m);
             field("instance").set(screen, "test");
             screen.func_73866_w_();
             screen.func_73863_a(0, 0, 0);
