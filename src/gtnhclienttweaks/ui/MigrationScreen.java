@@ -65,8 +65,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private long busySinceMs;
     private Job activeJob;
     private GuiButton cancelBusyBtn;
-    private static final int BTN_CANCEL_BUSY = 99;
-    private static final long BUSY_OVERLAY_DELAY_MS = 120L;
+    private static final long BUSY_STATUS_DELAY_MS = 120L;
 
     private static final class Row {
         final String name, description, action;
@@ -122,6 +121,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private GuiButton button(int id, int x, int y, int width, String text, boolean enabled) {
         GuiButton b = new GuiButton(id, x, y, width, 20, text);
         b.field_146124_l = enabled;
+        if (id == 0 && busyCancellable) cancelBusyBtn = b;
         field_146292_n.add(b);
         return b;
     }
@@ -1411,34 +1411,20 @@ public final class MigrationScreen extends SingleClickScreen {
         refresh();
     }
 
-    private boolean busyOverlayVisible() {
-        return busy && (busyImmediate || System.currentTimeMillis() - busySinceMs >= BUSY_OVERLAY_DELAY_MS);
-    }
-
-    private GuiButton cancelBusyButton() {
-        int[] bounds = UiChrome.busyCardBounds(field_146294_l, field_146295_m, true);
-        int bw = 76;
-        int bx = (bounds[0] + bounds[2]) / 2 - bw / 2;
-        int by = bounds[3] - 28;
-        if (cancelBusyBtn == null) {
-            cancelBusyBtn = new GuiButton(BTN_CANCEL_BUSY, bx, by, bw, 20, L10n.tr("gtnhclienttweaks.migration.btn.cancel"));
-        } else {
-            cancelBusyBtn.field_146128_h = bx;
-            cancelBusyBtn.field_146129_i = by;
+    private void drawBusyStatus(int x, int y, int width) {
+        long now = System.currentTimeMillis();
+        if (!busy || (!busyImmediate && now - busySinceMs < BUSY_STATUS_DELAY_MS)) return;
+        // Reuse Back (Done on the home page) so the footer never shifts during a scan.
+        if (cancelBusyBtn != null && !cancelBusyBtn.field_146124_l) {
+            cancelBusyBtn.field_146126_j = L10n.tr("gtnhclienttweaks.migration.btn.cancel");
+            cancelBusyBtn.field_146124_l = true;
         }
-        cancelBusyBtn.field_146124_l = true;
-        return cancelBusyBtn;
-    }
-
-    private void drawBusyOverlay(int mx, int my) {
-        if (!busyOverlayVisible()) return;
-        boolean cancellable = busyCancellable;
         Progress status = activeJob.progress;
-        UiChrome.drawBusyOverlay(field_146289_q, field_146294_l, field_146295_m, busyTitle, status.message,
-            status.current, status.total, System.currentTimeMillis(), cancellable);
-        if (cancellable) cancelBusyButton().func_146112_a(field_146297_k, mx, my);
+        UiChrome.drawBusyStatus(field_146289_q, x, y, width, busyTitle, status.message,
+            status.current, status.total, now);
     }
 
+    @Override
     public void func_73876_c() {
         Runnable done = activeJob == null ? null : activeJob.completed;
         if (done != null) {
@@ -1668,7 +1654,10 @@ public final class MigrationScreen extends SingleClickScreen {
 
     @Override
     protected void onButton(GuiButton b) {
-        if (busy) return;
+        if (busy) {
+            if (b == cancelBusyBtn && b.field_146124_l) cancelBusy();
+            return;
+        }
         if (field_146297_k.field_71441_e != null) { field_146297_k.func_147108_a(parent); return; }
         int id = b.field_146127_k;
         switch (id) {
@@ -1812,13 +1801,7 @@ public final class MigrationScreen extends SingleClickScreen {
 
     protected void func_73864_a(int x, int y, int button) {
         if (busy) {
-            if (button == 0 && busyCancellable && busyOverlayVisible()) {
-                GuiButton cancel = cancelBusyButton();
-                if (x >= cancel.field_146128_h && x < cancel.field_146128_h + cancel.field_146120_f
-                        && y >= cancel.field_146129_i && y < cancel.field_146129_i + cancel.field_146121_g) {
-                    cancelBusy();
-                }
-            }
+            if (busyCancellable) super.func_73864_a(x, y, button);
             return;
         }
         if (button == 0 && rows.size() > capacity && track() > 8
@@ -1994,13 +1977,13 @@ public final class MigrationScreen extends SingleClickScreen {
             homeLine(L10n.tr("gtnhclienttweaks.migration.home.fromOldHint"), y + 24);
             homeLine(L10n.tr("gtnhclienttweaks.migration.home.zipHint"), y + 70);
             homeLine(L10n.tr("gtnhclienttweaks.migration.home.restoreHint"), y + 112);
-            String note = busyOverlayVisible() ? "" : busy ? activeJob.progress.message : error;
-            if (!note.isEmpty()) {
-                UiChrome.centered(field_146289_q, note, field_146294_l / 2, y + 158, field_146294_l - 12,
-                    error.isEmpty() ? UiChrome.TEXT_SUB : UiChrome.ACCENT_RED);
+            if (busy) {
+                drawBusyStatus(field_146294_l / 2 - 155, Math.min(field_146295_m - 11, y + 158), 310);
+            } else if (!error.isEmpty()) {
+                UiChrome.centered(field_146289_q, error, field_146294_l / 2, y + 158,
+                    field_146294_l - 12, UiChrome.ACCENT_RED);
             }
             super.func_73863_a(mx, my, dt);
-            drawBusyOverlay(mx, my);
             return;
         }
         UiChrome.drawHeader(field_146289_q, panelLeft, panelTop, panelRight, title, hint);
@@ -2011,14 +1994,14 @@ public final class MigrationScreen extends SingleClickScreen {
                     left, cy, right, cy + pageCardHeights[i]);
                 cy += pageCardHeights[i] + 8;
             }
-            String compactStatus = busyOverlayVisible() ? "" : busy ? activeJob.progress.message : error;
-            if (!compactStatus.isEmpty()) {
-                UiChrome.centered(field_146289_q, compactStatus, field_146294_l / 2,
-                    Math.min(field_146295_m - 10, panelBottom + 4), Math.max(120, right - left),
-                    error.isEmpty() ? UiChrome.ACCENT_GOLD : UiChrome.ACCENT_RED);
+            int statusY = Math.min(field_146295_m - 10, panelBottom + 4);
+            if (busy) {
+                drawBusyStatus(left, statusY, right - left);
+            } else if (!error.isEmpty()) {
+                UiChrome.centered(field_146289_q, error, field_146294_l / 2, statusY,
+                    Math.max(120, right - left), UiChrome.ACCENT_RED);
             }
             super.func_73863_a(mx, my, dt);
-            drawBusyOverlay(mx, my);
             return;
         }
 
@@ -2229,29 +2212,31 @@ public final class MigrationScreen extends SingleClickScreen {
             }
         }
 
-        String status = "";
-        if (page == Page.SELECT || page == Page.REVIEW) {
-            long bytes = selectedBytes(items, true);
-            status = L10n.tr("gtnhclienttweaks.migration.status.selected", count(items), size(bytes));
-        }
-        String range = rows.size() > capacity ? (offset + 1) + "-" + (offset + capacity) + " / " + rows.size() : "";
-        if (!range.isEmpty()) status = status.isEmpty() ? range : status + "    " + range;
-        boolean showNameErr = !busy && error.isEmpty() && page == Page.REVIEW && exporting() && !editPath
-            && destination != null && !exportNameError.isEmpty();
-        boolean onlyRange = !busy && error.isEmpty() && !showNameErr && !range.isEmpty() && status.equals(range);
-        if (busy) status = busyOverlayVisible() ? "" : activeJob.progress.message;
-        else if (!error.isEmpty()) status = error;
-        else if (showNameErr) status = exportNameError;
-
-        int statusColor = (!error.isEmpty() || showNameErr) ? UiChrome.ACCENT_RED
-            : onlyRange ? UiChrome.TEXT_MUTED : UiChrome.ACCENT_GOLD;
         int statusRight = useSidePanel ? detailRight : right;
-        UiChrome.drawTrimmed(field_146289_q, status, left, panelBottom - 49, statusRight - left, statusColor);
+        if (busy) {
+            drawBusyStatus(left, panelBottom - 49, right - left);
+        } else {
+            String status = "";
+            if (page == Page.SELECT || page == Page.REVIEW) {
+                long bytes = selectedBytes(items, true);
+                status = L10n.tr("gtnhclienttweaks.migration.status.selected", count(items), size(bytes));
+            }
+            String range = rows.size() > capacity ? (offset + 1) + "-" + (offset + capacity) + " / " + rows.size() : "";
+            if (!range.isEmpty()) status = status.isEmpty() ? range : status + "    " + range;
+            boolean showNameErr = error.isEmpty() && page == Page.REVIEW && exporting() && !editPath
+                && destination != null && !exportNameError.isEmpty();
+            boolean onlyRange = error.isEmpty() && !showNameErr && !range.isEmpty() && status.equals(range);
+            if (!error.isEmpty()) status = error;
+            else if (showNameErr) status = exportNameError;
+
+            int statusColor = (!error.isEmpty() || showNameErr) ? UiChrome.ACCENT_RED
+                : onlyRange ? UiChrome.TEXT_MUTED : UiChrome.ACCENT_GOLD;
+            UiChrome.drawTrimmed(field_146289_q, status, left, panelBottom - 49, statusRight - left, statusColor);
+        }
         super.func_73863_a(mx, my, dt);
         if (!useSidePanel && !busy) {
             renderNarrowTooltip(hoveredRow, mx, my);
         }
-        drawBusyOverlay(mx, my);
     }
 
     private void pickExportDestination() {

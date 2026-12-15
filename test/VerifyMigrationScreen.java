@@ -686,8 +686,14 @@ public final class VerifyMigrationScreen {
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(field("left").getInt(screen) + 6, field("listY").getInt(screen) + 6, 0);
         GuiButton cancel = (GuiButton) field("cancelBusyBtn").get(screen);
-        if (cancel == null || cancel.drawCount == 0 || !cancel.field_146124_l)
-            throw new AssertionError("Cancellable scan must draw a working Cancel button");
+        if (cancel == null || !screen.field_146292_n.contains(cancel) || !cancel.field_146124_l
+                || !cancel.field_146126_j.equals(L10n.tr("gtnhclienttweaks.migration.btn.cancel"))
+                || cancel.field_146128_h != field("left").getInt(screen))
+            throw new AssertionError("Cancel must replace Back in the existing footer");
+        int listEnd = field("detailBottom").getInt(screen);
+        if (screen.field_146289_q.lines.entrySet().stream().noneMatch(line -> line.getKey() >= listEnd
+                && line.getKey() + 9 <= cancel.field_146129_i && !line.getValue().isEmpty()))
+            throw new AssertionError("Scan status must fit between the list and the footer controls");
         if (field("useSidePanel").getBoolean(screen)
                 && field("inspectedRow").get(screen) != ((List<?>) field("rows").get(screen)).get(index))
             throw new AssertionError("Scan preview jumped away from the clicked source");
