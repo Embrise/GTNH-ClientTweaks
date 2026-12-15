@@ -220,6 +220,14 @@ public final class VerifyMigrationScreen {
                 if ("SELECT".equals(page.toString())) field("page").set(screen, page);
             }
             screen.func_73866_w_();
+            if (width >= 640) {
+                if (field("inspectedRow").get(screen) == null) {
+                    throw new AssertionError("Wide SELECT must default-preview first item");
+                }
+                if (field("detailTop").getInt(screen) != field("panelTop").getInt(screen) + 46) {
+                    throw new AssertionError("Wide SELECT right detail panel must align with preset bar top");
+                }
+            }
             press(screen, 20);
             screen.func_73863_a(0, 0, 0);
             if (screen.field_146289_q.lines.values().stream().anyMatch(t -> t.contains("GTNH-ClientTweaks")))
@@ -458,6 +466,9 @@ public final class VerifyMigrationScreen {
                 if ("BACKUPS".equals(page.toString())) field("page").set(screen, page);
             }
             screen.func_73866_w_();
+            if (width >= 640 && field("inspectedRow").get(screen) == null) {
+                throw new AssertionError("Wide BACKUPS must default-preview first backup");
+            }
             List<?> history = (List<?>)field("rows").get(screen);
             if (!name.get(history.get(0)).equals(L10n.tr("gtnhclienttweaks.migration.backup.pending", "2026-01-01  01:01:02")))
                 throw new AssertionError("Missing interruption label");
@@ -469,13 +480,28 @@ public final class VerifyMigrationScreen {
             for (int i = 0; i < 2; i++) {
                 click(screen, i, false);
                 if (!"RESTORE".equals(field("page").get(screen).toString())) throw new AssertionError("Restore confirmation");
-                List<?> restoreRows = (List<?>) field("rows").get(screen);
-                if (!name.get(restoreRows.get(0)).equals(L10n.tr("gtnhclienttweaks.migration.restore.summaryTitle"))) {
-                    throw new AssertionError("Restore confirmation must include backup summary row");
+                if (!field("compactLayout").getBoolean(screen)
+                        || ((List<?>) field("pageCards").get(screen)).size() != 2) {
+                    throw new AssertionError("RESTORE must use compact 2-card layout");
+                }
+                screen.field_146289_q.lines.clear();
+                screen.func_73863_a(0, 0, 0);
+                String restoreRendered = String.join("\n", screen.field_146289_q.drawn);
+                if (!restoreRendered.contains(L10n.tr("gtnhclienttweaks.migration.restore.noticeTitle"))) {
+                    throw new AssertionError("RESTORE card missing notice heading: " + restoreRendered);
                 }
                 String message = L10n.tr(i == 0 ? "gtnhclienttweaks.migration.restore.overwriteDesc"
                     : "gtnhclienttweaks.migration.restore.legacy");
-                if (!message.equals(description.get(restoreRows.get(1)))) throw new AssertionError("Wrong restore policy");
+                String prefix = message.substring(0, Math.min(20, message.length()));
+                if (!restoreRendered.contains(prefix)) {
+                    throw new AssertionError("Wrong restore policy rendered: " + restoreRendered);
+                }
+                for (GuiButton b : screen.field_146292_n) {
+                    if (b.field_146129_i < 0 || b.field_146129_i + 20 > screen.field_146295_m
+                            || b.field_146128_h < 0 || b.field_146128_h + b.field_146120_f > screen.field_146294_l) {
+                        throw new AssertionError("RESTORE button out of viewport");
+                    }
+                }
                 press(screen, 0);
             }
             checkBackupInspectionAndCard(screen, width);
@@ -636,10 +662,13 @@ public final class VerifyMigrationScreen {
         }
         field("input").set(screen, "");
         screen.func_73866_w_();
+        boolean expectSide = screen.field_146294_l >= 640;
+        if (expectSide && field("inspectedRow").get(screen) == null) {
+            throw new AssertionError("Wide SOURCE must default-preview first item before hover");
+        }
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
         if (field("rowH").getInt(screen) != 46) throw new AssertionError("Slim ZIP source row height with note");
-        boolean expectSide = screen.field_146294_l >= 640;
         if (field("useSidePanel").getBoolean(screen) != expectSide) {
             throw new AssertionError("Side panel responsiveness mismatch at width " + screen.field_146294_l);
         }
@@ -723,15 +752,35 @@ public final class VerifyMigrationScreen {
         for (Object p : field("page").getType().getEnumConstants()) {
             if ("REVIEW".equals(p.toString())) field("page").set(screen, p);
         }
+        field("source").set(screen, Paths.get("/opt/imports/custom.zip"));
         screen.func_73866_w_();
+        if (field("importReviewCard").get(screen) == null
+                || field("listY").getInt(screen) <= field("cardTop").getInt(screen) + 20) {
+            throw new AssertionError("Import REVIEW must render top framed summary card above listY");
+        }
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
-        if (!screen.field_146289_q.lines.containsValue("my test note")
-                || !screen.field_146289_q.lines.containsValue(L10n.tr("gtnhclienttweaks.migration.review.newerModTitle"))) {
-            throw new AssertionError("Import review must display sourceNote and newerMod warning");
+        String reviewDrawn = String.join("\n", screen.field_146289_q.drawn);
+        if (!reviewDrawn.contains("my test note")
+                || !reviewDrawn.contains(L10n.tr("gtnhclienttweaks.migration.review.newerModTitle"))
+                || (screen.field_146295_m >= 386 && !screen.field_146289_q.lines.containsValue("my test note"))) {
+            throw new AssertionError("Import review must display sourceNote and newerMod warning: " + reviewDrawn);
+        }
+        int revHoverX = field("left").getInt(screen) + 12;
+        int revHoverY = field("cardTop").getInt(screen) + 12;
+        screen.func_73863_a(revHoverX, revHoverY, 0);
+        if (field("hovered").get(screen) == null) {
+            throw new AssertionError("Top import summary card must activate hover target");
+        }
+        field("hoverStart").setLong(screen, System.nanoTime() - 400000000L);
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(revHoverX, revHoverY, 0);
+        String revTip = String.join("\n", screen.field_146289_q.drawn);
+        if (!revTip.replace("\n", "").replace('\\', '/').contains("/opt/imports/custom.zip")) {
+            throw new AssertionError("Top import summary tooltip missing full path: " + revTip);
         }
 
-        // Verify enriched export DONE summary screen.
+        // Verify compact centered DONE summary card (renders full path directly without hover).
         for (Object t : field("task").getType().getEnumConstants()) {
             if ("EXPORT".equals(t.toString())) field("task").set(screen, t);
         }
@@ -747,26 +796,23 @@ public final class VerifyMigrationScreen {
             if ("DONE".equals(p.toString())) field("page").set(screen, p);
         }
         screen.func_73866_w_();
+        if (!field("compactLayout").getBoolean(screen)) {
+            throw new AssertionError("DONE must use compact centered card layout");
+        }
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
         String doneRendered = String.join("\n", screen.field_146289_q.drawn);
         if (!doneRendered.contains("custom-pack.zip") || !doneRendered.contains("4 KB")
                 || !doneRendered.contains("2026-12-15 11:50") || !doneRendered.contains("export done note")
+                || !doneRendered.replace("\n", "").replace('\\', '/').contains("/opt/exports")
                 || (screen.field_146294_l >= 732 && !doneRendered.contains("GTNH 2.9.0 (GTNH290)"))) {
-            throw new AssertionError("Export DONE summary missing expected details: " + doneRendered);
+            throw new AssertionError("Export DONE summary card missing expected details: " + doneRendered);
         }
-        int hoverX = field("left").getInt(screen) + 12;
-        int hoverY = field("listY").getInt(screen) + field("rowH").getInt(screen) + 8;
-        screen.func_73863_a(hoverX, hoverY, 0);
-        if (field("hovered").get(screen) == null) {
-            throw new AssertionError("Non-clickable info row must activate hover target for tooltip");
-        }
-        field("hoverStart").setLong(screen, System.nanoTime() - 400000000L);
-        screen.field_146289_q.lines.clear();
-        screen.func_73863_a(hoverX, hoverY, 0);
-        String tipRendered = String.join("\n", screen.field_146289_q.drawn);
-        if (!tipRendered.replace("\n", "").replace('\\', '/').contains("/opt/exports")) {
-            throw new AssertionError("Info row tooltip missing full path: " + tipRendered);
+        for (GuiButton b : screen.field_146292_n) {
+            if (b.field_146129_i < 0 || b.field_146129_i + 20 > screen.field_146295_m
+                    || b.field_146128_h < 0 || b.field_146128_h + b.field_146120_f > screen.field_146294_l) {
+                throw new AssertionError("DONE button out of viewport");
+            }
         }
         for (String lineText : screen.field_146289_q.drawn) {
             if (lineText.contains("gtnhclienttweaks.") || lineText.contains("Format error:")) {
@@ -803,22 +849,25 @@ public final class VerifyMigrationScreen {
                 if ("BACKUPS".equals(p.toString())) field("page").set(screen, p);
             }
             screen.func_73866_w_();
+            List<?> bRows = (List<?>) field("rows").get(screen);
+            Field bDescF = bRows.get(0).getClass().getDeclaredField("description");
+            bDescF.setAccessible(true);
+            if (bDescF.get(bRows.get(0)).toString().contains("4255635523699204764")) {
+                throw new AssertionError("Backup card row must not expose opaque folder ID");
+            }
             screen.field_146289_q.lines.clear();
             screen.func_73863_a(0, 0, 0);
             String rendered = String.join("\n", screen.field_146289_q.drawn);
-            if (rendered.contains("4255635523699204764")) {
-                throw new AssertionError("Backup card must not draw opaque folder ID");
+            if (width < 640 && rendered.contains("4255635523699204764")) {
+                throw new AssertionError("Narrow backup card must not draw opaque folder ID");
             }
             if (width >= 732 && !rendered.contains("GTNH 2.9.0 (GTNH290)")) {
                 throw new AssertionError("Backup card missing sourceLabel summary: " + rendered);
             }
             if (width >= 640) {
-                screen.field_146289_q.lines.clear();
-                screen.func_73863_a(field("left").getInt(screen) + 12, field("listY").getInt(screen) + 10, 0);
-                String sideDrawn = String.join("\n", screen.field_146289_q.drawn);
-                if (!sideDrawn.replace("\n", "").contains("4255635523699204764")
-                        || !sideDrawn.contains("GTNH-ClientTweaks v2.9")) {
-                    throw new AssertionError("Backup side panel missing technical folder ID / tool version: " + sideDrawn);
+                if (!rendered.replace("\n", "").contains("4255635523699204764")
+                        || !rendered.contains("GTNH-ClientTweaks v2.9")) {
+                    throw new AssertionError("Wide BACKUPS default-preview missing folder ID / tool version: " + rendered);
                 }
             }
         } finally {

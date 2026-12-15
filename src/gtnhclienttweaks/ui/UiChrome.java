@@ -361,6 +361,36 @@ final class UiChrome {
             return;
         }
 
+        renderCardBody(fr, card, x, cy, contentW, bottomLimit);
+    }
+
+    static int measureDetailCard(FontRenderer fr, DetailCard card, int cardWidth) {
+        if (card == null || card.isEmpty()) return 28;
+        int padX = 10, padY = 8;
+        int contentW = Math.max(40, cardWidth - padX * 2);
+        List<String> headingLines = wrapText(fr, card.heading, contentW);
+        int contentH = headingLines.size() * 11;
+        boolean hasHeading = !headingLines.isEmpty();
+        if (hasHeading && !card.entries.isEmpty()) contentH += 6;
+        for (int i = 0; i < card.entries.size(); i++) {
+            DetailEntry e = card.entries.get(i);
+            contentH += (i == 0 && !hasHeading) ? 0 : e.gapBefore;
+            if (!e.label.isEmpty()) contentH += 10;
+            List<String> lines = e.isPath ? wrapPath(fr, e.value, contentW) : wrapText(fr, e.value, contentW);
+            contentH += lines.size() * 11;
+        }
+        return Math.max(28, contentH + padY * 2 - 2);
+    }
+
+    static void drawStaticDetailCard(FontRenderer fr, DetailCard card, int x1, int y1, int x2, int y2) {
+        if (card == null || x2 - x1 < 40 || y2 - y1 < 24) return;
+        int border = card.accentBorder != 0 ? card.accentBorder : 0xff424242;
+        drawFrame(x1, y1, x2, y2, border, 0x88000000);
+        int padX = 10, padY = 8;
+        renderCardBody(fr, card, x1 + padX, y1 + padY, Math.max(40, (x2 - x1) - padX * 2), y2 - 6);
+    }
+
+    private static void renderCardBody(FontRenderer fr, DetailCard card, int x, int cy, int contentW, int bottomLimit) {
         List<String> headingLines = wrapText(fr, card.heading, contentW);
         for (String hl : headingLines) {
             if (cy + 9 > bottomLimit) return;

@@ -272,6 +272,7 @@ gtnhclienttweaks.migration.backup.interruptedDetail=上次迁移意外中断，�
 gtnhclienttweaks.migration.restore.title=确认恢复备份
 gtnhclienttweaks.migration.restore.hint=%s  ·  %s
 gtnhclienttweaks.migration.restore.summaryTitle=本次备份内容
+gtnhclienttweaks.migration.restore.noticeTitle=恢复前须知
 gtnhclienttweaks.migration.restore.overwriteTitle=还原备份文件
 gtnhclienttweaks.migration.restore.overwriteDesc=保留后来修改或删除的文件，恢复前自动备份
 gtnhclienttweaks.migration.restore.cleanupTitle=清理新增文件

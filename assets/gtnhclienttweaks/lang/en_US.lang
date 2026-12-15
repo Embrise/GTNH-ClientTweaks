@@ -272,6 +272,7 @@ gtnhclienttweaks.migration.backup.interruptedDetail=Previous operation was inter
 gtnhclienttweaks.migration.restore.title=Confirm Restore
 gtnhclienttweaks.migration.restore.hint=%s  ·  %s
 gtnhclienttweaks.migration.restore.summaryTitle=Backup Summary
+gtnhclienttweaks.migration.restore.noticeTitle=Before You Restore
 gtnhclienttweaks.migration.restore.overwriteTitle=Restore replaced files
 gtnhclienttweaks.migration.restore.overwriteDesc=Keep later edits and deletions. Back up before restoring.
 gtnhclienttweaks.migration.restore.cleanupTitle=Clean added files
