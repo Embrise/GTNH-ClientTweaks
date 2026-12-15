@@ -155,12 +155,6 @@ gtnhclienttweaks.migration.home.import=Import a pack
 gtnhclienttweaks.migration.home.restore=Restore a backup
 gtnhclienttweaks.migration.home.done=Done
 gtnhclienttweaks.migration.home.current=Current client: %s
-gtnhclienttweaks.migration.home.direct=Client migration
-gtnhclienttweaks.migration.home.directHint=No mod needed on the old client
-gtnhclienttweaks.migration.home.pack=Migration packs
-gtnhclienttweaks.migration.home.packHint=Move data using a ZIP file
-gtnhclienttweaks.migration.home.backups=Backups
-gtnhclienttweaks.migration.home.backupsHint=Restore a pre-import backup
 
 gtnhclienttweaks.migration.btn.back=Back
 gtnhclienttweaks.migration.btn.cancel=Cancel

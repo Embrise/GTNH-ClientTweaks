@@ -1916,8 +1916,8 @@ public final class MigrationScreen extends SingleClickScreen {
     public void func_73863_a(int mx, int my, float dt) {
         func_146276_q_();
         if (home != null) {
-            home.draw(field_146289_q, currentClientLabel(), task, busy, error);
-            if (busy) drawBusyStatus(home.left(), home.hintY(task), MigrationHome.PAIR_WIDTH);
+            home.draw(field_146289_q, currentClientLabel(), busy ? "" : error);
+            if (busy) drawBusyStatus(home.left(), home.statusY, MigrationHome.PAIR_WIDTH);
             super.func_73863_a(mx, my, dt);
             return;
         }

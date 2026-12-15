@@ -188,9 +188,10 @@ public final class VerifyMigrationScreen {
         GuiButton done = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 0).findFirst().get();
         GuiButton zip = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 52).findFirst().get();
         screen.func_73863_a(0, 0, 0);
-        for (String key : new String[]{"directHint", "packHint", "backupsHint"}) {
-            textY(screen, L10n.tr("gtnhclienttweaks.migration.home." + key));
-        }
+        // The idle menu has no extra labels or hints between the client line and Done.
+        int firstButtonY = screen.field_146292_n.stream().mapToInt(b -> b.field_146129_i).min().getAsInt();
+        if (screen.field_146289_q.lines.keySet().stream().anyMatch(y -> y >= firstButtonY))
+            throw new AssertionError("Unexpected idle migration text among actions");
         if (export.field_146129_i != zip.field_146129_i || export.field_146128_h + export.field_146120_f >= zip.field_146128_h)
             throw new AssertionError("Export and import must share a row without overlapping");
         for (GuiButton b : screen.field_146292_n) {
@@ -198,7 +199,6 @@ public final class VerifyMigrationScreen {
                     int.class, int.class).getDeclaringClass() != GuiButton.class)
                 throw new AssertionError("Home buttons must use the resource pack's native drawing");
         }
-        int y = textY(screen, L10n.tr("gtnhclienttweaks.migration.home.packHint"));
         List<Integer> beforeScan = buttonBounds(screen);
         screen.clickCenter(export);
         if (!field("busy").getBoolean(screen) || !"EXPORT".equals(String.valueOf(field("task").get(screen))))
@@ -211,11 +211,14 @@ public final class VerifyMigrationScreen {
                 || cancel.field_146129_i != done.field_146129_i
                 || screen.field_146292_n.stream().anyMatch(b -> b != cancel && b.field_146124_l))
             throw new AssertionError("Scan should leave only Cancel enabled, in place of Done");
-        String status = screen.field_146289_q.lines.get(y);
-        if (!beforeScan.equals(buttonBounds(screen)) || status == null || status.isEmpty()
-                || status.equals(L10n.tr("gtnhclienttweaks.migration.home.packHint"))
-                || screen.field_146289_q.lineX.get(y) + screen.field_146289_q.func_78256_a(status) > width)
-            throw new AssertionError("Scan progress must fit in the pack hint without moving buttons");
+        GuiButton restore = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 53).findFirst().get();
+        int bottom = restore.field_146129_i + restore.field_146121_g;
+        if (!beforeScan.equals(buttonBounds(screen)) || screen.field_146289_q.lines.entrySet().stream().noneMatch(line -> {
+            int y = line.getKey();
+            int x = screen.field_146289_q.lineX.get(y);
+            return y >= bottom && y + 9 <= cancel.field_146129_i && !line.getValue().isEmpty()
+                && x >= 0 && x + screen.field_146289_q.func_78256_a(line.getValue()) <= width;
+        })) throw new AssertionError("Scan status must fit above Cancel without moving the menu");
         screen.clickCenter(cancel);
         screen.func_73876_c();
         if (field("busy").getBoolean(screen) || !"HOME".equals(field("page").get(screen).toString())

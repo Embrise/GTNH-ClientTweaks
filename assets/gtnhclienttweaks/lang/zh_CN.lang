@@ -155,12 +155,6 @@ gtnhclienttweaks.migration.home.import=导入迁移包
 gtnhclienttweaks.migration.home.restore=恢复备份
 gtnhclienttweaks.migration.home.done=完成
 gtnhclienttweaks.migration.home.current=当前客户端：%s
-gtnhclienttweaks.migration.home.direct=客户端迁移
-gtnhclienttweaks.migration.home.directHint=旧客户端无需安装本模组
-gtnhclienttweaks.migration.home.pack=迁移包
-gtnhclienttweaks.migration.home.packHint=通过 ZIP 文件在客户端之间传递数据
-gtnhclienttweaks.migration.home.backups=备份管理
-gtnhclienttweaks.migration.home.backupsHint=从导入前的自动备份中还原数据
 
 gtnhclienttweaks.migration.btn.back=返回
 gtnhclienttweaks.migration.btn.cancel=取消
