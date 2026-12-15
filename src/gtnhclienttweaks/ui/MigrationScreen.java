@@ -202,30 +202,26 @@ public final class MigrationScreen extends SingleClickScreen {
         cancelBusyBtn = null;
         rows.clear();
 
-        useSidePanel = field_146294_l >= 640
-            && (page == Page.SOURCE || page == Page.SELECT || page == Page.BACKUPS)
+        // Keep the frame and navigation fixed across all three import steps.
+        boolean importReview = page == Page.REVIEW && !exporting();
+        boolean widePanel = field_146294_l >= 640
+            && (page == Page.SOURCE || page == Page.SELECT || page == Page.BACKUPS || importReview)
             && field_146297_k.field_71441_e == null;
+        useSidePanel = widePanel && !importReview;
+        int maxW = widePanel ? 720 : (page == Page.REVIEW && exporting() ? 640 : 500);
+        int panelW = Math.min(maxW, field_146294_l - (widePanel ? 24 : 20));
+        int panelH = Math.min(360, field_146295_m - 20);
+        panelLeft = (field_146294_l - panelW) / 2;
+        panelTop = (field_146295_m - panelH) / 2;
+        panelRight = panelLeft + panelW;
+        panelBottom = panelTop + panelH;
+        left = panelLeft + 12;
         if (useSidePanel) {
-            int w = Math.min(720, field_146294_l - 24);
-            int h = Math.min(360, field_146295_m - 20);
-            panelLeft = (field_146294_l - w) / 2;
-            panelTop = (field_146295_m - h) / 2;
-            panelRight = panelLeft + w;
-            panelBottom = panelTop + h;
-            left = panelLeft + 12;
-            int listInnerW = Math.min(440, w - 24 - 18 - 210);
+            int listInnerW = Math.min(440, panelW - 24 - 18 - 210);
             right = left + listInnerW;
             detailLeft = right + 18;
             detailRight = panelRight - 12;
         } else {
-            int maxW = (page == Page.REVIEW) ? 640 : 500;
-            int w = Math.min(maxW, field_146294_l - 20);
-            int h = Math.min(360, field_146295_m - 20);
-            panelLeft = (field_146294_l - w) / 2;
-            panelTop = (field_146295_m - h) / 2;
-            panelRight = panelLeft + w;
-            panelBottom = panelTop + h;
-            left = panelLeft + 12;
             right = panelRight - 12;
             detailLeft = 0;
             detailRight = 0;
@@ -234,7 +230,7 @@ public final class MigrationScreen extends SingleClickScreen {
         top = panelTop;
         bottom = panelBottom;
         listY = panelTop + 46;
-        cardTop = panelTop + 42;
+        cardTop = importReview ? listY : panelTop + 42;
         rowH = 28;
         int innerW = right - left;
         int footerY = panelBottom - 29;
@@ -2113,7 +2109,7 @@ public final class MigrationScreen extends SingleClickScreen {
             }
 
             int aw = actionWidth(row);
-            int padX = row.framed ? 10 : 8;
+            int padX = row.framed || page == Page.REVIEW ? 10 : 8;
             int tw = end - startX - (row.framed ? 20 : 10 + aw);
             boolean multiLine = !row.detail.isEmpty() || !row.extra.isEmpty();
             int pitch = row.framed ? 12 : 11;
