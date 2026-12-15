@@ -217,8 +217,20 @@ public final class VerifyMigrationScreen {
             int y = line.getKey();
             int x = screen.field_146289_q.lineX.get(y);
             return y >= bottom && y + 9 <= cancel.field_146129_i && !line.getValue().isEmpty()
-                && x >= 0 && x + screen.field_146289_q.func_78256_a(line.getValue()) <= width;
+                && x >= cancel.field_146128_h && x + screen.field_146289_q.func_78256_a(line.getValue())
+                    <= cancel.field_146128_h + cancel.field_146120_f;
         })) throw new AssertionError("Scan status must fit above Cancel without moving the menu");
+        // A short status fits even when incorrectly left-aligned. Check the center, not just the bounds.
+        int center = cancel.field_146128_h + cancel.field_146120_f / 2;
+        for (String message : new String[]{"Scanning...", "正在扫描单人存档...", String.join("", java.util.Collections.nCopies(50, "W"))}) {
+            UiChrome.drawBusyStatus(screen.field_146289_q, cancel.field_146128_h, bottom, cancel.field_146120_f,
+                "", message, -1, 0, true);
+            String shown = screen.field_146289_q.lines.get(bottom);
+            int x = screen.field_146289_q.lineX.get(bottom);
+            int textWidth = screen.field_146289_q.func_78256_a(shown);
+            if (Math.abs(2 * x + textWidth - 2 * center) > 1 || textWidth > cancel.field_146120_f)
+                throw new AssertionError("Scan label not centered over Cancel: " + shown);
+        }
         screen.clickCenter(cancel);
         screen.func_73876_c();
         if (field("busy").getBoolean(screen) || !"HOME".equals(field("page").get(screen).toString())

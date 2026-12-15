@@ -482,11 +482,10 @@ final class UiChrome {
     }
 
     static void drawBusyStatus(FontRenderer fr, int x, int y, int width, String title, String message,
-            int current, int total) {
+            int current, int total, boolean centered) {
         int barWidth = total > 0 && current >= 0 ? Math.min(56, width / 5) : 0;
-        if (barWidth > 0) drawProgressBar(x, y + 2, x + barWidth, y + 7, current, total);
-        int textX = barWidth > 0 ? x + barWidth + 6 : x;
-        int available = x + width - textX;
+        int textOffset = barWidth > 0 ? barWidth + 6 : 0;
+        int available = width - textOffset;
         String percent = total > 0 && current >= 0 ? "  " + Math.min(100, 100L * current / total) + "%" : "";
         int labelWidth = available - fr.func_78256_a(percent);
         String label = message == null || message.isEmpty() ? title : message;
@@ -494,6 +493,10 @@ final class UiChrome {
             String combined = title + " | " + label;
             if (fr.func_78256_a(combined) <= labelWidth) label = combined;
         }
-        drawTrimmed(fr, ellipsis(fr, label, labelWidth) + percent, textX, y, available, TEXT_PRIMARY);
+        String text = ellipsis(fr, label, labelWidth) + percent;
+        // Center the bar and its final, possibly shortened label as one unit.
+        if (centered) x += Math.max(0, available - fr.func_78256_a(text)) / 2;
+        if (barWidth > 0) drawProgressBar(x, y + 2, x + barWidth, y + 7, current, total);
+        drawTrimmed(fr, text, x + textOffset, y, available, TEXT_PRIMARY);
     }
 }
