@@ -31,7 +31,7 @@ final class UiChrome {
     static final int COLUMN_WIDTH = 150;
     static final int ENTRY_WIDTH = 2 * COLUMN_WIDTH + 10;
 
-    /** Settings and migration share the same columns and vertical anchors, including in compact mode. */
+    /** Settings and migration share columns and a content area; each page spaces its own rows. */
     static final class EntryLayout {
         final boolean tight;
         final int left, right, headingY, firstButtonY, statusY, actionY;

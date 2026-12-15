@@ -22,20 +22,29 @@ final class MigrationHome {
         }
     }
 
-    final UiChrome.EntryLayout layout;
-    private final int screenWidth;
+    private static final int BUTTON_HEIGHT = 20;
+    private static final int STATUS_HEIGHT = 20;
+    private final int screenWidth, right, firstY, rowStep;
+    final int left, footerY, statusY;
 
     MigrationHome(int screenWidth, int screenHeight) {
         this.screenWidth = screenWidth;
-        layout = new UiChrome.EntryLayout(screenWidth, screenHeight);
+        UiChrome.EntryLayout layout = new UiChrome.EntryLayout(screenWidth, screenHeight);
+        left = layout.left;
+        right = layout.right;
+        rowStep = BUTTON_HEIGHT + (layout.tight ? 6 : 8);
+        // Center the group within the settings body without stretching the gaps between actions.
+        int span = 2 * rowStep + BUTTON_HEIGHT + STATUS_HEIGHT;
+        firstY = layout.firstButtonY + (layout.actionY - layout.firstButtonY - span) / 2;
+        footerY = firstY + span;
+        statusY = footerY - 14;
     }
 
     void addActions(List<GuiButton> buttons, boolean busy) {
-        int span = layout.actionY - layout.firstButtonY;
         for (Task task : Task.values()) {
             boolean pair = task == Task.EXPORT || task == Task.ZIP;
-            int x = task == Task.ZIP ? layout.right : layout.left;
-            int y = layout.firstButtonY + span * task.row / 3;
+            int x = task == Task.ZIP ? right : left;
+            int y = firstY + rowStep * task.row;
             buttons.add(new Action(task, x, y, pair ? UiChrome.COLUMN_WIDTH : UiChrome.ENTRY_WIDTH, busy));
         }
     }
@@ -46,10 +55,10 @@ final class MigrationHome {
         String current = L10n.tr(PREFIX + "current", client);
         if (font.func_78256_a(current) > screenWidth - 12) current = client;
         UiChrome.centered(font, UiChrome.ellipsis(font, current, screenWidth - 12), center,
-            layout.headingY, screenWidth - 12, UiChrome.TEXT_SUB);
+            firstY - 16, screenWidth - 12, UiChrome.TEXT_SUB);
         if (!error.isEmpty()) {
             UiChrome.centered(font, UiChrome.ellipsis(font, error, UiChrome.ENTRY_WIDTH), center,
-                layout.statusY, UiChrome.ENTRY_WIDTH, UiChrome.ACCENT_RED);
+                statusY, UiChrome.ENTRY_WIDTH, UiChrome.ACCENT_RED);
         }
     }
 
@@ -58,7 +67,7 @@ final class MigrationHome {
         final Task task;
 
         Action(Task task, int x, int y, int width, boolean busy) {
-            super(task.id, x, y, width, 20, L10n.tr(task.key));
+            super(task.id, x, y, width, BUTTON_HEIGHT, L10n.tr(task.key));
             this.task = task;
             field_146124_l = !busy;
         }
