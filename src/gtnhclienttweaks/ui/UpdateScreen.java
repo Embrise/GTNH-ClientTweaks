@@ -27,7 +27,6 @@ public final class UpdateScreen extends SingleClickScreen {
 
     private final GuiScreen parent;
     private State shown;
-    private boolean upToDateMain, onLatestStable;
     private UpdateManifest shownStable;
     private UpdateManifest shownPreview;
     private UpdateManifest shownActive;
@@ -42,7 +41,7 @@ public final class UpdateScreen extends SingleClickScreen {
     private int lastWidth, lastHeight;
     private int top, center, capacity, offset, notesTop, notesWidth;
     private int statusY, progressY, detailY, feedbackY;
-    private boolean hasHeader2, hasStatus, wheelHandled;
+    private boolean hasHeader2, wheelHandled;
     private String statusText = "", detailText = "";
     private int statusColor, detailColor;
 
@@ -65,6 +64,23 @@ public final class UpdateScreen extends SingleClickScreen {
 
     private void refresh() {
         State state = UpdateManager.getState();
+        // A recheck clears the manager's manifests. Keep the last layout and scroll position
+        // until the result arrives, but never let a stale action use the previous manifest.
+        if (state == State.CHECKING && shown != null && confirmation == null
+                && field_146294_l == lastWidth && field_146295_m == lastHeight) {
+            if (shown != State.CHECKING) {
+                shown = state;
+                localFeedback = detailText = "";
+                statusText = L10n.tr("gtnhclienttweaks.update.state.checking");
+                statusColor = UiChrome.TEXT_SUB;
+                for (Object entry : field_146292_n) {
+                    GuiButton button = (GuiButton) entry;
+                    int id = button.field_146127_k;
+                    button.field_146124_l = id == BTN_RELEASE || id == BTN_BACK;
+                }
+            }
+            return;
+        }
         UpdateManifest stable = UpdateManager.getLatestManifest();
         UpdateManifest preview = UpdateManager.getPreview();
         UpdateManifest active = UpdateManager.getActiveManifest();
@@ -94,19 +110,15 @@ public final class UpdateScreen extends SingleClickScreen {
         UpdateManifest stable = shownStable;
         UpdateManifest preview = shownPreview;
         UpdateManifest active = shownActive;
-        String current = UpdateManager.getCurrentVersion();
         boolean trackedOk = confirmation == null && UpdateManager.hasTrackedPrereleaseUpdate();
         boolean trackedBad = confirmation == null && UpdateManager.hasTrackedIncompatiblePrerelease();
-        upToDateMain = confirmation == null && shown == State.UP_TO_DATE && !trackedOk && !trackedBad;
-        onLatestStable = upToDateMain && ModVersion.isStable(current)
-            && stable != null && ModVersion.compareVersion(stable.version, current) == 0;
-        boolean showStableLine = confirmation == null && !onLatestStable && stable != null
+        boolean upToDateMain = confirmation == null && shown == State.UP_TO_DATE && !trackedOk && !trackedBad;
+        boolean showStableLine = confirmation == null && !upToDateMain && stable != null
             && shown != State.CHECKING && shown != State.NO_MANIFEST && shown != State.IDLE
             && !(shown == State.ERROR && !UpdateManager.isDownloadError());
         hasHeader2 = confirmation != null || showStableLine;
 
         resolveStatusAndDetail(stable, preview, trackedOk, trackedBad, upToDateMain);
-        hasStatus = !statusText.isEmpty();
 
         UpdateManifest notesSource = resolveNotesSource(stable, preview, active, trackedOk, trackedBad);
         notes = notesSource != null && !notesSource.summary.isEmpty()
@@ -117,16 +129,15 @@ public final class UpdateScreen extends SingleClickScreen {
             || trackedOk || shown == State.READY_TO_APPLY;
         boolean showPreviewEntry = confirmation == null && UpdateManager.canOfferPreview() && !trackedOk && !trackedBad;
         boolean hasActionRow = hasDownloadBtn || showPreviewEntry;
-        boolean hasDetailSlot = !detailText.isEmpty();
+        boolean checkError = shown == State.ERROR && !UpdateManager.isDownloadError();
+        boolean hasDetailSlot = !checkError && !detailText.isEmpty();
         boolean downloading = confirmation == null && shown == State.DOWNLOADING;
-        boolean checking = confirmation == null && shown == State.CHECKING;
 
-        int cursor = hasHeader2 ? 42 : 30;
-        int statusOffset = cursor;
-        cursor += hasStatus ? 15 : 4;
-        int progressOffset = cursor + 2;
+        // Every compact state owns exactly one status line, including the latest stable release.
+        int statusOffset = hasHeader2 ? 42 : 28;
+        int cursor = statusOffset + 18;
+        int progressOffset = cursor;
         if (downloading) cursor += 25;
-        else if (checking) cursor += 12;
         int notesHeaderOffset = cursor;
         int baseAfterNotes = (hasDetailSlot ? 13 : 0) + (hasActionRow ? 26 : 4) + 20;
 
@@ -150,10 +161,10 @@ public final class UpdateScreen extends SingleClickScreen {
         statusY = top + statusOffset;
         progressY = top + progressOffset;
         notesTop = top + notesHeaderOffset + 12;
-        detailY = top + detailOffset;
         int actionY = top + actionOffset;
         int footerY = top + footerOffset;
         feedbackY = footerY + 24;
+        detailY = checkError ? feedbackY : top + detailOffset;
 
         field_146292_n.clear();
         buildButtons(stable, preview, trackedOk, hasDownloadBtn, showPreviewEntry, actionY, footerY);
@@ -189,7 +200,16 @@ public final class UpdateScreen extends SingleClickScreen {
             return;
         }
 
-        if (upToDateMain) return;
+        if (upToDateMain) {
+            String current = UpdateManager.getCurrentVersion();
+            if (stable == null || (ModVersion.isStable(current) && ModVersion.compareVersion(stable.version, current) == 0)) {
+                statusText = L10n.tr("gtnhclienttweaks.update.onLatestStable");
+                statusColor = UiChrome.ACCENT_GREEN;
+            } else {
+                statusText = L10n.tr("gtnhclienttweaks.update.currentUpToDate", ModVersion.displayVersion(stable.version));
+            }
+            return;
+        }
         if (trackedOk) {
             String stage = ModVersion.stageName(preview.version);
             statusText = L10n.tr("gtnhclienttweaks.update.state.previewAvailable", stage,
@@ -317,22 +337,10 @@ public final class UpdateScreen extends SingleClickScreen {
             addBtn(BTN_BACK, center + 5, footerY, 150,
                 L10n.tr("gtnhclienttweaks.update.btn.back")).field_146124_l = true;
         } else {
-            String checkLabel;
-            boolean checkEnabled;
-            if (shown == State.CHECKING) {
-                checkLabel = L10n.tr("gtnhclienttweaks.update.btn.checking");
-                checkEnabled = false;
-            } else if (shown == State.DOWNLOADING) {
-                checkLabel = L10n.tr("gtnhclienttweaks.update.btn.downloading");
-                checkEnabled = false;
-            } else if (shown == State.READY_TO_APPLY) {
-                checkLabel = L10n.tr("gtnhclienttweaks.update.btn.checkNow");
-                checkEnabled = false;
-            } else {
-                checkLabel = L10n.tr("gtnhclienttweaks.update.btn.checkNow");
-                checkEnabled = true;
-            }
-            addBtn(BTN_CHECK, center - 155, footerY, 100, checkLabel).field_146124_l = checkEnabled;
+            String checkLabel = L10n.tr(shown == State.DOWNLOADING
+                ? "gtnhclienttweaks.update.btn.downloading" : "gtnhclienttweaks.update.btn.checkNow");
+            addBtn(BTN_CHECK, center - 155, footerY, 100, checkLabel).field_146124_l =
+                shown != State.CHECKING && shown != State.DOWNLOADING && shown != State.READY_TO_APPLY;
             addBtn(BTN_RELEASE, center - 50, footerY, 100,
                 L10n.tr("gtnhclienttweaks.update.btn.openRelease")).field_146124_l = true;
             addBtn(BTN_BACK, center + 55, footerY, 100,
@@ -419,23 +427,18 @@ public final class UpdateScreen extends SingleClickScreen {
         line(L10n.tr("gtnhclienttweaks.update.title"), 0, UiChrome.TEXT_PRIMARY);
         drawHeader();
 
-        if (hasStatus) {
-            UiChrome.centered(field_146289_q, statusText, center, statusY, field_146294_l - 12, statusColor);
-        }
+        UiChrome.centered(field_146289_q, statusText, center, statusY, field_146294_l - 12, statusColor);
 
         if (confirmation == null && shown == State.DOWNLOADING) {
             long dl = UpdateManager.getDownloadedBytes(), total = UpdateManager.getTotalBytes();
             int cur = total > 0 ? (int) Math.min(1000L, 1000L * dl / total) : -1;
             UiChrome.drawProgressBar(center - 150, progressY, center + 150, progressY + 6,
-                cur, total > 0 ? 1000 : 0, System.currentTimeMillis());
+                cur, 1000);
             String progressText = total > 0
                 ? String.format(Locale.ROOT, "%d%% (%.1f / %.1f KB)",
                     (int) Math.min(100L, 100L * dl / total), dl / 1024.0, total / 1024.0)
                 : String.format(Locale.ROOT, "%.1f KB", dl / 1024.0);
             UiChrome.centered(field_146289_q, progressText, center, progressY + 10, field_146294_l - 12, UiChrome.TEXT_SUB);
-        } else if (confirmation == null && shown == State.CHECKING) {
-            UiChrome.drawProgressBar(center - 150, progressY, center + 150, progressY + 6,
-                -1, 0, System.currentTimeMillis());
         }
 
         if (capacity > 0) {
@@ -462,7 +465,7 @@ public final class UpdateScreen extends SingleClickScreen {
             }
         }
 
-        if (!detailText.isEmpty()) {
+        if (!detailText.isEmpty() && (detailY != feedbackY || localFeedback.isEmpty())) {
             UiChrome.centered(field_146289_q, detailText, center, detailY, field_146294_l - 12, detailColor);
         }
         if (!localFeedback.isEmpty()) {
@@ -473,19 +476,13 @@ public final class UpdateScreen extends SingleClickScreen {
 
     private void drawHeader() {
         String current = ModVersion.displayVersion(UpdateManager.getCurrentVersion());
+        line(L10n.tr("gtnhclienttweaks.update.current", current), 16, UiChrome.TEXT_SUB);
         if (confirmation != null) {
-            line(L10n.tr("gtnhclienttweaks.update.current", current), 16, UiChrome.TEXT_SUB);
             line(L10n.tr("gtnhclienttweaks.update.previewTarget",
                 ModVersion.stageName(confirmation.version), ModVersion.displayVersion(confirmation.version)),
                 28, UiChrome.TEXT_SUB);
             return;
         }
-        if (onLatestStable) {
-            line(L10n.tr("gtnhclienttweaks.update.onLatestStable", current), 16, UiChrome.ACCENT_GREEN);
-            return;
-        }
-        line(L10n.tr(upToDateMain ? "gtnhclienttweaks.update.currentUpToDate" : "gtnhclienttweaks.update.current",
-            current), 16, UiChrome.TEXT_SUB);
         if (hasHeader2 && shownStable != null) {
             line(L10n.tr("gtnhclienttweaks.update.latest", ModVersion.displayVersion(shownStable.version)),
                 28, UiChrome.TEXT_SUB);

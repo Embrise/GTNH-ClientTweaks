@@ -10,7 +10,8 @@ public final class VerifyPreview {
         UpdateScreen screen = openScreen();
         String joined = String.join("\n", screen.field_146289_q.lines.values());
         String stableDisp = ModVersion.displayVersion(stableVer);
-        assertTrue(joined.contains(L10n.tr("gtnhclienttweaks.update.onLatestStable", stableDisp)),
+        assertTrue(joined.contains(L10n.tr("gtnhclienttweaks.update.current", stableDisp))
+            && joined.contains(L10n.tr("gtnhclienttweaks.update.onLatestStable")),
             "Expected single latest-stable line: " + joined);
         assertTrue(!joined.contains(L10n.tr("gtnhclienttweaks.update.latest", stableDisp)),
             "Stable user must not see duplicate latest line: " + joined);
@@ -132,10 +133,10 @@ public final class VerifyPreview {
     public static void checkTrackedUpToDate(String currentVer, String stableVer) {
         UpdateScreen screen = openScreen();
         String joined = String.join("\n", screen.field_146289_q.lines.values());
+        assertTrue(joined.contains(L10n.tr("gtnhclienttweaks.update.current",
+            ModVersion.displayVersion(currentVer))), "Missing current version: " + joined);
         assertTrue(joined.contains(L10n.tr("gtnhclienttweaks.update.currentUpToDate",
-            ModVersion.displayVersion(currentVer))), "Missing current up-to-date line: " + joined);
-        assertTrue(joined.contains(L10n.tr("gtnhclienttweaks.update.latest",
-            ModVersion.displayVersion(stableVer))), "Missing latest stable line: " + joined);
+            ModVersion.displayVersion(stableVer))), "Missing latest stable and check result: " + joined);
         assertTrue(!hasButton(screen, 1) && hasButton(screen, 2) && hasButton(screen, 3)
             && hasButton(screen, 4) && !hasButton(screen, 5), "Unexpected action buttons when up-to-date");
     }

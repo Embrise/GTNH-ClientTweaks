@@ -471,50 +471,21 @@ final class UiChrome {
         }
     }
 
-    static void drawProgressBar(int left, int top, int right, int bottom, int current, int total, long nowMs) {
-        if (right - left < 8 || bottom - top < 4) return;
-        drawFrame(left, top, right, bottom, 0xff4a5562, 0xff222830);
-        int innerLeft = left + 1;
-        int innerTop = top + 1;
-        int innerRight = right - 1;
-        int innerBottom = bottom - 1;
-        int span = innerRight - innerLeft;
-        if (span <= 0 || innerBottom <= innerTop) return;
-
-        if (total > 0 && current >= 0) {
-            int clamped = Math.min(total, current);
-            int fillW = (int) ((long) span * clamped / total);
-            if (clamped > 0 && fillW < 2) fillW = Math.min(span, 2);
-            if (fillW > 0) {
-                int fillRight = innerLeft + fillW;
-                GuiScreen.func_73734_a(innerLeft, innerTop, fillRight, innerBottom, 0xff6fa8c8);
-                if (innerBottom - innerTop >= 2) {
-                    GuiScreen.func_73734_a(innerLeft, innerTop, fillRight, innerTop + 1, 0xff8bc4e4);
-                }
-            }
-            return;
-        }
-
-        int barW = Math.max(18, (int) (span * 0.28f));
-        if (barW >= span) barW = span;
-        int travel = span - barW;
-        long cycle = 1400L;
-        long phase = ((nowMs % cycle) + cycle) % cycle;
-        float norm = phase < cycle / 2 ? (phase / (float) (cycle / 2)) : ((cycle - phase) / (float) (cycle / 2));
-        float eased = norm * norm * (3.0f - 2.0f * norm);
-        int bx = innerLeft + Math.round(travel * eased);
-        int bx2 = Math.min(innerRight, bx + barW);
-        GuiScreen.func_73734_a(bx, innerTop, bx2, innerBottom, 0xff6fa8c8);
-        if (innerBottom - innerTop >= 2) {
-            GuiScreen.func_73734_a(bx, innerTop, bx2, innerTop + 1, 0xff8bc4e4);
+    static void drawProgressBar(int left, int top, int right, int bottom, int current, int total) {
+        if (total <= 0 || current < 0 || right - left < 8 || bottom - top < 4) return;
+        drawFrame(left, top, right, bottom, 0xff171717, 0xff555555);
+        int span = right - left - 2;
+        int filled = (int) ((long) span * Math.min(current, total) / total);
+        if (filled > 0) {
+            GuiScreen.func_73734_a(left + 1, top + 1, left + 1 + filled, bottom - 1, 0xff80b438);
         }
     }
 
     static void drawBusyStatus(FontRenderer fr, int x, int y, int width, String title, String message,
-            int current, int total, long nowMs) {
-        int barWidth = Math.min(56, width / 5);
-        drawProgressBar(x, y + 2, x + barWidth, y + 7, current, total, nowMs);
-        int textX = x + barWidth + 6;
+            int current, int total) {
+        int barWidth = total > 0 && current >= 0 ? Math.min(56, width / 5) : 0;
+        if (barWidth > 0) drawProgressBar(x, y + 2, x + barWidth, y + 7, current, total);
+        int textX = barWidth > 0 ? x + barWidth + 6 : x;
         int available = x + width - textX;
         String percent = total > 0 && current >= 0 ? "  " + Math.min(100, 100L * current / total) + "%" : "";
         int labelWidth = available - fr.func_78256_a(percent);

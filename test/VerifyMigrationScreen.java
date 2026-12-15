@@ -66,6 +66,22 @@ public final class VerifyMigrationScreen {
         throw new AssertionError("Missing button " + id);
     }
 
+    private static int textY(GuiScreen screen, String text) {
+        for (java.util.Map.Entry<Integer, String> line : screen.field_146289_q.lines.entrySet()) {
+            if (line.getValue().equals(text)) return line.getKey();
+        }
+        throw new AssertionError("Missing line: " + text + " in " + screen.field_146289_q.lines);
+    }
+
+    private static List<Integer> buttonBounds(GuiScreen screen) {
+        List<Integer> bounds = new java.util.ArrayList<>();
+        for (GuiButton b : screen.field_146292_n) {
+            java.util.Collections.addAll(bounds, b.field_146127_k, b.field_146128_h, b.field_146129_i,
+                b.field_146120_f, b.field_146121_g);
+        }
+        return bounds;
+    }
+
     private static void checkUpdates(int width, int height) throws Exception {
         UpdateScreen updates = new UpdateScreen(null);
         updates.field_146294_l = width;
@@ -80,6 +96,33 @@ public final class VerifyMigrationScreen {
         state.setAccessible(true);
         latest.setAccessible(true);
         try {
+            String title = L10n.tr("gtnhclienttweaks.update.title");
+            String current = L10n.tr("gtnhclienttweaks.update.current",
+                gtnhclienttweaks.common.ModVersion.displayVersion(UpdateManager.getCurrentVersion()));
+            int titleY = textY(updates, title), currentY = textY(updates, current);
+            int currentX = updates.field_146289_q.lineX.get(currentY);
+            int statusY = textY(updates, L10n.tr("gtnhclienttweaks.update.state.idle"));
+            List<Integer> compact = buttonBounds(updates);
+            UpdateManifest stable = new UpdateManifest("2.9-0.2.1", "", "", "", "", 0, "", "",
+                java.util.Collections.emptyMap());
+            for (UpdateManager.State next : new UpdateManager.State[]{UpdateManager.State.CHECKING,
+                    UpdateManager.State.UP_TO_DATE, UpdateManager.State.CHECKING, UpdateManager.State.NO_MANIFEST,
+                    UpdateManager.State.CHECKING, UpdateManager.State.ERROR}) {
+                state.set(null, next);
+                latest.set(null, next == UpdateManager.State.UP_TO_DATE ? stable : null);
+                updates.field_146289_q.lines.clear();
+                updates.func_73863_a(0, 0, 0);
+                if (!compact.equals(buttonBounds(updates)) || titleY != textY(updates, title)
+                        || currentY != textY(updates, current) || currentX != updates.field_146289_q.lineX.get(currentY)
+                        || !updates.field_146289_q.lines.containsKey(statusY))
+                    throw new AssertionError("Update page moved in " + next);
+                boolean checking = next == UpdateManager.State.CHECKING;
+                GuiButton check = updates.field_146292_n.get(0);
+                if (check.field_146124_l == checking
+                        || !check.field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.checkNow"))
+                        || (checking && statusY != textY(updates, L10n.tr("gtnhclienttweaks.update.state.checking"))))
+                    throw new AssertionError("Check must only change its enabled state and the status line");
+            }
             state.set(null, UpdateManager.State.UPDATE_AVAILABLE);
             latest.set(null, new UpdateManifest("1.0.0", "", "", "", "", 0, "",
                 "- first\n" + String.join("\n", java.util.Collections.nCopies(20, "more")), java.util.Collections.emptyMap()));
@@ -91,6 +134,16 @@ public final class VerifyMigrationScreen {
             updates.field_146289_q.lines.clear();
             updates.func_73863_a(0, 0, 0);
             if (updates.field_146289_q.lines.containsValue("first")) throw new AssertionError("Scroll notes");
+            List<Integer> expanded = buttonBounds(updates);
+            latest.set(null, null);
+            state.set(null, UpdateManager.State.CHECKING);
+            updates.field_146289_q.lines.clear();
+            updates.func_73863_a(0, 0, 0);
+            if (!expanded.equals(buttonBounds(updates)) || !updates.field_146289_q.lines.containsValue("more")
+                    || updates.field_146289_q.lines.containsValue("first")
+                    || updates.field_146292_n.stream().anyMatch(b -> b.field_146124_l
+                        && b.field_146127_k != 3 && b.field_146127_k != 4))
+                throw new AssertionError("Rechecking must keep scrolled notes without stale downloads");
         } finally {
             latest.set(null, null);
             state.set(null, UpdateManager.State.IDLE);
@@ -114,19 +167,13 @@ public final class VerifyMigrationScreen {
             if (y < 0 || bottom > screen.field_146295_m || b.field_146128_h < 0
                     || b.field_146128_h + b.field_146120_f > screen.field_146294_l)
                 throw new AssertionError("Button outside screen");
-            int captions = 0;
             for (int line : screen.field_146289_q.lines.keySet()) {
                 if (line >= bottom || line + 9 <= y) continue;
                 int x = screen.field_146289_q.lineX.get(line);
                 int end = x + screen.field_146289_q.func_78256_a(screen.field_146289_q.lines.get(line));
                 if (end <= b.field_146128_h || x >= b.field_146128_h + b.field_146120_f) continue;
-                if (!(b instanceof MigrationHome.Action) || line < y || line + 9 > bottom
-                        || x < b.field_146128_h || end > b.field_146128_h + b.field_146120_f)
-                    throw new AssertionError("Caption overlaps button edge");
-                captions++;
+                throw new AssertionError("Text overlaps button: " + b.field_146126_j);
             }
-            if (b instanceof MigrationHome.Action && captions != 2)
-                throw new AssertionError("Each migration action needs a title and a hint");
         }
     }
 
@@ -139,10 +186,23 @@ public final class VerifyMigrationScreen {
         screen.func_73866_w_();
         GuiButton export = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 51).findFirst().get();
         GuiButton done = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 0).findFirst().get();
-        // The second line is part of the button, including on the smallest supported GUI.
-        screen.func_73864_a(export.field_146128_h + 40, export.field_146129_i + export.field_146121_g - 7, 0);
+        GuiButton zip = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 52).findFirst().get();
+        screen.func_73863_a(0, 0, 0);
+        for (String key : new String[]{"directHint", "packHint", "backupsHint"}) {
+            textY(screen, L10n.tr("gtnhclienttweaks.migration.home." + key));
+        }
+        if (export.field_146129_i != zip.field_146129_i || export.field_146128_h + export.field_146120_f >= zip.field_146128_h)
+            throw new AssertionError("Export and import must share a row without overlapping");
+        for (GuiButton b : screen.field_146292_n) {
+            if (b.field_146121_g != 20 || b.getClass().getMethod("func_146112_a", net.minecraft.client.Minecraft.class,
+                    int.class, int.class).getDeclaringClass() != GuiButton.class)
+                throw new AssertionError("Home buttons must use the resource pack's native drawing");
+        }
+        int y = textY(screen, L10n.tr("gtnhclienttweaks.migration.home.packHint"));
+        List<Integer> beforeScan = buttonBounds(screen);
+        screen.clickCenter(export);
         if (!field("busy").getBoolean(screen) || !"EXPORT".equals(String.valueOf(field("task").get(screen))))
-            throw new AssertionError("Clicking the export description must scan the current client");
+            throw new AssertionError("Export must scan the current client");
         field("busySinceMs").setLong(screen, 0L);
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
@@ -151,11 +211,11 @@ public final class VerifyMigrationScreen {
                 || cancel.field_146129_i != done.field_146129_i
                 || screen.field_146292_n.stream().anyMatch(b -> b != cancel && b.field_146124_l))
             throw new AssertionError("Scan should leave only Cancel enabled, in place of Done");
-        int y = cancel.field_146129_i + 6;
         String status = screen.field_146289_q.lines.get(y);
-        if (status == null || status.isEmpty() || screen.field_146289_q.lineX.get(y)
-                + screen.field_146289_q.func_78256_a(status) > cancel.field_146128_h)
-            throw new AssertionError("Scan progress must fit to the left of Cancel");
+        if (!beforeScan.equals(buttonBounds(screen)) || status == null || status.isEmpty()
+                || status.equals(L10n.tr("gtnhclienttweaks.migration.home.packHint"))
+                || screen.field_146289_q.lineX.get(y) + screen.field_146289_q.func_78256_a(status) > width)
+            throw new AssertionError("Scan progress must fit in the pack hint without moving buttons");
         screen.clickCenter(cancel);
         screen.func_73876_c();
         if (field("busy").getBoolean(screen) || !"HOME".equals(field("page").get(screen).toString())

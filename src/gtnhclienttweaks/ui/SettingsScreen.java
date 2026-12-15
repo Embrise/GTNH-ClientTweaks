@@ -186,18 +186,6 @@ public final class SettingsScreen extends SingleClickScreen {
 
         super.func_73863_a(mx, my, dt);
 
-        if (station) {
-            int activeIndex = settings.layout().ordinal();
-            int bx = center - 155 + (activeIndex % 2) * 160;
-            int by = activeIndex < 2 ? layoutRow1 : layoutRow2;
-            int bw = 150, bh = 20;
-            func_73734_a(bx + 1, by + 1, bx + bw - 1, by + bh - 1, 0x2055ff55);
-            func_73734_a(bx, by, bx + bw, by + 1, 0xff55ff55);
-            func_73734_a(bx, by + bh - 1, bx + bw, by + bh, 0xff55ff55);
-            func_73734_a(bx, by, bx + 1, by + bh, 0xff55ff55);
-            func_73734_a(bx + bw - 1, by, bx + bw, by + bh, 0xff55ff55);
-        }
-
         int hoverId = hoveredButton(mx, my);
         String hoverTip = hoverHint(hoverId);
         int barLeft = Math.max(4, center - 155);
@@ -209,7 +197,7 @@ public final class SettingsScreen extends SingleClickScreen {
             UiChrome.centered(field_146289_q, hoverTip, center, tipY, tipW, tipColor);
         } else {
             UiChrome.centered(field_146289_q, L10n.tr("gtnhclienttweaks.settings.tip.idle"),
-                center, tipY, tipW, 0x707070);
+                center, tipY, tipW, UiChrome.TEXT_MUTED);
         }
     }
 

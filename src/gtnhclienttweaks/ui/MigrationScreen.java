@@ -266,8 +266,8 @@ public final class MigrationScreen extends SingleClickScreen {
         switch (page) {
             case HOME:
                 home = new MigrationHome(field_146294_l, field_146295_m);
-                home.addActions(field_146292_n, field_146289_q, busy ? task : null);
-                button(0, home.footerX(), home.footerY, MigrationHome.DONE_WIDTH,
+                home.addActions(field_146292_n, busy);
+                button(0, field_146294_l / 2 - MigrationHome.SINGLE_WIDTH / 2, home.footerY, MigrationHome.SINGLE_WIDTH,
                     L10n.tr("gtnhclienttweaks.migration.home.done"), !busy);
                 capacity = 1;
                 offset = 0;
@@ -1370,7 +1370,7 @@ public final class MigrationScreen extends SingleClickScreen {
         }
         MigrationJob.Progress status = activeJob.progress();
         UiChrome.drawBusyStatus(field_146289_q, x, y, width, busyTitle, status.message,
-            status.current, status.total, now);
+            status.current, status.total);
     }
 
     @Override
@@ -1916,8 +1916,8 @@ public final class MigrationScreen extends SingleClickScreen {
     public void func_73863_a(int mx, int my, float dt) {
         func_146276_q_();
         if (home != null) {
-            home.draw(field_146289_q, currentClientLabel(), busy, error);
-            if (busy) drawBusyStatus(home.left, home.footerY + 6, home.statusWidth());
+            home.draw(field_146289_q, currentClientLabel(), task, busy, error);
+            if (busy) drawBusyStatus(home.left(), home.hintY(task), MigrationHome.PAIR_WIDTH);
             super.func_73863_a(mx, my, dt);
             return;
         }
