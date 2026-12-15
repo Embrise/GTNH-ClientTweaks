@@ -8,8 +8,9 @@ import net.minecraft.client.gui.GuiButton;
 /** Native menu buttons with one reserved status line above Done. */
 final class MigrationHome {
     private static final String PREFIX = "gtnhclienttweaks.migration.home.";
-    static final int PAIR_WIDTH = 310, SINGLE_WIDTH = 200;
-
+    static final int STATUS_WIDTH = 310, SINGLE_WIDTH = 200;
+    private static final int PAIR_GAP = 8;
+    private static final int HALF_WIDTH = (SINGLE_WIDTH - PAIR_GAP) / 2;
     private static final int ROW_STEP = 28;
 
     enum Task {
@@ -36,13 +37,14 @@ final class MigrationHome {
         footerY = statusY + 14;
     }
 
-    int left() { return center - PAIR_WIDTH / 2; }
+    int statusLeft() { return center - STATUS_WIDTH / 2; }
 
     void addActions(List<GuiButton> buttons, boolean busy) {
         for (Task task : Task.values()) {
             boolean pair = task == Task.EXPORT || task == Task.ZIP;
-            int x = pair ? left() + (task == Task.EXPORT ? 0 : 160) : center - SINGLE_WIDTH / 2;
-            buttons.add(new Action(task, x, first + task.row * ROW_STEP, pair ? 150 : SINGLE_WIDTH, busy));
+            int x = center - SINGLE_WIDTH / 2;
+            if (task == Task.ZIP) x += HALF_WIDTH + PAIR_GAP;
+            buttons.add(new Action(task, x, first + task.row * ROW_STEP, pair ? HALF_WIDTH : SINGLE_WIDTH, busy));
         }
     }
 
@@ -53,8 +55,8 @@ final class MigrationHome {
         UiChrome.centered(font, UiChrome.ellipsis(font, current, screenWidth - 12), center,
             first - 19, screenWidth - 12, UiChrome.TEXT_SUB);
         if (!error.isEmpty()) {
-            UiChrome.centered(font, UiChrome.ellipsis(font, error, PAIR_WIDTH), center,
-                statusY, PAIR_WIDTH, UiChrome.ACCENT_RED);
+            UiChrome.centered(font, UiChrome.ellipsis(font, error, STATUS_WIDTH), center,
+                statusY, STATUS_WIDTH, UiChrome.ACCENT_RED);
         }
     }
 
