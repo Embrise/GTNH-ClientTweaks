@@ -27,15 +27,15 @@
   "prerelease": {
     "schemaVersion": 1,
     "track": "2.9",
-    "version": "2.9-0.3.0-beta1",
-    "releaseUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/tag/v2.9-0.3.0-beta1",
-    "downloadUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/download/v2.9-0.3.0-beta1/GTNH-ClientTweaks-2.9-0.3.0-beta1.jar",
-    "fileName": "GTNH-ClientTweaks-2.9-0.3.0-beta1.jar",
-    "sha256": "4d62a3e0093a368811a37c3bb7bee34c07c49bc125a605cbfcf07ee38172e20a",
-    "size": 261807,
+    "version": "2.9-0.3.0-beta2",
+    "releaseUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/tag/v2.9-0.3.0-beta2",
+    "downloadUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/download/v2.9-0.3.0-beta2/GTNH-ClientTweaks-2.9-0.3.0-beta2.jar",
+    "fileName": "GTNH-ClientTweaks-2.9-0.3.0-beta2.jar",
+    "sha256": "f32673ede1384cc297beeffde45f24652d9f8d5476ea9ce9305d8294b86062bb",
+    "size": 292920,
     "mcVersion": "1.7.10",
     "gtnhRange": "2.9.0–2.9.3",
-    "summary": "- 【新增】支持单人世界批量迁移，实时显示复制进度。\n- 【新增】按世界关联迁移地图、矿脉与灵气节点。\n- 【新增】同名世界自动创建独立副本，不覆盖原存档。\n- 【新增】资源包迁移保留启用列表与加载顺序。\n- 【新增】导出支持全选、自定义备注与自选保存目录。\n- 【优化】重构迁移与备份界面，宽屏右侧实时预览详情。\n- 【优化】自动查找当前及同级实例迁移包，兼容旧版包。\n- 【优化】迁移包逐文件校验，导入前检查空间与存档锁。\n- 【优化】导入中断自动回滚，恢复备份保护后续改动。\n- 【修复】Windows 文件选择弹窗正常置前并按类型筛选。",
+    "summary": "- 【新增】查找客户端、迁移包和备份时显示进度。\n- 【新增】扫描时可点击「取消」或按 Esc 停止扫描。\n- 【优化】迁移首页的四个入口均配有图标和说明，整行可点击。\n- 【优化】首页扫描时高亮当前操作，进度显示在左下角。\n- 【优化】统一显示客户端实例名与整合包版本。\n- 【优化】迁移包来源紧跟文件名，所在目录单独显示。\n- 【优化】对齐导入三步的面板与导航按钮，方便逐项核对。\n- 【修复】扫描时保留所选来源的预览，不再跳回首项。\n- 【修复】保存客户端增强设置不再覆盖刚调整的缩放档位。",
     "requiredMods": {
       "TConstruct": {
         "min": "1.14.123"
