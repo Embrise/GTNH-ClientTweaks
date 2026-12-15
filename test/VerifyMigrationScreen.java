@@ -1,5 +1,6 @@
 package gtnhclienttweaks.ui;
 
+import gtnhclienttweaks.migration.MigrationBackup;
 import gtnhclienttweaks.migration.MigrationEngine;
 import gtnhclienttweaks.migration.MigrationItem;
 import gtnhclienttweaks.L10n;
@@ -186,6 +187,15 @@ public final class VerifyMigrationScreen {
                     || !ConfigStore.checkUpdatesEnabled(ConfigStore.load())
                     || !L10n.tr("gtnhclienttweaks.settings.reset").equals(settings.field_146292_n.get(8).field_146126_j))
                 throw new AssertionError("Reset toggles");
+            GuiButton scaleBtn = settings.field_146292_n.get(0);
+            settings.field_146289_q.lines.clear();
+            settings.func_73863_a(scaleBtn.field_146128_h + 10, scaleBtn.field_146129_i + 10, 0);
+            checkEntry(settings, 10);
+            String tipScale = L10n.tr("gtnhclienttweaks.settings.tip.scale");
+            String tipScaleShown = UiChrome.ellipsis(settings.field_146289_q, tipScale, Math.min(302, settings.field_146294_l - 16));
+            if (settings.field_146289_q.drawn.stream().noneMatch(t -> t.startsWith(tipScale.substring(0, Math.min(8, tipScale.length()))))) {
+                throw new AssertionError("Settings fixed bottom bar missing hovered hint: " + tipScaleShown);
+            }
             checkUpdates(width, screen.field_146295_m);
             field("instance").set(screen, "test");
             screen.func_73866_w_();
@@ -395,6 +405,12 @@ public final class VerifyMigrationScreen {
             String shortened = UiChrome.shortenPath(screen.field_146289_q, longPath, 160);
             if (!shortened.startsWith("/...") || !shortened.contains("pack.zip") || screen.field_146289_q.func_78256_a(shortened) > 160)
                 throw new AssertionError("Long path shorten mismatch: " + shortened);
+            String winPath = "Games\\ExampleLauncher\\instances\\Pack_2.9.0\\pack.zip";
+            List<String> wrappedWin = UiChrome.wrapPath(screen.field_146289_q, winPath, 220);
+            if (wrappedWin.size() < 2 || !String.join("", wrappedWin).equals(winPath)
+                    || !wrappedWin.get(0).endsWith("\\")) {
+                throw new AssertionError("wrapPath must split cleanly on separator boundaries: " + wrappedWin);
+            }
 
             // Enter export review with a usable default, keeping manual fallback available.
             for (Object t : field("task").getType().getEnumConstants()) {
@@ -447,14 +463,22 @@ public final class VerifyMigrationScreen {
                 throw new AssertionError("Missing interruption label");
             Field description = group.getClass().getDeclaredField("description");
             description.setAccessible(true);
+            if (description.get(history.get(0)).toString().contains("20260101-010102-001-123-v1")) {
+                throw new AssertionError("Backup card must not expose opaque folder ID");
+            }
             for (int i = 0; i < 2; i++) {
                 click(screen, i, false);
                 if (!"RESTORE".equals(field("page").get(screen).toString())) throw new AssertionError("Restore confirmation");
+                List<?> restoreRows = (List<?>) field("rows").get(screen);
+                if (!name.get(restoreRows.get(0)).equals(L10n.tr("gtnhclienttweaks.migration.restore.summaryTitle"))) {
+                    throw new AssertionError("Restore confirmation must include backup summary row");
+                }
                 String message = L10n.tr(i == 0 ? "gtnhclienttweaks.migration.restore.overwriteDesc"
                     : "gtnhclienttweaks.migration.restore.legacy");
-                if (!message.equals(description.get(history.get(0)))) throw new AssertionError("Wrong restore policy");
+                if (!message.equals(description.get(restoreRows.get(1)))) throw new AssertionError("Wrong restore policy");
                 press(screen, 0);
             }
+            checkBackupInspectionAndCard(screen, width);
         }
     }
 
@@ -614,7 +638,29 @@ public final class VerifyMigrationScreen {
         screen.func_73866_w_();
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
-        if (field("rowH").getInt(screen) != 58) throw new AssertionError("Source row height with note");
+        if (field("rowH").getInt(screen) != 46) throw new AssertionError("Slim ZIP source row height with note");
+        boolean expectSide = screen.field_146294_l >= 640;
+        if (field("useSidePanel").getBoolean(screen) != expectSide) {
+            throw new AssertionError("Side panel responsiveness mismatch at width " + screen.field_146294_l);
+        }
+        if (expectSide) {
+            int rEdge = field("right").getInt(screen);
+            int dLeft = field("detailLeft").getInt(screen);
+            int dRight = field("detailRight").getInt(screen);
+            int pRight = field("panelRight").getInt(screen);
+            if (dLeft < rEdge + 18 || dRight > pRight || dRight - dLeft < 180) {
+                throw new AssertionError("Right detail panel geometry mismatch");
+            }
+            screen.field_146289_q.lines.clear();
+            screen.func_73863_a(field("left").getInt(screen) + 12, field("listY").getInt(screen) + 10, 0);
+            String sideDrawn = String.join("\n", screen.field_146289_q.drawn);
+            if (field("inspectedRow").get(screen) == null
+                    || !sideDrawn.replace("\n", "").replace('\\', '/').contains("clienttweaks/packages")
+                    || !sideDrawn.contains("GTNH-ClientTweaks v2.9")
+                    || !sideDrawn.contains(L10n.tr("gtnhclienttweaks.migration.detail.label.newerMod"))) {
+                throw new AssertionError("Side detail panel missing expected metadata: " + sideDrawn);
+            }
+        }
         for (String lineText : screen.field_146289_q.drawn) {
             if (lineText.startsWith("    1-")) {
                 throw new AssertionError("Range status must not have leading spaces: [" + lineText + "]");
@@ -709,12 +755,79 @@ public final class VerifyMigrationScreen {
                 || (screen.field_146294_l >= 732 && !doneRendered.contains("GTNH 2.9.0 (GTNH290)"))) {
             throw new AssertionError("Export DONE summary missing expected details: " + doneRendered);
         }
+        int hoverX = field("left").getInt(screen) + 12;
+        int hoverY = field("listY").getInt(screen) + field("rowH").getInt(screen) + 8;
+        screen.func_73863_a(hoverX, hoverY, 0);
+        if (field("hovered").get(screen) == null) {
+            throw new AssertionError("Non-clickable info row must activate hover target for tooltip");
+        }
+        field("hoverStart").setLong(screen, System.nanoTime() - 400000000L);
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(hoverX, hoverY, 0);
+        String tipRendered = String.join("\n", screen.field_146289_q.drawn);
+        if (!tipRendered.replace("\n", "").replace('\\', '/').contains("/opt/exports")) {
+            throw new AssertionError("Info row tooltip missing full path: " + tipRendered);
+        }
         for (String lineText : screen.field_146289_q.drawn) {
             if (lineText.contains("gtnhclienttweaks.") || lineText.contains("Format error:")) {
                 throw new AssertionError("Untranslated text on DONE: " + lineText);
             }
         }
         sources.clear();
+    }
+
+    private static void checkBackupInspectionAndCard(MigrationScreen screen, int width) throws Exception {
+        java.nio.file.Path tmpRoot = java.nio.file.Files.createTempDirectory("backup-ui-test");
+        try {
+            java.nio.file.Path backupDir = tmpRoot.resolve("20261215-093527-105-4255635523699204764-v1");
+            java.nio.file.Path filesDir = backupDir.resolve("files");
+            java.nio.file.Files.createDirectories(filesDir);
+            java.nio.file.Files.write(filesDir.resolve("options.txt"), new byte[64]);
+            java.nio.file.Files.write(backupDir.resolve("complete"), new byte[0]);
+            String manifest = "{\"formatVersion\":1,\"modVersion\":\"2.9-0.3.0-dev13\","
+                + "\"operation\":\"import\",\"source\":\"GTNH 2.9.0 (GTNH290)\","
+                + "\"changes\":[[\"options.txt\",\"aaa\",\"bbb\"],[\"servers.dat\",\"-\",\"ccc\"]]}";
+            java.nio.file.Files.write(backupDir.resolve("manifest.json"), manifest.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+
+            MigrationBackup.BackupInfo info = MigrationBackup.inspect(backupDir);
+            if (!info.readable || !"import".equals(info.operation)
+                    || !"GTNH 2.9.0 (GTNH290)".equals(info.sourceLabel)
+                    || info.overwrittenCount != 1 || info.addedCount != 1 || info.backupBytes != 64L
+                    || !info.scopeTags.contains(L10n.tr("gtnhclienttweaks.migration.backup.scope.personal"))
+                    || !info.scopeTags.contains(L10n.tr("gtnhclienttweaks.migration.cat.serversDat"))) {
+                throw new AssertionError("Unexpected BackupInfo parsed from manifest");
+            }
+
+            field("backups").set(screen, java.util.Collections.singletonList(backupDir));
+            for (Object p : field("page").getType().getEnumConstants()) {
+                if ("BACKUPS".equals(p.toString())) field("page").set(screen, p);
+            }
+            screen.func_73866_w_();
+            screen.field_146289_q.lines.clear();
+            screen.func_73863_a(0, 0, 0);
+            String rendered = String.join("\n", screen.field_146289_q.drawn);
+            if (rendered.contains("4255635523699204764")) {
+                throw new AssertionError("Backup card must not draw opaque folder ID");
+            }
+            if (width >= 732 && !rendered.contains("GTNH 2.9.0 (GTNH290)")) {
+                throw new AssertionError("Backup card missing sourceLabel summary: " + rendered);
+            }
+            if (width >= 640) {
+                screen.field_146289_q.lines.clear();
+                screen.func_73863_a(field("left").getInt(screen) + 12, field("listY").getInt(screen) + 10, 0);
+                String sideDrawn = String.join("\n", screen.field_146289_q.drawn);
+                if (!sideDrawn.replace("\n", "").contains("4255635523699204764")
+                        || !sideDrawn.contains("GTNH-ClientTweaks v2.9")) {
+                    throw new AssertionError("Backup side panel missing technical folder ID / tool version: " + sideDrawn);
+                }
+            }
+        } finally {
+            try (java.util.stream.Stream<java.nio.file.Path> walk = java.nio.file.Files.walk(tmpRoot)) {
+                walk.sorted(java.util.Comparator.reverseOrder()).forEach(path -> {
+                    try { java.nio.file.Files.deleteIfExists(path); } catch (java.io.IOException ignored) {}
+                });
+            }
+        }
     }
 
     public static void checkPackOrder(List<MigrationItem> items) throws Exception {

@@ -352,7 +352,9 @@ public final class MigrationEngine {
         }
         MigrationPolicy.verify(src, items, targetRoot, currentPlayerUuid);
         WorldTargets.space(items, targetRoot);
-        try (MigrationBackup backup = new MigrationBackup(targetRoot, "import")) {
+        String backupSource = formatPackOrigin(src.modpackVersion(), src.sourceInstance());
+        if (backupSource.isEmpty()) backupSource = src.displayName();
+        try (MigrationBackup backup = new MigrationBackup(targetRoot, "import", backupSource)) {
             return applyImport(src, items, targetRoot, progress, backup);
         }
     }

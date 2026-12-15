@@ -2,7 +2,11 @@ package gtnhclienttweaks.ui;
 
 import gtnhclienttweaks.BuildVersion;
 import gtnhclienttweaks.L10n;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import net.minecraft.client.gui.FontRenderer;
+import net.minecraft.client.gui.GuiScreen;
 
 final class UiChrome {
     static final int CARD_BG = 0x70000000;
@@ -146,5 +150,247 @@ final class UiChrome {
             if (fr.func_78256_a(candidate) <= limit) return candidate;
         }
         return fr.func_78269_a("...", limit);
+    }
+
+    static final class DetailEntry {
+        final String label, value;
+        final int color;
+        final boolean isPath;
+        final int gapBefore;
+
+        DetailEntry(String label, String value, int color, boolean isPath, int gapBefore) {
+            this.label = label == null ? "" : label;
+            this.value = value;
+            this.color = color;
+            this.isPath = isPath;
+            this.gapBefore = gapBefore;
+        }
+    }
+
+    static final class DetailCard {
+        final String heading;
+        final int headingColor;
+        int accentBorder;
+        final List<DetailEntry> entries = new ArrayList<>();
+
+        DetailCard(String heading, int headingColor) {
+            this.heading = heading == null ? "" : heading;
+            this.headingColor = headingColor;
+        }
+
+        DetailCard add(String label, String value, int color) {
+            return addSpaced(label, value, color, false, entries.isEmpty() ? 0 : 4);
+        }
+
+        DetailCard addPath(String label, String path, int color) {
+            return addSpaced(label, path, color, true, entries.isEmpty() ? 0 : 4);
+        }
+
+        DetailCard addText(String text, int color) {
+            return addSpaced("", text, color, false, entries.isEmpty() ? 0 : 4);
+        }
+
+        DetailCard addSpaced(String label, String value, int color, boolean isPath, int gapBefore) {
+            if (value == null || value.isEmpty()) return this;
+            entries.add(new DetailEntry(label, value, color, isPath, gapBefore));
+            return this;
+        }
+
+        boolean isEmpty() {
+            return heading.isEmpty() && entries.isEmpty();
+        }
+    }
+
+    static void drawFrame(int left, int top, int right, int bottom, int border, int fill) {
+        GuiScreen.func_73734_a(left + 1, top + 1, right - 1, bottom - 1, fill);
+        GuiScreen.func_73734_a(left, top, right, top + 1, border);
+        GuiScreen.func_73734_a(left, bottom - 1, right, bottom, border);
+        GuiScreen.func_73734_a(left, top, left + 1, bottom, border);
+        GuiScreen.func_73734_a(right - 1, top, right, bottom, border);
+    }
+
+    /** Wraps file paths preferentially after separator characters ('\\' or '/'). */
+    static List<String> wrapPath(FontRenderer fr, String path, int maxWidth) {
+        if (path == null || path.isEmpty()) return Collections.emptyList();
+        int limit = Math.max(24, maxWidth);
+        List<String> segments = new ArrayList<>();
+        int start = 0;
+        for (int i = 0; i < path.length(); i++) {
+            char c = path.charAt(i);
+            if (c == '\\' || c == '/') {
+                segments.add(path.substring(start, i + 1));
+                start = i + 1;
+            }
+        }
+        if (start < path.length()) segments.add(path.substring(start));
+
+        List<String> lines = new ArrayList<>();
+        StringBuilder cur = new StringBuilder();
+        for (String seg : segments) {
+            if (cur.length() > 0 && fr.func_78256_a(cur.toString() + seg) <= limit) {
+                cur.append(seg);
+                continue;
+            }
+            if (cur.length() > 0) {
+                lines.add(cur.toString());
+                cur.setLength(0);
+            }
+            if (fr.func_78256_a(seg) <= limit) {
+                cur.append(seg);
+            } else {
+                String rem = seg;
+                while (!rem.isEmpty()) {
+                    if (fr.func_78256_a(rem) <= limit) {
+                        cur.append(rem);
+                        break;
+                    }
+                    String piece = fr.func_78269_a(rem, limit);
+                    int take = Math.max(1, piece.length());
+                    lines.add(rem.substring(0, take));
+                    rem = rem.substring(take);
+                }
+            }
+        }
+        if (cur.length() > 0) lines.add(cur.toString());
+        return lines;
+    }
+
+    static List<String> wrapText(FontRenderer fr, String text, int maxWidth) {
+        if (text == null || text.isEmpty()) return Collections.emptyList();
+        int limit = Math.max(24, maxWidth);
+        List<String> lines = new ArrayList<>();
+        for (String part : text.split("\n")) {
+            if (part.isEmpty()) {
+                lines.add("");
+                continue;
+            }
+            for (Object line : fr.func_78271_c(part, limit)) {
+                lines.add(String.valueOf(line));
+            }
+        }
+        return lines;
+    }
+
+    static void drawDetailTooltip(FontRenderer fr, DetailCard card, int mx, int my, int screenW, int screenH) {
+        if (card == null || card.isEmpty()) return;
+        int maxContentW = Math.max(120, Math.min(280, screenW - 28));
+        List<String> headingLines = wrapText(fr, card.heading, maxContentW);
+        List<List<String>> entryLines = new ArrayList<>(card.entries.size());
+        int contentW = 0;
+        int contentH = 0;
+
+        for (String hl : headingLines) {
+            contentW = Math.max(contentW, Math.min(maxContentW, fr.func_78256_a(hl)));
+            contentH += 11;
+        }
+        boolean hasHeading = !headingLines.isEmpty();
+        if (hasHeading && !card.entries.isEmpty()) contentH += 6;
+
+        for (int i = 0; i < card.entries.size(); i++) {
+            DetailEntry e = card.entries.get(i);
+            int gap = (i == 0 && !hasHeading) ? 0 : e.gapBefore;
+            contentH += gap;
+            if (!e.label.isEmpty()) {
+                contentW = Math.max(contentW, Math.min(maxContentW, fr.func_78256_a(e.label)));
+                contentH += 10;
+            }
+            List<String> wrapped = e.isPath
+                ? wrapPath(fr, e.value, maxContentW)
+                : wrapText(fr, e.value, maxContentW);
+            entryLines.add(wrapped);
+            for (String line : wrapped) {
+                contentW = Math.max(contentW, Math.min(maxContentW, fr.func_78256_a(line)));
+                contentH += 11;
+            }
+        }
+        if (contentH <= 0) return;
+
+        int padX = 8, padY = 7;
+        int boxW = Math.max(40, contentW + padX * 2);
+        int boxH = Math.max(20, contentH + padY * 2 - 2);
+        int bx = Math.max(8, Math.min(mx + 10, screenW - boxW - 8));
+        int by = (my + 14 + boxH <= screenH - 8) ? my + 14 : Math.max(8, my - boxH - 10);
+        int border = card.accentBorder != 0 ? card.accentBorder : 0xff5a5a5a;
+        drawFrame(bx, by, bx + boxW, by + boxH, border, 0xf2141418);
+
+        int x = bx + padX;
+        int cy = by + padY;
+        for (String hl : headingLines) {
+            fr.func_78261_a(ellipsis(fr, hl, maxContentW), x, cy, card.headingColor);
+            cy += 11;
+        }
+        if (hasHeading && !card.entries.isEmpty()) {
+            GuiScreen.func_73734_a(x, cy + 1, bx + boxW - padX, cy + 2, 0x30ffffff);
+            cy += 6;
+        }
+        for (int i = 0; i < card.entries.size(); i++) {
+            DetailEntry e = card.entries.get(i);
+            cy += (i == 0 && !hasHeading) ? 0 : e.gapBefore;
+            if (!e.label.isEmpty()) {
+                drawTrimmed(fr, e.label, x, cy, maxContentW, 0x8c8c8c);
+                cy += 10;
+            }
+            for (String line : entryLines.get(i)) {
+                fr.func_78261_a(ellipsis(fr, line, maxContentW), x, cy, e.color);
+                cy += 11;
+            }
+        }
+    }
+
+    static void drawDetailPanel(FontRenderer fr, DetailCard card, int x1, int y1, int x2, int y2,
+            String panelTitle, String emptyHint) {
+        if (x2 - x1 < 40 || y2 - y1 < 30) return;
+        int border = (card != null && card.accentBorder != 0) ? card.accentBorder : 0xff3e3e3e;
+        drawFrame(x1, y1, x2, y2, border, 0x84000000);
+
+        int padX = 9, padY = 8;
+        int x = x1 + padX;
+        int contentW = Math.max(40, (x2 - x1) - padX * 2);
+        int bottomLimit = y2 - 8;
+
+        drawTrimmed(fr, panelTitle, x, y1 + padY, contentW, 0x8c8c8c);
+        GuiScreen.func_73734_a(x, y1 + padY + 11, x + contentW, y1 + padY + 12, 0x28ffffff);
+        int cy = y1 + padY + 16;
+
+        if (card == null || card.isEmpty()) {
+            for (String line : wrapText(fr, emptyHint, contentW)) {
+                if (cy + 9 > bottomLimit) break;
+                drawTrimmed(fr, line, x, cy, contentW, 0x707070);
+                cy += 11;
+            }
+            return;
+        }
+
+        List<String> headingLines = wrapText(fr, card.heading, contentW);
+        for (String hl : headingLines) {
+            if (cy + 9 > bottomLimit) return;
+            drawTrimmed(fr, hl, x, cy, contentW, card.headingColor);
+            cy += 11;
+        }
+        boolean hasHeading = !headingLines.isEmpty();
+        if (hasHeading && !card.entries.isEmpty() && cy + 6 <= bottomLimit) {
+            GuiScreen.func_73734_a(x, cy + 1, x + contentW, cy + 2, 0x28ffffff);
+            cy += 6;
+        }
+
+        for (int idx = 0; idx < card.entries.size(); idx++) {
+            DetailEntry e = card.entries.get(idx);
+            cy += (idx == 0 && !hasHeading) ? 0 : e.gapBefore;
+            if (cy + 10 > bottomLimit) return;
+            if (!e.label.isEmpty()) {
+                drawTrimmed(fr, e.label, x, cy, contentW, 0x8c8c8c);
+                cy += 10;
+            }
+            List<String> lines = e.isPath ? wrapPath(fr, e.value, contentW) : wrapText(fr, e.value, contentW);
+            for (int i = 0; i < lines.size(); i++) {
+                if (cy + 9 > bottomLimit) return;
+                boolean truncatedNext = (cy + 20 > bottomLimit)
+                    && (i + 1 < lines.size() || idx + 1 < card.entries.size());
+                String drawnLine = truncatedNext ? ellipsis(fr, lines.get(i) + "...", contentW) : lines.get(i);
+                drawTrimmed(fr, drawnLine, x, cy, contentW, e.color);
+                if (truncatedNext) return;
+                cy += 11;
+            }
+        }
     }
 }

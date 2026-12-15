@@ -20,7 +20,7 @@ public final class SettingsScreen extends SingleClickScreen {
     private boolean editable, confirmReset;
     private String error = "";
     private int center, first;
-    private int patchRow, header2, layoutRow1, layoutRow2, hintY, header3, updateRow, errorY, actionRow;
+    private int patchRow, header2, layoutRow1, layoutRow2, hintY, header3, updateRow, errorY, actionRow, tipY;
 
     public SettingsScreen(GuiScreen parent) {
         this.parent = parent;
@@ -62,20 +62,21 @@ public final class SettingsScreen extends SingleClickScreen {
         center = field_146294_l / 2;
         boolean tight = field_146295_m < 280;
         if (tight) {
-            int totalH = 169;
-            first = Math.max(52, Math.min(68, field_146295_m - totalH - 10));
+            int totalH = 180;
+            first = Math.max(50, Math.min(62, field_146295_m - totalH - 6));
             patchRow = first + 11;
-            header2 = first + 35;
-            layoutRow1 = first + 46;
-            layoutRow2 = first + 69;
-            hintY = first + 91;
-            header3 = first + 104;
-            updateRow = first + 115;
-            errorY = first + 138;
-            actionRow = first + 149;
+            header2 = first + 34;
+            layoutRow1 = first + 45;
+            layoutRow2 = first + 68;
+            hintY = first + 90;
+            header3 = first + 102;
+            updateRow = first + 113;
+            errorY = first + 136;
+            actionRow = first + 147;
+            tipY = first + 171;
         } else {
-            int totalH = 190;
-            first = Math.max(54, Math.min(UiChrome.firstRow(field_146295_m) - 6, field_146295_m - totalH - 12));
+            int totalH = 206;
+            first = Math.max(54, Math.min(UiChrome.firstRow(field_146295_m) - 6, field_146295_m - totalH - 10));
             patchRow = first + 12;
             header2 = first + 41;
             layoutRow1 = first + 53;
@@ -85,6 +86,7 @@ public final class SettingsScreen extends SingleClickScreen {
             updateRow = first + 130;
             errorY = first + 156;
             actionRow = first + 170;
+            tipY = first + 196;
         }
 
         int left = center - 155, right = center + 5;
@@ -204,46 +206,45 @@ public final class SettingsScreen extends SingleClickScreen {
             func_73734_a(bx + bw - 1, by, bx + bw, by + bh, 0xff55ff55);
         }
 
-        String hoverTip = hoverHint(mx, my);
+        int hoverId = hoveredButton(mx, my);
+        String hoverTip = hoverHint(hoverId);
+        int barLeft = Math.max(4, center - 155);
+        int barRight = Math.min(field_146294_l - 4, center + 155);
+        int tipW = Math.max(40, barRight - barLeft - 8);
         if (hoverTip != null) {
-            drawHoverTip(hoverTip, mx, my);
+            func_73734_a(barLeft, tipY - 3, barRight, tipY + 12, 0x55000000);
+            int tipColor = (confirmReset && hoverId == 4) ? UiChrome.ACCENT_GOLD : 0xd8d8d8;
+            UiChrome.centered(field_146289_q, hoverTip, center, tipY, tipW, tipColor);
+        } else {
+            UiChrome.centered(field_146289_q, L10n.tr("gtnhclienttweaks.settings.tip.idle"),
+                center, tipY, tipW, 0x707070);
         }
     }
 
-    private String hoverHint(int mx, int my) {
+    private int hoveredButton(int mx, int my) {
         for (Object obj : field_146292_n) {
             GuiButton b = (GuiButton) obj;
             if (!b.field_146125_m) continue;
             if (mx >= b.field_146128_h && mx < b.field_146128_h + b.field_146120_f
                     && my >= b.field_146129_i && my < b.field_146129_i + b.field_146121_g) {
-                switch (b.field_146127_k) {
-                    case 1: return L10n.tr("gtnhclienttweaks.settings.tip.scale");
-                    case 2: return L10n.tr("gtnhclienttweaks.settings.tip.station");
-                    case 3: return L10n.tr("gtnhclienttweaks.settings.tip.autoCheck");
-                    case 4: return L10n.tr(confirmReset ? "gtnhclienttweaks.settings.tip.resetConfirm"
-                        : "gtnhclienttweaks.settings.tip.reset");
-                    default: return null;
-                }
+                return b.field_146127_k;
             }
         }
-        return null;
+        return -1;
     }
 
-    private void drawHoverTip(String text, int mx, int my) {
-        int limit = Math.max(120, Math.min(280, field_146294_l - 20));
-        java.util.List<?> lines = field_146289_q.func_78271_c(text, limit);
-        int width = 0;
-        for (Object line : lines) {
-            width = Math.max(width, field_146289_q.func_78256_a(String.valueOf(line)));
+    private String hoverHint(int id) {
+        if (id >= 10 && id < 10 + Layout.values().length) {
+            return Layout.values()[id - 10].hint();
         }
-        int height = lines.size() * 11;
-        int x = Math.max(8, Math.min(mx + 10, field_146294_l - width - 8));
-        int y = my + height + 22 < field_146295_m ? my + 14 : Math.max(8, my - height - 10);
-        func_73734_a(x - 5, y - 5, x + width + 5, y + height + 4, 0xff553388);
-        func_73734_a(x - 4, y - 4, x + width + 4, y + height + 3, 0xff100010);
-        for (Object line : lines) {
-            field_146289_q.func_78261_a(String.valueOf(line), x, y, UiChrome.TEXT_PRIMARY);
-            y += 11;
+        switch (id) {
+            case 1: return L10n.tr("gtnhclienttweaks.settings.tip.scale");
+            case 2: return L10n.tr("gtnhclienttweaks.settings.tip.station");
+            case 3: return L10n.tr("gtnhclienttweaks.settings.tip.autoCheck");
+            case 4: return L10n.tr(confirmReset ? "gtnhclienttweaks.settings.tip.resetConfirm"
+                : "gtnhclienttweaks.settings.tip.reset");
+            case 6: return L10n.tr("gtnhclienttweaks.settings.tip.updates");
+            default: return null;
         }
     }
 

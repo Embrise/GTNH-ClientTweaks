@@ -19,6 +19,7 @@ public final class MigrationBackup implements AutoCloseable {
     private static final String MANIFEST = "manifest.json";
     private final Path root;
     private final String operation;
+    private final String sourceLabel;
     private final Map<Path, Change> changes = new LinkedHashMap<>();
     // A copied world is a new, independent save. File-level restore must never prune it.
     private final Map<Path, Path> trees = new LinkedHashMap<>();
@@ -38,8 +39,13 @@ public final class MigrationBackup implements AutoCloseable {
     }
 
     MigrationBackup(Path root, String operation) {
+        this(root, operation, "");
+    }
+
+    MigrationBackup(Path root, String operation, String sourceLabel) {
         this.root = root.toAbsolutePath().normalize();
         this.operation = operation;
+        this.sourceLabel = sourceLabel == null ? "" : sourceLabel.trim();
     }
 
     private static IOException invalid() {
@@ -181,6 +187,7 @@ public final class MigrationBackup implements AutoCloseable {
         meta.put("formatVersion", 1);
         meta.put("modVersion", BuildVersion.VALUE);
         meta.put("operation", operation);
+        if (!sourceLabel.isEmpty()) meta.put("source", sourceLabel);
         meta.put("createdAt", java.time.Instant.now().toString());
         List<Object> rows = new ArrayList<>();
         for (Change c : changes.values())
@@ -288,6 +295,173 @@ public final class MigrationBackup implements AutoCloseable {
 
     public static boolean isLegacy(Path backup) {
         return !backup.getFileName().toString().endsWith("-v1");
+    }
+
+    /** Metadata and content summary extracted from a published backup folder. */
+    public static final class BackupInfo {
+        public final Path path;
+        public final boolean legacy, interrupted, readable;
+        public final String operation, modVersion, sourceLabel;
+        public final int overwrittenCount, addedCount;
+        public final long backupBytes;
+        public final List<String> scopeTags;
+
+        BackupInfo(Path path, boolean legacy, boolean interrupted, boolean readable,
+                String operation, String modVersion, String sourceLabel,
+                int overwrittenCount, int addedCount, long backupBytes, List<String> scopeTags) {
+            this.path = path;
+            this.legacy = legacy;
+            this.interrupted = interrupted;
+            this.readable = readable;
+            this.operation = operation;
+            this.modVersion = modVersion;
+            this.sourceLabel = sourceLabel;
+            this.overwrittenCount = overwrittenCount;
+            this.addedCount = addedCount;
+            this.backupBytes = backupBytes;
+            this.scopeTags = Collections.unmodifiableList(scopeTags);
+        }
+
+        public int totalFiles() {
+            return overwrittenCount + addedCount;
+        }
+    }
+
+    private enum ScopeBucket {
+        PERSONAL("gtnhclienttweaks.migration.backup.scope.personal"),
+        SERVERS("gtnhclienttweaks.migration.cat.serversDat"),
+        MAPS("gtnhclienttweaks.migration.cat.jmMp"),
+        VP("gtnhclienttweaks.migration.cat.vpClient"),
+        NODES("gtnhclienttweaks.migration.cat.tcNodes"),
+        PACKS("gtnhclienttweaks.migration.cat.packs"),
+        SHADERS("gtnhclienttweaks.migration.cat.shaders"),
+        PLANS("gtnhclienttweaks.migration.cat.plans"),
+        SHOTS("gtnhclienttweaks.migration.cat.shots");
+
+        final String key;
+        ScopeBucket(String key) { this.key = key; }
+    }
+
+    /** Never throws; returns a best-effort summary even for incomplete or mock paths. */
+    public static BackupInfo inspect(Path backup) {
+        boolean legacy = isLegacy(backup);
+        boolean interrupted = interrupted(backup);
+        boolean readable = false;
+        String operation = "";
+        String modVersion = "";
+        String sourceLabel = "";
+        int overwritten = 0;
+        int added = 0;
+        long bytes = 0L;
+        EnumSet<ScopeBucket> buckets = EnumSet.noneOf(ScopeBucket.class);
+
+        if (!legacy) {
+            Path manifest = backup.resolve(MANIFEST);
+            if (Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS)) {
+                try {
+                    Map<String, Object> meta = MiniJson.asObject(MiniJson.parseMetadata(
+                        new String(Files.readAllBytes(manifest), StandardCharsets.UTF_8)));
+                    if (meta != null) {
+                        operation = MiniJson.asString(meta.get("operation"), "");
+                        modVersion = MiniJson.asString(meta.get("modVersion"), "");
+                        sourceLabel = MiniJson.asString(meta.get("source"), "");
+                        List<Object> rows = MiniJson.asArray(meta.get("changes"));
+                        if (rows != null) {
+                            readable = true;
+                            for (Object row : rows) {
+                                List<Object> fields = MiniJson.asArray(row);
+                                if (fields == null || fields.isEmpty()) continue;
+                                String relPath = MiniJson.asString(fields.get(0), "");
+                                String before = fields.size() > 1 ? MiniJson.asString(fields.get(1), "") : "";
+                                if (ABSENT.equals(before)) added++;
+                                else overwritten++;
+                                classifyScope(relPath, buckets);
+                            }
+                        }
+                    }
+                } catch (IOException | IllegalArgumentException ignored) {
+                }
+            }
+            Path filesDir = backup.resolve("files");
+            if (Files.isDirectory(filesDir, LinkOption.NOFOLLOW_LINKS)) {
+                bytes = directoryBytes(filesDir);
+            }
+        } else if (Files.isDirectory(backup, LinkOption.NOFOLLOW_LINKS)) {
+            readable = true;
+            Path journal = backup.resolve(JOURNAL);
+            try (Stream<Path> files = Files.walk(backup, 16)) {
+                Iterator<Path> it = files.iterator();
+                while (it.hasNext()) {
+                    Path p = it.next();
+                    if (Files.isSymbolicLink(p) || !Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS) || p.equals(journal)) {
+                        continue;
+                    }
+                    overwritten++;
+                    bytes += Files.size(p);
+                    classifyScope(backup.relativize(p).toString().replace('\\', '/'), buckets);
+                }
+            } catch (IOException ignored) {
+            }
+            if (Files.isRegularFile(journal, LinkOption.NOFOLLOW_LINKS)) {
+                try (BufferedReader reader = Files.newBufferedReader(journal, StandardCharsets.UTF_8)) {
+                    String line;
+                    while ((line = reader.readLine()) != null) {
+                        int sep = line.indexOf('\t');
+                        if (sep < 1) continue;
+                        added++;
+                        classifyScope(line.substring(sep + 1).replace('\\', '/'), buckets);
+                    }
+                } catch (IOException ignored) {
+                }
+            }
+        }
+
+        List<String> tags = new ArrayList<>();
+        for (ScopeBucket bucket : ScopeBucket.values()) {
+            if (buckets.contains(bucket)) tags.add(L10n.tr(bucket.key));
+        }
+        return new BackupInfo(backup, legacy, interrupted, readable, operation, modVersion, sourceLabel,
+            overwritten, added, bytes, tags);
+    }
+
+    private static long directoryBytes(Path dir) {
+        long total = 0L;
+        try (Stream<Path> files = Files.walk(dir, 16)) {
+            Iterator<Path> it = files.iterator();
+            while (it.hasNext()) {
+                Path p = it.next();
+                if (!Files.isSymbolicLink(p) && Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) {
+                    total += Files.size(p);
+                }
+            }
+        } catch (IOException ignored) {
+        }
+        return total;
+    }
+
+    private static void classifyScope(String rawPath, EnumSet<ScopeBucket> buckets) {
+        if (rawPath == null || rawPath.isEmpty()) return;
+        String path = rawPath.replace('\\', '/');
+        if (path.equals("options.txt") || path.equals(PersonalSettings.TWEAKS) || path.equals(PersonalSettings.NEI)
+                || PersonalSettings.MAP_FILES.contains(path) || path.startsWith("saves/NEI/global/")) {
+            buckets.add(ScopeBucket.PERSONAL);
+        } else if (path.equals("servers.dat")) {
+            buckets.add(ScopeBucket.SERVERS);
+        } else if (path.startsWith("journeymap/data/")) {
+            buckets.add(ScopeBucket.MAPS);
+        } else if (path.startsWith("visualprospecting/")) {
+            buckets.add(ScopeBucket.VP);
+        } else if (path.startsWith("TCNodeTracker/")) {
+            buckets.add(ScopeBucket.NODES);
+        } else if (path.startsWith("resourcepacks/")) {
+            buckets.add(ScopeBucket.PACKS);
+        } else if (path.startsWith("shaderpacks/")) {
+            buckets.add(ScopeBucket.SHADERS);
+        } else if (path.startsWith("blueprints/") || path.startsWith("schematics/")) {
+            buckets.add(ScopeBucket.PLANS);
+        } else if (path.startsWith("screenshots/")) {
+            buckets.add(ScopeBucket.SHOTS);
+        }
     }
 
     private List<Change> readChanges(Path backup) throws IOException {
