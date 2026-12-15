@@ -2,6 +2,8 @@ package gtnhclienttweaks.update;
 
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.codec.MiniJson;
+import gtnhclienttweaks.common.ModVersion;
+import gtnhclienttweaks.common.Sha256;
 import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Locale;
@@ -104,12 +106,12 @@ public final class UpdateManifest {
                 }
             }
             UpdateManifest p = parseEntry(entry);
-            if (!UpdateVersion.isPrerelease(p.version)
-                || !UpdateVersion.extractTrack(current).equals(UpdateVersion.extractTrack(p.version))
-                || UpdateVersion.compareVersion(p.version, stable) <= 0
-                || UpdateVersion.compareVersion(p.version, current) <= 0
-                || !UpdateVersion.isValidSha256(p.sha256) || !UpdateVersion.isHttpUrl(p.downloadUrl)
-                || !UpdateVersion.isSafeJarName(p.fileName) || p.size <= 0
+            if (!ModVersion.isPrerelease(p.version)
+                || !ModVersion.extractTrack(current).equals(ModVersion.extractTrack(p.version))
+                || ModVersion.compareVersion(p.version, stable) <= 0
+                || ModVersion.compareVersion(p.version, current) <= 0
+                || !Sha256.isValidSha256(p.sha256) || !UpdateFiles.isHttpUrl(p.downloadUrl)
+                || !UpdateFiles.isSafeJarName(p.fileName) || p.size <= 0
                 || !p.fileName.equals("GTNH-ClientTweaks-" + p.version + ".jar")) return null;
             return p;
         } catch (IOException | NumberFormatException invalid) {
@@ -136,10 +138,10 @@ public final class UpdateManifest {
             if (actual == null || actual.isEmpty()) {
                 return L10n.tr("gtnhclienttweaks.update.manifest.missingMod", modId);
             }
-            if (!min.isEmpty() && UpdateVersion.compareNumericVersion(actual, min) < 0) {
+            if (!min.isEmpty() && ModVersion.compareNumericVersion(actual, min) < 0) {
                 return L10n.tr("gtnhclienttweaks.update.manifest.modTooOld", modId, actual, min);
             }
-            if (!max.isEmpty() && UpdateVersion.compareNumericVersion(actual, max) > 0) {
+            if (!max.isEmpty() && ModVersion.compareNumericVersion(actual, max) > 0) {
                 return L10n.tr("gtnhclienttweaks.update.manifest.modTooNew", modId, actual, max);
             }
         }

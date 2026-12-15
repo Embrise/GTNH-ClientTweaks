@@ -3,21 +3,16 @@ package gtnhclienttweaks.scale;
 import net.minecraft.launchwrapper.IClassTransformer;
 import org.objectweb.asm.*;
 import org.objectweb.asm.tree.*;
+import static gtnhclienttweaks.scale.ScaleInstructions.*;
 import static org.objectweb.asm.Opcodes.*;
 
 public final class ScalePatch implements IClassTransformer {
-    static final String SR = "net/minecraft/client/gui/ScaledResolution";
     private static final String MC = "net/minecraft/client/Minecraft";
-    static final String Q = "fractionalGui$quarters";
     private static final String OPTIONS = "me.jellysquid.mods.sodium.client.gui.";
     private static final String FIELD = "field_74335_Z";
 
     private static MethodInsnNode hook(String name, String desc) {
         return new MethodInsnNode(INVOKESTATIC, "gtnhclienttweaks/scale/Scale", name, desc, false);
-    }
-
-    static MethodInsnNode pixels(String name, String desc) {
-        return new MethodInsnNode(INVOKESTATIC, "gtnhclienttweaks/scale/GuiPixels", name, desc, false);
     }
 
     @Override
@@ -111,24 +106,6 @@ public final class ScalePatch implements IClassTransformer {
             }
         }
         return changes == 4;
-    }
-
-    static AbstractInsnNode next(AbstractInsnNode n) {
-        do { n = n.getNext(); } while (n != null && n.getOpcode() < 0);
-        return n;
-    }
-
-    static AbstractInsnNode before(AbstractInsnNode n, int steps) {
-        while (n!=null && steps>0) {
-            n=n.getPrevious();
-            if (n!=null && n.getOpcode()>=0) steps--;
-        }
-        return n;
-    }
-
-    static boolean srCall(AbstractInsnNode n, String name) {
-        return n instanceof MethodInsnNode && SR.equals(((MethodInsnNode)n).owner)
-                && name.equals(((MethodInsnNode)n).name);
     }
 
     private static int resolution(MethodNode m) {

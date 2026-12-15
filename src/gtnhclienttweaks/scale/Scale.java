@@ -3,7 +3,6 @@ package gtnhclienttweaks.scale;
 import gtnhclienttweaks.config.ConfigStore;
 import java.io.IOException;
 import java.nio.file.*;
-import java.util.Properties;
 
 public final class Scale {
     private static final int MIN_WIDTH = 1120, MIN_HEIGHT = 840;
@@ -11,19 +10,13 @@ public final class Scale {
 
     private static int read() {
         try {
-            String value = ConfigStore.normalizeScale(ConfigStore.load().getProperty("scale", "3.0"));
+            String value = ConfigStore.scale(ConfigStore.load());
             for (int i = 0; i <= 1; i++)
                 if (Double.toString(3 + i / 2.0).equals(value)) return i;
         } catch (IOException | IllegalArgumentException e) {
             System.err.println("[GTNH-ClientTweaks] " + e);
         }
         return 0;
-    }
-
-    private static void save(int next) throws IOException {
-        Properties settings = ConfigStore.load();
-        settings.setProperty("scale", Double.toString(3 + next / 2.0));
-        ConfigStore.write(settings);
     }
 
     // Slider position 4 is the only extra stop. Vanilla only sees integers.
@@ -34,9 +27,9 @@ public final class Scale {
     public static int select(int position) {
         int next = position == 4 ? 1 : 0;
         if (next != extra) {
-            extra = next;
             try {
-                save(next);
+                ConfigStore.saveScale(Double.toString(3 + next / 2.0));
+                extra = next;
             } catch (IOException | IllegalArgumentException e) {
                 System.err.println("[GTNH-ClientTweaks] Cannot save scale: " + e);
             }

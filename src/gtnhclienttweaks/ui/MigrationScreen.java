@@ -63,7 +63,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private String busyTitle = "";
     private boolean busyCancellable, busyImmediate;
     private long busySinceMs;
-    private Job activeJob;
+    private MigrationJob activeJob;
     private GuiButton cancelBusyBtn;
     private static final long BUSY_STATUS_DELAY_MS = 120L;
 
@@ -102,7 +102,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private Path gameDir() { return field_146297_k.field_71412_D.toPath().toAbsolutePath().normalize(); }
 
     private String playerUuid() {
-        try { return MigrationEngine.normalizeUuid(field_146297_k.func_110432_I().func_148255_b()); }
+        try { return SourceInfo.normalizeUuid(field_146297_k.func_110432_I().func_148255_b()); }
         catch (RuntimeException e) { return ""; }
     }
 
@@ -169,7 +169,7 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private String currentClientLabel() {
-        String label = MigrationEngine.formatPackOrigin(currentPackVersion, instance);
+        String label = SourceInfo.formatPackOrigin(currentPackVersion, instance);
         return !label.isEmpty() ? label : (instance == null ? "" : instance);
     }
 
@@ -237,10 +237,10 @@ public final class MigrationScreen extends SingleClickScreen {
         int listEnd = panelBottom - 53;
 
         if (instance == null) {
-            instance = DataSource.readInstanceName(gameDir().getParent(), gameDir().getFileName().toString());
-            currentPackVersion = MigrationEngine.detectModpackVersion(gameDir(), currentWindowTitle());
+            instance = SourceInfo.readInstanceName(gameDir().getParent(), gameDir().getFileName().toString());
+            currentPackVersion = SourceInfo.detectModpackVersion(gameDir(), currentWindowTitle());
         } else if (currentPackVersion == null && field_146297_k != null && field_146297_k.field_71412_D != null) {
-            currentPackVersion = MigrationEngine.detectModpackVersion(gameDir(), currentWindowTitle());
+            currentPackVersion = SourceInfo.detectModpackVersion(gameDir(), currentWindowTitle());
         }
         int compactW = Math.min(560, field_146294_l - 24);
         if (field_146297_k.field_71441_e != null) {
@@ -292,7 +292,7 @@ public final class MigrationScreen extends SingleClickScreen {
                     }
                     rowH = (!useSidePanel && anyNote) ? 46 : 36;
                     for (MigrationItem.DiscoveredSource s : sources) {
-                        boolean newerMod = MigrationEngine.isNewerModVersion(s.modVersion, BuildVersion.VALUE);
+                        boolean newerMod = SourceInfo.isNewerModVersion(s.modVersion, BuildVersion.VALUE);
                         String sizeText = s.fileSize > 0L ? size(s.fileSize) : "";
                         Path parent = s.path.getParent();
                         String directory = parent == null ? s.path.toString() : parent.toString();
@@ -308,7 +308,7 @@ public final class MigrationScreen extends SingleClickScreen {
                         } else {
                             r.rightMeta = sizeText;
                         }
-                        r.packOrigin = MigrationEngine.formatPackOrigin(s.modpackVersion, s.sourceInstance);
+                        r.packOrigin = SourceInfo.formatPackOrigin(s.modpackVersion, s.sourceInstance);
                         if (r.packOrigin.isEmpty()) r.packOrigin = L10n.tr("gtnhclienttweaks.migration.source.unknownPack");
                         r.descColor = 0xa8a8a8;
                         if (!useSidePanel && !s.note.isEmpty()) {
@@ -322,7 +322,7 @@ public final class MigrationScreen extends SingleClickScreen {
                     boolean anyTwoLine = false;
                     int pathW = Math.max(80, innerW - 20);
                     for (MigrationItem.DiscoveredSource s : sources) {
-                        String instLabel = MigrationEngine.formatPackOrigin(s.modpackVersion, s.displayName);
+                        String instLabel = SourceInfo.formatPackOrigin(s.modpackVersion, s.displayName);
                         if (instLabel.isEmpty()) instLabel = s.displayName;
                         List<String> wrapped = UiChrome.wrapPath(field_146289_q, s.subtitle, pathW);
                         String line1 = wrapped.isEmpty() ? s.subtitle : wrapped.get(0);
@@ -457,7 +457,7 @@ public final class MigrationScreen extends SingleClickScreen {
                         noteFieldX = fieldX;
                         noteFieldW = Math.max(40, rightPad - fieldX);
                         noteField = new GuiTextField(field_146289_q, noteFieldX, cardTop + 47 + extraLocH, noteFieldW, 16);
-                        noteField.func_146203_f(MigrationEngine.MAX_NOTE_LENGTH);
+                        noteField.func_146203_f(SourceInfo.MAX_NOTE_LENGTH);
                         noteField.func_146180_a(exportNote);
                     } else {
                         exportNameError = "";
@@ -470,7 +470,7 @@ public final class MigrationScreen extends SingleClickScreen {
                         listEnd = panelBottom - 76;
                     }
                 } else {
-                    boolean newerMod = MigrationEngine.isNewerModVersion(sourceModVersion, BuildVersion.VALUE);
+                    boolean newerMod = SourceInfo.isNewerModVersion(sourceModVersion, BuildVersion.VALUE);
                     String originLabel = selectSourceLabel();
                     importReviewCard = new UiChrome.DetailCard("", UiChrome.TEXT_PRIMARY);
                     importReviewCard.accentBorder = newerMod ? 0xffb8862b : 0xff465a6a;
@@ -779,7 +779,7 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private UiChrome.DetailCard instanceDetail(MigrationItem.DiscoveredSource s) {
-        String instLabel = MigrationEngine.formatPackOrigin(s.modpackVersion, s.displayName);
+        String instLabel = SourceInfo.formatPackOrigin(s.modpackVersion, s.displayName);
         if (instLabel.isEmpty()) instLabel = s.displayName;
         UiChrome.DetailCard card = new UiChrome.DetailCard(instLabel, UiChrome.TEXT_PRIMARY);
         card.addPath(L10n.tr("gtnhclienttweaks.migration.detail.label.clientDir"), s.path.toString(), 0xa8a8a8);
@@ -1325,67 +1325,24 @@ public final class MigrationScreen extends SingleClickScreen {
         }
     }
 
-    private interface Work { Runnable run(MigrationItem.ProgressListener listener) throws Exception; }
-
-    private static final class Progress {
-        final String message;
-        final int current, total;
-
-        Progress(String message, int current, int total) {
-            this.message = message;
-            this.current = current;
-            this.total = total;
-        }
-    }
-
-    // Each worker publishes only to its own job. Cancelling detaches it immediately,
-    // even when an outstanding filesystem read takes a while to respond to interrupt().
-    private static final class Job implements MigrationItem.ProgressListener {
-        Thread thread;
-        volatile Progress progress;
-        volatile Runnable completed;
-        volatile boolean cancelled;
-
-        @Override public void onProgress(String message) { onProgress(message, -1, 0); }
-
-        @Override public void onProgress(String message, int current, int total) {
-            progress = new Progress(message, current, total);
-        }
-    }
-
-    private void worker(String label, Work work) {
+    private void worker(String label, MigrationJob.Work work) {
         worker(label, label, false, true, work);
     }
 
-    private void worker(String taskTitle, String initialProgress, boolean cancellable, boolean immediate, Work work) {
-        Job job = new Job();
-        job.onProgress(initialProgress);
-        activeJob = job;
+    private void worker(String taskTitle, String initialProgress, boolean cancellable, boolean immediate, MigrationJob.Work work) {
+        activeJob = new MigrationJob(initialProgress, work, message -> {
+            refresh();
+            error = L10n.tr(page == Page.REVIEW && !exporting() || page == Page.RESTORE
+                ? "gtnhclienttweaks.migration.worker.interrupted"
+                : "gtnhclienttweaks.migration.worker.failed", message);
+        });
         busy = true;
         busyTitle = taskTitle;
         busyCancellable = cancellable;
         busyImmediate = immediate;
         busySinceMs = System.currentTimeMillis();
         refresh();
-        job.thread = new Thread(() -> {
-            try {
-                job.completed = work.run(job);
-            } catch (Exception e) {
-                if (job.cancelled) return;
-                System.err.println("[GTNH-ClientTweaks] Migration: " + e);
-                String detailMsg = e.getMessage();
-                if (detailMsg == null || detailMsg.trim().isEmpty()) detailMsg = e.getClass().getSimpleName();
-                final String finalMsg = detailMsg;
-                job.completed = () -> {
-                    refresh();
-                    error = L10n.tr(page == Page.REVIEW && !exporting() || page == Page.RESTORE
-                        ? "gtnhclienttweaks.migration.worker.interrupted"
-                        : "gtnhclienttweaks.migration.worker.failed", finalMsg);
-                };
-            }
-        }, "GTNH-Migration");
-        job.thread.setDaemon(true);
-        job.thread.start();
+        activeJob.start();
     }
 
     private void clearBusyState() {
@@ -1398,8 +1355,7 @@ public final class MigrationScreen extends SingleClickScreen {
 
     private void cancelBusy() {
         if (!busy || !busyCancellable) return;
-        activeJob.cancelled = true;
-        activeJob.thread.interrupt();
+        activeJob.cancel();
         clearBusyState();
         refresh();
     }
@@ -1412,14 +1368,14 @@ public final class MigrationScreen extends SingleClickScreen {
             cancelBusyBtn.field_146126_j = L10n.tr("gtnhclienttweaks.migration.btn.cancel");
             cancelBusyBtn.field_146124_l = true;
         }
-        Progress status = activeJob.progress;
+        MigrationJob.Progress status = activeJob.progress();
         UiChrome.drawBusyStatus(field_146289_q, x, y, width, busyTitle, status.message,
             status.current, status.total, now);
     }
 
     @Override
     public void func_73876_c() {
-        Runnable done = activeJob == null ? null : activeJob.completed;
+        Runnable done = activeJob == null ? null : activeJob.completion();
         if (done != null) {
             clearBusyState();
             done.run();
@@ -1458,7 +1414,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 Map<Path, MigrationBackup.BackupInfo> infoMap = new LinkedHashMap<>();
                 int idx = 0;
                 for (Path p : found) {
-                    if (Thread.currentThread().isInterrupted()) throw new MigrationEngine.CancelledException();
+                    MigrationProgress.checkCancelled();
                     idx++;
                     listener.onProgress(findingBackups, idx, found.size());
                     infoMap.put(p, MigrationBackup.inspect(p));
@@ -1510,8 +1466,8 @@ public final class MigrationScreen extends SingleClickScreen {
                 String noteText = src.sourceNote();
                 String packModVer = src.sourceModVersion();
                 String packOrigin = src instanceof DataSource.ZipDataSource
-                    ? MigrationEngine.formatPackOrigin(src.modpackVersion(), src.sourceInstance())
-                    : MigrationEngine.formatPackOrigin(MigrationEngine.detectModpackVersion(actual, null), label);
+                    ? SourceInfo.formatPackOrigin(src.modpackVersion(), src.sourceInstance())
+                    : SourceInfo.formatPackOrigin(SourceInfo.detectModpackVersion(actual, null), label);
                 String exportedAtText = src.exportedAt();
                 String fileNameText = actual.getFileName() != null ? actual.getFileName().toString() : "";
                 long fileBytes = scanTask == Task.ZIP && Files.isRegularFile(actual) ? Files.size(actual) : 0L;
@@ -1599,8 +1555,8 @@ public final class MigrationScreen extends SingleClickScreen {
                 return;
             }
         }
-        final String packVer = exporting() ? MigrationEngine.detectModpackVersion(game, currentWindowTitle()) : "";
-        final String noteText = exporting() ? MigrationEngine.normalizeNote(exportNote) : "";
+        final String packVer = exporting() ? SourceInfo.detectModpackVersion(game, currentWindowTitle()) : "";
+        final String noteText = exporting() ? SourceInfo.normalizeNote(exportNote) : "";
         String runTitle = L10n.tr(exporting()
             ? "gtnhclienttweaks.migration.worker.exporting"
             : "gtnhclienttweaks.migration.worker.importing");
@@ -1629,7 +1585,7 @@ public final class MigrationScreen extends SingleClickScreen {
                         doneExportBytes = 0L;
                     }
                     doneExportTime = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(new Date());
-                    doneExportOrigin = MigrationEngine.formatPackOrigin(packVer, instance);
+                    doneExportOrigin = SourceInfo.formatPackOrigin(packVer, instance);
                     doneExportNote = noteText;
                     doneExportSummary = buildExportSummary(items);
                     importHadWarnings = false;

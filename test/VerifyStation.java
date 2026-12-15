@@ -1,10 +1,11 @@
+import gtnhclienttweaks.config.StorageLayout;
 import gtnhclienttweaks.station.*;
-import tconstruct.tools.gui.*;
 import java.awt.Rectangle;
 import java.lang.reflect.*;
 import org.objectweb.asm.*;
 import org.objectweb.asm.tree.*;
 import org.objectweb.asm.tree.analysis.*;
+import tconstruct.tools.gui.*;
 import static org.objectweb.asm.Opcodes.*;
 
 public class VerifyStation extends ClassLoader {
@@ -147,21 +148,21 @@ public class VerifyStation extends ClassLoader {
             gui.getField("field_146295_m").set(g,412);
             gui.getField("craftingLeft").set(g,278);
             gui.getField("header").set(g,10);
-            for (Layout mode : new Layout[]{Layout.SYMMETRIC,Layout.MIRROR,Layout.ORIGINAL,Layout.ADAPTIVE}) {
+            for (StorageLayout mode : new StorageLayout[]{StorageLayout.SYMMETRIC,StorageLayout.MIRROR,StorageLayout.ORIGINAL,StorageLayout.ADAPTIVE}) {
                 Layout.current=mode;
                 java.util.Properties settings=new java.util.Properties();
                 settings.setProperty("storageLayout",mode.name());
-                check(Layout.read(settings)==mode);
-                check((Layout.storageButtons(g)==g)==(mode==Layout.ORIGINAL));
+                check(StorageLayout.read(settings)==mode);
+                check((Layout.storageButtons(g)==g)==(mode==StorageLayout.ORIGINAL));
                 for (int count : new int[]{27,72,81,108,200,512}) {
                     gui.getField("chestSlotCount").set(g,count);
                     Object selected=select.invoke(g);
                     gui.getField("chestLayout").set(g,selected);
                     int shift=gui.getField("ct$mirror").getInt(g);
-                    check((shift>=0)==(mode==Layout.MIRROR));
-                    if (mode==Layout.SYMMETRIC) check((panel.get(g)!=null)==(count>60));
-                    if (mode==Layout.ORIGINAL) check(panel.get(g)==null);
-                    if (mode!=Layout.MIRROR) continue;
+                    check((shift>=0)==(mode==StorageLayout.MIRROR));
+                    if (mode==StorageLayout.SYMMETRIC) check((panel.get(g)!=null)==(count>60));
+                    if (mode==StorageLayout.ORIGINAL) check(panel.get(g)==null);
+                    if (mode!=StorageLayout.MIRROR) continue;
                     gui.getMethod("ct$configureChestWidgets").invoke(g);
                     int left=gui.getField("chestLeft").getInt(g);
                     check(left+shift==454);

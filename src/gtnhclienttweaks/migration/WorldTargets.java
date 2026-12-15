@@ -2,8 +2,11 @@ package gtnhclienttweaks.migration;
 
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.codec.NbtIo;
+import gtnhclienttweaks.migration.MigrationItem.WorldSnapshot;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.nio.file.*;
+import java.nio.file.attribute.FileTime;
 import java.util.*;
 
 /** Reserve native identities across the whole batch, including worlds without external caches. */
@@ -32,10 +35,10 @@ final class WorldTargets {
     }
 
     final class Copy {
-        final WorldSave save;
+        final WorldSnapshot save;
         final String folder, label, id;
 
-        Copy(WorldSave save) {
+        Copy(WorldSnapshot save) {
             this.save = save;
             String next = save.folder;
             for (int i = 1; !folders.add(next); i++) next = save.folder + "-import-" + i;
@@ -48,6 +51,31 @@ final class WorldTargets {
                 while (!ids.add(key)) key = folder + "_" + UUID.randomUUID();
             }
             id = key;
+        }
+
+        int stage(DataSource src, MigrationBackup backup, MigrationItem.ProgressListener progress) throws IOException {
+            WorldSave.verify(src, save);
+            int total = save.payload().size(), n = 0;
+            byte[] buffer = new byte[65536];
+            for (String dir : save.roots()) {
+                Path dest = backup.newTree(destination(dir));
+                for (String file : save.files(dir)) {
+                    if (progress != null && n % 32 == 0)
+                        progress.onProgress(L10n.tr("gtnhclienttweaks.migration.world.copy", save.folder, n + 1, total), n, total);
+                    Path target = dest.resolve(file.substring(dir.length() + 1)).normalize();
+                    if (!target.startsWith(dest)) throw DataSource.ZipDataSource.invalid();
+                    Files.createDirectories(target.getParent());
+                    try (OutputStream out = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW)) {
+                        src.transfer(file, out, buffer, progress);
+                    }
+                    long modified = src.lastModified(file);
+                    if (modified > 0) Files.setLastModifiedTime(target, FileTime.fromMillis(modified));
+                    n++;
+                }
+                if (dir.equals(save.root)) adjust(dest);
+            }
+            WorldSave.verify(src, save);
+            return n;
         }
 
         String destination(String dir) {

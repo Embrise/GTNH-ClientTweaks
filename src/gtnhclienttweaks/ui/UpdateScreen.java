@@ -1,10 +1,10 @@
 package gtnhclienttweaks.ui;
 
 import gtnhclienttweaks.L10n;
-import gtnhclienttweaks.update.UpdateManager;
+import gtnhclienttweaks.common.ModVersion;
 import gtnhclienttweaks.update.UpdateManager.State;
+import gtnhclienttweaks.update.UpdateManager;
 import gtnhclienttweaks.update.UpdateManifest;
-import gtnhclienttweaks.update.UpdateVersion;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.Collections;
@@ -27,6 +27,7 @@ public final class UpdateScreen extends SingleClickScreen {
 
     private final GuiScreen parent;
     private State shown;
+    private boolean upToDateMain, onLatestStable;
     private UpdateManifest shownStable;
     private UpdateManifest shownPreview;
     private UpdateManifest shownActive;
@@ -60,10 +61,6 @@ public final class UpdateScreen extends SingleClickScreen {
         shown = null;
         refresh();
         Mouse.getDWheel();
-    }
-
-    private boolean isTrackedPreviewMain() {
-        return UpdateManager.hasTrackedPrereleaseUpdate() || UpdateManager.hasTrackedIncompatiblePrerelease();
     }
 
     private void refresh() {
@@ -100,9 +97,9 @@ public final class UpdateScreen extends SingleClickScreen {
         String current = UpdateManager.getCurrentVersion();
         boolean trackedOk = confirmation == null && UpdateManager.hasTrackedPrereleaseUpdate();
         boolean trackedBad = confirmation == null && UpdateManager.hasTrackedIncompatiblePrerelease();
-        boolean upToDateMain = confirmation == null && shown == State.UP_TO_DATE && !trackedOk && !trackedBad;
-        boolean onLatestStable = upToDateMain && UpdateVersion.isStable(current)
-            && stable != null && UpdateVersion.compareVersion(stable.version, current) == 0;
+        upToDateMain = confirmation == null && shown == State.UP_TO_DATE && !trackedOk && !trackedBad;
+        onLatestStable = upToDateMain && ModVersion.isStable(current)
+            && stable != null && ModVersion.compareVersion(stable.version, current) == 0;
         boolean showStableLine = confirmation == null && !onLatestStable && stable != null
             && shown != State.CHECKING && shown != State.NO_MANIFEST && shown != State.IDLE
             && !(shown == State.ERROR && !UpdateManager.isDownloadError());
@@ -175,7 +172,7 @@ public final class UpdateScreen extends SingleClickScreen {
         detailColor = UiChrome.ACCENT_GOLD;
 
         if (confirmation != null) {
-            String stage = UpdateVersion.stageName(confirmation.version);
+            String stage = ModVersion.stageName(confirmation.version);
             String conflict = UpdateManager.getPreviewConflict();
             if (conflict != null) {
                 statusText = L10n.tr("gtnhclienttweaks.update.state.previewIncompatible", stage);
@@ -194,9 +191,9 @@ public final class UpdateScreen extends SingleClickScreen {
 
         if (upToDateMain) return;
         if (trackedOk) {
-            String stage = UpdateVersion.stageName(preview.version);
+            String stage = ModVersion.stageName(preview.version);
             statusText = L10n.tr("gtnhclienttweaks.update.state.previewAvailable", stage,
-                UpdateVersion.displayVersion(preview.version));
+                ModVersion.displayVersion(preview.version));
             statusColor = UiChrome.ACCENT_GOLD;
             if (UpdateManager.getActiveRunningJar() == null) {
                 detailText = L10n.tr("gtnhclienttweaks.update.manualDownloadHint");
@@ -205,7 +202,7 @@ public final class UpdateScreen extends SingleClickScreen {
         }
         if (trackedBad) {
             statusText = L10n.tr("gtnhclienttweaks.update.state.previewIncompatible",
-                UpdateVersion.stageName(preview.version));
+                ModVersion.stageName(preview.version));
             statusColor = UiChrome.ACCENT_RED;
             detailText = UpdateManager.getPreviewConflict() != null ? UpdateManager.getPreviewConflict() : "";
             detailColor = UiChrome.ACCENT_RED;
@@ -233,12 +230,12 @@ public final class UpdateScreen extends SingleClickScreen {
                 detailColor = UiChrome.ACCENT_RED;
                 break;
             case DOWNLOADING:
-                String dlTarget = UpdateVersion.displayVersion(UpdateManager.getEffectiveTargetVersion());
+                String dlTarget = ModVersion.displayVersion(UpdateManager.getEffectiveTargetVersion());
                 statusText = L10n.tr("gtnhclienttweaks.update.state.downloading", dlTarget);
                 statusColor = UiChrome.ACCENT_GOLD;
                 break;
             case READY_TO_APPLY:
-                String readyTarget = UpdateVersion.displayVersion(UpdateManager.getEffectiveTargetVersion());
+                String readyTarget = ModVersion.displayVersion(UpdateManager.getEffectiveTargetVersion());
                 statusText = L10n.tr("gtnhclienttweaks.update.state.ready", readyTarget);
                 statusColor = UiChrome.ACCENT_GREEN;
                 break;
@@ -282,7 +279,7 @@ public final class UpdateScreen extends SingleClickScreen {
             boolean enabled = true;
             if (confirmation != null) {
                 label = L10n.tr("gtnhclienttweaks.update.btn.confirmPreview",
-                    UpdateVersion.stageName(confirmation.version));
+                    ModVersion.stageName(confirmation.version));
                 enabled = confirmDelay == 0 && UpdateManager.getPreviewConflict() == null
                     && UpdateManager.getActiveRunningJar() != null;
             } else if (shown == State.READY_TO_APPLY) {
@@ -290,11 +287,11 @@ public final class UpdateScreen extends SingleClickScreen {
                 label = L10n.tr(enabled ? "gtnhclienttweaks.update.btn.apply" : "gtnhclienttweaks.update.btn.exitWorld");
             } else if (trackedOk) {
                 label = L10n.tr("gtnhclienttweaks.update.btn.downloadVersion",
-                    UpdateVersion.displayVersion(preview.version));
+                    ModVersion.displayVersion(preview.version));
                 enabled = UpdateManager.getActiveRunningJar() != null;
             } else {
                 label = L10n.tr("gtnhclienttweaks.update.btn.downloadVersion",
-                    UpdateVersion.displayVersion(stable.version));
+                    ModVersion.displayVersion(stable.version));
                 enabled = UpdateManager.getActiveRunningJar() != null;
             }
 
@@ -302,7 +299,7 @@ public final class UpdateScreen extends SingleClickScreen {
                 addBtn(BTN_DOWNLOAD, center - 155, actionY, 150, label).field_146124_l = enabled;
                 addBtn(BTN_PREVIEW, center + 5, actionY, 150,
                     L10n.tr("gtnhclienttweaks.update.btn.previewPair",
-                        UpdateVersion.stageName(preview.version), UpdateVersion.displayVersion(preview.version)))
+                        ModVersion.stageName(preview.version), ModVersion.displayVersion(preview.version)))
                     .field_146124_l = true;
             } else {
                 addBtn(BTN_DOWNLOAD, center - 100, actionY, 200, label).field_146124_l = enabled;
@@ -310,7 +307,7 @@ public final class UpdateScreen extends SingleClickScreen {
         } else if (showPreviewEntry) {
             addBtn(BTN_PREVIEW, center - 100, actionY, 200,
                 L10n.tr("gtnhclienttweaks.update.btn.preview",
-                    UpdateVersion.stageName(preview.version), UpdateVersion.displayVersion(preview.version)))
+                    ModVersion.stageName(preview.version), ModVersion.displayVersion(preview.version)))
                 .field_146124_l = true;
         }
 
@@ -475,18 +472,14 @@ public final class UpdateScreen extends SingleClickScreen {
     }
 
     private void drawHeader() {
-        String current = UpdateVersion.displayVersion(UpdateManager.getCurrentVersion());
+        String current = ModVersion.displayVersion(UpdateManager.getCurrentVersion());
         if (confirmation != null) {
             line(L10n.tr("gtnhclienttweaks.update.current", current), 16, UiChrome.TEXT_SUB);
             line(L10n.tr("gtnhclienttweaks.update.previewTarget",
-                UpdateVersion.stageName(confirmation.version), UpdateVersion.displayVersion(confirmation.version)),
+                ModVersion.stageName(confirmation.version), ModVersion.displayVersion(confirmation.version)),
                 28, UiChrome.TEXT_SUB);
             return;
         }
-        boolean tracked = isTrackedPreviewMain();
-        boolean upToDateMain = shown == State.UP_TO_DATE && !tracked;
-        boolean onLatestStable = upToDateMain && UpdateVersion.isStable(UpdateManager.getCurrentVersion())
-            && shownStable != null && UpdateVersion.compareVersion(shownStable.version, UpdateManager.getCurrentVersion()) == 0;
         if (onLatestStable) {
             line(L10n.tr("gtnhclienttweaks.update.onLatestStable", current), 16, UiChrome.ACCENT_GREEN);
             return;
@@ -494,7 +487,7 @@ public final class UpdateScreen extends SingleClickScreen {
         line(L10n.tr(upToDateMain ? "gtnhclienttweaks.update.currentUpToDate" : "gtnhclienttweaks.update.current",
             current), 16, UiChrome.TEXT_SUB);
         if (hasHeader2 && shownStable != null) {
-            line(L10n.tr("gtnhclienttweaks.update.latest", UpdateVersion.displayVersion(shownStable.version)),
+            line(L10n.tr("gtnhclienttweaks.update.latest", ModVersion.displayVersion(shownStable.version)),
                 28, UiChrome.TEXT_SUB);
         }
     }

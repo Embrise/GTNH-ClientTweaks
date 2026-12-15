@@ -1,15 +1,15 @@
 package gtnhclienttweaks.ui;
 
 import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.ModVersion;
 import gtnhclienttweaks.update.UpdateManager;
-import gtnhclienttweaks.update.UpdateVersion;
 import net.minecraft.client.gui.GuiButton;
 
 public final class VerifyPreview {
     public static void checkStableMain(String stableVer, String previewVer, boolean accept) {
         UpdateScreen screen = openScreen();
         String joined = String.join("\n", screen.field_146289_q.lines.values());
-        String stableDisp = UpdateVersion.displayVersion(stableVer);
+        String stableDisp = ModVersion.displayVersion(stableVer);
         assertTrue(joined.contains(L10n.tr("gtnhclienttweaks.update.onLatestStable", stableDisp)),
             "Expected single latest-stable line: " + joined);
         assertTrue(!joined.contains(L10n.tr("gtnhclienttweaks.update.latest", stableDisp)),
@@ -24,10 +24,10 @@ public final class VerifyPreview {
         checkInvariants(screen);
         if (UpdateManager.getState() != UpdateManager.State.UP_TO_DATE)
             throw new AssertionError("First click must not download");
-        String stage = UpdateVersion.stageName(previewVer);
+        String stage = ModVersion.stageName(previewVer);
         String confirmText = String.join("\n", screen.field_146289_q.lines.values());
         assertTrue(confirmText.contains(L10n.tr("gtnhclienttweaks.update.previewTarget",
-            stage, UpdateVersion.displayVersion(previewVer))), "Missing confirmation target: " + confirmText);
+            stage, ModVersion.displayVersion(previewVer))), "Missing confirmation target: " + confirmText);
         assertTrue(confirmText.contains(L10n.tr("gtnhclienttweaks.update.previewWarning", stage)),
             "Missing risk warning: " + confirmText);
         assertTrue(hasButton(screen, 1) && !hasButton(screen, 2) && hasButton(screen, 3)
@@ -48,10 +48,10 @@ public final class VerifyPreview {
     public static void checkTrackedPreview(String currentVer, String stableVer, String previewVer, boolean accept) {
         UpdateScreen screen = openScreen();
         String joined = String.join("\n", screen.field_146289_q.lines.values());
-        String curDisp = UpdateVersion.displayVersion(currentVer);
-        String stableDisp = UpdateVersion.displayVersion(stableVer);
-        String prevDisp = UpdateVersion.displayVersion(previewVer);
-        String stage = UpdateVersion.stageName(previewVer);
+        String curDisp = ModVersion.displayVersion(currentVer);
+        String stableDisp = ModVersion.displayVersion(stableVer);
+        String prevDisp = ModVersion.displayVersion(previewVer);
+        String stage = ModVersion.stageName(previewVer);
         assertTrue(joined.contains(L10n.tr("gtnhclienttweaks.update.current", curDisp)),
             "Missing current version line: " + joined);
         assertTrue(joined.contains(L10n.tr("gtnhclienttweaks.update.latest", stableDisp)),
@@ -133,9 +133,9 @@ public final class VerifyPreview {
         UpdateScreen screen = openScreen();
         String joined = String.join("\n", screen.field_146289_q.lines.values());
         assertTrue(joined.contains(L10n.tr("gtnhclienttweaks.update.currentUpToDate",
-            UpdateVersion.displayVersion(currentVer))), "Missing current up-to-date line: " + joined);
+            ModVersion.displayVersion(currentVer))), "Missing current up-to-date line: " + joined);
         assertTrue(joined.contains(L10n.tr("gtnhclienttweaks.update.latest",
-            UpdateVersion.displayVersion(stableVer))), "Missing latest stable line: " + joined);
+            ModVersion.displayVersion(stableVer))), "Missing latest stable line: " + joined);
         assertTrue(!hasButton(screen, 1) && hasButton(screen, 2) && hasButton(screen, 3)
             && hasButton(screen, 4) && !hasButton(screen, 5), "Unexpected action buttons when up-to-date");
     }

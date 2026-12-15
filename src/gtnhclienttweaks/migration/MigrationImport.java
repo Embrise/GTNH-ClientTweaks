@@ -1,0 +1,255 @@
+package gtnhclienttweaks.migration;
+
+import gtnhclienttweaks.L10n;
+import java.io.IOException;
+import java.nio.file.DirectoryStream;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.EnumMap;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+/** One import transaction. All handlers stage into the same backup before commit. */
+final class MigrationImport {
+    private final DataSource src;
+    private final List<MigrationItem> items;
+    private final Path targetRoot;
+    private final MigrationItem.ProgressListener progress;
+    private final MigrationBackup backup;
+    private final List<String> warnings = new ArrayList<>();
+    private final Set<String> processed = new HashSet<>();
+    private WorldTargets targets;
+    private int filesWritten, settingsFiles;
+    private int addedVeins, addedFluids, addedWaypoints, mergedTiles;
+    private int addedNodes, addedNeiLines, addedServers;
+
+    MigrationImport(DataSource src, List<MigrationItem> items, Path targetRoot,
+                    MigrationItem.ProgressListener progress, MigrationBackup backup) {
+        this.src = src;
+        this.items = items;
+        this.targetRoot = targetRoot;
+        this.progress = progress;
+        this.backup = backup;
+    }
+
+    MigrationItem.Report run(Set<MigrationItem.Category> chosen) throws IOException {
+        Set<String> availablePacks = new HashSet<>(ExtraFiles.listPackNames(targetRoot));
+        for (MigrationItem it : items) {
+            if (it.selected && it.category == MigrationItem.Category.PACKS) {
+                availablePacks.add(MigrationItem.packName(it.sourceKey));
+            }
+        }
+        Map<MigrationItem.Category, List<String>> extras = new EnumMap<>(MigrationItem.Category.class);
+        int itemsProcessed = 0, extraFiles = 0;
+
+        for (MigrationItem item : items) {
+            if (!item.selected) continue;
+            itemsProcessed++;
+            if (item.category.personal() || item.category == MigrationItem.Category.PACK_ORDER) {
+                preferences(item, chosen, availablePacks);
+                continue;
+            }
+            if (item.category.extra()) {
+                extras.computeIfAbsent(item.category, k -> new ArrayList<>()).addAll(item.files);
+                continue;
+            }
+            switch (item.category) {
+                case WORLD: world(item); break;
+                case VP_CLIENT: prospecting(item); break;
+                case JM_MP: journeyMap(item); break;
+                case TC_NODES: nodes(item); break;
+                case NEI_GLOBAL: nei(item); break;
+                case SERVERS_DAT: servers(); break;
+            }
+        }
+
+        for (Map.Entry<MigrationItem.Category, List<String>> entry : extras.entrySet()) {
+            extraFiles += ExtraFiles.copy(entry.getKey(), entry.getValue(), src, targetRoot, backup, warnings, progress);
+        }
+        for (MigrationItem item : items) if (item.selected && item.world != null) WorldSave.verify(src, item.world);
+        backup.commit(progress);
+        return new MigrationItem.Report(
+            itemsProcessed, filesWritten + extraFiles, settingsFiles, extraFiles, addedVeins, addedFluids,
+            addedWaypoints, mergedTiles, addedNodes, addedNeiLines, addedServers,
+            backup.dir, null, warnings
+        );
+    }
+
+    private void preferences(MigrationItem item, Set<MigrationItem.Category> chosen,
+                             Set<String> availablePacks) throws IOException {
+        MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.importItem", item.category.tag()));
+        for (String path : item.files) {
+            if (!processed.add(path)) continue;
+            Path file = targetRoot.resolve(path);
+            byte[] before = Files.isRegularFile(file) ? Files.readAllBytes(file) : null;
+            byte[] after = PersonalSettings.merge(path, src.readFile(path), before, chosen, availablePacks, warnings);
+            if (after != null && !java.util.Arrays.equals(before, after)) {
+                backup.write(file, after);
+                settingsFiles++;
+                filesWritten++;
+            }
+        }
+    }
+
+    private void world(MigrationItem item) throws IOException {
+        if (targets == null) targets = new WorldTargets(targetRoot);
+        WorldTargets.Copy copy = targets.new Copy(item.world);
+        filesWritten += copy.stage(src, backup, progress);
+        item.importedWorld = L10n.tr("gtnhclienttweaks.migration.world.added", copy.label, "saves/" + copy.folder);
+    }
+
+    private void prospecting(MigrationItem item) throws IOException {
+        Path dstDir = targetRoot.resolve(item.sourceRelDir);
+        for (String file : item.files) {
+            String fn = file.substring(item.sourceRelDir.length()+1);
+            if (!fn.startsWith("DIM") || !fn.endsWith(".dat")) continue;
+            MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeVp", item.category.tag(), fn));
+            Path dstFile = dstDir.resolve(fn);
+            byte[] dstBytes = Files.isRegularFile(dstFile) ? Files.readAllBytes(dstFile) : null;
+            byte[] input = src.readFile(item.sourceRelDir + "/" + fn);
+            if (java.util.Arrays.equals(input, dstBytes)) continue;
+            DataMergers.MergeResult res = DataMergers.mergeVpDim(input, dstBytes);
+            if (res.warning != null) warnings.add(item.displayName + "/" + fn + ": " + res.warning);
+            if (res.changed) {
+                backup.write(dstFile, res.data);
+                if (dstBytes == null) preserveDate(src, file, backup.staged(dstFile), warnings);
+                filesWritten++;
+            }
+            addedVeins += res.addedCount;
+            addedFluids += res.secondaryAddedCount;
+        }
+    }
+
+    private void journeyMap(MigrationItem item) throws IOException {
+        Path dstDir = targetRoot.resolve(item.sourceRelDir);
+        Set<String> existingWaypointKeys = collectTargetWaypointKeys(dstDir.resolve("waypoints"));
+        List<String> srcFiles = item.files;
+        String prefix = item.sourceRelDir + "/";
+        int idx = 0;
+        for (String f : srcFiles) {
+            idx++;
+            if (!f.startsWith(prefix)) continue;
+            String sub = f.substring(prefix.length());
+            if (idx == 1 || idx % 40 == 0 || idx == srcFiles.size()) {
+                MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.migrateJm",
+                    item.category.tag(), idx, srcFiles.size()), idx - 1, srcFiles.size());
+            }
+            byte[] srcBytes = src.readFile(f);
+            if (sub.startsWith("waypoints/") && sub.endsWith(".json")) {
+                String wpFileName = sub.substring("waypoints/".length());
+                if (existingWaypointKeys.add(DataMergers.waypointDedupKey(srcBytes, wpFileName))) {
+                    Path dst = uniqueSibling(backup, dstDir.resolve("waypoints"), wpFileName);
+                    backup.write(dst, srcBytes);
+                    preserveDate(src, f, backup.staged(dst), warnings);
+                    filesWritten++;
+                    addedWaypoints++;
+                }
+            } else if (sub.endsWith(".png")) {
+                Path dstFile = dstDir.resolve(sub);
+                if (!Files.exists(dstFile)) {
+                    backup.write(dstFile, srcBytes);
+                    preserveDate(src, f, backup.staged(dstFile), warnings);
+                    filesWritten++;
+                    mergedTiles++;
+                } else {
+                    byte[] current = Files.readAllBytes(dstFile);
+                    if (java.util.Arrays.equals(srcBytes, current)) continue;
+                    byte[] merged = DataMergers.mergeJmTilePng(srcBytes, current);
+                    if (merged != null) {
+                        backup.write(dstFile, merged);
+                        filesWritten++;
+                        mergedTiles++;
+                    }
+                }
+            }
+        }
+    }
+
+    private void nodes(MigrationItem item) throws IOException {
+        MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeTc", item.displayName));
+        Path dstFile = targetRoot.resolve(item.sourceRelDir).resolve("nodes.json");
+        byte[] dstBytes = Files.isRegularFile(dstFile) ? Files.readAllBytes(dstFile) : null;
+        DataMergers.MergeResult res = DataMergers.mergeTcNodes(src.readFile(item.sourceRelDir + "/nodes.json"), dstBytes);
+        if (res.warning != null) warnings.add(item.displayName + ": " + res.warning);
+        if (res.changed) {
+            backup.write(dstFile, res.data);
+            filesWritten++;
+        }
+        addedNodes += res.addedCount;
+    }
+
+    private void nei(MigrationItem item) throws IOException {
+        MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeNei"));
+        for (String rel : item.files) {
+            boolean isBookmarks = rel.endsWith("bookmarks.ini");
+            Path dst = targetRoot.resolve(rel);
+            byte[] dstBytes = Files.isRegularFile(dst) ? Files.readAllBytes(dst) : null;
+            byte[] original = src.readFile(rel);
+            if (java.util.Arrays.equals(original, dstBytes)) continue;
+            DataMergers.MergeResult res = isBookmarks
+                ? DataMergers.mergeNeiBookmarks(original, dstBytes)
+                : DataMergers.mergeNeiFavorites(original, dstBytes);
+            if (res.changed) {
+                backup.write(dst, res.data);
+                filesWritten++;
+            }
+            addedNeiLines += res.addedCount;
+        }
+    }
+
+    private void servers() throws IOException {
+        MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeServers"));
+        if (!processed.add("servers.dat")) return;
+        Path dst = targetRoot.resolve("servers.dat");
+        byte[] dstBytes = Files.isRegularFile(dst) ? Files.readAllBytes(dst) : null;
+        DataMergers.MergeResult res = DataMergers.mergeServersDat(MigrationPolicy.servers(src, items), dstBytes);
+        if (res.changed) {
+            backup.write(dst, res.data);
+            filesWritten++;
+        }
+        addedServers += res.addedCount;
+    }
+
+    // Only new exploration files keep the source date. A real merge is a new revision.
+    private static void preserveDate(DataSource src, String path, Path dst, List<String> warnings) {
+        long modified = src.lastModified(path);
+        if (modified <= 0) return;
+        try {
+            Files.setLastModifiedTime(dst, java.nio.file.attribute.FileTime.fromMillis(modified));
+        } catch (IOException | UnsupportedOperationException ex) {
+            String note = L10n.tr("gtnhclienttweaks.migration.warn.preserveDate");
+            if (!warnings.contains(note)) warnings.add(note);
+        }
+    }
+
+    private static Set<String> collectTargetWaypointKeys(Path waypointsDir) {
+        Set<String> keys = new HashSet<>();
+        if (!Files.isDirectory(waypointsDir)) return keys;
+        try (DirectoryStream<Path> ds = Files.newDirectoryStream(waypointsDir, "*.json")) {
+            for (Path p : ds) {
+                try {
+                    keys.add(DataMergers.waypointDedupKey(Files.readAllBytes(p), p.getFileName().toString()));
+                } catch (IOException ignored) {
+                }
+            }
+        } catch (IOException ignored) {
+        }
+        return keys;
+    }
+
+    private static Path uniqueSibling(MigrationBackup backup, Path dir, String fileName) {
+        Path p = dir.resolve(fileName);
+        if (!Files.exists(p) && !backup.reserved(p)) return p;
+        int dot = fileName.lastIndexOf('.');
+        String stem = dot > 0 ? fileName.substring(0, dot) : fileName;
+        String ext = dot > 0 ? fileName.substring(dot) : "";
+        for (int i = 2; i < 10000; i++) {
+            Path cand = dir.resolve(stem + "_" + i + ext);
+            if (!Files.exists(cand) && !backup.reserved(cand)) return cand;
+        }
+        return dir.resolve(stem + "_" + System.currentTimeMillis() + ext);
+    }
+}

@@ -1,6 +1,5 @@
 package gtnhclienttweaks.config;
 
-import gtnhclienttweaks.station.Layout;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.Writer;
@@ -26,6 +25,7 @@ public final class ConfigStore {
     public static final int CURRENT_VERSION = 2;
 
     private static final String KEY_VERSION = "configVersion";
+    private static final String SCALE = "scale";
     public static final String SCALE_PATCH = "fractionalGuiScale";
     public static final String STATION_PATCH = "storageLayoutEnabled";
     public static final String UPDATES = "checkUpdates";
@@ -39,8 +39,8 @@ public final class ConfigStore {
         p.setProperty(SCALE_PATCH, "false");
         p.setProperty(STATION_PATCH, "true");
         p.setProperty(UPDATES, "true");
-        Layout.ADAPTIVE.store(p);
-        p.setProperty("scale", "3.0");
+        StorageLayout.ADAPTIVE.store(p);
+        p.setProperty(SCALE, "3.0");
         return p;
     }
 
@@ -75,9 +75,9 @@ public final class ConfigStore {
             if (KEY_VERSION.equals(key) || !p.containsKey(key)) continue;
             String value = p.getProperty(key).trim();
             if ("storageLayout".equals(key)) {
-                Layout mode = Layout.read(p);
+                StorageLayout mode = StorageLayout.read(p);
                 if (mode.name().equalsIgnoreCase(value)) result.put(key, mode.name());
-            } else if ("scale".equals(key)) {
+            } else if (SCALE.equals(key)) {
                 String scale = parseScale(value);
                 if (scale != null) result.put(key, scale);
             } else if ("true".equalsIgnoreCase(value) || "false".equalsIgnoreCase(value)) {
@@ -181,9 +181,25 @@ public final class ConfigStore {
         return fallback;
     }
 
+    public static String scale(Properties settings) {
+        return normalizeScale(settings.getProperty(SCALE));
+    }
+
+    public static void saveScale(String value) throws IOException {
+        Properties settings = load();
+        settings.setProperty(SCALE, normalizeScale(value));
+        write(settings);
+    }
+
+    public static Properties resetPreferences(Properties current) {
+        Properties next = defaults();
+        next.setProperty(SCALE, scale(current));
+        return next;
+    }
+
     public static String normalizeScale(String raw) {
         String scale = parseScale(raw);
-        return scale == null ? DEFAULTS.getProperty("scale") : scale;
+        return scale == null ? DEFAULTS.getProperty(SCALE) : scale;
     }
 
     private static String parseScale(String raw) {

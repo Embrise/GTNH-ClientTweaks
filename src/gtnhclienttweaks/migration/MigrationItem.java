@@ -4,8 +4,11 @@ import gtnhclienttweaks.L10n;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 
 /**
@@ -249,7 +252,49 @@ public final class MigrationItem {
             ? sourceKey.substring("resourcepacks/".length()) : sourceKey;
     }
 
-    WorldSave world;
+    static final class WorldSnapshot {
+        final String folder, root, label, id;
+        final long played;
+        final byte[] session;
+        final Map<String, List<Long>> stamps;
+        final Map<String, Companion> parts = new LinkedHashMap<>();
+        final EnumSet<Companion> selected = EnumSet.of(Companion.MAP, Companion.PROSPECTING);
+
+        WorldSnapshot(String folder, String label, String id, long played, byte[] session,
+                      Map<String, List<Long>> stamps) {
+            this.folder = folder;
+            this.root = "saves/" + folder;
+            this.label = label;
+            this.id = id;
+            this.played = played;
+            this.session = session;
+            this.stamps = stamps;
+        }
+
+        List<String> roots() {
+            List<String> roots = new ArrayList<>();
+            for (Map.Entry<String, Companion> part : parts.entrySet())
+                if (selected.contains(part.getValue())) roots.add(part.getKey());
+            roots.add(root); // Publish level.dat and the entire save last.
+            return roots;
+        }
+
+        List<String> files(String dir) {
+            List<String> files = new ArrayList<>();
+            for (String path : stamps.keySet()) {
+                if (path.startsWith(dir + "/") && !path.equalsIgnoreCase(root + "/session.lock")) files.add(path);
+            }
+            return files;
+        }
+
+        List<String> payload() {
+            List<String> result = new ArrayList<>();
+            for (String dir : roots()) result.addAll(files(dir));
+            return result;
+        }
+    }
+
+    WorldSnapshot world;
 
     public boolean available(Companion part) {
         return world != null && world.parts.containsValue(part);

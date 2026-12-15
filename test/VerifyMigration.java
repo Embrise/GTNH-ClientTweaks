@@ -2,13 +2,13 @@ import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.config.ConfigStore;
-import gtnhclienttweaks.migration.ClientTweaksPaths;
 import gtnhclienttweaks.migration.DataMergers;
 import gtnhclienttweaks.migration.DataSource;
+import gtnhclienttweaks.migration.MigrationBackup;
 import gtnhclienttweaks.migration.MigrationEngine;
 import gtnhclienttweaks.migration.MigrationItem;
-import gtnhclienttweaks.migration.MigrationBackup;
-import gtnhclienttweaks.station.Layout;
+import gtnhclienttweaks.migration.SourceInfo;
+import gtnhclienttweaks.config.StorageLayout;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -18,11 +18,9 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
-import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
@@ -675,7 +673,7 @@ public class VerifyMigration {
             }
 
             try (ZipFile zf = new ZipFile(outZip.toFile())) {
-                check(zf.getEntry(MigrationEngine.MANIFEST_ENTRY) != null, "Manifest missing in zip");
+                check(zf.getEntry(SourceInfo.MANIFEST_ENTRY) != null, "Manifest missing in zip");
                 check(zf.getEntry("visualprospecting/client/" + pUuid + "/W1/DIM0.dat") != null, "VP entry missing in zip");
                 check(zf.getEntry("servers.dat") == null, "Unselected servers.dat must not be exported");
             }
@@ -686,7 +684,7 @@ public class VerifyMigration {
                 MigrationItem.Report importReport = MigrationEngine.executeImport(zipSrc, items, dstMc, pUuid, null);
                 check(importReport.addedVeins == 1 && Files.isRegularFile(dstMc.resolve("visualprospecting/client/" + pUuid + "/W1/DIM0.dat")),
                     "Zip import failed");
-                check(!Files.exists(dstMc.resolve(MigrationEngine.MANIFEST_ENTRY)), "Manifest must not be copied into .minecraft");
+                check(!Files.exists(dstMc.resolve(SourceInfo.MANIFEST_ENTRY)), "Manifest must not be copied into .minecraft");
             }
         } finally {
             deleteTree(tmp);
@@ -696,7 +694,7 @@ public class VerifyMigration {
     private static void pack(Path file, String manifest, String... paths) throws IOException {
         try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(file))) {
             if (manifest != null) {
-                out.putNextEntry(new ZipEntry(MigrationEngine.MANIFEST_ENTRY));
+                out.putNextEntry(new ZipEntry(SourceInfo.MANIFEST_ENTRY));
                 out.write(manifest.getBytes(StandardCharsets.UTF_8));
                 out.closeEntry();
             }
@@ -796,8 +794,8 @@ public class VerifyMigration {
                 Files.write(upgrade, raw.getBytes(StandardCharsets.UTF_8));
                 Properties p = ConfigStore.load(upgrade);
                 boolean enabled = i == 1 || i == 3 || i == 4;
-                Layout layout = i == 3 ? Layout.ORIGINAL : i == 4 ? Layout.MIRROR : Layout.ADAPTIVE;
-                check(ConfigStore.enabled(p, ConfigStore.STATION_PATCH) == enabled && Layout.read(p) == layout
+                StorageLayout layout = i == 3 ? StorageLayout.ORIGINAL : i == 4 ? StorageLayout.MIRROR : StorageLayout.ADAPTIVE;
+                check(ConfigStore.enabled(p, ConfigStore.STATION_PATCH) == enabled && StorageLayout.read(p) == layout
                     && !p.containsKey("balancedStorage") && "3.5".equals(p.getProperty("scale"))
                     && !ConfigStore.enabled(p, ConfigStore.SCALE_PATCH), "Startup upgrade " + version);
                 Path zip = base.resolve("preferences.zip");
@@ -822,7 +820,7 @@ public class VerifyMigration {
                         // 0.1.0 only stores layout, so keep the target's explicit switch.
                         boolean importedSwitch = i == 3 || i == 4 ? !enabled : enabled;
                         check(result.contains("storageLayoutEnabled=" + importedSwitch) && result.contains("checkUpdates=false")
-                            && result.contains("storageLayout=" + (i == 3 || i == 4 ? layout : Layout.SYMMETRIC))
+                            && result.contains("storageLayout=" + (i == 3 || i == 4 ? layout : StorageLayout.SYMMETRIC))
                             && result.contains("scale=3.5") && result.contains("fractionalGuiScale=false"),
                             "Imported preferences " + version + " " + result);
                         MigrationBackup.restore(target, report.backupDir);
@@ -885,7 +883,7 @@ public class VerifyMigration {
             check("2".equals(p3.getProperty("configVersion")) && ConfigStore.enabled(p3, ConfigStore.SCALE_PATCH), "Existing scale patch preserved");
             check("3.5".equals(p3.getProperty("scale")), "User scale=3.5 must be preserved");
             check("true".equals(p3.getProperty("checkUpdates")), "0.1.0 config should receive default checkUpdates=true");
-            check(Layout.read(p3) == Layout.ADAPTIVE, "User storageLayout must be preserved");
+            check(StorageLayout.read(p3) == StorageLayout.ADAPTIVE, "User storageLayout must be preserved");
 
             // 4. Per-key fault tolerance: invalid scale resets only scale, keeping MIRROR and false
             Path f4 = tmp.resolve("corrupt-key.properties");
@@ -893,14 +891,14 @@ public class VerifyMigration {
             Properties p4 = ConfigStore.load(f4);
             check("3.0".equals(p4.getProperty("scale")), "Invalid scale must fallback to 3.0");
             check("false".equals(p4.getProperty("fractionalGuiScale")), "Valid fractionalGuiScale must survive");
-            check(Layout.read(p4) == Layout.MIRROR, "Valid storageLayout must survive");
+            check(StorageLayout.read(p4) == StorageLayout.MIRROR, "Valid storageLayout must survive");
 
             // 5. Future version protection: configVersion > 2 must never be overwritten or downgraded
             Path f5 = tmp.resolve("future.properties");
             String futureRaw = "configVersion=99\nfutureKey=keep\nstorageLayout=SYMMETRIC\nfractionalGuiScale=true\nscale=3.5\ncheckUpdates=false\n";
             Files.write(f5, futureRaw.getBytes(StandardCharsets.UTF_8));
             Properties p5 = ConfigStore.load(f5);
-            check(Layout.read(p5) == Layout.SYMMETRIC, "Future config should still be readable per key");
+            check(StorageLayout.read(p5) == StorageLayout.SYMMETRIC, "Future config should still be readable per key");
             check("keep".equals(p5.getProperty("futureKey")), "Future key should remain readable");
             try {
                 ConfigStore.write(f5, p1);
@@ -1417,33 +1415,33 @@ public class VerifyMigration {
             Path inst = root.resolve("instances/GT_New_Horizons_2.9.3_Java_17-26");
             Path mc = Files.createDirectories(inst.resolve(".minecraft"));
             put(mc, "config/CustomMainMenu/mainmenu.json", "{\"text\":\"GT: New Horizons 2.9.3\"}");
-            check("GTNH 2.9.3".equals(MigrationEngine.detectModpackVersion(mc, "Ignored")),
+            check("GTNH 2.9.3".equals(SourceInfo.detectModpackVersion(mc, "Ignored")),
                 "Config modpack version detection");
 
             Path titleOnlyMc = Files.createDirectories(root.resolve("instances/CustomInst/.minecraft"));
-            check("GTNH 2.9.0".equals(MigrationEngine.detectModpackVersion(titleOnlyMc, "GT: New Horizons 2.9.0")),
+            check("GTNH 2.9.0".equals(SourceInfo.detectModpackVersion(titleOnlyMc, "GT: New Horizons 2.9.0")),
                 "Window title modpack version detection");
-            check("GTNH 2.9.1".equals(MigrationEngine.detectModpackVersion(
+            check("GTNH 2.9.1".equals(SourceInfo.detectModpackVersion(
                 Files.createDirectories(root.resolve("instances/GT_New_Horizons_2.9.1/.minecraft")), "")),
                 "Folder fallback modpack version detection");
-            check("".equals(MigrationEngine.detectModpackVersion(titleOnlyMc, "Minecraft 1.7.10")),
+            check("".equals(SourceInfo.detectModpackVersion(titleOnlyMc, "Minecraft 1.7.10")),
                 "Unrelated title must return empty modpack version");
 
-            check("GTNH290 (GTNH 2.9.0)".equals(MigrationEngine.formatPackOrigin("GTNH 2.9.0", "GTNH290")),
+            check("GTNH290 (GTNH 2.9.0)".equals(SourceInfo.formatPackOrigin("GTNH 2.9.0", "GTNH290")),
                 "Distinct pack and instance format");
-            check("GTNH 2.9.0".equals(MigrationEngine.formatPackOrigin("GTNH 2.9.0", "GTNH 2.9.0")),
+            check("GTNH 2.9.0".equals(SourceInfo.formatPackOrigin("GTNH 2.9.0", "GTNH 2.9.0")),
                 "Equal pack and instance must deduplicate");
-            check("GTNH 2.9.0".equals(MigrationEngine.formatPackOrigin("GTNH 2.9.0", "  GTNH   2.9.0  ")),
+            check("GTNH 2.9.0".equals(SourceInfo.formatPackOrigin("GTNH 2.9.0", "  GTNH   2.9.0  ")),
                 "Whitespace-normalized equal pack and instance must deduplicate");
-            check("GTNH 2.9.0".equals(MigrationEngine.formatPackOrigin("GTNH 2.9.0", ".minecraft")),
+            check("GTNH 2.9.0".equals(SourceInfo.formatPackOrigin("GTNH 2.9.0", ".minecraft")),
                 "Generic .minecraft folder must hide instance name");
-            check("GTNH 2.9.0".equals(MigrationEngine.formatPackOrigin("GTNH 2.9.0", "minecraft")),
+            check("GTNH 2.9.0".equals(SourceInfo.formatPackOrigin("GTNH 2.9.0", "minecraft")),
                 "Generic minecraft folder must hide instance name");
-            check("GTNH 2.9.0".equals(MigrationEngine.formatPackOrigin("GTNH 2.9.0", "")),
+            check("GTNH 2.9.0".equals(SourceInfo.formatPackOrigin("GTNH 2.9.0", "")),
                 "Only modpack version");
-            check("MyPack".equals(MigrationEngine.formatPackOrigin("", "MyPack")),
+            check("MyPack".equals(SourceInfo.formatPackOrigin("", "MyPack")),
                 "Fallback to instance name");
-            check("".equals(MigrationEngine.formatPackOrigin("", "")),
+            check("".equals(SourceInfo.formatPackOrigin("", "")),
                 "Empty inputs must return empty");
 
             check(MigrationEngine.exportFileNameError("my-backup") == null, "Valid export name");
@@ -1521,19 +1519,19 @@ public class VerifyMigration {
                     "DirDataSource import backup must record unified sourceLabel, got: " + bInfo.sourceLabel);
             }
 
-            check(MigrationEngine.isNewerModVersion("2.9-9.9.9", "2.9-0.3.0-dev9"),
+            check(SourceInfo.isNewerModVersion("2.9-9.9.9", "2.9-0.3.0-dev9"),
                 "Newer stable version must be detected");
-            check(!MigrationEngine.isNewerModVersion("2.9-0.3.0-dev9", "2.9-0.3.0-dev9"),
+            check(!SourceInfo.isNewerModVersion("2.9-0.3.0-dev9", "2.9-0.3.0-dev9"),
                 "Same version must not trigger newer warning");
-            check(!MigrationEngine.isNewerModVersion("2.9-0.2.0", "2.9-0.3.0-dev9"),
+            check(!SourceInfo.isNewerModVersion("2.9-0.2.0", "2.9-0.3.0-dev9"),
                 "Older version must not trigger newer warning");
-            check(!MigrationEngine.isNewerModVersion("", "2.9-0.3.0-dev9"),
+            check(!SourceInfo.isNewerModVersion("", "2.9-0.3.0-dev9"),
                 "Empty modVersion must not trigger newer warning");
 
             // Backward compatibility: legacy v1 manifest without modpackVersion or note.
             Path legacyZip = root.resolve("legacy-v1.zip");
             try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(legacyZip), StandardCharsets.UTF_8)) {
-                zos.putNextEntry(new ZipEntry(MigrationEngine.MANIFEST_ENTRY));
+                zos.putNextEntry(new ZipEntry(SourceInfo.MANIFEST_ENTRY));
                 zos.write("{\"formatVersion\":1,\"sourceInstance\":\"OldInst\",\"exportedAt\":\"2026-01-01 00:00:00\",\"items\":[]}"
                     .getBytes(StandardCharsets.UTF_8));
                 zos.closeEntry();

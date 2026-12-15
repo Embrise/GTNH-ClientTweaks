@@ -2,6 +2,7 @@ package gtnhclienttweaks.migration;
 
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.codec.MiniJson;
+import gtnhclienttweaks.common.Sha256;
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
 import java.io.IOException;
@@ -19,9 +20,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.zip.ZipEntry;
 import java.util.zip.CRC32;
-import gtnhclienttweaks.update.UpdateVersion;
+import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
 /**
@@ -129,7 +129,7 @@ public interface DataSource extends Closeable {
     static ZipMeta peekZipMeta(Path zipPath) {
         if (zipPath == null || !Files.isRegularFile(zipPath)) return null;
         try (ZipFile zip = new ZipFile(zipPath.toFile(), StandardCharsets.UTF_8)) {
-            ZipEntry manifest = zip.getEntry(MigrationEngine.MANIFEST_ENTRY);
+            ZipEntry manifest = zip.getEntry(SourceInfo.MANIFEST_ENTRY);
             if (manifest == null || manifest.isDirectory() || manifest.getSize() < 0
                     || manifest.getSize() > ZipDataSource.MAX_MANIFEST) {
                 return null;
@@ -149,7 +149,7 @@ public interface DataSource extends Closeable {
             String src = MiniJson.asString(obj.get("sourceInstance"), "").trim();
             String packVer = MiniJson.asString(obj.get("modpackVersion"), "").trim();
             String at = MiniJson.asString(obj.get("exportedAt"), "").trim();
-            String note = MigrationEngine.normalizeNote(MiniJson.asString(obj.get("note"), ""));
+            String note = SourceInfo.normalizeNote(MiniJson.asString(obj.get("note"), ""));
             String modVer = MiniJson.asString(obj.get("modVersion"), "").trim();
             int personalCount = 0, multiplayerCount = 0, worldCount = 0, extraCount = 0;
             Set<String> worldSet = new LinkedHashSet<>();
@@ -185,9 +185,9 @@ public interface DataSource extends Closeable {
             } else {
                 Enumeration<? extends ZipEntry> en = zip.entries();
                 while (en.hasMoreElements()) {
-                    MigrationEngine.checkCancelled();
+                    MigrationProgress.checkCancelled();
                     ZipEntry ze = en.nextElement();
-                    if (!ze.isDirectory() && !MigrationEngine.MANIFEST_ENTRY.equals(ze.getName())) {
+                    if (!ze.isDirectory() && !SourceInfo.MANIFEST_ENTRY.equals(ze.getName())) {
                         fileCount++;
                     }
                 }
@@ -211,7 +211,7 @@ public interface DataSource extends Closeable {
             this.root = mcDir.toAbsolutePath().normalize();
             this.name = displayName;
             this.sub = subtitle;
-            this.modpackVersion = MigrationEngine.detectModpackVersion(this.root, null);
+            this.modpackVersion = SourceInfo.detectModpackVersion(this.root, null);
         }
 
         public String displayName() { return name; }
@@ -250,7 +250,7 @@ public interface DataSource extends Closeable {
             List<String> out = new ArrayList<>();
             try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir)) {
                 for (Path p : ds) {
-                    MigrationEngine.checkCancelled();
+                    MigrationProgress.checkCancelled();
                     out.add(p.getFileName().toString());
                 }
             } catch (IOException ignored) {
@@ -268,7 +268,7 @@ public interface DataSource extends Closeable {
                     @Override
                     public java.nio.file.FileVisitResult preVisitDirectory(
                             Path d, java.nio.file.attribute.BasicFileAttributes attrs) {
-                        MigrationEngine.checkCancelled();
+                        MigrationProgress.checkCancelled();
                         if (attrs.isSymbolicLink()) return java.nio.file.FileVisitResult.SKIP_SUBTREE;
                         return java.nio.file.FileVisitResult.CONTINUE;
                     }
@@ -276,7 +276,7 @@ public interface DataSource extends Closeable {
                     @Override
                     public java.nio.file.FileVisitResult visitFile(
                             Path p, java.nio.file.attribute.BasicFileAttributes attrs) {
-                        MigrationEngine.checkCancelled();
+                        MigrationProgress.checkCancelled();
                         if (attrs.isRegularFile() && !attrs.isSymbolicLink()) {
                             String rel = root.relativize(p).toString().replace('\\', '/');
                             out.add(rel);
@@ -383,7 +383,7 @@ public interface DataSource extends Closeable {
             Set<String> files = new LinkedHashSet<>(), dirs = new LinkedHashSet<>();
             Enumeration<? extends ZipEntry> en = zip.entries();
             while (en.hasMoreElements()) {
-                MigrationEngine.checkCancelled();
+                MigrationProgress.checkCancelled();
                 ZipEntry e = en.nextElement();
                 String path = validateZipPath(e.getName());
                 String key = path.toLowerCase(Locale.ROOT);
@@ -400,7 +400,7 @@ public interface DataSource extends Closeable {
                     entries.put(path, e);
                 }
             }
-            ZipEntry manifest = entries.get(MigrationEngine.MANIFEST_ENTRY);
+            ZipEntry manifest = entries.get(SourceInfo.MANIFEST_ENTRY);
             if (manifest == null || manifest.getSize() > MAX_MANIFEST) throw invalid();
             byte[] raw = readEntry(manifest);
             CRC32 crc = new CRC32();
@@ -422,21 +422,21 @@ public interface DataSource extends Closeable {
                     hashes = MiniJson.asObject(obj.get("sha256"));
                     if (hashes == null || hashes.size() != entries.size() - 1) throw invalid();
                     for (String path : entries.keySet()) {
-                        if (!path.equals(MigrationEngine.MANIFEST_ENTRY)
-                            && !UpdateVersion.isValidSha256(MiniJson.asString(hashes.get(path), null))) throw invalid();
+                        if (!path.equals(SourceInfo.MANIFEST_ENTRY)
+                            && !Sha256.isValidSha256(MiniJson.asString(hashes.get(path), null))) throw invalid();
                     }
                 }
                 String src = MiniJson.asString(obj.get("sourceInstance"), "").trim();
                 String packVer = MiniJson.asString(obj.get("modpackVersion"), "").trim();
                 String at = MiniJson.asString(obj.get("exportedAt"), "").trim();
-                String packNote = MigrationEngine.normalizeNote(MiniJson.asString(obj.get("note"), ""));
+                String packNote = SourceInfo.normalizeNote(MiniJson.asString(obj.get("note"), ""));
                 String modVer = MiniJson.asString(obj.get("modVersion"), "").trim();
                 this.sourceInstance = src;
                 this.modpackVersion = packVer;
                 this.exportedAt = at;
                 this.note = packNote;
                 this.modVersion = modVer;
-                String origin = MigrationEngine.formatPackOrigin(packVer, src);
+                String origin = SourceInfo.formatPackOrigin(packVer, src);
                 if (!origin.isEmpty()) {
                     name = origin.contains("(")
                         ? origin + " | " + zipPath.getFileName()
@@ -453,9 +453,9 @@ public interface DataSource extends Closeable {
             int count = 0;
             int total = Math.max(1, entries.size() - 1);
             byte[] buf = new byte[65536];
-            java.security.MessageDigest sha = UpdateVersion.sha256Digest();
+            java.security.MessageDigest sha = Sha256.sha256Digest();
             for (Map.Entry<String, ZipEntry> entry : entries.entrySet()) {
-                if (entry.getKey().equals(MigrationEngine.MANIFEST_ENTRY)) continue;
+                if (entry.getKey().equals(SourceInfo.MANIFEST_ENTRY)) continue;
                 if (progress != null && count % 64 == 0)
                     progress.onProgress(L10n.tr("gtnhclienttweaks.migration.world.check", count + 1, total),
                         count, total);
@@ -473,7 +473,7 @@ public interface DataSource extends Closeable {
                     }
                 }
                 if (bytes != e.getSize() || crc.getValue() != e.getCrc()) throw invalid();
-                if (hashes != null && !UpdateVersion.toHex(sha.digest()).equalsIgnoreCase((String) hashes.get(entry.getKey())))
+                if (hashes != null && !Sha256.toHex(sha.digest()).equalsIgnoreCase((String) hashes.get(entry.getKey())))
                     throw invalid();
             }
             if (progress != null && count > 0)
@@ -594,7 +594,7 @@ public interface DataSource extends Closeable {
         }
         if (Files.isDirectory(resolved)) {
             Path parent = resolved.getParent();
-            String label = readInstanceName(parent, resolved.getFileName().toString());
+            String label = SourceInfo.readInstanceName(parent, resolved.getFileName().toString());
             return new DirDataSource(resolved, label, resolved.toString());
         }
         throw new IOException(L10n.tr("gtnhclienttweaks.migration.ds.invalidSource", rawInput));
@@ -621,22 +621,7 @@ public interface DataSource extends Closeable {
             || Files.isRegularFile(dir.resolve("servers.dat"));
     }
 
-    static String readInstanceName(Path instanceDir, String fallback) {
-        if (instanceDir == null) return fallback;
-        Path cfg = instanceDir.resolve("instance.cfg");
-        if (Files.isRegularFile(cfg)) {
-            try {
-                for (String line : Files.readAllLines(cfg, StandardCharsets.UTF_8)) {
-                    if (line.startsWith("name=")) {
-                        String v = line.substring(5).trim();
-                        if (!v.isEmpty()) return v;
-                    }
-                }
-            } catch (IOException ignored) {
-            }
-        }
-        return fallback;
-    }
+
 
     static String normalizeRel(String relPath) {
         String s = relPath == null ? "" : relPath.replace('\\', '/');

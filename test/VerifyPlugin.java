@@ -1,10 +1,13 @@
+import gtnhclienttweaks.ClientSettings;
 import gtnhclienttweaks.ClientTweaks;
 import gtnhclienttweaks.Plugin;
+import gtnhclienttweaks.config.ConfigStore;
+import gtnhclienttweaks.config.StorageLayout;
 import gtnhclienttweaks.station.Layout;
-import net.minecraft.launchwrapper.IClassTransformer;
+import java.nio.file.*;
 import java.util.*;
 import java.util.jar.*;
-import java.nio.file.*;
+import net.minecraft.launchwrapper.IClassTransformer;
 
 public class VerifyPlugin {
     public static void main(String[] args) throws Exception {
@@ -25,7 +28,32 @@ public class VerifyPlugin {
             IClassTransformer t = (IClassTransformer)Class.forName(name).getConstructor().newInstance();
             actual.add(t.getClass().getSimpleName());
         }
-        if (Layout.current != Layout.ADAPTIVE) throw new AssertionError();
+        if (Layout.current != StorageLayout.ADAPTIVE) throw new AssertionError();
         if (!actual.equals(expected)) throw new AssertionError(actual);
+        verifySettings();
+    }
+
+    private static void verifySettings() throws Exception {
+        Properties saved = ConfigStore.load();
+        StorageLayout initialLayout = Layout.current;
+        try {
+            ClientSettings settings = ClientSettings.load();
+            if (settings.needsRestart()) throw new AssertionError("Fresh launch requires restart");
+            ConfigStore.saveScale("3.5");
+            settings.toggle(ConfigStore.UPDATES);
+            if (!"3.5".equals(ConfigStore.scale(ConfigStore.load())) || settings.needsRestart())
+                throw new AssertionError("Toggling updates lost the independently saved scale or requested restart");
+            settings.selectLayout(StorageLayout.MIRROR);
+            if (Layout.current != StorageLayout.MIRROR || settings.needsRestart())
+                throw new AssertionError("Layout did not take effect live");
+            settings.toggle(ConfigStore.SCALE_PATCH);
+            if (!settings.needsRestart()) throw new AssertionError("Patch toggle must require restart");
+            settings.reset();
+            if (Layout.current != StorageLayout.ADAPTIVE || !"3.5".equals(ConfigStore.scale(ConfigStore.load())))
+                throw new AssertionError("Reset must restore the live layout and keep the slider value");
+        } finally {
+            ConfigStore.write(saved);
+            Layout.current = initialLayout;
+        }
     }
 }

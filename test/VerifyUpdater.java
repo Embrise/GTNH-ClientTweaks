@@ -1,12 +1,11 @@
-import com.sun.net.httpserver.HttpExchange;
-import com.sun.net.httpserver.HttpHandler;
-import com.sun.net.httpserver.HttpServer;
 import gtnhclienttweaks.L10n;
-import net.minecraft.client.resources.I18n;
+import gtnhclienttweaks.common.ModVersion;
 import gtnhclienttweaks.update.UpdateApplier;
 import gtnhclienttweaks.update.UpdateManager;
 import gtnhclienttweaks.update.UpdateManifest;
-import gtnhclienttweaks.update.UpdateVersion;
+import com.sun.net.httpserver.HttpExchange;
+import com.sun.net.httpserver.HttpHandler;
+import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
@@ -26,6 +25,7 @@ import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
+import net.minecraft.client.resources.I18n;
 
 public class VerifyUpdater {
     private static void check(boolean cond, String msg) {
@@ -49,16 +49,16 @@ public class VerifyUpdater {
         String[] order = {"0.2.0", "0.2.1-dev10", "0.2.1-beta1", "0.2.1-beta2-dev1", "0.2.1-beta2",
             "0.2.1-beta10", "0.2.1-rc1", "0.2.1-rc2", "0.2.1-rc10", "0.2.1", "0.3.0-beta3"};
         for (int i = 1; i < order.length; i++) {
-            check(UpdateVersion.compareVersion("2.9-" + order[i-1], "2.9-" + order[i]) < 0, order[i]);
+            check(ModVersion.compareVersion("2.9-" + order[i-1], "2.9-" + order[i]) < 0, order[i]);
         }
-        check(!UpdateVersion.isPrerelease("2.9-0.2.1-beta1-dev1"), "Internal build");
+        check(!ModVersion.isPrerelease("2.9-0.2.1-beta1-dev1"), "Internal build");
         check(UpdateManager.manifestUrlForVersion("2.9-0.2.1-rc1").endsWith("/2.9/v1.json"), "RC track");
-        check("0.2.1-beta1".equals(UpdateVersion.displayVersion("2.9-0.2.1-beta1")), "Hide pack prefix");
-        check("0.2.1-rc2".equals(UpdateVersion.displayVersion("0.2.1-rc2")), "Keep unprefixed RC");
+        check("0.2.1-beta1".equals(ModVersion.displayVersion("2.9-0.2.1-beta1")), "Hide pack prefix");
+        check("0.2.1-rc2".equals(ModVersion.displayVersion("0.2.1-rc2")), "Keep unprefixed RC");
         String[] versions = {"0.2.1", "0.2.1-beta1", "0.2.1-rc2", "0.2.1-beta2-dev2"};
         String[] stages = {"stable", "beta", "rc", "dev"};
         for (int i = 0; i < versions.length; i++)
-            check(UpdateVersion.stageName("2.9-" + versions[i]).equals(
+            check(ModVersion.stageName("2.9-" + versions[i]).equals(
                 gtnhclienttweaks.L10n.tr("gtnhclienttweaks.update.stage." + stages[i])), "Stage " + versions[i]);
         Path dir = Files.createTempDirectory("preview-test");
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -141,7 +141,7 @@ public class VerifyUpdater {
                 UpdateManager.downloadAsync();
                 check(UpdateManager.canOfferPreview() && UpdateManager.getState() == UpdateManager.State.UP_TO_DATE,
                     "No automatic preview promotion for " + current);
-                boolean stableUser = UpdateVersion.isStable(current);
+                boolean stableUser = ModVersion.isStable(current);
                 check(UpdateManager.hasBadgeUpdate() == !stableUser, "Badge update for " + current);
                 if (stableUser) {
                     gtnhclienttweaks.ui.VerifyPreview.checkStableMain("2.9-0.2.0", target, false);
@@ -168,11 +168,11 @@ public class VerifyUpdater {
     }
 
     private static void testVersionAndCompat() throws Exception {
-        check("2.9".equals(UpdateVersion.extractTrack("2.9-0.2.0")), "extractTrack 2.9 release");
-        check("2.9".equals(UpdateVersion.extractTrack("2.9-0.2.0-dev24")), "extractTrack 2.9 dev");
-        check("2.9.4".equals(UpdateVersion.extractTrack("2.9.4-0.3.0")), "extractTrack 2.9.4 escape track");
-        check("2.10".equals(UpdateVersion.extractTrack("2.10-0.2.0")), "extractTrack 2.10");
-        check("".equals(UpdateVersion.extractTrack("0.2.0")), "extractTrack legacy");
+        check("2.9".equals(ModVersion.extractTrack("2.9-0.2.0")), "extractTrack 2.9 release");
+        check("2.9".equals(ModVersion.extractTrack("2.9-0.2.0-dev24")), "extractTrack 2.9 dev");
+        check("2.9.4".equals(ModVersion.extractTrack("2.9.4-0.3.0")), "extractTrack 2.9.4 escape track");
+        check("2.10".equals(ModVersion.extractTrack("2.10-0.2.0")), "extractTrack 2.10");
+        check("".equals(ModVersion.extractTrack("0.2.0")), "extractTrack legacy");
 
         check("https://embrise.github.io/GTNH-ClientTweaks/update/2.9/v1.json".equals(
             UpdateManager.manifestUrlForVersion("2.9-0.2.0-dev25")), "manifestUrl 2.9");
@@ -183,12 +183,12 @@ public class VerifyUpdater {
         check("https://embrise.github.io/GTNH-ClientTweaks/update.json".equals(
             UpdateManager.manifestUrlForVersion("0.2.0")), "manifestUrl legacy fallback");
 
-        check(UpdateVersion.compareVersion("0.1.0", "2.9-0.2.0-dev1") < 0, "0.1.0 < 2.9-0.2.0-dev1");
-        check(UpdateVersion.compareVersion("0.2.0-dev23", "2.9-0.2.0") < 0, "0.2.0-dev23 < 2.9-0.2.0");
-        check(UpdateVersion.compareVersion("2.9-0.2.0-dev1", "2.9-0.2.0-dev24") < 0, "dev1 < dev24");
-        check(UpdateVersion.compareVersion("2.9-0.2.0-dev24", "2.9-0.2.0") < 0, "dev24 < release");
-        check(UpdateVersion.compareVersion("2.9-0.2.0", "2.9-0.2.1") < 0, "2.9-0.2.0 < 2.9-0.2.1");
-        check(UpdateVersion.compareVersion("2.9-0.2.0", "2.9-0.2.0") == 0, "2.9-0.2.0 == 2.9-0.2.0");
+        check(ModVersion.compareVersion("0.1.0", "2.9-0.2.0-dev1") < 0, "0.1.0 < 2.9-0.2.0-dev1");
+        check(ModVersion.compareVersion("0.2.0-dev23", "2.9-0.2.0") < 0, "0.2.0-dev23 < 2.9-0.2.0");
+        check(ModVersion.compareVersion("2.9-0.2.0-dev1", "2.9-0.2.0-dev24") < 0, "dev1 < dev24");
+        check(ModVersion.compareVersion("2.9-0.2.0-dev24", "2.9-0.2.0") < 0, "dev24 < release");
+        check(ModVersion.compareVersion("2.9-0.2.0", "2.9-0.2.1") < 0, "2.9-0.2.0 < 2.9-0.2.1");
+        check(ModVersion.compareVersion("2.9-0.2.0", "2.9-0.2.0") == 0, "2.9-0.2.0 == 2.9-0.2.0");
 
         String minOnlyJson = "{"
             + "\"version\":\"2.9-0.2.0\","

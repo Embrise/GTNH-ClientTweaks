@@ -1,10 +1,10 @@
 package gtnhclienttweaks.ui;
 
+import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.update.UpdateManager;
 import cpw.mods.fml.common.eventhandler.EventPriority;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import cpw.mods.fml.common.gameevent.InputEvent;
-import gtnhclienttweaks.L10n;
-import gtnhclienttweaks.update.UpdateManager;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiButton;
@@ -93,10 +93,10 @@ public final class MenuHook {
 
     private void syncOptionsLabel() {
         if (optionsButton == null) return;
-        UpdateManager.State st = UpdateManager.getState();
-        if (st == UpdateManager.State.READY_TO_APPLY) {
+        UpdateManager.Badge badge = UpdateManager.badge();
+        if (badge == UpdateManager.Badge.READY) {
             optionsButton.field_146126_j = L10n.tr("gtnhclienttweaks.menu.settingsReady");
-        } else if (UpdateManager.hasBadgeUpdate()) {
+        } else if (badge == UpdateManager.Badge.AVAILABLE) {
             optionsButton.field_146126_j = L10n.tr("gtnhclienttweaks.menu.settingsUpdate");
         } else {
             optionsButton.field_146126_j = L10n.tr("gtnhclienttweaks.menu.settings");

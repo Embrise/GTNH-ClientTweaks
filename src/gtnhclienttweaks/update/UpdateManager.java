@@ -1,11 +1,13 @@
 package gtnhclienttweaks.update;
 
-import cpw.mods.fml.common.Loader;
-import cpw.mods.fml.common.ModContainer;
 import gtnhclienttweaks.BuildVersion;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.Plugin;
+import gtnhclienttweaks.common.ModVersion;
+import gtnhclienttweaks.common.Sha256;
 import gtnhclienttweaks.config.ConfigStore;
+import cpw.mods.fml.common.Loader;
+import cpw.mods.fml.common.ModContainer;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -98,7 +100,7 @@ public final class UpdateManager {
     public static String getPendingVersion() { return pendingVersion; }
 
     public static boolean tracksPrerelease() {
-        return !UpdateVersion.isStable(currentVersion);
+        return !ModVersion.isStable(currentVersion);
     }
 
     public static boolean hasTrackedPrereleaseUpdate() {
@@ -107,6 +109,13 @@ public final class UpdateManager {
 
     public static boolean hasTrackedIncompatiblePrerelease() {
         return tracksPrerelease() && state == State.UP_TO_DATE && preview != null && previewConflict != null;
+    }
+
+    public enum Badge { NONE, AVAILABLE, READY }
+
+    public static Badge badge() {
+        if (state == State.READY_TO_APPLY) return Badge.READY;
+        return hasBadgeUpdate() ? Badge.AVAILABLE : Badge.NONE;
     }
 
     public static boolean hasBadgeUpdate() {
@@ -219,21 +228,21 @@ public final class UpdateManager {
         String pSha = p.getProperty("sha256", "").trim();
         String pUrl = p.getProperty("releaseUrl", UpdateManifest.FALLBACK_RELEASE_URL).trim();
 
-        if (pVer.isEmpty() || !UpdateVersion.isSafeJarName(pFile) || !UpdateVersion.isValidSha256(pSha)) {
+        if (pVer.isEmpty() || !UpdateFiles.isSafeJarName(pFile) || !Sha256.isValidSha256(pSha)) {
             try { Files.deleteIfExists(sidecar); } catch (IOException ignored) {}
             return;
         }
 
         Path pending = activeModsDir.resolve(pFile + ".pending");
-        if ((!UpdateVersion.isStable(pVer) && !UpdateVersion.isPrerelease(pVer))
-            || !UpdateVersion.extractTrack(pVer).equals(UpdateVersion.extractTrack(currentVersion))
-            || UpdateVersion.compareVersion(pVer, currentVersion) <= 0) {
+        if ((!ModVersion.isStable(pVer) && !ModVersion.isPrerelease(pVer))
+            || !ModVersion.extractTrack(pVer).equals(ModVersion.extractTrack(currentVersion))
+            || ModVersion.compareVersion(pVer, currentVersion) <= 0) {
             try { Files.deleteIfExists(pending); } catch (IOException ignored) {}
             try { Files.deleteIfExists(sidecar); } catch (IOException ignored) {}
             return;
         }
 
-        if (Files.isRegularFile(pending) && UpdateVersion.verifyJar(pending, pVer, pSha)) {
+        if (Files.isRegularFile(pending) && UpdateFiles.verifyJar(pending, pVer, pSha)) {
             pendingJarPath = pending;
             pendingVersion = pVer;
             pendingSha256 = pSha.toLowerCase(Locale.ROOT);
@@ -248,7 +257,7 @@ public final class UpdateManager {
     }
 
     public static String manifestUrlForVersion(String version) {
-        String track = UpdateVersion.extractTrack(version);
+        String track = ModVersion.extractTrack(version);
         return track.isEmpty()
             ? "https://embrise.github.io/GTNH-ClientTweaks/update.json"
             : MANIFEST_BASE_URL + track + "/v" + SCHEMA_VERSION + ".json";
@@ -317,13 +326,13 @@ public final class UpdateManager {
             }
             Map<String, Object> root = UpdateManifest.parseRoot(new String(res.body, StandardCharsets.UTF_8));
             UpdateManifest m = UpdateManifest.parseEntry(root);
-            if (!UpdateVersion.isStable(m.version)
-                || !UpdateVersion.extractTrack(curVer).equals(UpdateVersion.extractTrack(m.version)))
+            if (!ModVersion.isStable(m.version)
+                || !ModVersion.extractTrack(curVer).equals(ModVersion.extractTrack(m.version)))
                 throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"));
             preview = UpdateManifest.preview(root, m.version, curVer);
             previewConflict = preview == null ? null : preview.checkCompatibility(installedMods);
             latestManifest = m;
-            int comparison = UpdateVersion.compareVersion(m.version, curVer);
+            int comparison = ModVersion.compareVersion(m.version, curVer);
             if (comparison <= 0) {
                 statusDetail = "";
                 state = State.UP_TO_DATE;
@@ -413,9 +422,9 @@ public final class UpdateManager {
     private static void runDownload(UpdateManifest m, Path modsDir, Path runningJar) throws IOException {
         if (m == null) throw new IllegalArgumentException(L10n.tr("gtnhclienttweaks.update.mgr.noManifestDownload"));
         if (modsDir == null) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.noModsDir"));
-        if (!UpdateVersion.isSafeJarName(m.fileName)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.invalidFileName", m.fileName));
-        if (!UpdateVersion.isValidSha256(m.sha256)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.invalidSha"));
-        if (!UpdateVersion.isHttpUrl(m.downloadUrl)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.invalidUrl"));
+        if (!UpdateFiles.isSafeJarName(m.fileName)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.invalidFileName", m.fileName));
+        if (!Sha256.isValidSha256(m.sha256)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.invalidSha"));
+        if (!UpdateFiles.isHttpUrl(m.downloadUrl)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.invalidUrl"));
 
         Files.createDirectories(modsDir);
         Path tmp = modsDir.resolve(TMP_NAME);
@@ -431,7 +440,7 @@ public final class UpdateManager {
                 if (contentLen > MAX_DOWNLOAD_BYTES) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.tooLarge"));
                 if (contentLen > 0L && totalBytes <= 0L) totalBytes = contentLen;
 
-                MessageDigest md = UpdateVersion.sha256Digest();
+                MessageDigest md = Sha256.sha256Digest();
                 byte[] buf = new byte[8192];
                 try (InputStream in = conn.getInputStream();
                      OutputStream out = Files.newOutputStream(tmp)) {
@@ -443,10 +452,10 @@ public final class UpdateManager {
                         out.write(buf, 0, n);
                     }
                 }
-                if (!UpdateVersion.toHex(md.digest()).equalsIgnoreCase(m.sha256)) {
+                if (!Sha256.toHex(md.digest()).equalsIgnoreCase(m.sha256)) {
                     throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.shaMismatch"));
                 }
-                if (!UpdateVersion.verifyJar(tmp, m.version, m.sha256)) {
+                if (!UpdateFiles.verifyJar(tmp, m.version, m.sha256)) {
                     throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.verifyFailed"));
                 }
             } finally {
@@ -615,7 +624,7 @@ public final class UpdateManager {
             if (code == 404) return new HttpResult(404, new byte[0]);
             if (code < 200 || code >= 300) return new HttpResult(code, new byte[0]);
             try (InputStream in = conn.getInputStream()) {
-                return new HttpResult(code, UpdateVersion.readStream(in, maxBytes));
+                return new HttpResult(code, UpdateFiles.readStream(in, maxBytes));
             }
         } finally {
             conn.disconnect();
@@ -625,7 +634,7 @@ public final class UpdateManager {
     private static HttpURLConnection openWithRedirects(String rawUrl, int connectTimeoutMs, int readTimeoutMs) throws IOException {
         String current = rawUrl;
         for (int i = 0; i <= 5; i++) {
-            if (!UpdateVersion.isHttpUrl(current)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.unsupportedProtocol", current));
+            if (!UpdateFiles.isHttpUrl(current)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.unsupportedProtocol", current));
             HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(connectTimeoutMs);

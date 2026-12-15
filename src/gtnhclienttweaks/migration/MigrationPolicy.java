@@ -79,7 +79,7 @@ final class MigrationPolicy {
             case TC_NODES:
                 return L10n.tr("gtnhclienttweaks.migration.risk.tcNodes");
             case VP_CLIENT:
-                if (!MigrationEngine.normalizeUuid(it.playerUuid).equals(MigrationEngine.normalizeUuid(player)))
+                if (!SourceInfo.normalizeUuid(it.playerUuid).equals(SourceInfo.normalizeUuid(player)))
                     return L10n.tr("gtnhclienttweaks.migration.risk.vpPlayer");
                 break;
             case NEI_GLOBAL:
@@ -93,7 +93,7 @@ final class MigrationPolicy {
         byte[] bufA = new byte[8192];
         byte[] bufB = new byte[8192];
         for (String path : it.files) {
-            if (Thread.currentThread().isInterrupted()) throw new MigrationEngine.CancelledException();
+            MigrationProgress.checkCancelled();
             Path file = target.resolve(path);
             if (!unknownWorld && (!Files.exists(file) || Files.size(file) == 0)) continue;
             if (Files.isRegularFile(file) && Files.size(file) == src.size(path)
@@ -113,7 +113,7 @@ final class MigrationPolicy {
         try (java.io.InputStream inA = Files.newInputStream(targetFile);
              java.io.InputStream inB = src.stream(relPath)) {
             while (true) {
-                if (Thread.currentThread().isInterrupted()) throw new MigrationEngine.CancelledException();
+                MigrationProgress.checkCancelled();
                 int lenA = readChunk(inA, bufA);
                 int lenB = readChunk(inB, bufB);
                 if (lenA != lenB) return false;

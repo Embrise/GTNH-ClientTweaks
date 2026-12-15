@@ -1,7 +1,8 @@
 package tconstruct.tools.gui;
 
-import gtnhclienttweaks.station.Panel;
+import gtnhclienttweaks.config.StorageLayout;
 import gtnhclienttweaks.station.Layout;
+import gtnhclienttweaks.station.Panel;
 import java.awt.Rectangle;
 import tconstruct.tools.logic.CraftingStationLogic;
 import tconstruct.util.config.PHConstruct;
@@ -47,22 +48,22 @@ public class CraftingStationGui {
         ct$panel = null;
         ChestLayout original = selectChestLayout();
         ct$mirror = -1;
-        Layout mode = Layout.current;
-        if (logic.tinkerTable || PHConstruct.classicCraftingStationLayout || mode == Layout.ORIGINAL)
+        StorageLayout mode = Layout.current;
+        if (logic.tinkerTable || PHConstruct.classicCraftingStationLayout || mode == StorageLayout.ORIGINAL)
             return original;
-        if (mode == Layout.MIRROR) {
+        if (mode == StorageLayout.MIRROR) {
             ct$mirror = ChestLayout.access$1200(original) - ChestLayout.access$500(original);
             return original;
         }
         if (chestSlotCount<=60) return original;
         int header = getHeaderHeight();
-        ct$panel = mode == Layout.SYMMETRIC
+        ct$panel = mode == StorageLayout.SYMMETRIC
             ? Panel.plan(field_146294_l,field_146295_m,chestSlotCount,header)
             : Panel.choose(field_146294_l,field_146295_m,chestSlotCount,header,
             ChestLayout.access$500(original),ChestLayout.access$1200(original),
             ChestLayout.access$400(original),MIN_BOOKMARK_COLUMNS);
         if (ct$panel != null) return ct$create(ct$panel,header);
-        if (mode == Layout.SYMMETRIC) return original;
+        if (mode == StorageLayout.SYMMETRIC) return original;
         // Exact L fits: 72 = 14*2 + 4*11, 81 = 13*2 + 5*11.
         if ((chestSlotCount == 72 || chestSlotCount == 81) && !ChestLayout.access$400(original)) {
             int side = chestSlotCount == 72 ? 4 : 5;
