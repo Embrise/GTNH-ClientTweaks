@@ -27,15 +27,15 @@
   "prerelease": {
     "schemaVersion": 1,
     "track": "2.9",
-    "version": "2.9-0.3.0-beta2",
-    "releaseUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/tag/v2.9-0.3.0-beta2",
-    "downloadUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/download/v2.9-0.3.0-beta2/GTNH-ClientTweaks-2.9-0.3.0-beta2.jar",
-    "fileName": "GTNH-ClientTweaks-2.9-0.3.0-beta2.jar",
-    "sha256": "f32673ede1384cc297beeffde45f24652d9f8d5476ea9ce9305d8294b86062bb",
-    "size": 292920,
+    "version": "2.9-0.3.0-beta3",
+    "releaseUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/tag/v2.9-0.3.0-beta3",
+    "downloadUrl": "https://github.com/Embrise/GTNH-ClientTweaks/releases/download/v2.9-0.3.0-beta3/GTNH-ClientTweaks-2.9-0.3.0-beta3.jar",
+    "fileName": "GTNH-ClientTweaks-2.9-0.3.0-beta3.jar",
+    "sha256": "f5347e513488cc775916af897b8f5606bfc892591e70e0a4261c98d8167851f1",
+    "size": 291555,
     "mcVersion": "1.7.10",
     "gtnhRange": "2.9.0–2.9.3",
-    "summary": "- 【新增】查找客户端、迁移包和备份时显示进度。\n- 【新增】扫描时可点击「取消」或按 Esc 停止扫描。\n- 【优化】迁移首页的四个入口均配有图标和说明，整行可点击。\n- 【优化】首页扫描时高亮当前操作，进度显示在左下角。\n- 【优化】统一显示客户端实例名与整合包版本。\n- 【优化】迁移包来源紧跟文件名，所在目录单独显示。\n- 【优化】对齐导入三步的面板与导航按钮，方便逐项核对。\n- 【修复】扫描时保留所选来源的预览，不再跳回首项。\n- 【修复】保存客户端增强设置不再覆盖刚调整的缩放档位。",
+    "summary": "- 【优化】迁移首页改用原版按钮，样式随资源包变化。\n- 【优化】「导出迁移包」和「导入迁移包」并排显示。\n- 【优化】扫描进度居中显示在「取消」按钮上方。\n- 【优化】检查更新时以文字提示代替滚动进度条。\n- 【优化】重新检查时保留更新说明和阅读位置。\n- 【修复】检查更新时，标题和按钮不再上下跳动。",
     "requiredMods": {
       "TConstruct": {
         "min": "1.14.123"
