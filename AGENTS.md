@@ -25,6 +25,12 @@
 - 一次执行 `python release.py --publish <完整版本号>`。已包含构建、测试、提交、标签、上传、Pages 与在线验证。不要重复构建、手写 API 调用或切分支。仅本地检查用 `python release.py`。
 - 成功只汇报版本、发布链接、线上验证和未完成事项。失败看末尾及 `build/release-check.log` 的相关片段。保留原始构建并按手册续跑，不整段输出日志、清单或凭据。
 
+## 本地实例安装快捷入口
+
+- 仅在用户明确要求装入指定实例时执行，禁止在构建或提交后自动同步。
+- 一条命令完成安装：`python install.py <实例标识...>`（如 `python install.py 293`、`python install.py 290 293`、`python install.py --list`；若源码有未构建改动加 `--build`）。
+- 脚本会读取 `build.local.json` 中的 `GTNH_INSTANCES`（缺省时回退自 `GTNH_ASM` 推导），按 `instance.cfg` 名称（如 `GTNH290`–`GTNH293`）匹配实例，自动检查目标进程是否关闭、移除旧 JAR、复制新版并校验唯一 JAR 与 SHA-256。不要手写 PowerShell 管道、调用 `tasklist` 或逐层探测目录。
+
 ## 提交身份与隐私
 
 - 使用贡献者本人确认的 Git 身份。AI 助手沿用维护者指定的仓库级身份，缺失或不一致时先询问，禁止自行改用匿名占位身份或修改全局配置。

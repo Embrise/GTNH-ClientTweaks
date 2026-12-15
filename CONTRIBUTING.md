@@ -252,4 +252,5 @@ python release.py
 
 - **缩放与渲染实机验收**：涉及缩放或布局渲染修改时，应在游戏中切换 `3×`、`3.5×`、`4×` 及窗口分辨率，实际核对世界加载画面、箱子标题栏、槽位格线、NEI/ModularUI 裁剪区与 Angelica HUD。
 - **不自动同步本地游戏实例**：每次构建或提交完成后，**不要**自动把 `build/` 产物复制到用户的 PrismLauncher / MultiMC 实例目录，仅在用户明确指定安装目标实例时执行替换。
+- **一键安装工具**：在 `build.local.json` 配置 `GTNH_INSTANCES`（见 `build.example.json`）后，可直接运行 `python install.py <实例标识...>`（如 `python install.py 293`、`python install.py --list`）一次完成目标实例进程检查、旧版替换与校验。
 - **替换实例前检查**：确保目标游戏实例已完全关闭（避免 Windows 文件锁占用旧 JAR），移除旧版本后放入新版，确认 `mods/` 下仅保留一个 `GTNH-ClientTweaks-*.jar` 并核对 SHA-256 校验值。
