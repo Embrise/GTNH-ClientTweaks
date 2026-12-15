@@ -212,7 +212,7 @@ public final class MigrationItem {
             if (addedServers > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.servers", addedServers));
             String delta = parts.isEmpty()
                 ? L10n.tr(filesWritten == 0 ? "gtnhclienttweaks.migration.report.noChange" : "gtnhclienttweaks.migration.report.written")
-                : String.join(" · ", parts);
+                : String.join(L10n.tr("gtnhclienttweaks.migration.listSep"), parts);
             String backupNote = backupDir != null ? L10n.tr("gtnhclienttweaks.migration.report.backup", backupDir.getFileName()) : "";
             String warnNote = warnings.isEmpty() ? "" : L10n.tr("gtnhclienttweaks.migration.report.warnings", warnings.size());
             return L10n.tr("gtnhclienttweaks.migration.report.import", filesWritten, delta, backupNote, warnNote);

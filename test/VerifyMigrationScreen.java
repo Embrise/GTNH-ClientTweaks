@@ -830,7 +830,7 @@ public final class VerifyMigrationScreen {
         for (Object t : field("task").getType().getEnumConstants()) {
             if ("ZIP".equals(t.toString())) field("task").set(screen, t);
         }
-        field("sourceName").set(screen, "GTNH290 (GTNH 2.9.0) · custom.zip");
+        field("sourceName").set(screen, "GTNH290 (GTNH 2.9.0) | custom.zip");
         field("sourceOrigin").set(screen, "GTNH290 (GTNH 2.9.0)");
         field("sourceFileName").set(screen, "custom.zip");
         field("sourceFileSize").setLong(screen, 2048L);

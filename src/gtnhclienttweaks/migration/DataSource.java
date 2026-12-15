@@ -385,7 +385,7 @@ public interface DataSource extends Closeable {
                 String origin = MigrationEngine.formatPackOrigin(packVer, src);
                 if (!origin.isEmpty()) {
                     name = origin.contains("(")
-                        ? origin + " \u00b7 " + zipPath.getFileName()
+                        ? origin + " | " + zipPath.getFileName()
                         : origin + " (" + zipPath.getFileName() + ")";
                 }
                 if (!at.isEmpty()) sub = L10n.tr("gtnhclienttweaks.migration.ds.exportedAt", at);

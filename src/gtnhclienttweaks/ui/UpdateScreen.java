@@ -432,7 +432,7 @@ public final class UpdateScreen extends SingleClickScreen {
                 func_73734_a(center - 150, progressY, center - 150 + fill, progressY + 5, 0xff80ff20);
             }
             String progressText = total > 0
-                ? String.format(Locale.ROOT, "%d%%  ·  %.1f / %.1f KB",
+                ? String.format(Locale.ROOT, "%d%% (%.1f / %.1f KB)",
                     (int) Math.min(100L, 100L * dl / total), dl / 1024.0, total / 1024.0)
                 : String.format(Locale.ROOT, "%.1f KB", dl / 1024.0);
             UiChrome.centered(field_146289_q, progressText, center, progressY + 10, field_146294_l - 12, UiChrome.TEXT_SUB);
@@ -449,7 +449,7 @@ public final class UpdateScreen extends SingleClickScreen {
                 int row = offset + i;
                 int y = notesTop + 5 + i * NOTE_STEP;
                 if (itemStarts.get(row)) {
-                    field_146289_q.func_78261_a("\u00b7", left + 7, y, UiChrome.TEXT_MUTED);
+                    field_146289_q.func_78261_a("-", left + 7, y, UiChrome.TEXT_MUTED);
                 }
                 UiChrome.drawTrimmed(field_146289_q, notes.get(row), left + NOTE_INSET, y,
                     notesWidth - NOTE_INSET - 12, 0xeeeeee);
