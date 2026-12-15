@@ -33,13 +33,17 @@ final class UiChrome {
     }
 
     static void entryTitle(FontRenderer fr, int width, String title) {
-        centered(fr, title, width / 2, 15, width - 12, TEXT_PRIMARY);
+        entryTitle(fr, width, title, 15);
+    }
+
+    static void entryTitle(FontRenderer fr, int width, String title, int top) {
+        centered(fr, title, width / 2, top, width - 12, TEXT_PRIMARY);
         String credit = L10n.tr("gtnhclienttweaks.chrome.credit", BuildVersion.VALUE);
         if (fr.func_78256_a(credit) <= width - 12) {
-            centered(fr, credit, width / 2, 30, width - 12, TEXT_SUB);
+            centered(fr, credit, width / 2, top + 15, width - 12, TEXT_SUB);
         } else {
-            centered(fr, L10n.tr("gtnhclienttweaks.chrome.creditShort"), width / 2, 28, width - 12, TEXT_SUB);
-            centered(fr, "v" + BuildVersion.VALUE, width / 2, 39, width - 12, TEXT_SUB);
+            centered(fr, L10n.tr("gtnhclienttweaks.chrome.creditShort"), width / 2, top + 13, width - 12, TEXT_SUB);
+            centered(fr, "v" + BuildVersion.VALUE, width / 2, top + 24, width - 12, TEXT_SUB);
         }
     }
 
