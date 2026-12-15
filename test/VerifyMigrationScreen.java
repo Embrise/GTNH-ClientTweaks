@@ -383,6 +383,12 @@ public final class VerifyMigrationScreen {
         GuiButton btnExport = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 3).findFirst().get();
         if (nameField == null || noteField == null) throw new AssertionError("Missing export name/note fields");
         if (!"pack".equals(nameField.func_146179_b())) throw new AssertionError("Expected stem without .zip");
+        if (nameField.xPos != noteField.xPos) throw new AssertionError("Name and note fields must align horizontally");
+        int cardTop = field("cardTop").getInt(screen);
+        if (btnPick.field_146129_i < cardTop || btnPick.field_146129_i + 20 > cardTop + 72
+                || noteField.yPos + noteField.height >= cardTop + 72) {
+            throw new AssertionError("Export card controls exceed EXPORT_CARD_HEIGHT");
+        }
         if (nameField.xPos + nameField.width >= btnPick.field_146128_h) {
             throw new AssertionError("Name field overlaps pick button");
         }
@@ -432,6 +438,7 @@ public final class VerifyMigrationScreen {
             "GTNH 2.9.0",
             "2026-12-15 10:55:04",
             "my test note",
+            "2.9-9.9.9",
             2048L,
             1700000000000L
         ));
@@ -440,6 +447,7 @@ public final class VerifyMigrationScreen {
             true,
             "legacy.zip",
             "/opt",
+            "",
             "",
             "",
             "",
@@ -453,14 +461,16 @@ public final class VerifyMigrationScreen {
         screen.func_73866_w_();
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
-        if (field("rowH").getInt(screen) != 52) throw new AssertionError("Source row height with note");
-        String rendered = String.join("\n", screen.field_146289_q.lines.values());
+        if (field("rowH").getInt(screen) != 58) throw new AssertionError("Source row height with note");
+        String rendered = String.join("\n", screen.field_146289_q.drawn);
         if (!rendered.contains("custom.zip")
                 || !rendered.contains("2026-12-15 10:55") || !rendered.contains("my test note")
-                || (screen.field_146294_l >= 732 && !rendered.contains("GTNH 2.9.0 (GTNH290)"))) {
+                || (screen.field_146294_l >= 732 && (!rendered.contains("GTNH 2.9.0 (GTNH290)")
+                    || !rendered.contains(L10n.tr("gtnhclienttweaks.migration.source.newerModTag"))
+                    || !rendered.contains("2 KB")))) {
             throw new AssertionError("Source card missing expected metadata: " + rendered);
         }
-        for (String lineText : screen.field_146289_q.lines.values()) {
+        for (String lineText : screen.field_146289_q.drawn) {
             if (lineText.contains("gtnhclienttweaks.") || lineText.contains("Format error:")) {
                 throw new AssertionError("Untranslated text on SOURCE: " + lineText);
             }
@@ -468,14 +478,46 @@ public final class VerifyMigrationScreen {
 
         field("sourceName").set(screen, "GTNH 2.9.0 (custom.zip)");
         field("sourceNote").set(screen, "my test note");
+        field("sourceModVersion").set(screen, "2.9-9.9.9");
         for (Object p : field("page").getType().getEnumConstants()) {
             if ("REVIEW".equals(p.toString())) field("page").set(screen, p);
         }
         screen.func_73866_w_();
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
-        if (!screen.field_146289_q.lines.containsValue("my test note")) {
-            throw new AssertionError("Import review must display sourceNote");
+        if (!screen.field_146289_q.lines.containsValue("my test note")
+                || !screen.field_146289_q.lines.containsValue(L10n.tr("gtnhclienttweaks.migration.review.newerModTitle"))) {
+            throw new AssertionError("Import review must display sourceNote and newerMod warning");
+        }
+
+        // Verify enriched export DONE summary screen.
+        for (Object t : field("task").getType().getEnumConstants()) {
+            if ("EXPORT".equals(t.toString())) field("task").set(screen, t);
+        }
+        field("destination").set(screen, Paths.get("/opt/exports/custom-pack.zip"));
+        field("result").set(screen, L10n.tr("gtnhclienttweaks.migration.done.exportTitle", 12));
+        field("doneExportBytes").setLong(screen, 4096L);
+        field("doneExportTime").set(screen, "2026-12-15 11:50");
+        field("doneExportOrigin").set(screen, "GTNH 2.9.0 (GTNH290)");
+        field("doneExportNote").set(screen, "export done note");
+        field("doneExportSummary").set(screen, L10n.tr("gtnhclienttweaks.migration.done.summaryItems", 3,
+            L10n.tr("gtnhclienttweaks.migration.done.summaryPersonal", 3)));
+        for (Object p : field("page").getType().getEnumConstants()) {
+            if ("DONE".equals(p.toString())) field("page").set(screen, p);
+        }
+        screen.func_73866_w_();
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(0, 0, 0);
+        String doneRendered = String.join("\n", screen.field_146289_q.drawn);
+        if (!doneRendered.contains("custom-pack.zip") || !doneRendered.contains("4 KB")
+                || !doneRendered.contains("2026-12-15 11:50") || !doneRendered.contains("export done note")
+                || (screen.field_146294_l >= 732 && !doneRendered.contains("GTNH 2.9.0 (GTNH290)"))) {
+            throw new AssertionError("Export DONE summary missing expected details: " + doneRendered);
+        }
+        for (String lineText : screen.field_146289_q.drawn) {
+            if (lineText.contains("gtnhclienttweaks.") || lineText.contains("Format error:")) {
+                throw new AssertionError("Untranslated text on DONE: " + lineText);
+            }
         }
         sources.clear();
     }

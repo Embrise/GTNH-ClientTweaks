@@ -191,6 +191,9 @@ gtnhclienttweaks.migration.source.noneDirDesc=请在下方粘贴路径后点击�
 gtnhclienttweaks.migration.source.fromPack=来自 %s
 gtnhclienttweaks.migration.source.unknownPack=未知整合包版本
 gtnhclienttweaks.migration.source.notePrefix=备注：%s
+gtnhclienttweaks.migration.source.newerModTag=由更新版本导出
+gtnhclienttweaks.migration.source.modTool=导出工具：GTNH-ClientTweaks v%s
+gtnhclienttweaks.migration.source.newerModWarn=该迁移包由更新版模组导出（当前为 v%s），部分内容可能不兼容
 
 gtnhclienttweaks.migration.select.exportTitle=第 1 步：选择导出内容
 gtnhclienttweaks.migration.select.importTitle=第 2 步：选择迁移内容
@@ -218,8 +221,11 @@ gtnhclienttweaks.migration.review.destEmpty=保存位置  ·  尚未选择
 gtnhclienttweaks.migration.review.destEditHint=请在下方输入框填写完整 .zip 路径
 gtnhclienttweaks.migration.review.destPickHint=点击右侧按钮选择 .zip 保存位置
 gtnhclienttweaks.migration.review.nameLabel=名称
+gtnhclienttweaks.migration.review.locLabel=位置
 gtnhclienttweaks.migration.review.noteLabel=备注
-gtnhclienttweaks.migration.review.notePlaceholder=可选备注（如：升级 2.9.3 前备份）
+gtnhclienttweaks.migration.review.notePlaceholder=可选，导入时可见
+gtnhclienttweaks.migration.review.newerModTitle=注意 · 由更新版本导出
+gtnhclienttweaks.migration.review.newerModDesc=该包由 GTNH-ClientTweaks v%s 导出（当前 v%s），部分项目可能无法完全兼容
 
 gtnhclienttweaks.migration.backups.title=恢复备份
 gtnhclienttweaks.migration.backups.hint=按时间从新到旧排列，恢复前会先备份当前文件
@@ -238,6 +244,13 @@ gtnhclienttweaks.migration.done.exportHint=迁移包已保存，可在新客户�
 gtnhclienttweaks.migration.done.importHint=请退出并重启游戏，让设置和数据生效
 gtnhclienttweaks.migration.done.exportFile=迁移包文件
 gtnhclienttweaks.migration.done.saveDir=保存位置
+gtnhclienttweaks.migration.done.originTime=来源与时间
+gtnhclienttweaks.migration.done.contents=导出内容
+gtnhclienttweaks.migration.done.summaryItems=共 %d 项：%s
+gtnhclienttweaks.migration.done.summaryPersonal=个人设置与书签 %d
+gtnhclienttweaks.migration.done.summaryMp=联机数据 %d
+gtnhclienttweaks.migration.done.summaryWorlds=单人存档 %d
+gtnhclienttweaks.migration.done.summaryExtras=附加资源 %d
 gtnhclienttweaks.migration.done.result=结果
 gtnhclienttweaks.migration.done.backupDir=备份位置
 

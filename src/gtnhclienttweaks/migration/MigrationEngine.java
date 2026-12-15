@@ -99,6 +99,7 @@ public final class MigrationEngine {
                         meta != null ? meta.modpackVersion : "",
                         meta != null ? meta.exportedAt : "",
                         meta != null ? meta.note : "",
+                        meta != null ? meta.modVersion : "",
                         sizeSafe(norm),
                         lastModifiedSafe(norm)
                     ));
@@ -626,6 +627,17 @@ public final class MigrationEngine {
             return ver.equalsIgnoreCase(inst) ? ver : ver + " (" + inst + ")";
         }
         return !ver.isEmpty() ? ver : inst;
+    }
+
+    public static boolean isNewerModVersion(String packModVersion, String currentModVersion) {
+        String pack = packModVersion == null ? "" : packModVersion.trim();
+        String current = currentModVersion == null ? "" : currentModVersion.trim();
+        if (pack.isEmpty() || current.isEmpty()) return false;
+        try {
+            return UpdateVersion.compareVersion(pack, current) > 0;
+        } catch (RuntimeException ignored) {
+            return false;
+        }
     }
 
     public static String defaultExportFileName(Path sourceGameDir) {

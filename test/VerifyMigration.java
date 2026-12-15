@@ -1462,8 +1462,9 @@ public class VerifyMigration {
             check(meta != null && "GTNH293".equals(meta.sourceInstance)
                 && "GTNH 2.9.3".equals(meta.modpackVersion)
                 && !meta.exportedAt.isEmpty()
+                && !meta.modVersion.isEmpty()
                 && "line1 line2 before update".equals(meta.note),
-                "peekZipMeta must expose pack version and normalized note");
+                "peekZipMeta must expose pack version, modVersion and normalized note");
 
             List<MigrationItem.DiscoveredSource> discovered = MigrationEngine.discoverSources(
                 Files.createDirectories(root.resolve("instances/Current/.minecraft")));
@@ -1472,6 +1473,7 @@ public class VerifyMigration {
             check("custom-name.zip".equals(zipSource.displayName)
                 && "GTNH 2.9.3".equals(zipSource.modpackVersion)
                 && "GTNH293".equals(zipSource.sourceInstance)
+                && !zipSource.modVersion.isEmpty()
                 && "line1 line2 before update".equals(zipSource.note)
                 && zipSource.fileSize > 0L && zipSource.lastModified > 0L,
                 "DiscoveredSource must carry zip metadata");
@@ -1479,10 +1481,20 @@ public class VerifyMigration {
             try (DataSource opened = DataSource.open(packZip)) {
                 check("GTNH 2.9.3".equals(opened.modpackVersion())
                     && "GTNH293".equals(opened.sourceInstance())
+                    && !opened.sourceModVersion().isEmpty()
                     && "line1 line2 before update".equals(opened.sourceNote())
                     && opened.displayName().contains("GTNH 2.9.3 (GTNH293)"),
-                    "ZipDataSource must expose origin and note");
+                    "ZipDataSource must expose origin, modVersion and note");
             }
+
+            check(MigrationEngine.isNewerModVersion("2.9-9.9.9", "2.9-0.3.0-dev9"),
+                "Newer stable version must be detected");
+            check(!MigrationEngine.isNewerModVersion("2.9-0.3.0-dev9", "2.9-0.3.0-dev9"),
+                "Same version must not trigger newer warning");
+            check(!MigrationEngine.isNewerModVersion("2.9-0.2.0", "2.9-0.3.0-dev9"),
+                "Older version must not trigger newer warning");
+            check(!MigrationEngine.isNewerModVersion("", "2.9-0.3.0-dev9"),
+                "Empty modVersion must not trigger newer warning");
 
             // Backward compatibility: legacy v1 manifest without modpackVersion or note.
             Path legacyZip = root.resolve("legacy-v1.zip");

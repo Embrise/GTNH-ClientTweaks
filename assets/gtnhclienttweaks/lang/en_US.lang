@@ -191,6 +191,9 @@ gtnhclienttweaks.migration.source.noneDirDesc=Paste a client path below and clic
 gtnhclienttweaks.migration.source.fromPack=From %s
 gtnhclienttweaks.migration.source.unknownPack=Unknown modpack version
 gtnhclienttweaks.migration.source.notePrefix=Note: %s
+gtnhclienttweaks.migration.source.newerModTag=Newer mod version
+gtnhclienttweaks.migration.source.modTool=Exported by: GTNH-ClientTweaks v%s
+gtnhclienttweaks.migration.source.newerModWarn=Exported by a newer mod version (current: v%s); some items may not be compatible
 
 gtnhclienttweaks.migration.select.exportTitle=Step 1: Select Data to Export
 gtnhclienttweaks.migration.select.importTitle=Step 2: Select Data to Migrate
@@ -218,8 +221,11 @@ gtnhclienttweaks.migration.review.destEmpty=Save Location  ·  Not chosen
 gtnhclienttweaks.migration.review.destEditHint=Enter a full .zip path in the box below
 gtnhclienttweaks.migration.review.destPickHint=Click Choose... on the right to pick a .zip path
 gtnhclienttweaks.migration.review.nameLabel=Name
+gtnhclienttweaks.migration.review.locLabel=Path
 gtnhclienttweaks.migration.review.noteLabel=Note
-gtnhclienttweaks.migration.review.notePlaceholder=Optional note (e.g. before 2.9.3 update)
+gtnhclienttweaks.migration.review.notePlaceholder=Optional, shown on import
+gtnhclienttweaks.migration.review.newerModTitle=Notice · Newer Mod Export
+gtnhclienttweaks.migration.review.newerModDesc=Exported by GTNH-ClientTweaks v%s (current v%s); some data may not be fully supported
 
 gtnhclienttweaks.migration.backups.title=Restore Backup
 gtnhclienttweaks.migration.backups.hint=Newest first; current files are backed up before restoring
@@ -238,6 +244,13 @@ gtnhclienttweaks.migration.done.exportHint=Pack saved; load it on a new client v
 gtnhclienttweaks.migration.done.importHint=Exit and restart the game to apply settings and data
 gtnhclienttweaks.migration.done.exportFile=Exported File
 gtnhclienttweaks.migration.done.saveDir=Save Folder
+gtnhclienttweaks.migration.done.originTime=Source & Time
+gtnhclienttweaks.migration.done.contents=Contents
+gtnhclienttweaks.migration.done.summaryItems=%d items: %s
+gtnhclienttweaks.migration.done.summaryPersonal=Settings & Bookmarks %d
+gtnhclienttweaks.migration.done.summaryMp=Multiplayer %d
+gtnhclienttweaks.migration.done.summaryWorlds=Worlds %d
+gtnhclienttweaks.migration.done.summaryExtras=Extras %d
 gtnhclienttweaks.migration.done.result=Result
 gtnhclienttweaks.migration.done.backupDir=Backup Folder
 

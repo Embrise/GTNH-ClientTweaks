@@ -70,18 +70,25 @@ public interface DataSource extends Closeable {
     default String modpackVersion() { return ""; }
     default String exportedAt() { return ""; }
     default String sourceNote() { return ""; }
+    default String sourceModVersion() { return ""; }
 
     final class ZipMeta {
         public final String sourceInstance;
         public final String modpackVersion;
         public final String exportedAt;
         public final String note;
+        public final String modVersion;
 
         public ZipMeta(String sourceInstance, String modpackVersion, String exportedAt, String note) {
+            this(sourceInstance, modpackVersion, exportedAt, note, "");
+        }
+
+        public ZipMeta(String sourceInstance, String modpackVersion, String exportedAt, String note, String modVersion) {
             this.sourceInstance = sourceInstance == null ? "" : sourceInstance;
             this.modpackVersion = modpackVersion == null ? "" : modpackVersion;
             this.exportedAt = exportedAt == null ? "" : exportedAt;
             this.note = note == null ? "" : note;
+            this.modVersion = modVersion == null ? "" : modVersion;
         }
     }
 
@@ -108,7 +115,8 @@ public interface DataSource extends Closeable {
             String packVer = MiniJson.asString(obj.get("modpackVersion"), "").trim();
             String at = MiniJson.asString(obj.get("exportedAt"), "").trim();
             String note = MigrationEngine.normalizeNote(MiniJson.asString(obj.get("note"), ""));
-            return new ZipMeta(src, packVer, at, note);
+            String modVer = MiniJson.asString(obj.get("modVersion"), "").trim();
+            return new ZipMeta(src, packVer, at, note, modVer);
         } catch (IOException | RuntimeException ignored) {
             return null;
         }
@@ -217,6 +225,7 @@ public interface DataSource extends Closeable {
         private String modpackVersion = "";
         private String exportedAt = "";
         private String note = "";
+        private String modVersion = "";
 
         public ZipDataSource(Path zipPath) throws IOException {
             this.zipPath = zipPath.toAbsolutePath().normalize();
@@ -289,10 +298,12 @@ public interface DataSource extends Closeable {
                 String packVer = MiniJson.asString(obj.get("modpackVersion"), "").trim();
                 String at = MiniJson.asString(obj.get("exportedAt"), "").trim();
                 String packNote = MigrationEngine.normalizeNote(MiniJson.asString(obj.get("note"), ""));
+                String modVer = MiniJson.asString(obj.get("modVersion"), "").trim();
                 this.sourceInstance = src;
                 this.modpackVersion = packVer;
                 this.exportedAt = at;
                 this.note = packNote;
+                this.modVersion = modVer;
                 String origin = MigrationEngine.formatPackOrigin(packVer, src);
                 if (!origin.isEmpty()) {
                     name = origin.contains("(")
@@ -339,6 +350,7 @@ public interface DataSource extends Closeable {
         @Override public String modpackVersion() { return modpackVersion; }
         @Override public String exportedAt() { return exportedAt; }
         @Override public String sourceNote() { return note; }
+        @Override public String sourceModVersion() { return modVersion; }
 
         public boolean exists(String relPath) {
             String p = normalizeRel(relPath);
