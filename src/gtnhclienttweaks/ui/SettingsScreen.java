@@ -59,54 +59,49 @@ public final class SettingsScreen extends SingleClickScreen {
     private void rebuild() {
         field_146292_n.clear();
         center = field_146294_l / 2;
-        boolean tight = field_146295_m < 280;
-        if (tight) {
-            int totalH = 180;
-            first = Math.max(50, Math.min(62, field_146295_m - totalH - 6));
-            patchRow = first + 11;
+        UiChrome.EntryLayout layout = new UiChrome.EntryLayout(field_146294_l, field_146295_m);
+        first = layout.headingY;
+        patchRow = layout.firstButtonY;
+        errorY = layout.statusY;
+        actionRow = layout.actionY;
+        if (layout.tight) {
             header2 = first + 34;
             layoutRow1 = first + 45;
             layoutRow2 = first + 68;
             hintY = first + 90;
             header3 = first + 102;
             updateRow = first + 113;
-            errorY = first + 136;
-            actionRow = first + 147;
             tipY = first + 171;
         } else {
-            int totalH = 206;
-            first = Math.max(54, Math.min(UiChrome.firstRow(field_146295_m) - 6, field_146295_m - totalH - 10));
-            patchRow = first + 12;
             header2 = first + 41;
             layoutRow1 = first + 53;
             layoutRow2 = first + 77;
             hintY = first + 100;
             header3 = first + 118;
             updateRow = first + 130;
-            errorY = first + 156;
-            actionRow = first + 170;
             tipY = first + 196;
         }
 
-        int left = center - 155, right = center + 5;
-        addBtn(1, left, patchRow, 150, toggle("gtnhclienttweaks.settings.scalePatch", ConfigStore.SCALE_PATCH)).field_146124_l = editable;
-        addBtn(2, right, patchRow, 150, toggle("gtnhclienttweaks.settings.stationPatch", ConfigStore.STATION_PATCH)).field_146124_l = editable;
+        int left = layout.left, right = layout.right;
+        int column = UiChrome.COLUMN_WIDTH;
+        addBtn(1, left, patchRow, column, toggle("gtnhclienttweaks.settings.scalePatch", ConfigStore.SCALE_PATCH)).field_146124_l = editable;
+        addBtn(2, right, patchRow, column, toggle("gtnhclienttweaks.settings.stationPatch", ConfigStore.STATION_PATCH)).field_146124_l = editable;
 
         boolean station = on(ConfigStore.STATION_PATCH);
         for (StorageLayout mode : StorageLayout.values()) {
             int i = mode.ordinal();
             String marker = mode == settings.layout() ? (station ? "§a✓ §f" : "✓ ") : "";
             int rowY = i < 2 ? layoutRow1 : layoutRow2;
-            addBtn(10 + i, left + i % 2 * 160, rowY, 150, marker + mode.title())
+            addBtn(10 + i, i % 2 == 0 ? left : right, rowY, column, marker + mode.title())
                 .field_146124_l = editable && station;
         }
 
-        addBtn(3, left, updateRow, 150, toggle("gtnhclienttweaks.settings.autoCheck", ConfigStore.UPDATES)).field_146124_l = editable;
-        btnUpdate = addBtn(6, right, updateRow, 150, updateButtonLabel());
+        addBtn(3, left, updateRow, column, toggle("gtnhclienttweaks.settings.autoCheck", ConfigStore.UPDATES)).field_146124_l = editable;
+        btnUpdate = addBtn(6, right, updateRow, column, updateButtonLabel());
 
-        addBtn(4, left, actionRow, 150, L10n.tr(confirmReset ? "gtnhclienttweaks.settings.resetConfirm" : "gtnhclienttweaks.settings.reset"))
+        addBtn(4, left, actionRow, column, L10n.tr(confirmReset ? "gtnhclienttweaks.settings.resetConfirm" : "gtnhclienttweaks.settings.reset"))
             .field_146124_l = editable;
-        addBtn(0, right, actionRow, 150, L10n.tr("gtnhclienttweaks.settings.done"));
+        addBtn(0, right, actionRow, column, L10n.tr("gtnhclienttweaks.settings.done"));
     }
 
     private static String updateButtonLabel() {
@@ -188,8 +183,8 @@ public final class SettingsScreen extends SingleClickScreen {
 
         int hoverId = hoveredButton(mx, my);
         String hoverTip = hoverHint(hoverId);
-        int barLeft = Math.max(4, center - 155);
-        int barRight = Math.min(field_146294_l - 4, center + 155);
+        int barLeft = Math.max(4, center - UiChrome.ENTRY_WIDTH / 2);
+        int barRight = Math.min(field_146294_l - 4, center + UiChrome.ENTRY_WIDTH / 2);
         int tipW = Math.max(40, barRight - barLeft - 8);
         if (hoverTip != null) {
             func_73734_a(barLeft, tipY - 3, barRight, tipY + 12, 0x55000000);

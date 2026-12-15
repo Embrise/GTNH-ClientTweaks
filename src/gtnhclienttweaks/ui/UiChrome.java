@@ -28,22 +28,41 @@ final class UiChrome {
         return L10n.tr("gtnhclienttweaks.chrome.migration");
     }
 
-    static int firstRow(int height) {
-        return Math.max(68, height / 6 + 32);
+    static final int COLUMN_WIDTH = 150;
+    static final int ENTRY_WIDTH = 2 * COLUMN_WIDTH + 10;
+
+    /** Settings and migration share the same columns and vertical anchors, including in compact mode. */
+    static final class EntryLayout {
+        final boolean tight;
+        final int left, right, headingY, firstButtonY, statusY, actionY;
+
+        EntryLayout(int width, int height) {
+            left = width / 2 - ENTRY_WIDTH / 2;
+            right = left + ENTRY_WIDTH - COLUMN_WIDTH;
+            tight = height < 280;
+            if (tight) {
+                headingY = Math.max(50, Math.min(62, height - 180 - 6));
+                firstButtonY = headingY + 11;
+                statusY = headingY + 136;
+                actionY = headingY + 147;
+            } else {
+                int preferred = Math.max(68, height / 6 + 32) - 6;
+                headingY = Math.max(54, Math.min(preferred, height - 206 - 10));
+                firstButtonY = headingY + 12;
+                statusY = headingY + 156;
+                actionY = headingY + 170;
+            }
+        }
     }
 
     static void entryTitle(FontRenderer fr, int width, String title) {
-        entryTitle(fr, width, title, 15);
-    }
-
-    static void entryTitle(FontRenderer fr, int width, String title, int top) {
-        centered(fr, title, width / 2, top, width - 12, TEXT_PRIMARY);
+        centered(fr, title, width / 2, 15, width - 12, TEXT_PRIMARY);
         String credit = L10n.tr("gtnhclienttweaks.chrome.credit", BuildVersion.VALUE);
         if (fr.func_78256_a(credit) <= width - 12) {
-            centered(fr, credit, width / 2, top + 15, width - 12, TEXT_SUB);
+            centered(fr, credit, width / 2, 30, width - 12, TEXT_SUB);
         } else {
-            centered(fr, L10n.tr("gtnhclienttweaks.chrome.creditShort"), width / 2, top + 13, width - 12, TEXT_SUB);
-            centered(fr, "v" + BuildVersion.VALUE, width / 2, top + 24, width - 12, TEXT_SUB);
+            centered(fr, L10n.tr("gtnhclienttweaks.chrome.creditShort"), width / 2, 28, width - 12, TEXT_SUB);
+            centered(fr, "v" + BuildVersion.VALUE, width / 2, 39, width - 12, TEXT_SUB);
         }
     }
 
