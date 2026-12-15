@@ -119,6 +119,8 @@ gtnhclienttweaks.update.streamTooLarge=Response exceeded maximum allowed size
 
 gtnhclienttweaks.dialog.saveTitle=Choose Export Location
 gtnhclienttweaks.dialog.openTitle=Choose Migration Pack (.zip)
+gtnhclienttweaks.dialog.dirTitle=Choose Old Client Folder
+gtnhclienttweaks.dialog.selectFolderLabel=Select Folder
 gtnhclienttweaks.dialog.zipFilter=ZIP Migration Pack (*.zip) | *.zip
 gtnhclienttweaks.dialog.zipFilterLabel=ZIP Migration Pack
 gtnhclienttweaks.dialog.allFilesLabel=All Files
@@ -183,8 +185,10 @@ gtnhclienttweaks.migration.preset.clear=Clear
 
 gtnhclienttweaks.migration.source.zipTitle=Step 1: Choose Migration Pack
 gtnhclienttweaks.migration.source.dirTitle=Step 1: Choose Old Client
-gtnhclienttweaks.migration.source.zipHint=Pick a pack below, click Browse..., or paste a .zip path
-gtnhclienttweaks.migration.source.dirHint=Pick an old client below, or paste its folder path
+gtnhclienttweaks.migration.source.zipHint=Pick a pack below, or browse / paste a .zip path
+gtnhclienttweaks.migration.source.dirHint=Pick an old client below, or browse / paste its folder
+gtnhclienttweaks.migration.source.zipPlaceholder=Paste .zip path or click Browse...
+gtnhclienttweaks.migration.source.dirPlaceholder=Paste client folder or click Browse...
 gtnhclienttweaks.migration.source.noneTitle=No sources detected
 gtnhclienttweaks.migration.source.noneZipDesc=Click Browse... or paste a .zip path below and click Load
 gtnhclienttweaks.migration.source.noneDirDesc=Paste a client path below and click Load
@@ -220,6 +224,7 @@ gtnhclienttweaks.migration.review.extraImport=Add missing files only; keep exist
 gtnhclienttweaks.migration.review.destEmpty=Save Location  ·  Not chosen
 gtnhclienttweaks.migration.review.destEditHint=Enter a full .zip path in the box below
 gtnhclienttweaks.migration.review.destPickHint=Click Choose... on the right to pick a .zip path
+gtnhclienttweaks.migration.review.pathPlaceholder=Enter full .zip save path...
 gtnhclienttweaks.migration.review.nameLabel=Name
 gtnhclienttweaks.migration.review.locLabel=Path
 gtnhclienttweaks.migration.review.noteLabel=Note
@@ -291,6 +296,7 @@ gtnhclienttweaks.migration.worker.exporting=Exporting migration pack...
 gtnhclienttweaks.migration.worker.importing=Backing up and importing...
 gtnhclienttweaks.migration.worker.pickingSave=Choose save location in system dialog...
 gtnhclienttweaks.migration.worker.pickingOpen=Choose migration pack in system dialog...
+gtnhclienttweaks.migration.worker.pickingDir=Choose old client folder in system dialog...
 
 gtnhclienttweaks.migration.err.notFound=Path not found; check and retry
 gtnhclienttweaks.migration.err.sameDir=Choose a different client directory
@@ -305,6 +311,7 @@ gtnhclienttweaks.migration.err.invalidExportName=File name is invalid or contain
 gtnhclienttweaks.migration.err.exportNameTooLong=File name is too long (max %d characters)
 gtnhclienttweaks.migration.err.saveDialogUnavailable=File dialog unavailable; enter a .zip path below
 gtnhclienttweaks.migration.err.openDialogUnavailable=File dialog unavailable; paste a .zip path below
+gtnhclienttweaks.migration.err.dirDialogUnavailable=Folder dialog unavailable; paste a client path below
 
 gtnhclienttweaks.migration.done.restoredTitle=Backup Restored
 gtnhclienttweaks.migration.done.exportTitle=Export Complete  ·  %d files written

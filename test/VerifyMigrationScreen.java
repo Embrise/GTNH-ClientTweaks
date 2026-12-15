@@ -26,7 +26,7 @@ public final class VerifyMigrationScreen {
 
     private static void click(MigrationScreen screen, int index, boolean action) throws Exception {
         int x = action ? field("right").getInt(screen) - 30 : field("left").getInt(screen) + 5;
-        screen.func_73864_a(x, field("listY").getInt(screen) + index * 28 + 8, 0);
+        screen.func_73864_a(x, field("listY").getInt(screen) + index * field("rowH").getInt(screen) + 8, 0);
     }
 
     private static void pick(MigrationScreen screen, String label, int depth, boolean expand) throws Exception {
@@ -420,6 +420,45 @@ public final class VerifyMigrationScreen {
                 || !ps.contains("SaveFileDialog") || !ps.contains("ShowDialog($owner)")) {
             throw new AssertionError("Windows dialog script missing required properties");
         }
+        String folderPs = DesktopActions.buildWindowsFolderDialogScript("Folder's", Paths.get("."));
+        if (!folderPs.contains("AutoUpgradeEnabled = $true") || !folderPs.contains("ShowInTaskbar = $true")
+                || !folderPs.contains("TopMost = $true") || !folderPs.contains("ValidateNames = $false")
+                || !folderPs.contains("GetDirectoryName")) {
+            throw new AssertionError("Windows folder dialog script missing required properties");
+        }
+        String longZip = "GTNH-Migration-GTNH293-20261215-120729.zip";
+        String shortZip = UiChrome.shortenFileName(screen.field_146289_q, longZip, 180);
+        if (!shortZip.endsWith(".zip") || !shortZip.contains("...") || screen.field_146289_q.func_78256_a(shortZip) > 180) {
+            throw new AssertionError("shortenFileName must preserve .zip extension: " + shortZip);
+        }
+        String ell = UiChrome.ellipsis(screen.field_146289_q, "abcdefghijklmnopqrstuvwxyz", 90);
+        if (!ell.endsWith("...") || screen.field_146289_q.func_78256_a(ell) > 90) {
+            throw new AssertionError("ellipsis must truncate cleanly: " + ell);
+        }
+
+        // Verify live duplicate-file rejection on export REVIEW.
+        java.nio.file.Path tmpDir = java.nio.file.Files.createTempDirectory("dup-export-ui");
+        try {
+            java.nio.file.Path existing = tmpDir.resolve("taken.zip");
+            java.nio.file.Files.write(existing, new byte[0]);
+            field("destination").set(screen, tmpDir.resolve("free.zip"));
+            field("exportNameEdited").setBoolean(screen, false);
+            field("destinationFromDialog").setBoolean(screen, false);
+            screen.func_73866_w_();
+            GuiTextField nf = (GuiTextField) field("nameField").get(screen);
+            GuiButton confirm = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 3).findFirst().get();
+            if (!confirm.field_146124_l) throw new AssertionError("Non-existing name should enable export");
+            screen.func_73864_a(nf.xPos + 2, nf.yPos + 2, 0);
+            for (int i = 0; i < 4; i++) screen.func_73869_a('\0', 14);
+            for (char c : "taken".toCharArray()) screen.func_73869_a(c, 0);
+            if (confirm.field_146124_l || !L10n.tr("gtnhclienttweaks.migration.exportExists")
+                    .equals(field("exportNameError").get(screen))) {
+                throw new AssertionError("Existing filename must disable export with exportExists error");
+            }
+        } finally {
+            java.nio.file.Files.deleteIfExists(tmpDir.resolve("taken.zip"));
+            java.nio.file.Files.deleteIfExists(tmpDir);
+        }
     }
 
     @SuppressWarnings("unchecked")
@@ -458,14 +497,34 @@ public final class VerifyMigrationScreen {
         for (Object p : field("page").getType().getEnumConstants()) {
             if ("SOURCE".equals(p.toString())) field("page").set(screen, p);
         }
+        field("input").set(screen, "");
+        screen.func_73866_w_();
+        GuiButton zipBrowse = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 12).findFirst().get();
+        GuiButton zipLoad = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 10).findFirst().get();
+        if (!zipBrowse.field_146124_l || zipLoad.field_146124_l) {
+            throw new AssertionError("SOURCE Load button must start disabled while Browse stays enabled");
+        }
+        GuiTextField srcField = (GuiTextField) field("field").get(screen);
+        screen.func_73864_a(srcField.xPos + 2, srcField.yPos + 2, 0);
+        screen.func_73869_a('a', 0);
+        if (!zipLoad.field_146124_l) {
+            throw new AssertionError("Typing path must enable SOURCE Load button");
+        }
+        field("input").set(screen, "");
         screen.func_73866_w_();
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
         if (field("rowH").getInt(screen) != 58) throw new AssertionError("Source row height with note");
+        for (String lineText : screen.field_146289_q.drawn) {
+            if (lineText.startsWith("    1-")) {
+                throw new AssertionError("Range status must not have leading spaces: [" + lineText + "]");
+            }
+        }
         String rendered = String.join("\n", screen.field_146289_q.drawn);
-        if (!rendered.contains("custom.zip")
+        if (!rendered.contains("custom")
                 || !rendered.contains("2026-12-15 10:55") || !rendered.contains("my test note")
-                || (screen.field_146294_l >= 732 && (!rendered.contains("GTNH 2.9.0 (GTNH290)")
+                || (screen.field_146294_l >= 732 && (!rendered.contains("custom.zip")
+                    || !rendered.contains("GTNH 2.9.0 (GTNH290)")
                     || !rendered.contains(L10n.tr("gtnhclienttweaks.migration.source.newerModTag"))
                     || !rendered.contains("2 KB")))) {
             throw new AssertionError("Source card missing expected metadata: " + rendered);
@@ -476,7 +535,43 @@ public final class VerifyMigrationScreen {
             }
         }
 
-        field("sourceName").set(screen, "GTNH 2.9.0 (custom.zip)");
+        // Verify Task.INSTANCE also exposes Browse button and modpack version card.
+        for (Object t : field("task").getType().getEnumConstants()) {
+            if ("INSTANCE".equals(t.toString())) field("task").set(screen, t);
+        }
+        sources.clear();
+        sources.add(new MigrationItem.DiscoveredSource(
+            Paths.get("/opt/instances/GTNH290/.minecraft"),
+            false,
+            "GTNH290",
+            "/opt/instances/GTNH290",
+            "GTNH290",
+            "GTNH 2.9.0",
+            "",
+            "",
+            "",
+            0L,
+            1700000000000L
+        ));
+        screen.func_73866_w_();
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(0, 0, 0);
+        if (screen.field_146292_n.stream().noneMatch(b -> b.field_146127_k == 12 && b.field_146124_l)) {
+            throw new AssertionError("Task.INSTANCE must have enabled Browse button");
+        }
+        String instRendered = String.join("\n", screen.field_146289_q.drawn);
+        if (!instRendered.contains("GTNH290") || (screen.field_146294_l >= 732 && !instRendered.contains("GTNH 2.9.0"))) {
+            throw new AssertionError("Old client card missing expected metadata: " + instRendered);
+        }
+
+        for (Object t : field("task").getType().getEnumConstants()) {
+            if ("ZIP".equals(t.toString())) field("task").set(screen, t);
+        }
+        field("sourceName").set(screen, "GTNH 2.9.0 (GTNH290) · custom.zip");
+        field("sourceOrigin").set(screen, "GTNH 2.9.0 (GTNH290)");
+        field("sourceFileName").set(screen, "custom.zip");
+        field("sourceFileSize").setLong(screen, 2048L);
+        field("sourceExportedAt").set(screen, "2026-12-15 10:55:04");
         field("sourceNote").set(screen, "my test note");
         field("sourceModVersion").set(screen, "2.9-9.9.9");
         for (Object p : field("page").getType().getEnumConstants()) {

@@ -55,6 +55,40 @@ final class UiChrome {
         fr.func_78261_a(fr.func_78269_a(text, Math.max(1, maxWidth)), x, y, color);
     }
 
+    static String ellipsis(FontRenderer fr, String text, int maxWidth) {
+        if (text == null || text.isEmpty()) return "";
+        int limit = Math.max(1, maxWidth);
+        if (fr.func_78256_a(text) <= limit) return text;
+        int dotsW = fr.func_78256_a("...");
+        if (limit <= dotsW) return fr.func_78269_a("...", limit);
+        String prefix = fr.func_78269_a(text, limit - dotsW);
+        return prefix + "...";
+    }
+
+    static String shortenFileName(FontRenderer fr, String name, int maxWidth) {
+        if (name == null || name.isEmpty()) return "";
+        int limit = Math.max(1, maxWidth);
+        if (fr.func_78256_a(name) <= limit) return name;
+        int dot = name.lastIndexOf('.');
+        String ext = (dot > 0 && name.length() - dot <= 8) ? name.substring(dot) : "";
+        String stem = ext.isEmpty() ? name : name.substring(0, dot);
+        if (!ext.isEmpty()) {
+            if (stem.length() > 10) {
+                String tail = "..." + stem.substring(stem.length() - 6) + ext;
+                int tailW = fr.func_78256_a(tail);
+                if (tailW + 24 <= limit) {
+                    return fr.func_78269_a(stem, limit - tailW) + tail;
+                }
+            }
+            String tail = "..." + ext;
+            int tailW = fr.func_78256_a(tail);
+            if (tailW + 12 <= limit) {
+                return fr.func_78269_a(stem, limit - tailW) + tail;
+            }
+        }
+        return ellipsis(fr, name, limit);
+    }
+
     static String shortenPath(FontRenderer fr, String path, int maxWidth) {
         if (path == null || path.isEmpty()) return "";
         int limit = Math.max(1, maxWidth);

@@ -119,6 +119,8 @@ gtnhclienttweaks.update.streamTooLarge=响应内容超出长度限制
 
 gtnhclienttweaks.dialog.saveTitle=选择迁移包保存位置
 gtnhclienttweaks.dialog.openTitle=选择迁移包 (.zip)
+gtnhclienttweaks.dialog.dirTitle=选择旧客户端目录
+gtnhclienttweaks.dialog.selectFolderLabel=选择此文件夹
 gtnhclienttweaks.dialog.zipFilter=ZIP 迁移包 (*.zip) | *.zip
 gtnhclienttweaks.dialog.zipFilterLabel=ZIP 迁移包
 gtnhclienttweaks.dialog.allFilesLabel=所有文件
@@ -183,8 +185,10 @@ gtnhclienttweaks.migration.preset.clear=清空
 
 gtnhclienttweaks.migration.source.zipTitle=第 1 步：选择迁移包
 gtnhclienttweaks.migration.source.dirTitle=第 1 步：选择旧客户端
-gtnhclienttweaks.migration.source.zipHint=点击下方迁移包、点「浏览...」挑选文件，或粘贴路径
-gtnhclienttweaks.migration.source.dirHint=点击下方旧客户端，或粘贴客户端目录路径
+gtnhclienttweaks.migration.source.zipHint=点击下方迁移包，或从底部「浏览...」/ 粘贴路径导入
+gtnhclienttweaks.migration.source.dirHint=点击下方旧客户端，或从底部「浏览...」/ 粘贴目录导入
+gtnhclienttweaks.migration.source.zipPlaceholder=粘贴 .zip 路径，或点「浏览...」选择
+gtnhclienttweaks.migration.source.dirPlaceholder=粘贴旧客户端目录，或点「浏览...」选择
 gtnhclienttweaks.migration.source.noneTitle=未自动找到来源
 gtnhclienttweaks.migration.source.noneZipDesc=可点击下方「浏览...」，或粘贴 .zip 路径后点击「读取」
 gtnhclienttweaks.migration.source.noneDirDesc=请在下方粘贴路径后点击「读取」
@@ -220,6 +224,7 @@ gtnhclienttweaks.migration.review.extraImport=仅补充缺失文件，不覆盖�
 gtnhclienttweaks.migration.review.destEmpty=保存位置  ·  尚未选择
 gtnhclienttweaks.migration.review.destEditHint=请在下方输入框填写完整 .zip 路径
 gtnhclienttweaks.migration.review.destPickHint=点击右侧按钮选择 .zip 保存位置
+gtnhclienttweaks.migration.review.pathPlaceholder=输入完整 .zip 保存路径...
 gtnhclienttweaks.migration.review.nameLabel=名称
 gtnhclienttweaks.migration.review.locLabel=位置
 gtnhclienttweaks.migration.review.noteLabel=备注
@@ -291,6 +296,7 @@ gtnhclienttweaks.migration.worker.exporting=正在导出迁移包...
 gtnhclienttweaks.migration.worker.importing=正在备份并导入...
 gtnhclienttweaks.migration.worker.pickingSave=请在系统窗口中选择保存位置...
 gtnhclienttweaks.migration.worker.pickingOpen=请在系统窗口中选择迁移包...
+gtnhclienttweaks.migration.worker.pickingDir=请在系统窗口中选择旧客户端目录...
 
 gtnhclienttweaks.migration.err.notFound=找不到该路径，请检查后重试
 gtnhclienttweaks.migration.err.sameDir=请选择其他客户端目录
@@ -305,6 +311,7 @@ gtnhclienttweaks.migration.err.invalidExportName=文件名包含非法字符或�
 gtnhclienttweaks.migration.err.exportNameTooLong=文件名过长，请控制在 %d 个字符以内
 gtnhclienttweaks.migration.err.saveDialogUnavailable=无法打开系统文件窗口，请在下方输入 .zip 路径
 gtnhclienttweaks.migration.err.openDialogUnavailable=无法打开系统文件窗口，请在下方粘贴 ZIP 路径
+gtnhclienttweaks.migration.err.dirDialogUnavailable=无法打开系统目录窗口，请在下方粘贴客户端路径
 
 gtnhclienttweaks.migration.done.restoredTitle=备份已恢复
 gtnhclienttweaks.migration.done.exportTitle=导出完成  ·  写入 %d 个文件

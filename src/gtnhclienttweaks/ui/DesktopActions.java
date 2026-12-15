@@ -18,6 +18,9 @@ import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 
+import javax.swing.JFileChooser;
+import javax.swing.UIManager;
+
 /**
  * Shared cross-platform helpers for opening local directories, release URLs,
  * and native OS file selection dialogs.
@@ -107,6 +110,86 @@ final class DesktopActions {
         return awtFileDialog(L10n.tr("gtnhclienttweaks.dialog.openTitle"), FileDialog.LOAD, "*.zip", initialDir);
     }
 
+    static Path chooseDirectory(Path initialDir) {
+        String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
+        String title = L10n.tr("gtnhclienttweaks.dialog.dirTitle");
+        if (os.contains("mac")) {
+            return chooseDirectoryViaMacScript(title, initialDir);
+        }
+        if (os.contains("win")) {
+            try {
+                return chooseDirectoryViaWindowsPowerShell(title, initialDir);
+            } catch (IOException ignored) {
+            }
+        } else {
+            Path linux = chooseDirectoryViaLinuxTool(title, initialDir);
+            if (linux != null || linuxDialogAvailable()) return linux;
+        }
+        return swingDirectoryDialog(title, initialDir);
+    }
+
+    static String buildWindowsFolderDialogScript(String title, Path initialDir) {
+        String safeTitle = title == null ? "" : title;
+        String folderLabel = L10n.tr("gtnhclienttweaks.dialog.selectFolderLabel");
+        if (folderLabel.trim().isEmpty()) folderLabel = "Select Folder";
+
+        StringBuilder ps = new StringBuilder();
+        ps.append("$ErrorActionPreference = 'Stop'\n");
+        ps.append("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n");
+        ps.append("Add-Type -AssemblyName System.Windows.Forms\n");
+        ps.append("Add-Type -AssemblyName System.Drawing\n");
+        ps.append("[System.Windows.Forms.Application]::EnableVisualStyles()\n");
+        ps.append("$owner = New-Object System.Windows.Forms.Form\n");
+        ps.append("$owner.Text = '").append(escapePowerShellSingleQuoted(safeTitle)).append("'\n");
+        ps.append("$owner.ShowInTaskbar = $true\n");
+        ps.append("$owner.TopMost = $true\n");
+        ps.append("$owner.Opacity = 0\n");
+        ps.append("$owner.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedSingle\n");
+        ps.append("$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen\n");
+        ps.append("$owner.Size = New-Object System.Drawing.Size(1, 1)\n");
+        ps.append("$d = New-Object System.Windows.Forms.OpenFileDialog\n");
+        ps.append("$d.AutoUpgradeEnabled = $true\n");
+        ps.append("$d.Title = '").append(escapePowerShellSingleQuoted(safeTitle)).append("'\n");
+        ps.append("$d.ValidateNames = $false\n");
+        ps.append("$d.CheckFileExists = $false\n");
+        ps.append("$d.CheckPathExists = $true\n");
+        ps.append("$d.RestoreDirectory = $true\n");
+        ps.append("$d.FileName = '").append(escapePowerShellSingleQuoted(folderLabel)).append("'\n");
+        if (initialDir != null && Files.isDirectory(initialDir)) {
+            ps.append("$d.InitialDirectory = '")
+                .append(escapePowerShellSingleQuoted(initialDir.toAbsolutePath().normalize().toString()))
+                .append("'\n");
+        }
+        ps.append("try {\n");
+        ps.append("  $owner.Show()\n");
+        ps.append("  $owner.Activate()\n");
+        ps.append("  $owner.BringToFront()\n");
+        ps.append("  $res = $d.ShowDialog($owner)\n");
+        ps.append("  if ($res -eq [System.Windows.Forms.DialogResult]::OK -and -not [string]::IsNullOrWhiteSpace($d.FileName)) {\n");
+        ps.append("    $picked = $d.FileName\n");
+        ps.append("    if (-not [System.IO.Directory]::Exists($picked)) {\n");
+        ps.append("      $picked = [System.IO.Path]::GetDirectoryName($picked)\n");
+        ps.append("    }\n");
+        ps.append("    if (-not [string]::IsNullOrWhiteSpace($picked)) {\n");
+        ps.append("      [Console]::Out.Write($picked)\n");
+        ps.append("      exit 0\n");
+        ps.append("    }\n");
+        ps.append("  }\n");
+        ps.append("  exit 2\n");
+        ps.append("} catch {\n");
+        ps.append("  [Console]::Error.Write($_.Exception.Message)\n");
+        ps.append("  exit 3\n");
+        ps.append("} finally {\n");
+        ps.append("  if ($d -ne $null) { $d.Dispose() }\n");
+        ps.append("  if ($owner -ne $null) { $owner.Dispose() }\n");
+        ps.append("}\n");
+        return ps.toString();
+    }
+
+    private static Path chooseDirectoryViaWindowsPowerShell(String title, Path initialDir) throws IOException {
+        return runWindowsPowerShellDialog(buildWindowsFolderDialogScript(title, initialDir));
+    }
+
     static String buildWindowsDialogScript(boolean save, String title, String suggestedFileName, Path initialDir) {
         String zipLabel = sanitizeFilterLabel(L10n.tr("gtnhclienttweaks.dialog.zipFilterLabel"));
         String allLabel = sanitizeFilterLabel(L10n.tr("gtnhclienttweaks.dialog.allFilesLabel"));
@@ -171,7 +254,10 @@ final class DesktopActions {
 
     private static Path chooseZipViaWindowsPowerShell(boolean save, String title, String suggestedFileName, Path initialDir)
             throws IOException {
-        String script = buildWindowsDialogScript(save, title, suggestedFileName, initialDir);
+        return runWindowsPowerShellDialog(buildWindowsDialogScript(save, title, suggestedFileName, initialDir));
+    }
+
+    private static Path runWindowsPowerShellDialog(String script) throws IOException {
         String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
         ProcessResult res = runProcess(
             "powershell.exe",
@@ -240,6 +326,83 @@ final class DesktopActions {
             if (dialog != null) dialog.dispose();
             if (owner != null) owner.dispose();
         }
+    }
+
+    private static Path swingDirectoryDialog(String title, Path initialDir) {
+        if (GraphicsEnvironment.isHeadless()) {
+            throw new UnsupportedOperationException(L10n.tr("gtnhclienttweaks.dialog.unavailable"));
+        }
+        Frame owner = null;
+        try {
+            try {
+                UIManager.setLookAndFeel(UIManager.getSystemLookAndFeelClassName());
+            } catch (Exception ignored) {
+            }
+            owner = new Frame(title);
+            owner.setUndecorated(true);
+            owner.setAlwaysOnTop(true);
+            owner.setBounds(0, 0, 1, 1);
+            owner.setLocationRelativeTo(null);
+            owner.setVisible(true);
+            owner.toFront();
+
+            JFileChooser chooser = new JFileChooser();
+            chooser.setDialogTitle(title);
+            chooser.setFileSelectionMode(JFileChooser.DIRECTORIES_ONLY);
+            chooser.setAcceptAllFileFilterUsed(false);
+            if (initialDir != null && Files.isDirectory(initialDir)) {
+                chooser.setCurrentDirectory(initialDir.toAbsolutePath().normalize().toFile());
+            }
+            int res = chooser.showOpenDialog(owner);
+            if (res == JFileChooser.APPROVE_OPTION && chooser.getSelectedFile() != null) {
+                return chooser.getSelectedFile().toPath().toAbsolutePath().normalize();
+            }
+            return null;
+        } catch (UnsupportedOperationException e) {
+            throw e;
+        } catch (Throwable t) {
+            throw new UnsupportedOperationException(L10n.tr("gtnhclienttweaks.dialog.unavailable"), t);
+        } finally {
+            if (owner != null) owner.dispose();
+        }
+    }
+
+    private static Path chooseDirectoryViaMacScript(String title, Path initialDir) {
+        StringBuilder script = new StringBuilder("POSIX path of (choose folder with prompt \"")
+            .append(escapeAppleScript(title)).append("\"");
+        if (initialDir != null && Files.isDirectory(initialDir)) {
+            script.append(" default location POSIX file \"").append(escapeAppleScript(initialDir.toString())).append("\"");
+        }
+        script.append(")");
+        try {
+            ProcessResult res = runProcess("osascript", "-e", script.toString());
+            if (res.exitCode == 0 && !res.stdout.isEmpty()) {
+                return Paths.get(res.stdout).toAbsolutePath().normalize();
+            }
+            if (res.stderr.contains("-128") || res.stderr.toLowerCase(Locale.ROOT).contains("canceled")) {
+                return null;
+            }
+        } catch (IOException ignored) {
+        }
+        throw new UnsupportedOperationException(L10n.tr("gtnhclienttweaks.dialog.unavailable"));
+    }
+
+    private static Path chooseDirectoryViaLinuxTool(String title, Path initialDir) {
+        String init = initialDir != null && Files.isDirectory(initialDir) ? initialDir.toString() : "";
+        List<String[]> commands = new ArrayList<>();
+        commands.add(new String[]{"zenity", "--file-selection", "--directory", "--title=" + title, "--filename=" + init});
+        commands.add(new String[]{"kdialog", "--getexistingdirectory", init.isEmpty() ? "." : init});
+        for (String[] cmd : commands) {
+            try {
+                ProcessResult res = runProcess(cmd);
+                if (res.exitCode == 0 && !res.stdout.isEmpty()) {
+                    return Paths.get(res.stdout).toAbsolutePath().normalize();
+                }
+                if (res.exitCode == 1) return null;
+            } catch (IOException ignored) {
+            }
+        }
+        return null;
     }
 
     private static Path chooseZipViaMacScript(boolean save, String suggestedFileName, Path initialDir) {

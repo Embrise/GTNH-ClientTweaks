@@ -64,7 +64,20 @@ public final class MigrationEngine {
                     exportDirs.addAll(ClientTweaksPaths.packageRoots(mcDir));
                     if (!DataSource.hasMigratableMarker(mcDir)) continue;
                     String instName = DataSource.readInstanceName(candidate, candidate.getFileName().toString());
-                    instances.add(new MigrationItem.DiscoveredSource(mcDir, false, instName, candidate.getFileName().toString()));
+                    String packVer = detectModpackVersion(mcDir, null);
+                    instances.add(new MigrationItem.DiscoveredSource(
+                        mcDir,
+                        false,
+                        instName,
+                        candidate.toString(),
+                        instName,
+                        packVer,
+                        "",
+                        "",
+                        "",
+                        0L,
+                        lastModifiedSafe(mcDir)
+                    ));
                 }
             } catch (IOException ignored) {
             }
