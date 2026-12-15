@@ -4,6 +4,8 @@ public class GuiButton {
     public String field_146126_j;
     public boolean field_146125_m = true;
     public boolean field_146124_l;
+    protected boolean field_146123_n;
+    public void func_146112_a(net.minecraft.client.Minecraft mc, int x, int y) {}
     public GuiButton(int id, int x, int y, int width, int height, String label) {
         field_146126_j = label;
         field_146127_k = id;

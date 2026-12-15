@@ -4,6 +4,7 @@ import gtnhclienttweaks.BuildVersion;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.*;
 import gtnhclienttweaks.migration.MigrationItem.Category;
+import gtnhclienttweaks.ui.MigrationHome.Task;
 import java.io.IOException;
 import org.lwjgl.input.Mouse;
 import java.nio.file.*;
@@ -18,13 +19,13 @@ import net.minecraft.client.gui.GuiTextField;
  */
 public final class MigrationScreen extends SingleClickScreen {
     private enum Page { HOME, SOURCE, SELECT, WARNING, REVIEW, BACKUPS, RESTORE, DONE }
-    private enum Task { EXPORT, INSTANCE, ZIP, RESTORE }
 
     private boolean wheelHandled, mouseReady;
 
     private final GuiScreen parent;
     private Page page = Page.HOME;
     private Task task;
+    private MigrationHome home;
     private List<MigrationItem> items = Collections.emptyList();
     private final List<Row> rows = new ArrayList<>();
     private final List<MigrationItem.DiscoveredSource> sources = new ArrayList<>();
@@ -178,6 +179,7 @@ public final class MigrationScreen extends SingleClickScreen {
         return sourceName == null ? "" : sourceName;
     }
 
+    @SuppressWarnings("unchecked")
     public void func_73866_w_() {
         if (!mouseReady) {
             Mouse.getDWheel();
@@ -200,6 +202,7 @@ public final class MigrationScreen extends SingleClickScreen {
         confirmBtn = null;
         loadBtn = null;
         cancelBusyBtn = null;
+        home = null;
         rows.clear();
 
         // Keep the frame and navigation fixed across all three import steps.
@@ -262,13 +265,10 @@ public final class MigrationScreen extends SingleClickScreen {
 
         switch (page) {
             case HOME:
-                int mid = field_146294_l / 2;
-                int first = UiChrome.firstRow(field_146295_m);
-                button(50, mid - 100, first, 200, L10n.tr("gtnhclienttweaks.migration.home.fromOld"), !busy);
-                button(51, mid - 155, first + 46, 150, L10n.tr("gtnhclienttweaks.migration.home.export"), !busy);
-                button(52, mid + 5, first + 46, 150, L10n.tr("gtnhclienttweaks.migration.home.import"), !busy);
-                button(53, mid - 100, first + 88, 200, L10n.tr("gtnhclienttweaks.migration.home.restore"), !busy);
-                button(0, mid - 100, first + 134, 200, L10n.tr("gtnhclienttweaks.migration.home.done"), !busy);
+                home = new MigrationHome(field_146294_l, field_146295_m);
+                home.addActions(field_146292_n, field_146289_q, busy ? task : null);
+                button(0, home.footerX(), home.footerY, MigrationHome.DONE_WIDTH,
+                    L10n.tr("gtnhclienttweaks.migration.home.done"), !busy);
                 capacity = 1;
                 offset = 0;
                 return;
@@ -1608,12 +1608,12 @@ public final class MigrationScreen extends SingleClickScreen {
             return;
         }
         if (field_146297_k.field_71441_e != null) { field_146297_k.func_147108_a(parent); return; }
+        if (b instanceof MigrationHome.Action) {
+            start(((MigrationHome.Action) b).task);
+            return;
+        }
         int id = b.field_146127_k;
         switch (id) {
-            case 50: start(Task.INSTANCE); break;
-            case 51: start(Task.EXPORT); break;
-            case 52: start(Task.ZIP); break;
-            case 53: start(Task.RESTORE); break;
             case 0: back(); break;
             case 3:
                 if (page == Page.SELECT) {
@@ -1913,25 +1913,11 @@ public final class MigrationScreen extends SingleClickScreen {
         UiChrome.drawFrame(x1, y1, x2, y2, borderColor, bgColor);
     }
 
-    private void homeLine(String text, int y) {
-        UiChrome.centered(field_146289_q, text, field_146294_l / 2, y, field_146294_l - 12, UiChrome.TEXT_SUB);
-    }
-
     public void func_73863_a(int mx, int my, float dt) {
         func_146276_q_();
-        if (page == Page.HOME && field_146297_k.field_71441_e == null) {
-            UiChrome.entryTitle(field_146289_q, field_146294_l, UiChrome.migrationTitle());
-            int y = UiChrome.firstRow(field_146295_m);
-            homeLine(L10n.tr("gtnhclienttweaks.migration.home.current", currentClientLabel()), y - 15);
-            homeLine(L10n.tr("gtnhclienttweaks.migration.home.fromOldHint"), y + 24);
-            homeLine(L10n.tr("gtnhclienttweaks.migration.home.zipHint"), y + 70);
-            homeLine(L10n.tr("gtnhclienttweaks.migration.home.restoreHint"), y + 112);
-            if (busy) {
-                drawBusyStatus(field_146294_l / 2 - 155, Math.min(field_146295_m - 11, y + 158), 310);
-            } else if (!error.isEmpty()) {
-                UiChrome.centered(field_146289_q, error, field_146294_l / 2, y + 158,
-                    field_146294_l - 12, UiChrome.ACCENT_RED);
-            }
+        if (home != null) {
+            home.draw(field_146289_q, currentClientLabel(), busy, error);
+            if (busy) drawBusyStatus(home.left, home.footerY + 6, home.statusWidth());
             super.func_73863_a(mx, my, dt);
             return;
         }

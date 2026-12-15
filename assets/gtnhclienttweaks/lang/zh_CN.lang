@@ -150,15 +150,16 @@ gtnhclienttweaks.migration.inWorld.hint=迁移与备份需要在主菜单进行
 gtnhclienttweaks.migration.inWorld.infoTitle=当前位于游戏中
 gtnhclienttweaks.migration.inWorld.infoDesc=请先保存并退回主菜单
 
-gtnhclienttweaks.migration.home.fromOld=从旧客户端迁移...
-gtnhclienttweaks.migration.home.export=导出迁移包...
-gtnhclienttweaks.migration.home.import=导入迁移包...
-gtnhclienttweaks.migration.home.restore=恢复备份...
+gtnhclienttweaks.migration.home.fromOld=从旧客户端迁移
+gtnhclienttweaks.migration.home.export=导出迁移包
+gtnhclienttweaks.migration.home.import=导入迁移包
+gtnhclienttweaks.migration.home.restore=恢复备份
 gtnhclienttweaks.migration.home.done=完成
-gtnhclienttweaks.migration.home.current=当前客户端  %s
+gtnhclienttweaks.migration.home.current=当前客户端：%s
 gtnhclienttweaks.migration.home.fromOldHint=旧客户端无需安装本模组
-gtnhclienttweaks.migration.home.zipHint=用 ZIP 文件备份或转移设置和联机数据
-gtnhclienttweaks.migration.home.restoreHint=恢复导入前的自动备份
+gtnhclienttweaks.migration.home.exportHint=将设置和联机数据保存为 ZIP 文件
+gtnhclienttweaks.migration.home.importHint=从 ZIP 文件中选择要导入的数据
+gtnhclienttweaks.migration.home.restoreHint=从导入前的自动备份中还原数据
 
 gtnhclienttweaks.migration.btn.back=返回
 gtnhclienttweaks.migration.btn.cancel=取消

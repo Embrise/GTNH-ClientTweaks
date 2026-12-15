@@ -150,15 +150,16 @@ gtnhclienttweaks.migration.inWorld.hint=Migration & Backup must be used from the
 gtnhclienttweaks.migration.inWorld.infoTitle=Currently in a world
 gtnhclienttweaks.migration.inWorld.infoDesc=Save and return to the title screen first
 
-gtnhclienttweaks.migration.home.fromOld=From Old Client...
-gtnhclienttweaks.migration.home.export=Export Pack...
-gtnhclienttweaks.migration.home.import=Import Pack...
-gtnhclienttweaks.migration.home.restore=Restore Backup...
+gtnhclienttweaks.migration.home.fromOld=Migrate from an old client
+gtnhclienttweaks.migration.home.export=Export a pack
+gtnhclienttweaks.migration.home.import=Import a pack
+gtnhclienttweaks.migration.home.restore=Restore a backup
 gtnhclienttweaks.migration.home.done=Done
 gtnhclienttweaks.migration.home.current=Current client: %s
-gtnhclienttweaks.migration.home.fromOldHint=Old client does not need this mod installed
-gtnhclienttweaks.migration.home.zipHint=Backup or transfer settings and multiplayer data via ZIP
-gtnhclienttweaks.migration.home.restoreHint=Restore automatic backups created before imports
+gtnhclienttweaks.migration.home.fromOldHint=The old client does not need this mod
+gtnhclienttweaks.migration.home.exportHint=Save settings and multiplayer data to a ZIP
+gtnhclienttweaks.migration.home.importHint=Choose what to import from a ZIP file
+gtnhclienttweaks.migration.home.restoreHint=Restore an automatic backup made before import
 
 gtnhclienttweaks.migration.btn.back=Back
 gtnhclienttweaks.migration.btn.cancel=Cancel

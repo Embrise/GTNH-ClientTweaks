@@ -110,13 +110,57 @@ public final class VerifyMigrationScreen {
             if (b.field_146126_j.contains("gtnhclienttweaks.") || b.field_146126_j.contains("Format error:"))
                 throw new AssertionError("Untranslated button label: " + b.field_146126_j);
             int y = b.field_146129_i;
-            if (y < 0 || y + 20 > screen.field_146295_m || b.field_146128_h < 0
+            int bottom = y + b.field_146121_g;
+            if (y < 0 || bottom > screen.field_146295_m || b.field_146128_h < 0
                     || b.field_146128_h + b.field_146120_f > screen.field_146294_l)
                 throw new AssertionError("Button outside screen");
+            int captions = 0;
             for (int line : screen.field_146289_q.lines.keySet()) {
-                if (line < y + 20 && line + 9 > y) throw new AssertionError("Caption overlaps button");
+                if (line >= bottom || line + 9 <= y) continue;
+                int x = screen.field_146289_q.lineX.get(line);
+                int end = x + screen.field_146289_q.func_78256_a(screen.field_146289_q.lines.get(line));
+                if (end <= b.field_146128_h || x >= b.field_146128_h + b.field_146120_f) continue;
+                if (!(b instanceof MigrationHome.Action) || line < y || line + 9 > bottom
+                        || x < b.field_146128_h || end > b.field_146128_h + b.field_146120_f)
+                    throw new AssertionError("Caption overlaps button edge");
+                captions++;
             }
+            if (b instanceof MigrationHome.Action && captions != 2)
+                throw new AssertionError("Each migration action needs a title and a hint");
         }
+    }
+
+    private static void checkHomeScan(int width, int height) throws Exception {
+        MigrationScreen screen = new MigrationScreen(null);
+        screen.field_146294_l = width;
+        screen.field_146295_m = height;
+        field("instance").set(screen, "test");
+        field("currentPackVersion").set(screen, "GTNH 2.9.3");
+        screen.func_73866_w_();
+        GuiButton export = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 51).findFirst().get();
+        GuiButton done = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 0).findFirst().get();
+        // The second line is part of the button, including on the smallest supported GUI.
+        screen.func_73864_a(export.field_146128_h + 40, export.field_146129_i + export.field_146121_g - 7, 0);
+        if (!field("busy").getBoolean(screen) || !"EXPORT".equals(String.valueOf(field("task").get(screen))))
+            throw new AssertionError("Clicking the export description must scan the current client");
+        field("busySinceMs").setLong(screen, 0L);
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(0, 0, 0);
+        GuiButton cancel = (GuiButton) field("cancelBusyBtn").get(screen);
+        if (cancel == null || !cancel.field_146124_l || cancel.field_146128_h != done.field_146128_h
+                || cancel.field_146129_i != done.field_146129_i
+                || screen.field_146292_n.stream().anyMatch(b -> b != cancel && b.field_146124_l))
+            throw new AssertionError("Scan should leave only Cancel enabled, in place of Done");
+        int y = cancel.field_146129_i + 6;
+        String status = screen.field_146289_q.lines.get(y);
+        if (status == null || status.isEmpty() || screen.field_146289_q.lineX.get(y)
+                + screen.field_146289_q.func_78256_a(status) > cancel.field_146128_h)
+            throw new AssertionError("Scan progress must fit to the left of Cancel");
+        screen.clickCenter(cancel);
+        screen.func_73876_c();
+        if (field("busy").getBoolean(screen) || !"HOME".equals(field("page").get(screen).toString())
+                || screen.field_146292_n.stream().anyMatch(b -> !b.field_146124_l))
+            throw new AssertionError("Cancelling an export scan must restore the home menu");
     }
 
     // Exercise the scanned fixture through real click handlers without starting Minecraft.
@@ -208,6 +252,7 @@ public final class VerifyMigrationScreen {
             }
             if (screen.field_146289_q.lines.values().stream().anyMatch(t -> t.contains("不含单人")))
                 throw new AssertionError("Unexpected defensive home footer");
+            checkHomeScan(width, screen.field_146295_m);
             screen.field_146289_q.lines.clear();
             for (boolean title : new boolean[]{true, false}) {
                 List<GuiButton> buttons = new java.util.ArrayList<>();

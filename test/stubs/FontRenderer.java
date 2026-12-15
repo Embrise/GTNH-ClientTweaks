@@ -2,11 +2,13 @@ package net.minecraft.client.gui;
 
 public class FontRenderer {
     public final java.util.List<String> drawn = new java.util.ArrayList<>();
+    public final java.util.Map<Integer, Integer> lineX = new java.util.HashMap<>();
     public final java.util.Map<Integer, String> lines = new java.util.LinkedHashMap<Integer, String>() {
         @Override
         public void clear() {
             super.clear();
             drawn.clear();
+            lineX.clear();
         }
     };
 
@@ -17,6 +19,7 @@ public class FontRenderer {
     public int func_78261_a(String text, int x, int y, int color) {
         drawn.add(text);
         lines.put(y, text);
+        lineX.put(y, x);
         return x + func_78256_a(text);
     }
 
