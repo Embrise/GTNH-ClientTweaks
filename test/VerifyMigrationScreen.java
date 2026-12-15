@@ -234,25 +234,35 @@ public final class VerifyMigrationScreen {
                 }
                 screen.field_146289_q.lines.clear();
                 screen.func_73863_a(0, 0, 0);
-                String branchDrawn = String.join("\n", screen.field_146289_q.drawn);
                 String branchHintPrefix = L10n.tr("gtnhclienttweaks.migration.detail.branchHint");
                 branchHintPrefix = branchHintPrefix.substring(0, Math.min(12, branchHintPrefix.length()));
-                if (!branchDrawn.contains(L10n.tr("gtnhclienttweaks.migration.detail.label.items"))
-                        || !branchDrawn.contains(branchHintPrefix)) {
-                    throw new AssertionError("Wide SELECT branch card must show item preview and branchHint: " + branchDrawn);
-                }
-                // Hover risky branch (last collapsed top-level group) and verify riskBranchHint instead of checkbox hint.
+                String riskHintPrefix = L10n.tr("gtnhclienttweaks.migration.detail.riskBranchHint");
+                riskHintPrefix = riskHintPrefix.substring(0, Math.min(12, riskHintPrefix.length()));
                 List<?> selRows = (List<?>) field("rows").get(screen);
                 int listYVal = field("listY").getInt(screen);
                 int rowHVal = field("rowH").getInt(screen);
                 int capVal = field("capacity").getInt(screen);
                 int leftVal = field("left").getInt(screen);
-                String riskHintPrefix = L10n.tr("gtnhclienttweaks.migration.detail.riskBranchHint");
-                riskHintPrefix = riskHintPrefix.substring(0, Math.min(12, riskHintPrefix.length()));
+                boolean checkedMp = false, checkedRisk = false;
                 for (int r = 0; r < Math.min(selRows.size(), capVal); r++) {
                     Field nameF = selRows.get(r).getClass().getDeclaredField("name");
                     nameF.setAccessible(true);
-                    if (nameF.get(selRows.get(r)).toString().contains(L10n.tr("gtnhclienttweaks.migration.group.warnings"))) {
+                    String rowTitle = nameF.get(selRows.get(r)).toString();
+                    if (rowTitle.contains(L10n.tr("gtnhclienttweaks.migration.group.multiplayer"))) {
+                        screen.field_146289_q.lines.clear();
+                        screen.func_73863_a(leftVal + 12, listYVal + r * rowHVal + 8, 0);
+                        String mpDrawn = String.join("\n", screen.field_146289_q.drawn);
+                        if (!mpDrawn.contains(L10n.tr("gtnhclienttweaks.migration.detail.label.items"))
+                                || !mpDrawn.contains(L10n.tr("gtnhclienttweaks.migration.cat.serversDat"))
+                                || !mpDrawn.contains(L10n.tr("gtnhclienttweaks.migration.cat.jmMp"))
+                                || !mpDrawn.contains(branchHintPrefix)) {
+                            throw new AssertionError("Wide SELECT multiplayer branch must show category summary and branchHint: " + mpDrawn);
+                        }
+                        if (mpDrawn.contains("[✓] First") || mpDrawn.contains("[✓] Server")) {
+                            throw new AssertionError("Wide SELECT branch detail must not dump raw leaf items: " + mpDrawn);
+                        }
+                        checkedMp = true;
+                    } else if (rowTitle.contains(L10n.tr("gtnhclienttweaks.migration.group.warnings"))) {
                         screen.field_146289_q.lines.clear();
                         screen.func_73863_a(leftVal + 12, listYVal + r * rowHVal + 8, 0);
                         String riskBranchDrawn = String.join("\n", screen.field_146289_q.drawn);
@@ -260,8 +270,11 @@ public final class VerifyMigrationScreen {
                                 || riskBranchDrawn.contains(branchHintPrefix)) {
                             throw new AssertionError("Risk group detail must show riskBranchHint instead of checkbox hint: " + riskBranchDrawn);
                         }
-                        break;
+                        checkedRisk = true;
                     }
+                }
+                if (!checkedMp || !checkedRisk) {
+                    throw new AssertionError("Expected multiplayer and warnings branches on SELECT");
                 }
             }
             press(screen, 20);
@@ -807,7 +820,10 @@ public final class VerifyMigrationScreen {
             throw new AssertionError("Task.INSTANCE must have enabled Browse button");
         }
         String instRendered = String.join("\n", screen.field_146289_q.drawn);
-        if (!instRendered.contains("GTNH290") || (screen.field_146294_l >= 732 && !instRendered.contains("GTNH 2.9.0"))) {
+        String instFlat = instRendered.replace("\n", "").replace('\\', '/');
+        if (!instRendered.contains("GTNH290")
+                || (screen.field_146294_l >= 732 && !instRendered.contains("GTNH290 (GTNH 2.9.0)"))
+                || !instFlat.contains("/opt/instances/GTNH290")) {
             throw new AssertionError("Old client card missing expected metadata: " + instRendered);
         }
 
@@ -833,19 +849,42 @@ public final class VerifyMigrationScreen {
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
         String reviewDrawn = String.join("\n", screen.field_146289_q.drawn);
-        if (!reviewDrawn.contains("my test note")
+        String reviewFlat = reviewDrawn.replace("\n", "").replace('\\', '/');
+        String expectedGameDir = screen.field_146297_k.field_71412_D.toPath()
+            .toAbsolutePath().normalize().toString().replace('\\', '/');
+        if (!reviewDrawn.contains(L10n.tr("gtnhclienttweaks.migration.source.notePrefix", "my test note"))
                 || !reviewDrawn.contains(L10n.tr("gtnhclienttweaks.migration.review.newerModTitle"))
                 || (screen.field_146295_m >= 386 && (!reviewDrawn.contains("GTNH290 (GTNH 2.9.0)")
                     || !reviewDrawn.contains("test (GTNH 2.9.3)")
-                    || !reviewDrawn.replace("\n", "").replace('\\', '/').contains("/opt/imports/custom.zip")
-                    || !screen.field_146289_q.lines.containsValue("my test note")))) {
-            throw new AssertionError("Import review must display origin/target, sourceNote, newerMod and full path openly: " + reviewDrawn);
+                    || !reviewFlat.contains("/opt/imports/custom.zip")
+                    || !reviewFlat.contains(expectedGameDir)))) {
+            throw new AssertionError("Import review must display paired origin/target with both full paths: " + reviewDrawn);
         }
         int revHoverX = field("left").getInt(screen) + 12;
         int revHoverY = field("cardTop").getInt(screen) + 12;
         screen.func_73863_a(revHoverX, revHoverY, 0);
         if (field("hovered").get(screen) != null) {
             throw new AssertionError("Top import summary card must not trigger a hover tooltip");
+        }
+
+        // Verify Task.INSTANCE import REVIEW shows paired source and target paths openly.
+        for (Object t : field("task").getType().getEnumConstants()) {
+            if ("INSTANCE".equals(t.toString())) field("task").set(screen, t);
+        }
+        field("source").set(screen, Paths.get("/opt/instances/GTNH284/.minecraft"));
+        field("sourceOrigin").set(screen, "GTNH284 (GTNH 2.8.4)");
+        field("sourceNote").set(screen, "");
+        field("sourceModVersion").set(screen, "");
+        screen.func_73866_w_();
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(0, 0, 0);
+        String instReviewDrawn = String.join("\n", screen.field_146289_q.drawn);
+        String instReviewFlat = instReviewDrawn.replace("\n", "").replace('\\', '/');
+        if (screen.field_146295_m >= 386 && (!instReviewDrawn.contains("GTNH284 (GTNH 2.8.4)")
+                || !instReviewFlat.contains("/opt/instances/GTNH284/.minecraft")
+                || !instReviewDrawn.contains("test (GTNH 2.9.3)")
+                || !instReviewFlat.contains(expectedGameDir))) {
+            throw new AssertionError("Instance import review must display both source and target full paths: " + instReviewDrawn);
         }
 
         // Verify compact centered DONE summary card (renders full path directly without hover).
