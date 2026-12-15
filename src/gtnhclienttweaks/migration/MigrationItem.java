@@ -3,7 +3,9 @@ package gtnhclienttweaks.migration;
 import gtnhclienttweaks.L10n;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Value types and summary reports used by migration scanning, UI selection, and import/export.
@@ -21,6 +23,7 @@ public final class MigrationItem {
         NEI_GLOBAL("gtnhclienttweaks.migration.cat.neiGlobal", 0xFF77AA),
         SERVERS_DAT("gtnhclienttweaks.migration.cat.serversDat", 0xAAAAAA),
         PLANS("gtnhclienttweaks.migration.cat.plans", 0xffdb91),
+        PACK_ORDER("gtnhclienttweaks.migration.cat.packOrder", 0xffdb91),
         PACKS("gtnhclienttweaks.migration.cat.packs", 0xffdb91),
         SHADERS("gtnhclienttweaks.migration.cat.shaders", 0xffdb91),
         WORLD("gtnhclienttweaks.migration.group.singleplayer", 0x82dcff),
@@ -148,7 +151,16 @@ public final class MigrationItem {
     public String importedWorld;
     public String worldId;
     public String serverLabel;
+    public int packOrder = -1;
+    public final List<String> activePacks = new ArrayList<>();
+    public final Set<String> targetExistingPacks = new HashSet<>();
+    public final List<String> targetActivePacks = new ArrayList<>();
     public enum Companion { MAP, PROSPECTING, NODES }
+
+    public static String packName(String sourceKey) {
+        return sourceKey != null && sourceKey.startsWith("resourcepacks/")
+            ? sourceKey.substring("resourcepacks/".length()) : sourceKey;
+    }
 
     WorldSave world;
 
@@ -175,7 +187,8 @@ public final class MigrationItem {
     private boolean accepted;
 
     public boolean recommended() {
-        return !empty && category != Category.WORLD && !category.extra() && category != Category.TC_NODES && risk == null;
+        return !empty && category != Category.WORLD && !category.extra() && category != Category.PACK_ORDER
+            && category != Category.TC_NODES && risk == null;
     }
 
     public String risk() { return risk; }

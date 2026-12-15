@@ -160,6 +160,7 @@ public final class MigrationEngine {
         MigrationPolicy.addServers(src, items);
         PersonalSettings.scan(src, items);
         ExtraFiles.scan(src, items);
+        ExtraFiles.scanPackOrder(src, items, targetGameDir);
         for (MigrationItem item : items) {
             if (item.category == MigrationItem.Category.TC_NODES) item.files.add(item.sourceRelDir + "/nodes.json");
             if (item.category.personal()) item.importSummary = PersonalSettings.preview(src, item, targetGameDir);
@@ -174,9 +175,39 @@ public final class MigrationEngine {
         Collections.sort(items, (a, b) -> {
             if (a.empty != b.empty) return a.empty ? 1 : -1;
             int catCmp = Integer.compare(a.category.ordinal(), b.category.ordinal());
-            return catCmp != 0 ? catCmp : a.displayName.compareToIgnoreCase(b.displayName);
+            if (catCmp != 0) return catCmp;
+            if (a.category == MigrationItem.Category.PACKS) {
+                boolean aActive = a.packOrder > 0, bActive = b.packOrder > 0;
+                if (aActive != bActive) return aActive ? -1 : 1;
+                if (aActive) {
+                    int rankCmp = Integer.compare(a.packOrder, b.packOrder);
+                    if (rankCmp != 0) return rankCmp;
+                }
+            }
+            return a.displayName.compareToIgnoreCase(b.displayName);
         });
         return items;
+    }
+
+    public static String previewPackOrder(MigrationItem order, List<MigrationItem> items) {
+        Set<String> available = new HashSet<>(order.targetExistingPacks);
+        for (MigrationItem it : items) {
+            if (it.selected && it.category == MigrationItem.Category.PACKS) {
+                available.add(MigrationItem.packName(it.sourceKey));
+            }
+        }
+        List<String> kept = new ArrayList<>();
+        int missing = 0;
+        for (String p : order.activePacks) {
+            if (available.contains(p)) kept.add(p);
+            else missing++;
+        }
+        if (kept.isEmpty()) return L10n.tr("gtnhclienttweaks.migration.packOrder.previewNone", missing);
+        if (missing == 0 && kept.equals(order.targetActivePacks)) {
+            return L10n.tr("gtnhclienttweaks.migration.packOrder.previewSame", kept.size());
+        }
+        if (missing == 0) return L10n.tr("gtnhclienttweaks.migration.packOrder.previewAll", kept.size());
+        return L10n.tr("gtnhclienttweaks.migration.packOrder.previewPartial", kept.size(), order.activePacks.size(), missing);
     }
 
     private static MigrationItem buildVpItem(
@@ -280,6 +311,12 @@ public final class MigrationEngine {
     private static MigrationItem.Report applyImport(DataSource src, List<MigrationItem> items, Path targetRoot,
             MigrationItem.ProgressListener progress, MigrationBackup backup) throws IOException {
         Set<MigrationItem.Category> chosen = selection(items);
+        Set<String> availablePacks = new HashSet<>(ExtraFiles.listPackNames(targetRoot));
+        for (MigrationItem it : items) {
+            if (it.selected && it.category == MigrationItem.Category.PACKS) {
+                availablePacks.add(MigrationItem.packName(it.sourceKey));
+            }
+        }
         Set<String> processed = new HashSet<>();
         WorldTargets targets = null;
         List<String> warnings = new ArrayList<>();
@@ -292,13 +329,13 @@ public final class MigrationEngine {
         for (MigrationItem item : items) {
             if (!item.selected) continue;
             itemsProcessed++;
-            if (item.category.personal()) {
+            if (item.category.personal() || item.category == MigrationItem.Category.PACK_ORDER) {
                 notifyProgress(progress, L10n.tr("gtnhclienttweaks.migration.progress.importItem", item.category.tag()));
                 for (String path : item.files) {
                     if (!processed.add(path)) continue;
                     Path file = targetRoot.resolve(path);
                     byte[] before = Files.isRegularFile(file) ? Files.readAllBytes(file) : null;
-                    byte[] after = PersonalSettings.merge(path, src.readFile(path), before, chosen, warnings);
+                    byte[] after = PersonalSettings.merge(path, src.readFile(path), before, chosen, availablePacks, warnings);
                     if (after != null && !java.util.Arrays.equals(before, after)) {
                         backup.write(file, after);
                         settingsFiles++;
@@ -537,7 +574,9 @@ public final class MigrationEngine {
                     item.world.verify(src);
                     relFiles.addAll(item.world.payload());
                 } else relFiles.addAll(item.files);
-                if (item.category.personal()) personal.addAll(item.files);
+                if (item.category.personal() || item.category == MigrationItem.Category.PACK_ORDER) {
+                    personal.addAll(item.files);
+                }
             }
 
             Map<String, Object> manifest = new LinkedHashMap<>();

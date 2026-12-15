@@ -15,6 +15,48 @@ final class ExtraFiles {
         add(src, items, Category.SHADERS, "shaderpacks");
     }
 
+    static Set<String> listPackNames(Path gameDir) {
+        if (gameDir == null) return Collections.emptySet();
+        Path dir = gameDir.resolve("resourcepacks");
+        if (!Files.isDirectory(dir)) return Collections.emptySet();
+        Set<String> names = new HashSet<>();
+        try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir)) {
+            for (Path child : ds) {
+                if (Files.isDirectory(child)) {
+                    try (DirectoryStream<Path> sub = Files.newDirectoryStream(child)) {
+                        if (!sub.iterator().hasNext()) continue;
+                    }
+                } else if (!Files.isRegularFile(child)) {
+                    continue;
+                }
+                String name = child.getFileName().toString();
+                if (PersonalSettings.isValidPackName(name)) names.add(name);
+            }
+        } catch (IOException ignored) { }
+        return names;
+    }
+
+    static void scanPackOrder(DataSource src, List<MigrationItem> items, Path targetGameDir) {
+        List<String> active = PersonalSettings.readResourcePacks(src);
+        if (active.isEmpty()) return;
+        Map<String, Integer> priority = new HashMap<>();
+        for (int i = 0; i < active.size(); i++) {
+            priority.put(active.get(i), active.size() - i);
+        }
+        for (MigrationItem it : items) {
+            if (it.category != Category.PACKS) continue;
+            Integer rank = priority.get(MigrationItem.packName(it.sourceKey));
+            if (rank != null) it.packOrder = rank;
+        }
+        MigrationItem order = MigrationItem.simple(Category.PACK_ORDER, PersonalSettings.OPTIONS,
+            L10n.tr("gtnhclienttweaks.migration.packOrder.detail", active.size()));
+        order.files.add(PersonalSettings.OPTIONS);
+        order.activePacks.addAll(active);
+        order.targetExistingPacks.addAll(listPackNames(targetGameDir));
+        order.targetActivePacks.addAll(PersonalSettings.readResourcePacks(targetGameDir));
+        items.add(order);
+    }
+
     private static void add(DataSource src, List<MigrationItem> items, Category type, String... dirs) {
         Map<String, MigrationItem> entries = new LinkedHashMap<>();
         for (String dir : dirs) {

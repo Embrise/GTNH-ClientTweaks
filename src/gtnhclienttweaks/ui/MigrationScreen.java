@@ -33,7 +33,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private Row hovered;
     private long hoverStart;
     private MigrationItem detail;
-    private boolean dragging, sourceClosed;
+    private boolean dragging, sourceClosed, packOrderManualOff;
     private static final int CARD_HEIGHT = 38;
     private static final int PICK_WIDTH = 72;
     private GuiButton up, down;
@@ -424,7 +424,13 @@ public final class MigrationScreen extends SingleClickScreen {
             : "gtnhclienttweaks.migration.policy.vpImport");
     }
 
-    private static String policy(MigrationItem it) {
+    private MigrationItem packOrderItem() {
+        for (MigrationItem it : items) if (it.category == Category.PACK_ORDER) return it;
+        return null;
+    }
+
+    private String policy(MigrationItem it) {
+        if (it.category == Category.PACK_ORDER) return MigrationEngine.previewPackOrder(it, items);
         if (it.importSummary != null) return it.importSummary;
         if (it.risk() != null) return it.risk();
         if (it.category == Category.NEI_GLOBAL) return L10n.tr("gtnhclienttweaks.migration.policy.neiGlobal");
@@ -438,7 +444,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 ? "gtnhclienttweaks.migration.nei.bookmarks"
                 : "gtnhclienttweaks.migration.nei.favorites");
         }
-        if (it.category.personal()) return it.category.tag();
+        if (it.category.personal() || it.category == Category.PACK_ORDER) return it.category.tag();
         return it.sourceKey;
     }
 
@@ -521,9 +527,14 @@ public final class MigrationScreen extends SingleClickScreen {
         if (branch("extras", L10n.tr("gtnhclienttweaks.migration.group.extras"),
                 L10n.tr("gtnhclienttweaks.migration.group.extrasDesc"), extras, 0, false)) {
             for (Category cat : Category.values()) if (cat.extra()) {
-                List<MigrationItem> list = records(extras, cat);
-                if (branch("extra:" + cat.name(), cat.tag(),
-                        L10n.tr("gtnhclienttweaks.migration.group.extrasFolder"), list, 1, false)) leaves(list, 2);
+                List<MigrationItem> list = new ArrayList<>();
+                if (cat == Category.PACKS) list.addAll(records(extras, Category.PACK_ORDER));
+                list.addAll(records(extras, cat));
+                MigrationItem order = cat == Category.PACKS ? packOrderItem() : null;
+                String folderDesc = order != null
+                    ? L10n.tr("gtnhclienttweaks.migration.group.packsDesc", order.activePacks.size())
+                    : L10n.tr("gtnhclienttweaks.migration.group.extrasFolder");
+                if (branch("extra:" + cat.name(), cat.tag(), folderDesc, list, 1, false)) leaves(list, 2);
             }
         }
         if (branch("warnings", L10n.tr("gtnhclienttweaks.migration.group.warnings"),
@@ -547,6 +558,7 @@ public final class MigrationScreen extends SingleClickScreen {
             refresh();
         };
         Runnable toggle = () -> {
+            if ("extras".equals(key) || "extra:PACKS".equals(key)) packOrderManualOff = false;
             for (MigrationItem it : list) it.choose(n < list.size());
             refresh();
         };
@@ -567,12 +579,18 @@ public final class MigrationScreen extends SingleClickScreen {
             if (risk && !it.category.personal() && it.category != Category.NEI_GLOBAL)
                 label = it.category.tag() + "  ·  " + label;
             String desc = risk ? it.risk() : !exporting() && it.importSummary != null ? it.importSummary : it.detailSummary;
+            if (it.category == Category.PACK_ORDER && !risk) {
+                desc = exporting() ? it.detailSummary : MigrationEngine.previewPackOrder(it, items);
+            }
             boolean file = it.category.extra() || it.category == Category.JM_MP
                 || it.category == Category.VP_CLIENT || it.category == Category.TC_NODES;
             if (it.category == Category.SERVERS_DAT) desc = it.sourceKey;
             if (file && !risk) {
                 desc = size(it.bytes) + (it.lastModified > 0 ? "  ·  " + formatRecentDate(it.lastModified) : "");
                 if (!it.category.extra()) desc += "  ·  " + it.detailSummary;
+                if (it.category == Category.PACKS && it.packOrder > 0) {
+                    desc = L10n.tr("gtnhclienttweaks.migration.pack.active", it.packOrder) + "  ·  " + desc;
+                }
             }
             int color = it.selected ? UiChrome.ACCENT_GREEN : risk ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY;
             Row row = new Row((it.selected ? "[✓] " : "[  ] ") + label, desc, color, () -> {
@@ -582,12 +600,36 @@ public final class MigrationScreen extends SingleClickScreen {
                     go(Page.WARNING);
                 } else {
                     it.choose(!it.selected);
+                    if (it.category == Category.PACK_ORDER) {
+                        packOrderManualOff = !it.selected;
+                    } else if (it.category == Category.PACKS && it.selected && it.packOrder > 0 && !packOrderManualOff) {
+                        MigrationItem order = packOrderItem();
+                        if (order != null) order.choose(true);
+                    }
                     refresh();
                 }
             }, "", null);
             row.depth = depth;
-            row.tooltip = it.sourceRelDir + "\n" + (it.category == Category.SERVERS_DAT ? it.sourceKey : it.detailSummary);
-            if (it.lastModified > 0) row.tooltip += "\n" + formatFullDate(it.lastModified) + "  ·  " + size(it.bytes);
+            if (it.category == Category.PACK_ORDER) {
+                StringBuilder tip = new StringBuilder(it.sourceRelDir).append("\n").append(desc);
+                int shown = 0;
+                for (int i = it.activePacks.size() - 1; i >= 0; i--) {
+                    if (shown == 8) {
+                        tip.append("\n...");
+                        break;
+                    }
+                    tip.append("\n#").append(it.activePacks.size() - i).append(" ").append(it.activePacks.get(i));
+                    shown++;
+                }
+                row.tooltip = tip.toString();
+            } else {
+                String tipSummary = it.category == Category.SERVERS_DAT ? it.sourceKey : it.detailSummary;
+                if (it.category == Category.PACKS && it.packOrder > 0) {
+                    tipSummary = L10n.tr("gtnhclienttweaks.migration.pack.active", it.packOrder) + "  ·  " + tipSummary;
+                }
+                row.tooltip = it.sourceRelDir + "\n" + tipSummary;
+                if (it.lastModified > 0) row.tooltip += "\n" + formatFullDate(it.lastModified) + "  ·  " + size(it.bytes);
+            }
             rows.add(row);
         }
     }
@@ -707,6 +749,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 list.removeIf(it -> it.empty);
                 return () -> {
                     expanded.clear();
+                    packOrderManualOff = false;
                     items = list;
                     source = actual;
                     sourceName = label;
@@ -822,14 +865,17 @@ public final class MigrationScreen extends SingleClickScreen {
             case 11: start(task); break;
             case 12: pickImportZip(); break;
             case 20:
+                packOrderManualOff = false;
                 for (MigrationItem it : items) it.choose(it.recommended());
                 refresh();
                 break;
             case 21:
+                packOrderManualOff = false;
                 for (MigrationItem it : items) it.choose(it.category.personal() || it.category == Category.NEI_GLOBAL);
                 refresh();
                 break;
             case 22:
+                packOrderManualOff = false;
                 for (MigrationItem it : items) it.choose(false);
                 refresh();
                 break;
@@ -1068,7 +1114,7 @@ public final class MigrationScreen extends SingleClickScreen {
             long bytes = 0;
             boolean options = false, servers = false;
             for (MigrationItem it : items) if (it.selected) {
-                if (it.category == Category.GAME || it.category == Category.KEYS) {
+                if (it.category == Category.GAME || it.category == Category.KEYS || it.category == Category.PACK_ORDER) {
                     if (options) continue;
                     options = true;
                 }

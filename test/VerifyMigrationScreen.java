@@ -345,4 +345,95 @@ public final class VerifyMigrationScreen {
             }
         }
     }
+
+    public static void checkPackOrder(List<MigrationItem> items) throws Exception {
+        String previousLang = I18n.getLanguage();
+        try {
+            for (String lang : new String[]{"en_US", "zh_CN"}) {
+                I18n.setLanguage(lang);
+                for (int width : new int[]{320, 732, 1280}) {
+                    MigrationScreen screen = new MigrationScreen(null);
+                    screen.field_146294_l = width;
+                    screen.field_146295_m = width == 320 ? 240 : width == 732 ? 386 : 720;
+                    field("instance").set(screen, "test");
+                    field("items").set(screen, items);
+                    for (Object page : field("page").getType().getEnumConstants()) {
+                        if ("SELECT".equals(page.toString())) field("page").set(screen, page);
+                    }
+                    for (Object task : field("task").getType().getEnumConstants()) {
+                        if ("INSTANCE".equals(task.toString())) field("task").set(screen, task);
+                    }
+                    screen.func_73866_w_();
+                    press(screen, 20);
+
+                    MigrationItem order = items.stream()
+                        .filter(i -> i.category == MigrationItem.Category.PACK_ORDER).findFirst().get();
+                    if (order.selected) throw new AssertionError("PACK_ORDER must not be selected by default");
+
+                    pick(screen, L10n.tr("gtnhclienttweaks.migration.group.extras"), 0, true);
+                    pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.packs"), 1, true);
+
+                    List<?> rows = (List<?>) field("rows").get(screen);
+                    Field nameF = rows.get(0).getClass().getDeclaredField("name");
+                    Field descF = rows.get(0).getClass().getDeclaredField("description");
+                    Field depthF = rows.get(0).getClass().getDeclaredField("depth");
+                    nameF.setAccessible(true);
+                    descF.setAccessible(true);
+                    depthF.setAccessible(true);
+
+                    int packsIdx = -1;
+                    for (int i = 0; i < rows.size(); i++) {
+                        if (depthF.getInt(rows.get(i)) == 1
+                                && nameF.get(rows.get(i)).toString().contains(L10n.tr("gtnhclienttweaks.migration.cat.packs"))) {
+                            packsIdx = i;
+                            break;
+                        }
+                    }
+                    if (packsIdx < 0 || packsIdx + 2 >= rows.size()) throw new AssertionError("Missing PACKS rows");
+                    if (!nameF.get(rows.get(packsIdx + 1)).toString().contains(L10n.tr("gtnhclienttweaks.migration.cat.packOrder"))) {
+                        throw new AssertionError("PACK_ORDER must appear first under PACKS");
+                    }
+                    if (!descF.get(rows.get(packsIdx + 2)).toString().contains(L10n.tr("gtnhclienttweaks.migration.pack.active", 2))) {
+                        throw new AssertionError("First existing active pack must show Active #2");
+                    }
+
+                    pick(screen, "hotbar-ui.zip", 2, false);
+                    if (!order.selected) throw new AssertionError("Selecting active pack must auto-enable PACK_ORDER");
+                    rows = (List<?>) field("rows").get(screen);
+                    if (!descF.get(rows.get(packsIdx + 1)).toString().contains("2/5")) {
+                        throw new AssertionError("PACK_ORDER preview did not update after selecting pack");
+                    }
+
+                    pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.packOrder"), 2, false);
+                    if (order.selected) throw new AssertionError("Unchecking PACK_ORDER");
+                    pick(screen, "demo", 2, false);
+                    if (order.selected) throw new AssertionError("Manual-off must prevent re-enabling PACK_ORDER");
+
+                    pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.packs"), 1, false);
+                    if (!order.selected || items.stream().anyMatch(i -> i.category == MigrationItem.Category.PACKS && !i.selected)) {
+                        throw new AssertionError("PACKS branch toggle must select all packs and PACK_ORDER");
+                    }
+
+                    press(screen, 3);
+                    if (!"REVIEW".equals(field("page").get(screen).toString())) {
+                        throw new AssertionError("Expected REVIEW page");
+                    }
+                    screen.field_146289_q.lines.clear();
+                    screen.func_73863_a(0, 0, 0);
+                    for (String lineText : screen.field_146289_q.lines.values()) {
+                        if (lineText.contains("gtnhclienttweaks.") || lineText.contains("Format error:")) {
+                            throw new AssertionError("Untranslated text on REVIEW: " + lineText);
+                        }
+                    }
+                    for (GuiButton b : screen.field_146292_n) {
+                        if (b.field_146126_j.contains("gtnhclienttweaks.") || b.field_146126_j.contains("Format error:")) {
+                            throw new AssertionError("Untranslated button on REVIEW: " + b.field_146126_j);
+                        }
+                    }
+                }
+            }
+        } finally {
+            I18n.setLanguage(previousLang);
+        }
+    }
 }

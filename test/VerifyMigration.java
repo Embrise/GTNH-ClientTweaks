@@ -59,6 +59,7 @@ public class VerifyMigration {
         testProtectedRestore();
         testRecoveryAndRetry();
         testRecommendations();
+        testResourcePackOrder();
         System.out.println("VerifyMigration: all tests passed");
     }
 
@@ -1228,6 +1229,183 @@ public class VerifyMigration {
                 check(get(current, "options.txt").equals(options) && get(current, "screenshots/b.png").equals("changed")
                     && !Files.exists(current.resolve("screenshots/c.png")), "undo additions");
                 check(!src.exists("saves/Home/level.dat"), "No world exports");
+            }
+        } finally { deleteTree(root); }
+    }
+
+    private static void testResourcePackOrder() throws Exception {
+        Path root = Files.createTempDirectory("test-pack-order");
+        try {
+            Path old = root.resolve("old/.minecraft");
+            Path target = root.resolve("new/.minecraft");
+            put(old, "options.txt", "mouseSensitivity:0.9\nkey_key.jump:-98\nlastServer:private\n"
+                + "resourcePacks:[\"builtin.zip\",\"hotbar-ui.zip\",\"demo\",\"极简 UI.zip\",\"../evil.zip\",\"missing.zip\"]\n");
+            put(old, "resourcepacks/hotbar-ui.zip", "hotbar");
+            put(old, "resourcepacks/demo/pack.mcmeta", "{}");
+            put(old, "resourcepacks/极简 UI.zip", "minimal");
+            put(old, "resourcepacks/unused.zip", "unused");
+
+            put(target, "options.txt", "mouseSensitivity:0.1\nkey_key.jump:1\nresourcePacks:[\"old.zip\"]\n");
+            put(target, "resourcepacks/builtin.zip", "builtin");
+            put(target, "resourcepacks/old.zip", "old");
+
+            // 1. Scan source & verify PACK_ORDER, packOrder ranks, sorting, and empty/missing cases.
+            try (DataSource src = DataSource.open(old)) {
+                List<MigrationItem> items = MigrationEngine.scanSource(src, target, "");
+                MigrationItem order = items.stream()
+                    .filter(i -> i.category == MigrationItem.Category.PACK_ORDER).findFirst().orElse(null);
+                check(order != null && !order.selected && !order.recommended(), "PACK_ORDER must exist and be opt-in");
+                check(Arrays.asList("builtin.zip", "hotbar-ui.zip", "demo", "极简 UI.zip", "missing.zip").equals(order.activePacks),
+                    "PACK_ORDER must strip invalid names and preserve order: " + order.activePacks);
+
+                List<MigrationItem> packs = new java.util.ArrayList<>();
+                for (MigrationItem it : items) if (it.category == MigrationItem.Category.PACKS) packs.add(it);
+                check(packs.size() == 4, "Expected 4 packs");
+                check(packs.get(0).sourceKey.equals("resourcepacks/极简 UI.zip") && packs.get(0).packOrder == 2, "Top active existing pack");
+                check(packs.get(1).sourceKey.equals("resourcepacks/demo") && packs.get(1).packOrder == 3, "Second active pack");
+                check(packs.get(2).sourceKey.equals("resourcepacks/hotbar-ui.zip") && packs.get(2).packOrder == 4, "Third active pack");
+                check(packs.get(3).sourceKey.equals("resourcepacks/unused.zip") && packs.get(3).packOrder == -1, "Unused pack last");
+
+                gtnhclienttweaks.ui.VerifyMigrationScreen.checkPackOrder(MigrationEngine.scanSource(src, target, ""));
+
+                // 2. Direct import (PACK_ORDER + hotbar-ui.zip + demo; builtin.zip already on target).
+                for (MigrationItem it : items) {
+                    it.choose(it.category == MigrationItem.Category.PACK_ORDER
+                        || it.sourceKey.equals("resourcepacks/hotbar-ui.zip")
+                        || it.sourceKey.equals("resourcepacks/demo"));
+                }
+                MigrationItem.Report report = MigrationEngine.executeImport(src, items, target, "", null);
+                String opts = get(target, "options.txt");
+                check(opts.contains("mouseSensitivity:0.1") && opts.contains("key_key.jump:1"),
+                    "Unselected settings must remain unchanged");
+                check(opts.contains("resourcePacks:[\"builtin.zip\",\"hotbar-ui.zip\",\"demo\"]"),
+                    "Target resourcePacks must override old.zip in source order: " + opts);
+                check(report.warnings.stream().anyMatch(w -> w.equals(
+                    L10n.tr("gtnhclienttweaks.migration.packOrder.warnPartial", 3, 2))),
+                    "Expected warnPartial for 2 missing packs");
+
+                // Re-import with spaces in target resourcePacks -> 0 files written.
+                put(target, "options.txt", opts.replace("[\"builtin.zip\",\"hotbar-ui.zip\",\"demo\"]",
+                    "[\"builtin.zip\", \"hotbar-ui.zip\", \"demo\"]"));
+                List<MigrationItem> repeated = MigrationEngine.scanSource(src, target, "");
+                for (MigrationItem it : repeated) it.choose(it.category == MigrationItem.Category.PACK_ORDER);
+                check(MigrationEngine.executeImport(src, repeated, target, "", null).filesWritten == 0,
+                    "Equivalent resourcePacks formatting must not rewrite options.txt");
+
+                // Restore backup -> options.txt restored and copied packs removed.
+                put(target, "options.txt", opts);
+                MigrationBackup.restore(target, report.backupDir);
+                check(get(target, "options.txt").contains("resourcePacks:[\"old.zip\"]"), "Backup restore options.txt");
+                check(!Files.exists(target.resolve("resourcepacks/hotbar-ui.zip"))
+                    && !Files.exists(target.resolve("resourcepacks/demo/pack.mcmeta")), "Backup restore removed copied packs");
+
+                // 3. Combined import: GAME + KEYS + PACK_ORDER + packs in one transaction.
+                List<MigrationItem> combined = MigrationEngine.scanSource(src, target, "");
+                for (MigrationItem it : combined) {
+                    it.choose(it.category == MigrationItem.Category.GAME
+                        || it.category == MigrationItem.Category.KEYS
+                        || it.category == MigrationItem.Category.PACK_ORDER
+                        || it.sourceKey.equals("resourcepacks/hotbar-ui.zip"));
+                }
+                MigrationItem.Report combReport = MigrationEngine.executeImport(src, combined, target, "", null);
+                String combOpts = get(target, "options.txt");
+                check(combOpts.contains("mouseSensitivity:0.9") && combOpts.contains("key_key.jump:-98")
+                    && combOpts.contains("resourcePacks:[\"builtin.zip\",\"hotbar-ui.zip\"]"),
+                    "Combined import must merge GAME, KEYS, and PACK_ORDER atomically: " + combOpts);
+                MigrationBackup.restore(target, combReport.backupDir);
+            }
+
+            // 1b. Empty or missing resourcePacks must not produce PACK_ORDER.
+            Path emptySrc = root.resolve("empty-src");
+            put(emptySrc, "options.txt", "mouseSensitivity:0.5\nresourcePacks:[]\n");
+            try (DataSource src = DataSource.open(emptySrc)) {
+                check(MigrationEngine.scanSource(src, target, "").stream()
+                    .noneMatch(i -> i.category == MigrationItem.Category.PACK_ORDER),
+                    "Empty resourcePacks must not produce PACK_ORDER");
+            }
+            Path noKeySrc = root.resolve("nokey-src");
+            put(noKeySrc, "options.txt", "mouseSensitivity:0.5\n");
+            try (DataSource src = DataSource.open(noKeySrc)) {
+                check(MigrationEngine.scanSource(src, target, "").stream()
+                    .noneMatch(i -> i.category == MigrationItem.Category.PACK_ORDER),
+                    "Missing resourcePacks must not produce PACK_ORDER");
+            }
+
+            // 4. Target without options.txt, and target with options.txt lacking resourcePacks:.
+            try (DataSource src = DataSource.open(old)) {
+                Path freshTarget = root.resolve("fresh");
+                List<MigrationItem> items = MigrationEngine.scanSource(src, freshTarget, "");
+                for (MigrationItem it : items) {
+                    it.choose(it.category == MigrationItem.Category.PACK_ORDER
+                        || it.sourceKey.equals("resourcepacks/hotbar-ui.zip"));
+                }
+                MigrationEngine.executeImport(src, items, freshTarget, "", null);
+                String freshOpts = get(freshTarget, "options.txt");
+                check(freshOpts.equals("resourcePacks:[\"hotbar-ui.zip\"]\n"),
+                    "Fresh target must only receive filtered available packs: " + freshOpts);
+
+                Path noLineTarget = root.resolve("noline");
+                put(noLineTarget, "options.txt", "mouseSensitivity:0.2\n");
+                items = MigrationEngine.scanSource(src, noLineTarget, "");
+                for (MigrationItem it : items) {
+                    it.choose(it.category == MigrationItem.Category.PACK_ORDER
+                        || it.sourceKey.equals("resourcepacks/demo"));
+                }
+                MigrationItem.Report noLineReport = MigrationEngine.executeImport(src, items, noLineTarget, "", null);
+                String noLineOpts = get(noLineTarget, "options.txt");
+                check(noLineOpts.equals("mouseSensitivity:0.2\nresourcePacks:[\"demo\"]\n"),
+                    "Missing resourcePacks line must append cleanly: " + noLineOpts);
+                check(noLineReport.warnings.stream().noneMatch(w -> w.contains("不存在") || w.contains("absent")),
+                    "Must not emit warnSkippedKeys for resourcePacks");
+
+                // 5. 0 active packs exist on target -> preserve existing resourcePacks and emit warnNone.
+                Path noneTarget = root.resolve("none-avail");
+                put(noneTarget, "options.txt", "resourcePacks:[\"keep-me.zip\"]\n");
+                items = MigrationEngine.scanSource(src, noneTarget, "");
+                for (MigrationItem it : items) it.choose(it.category == MigrationItem.Category.PACK_ORDER);
+                MigrationItem.Report noneReport = MigrationEngine.executeImport(src, items, noneTarget, "", null);
+                check(get(noneTarget, "options.txt").equals("resourcePacks:[\"keep-me.zip\"]\n"),
+                    "Target resourcePacks must be preserved when 0 source packs exist");
+                check(noneReport.warnings.contains(L10n.tr("gtnhclienttweaks.migration.packOrder.warnNone", 5)),
+                    "Expected warnNone");
+
+                // 6. ZIP export & import round-trip.
+                Path packZip = root.resolve("packs.zip");
+                items = MigrationEngine.scanSource(src, old, "");
+                for (MigrationItem it : items) {
+                    it.choose(it.category == MigrationItem.Category.PACK_ORDER
+                        || it.sourceKey.equals("resourcepacks/hotbar-ui.zip"));
+                }
+                MigrationEngine.executeExport(old, items, packZip, "packs", null);
+                try (DataSource zipSrc = DataSource.open(packZip)) {
+                    String zipOpts = new String(zipSrc.readFile("options.txt"), StandardCharsets.UTF_8);
+                    check(zipOpts.equals("resourcePacks:[\"builtin.zip\",\"hotbar-ui.zip\",\"demo\",\"极简 UI.zip\",\"missing.zip\"]\n"),
+                        "ZIP options.txt must only contain sanitized resourcePacks: " + zipOpts);
+                    check(!zipOpts.contains("private") && !zipOpts.contains("mouseSensitivity"),
+                        "ZIP leaked unselected options");
+
+                    Path zipTarget = root.resolve("zip-target");
+                    put(zipTarget, "options.txt", "resourcePacks:[\"old.zip\"]\n");
+                    put(zipTarget, "resourcepacks/builtin.zip", "builtin");
+                    List<MigrationItem> zipItems = MigrationEngine.scanSource(zipSrc, zipTarget, "");
+                    for (MigrationItem it : zipItems) {
+                        it.choose(it.category == MigrationItem.Category.PACK_ORDER
+                            || it.sourceKey.equals("resourcepacks/hotbar-ui.zip"));
+                    }
+                    MigrationEngine.executeImport(zipSrc, zipItems, zipTarget, "", null);
+                    check(get(zipTarget, "options.txt").equals("resourcePacks:[\"builtin.zip\",\"hotbar-ui.zip\"]\n"),
+                        "ZIP import must enable builtin + imported pack in source order");
+                }
+
+                // Export GAME only -> ZIP options.txt must NOT contain resourcePacks.
+                Path gameOnlyZip = root.resolve("game-only.zip");
+                items = MigrationEngine.scanSource(src, old, "");
+                for (MigrationItem it : items) it.choose(it.category == MigrationItem.Category.GAME);
+                MigrationEngine.executeExport(old, items, gameOnlyZip, "game", null);
+                try (DataSource zipSrc = DataSource.open(gameOnlyZip)) {
+                    String zipOpts = new String(zipSrc.readFile("options.txt"), StandardCharsets.UTF_8);
+                    check(!zipOpts.contains("resourcePacks"), "GAME-only export must not include resourcePacks");
+                }
             }
         } finally { deleteTree(root); }
     }

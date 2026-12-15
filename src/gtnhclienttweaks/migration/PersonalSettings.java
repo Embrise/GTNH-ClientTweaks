@@ -1,6 +1,7 @@
 package gtnhclienttweaks.migration;
 
 import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.migration.MigrationItem.Category;
 import gtnhclienttweaks.config.ConfigStore;
 import java.io.IOException;
@@ -14,6 +15,7 @@ import java.util.regex.Pattern;
 /** Native files, filtered on both sides. Never install an entire foreign config directory. */
 final class PersonalSettings {
     static final String OPTIONS = "options.txt";
+    static final String RESOURCE_PACKS = "resourcePacks";
     static final String TWEAKS = "config/GTNH-ClientTweaks.properties";
     static final String NEI = "config/NEI/client.cfg";
     static final String MAP = "journeymap/config/5.2/journeymap.";
@@ -86,8 +88,76 @@ final class PersonalSettings {
             : L10n.tr("gtnhclienttweaks.migration.personal.previewSkip", changed, same, skipped);
     }
 
+    static boolean isValidPackName(String name) {
+        return name != null && !name.isEmpty() && !name.equals(".") && !name.equals("..")
+            && name.indexOf('/') < 0 && name.indexOf('\\') < 0
+            && name.indexOf('\0') < 0 && name.indexOf('\r') < 0 && name.indexOf('\n') < 0;
+    }
+
+    static List<String> parseResourcePacks(String raw) {
+        if (raw == null) return null;
+        try {
+            List<Object> arr = MiniJson.asArray(MiniJson.parse(raw));
+            if (arr == null) return null;
+            Set<String> unique = new LinkedHashSet<>();
+            for (Object entry : arr) {
+                if (entry instanceof String) {
+                    String name = (String) entry;
+                    if (isValidPackName(name)) unique.add(name);
+                }
+            }
+            return new ArrayList<>(unique);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
+    }
+
+    static String formatResourcePacks(List<String> packs) {
+        return MiniJson.toJson(packs, false);
+    }
+
+    static List<String> readResourcePacks(byte[] data) {
+        if (data == null || data.length == 0) return Collections.emptyList();
+        String text = new String(data, StandardCharsets.UTF_8);
+        for (String raw : text.split("\n", -1)) {
+            String line = raw.endsWith("\r") ? raw.substring(0, raw.length() - 1) : raw;
+            String trimmed = line.trim();
+            if (trimmed.startsWith("#")) continue;
+            int sep = line.indexOf(':');
+            if (sep < 1) continue;
+            if (RESOURCE_PACKS.equals(line.substring(0, sep).trim())) {
+                List<String> parsed = parseResourcePacks(line.substring(sep + 1).trim());
+                return parsed != null ? parsed : Collections.emptyList();
+            }
+        }
+        return Collections.emptyList();
+    }
+
+    static List<String> readResourcePacks(DataSource src) {
+        if (src == null || !src.exists(OPTIONS)) return Collections.emptyList();
+        try {
+            return readResourcePacks(src.readFile(OPTIONS));
+        } catch (IOException e) {
+            return Collections.emptyList();
+        }
+    }
+
+    static List<String> readResourcePacks(Path gameDir) {
+        if (gameDir == null) return Collections.emptyList();
+        Path file = gameDir.resolve(OPTIONS);
+        if (!Files.isRegularFile(file)) return Collections.emptyList();
+        try {
+            return readResourcePacks(Files.readAllBytes(file));
+        } catch (IOException e) {
+            return Collections.emptyList();
+        }
+    }
+
     private static boolean allowed(String path, String key, String value, Set<Category> chosen) {
         if (OPTIONS.equals(path)) {
+            if (RESOURCE_PACKS.equals(key)) {
+                return chosen.contains(Category.PACK_ORDER) && parseResourcePacks(value) != null;
+            }
             if (key.startsWith("key_")) {
                 return chosen.contains(Category.KEYS) && value.matches("-?\\d{1,5}(:[A-Z_]+)*");
             }
@@ -163,6 +233,11 @@ final class PersonalSettings {
                 String next = replacements.get(key);
                 if (json && (next.startsWith("\"") != value.startsWith("\"")
                     || next.matches("true|false") != value.matches("true|false"))) continue;
+                if (OPTIONS.equals(path) && RESOURCE_PACKS.equals(key)) {
+                    List<String> nextPacks = parseResourcePacks(next);
+                    List<String> curPacks = parseResourcePacks(value);
+                    if (nextPacks != null && nextPacks.equals(curPacks)) continue;
+                }
                 if (!next.equals(value)) lines[i] = line.substring(0, from) + next + line.substring(to) + end;
             }
         }
@@ -171,6 +246,15 @@ final class PersonalSettings {
 
     static byte[] filter(String path, byte[] source, Set<Category> chosen) {
         Map<String,String> values = read(path, source, chosen);
+        if (OPTIONS.equals(path) && values.containsKey(RESOURCE_PACKS)) {
+            List<String> parsed = parseResourcePacks(values.get(RESOURCE_PACKS));
+            if (parsed == null || parsed.isEmpty()) values.remove(RESOURCE_PACKS);
+            else values.put(RESOURCE_PACKS, formatResourcePacks(parsed));
+        }
+        return formatEntries(path, values);
+    }
+
+    private static byte[] formatEntries(String path, Map<String,String> values) {
         List<String> out = new ArrayList<>();
         boolean json = MAP_FILES.contains(path);
         for (Map.Entry<String,String> entry : values.entrySet()) {
@@ -203,11 +287,32 @@ final class PersonalSettings {
         }
     }
 
-    static byte[] merge(String path, byte[] source, byte[] target, Set<Category> chosen, List<String> warnings) {
+    static byte[] merge(String path, byte[] source, byte[] target, Set<Category> chosen,
+                        Set<String> availablePacks, List<String> warnings) {
         Map<String,String> values = read(path, source, chosen);
         if (protectedConfig(path, target)) {
             warnings.add(L10n.tr("gtnhclienttweaks.migration.personal.warnNewer"));
             return target;
+        }
+        if (OPTIONS.equals(path) && chosen.contains(Category.PACK_ORDER)) {
+            values.remove(RESOURCE_PACKS);
+            List<String> srcPacks = readResourcePacks(source);
+            if (!srcPacks.isEmpty()) {
+                List<String> kept = new ArrayList<>();
+                int missing = 0;
+                for (String p : srcPacks) {
+                    if (availablePacks != null && availablePacks.contains(p)) kept.add(p);
+                    else missing++;
+                }
+                if (kept.isEmpty()) {
+                    warnings.add(L10n.tr("gtnhclienttweaks.migration.packOrder.warnNone", missing));
+                } else {
+                    values.put(RESOURCE_PACKS, formatResourcePacks(kept));
+                    if (missing > 0) {
+                        warnings.add(L10n.tr("gtnhclienttweaks.migration.packOrder.warnPartial", kept.size(), missing));
+                    }
+                }
+            }
         }
         if (values.isEmpty()) return target;
         if (target == null || target.length == 0) {
@@ -215,7 +320,7 @@ final class PersonalSettings {
                 warnings.add(L10n.tr("gtnhclienttweaks.migration.personal.warnNoFile", label(path), values.size()));
                 return target;
             }
-            return filter(path, source, chosen);
+            return formatEntries(path, values);
         }
         Map<String,String> existing = new LinkedHashMap<>();
         String result = process(path, target, chosen, existing, values);
@@ -223,8 +328,16 @@ final class PersonalSettings {
         if (TWEAKS.equals(path)) {
             if (!values.isEmpty() && !result.endsWith("\n")) result += "\n";
             for (Map.Entry<String,String> e : values.entrySet()) result += e.getKey()+"="+e.getValue()+"\n";
-        } else if (!values.isEmpty()) {
-            warnings.add(L10n.tr("gtnhclienttweaks.migration.personal.warnSkippedKeys", label(path), values.size()));
+        } else {
+            if (OPTIONS.equals(path) && values.containsKey(RESOURCE_PACKS)) {
+                String packLine = values.remove(RESOURCE_PACKS);
+                String nl = result.contains("\r\n") ? "\r\n" : "\n";
+                if (!result.isEmpty() && !result.endsWith("\n")) result += nl;
+                result += RESOURCE_PACKS + ":" + packLine + nl;
+            }
+            if (!values.isEmpty()) {
+                warnings.add(L10n.tr("gtnhclienttweaks.migration.personal.warnSkippedKeys", label(path), values.size()));
+            }
         }
         return result.getBytes(StandardCharsets.UTF_8);
     }
