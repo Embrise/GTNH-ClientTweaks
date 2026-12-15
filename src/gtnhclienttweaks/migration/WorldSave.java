@@ -118,7 +118,7 @@ final class WorldSave {
             Path dest = backup.newTree(copy.destination(dir));
             for (String file : files(dir)) {
                 if (progress != null && n % 32 == 0)
-                    progress.onProgress(L10n.tr("gtnhclienttweaks.migration.world.copy", folder, n + 1, total));
+                    progress.onProgress(L10n.tr("gtnhclienttweaks.migration.world.copy", folder, n + 1, total), n, total);
                 Path target = dest.resolve(file.substring(dir.length() + 1)).normalize();
                 if (!target.startsWith(dest)) throw DataSource.ZipDataSource.invalid();
                 Files.createDirectories(target.getParent());

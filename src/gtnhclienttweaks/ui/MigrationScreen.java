@@ -58,9 +58,15 @@ public final class MigrationScreen extends SingleClickScreen {
     private GuiTextField field, nameField, noteField;
     private boolean busy, editPath, destinationFromDialog, exportNameEdited;
     private int fieldX, fieldY, fieldW, nameFieldX, nameFieldW, noteFieldX, noteFieldW;
-    private volatile String progress = "";
-    private volatile Runnable completed;
     private String error = "";
+    private String inspectedKey = "";
+    private String busyTitle = "";
+    private boolean busyCancellable, busyImmediate;
+    private long busySinceMs;
+    private Job activeJob;
+    private GuiButton cancelBusyBtn;
+    private static final int BTN_CANCEL_BUSY = 99;
+    private static final long BUSY_OVERLAY_DELAY_MS = 120L;
 
     private static final class Row {
         final String name, description, action;
@@ -78,6 +84,7 @@ public final class MigrationScreen extends SingleClickScreen {
         int frameBorder = 0xff3e3e3e;
         UiChrome.DetailCard detailCard;
         boolean sideOnlyDetail;
+        String inspectKey = "";
 
         Row(String name, String description, int color,
                 Runnable click, String action, Runnable more) {
@@ -104,6 +111,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private void go(Page next) { go(next, 0); }
 
     private void go(Page next, int scroll) {
+        if (next != page) inspectedKey = "";
         page = next;
         offset = scroll;
         error = "";
@@ -190,6 +198,7 @@ public final class MigrationScreen extends SingleClickScreen {
         noteField = null;
         confirmBtn = null;
         loadBtn = null;
+        cancelBusyBtn = null;
         rows.clear();
 
         useSidePanel = field_146294_l >= 640
@@ -288,7 +297,9 @@ public final class MigrationScreen extends SingleClickScreen {
                     for (MigrationItem.DiscoveredSource s : sources) {
                         boolean newerMod = MigrationEngine.isNewerModVersion(s.modVersion, BuildVersion.VALUE);
                         String sizeText = s.fileSize > 0L ? size(s.fileSize) : "";
-                        Row r = new Row(s.displayName, sourceMetaLine(s), UiChrome.TEXT_PRIMARY, () -> scan(s.path), "", null);
+                        Row r = new Row(s.displayName, sourceMetaLine(s), UiChrome.TEXT_PRIMARY,
+                            () -> scan(s.path, s.displayName), "", null);
+                        r.inspectKey = s.path.toString();
                         r.framed = true;
                         r.frameBorder = newerMod ? 0xffb8862b : 0xff3e3e3e;
                         if (newerMod) {
@@ -323,7 +334,9 @@ public final class MigrationScreen extends SingleClickScreen {
                             line2 = UiChrome.ellipsis(field_146289_q, rest.toString(), pathW);
                         }
                         if (!line2.isEmpty()) anyTwoLine = true;
-                        Row r = new Row(instLabel, line1, UiChrome.TEXT_PRIMARY, () -> scan(s.path), "", null);
+                        final String scanLabel = instLabel;
+                        Row r = new Row(instLabel, line1, UiChrome.TEXT_PRIMARY, () -> scan(s.path, scanLabel), "", null);
+                        r.inspectKey = s.path.toString();
                         r.framed = true;
                         r.descColor = 0x8c8c8c;
                         r.detail = line2;
@@ -365,7 +378,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 for (int i = 0; i < labels.length; i++) {
                     int bx = left + i * (bw + gap);
                     int wBtn = (i == labels.length - 1) ? (right - bx) : bw;
-                    button(presetIds[i], bx, listY, wBtn, labels[i], true);
+                    button(presetIds[i], bx, listY, wBtn, labels[i], !busy);
                 }
                 listY += 24;
                 selectionRows();
@@ -385,7 +398,7 @@ public final class MigrationScreen extends SingleClickScreen {
                     L10n.tr("gtnhclienttweaks.migration.warning.tipDesc"), 0x999999);
                 pageCards.add(warnCard);
                 int warnFooterY = applyCompactCards(compactW);
-                button(0, left, warnFooterY, 76, L10n.tr("gtnhclienttweaks.migration.btn.cancel"), true);
+                button(0, left, warnFooterY, 76, L10n.tr("gtnhclienttweaks.migration.btn.cancel"), !busy);
                 confirmBtn = button(3, right - nextWidth, warnFooterY, nextWidth,
                     L10n.tr("gtnhclienttweaks.migration.btn.confirmPick"), !busy);
                 return;
@@ -558,6 +571,7 @@ public final class MigrationScreen extends SingleClickScreen {
                     Row r = new Row(cardTitle, backupCardDesc(info),
                         info.interrupted ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY,
                         () -> { backup = p; go(Page.RESTORE); }, "", null);
+                    r.inspectKey = p.toString();
                     r.framed = true;
                     r.frameBorder = info.interrupted ? 0xffb8862b : 0xff3e3e3e;
                     r.rightMeta = info.backupBytes > 0L ? opLabel + " | " + size(info.backupBytes) : opLabel;
@@ -568,7 +582,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 }
                 if (rows.isEmpty()) info(L10n.tr("gtnhclienttweaks.migration.backups.emptyTitle"),
                     L10n.tr("gtnhclienttweaks.migration.backups.emptyDesc"));
-                button(30, actionRight - 96, footerY, 96, L10n.tr("gtnhclienttweaks.migration.btn.openBackups"), true);
+                button(30, actionRight - 96, footerY, 96, L10n.tr("gtnhclienttweaks.migration.btn.openBackups"), !busy);
                 break;
 
             case RESTORE:
@@ -594,7 +608,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 pageCards.add(restoreDetailCard);
                 pageCards.add(noticeCard);
                 int restoreFooterY = applyCompactCards(compactW);
-                button(0, left, restoreFooterY, 76, backLabel, true);
+                button(0, left, restoreFooterY, 76, backLabel, !busy);
                 confirmBtn = button(3, right - nextWidth, restoreFooterY, nextWidth,
                     L10n.tr("gtnhclienttweaks.migration.btn.confirmRestore"), !busy);
                 return;
@@ -664,16 +678,27 @@ public final class MigrationScreen extends SingleClickScreen {
         detailTop = (page == Page.SELECT) ? panelTop + 46 : listY;
         detailBottom = listEnd;
         if (useSidePanel) {
-            for (Row r : rows) {
-                if (r.detailCard != null && !r.detailCard.isEmpty()) {
-                    inspectedRow = r;
-                    break;
+            if (!inspectedKey.isEmpty()) {
+                for (Row r : rows) {
+                    if (r.detailCard != null && !r.detailCard.isEmpty() && inspectedKey.equals(r.inspectKey)) {
+                        inspectedRow = r;
+                        break;
+                    }
+                }
+            }
+            if (inspectedRow == null) {
+                for (Row r : rows) {
+                    if (r.detailCard != null && !r.detailCard.isEmpty()) {
+                        inspectedRow = r;
+                        inspectedKey = r.inspectKey;
+                        break;
+                    }
                 }
             }
         }
         capacity = Math.max(1, (listEnd - listY) / rowH);
         offset = Math.min(Math.max(0, offset), Math.max(0, rows.size() - capacity));
-        button(0, left, footerY, 76, backLabel, true);
+        button(0, left, footerY, 76, backLabel, !busy);
         if (!next.isEmpty()) {
             boolean nextEnabled = !busy && (page != Page.SELECT || count(items) > 0);
             if (page == Page.REVIEW && exporting()) {
@@ -954,6 +979,7 @@ public final class MigrationScreen extends SingleClickScreen {
             Row row = new Row(label, desc, it.selected ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY,
                 () -> { it.choose(!it.selected); refresh(); }, "", null);
             row.depth = 1;
+            row.inspectKey = "world:" + it.sourceKey;
             UiChrome.DetailCard worldCard = new UiChrome.DetailCard(worldName(it),
                 it.selected ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY)
                 .add(L10n.tr("gtnhclienttweaks.migration.detail.label.status"),
@@ -995,6 +1021,7 @@ public final class MigrationScreen extends SingleClickScreen {
                     on ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY,
                     () -> { it.include(part, !on); refresh(); }, "", null);
                 child.depth = 2;
+                child.inspectKey = "comp:" + it.sourceKey + ":" + part.name();
                 child.detailCard = new UiChrome.DetailCard(companionName(part),
                     on ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY)
                     .add(L10n.tr("gtnhclienttweaks.migration.detail.label.status"),
@@ -1078,6 +1105,7 @@ public final class MigrationScreen extends SingleClickScreen {
             desc, color, risky ? expand : toggle,
             open ? "\u25bc" : "\u25c0", expand);
         row.depth = depth;
+        row.inspectKey = "branch:" + key;
         UiChrome.DetailCard branchCard = new UiChrome.DetailCard(label,
             risky ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY);
         if (risky) branchCard.accentBorder = 0xffb8862b;
@@ -1157,6 +1185,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 }
             }, "", null);
             row.depth = depth;
+            row.inspectKey = "leaf:" + it.category.name() + ":" + it.sourceKey + ":" + it.sourceRelDir;
             UiChrome.DetailCard card = new UiChrome.DetailCard(label, color);
             if (risk) {
                 card.accentBorder = 0xffb8862b;
@@ -1303,21 +1332,58 @@ public final class MigrationScreen extends SingleClickScreen {
         }
     }
 
-    private interface Work { Runnable run() throws Exception; }
+    private interface Work { Runnable run(MigrationItem.ProgressListener listener) throws Exception; }
+
+    private static final class Progress {
+        final String message;
+        final int current, total;
+
+        Progress(String message, int current, int total) {
+            this.message = message;
+            this.current = current;
+            this.total = total;
+        }
+    }
+
+    // Each worker publishes only to its own job. Cancelling detaches it immediately,
+    // even when an outstanding filesystem read takes a while to respond to interrupt().
+    private static final class Job implements MigrationItem.ProgressListener {
+        Thread thread;
+        volatile Progress progress;
+        volatile Runnable completed;
+        volatile boolean cancelled;
+
+        @Override public void onProgress(String message) { onProgress(message, -1, 0); }
+
+        @Override public void onProgress(String message, int current, int total) {
+            progress = new Progress(message, current, total);
+        }
+    }
 
     private void worker(String label, Work work) {
+        worker(label, label, false, true, work);
+    }
+
+    private void worker(String taskTitle, String initialProgress, boolean cancellable, boolean immediate, Work work) {
+        Job job = new Job();
+        job.onProgress(initialProgress);
+        activeJob = job;
         busy = true;
-        progress = label;
+        busyTitle = taskTitle;
+        busyCancellable = cancellable;
+        busyImmediate = immediate;
+        busySinceMs = System.currentTimeMillis();
         refresh();
-        Thread thread = new Thread(() -> {
+        job.thread = new Thread(() -> {
             try {
-                completed = work.run();
+                job.completed = work.run(job);
             } catch (Exception e) {
+                if (job.cancelled) return;
                 System.err.println("[GTNH-ClientTweaks] Migration: " + e);
                 String detailMsg = e.getMessage();
                 if (detailMsg == null || detailMsg.trim().isEmpty()) detailMsg = e.getClass().getSimpleName();
                 final String finalMsg = detailMsg;
-                completed = () -> {
+                job.completed = () -> {
                     refresh();
                     error = L10n.tr(page == Page.REVIEW && !exporting() || page == Page.RESTORE
                         ? "gtnhclienttweaks.migration.worker.interrupted"
@@ -1325,16 +1391,59 @@ public final class MigrationScreen extends SingleClickScreen {
                 };
             }
         }, "GTNH-Migration");
-        thread.setDaemon(true);
-        thread.start();
+        job.thread.setDaemon(true);
+        job.thread.start();
+    }
+
+    private void clearBusyState() {
+        activeJob = null;
+        busy = false;
+        busyTitle = "";
+        busyCancellable = false;
+        busyImmediate = false;
+    }
+
+    private void cancelBusy() {
+        if (!busy || !busyCancellable) return;
+        activeJob.cancelled = true;
+        activeJob.thread.interrupt();
+        clearBusyState();
+        refresh();
+    }
+
+    private boolean busyOverlayVisible() {
+        return busy && (busyImmediate || System.currentTimeMillis() - busySinceMs >= BUSY_OVERLAY_DELAY_MS);
+    }
+
+    private GuiButton cancelBusyButton() {
+        int[] bounds = UiChrome.busyCardBounds(field_146294_l, field_146295_m, true);
+        int bw = 76;
+        int bx = (bounds[0] + bounds[2]) / 2 - bw / 2;
+        int by = bounds[3] - 28;
+        if (cancelBusyBtn == null) {
+            cancelBusyBtn = new GuiButton(BTN_CANCEL_BUSY, bx, by, bw, 20, L10n.tr("gtnhclienttweaks.migration.btn.cancel"));
+        } else {
+            cancelBusyBtn.field_146128_h = bx;
+            cancelBusyBtn.field_146129_i = by;
+        }
+        cancelBusyBtn.field_146124_l = true;
+        return cancelBusyBtn;
+    }
+
+    private void drawBusyOverlay(int mx, int my) {
+        if (!busyOverlayVisible()) return;
+        boolean cancellable = busyCancellable;
+        Progress status = activeJob.progress;
+        UiChrome.drawBusyOverlay(field_146289_q, field_146294_l, field_146295_m, busyTitle, status.message,
+            status.current, status.total, System.currentTimeMillis(), cancellable);
+        if (cancellable) cancelBusyButton().func_146112_a(field_146297_k, mx, my);
     }
 
     public void func_73876_c() {
-        Runnable ui = completed;
-        if (ui != null) {
-            completed = null;
-            busy = false;
-            ui.run();
+        Runnable done = activeJob == null ? null : activeJob.completed;
+        if (done != null) {
+            clearBusyState();
+            done.run();
         }
     }
 
@@ -1364,35 +1473,59 @@ public final class MigrationScreen extends SingleClickScreen {
         Path game = gameDir();
         if (exporting()) { scan(game); return; }
         if (task == Task.RESTORE) {
-            worker(L10n.tr("gtnhclienttweaks.migration.worker.findingBackups"), () -> {
+            String findingBackups = L10n.tr("gtnhclienttweaks.migration.worker.findingBackups");
+            worker(findingBackups, findingBackups, true, false, listener -> {
                 List<Path> found = MigrationBackup.list(game);
                 Map<Path, MigrationBackup.BackupInfo> infoMap = new LinkedHashMap<>();
+                int idx = 0;
                 for (Path p : found) {
+                    if (Thread.currentThread().isInterrupted()) throw new MigrationEngine.CancelledException();
+                    idx++;
+                    listener.onProgress(findingBackups, idx, found.size());
                     infoMap.put(p, MigrationBackup.inspect(p));
                 }
                 return () -> { backups = found; backupInfos = infoMap; go(Page.BACKUPS); };
             });
             return;
         }
-        worker(L10n.tr("gtnhclienttweaks.migration.worker.findingSources"), () -> {
-            List<MigrationItem.DiscoveredSource> found = MigrationEngine.discoverSources(game);
+        final boolean wantZips = task == Task.ZIP;
+        String findTitle = L10n.tr(wantZips
+            ? "gtnhclienttweaks.migration.worker.findingZips"
+            : "gtnhclienttweaks.migration.worker.findingInstances");
+        worker(findTitle, findTitle, true, false, listener -> {
+            List<MigrationItem.DiscoveredSource> found =
+                MigrationEngine.discoverSources(game, !wantZips, wantZips, listener);
             return () -> {
                 sources.clear();
-                for (MigrationItem.DiscoveredSource s : found) if (s.isZip == (task == Task.ZIP)) sources.add(s);
+                for (MigrationItem.DiscoveredSource s : found) if (s.isZip == wantZips) sources.add(s);
                 go(Page.SOURCE);
             };
         });
     }
 
     private void scan(Path path) {
+        scan(path, "");
+    }
+
+    private void scan(Path path, String targetLabel) {
         Path game = gameDir();
         String uuid = playerUuid();
-        worker(L10n.tr("gtnhclienttweaks.migration.worker.scanning"), () -> {
+        final Task scanTask = task;
+        String scanTitle;
+        if (exporting()) {
+            scanTitle = L10n.tr("gtnhclienttweaks.migration.worker.scanningCurrent");
+        } else {
+            String label = targetLabel == null || targetLabel.isEmpty()
+                ? (path.getFileName() != null ? path.getFileName().toString() : path.toString())
+                : targetLabel;
+            scanTitle = L10n.tr("gtnhclienttweaks.migration.worker.scanningTarget", label);
+        }
+        worker(scanTitle, L10n.tr("gtnhclienttweaks.migration.worker.scanning"), true, false, listener -> {
             Path actual = DataSource.resolveSourcePath(path);
             if (!Files.exists(actual)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.err.notFound"));
-            if (!exporting() && Files.isSameFile(game, actual)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.err.sameDir"));
-            if (task == Task.ZIP && !Files.isRegularFile(actual)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.err.notZip"));
-            if (task == Task.INSTANCE && !Files.isDirectory(actual)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.err.notDir"));
+            if (scanTask != Task.EXPORT && Files.isSameFile(game, actual)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.err.sameDir"));
+            if (scanTask == Task.ZIP && !Files.isRegularFile(actual)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.err.notZip"));
+            if (scanTask == Task.INSTANCE && !Files.isDirectory(actual)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.err.notDir"));
             try (DataSource src = DataSource.open(actual)) {
                 String label = src.displayName();
                 String noteText = src.sourceNote();
@@ -1402,8 +1535,8 @@ public final class MigrationScreen extends SingleClickScreen {
                     : MigrationEngine.formatPackOrigin(MigrationEngine.detectModpackVersion(actual, null), label);
                 String exportedAtText = src.exportedAt();
                 String fileNameText = actual.getFileName() != null ? actual.getFileName().toString() : "";
-                long fileBytes = task == Task.ZIP && Files.isRegularFile(actual) ? Files.size(actual) : 0L;
-                List<MigrationItem> list = MigrationEngine.scanSource(src, game, uuid);
+                long fileBytes = scanTask == Task.ZIP && Files.isRegularFile(actual) ? Files.size(actual) : 0L;
+                List<MigrationItem> list = MigrationEngine.scanSource(src, game, uuid, listener);
                 list.removeIf(it -> it.empty);
                 return () -> {
                     expanded.clear();
@@ -1448,8 +1581,9 @@ public final class MigrationScreen extends SingleClickScreen {
         Path game = gameDir();
         String uuid = playerUuid();
         if (page == Page.RESTORE) {
-            worker(L10n.tr("gtnhclienttweaks.migration.worker.restoring"), () -> {
-                String summary = MigrationBackup.restore(game, backup);
+            String restoring = L10n.tr("gtnhclienttweaks.migration.worker.restoring");
+            worker(restoring, restoring, false, true, listener -> {
+                String summary = MigrationBackup.restore(game, backup, listener);
                 return () -> {
                     result = L10n.tr("gtnhclienttweaks.migration.done.restoredTitle");
                     resultDir = backup;
@@ -1488,16 +1622,17 @@ public final class MigrationScreen extends SingleClickScreen {
         }
         final String packVer = exporting() ? MigrationEngine.detectModpackVersion(game, currentWindowTitle()) : "";
         final String noteText = exporting() ? MigrationEngine.normalizeNote(exportNote) : "";
-        worker(L10n.tr(exporting()
+        String runTitle = L10n.tr(exporting()
             ? "gtnhclienttweaks.migration.worker.exporting"
-            : "gtnhclienttweaks.migration.worker.importing"), () -> {
+            : "gtnhclienttweaks.migration.worker.importing");
+        worker(runTitle, runTitle, false, true, listener -> {
             MigrationItem.Report report;
             if (exporting()) {
                 report = MigrationEngine.executeExport(game, items, destination, instance, packVer, noteText,
-                    destinationFromDialog, s -> progress = s);
+                    destinationFromDialog, listener);
             } else {
                 try (DataSource src = DataSource.open(source)) {
-                    report = MigrationEngine.executeImport(src, items, game, uuid, s -> progress = s);
+                    report = MigrationEngine.executeImport(src, items, game, uuid, listener);
                 }
             }
             return () -> {
@@ -1676,7 +1811,16 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     protected void func_73864_a(int x, int y, int button) {
-        if (busy) return;
+        if (busy) {
+            if (button == 0 && busyCancellable && busyOverlayVisible()) {
+                GuiButton cancel = cancelBusyButton();
+                if (x >= cancel.field_146128_h && x < cancel.field_146128_h + cancel.field_146120_f
+                        && y >= cancel.field_146129_i && y < cancel.field_146129_i + cancel.field_146121_g) {
+                    cancelBusy();
+                }
+            }
+            return;
+        }
         if (button == 0 && rows.size() > capacity && track() > 8
                 && x >= right + 2 && x <= right + 12
                 && y >= listY && y < listY + track()) {
@@ -1699,6 +1843,10 @@ public final class MigrationScreen extends SingleClickScreen {
                 Row r = rows.get(index);
                 if (r.framed && y >= listY + (index - offset) * rowH + rowH - 5) return;
                 if (x < rowLeft(r)) return;
+                if (r.detailCard != null && !r.detailCard.isEmpty()) {
+                    inspectedRow = r;
+                    inspectedKey = r.inspectKey;
+                }
                 if (r.more != null && x >= rowLeft(r) + 12 + field_146289_q.func_78256_a("[✓] ")) r.more.run();
                 else if (r.click != null) r.click.run();
                 return;
@@ -1708,7 +1856,10 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     protected void func_73869_a(char key, int code) {
-        if (busy) return;
+        if (busy) {
+            if (code == 1 && busyCancellable) cancelBusy();
+            return;
+        }
         if (code == 1) { back(); return; }
         if (code == 15 && nameField != null && noteField != null
                 && (nameField.func_146206_l() || noteField.func_146206_l())) {
@@ -1843,12 +1994,13 @@ public final class MigrationScreen extends SingleClickScreen {
             homeLine(L10n.tr("gtnhclienttweaks.migration.home.fromOldHint"), y + 24);
             homeLine(L10n.tr("gtnhclienttweaks.migration.home.zipHint"), y + 70);
             homeLine(L10n.tr("gtnhclienttweaks.migration.home.restoreHint"), y + 112);
-            String note = busy ? progress : error;
+            String note = busyOverlayVisible() ? "" : busy ? activeJob.progress.message : error;
             if (!note.isEmpty()) {
                 UiChrome.centered(field_146289_q, note, field_146294_l / 2, y + 158, field_146294_l - 12,
                     error.isEmpty() ? UiChrome.TEXT_SUB : UiChrome.ACCENT_RED);
             }
             super.func_73863_a(mx, my, dt);
+            drawBusyOverlay(mx, my);
             return;
         }
         UiChrome.drawHeader(field_146289_q, panelLeft, panelTop, panelRight, title, hint);
@@ -1859,13 +2011,14 @@ public final class MigrationScreen extends SingleClickScreen {
                     left, cy, right, cy + pageCardHeights[i]);
                 cy += pageCardHeights[i] + 8;
             }
-            String compactStatus = busy ? progress : error;
+            String compactStatus = busyOverlayVisible() ? "" : busy ? activeJob.progress.message : error;
             if (!compactStatus.isEmpty()) {
                 UiChrome.centered(field_146289_q, compactStatus, field_146294_l / 2,
                     Math.min(field_146295_m - 10, panelBottom + 4), Math.max(120, right - left),
                     error.isEmpty() ? UiChrome.ACCENT_GOLD : UiChrome.ACCENT_RED);
             }
             super.func_73863_a(mx, my, dt);
+            drawBusyOverlay(mx, my);
             return;
         }
 
@@ -1931,6 +2084,7 @@ public final class MigrationScreen extends SingleClickScreen {
         }
         if (hoveredRow != null && hoveredRow.detailCard != null && !hoveredRow.detailCard.isEmpty()) {
             inspectedRow = hoveredRow;
+            inspectedKey = hoveredRow.inspectKey;
         }
         for (int i = 0; i < capacity && i + offset < rows.size(); i++) {
             int idx = i + offset;
@@ -2085,7 +2239,7 @@ public final class MigrationScreen extends SingleClickScreen {
         boolean showNameErr = !busy && error.isEmpty() && page == Page.REVIEW && exporting() && !editPath
             && destination != null && !exportNameError.isEmpty();
         boolean onlyRange = !busy && error.isEmpty() && !showNameErr && !range.isEmpty() && status.equals(range);
-        if (busy) status = progress;
+        if (busy) status = busyOverlayVisible() ? "" : activeJob.progress.message;
         else if (!error.isEmpty()) status = error;
         else if (showNameErr) status = exportNameError;
 
@@ -2094,9 +2248,10 @@ public final class MigrationScreen extends SingleClickScreen {
         int statusRight = useSidePanel ? detailRight : right;
         UiChrome.drawTrimmed(field_146289_q, status, left, panelBottom - 49, statusRight - left, statusColor);
         super.func_73863_a(mx, my, dt);
-        if (!useSidePanel) {
+        if (!useSidePanel && !busy) {
             renderNarrowTooltip(hoveredRow, mx, my);
         }
+        drawBusyOverlay(mx, my);
     }
 
     private void pickExportDestination() {
@@ -2104,7 +2259,7 @@ public final class MigrationScreen extends SingleClickScreen {
             ? MigrationEngine.normalizeExportFileName(exportName)
             : MigrationEngine.defaultExportFileName(gameDir());
         Path initialDir = destination != null ? destination.getParent() : null;
-        worker(L10n.tr("gtnhclienttweaks.migration.worker.pickingSave"), () -> {
+        worker(L10n.tr("gtnhclienttweaks.migration.worker.pickingSave"), listener -> {
             try {
                 Path chosen = DesktopActions.chooseSaveZip(suggested, initialDir);
                 return () -> {
@@ -2134,7 +2289,7 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private void pickImportZip() {
-        worker(L10n.tr("gtnhclienttweaks.migration.worker.pickingOpen"), () -> {
+        worker(L10n.tr("gtnhclienttweaks.migration.worker.pickingOpen"), listener -> {
             try {
                 Path chosen = DesktopActions.chooseOpenZip(null);
                 return () -> {
@@ -2155,7 +2310,7 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private void pickOldClientDir() {
-        worker(L10n.tr("gtnhclienttweaks.migration.worker.pickingDir"), () -> {
+        worker(L10n.tr("gtnhclienttweaks.migration.worker.pickingDir"), listener -> {
             try {
                 Path chosen = DesktopActions.chooseDirectory(null);
                 return () -> {

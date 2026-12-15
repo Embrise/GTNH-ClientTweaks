@@ -84,7 +84,7 @@ final class ExtraFiles {
             if (Files.exists(dest)) { skipped++; continue; }
             if (progress != null && (count + skipped) % 32 == 0)
                 progress.onProgress(L10n.tr("gtnhclienttweaks.migration.progress.copyExtra",
-                    category.tag(), count + skipped + 1, files.size()));
+                    category.tag(), count + skipped + 1, files.size()), count + skipped, files.size());
             try (InputStream in = src.stream(path)) { backup.write(dest, in); }
             count++;
         }

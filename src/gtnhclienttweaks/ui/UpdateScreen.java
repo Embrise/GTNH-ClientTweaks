@@ -122,12 +122,14 @@ public final class UpdateScreen extends SingleClickScreen {
         boolean hasActionRow = hasDownloadBtn || showPreviewEntry;
         boolean hasDetailSlot = !detailText.isEmpty();
         boolean downloading = confirmation == null && shown == State.DOWNLOADING;
+        boolean checking = confirmation == null && shown == State.CHECKING;
 
         int cursor = hasHeader2 ? 42 : 30;
         int statusOffset = cursor;
         cursor += hasStatus ? 15 : 4;
         int progressOffset = cursor + 2;
         if (downloading) cursor += 25;
+        else if (checking) cursor += 12;
         int notesHeaderOffset = cursor;
         int baseAfterNotes = (hasDetailSlot ? 13 : 0) + (hasActionRow ? 26 : 4) + 20;
 
@@ -426,16 +428,17 @@ public final class UpdateScreen extends SingleClickScreen {
 
         if (confirmation == null && shown == State.DOWNLOADING) {
             long dl = UpdateManager.getDownloadedBytes(), total = UpdateManager.getTotalBytes();
-            func_73734_a(center - 150, progressY, center + 150, progressY + 5, 0xff404040);
-            if (total > 0) {
-                int fill = (int) Math.min(300, 300.0 * dl / total);
-                func_73734_a(center - 150, progressY, center - 150 + fill, progressY + 5, 0xff80ff20);
-            }
+            int cur = total > 0 ? (int) Math.min(1000L, 1000L * dl / total) : -1;
+            UiChrome.drawProgressBar(center - 150, progressY, center + 150, progressY + 6,
+                cur, total > 0 ? 1000 : 0, System.currentTimeMillis());
             String progressText = total > 0
                 ? String.format(Locale.ROOT, "%d%% (%.1f / %.1f KB)",
                     (int) Math.min(100L, 100L * dl / total), dl / 1024.0, total / 1024.0)
                 : String.format(Locale.ROOT, "%.1f KB", dl / 1024.0);
             UiChrome.centered(field_146289_q, progressText, center, progressY + 10, field_146294_l - 12, UiChrome.TEXT_SUB);
+        } else if (confirmation == null && shown == State.CHECKING) {
+            UiChrome.drawProgressBar(center - 150, progressY, center + 150, progressY + 6,
+                -1, 0, System.currentTimeMillis());
         }
 
         if (capacity > 0) {

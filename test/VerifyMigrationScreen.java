@@ -676,6 +676,32 @@ public final class VerifyMigrationScreen {
         }
     }
 
+    private static void checkSourceBusy(MigrationScreen screen, int index, boolean escape) throws Exception {
+        // A scan can finish on the worker, but only the next UI tick can consume its result.
+        // This lets us test cancellation deterministically without sleeping or using real game data.
+        click(screen, index, false);
+        if (!field("busy").getBoolean(screen) || screen.field_146292_n.stream().anyMatch(b -> b.field_146124_l))
+            throw new AssertionError("Scanning must disable the background controls");
+        field("busySinceMs").setLong(screen, 0L);
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(field("left").getInt(screen) + 6, field("listY").getInt(screen) + 6, 0);
+        GuiButton cancel = (GuiButton) field("cancelBusyBtn").get(screen);
+        if (cancel == null || cancel.drawCount == 0 || !cancel.field_146124_l)
+            throw new AssertionError("Cancellable scan must draw a working Cancel button");
+        if (field("useSidePanel").getBoolean(screen)
+                && field("inspectedRow").get(screen) != ((List<?>) field("rows").get(screen)).get(index))
+            throw new AssertionError("Scan preview jumped away from the clicked source");
+        if (escape) screen.func_73869_a((char) 0, 1);
+        else screen.func_73864_a(cancel.field_146128_h + 4, cancel.field_146129_i + 4, 0);
+        screen.func_73876_c();
+        if (field("busy").getBoolean(screen) || !"SOURCE".equals(field("page").get(screen).toString())
+                || !field("error").get(screen).toString().isEmpty())
+            throw new AssertionError("Cancelled scan must leave the source page usable");
+        if (field("useSidePanel").getBoolean(screen)
+                && field("inspectedRow").get(screen) != ((List<?>) field("rows").get(screen)).get(index))
+            throw new AssertionError("Cancelled scan lost the inspected source");
+    }
+
     @SuppressWarnings("unchecked")
     private static void checkSourceCardsAndImportNote(MigrationScreen screen) throws Exception {
         for (Object t : field("task").getType().getEnumConstants()) {
@@ -796,6 +822,8 @@ public final class VerifyMigrationScreen {
         }
 
         // Verify Task.INSTANCE also exposes Browse button and modpack version card.
+        checkSourceBusy(screen, 1, false);
+
         for (Object t : field("task").getType().getEnumConstants()) {
             if ("INSTANCE".equals(t.toString())) field("task").set(screen, t);
         }
@@ -825,6 +853,15 @@ public final class VerifyMigrationScreen {
                 || (screen.field_146294_l >= 732 && !instRendered.contains("GTNH290 (GTNH 2.9.0)"))
                 || !instFlat.contains("/opt/instances/GTNH290")) {
             throw new AssertionError("Old client card missing expected metadata: " + instRendered);
+        }
+
+        if (expectSide) {
+            sources.add(new MigrationItem.DiscoveredSource(Paths.get("/opt/instances/GTNH292/.minecraft"),
+                false, "GTNH292", "/opt/instances/GTNH292"));
+            sources.add(new MigrationItem.DiscoveredSource(Paths.get("/opt/instances/GTNH291/.minecraft"),
+                false, "GTNH291", "/opt/instances/GTNH291"));
+            screen.func_73866_w_();
+            checkSourceBusy(screen, 2, true);
         }
 
         for (Object t : field("task").getType().getEnumConstants()) {

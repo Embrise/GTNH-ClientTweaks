@@ -53,6 +53,10 @@ public final class MigrationItem {
 
     public interface ProgressListener {
         void onProgress(String message);
+
+        default void onProgress(String message, int current, int total) {
+            onProgress(message);
+        }
     }
 
     public static final class DiscoveredSource {

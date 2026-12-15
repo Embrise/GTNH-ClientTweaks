@@ -90,10 +90,14 @@ final class MigrationPolicy {
         }
         boolean unknownWorld = it.category == Category.JM_MP && it.worldId == null
             && Files.isDirectory(target.resolve(it.sourceRelDir));
+        byte[] bufA = new byte[8192];
+        byte[] bufB = new byte[8192];
         for (String path : it.files) {
+            if (Thread.currentThread().isInterrupted()) throw new MigrationEngine.CancelledException();
             Path file = target.resolve(path);
             if (!unknownWorld && (!Files.exists(file) || Files.size(file) == 0)) continue;
-            if (Files.isRegularFile(file) && Files.size(file) == src.size(path) && Arrays.equals(Files.readAllBytes(file), src.readFile(path))) continue;
+            if (Files.isRegularFile(file) && Files.size(file) == src.size(path)
+                    && streamsEqual(file, src, path, bufA, bufB)) continue;
             if (unknownWorld) return L10n.tr("gtnhclienttweaks.migration.risk.jmUnknownWorld");
             if (it.category == Category.NEI_GLOBAL)
                 return L10n.tr("gtnhclienttweaks.migration.risk.neiConflict");
@@ -102,5 +106,32 @@ final class MigrationPolicy {
             return L10n.tr("gtnhclienttweaks.migration.risk.jmConflict");
         }
         return null;
+    }
+
+    private static boolean streamsEqual(Path targetFile, DataSource src, String relPath, byte[] bufA, byte[] bufB)
+            throws IOException {
+        try (java.io.InputStream inA = Files.newInputStream(targetFile);
+             java.io.InputStream inB = src.stream(relPath)) {
+            while (true) {
+                if (Thread.currentThread().isInterrupted()) throw new MigrationEngine.CancelledException();
+                int lenA = readChunk(inA, bufA);
+                int lenB = readChunk(inB, bufB);
+                if (lenA != lenB) return false;
+                if (lenA == 0) return true;
+                for (int i = 0; i < lenA; i++) {
+                    if (bufA[i] != bufB[i]) return false;
+                }
+            }
+        }
+    }
+
+    private static int readChunk(java.io.InputStream in, byte[] buf) throws IOException {
+        int off = 0;
+        while (off < buf.length) {
+            int n = in.read(buf, off, buf.length - off);
+            if (n < 0) break;
+            off += n;
+        }
+        return off;
     }
 }

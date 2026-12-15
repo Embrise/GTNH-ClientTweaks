@@ -215,7 +215,7 @@ public final class MigrationBackup implements AutoCloseable {
         try {
             for (Change c : changes.values()) {
                 if (progress != null) progress.onProgress(L10n.tr("gtnhclienttweaks.migration.backup.applying",
-                    applied.size() + 1, changes.size()));
+                    applied.size() + 1, changes.size()), applied.size(), changes.size());
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
                 Path file = root.resolve(c.rel);
                 relative(file);
@@ -228,6 +228,9 @@ public final class MigrationBackup implements AutoCloseable {
                 }
                 applied.add(c);
             }
+            if (progress != null && !applied.isEmpty())
+                progress.onProgress(L10n.tr("gtnhclienttweaks.migration.backup.applying",
+                    applied.size(), changes.size()), applied.size(), changes.size());
             publishTrees();
             Files.createFile(dir.resolve("complete"));
         } catch (IOException | RuntimeException failure) {
@@ -502,13 +505,21 @@ public final class MigrationBackup implements AutoCloseable {
     }
 
     public static String restore(Path game, Path backup) throws IOException {
+        return restore(game, backup, null);
+    }
+
+    public static String restore(Path game, Path backup, MigrationItem.ProgressListener progress) throws IOException {
         if (!list(game).contains(backup)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.missing"));
         try (MigrationBackup undo = new MigrationBackup(game, "restore")) {
             undo.begin();
             if (!list(game).contains(backup)) throw invalid();
-            if (isLegacy(backup)) return restoreLegacy(game, backup, undo);
+            if (isLegacy(backup)) return restoreLegacy(game, backup, undo, progress);
             int restored = 0, removed = 0, kept = 0;
-            for (Change c : undo.readChanges(backup)) {
+            List<Change> original = undo.readChanges(backup);
+            for (Change c : original) {
+                int done = kept + restored + removed;
+                if (progress != null && done % 32 == 0)
+                    progress.onProgress(L10n.tr("gtnhclienttweaks.migration.worker.restoring"), done, original.size());
                 Path file = undo.root.resolve(c.rel);
                 if (!state(file).equals(c.after) || (c.rel.startsWith("saves")
                         && !c.rel.startsWith(Paths.get("saves/NEI/global")))) {
@@ -528,13 +539,14 @@ public final class MigrationBackup implements AutoCloseable {
                 if (!inverse.before.equals(c.after) || !inverse.after.equals(c.before)) throw invalid();
             }
             boolean recovery = interrupted(backup);
-            undo.commit(null);
+            undo.commit(progress);
             if (recovery) Files.createFile(backup.resolve("complete"));
             return L10n.tr("gtnhclienttweaks.migration.backup.restored", restored, removed, kept);
         }
     }
 
-    private static String restoreLegacy(Path game, Path backup, MigrationBackup undo) throws IOException {
+    private static String restoreLegacy(Path game, Path backup, MigrationBackup undo,
+            MigrationItem.ProgressListener progress) throws IOException {
         int restored = 0, removed = 0, kept = 0;
         Path journal = backup.resolve(JOURNAL);
         try (Stream<Path> files = Files.walk(backup)) {
@@ -569,7 +581,7 @@ public final class MigrationBackup implements AutoCloseable {
                 }
             }
         }
-        undo.commit(null);
+        undo.commit(progress);
         return L10n.tr("gtnhclienttweaks.migration.backup.restored", restored, removed, kept);
     }
 }

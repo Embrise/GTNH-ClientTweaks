@@ -10,4 +10,5 @@ public class Minecraft {
     public int screenChanges;
     public void func_147108_a(net.minecraft.client.gui.GuiScreen screen) { screenChanges++; }
     public boolean func_152349_b() { return false; }
+    public net.minecraft.util.Session func_110432_I() { return new net.minecraft.util.Session(); }
 }

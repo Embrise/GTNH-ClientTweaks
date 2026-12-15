@@ -43,26 +43,45 @@ public final class MigrationEngine {
         "(?i)(?:GT[_ -]*New[_ -]*Horizons|GTNH)[_ -]*v?(\\d+\\.\\d+(?:\\.\\d+)?(?:-[A-Za-z0-9.]+)?)");
     private static final Pattern WIN_RESERVED_NAME = Pattern.compile(
         "(?i)^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\\..*)?$");
+    public static final class CancelledException extends RuntimeException {}
+
     private MigrationEngine() {}
 
+    static void checkCancelled() {
+        if (Thread.currentThread().isInterrupted()) throw new CancelledException();
+    }
+
     public static List<MigrationItem.DiscoveredSource> discoverSources(Path currentGameDir) {
+        return discoverSources(currentGameDir, true, true, null);
+    }
+
+    public static List<MigrationItem.DiscoveredSource> discoverSources(
+        Path currentGameDir,
+        boolean includeInstances,
+        boolean includeZips,
+        MigrationItem.ProgressListener progress
+    ) {
         Path current = currentGameDir.toAbsolutePath().normalize();
         Path currentInstance = current.getParent();
         Path instancesRoot = currentInstance != null ? currentInstance.getParent() : null;
 
         List<MigrationItem.DiscoveredSource> result = new ArrayList<>();
         Set<Path> exportDirs = new LinkedHashSet<>();
-        exportDirs.addAll(ClientTweaksPaths.packageRoots(current));
+        if (includeZips) exportDirs.addAll(ClientTweaksPaths.packageRoots(current));
 
         if (instancesRoot != null && Files.isDirectory(instancesRoot)) {
+            if (includeInstances) {
+                notifyProgress(progress, L10n.tr("gtnhclienttweaks.migration.worker.findingInstances"));
+            }
             List<MigrationItem.DiscoveredSource> instances = new ArrayList<>();
             try (DirectoryStream<Path> ds = Files.newDirectoryStream(instancesRoot)) {
                 for (Path candidate : ds) {
+                    checkCancelled();
                     if (!Files.isDirectory(candidate) || isSamePathSafe(candidate, currentInstance)) continue;
                     Path mcDir = findInstanceMcDir(candidate);
                     if (mcDir == null) continue;
-                    exportDirs.addAll(ClientTweaksPaths.packageRoots(mcDir));
-                    if (!DataSource.hasMigratableMarker(mcDir)) continue;
+                    if (includeZips) exportDirs.addAll(ClientTweaksPaths.packageRoots(mcDir));
+                    if (!includeInstances || !DataSource.hasMigratableMarker(mcDir)) continue;
                     String instName = DataSource.readInstanceName(candidate, candidate.getFileName().toString());
                     String packVer = detectModpackVersion(mcDir, null);
                     instances.add(new MigrationItem.DiscoveredSource(
@@ -81,15 +100,20 @@ public final class MigrationEngine {
                 }
             } catch (IOException ignored) {
             }
-            Collections.sort(instances, (a, b) -> a.displayName.compareToIgnoreCase(b.displayName));
-            result.addAll(instances);
+            if (includeInstances) {
+                Collections.sort(instances, (a, b) -> a.displayName.compareToIgnoreCase(b.displayName));
+                result.addAll(instances);
+            }
         }
 
-        List<MigrationItem.DiscoveredSource> zips = new ArrayList<>();
-        Set<Path> seenZips = new HashSet<>();
-        for (Path exportDir : exportDirs) collectZips(exportDir, seenZips, zips);
-        Collections.sort(zips, (a, b) -> Long.compare(zipTimestamp(b), zipTimestamp(a)));
-        result.addAll(zips);
+        if (includeZips) {
+            notifyProgress(progress, L10n.tr("gtnhclienttweaks.migration.worker.findingZips"));
+            List<MigrationItem.DiscoveredSource> zips = new ArrayList<>();
+            Set<Path> seenZips = new HashSet<>();
+            for (Path exportDir : exportDirs) collectZips(exportDir, seenZips, zips);
+            Collections.sort(zips, (a, b) -> Long.compare(zipTimestamp(b), zipTimestamp(a)));
+            result.addAll(zips);
+        }
         return result;
     }
 
@@ -97,6 +121,7 @@ public final class MigrationEngine {
         if (dir == null || !Files.isDirectory(dir)) return;
         try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir)) {
             for (Path p : ds) {
+                checkCancelled();
                 if (!Files.isRegularFile(p)) continue;
                 String fn = p.getFileName().toString();
                 if (!fn.toLowerCase(Locale.ROOT).endsWith(".zip")) continue;
@@ -159,22 +184,38 @@ public final class MigrationEngine {
     }
 
     public static List<MigrationItem> scanSource(DataSource src, Path targetGameDir, String currentPlayerUuid) {
+        return scanSource(src, targetGameDir, currentPlayerUuid, null);
+    }
+
+    public static List<MigrationItem> scanSource(
+        DataSource src,
+        Path targetGameDir,
+        String currentPlayerUuid,
+        MigrationItem.ProgressListener progress
+    ) {
         List<MigrationItem> items = new ArrayList<>();
+        checkCancelled();
+        notifyProgress(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanWorlds"));
         Set<String> vpServerDirs = new HashSet<>(src.listChildren("visualprospecting/server"));
         Set<String> saveNames = new HashSet<>();
         for (String name : src.listChildren("saves")) {
+            checkCancelled();
             if (!name.equalsIgnoreCase("NEI") && src.exists("saves/" + name + "/level.dat")) {
                 saveNames.add(name);
                 WorldSave.scan(src, name, items, vpServerDirs);
             }
         }
 
+        checkCancelled();
+        notifyProgress(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanMp"));
         List<String> vpPlayers = src.listChildren("visualprospecting/client");
         for (String pUuid : vpPlayers) {
+            checkCancelled();
             if (!src.exists("visualprospecting/client/" + pUuid) || src.listChildren("visualprospecting/client/" + pUuid).isEmpty()) {
                 continue;
             }
             for (String worldDir : src.listChildren("visualprospecting/client/" + pUuid)) {
+                checkCancelled();
                 if (vpServerDirs.contains(worldDir) || matchesAnySave(worldDir, saveNames)) continue;
                 MigrationItem item = buildVpItem(
                     MigrationItem.Category.VP_CLIENT, src,
@@ -185,11 +226,13 @@ public final class MigrationEngine {
         }
 
         for (String folder : src.listChildren("journeymap/data/mp")) {
+            checkCancelled();
             MigrationItem item = buildJmItem(MigrationItem.Category.JM_MP, src, "journeymap/data/mp/" + folder, folder);
             if (item != null) items.add(item);
         }
 
         for (String folder : src.listChildren("TCNodeTracker")) {
+            checkCancelled();
             if (saveNames.contains(folder) || folder.equals("sp_world")) continue;
             String jsonRel = "TCNodeTracker/" + folder + "/nodes.json";
             if (!src.exists(jsonRel)) continue;
@@ -200,7 +243,10 @@ public final class MigrationEngine {
             items.add(tcItem);
         }
 
+        checkCancelled();
+        notifyProgress(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanSettings"));
         for (String name : new String[]{"bookmarks.ini", "favorites.ini"}) {
+            checkCancelled();
             String file = "saves/NEI/global/" + name;
             if (!src.exists(file)) continue;
             int count = countNonCommentLines(src, file);
@@ -214,19 +260,28 @@ public final class MigrationEngine {
         }
         MigrationPolicy.addServers(src, items);
         PersonalSettings.scan(src, items);
+        checkCancelled();
+        notifyProgress(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanExtras"));
         ExtraFiles.scan(src, items);
         ExtraFiles.scanPackOrder(src, items, targetGameDir);
+        checkCancelled();
+        notifyProgress(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanStats"));
         for (MigrationItem item : items) {
+            checkCancelled();
             if (item.category == MigrationItem.Category.TC_NODES) item.files.add(item.sourceRelDir + "/nodes.json");
             if (item.category.personal()) item.importSummary = PersonalSettings.preview(src, item, targetGameDir);
             for (String path : item.files) {
+                checkCancelled();
                 item.bytes += src.size(path);
                 long mtime = src.lastModified(path);
                 if (mtime > item.lastModified) item.lastModified = mtime;
             }
             if (item.world != null) item.lastModified = item.world.played;
         }
+        checkCancelled();
+        notifyProgress(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanConflicts"));
         MigrationPolicy.prepare(src, items, targetGameDir, currentPlayerUuid);
+        checkCancelled();
         Collections.sort(items, (a, b) -> {
             if (a.empty != b.empty) return a.empty ? 1 : -1;
             int catCmp = Integer.compare(a.category.ordinal(), b.category.ordinal());
@@ -446,7 +501,7 @@ public final class MigrationEngine {
                         String sub = f.substring(prefix.length());
                         if (idx == 1 || idx % 40 == 0 || idx == srcFiles.size()) {
                             notifyProgress(progress, L10n.tr("gtnhclienttweaks.migration.progress.migrateJm",
-                                item.category.tag(), idx, srcFiles.size()));
+                                item.category.tag(), idx, srcFiles.size()), idx - 1, srcFiles.size());
                         }
                         byte[] srcBytes = src.readFile(f);
                         if (sub.startsWith("waypoints/") && sub.endsWith(".json")) {
@@ -781,7 +836,8 @@ public final class MigrationEngine {
                 for (String rel : relFiles) {
                     count++;
                     if (count == 1 || count % 40 == 0 || count == relFiles.size()) {
-                        notifyProgress(progress, L10n.tr("gtnhclienttweaks.migration.progress.pack", count, relFiles.size()));
+                        notifyProgress(progress, L10n.tr("gtnhclienttweaks.migration.progress.pack", count, relFiles.size()),
+                            count - 1, relFiles.size());
                     }
                     ZipEntry entry = new ZipEntry(rel);
                     long modified = src.lastModified(rel);
@@ -797,6 +853,8 @@ public final class MigrationEngine {
                     zos.closeEntry();
                     hashes.put(rel, UpdateVersion.toHex(payload.getMessageDigest().digest()));
                 }
+                if (count > 0) notifyProgress(progress,
+                    L10n.tr("gtnhclienttweaks.migration.progress.pack", count, count), count, count);
                 byte[] metadata = (MiniJson.toJson(manifest, false) + "\n").getBytes(StandardCharsets.UTF_8);
                 if (metadata.length > DataSource.ZipDataSource.MAX_MANIFEST) throw DataSource.ZipDataSource.invalid();
                 zos.putNextEntry(new ZipEntry(MANIFEST_ENTRY));
@@ -871,5 +929,9 @@ public final class MigrationEngine {
 
     private static void notifyProgress(MigrationItem.ProgressListener progress, String message) {
         if (progress != null) progress.onProgress(message);
+    }
+
+    private static void notifyProgress(MigrationItem.ProgressListener progress, String message, int current, int total) {
+        if (progress != null) progress.onProgress(message, current, total);
     }
 }

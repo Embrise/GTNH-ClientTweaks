@@ -12,4 +12,6 @@ public class GuiButton {
         field_146120_f = width;
         field_146121_g = height;
     }
+    public int drawCount;
+    public void func_146112_a(net.minecraft.client.Minecraft mc, int mouseX, int mouseY) { drawCount++; }
 }

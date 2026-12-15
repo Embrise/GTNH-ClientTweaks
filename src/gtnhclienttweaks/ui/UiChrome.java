@@ -455,4 +455,87 @@ final class UiChrome {
             }
         }
     }
+
+    static void drawProgressBar(int left, int top, int right, int bottom, int current, int total, long nowMs) {
+        if (right - left < 8 || bottom - top < 4) return;
+        drawFrame(left, top, right, bottom, 0xff4a5562, 0xff222830);
+        int innerLeft = left + 1;
+        int innerTop = top + 1;
+        int innerRight = right - 1;
+        int innerBottom = bottom - 1;
+        int span = innerRight - innerLeft;
+        if (span <= 0 || innerBottom <= innerTop) return;
+
+        if (total > 0 && current >= 0) {
+            int clamped = Math.min(total, current);
+            int fillW = (int) ((long) span * clamped / total);
+            if (clamped > 0 && fillW < 2) fillW = Math.min(span, 2);
+            if (fillW > 0) {
+                int fillRight = innerLeft + fillW;
+                GuiScreen.func_73734_a(innerLeft, innerTop, fillRight, innerBottom, 0xff6fa8c8);
+                if (innerBottom - innerTop >= 2) {
+                    GuiScreen.func_73734_a(innerLeft, innerTop, fillRight, innerTop + 1, 0xff8bc4e4);
+                }
+            }
+            return;
+        }
+
+        int barW = Math.max(18, (int) (span * 0.28f));
+        if (barW >= span) barW = span;
+        int travel = span - barW;
+        long cycle = 1400L;
+        long phase = ((nowMs % cycle) + cycle) % cycle;
+        float norm = phase < cycle / 2 ? (phase / (float) (cycle / 2)) : ((cycle - phase) / (float) (cycle / 2));
+        float eased = norm * norm * (3.0f - 2.0f * norm);
+        int bx = innerLeft + Math.round(travel * eased);
+        int bx2 = Math.min(innerRight, bx + barW);
+        GuiScreen.func_73734_a(bx, innerTop, bx2, innerBottom, 0xff6fa8c8);
+        if (innerBottom - innerTop >= 2) {
+            GuiScreen.func_73734_a(bx, innerTop, bx2, innerTop + 1, 0xff8bc4e4);
+        }
+    }
+
+    static int[] busyCardBounds(int screenW, int screenH, boolean hasCancelButton) {
+        int w = Math.min(320, Math.max(180, screenW - 24));
+        int h = hasCancelButton ? 92 : 68;
+        int left = (screenW - w) / 2;
+        int top = Math.max(8, (screenH - h) / 2);
+        return new int[]{left, top, left + w, top + h};
+    }
+
+    static void drawBusyOverlay(
+        FontRenderer fr,
+        int screenW,
+        int screenH,
+        String title,
+        String message,
+        int current,
+        int total,
+        long nowMs,
+        boolean hasCancelButton
+    ) {
+        GuiScreen.func_73734_a(0, 0, screenW, screenH, 0x9c000000);
+        int[] bounds = busyCardBounds(screenW, screenH, hasCancelButton);
+        int left = bounds[0], top = bounds[1], right = bounds[2], bottom = bounds[3];
+        drawFrame(left, top, right, bottom, 0xff6fa8c8, 0xf214181e);
+
+        int centerX = (left + right) / 2;
+        int maxW = Math.max(40, (right - left) - 24);
+        String header = (title != null && !title.isEmpty()) ? title : message;
+        centered(fr, header, centerX, top + 12, maxW, TEXT_PRIMARY);
+
+        int barLeft = left + 16;
+        int barRight = right - 16;
+        int barTop = top + 28;
+        drawProgressBar(barLeft, barTop, barRight, barTop + 6, current, total, nowMs);
+
+        String shownMsg = message == null || message.equals(header) ? "" : message;
+        if (total > 0 && current >= 0 && !shownMsg.contains("%")) {
+            int pct = Math.min(100, (int) (100L * current / total));
+            shownMsg = shownMsg.isEmpty() ? pct + "%" : shownMsg + " (" + pct + "%)";
+        }
+        if (!shownMsg.isEmpty()) {
+            centered(fr, shownMsg, centerX, top + 43, maxW, TEXT_SUB);
+        }
+    }
 }

@@ -45,6 +45,7 @@ public interface DataSource extends Closeable {
     default void transfer(String path, java.io.OutputStream out, byte[] buffer,
             MigrationItem.ProgressListener progress) throws IOException {
         long expected = size(path), count = 0, next = 16L << 20;
+        int totalKb = (int) Math.max(1L, Math.min(Integer.MAX_VALUE, expected >> 10));
         try (InputStream in = stream(path)) {
             int n;
             while ((n = in.read(buffer)) != -1) {
@@ -52,8 +53,10 @@ public interface DataSource extends Closeable {
                 if ((count += n) > expected) throw ZipDataSource.invalid();
                 out.write(buffer, 0, n);
                 if (progress != null && count >= next) {
+                    int currentKb = (int) Math.min(totalKb, count >> 10);
                     progress.onProgress(L10n.tr("gtnhclienttweaks.migration.world.bytes",
-                        count >> 20, expected >> 20, path.substring(path.lastIndexOf('/') + 1)));
+                        count >> 20, expected >> 20, path.substring(path.lastIndexOf('/') + 1)),
+                        currentKb, totalKb);
                     next = count + (16L << 20);
                 }
             }
@@ -182,6 +185,7 @@ public interface DataSource extends Closeable {
             } else {
                 Enumeration<? extends ZipEntry> en = zip.entries();
                 while (en.hasMoreElements()) {
+                    MigrationEngine.checkCancelled();
                     ZipEntry ze = en.nextElement();
                     if (!ze.isDirectory() && !MigrationEngine.MANIFEST_ENTRY.equals(ze.getName())) {
                         fileCount++;
@@ -201,6 +205,7 @@ public interface DataSource extends Closeable {
         private final String name;
         private final String sub;
         private final String modpackVersion;
+        private final Map<String, long[]> statCache = new java.util.HashMap<>();
 
         public DirDataSource(Path mcDir, String displayName, String subtitle) {
             this.root = mcDir.toAbsolutePath().normalize();
@@ -216,9 +221,13 @@ public interface DataSource extends Closeable {
 
         public InputStream stream(String path) throws IOException { return Files.newInputStream(resolveSafe(path)); }
         public long size(String path) {
+            long[] cached = statCache.get(normalizeRel(path));
+            if (cached != null) return cached[0];
             try { return Files.size(resolveSafe(path)); } catch (IOException e) { return 0; }
         }
         public long lastModified(String path) {
+            long[] cached = statCache.get(normalizeRel(path));
+            if (cached != null) return cached[1];
             try { return Files.getLastModifiedTime(resolveSafe(path)).toMillis(); } catch (IOException e) { return 0L; }
         }
 
@@ -240,7 +249,10 @@ public interface DataSource extends Closeable {
             if (!Files.isDirectory(dir)) return Collections.emptyList();
             List<String> out = new ArrayList<>();
             try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir)) {
-                for (Path p : ds) out.add(p.getFileName().toString());
+                for (Path p : ds) {
+                    MigrationEngine.checkCancelled();
+                    out.add(p.getFileName().toString());
+                }
             } catch (IOException ignored) {
             }
             Collections.sort(out);
@@ -251,10 +263,31 @@ public interface DataSource extends Closeable {
             Path dir = resolveSafe(relDir);
             if (!Files.isDirectory(dir)) return Collections.emptyList();
             final List<String> out = new ArrayList<>();
-            try (java.util.stream.Stream<Path> paths = Files.walk(dir)) {
-                paths.forEach(p -> {
-                    if (Files.isRegularFile(p) && !Files.isSymbolicLink(p)) {
-                        out.add(root.relativize(p).toString().replace('\\', '/'));
+            try {
+                Files.walkFileTree(dir, new java.nio.file.SimpleFileVisitor<Path>() {
+                    @Override
+                    public java.nio.file.FileVisitResult preVisitDirectory(
+                            Path d, java.nio.file.attribute.BasicFileAttributes attrs) {
+                        MigrationEngine.checkCancelled();
+                        if (attrs.isSymbolicLink()) return java.nio.file.FileVisitResult.SKIP_SUBTREE;
+                        return java.nio.file.FileVisitResult.CONTINUE;
+                    }
+
+                    @Override
+                    public java.nio.file.FileVisitResult visitFile(
+                            Path p, java.nio.file.attribute.BasicFileAttributes attrs) {
+                        MigrationEngine.checkCancelled();
+                        if (attrs.isRegularFile() && !attrs.isSymbolicLink()) {
+                            String rel = root.relativize(p).toString().replace('\\', '/');
+                            out.add(rel);
+                            statCache.put(rel, new long[]{attrs.size(), attrs.lastModifiedTime().toMillis()});
+                        }
+                        return java.nio.file.FileVisitResult.CONTINUE;
+                    }
+
+                    @Override
+                    public java.nio.file.FileVisitResult visitFileFailed(Path file, IOException exc) {
+                        return java.nio.file.FileVisitResult.CONTINUE;
                     }
                 });
             } catch (IOException ignored) {
@@ -268,24 +301,44 @@ public interface DataSource extends Closeable {
         }
 
         @Override public List<String> completeTree(String dir) throws IOException {
-            Path base = root.toRealPath();
-            List<String> result = new ArrayList<>();
+            final Path base = root.toRealPath();
+            final List<String> result = new ArrayList<>();
             Path start = resolveSafe(dir);
             if (!Files.isDirectory(start)) throw ZipDataSource.invalid();
-            try (java.util.stream.Stream<Path> paths = Files.walk(start)) {
-                java.util.Iterator<Path> it = paths.iterator();
-                while (it.hasNext()) {
-                    Path p = it.next();
-                    Path rel = root.relativize(p);
-                    if (Files.isSymbolicLink(p) || !p.toRealPath().equals(base.resolve(rel)))
+            Files.walkFileTree(start, new java.nio.file.SimpleFileVisitor<Path>() {
+                @Override
+                public java.nio.file.FileVisitResult preVisitDirectory(
+                        Path d, java.nio.file.attribute.BasicFileAttributes attrs) throws IOException {
+                    if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
+                    Path rel = root.relativize(d);
+                    if (attrs.isSymbolicLink() || !d.toRealPath().equals(base.resolve(rel))) {
                         throw ZipDataSource.invalid();
-                    if (Files.isDirectory(p)) continue;
-                    String name = rel.toString().replace(java.io.File.separatorChar, '/');
-                    if (!Files.isRegularFile(p) || !validateZipPath(name).equals(name))
-                        throw ZipDataSource.invalid();
-                    result.add(name);
+                    }
+                    return java.nio.file.FileVisitResult.CONTINUE;
                 }
-            } catch (java.io.UncheckedIOException e) { throw e.getCause(); }
+
+                @Override
+                public java.nio.file.FileVisitResult visitFile(
+                        Path p, java.nio.file.attribute.BasicFileAttributes attrs) throws IOException {
+                    if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
+                    if (attrs.isSymbolicLink() || !attrs.isRegularFile()) {
+                        throw ZipDataSource.invalid();
+                    }
+                    String name = root.relativize(p).toString().replace(java.io.File.separatorChar, '/');
+                    if (!validateZipPath(name).equals(name)) {
+                        throw ZipDataSource.invalid();
+                    }
+                    result.add(name);
+                    // Refresh cached attributes so WorldSave.verify() always observes current disk metadata.
+                    statCache.put(name, new long[]{attrs.size(), attrs.lastModifiedTime().toMillis()});
+                    return java.nio.file.FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public java.nio.file.FileVisitResult visitFileFailed(Path file, IOException exc) throws IOException {
+                    throw exc;
+                }
+            });
             Collections.sort(result);
             return result;
         }
@@ -330,6 +383,7 @@ public interface DataSource extends Closeable {
             Set<String> files = new LinkedHashSet<>(), dirs = new LinkedHashSet<>();
             Enumeration<? extends ZipEntry> en = zip.entries();
             while (en.hasMoreElements()) {
+                MigrationEngine.checkCancelled();
                 ZipEntry e = en.nextElement();
                 String path = validateZipPath(e.getName());
                 String key = path.toLowerCase(Locale.ROOT);
@@ -397,12 +451,14 @@ public interface DataSource extends Closeable {
         // ZipFile does not guarantee CRC checks. Finish verification before the first target write.
         void verifyContents(MigrationItem.ProgressListener progress) throws IOException {
             int count = 0;
+            int total = Math.max(1, entries.size() - 1);
             byte[] buf = new byte[65536];
             java.security.MessageDigest sha = UpdateVersion.sha256Digest();
             for (Map.Entry<String, ZipEntry> entry : entries.entrySet()) {
                 if (entry.getKey().equals(MigrationEngine.MANIFEST_ENTRY)) continue;
                 if (progress != null && count % 64 == 0)
-                    progress.onProgress(L10n.tr("gtnhclienttweaks.migration.world.check", count + 1, entries.size() - 1));
+                    progress.onProgress(L10n.tr("gtnhclienttweaks.migration.world.check", count + 1, total),
+                        count, total);
                 count++;
                 ZipEntry e = entry.getValue();
                 CRC32 crc = new CRC32();
@@ -420,6 +476,8 @@ public interface DataSource extends Closeable {
                 if (hashes != null && !UpdateVersion.toHex(sha.digest()).equalsIgnoreCase((String) hashes.get(entry.getKey())))
                     throw invalid();
             }
+            if (progress != null && count > 0)
+                progress.onProgress(L10n.tr("gtnhclienttweaks.migration.world.check", count, total), count, total);
         }
 
         public String displayName() { return name; }
