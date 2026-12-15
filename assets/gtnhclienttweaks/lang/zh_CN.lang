@@ -175,8 +175,6 @@ gtnhclienttweaks.migration.btn.home=迁移首页
 gtnhclienttweaks.migration.btn.quitGame=退出游戏
 gtnhclienttweaks.migration.btn.chooseLoc=选择位置...
 gtnhclienttweaks.migration.btn.changeLoc=更改位置...
-gtnhclienttweaks.migration.btn.expand=展开 ▼
-gtnhclienttweaks.migration.btn.collapse=收起 ▲
 
 gtnhclienttweaks.migration.preset.recommended=恢复推荐
 gtnhclienttweaks.migration.preset.settingsOnly=仅设置和书签

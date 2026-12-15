@@ -38,7 +38,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private static final int CARD_HEIGHT = 38;
     private static final int EXPORT_CARD_HEIGHT = 72;
     private static final int PICK_WIDTH = 72;
-    private GuiButton up, down, confirmBtn, loadBtn;
+    private GuiButton confirmBtn, loadBtn;
     private Path source, destination, backup, resultDir;
     private String instance, sourceName, sourceOrigin = "", sourceFileName = "", sourceExportedAt = "";
     private String sourceNote = "", sourceModVersion = "", title, hint, input = "", result;
@@ -536,10 +536,6 @@ public final class MigrationScreen extends SingleClickScreen {
 
         capacity = Math.max(1, (listEnd - listY) / rowH);
         offset = Math.min(Math.max(0, offset), Math.max(0, rows.size() - capacity));
-        if (rows.size() > capacity) {
-            up = button(1, right - 19, listY, 19, "▲", offset > 0);
-            down = button(2, right - 19, listY + capacity * rowH - listBottomGap() - 20, 19, "▼", offset + capacity < rows.size());
-        }
         button(0, left, footerY, 76, backLabel, true);
         if (!next.isEmpty()) {
             boolean nextEnabled = !busy && (page != Page.SELECT || count(items) > 0);
@@ -786,7 +782,7 @@ public final class MigrationScreen extends SingleClickScreen {
         int color = risky ? UiChrome.ACCENT_GOLD : n > 0 ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY;
         Row row = new Row((risky ? "" : prefix) + label + "  ·  " + n + "/" + list.size(),
             desc, color, risky ? expand : toggle,
-            L10n.tr(open ? "gtnhclienttweaks.migration.btn.collapse" : "gtnhclienttweaks.migration.btn.expand"), expand);
+            open ? "\u25bc" : "\u25c0", expand);
         row.depth = depth;
         rows.add(row);
         return open;
@@ -1123,8 +1119,6 @@ public final class MigrationScreen extends SingleClickScreen {
             case 52: start(Task.ZIP); break;
             case 53: start(Task.RESTORE); break;
             case 0: back(); break;
-            case 1: go(page, offset - 1); break;
-            case 2: go(page, offset + 1); break;
             case 3:
                 if (page == Page.SELECT) {
                     savedOffset = offset;
@@ -1212,10 +1206,10 @@ public final class MigrationScreen extends SingleClickScreen {
         }
     }
 
-    private int listRight() { return right - (rows.size() > capacity ? 23 : 0); }
+    private int listRight() { return right; }
 
     private int actionWidth(Row r) {
-        return r.action.isEmpty() ? 10 : Math.max(58, field_146289_q.func_78256_a(r.action) + 14);
+        return r.action.isEmpty() ? 10 : Math.max(22, field_146289_q.func_78256_a(r.action) + 14);
     }
 
     // Some input hooks consume individual events. Use the accumulated delta only
@@ -1244,17 +1238,24 @@ public final class MigrationScreen extends SingleClickScreen {
 
     private void scroll(int position) {
         offset = Math.max(0, Math.min(rows.size() - capacity, position));
-        up.field_146124_l = offset > 0;
-        down.field_146124_l = offset + capacity < rows.size();
     }
 
     private int listBottomGap() { return !rows.isEmpty() && rows.get(0).framed ? 5 : 2; }
-    private int track() { return capacity * rowH - listBottomGap() - 44; }
-    private int thumb() { return Math.max(8, track() * capacity / rows.size()); }
+    private int track() { return capacity * rowH - listBottomGap(); }
+    private int thumb() { return Math.max(12, Math.min(track(), track() * capacity / rows.size())); }
 
     private void drag(int y) {
         int span = Math.max(1, track() - thumb());
-        scroll(Math.round((y - listY - 22 - thumb() / 2) * (rows.size() - capacity) / (float) span));
+        scroll(Math.round((y - listY - thumb() / 2.0f) * (rows.size() - capacity) / span));
+    }
+
+    boolean hasMoreAtLevel(int index, int level) {
+        for (int j = index + 1; j < rows.size(); j++) {
+            int d = rows.get(j).depth;
+            if (d <= level) return false;
+            if (d == level + 1) return true;
+        }
+        return false;
     }
 
     protected void func_146273_a(int x, int y, int button, long held) {
@@ -1269,8 +1270,9 @@ public final class MigrationScreen extends SingleClickScreen {
 
     protected void func_73864_a(int x, int y, int button) {
         if (busy) return;
-        if (button == 0 && rows.size() > capacity && track() > 8 && x >= right - 19 && x < right
-                && y >= listY + 22 && y < listY + 22 + track()) {
+        if (button == 0 && rows.size() > capacity && track() > 8
+                && x >= right + 2 && x <= right + 12
+                && y >= listY && y < listY + track()) {
             dragging = true;
             drag(y);
             return;
@@ -1329,6 +1331,13 @@ public final class MigrationScreen extends SingleClickScreen {
                 Path path = enteredPath();
                 if (path != null) scan(path);
             }
+            return;
+        }
+        if (rows.size() > capacity) {
+            if (code == 200) scroll(offset - 1);
+            else if (code == 208) scroll(offset + 1);
+            else if (code == 201) scroll(offset - capacity);
+            else if (code == 209) scroll(offset + capacity);
         }
     }
 
@@ -1455,15 +1464,26 @@ public final class MigrationScreen extends SingleClickScreen {
         int end = listRight();
         Row highlight = null;
         for (int i = 0; i < capacity && i + offset < rows.size(); i++) {
-            Row row = rows.get(i + offset);
+            int idx = i + offset;
+            Row row = rows.get(idx);
             int y = listY + i * rowH;
             int startX = rowLeft(row);
-            for (int level = 0; level < row.depth; level++) {
-                int x = left + level * 16 + 7;
-                func_73734_a(x, y - 1, x + 1, y + rowH, 0xff999999);
-            }
-            if (row.depth > 0) func_73734_a(startX - 9, y + rowH / 2, startX, y + rowH / 2 + 1, 0xff999999);
             int cardBottom = row.framed ? y + rowH - 5 : y + rowH - 2;
+            if (row.depth > 0) {
+                int lineTop = i == 0 ? y : y - 2;
+                int midY = y + (cardBottom - y) / 2;
+                for (int level = 0; level < row.depth; level++) {
+                    int lx = left + level * 16 + 7;
+                    boolean more = hasMoreAtLevel(idx, level);
+                    if (level < row.depth - 1) {
+                        if (more) func_73734_a(lx, lineTop, lx + 1, cardBottom, 0xff808080);
+                    } else {
+                        int lineBottom = more ? cardBottom : midY + 1;
+                        func_73734_a(lx, lineTop, lx + 1, lineBottom, 0xff808080);
+                    }
+                }
+                func_73734_a(startX - 9, midY, startX, midY + 1, 0xff808080);
+            }
             boolean hover = !busy && row.click != null
                 && mx >= startX && mx < end && my >= y && my < cardBottom;
             if (hover) highlight = row;
@@ -1525,20 +1545,27 @@ public final class MigrationScreen extends SingleClickScreen {
             }
 
             if (!row.action.isEmpty()) {
-                if (row.more != null && hover && mx >= end - aw) {
-                    func_73734_a(end - aw, y, end, y + rowH - 2, 0x44ffffff);
-                }
-                int actionColor = disabled ? UiChrome.TEXT_MUTED : UiChrome.ACCENT_GOLD;
+                boolean expandHover = row.more != null && hover
+                    && mx >= startX + 12 + field_146289_q.func_78256_a("[✓] ");
+                int actionColor = disabled ? UiChrome.TEXT_MUTED
+                    : "\u25bc".equals(row.action) ? (expandHover ? 0xffffff : UiChrome.ACCENT_GOLD)
+                    : (expandHover ? UiChrome.ACCENT_GOLD : 0xb8b8b8);
                 int actionW = field_146289_q.func_78256_a(row.action);
-                UiChrome.drawTrimmed(field_146289_q, row.action, end - actionW - 7, ty + 5, aw - 8, actionColor);
+                UiChrome.drawTrimmed(field_146289_q, row.action, end - actionW - 9,
+                    y + (cardBottom - y - 8) / 2, aw - 6, actionColor);
             }
         }
 
         if (rows.size() > capacity && track() > 8) {
-            int start = listY + 22;
-            int y = start + offset * (track() - thumb()) / (rows.size() - capacity);
-            func_73734_a(right - 13, start, right - 6, start + track(), 0xff000000);
-            func_73734_a(right - 13, y, right - 6, y + thumb(), dragging ? 0xffffffff : 0xffc0c0c0);
+            int sx = right + 4;
+            int sh = track();
+            int th = thumb();
+            int tyBar = listY + offset * (sh - th) / (rows.size() - capacity);
+            boolean barHover = !busy && mx >= right + 2 && mx <= right + 12
+                && my >= listY && my < listY + sh;
+            func_73734_a(sx, listY, sx + 6, listY + sh, 0x66000000);
+            int thumbColor = dragging ? 0xffffffff : barHover ? 0xffd8d8d8 : 0xff9a9a9a;
+            func_73734_a(sx + 1, tyBar, sx + 5, tyBar + th, thumbColor);
         }
         if (field != null) {
             field.func_146194_f();

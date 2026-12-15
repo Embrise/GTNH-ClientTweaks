@@ -38,8 +38,16 @@ public final class VerifyMigrationScreen {
             name.setAccessible(true);
             level.setAccessible(true);
             if (level.getInt(row) != depth || !name.get(row).toString().contains(label)) continue;
-            while (i < field("offset").getInt(screen)) press(screen, 1);
-            while (i >= field("offset").getInt(screen) + field("capacity").getInt(screen)) press(screen, 2);
+            while (i < field("offset").getInt(screen)) {
+                Mouse.event = Mouse.accumulated = 120;
+                screen.func_146269_k();
+                Mouse.event = Mouse.accumulated = 0;
+            }
+            while (i >= field("offset").getInt(screen) + field("capacity").getInt(screen)) {
+                Mouse.event = Mouse.accumulated = -120;
+                screen.func_146269_k();
+                Mouse.event = Mouse.accumulated = 0;
+            }
             int x = expand ? field("right").getInt(screen) - 30 : field("left").getInt(screen) + 16 * depth + 8;
             int y = field("listY").getInt(screen) + (i - field("offset").getInt(screen)) * 28 + 8;
             screen.func_73863_a(x, y, 0);
@@ -236,10 +244,79 @@ public final class VerifyMigrationScreen {
             press(screen, 0);
             press(screen, 20);
             if (world.selected) throw new AssertionError("World must be opt-in");
+            java.lang.reflect.Method listRightM = MigrationScreen.class.getDeclaredMethod("listRight");
+            listRightM.setAccessible(true);
+            int listRightBefore = ((Number) listRightM.invoke(screen)).intValue();
+            if (listRightBefore != field("right").getInt(screen)) {
+                throw new AssertionError("listRight must equal right before overflow");
+            }
+            List<?> initialRows = (List<?>) field("rows").get(screen);
+            Field actionF = initialRows.get(0).getClass().getDeclaredField("action");
+            actionF.setAccessible(true);
+            if (!"\u25c0".equals(actionF.get(initialRows.get(0)))) {
+                throw new AssertionError("Collapsed branch must show left triangle icon");
+            }
+            List<?> afterWorldRows = (List<?>) field("rows").get(screen);
+            Field depthField = afterWorldRows.get(0).getClass().getDeclaredField("depth");
+            depthField.setAccessible(true);
+            int worldGroupIdx = -1;
+            int lastWorldChildIdx = -1;
+            for (int r = 0; r < afterWorldRows.size(); r++) {
+                String rn = name.get(afterWorldRows.get(r)).toString();
+                if (rn.contains(worlds)) worldGroupIdx = r;
+                else if (worldGroupIdx >= 0 && depthField.getInt(afterWorldRows.get(r)) > 0) lastWorldChildIdx = r;
+                else if (worldGroupIdx >= 0 && depthField.getInt(afterWorldRows.get(r)) == 0) break;
+            }
+            if (worldGroupIdx < 0 || !"\u25bc".equals(actionF.get(afterWorldRows.get(worldGroupIdx)))) {
+                throw new AssertionError("Expanded branch must show down triangle icon");
+            }
+            if (lastWorldChildIdx < 0 || screen.hasMoreAtLevel(lastWorldChildIdx, 0)) {
+                throw new AssertionError("Last child in group must terminate vertical connector line");
+            }
             pick(screen, worlds, 0, true);
+            List<?> collapsedWorldRows = (List<?>) field("rows").get(screen);
+            for (Object row : collapsedWorldRows) {
+                if (name.get(row).toString().contains(worlds)) {
+                    if (!"\u25c0".equals(actionF.get(row))) {
+                        throw new AssertionError("Collapsed branch must revert to left triangle icon");
+                    }
+                    break;
+                }
+            }
             pick(screen, L10n.tr("gtnhclienttweaks.migration.group.multiplayer"), 0, true);
             pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.serversDat"), 1, true);
             if (!"SELECT".equals(field("page").get(screen).toString())) throw new AssertionError("Inline tree");
+            if (screen.field_146292_n.stream().anyMatch(b -> b.field_146127_k == 1 || b.field_146127_k == 2)) {
+                throw new AssertionError("Scrollbar arrow buttons must be removed");
+            }
+            int rightEdge = field("right").getInt(screen);
+            int panelRightEdge = field("panelRight").getInt(screen);
+            if (rightEdge + 10 > panelRightEdge) {
+                throw new AssertionError("Outer scrollbar must stay within panelRight");
+            }
+            int listRightAfter = ((Number) listRightM.invoke(screen)).intValue();
+            if (listRightAfter != rightEdge) {
+                throw new AssertionError("listRight must stay fixed on overflow (0px jump)");
+            }
+            int multiplayerGroupIdx = -1;
+            int firstChildUnderMultiplayer = -1;
+            int lastChildUnderServers = -1;
+            List<?> mpRows = (List<?>) field("rows").get(screen);
+            for (int r = 0; r < mpRows.size(); r++) {
+                String rn = name.get(mpRows.get(r)).toString();
+                if (rn.contains(L10n.tr("gtnhclienttweaks.migration.group.multiplayer"))) multiplayerGroupIdx = r;
+                else if (multiplayerGroupIdx >= 0 && firstChildUnderMultiplayer < 0 && depthField.getInt(mpRows.get(r)) == 1) {
+                    firstChildUnderMultiplayer = r;
+                }
+                if (depthField.getInt(mpRows.get(r)) == 2) lastChildUnderServers = r;
+            }
+            if (firstChildUnderMultiplayer < 0 || !screen.hasMoreAtLevel(firstChildUnderMultiplayer, 0)) {
+                throw new AssertionError("Non-last child at level 0 must keep vertical connector");
+            }
+            if (lastChildUnderServers < 0 || screen.hasMoreAtLevel(lastChildUnderServers, 1)
+                    || !screen.hasMoreAtLevel(lastChildUnderServers, 0)) {
+                throw new AssertionError("Nested child connector mismatch at levels 0/1");
+            }
             int initial = field("offset").getInt(screen);
             Mouse.event = Mouse.accumulated = -120;
             screen.func_146269_k();
@@ -248,12 +325,24 @@ public final class VerifyMigrationScreen {
             Mouse.accumulated = -120;
             screen.func_146269_k();
             if (field("offset").getInt(screen) != initial + 2) throw new AssertionError("Multiplayer fallback");
-            int x = field("right").getInt(screen) - 10;
+            screen.func_73869_a('\0', 200);
+            if (field("offset").getInt(screen) != initial + 1) throw new AssertionError("Up key scroll");
+            screen.func_73869_a('\0', 208);
+            if (field("offset").getInt(screen) != initial + 2) throw new AssertionError("Down key scroll");
+            screen.func_73869_a('\0', 201);
+            if (field("offset").getInt(screen) > initial + 2 - 1 && initial + 2 > 0) {
+                throw new AssertionError("PageUp key scroll");
+            }
+            screen.func_73869_a('\0', 209);
+            if (field("offset").getInt(screen) == 0 && ((List<?>) field("rows").get(screen)).size() > field("capacity").getInt(screen)) {
+                throw new AssertionError("PageDown key scroll");
+            }
+            int x = rightEdge + 7;
             int y = field("listY").getInt(screen);
             int h = field("capacity").getInt(screen) * 28;
-            screen.func_73864_a(x, y + 24, 0);
-            screen.func_146273_a(x, y + h - 24, 0, 50);
-            screen.func_146286_b(x, y + h - 24, 0);
+            screen.func_73864_a(x, y + 4, 0);
+            screen.func_146273_a(x, y + h - 4, 0, 50);
+            screen.func_146286_b(x, y + h - 4, 0);
             if (field("offset").getInt(screen) + h / 28 != ((List<?>)field("rows").get(screen)).size())
                 throw new AssertionError("Drag to bottom");
             pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.serversDat"), 1, false);
@@ -272,6 +361,17 @@ public final class VerifyMigrationScreen {
             pick(screen, L10n.tr("gtnhclienttweaks.migration.group.multiplayer"), 0, true);
             pick(screen, L10n.tr("gtnhclienttweaks.migration.group.extras"), 0, true);
             pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.shots"), 1, true);
+            List<?> extraRows = (List<?>) field("rows").get(screen);
+            int shotLeafIdx = -1;
+            for (int r = 0; r < extraRows.size(); r++) {
+                if (name.get(extraRows.get(r)).toString().contains("screenshots/one.png")) {
+                    shotLeafIdx = r;
+                    break;
+                }
+            }
+            if (shotLeafIdx < 0 || screen.hasMoreAtLevel(shotLeafIdx, 0) || screen.hasMoreAtLevel(shotLeafIdx, 1)) {
+                throw new AssertionError("Depth-2 child under last depth-1 group must not draw outer level-0 line");
+            }
             pick(screen, "screenshots/one.png", 2, false);
             pick(screen, L10n.tr("gtnhclienttweaks.migration.group.warnings"), 0, true);
             pick(screen, "World_a", 1, false);

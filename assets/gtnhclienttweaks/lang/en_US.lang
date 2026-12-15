@@ -175,8 +175,6 @@ gtnhclienttweaks.migration.btn.home=Home
 gtnhclienttweaks.migration.btn.quitGame=Quit Game
 gtnhclienttweaks.migration.btn.chooseLoc=Choose...
 gtnhclienttweaks.migration.btn.changeLoc=Change...
-gtnhclienttweaks.migration.btn.expand=Expand ▼
-gtnhclienttweaks.migration.btn.collapse=Collapse ▲
 
 gtnhclienttweaks.migration.preset.recommended=Recommended
 gtnhclienttweaks.migration.preset.settingsOnly=Settings Only
