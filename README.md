@@ -23,7 +23,7 @@
 
 设置页采用单页风格，**点击即保存**：
 
-- 全新安装默认关闭 3.5× 缩放增强，开启合成站布局增强。开关需重启游戏生效，关闭后保留偏好。恢复默认设置只重置本页开关和布局。
+- 全新安装默认关闭 3.5× 缩放增强，开启合成站布局增强。这两个开关需重启游戏生效，关闭后保留偏好。恢复默认设置会重置本页开关和合成站布局，保留「视频设置」中选择的缩放档位。
 - **合成站储物布局**：四选一即时生效（重新打开合成站即可看到变化）；`3.5×` 缩放请在游戏原生「视频设置」中调整。
 - **检查更新** 可查看可用版本，应用更新前请先退出世界或服务器。
 
@@ -60,6 +60,8 @@
 > **迁移产物全部为模组原生文件，迁移完成后即使卸载本模组也可正常使用。**
 
 > **0.3.0 开发版**，导出时已填好 `clienttweaks/packages/`，可直接确认或点「更改位置」。导入时自动查找当前和同级实例的迁移包，其他位置请点「浏览」或粘贴路径。自动备份位于当前实例的 `clienttweaks/backups/`。更新模组无需搬动这些文件。
+>
+> **取消扫描**　扫描耗时较长时，左下角会显示进度，返回按钮会变为「取消」。取消只会停止扫描，导入、导出和恢复开始后请等待操作完成。
 >
 > **迁移包校验**　仅导入带清单的迁移包。旧版 v1 包仍可使用。新包增加逐文件校验，依然请只导入可信来源的文件。导入需要额外磁盘空间暂存变更和原文件。
 >
@@ -132,17 +134,7 @@
 
 ### 源码模块概览
 
-```text
-src/gtnhclienttweaks/
-├── ClientTweaks.java, Plugin.java   # Forge @Mod 入口与 FML CorePlugin
-├── config/                          # ConfigStore：配置版本管理、迁移、容错与原子写盘
-├── codec/                           # NbtIo、MiniJson：无第三方依赖 NBT 与 JSON 编解码
-├── scale/                           # Scale、GuiPixels、ScalePatch、RenderPatch、ClipPatch
-├── station/                         # Layout、Panel、StationPatch
-├── migration/                       # MigrationItem、MigrationPolicy、DataSource、DataMergers、MigrationEngine、PersonalSettings、ExtraFiles、MigrationBackup
-├── update/                          # UpdateApplier、UpdateVersion、UpdateManifest、UpdateManager
-└── ui/                              # UiChrome、DesktopActions、MenuHook、SettingsFactory 及各配置/工具界面
-```
+[核心源码](src/gtnhclienttweaks/)按功能分为界面缩放（`scale/`）、合成站布局（`station/`）、数据迁移（`migration/`）和在线更新（`update/`）。设置页由 [ClientSettings](src/gtnhclienttweaks/ClientSettings.java) 处理保存和重启判断。修改具体功能时，可查阅[源码入口与对应测试](CONTRIBUTING.md#41-代码目录结构)。
 
 ### 快速构建与测试
 

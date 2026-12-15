@@ -143,7 +143,7 @@ update code
 
 `config/GTNH-ClientTweaks.properties` 的版本判定、结构迁移、容错和原子写盘统一由 [`ConfigStore`](src/gtnhclienttweaks/config/ConfigStore.java) 负责：
 
-- `Layout`、`Scale` 等业务类只读写当前版本键，禁止在业务代码中散落旧键兼容逻辑。
+- 配置层用 [StorageLayout](src/gtnhclienttweaks/config/StorageLayout.java) 读写布局枚举，合成站补丁从 [Layout.current](src/gtnhclienttweaks/station/Layout.java) 获取运行时布局。业务类只处理当前版本的配置，旧键兼容逻辑统一放在 `ConfigStore`。
 - 新增配置键时提供合理默认值，并在启动加载时自动补齐写盘。
 - 配置键改名或语义拆分时递增 `ConfigStore.CURRENT_VERSION`，在 `ConfigStore` 中新增对应迁移分支并清理废弃旧键。
 - 单个键解析失败仅回退该键默认值，不能破坏其余配置；遇到高于当前版本的 `configVersion` 时只读使用、禁止覆盖或降级磁盘文件。
@@ -206,7 +206,7 @@ update code
 
 ### 3.4 客户端实例与整合包版本显示规范
 
-- **统一入口**：所有拼接或展示实例名与整合包版本的代码统一调用 [`MigrationEngine.formatPackOrigin`](src/gtnhclienttweaks/migration/MigrationEngine.java)，禁止在界面或备份逻辑中自行拼接不同顺序的格式。
+- **统一入口**：所有拼接或展示实例名与整合包版本的代码统一调用 [`SourceInfo.formatPackOrigin`](src/gtnhclienttweaks/migration/SourceInfo.java)，禁止在界面或备份逻辑中自行拼接不同顺序的格式。
 - **标准格式**：同时存在有效的实例名与整合包版本时，固定显示为 **`实例名 (GTNH x.y.z)`**（实例名在前，整合包版本置括号内，例如 `GTNH290 (GTNH 2.9.0)`）。
 - **去重与兜底规则**：
   - 实例名与整合包版本在忽略大小写及多余连续空白后完全相同时，只显示一次（如 `GTNH 2.9.0`）；
@@ -229,17 +229,23 @@ update code
 
 ### 4.1 代码目录结构
 
-```text
-src/gtnhclienttweaks/
-├── ClientTweaks.java, Plugin.java   # Forge @Mod 入口与 FML CorePlugin
-├── config/                          # ConfigStore：配置版本管理、迁移、容错与原子写盘
-├── codec/                           # NbtIo、MiniJson：无第三方依赖 NBT 与 JSON 编解码
-├── scale/                           # Scale、GuiPixels、ScalePatch、RenderPatch、ClipPatch
-├── station/                         # Layout、Panel、StationPatch
-├── migration/                       # MigrationItem、MigrationPolicy、DataSource、DataMergers、MigrationEngine、PersonalSettings、ExtraFiles、MigrationBackup
-├── update/                          # UpdateApplier、UpdateVersion、UpdateManifest、UpdateManager
-└── ui/                              # UiChrome、DesktopActions、MenuHook、SettingsFactory 及各配置/工具界面
-```
+[ClientTweaks](src/gtnhclienttweaks/ClientTweaks.java) 注册客户端事件并初始化更新检查。[Plugin](src/gtnhclienttweaks/Plugin.java) 在启动时分别决定是否加载缩放和合成站补丁。设置页判断是否需要重启时，比较保存的开关与本次启动实际加载的补丁。
+
+| 修改内容 | 源码入口 | 主要测试 |
+|---|---|---|
+| 设置保存与重置 | [ClientSettings](src/gtnhclienttweaks/ClientSettings.java) 负责应用设置，[ConfigStore](src/gtnhclienttweaks/config/ConfigStore.java) 负责配置读写与升级 | [VerifyPlugin](test/VerifyPlugin.java) |
+| 界面缩放 | [ScalePatch](src/gtnhclienttweaks/scale/ScalePatch.java) 分派补丁，渲染和裁剪共用 [ScaleInstructions](src/gtnhclienttweaks/scale/ScaleInstructions.java) 的指令匹配方法 | [VerifyScale](test/VerifyScale.java) |
+| 合成站布局 | [StationPatch](src/gtnhclienttweaks/station/StationPatch.java) 注入[合成站模板](template/CraftingStationGui.java)，[Panel](src/gtnhclienttweaks/station/Panel.java) 计算布局 | [VerifyStation](test/VerifyStation.java) |
+| 数据迁移 | [MigrationEngine](src/gtnhclienttweaks/migration/MigrationEngine.java) 负责发现、扫描和导入导出流程，[MigrationImport](src/gtnhclienttweaks/migration/MigrationImport.java) 按数据类型处理导入 | [VerifyMigration](test/VerifyMigration.java) |
+| 迁移界面 | [MigrationScreen](src/gtnhclienttweaks/ui/MigrationScreen.java) 管理页面和交互，[MigrationJob](src/gtnhclienttweaks/ui/MigrationJob.java) 运行后台任务并传递进度和完成回调 | [VerifyMigrationScreen](test/VerifyMigrationScreen.java) |
+| 在线更新 | [UpdateManager](src/gtnhclienttweaks/update/UpdateManager.java) 管理更新状态和菜单提示，[UpdateFiles](src/gtnhclienttweaks/update/UpdateFiles.java) 校验更新文件 | [VerifyUpdater](test/VerifyUpdater.java) |
+
+维护时注意以下几处跨功能行为：
+
+- **保存设置**：更改单个开关或布局时，先读最新配置再写入改动，避免覆盖视频设置刚保存的缩放档位。布局在写入成功后立即应用，恢复默认设置时保留缩放档位。
+- **迁移导入**：新增数据类型时，沿用 [MigrationBackup](src/gtnhclienttweaks/migration/MigrationBackup.java) 的暂存与提交机制。各类数据共用一次导入事务，完成存档复核后再统一提交。
+- **扫描与取消**：在读取大量文件的循环中调用 [MigrationProgress.checkCancelled](src/gtnhclienttweaks/migration/MigrationProgress.java)，让后台任务及时响应取消。界面在主线程处理当前任务的结果。
+- **版本与校验**：迁移和更新共用 [ModVersion](src/gtnhclienttweaks/common/ModVersion.java) 和 [Sha256](src/gtnhclienttweaks/common/Sha256.java)。改动版本比较或摘要规则时，同时验证迁移包和更新文件。
 
 编译桩位于 [`test/stubs/`](test/stubs/)，验证套件位于 [`test/`](test/)，交互式布局预览源码位于 [`template/`](template/) 与 [`preview.html`](preview.html)。
 
