@@ -77,6 +77,7 @@ public final class MigrationScreen extends SingleClickScreen {
         int detailColor = UiChrome.TEXT_MUTED;
         String extra = "";
         int extraColor = UiChrome.ACCENT_GOLD;
+        String packOrigin = "";
         String rightMeta = "";
         int rightMetaColor = 0xaaaaaa;
         boolean framed;
@@ -297,7 +298,9 @@ public final class MigrationScreen extends SingleClickScreen {
                     for (MigrationItem.DiscoveredSource s : sources) {
                         boolean newerMod = MigrationEngine.isNewerModVersion(s.modVersion, BuildVersion.VALUE);
                         String sizeText = s.fileSize > 0L ? size(s.fileSize) : "";
-                        Row r = new Row(s.displayName, sourceMetaLine(s), UiChrome.TEXT_PRIMARY,
+                        Path parent = s.path.getParent();
+                        String directory = parent == null ? s.path.toString() : parent.toString();
+                        Row r = new Row(s.displayName, directory, UiChrome.TEXT_PRIMARY,
                             () -> scan(s.path, s.displayName), "", null);
                         r.inspectKey = s.path.toString();
                         r.framed = true;
@@ -309,12 +312,14 @@ public final class MigrationScreen extends SingleClickScreen {
                         } else {
                             r.rightMeta = sizeText;
                         }
-                        r.descColor = newerMod ? 0xffd060 : 0x7ec8e3;
+                        r.packOrigin = MigrationEngine.formatPackOrigin(s.modpackVersion, s.sourceInstance);
+                        if (r.packOrigin.isEmpty()) r.packOrigin = L10n.tr("gtnhclienttweaks.migration.source.unknownPack");
+                        r.descColor = 0xa8a8a8;
                         if (!useSidePanel && !s.note.isEmpty()) {
                             r.extra = L10n.tr("gtnhclienttweaks.migration.source.notePrefix", s.note);
                             r.extraColor = 0xe6c87a;
                         }
-                        r.detailCard = sourceDetail(s, newerMod);
+                        r.detailCard = sourceDetail(s, newerMod, r.packOrigin, directory);
                         rows.add(r);
                     }
                 } else {
@@ -735,16 +740,8 @@ public final class MigrationScreen extends SingleClickScreen {
         return s.lastModified > 0L ? formatFullDate(s.lastModified) : "";
     }
 
-    private String sourceMetaLine(MigrationItem.DiscoveredSource s) {
-        String origin = MigrationEngine.formatPackOrigin(s.modpackVersion, s.sourceInstance);
-        String originLabel = origin.isEmpty()
-            ? L10n.tr("gtnhclienttweaks.migration.source.unknownPack")
-            : origin;
-        String time = formatSourceTime(s);
-        return time.isEmpty() ? originLabel : time + " | " + originLabel;
-    }
-
-    private UiChrome.DetailCard sourceDetail(MigrationItem.DiscoveredSource s, boolean newerMod) {
+    private UiChrome.DetailCard sourceDetail(MigrationItem.DiscoveredSource s, boolean newerMod,
+            String originLabel, String directory) {
         UiChrome.DetailCard card = new UiChrome.DetailCard(s.displayName, UiChrome.TEXT_PRIMARY);
         if (newerMod) {
             card.accentBorder = 0xffb8862b;
@@ -752,12 +749,14 @@ public final class MigrationScreen extends SingleClickScreen {
                 L10n.tr("gtnhclienttweaks.migration.source.newerModWarn", BuildVersion.VALUE),
                 UiChrome.ACCENT_GOLD, false, 0);
         }
-        String origin = MigrationEngine.formatPackOrigin(s.modpackVersion, s.sourceInstance);
-        String originLabel = origin.isEmpty()
-            ? L10n.tr("gtnhclienttweaks.migration.source.unknownPack")
-            : origin;
         card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.origin"),
             originLabel, 0x7ec8e3, false, card.entries.isEmpty() ? 0 : 2);
+        String time = formatSourceTime(s);
+        if (!time.isEmpty()) {
+            card.addSpaced(L10n.tr(s.exportedAt == null || s.exportedAt.isEmpty()
+                ? "gtnhclienttweaks.migration.detail.label.packModified"
+                : "gtnhclienttweaks.migration.detail.label.packExported"), time, UiChrome.TEXT_SUB, false, 2);
+        }
         String contents = formatCategoryCounts(s.personalCount, s.multiplayerCount, s.worldCount, s.extraCount, s.fileCount);
         if (!contents.isEmpty()) {
             card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.contents"),
@@ -779,9 +778,7 @@ public final class MigrationScreen extends SingleClickScreen {
             card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.modTool"),
                 "GTNH-ClientTweaks v" + s.modVersion, UiChrome.TEXT_SUB, false, 2);
         }
-        Path dir = s.path.getParent();
-        card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.dir"),
-            dir != null ? dir.toString() : s.path.toString(), 0xa8a8a8, true, 2);
+        card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.dir"), directory, 0xa8a8a8, true, 2);
         return card;
     }
 
@@ -2131,24 +2128,23 @@ public final class MigrationScreen extends SingleClickScreen {
             } else {
                 ty = multiLine ? y + 4 : y + (rowH - 20) / 2;
             }
+            int titleWidth = tw;
             if (!row.rightMeta.isEmpty()) {
                 int metaW = field_146289_q.func_78256_a(row.rightMeta);
-                int nameW = field_146289_q.func_78256_a(row.name);
-                if (tw - metaW - 10 >= Math.min(120, nameW)) {
-                    String shownName = row.framed
-                        ? UiChrome.shortenFileName(field_146289_q, row.name, tw - metaW - 10)
-                        : row.name;
-                    UiChrome.drawTrimmed(field_146289_q, shownName, startX + padX, ty, tw - metaW - 10, row.color);
+                if (tw - metaW - 10 >= Math.min(120, field_146289_q.func_78256_a(row.name))) {
+                    titleWidth -= metaW + 10;
                     UiChrome.drawTrimmed(field_146289_q, row.rightMeta, end - padX - metaW, ty, metaW, row.rightMetaColor);
-                } else {
-                    String shownName = row.framed ? UiChrome.shortenFileName(field_146289_q, row.name, tw) : row.name;
-                    UiChrome.drawTrimmed(field_146289_q, shownName, startX + padX, ty, tw, row.color);
                 }
-            } else {
-                String shownName = row.framed ? UiChrome.shortenFileName(field_146289_q, row.name, tw) : row.name;
-                UiChrome.drawTrimmed(field_146289_q, shownName, startX + padX, ty, tw, row.color);
             }
-            UiChrome.drawTrimmed(field_146289_q, row.description, startX + padX, ty + pitch, tw,
+            String description = row.description;
+            if (!row.packOrigin.isEmpty()) {
+                UiChrome.drawPackTitle(field_146289_q, row.name, row.packOrigin, startX + padX, ty, titleWidth);
+                description = UiChrome.shortenPath(field_146289_q, description, tw);
+            } else {
+                String shownName = row.framed ? UiChrome.shortenFileName(field_146289_q, row.name, titleWidth) : row.name;
+                UiChrome.drawTrimmed(field_146289_q, shownName, startX + padX, ty, titleWidth, row.color);
+            }
+            UiChrome.drawTrimmed(field_146289_q, description, startX + padX, ty + pitch, tw,
                 disabled ? UiChrome.TEXT_MUTED : row.descColor);
             if (multiLine) {
                 int nextY = ty + pitch * 2;

@@ -69,6 +69,21 @@ final class UiChrome {
         return prefix + "...";
     }
 
+    static void drawPackTitle(FontRenderer fr, String file, String origin, int x, int y, int width) {
+        String separator = " | ";
+        int gap = fr.func_78256_a(separator);
+        int fileMin = Math.min(fr.func_78256_a(file), Math.max(72, width / 2));
+        int originWidth = Math.min(fr.func_78256_a(origin), width - fileMin - gap);
+        if (originWidth < fr.func_78256_a("...")) {
+            drawTrimmed(fr, shortenFileName(fr, file, width), x, y, width, TEXT_PRIMARY);
+            return;
+        }
+        String shown = shortenFileName(fr, file, width - gap - originWidth);
+        int fileWidth = fr.func_78256_a(shown);
+        fr.func_78261_a(shown, x, y, TEXT_PRIMARY);
+        fr.func_78261_a(separator + ellipsis(fr, origin, width - fileWidth - gap), x + fileWidth, y, 0x7ec8e3);
+    }
+
     static String shortenFileName(FontRenderer fr, String name, int maxWidth) {
         if (name == null || name.isEmpty()) return "";
         int limit = Math.max(1, maxWidth);

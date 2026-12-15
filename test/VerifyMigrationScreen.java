@@ -796,6 +796,9 @@ public final class VerifyMigrationScreen {
             screen.field_146289_q.lines.clear();
             screen.func_73863_a(field("left").getInt(screen) + 12, field("listY").getInt(screen) + 10, 0);
             String sideDrawn = String.join("\n", screen.field_146289_q.drawn);
+            if (!sideDrawn.contains(L10n.tr("gtnhclienttweaks.migration.detail.label.packExported"))
+                    || !sideDrawn.contains("2026-12-15 10:55"))
+                throw new AssertionError("Missing export time in the package details: " + sideDrawn);
             if (field("inspectedRow").get(screen) == null
                     || !sideDrawn.replace("\n", "").replace('\\', '/').contains("clienttweaks/packages")
                     || !sideDrawn.contains("GTNH-ClientTweaks v2.9")
@@ -812,8 +815,11 @@ public final class VerifyMigrationScreen {
             }
         }
         String rendered = String.join("\n", screen.field_146289_q.drawn);
+        String packList = expectSide ? rendered.substring(0, rendered.lastIndexOf("custom.zip")) : rendered;
+        if (!packList.replace('\\', '/').contains("clienttweaks/packages") || packList.contains("2026-12-15"))
+            throw new AssertionError("Package rows must show the directory instead of a timestamp: " + packList);
         if (!rendered.contains("custom")
-                || !rendered.contains("2026-12-15 10:55") || !rendered.contains("my test note")
+                || !rendered.contains("my test note")
                 || rendered.contains("来自 ") || rendered.contains("From ")
                 || (screen.field_146294_l >= 732 && (!rendered.contains("custom.zip")
                     || !rendered.contains("GTNH290 (GTNH 2.9.0)")
