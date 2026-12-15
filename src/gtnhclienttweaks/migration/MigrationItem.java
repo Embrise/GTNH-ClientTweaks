@@ -59,12 +59,39 @@ public final class MigrationItem {
         public final boolean isZip;
         public final String displayName;
         public final String subtitle;
+        public final String sourceInstance;
+        public final String modpackVersion;
+        public final String exportedAt;
+        public final String note;
+        public final long fileSize;
+        public final long lastModified;
 
         public DiscoveredSource(Path path, boolean isZip, String displayName, String subtitle) {
+            this(path, isZip, displayName, subtitle, "", "", "", "", 0L, 0L);
+        }
+
+        public DiscoveredSource(
+            Path path,
+            boolean isZip,
+            String displayName,
+            String subtitle,
+            String sourceInstance,
+            String modpackVersion,
+            String exportedAt,
+            String note,
+            long fileSize,
+            long lastModified
+        ) {
             this.path = path;
             this.isZip = isZip;
             this.displayName = displayName;
             this.subtitle = subtitle;
+            this.sourceInstance = sourceInstance == null ? "" : sourceInstance;
+            this.modpackVersion = modpackVersion == null ? "" : modpackVersion;
+            this.exportedAt = exportedAt == null ? "" : exportedAt;
+            this.note = note == null ? "" : note;
+            this.fileSize = fileSize;
+            this.lastModified = lastModified;
         }
     }
 

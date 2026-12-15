@@ -60,6 +60,7 @@ public class VerifyMigration {
         testRecoveryAndRetry();
         testRecommendations();
         testResourcePackOrder();
+        testPackMetadataAndCustomName();
         System.out.println("VerifyMigration: all tests passed");
     }
 
@@ -1407,6 +1408,94 @@ public class VerifyMigration {
                     check(!zipOpts.contains("resourcePacks"), "GAME-only export must not include resourcePacks");
                 }
             }
+        } finally { deleteTree(root); }
+    }
+
+    private static void testPackMetadataAndCustomName() throws Exception {
+        Path root = Files.createTempDirectory("pack-meta");
+        try {
+            Path inst = root.resolve("instances/GT_New_Horizons_2.9.3_Java_17-26");
+            Path mc = Files.createDirectories(inst.resolve(".minecraft"));
+            put(mc, "config/CustomMainMenu/mainmenu.json", "{\"text\":\"GT: New Horizons 2.9.3\"}");
+            check("GTNH 2.9.3".equals(MigrationEngine.detectModpackVersion(mc, "Ignored")),
+                "Config modpack version detection");
+
+            Path titleOnlyMc = Files.createDirectories(root.resolve("instances/CustomInst/.minecraft"));
+            check("GTNH 2.9.0".equals(MigrationEngine.detectModpackVersion(titleOnlyMc, "GT: New Horizons 2.9.0")),
+                "Window title modpack version detection");
+            check("GTNH 2.9.1".equals(MigrationEngine.detectModpackVersion(
+                Files.createDirectories(root.resolve("instances/GT_New_Horizons_2.9.1/.minecraft")), "")),
+                "Folder fallback modpack version detection");
+            check("".equals(MigrationEngine.detectModpackVersion(titleOnlyMc, "Minecraft 1.7.10")),
+                "Unrelated title must return empty modpack version");
+
+            check("GTNH 2.9.0 (GTNH290)".equals(MigrationEngine.formatPackOrigin("GTNH 2.9.0", "GTNH290")),
+                "Distinct pack and instance format");
+            check("GTNH 2.9.0".equals(MigrationEngine.formatPackOrigin("GTNH 2.9.0", "GTNH 2.9.0")),
+                "Equal pack and instance must deduplicate");
+            check("MyPack".equals(MigrationEngine.formatPackOrigin("", "MyPack")),
+                "Fallback to instance name");
+
+            check(MigrationEngine.exportFileNameError("my-backup") == null, "Valid export name");
+            check(MigrationEngine.exportFileNameError("my-backup.ZIP") == null, "Valid export name with suffix");
+            check("my-backup.zip".equals(MigrationEngine.normalizeExportFileName("my-backup.ZIP")),
+                "Normalize export suffix");
+            check(MigrationEngine.exportFileNameError("") != null, "Empty export name rejected");
+            check(MigrationEngine.exportFileNameError(".zip") != null, "Empty stem rejected");
+            check(MigrationEngine.exportFileNameError("bad/name") != null, "Slash rejected");
+            check(MigrationEngine.exportFileNameError("bad:name") != null, "Colon rejected");
+            check(MigrationEngine.exportFileNameError("CON") != null, "Windows reserved name rejected");
+            check(MigrationEngine.exportFileNameError("trail.") != null, "Trailing dot rejected");
+            String longName = String.join("", Collections.nCopies(180, "a"));
+            check(MigrationEngine.exportFileNameError(longName) != null, "Overlong name rejected");
+
+            put(mc, "options.txt", "fov:0.5\n");
+            Path packZip = mc.resolve("clienttweaks/packages/custom-name.zip");
+            try (DataSource src = DataSource.open(mc)) {
+                List<MigrationItem> items = MigrationEngine.scanSource(src, mc, "");
+                for (MigrationItem it : items) it.choose(it.category == MigrationItem.Category.GAME);
+                MigrationEngine.executeExport(mc, items, packZip, "GTNH293", "GTNH 2.9.3",
+                    "line1\nline2\tbefore update", false, null);
+            }
+
+            DataSource.ZipMeta meta = DataSource.peekZipMeta(packZip);
+            check(meta != null && "GTNH293".equals(meta.sourceInstance)
+                && "GTNH 2.9.3".equals(meta.modpackVersion)
+                && !meta.exportedAt.isEmpty()
+                && "line1 line2 before update".equals(meta.note),
+                "peekZipMeta must expose pack version and normalized note");
+
+            List<MigrationItem.DiscoveredSource> discovered = MigrationEngine.discoverSources(
+                Files.createDirectories(root.resolve("instances/Current/.minecraft")));
+            MigrationItem.DiscoveredSource zipSource = discovered.stream()
+                .filter(s -> s.isZip && s.path.equals(packZip)).findFirst().get();
+            check("custom-name.zip".equals(zipSource.displayName)
+                && "GTNH 2.9.3".equals(zipSource.modpackVersion)
+                && "GTNH293".equals(zipSource.sourceInstance)
+                && "line1 line2 before update".equals(zipSource.note)
+                && zipSource.fileSize > 0L && zipSource.lastModified > 0L,
+                "DiscoveredSource must carry zip metadata");
+
+            try (DataSource opened = DataSource.open(packZip)) {
+                check("GTNH 2.9.3".equals(opened.modpackVersion())
+                    && "GTNH293".equals(opened.sourceInstance())
+                    && "line1 line2 before update".equals(opened.sourceNote())
+                    && opened.displayName().contains("GTNH 2.9.3 (GTNH293)"),
+                    "ZipDataSource must expose origin and note");
+            }
+
+            // Backward compatibility: legacy v1 manifest without modpackVersion or note.
+            Path legacyZip = root.resolve("legacy-v1.zip");
+            try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(legacyZip), StandardCharsets.UTF_8)) {
+                zos.putNextEntry(new ZipEntry(MigrationEngine.MANIFEST_ENTRY));
+                zos.write("{\"formatVersion\":1,\"sourceInstance\":\"OldInst\",\"exportedAt\":\"2026-01-01 00:00:00\",\"items\":[]}"
+                    .getBytes(StandardCharsets.UTF_8));
+                zos.closeEntry();
+            }
+            DataSource.ZipMeta legacyMeta = DataSource.peekZipMeta(legacyZip);
+            check(legacyMeta != null && "OldInst".equals(legacyMeta.sourceInstance)
+                && legacyMeta.modpackVersion.isEmpty() && legacyMeta.note.isEmpty(),
+                "Legacy manifest without optional fields must parse cleanly");
         } finally { deleteTree(root); }
     }
 

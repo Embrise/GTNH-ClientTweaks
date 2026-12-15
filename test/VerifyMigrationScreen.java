@@ -1,12 +1,15 @@
 package gtnhclienttweaks.ui;
 
+import gtnhclienttweaks.migration.MigrationEngine;
 import gtnhclienttweaks.migration.MigrationItem;
 import gtnhclienttweaks.L10n;
 import java.lang.reflect.Field;
+import java.nio.file.Paths;
 import java.util.List;
 import org.lwjgl.input.Mouse;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
+import net.minecraft.client.gui.GuiTextField;
 import net.minecraft.client.resources.I18n;
 import gtnhclienttweaks.BuildVersion;
 import gtnhclienttweaks.Plugin;
@@ -203,6 +206,13 @@ public final class VerifyMigrationScreen {
             screen.func_73863_a(0, 0, 0);
             if (screen.field_146289_q.lines.values().stream().anyMatch(t -> t.contains("GTNH-ClientTweaks")))
                 throw new AssertionError("Repeated credit");
+            checkPresetBar(screen);
+            press(screen, 23);
+            if (items.stream().anyMatch(i -> i.risk() == null && !i.empty && !i.selected)
+                    || items.stream().anyMatch(i -> i.risk() != null && i.selected)) {
+                throw new AssertionError("Select All must select all non-risk items without skipping risk confirmation");
+            }
+            press(screen, 20);
             Object group = ((List<?>) field("rows").get(screen)).get(2);
             Field name = group.getClass().getDeclaredField("name");
             name.setAccessible(true);
@@ -318,6 +328,8 @@ public final class VerifyMigrationScreen {
             if (!btnExport.field_146124_l) throw new AssertionError("Export button must enable after picking destination");
             if (!L10n.tr("gtnhclienttweaks.migration.btn.changeLoc").equals(btnPick.field_146126_j))
                 throw new AssertionError("Pick button label after choosing");
+            checkExportCustomNameAndNote(screen);
+            checkSourceCardsAndImportNote(screen);
 
             // Exercise the backup selection and confirmation screens in both languages and all sizes.
             java.nio.file.Path old = java.nio.file.Paths.get("gtnh-migration-backups/20260101-010101");
@@ -344,6 +356,128 @@ public final class VerifyMigrationScreen {
                 press(screen, 0);
             }
         }
+    }
+
+    private static void checkPresetBar(MigrationScreen screen) throws Exception {
+        int left = field("left").getInt(screen);
+        int right = field("right").getInt(screen);
+        GuiButton[] presets = new GuiButton[4];
+        int[] ids = {20, 21, 23, 22};
+        for (int i = 0; i < ids.length; i++) {
+            int id = ids[i];
+            presets[i] = screen.field_146292_n.stream().filter(b -> b.field_146127_k == id).findFirst()
+                .orElseThrow(() -> new AssertionError("Missing preset button " + id));
+            if (presets[i].field_146128_h < left || presets[i].field_146128_h + presets[i].field_146120_f > right) {
+                throw new AssertionError("Preset button out of bounds: " + id);
+            }
+            if (i > 0 && presets[i].field_146128_h < presets[i - 1].field_146128_h + presets[i - 1].field_146120_f) {
+                throw new AssertionError("Preset buttons overlap");
+            }
+        }
+    }
+
+    private static void checkExportCustomNameAndNote(MigrationScreen screen) throws Exception {
+        GuiTextField nameField = (GuiTextField) field("nameField").get(screen);
+        GuiTextField noteField = (GuiTextField) field("noteField").get(screen);
+        GuiButton btnPick = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 31).findFirst().get();
+        GuiButton btnExport = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 3).findFirst().get();
+        if (nameField == null || noteField == null) throw new AssertionError("Missing export name/note fields");
+        if (!"pack".equals(nameField.func_146179_b())) throw new AssertionError("Expected stem without .zip");
+        if (nameField.xPos + nameField.width >= btnPick.field_146128_h) {
+            throw new AssertionError("Name field overlaps pick button");
+        }
+        field("destinationFromDialog").setBoolean(screen, true);
+        screen.func_73864_a(nameField.xPos + 2, nameField.yPos + 2, 0);
+        if (!nameField.func_146206_l()) throw new AssertionError("Name field must focus on click");
+        screen.func_73869_a('/', 0);
+        if (btnExport.field_146124_l || field("exportNameError").get(screen).toString().isEmpty()) {
+            throw new AssertionError("Invalid export filename must disable export button");
+        }
+        for (int i = 0; i < 6; i++) screen.func_73869_a('\0', 14);
+        for (char c : "custom-pack".toCharArray()) screen.func_73869_a(c, 0);
+        java.nio.file.Path updatedDest = (java.nio.file.Path) field("destination").get(screen);
+        if (!btnExport.field_146124_l || !"custom-pack.zip".equals(updatedDest.getFileName().toString())
+                || field("destinationFromDialog").getBoolean(screen)) {
+            throw new AssertionError("Valid custom name must update destination and clear dialog overwrite flag");
+        }
+        screen.func_73869_a('\t', 15);
+        if (!noteField.func_146206_l() || nameField.func_146206_l()) {
+            throw new AssertionError("Tab must move focus to note field");
+        }
+        for (char c : "before 2.9.3".toCharArray()) screen.func_73869_a(c, 0);
+        if (!"before 2.9.3".equals(field("exportNote").get(screen))) {
+            throw new AssertionError("Note field must update exportNote");
+        }
+        String ps = DesktopActions.buildWindowsDialogScript(true, "Title's", "pack.zip", Paths.get("."));
+        if (!ps.contains("AutoUpgradeEnabled = $true") || !ps.contains("ShowInTaskbar = $true")
+                || !ps.contains("TopMost = $true") || !ps.contains("Title''s")
+                || !ps.contains("SaveFileDialog") || !ps.contains("ShowDialog($owner)")) {
+            throw new AssertionError("Windows dialog script missing required properties");
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private static void checkSourceCardsAndImportNote(MigrationScreen screen) throws Exception {
+        for (Object t : field("task").getType().getEnumConstants()) {
+            if ("ZIP".equals(t.toString())) field("task").set(screen, t);
+        }
+        List<MigrationItem.DiscoveredSource> sources = (List<MigrationItem.DiscoveredSource>) field("sources").get(screen);
+        sources.clear();
+        sources.add(new MigrationItem.DiscoveredSource(
+            Paths.get("/opt/ExampleLauncher/instances/GTNH290/.minecraft/clienttweaks/packages/custom.zip"),
+            true,
+            "custom.zip",
+            "/opt/ExampleLauncher/instances/GTNH290/.minecraft/clienttweaks/packages",
+            "GTNH290",
+            "GTNH 2.9.0",
+            "2026-12-15 10:55:04",
+            "my test note",
+            2048L,
+            1700000000000L
+        ));
+        sources.add(new MigrationItem.DiscoveredSource(
+            Paths.get("/opt/legacy.zip"),
+            true,
+            "legacy.zip",
+            "/opt",
+            "",
+            "",
+            "",
+            "",
+            512L,
+            1700000000000L
+        ));
+        for (Object p : field("page").getType().getEnumConstants()) {
+            if ("SOURCE".equals(p.toString())) field("page").set(screen, p);
+        }
+        screen.func_73866_w_();
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(0, 0, 0);
+        if (field("rowH").getInt(screen) != 52) throw new AssertionError("Source row height with note");
+        String rendered = String.join("\n", screen.field_146289_q.lines.values());
+        if (!rendered.contains("custom.zip")
+                || !rendered.contains("2026-12-15 10:55") || !rendered.contains("my test note")
+                || (screen.field_146294_l >= 732 && !rendered.contains("GTNH 2.9.0 (GTNH290)"))) {
+            throw new AssertionError("Source card missing expected metadata: " + rendered);
+        }
+        for (String lineText : screen.field_146289_q.lines.values()) {
+            if (lineText.contains("gtnhclienttweaks.") || lineText.contains("Format error:")) {
+                throw new AssertionError("Untranslated text on SOURCE: " + lineText);
+            }
+        }
+
+        field("sourceName").set(screen, "GTNH 2.9.0 (custom.zip)");
+        field("sourceNote").set(screen, "my test note");
+        for (Object p : field("page").getType().getEnumConstants()) {
+            if ("REVIEW".equals(p.toString())) field("page").set(screen, p);
+        }
+        screen.func_73866_w_();
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(0, 0, 0);
+        if (!screen.field_146289_q.lines.containsValue("my test note")) {
+            throw new AssertionError("Import review must display sourceNote");
+        }
+        sources.clear();
     }
 
     public static void checkPackOrder(List<MigrationItem> items) throws Exception {

@@ -11,6 +11,7 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -23,6 +24,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.EnumMap;
 import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 
@@ -32,6 +35,14 @@ import java.util.zip.ZipOutputStream;
  */
 public final class MigrationEngine {
     public static final String MANIFEST_ENTRY = "gtnh-migration-manifest.json";
+    public static final int MAX_NOTE_LENGTH = 160;
+    public static final int MAX_EXPORT_NAME_LENGTH = 180;
+    private static final Pattern PACK_TITLE_VER = Pattern.compile(
+        "(?i)(?:GT\\s*:?\\s*New\\s+Horizons|GTNH)\\s+v?(\\d+\\.\\d+(?:\\.\\d+)?(?:-[A-Za-z0-9.]+)?)");
+    private static final Pattern PACK_FOLDER_VER = Pattern.compile(
+        "(?i)(?:GT[_ -]*New[_ -]*Horizons|GTNH)[_ -]*v?(\\d+\\.\\d+(?:\\.\\d+)?(?:-[A-Za-z0-9.]+)?)");
+    private static final Pattern WIN_RESERVED_NAME = Pattern.compile(
+        "(?i)^(?:CON|PRN|AUX|NUL|COM[1-9]|LPT[1-9])(?:\\..*)?$");
     private MigrationEngine() {}
 
     public static List<MigrationItem.DiscoveredSource> discoverSources(Path currentGameDir) {
@@ -64,7 +75,7 @@ public final class MigrationEngine {
         List<MigrationItem.DiscoveredSource> zips = new ArrayList<>();
         Set<Path> seenZips = new HashSet<>();
         for (Path exportDir : exportDirs) collectZips(exportDir, seenZips, zips);
-        Collections.sort(zips, (a, b) -> Long.compare(lastModifiedSafe(b.path), lastModifiedSafe(a.path)));
+        Collections.sort(zips, (a, b) -> Long.compare(zipTimestamp(b), zipTimestamp(a)));
         result.addAll(zips);
         return result;
     }
@@ -78,11 +89,35 @@ public final class MigrationEngine {
                 if (!fn.toLowerCase(Locale.ROOT).endsWith(".zip")) continue;
                 Path norm = p.toAbsolutePath().normalize();
                 if (seen.add(norm)) {
-                    out.add(new MigrationItem.DiscoveredSource(norm, true, fn, norm.getParent().toString()));
+                    DataSource.ZipMeta meta = DataSource.peekZipMeta(norm);
+                    out.add(new MigrationItem.DiscoveredSource(
+                        norm,
+                        true,
+                        fn,
+                        norm.getParent().toString(),
+                        meta != null ? meta.sourceInstance : "",
+                        meta != null ? meta.modpackVersion : "",
+                        meta != null ? meta.exportedAt : "",
+                        meta != null ? meta.note : "",
+                        sizeSafe(norm),
+                        lastModifiedSafe(norm)
+                    ));
                 }
             }
         } catch (IOException ignored) {
         }
+    }
+
+    private static long zipTimestamp(MigrationItem.DiscoveredSource source) {
+        if (source.exportedAt != null && !source.exportedAt.isEmpty()) {
+            try {
+                SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT);
+                fmt.setLenient(false);
+                return fmt.parse(source.exportedAt).getTime();
+            } catch (ParseException ignored) {
+            }
+        }
+        return source.lastModified;
     }
 
     private static Path findInstanceMcDir(Path instanceDir) {
@@ -500,6 +535,99 @@ public final class MigrationEngine {
         return chosen;
     }
 
+    public static String normalizeNote(String raw) {
+        if (raw == null) return "";
+        String cleaned = raw.replace("\r\n", " ").replace('\r', ' ').replace('\n', ' ').replace('\t', ' ').trim();
+        return cleaned.length() > MAX_NOTE_LENGTH ? cleaned.substring(0, MAX_NOTE_LENGTH).trim() : cleaned;
+    }
+
+    public static String stripZipSuffix(String raw) {
+        if (raw == null) return "";
+        String trimmed = raw.trim();
+        if (trimmed.toLowerCase(Locale.ROOT).endsWith(".zip")) {
+            return trimmed.substring(0, trimmed.length() - 4).trim();
+        }
+        return trimmed;
+    }
+
+    public static String exportFileNameError(String rawName) {
+        String stem = stripZipSuffix(rawName);
+        if (stem.isEmpty()) return L10n.tr("gtnhclienttweaks.migration.err.emptyExportName");
+        if (".".equals(stem) || "..".equals(stem) || stem.endsWith(".") || stem.endsWith(" ")) {
+            return L10n.tr("gtnhclienttweaks.migration.err.invalidExportName");
+        }
+        for (int i = 0; i < stem.length(); i++) {
+            char c = stem.charAt(i);
+            if (c < 32 || "\\/:*?\"<>|".indexOf(c) >= 0) {
+                return L10n.tr("gtnhclienttweaks.migration.err.invalidExportName");
+            }
+        }
+        if (WIN_RESERVED_NAME.matcher(stem).matches()) {
+            return L10n.tr("gtnhclienttweaks.migration.err.invalidExportName");
+        }
+        if ((stem + ".zip").length() > MAX_EXPORT_NAME_LENGTH) {
+            return L10n.tr("gtnhclienttweaks.migration.err.exportNameTooLong", MAX_EXPORT_NAME_LENGTH);
+        }
+        return null;
+    }
+
+    public static String normalizeExportFileName(String rawName) {
+        return stripZipSuffix(rawName) + ".zip";
+    }
+
+    public static String detectModpackVersion(Path gameDir, String windowTitle) {
+        if (gameDir != null) {
+            Path norm = gameDir.toAbsolutePath().normalize();
+            String[] configCandidates = {
+                "config/CustomMainMenu/mainmenu.json",
+                "config/CustomMainMenu/menu.json",
+                "config/itlt.cfg",
+                "config/itlt/itlt.cfg",
+                "config/betterloadingscreen/betterloadingscreen.cfg"
+            };
+            for (String rel : configCandidates) {
+                Path candidate = norm.resolve(rel);
+                if (!Files.isRegularFile(candidate)) continue;
+                try {
+                    if (Files.size(candidate) > 512L * 1024L) continue;
+                    String content = new String(Files.readAllBytes(candidate), StandardCharsets.UTF_8);
+                    String ver = extractPackVersion(content, PACK_TITLE_VER);
+                    if (!ver.isEmpty()) return "GTNH " + ver;
+                } catch (IOException ignored) {
+                }
+            }
+        }
+        String fromTitle = extractPackVersion(windowTitle, PACK_TITLE_VER);
+        if (!fromTitle.isEmpty()) return "GTNH " + fromTitle;
+        if (gameDir != null) {
+            Path parent = gameDir.toAbsolutePath().normalize().getParent();
+            if (parent != null) {
+                String folderName = parent.getFileName() != null ? parent.getFileName().toString() : "";
+                String fromFolder = extractPackVersion(folderName, PACK_FOLDER_VER);
+                if (!fromFolder.isEmpty()) return "GTNH " + fromFolder;
+                String inst = DataSource.readInstanceName(parent, "");
+                String fromInst = extractPackVersion(inst, PACK_FOLDER_VER);
+                if (!fromInst.isEmpty()) return "GTNH " + fromInst;
+            }
+        }
+        return "";
+    }
+
+    private static String extractPackVersion(String text, Pattern pattern) {
+        if (text == null || text.isEmpty()) return "";
+        Matcher m = pattern.matcher(text);
+        return m.find() ? m.group(1) : "";
+    }
+
+    public static String formatPackOrigin(String modpackVersion, String sourceInstance) {
+        String ver = modpackVersion == null ? "" : modpackVersion.trim();
+        String inst = sourceInstance == null ? "" : sourceInstance.trim();
+        if (!ver.isEmpty() && !inst.isEmpty()) {
+            return ver.equalsIgnoreCase(inst) ? ver : ver + " (" + inst + ")";
+        }
+        return !ver.isEmpty() ? ver : inst;
+    }
+
     public static String defaultExportFileName(Path sourceGameDir) {
         Path norm = sourceGameDir.toAbsolutePath().normalize();
         String instName = DataSource.readInstanceName(norm.getParent(), "GTNH");
@@ -532,6 +660,19 @@ public final class MigrationEngine {
         boolean overwrite,
         MigrationItem.ProgressListener progress
     ) throws IOException {
+        return executeExport(sourceGameDir, items, outputZip, instanceLabel, null, null, overwrite, progress);
+    }
+
+    public static MigrationItem.Report executeExport(
+        Path sourceGameDir,
+        List<MigrationItem> items,
+        Path outputZip,
+        String instanceLabel,
+        String modpackVersion,
+        String note,
+        boolean overwrite,
+        MigrationItem.ProgressListener progress
+    ) throws IOException {
         Path srcRoot = sourceGameDir.toAbsolutePath().normalize();
         Path zipTarget = outputZip.toAbsolutePath().normalize();
         if (zipTarget.startsWith(srcRoot.resolve("saves"))) throw DataSource.ZipDataSource.invalid();
@@ -540,11 +681,14 @@ public final class MigrationEngine {
         if (managed) MigrationWork.managed(srcRoot, zipTarget.getParent());
         else Files.createDirectories(zipTarget.getParent());
         if (!overwrite && Files.exists(zipTarget)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.exportExists"));
+        String resolvedPackVersion = (modpackVersion == null || modpackVersion.trim().isEmpty())
+            ? detectModpackVersion(srcRoot, null) : modpackVersion.trim();
+        String cleanedNote = normalizeNote(note);
         try (MigrationWork work = managed ? new MigrationWork(srcRoot) : null) {
             Path parent = managed ? work.dir : zipTarget.getParent();
             Path tmpZip = Files.createTempFile(parent, "gtnh-mig-", ".tmp");
             try {
-                return pack(srcRoot, items, zipTarget, instanceLabel, overwrite, progress, tmpZip);
+                return pack(srcRoot, items, zipTarget, instanceLabel, resolvedPackVersion, cleanedNote, overwrite, progress, tmpZip);
             } finally {
                 Files.deleteIfExists(tmpZip);
             }
@@ -552,7 +696,8 @@ public final class MigrationEngine {
     }
 
     private static MigrationItem.Report pack(Path srcRoot, List<MigrationItem> items, Path zipTarget,
-            String instanceLabel, boolean overwrite, MigrationItem.ProgressListener progress, Path tmpZip) throws IOException {
+            String instanceLabel, String modpackVersion, String note, boolean overwrite,
+            MigrationItem.ProgressListener progress, Path tmpZip) throws IOException {
         Set<MigrationItem.Category> chosen = selection(items);
         Set<String> personal = new HashSet<>();
 
@@ -586,6 +731,8 @@ public final class MigrationEngine {
             manifest.put("sha256", hashes);
             manifest.put("exportedAt", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date()));
             manifest.put("sourceInstance", instanceLabel != null ? instanceLabel : "");
+            if (modpackVersion != null && !modpackVersion.isEmpty()) manifest.put("modpackVersion", modpackVersion);
+            if (note != null && !note.isEmpty()) manifest.put("note", note);
             manifest.put("items", manifestItems);
 
             int count = 0;
@@ -664,6 +811,14 @@ public final class MigrationEngine {
             return Files.isSameFile(a, b);
         } catch (IOException e) {
             return a.toAbsolutePath().normalize().equals(b.toAbsolutePath().normalize());
+        }
+    }
+
+    private static long sizeSafe(Path p) {
+        try {
+            return Files.size(p);
+        } catch (IOException e) {
+            return 0L;
         }
     }
 

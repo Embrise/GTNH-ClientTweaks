@@ -5,7 +5,6 @@ import java.awt.Desktop;
 import java.awt.FileDialog;
 import java.awt.Frame;
 import java.awt.GraphicsEnvironment;
-import java.awt.Window;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
@@ -15,6 +14,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
 
@@ -75,7 +75,13 @@ final class DesktopActions {
         if (os.contains("mac")) {
             return chooseZipViaMacScript(true, fileName, initialDir);
         }
-        if (!os.contains("win")) {
+        if (os.contains("win")) {
+            try {
+                Path chosen = chooseZipViaWindowsPowerShell(true, L10n.tr("gtnhclienttweaks.dialog.saveTitle"), fileName, initialDir);
+                return chosen == null ? null : Paths.get(ensureZipSuffix(chosen.toString())).toAbsolutePath().normalize();
+            } catch (IOException ignored) {
+            }
+        } else {
             Path linux = chooseZipViaLinuxTool(true, fileName, initialDir);
             if (linux != null || linuxDialogAvailable()) return linux;
         }
@@ -89,11 +95,108 @@ final class DesktopActions {
         if (os.contains("mac")) {
             return chooseZipViaMacScript(false, null, initialDir);
         }
-        if (!os.contains("win")) {
+        if (os.contains("win")) {
+            try {
+                return chooseZipViaWindowsPowerShell(false, L10n.tr("gtnhclienttweaks.dialog.openTitle"), null, initialDir);
+            } catch (IOException ignored) {
+            }
+        } else {
             Path linux = chooseZipViaLinuxTool(false, null, initialDir);
             if (linux != null || linuxDialogAvailable()) return linux;
         }
         return awtFileDialog(L10n.tr("gtnhclienttweaks.dialog.openTitle"), FileDialog.LOAD, "*.zip", initialDir);
+    }
+
+    static String buildWindowsDialogScript(boolean save, String title, String suggestedFileName, Path initialDir) {
+        String zipLabel = sanitizeFilterLabel(L10n.tr("gtnhclienttweaks.dialog.zipFilterLabel"));
+        String allLabel = sanitizeFilterLabel(L10n.tr("gtnhclienttweaks.dialog.allFilesLabel"));
+        String filter = zipLabel + " (*.zip)|*.zip|" + allLabel + " (*.*)|*.*";
+        String safeTitle = title == null ? "" : title;
+
+        StringBuilder ps = new StringBuilder();
+        ps.append("$ErrorActionPreference = 'Stop'\n");
+        ps.append("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n");
+        ps.append("Add-Type -AssemblyName System.Windows.Forms\n");
+        ps.append("Add-Type -AssemblyName System.Drawing\n");
+        ps.append("[System.Windows.Forms.Application]::EnableVisualStyles()\n");
+        ps.append("$owner = New-Object System.Windows.Forms.Form\n");
+        ps.append("$owner.Text = '").append(escapePowerShellSingleQuoted(safeTitle)).append("'\n");
+        ps.append("$owner.ShowInTaskbar = $true\n");
+        ps.append("$owner.TopMost = $true\n");
+        ps.append("$owner.Opacity = 0\n");
+        ps.append("$owner.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedSingle\n");
+        ps.append("$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen\n");
+        ps.append("$owner.Size = New-Object System.Drawing.Size(1, 1)\n");
+        ps.append("$d = New-Object ").append(save
+            ? "System.Windows.Forms.SaveFileDialog" : "System.Windows.Forms.OpenFileDialog").append('\n');
+        ps.append("$d.AutoUpgradeEnabled = $true\n");
+        ps.append("$d.Title = '").append(escapePowerShellSingleQuoted(safeTitle)).append("'\n");
+        ps.append("$d.Filter = '").append(escapePowerShellSingleQuoted(filter)).append("'\n");
+        ps.append("$d.DefaultExt = 'zip'\n");
+        ps.append("$d.RestoreDirectory = $true\n");
+        if (save) {
+            ps.append("$d.AddExtension = $true\n");
+            ps.append("$d.OverwritePrompt = $true\n");
+            if (suggestedFileName != null && !suggestedFileName.isEmpty()) {
+                ps.append("$d.FileName = '").append(escapePowerShellSingleQuoted(suggestedFileName)).append("'\n");
+            }
+        } else {
+            ps.append("$d.CheckFileExists = $true\n");
+            ps.append("$d.Multiselect = $false\n");
+        }
+        if (initialDir != null && Files.isDirectory(initialDir)) {
+            ps.append("$d.InitialDirectory = '")
+                .append(escapePowerShellSingleQuoted(initialDir.toAbsolutePath().normalize().toString()))
+                .append("'\n");
+        }
+        ps.append("try {\n");
+        ps.append("  $owner.Show()\n");
+        ps.append("  $owner.Activate()\n");
+        ps.append("  $owner.BringToFront()\n");
+        ps.append("  $res = $d.ShowDialog($owner)\n");
+        ps.append("  if ($res -eq [System.Windows.Forms.DialogResult]::OK -and -not [string]::IsNullOrWhiteSpace($d.FileName)) {\n");
+        ps.append("    [Console]::Out.Write($d.FileName)\n");
+        ps.append("    exit 0\n");
+        ps.append("  }\n");
+        ps.append("  exit 2\n");
+        ps.append("} catch {\n");
+        ps.append("  [Console]::Error.Write($_.Exception.Message)\n");
+        ps.append("  exit 3\n");
+        ps.append("} finally {\n");
+        ps.append("  if ($d -ne $null) { $d.Dispose() }\n");
+        ps.append("  if ($owner -ne $null) { $owner.Dispose() }\n");
+        ps.append("}\n");
+        return ps.toString();
+    }
+
+    private static Path chooseZipViaWindowsPowerShell(boolean save, String title, String suggestedFileName, Path initialDir)
+            throws IOException {
+        String script = buildWindowsDialogScript(save, title, suggestedFileName, initialDir);
+        String encoded = Base64.getEncoder().encodeToString(script.getBytes(StandardCharsets.UTF_16LE));
+        ProcessResult res = runProcess(
+            "powershell.exe",
+            "-NoProfile",
+            "-NonInteractive",
+            "-WindowStyle", "Hidden",
+            "-STA",
+            "-ExecutionPolicy", "Bypass",
+            "-EncodedCommand", encoded
+        );
+        if (res.exitCode == 0 && !res.stdout.isEmpty()) {
+            return Paths.get(res.stdout).toAbsolutePath().normalize();
+        }
+        if (res.exitCode == 2) {
+            return null;
+        }
+        throw new IOException(res.stderr.isEmpty() ? "PowerShell dialog exited with " + res.exitCode : res.stderr);
+    }
+
+    private static String sanitizeFilterLabel(String label) {
+        return label == null ? "" : label.replace("|", " ").trim();
+    }
+
+    private static String escapePowerShellSingleQuoted(String value) {
+        return value == null ? "" : value.replace("'", "''");
     }
 
     private static Path awtFileDialog(String title, int mode, String fileFilterOrName, Path initialDir) {
@@ -103,13 +206,13 @@ final class DesktopActions {
         Frame owner = null;
         FileDialog dialog = null;
         try {
-            owner = new Frame();
-            owner.setType(Window.Type.UTILITY);
+            owner = new Frame(title);
             owner.setUndecorated(true);
             owner.setAlwaysOnTop(true);
-            owner.setBounds(0, 0, 0, 0);
+            owner.setBounds(0, 0, 1, 1);
             owner.setLocationRelativeTo(null);
             owner.setVisible(true);
+            owner.toFront();
 
             dialog = new FileDialog(owner, title, mode);
             if (initialDir != null && Files.isDirectory(initialDir)) {
@@ -122,6 +225,7 @@ final class DesktopActions {
                 dialog.setFilenameFilter((dir, name) -> name != null && name.toLowerCase(Locale.ROOT).endsWith(".zip"));
             }
             dialog.setAlwaysOnTop(true);
+            dialog.toFront();
             dialog.setVisible(true);
 
             String dir = dialog.getDirectory();
@@ -225,16 +329,30 @@ final class DesktopActions {
 
     private static ProcessResult runProcess(String... cmd) throws IOException {
         Process proc = new ProcessBuilder(cmd).start();
+        try {
+            proc.getOutputStream().close();
+        } catch (IOException ignored) {
+        }
         ByteArrayOutputStream out = new ByteArrayOutputStream();
         ByteArrayOutputStream err = new ByteArrayOutputStream();
+        Thread errThread = new Thread(() -> {
+            byte[] errBuf = new byte[1024];
+            try (InputStream es = proc.getErrorStream()) {
+                int n;
+                while ((n = es.read(errBuf)) >= 0) err.write(errBuf, 0, n);
+            } catch (IOException ignored) {
+            }
+        }, "GTNH-Process-Stderr");
+        errThread.setDaemon(true);
+        errThread.start();
         byte[] buf = new byte[1024];
-        try (InputStream is = proc.getInputStream(); InputStream es = proc.getErrorStream()) {
+        try (InputStream is = proc.getInputStream()) {
             int n;
             while ((n = is.read(buf)) >= 0) out.write(buf, 0, n);
-            while ((n = es.read(buf)) >= 0) err.write(buf, 0, n);
         }
         try {
             int code = proc.waitFor();
+            errThread.join(1000L);
             return new ProcessResult(code,
                 new String(out.toByteArray(), StandardCharsets.UTF_8).trim(),
                 new String(err.toByteArray(), StandardCharsets.UTF_8).trim());

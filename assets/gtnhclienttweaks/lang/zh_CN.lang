@@ -120,6 +120,8 @@ gtnhclienttweaks.update.streamTooLarge=响应内容超出长度限制
 gtnhclienttweaks.dialog.saveTitle=选择迁移包保存位置
 gtnhclienttweaks.dialog.openTitle=选择迁移包 (.zip)
 gtnhclienttweaks.dialog.zipFilter=ZIP 迁移包 (*.zip) | *.zip
+gtnhclienttweaks.dialog.zipFilterLabel=ZIP 迁移包
+gtnhclienttweaks.dialog.allFilesLabel=所有文件
 gtnhclienttweaks.dialog.unavailable=无法打开系统文件窗口
 gtnhclienttweaks.dialog.interrupted=等待系统文件窗口被中断
 
@@ -176,6 +178,7 @@ gtnhclienttweaks.migration.btn.collapse=收起 ▲
 
 gtnhclienttweaks.migration.preset.recommended=恢复推荐
 gtnhclienttweaks.migration.preset.settingsOnly=仅设置和书签
+gtnhclienttweaks.migration.preset.selectAll=全选
 gtnhclienttweaks.migration.preset.clear=清空
 
 gtnhclienttweaks.migration.source.zipTitle=第 1 步：选择迁移包
@@ -185,6 +188,9 @@ gtnhclienttweaks.migration.source.dirHint=点击下方旧客户端，或粘贴�
 gtnhclienttweaks.migration.source.noneTitle=未自动找到来源
 gtnhclienttweaks.migration.source.noneZipDesc=可点击下方「浏览...」，或粘贴 .zip 路径后点击「读取」
 gtnhclienttweaks.migration.source.noneDirDesc=请在下方粘贴路径后点击「读取」
+gtnhclienttweaks.migration.source.fromPack=来自 %s
+gtnhclienttweaks.migration.source.unknownPack=未知整合包版本
+gtnhclienttweaks.migration.source.notePrefix=备注：%s
 
 gtnhclienttweaks.migration.select.exportTitle=第 1 步：选择导出内容
 gtnhclienttweaks.migration.select.importTitle=第 2 步：选择迁移内容
@@ -211,6 +217,9 @@ gtnhclienttweaks.migration.review.extraImport=仅补充缺失文件，不覆盖�
 gtnhclienttweaks.migration.review.destEmpty=保存位置  ·  尚未选择
 gtnhclienttweaks.migration.review.destEditHint=请在下方输入框填写完整 .zip 路径
 gtnhclienttweaks.migration.review.destPickHint=点击右侧按钮选择 .zip 保存位置
+gtnhclienttweaks.migration.review.nameLabel=名称
+gtnhclienttweaks.migration.review.noteLabel=备注
+gtnhclienttweaks.migration.review.notePlaceholder=可选备注（如：升级 2.9.3 前备份）
 
 gtnhclienttweaks.migration.backups.title=恢复备份
 gtnhclienttweaks.migration.backups.hint=按时间从新到旧排列，恢复前会先备份当前文件
@@ -278,6 +287,9 @@ gtnhclienttweaks.migration.err.emptyPath=请输入路径
 gtnhclienttweaks.migration.err.invalidPath=路径格式无效，请检查后重试
 gtnhclienttweaks.migration.err.noDest=请先选择保存位置
 gtnhclienttweaks.migration.err.needZipExt=请填写以 .zip 结尾的完整文件路径
+gtnhclienttweaks.migration.err.emptyExportName=请输入导出文件名
+gtnhclienttweaks.migration.err.invalidExportName=文件名包含非法字符或名称无效
+gtnhclienttweaks.migration.err.exportNameTooLong=文件名过长，请控制在 %d 个字符以内
 gtnhclienttweaks.migration.err.saveDialogUnavailable=无法打开系统文件窗口，请在下方输入 .zip 路径
 gtnhclienttweaks.migration.err.openDialogUnavailable=无法打开系统文件窗口，请在下方粘贴 ZIP 路径
 

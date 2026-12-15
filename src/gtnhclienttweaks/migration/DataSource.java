@@ -66,6 +66,54 @@ public interface DataSource extends Closeable {
     long size(String path);
     long lastModified(String path);
 
+    default String sourceInstance() { return ""; }
+    default String modpackVersion() { return ""; }
+    default String exportedAt() { return ""; }
+    default String sourceNote() { return ""; }
+
+    final class ZipMeta {
+        public final String sourceInstance;
+        public final String modpackVersion;
+        public final String exportedAt;
+        public final String note;
+
+        public ZipMeta(String sourceInstance, String modpackVersion, String exportedAt, String note) {
+            this.sourceInstance = sourceInstance == null ? "" : sourceInstance;
+            this.modpackVersion = modpackVersion == null ? "" : modpackVersion;
+            this.exportedAt = exportedAt == null ? "" : exportedAt;
+            this.note = note == null ? "" : note;
+        }
+    }
+
+    static ZipMeta peekZipMeta(Path zipPath) {
+        if (zipPath == null || !Files.isRegularFile(zipPath)) return null;
+        try (ZipFile zip = new ZipFile(zipPath.toFile(), StandardCharsets.UTF_8)) {
+            ZipEntry manifest = zip.getEntry(MigrationEngine.MANIFEST_ENTRY);
+            if (manifest == null || manifest.isDirectory() || manifest.getSize() < 0
+                    || manifest.getSize() > ZipDataSource.MAX_MANIFEST) {
+                return null;
+            }
+            byte[] raw = ZipDataSource.readEntry(zip, manifest);
+            CRC32 crc = new CRC32();
+            crc.update(raw);
+            if (crc.getValue() != manifest.getCrc()) return null;
+            String text = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(raw)).toString();
+            Map<String, Object> obj = MiniJson.asObject(MiniJson.parseMetadata(text));
+            if (obj == null || !(obj.get("formatVersion") instanceof Number)
+                    || !"1".equals(obj.get("formatVersion").toString())
+                    || MiniJson.asArray(obj.get("items")) == null) {
+                return null;
+            }
+            String src = MiniJson.asString(obj.get("sourceInstance"), "").trim();
+            String packVer = MiniJson.asString(obj.get("modpackVersion"), "").trim();
+            String at = MiniJson.asString(obj.get("exportedAt"), "").trim();
+            String note = MigrationEngine.normalizeNote(MiniJson.asString(obj.get("note"), ""));
+            return new ZipMeta(src, packVer, at, note);
+        } catch (IOException | RuntimeException ignored) {
+            return null;
+        }
+    }
+
     final class DirDataSource implements DataSource {
         public final Path root;
         private final String name;
@@ -165,6 +213,10 @@ public interface DataSource extends Closeable {
         private final Map<String, ZipEntry> entries = new LinkedHashMap<>();
         private String name;
         private String sub;
+        private String sourceInstance = "";
+        private String modpackVersion = "";
+        private String exportedAt = "";
+        private String note = "";
 
         public ZipDataSource(Path zipPath) throws IOException {
             this.zipPath = zipPath.toAbsolutePath().normalize();
@@ -233,9 +285,20 @@ public interface DataSource extends Closeable {
                             && !UpdateVersion.isValidSha256(MiniJson.asString(hashes.get(path), null))) throw invalid();
                     }
                 }
-                String src = MiniJson.asString(obj.get("sourceInstance"), "");
-                String at = MiniJson.asString(obj.get("exportedAt"), "");
-                if (!src.isEmpty()) name = src + " (" + zipPath.getFileName() + ")";
+                String src = MiniJson.asString(obj.get("sourceInstance"), "").trim();
+                String packVer = MiniJson.asString(obj.get("modpackVersion"), "").trim();
+                String at = MiniJson.asString(obj.get("exportedAt"), "").trim();
+                String packNote = MigrationEngine.normalizeNote(MiniJson.asString(obj.get("note"), ""));
+                this.sourceInstance = src;
+                this.modpackVersion = packVer;
+                this.exportedAt = at;
+                this.note = packNote;
+                String origin = MigrationEngine.formatPackOrigin(packVer, src);
+                if (!origin.isEmpty()) {
+                    name = origin.contains("(")
+                        ? origin + " \u00b7 " + zipPath.getFileName()
+                        : origin + " (" + zipPath.getFileName() + ")";
+                }
                 if (!at.isEmpty()) sub = L10n.tr("gtnhclienttweaks.migration.ds.exportedAt", at);
             } catch (IllegalArgumentException | java.nio.charset.CharacterCodingException ex) {
                 throw invalid();
@@ -272,6 +335,10 @@ public interface DataSource extends Closeable {
 
         public String displayName() { return name; }
         public String subtitle() { return sub; }
+        @Override public String sourceInstance() { return sourceInstance; }
+        @Override public String modpackVersion() { return modpackVersion; }
+        @Override public String exportedAt() { return exportedAt; }
+        @Override public String sourceNote() { return note; }
 
         public boolean exists(String relPath) {
             String p = normalizeRel(relPath);
@@ -332,7 +399,11 @@ public interface DataSource extends Closeable {
         }
 
         private byte[] readEntry(ZipEntry e) throws IOException {
-            try (InputStream in = zip.getInputStream(e)) {
+            return readEntry(zip, e);
+        }
+
+        static byte[] readEntry(ZipFile zipFile, ZipEntry e) throws IOException {
+            try (InputStream in = zipFile.getInputStream(e)) {
                 ByteArrayOutputStream out = new ByteArrayOutputStream();
                 byte[] buf = new byte[8192];
                 int n;

@@ -120,6 +120,8 @@ gtnhclienttweaks.update.streamTooLarge=Response exceeded maximum allowed size
 gtnhclienttweaks.dialog.saveTitle=Choose Export Location
 gtnhclienttweaks.dialog.openTitle=Choose Migration Pack (.zip)
 gtnhclienttweaks.dialog.zipFilter=ZIP Migration Pack (*.zip) | *.zip
+gtnhclienttweaks.dialog.zipFilterLabel=ZIP Migration Pack
+gtnhclienttweaks.dialog.allFilesLabel=All Files
 gtnhclienttweaks.dialog.unavailable=Cannot open native file dialog
 gtnhclienttweaks.dialog.interrupted=Interrupted while waiting for file dialog
 
@@ -176,6 +178,7 @@ gtnhclienttweaks.migration.btn.collapse=Collapse ▲
 
 gtnhclienttweaks.migration.preset.recommended=Recommended
 gtnhclienttweaks.migration.preset.settingsOnly=Settings Only
+gtnhclienttweaks.migration.preset.selectAll=Select All
 gtnhclienttweaks.migration.preset.clear=Clear
 
 gtnhclienttweaks.migration.source.zipTitle=Step 1: Choose Migration Pack
@@ -185,6 +188,9 @@ gtnhclienttweaks.migration.source.dirHint=Pick an old client below, or paste its
 gtnhclienttweaks.migration.source.noneTitle=No sources detected
 gtnhclienttweaks.migration.source.noneZipDesc=Click Browse... or paste a .zip path below and click Load
 gtnhclienttweaks.migration.source.noneDirDesc=Paste a client path below and click Load
+gtnhclienttweaks.migration.source.fromPack=From %s
+gtnhclienttweaks.migration.source.unknownPack=Unknown modpack version
+gtnhclienttweaks.migration.source.notePrefix=Note: %s
 
 gtnhclienttweaks.migration.select.exportTitle=Step 1: Select Data to Export
 gtnhclienttweaks.migration.select.importTitle=Step 2: Select Data to Migrate
@@ -211,6 +217,9 @@ gtnhclienttweaks.migration.review.extraImport=Add missing files only; keep exist
 gtnhclienttweaks.migration.review.destEmpty=Save Location  ·  Not chosen
 gtnhclienttweaks.migration.review.destEditHint=Enter a full .zip path in the box below
 gtnhclienttweaks.migration.review.destPickHint=Click Choose... on the right to pick a .zip path
+gtnhclienttweaks.migration.review.nameLabel=Name
+gtnhclienttweaks.migration.review.noteLabel=Note
+gtnhclienttweaks.migration.review.notePlaceholder=Optional note (e.g. before 2.9.3 update)
 
 gtnhclienttweaks.migration.backups.title=Restore Backup
 gtnhclienttweaks.migration.backups.hint=Newest first; current files are backed up before restoring
@@ -278,6 +287,9 @@ gtnhclienttweaks.migration.err.emptyPath=Enter a path first
 gtnhclienttweaks.migration.err.invalidPath=Invalid path format; check and retry
 gtnhclienttweaks.migration.err.noDest=Choose a save location first
 gtnhclienttweaks.migration.err.needZipExt=Enter a full file path ending with .zip
+gtnhclienttweaks.migration.err.emptyExportName=Enter a file name for the export
+gtnhclienttweaks.migration.err.invalidExportName=File name is invalid or contains unsupported characters
+gtnhclienttweaks.migration.err.exportNameTooLong=File name is too long (max %d characters)
 gtnhclienttweaks.migration.err.saveDialogUnavailable=File dialog unavailable; enter a .zip path below
 gtnhclienttweaks.migration.err.openDialogUnavailable=File dialog unavailable; paste a .zip path below
 
