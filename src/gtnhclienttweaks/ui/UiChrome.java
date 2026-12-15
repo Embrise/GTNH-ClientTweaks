@@ -157,13 +157,19 @@ final class UiChrome {
         final int color;
         final boolean isPath;
         final int gapBefore;
+        final boolean dividerBefore;
 
         DetailEntry(String label, String value, int color, boolean isPath, int gapBefore) {
+            this(label, value, color, isPath, gapBefore, false);
+        }
+
+        DetailEntry(String label, String value, int color, boolean isPath, int gapBefore, boolean dividerBefore) {
             this.label = label == null ? "" : label;
             this.value = value;
             this.color = color;
             this.isPath = isPath;
             this.gapBefore = gapBefore;
+            this.dividerBefore = dividerBefore;
         }
     }
 
@@ -172,10 +178,16 @@ final class UiChrome {
         final int headingColor;
         int accentBorder;
         final List<DetailEntry> entries = new ArrayList<>();
+        private boolean pendingDivider;
 
         DetailCard(String heading, int headingColor) {
             this.heading = heading == null ? "" : heading;
             this.headingColor = headingColor;
+        }
+
+        DetailCard divide() {
+            if (!entries.isEmpty() || !heading.isEmpty()) pendingDivider = true;
+            return this;
         }
 
         DetailCard add(String label, String value, int color) {
@@ -192,7 +204,8 @@ final class UiChrome {
 
         DetailCard addSpaced(String label, String value, int color, boolean isPath, int gapBefore) {
             if (value == null || value.isEmpty()) return this;
-            entries.add(new DetailEntry(label, value, color, isPath, gapBefore));
+            entries.add(new DetailEntry(label, value, color, isPath, gapBefore, pendingDivider));
+            pendingDivider = false;
             return this;
         }
 
@@ -288,8 +301,12 @@ final class UiChrome {
 
         for (int i = 0; i < card.entries.size(); i++) {
             DetailEntry e = card.entries.get(i);
-            int gap = (i == 0 && !hasHeading) ? 0 : e.gapBefore;
-            contentH += gap;
+            if (e.dividerBefore && (i > 0 || hasHeading)) {
+                contentH += 6;
+            } else {
+                int gap = (i == 0 && !hasHeading) ? 0 : e.gapBefore;
+                contentH += gap;
+            }
             if (!e.label.isEmpty()) {
                 contentW = Math.max(contentW, Math.min(maxContentW, fr.func_78256_a(e.label)));
                 contentH += 10;
@@ -325,7 +342,12 @@ final class UiChrome {
         }
         for (int i = 0; i < card.entries.size(); i++) {
             DetailEntry e = card.entries.get(i);
-            cy += (i == 0 && !hasHeading) ? 0 : e.gapBefore;
+            if (e.dividerBefore && (i > 0 || hasHeading)) {
+                GuiScreen.func_73734_a(x, cy + 1, bx + boxW - padX, cy + 2, 0x30ffffff);
+                cy += 6;
+            } else {
+                cy += (i == 0 && !hasHeading) ? 0 : e.gapBefore;
+            }
             if (!e.label.isEmpty()) {
                 drawTrimmed(fr, e.label, x, cy, maxContentW, 0x8c8c8c);
                 cy += 10;
@@ -374,7 +396,11 @@ final class UiChrome {
         if (hasHeading && !card.entries.isEmpty()) contentH += 6;
         for (int i = 0; i < card.entries.size(); i++) {
             DetailEntry e = card.entries.get(i);
-            contentH += (i == 0 && !hasHeading) ? 0 : e.gapBefore;
+            if (e.dividerBefore && (i > 0 || hasHeading)) {
+                contentH += 6;
+            } else {
+                contentH += (i == 0 && !hasHeading) ? 0 : e.gapBefore;
+            }
             if (!e.label.isEmpty()) contentH += 10;
             List<String> lines = e.isPath ? wrapPath(fr, e.value, contentW) : wrapText(fr, e.value, contentW);
             contentH += lines.size() * 11;
@@ -405,7 +431,13 @@ final class UiChrome {
 
         for (int idx = 0; idx < card.entries.size(); idx++) {
             DetailEntry e = card.entries.get(idx);
-            cy += (idx == 0 && !hasHeading) ? 0 : e.gapBefore;
+            if (e.dividerBefore && (idx > 0 || hasHeading)) {
+                if (cy + 6 > bottomLimit) return;
+                GuiScreen.func_73734_a(x, cy + 1, x + contentW, cy + 2, 0x28ffffff);
+                cy += 6;
+            } else {
+                cy += (idx == 0 && !hasHeading) ? 0 : e.gapBefore;
+            }
             if (cy + 10 > bottomLimit) return;
             if (!e.label.isEmpty()) {
                 drawTrimmed(fr, e.label, x, cy, contentW, 0x8c8c8c);

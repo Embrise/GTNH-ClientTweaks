@@ -114,7 +114,13 @@ public final class MigrationEngine {
                         meta != null ? meta.note : "",
                         meta != null ? meta.modVersion : "",
                         sizeSafe(norm),
-                        lastModifiedSafe(norm)
+                        lastModifiedSafe(norm),
+                        meta != null ? meta.personalCount : 0,
+                        meta != null ? meta.multiplayerCount : 0,
+                        meta != null ? meta.worldCount : 0,
+                        meta != null ? meta.extraCount : 0,
+                        meta != null ? meta.fileCount : 0,
+                        meta != null ? meta.worldNames : Collections.<String>emptyList()
                     ));
                 }
             }
@@ -638,10 +644,16 @@ public final class MigrationEngine {
     public static String formatPackOrigin(String modpackVersion, String sourceInstance) {
         String ver = modpackVersion == null ? "" : modpackVersion.trim();
         String inst = sourceInstance == null ? "" : sourceInstance.trim();
-        if (!ver.isEmpty() && !inst.isEmpty()) {
-            return ver.equalsIgnoreCase(inst) ? ver : ver + " (" + inst + ")";
+        boolean genericInst = ".minecraft".equalsIgnoreCase(inst) || "minecraft".equalsIgnoreCase(inst);
+        if (!ver.isEmpty() && (inst.isEmpty() || genericInst)) {
+            return ver;
         }
-        return !ver.isEmpty() ? ver : inst;
+        if (!ver.isEmpty() && !inst.isEmpty()) {
+            String normVer = ver.replaceAll("\\s+", " ");
+            String normInst = inst.replaceAll("\\s+", " ");
+            return normVer.equalsIgnoreCase(normInst) ? ver : inst + " (" + ver + ")";
+        }
+        return !inst.isEmpty() ? inst : "";
     }
 
     public static boolean isNewerModVersion(String packModVersion, String currentModVersion) {

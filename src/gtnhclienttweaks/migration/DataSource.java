@@ -78,17 +78,48 @@ public interface DataSource extends Closeable {
         public final String exportedAt;
         public final String note;
         public final String modVersion;
+        public final int personalCount;
+        public final int multiplayerCount;
+        public final int worldCount;
+        public final int extraCount;
+        public final int fileCount;
+        public final List<String> worldNames;
 
         public ZipMeta(String sourceInstance, String modpackVersion, String exportedAt, String note) {
             this(sourceInstance, modpackVersion, exportedAt, note, "");
         }
 
         public ZipMeta(String sourceInstance, String modpackVersion, String exportedAt, String note, String modVersion) {
+            this(sourceInstance, modpackVersion, exportedAt, note, modVersion,
+                0, 0, 0, 0, 0, Collections.<String>emptyList());
+        }
+
+        public ZipMeta(
+            String sourceInstance,
+            String modpackVersion,
+            String exportedAt,
+            String note,
+            String modVersion,
+            int personalCount,
+            int multiplayerCount,
+            int worldCount,
+            int extraCount,
+            int fileCount,
+            List<String> worldNames
+        ) {
             this.sourceInstance = sourceInstance == null ? "" : sourceInstance;
             this.modpackVersion = modpackVersion == null ? "" : modpackVersion;
             this.exportedAt = exportedAt == null ? "" : exportedAt;
             this.note = note == null ? "" : note;
             this.modVersion = modVersion == null ? "" : modVersion;
+            this.personalCount = personalCount;
+            this.multiplayerCount = multiplayerCount;
+            this.worldCount = worldCount;
+            this.extraCount = extraCount;
+            this.fileCount = fileCount;
+            this.worldNames = worldNames == null || worldNames.isEmpty()
+                ? Collections.<String>emptyList()
+                : Collections.unmodifiableList(new ArrayList<>(worldNames));
         }
     }
 
@@ -106,9 +137,10 @@ public interface DataSource extends Closeable {
             if (crc.getValue() != manifest.getCrc()) return null;
             String text = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(raw)).toString();
             Map<String, Object> obj = MiniJson.asObject(MiniJson.parseMetadata(text));
+            List<Object> items = obj == null ? null : MiniJson.asArray(obj.get("items"));
             if (obj == null || !(obj.get("formatVersion") instanceof Number)
                     || !"1".equals(obj.get("formatVersion").toString())
-                    || MiniJson.asArray(obj.get("items")) == null) {
+                    || items == null) {
                 return null;
             }
             String src = MiniJson.asString(obj.get("sourceInstance"), "").trim();
@@ -116,7 +148,49 @@ public interface DataSource extends Closeable {
             String at = MiniJson.asString(obj.get("exportedAt"), "").trim();
             String note = MigrationEngine.normalizeNote(MiniJson.asString(obj.get("note"), ""));
             String modVer = MiniJson.asString(obj.get("modVersion"), "").trim();
-            return new ZipMeta(src, packVer, at, note, modVer);
+            int personalCount = 0, multiplayerCount = 0, worldCount = 0, extraCount = 0;
+            Set<String> worldSet = new LinkedHashSet<>();
+            for (Object entry : items) {
+                Map<String, Object> row = MiniJson.asObject(entry);
+                if (row == null) continue;
+                String catName = MiniJson.asString(row.get("category"), "").trim();
+                if (catName.isEmpty()) continue;
+                try {
+                    MigrationItem.Category cat = MigrationItem.Category.valueOf(catName);
+                    if (cat == MigrationItem.Category.WORLD) {
+                        worldCount++;
+                        String worldTitle = MiniJson.asString(row.get("summary"), "").trim();
+                        if (worldTitle.isEmpty()) worldTitle = MiniJson.asString(row.get("key"), "").trim();
+                        if (!worldTitle.isEmpty()) worldSet.add(worldTitle);
+                    } else if (cat.personal() || cat == MigrationItem.Category.NEI_GLOBAL) {
+                        personalCount++;
+                    } else if (cat == MigrationItem.Category.SERVERS_DAT
+                            || cat == MigrationItem.Category.JM_MP
+                            || cat == MigrationItem.Category.VP_CLIENT
+                            || cat == MigrationItem.Category.TC_NODES) {
+                        multiplayerCount++;
+                    } else {
+                        extraCount++;
+                    }
+                } catch (IllegalArgumentException ignored) {
+                }
+            }
+            int fileCount = 0;
+            Map<String, Object> sha = MiniJson.asObject(obj.get("sha256"));
+            if (sha != null) {
+                fileCount = sha.size();
+            } else {
+                Enumeration<? extends ZipEntry> en = zip.entries();
+                while (en.hasMoreElements()) {
+                    ZipEntry ze = en.nextElement();
+                    if (!ze.isDirectory() && !MigrationEngine.MANIFEST_ENTRY.equals(ze.getName())) {
+                        fileCount++;
+                    }
+                }
+            }
+            return new ZipMeta(src, packVer, at, note, modVer,
+                personalCount, multiplayerCount, worldCount, extraCount, fileCount,
+                new ArrayList<>(worldSet));
         } catch (IOException | RuntimeException ignored) {
             return null;
         }
@@ -126,15 +200,19 @@ public interface DataSource extends Closeable {
         public final Path root;
         private final String name;
         private final String sub;
+        private final String modpackVersion;
 
         public DirDataSource(Path mcDir, String displayName, String subtitle) {
             this.root = mcDir.toAbsolutePath().normalize();
             this.name = displayName;
             this.sub = subtitle;
+            this.modpackVersion = MigrationEngine.detectModpackVersion(this.root, null);
         }
 
         public String displayName() { return name; }
         public String subtitle() { return sub; }
+        @Override public String sourceInstance() { return name == null ? "" : name; }
+        @Override public String modpackVersion() { return modpackVersion; }
 
         public InputStream stream(String path) throws IOException { return Files.newInputStream(resolveSafe(path)); }
         public long size(String path) {

@@ -1429,12 +1429,22 @@ public class VerifyMigration {
             check("".equals(MigrationEngine.detectModpackVersion(titleOnlyMc, "Minecraft 1.7.10")),
                 "Unrelated title must return empty modpack version");
 
-            check("GTNH 2.9.0 (GTNH290)".equals(MigrationEngine.formatPackOrigin("GTNH 2.9.0", "GTNH290")),
+            check("GTNH290 (GTNH 2.9.0)".equals(MigrationEngine.formatPackOrigin("GTNH 2.9.0", "GTNH290")),
                 "Distinct pack and instance format");
             check("GTNH 2.9.0".equals(MigrationEngine.formatPackOrigin("GTNH 2.9.0", "GTNH 2.9.0")),
                 "Equal pack and instance must deduplicate");
+            check("GTNH 2.9.0".equals(MigrationEngine.formatPackOrigin("GTNH 2.9.0", "  GTNH   2.9.0  ")),
+                "Whitespace-normalized equal pack and instance must deduplicate");
+            check("GTNH 2.9.0".equals(MigrationEngine.formatPackOrigin("GTNH 2.9.0", ".minecraft")),
+                "Generic .minecraft folder must hide instance name");
+            check("GTNH 2.9.0".equals(MigrationEngine.formatPackOrigin("GTNH 2.9.0", "minecraft")),
+                "Generic minecraft folder must hide instance name");
+            check("GTNH 2.9.0".equals(MigrationEngine.formatPackOrigin("GTNH 2.9.0", "")),
+                "Only modpack version");
             check("MyPack".equals(MigrationEngine.formatPackOrigin("", "MyPack")),
                 "Fallback to instance name");
+            check("".equals(MigrationEngine.formatPackOrigin("", "")),
+                "Empty inputs must return empty");
 
             check(MigrationEngine.exportFileNameError("my-backup") == null, "Valid export name");
             check(MigrationEngine.exportFileNameError("my-backup.ZIP") == null, "Valid export name with suffix");
@@ -1450,10 +1460,15 @@ public class VerifyMigration {
             check(MigrationEngine.exportFileNameError(longName) != null, "Overlong name rejected");
 
             put(mc, "options.txt", "fov:0.5\n");
+            makeWorld(mc, "AlphaWorld", "");
             Path packZip = mc.resolve("clienttweaks/packages/custom-name.zip");
             try (DataSource src = DataSource.open(mc)) {
+                check("GTNH 2.9.3".equals(src.modpackVersion()) && !src.sourceInstance().isEmpty(),
+                    "DirDataSource must expose modpackVersion and sourceInstance");
                 List<MigrationItem> items = MigrationEngine.scanSource(src, mc, "");
-                for (MigrationItem it : items) it.choose(it.category == MigrationItem.Category.GAME);
+                for (MigrationItem it : items) {
+                    it.choose(it.category == MigrationItem.Category.GAME || it.category == MigrationItem.Category.WORLD);
+                }
                 MigrationEngine.executeExport(mc, items, packZip, "GTNH293", "GTNH 2.9.3",
                     "line1\nline2\tbefore update", false, null);
             }
@@ -1463,8 +1478,10 @@ public class VerifyMigration {
                 && "GTNH 2.9.3".equals(meta.modpackVersion)
                 && !meta.exportedAt.isEmpty()
                 && !meta.modVersion.isEmpty()
-                && "line1 line2 before update".equals(meta.note),
-                "peekZipMeta must expose pack version, modVersion and normalized note");
+                && "line1 line2 before update".equals(meta.note)
+                && meta.personalCount >= 1 && meta.worldCount == 1
+                && meta.fileCount >= 2 && meta.worldNames.contains("Test World"),
+                "peekZipMeta must expose pack version, modVersion, normalized note and item breakdown");
 
             List<MigrationItem.DiscoveredSource> discovered = MigrationEngine.discoverSources(
                 Files.createDirectories(root.resolve("instances/Current/.minecraft")));
@@ -1475,16 +1492,33 @@ public class VerifyMigration {
                 && "GTNH293".equals(zipSource.sourceInstance)
                 && !zipSource.modVersion.isEmpty()
                 && "line1 line2 before update".equals(zipSource.note)
+                && zipSource.personalCount >= 1 && zipSource.worldCount == 1
+                && zipSource.fileCount >= 2 && zipSource.worldNames.contains("Test World")
                 && zipSource.fileSize > 0L && zipSource.lastModified > 0L,
-                "DiscoveredSource must carry zip metadata");
+                "DiscoveredSource must carry zip metadata and item breakdown");
 
             try (DataSource opened = DataSource.open(packZip)) {
                 check("GTNH 2.9.3".equals(opened.modpackVersion())
                     && "GTNH293".equals(opened.sourceInstance())
                     && !opened.sourceModVersion().isEmpty()
                     && "line1 line2 before update".equals(opened.sourceNote())
-                    && opened.displayName().contains("GTNH 2.9.3 (GTNH293)"),
+                    && opened.displayName().contains("GTNH293 (GTNH 2.9.3)"),
                     "ZipDataSource must expose origin, modVersion and note");
+            }
+
+            // Old-client DirDataSource import must record unified Instance (Modpack) in backup manifest.
+            Path dirBackupTarget = Files.createDirectories(root.resolve("instances/TargetInst/.minecraft"));
+            Files.write(dirBackupTarget.resolve("options.txt"), "fov:0.7\n".getBytes(StandardCharsets.UTF_8));
+            Files.createDirectories(inst.resolve("instance.cfg"));
+            Files.deleteIfExists(inst.resolve("instance.cfg"));
+            Files.write(inst.resolve("instance.cfg"), Collections.singletonList("name=OldBox"), StandardCharsets.UTF_8);
+            try (DataSource dirSrc = DataSource.open(mc)) {
+                List<MigrationItem> dirItems = MigrationEngine.scanSource(dirSrc, dirBackupTarget, "");
+                for (MigrationItem it : dirItems) it.choose(it.category == MigrationItem.Category.GAME);
+                MigrationItem.Report dirReport = MigrationEngine.executeImport(dirSrc, dirItems, dirBackupTarget, "", null);
+                MigrationBackup.BackupInfo bInfo = MigrationBackup.inspect(dirReport.backupDir);
+                check("OldBox (GTNH 2.9.3)".equals(bInfo.sourceLabel),
+                    "DirDataSource import backup must record unified sourceLabel, got: " + bInfo.sourceLabel);
             }
 
             check(MigrationEngine.isNewerModVersion("2.9-9.9.9", "2.9-0.3.0-dev9"),

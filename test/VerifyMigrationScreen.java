@@ -198,9 +198,14 @@ public final class VerifyMigrationScreen {
             }
             checkUpdates(width, screen.field_146295_m);
             field("instance").set(screen, "test");
+            field("currentPackVersion").set(screen, "GTNH 2.9.3");
             screen.func_73866_w_();
             screen.func_73863_a(0, 0, 0);
             checkEntry(screen, 5);
+            String homeDrawn = String.join("\n", screen.field_146289_q.drawn);
+            if (!homeDrawn.contains("test (GTNH 2.9.3)")) {
+                throw new AssertionError("Home screen must show unified Instance (Modpack) format: " + homeDrawn);
+            }
             if (screen.field_146289_q.lines.values().stream().anyMatch(t -> t.contains("不含单人")))
                 throw new AssertionError("Unexpected defensive home footer");
             screen.field_146289_q.lines.clear();
@@ -226,6 +231,37 @@ public final class VerifyMigrationScreen {
                 }
                 if (field("detailTop").getInt(screen) != field("panelTop").getInt(screen) + 46) {
                     throw new AssertionError("Wide SELECT right detail panel must align with preset bar top");
+                }
+                screen.field_146289_q.lines.clear();
+                screen.func_73863_a(0, 0, 0);
+                String branchDrawn = String.join("\n", screen.field_146289_q.drawn);
+                String branchHintPrefix = L10n.tr("gtnhclienttweaks.migration.detail.branchHint");
+                branchHintPrefix = branchHintPrefix.substring(0, Math.min(12, branchHintPrefix.length()));
+                if (!branchDrawn.contains(L10n.tr("gtnhclienttweaks.migration.detail.label.items"))
+                        || !branchDrawn.contains(branchHintPrefix)) {
+                    throw new AssertionError("Wide SELECT branch card must show item preview and branchHint: " + branchDrawn);
+                }
+                // Hover risky branch (last collapsed top-level group) and verify riskBranchHint instead of checkbox hint.
+                List<?> selRows = (List<?>) field("rows").get(screen);
+                int listYVal = field("listY").getInt(screen);
+                int rowHVal = field("rowH").getInt(screen);
+                int capVal = field("capacity").getInt(screen);
+                int leftVal = field("left").getInt(screen);
+                String riskHintPrefix = L10n.tr("gtnhclienttweaks.migration.detail.riskBranchHint");
+                riskHintPrefix = riskHintPrefix.substring(0, Math.min(12, riskHintPrefix.length()));
+                for (int r = 0; r < Math.min(selRows.size(), capVal); r++) {
+                    Field nameF = selRows.get(r).getClass().getDeclaredField("name");
+                    nameF.setAccessible(true);
+                    if (nameF.get(selRows.get(r)).toString().contains(L10n.tr("gtnhclienttweaks.migration.group.warnings"))) {
+                        screen.field_146289_q.lines.clear();
+                        screen.func_73863_a(leftVal + 12, listYVal + r * rowHVal + 8, 0);
+                        String riskBranchDrawn = String.join("\n", screen.field_146289_q.drawn);
+                        if (!riskBranchDrawn.contains(riskHintPrefix)
+                                || riskBranchDrawn.contains(branchHintPrefix)) {
+                            throw new AssertionError("Risk group detail must show riskBranchHint instead of checkbox hint: " + riskBranchDrawn);
+                        }
+                        break;
+                    }
                 }
             }
             press(screen, 20);
@@ -371,6 +407,14 @@ public final class VerifyMigrationScreen {
             pick(screen, "First", 2, false);
             if (items.stream().filter(i -> i.category == MigrationItem.Category.SERVERS_DAT && i.selected).count() != 1)
                 throw new AssertionError("Single address");
+            if (width >= 640) {
+                String leafDrawn = String.join("\n", screen.field_146289_q.drawn);
+                if (!leafDrawn.contains(L10n.tr("gtnhclienttweaks.migration.detail.label.action"))
+                        || !leafDrawn.contains(L10n.tr("gtnhclienttweaks.migration.detail.label.relPath"))
+                        || !leafDrawn.contains(L10n.tr("gtnhclienttweaks.migration.detail.label.serverAddr"))) {
+                    throw new AssertionError("Wide SELECT leaf detail must show server address, action and path: " + leafDrawn);
+                }
+            }
             pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.serversDat"), 1, true);
             pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.jmMp"), 1, true);
             pick(screen, "Server", 2, false);
@@ -535,9 +579,17 @@ public final class VerifyMigrationScreen {
         if (!"pack".equals(nameField.func_146179_b())) throw new AssertionError("Expected stem without .zip");
         if (nameField.xPos != noteField.xPos) throw new AssertionError("Name and note fields must align horizontally");
         int cardTop = field("cardTop").getInt(screen);
-        if (btnPick.field_146129_i < cardTop || btnPick.field_146129_i + 20 > cardTop + 72
-                || noteField.yPos + noteField.height >= cardTop + 72) {
-            throw new AssertionError("Export card controls exceed EXPORT_CARD_HEIGHT");
+        int cardH = field("exportCardHeight").getInt(screen);
+        if (btnPick.field_146129_i < cardTop || btnPick.field_146129_i + 20 > cardTop + cardH
+                || noteField.yPos + noteField.height >= cardTop + cardH) {
+            throw new AssertionError("Export card controls exceed exportCardHeight");
+        }
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(0, 0, 0);
+        String exportReviewDrawn = String.join("\n", screen.field_146289_q.drawn);
+        if (!exportReviewDrawn.replace("\n", "").replace('\\', '/')
+                .contains("/opt/ExampleLauncher/instances/ExamplePack/.minecraft/exports")) {
+            throw new AssertionError("Export review card must display full save directory openly: " + exportReviewDrawn);
         }
         if (nameField.xPos + nameField.width >= btnPick.field_146128_h) {
             throw new AssertionError("Name field overlaps pick button");
@@ -629,7 +681,13 @@ public final class VerifyMigrationScreen {
             "my test note",
             "2.9-9.9.9",
             2048L,
-            1700000000000L
+            1700000000000L,
+            2,
+            1,
+            1,
+            1,
+            14,
+            java.util.Collections.singletonList("Test World")
         ));
         sources.add(new MigrationItem.DiscoveredSource(
             Paths.get("/opt/legacy.zip"),
@@ -649,12 +707,20 @@ public final class VerifyMigrationScreen {
         }
         field("input").set(screen, "");
         screen.func_73866_w_();
+        GuiButton zipBack = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 0).findFirst().get();
         GuiButton zipBrowse = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 12).findFirst().get();
         GuiButton zipLoad = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 10).findFirst().get();
+        GuiButton zipRefresh = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 11).findFirst().get();
         if (!zipBrowse.field_146124_l || zipLoad.field_146124_l) {
             throw new AssertionError("SOURCE Load button must start disabled while Browse stays enabled");
         }
         GuiTextField srcField = (GuiTextField) field("field").get(screen);
+        if (srcField.yPos < zipBack.field_146129_i || srcField.yPos > zipBack.field_146129_i + 4
+                || srcField.xPos < zipBack.field_146128_h + zipBack.field_146120_f
+                || srcField.xPos + srcField.width > zipBrowse.field_146128_h
+                || zipRefresh.field_146129_i != zipBack.field_146129_i) {
+            throw new AssertionError("SOURCE bottom bar controls must sit cleanly on the full-width footer row");
+        }
         screen.func_73864_a(srcField.xPos + 2, srcField.yPos + 2, 0);
         screen.func_73869_a('a', 0);
         if (!zipLoad.field_146124_l) {
@@ -668,7 +734,9 @@ public final class VerifyMigrationScreen {
         }
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
-        if (field("rowH").getInt(screen) != 46) throw new AssertionError("Slim ZIP source row height with note");
+        if (field("rowH").getInt(screen) != (expectSide ? 36 : 46)) {
+            throw new AssertionError("ZIP source row height mismatch for side panel=" + expectSide);
+        }
         if (field("useSidePanel").getBoolean(screen) != expectSide) {
             throw new AssertionError("Side panel responsiveness mismatch at width " + screen.field_146294_l);
         }
@@ -686,7 +754,10 @@ public final class VerifyMigrationScreen {
             if (field("inspectedRow").get(screen) == null
                     || !sideDrawn.replace("\n", "").replace('\\', '/').contains("clienttweaks/packages")
                     || !sideDrawn.contains("GTNH-ClientTweaks v2.9")
-                    || !sideDrawn.contains(L10n.tr("gtnhclienttweaks.migration.detail.label.newerMod"))) {
+                    || !sideDrawn.contains(L10n.tr("gtnhclienttweaks.migration.detail.label.newerMod"))
+                    || !sideDrawn.contains(L10n.tr("gtnhclienttweaks.migration.detail.label.contents"))
+                    || !sideDrawn.contains(L10n.tr("gtnhclienttweaks.migration.detail.contentsWithFiles", 5, 14))
+                    || !sideDrawn.contains("Test World")) {
                 throw new AssertionError("Side detail panel missing expected metadata: " + sideDrawn);
             }
         }
@@ -698,8 +769,9 @@ public final class VerifyMigrationScreen {
         String rendered = String.join("\n", screen.field_146289_q.drawn);
         if (!rendered.contains("custom")
                 || !rendered.contains("2026-12-15 10:55") || !rendered.contains("my test note")
+                || rendered.contains("来自 ") || rendered.contains("From ")
                 || (screen.field_146294_l >= 732 && (!rendered.contains("custom.zip")
-                    || !rendered.contains("GTNH 2.9.0 (GTNH290)")
+                    || !rendered.contains("GTNH290 (GTNH 2.9.0)")
                     || !rendered.contains(L10n.tr("gtnhclienttweaks.migration.source.newerModTag"))
                     || !rendered.contains("2 KB")))) {
             throw new AssertionError("Source card missing expected metadata: " + rendered);
@@ -742,8 +814,8 @@ public final class VerifyMigrationScreen {
         for (Object t : field("task").getType().getEnumConstants()) {
             if ("ZIP".equals(t.toString())) field("task").set(screen, t);
         }
-        field("sourceName").set(screen, "GTNH 2.9.0 (GTNH290) · custom.zip");
-        field("sourceOrigin").set(screen, "GTNH 2.9.0 (GTNH290)");
+        field("sourceName").set(screen, "GTNH290 (GTNH 2.9.0) · custom.zip");
+        field("sourceOrigin").set(screen, "GTNH290 (GTNH 2.9.0)");
         field("sourceFileName").set(screen, "custom.zip");
         field("sourceFileSize").setLong(screen, 2048L);
         field("sourceExportedAt").set(screen, "2026-12-15 10:55:04");
@@ -763,21 +835,17 @@ public final class VerifyMigrationScreen {
         String reviewDrawn = String.join("\n", screen.field_146289_q.drawn);
         if (!reviewDrawn.contains("my test note")
                 || !reviewDrawn.contains(L10n.tr("gtnhclienttweaks.migration.review.newerModTitle"))
-                || (screen.field_146295_m >= 386 && !screen.field_146289_q.lines.containsValue("my test note"))) {
-            throw new AssertionError("Import review must display sourceNote and newerMod warning: " + reviewDrawn);
+                || (screen.field_146295_m >= 386 && (!reviewDrawn.contains("GTNH290 (GTNH 2.9.0)")
+                    || !reviewDrawn.contains("test (GTNH 2.9.3)")
+                    || !reviewDrawn.replace("\n", "").replace('\\', '/').contains("/opt/imports/custom.zip")
+                    || !screen.field_146289_q.lines.containsValue("my test note")))) {
+            throw new AssertionError("Import review must display origin/target, sourceNote, newerMod and full path openly: " + reviewDrawn);
         }
         int revHoverX = field("left").getInt(screen) + 12;
         int revHoverY = field("cardTop").getInt(screen) + 12;
         screen.func_73863_a(revHoverX, revHoverY, 0);
-        if (field("hovered").get(screen) == null) {
-            throw new AssertionError("Top import summary card must activate hover target");
-        }
-        field("hoverStart").setLong(screen, System.nanoTime() - 400000000L);
-        screen.field_146289_q.lines.clear();
-        screen.func_73863_a(revHoverX, revHoverY, 0);
-        String revTip = String.join("\n", screen.field_146289_q.drawn);
-        if (!revTip.replace("\n", "").replace('\\', '/').contains("/opt/imports/custom.zip")) {
-            throw new AssertionError("Top import summary tooltip missing full path: " + revTip);
+        if (field("hovered").get(screen) != null) {
+            throw new AssertionError("Top import summary card must not trigger a hover tooltip");
         }
 
         // Verify compact centered DONE summary card (renders full path directly without hover).
@@ -788,7 +856,7 @@ public final class VerifyMigrationScreen {
         field("result").set(screen, L10n.tr("gtnhclienttweaks.migration.done.exportTitle", 12));
         field("doneExportBytes").setLong(screen, 4096L);
         field("doneExportTime").set(screen, "2026-12-15 11:50");
-        field("doneExportOrigin").set(screen, "GTNH 2.9.0 (GTNH290)");
+        field("doneExportOrigin").set(screen, "GTNH290 (GTNH 2.9.0)");
         field("doneExportNote").set(screen, "export done note");
         field("doneExportSummary").set(screen, L10n.tr("gtnhclienttweaks.migration.done.summaryItems", 3,
             L10n.tr("gtnhclienttweaks.migration.done.summaryPersonal", 3)));
@@ -805,7 +873,7 @@ public final class VerifyMigrationScreen {
         if (!doneRendered.contains("custom-pack.zip") || !doneRendered.contains("4 KB")
                 || !doneRendered.contains("2026-12-15 11:50") || !doneRendered.contains("export done note")
                 || !doneRendered.replace("\n", "").replace('\\', '/').contains("/opt/exports")
-                || (screen.field_146294_l >= 732 && !doneRendered.contains("GTNH 2.9.0 (GTNH290)"))) {
+                || (screen.field_146294_l >= 732 && !doneRendered.contains("GTNH290 (GTNH 2.9.0)"))) {
             throw new AssertionError("Export DONE summary card missing expected details: " + doneRendered);
         }
         for (GuiButton b : screen.field_146292_n) {
@@ -831,13 +899,13 @@ public final class VerifyMigrationScreen {
             java.nio.file.Files.write(filesDir.resolve("options.txt"), new byte[64]);
             java.nio.file.Files.write(backupDir.resolve("complete"), new byte[0]);
             String manifest = "{\"formatVersion\":1,\"modVersion\":\"2.9-0.3.0-dev13\","
-                + "\"operation\":\"import\",\"source\":\"GTNH 2.9.0 (GTNH290)\","
+                + "\"operation\":\"import\",\"source\":\"GTNH290 (GTNH 2.9.0)\","
                 + "\"changes\":[[\"options.txt\",\"aaa\",\"bbb\"],[\"servers.dat\",\"-\",\"ccc\"]]}";
             java.nio.file.Files.write(backupDir.resolve("manifest.json"), manifest.getBytes(java.nio.charset.StandardCharsets.UTF_8));
 
             MigrationBackup.BackupInfo info = MigrationBackup.inspect(backupDir);
             if (!info.readable || !"import".equals(info.operation)
-                    || !"GTNH 2.9.0 (GTNH290)".equals(info.sourceLabel)
+                    || !"GTNH290 (GTNH 2.9.0)".equals(info.sourceLabel)
                     || info.overwrittenCount != 1 || info.addedCount != 1 || info.backupBytes != 64L
                     || !info.scopeTags.contains(L10n.tr("gtnhclienttweaks.migration.backup.scope.personal"))
                     || !info.scopeTags.contains(L10n.tr("gtnhclienttweaks.migration.cat.serversDat"))) {
@@ -861,7 +929,7 @@ public final class VerifyMigrationScreen {
             if (width < 640 && rendered.contains("4255635523699204764")) {
                 throw new AssertionError("Narrow backup card must not draw opaque folder ID");
             }
-            if (width >= 732 && !rendered.contains("GTNH 2.9.0 (GTNH290)")) {
+            if (width >= 732 && !rendered.contains("GTNH290 (GTNH 2.9.0)")) {
                 throw new AssertionError("Backup card missing sourceLabel summary: " + rendered);
             }
             if (width >= 640) {
