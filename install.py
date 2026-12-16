@@ -8,6 +8,8 @@ import re
 import shutil
 import subprocess
 import sys
+import tempfile
+import zipfile
 
 ROOT = Path(__file__).resolve().parent
 
@@ -65,9 +67,14 @@ def read_instance_name(instance_dir):
     return Path(instance_dir).name
 
 
+# Game-internal updater backups are kept for manual recovery, never loaded as mods.
+_UPDATER_BACKUP = re.compile(r"GTNH-ClientTweaks-[^/\\]+\.jar(?:\.old|\.[0-9a-f]{64}\.rollback)", re.IGNORECASE)
+
+
 def _find_clienttweaks_files(mods_dir):
     return sorted(
-        (p for p in Path(mods_dir).iterdir() if p.is_file() and "clienttweaks" in p.name.lower()),
+        (p for p in Path(mods_dir).iterdir() if p.is_file() and "clienttweaks" in p.name.lower()
+         and not _UPDATER_BACKUP.fullmatch(p.name)),
         key=lambda p: p.name.lower(),
     )
 
@@ -235,52 +242,113 @@ def sha256_file(path):
     return size, digest.hexdigest().upper()
 
 
-def install_to_instance(jar_path, jar_size, jar_sha256, instance):
+def validate_jar(path, check_name=True):
+    path = Path(path)
+    if check_name and not re.fullmatch(r"GTNH-ClientTweaks-[^/\\\\]+\.jar", path.name, re.IGNORECASE):
+        raise ValueError(f"Expected a GTNH-ClientTweaks versioned JAR: {path}")
+    try:
+        with zipfile.ZipFile(path) as jar:
+            manifest = jar.read("META-INF/MANIFEST.MF").splitlines()
+            metadata = json.loads(jar.read("mcmod.info"))
+            if (b"FMLCorePlugin: gtnhclienttweaks.Plugin" not in manifest
+                    or not isinstance(metadata, list)
+                    or not any(isinstance(mod, dict) and mod.get("modid") == "gtnhclienttweaks"
+                               for mod in metadata)
+                    or any(jar.read(name)[:4] != bytes.fromhex("cafebabe") for name in
+                           ("gtnhclienttweaks/Plugin.class", "gtnhclienttweaks/ClientTweaks.class"))
+                    or jar.testzip() is not None):
+                raise ValueError("Unexpected ClientTweaks metadata or damaged ZIP contents")
+    except (KeyError, ValueError, OSError, RuntimeError, zipfile.BadZipFile) as exc:
+        raise ValueError(f"Invalid ClientTweaks JAR {path}: {exc}") from exc
+
+
+def ensure_stopped(instance):
+    pids = find_running_pids([instance], list_java_processes()).get(instance["dir"])
+    if pids:
+        raise RuntimeError(f"Target instance {instance['name']} is running "
+                           f"(PID {', '.join(map(str, pids))}). Close the game before installing.")
+
+
+def install_to_instance(jar_path, jar_size, jar_sha256, instance, before_replace=None):
+    jar_path = Path(jar_path)
+    validate_jar(jar_path)
     mods_dir = Path(instance["mods_dir"])
     existing = _find_clienttweaks_files(mods_dir)
-    removable = [
-        p for p in existing
-        if p.name.lower().startswith("gtnh-clienttweaks-") and p.name.lower().endswith(".jar")
-    ]
-    unexpected = [p for p in existing if p not in removable]
+    unexpected = [p for p in existing
+                  if not (p.name.lower().startswith("gtnh-clienttweaks-") and p.suffix.lower() == ".jar")]
     if unexpected:
         names = ", ".join(p.name for p in unexpected)
         raise ValueError(
             f"Unexpected ClientTweaks file(s) in {mods_dir}: {names}. Remove or inspect manually before installing."
         )
 
-    removed = []
-    for old in removable:
-        try:
-            old.unlink()
-        except OSError as exc:
-            raise RuntimeError(f"Cannot remove {old} (is the game still running?): {exc}") from exc
-        removed.append(old.name)
+    dest = mods_dir / jar_path.name
+    expected = (jar_size, jar_sha256)
+    result = {"instance": instance, "dest": dest, "removed": [], "size": jar_size,
+              "sha256": jar_sha256, "backup": None, "unchanged": False}
+    if jar_path.resolve() == dest.resolve():
+        if existing != [dest] or sha256_file(dest) != expected:
+            raise RuntimeError(f"Cannot confirm unique, unchanged JAR at {dest}")
+        return dict(result, unchanged=True)
 
-    dest = mods_dir / Path(jar_path).name
+    if len(existing) > 1:
+        raise ValueError(f"Multiple ClientTweaks JARs in {mods_dir}; keep only the active version before installing.")
+    old = existing[0] if existing else None
+    renamed = old is not None and old != dest
+
+    # Stage on the same volume, outside the directories Forge scans for JARs.
+    recovery = Path(tempfile.mkdtemp(prefix=".clienttweaks-install-", dir=mods_dir))
+    staged = recovery / "incoming.tmp"
+    backup = recovery / (old.name + ".bak") if old is not None else None
+    keep_recovery = False
+    started = False
     try:
-        shutil.copy2(jar_path, dest)
-    except OSError as exc:
-        raise RuntimeError(f"Failed to copy JAR to {dest}: {exc}") from exc
+        shutil.copy2(jar_path, staged)
+        if sha256_file(staged) != expected:
+            raise RuntimeError(f"Staged JAR SHA-256 mismatch: {jar_path}")
+        validate_jar(staged, check_name=False)
+        if old is not None:
+            shutil.copy2(old, backup)
+            if sha256_file(backup) != sha256_file(old):
+                raise RuntimeError(f"Backup SHA-256 mismatch: {old}")
+        if before_replace:
+            before_replace(instance)
+        if _find_clienttweaks_files(mods_dir) != existing:
+            raise RuntimeError(f"ClientTweaks files changed during staging in {mods_dir}")
+        started = True
+        # Move the intact old JAR to the new name first, then atomically replace
+        # it in place. Both steps preserve a single loadable JAR.
+        if renamed:
+            os.replace(old, dest)
+        os.replace(staged, dest)
+        if _find_clienttweaks_files(mods_dir) != [dest] or sha256_file(dest) != expected:
+            raise RuntimeError(f"Installed JAR verification failed in {mods_dir}")
+        keep_recovery = backup is not None
+        return dict(result, removed=[old.name] if old is not None else [],
+                    backup=recovery if keep_recovery else None)
+    except BaseException as error:
+        if started:
+            keep_recovery = backup is not None
+            try:
+                if staged.exists():
+                    if renamed and not old.exists() and dest.exists():
+                        os.replace(dest, old)
+                elif backup is not None:
+                    restore = recovery / "restore.tmp"
+                    shutil.copy2(backup, restore)
+                    os.replace(restore, dest)
+                    if renamed:
+                        os.replace(dest, old)
+                else:
+                    dest.unlink()
+            except OSError as rollback_error:
+                raise RuntimeError(f"Install failed ({error}); rollback failed ({rollback_error}). "
+                                   f"Recovery directory: {recovery}") from error
+        raise
+    finally:
+        if not keep_recovery:
+            shutil.rmtree(recovery, ignore_errors=True)
 
-    after = _find_clienttweaks_files(mods_dir)
-    if [p.name for p in after] != [dest.name]:
-        names = ", ".join(p.name for p in after)
-        raise RuntimeError(f"Unique JAR check failed in {mods_dir}: {names}")
-
-    actual_size, actual_sha256 = sha256_file(dest)
-    if (actual_size, actual_sha256) != (jar_size, jar_sha256):
-        raise RuntimeError(
-            f"SHA-256 mismatch for {dest}: expected {jar_sha256} ({jar_size} B), got {actual_sha256} ({actual_size} B)"
-        )
-
-    return {
-        "instance": instance,
-        "dest": dest,
-        "removed": removed,
-        "size": actual_size,
-        "sha256": actual_sha256,
-    }
 
 
 def _print_instance_list(instances, running):
@@ -354,7 +422,10 @@ def main(argv=None):
 
     jar_size, jar_sha256 = sha256_file(jar_path)
     for inst in selected:
-        result = install_to_instance(jar_path, jar_size, jar_sha256, inst)
+        result = install_to_instance(jar_path, jar_size, jar_sha256, inst, ensure_stopped)
+        if result["unchanged"]:
+            print(f"Already installed: {result['dest'].name} -> {inst['name']}")
+            continue
         replaced = ", ".join(result["removed"]) if result["removed"] else "(fresh install)"
         print(
             f"Installed {result['dest'].name} -> {inst['name']} ({inst['dir_name']})\n"
@@ -362,12 +433,14 @@ def main(argv=None):
             f"  replaced: {replaced}\n"
             f"  size: {result['size']} B | sha256: {result['sha256']} (unique)"
         )
+        if result["backup"]:
+            print(f"  recovery backups: {result['backup']}")
     return 0
 
 
 if __name__ == "__main__":
     try:
         raise SystemExit(main())
-    except (ValueError, RuntimeError, subprocess.CalledProcessError) as err:
+    except (ValueError, RuntimeError, OSError, subprocess.CalledProcessError) as err:
         print(f"ERROR: {err}", file=sys.stderr)
         raise SystemExit(1)

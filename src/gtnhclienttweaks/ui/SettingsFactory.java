@@ -8,7 +8,7 @@ import java.util.Collections;
 
 public final class SettingsFactory implements IModGuiFactory {
     public void initialize(Minecraft mc) {}
-    public Class<? extends GuiScreen> mainConfigGuiClass() { return SettingsScreen.class; }
+    public Class<? extends GuiScreen> mainConfigGuiClass() { return ClientHub.class; }
     public Set<RuntimeOptionCategoryElement> runtimeGuiCategories() { return Collections.emptySet(); }
     public RuntimeOptionGuiHandler getHandlerFor(RuntimeOptionCategoryElement e) { return null; }
 }

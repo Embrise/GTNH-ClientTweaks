@@ -256,6 +256,37 @@ public final class VerifyMigrationScreen {
         }
     }
 
+    private static void checkClientHub(int width, int height) {
+        ClientHub hub = new ClientHub(new GuiScreen());
+        hub.field_146294_l = width;
+        hub.field_146295_m = height;
+        net.minecraft.client.Minecraft mc = hub.field_146297_k;
+        net.minecraft.client.multiplayer.WorldClient previousWorld = mc.field_71441_e;
+        int priorChanges = mc.screenChanges;
+        try {
+            mc.field_71441_e = null;
+            hub.func_73866_w_();
+            if (hub.field_146292_n.size() != 2) throw new AssertionError("Config hub buttons");
+            GuiButton settings = hub.field_146292_n.get(0);
+            GuiButton migration = hub.field_146292_n.get(1);
+            hub.clickCenter(settings);
+            hub.clickCenter(migration);
+            hub.func_73869_a((char) 27, 1);
+            if (mc.screenChanges != priorChanges + 3) throw new AssertionError("Config hub navigation");
+            mc.field_71441_e = new net.minecraft.client.multiplayer.WorldClient();
+            hub.clickCenter(migration);
+            if (mc.screenChanges != priorChanges + 3) throw new AssertionError("Config hub live world guard");
+            hub.func_73866_w_();
+            if (hub.field_146292_n.get(1).field_146124_l
+                    || !L10n.tr("gtnhclienttweaks.menu.migrationDisabled").equals(hub.field_146292_n.get(1).field_146126_j)) {
+                throw new AssertionError("Config hub disabled migration");
+            }
+        } finally {
+            mc.field_71441_e = previousWorld;
+            mc.screenChanges = priorChanges;
+        }
+    }
+
     private static void checkInLanguage(List<MigrationItem> items) throws Exception {
         for (int width : new int[]{320, 732, 1280}) {
             MigrationScreen screen = new MigrationScreen(null);
@@ -265,6 +296,7 @@ public final class VerifyMigrationScreen {
             MigrationItem address = items.stream().filter(i -> i.category == MigrationItem.Category.SERVERS_DAT)
                 .findFirst().get();
             longList.addAll(java.util.Collections.nCopies(12, address));
+            checkClientHub(width, screen.field_146295_m);
             new Plugin().getASMTransformerClass();
             SettingsScreen settings = new SettingsScreen(null);
             settings.field_146294_l = width;

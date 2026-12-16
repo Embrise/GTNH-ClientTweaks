@@ -6,6 +6,7 @@ from contextlib import redirect_stdout
 from pathlib import Path
 import tempfile
 import unittest
+import zipfile
 from unittest.mock import patch
 
 import install
@@ -22,6 +23,15 @@ def _make_instance(base, dir_name, display_name=None, mods_rel=".minecraft/mods"
     for name in jars:
         (mods_dir / name).write_bytes(b"old-jar:" + name.encode("utf-8"))
     return inst_dir, mods_dir
+
+
+def _write_jar(path):
+    with zipfile.ZipFile(path, "w") as jar:
+        jar.writestr("META-INF/MANIFEST.MF", "FMLCorePlugin: gtnhclienttweaks.Plugin\r\n")
+        jar.writestr("mcmod.info", '[{"modid":"gtnhclienttweaks"}]')
+        for name in ("Plugin", "ClientTweaks"):
+            jar.writestr("gtnhclienttweaks/" + name + ".class", bytes.fromhex("cafebabe"))
+    return path.read_bytes()
 
 
 class InstallTests(unittest.TestCase):
@@ -95,8 +105,7 @@ class InstallTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             src_jar = base / "GTNH-ClientTweaks-2.9-0.3.0-dev14.jar"
-            payload = b"fresh-mod-payload"
-            src_jar.write_bytes(payload)
+            payload = _write_jar(src_jar)
             expected_sha = hashlib.sha256(payload).hexdigest().upper()
 
             _, mods_fresh = _make_instance(base / "insts", "InstFresh", "GTNH290")
@@ -122,13 +131,110 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(res_old["removed"], ["GTNH-ClientTweaks-2.9-0.3.0-dev13.jar"])
             self.assertEqual(res_old["sha256"], expected_sha)
             self.assertEqual(
-                sorted(p.name for p in mods_old.iterdir()),
+                sorted(p.name for p in mods_old.iterdir() if p.is_file()),
                 [src_jar.name, "OtherMod-1.0.jar"],
             )
 
             with self.assertRaises(ValueError):
                 install.install_to_instance(src_jar, len(payload), expected_sha, instances["GTNH292"])
             self.assertTrue((mods_disabled / "GTNH-ClientTweaks-2.9-0.3.0-dev12.jar.disabled").is_file())
+
+            self.assertEqual((res_old["backup"] / (res_old["removed"][0] + ".bak")).read_bytes(),
+                             b"old-jar:" + res_old["removed"][0].encode())
+            res_noop = install.install_to_instance(res_old["dest"], len(payload), expected_sha,
+                                                   instances["GTNH293"])
+            self.assertTrue(res_noop["unchanged"])
+            self.assertEqual(res_noop["dest"].read_bytes(), payload)
+
+    def test_updater_backups_do_not_block_install_and_are_preserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            old = "GTNH-ClientTweaks-old.jar"
+            backup_data = b"verified prior version"
+            digest = hashlib.sha256(backup_data).hexdigest()
+            backups = (old + "." + digest + ".rollback", old + ".old")
+            _, mods = _make_instance(base / "insts", "Fake", jars=(old,))
+            for name in backups:
+                (mods / name).write_bytes(backup_data)
+            instance = install.discover_instances(base / "insts")[0]
+            self.assertEqual(instance["existing"], [old])
+            src = base / "GTNH-ClientTweaks-new.jar"
+            _write_jar(src)
+            args = (src, *install.sha256_file(src), instance)
+            pending = mods / (src.name + ".pending")
+            pending.write_bytes(b"update in progress")
+            with self.assertRaisesRegex(ValueError, "Unexpected ClientTweaks"):
+                install.install_to_instance(*args)
+            pending.unlink()
+            install.install_to_instance(*args)
+            self.assertEqual(list(mods.glob("*.jar")), [mods / src.name])
+            for name in backups:
+                self.assertEqual((mods / name).read_bytes(), backup_data)
+
+
+    def test_rejects_invalid_jar_without_touching_old(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            old = "GTNH-ClientTweaks-old.jar"
+            _, mods = _make_instance(base / "insts", "Fake", jars=(old,))
+            instance = install.discover_instances(base / "insts")[0]
+            src = base / "GTNH-ClientTweaks-new.jar"
+            src.write_bytes(b"not a JAR")
+            with self.assertRaisesRegex(ValueError, "Invalid ClientTweaks JAR"):
+                install.install_to_instance(src, *install.sha256_file(src), instance)
+            self.assertEqual(list(mods.iterdir()), [mods / old])
+
+    def test_failed_publish_restores_original_name_without_a_jar_gap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            old = "GTNH-ClientTweaks-old.jar"
+            _, mods = _make_instance(base / "insts", "Fake", jars=(old,))
+            instance = install.discover_instances(base / "insts")[0]
+            src = base / "GTNH-ClientTweaks-new.jar"
+            _write_jar(src)
+            args = (src, *install.sha256_file(src), instance)
+            replace = install.os.replace
+
+            def fail_staged(source, target):
+                if source.name == "incoming.tmp":
+                    self.assertEqual(list(mods.glob("*.jar")), [mods / src.name])
+                    self.assertEqual(target.read_bytes(), b"old-jar:" + old.encode())
+                    raise PermissionError("blocked staged replacement")
+                return replace(source, target)
+
+            with patch.object(install.os, "replace", fail_staged):
+                with self.assertRaisesRegex(PermissionError, "blocked staged replacement"):
+                    install.install_to_instance(*args)
+            self.assertEqual(list(mods.glob("*.jar")), [mods / old])
+            self.assertEqual((mods / old).read_bytes(), b"old-jar:" + old.encode())
+            self.assertEqual(len(list(mods.glob(".clienttweaks-install-*/*.bak"))), 1)
+
+    def test_duplicate_jars_are_left_untouched(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            olds = ("GTNH-ClientTweaks-old1.jar", "GTNH-ClientTweaks-old2.jar")
+            _, mods = _make_instance(base / "insts", "Fake", jars=olds)
+            instance = install.discover_instances(base / "insts")[0]
+            src = base / "GTNH-ClientTweaks-new.jar"
+            _write_jar(src)
+            with self.assertRaisesRegex(ValueError, "Multiple ClientTweaks JARs"):
+                install.install_to_instance(src, *install.sha256_file(src), instance)
+            self.assertEqual(sorted(p.name for p in mods.iterdir()), list(olds))
+
+
+    def test_main_rechecks_running_before_replacement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            old = "GTNH-ClientTweaks-old.jar"
+            inst, mods = _make_instance(base / "insts", "Fake", jars=(old,))
+            src = base / "GTNH-ClientTweaks-new.jar"
+            _write_jar(src)
+            with patch.object(install, "ROOT", base), patch.object(
+                    install, "list_java_processes",
+                    side_effect=[[], [(222, f"java -Djava.library.path={inst.as_posix()}/natives")]]):
+                with self.assertRaisesRegex(RuntimeError, "PID 222"):
+                    install.main(["--instances-dir", str(base / "insts"), "--jar", str(src), "Fake"])
+            self.assertEqual(list(mods.iterdir()), [mods / old])
 
     def test_main_blocks_when_running_and_list_works(self):
         with tempfile.TemporaryDirectory() as tmp:
