@@ -10,6 +10,7 @@ import java.util.BitSet;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
@@ -37,6 +38,7 @@ public final class UpdateScreen extends SingleClickScreen {
     private static final int NOTE_STEP = 13;
     private static final int NOTE_INSET = 18;
     private final BitSet itemStarts = new BitSet();
+    private final BitSet versionRows = new BitSet();
     private List<String> notes = Collections.emptyList();
     private int lastWidth, lastHeight;
     private int top, center, capacity, offset, notesTop, notesWidth;
@@ -125,7 +127,7 @@ public final class UpdateScreen extends SingleClickScreen {
 
         UpdateManifest notesSource = resolveNotesSource(stable, preview, active, trackedOk, trackedBad);
         notes = notesSource != null && !notesSource.summary.isEmpty()
-            ? wrapText(field_146289_q, notesSource.summary, notesWidth - NOTE_INSET - 12)
+            ? wrapNotes(notesSource, notesWidth - NOTE_INSET - 12)
             : Collections.emptyList();
 
         boolean hasDownloadBtn = confirmation != null || shown == State.UPDATE_AVAILABLE
@@ -457,6 +459,11 @@ public final class UpdateScreen extends SingleClickScreen {
             for (int i = 0; i < capacity; i++) {
                 int row = offset + i;
                 int y = notesTop + 5 + i * NOTE_STEP;
+                if (versionRows.get(row)) {
+                    UiChrome.drawTrimmed(field_146289_q, notes.get(row), left + 7, y,
+                        notesWidth - 19, UiChrome.ACCENT_GOLD);
+                    continue;
+                }
                 if (itemStarts.get(row)) {
                     field_146289_q.func_78261_a("-", left + 7, y, UiChrome.TEXT_MUTED);
                 }
@@ -519,9 +526,22 @@ public final class UpdateScreen extends SingleClickScreen {
         offset = Math.max(0, Math.min(Math.max(0, notes.size() - capacity), offset - Integer.signum(delta)));
     }
 
-    private List<String> wrapText(FontRenderer fr, String text, int maxWidth) {
+    private List<String> wrapNotes(UpdateManifest source, int maxWidth) {
         itemStarts.clear();
+        versionRows.clear();
         List<String> lines = new ArrayList<>();
+        Map<String, String> groups = source.notesSince(UpdateManager.getCurrentVersion());
+        for (Map.Entry<String, String> group : groups.entrySet()) {
+            if (groups.size() > 1) {
+                versionRows.set(lines.size());
+                lines.add(ModVersion.displayVersion(group.getKey()));
+            }
+            appendText(lines, field_146289_q, group.getValue(), maxWidth);
+        }
+        return lines;
+    }
+
+    private void appendText(List<String> lines, FontRenderer fr, String text, int maxWidth) {
         for (String para : text.split("\\r?\\n")) {
             para = para.trim().replaceFirst("^[-*\\u2022\\u00b7]\\s+", "");
             if (para.isEmpty()) continue;
@@ -537,6 +557,5 @@ public final class UpdateScreen extends SingleClickScreen {
             }
             if (cur.length() > 0) lines.add(cur.toString());
         }
-        return lines;
     }
 }

@@ -37,6 +37,7 @@ class ReleaseTest(unittest.TestCase):
             path = build / "pages/update/2.9/v1.json"
             path.parent.mkdir(parents=True)
             (root / "releases").mkdir()
+            (root / "CHANGELOG.md").write_text("")
             (root / "releases" / (version + ".md")).write_text("ok")
             (root / "mcmod.info").write_text(json.dumps([dict(version=version)]))
             jar = build / ("GTNH-ClientTweaks-" + version + ".jar")
@@ -45,7 +46,7 @@ class ReleaseTest(unittest.TestCase):
             jar.with_name(jar.stem + "-release.md").write_text("ok\n")
             (build / "pages/index.html").write_text("preview")
             raw = jar.read_bytes()
-            item = self.item(version, raw)
+            item = dict(self.item(version, raw), history={})
             manifest = dict(before, prerelease=item)
             path.write_text(json.dumps(manifest))
             with self.assertRaises(ValueError):

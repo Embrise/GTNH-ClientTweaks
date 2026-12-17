@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeMap;
 
 /**
  * Update manifest model parsed from update.json with requiredMods compatibility checking.
@@ -23,6 +24,7 @@ public final class UpdateManifest {
     public final long size;
     public final String gtnhRange;
     public final String summary;
+    private final Map<String, String> history = new LinkedHashMap<>();
     public final Map<String, String[]> requiredMods;
 
     public UpdateManifest(
@@ -88,7 +90,40 @@ public final class UpdateManifest {
                 });
             }
         }
-        return new UpdateManifest(version, releaseUrl, downloadUrl, fileName, sha256, size, gtnhRange, summary, reqMods);
+        UpdateManifest manifest = new UpdateManifest(version, releaseUrl, downloadUrl, fileName, sha256, size, gtnhRange, summary, reqMods);
+        Map<String, Object> entries = MiniJson.asObject(root.get("history"));
+        if (entries != null) {
+            for (Map.Entry<String, Object> entry : entries.entrySet()) {
+                if (entry.getValue() instanceof String) {
+                    String text = ((String) entry.getValue()).trim();
+                    if (!text.isEmpty()) manifest.history.put(entry.getKey(), text);
+                }
+            }
+        }
+        return manifest;
+    }
+
+    /** Only the target has download metadata. Older entries are display text. */
+    public Map<String, String> notesSince(String current) {
+        Map<String, String> notes = new TreeMap<>((a, b) -> ModVersion.compareVersion(b, a));
+        if (history.isEmpty()) return java.util.Collections.singletonMap(version, summary);
+        String track = ModVersion.extractTrack(version);
+        String base = ModVersion.displayVersion(version).split("-", 2)[0];
+        boolean preview = ModVersion.isPrerelease(version);
+        for (Map.Entry<String, String> entry : history.entrySet()) {
+            String key = entry.getKey();
+            if (!track.equals(ModVersion.extractTrack(key))) continue;
+            if (!ModVersion.isStable(key) && !(preview && ModVersion.isPrerelease(key)
+                    && ModVersion.displayVersion(key).startsWith(base + "-"))) continue;
+            try {
+                if (ModVersion.compareVersion(key, current) > 0 && ModVersion.compareVersion(key, version) < 0)
+                    notes.put(key, entry.getValue());
+            } catch (NumberFormatException ignored) {
+                // An oversized optional version must not hide the update.
+            }
+        }
+        notes.put(version, summary);
+        return notes;
     }
 
     // Optional metadata must never prevent a stable update.

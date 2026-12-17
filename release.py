@@ -14,7 +14,7 @@ import urllib.request
 import zipfile
 
 from privacy_check import issues
-from release_notes import release_notes
+from release_notes import release_history, release_notes
 
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build"
@@ -213,6 +213,8 @@ def publish(version):
     manifest = json.loads(update.read_bytes())
     body = body_file.read_text(encoding="utf8")
     item = verify_files(version, before, manifest, raw, preview)
+    require(len(update.read_bytes()) <= 2097152, "Manifest exceeds client download limit")
+    require(item.get("history") == release_history(ROOT, version), "Release history differs from source")
     with zipfile.ZipFile(jar) as archive:
         require(json.loads(archive.read("mcmod.info"))[0]["version"] == version, "JAR version mismatch")
     source = (ROOT / (notes if preview else "CHANGELOG.md")).read_text(encoding="utf8")

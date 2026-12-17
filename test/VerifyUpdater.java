@@ -34,6 +34,7 @@ public class VerifyUpdater {
 
     public static void main(String[] args) throws Exception {
         testVersionAndCompat();
+        testHistory();
         testOptionalPreview();
         testCheck404AndEndToEndDownload();
         testRejectedTamperedDownloads();
@@ -43,6 +44,23 @@ public class VerifyUpdater {
         testConcurrentAsyncGuards();
         testJarPathFromUrl();
         System.out.println("VerifyUpdater: all tests passed");
+    }
+
+    private static void testHistory() throws Exception {
+        String json = "{\"version\":\"2.9-0.3.1-rc1\",\"downloadUrl\":\"url\",\"fileName\":\"file\","
+            + "\"sha256\":\"hash\",\"summary\":\"target\",\"history\":{"
+            + "\"2.9-0.3.1-beta2\":\"b2\",\"2.9-0.3.1-beta1\":\"b1\",\"2.9-0.3.0\":\"stable\","
+            + "\"2.9-0.3.0-beta2\":\"old\",\"2.10-0.3.0\":\"foreign\",\"2.9-0.3.1-dev2\":\"dev\","
+            + "\"2.9-0.3.1-rc2\":\"future\",\"2.9-0.3.1-beta3\":{},\"2.9-0.999999999999.1\":\"bad\"}}";
+        UpdateManifest rc = UpdateManifest.parse(json);
+        check(String.join(",", rc.notesSince("2.9-0.2.1").values()).equals("target,b2,b1,stable"), "Cross-cycle preview");
+        check(String.join(",", rc.notesSince("2.9-0.3.1-dev1").values()).equals("target,b2,b1"), "Dev to RC");
+        check(String.join(",", rc.notesSince("2.9-0.3.1-beta1").values()).equals("target,b2"), "Skip installed beta");
+        UpdateManifest stable = UpdateManifest.parse(json.replace("0.3.1-rc1", "0.3.1"));
+        check(String.join(",", stable.notesSince("2.9-0.2.1").values()).equals("target,stable"), "Stable releases only");
+        check(stable.notesSince("2.9-0.3.1-beta2").size() == 1, "Full final notes after preview");
+        check(UpdateManifest.parse(json.replace("\"history\"", "\"ignored\"")).notesSince("2.9-0.2.1").size() == 1,
+            "Legacy summary");
     }
 
     private static void testOptionalPreview() throws Exception {

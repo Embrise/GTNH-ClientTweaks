@@ -1,9 +1,28 @@
 import unittest
 
-from release_notes import release_notes
+from pathlib import Path
+import tempfile
+from release_notes import release_history, release_notes
 
 
 class ReleaseNotesTest(unittest.TestCase):
+    def test_history(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "CHANGELOG.md").write_text("".join(
+                f"## {v} — 日期\n### 修复\n- {v}\n" for v in
+                ("2.9-0.3.1", "2.9-0.3.0", "2.9-0.2.1", "2.10-0.2.0", "0.1.0")), encoding="utf8")
+            (root / "releases").mkdir()
+            for name in ("0.3.0-beta1", "0.3.1-beta2", "0.3.1-beta10", "0.3.1-rc1", "0.3.1-beta3-dev1"):
+                (root / "releases" / ("2.9-" + name + ".md")).write_text(name)
+            stable = release_history(root, "2.9-0.3.1")
+            self.assertEqual(set(stable), {"2.9-0.3.0", "2.9-0.2.1"})
+            self.assertEqual(stable["2.9-0.3.0"], "- 【修复】2.9-0.3.0")
+            self.assertEqual(release_history(root, "2.9-0.3.1-beta10"),
+                             {**stable, "2.9-0.3.1-beta2": "0.3.1-beta2"})
+            self.assertEqual(set(release_history(root, "2.9-0.3.1-rc1")),
+                             set(stable) | {"2.9-0.3.1-beta2", "2.9-0.3.1-beta10"})
+
     def test_stable_keeps_all_changes_from_latest_release(self):
         items = "\n".join(f"- 条目 {i}" for i in range(7))
         expected_items = "\n".join(f"- 【新增】条目 {i}" for i in range(7))

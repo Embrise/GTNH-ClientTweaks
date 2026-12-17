@@ -1,6 +1,6 @@
 from pathlib import Path
 import sys
-from release_notes import release_notes
+from release_notes import release_history, release_notes
 import argparse
 import csv, hashlib, json, os, re, subprocess, tempfile, zipfile, io
 
@@ -280,6 +280,8 @@ update_payload = {
         "bogosorter": {"min": "1.3.55"}
     }
 }
+if channel != "dev":
+    update_payload["history"] = release_history(root, version)
 update_json_text = json.dumps(update_payload, ensure_ascii=False, indent=2) + "\n"
 update_out = out.with_name(out.stem + "-update.json")
 update_out.write_bytes(update_json_text.replace("\r\n", "\n").encode("utf-8"))

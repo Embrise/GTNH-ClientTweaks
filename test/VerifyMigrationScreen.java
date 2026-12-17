@@ -147,6 +147,15 @@ public final class VerifyMigrationScreen {
                     || updates.field_146292_n.stream().anyMatch(b -> b.field_146124_l
                         && b.field_146127_k != 3 && b.field_146127_k != 4))
                 throw new AssertionError("Rechecking must keep scrolled notes without stale downloads");
+            latest.set(null, UpdateManifest.parse("{\"version\":\"2.9-9.2.0\",\"summary\":\"- newest\","
+                + "\"downloadUrl\":\"url\",\"fileName\":\"file\",\"sha256\":\"hash\","
+                + "\"history\":{\"2.9-9.1.0\":\"- older\"}}"));
+            state.set(null, UpdateManager.State.UPDATE_AVAILABLE);
+            updates.field_146289_q.lines.clear();
+            updates.func_73863_a(0, 0, 0);
+            if (textY(updates, "9.2.0") >= textY(updates, "newest")
+                    || textY(updates, "newest") >= textY(updates, "9.1.0"))
+                throw new AssertionError("Version headings must precede notes in descending order");
         } finally {
             latest.set(null, null);
             state.set(null, UpdateManager.State.IDLE);
