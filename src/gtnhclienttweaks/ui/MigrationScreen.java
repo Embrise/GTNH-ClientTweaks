@@ -412,15 +412,16 @@ public final class MigrationScreen extends SingleClickScreen {
                     ? "gtnhclienttweaks.migration.review.exportHint"
                     : "gtnhclienttweaks.migration.review.importHint");
                 if (exporting()) {
+                    int rightPad = right - 8;
+                    button(31, rightPad - PICK_WIDTH, cardTop + 7, PICK_WIDTH,
+                        L10n.tr(destination == null ? "gtnhclienttweaks.migration.btn.chooseLoc"
+                            : "gtnhclienttweaks.migration.btn.changeLoc"), !busy);
                     if (destination != null) {
                         if (!exportNameEdited) {
                             exportName = MigrationEngine.stripZipSuffix(destination.getFileName().toString());
                         }
                         String nameErr = validateExportDestinationName(exportName, destination.getParent(), destinationFromDialog);
                         exportNameError = nameErr == null ? "" : nameErr;
-                        int rightPad = right - 8;
-                        button(31, rightPad - PICK_WIDTH, cardTop + 7, PICK_WIDTH,
-                            L10n.tr("gtnhclienttweaks.migration.btn.changeLoc"), !busy);
                         String nameLabel = L10n.tr("gtnhclienttweaks.migration.review.nameLabel");
                         String locLabel = L10n.tr("gtnhclienttweaks.migration.review.locLabel");
                         String noteLabel = L10n.tr("gtnhclienttweaks.migration.review.noteLabel");
@@ -462,8 +463,6 @@ public final class MigrationScreen extends SingleClickScreen {
                     } else {
                         exportNameError = "";
                         listY = cardTop + CARD_HEIGHT + 6;
-                        button(31, right - 8 - PICK_WIDTH, cardTop + 9, PICK_WIDTH,
-                            L10n.tr("gtnhclienttweaks.migration.btn.chooseLoc"), !busy);
                     }
                     if (editPath) {
                         textField(left, panelBottom - 73, innerW);

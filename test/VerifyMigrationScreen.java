@@ -665,11 +665,14 @@ public final class VerifyMigrationScreen {
             if (btnPick.field_146129_i < cardTop || btnPick.field_146129_i + 20 > cardTop + 38)
                 throw new AssertionError("Pick button outside path card");
 
+            GuiButton beforePick = btnPick;
             field("destination").set(screen, java.nio.file.Paths.get(longPath));
             screen.func_73866_w_();
             screen.func_73863_a(0, 0, 0);
             btnExport = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 3).findFirst().get();
             btnPick = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 31).findFirst().get();
+            if (beforePick.field_146128_h != btnPick.field_146128_h || beforePick.field_146129_i != btnPick.field_146129_i)
+                throw new AssertionError("Location button moved after choosing a directory");
             if (!btnExport.field_146124_l) throw new AssertionError("Export button must enable after picking destination");
             if (!L10n.tr("gtnhclienttweaks.migration.btn.changeLoc").equals(btnPick.field_146126_j))
                 throw new AssertionError("Pick button label after choosing");

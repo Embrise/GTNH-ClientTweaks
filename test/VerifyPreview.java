@@ -31,7 +31,7 @@ public final class VerifyPreview {
             stage, ModVersion.displayVersion(previewVer))), "Missing confirmation target: " + confirmText);
         assertTrue(confirmText.contains(L10n.tr("gtnhclienttweaks.update.previewWarning", stage)),
             "Missing risk warning: " + confirmText);
-        assertTrue(hasButton(screen, 1) && !hasButton(screen, 2) && hasButton(screen, 3)
+        assertTrue(hasButton(screen, 1) && hasButton(screen, 2) && hasButton(screen, 3)
             && hasButton(screen, 4) && !hasButton(screen, 5), "Unexpected buttons on confirmation view");
 
         checkClickGuard(screen);
@@ -41,6 +41,7 @@ public final class VerifyPreview {
             screen.func_73863_a(0, 0, 0);
             checkInvariants(screen);
             button(screen, 5);
+            button(screen, 2);
             if (UpdateManager.getState() != UpdateManager.State.UP_TO_DATE)
                 throw new AssertionError("Cancel must not download");
         }
@@ -63,11 +64,12 @@ public final class VerifyPreview {
         assertTrue(hasButton(screen, 1) && hasButton(screen, 2) && hasButton(screen, 3)
             && hasButton(screen, 4) && !hasButton(screen, 5), "Unexpected buttons on tracked preview");
 
+        int footerY = button(screen, 2).field_146129_i;
         screen.clickCenter(button(screen, 1));
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
         checkInvariants(screen);
-        assertTrue(!hasButton(screen, 2), "Tracked preview must use the confirmation page");
+        checkFooter(screen, false, footerY);
         String text = String.join("\n", screen.field_146289_q.lines.values());
         assertTrue(text.contains(L10n.tr("gtnhclienttweaks.update.previewWarning", stage))
             && text.contains(L10n.tr("gtnhclienttweaks.update.previewTarget", stage, prevDisp)),
@@ -88,7 +90,7 @@ public final class VerifyPreview {
         screen.clickCenter(button(screen, 1));
         screen.clickCenter(button(screen, 4));
         assertTrue(screen.field_146297_k.screenChanges == changes, "Back must not close the update screen");
-        button(screen, 2);
+        checkFooter(screen, true, footerY);
 
         if (accept) {
             screen.clickCenter(button(screen, 1));
@@ -109,10 +111,26 @@ public final class VerifyPreview {
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
         checkInvariants(screen);
-        assertTrue(button(screen, 3).field_146124_l, "Release page must remain available during download");
+        checkFooter(screen, false, button(screen, 3).field_146129_i);
+    }
+
+    private static void checkFooter(UpdateScreen screen, boolean enabled, int y) {
+        GuiButton release = button(screen, 3);
+        GuiButton check = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 2).findFirst().get();
+        GuiButton back = button(screen, 4);
+        int x = screen.field_146294_l / 2 - 155;
+        for (GuiButton b : new GuiButton[]{release, check, back}) {
+            assertTrue(b.field_146128_h == x && b.field_146129_i == y && b.field_146120_f == 100,
+                "Footer moved: " + b.field_146126_j);
+            x += 105;
+        }
+        assertTrue(check.field_146124_l == enabled
+            && check.field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.checkNow")), "Unexpected Check state");
+        if (!enabled) screen.clickCenter(check);
     }
 
     private static void checkClickGuard(UpdateScreen screen) {
+        checkFooter(screen, false, button(screen, 3).field_146129_i);
         for (GuiButton b : screen.field_146292_n) {
             if (b.field_146127_k != 1) continue;
             assertTrue(!b.field_146124_l, "Immediate confirmation must be disabled");
@@ -154,6 +172,7 @@ public final class VerifyPreview {
             assertTrue(screen.field_146292_n.stream().anyMatch(b -> b.field_146127_k == 1 && !b.field_146124_l),
                 "Guard download double click");
             for (int i = 0; i < 12; i++) screen.func_73876_c();
+            checkFooter(screen, false, button(screen, 3).field_146129_i);
             GuiButton quit = button(screen, 1);
             assertTrue(quit.field_146124_l && quit.field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.apply")),
                 "Ready in world should offer quit");

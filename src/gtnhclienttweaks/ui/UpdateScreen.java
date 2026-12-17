@@ -26,6 +26,9 @@ public final class UpdateScreen extends SingleClickScreen {
     private static final int BTN_BACK = 4;
     private static final int BTN_PREVIEW = 5;
 
+    private enum Action { NONE, DOWNLOAD_STABLE, REVIEW_PREVIEW, CONFIRM_PREVIEW, APPLY }
+
+    private Action primary = Action.NONE;
     private final GuiScreen parent;
     private State shown;
     private UpdateManifest shownStable;
@@ -54,6 +57,7 @@ public final class UpdateScreen extends SingleClickScreen {
     @SuppressWarnings("unchecked")
     private GuiButton addBtn(int id, int bx, int by, int bw, String text) {
         GuiButton b = new GuiButton(id, bx, by, bw, 20, text);
+        b.field_146124_l = true;
         field_146292_n.add(b);
         return b;
     }
@@ -130,10 +134,9 @@ public final class UpdateScreen extends SingleClickScreen {
             ? wrapNotes(notesSource, notesWidth - NOTE_INSET - 12)
             : Collections.emptyList();
 
-        boolean hasDownloadBtn = confirmation != null || shown == State.UPDATE_AVAILABLE
-            || trackedOk || shown == State.READY_TO_APPLY;
+        primary = primaryAction(trackedOk);
         boolean showPreviewEntry = confirmation == null && UpdateManager.canOfferPreview() && !trackedOk && !trackedBad;
-        boolean hasActionRow = hasDownloadBtn || showPreviewEntry;
+        boolean hasActionRow = primary != Action.NONE || showPreviewEntry;
         boolean checkError = shown == State.ERROR && !UpdateManager.isDownloadError();
         boolean hasDetailSlot = !checkError && !detailText.isEmpty();
         boolean downloading = confirmation == null && shown == State.DOWNLOADING;
@@ -172,7 +175,8 @@ public final class UpdateScreen extends SingleClickScreen {
         detailY = checkError ? feedbackY : top + detailOffset;
 
         field_146292_n.clear();
-        buildButtons(stable, preview, trackedOk, hasDownloadBtn, showPreviewEntry, actionY, footerY);
+        buildActions(actionY, showPreviewEntry);
+        buildFooter(footerY);
     }
 
     private void resolveStatusAndDetail(
@@ -290,66 +294,55 @@ public final class UpdateScreen extends SingleClickScreen {
         return null;
     }
 
-    private void buildButtons(
-        UpdateManifest stable,
-        UpdateManifest preview,
-        boolean trackedOk,
-        boolean hasDownloadBtn,
-        boolean showPreviewEntry,
-        int actionY,
-        int footerY
-    ) {
-        if (hasDownloadBtn) {
+    private Action primaryAction(boolean trackedPreview) {
+        if (confirmation != null) return Action.CONFIRM_PREVIEW;
+        if (shown == State.READY_TO_APPLY) return Action.APPLY;
+        if (trackedPreview) return Action.REVIEW_PREVIEW;
+        if (shown == State.UPDATE_AVAILABLE) return Action.DOWNLOAD_STABLE;
+        return Action.NONE;
+    }
+
+    private boolean canCheck() {
+        return confirmation == null && shown != State.CHECKING
+            && shown != State.DOWNLOADING && shown != State.READY_TO_APPLY;
+    }
+
+    private void buildFooter(int y) {
+        addBtn(BTN_RELEASE, center - 155, y, 100, L10n.tr("gtnhclienttweaks.update.btn.openRelease"));
+        addBtn(BTN_CHECK, center - 50, y, 100, L10n.tr("gtnhclienttweaks.update.btn.checkNow"))
+            .field_146124_l = canCheck();
+        addBtn(BTN_BACK, center + 55, y, 100, L10n.tr("gtnhclienttweaks.update.btn.back"));
+    }
+
+    private void buildActions(int y, boolean offerPreview) {
+        boolean pair = primary != Action.NONE && offerPreview;
+        int width = pair ? 150 : 200;
+        if (primary != Action.NONE) {
             String label;
-            boolean enabled = true;
-            if (confirmation != null) {
-                label = L10n.tr("gtnhclienttweaks.update.btn.confirmPreview",
-                    ModVersion.stageName(confirmation.version));
-                enabled = confirmDelay == 0 && UpdateManager.getPreviewConflict() == null
-                    && UpdateManager.getActiveRunningJar() != null;
-            } else if (shown == State.READY_TO_APPLY) {
-                enabled = confirmDelay == 0;
-                label = L10n.tr("gtnhclienttweaks.update.btn.apply");
-            } else if (trackedOk) {
-                label = L10n.tr("gtnhclienttweaks.update.btn.downloadVersion",
-                    ModVersion.displayVersion(preview.version));
-                enabled = UpdateManager.getActiveRunningJar() != null;
-            } else {
-                label = L10n.tr("gtnhclienttweaks.update.btn.downloadVersion",
-                    ModVersion.displayVersion(stable.version));
-                enabled = UpdateManager.getActiveRunningJar() != null;
+            boolean enabled;
+            switch (primary) {
+                case CONFIRM_PREVIEW:
+                    label = L10n.tr("gtnhclienttweaks.update.btn.confirmPreview",
+                        ModVersion.stageName(confirmation.version));
+                    enabled = confirmDelay == 0 && UpdateManager.getPreviewConflict() == null
+                        && UpdateManager.getActiveRunningJar() != null;
+                    break;
+                case APPLY:
+                    label = L10n.tr("gtnhclienttweaks.update.btn.apply");
+                    enabled = confirmDelay == 0;
+                    break;
+                default:
+                    UpdateManifest target = primary == Action.REVIEW_PREVIEW ? shownPreview : shownStable;
+                    label = L10n.tr("gtnhclienttweaks.update.btn.downloadVersion",
+                        ModVersion.displayVersion(target.version));
+                    enabled = UpdateManager.getActiveRunningJar() != null;
             }
-
-            if (showPreviewEntry) {
-                addBtn(BTN_DOWNLOAD, center - 155, actionY, 150, label).field_146124_l = enabled;
-                addBtn(BTN_PREVIEW, center + 5, actionY, 150,
-                    L10n.tr("gtnhclienttweaks.update.btn.previewPair",
-                        ModVersion.stageName(preview.version), ModVersion.displayVersion(preview.version)))
-                    .field_146124_l = true;
-            } else {
-                addBtn(BTN_DOWNLOAD, center - 100, actionY, 200, label).field_146124_l = enabled;
-            }
-        } else if (showPreviewEntry) {
-            addBtn(BTN_PREVIEW, center - 100, actionY, 200,
-                L10n.tr("gtnhclienttweaks.update.btn.preview",
-                    ModVersion.stageName(preview.version), ModVersion.displayVersion(preview.version)))
-                .field_146124_l = true;
+            addBtn(BTN_DOWNLOAD, center - (pair ? 155 : 100), y, width, label).field_146124_l = enabled;
         }
-
-        if (confirmation != null) {
-            addBtn(BTN_RELEASE, center - 155, footerY, 150,
-                L10n.tr("gtnhclienttweaks.update.btn.openRelease")).field_146124_l = true;
-            addBtn(BTN_BACK, center + 5, footerY, 150,
-                L10n.tr("gtnhclienttweaks.update.btn.back")).field_146124_l = true;
-        } else {
-            String checkLabel = L10n.tr(shown == State.DOWNLOADING
-                ? "gtnhclienttweaks.update.btn.downloading" : "gtnhclienttweaks.update.btn.checkNow");
-            addBtn(BTN_RELEASE, center - 155, footerY, 100,
-                L10n.tr("gtnhclienttweaks.update.btn.openRelease")).field_146124_l = true;
-            addBtn(BTN_CHECK, center - 50, footerY, 100, checkLabel).field_146124_l =
-                shown != State.CHECKING && shown != State.DOWNLOADING && shown != State.READY_TO_APPLY;
-            addBtn(BTN_BACK, center + 55, footerY, 100,
-                L10n.tr("gtnhclienttweaks.update.btn.back")).field_146124_l = true;
+        if (offerPreview) {
+            String key = pair ? "gtnhclienttweaks.update.btn.previewPair" : "gtnhclienttweaks.update.btn.preview";
+            addBtn(BTN_PREVIEW, center + (pair ? 5 : -100), y, width,
+                L10n.tr(key, ModVersion.stageName(shownPreview.version), ModVersion.displayVersion(shownPreview.version)));
         }
     }
 
@@ -361,6 +354,7 @@ public final class UpdateScreen extends SingleClickScreen {
     private void back() {
         if (confirmation != null) {
             confirmation = null;
+            confirmDelay = 0;
             offset = 0;
             rebuild();
         } else {
@@ -380,40 +374,40 @@ public final class UpdateScreen extends SingleClickScreen {
             openReleasePage(confirmation != null ? confirmation.releaseUrl : UpdateManager.getEffectiveReleaseUrl());
             return;
         }
-        if (confirmation == null && (id == BTN_PREVIEW || (id == BTN_DOWNLOAD && UpdateManager.hasTrackedPrereleaseUpdate()))
-                && UpdateManager.canOfferPreview() && shownPreview == UpdateManager.getPreview()) {
-            localFeedback = "";
-            confirmation = shownPreview;
-            confirmDelay = CONFIRM_DELAY_TICKS;
-            offset = 0;
-            rebuild();
-            return;
-        }
-        if (id == BTN_CHECK && confirmation == null && shown == UpdateManager.getState()) {
+        // Dispatch only the action the player saw, even if a background check just finished.
+        if (shown != UpdateManager.getState() || !field_146292_n.contains(b)) return;
+        if (id == BTN_CHECK && canCheck()) {
             localFeedback = "";
             UpdateManager.checkAsync(true);
             refresh();
             return;
         }
-        if (id == BTN_DOWNLOAD && shown == UpdateManager.getState()) {
-            // GuiScreen continues hit-testing after this callback. Let the next draw
-            // refresh the layout so the same click cannot hit the new footer.
-            localFeedback = "";
-            if (confirmation != null) {
-                if (confirmDelay > 0) return;
-                UpdateManifest target = confirmation;
+        if (id != BTN_DOWNLOAD && id != BTN_PREVIEW) return;
+        localFeedback = "";
+        switch (id == BTN_PREVIEW ? Action.REVIEW_PREVIEW : primary) {
+            case REVIEW_PREVIEW:
+                if (!UpdateManager.canOfferPreview() || shownPreview != UpdateManager.getPreview()) return;
+                confirmation = shownPreview;
+                confirmDelay = CONFIRM_DELAY_TICKS;
+                offset = 0;
+                rebuild();
+                break;
+            case CONFIRM_PREVIEW:
+                if (confirmDelay > 0 || confirmation != UpdateManager.getPreview()) return;
+                UpdateManager.downloadAsync(confirmation);
                 confirmation = null;
-                UpdateManager.downloadAsync(target);
-            } else if (shown == State.READY_TO_APPLY) {
+                break;
+            case APPLY:
                 if (confirmDelay > 0) return;
                 if (UpdateManager.applyAndShutdownMinecraft()) {
                     b.field_146124_l = false;
                 } else {
                     localFeedback = L10n.tr("gtnhclienttweaks.update.launchApplierFailed");
                 }
-            } else if (shown == State.UPDATE_AVAILABLE && UpdateManager.getActiveRunningJar() != null) {
+                break;
+            case DOWNLOAD_STABLE:
                 UpdateManager.downloadAsync(shownStable);
-            }
+                break;
         }
     }
 

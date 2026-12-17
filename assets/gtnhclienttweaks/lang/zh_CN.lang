@@ -56,7 +56,6 @@ gtnhclienttweaks.update.latest=最新正式版：%s
 gtnhclienttweaks.update.previewTarget=最新%s：%s
 gtnhclienttweaks.update.notes=更新内容
 gtnhclienttweaks.update.notesRange=更新内容  %d–%d / %d
-gtnhclienttweaks.update.btn.downloading=正在下载...
 gtnhclienttweaks.update.btn.apply=退出并应用更新
 gtnhclienttweaks.update.btn.downloadVersion=下载 %s
 gtnhclienttweaks.update.btn.confirmPreview=确认下载%s
