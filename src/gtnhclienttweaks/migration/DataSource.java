@@ -593,8 +593,7 @@ public interface DataSource extends Closeable {
             return new ZipDataSource(resolved);
         }
         if (Files.isDirectory(resolved)) {
-            Path parent = resolved.getParent();
-            String label = SourceInfo.readInstanceName(parent, resolved.getFileName().toString());
+            String label = SourceInfo.readGameInstanceName(resolved);
             return new DirDataSource(resolved, label, resolved.toString());
         }
         throw new IOException(L10n.tr("gtnhclienttweaks.migration.ds.invalidSource", rawInput));

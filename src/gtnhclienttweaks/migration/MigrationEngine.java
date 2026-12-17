@@ -54,46 +54,24 @@ public final class MigrationEngine {
 
         List<MigrationItem.DiscoveredSource> result = new ArrayList<>();
         Set<Path> exportDirs = new LinkedHashSet<>();
-        if (includeZips) exportDirs.addAll(ClientTweaksPaths.packageRoots(current));
-
-        if (instancesRoot != null && Files.isDirectory(instancesRoot)) {
-            if (includeInstances) {
-                MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.worker.findingInstances"));
-            }
-            List<MigrationItem.DiscoveredSource> instances = new ArrayList<>();
-            try (DirectoryStream<Path> ds = Files.newDirectoryStream(instancesRoot)) {
-                for (Path candidate : ds) {
-                    MigrationProgress.checkCancelled();
-                    if (!Files.isDirectory(candidate) || isSamePathSafe(candidate, currentInstance)) continue;
-                    Path mcDir = findInstanceMcDir(candidate);
-                    if (mcDir == null) continue;
-                    if (includeZips) exportDirs.addAll(ClientTweaksPaths.packageRoots(mcDir));
-                    if (!includeInstances || !DataSource.hasMigratableMarker(mcDir)) continue;
-                    String instName = SourceInfo.readInstanceName(candidate, candidate.getFileName().toString());
-                    String packVer = SourceInfo.detectModpackVersion(mcDir, null);
-                    instances.add(new MigrationItem.DiscoveredSource(
-                        mcDir,
-                        false,
-                        instName,
-                        candidate.toString(),
-                        instName,
-                        packVer,
-                        "",
-                        "",
-                        "",
-                        0L,
-                        lastModifiedSafe(mcDir)
-                    ));
-                }
-            } catch (IOException ignored) {
-            }
-            if (includeInstances) {
-                Collections.sort(instances, (a, b) -> a.displayName.compareToIgnoreCase(b.displayName));
-                result.addAll(instances);
-            }
+        if (includeInstances) {
+            MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.worker.findingInstances"));
+            result.addAll(InstanceDiscovery.find(current, null).sources);
         }
 
+        // Keep ZIP discovery scoped to the original current and sibling export directories.
         if (includeZips) {
+            exportDirs.addAll(ClientTweaksPaths.packageRoots(current));
+            if (instancesRoot != null && Files.isDirectory(instancesRoot)) {
+                try (DirectoryStream<Path> ds = Files.newDirectoryStream(instancesRoot)) {
+                    for (Path candidate : ds) {
+                        MigrationProgress.checkCancelled();
+                        if (!Files.isDirectory(candidate) || isSamePathSafe(candidate, currentInstance)) continue;
+                        Path mcDir = findInstanceMcDir(candidate);
+                        if (mcDir != null) exportDirs.addAll(ClientTweaksPaths.packageRoots(mcDir));
+                    }
+                } catch (IOException ignored) {}
+            }
             MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.worker.findingZips"));
             List<MigrationItem.DiscoveredSource> zips = new ArrayList<>();
             Set<Path> seenZips = new HashSet<>();

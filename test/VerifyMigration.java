@@ -4,6 +4,8 @@ import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.config.ConfigStore;
 import gtnhclienttweaks.migration.DataMergers;
 import gtnhclienttweaks.migration.DataSource;
+import gtnhclienttweaks.migration.InstanceDiscovery;
+import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.MigrationBackup;
 import gtnhclienttweaks.migration.MigrationEngine;
 import gtnhclienttweaks.migration.MigrationItem;
@@ -47,6 +49,7 @@ public class VerifyMigration {
         testNeiMergers();
         testServersDatMerger();
         testStorageTransition();
+        testInstanceDiscovery();
         testEndToEndDirectoryImport();
         testEndToEndSelectiveZipExportAndImport();
         testZipSlipRejected();
@@ -618,6 +621,80 @@ public class VerifyMigration {
         }
     }
 
+    private static Path fixtureClient(Path dir) throws IOException {
+        put(dir, "options.txt", "fixture");
+        put(dir, "mods/GTNewHorizonsCoreMod-2.9.108.jar", "fixture");
+        return dir;
+    }
+
+    private static boolean hasClient(List<MigrationItem.DiscoveredSource> clients, Path path) throws IOException {
+        Path real = path.toRealPath();
+        return clients.stream().anyMatch(s -> s.path.equals(real));
+    }
+
+    private static void testInstanceDiscovery() throws Exception {
+        Path tmp = Files.createTempDirectory("gtclient-discovery");
+        try {
+            Path launcher = tmp.resolve("PrismLauncher");
+            Path current = fixtureClient(launcher.resolve("instances/New/.minecraft"));
+            Path neighbor = fixtureClient(launcher.resolve("instances/GTNH 2.9.0/minecraft"));
+            Path custom = fixtureClient(tmp.resolve("GTNH 玩家合集/GTNH 2.8.4/.minecraft"));
+            Path extra = fixtureClient(tmp.resolve("More clients/GTNH 2.9.1"));
+            Path flat = fixtureClient(tmp.resolve("Axolotl/.Axolotl/profiles/GTNH 2.9.2"));
+            Path isolated = tmp.resolve("PCL2/.minecraft/versions/隔离实例");
+            put(isolated, "options.txt", "fixture");
+            put(isolated, "mods/1.7.10/GTNewHorizonsCoreMod-2.9.108.jar", "fixture");
+            Path menu = tmp.resolve("More clients/Menu");
+            put(menu, "options.txt", "fixture");
+            put(menu, "config/CustomMainMenu/mainmenu.json", "{\"modid\":\"gtnhcredits\",\"text\":\"menu.gtnh.singleplayer\"}");
+            put(launcher, "prismlauncher.cfg", "InstanceDir=../GTNH 玩家合集\nAdditionalInstanceDirs="
+                + MiniJson.toJson(Arrays.asList("../More clients", extra.getParent().toString(),
+                    "../PrismLauncher/instances"), false) + "\n");
+            Path generic = launcher.resolve("instances/GTNH Fake/.minecraft");
+            put(generic, "options.txt", "fixture");
+            put(generic, "mods/gregtech-1.0.0.jar", "fixture");
+            put(generic, "config/GTNH-ClientTweaks.properties", "fixture");
+            put(generic.getParent(), "instance.cfg", "name=GTNH 9.9.9\n");
+            Path newerGame = tmp.resolve("Axolotl/.Axolotl/profiles/Other 1.21");
+            put(newerGame, "options.txt", "fixture");
+            put(newerGame, "mods/otherwise-1.0.jar", "fixture");
+
+            InstanceDiscovery.Result found = InstanceDiscovery.find(current, null);
+            for (Path expect : Arrays.asList(neighbor, custom, extra, flat, isolated, menu)) {
+                check(hasClient(found.sources, expect), "Missed an installed GTNH layout: " + expect.getFileName());
+            }
+            check(!hasClient(found.sources, generic) && !hasClient(found.sources, current)
+                && !hasClient(found.sources, newerGame), "Ordinary clients or the current client cannot be discovered");
+            check(found.sources.stream().filter(f -> f.path.equals(extra.toAbsolutePath())).count() == 1,
+                "Duplicate launcher roots must not duplicate a game");
+            check(found.sources.stream().anyMatch(f -> f.path.equals(flat.toAbsolutePath()) && f.modpackVersion.equals("GTNH 2.9.2")),
+                "Flat instance versions must use the actual profile directory");
+            check(DataSource.resolveSourcePath(neighbor.getParent()).equals(neighbor)
+                && DataSource.resolveSourcePath(newerGame).equals(newerGame), "Manual path selection must remain available");
+            check(!Files.exists(current.resolve("clienttweaks")), "Instance discovery must not create directories");
+
+            Path selected = tmp.resolve("Extra archive");
+            Path saved = fixtureClient(selected.resolve("old/client 1/.minecraft"));
+            Path hidden = fixtureClient(selected.resolve("OneDrive - Example/Remote/.minecraft"));
+            Path beyond = fixtureClient(selected.resolve("a/b/c/d/e/f/g/h/i/j"));
+            InstanceDiscovery.Result deep = InstanceDiscovery.find(current, selected);
+            check(hasClient(deep.sources, saved) && !hasClient(deep.sources, hidden) && !hasClient(deep.sources, beyond)
+                && !hasClient(deep.sources, extra) && deep.limited, "Expanded search must be bounded and stay inside its chosen folder");
+            check(InstanceDiscovery.find(current, selected.resolve("missing")).folderUnavailable, "Missing folder must not be presented as an empty scan");
+            Thread.currentThread().interrupt();
+            try {
+                InstanceDiscovery.find(current, selected);
+                throw new AssertionError("Cancelled discovery kept walking");
+            } catch (MigrationProgress.CancelledException expected) {
+                // The UI cancels asynchronously and discards late results.
+            } finally {
+                Thread.interrupted();
+            }
+        } finally {
+            deleteTree(tmp);
+        }
+    }
+
     private static void testEndToEndDirectoryImport() throws Exception {
         Path tmp = Files.createTempDirectory("gtnh-mig-e2e-dir");
         try {
@@ -626,6 +703,7 @@ public class VerifyMigration {
             Files.createDirectories(oldInst);
             Files.write(oldInst.resolve("instance.cfg"), Collections.singletonList("name=GTNH 2.9.0 Old"), StandardCharsets.UTF_8);
 
+            put(oldMc, "mods/GTNewHorizonsCoreMod-2.9.99.jar", "fixture");
             Path newInst = tmp.resolve("instances/GTNH_293");
             Path newMc = newInst.resolve(".minecraft");
             Files.createDirectories(newMc);

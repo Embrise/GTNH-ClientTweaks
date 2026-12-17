@@ -29,6 +29,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private List<MigrationItem> items = Collections.emptyList();
     private final List<Row> rows = new ArrayList<>();
     private final List<MigrationItem.DiscoveredSource> sources = new ArrayList<>();
+    private boolean discoveryLimited;
     private List<Path> backups = Collections.emptyList();
     private Map<Path, MigrationBackup.BackupInfo> backupInfos = Collections.emptyMap();
     private final Set<String> expanded = new HashSet<>();
@@ -240,7 +241,7 @@ public final class MigrationScreen extends SingleClickScreen {
         int listEnd = panelBottom - 53;
 
         if (instance == null) {
-            instance = SourceInfo.readInstanceName(gameDir().getParent(), gameDir().getFileName().toString());
+            instance = SourceInfo.readGameInstanceName(gameDir());
             currentPackVersion = SourceInfo.detectModpackVersion(gameDir(), currentWindowTitle());
         } else if (currentPackVersion == null && field_146297_k != null && field_146297_k.field_71412_D != null) {
             currentPackVersion = SourceInfo.detectModpackVersion(gameDir(), currentWindowTitle());
@@ -279,7 +280,13 @@ public final class MigrationScreen extends SingleClickScreen {
                     : "gtnhclienttweaks.migration.source.dirTitle");
                 hint = L10n.tr(task == Task.ZIP
                     ? "gtnhclienttweaks.migration.source.zipHint"
+                    : discoveryLimited ? "gtnhclienttweaks.migration.source.scanLimited"
                     : "gtnhclienttweaks.migration.source.dirHint");
+                if (task == Task.INSTANCE) {
+                    button(13, left, listY, Math.min(innerW, 154),
+                        L10n.tr("gtnhclienttweaks.migration.btn.expandSearch"), !busy);
+                    listY += 24;
+                }
                 if (task == Task.ZIP && !sources.isEmpty()) {
                     boolean anyNote = false;
                     if (!useSidePanel) {
@@ -1384,6 +1391,7 @@ public final class MigrationScreen extends SingleClickScreen {
 
     private void start(Task action) {
         task = action;
+        discoveryLimited = false;
         input = "";
         destination = null;
         destinationFromDialog = false;
@@ -1428,11 +1436,13 @@ public final class MigrationScreen extends SingleClickScreen {
             ? "gtnhclienttweaks.migration.worker.findingZips"
             : "gtnhclienttweaks.migration.worker.findingInstances");
         worker(findTitle, findTitle, true, false, listener -> {
-            List<MigrationItem.DiscoveredSource> found =
-                MigrationEngine.discoverSources(game, !wantZips, wantZips, listener);
+            InstanceDiscovery.Result instances = wantZips ? null : InstanceDiscovery.find(game, null);
+            List<MigrationItem.DiscoveredSource> found = wantZips
+                ? MigrationEngine.discoverSources(game, false, true, listener) : instances.sources;
             return () -> {
                 sources.clear();
-                for (MigrationItem.DiscoveredSource s : found) if (s.isZip == wantZips) sources.add(s);
+                sources.addAll(found);
+                discoveryLimited = instances != null && instances.limited;
                 go(Page.SOURCE);
             };
         });
@@ -1446,6 +1456,7 @@ public final class MigrationScreen extends SingleClickScreen {
         Path game = gameDir();
         String uuid = playerUuid();
         final Task scanTask = task;
+        final List<MigrationItem.DiscoveredSource> knownSources = new ArrayList<>(sources);
         String scanTitle;
         if (exporting()) {
             scanTitle = L10n.tr("gtnhclienttweaks.migration.worker.scanningCurrent");
@@ -1463,6 +1474,15 @@ public final class MigrationScreen extends SingleClickScreen {
             if (scanTask == Task.INSTANCE && !Files.isDirectory(actual)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.err.notDir"));
             try (DataSource src = DataSource.open(actual)) {
                 String label = src.displayName();
+                if (scanTask == Task.INSTANCE) {
+                    for (MigrationItem.DiscoveredSource known : knownSources) {
+                        if (known.path.equals(actual)) {
+                            label = known.displayName;
+                            break;
+                        }
+                    }
+                }
+                final String selectedLabel = label;
                 String noteText = src.sourceNote();
                 String packModVer = src.sourceModVersion();
                 String packOrigin = src instanceof DataSource.ZipDataSource
@@ -1478,7 +1498,7 @@ public final class MigrationScreen extends SingleClickScreen {
                     packOrderManualOff = false;
                     items = list;
                     source = actual;
-                    sourceName = label;
+                    sourceName = selectedLabel;
                     sourceOrigin = packOrigin;
                     sourceFileName = fileNameText;
                     sourceExportedAt = exportedAtText;
@@ -1642,6 +1662,9 @@ public final class MigrationScreen extends SingleClickScreen {
             case 12:
                 if (task == Task.ZIP) pickImportZip();
                 else pickOldClientDir();
+                break;
+            case 13:
+                if (page == Page.SOURCE && task == Task.INSTANCE) pickSearchFolder();
                 break;
             case 20:
                 packOrderManualOff = false;
@@ -2225,6 +2248,49 @@ public final class MigrationScreen extends SingleClickScreen {
                     error = L10n.tr("gtnhclienttweaks.migration.err.openDialogUnavailable");
                 };
             }
+        });
+    }
+
+    private void pickSearchFolder() {
+        worker(L10n.tr("gtnhclienttweaks.migration.worker.pickingSearchFolder"), listener -> {
+            try {
+                Path chosen = DesktopActions.chooseDirectory(null);
+                return () -> {
+                    if (chosen != null) searchFolder(chosen);
+                    else refresh();
+                };
+            } catch (UnsupportedOperationException ex) {
+                return () -> {
+                    refresh();
+                    error = L10n.tr("gtnhclienttweaks.migration.err.dirDialogUnavailable");
+                };
+            }
+        });
+    }
+
+    private void searchFolder(Path folder) {
+        Path game = gameDir();
+        String status = L10n.tr("gtnhclienttweaks.migration.worker.searchingFolder");
+        worker(status, status, true, false, listener -> {
+            InstanceDiscovery.Result result = InstanceDiscovery.find(game, folder);
+            return () -> {
+                if (result.folderUnavailable) {
+                    refresh();
+                    error = L10n.tr("gtnhclienttweaks.migration.source.scanUnavailable");
+                    return;
+                }
+                Set<Path> listed = new HashSet<>();
+                for (MigrationItem.DiscoveredSource s : sources) listed.add(s.path);
+                for (MigrationItem.DiscoveredSource s : result.sources) if (listed.add(s.path)) sources.add(s);
+                sources.sort(Comparator.comparing((MigrationItem.DiscoveredSource s) -> s.modpackVersion.isEmpty())
+                    .thenComparing(s -> s.displayName, String.CASE_INSENSITIVE_ORDER)
+                    .thenComparing(s -> s.path.toString(), String.CASE_INSENSITIVE_ORDER));
+                discoveryLimited = result.limited;
+                go(Page.SOURCE, offset);
+                if (result.sources.isEmpty() && !result.limited) {
+                    error = L10n.tr("gtnhclienttweaks.migration.source.scanNoMatch");
+                }
+            };
         });
     }
 

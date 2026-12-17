@@ -1,9 +1,6 @@
 package gtnhclienttweaks.migration;
 
 import gtnhclienttweaks.common.ModVersion;
-import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
 import java.util.regex.Matcher;
@@ -38,19 +35,25 @@ public final class SourceInfo {
 
     public static String readInstanceName(Path instanceDir, String fallback) {
         if (instanceDir == null) return fallback;
-        Path cfg = instanceDir.resolve("instance.cfg");
-        if (Files.isRegularFile(cfg)) {
-            try {
-                for (String line : Files.readAllLines(cfg, StandardCharsets.UTF_8)) {
-                    if (line.startsWith("name=")) {
-                        String v = line.substring(5).trim();
-                        if (!v.isEmpty()) return v;
-                    }
-                }
-            } catch (IOException ignored) {
+        String config = InstanceDiscovery.metadata(instanceDir, 128 * 1024, "instance.cfg");
+        for (String line : config.split("\r?\n")) {
+            String raw = line.startsWith("\uFEFF") ? line.substring(1) : line;
+            if (raw.startsWith("name=")) {
+                String value = raw.substring(5).trim();
+                if (!value.isEmpty()) return value;
             }
         }
         return fallback;
+    }
+
+    public static String readGameInstanceName(Path gameDir) {
+        Path instanceDir = InstanceDiscovery.isWrappedGame(gameDir) && gameDir.getParent() != null
+            ? gameDir.getParent() : gameDir;
+        Path name = gameDir.getFileName();
+        String fallback = name == null ? "" : name.toString();
+        // Retain the generic label for a shared game folder; do not substitute a Windows account name.
+        if (!InstanceDiscovery.isWrappedGame(gameDir)) return readInstanceName(gameDir, fallback);
+        return readInstanceName(instanceDir, fallback);
     }
 
     public static String detectModpackVersion(Path gameDir, String windowTitle) {
@@ -64,26 +67,20 @@ public final class SourceInfo {
                 "config/betterloadingscreen/betterloadingscreen.cfg"
             };
             for (String rel : configCandidates) {
-                Path candidate = norm.resolve(rel);
-                if (!Files.isRegularFile(candidate)) continue;
-                try {
-                    if (Files.size(candidate) > 512L * 1024L) continue;
-                    String content = new String(Files.readAllBytes(candidate), StandardCharsets.UTF_8);
-                    String ver = extractPackVersion(content, PACK_TITLE_VER);
-                    if (!ver.isEmpty()) return "GTNH " + ver;
-                } catch (IOException ignored) {
-                }
+                String content = InstanceDiscovery.metadata(norm, 512 * 1024, rel.split("/"));
+                String ver = extractPackVersion(content, PACK_TITLE_VER);
+                if (!ver.isEmpty()) return "GTNH " + ver;
             }
         }
         String fromTitle = extractPackVersion(windowTitle, PACK_TITLE_VER);
         if (!fromTitle.isEmpty()) return "GTNH " + fromTitle;
         if (gameDir != null) {
-            Path parent = gameDir.toAbsolutePath().normalize().getParent();
-            if (parent != null) {
-                String folderName = parent.getFileName() != null ? parent.getFileName().toString() : "";
-                String fromFolder = extractPackVersion(folderName, PACK_FOLDER_VER);
+            Path game = gameDir.toAbsolutePath().normalize();
+            Path instanceDir = InstanceDiscovery.isWrappedGame(game) && game.getParent() != null ? game.getParent() : game;
+            if (instanceDir.getFileName() != null) {
+                String fromFolder = extractPackVersion(instanceDir.getFileName().toString(), PACK_FOLDER_VER);
                 if (!fromFolder.isEmpty()) return "GTNH " + fromFolder;
-                String inst = readInstanceName(parent, "");
+                String inst = readInstanceName(instanceDir, "");
                 String fromInst = extractPackVersion(inst, PACK_FOLDER_VER);
                 if (!fromInst.isEmpty()) return "GTNH " + fromInst;
             }
