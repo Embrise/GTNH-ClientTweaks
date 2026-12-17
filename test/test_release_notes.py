@@ -19,9 +19,29 @@ class ReleaseNotesTest(unittest.TestCase):
             self.assertEqual(set(stable), {"2.9-0.3.0", "2.9-0.2.1"})
             self.assertEqual(stable["2.9-0.3.0"], "- 【修复】2.9-0.3.0")
             self.assertEqual(release_history(root, "2.9-0.3.1-beta10"),
-                             {**stable, "2.9-0.3.1-beta2": "0.3.1-beta2"})
+                             {"2.9-0.3.1-beta2": "0.3.1-beta2"})
             self.assertEqual(set(release_history(root, "2.9-0.3.1-rc1")),
-                             set(stable) | {"2.9-0.3.1-beta2", "2.9-0.3.1-beta10"})
+                             {"2.9-0.3.1-beta2", "2.9-0.3.1-beta10"})
+
+    def test_stable_window_includes_current_summary(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "CHANGELOG.md").write_text("".join(
+                f"## 2.9-0.3.{n} — 日期\n### 修复\n- {n}\n" for n in (12, 8, 10, 7, 9, 11, 6)),
+                encoding="utf8")
+            for current in (11, 12):
+                self.assertEqual(list(release_history(root, f"2.9-0.3.{current}")),
+                                 [f"2.9-0.3.{current - i}" for i in range(1, 5)])
+
+    def test_beta_history_has_no_stable_window_limit(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "releases").mkdir()
+            for n in range(1, 13):
+                (root / "releases" / f"2.9-0.3.2-beta{n}.md").write_text(str(n))
+            self.assertEqual(release_history(root, "2.9-0.3.2-beta1"), {})
+            self.assertEqual(list(release_history(root, "2.9-0.3.2-beta11")),
+                             [f"2.9-0.3.2-beta{n}" for n in range(10, 0, -1)])
 
     def test_stable_keeps_all_changes_from_latest_release(self):
         items = "\n".join(f"- 条目 {i}" for i in range(7))

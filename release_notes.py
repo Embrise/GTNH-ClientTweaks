@@ -1,29 +1,42 @@
 """Render the in-game summary and GitHub body from one release entry."""
 import re
 
+STABLE_WINDOW = 5  # Includes the current release in summary.
+
 
 def release_history(root, version):
-    """Earlier stable releases and, for previews only, this cycle's earlier previews."""
+    """Select earlier entries for the manifest, newest first."""
     track, base, *stage = version.split("-")
+    if stage:
+        return _preview_history(root, f"{track}-{base}-", stage[0])
+
     target = tuple(map(int, base.split(".")))
-    history = {}
+    entries = {}
     changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
     for section in re.split(r"(?m)(?=^##[ \t]+)", changelog):
         match = re.match(r"##[ \t]+" + re.escape(track) + r"-(\d+\.\d+\.\d+)\s", section)
-        if match and tuple(map(int, match[1].split("."))) < target:
-            key = track + "-" + match[1]
-            history[key] = release_notes(section, key)[0]
-    if stage:
-        prefix = f"{track}-{base}-"
-        def rank(label):
-            match = re.fullmatch(r"(beta|rc)([1-9]\d*)", label)
-            return (match[1], int(match[2])) if match else None
+        if not match:
+            continue
+        prior = tuple(map(int, match[1].split(".")))
+        if prior < target:
+            entries[prior] = (track + "-" + match[1], section)
+    recent = sorted(entries.items(), reverse=True)[:STABLE_WINDOW - 1]
+    return {key: release_notes(section, key)[0] for _, (key, section) in recent}
 
-        for path in sorted((root / "releases").glob(prefix + "*.md")):
-            prior = rank(path.stem[len(prefix):])
-            if prior and prior < rank(stage[0]):
-                history[path.stem] = release_notes(path.read_text(encoding="utf-8-sig"))[0]
-    return history
+
+def _preview_history(root, prefix, stage):
+    def rank(label):
+        match = re.fullmatch(r"(beta|rc)([1-9]\d*)", label)
+        return (match[1] == "rc", int(match[2])) if match else None
+
+    target = rank(stage)
+    entries = {}
+    for path in (root / "releases").glob(prefix + "*.md"):
+        prior = rank(path.stem[len(prefix):])
+        if prior and prior < target:
+            entries[prior] = path
+    return {path.stem: release_notes(path.read_text(encoding="utf-8-sig"))[0]
+            for _, path in sorted(entries.items(), reverse=True)}
 
 
 def release_notes(text, stable_version=None):
