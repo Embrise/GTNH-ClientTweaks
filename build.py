@@ -197,6 +197,18 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
                 if file.split("/")[-1] in ("GuiHelper.class", "RenderUtils.class", "AbstractFrame.class", "HUDCaching.class",
                                            "SodiumGameOptionPages.class", "ControlValueFormatter.class", "GuiUtil.class", "SlicedTexture.class","DefaultCompat.class"):
                     (work/file.replace("/", "_")).write_bytes(mod.read(file))
+    clips = work / "clips"
+    clips.mkdir()
+    for _, mod_bytes in pack_mods(("ServerUtilities-", "appliedenergistics2-", "endercore-", "structurelib-",
+                                   "littletiles-", "UniLib-", "gregtech-", "journeymap-", "RandomThings-",
+                                   "Opis-", "Waila-", "MrTJPCore-", "malisisdoors-", "IC2NuclearControl-", "guidenh-")):
+        with zipfile.ZipFile(io.BytesIO(mod_bytes)) as mod:
+            for file in mod.namelist():
+                if not file.endswith(".class") or "/shadow/" in file:
+                    continue
+                data = mod.read(file)
+                if b"glScissor" in data or file.endswith("/DisplayScale.class"):
+                    (clips / (hashlib.sha256(data).hexdigest() + ".class")).write_bytes(data)
     def verify(*args):
         subprocess.run(["java", "-Xverify:all", "-cp", cp, *args], cwd=work, check=True)
 

@@ -31,6 +31,33 @@ public final class GuiPixels {
         return pixels(start + length, q) - pixels(start, q);
     }
 
+    // Some renderers cache the vanilla integer or recompute it from GameSettings.
+    public static int current(int scale) {
+        if (scale != 3) return scale * 4;
+        Minecraft mc = Minecraft.func_71410_x();
+        return Scale.quarters(scale, mc.field_71474_y.field_74335_Z, mc.field_71443_c, mc.field_71440_d);
+    }
+
+    public static int spanEndingAt(int length, int q, int end) {
+        return span(length, q, end - length);
+    }
+
+    // A bottom-up logical Y was computed from ceil(displayHeight / scale).
+    public static int fromBottom(int y, int q) {
+        if (q != HALF_STEP) return pixels(y, q);
+        int h = Minecraft.func_71410_x().field_71440_d;
+        return h - pixels((int)Math.ceil(h / (double)factor(q)) - y, q);
+    }
+
+    public static int bottomSpan(int length, int q, int y) {
+        return fromBottom(y + length, q) - fromBottom(y, q);
+    }
+
+    public static int exactBottom(double original, int q, int end) {
+        return q == HALF_STEP ? Minecraft.func_71410_x().field_71440_d - pixels(end, q)
+                : (int)(original * factor(q));
+    }
+
     public static int bottom(int original, int q, int top, int height) {
         return q == HALF_STEP ? Minecraft.func_71410_x().field_71440_d - pixels(top + height, q) : pixels(original, q);
     }

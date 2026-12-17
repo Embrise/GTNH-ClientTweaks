@@ -41,6 +41,7 @@ public class VerifyScale extends ClassLoader {
         check(total == 16);
         check(helpers.size()==2);
         for (ClassNode helper : helpers) clips.testClip(helper);
+        clips.testMods(patch);
         int projections = 0;
         for (ClassNode renderer : renderers) projections += clips.runProjections(renderer, projections);
         check(projections == 5);
@@ -191,6 +192,111 @@ public class VerifyScale extends ClassLoader {
             check(a[0]+a[2]==b[0] && a[1]==b[1]+b[3]);
         }
         mc.field_71440_d=1440;
+    }
+
+    void testMods(ScalePatch patch) throws Exception {
+        Set<String> patched = new TreeSet<>();
+        int variants = 0;
+        for (java.io.File f : new java.io.File("clips").listFiles()) {
+            byte[] bytes = Files.readAllBytes(f.toPath());
+            String name = new ClassReader(bytes).getClassName().replace('/', '.');
+            byte[] result = patch.transform(name, name, bytes);
+            if (name.endsWith(".GuiCraftingTree") || name.endsWith(".GuiInterfaceTerminal")
+                    || name.endsWith(".ScreenSpaceOutlineBackend")) {
+                check(result == bytes);
+                continue;
+            }
+            if (result == bytes) throw new AssertionError("Missing clip patch: " + name);
+            patched.add(name);
+            variants++;
+            ClassNode c = new ClassNode();
+            new ClassReader(result).accept(c, 0);
+            for (MethodNode m : c.methods) new Analyzer<>(new BasicVerifier()).analyze(c.name,m);
+            if (name.endsWith(".GuiHelper$Scissor")) {
+                testLeaderboard(c);
+                ClassNode unknown = new ClassNode();
+                new ClassReader(bytes).accept(unknown, 0);
+                for (MethodNode m : unknown.methods) for (AbstractInsnNode n : m.instructions.toArray())
+                    if (n.getOpcode() == Opcodes.DMUL) m.instructions.set(n, new InsnNode(Opcodes.DDIV));
+                ClassWriter out = new ClassWriter(0);
+                unknown.accept(out);
+                byte[] changed = out.toByteArray();
+                check(patch.transform(name,name,changed) == changed);
+            }
+            if (name.endsWith(".GuideNavBar")) testNavigation(c, variants);
+            if (name.endsWith(".DisplayScale")) testScaleCache(result);
+            if (name.endsWith(".GuidebookLevelRenderer")) check(calls(c,"spanEndingAt") == 2);
+        }
+        check(patched.size() >= 29 && patched.contains("serverutils.lib.gui.GuiHelper$Scissor"));
+        System.out.println("Verified " + patched.size() + " mod classes, " + variants + " variants");
+    }
+
+    void testScaleCache(byte[] bytes) throws Exception {
+        Class<?> display = defineClass(null, bytes, 0, bytes.length);
+        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.func_71410_x();
+        for (int pos : new int[]{3,4,3}) {
+            mc.field_71474_y.field_74335_Z = Scale.select(pos);
+            check(display.getMethod("scaledWidth").invoke(null).equals(pos == 4 ? 732 : 854));
+            check(display.getMethod("scaleFactor").invoke(null).equals(3));
+        }
+    }
+
+    void testNavigation(ClassNode c, int id) throws Exception {
+        ClassWriter out = new ClassWriter(0);
+        out.visit(c.version, Opcodes.ACC_PUBLIC, "Navigation" + id, null, "java/lang/Object", null);
+        for (MethodNode m : c.methods) if (m.name.equals("setScissor")) {
+            m.access = Opcodes.ACC_PUBLIC | Opcodes.ACC_STATIC;
+            m.accept(out);
+        }
+        out.visitEnd();
+        byte[] bytes = out.toByteArray();
+        Class<?> nav = defineClass(null, bytes, 0, bytes.length);
+        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.func_71410_x();
+        mc.field_71474_y.field_74335_Z = Scale.select(4);
+        nav.getMethod("setScissor",mc.getClass(),int.class,int.class,int.class,int.class,int.class)
+                .invoke(null,mc,11,21,101,81,3);
+        check(Arrays.equals(org.lwjgl.opengl.GL11.rect,new int[]{39,1083,353,283}));
+    }
+
+    void testLeaderboard(ClassNode c) throws Exception {
+        // The unused synthetic constructor mentions GuiHelper$1, outside this isolated test.
+        c.methods.removeIf(m -> (m.access & Opcodes.ACC_SYNTHETIC) != 0);
+        ClassWriter out = new ClassWriter(0);
+        c.accept(out);
+        byte[] bytes = out.toByteArray();
+        Class<?> sr = loadClass("net.minecraft.client.gui.ScaledResolution");
+        Class<?> scissor = defineClass(null, bytes, 0, bytes.length);
+        java.lang.reflect.Constructor<?> ctor = scissor.getDeclaredConstructor(int.class,int.class,int.class,int.class);
+        ctor.setAccessible(true);
+        java.lang.reflect.Method clip = scissor.getDeclaredMethod("scissor", sr);
+        java.lang.reflect.Method crop = scissor.getDeclaredMethod("crop",int.class,int.class,int.class,int.class);
+        clip.setAccessible(true);
+        crop.setAccessible(true);
+        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.func_71410_x();
+        for (int height : new int[]{1351,1440,839}) {
+            mc.field_71440_d = height;
+            for (int pos : new int[]{3,4,5,4,3}) {
+                mc.field_71474_y.field_74335_Z = Scale.select(pos);
+                Object res = sr.getConstructors()[0].newInstance(mc,2560,height);
+                int base = (Integer)sr.getMethod("func_78325_e").invoke(res);
+                boolean half = pos == 4 && height >= 840;
+                Object list = ctor.newInstance(287,123,124,140);
+                clip.invoke(list, res);
+                int bottom = half ? height - 921 : (int)((height/(double)base - 263)*base);
+                check(Arrays.equals(org.lwjgl.opengl.GL11.rect, half ? new int[]{1005,bottom,434,490}
+                        : new int[]{287*base,bottom,124*base,140*base}));
+                if (half) {
+                    // Bottom-up integer GUI height (Waila, Opis, LittleTiles).
+                    int y = (int)Math.ceil(height / 3.5) - 263;
+                    check(GuiPixels.fromBottom(y,14) == bottom && GuiPixels.bottomSpan(140,14,y) == 490);
+                    clip.invoke(crop.invoke(list,280,123,108,81), res);
+                    check(Arrays.equals(org.lwjgl.opengl.GL11.rect,new int[]{1005,height-714,353,283}));
+                    clip.invoke(crop.invoke(list,500,500,3,4), res);
+                    check(Arrays.equals(org.lwjgl.opengl.GL11.rect,new int[]{1750,height-1750,0,0}));
+                }
+            }
+        }
+        mc.field_71440_d = 1440;
     }
 
     void formatter(byte[] bytes) throws Exception {

@@ -34,7 +34,9 @@ public final class ScalePatch implements IClassTransformer {
             case "codechicken.nei.scroll.GuiHelper":
             case "betterquesting.api.utils.RenderUtils":
             case "net.coderbot.iris.gui.GuiUtil": patch = ClipPatch::apply; break;
-            default: return bytes;
+            default:
+                if (!ModClipPatch.targets(target)) return bytes;
+                patch = ModClipPatch::apply;
         }
         ClassNode c = new ClassNode();
         new ClassReader(bytes).accept(c, 0);
