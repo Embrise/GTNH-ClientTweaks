@@ -354,10 +354,18 @@ public class VerifyUpdater {
 
             UpdateManager.initializeOnStartup(modsDir, oldJar, "2.9-0.2.0-dev3", null);
             check(!Files.exists(staleTmp), "Stale .tmp must be cleaned on startup");
-            check(!Files.exists(staleOld), "Stale .old must be cleaned on startup");
+            check(Files.exists(staleOld), "Legacy backup must survive startup");
             check(UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY, "Valid pending update must resume to READY_TO_APPLY");
 
-            UpdateManager.initializeOnStartup(modsDir, modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0.jar"), "2.9-0.2.0", null);
+            UpdateManager.initializeOnStartup(modsDir, null, "2.9-0.2.0-dev3", null);
+            check(!UpdateManager.launchApplierOnce(), "Unknown load path must not launch the helper");
+            check(Files.isRegularFile(oldJar) && Files.isRegularFile(pending) && Files.isRegularFile(sidecar),
+                "Launch refusal must leave the prior JAR and staged state in place");
+
+            // Upgraded bytes occupy the same load path. A leftover sidecar after
+            // termination immediately after swap is obsolete even if the name did not change.
+            Files.move(pending, oldJar, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
+            UpdateManager.initializeOnStartup(modsDir, oldJar, "2.9-0.2.0", null);
             check(UpdateManager.getState() == UpdateManager.State.IDLE, "Already upgraded version must return to IDLE");
             check(!Files.exists(pending) && !Files.exists(sidecar), "Obsolete pending files must be cleaned");
         } finally {
@@ -381,9 +389,11 @@ public class VerifyUpdater {
             Files.write(sc1, new byte[]{1});
 
             check(UpdateApplier.applyNow(old1, pend1, new1, sha256(newBytes), sc1, 1000L), "applyNow should succeed");
-            check(!Files.exists(old1) && !Files.exists(pend1) && !Files.exists(sc1) && !Files.exists(dir1.resolve("old.jar.old")),
-                "Old, pending, backup, and sidecar must all be cleaned after success");
-            check(java.util.Arrays.equals(newBytes, Files.readAllBytes(new1)), "New jar contents mismatch");
+            check(!Files.exists(new1) && !Files.exists(pend1) && !Files.exists(sc1),
+                "Only the existing load path should remain on successful update");
+            check(java.util.Arrays.equals(newBytes, Files.readAllBytes(old1)), "New jar contents mismatch");
+            check(java.util.Arrays.equals(oldBytes, Files.readAllBytes(rollbackPath(old1, oldBytes))),
+                "Old jar backup must survive success");
 
             Path dir2 = tmp.resolve("badsha");
             Files.createDirectories(dir2);
@@ -399,19 +409,37 @@ public class VerifyUpdater {
             Files.createDirectories(dir3);
             Path old3 = dir3.resolve("old.jar");
             Path pend3 = dir3.resolve("new.jar.pending");
-            Path blockedNewDir = dir3.resolve("new.jar");
-            Files.createDirectories(blockedNewDir);
-            Files.write(blockedNewDir.resolve("blocker.txt"), new byte[]{9});
+            Path new3 = dir3.resolve("new.jar");
             Files.write(old3, oldBytes);
             Files.write(pend3, newBytes);
-            check(!UpdateApplier.applyNow(old3, pend3, blockedNewDir, sha256(newBytes), null, 1000L),
-                "applyNow must fail when destination is non-empty directory");
-            check(Files.isRegularFile(old3) && java.util.Arrays.equals(oldBytes, Files.readAllBytes(old3)),
-                "oldJar must be rolled back on move failure");
-            check(Files.isRegularFile(pend3), "pendingJar must still exist after rollback");
+            java.lang.reflect.Method method = UpdateApplier.class.getDeclaredMethod("applyNow",
+                Path.class, Path.class, Path.class, String.class, Path.class, Long.TYPE, Runnable.class);
+            method.setAccessible(true);
+            Runnable interrupt = () -> { throw new IllegalStateException("aborted between backup and swap"); };
+            try {
+                method.invoke(null, old3, pend3, new3, sha256(newBytes), null, 0L, interrupt);
+                throw new AssertionError("Expected interrupted update");
+            } catch (java.lang.reflect.InvocationTargetException e) {
+                check(e.getCause() instanceof IllegalStateException, "Unexpected cause: " + e.getCause());
+            }
+            check(java.util.Arrays.equals(oldBytes, Files.readAllBytes(old3)), "Aborted update leaves old JAR loadable");
+            check(java.util.Arrays.equals(oldBytes, Files.readAllBytes(rollbackPath(old3, oldBytes))), "Abort keeps backup");
+            check(Files.isRegularFile(pend3) && !Files.exists(new3), "Abort leaves pending retry, no duplicate JAR");
+            Runnable moveFailure = () -> {
+                try { Files.move(pend3, pend3.resolveSibling("quarantined.pending")); }
+                catch (IOException e) { throw new AssertionError(e); }
+            };
+            check(!(Boolean) method.invoke(null, old3, pend3, new3, sha256(newBytes), null, 0L, moveFailure),
+                "Atomic replacement with missing source must fail");
+            check(java.util.Arrays.equals(oldBytes, Files.readAllBytes(old3)), "Failed replacement leaves old JAR loadable");
+            check(java.util.Arrays.equals(oldBytes, Files.readAllBytes(rollbackPath(old3, oldBytes))), "Failure keeps backup");
         } finally {
             deleteTree(tmp);
         }
+    }
+
+    private static Path rollbackPath(Path active, byte[] contents) throws Exception {
+        return active.resolveSibling(active.getFileName() + "." + sha256(contents) + ".rollback");
     }
 
     private static void testSubprocessApplier() throws Exception {
@@ -432,17 +460,36 @@ public class VerifyUpdater {
 
             String javaBin = Paths.get(System.getProperty("java.home"), "bin",
                 System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") ? "java.exe" : "java").toString();
-            Process p = new ProcessBuilder(
+            // A standalone helper given no trusted PID must never swap.
+            Process refused = new ProcessBuilder(
                 javaBin, "-cp", tempDir.toString(), "gtnhclienttweaks.update.UpdateApplier",
                 "-1", oldJar.toString(), pendingJar.toString(), newJar.toString(),
                 sha256(newBytes), sidecar.toString(), tempDir.toString()
             ).start();
+            check(refused.waitFor() == 0 && Files.isRegularFile(pendingJar) && Files.isRegularFile(sidecar),
+                "Unknown parent leaves update staged");
+            check(!Files.exists(tempDir), "Refused helper still cleans its extraction directory");
+            try { Class.forName("java.lang.ProcessHandle"); }
+            catch (ClassNotFoundException unsupported) { return; }
+            java.lang.reflect.Method wait = UpdateApplier.class.getDeclaredMethod("waitForParentExit", Long.TYPE, Long.TYPE);
+            wait.setAccessible(true);
+            String jvm = java.lang.management.ManagementFactory.getRuntimeMXBean().getName();
+            long self = Long.parseLong(jvm.split("@", 2)[0]);
+            check(!(Boolean) wait.invoke(null, self, 1L), "Live parent timeout must fail closed");
+            long absentPid = 2147483647L;
+            check((Boolean) wait.invoke(null, absentPid, 500L), "Absent parent must allow update");
+            tempDir = UpdateManager.extractApplierToTemp();
+            Process p = new ProcessBuilder(
+                javaBin, "-cp", tempDir.toString(), "gtnhclienttweaks.update.UpdateApplier",
+                Long.toString(absentPid), oldJar.toString(), pendingJar.toString(), newJar.toString(),
+                sha256(newBytes), sidecar.toString(), tempDir.toString()
+            ).start();
             int exit = p.waitFor();
             check(exit == 0, "UpdateApplier subprocess exited with " + exit);
-            check(!Files.exists(oldJar), "Old jar should be gone");
+            check(!Files.exists(newJar), "No duplicate versioned JAR should be created");
             check(!Files.exists(pendingJar), "Pending jar should be gone");
             check(!Files.exists(sidecar), "Sidecar should be gone");
-            check(Files.isRegularFile(newJar) && java.util.Arrays.equals(newBytes, Files.readAllBytes(newJar)),
+            check(Files.isRegularFile(oldJar) && java.util.Arrays.equals(newBytes, Files.readAllBytes(oldJar)),
                 "Subprocess must place newJar intact");
             check(!Files.exists(tempDir), "Extracted tempDir must clean itself up");
         } finally {

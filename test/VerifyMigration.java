@@ -37,6 +37,7 @@ public class VerifyMigration {
         testWorldCopy();
         testCompanions();
         testWorldProtection();
+        testWorldPublicationRecovery();
         testCompleteTree();
         testNbtRoundTrip();
         testMiniJsonRoundTrip();
@@ -109,6 +110,66 @@ public class VerifyMigration {
             }
             System.out.println("Large world ZIP round trip OK, heap limit " + Runtime.getRuntime().maxMemory());
         } finally { deleteTree(tmp); }
+    }
+
+    private static void testWorldPublicationRecovery() throws Exception {
+        Path root = Files.createTempDirectory("world-publish-recovery");
+        try {
+            Path source = root.resolve("source");
+            makeWorld(source, "A", "same");
+            makeWorld(source, "B", "different");
+            String map = "journeymap/data/sp/A/tile.png";
+            put(source, map, "tile");
+            for (boolean failAfterWorld : new boolean[]{false, true}) {
+                Path target = root.resolve(failAfterWorld ? "failed" : "interrupted");
+                try (DataSource ds = DataSource.open(source)) {
+                    List<MigrationItem> items = MigrationEngine.scanSource(ds, target, "");
+                    items.removeIf(it -> it.category != MigrationItem.Category.WORLD);
+                    items.sort(java.util.Comparator.comparing(it -> it.sourceRelDir));
+                    for (MigrationItem it : items) it.choose(true);
+                    String stop = gtnhclienttweaks.L10n.tr("gtnhclienttweaks.migration.world.published",
+                        target.getFileSystem().getPath(failAfterWorld ? "saves/A" : "journeymap/data/sp/A"));
+                    boolean[] reached = {false};
+                    try {
+                        MigrationEngine.executeImport(ds, items, target, "", message -> {
+                            if (!stop.equals(message)) return;
+                            reached[0] = true;
+                            check(Files.isRegularFile(target.resolve(failAfterWorld ? "saves/A/level.dat" : map)),
+                                "The interrupted tree already moved");
+                            if (failAfterWorld) throw new IllegalStateException("Simulated publication failure");
+                            Thread.currentThread().interrupt();
+                        });
+                        throw new AssertionError("Interrupted tree publication continued");
+                    } catch (IOException expected) {
+                        check(reached[0], "Stopped after the intended directory was actually published");
+                    } finally {
+                        Thread.interrupted();
+                    }
+                    List<Path> backups = MigrationBackup.list(target);
+                    check(backups.size() == 1, "World-only operations preserve a recovery record");
+                    Path backup = backups.get(0);
+                    check(MigrationBackup.interrupted(backup), "Partial publication is marked incomplete");
+                    MigrationBackup.BackupInfo info = MigrationBackup.inspect(backup);
+                    check(info.treeNotes.stream().anyMatch(n -> n.contains("journeymap/data/sp/A"))
+                        && info.treeNotes.stream().anyMatch(n -> n.contains("saves/B")), "Recovery shows real paths");
+                    if (failAfterWorld) put(target, "saves/A/DIM1/region/a.mca", "played");
+                    else {
+                        put(target, map, "changed");
+                        // Model process loss after the rename but before its receipt was persisted.
+                        Files.delete(backup.resolve("tree-0.moved"));
+                        String uncertain = gtnhclienttweaks.L10n.tr(
+                            "gtnhclienttweaks.migration.world.tree.uncertain", "journeymap/data/sp/A");
+                        check(MigrationBackup.inspect(backup).treeNotes.contains(uncertain),
+                            "An unconfirmed move is never mistaken for a pending copy");
+                    }
+                    MigrationBackup.restore(target, backup);
+                    check(!Files.exists(target.resolve("saves/B")), "Recovery does not fabricate a pending world");
+                    if (failAfterWorld) check(get(target, "saves/A/DIM1/region/a.mca").equals("played"), "Played world retained");
+                    else check(get(target, map).equals("changed") && !Files.exists(target.resolve("saves/A")),
+                        "Changed companion data retained");
+                }
+            }
+        } finally { deleteTree(root); }
     }
 
     private static void testWorldProtection() throws Exception {

@@ -23,9 +23,7 @@ public final class UpdateApplier {
         Path tempDir = Paths.get(args[6]);
         try {
             long pid = parseLongSafe(args[0]);
-            if (pid > 0L) {
-                waitForParentExit(pid, 60_000L);
-            }
+            if (pid <= 0L || !waitForParentExit(pid, 60_000L)) return;
             Path oldJar = Paths.get(args[1]);
             Path pendingJar = Paths.get(args[2]);
             Path newJar = Paths.get(args[3]);
@@ -45,6 +43,11 @@ public final class UpdateApplier {
         Path sidecar,
         long lockWaitMs
     ) {
+        return applyNow(oldJar, pendingJar, newJar, expectedSha256, sidecar, lockWaitMs, () -> {});
+    }
+
+    static boolean applyNow(Path oldJar, Path pendingJar, Path newJar, String expectedSha256,
+                            Path sidecar, long lockWaitMs, Runnable afterBackup) {
         if (pendingJar == null || newJar == null || !Files.isRegularFile(pendingJar)) {
             return false;
         }
@@ -57,51 +60,50 @@ public final class UpdateApplier {
             return false;
         }
 
-        Path oldBackup = oldJar != null
-            ? oldJar.resolveSibling(oldJar.getFileName().toString() + ".old")
-            : null;
-        boolean movedOld = false;
-
-        if (oldJar != null && Files.exists(oldJar)
-            && !oldJar.toAbsolutePath().normalize().equals(pendingJar.toAbsolutePath().normalize())) {
+        // Keep the launcher-visible filename unchanged: there must never be a gap
+        // without a JAR, nor a window with both versions discoverable by Forge.
+        if (oldJar == null) return false;
+        Path active = oldJar.toAbsolutePath().normalize();
+        Path pending = pendingJar.toAbsolutePath().normalize();
+        Path advertised = newJar.toAbsolutePath().normalize();
+        if (!Files.isRegularFile(active) || active.equals(pending)
+            || !active.getParent().equals(pending.getParent())
+            || !active.getParent().equals(advertised.getParent())
+            || (!active.equals(advertised) && Files.exists(advertised))) return false;
+        try {
+            String oldSha = sha256Hex(active);
+            Path backup = active.resolveSibling(active.getFileName() + "." + oldSha + ".rollback");
+            if (!Files.exists(backup)) {
+                Path staged = Files.createTempFile(active.getParent(), "gtnh-rollback-", ".tmp");
+                try {
+                    Files.copy(active, staged, StandardCopyOption.REPLACE_EXISTING);
+                    if (!oldSha.equals(sha256Hex(staged))) return false;
+                    Files.move(staged, backup, StandardCopyOption.ATOMIC_MOVE);
+                } finally {
+                    Files.deleteIfExists(staged);
+                }
+            }
+            if (!oldSha.equals(sha256Hex(backup))) return false;
+            afterBackup.run();
             long deadline = System.currentTimeMillis() + Math.max(0L, lockWaitMs);
             while (true) {
                 try {
-                    Files.move(oldJar, oldBackup, StandardCopyOption.REPLACE_EXISTING);
-                    movedOld = true;
+                    Files.move(pending, active, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
                     break;
+                } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                    return false;
                 } catch (IOException e) {
-                    if (System.currentTimeMillis() >= deadline) {
-                        return false;
-                    }
-                    try {
-                        Thread.sleep(250L);
-                    } catch (InterruptedException ie) {
-                        Thread.currentThread().interrupt();
-                        return false;
-                    }
+                    if (System.currentTimeMillis() >= deadline) return false;
+                    Thread.sleep(250L);
                 }
             }
-        }
-
-        try {
-            if (newJar.getParent() != null) {
-                Files.createDirectories(newJar.getParent());
-            }
-            Files.move(pendingJar, newJar, StandardCopyOption.REPLACE_EXISTING);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
         } catch (IOException e) {
-            if (movedOld && oldBackup != null && Files.exists(oldBackup)) {
-                try {
-                    Files.move(oldBackup, oldJar, StandardCopyOption.REPLACE_EXISTING);
-                } catch (IOException ignored) {
-                }
-            }
             return false;
         }
 
-        if (oldBackup != null) {
-            try { Files.deleteIfExists(oldBackup); } catch (IOException ignored) {}
-        }
         if (sidecar != null) {
             try { Files.deleteIfExists(sidecar); } catch (IOException ignored) {}
         }
@@ -116,24 +118,27 @@ public final class UpdateApplier {
         }
     }
 
-    private static void waitForParentExit(long pid, long timeoutMs) {
+    private static boolean waitForParentExit(long pid, long timeoutMs) {
         try {
             Class<?> phClass = Class.forName("java.lang.ProcessHandle");
             Method ofMethod = phClass.getMethod("of", long.class);
             Object opt = ofMethod.invoke(null, pid);
             Class<?> optClass = Class.forName("java.util.Optional");
             boolean present = ((Boolean) optClass.getMethod("isPresent").invoke(opt)).booleanValue();
-            if (!present) return;
+            if (!present) return true;
             Object handle = optClass.getMethod("get").invoke(opt);
             Method isAlive = phClass.getMethod("isAlive");
             long deadline = System.currentTimeMillis() + timeoutMs;
             while (System.currentTimeMillis() < deadline) {
                 boolean alive = ((Boolean) isAlive.invoke(handle)).booleanValue();
-                if (!alive) return;
+                if (!alive) return true;
                 Thread.sleep(250L);
             }
-        } catch (Throwable ignored) {
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
         }
+        return false;
     }
 
     private static String sha256Hex(Path file) throws IOException {

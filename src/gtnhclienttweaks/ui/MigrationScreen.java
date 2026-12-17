@@ -842,6 +842,7 @@ public final class MigrationScreen extends SingleClickScreen {
             card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.backupTool"),
                 "GTNH-ClientTweaks v" + info.modVersion, 0xa8a8a8);
         }
+        for (String note : info.treeNotes) card.addText(note, UiChrome.TEXT_SUB);
         card.addPath(L10n.tr("gtnhclienttweaks.migration.detail.label.dir"), p.toString(), 0x8c8c8c);
         return card;
     }

@@ -118,7 +118,14 @@ public final class MigrationBackup implements AutoCloseable {
 
     private boolean publishedTrees;
 
-    private void publishTrees() throws IOException {
+    private void treeMarker(String phase, int index) throws IOException {
+        try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(
+                dir.resolve("tree-" + index + "." + phase), StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
+            channel.force(true);
+        }
+    }
+
+    private void publishTrees(MigrationItem.ProgressListener progress) throws IOException {
         for (Path target : trees.keySet()) {
             relative(target);
             Path parent = root;
@@ -136,11 +143,18 @@ public final class MigrationBackup implements AutoCloseable {
         }
         // After the last cancellation point finish each bundle, external folders before the world.
         if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+        int moved = 0;
         try {
             for (Map.Entry<Path, Path> entry : trees.entrySet()) {
                 if (!Files.notExists(entry.getKey(), LinkOption.NOFOLLOW_LINKS)) throw invalid();
+                int index = moved++;
+                treeMarker("starting", index);
                 Files.move(entry.getValue(), entry.getKey(), StandardCopyOption.ATOMIC_MOVE);
                 publishedTrees = true;
+                treeMarker("moved", index);
+                if (progress != null) progress.onProgress(
+                    L10n.tr("gtnhclienttweaks.migration.world.published", relative(entry.getKey())), moved, trees.size());
+                MigrationProgress.checkCancelled();
             }
         } catch (IOException failure) {
             if (!publishedTrees) throw failure;
@@ -193,16 +207,18 @@ public final class MigrationBackup implements AutoCloseable {
         for (Change c : changes.values())
             rows.add(Arrays.asList(c.rel.toString().replace('\\','/'), c.before, c.after));
         meta.put("changes", rows);
+        if (!trees.isEmpty()) {
+            List<String> planned = new ArrayList<>();
+            for (Path target : trees.keySet()) planned.add(relative(target).toString().replace((char) 92, (char) 47));
+            meta.put("worldTrees", planned);
+        }
         Path manifest = folder.resolve(MANIFEST);
         Files.write(manifest, MiniJson.toJson(meta, false).getBytes(StandardCharsets.UTF_8));
         Files.write(folder.resolve("manifest.sha256"), digest(manifest).getBytes(StandardCharsets.US_ASCII));
     }
 
     void commit(MigrationItem.ProgressListener progress) throws IOException {
-        if (changes.isEmpty()) {
-            publishTrees();
-            return;
-        }
+        if (changes.isEmpty() && trees.isEmpty()) return;
         Path folder = work.resolve("backup");
         saveManifest(folder);
         Path parent = ClientTweaksPaths.backups(root);
@@ -231,7 +247,7 @@ public final class MigrationBackup implements AutoCloseable {
             if (progress != null && !applied.isEmpty())
                 progress.onProgress(L10n.tr("gtnhclienttweaks.migration.backup.applying",
                     applied.size(), changes.size()), applied.size(), changes.size());
-            publishTrees();
+            publishTrees(progress);
             Files.createFile(dir.resolve("complete"));
         } catch (IOException | RuntimeException failure) {
             boolean interrupted = Thread.interrupted();
@@ -270,7 +286,7 @@ public final class MigrationBackup implements AutoCloseable {
             }
         }
         if (conflict) throw invalid();
-        Files.createFile(dir.resolve("rolled-back"));
+        if (trees.isEmpty()) Files.createFile(dir.resolve("rolled-back"));
     }
 
     @Override public void close() throws IOException {
@@ -308,10 +324,11 @@ public final class MigrationBackup implements AutoCloseable {
         public final int overwrittenCount, addedCount;
         public final long backupBytes;
         public final List<String> scopeTags;
+        public final List<String> treeNotes;
 
         BackupInfo(Path path, boolean legacy, boolean interrupted, boolean readable,
                 String operation, String modVersion, String sourceLabel,
-                int overwrittenCount, int addedCount, long backupBytes, List<String> scopeTags) {
+                int overwrittenCount, int addedCount, long backupBytes, List<String> scopeTags, List<String> treeNotes) {
             this.path = path;
             this.legacy = legacy;
             this.interrupted = interrupted;
@@ -323,6 +340,7 @@ public final class MigrationBackup implements AutoCloseable {
             this.addedCount = addedCount;
             this.backupBytes = backupBytes;
             this.scopeTags = Collections.unmodifiableList(scopeTags);
+            this.treeNotes = Collections.unmodifiableList(treeNotes);
         }
 
         public int totalFiles() {
@@ -356,6 +374,7 @@ public final class MigrationBackup implements AutoCloseable {
         int overwritten = 0;
         int added = 0;
         long bytes = 0L;
+        List<String> treeNotes = new ArrayList<>();
         EnumSet<ScopeBucket> buckets = EnumSet.noneOf(ScopeBucket.class);
 
         if (!legacy) {
@@ -368,6 +387,17 @@ public final class MigrationBackup implements AutoCloseable {
                         operation = MiniJson.asString(meta.get("operation"), "");
                         modVersion = MiniJson.asString(meta.get("modVersion"), "");
                         sourceLabel = MiniJson.asString(meta.get("source"), "");
+                        List<Object> planned = MiniJson.asArray(meta.get("worldTrees"));
+                        if (planned != null) {
+                            for (int i = 0; i < planned.size(); i++) {
+                                String path = MiniJson.asString(planned.get(i), "");
+                                if (path.isEmpty()) continue;
+                                String status = Files.isRegularFile(backup.resolve("tree-" + i + ".moved"), LinkOption.NOFOLLOW_LINKS)
+                                    ? "moved" : Files.isRegularFile(backup.resolve("tree-" + i + ".starting"), LinkOption.NOFOLLOW_LINKS)
+                                    ? "uncertain" : "pending";
+                                treeNotes.add(L10n.tr("gtnhclienttweaks.migration.world.tree." + status, path));
+                            }
+                        }
                         List<Object> rows = MiniJson.asArray(meta.get("changes"));
                         if (rows != null) {
                             readable = true;
@@ -424,7 +454,7 @@ public final class MigrationBackup implements AutoCloseable {
             if (buckets.contains(bucket)) tags.add(L10n.tr(bucket.key));
         }
         return new BackupInfo(backup, legacy, interrupted, readable, operation, modVersion, sourceLabel,
-            overwritten, added, bytes, tags);
+            overwritten, added, bytes, tags, treeNotes);
     }
 
     private static long directoryBytes(Path dir) {
@@ -481,7 +511,8 @@ public final class MigrationBackup implements AutoCloseable {
             if (meta == null || !(meta.get("formatVersion") instanceof Number)
                     || !"1".equals(meta.get("formatVersion").toString())) throw invalid();
             List<Object> rows = MiniJson.asArray(meta.get("changes"));
-            if (rows == null || rows.isEmpty()) throw invalid();
+            List<Object> planned = MiniJson.asArray(meta.get("worldTrees"));
+            if (rows == null || (rows.isEmpty() && (planned == null || planned.isEmpty()))) throw invalid();
             for (Object row : rows) {
                 List<Object> fields = MiniJson.asArray(row);
                 if (fields == null || fields.size() != 3) throw invalid();
@@ -541,7 +572,9 @@ public final class MigrationBackup implements AutoCloseable {
             boolean recovery = interrupted(backup);
             undo.commit(progress);
             if (recovery) Files.createFile(backup.resolve("complete"));
-            return L10n.tr("gtnhclienttweaks.migration.backup.restored", restored, removed, kept);
+            String result = L10n.tr("gtnhclienttweaks.migration.backup.restored", restored, removed, kept);
+            List<String> treeNotes = inspect(backup).treeNotes;
+            return treeNotes.isEmpty() ? result : result + " " + String.join(" ", treeNotes);
         }
     }
 

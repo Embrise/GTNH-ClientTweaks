@@ -18,7 +18,6 @@ import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -205,13 +204,6 @@ public final class UpdateManager {
         if (activeModsDir == null || !Files.isDirectory(activeModsDir)) return;
 
         try { Files.deleteIfExists(activeModsDir.resolve(TMP_NAME)); } catch (IOException ignored) {}
-        try (DirectoryStream<Path> ds = Files.newDirectoryStream(activeModsDir, "GTNH-ClientTweaks-*.jar.old")) {
-            for (Path old : ds) {
-                try { Files.deleteIfExists(old); } catch (IOException ignored) {}
-            }
-        } catch (IOException ignored) {
-        }
-
         Path sidecar = activeModsDir.resolve(SIDECAR_NAME);
         if (!Files.isRegularFile(sidecar)) return;
 
@@ -492,17 +484,21 @@ public final class UpdateManager {
     public static boolean launchApplierOnce() {
         if (state != State.READY_TO_APPLY || pendingJarPath == null || !Files.isRegularFile(pendingJarPath)) return false;
         if (activeModsDir == null) return false;
+        long pid = currentPid();
+        Path oldJar = activeRunningJar;
+        if (pid <= 0L || oldJar == null || !Files.isRegularFile(oldJar) || !hasProcessHandle()) {
+            statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.applyUnavailable");
+            return false;
+        }
         if (!applierLaunched.compareAndSet(false, true)) return true;
         try {
             Path tempDir = extractApplierToTemp();
             String javaBin = resolveJavaExecutable();
-            long pid = currentPid();
             String pendName = pendingJarPath.getFileName().toString();
             String finalName = pendName.endsWith(".pending")
                 ? pendName.substring(0, pendName.length() - ".pending".length())
                 : pendName;
             Path newJar = activeModsDir.resolve(finalName);
-            Path oldJar = activeRunningJar != null ? activeRunningJar : newJar;
             Path sidecar = activeModsDir.resolve(SIDECAR_NAME);
 
             List<String> cmd = new ArrayList<>();
@@ -522,6 +518,15 @@ public final class UpdateManager {
         } catch (IOException e) {
             applierLaunched.set(false);
             statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.launchFailed", e.getMessage());
+            return false;
+        }
+    }
+
+    private static boolean hasProcessHandle() {
+        try {
+            Class.forName("java.lang.ProcessHandle", false, null);
+            return true;
+        } catch (ClassNotFoundException | LinkageError | SecurityException ignored) {
             return false;
         }
     }
