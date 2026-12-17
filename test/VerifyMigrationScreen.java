@@ -132,6 +132,8 @@ public final class VerifyMigrationScreen {
             updates.field_146289_q.lines.clear();
             updates.func_73863_a(0, 0, 0);
             if (!updates.field_146289_q.lines.containsValue("first")) throw new AssertionError("Missing notes");
+            if (textY(updates, L10n.tr("gtnhclienttweaks.update.latest", "1.0.0")) >= textY(updates, current))
+                throw new AssertionError("Latest stable version must appear above the current version");
             Mouse.accumulated = -120;
             updates.func_146269_k();
             updates.field_146289_q.lines.clear();

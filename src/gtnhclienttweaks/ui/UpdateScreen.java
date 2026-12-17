@@ -483,15 +483,15 @@ public final class UpdateScreen extends SingleClickScreen {
 
     private void drawHeader() {
         String current = ModVersion.displayVersion(UpdateManager.getCurrentVersion());
-        line(L10n.tr("gtnhclienttweaks.update.current", current), 16, UiChrome.TEXT_SUB);
+        boolean showStable = hasHeader2 && confirmation == null && shownStable != null;
+        if (showStable) {
+            line(L10n.tr("gtnhclienttweaks.update.latest", ModVersion.displayVersion(shownStable.version)),
+                16, UiChrome.TEXT_SUB);
+        }
+        line(L10n.tr("gtnhclienttweaks.update.current", current), showStable ? 28 : 16, UiChrome.TEXT_SUB);
         if (confirmation != null) {
             line(L10n.tr("gtnhclienttweaks.update.previewTarget",
                 ModVersion.stageName(confirmation.version), ModVersion.displayVersion(confirmation.version)),
-                28, UiChrome.TEXT_SUB);
-            return;
-        }
-        if (hasHeader2 && shownStable != null) {
-            line(L10n.tr("gtnhclienttweaks.update.latest", ModVersion.displayVersion(shownStable.version)),
                 28, UiChrome.TEXT_SUB);
         }
     }
