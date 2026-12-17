@@ -568,8 +568,13 @@ public class VerifyUpdater {
             UpdateManager.downloadAsync();
             check(UpdateManager.getState() == UpdateManager.State.DOWNLOADING, "State must transition to DOWNLOADING immediately");
             check(dlEntered.await(5, TimeUnit.SECONDS), "Downloader thread did not hit server");
+            gtnhclienttweaks.ui.UpdateScreen screen = new gtnhclienttweaks.ui.UpdateScreen(null);
+            screen.field_146294_l = 320;
+            screen.field_146295_m = 240;
+            screen.func_73866_w_();
             releaseDl.countDown();
             waitForState(UpdateManager.State.READY_TO_APPLY, 5000L);
+            gtnhclienttweaks.ui.VerifyPreview.checkQuit(screen, oldJar);
             check(dlHits.get() == 1, "Concurrent downloadAsync calls must trigger only 1 request, got " + dlHits.get());
             check(Files.isRegularFile(modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0.jar.pending")), "Pending jar missing after async download");
         } finally {

@@ -141,6 +141,40 @@ public final class VerifyPreview {
             && hasButton(screen, 4) && !hasButton(screen, 5), "Unexpected action buttons when up-to-date");
     }
 
+    public static void checkQuit(UpdateScreen screen, java.nio.file.Path oldJar) throws Exception {
+        net.minecraft.client.Minecraft mc = screen.field_146297_k;
+        java.lang.reflect.Field field = UpdateManager.class.getDeclaredField("applierLaunched");
+        field.setAccessible(true);
+        java.util.concurrent.atomic.AtomicBoolean launched = (java.util.concurrent.atomic.AtomicBoolean) field.get(null);
+        boolean previous = launched.getAndSet(true); // Simulate the helper without starting a process.
+        int before = mc.shutdowns;
+        try {
+            mc.field_71441_e = new net.minecraft.client.multiplayer.WorldClient();
+            screen.func_73863_a(0, 0, 0);
+            assertTrue(screen.field_146292_n.stream().anyMatch(b -> b.field_146127_k == 1 && !b.field_146124_l),
+                "Guard download double click");
+            for (int i = 0; i < 12; i++) screen.func_73876_c();
+            GuiButton quit = button(screen, 1);
+            assertTrue(quit.field_146124_l && quit.field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.apply")),
+                "Ready in world should offer quit");
+            byte[] original = java.nio.file.Files.readAllBytes(oldJar);
+            java.nio.file.Files.delete(oldJar);
+            screen.clickCenter(quit);
+            assertTrue(mc.shutdowns == before && mc.field_71441_e.disconnects == 0, "Failed launch must keep world open");
+            java.nio.file.Files.write(oldJar, original);
+            screen.clickCenter(quit);
+            screen.clickCenter(quit);
+            assertTrue(mc.shutdowns == before + 1 && mc.field_71441_e.disconnects == 1, "Quit once from world");
+            mc.field_71441_e = null;
+            UpdateScreen menu = openScreen();
+            menu.clickCenter(button(menu, 1));
+            assertTrue(mc.shutdowns == before + 2, "Quit from main menu");
+        } finally {
+            mc.field_71441_e = null;
+            launched.set(previous);
+        }
+    }
+
     private static UpdateScreen openScreen() {
         UpdateScreen screen = new UpdateScreen(null);
         screen.field_146294_l = 320;

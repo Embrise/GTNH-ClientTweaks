@@ -533,7 +533,10 @@ public final class UpdateManager {
 
     public static boolean applyAndShutdownMinecraft() {
         if (!launchApplierOnce()) return false;
-        Minecraft.func_71410_x().func_71400_g();
+        Minecraft mc = Minecraft.func_71410_x();
+        // Notify the server first. Vanilla shutdown unloads the world and saves integrated servers.
+        if (mc.field_71441_e != null) mc.field_71441_e.func_72882_A();
+        mc.func_71400_g();
         return true;
     }
 

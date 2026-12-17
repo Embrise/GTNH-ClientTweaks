@@ -95,6 +95,9 @@ public final class UpdateScreen extends SingleClickScreen {
             localFeedback = "";
             offset = 0;
         }
+        if (state == State.READY_TO_APPLY && shown != null && shown != state) {
+            confirmDelay = CONFIRM_DELAY_TICKS;
+        }
         shown = state;
         shownStable = stable;
         shownPreview = preview;
@@ -303,8 +306,8 @@ public final class UpdateScreen extends SingleClickScreen {
                 enabled = confirmDelay == 0 && UpdateManager.getPreviewConflict() == null
                     && UpdateManager.getActiveRunningJar() != null;
             } else if (shown == State.READY_TO_APPLY) {
-                enabled = field_146297_k.field_71441_e == null;
-                label = L10n.tr(enabled ? "gtnhclienttweaks.update.btn.apply" : "gtnhclienttweaks.update.btn.exitWorld");
+                enabled = confirmDelay == 0;
+                label = L10n.tr("gtnhclienttweaks.update.btn.apply");
             } else if (trackedOk) {
                 label = L10n.tr("gtnhclienttweaks.update.btn.downloadVersion",
                     ModVersion.displayVersion(preview.version));
@@ -339,18 +342,18 @@ public final class UpdateScreen extends SingleClickScreen {
         } else {
             String checkLabel = L10n.tr(shown == State.DOWNLOADING
                 ? "gtnhclienttweaks.update.btn.downloading" : "gtnhclienttweaks.update.btn.checkNow");
-            addBtn(BTN_CHECK, center - 155, footerY, 100, checkLabel).field_146124_l =
-                shown != State.CHECKING && shown != State.DOWNLOADING && shown != State.READY_TO_APPLY;
-            addBtn(BTN_RELEASE, center - 50, footerY, 100,
+            addBtn(BTN_RELEASE, center - 155, footerY, 100,
                 L10n.tr("gtnhclienttweaks.update.btn.openRelease")).field_146124_l = true;
+            addBtn(BTN_CHECK, center - 50, footerY, 100, checkLabel).field_146124_l =
+                shown != State.CHECKING && shown != State.DOWNLOADING && shown != State.READY_TO_APPLY;
             addBtn(BTN_BACK, center + 55, footerY, 100,
                 L10n.tr("gtnhclienttweaks.update.btn.back")).field_146124_l = true;
         }
     }
 
-    // Keep rapid clicks on the original download button from confirming the new page.
+    // A second download click must not confirm a preview or quit the game.
     public void func_73876_c() {
-        if (confirmation != null && confirmDelay > 0 && --confirmDelay == 0) rebuild();
+        if (confirmDelay > 0 && --confirmDelay == 0) rebuild();
     }
 
     private void back() {
@@ -400,7 +403,10 @@ public final class UpdateScreen extends SingleClickScreen {
                 confirmation = null;
                 UpdateManager.downloadAsync(target);
             } else if (shown == State.READY_TO_APPLY) {
-                if (field_146297_k.field_71441_e == null && !UpdateManager.applyAndShutdownMinecraft()) {
+                if (confirmDelay > 0) return;
+                if (UpdateManager.applyAndShutdownMinecraft()) {
+                    b.field_146124_l = false;
+                } else {
                     localFeedback = L10n.tr("gtnhclienttweaks.update.launchApplierFailed");
                 }
             } else if (shown == State.UPDATE_AVAILABLE && UpdateManager.getActiveRunningJar() != null) {

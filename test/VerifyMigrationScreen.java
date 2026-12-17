@@ -89,7 +89,10 @@ public final class VerifyMigrationScreen {
         updates.func_73866_w_();
         updates.func_73863_a(0, 0, 0);
         if (updates.field_146292_n.size() != 3
-                || !updates.field_146292_n.get(0).field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.checkNow")))
+                || !updates.field_146292_n.get(0).field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.openRelease"))
+                || !updates.field_146292_n.get(1).field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.checkNow"))
+                || updates.field_146292_n.get(0).field_146128_h != width / 2 - 155
+                || updates.field_146292_n.get(1).field_146128_h != width / 2 - 50)
             throw new AssertionError("Compact update page");
         Field state = UpdateManager.class.getDeclaredField("state");
         Field latest = UpdateManager.class.getDeclaredField("latestManifest");
@@ -117,7 +120,7 @@ public final class VerifyMigrationScreen {
                         || !updates.field_146289_q.lines.containsKey(statusY))
                     throw new AssertionError("Update page moved in " + next);
                 boolean checking = next == UpdateManager.State.CHECKING;
-                GuiButton check = updates.field_146292_n.get(0);
+                GuiButton check = updates.field_146292_n.get(1);
                 if (check.field_146124_l == checking
                         || !check.field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.checkNow"))
                         || (checking && statusY != textY(updates, L10n.tr("gtnhclienttweaks.update.state.checking"))))
