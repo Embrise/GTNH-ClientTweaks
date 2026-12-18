@@ -917,6 +917,7 @@ public final class VerifyMigrationScreen {
             throw new AssertionError("Live hits must append during the scan without reordering or moving the list");
         }
         live.record(livePending);
+        field("activeDiskDirectories").set(screen, new java.util.concurrent.atomic.AtomicInteger(79009));
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
         GuiButton cancel = (GuiButton) field("cancelBusyBtn").get(screen);
@@ -946,6 +947,14 @@ public final class VerifyMigrationScreen {
         if (field("busy").getBoolean(screen) || field("activeJob").get(screen) != null
             || !"SOURCE".equals(field("page").get(screen).toString())) {
             throw new AssertionError("Cancel must detach the disk scan and keep the source page usable");
+        }
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(0, 0, 0);
+        String summary = L10n.tr("gtnhclienttweaks.migration.source.diskScanSummary", 2, 2);
+        String reason = L10n.tr("gtnhclienttweaks.migration.source.diskScanStopped");
+        String checked = L10n.tr("gtnhclienttweaks.migration.source.diskScanChecked", "79,009");
+        if (!(textY(screen, summary) < textY(screen, reason) && textY(screen, reason) < textY(screen, checked))) {
+            throw new AssertionError("A stopped scan must show results first, then its reason and checked count");
         }
         field("sources").set(screen, new java.util.ArrayList<>(existing));
         screen.func_73866_w_();

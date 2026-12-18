@@ -33,7 +33,11 @@ public final class MigrationScreen extends SingleClickScreen {
     private InstanceDiscovery.LiveScan activeDiskScan;
     private java.util.concurrent.atomic.AtomicBoolean stoppedSaveFailed;
     private final Set<Path> confirmedThisRun = new HashSet<>();
-    private String diskSearchNotice = "", diskSkipNotice = "", diskLimitNotice = "", cacheNotice = "";
+    private String diskSearchNotice = "", cacheNotice = "";
+    private boolean diskSearchHasResults;
+    private final List<String> diskReportNotes = new ArrayList<>();
+    private List<String> diskFooterLines = Collections.emptyList();
+    private java.util.concurrent.atomic.AtomicInteger activeDiskDirectories;
     private List<Path> diskOptions = Collections.emptyList();
     private final Set<Path> selectedDisks = new LinkedHashSet<>();
     private int diskSourceOffset;
@@ -380,7 +384,8 @@ public final class MigrationScreen extends SingleClickScreen {
                 if (oldClient) {
                     button(13, refreshX - 102, footerY, 96,
                         L10n.tr("gtnhclienttweaks.migration.btn.scanDisks"), !busy);
-                    listEnd -= diskSearch || !diskSkipNotice.isEmpty() ? 34 : 24;
+                    diskFooterLines = wrapDiskNotes(actionRight - left);
+                    listEnd -= 24 + 10 * (diskSearch ? 1 : diskFooterLines.size());
                 }
                 break;
 
@@ -1401,19 +1406,21 @@ public final class MigrationScreen extends SingleClickScreen {
         busyImmediate = false;
         diskSearch = false;
         activeDiskScan = null;
+        activeDiskDirectories = null;
     }
 
     private void cancelBusy() {
         if (!busy || !busyCancellable) return;
         InstanceDiscovery.LiveScan live = activeDiskScan;
         List<MigrationItem.DiscoveredSource> accepted = live == null ? null : live.sealAndSnapshot();
+        int checked = activeDiskDirectories == null ? 0 : activeDiskDirectories.get();
         activeJob.cancel();
         clearBusyState();
         if (live != null) {
             appendDiskSources(accepted);
             InstanceDiscovery.LiveScan.Counts counts = live.counts();
-            diskSearchNotice = L10n.tr("gtnhclienttweaks.migration.source.diskScanStopped",
-                counts.confirmed, counts.added);
+            setDiskReport(counts, checked);
+            diskReportNotes.add(0, L10n.tr("gtnhclienttweaks.migration.source.diskScanStopped"));
             java.util.concurrent.atomic.AtomicBoolean failed = new java.util.concurrent.atomic.AtomicBoolean();
             stoppedSaveFailed = failed;
             InstanceDiscovery.rememberStopped(gameDir(), accepted, ok -> {
@@ -1479,9 +1486,7 @@ public final class MigrationScreen extends SingleClickScreen {
         stoppedSaveFailed = null;
         if (action == Task.INSTANCE) confirmedThisRun.clear();
         discoveryLimited = false;
-        diskSearchNotice = "";
-        diskSkipNotice = "";
-        diskLimitNotice = "";
+        resetDiskReport();
         cacheNotice = "";
         input = "";
         destination = null;
@@ -2296,16 +2301,13 @@ public final class MigrationScreen extends SingleClickScreen {
             else if (showNameErr) status = exportNameError;
 
             int statusColor = (!error.isEmpty() || showNameErr) ? UiChrome.ACCENT_RED
-                : onlyRange ? UiChrome.TEXT_MUTED : UiChrome.ACCENT_GOLD;
-            boolean showScanReasons = oldClientSources && error.isEmpty() && !diskSkipNotice.isEmpty();
-            UiChrome.drawTrimmed(field_146289_q, status, left, showScanReasons ? statusY - 10 : statusY,
-                statusRight - left, statusColor);
-            if (showScanReasons) {
-                UiChrome.drawTrimmed(field_146289_q, diskSkipNotice, left, statusY,
-                    statusRight - left, UiChrome.TEXT_MUTED);
-            }
-            if (oldClientSources && error.isEmpty() && !diskLimitNotice.isEmpty()) {
-                UiChrome.drawTrimmed(field_146289_q, diskLimitNotice, left, statusY + 10,
+                : onlyRange ? UiChrome.TEXT_MUTED : oldClientSources && diskSearchHasResults
+                ? UiChrome.TEXT_PRIMARY : UiChrome.ACCENT_GOLD;
+            List<String> notes = oldClientSources && error.isEmpty() ? diskFooterLines : Collections.emptyList();
+            int primaryY = statusY - notes.size() * 10;
+            UiChrome.drawTrimmed(field_146289_q, status, left, primaryY, statusRight - left, statusColor);
+            for (int i = 0; i < notes.size(); i++) {
+                UiChrome.drawTrimmed(field_146289_q, notes.get(i), left, primaryY + (i + 1) * 10,
                     statusRight - left, UiChrome.TEXT_MUTED);
             }
         }
@@ -2419,11 +2421,12 @@ public final class MigrationScreen extends SingleClickScreen {
         stoppedSaveFailed = null;
         activeDiskScan = live;
         diskSearch = true;
-        diskSearchNotice = "";
-        diskSkipNotice = "";
-        diskLimitNotice = "";
+        resetDiskReport();
+        java.util.concurrent.atomic.AtomicInteger lastChecked = new java.util.concurrent.atomic.AtomicInteger();
+        activeDiskDirectories = lastChecked;
         worker(status, status, true, false, listener -> {
             InstanceDiscovery.Result result = InstanceDiscovery.scanSelectedDisks(game, selected, progress -> {
+                lastChecked.set(progress.checkedDirectories);
                 String key = "gtnhclienttweaks.migration.worker.";
                 String message;
                 switch (progress.phase) {
@@ -2453,19 +2456,45 @@ public final class MigrationScreen extends SingleClickScreen {
                 String key = "gtnhclienttweaks.migration.source.";
                 cacheNotice = result.cacheUnusable ? L10n.tr(key + "cacheUnreadable")
                     : result.saveFailed ? L10n.tr(key + "cacheSaveFailed") : "";
-                diskSearchNotice = L10n.tr(key + (result.limited || result.unavailableDisks > 0
-                    ? "diskScanPartialSummary" : "diskScanSummary"), counts.confirmed, counts.added);
+                setDiskReport(counts, result.checkedDirectories);
+                if (result.unavailableDisks > 0) diskReportNotes.add(L10n.tr(key + "diskScanMissing", result.unavailableDisks));
+                if (result.depthLimited) diskReportNotes.add(L10n.tr(key + "diskScanDepth"));
+                if (result.budgetLimited) diskReportNotes.add(L10n.tr(key + "diskScanBudget"));
                 if (result.excluded > 0 || result.links > 0 || result.unreadable > 0) {
-                    diskSkipNotice = L10n.tr(key + "diskScanSkips", result.excluded, result.links, result.unreadable);
+                    diskReportNotes.add(L10n.tr(key + "diskScanSkips", result.excluded, result.links, result.unreadable));
                 }
-                List<String> limits = new ArrayList<>();
-                if (result.unavailableDisks > 0) limits.add(L10n.tr(key + "diskScanMissing", result.unavailableDisks));
-                if (result.depthLimited) limits.add(L10n.tr(key + "diskScanDepth"));
-                if (result.budgetLimited) limits.add(L10n.tr(key + "diskScanBudget"));
-                diskLimitNotice = String.join(" | ", limits);
                 go(Page.SOURCE, offset);
             };
         });
+    }
+
+    private void resetDiskReport() {
+        diskSearchNotice = "";
+        diskSearchHasResults = false;
+        diskReportNotes.clear();
+        diskFooterLines = Collections.emptyList();
+    }
+
+    private void setDiskReport(InstanceDiscovery.LiveScan.Counts counts, int checked) {
+        resetDiskReport();
+        String key = "gtnhclienttweaks.migration.source.";
+        diskSearchHasResults = counts.confirmed > 0;
+        diskSearchNotice = diskSearchHasResults
+            ? L10n.tr(key + "diskScanSummary", counts.confirmed, counts.added) : L10n.tr(key + "diskScanEmpty");
+        String formatted = java.text.NumberFormat.getIntegerInstance(Locale.ROOT).format(checked);
+        diskReportNotes.add(L10n.tr(key + "diskScanChecked", formatted));
+    }
+
+    private List<String> wrapDiskNotes(int width) {
+        List<String> lines = new ArrayList<>();
+        for (String note : diskReportNotes) {
+            for (String line : UiChrome.wrapText(field_146289_q, note, width)) {
+                // Some resource fonts cannot find a word boundary in a long localized label.
+                if (field_146289_q.func_78256_a(line) > width) lines.addAll(UiChrome.wrapPath(field_146289_q, line, width));
+                else lines.add(line);
+            }
+        }
+        return lines;
     }
 
     private boolean appendDiskSources(List<MigrationItem.DiscoveredSource> accepted) {
