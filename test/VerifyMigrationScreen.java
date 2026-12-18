@@ -1025,8 +1025,22 @@ public final class VerifyMigrationScreen {
         screen.func_73866_w_();
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
-        if (screen.field_146292_n.stream().noneMatch(b -> b.field_146127_k == 12 && b.field_146124_l)) {
-            throw new AssertionError("Task.INSTANCE must have enabled Browse button");
+        GuiButton browse = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 12).findFirst().get();
+        GuiButton load = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 10).findFirst().get();
+        GuiButton refresh = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 11).findFirst().get();
+        GuiButton fullScan = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 13).findFirst().get();
+        GuiButton back = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 0).findFirst().get();
+        if (!browse.field_146124_l || !fullScan.field_146124_l
+                || !L10n.tr("gtnhclienttweaks.migration.btn.scanDisks").equals(fullScan.field_146126_j)
+                || fullScan.field_146129_i != refresh.field_146129_i || fullScan.field_146129_i != back.field_146129_i
+                || back.field_146128_h + back.field_146120_f > fullScan.field_146128_h
+                || fullScan.field_146128_h + fullScan.field_146120_f > refresh.field_146128_h
+                || field("fieldY").getInt(screen) != browse.field_146129_i + 2
+                || load.field_146129_i != browse.field_146129_i
+                || browse.field_146129_i + browse.field_146121_g >= fullScan.field_146129_i
+                || field("fieldX").getInt(screen) + field("fieldW").getInt(screen) > browse.field_146128_h
+                || (browse.field_146128_h + browse.field_146120_f > load.field_146128_h)) {
+            throw new AssertionError("Search belongs beside Refresh; typed path and Browse must fit in their own row");
         }
         String instRendered = String.join("\n", screen.field_146289_q.drawn);
         String instFlat = instRendered.replace("\n", "").replace('\\', '/');

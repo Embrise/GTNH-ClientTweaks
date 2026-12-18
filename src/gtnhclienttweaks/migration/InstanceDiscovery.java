@@ -19,11 +19,14 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
+import java.util.function.IntConsumer;
 import java.util.regex.Pattern;
 
 /** Read-only discovery; selecting a result is a separate migration step. */
@@ -39,7 +42,21 @@ public final class InstanceDiscovery {
         "mods", "libraries", "assets", "saves", "world", "world_nether", "world_the_end", "resourcepacks",
         "shaderpacks", "logs", "journeymap", "visualprospecting", "screenshots", "natives", "runtime",
         "clienttweaks", "backups", "gtnh-migration-backups", "gtnh-migration-exports"));
+    private static final Set<String> FULL_SKIP = new HashSet<>(Arrays.asList(
+        "recovery", "boot", "windowsapps", "windows.old", "msocache", "packages",
+        "temp", "tmp", "cache", "caches", "dropbox", "google drive", "icloud drive",
+        "nextcloud", "owncloud", ".npm", ".m2", ".cargo", "__pycache__"));
     private static final int MAX_CONFIRMED = 96;
+    private static final int FULL_DEPTH = 48;
+    private static final int FULL_DIRS_PER_DISK = 80_000;
+    private static final int FULL_ENTRIES_PER_DISK = 400_000;
+    private static final long FULL_OVERALL_NANOS = TimeUnit.MINUTES.toNanos(8);
+    private static final long FULL_PER_DISK_NANOS = TimeUnit.MINUTES.toNanos(2);
+    private static final Comparator<MigrationItem.DiscoveredSource> ORDER =
+        Comparator.comparing((MigrationItem.DiscoveredSource s) -> s.modpackVersion.isEmpty())
+            .thenComparing(s -> s.displayName, String.CASE_INSENSITIVE_ORDER)
+            .thenComparing(s -> s.path.toString(), String.CASE_INSENSITIVE_ORDER)
+            .thenComparing(s -> s.path.toString());
     private static final int MAX_METADATA = 512 * 1024;
 
     private InstanceDiscovery() {}
@@ -48,17 +65,52 @@ public final class InstanceDiscovery {
         public final List<MigrationItem.DiscoveredSource> sources;
         public final boolean limited;
         public final boolean folderUnavailable;
+        public final int checkedDirectories, skipped;
 
-        private Result(List<MigrationItem.DiscoveredSource> sources, boolean limited, boolean folderUnavailable) {
+        private Result(List<MigrationItem.DiscoveredSource> sources, boolean limited, boolean folderUnavailable,
+                       int checkedDirectories, int skipped) {
+            sources.sort(ORDER);
             this.sources = Collections.unmodifiableList(sources);
             this.limited = limited;
             this.folderUnavailable = folderUnavailable;
+            this.checkedDirectories = checkedDirectories;
+            this.skipped = skipped;
         }
     }
 
     /** With an explicit folder, only that tree is searched (never launcher pointers outside it). */
     public static Result find(Path currentGame, Path folder) {
         return new Search(currentGame, folder != null).find(folder);
+    }
+
+    /** Enumerate only available local fixed drives. Never fall back to probing every drive letter. */
+    public static Result scanDisks(Path currentGame, IntConsumer progress) throws IOException {
+        return scanDisks(currentGame, LocalScanVolumes.fixedRoots(), progress);
+    }
+
+    /** Separate volume enumeration from walking to make limits, exclusions, and cancellation testable. */
+    public static Result scanDisks(Path currentGame, List<Path> roots, IntConsumer progress) {
+        long began = System.nanoTime();
+        Map<Path, MigrationItem.DiscoveredSource> combined = new LinkedHashMap<>();
+        int checked = 0, skipped = 0;
+        boolean unavailable = true, limited = false;
+        if (progress != null) progress.accept(0);
+        for (Path root : new LinkedHashSet<>(roots)) {
+            MigrationProgress.checkCancelled();
+            if (System.nanoTime() - began >= FULL_OVERALL_NANOS) { limited = true; break; }
+            final int prior = checked;
+            Search scan = new Search(currentGame, true, true, began,
+                progress == null ? null : count -> progress.accept(prior + count));
+            Result single = scan.find(root);
+            checked += single.checkedDirectories;
+            skipped += single.skipped + (single.folderUnavailable ? 1 : 0);
+            unavailable &= single.folderUnavailable;
+            limited |= single.limited;
+            for (MigrationItem.DiscoveredSource candidate : single.sources) combined.putIfAbsent(candidate.path, candidate);
+            if (progress != null) progress.accept(checked);
+        }
+        MigrationProgress.checkCancelled();
+        return new Result(new ArrayList<>(combined.values()), limited, unavailable, checked, skipped);
     }
 
     static boolean isWrappedGame(Path game) {
@@ -73,6 +125,12 @@ public final class InstanceDiscovery {
     private static boolean skipped(Path path) {
         String n = name(path).toLowerCase(Locale.ROOT);
         return SKIP.contains(n) || n.startsWith("onedrive") || n.startsWith("backup_");
+    }
+
+    private static boolean skipFull(Path path) {
+        String n = name(path).toLowerCase(Locale.ROOT);
+        // AppData can contain launcher/game data; skip its cache subtrees rather than the entire folder.
+        return FULL_SKIP.contains(n) || (!n.equals("appdata") && skipped(path));
     }
 
     private static BasicFileAttributes attributes(Path path) {
@@ -154,19 +212,28 @@ public final class InstanceDiscovery {
     private static final class Search {
         final Path current;
         final long started = System.nanoTime();
-        final boolean broad;
+        final boolean broad, full;
+        final long overallStart;
+        final IntConsumer progress;
         final Set<Path> scannedRoots = new LinkedHashSet<>();
         final Set<Path> launcherRoots = new HashSet<>();
         final Set<Path> inspected = new HashSet<>();
         final Set<Path> gameDirectories = new HashSet<>();
         final Set<Path> canonical = new HashSet<>();
         final List<MigrationItem.DiscoveredSource> found = new ArrayList<>();
-        int entries, probes;
+        int entries, probes, skippedCount;
         boolean limited, depthLimited;
 
         Search(Path current, boolean broad) {
+            this(current, broad, false, 0L, null);
+        }
+
+        Search(Path current, boolean broad, boolean full, long overallStart, IntConsumer progress) {
             this.current = current.toAbsolutePath().normalize();
             this.broad = broad;
+            this.full = full;
+            this.overallStart = overallStart;
+            this.progress = progress;
             canonical.add(this.current);
             // Do not let canonicalization contact an untrusted share.
             if (readableTree(this.current)) {
@@ -177,8 +244,11 @@ public final class InstanceDiscovery {
 
         boolean active() {
             MigrationProgress.checkCancelled();
-            if (found.size() >= MAX_CONFIRMED || entries >= (broad ? 24000 : 8000) || probes >= (broad ? 2200 : 640)
-                || System.nanoTime() - started >= TimeUnit.SECONDS.toNanos(broad ? 12 : 3)) limited = true;
+            long now = System.nanoTime();
+            if (found.size() >= MAX_CONFIRMED || entries >= (full ? FULL_ENTRIES_PER_DISK : broad ? 24000 : 8000)
+                || probes >= (full ? FULL_DIRS_PER_DISK : broad ? 2200 : 640)
+                || now - started >= (full ? FULL_PER_DISK_NANOS : TimeUnit.SECONDS.toNanos(broad ? 12 : 3))
+                || (full && now - overallStart >= FULL_OVERALL_NANOS)) limited = true;
             return !limited;
         }
 
@@ -187,15 +257,14 @@ public final class InstanceDiscovery {
             if (broad) {
                 Path realScope = folder.toAbsolutePath().normalize();
                 unavailable = !readableTree(realScope) || !directory(realScope) || !Files.isReadable(realScope);
-                if (!unavailable) deep(realScope);
+                if (!unavailable) {
+                    if (full) entireDisk(realScope);
+                    else deep(realScope);
+                }
             } else {
                 automatic();
             }
-            found.sort(Comparator.comparing((MigrationItem.DiscoveredSource s) -> s.modpackVersion.isEmpty())
-                .thenComparing(s -> s.displayName, String.CASE_INSENSITIVE_ORDER)
-                .thenComparing(s -> s.path.toString(), String.CASE_INSENSITIVE_ORDER)
-                .thenComparing(s -> s.path.toString()));
-            return new Result(found, limited || depthLimited, unavailable);
+            return new Result(found, limited || depthLimited, unavailable, probes, skippedCount);
         }
 
         void automatic() {
@@ -326,6 +395,56 @@ public final class InstanceDiscovery {
             }
         }
 
+        void entireDisk(Path root) {
+            Deque<Node> pending = new ArrayDeque<>();
+            pending.push(new Node(root, 0));
+            while (!pending.isEmpty() && active()) {
+                Node node = pending.pop();
+                Path dir = node.path;
+                // Directory labels are checked on enqueue; recheck in case it was moved or replaced.
+                if (!directory(dir)) { skippedCount++; continue; }
+                probes++;
+                if (progress != null && (probes == 1 || probes % 128 == 0)) progress.accept(probes);
+                MigrationProgress.checkCancelled();
+                boolean game = candidate(dir);
+                if (game) {
+                    // Enumerate only known game layouts without walking saves, caches or mod files.
+                    for (String child : Arrays.asList("versions", ".minecraft", "minecraft")) {
+                        Path nested = dir.resolve(child);
+                        if (directory(nested)) {
+                            if (node.depth == FULL_DEPTH) depthLimited = true;
+                            else pending.push(new Node(nested, node.depth + 1));
+                        }
+                    }
+                    continue;
+                }
+                queueDirectories(node, pending);
+            }
+        }
+
+        void queueDirectories(Node node, Deque<Node> pending) {
+            try (DirectoryStream<Path> dirs = Files.newDirectoryStream(node.path)) {
+                for (Path child : dirs) {
+                    if (!active()) break;
+                    entries++;
+                    BasicFileAttributes a;
+                    try {
+                        a = Files.readAttributes(child, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                    } catch (IOException | SecurityException ex) {
+                        skippedCount++;
+                        continue;
+                    }
+                    if (a.isSymbolicLink() || a.isOther()) { skippedCount++; continue; }
+                    if (!a.isDirectory()) continue;
+                    if (skipFull(child)) { skippedCount++; continue; }
+                    if (node.depth == FULL_DEPTH) { depthLimited = true; break; }
+                    pending.push(new Node(child, node.depth + 1));
+                }
+            } catch (IOException | DirectoryIteratorException | SecurityException ignored) {
+                skippedCount++;
+            }
+        }
+
         boolean inspect(Path base) {
             if (!active()) return false;
             if (!inspected.add(base)) return gameDirectories.contains(base);
@@ -344,16 +463,23 @@ public final class InstanceDiscovery {
         }
 
         boolean candidate(Path game) {
-            boolean options = regular(game.resolve("options.txt"));
             boolean mods = directory(game.resolve("mods"));
-            // A generic game marker may bound the tree walk, but never identifies GTNH by itself.
-            boolean data = options || (directory(game.resolve("config")) && regular(game.resolve("config/GTNH-ClientTweaks.properties")))
-                || directory(game.resolve("visualprospecting")) || directory(game.resolve("saves"))
-                || regular(game.resolve("servers.dat")) || directory(game.resolve("TCNodeTracker"))
-                || (directory(game.resolve("journeymap")) && directory(game.resolve("journeymap/data")));
-            if (game.equals(current) || !data) return options && mods;
+            boolean config = directory(game.resolve("config"));
+            if (!mods && !config) return false;
+            boolean options = regular(game.resolve("options.txt"));
+            // GTNH's core JAR and map/prospecting data are shared by dedicated servers and clients.
+            // servers.dat, unlike server.properties, is the client's saved multiplayer list.
+            boolean client = options || regular(game.resolve("servers.dat"))
+                || (config && regular(game.resolve("config/GTNH-ClientTweaks.properties")))
+                || (directory(game.resolve("saves")) && directory(game.resolve("saves/NEI"))
+                    && directory(game.resolve("saves/NEI/global"))
+                    && (regular(game.resolve("saves/NEI/global/bookmarks.ini"))
+                        || regular(game.resolve("saves/NEI/global/favorites.ini"))));
+            boolean dedicated = regular(game.resolve("server.properties"))
+                && (regular(game.resolve("eula.txt")) || regular(game.resolve("minecraft_server.1.7.10.jar")));
+            if (game.equals(current) || !client || dedicated) return options && mods || dedicated;
             boolean gtnh = mods && hasCoreJar(game.resolve("mods"));
-            if (!gtnh && directory(game.resolve("config"))) {
+            if (!gtnh && config) {
                 String menu = metadata(game, MAX_METADATA, "config", "CustomMainMenu", "mainmenu.json");
                 gtnh = menu.contains("\"gtnhcredits\"") && menu.contains("\"menu.gtnh.singleplayer\"");
             }

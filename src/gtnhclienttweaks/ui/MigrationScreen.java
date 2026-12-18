@@ -29,7 +29,8 @@ public final class MigrationScreen extends SingleClickScreen {
     private List<MigrationItem> items = Collections.emptyList();
     private final List<Row> rows = new ArrayList<>();
     private final List<MigrationItem.DiscoveredSource> sources = new ArrayList<>();
-    private boolean discoveryLimited;
+    private boolean discoveryLimited, diskSearch;
+    private String diskSearchNotice = "";
     private List<Path> backups = Collections.emptyList();
     private Map<Path, MigrationBackup.BackupInfo> backupInfos = Collections.emptyMap();
     private final Set<String> expanded = new HashSet<>();
@@ -282,11 +283,6 @@ public final class MigrationScreen extends SingleClickScreen {
                     ? "gtnhclienttweaks.migration.source.zipHint"
                     : discoveryLimited ? "gtnhclienttweaks.migration.source.scanLimited"
                     : "gtnhclienttweaks.migration.source.dirHint");
-                if (task == Task.INSTANCE) {
-                    button(13, left, listY, Math.min(innerW, 154),
-                        L10n.tr("gtnhclienttweaks.migration.btn.expandSearch"), !busy);
-                    listY += 24;
-                }
                 if (task == Task.ZIP && !sources.isEmpty()) {
                     boolean anyNote = false;
                     if (!useSidePanel) {
@@ -358,13 +354,22 @@ public final class MigrationScreen extends SingleClickScreen {
                     L10n.tr(task == Task.ZIP
                         ? "gtnhclienttweaks.migration.source.noneZipDesc"
                         : "gtnhclienttweaks.migration.source.noneDirDesc"));
-                int srcFieldX = left + 82;
-                int srcBrowseX = actionRight - 158;
-                textField(srcFieldX, footerY, srcBrowseX - 6 - srcFieldX);
-                button(12, srcBrowseX, footerY, 56, L10n.tr("gtnhclienttweaks.migration.btn.browse"), !busy);
-                loadBtn = button(10, actionRight - 99, footerY, 48,
+                // Keep paths on their own row on the client page, including at 320 px.
+                boolean oldClient = task == Task.INSTANCE;
+                int pathY = oldClient ? footerY - 24 : footerY;
+                int srcFieldX = oldClient ? left : left + 82;
+                int srcBrowseX = actionRight - (oldClient ? 110 : 158);
+                textField(srcFieldX, pathY, srcBrowseX - 6 - srcFieldX);
+                button(12, srcBrowseX, pathY, 56, L10n.tr("gtnhclienttweaks.migration.btn.browse"), !busy);
+                loadBtn = button(10, actionRight - (oldClient ? 48 : 99), pathY, 48,
                     L10n.tr("gtnhclienttweaks.migration.btn.load"), !busy && !input.trim().isEmpty());
-                button(11, actionRight - 48, footerY, 48, L10n.tr("gtnhclienttweaks.migration.btn.refresh"), !busy);
+                int refreshX = actionRight - 48;
+                button(11, refreshX, footerY, 48, L10n.tr("gtnhclienttweaks.migration.btn.refresh"), !busy);
+                if (oldClient) {
+                    button(13, refreshX - 102, footerY, 96,
+                        L10n.tr("gtnhclienttweaks.migration.btn.scanDisks"), !busy);
+                    listEnd -= 24;
+                }
                 break;
 
             case SELECT:
@@ -1358,12 +1363,15 @@ public final class MigrationScreen extends SingleClickScreen {
         busyTitle = "";
         busyCancellable = false;
         busyImmediate = false;
+        diskSearch = false;
     }
 
     private void cancelBusy() {
         if (!busy || !busyCancellable) return;
+        boolean wasDiskSearch = diskSearch;
         activeJob.cancel();
         clearBusyState();
+        if (wasDiskSearch) diskSearchNotice = L10n.tr("gtnhclienttweaks.migration.source.scanDiskCancelled");
         refresh();
     }
 
@@ -1392,6 +1400,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private void start(Task action) {
         task = action;
         discoveryLimited = false;
+        diskSearchNotice = "";
         input = "";
         destination = null;
         destinationFromDialog = false;
@@ -1664,7 +1673,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 else pickOldClientDir();
                 break;
             case 13:
-                if (page == Page.SOURCE && task == Task.INSTANCE) pickSearchFolder();
+                if (page == Page.SOURCE && task == Task.INSTANCE) scanFixedDisks();
                 break;
             case 20:
                 packOrderManualOff = false;
@@ -2170,16 +2179,20 @@ public final class MigrationScreen extends SingleClickScreen {
         }
 
         int statusRight = useSidePanel ? detailRight : right;
+        boolean oldClientSources = page == Page.SOURCE && task == Task.INSTANCE;
+        int statusY = panelBottom - (oldClientSources ? 73 : 49);
         if (busy) {
-            drawBusyStatus(left, panelBottom - 49, right - left);
+            drawBusyStatus(left, statusY, right - left);
         } else {
-            String status = "";
+            String status = oldClientSources ? diskSearchNotice : "";
             if (page == Page.SELECT || page == Page.REVIEW) {
                 long bytes = selectedBytes(items, true);
                 status = L10n.tr("gtnhclienttweaks.migration.status.selected", count(items), size(bytes));
             }
             String range = rows.size() > capacity ? (offset + 1) + "-" + (offset + capacity) + " / " + rows.size() : "";
-            if (!range.isEmpty()) status = status.isEmpty() ? range : status + "    " + range;
+            if (!range.isEmpty() && (!oldClientSources || status.isEmpty())) {
+                status = status.isEmpty() ? range : status + "    " + range;
+            }
             boolean showNameErr = error.isEmpty() && page == Page.REVIEW && exporting() && !editPath
                 && destination != null && !exportNameError.isEmpty();
             boolean onlyRange = error.isEmpty() && !showNameErr && !range.isEmpty() && status.equals(range);
@@ -2188,7 +2201,7 @@ public final class MigrationScreen extends SingleClickScreen {
 
             int statusColor = (!error.isEmpty() || showNameErr) ? UiChrome.ACCENT_RED
                 : onlyRange ? UiChrome.TEXT_MUTED : UiChrome.ACCENT_GOLD;
-            UiChrome.drawTrimmed(field_146289_q, status, left, panelBottom - 49, statusRight - left, statusColor);
+            UiChrome.drawTrimmed(field_146289_q, status, left, statusY, statusRight - left, statusColor);
         }
         super.func_73863_a(mx, my, dt);
         if (!useSidePanel && !busy) {
@@ -2251,32 +2264,18 @@ public final class MigrationScreen extends SingleClickScreen {
         });
     }
 
-    private void pickSearchFolder() {
-        worker(L10n.tr("gtnhclienttweaks.migration.worker.pickingSearchFolder"), listener -> {
-            try {
-                Path chosen = DesktopActions.chooseDirectory(null);
-                return () -> {
-                    if (chosen != null) searchFolder(chosen);
-                    else refresh();
-                };
-            } catch (UnsupportedOperationException ex) {
-                return () -> {
-                    refresh();
-                    error = L10n.tr("gtnhclienttweaks.migration.err.dirDialogUnavailable");
-                };
-            }
-        });
-    }
-
-    private void searchFolder(Path folder) {
+    private void scanFixedDisks() {
         Path game = gameDir();
-        String status = L10n.tr("gtnhclienttweaks.migration.worker.searchingFolder");
+        String status = L10n.tr("gtnhclienttweaks.migration.worker.diskScan");
+        diskSearch = true;
+        diskSearchNotice = "";
         worker(status, status, true, false, listener -> {
-            InstanceDiscovery.Result result = InstanceDiscovery.find(game, folder);
+            InstanceDiscovery.Result result = InstanceDiscovery.scanDisks(game, checked ->
+                listener.onProgress(L10n.tr("gtnhclienttweaks.migration.worker.diskScanProgress", checked)));
             return () -> {
                 if (result.folderUnavailable) {
                     refresh();
-                    error = L10n.tr("gtnhclienttweaks.migration.source.scanUnavailable");
+                    error = L10n.tr("gtnhclienttweaks.migration.source.scanNoDisks");
                     return;
                 }
                 Set<Path> listed = new HashSet<>();
@@ -2285,11 +2284,11 @@ public final class MigrationScreen extends SingleClickScreen {
                 sources.sort(Comparator.comparing((MigrationItem.DiscoveredSource s) -> s.modpackVersion.isEmpty())
                     .thenComparing(s -> s.displayName, String.CASE_INSENSITIVE_ORDER)
                     .thenComparing(s -> s.path.toString(), String.CASE_INSENSITIVE_ORDER));
-                discoveryLimited = result.limited;
+                discoveryLimited = false;
+                diskSearchNotice = L10n.tr(result.limited
+                    ? "gtnhclienttweaks.migration.source.scanDiskPartial" : "gtnhclienttweaks.migration.source.scanDiskDone",
+                    result.sources.size(), result.skipped);
                 go(Page.SOURCE, offset);
-                if (result.sources.isEmpty() && !result.limited) {
-                    error = L10n.tr("gtnhclienttweaks.migration.source.scanNoMatch");
-                }
             };
         });
     }

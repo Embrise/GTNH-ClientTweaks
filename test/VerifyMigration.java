@@ -50,6 +50,7 @@ public class VerifyMigration {
         testServersDatMerger();
         testStorageTransition();
         testInstanceDiscovery();
+        testDiskInstanceDiscovery();
         testEndToEndDirectoryImport();
         testEndToEndSelectiveZipExportAndImport();
         testZipSlipRejected();
@@ -694,6 +695,57 @@ public class VerifyMigration {
             deleteTree(tmp);
         }
     }
+
+    private static void testDiskInstanceDiscovery() throws Exception {
+        Path tmp = Files.createTempDirectory("gtclient-disk-discovery");
+        try {
+            Path instances = tmp.resolve("PrismLauncher/instances");
+            Path current = fixtureClient(instances.resolve("New/.minecraft"));
+            Path clientWithServers = fixtureClient(instances.resolve("Old/.minecraft"));
+            put(clientWithServers, "servers.dat", "fixture");
+            Path dedicated = instances.resolve("Dedicated/.minecraft");
+            put(dedicated, "mods/GTNewHorizonsCoreMod-2.8.4.jar", "fixture");
+            put(dedicated, "visualprospecting/server/cache.dat", "fixture");
+            put(dedicated, "server.properties", "level-name=world");
+            put(dedicated, "forge-1.7.10-10.13.4.1614-1.7.10-universal.jar", "fixture");
+            InstanceDiscovery.Result auto = InstanceDiscovery.find(current, null);
+            check(hasClient(auto.sources, clientWithServers) && !hasClient(auto.sources, dedicated),
+                "A dedicated server is not a migration client; servers.dat is valid on a client");
+
+            Path first = tmp.resolve("disk-A");
+            Path second = tmp.resolve("disk-B");
+            Path distant = fixtureClient(first.resolve("a/b/c/d/e/f/g/h/i/j/Old/.minecraft"));
+            Path other = fixtureClient(second.resolve("Portable/Old/.minecraft"));
+            Path protectedPath = fixtureClient(first.resolve("$RECYCLE.BIN/NotInstalled/.minecraft"));
+            Path cached = fixtureClient(first.resolve("node_modules/NotInstalled/.minecraft"));
+            Path deepLimit = first.resolve("z");
+            for (int i = 0; i < 48; i++) deepLimit = deepLimit.resolve("z");
+            Files.createDirectories(deepLimit);
+            check(!hasClient(auto.sources, distant), "Normal discovery must not crawl disks");
+            InstanceDiscovery.Result full = InstanceDiscovery.scanDisks(
+                current, Arrays.asList(first, second, instances), ignored -> {});
+            check(hasClient(full.sources, distant), "Disk scan missed a deeply nested client");
+            check(full.limited && hasClient(full.sources, other), "A first-root limit must not prevent later roots being scanned");
+            check(hasClient(full.sources, clientWithServers) && !hasClient(full.sources, dedicated),
+                "Disk scan must preserve clients with server lists but reject dedicated servers");
+            check(!hasClient(full.sources, protectedPath) && !hasClient(full.sources, cached),
+                "Disk scan must not inspect protected and cache subtrees");
+
+            try {
+                InstanceDiscovery.scanDisks(current, Arrays.asList(first, second), ignored -> {
+                    Thread.currentThread().interrupt();
+                });
+                throw new AssertionError("Cancelled disk scan kept walking");
+            } catch (MigrationProgress.CancelledException expected) {
+                // Cancellation in the progress callback must stop traversal.
+            } finally {
+                Thread.interrupted();
+            }
+        } finally {
+            deleteTree(tmp);
+        }
+    }
+
 
     private static void testEndToEndDirectoryImport() throws Exception {
         Path tmp = Files.createTempDirectory("gtnh-mig-e2e-dir");
