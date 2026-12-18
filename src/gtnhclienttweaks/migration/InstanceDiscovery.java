@@ -16,6 +16,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.Deque;
@@ -65,8 +66,88 @@ public final class InstanceDiscovery {
             .thenComparing(s -> s.path.toString(), String.CASE_INSENSITIVE_ORDER)
             .thenComparing(s -> s.path.toString());
     private static final int MAX_METADATA = 512 * 1024;
+    // Only validated paths from a just-stopped walk, while its asynchronous write is pending.
+    private static final Map<Path, Set<Path>> STOPPED_PENDING = new LinkedHashMap<>();
 
     private InstanceDiscovery() {}
+
+    /** A separate handoff for every UI scan. Publications and stopping use one short lock, no I/O. */
+    public static final class LiveScan {
+        public static final class Counts {
+            public final int confirmed, added;
+
+            private Counts(int confirmed, int added) {
+                this.confirmed = confirmed;
+                this.added = added;
+            }
+        }
+
+        private final Set<Path> initial;
+        private final Map<Path, MigrationItem.DiscoveredSource> confirmed = new LinkedHashMap<>();
+        private final Deque<MigrationItem.DiscoveredSource> pending = new ArrayDeque<>();
+        private boolean sealed;
+        private int added;
+
+        public LiveScan(Collection<Path> initial) { this.initial = new HashSet<>(initial); }
+
+        public synchronized boolean record(MigrationItem.DiscoveredSource candidate) {
+            if (sealed || candidate == null || candidate.isZip || confirmed.containsKey(candidate.path)) return false;
+            confirmed.put(candidate.path, candidate);
+            if (!initial.contains(candidate.path)) added++;
+            pending.addLast(candidate);
+            return true;
+        }
+
+        public synchronized List<MigrationItem.DiscoveredSource> take(int max) {
+            int n = Math.max(0, Math.min(max, pending.size()));
+            List<MigrationItem.DiscoveredSource> batch = new ArrayList<>(n);
+            for (int i = 0; i < n; i++) batch.add(pending.removeFirst());
+            return batch;
+        }
+
+        public synchronized List<MigrationItem.DiscoveredSource> sealAndSnapshot() {
+            sealed = true;
+            pending.clear();
+            return new ArrayList<>(confirmed.values());
+        }
+
+        public synchronized Counts counts() { return new Counts(confirmed.size(), added); }
+    }
+
+    /** Publish the sealed list immediately; save only the confirmed paths on a different worker. */
+    public static void rememberStopped(Path currentGame, List<MigrationItem.DiscoveredSource> verified,
+                                       Consumer<Boolean> completedSuccessfully) {
+        Path game = currentGame.toAbsolutePath().normalize();
+        Set<Path> paths = new LinkedHashSet<>();
+        for (MigrationItem.DiscoveredSource source : verified) {
+            if (!source.isZip && !source.path.equals(game)) paths.add(source.path);
+        }
+        if (paths.isEmpty()) return;
+        synchronized (STOPPED_PENDING) {
+            STOPPED_PENDING.computeIfAbsent(game, ignored -> new LinkedHashSet<>()).addAll(paths);
+        }
+        Thread save = new Thread(() -> {
+            boolean success = false;
+            try {
+                KnownClients.merge(game, paths, Collections.emptyList());
+                success = true;
+            } catch (IOException | SecurityException ignored) {
+                // Still available to this game session; do not erase an unreadable on-disk cache.
+            }
+            if (success) {
+                synchronized (STOPPED_PENDING) {
+                    Set<Path> pending = STOPPED_PENDING.get(game);
+                    if (pending != null) {
+                        pending.removeAll(paths);
+                        if (pending.isEmpty()) STOPPED_PENDING.remove(game);
+                    }
+                }
+            }
+            if (completedSuccessfully != null) completedSuccessfully.accept(success);
+        }, "GTNH-Remember-Clients");
+        save.setDaemon(true);
+        save.start();
+    }
 
     public static final class Result {
         public final List<MigrationItem.DiscoveredSource> sources;
@@ -149,10 +230,10 @@ public final class InstanceDiscovery {
         for (MigrationItem.DiscoveredSource source : remembered.sources) combined.putIfAbsent(source.path, source);
         boolean saveFailed = false;
         if (!fresh.sources.isEmpty() && !remembered.cacheUnusable) {
-            Set<Path> merged = new LinkedHashSet<>(KnownClients.load(currentGame).paths);
-            for (MigrationItem.DiscoveredSource source : fresh.sources) merged.add(source.path);
+            List<Path> discovered = new ArrayList<>();
+            for (MigrationItem.DiscoveredSource source : fresh.sources) discovered.add(source.path);
             MigrationProgress.checkCancelled();
-            try { KnownClients.save(currentGame, new ArrayList<>(merged)); }
+            try { KnownClients.merge(currentGame, discovered, Collections.emptyList()); }
             catch (IOException | SecurityException e) { saveFailed = true; }
         }
         return new Result(new ArrayList<>(combined.values()), fresh.limited || remembered.limited,
@@ -166,21 +247,27 @@ public final class InstanceDiscovery {
     }
 
     private static Result recall(Path currentGame, Map<Path, MigrationItem.DiscoveredSource> alreadyChecked) {
+        Set<Path> records = new LinkedHashSet<>();
+        synchronized (STOPPED_PENDING) {
+            Set<Path> pending = STOPPED_PENDING.get(currentGame.toAbsolutePath().normalize());
+            if (pending != null) records.addAll(pending);
+        }
         KnownClients.Snapshot old = KnownClients.load(currentGame);
+        records.addAll(old.paths);
         Map<Path, MigrationItem.DiscoveredSource> verified = new LinkedHashMap<>();
         int checked = 0, skipped = 0;
         boolean limited = false, hasUnavailablePath = false;
         long began = System.nanoTime();
         List<Path> local = null;
-        if (old.paths.stream().anyMatch(path -> !alreadyChecked.containsKey(path))
+        if (records.stream().anyMatch(path -> !alreadyChecked.containsKey(path))
                 && System.getProperty("os.name", "").toLowerCase(Locale.ROOT).startsWith("windows")) {
             try { local = fixedDisks(); }
             catch (IOException | SecurityException e) {
                 MigrationProgress.checkCancelled();
-                return new Result(new ArrayList<>(), false, true, 0, old.paths.size(), false, !old.writable);
+                return new Result(new ArrayList<>(), false, true, 0, records.size(), false, !old.writable);
             }
         }
-        for (Path path : old.paths) {
+        for (Path path : records) {
             MigrationProgress.checkCancelled();
             MigrationItem.DiscoveredSource known = alreadyChecked.get(path);
             if (known != null) { verified.putIfAbsent(known.path, known); continue; }
@@ -203,6 +290,10 @@ public final class InstanceDiscovery {
 
     /** The UI passes its explicitly selected fixed-drive roots; fixtures may pass small local trees. */
     public static Result scanSelectedDisks(Path currentGame, List<Path> roots, Consumer<DiskProgress> progress) {
+        return scanSelectedDisks(currentGame, roots, progress, null);
+    }
+
+    public static Result scanSelectedDisks(Path currentGame, List<Path> roots, Consumer<DiskProgress> progress, LiveScan live) {
         Path game = currentGame.toAbsolutePath().normalize();
         Set<Path> selected = new LinkedHashSet<>();
         for (Path root : roots) {
@@ -223,6 +314,10 @@ public final class InstanceDiscovery {
         long began = System.nanoTime();
         KnownClients.Snapshot old = KnownClients.load(game);
         Map<Path, MigrationItem.DiscoveredSource> combined = new LinkedHashMap<>();
+        Consumer<MigrationItem.DiscoveredSource> accept = source -> {
+            if (!within(source.path, walkable) || combined.containsKey(source.path)) return;
+            if (live == null || live.record(source)) combined.put(source.path, source);
+        };
         Map<Path, MigrationItem.DiscoveredSource> confirmedKnown = new LinkedHashMap<>();
         Map<Path, MigrationItem.DiscoveredSource> walkedDonors = new LinkedHashMap<>();
         Set<Path> invalid = new HashSet<>();
@@ -244,7 +339,7 @@ public final class InstanceDiscovery {
             } else if (state == PathState.PRESENT) {
                 MigrationItem.DiscoveredSource client = verifyPresent(game, path);
                 if (client != null && within(client.path, walkable)) {
-                    combined.putIfAbsent(client.path, client);
+                    accept.accept(client);
                     confirmedKnown.put(path, client);
                     confirmedKnown.put(client.path, client);
                     if (!path.equals(client.path)) invalid.add(path);
@@ -257,13 +352,10 @@ public final class InstanceDiscovery {
             if (System.nanoTime() - began >= FULL_OVERALL_NANOS) { budgetLimited = true; break; }
             final int prior = checked, finishedBefore = completed, processedBefore = processed;
             report(progress, ScanPhase.WALK, root, processedBefore, finishedBefore, total, prior, combined.size());
-            Search scan = new Search(game, true, true, began, progress == null ? null : partial -> {
-                int matches = combined.size();
-                for (MigrationItem.DiscoveredSource client : partial.found) {
-                    if (!combined.containsKey(client.path)) matches++;
-                }
-                report(progress, ScanPhase.WALK, root, processedBefore, finishedBefore, total, prior + partial.probes, matches);
-            });
+            Search scan = new Search(game, true, true, began, progress == null ? null : partial ->
+                report(progress, ScanPhase.WALK, root, processedBefore, finishedBefore, total,
+                    prior + partial.probes, combined.size()));
+            scan.onCandidate = accept;
             scan.confirmedKnown.addAll(confirmedKnown.keySet());
             Result single = scan.find(root);
             checked += single.checkedDirectories;
@@ -277,10 +369,7 @@ public final class InstanceDiscovery {
             depthLimited |= scan.depthLimited;
             budgetLimited |= scan.limited;
             for (MigrationItem.DiscoveredSource candidate : single.sources) {
-                if (within(candidate.path, walkable)) {
-                    combined.putIfAbsent(candidate.path, candidate);
-                    walkedDonors.putIfAbsent(candidate.path, candidate);
-                }
+                if (combined.containsKey(candidate.path)) walkedDonors.putIfAbsent(candidate.path, candidate);
             }
             for (Path reached : scan.reachedKnown) {
                 MigrationItem.DiscoveredSource direct = confirmedKnown.get(reached);
@@ -311,7 +400,7 @@ public final class InstanceDiscovery {
                     loans++;
                     checked++;
                     MigrationItem.DiscoveredSource client = verifyKnown(game, path);
-                    if (client != null && within(client.path, walkable)) combined.putIfAbsent(client.path, client);
+                    if (client != null) accept.accept(client);
                     if (checked % 32 == 0) report(progress, ScanPhase.BORROW, null, processed, completed, total, checked, combined.size());
                 }
             }
@@ -323,12 +412,8 @@ public final class InstanceDiscovery {
             report(progress, ScanPhase.SAVE, null, processed, completed, total, checked, combined.size());
             // Re-read before saving to merge with any other newly saved records. No unselected or
             // temporarily inaccessible record is removed, even if this scan hit its budget.
-            KnownClients.Snapshot latest = KnownClients.load(game);
-            Set<Path> merged = new LinkedHashSet<>(latest.paths);
-            merged.removeAll(invalid);
-            merged.addAll(combined.keySet());
             MigrationProgress.checkCancelled();
-            try { KnownClients.save(game, new ArrayList<>(merged)); }
+            try { KnownClients.merge(game, combined.keySet(), invalid); }
             catch (IOException | SecurityException e) { saveFailed = true; }
         }
         MigrationProgress.checkCancelled();
@@ -478,6 +563,7 @@ public final class InstanceDiscovery {
         final boolean broad, full;
         final long overallStart;
         final Consumer<Search> progress;
+        Consumer<MigrationItem.DiscoveredSource> onCandidate;
         final Set<Path> scannedRoots = new LinkedHashSet<>();
         final Set<Path> launcherRoots = new HashSet<>();
         final Set<Path> inspected = new HashSet<>();
@@ -770,8 +856,11 @@ public final class InstanceDiscovery {
             }
             Path owner = isWrappedGame(game) && game.getParent() != null ? game.getParent() : game;
             String label = SourceInfo.readInstanceName(owner, name(owner));
-            found.add(new MigrationItem.DiscoveredSource(real, false, label, game.toString(), label,
-                SourceInfo.detectModpackVersion(game, null), "", "", "", 0L, lastModified(game)));
+            MigrationItem.DiscoveredSource source = new MigrationItem.DiscoveredSource(real, false, label, game.toString(), label,
+                SourceInfo.detectModpackVersion(game, null), "", "", "", 0L, lastModified(game));
+            MigrationProgress.checkCancelled();
+            found.add(source);
+            if (onCandidate != null) onCandidate.accept(source);
             return true;
         }
 

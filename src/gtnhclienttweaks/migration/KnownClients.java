@@ -15,6 +15,7 @@ import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
@@ -51,6 +52,16 @@ final class KnownClients {
         } catch (IOException | RuntimeException e) {
             return new Snapshot(Collections.<Path>emptyList(), false, false);
         }
+    }
+
+    /** Merge and replace under the same lock, including after a stopped walk. */
+    static synchronized void merge(Path game, Collection<Path> confirmed, Collection<Path> invalid) throws IOException {
+        Snapshot existing = load(game);
+        if (!existing.writable) throw new IOException("Existing known clients cache is not writable");
+        Set<Path> paths = new LinkedHashSet<>(existing.paths);
+        paths.removeAll(invalid);
+        paths.addAll(confirmed);
+        save(game, new ArrayList<>(paths));
     }
 
     static synchronized void save(Path game, List<Path> paths) throws IOException {

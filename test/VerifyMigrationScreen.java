@@ -892,29 +892,64 @@ public final class VerifyMigrationScreen {
         // No worker starts; this injects only one sample into the actual draw and cancel handlers.
         Object job = constructor.newInstance("", null, null);
         ((MigrationItem.ProgressListener) job).onProgress(
-            L10n.tr("gtnhclienttweaks.migration.worker.diskScanLive", "Z:", 271, 2), 1, 3);
+            L10n.tr("gtnhclienttweaks.migration.worker.diskScanLive", "Z:", 271, 2, 1), 1, 3);
         field("activeJob").set(screen, job);
         field("diskSearch").setBoolean(screen, true);
         field("busy").setBoolean(screen, true);
         field("busyCancellable").setBoolean(screen, true);
         field("busyImmediate").setBoolean(screen, true);
         screen.func_73866_w_();
+        java.util.List<?> existing = new java.util.ArrayList<>((List<?>) field("sources").get(screen));
+        int offset = field("offset").getInt(screen);
+        gtnhclienttweaks.migration.InstanceDiscovery.LiveScan live =
+            new gtnhclienttweaks.migration.InstanceDiscovery.LiveScan(java.util.Collections.emptyList());
+        MigrationItem.DiscoveredSource liveFirst = new MigrationItem.DiscoveredSource(
+            Paths.get("test-live-first").toAbsolutePath(), false, "Live First", "Test fixture");
+        MigrationItem.DiscoveredSource livePending = new MigrationItem.DiscoveredSource(
+            Paths.get("test-live-pending").toAbsolutePath(), false, "Live Pending", "Test fixture");
+        live.record(liveFirst);
+        field("activeDiskScan").set(screen, live);
+        screen.func_73876_c();
+        List<?> showing = (List<?>) field("sources").get(screen);
+        if (!field("busy").getBoolean(screen) || showing.size() != existing.size() + 1
+                || !showing.subList(0, existing.size()).equals(existing)
+                || showing.get(existing.size()) != liveFirst || field("offset").getInt(screen) != offset) {
+            throw new AssertionError("Live hits must append during the scan without reordering or moving the list");
+        }
+        live.record(livePending);
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
         GuiButton cancel = (GuiButton) field("cancelBusyBtn").get(screen);
         if (cancel == null || !cancel.field_146124_l
+            || !cancel.field_146126_j.equals(L10n.tr("gtnhclienttweaks.migration.btn.stopDiskScan"))
             || screen.field_146289_q.lines.values().stream().noneMatch(
                 line -> line.contains("Z:") && line.contains("271") && !line.contains("%"))
             || screen.field_146289_q.lines.values().stream().noneMatch(line -> line.contains("1/3") && !line.contains("%"))) {
             throw new AssertionError("Disk scan should show the current drive and visited count, not a guessed percent");
         }
-        screen.func_73864_a(cancel.field_146128_h + 4, cancel.field_146129_i + 4, 0);
+        // A regular file cannot be a game directory: autosave cannot write anywhere in this fixture.
+        java.nio.file.Path blockedGame = java.nio.file.Files.createTempFile("stop-scan-ui", ".tmp");
+        java.io.File original = screen.field_146297_k.field_71412_D;
+        try {
+            screen.field_146297_k.field_71412_D = blockedGame.toFile();
+            screen.func_73864_a(cancel.field_146128_h + 4, cancel.field_146129_i + 4, 0);
+        } finally {
+            screen.field_146297_k.field_71412_D = original;
+            java.nio.file.Files.deleteIfExists(blockedGame);
+        }
+        List<?> stopped = (List<?>) field("sources").get(screen);
+        if (stopped.size() != existing.size() + 2 || !stopped.subList(0, existing.size()).equals(existing)
+                || stopped.get(existing.size()) != liveFirst || stopped.get(existing.size() + 1) != livePending
+                || field("offset").getInt(screen) != offset) {
+            throw new AssertionError("Stop must include pending hits, preserve the prior list and avoid duplicates");
+        }
         if (field("busy").getBoolean(screen) || field("activeJob").get(screen) != null
             || !"SOURCE".equals(field("page").get(screen).toString())) {
             throw new AssertionError("Cancel must detach the disk scan and keep the source page usable");
         }
+        field("sources").set(screen, new java.util.ArrayList<>(existing));
+        screen.func_73866_w_();
     }
-
 
     private static void checkSourceBusy(MigrationScreen screen, int index, boolean escape) throws Exception {
         // A scan can finish on the worker, but only the next UI tick can consume its result.

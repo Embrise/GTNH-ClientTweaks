@@ -54,6 +54,7 @@ public class VerifyMigration {
         testKnownInstanceDiscovery();
         testUnusableKnownInstances();
         testQuickAndDiskProgress();
+        testLiveDiscoveryAndStoppedSave();
         testEndToEndDirectoryImport();
         testEndToEndSelectiveZipExportAndImport();
         testZipSlipRejected();
@@ -894,6 +895,63 @@ public class VerifyMigration {
                 && events.stream().anyMatch(p -> p.phase == InstanceDiscovery.ScanPhase.SAVE
                     && p.checkedDirectories > 0 && p.found >= 2 && p.processedDisks == 3 && p.completedDisks == 1),
                 "Progress must report a current disk while walking, and meaningful totals by save");
+        } finally {
+            deleteTree(tmp);
+        }
+    }
+
+
+    private static void testLiveDiscoveryAndStoppedSave() throws Exception {
+        Path tmp = Files.createTempDirectory("gtclient-live-scan");
+        try {
+            Path current = fixtureClient(tmp.resolve("Current/.minecraft"));
+            Path rootA = tmp.resolve("Disk-A");
+            Path rootB = tmp.resolve("Disk-B");
+            Path baseline = fixtureClient(rootA.resolve("Baseline/.minecraft")).toRealPath();
+            Path fresh = fixtureClient(rootA.resolve("Fresh/.minecraft")).toRealPath();
+            Path later = fixtureClient(rootB.resolve("Later/.minecraft")).toRealPath();
+            InstanceDiscovery.LiveScan live = new InstanceDiscovery.LiveScan(Collections.singletonList(baseline));
+            java.util.List<MigrationItem.DiscoveredSource> displayed = new java.util.ArrayList<>();
+            java.util.concurrent.atomic.AtomicReference<List<MigrationItem.DiscoveredSource>> sealed =
+                new java.util.concurrent.atomic.AtomicReference<>();
+            InstanceDiscovery.scanSelectedDisks(current, Arrays.asList(rootA, rootB), progress -> {
+                if (progress.phase != InstanceDiscovery.ScanPhase.WALK || sealed.get() != null
+                    || live.counts().confirmed < 2 || live.counts().added < 1) return;
+                check(live.counts().confirmed == 2 && live.counts().added == 1,
+                    "Live totals must distinguish confirmed prior entries from a new candidate");
+                displayed.addAll(live.take(1));
+                check(displayed.size() == 1, "Walk should publish a candidate before the scan returns");
+                sealed.set(live.sealAndSnapshot());
+            }, live);
+            List<MigrationItem.DiscoveredSource> stopped = sealed.get();
+            check(stopped != null && stopped.size() == 2 && hasClient(stopped, baseline)
+                && hasClient(stopped, fresh) && !hasClient(stopped, later),
+                "Stopping retains displayed and pending results exactly once, and rejects later disk hits");
+            check(live.sealAndSnapshot().size() == 2
+                && live.counts().confirmed == 2 && live.counts().added == 1,
+                "Sealing is repeatable and late work cannot change confirmed counts");
+
+            // Use an unwritten fixture for the asynchronous part, so the normal worker's
+            // saved results cannot make an immediate re-open or stop-save test pass by accident.
+            Path stoppedGame = fixtureClient(tmp.resolve("Stopped/.minecraft"));
+            Path cache = stoppedGame.resolve("clienttweaks/known-instances.json");
+            check(!Files.exists(cache), "Stop-save fixture must not start with a stored result");
+            java.util.concurrent.atomic.AtomicBoolean success = new java.util.concurrent.atomic.AtomicBoolean();
+            java.util.concurrent.CountDownLatch saved = new java.util.concurrent.CountDownLatch(1);
+            InstanceDiscovery.rememberStopped(stoppedGame, stopped, ok -> { success.set(ok); saved.countDown(); });
+            check(hasClient(InstanceDiscovery.recall(stoppedGame).sources, fresh),
+                "Immediate refresh must see candidates even while the stop save is queued");
+            check(saved.await(10, java.util.concurrent.TimeUnit.SECONDS) && success.get(),
+                "Stop autosave did not succeed");
+            check(Files.isRegularFile(cache) && hasClient(InstanceDiscovery.recall(stoppedGame).sources, baseline),
+                "Stopped candidates must remain available after save");
+
+            put(stoppedGame, "clienttweaks/known-instances.json", "{\"schemaVersion\":999,\"paths\":[]}");
+            byte[] before = Files.readAllBytes(cache);
+            java.util.concurrent.CountDownLatch refused = new java.util.concurrent.CountDownLatch(1);
+            InstanceDiscovery.rememberStopped(stoppedGame, stopped, ok -> { success.set(ok); refused.countDown(); });
+            check(refused.await(10, java.util.concurrent.TimeUnit.SECONDS) && !success.get()
+                && Arrays.equals(before, Files.readAllBytes(cache)), "Stop must not overwrite an unknown cache format");
         } finally {
             deleteTree(tmp);
         }
