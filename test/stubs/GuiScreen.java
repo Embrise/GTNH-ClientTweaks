@@ -24,6 +24,7 @@ public class GuiScreen extends Gui {
     }
 
     public void func_146276_q_() {}
+    public void func_146281_b() {}
     public void func_73863_a(int x, int y, float dt) {
         for (GuiButton b : field_146292_n) b.func_146112_a(field_146297_k, x, y);
     }

@@ -31,6 +31,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private final List<MigrationItem.DiscoveredSource> sources = new ArrayList<>();
     private boolean discoveryLimited, diskSearch;
     private InstanceDiscovery.LiveScan activeDiskScan;
+    private boolean screenClosed;
     private java.util.concurrent.atomic.AtomicBoolean stoppedSaveFailed;
     private final Set<Path> confirmedThisRun = new HashSet<>();
     private String diskSearchNotice = "", cacheNotice = "";
@@ -193,6 +194,7 @@ public final class MigrationScreen extends SingleClickScreen {
 
     @SuppressWarnings("unchecked")
     public void func_73866_w_() {
+        screenClosed = false;
         if (!mouseReady) {
             Mouse.getDWheel();
             mouseReady = true;
@@ -1410,13 +1412,32 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private void cancelBusy() {
+        stopBusy(false);
+    }
+
+    @Override
+    public void func_146281_b() {
+        screenClosed = true;
+        stoppedSaveFailed = null;
+        if (busyCancellable) {
+            stopBusy(true);
+        } else {
+            // A committed import/export must finish; its completion must not touch a closed screen.
+            clearBusyState();
+        }
+        super.func_146281_b();
+    }
+
+    private void stopBusy(boolean closing) {
         if (!busy || !busyCancellable) return;
         InstanceDiscovery.LiveScan live = activeDiskScan;
         List<MigrationItem.DiscoveredSource> accepted = live == null ? null : live.sealAndSnapshot();
         long checked = activeDiskDirectories == null ? 0L : activeDiskDirectories.get();
         activeJob.cancel();
         clearBusyState();
-        if (live != null) {
+        if (live != null && closing) {
+            InstanceDiscovery.rememberStopped(gameDir(), accepted, null);
+        } else if (live != null) {
             appendDiskSources(accepted);
             InstanceDiscovery.LiveScan.Counts counts = live.counts();
             setDiskReport(counts, checked);
@@ -1427,7 +1448,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 if (!ok) failed.set(true);
             });
         }
-        refresh();
+        if (!closing) refresh();
     }
 
     private void drawBusyStatus(int x, int y, int width) {
@@ -1467,6 +1488,7 @@ public final class MigrationScreen extends SingleClickScreen {
 
     @Override
     public void func_73876_c() {
+        if (screenClosed) return;
         if (stoppedSaveFailed != null && stoppedSaveFailed.getAndSet(false)) {
             cacheNotice = L10n.tr("gtnhclienttweaks.migration.source.cacheSaveFailed");
             if (page == Page.SOURCE && !busy) refresh();

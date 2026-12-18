@@ -960,6 +960,60 @@ public final class VerifyMigrationScreen {
         screen.func_73866_w_();
     }
 
+    private static void checkDiskExternalClose(MigrationScreen screen) throws Exception {
+        Class<?> jobType = Class.forName("gtnhclienttweaks.ui.MigrationJob");
+        java.lang.reflect.Constructor<?> constructor = jobType.getDeclaredConstructors()[0];
+        constructor.setAccessible(true);
+        java.lang.reflect.Field completed = jobType.getDeclaredField("completed");
+        completed.setAccessible(true);
+        java.lang.reflect.Field cancelled = jobType.getDeclaredField("cancelled");
+        cancelled.setAccessible(true);
+        Object closedJob = constructor.newInstance("", null, null);
+        gtnhclienttweaks.migration.InstanceDiscovery.LiveScan live =
+            new gtnhclienttweaks.migration.InstanceDiscovery.LiveScan(java.util.Collections.emptyList());
+        MigrationItem.DiscoveredSource pending = new MigrationItem.DiscoveredSource(
+            Paths.get("test-close-pending").toAbsolutePath(), false, "Close Pending", "Test fixture");
+        live.record(pending);
+        field("activeDiskScan").set(screen, live);
+        field("activeJob").set(screen, closedJob);
+        field("busy").setBoolean(screen, true);
+        field("busyCancellable").setBoolean(screen, true);
+        field("diskSearch").setBoolean(screen, true);
+        screen.func_73866_w_();
+        List<?> oldButtons = new java.util.ArrayList<>(screen.field_146292_n);
+        List<?> oldSources = new java.util.ArrayList<>((List<?>) field("sources").get(screen));
+        java.nio.file.Path blockedGame = java.nio.file.Files.createTempFile("close-scan-ui", ".tmp");
+        java.io.File original = screen.field_146297_k.field_71412_D;
+        try {
+            screen.field_146297_k.field_71412_D = blockedGame.toFile();
+            screen.func_146281_b();
+        } finally {
+            screen.field_146297_k.field_71412_D = original;
+            java.nio.file.Files.deleteIfExists(blockedGame);
+        }
+        if (!cancelled.getBoolean(closedJob) || field("activeJob").get(screen) != null
+            || field("busy").getBoolean(screen) || live.record(new MigrationItem.DiscoveredSource(
+                Paths.get("test-close-late").toAbsolutePath(), false, "Close Late", "Test fixture"))
+            || !live.sealAndSnapshot().equals(java.util.Collections.singletonList(pending))
+            || !oldButtons.equals(screen.field_146292_n) || !oldSources.equals(field("sources").get(screen))) {
+            throw new AssertionError("Closing should seal pending hits and detach without rebuilding or editing closed UI");
+        }
+        completed.set(closedJob, (Runnable) () -> { throw new AssertionError("Closed scan changed the screen"); });
+        screen.func_73876_c();
+        screen.func_73866_w_();
+        screen.func_73876_c();
+
+        Object writingJob = constructor.newInstance("", null, null);
+        field("activeJob").set(screen, writingJob);
+        field("busy").setBoolean(screen, true);
+        field("busyCancellable").setBoolean(screen, false);
+        screen.func_146281_b();
+        if (cancelled.getBoolean(writingJob) || field("activeJob").get(screen) != null) {
+            throw new AssertionError("Closing should detach, not cancel an irrevocable write");
+        }
+        screen.func_73866_w_();
+    }
+
     private static void checkSourceBusy(MigrationScreen screen, int index, boolean escape) throws Exception {
         // A scan can finish on the worker, but only the next UI tick can consume its result.
         // This lets us test cancellation deterministically without sleeping or using real game data.
@@ -1175,6 +1229,7 @@ public final class VerifyMigrationScreen {
         }
         checkDiskPicker(screen);
         checkDiskBusyStatus(screen);
+        checkDiskExternalClose(screen);
 
         for (Object t : field("task").getType().getEnumConstants()) {
             if ("ZIP".equals(t.toString())) field("task").set(screen, t);

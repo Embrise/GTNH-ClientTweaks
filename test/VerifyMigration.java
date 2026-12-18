@@ -50,12 +50,14 @@ public class VerifyMigration {
         testServersDatMerger();
         testStorageTransition();
         testInstanceDiscovery();
+        testLauncherIdentityFallback();
         testDiskInstanceDiscovery();
         testKnownInstanceDiscovery();
         testUnusableKnownInstances();
         testFullKnownInstanceCacheKeepsScanResults();
         testQuickAndDiskProgress();
         testLiveDiscoveryAndStoppedSave();
+        testOverlappingStoppedSaves();
         testEndToEndDirectoryImport();
         testEndToEndSelectiveZipExportAndImport();
         testZipSlipRejected();
@@ -701,6 +703,68 @@ public class VerifyMigration {
         }
     }
 
+    private static void testLauncherIdentityFallback() throws Exception {
+        Path tmp = Files.createTempDirectory("gtclient-launcher-identity");
+        try {
+            Path instances = tmp.resolve("PrismLauncher/instances");
+            Path current = fixtureClient(instances.resolve("Current/.minecraft"));
+            String cfg = "InstanceType=OneSix\nname=GTNH Test\n";
+            String minecraft = "{\"uid\":\"net.minecraft\",\"version\":\"1.7.10\"}";
+            String forge = "{\"uid\":\"net.minecraftforge\",\"version\":\"10.13.4.1614\"}";
+            String pack = "{\"components\":[" + minecraft + "," + forge + "]}";
+            Path good = instances.resolve("Real/minecraft");
+            put(good, "mods/GTNewHorizonsCoreMod-2.8.4.jar", "fixture");
+            put(good.getParent(), "instance.cfg", cfg);
+            put(good.getParent(), "mmc-pack.json", pack);
+
+            Path plain = instances.resolve("Plain/.minecraft");
+            put(plain, "saves/World/level.dat", "fixture");
+            put(plain.getParent(), "instance.cfg", cfg);
+            put(plain.getParent(), "mmc-pack.json", pack);
+            java.util.List<Path> negatives = new java.util.ArrayList<>();
+            for (int i = 0; i < 8; i++) {
+                Path game = instances.resolve("Rejected" + i + "/.minecraft");
+                negatives.add(game);
+                put(game, "mods/GTNewHorizonsCoreMod-2.8.4.jar", "fixture");
+                put(game, "saves/World/level.dat", "fixture");
+                put(game, "visualprospecting/client/index.dat", "fixture");
+                Path folder = game.getParent();
+                if (i != 0 && i != 1) put(folder, "instance.cfg", i == 7 ? "InstanceType=OneSix\nname=\n" : cfg);
+                if (i != 0 && i != 2) put(folder, "mmc-pack.json", i == 3 ? "{not-json"
+                    : i == 4 ? "{}"
+                    : i == 5 ? pack.replace("1.7.10", "1.12.2")
+                    : i == 6 ? "{\"components\":[" + minecraft + "," + forge + "," + forge + "]}" : pack);
+            }
+            negatives.add(plain);
+            Path dedicated = instances.resolve("Server/.minecraft");
+            negatives.add(dedicated);
+            put(dedicated, "mods/GTNewHorizonsCoreMod-2.8.4.jar", "fixture");
+            put(dedicated, "server.properties", "level-name=world");
+            put(dedicated, "forge-1.7.10-10.13.4.1614-1.7.10-universal.jar", "fixture");
+            put(dedicated.getParent(), "instance.cfg", cfg);
+            put(dedicated.getParent(), "mmc-pack.json", pack);
+
+            List<Path> remembered = new java.util.ArrayList<>(negatives);
+            remembered.add(good);
+            List<MigrationItem.DiscoveredSource> automatic = InstanceDiscovery.find(current, null).sources;
+            putKnownInstances(current, remembered.toArray(new Path[0]));
+            List<List<MigrationItem.DiscoveredSource>> results = Arrays.asList(
+                automatic, InstanceDiscovery.quick(current).sources,
+                InstanceDiscovery.scanDisks(current, Collections.singletonList(instances), ignored -> {}).sources,
+                InstanceDiscovery.recall(current).sources);
+            for (List<MigrationItem.DiscoveredSource> result : results) {
+                check(hasClient(result, good), "Trusted launcher metadata should identify a GTNH client without options");
+                for (Path negative : negatives) {
+                    check(!hasClient(result, negative), "Invalid metadata or non-client must be rejected: " + negative);
+                }
+            }
+            check(DataSource.resolveSourcePath(good.getParent()).equals(good)
+                && DataSource.resolveSourcePath(plain).equals(plain), "Manual source selection must stay independent of discovery");
+        } finally {
+            deleteTree(tmp);
+        }
+    }
+
     private static void testDiskInstanceDiscovery() throws Exception {
         Path tmp = Files.createTempDirectory("gtclient-disk-discovery");
         try {
@@ -980,6 +1044,41 @@ public class VerifyMigration {
         }
     }
 
+
+    private static void testOverlappingStoppedSaves() throws Exception {
+        Path tmp = Files.createTempDirectory("gtclient-overlap-save");
+        try {
+            Path current = fixtureClient(tmp.resolve("Current/.minecraft"));
+            Path one = fixtureClient(tmp.resolve("OldOne/.minecraft")).toRealPath();
+            Path two = fixtureClient(tmp.resolve("OldTwo/.minecraft")).toRealPath();
+            MigrationItem.DiscoveredSource first = new MigrationItem.DiscoveredSource(one, false, "Old One", "fixture");
+            MigrationItem.DiscoveredSource second = new MigrationItem.DiscoveredSource(two, false, "Old Two", "fixture");
+            java.util.concurrent.CountDownLatch saves = new java.util.concurrent.CountDownLatch(2);
+            java.util.concurrent.atomic.AtomicInteger completed = new java.util.concurrent.atomic.AtomicInteger();
+            java.util.function.Consumer<Boolean> listener = ok -> {
+                if (ok) completed.incrementAndGet();
+                saves.countDown();
+            };
+            Path cache = current.resolve("clienttweaks/known-instances.json");
+            synchronized (Class.forName("gtnhclienttweaks.migration.KnownClients")) {
+                InstanceDiscovery.rememberStopped(current, Collections.singletonList(first), listener);
+                InstanceDiscovery.rememberStopped(current, Collections.singletonList(second), listener);
+                List<MigrationItem.DiscoveredSource> pending = InstanceDiscovery.recall(current).sources;
+                check(saves.getCount() == 2 && !Files.exists(cache)
+                    && hasClient(pending, one) && hasClient(pending, two),
+                    "Overlapping stop snapshots should both remain visible while persistence is blocked");
+            }
+            check(saves.await(10, java.util.concurrent.TimeUnit.SECONDS) && completed.get() == 2,
+                "Both queued stop snapshots must report a successful save");
+            Map<String, Object> persisted = MiniJson.asObject(MiniJson.parseMetadata(
+                new String(Files.readAllBytes(cache), StandardCharsets.UTF_8)));
+            List<Object> paths = MiniJson.asArray(persisted.get("paths"));
+            check(paths.size() == 2 && paths.contains(one.toString()) && paths.contains(two.toString()),
+                "Overlapping stops must merge both snapshots into the on-disk index");
+        } finally {
+            deleteTree(tmp);
+        }
+    }
 
     private static void testEndToEndDirectoryImport() throws Exception {
         Path tmp = Files.createTempDirectory("gtnh-mig-e2e-dir");

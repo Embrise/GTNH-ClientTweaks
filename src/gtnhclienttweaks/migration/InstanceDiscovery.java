@@ -31,6 +31,7 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.LongConsumer;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /** Discover or recheck local clients without opening worlds; only explicit scans save verified paths. */
@@ -61,8 +62,9 @@ public final class InstanceDiscovery {
             .thenComparing(s -> s.path.toString(), String.CASE_INSENSITIVE_ORDER)
             .thenComparing(s -> s.path.toString());
     private static final int MAX_METADATA = 512 * 1024;
-    // Only validated paths from a just-stopped walk, while its asynchronous write is pending.
-    private static final Map<Path, Set<Path>> STOPPED_PENDING = new LinkedHashMap<>();
+    private static final int MAX_INSTANCE_CONFIG = 128 * 1024;
+    private static final Pattern FORGE_1_7_10 = Pattern.compile("10\\.13\\.4\\.[0-9]+");
+    private static final Pattern DEDICATED_FORGE = Pattern.compile("(?i)forge-1\\.7\\.10-10\\.13\\.4\\.[0-9]+-1\\.7\\.10-universal\\.jar");
 
     private InstanceDiscovery() {}
 
@@ -117,31 +119,7 @@ public final class InstanceDiscovery {
         for (MigrationItem.DiscoveredSource source : verified) {
             if (!source.isZip && !source.path.equals(game)) paths.add(source.path);
         }
-        if (paths.isEmpty()) return;
-        synchronized (STOPPED_PENDING) {
-            STOPPED_PENDING.computeIfAbsent(game, ignored -> new LinkedHashSet<>()).addAll(paths);
-        }
-        Thread save = new Thread(() -> {
-            boolean success = false;
-            try {
-                KnownClients.merge(game, paths, Collections.emptyList());
-                success = true;
-            } catch (IOException | SecurityException ignored) {
-                // Still available to this game session; do not erase an unreadable on-disk cache.
-            }
-            if (success) {
-                synchronized (STOPPED_PENDING) {
-                    Set<Path> pending = STOPPED_PENDING.get(game);
-                    if (pending != null) {
-                        pending.removeAll(paths);
-                        if (pending.isEmpty()) STOPPED_PENDING.remove(game);
-                    }
-                }
-            }
-            if (completedSuccessfully != null) completedSuccessfully.accept(success);
-        }, "GTNH-Remember-Clients");
-        save.setDaemon(true);
-        save.start();
+        if (!paths.isEmpty()) StoppedScanSaves.submit(game, paths, completedSuccessfully);
     }
 
     public static final class Result {
@@ -240,11 +218,7 @@ public final class InstanceDiscovery {
     }
 
     private static Result recall(Path currentGame, Map<Path, MigrationItem.DiscoveredSource> alreadyChecked) {
-        Set<Path> records = new LinkedHashSet<>();
-        synchronized (STOPPED_PENDING) {
-            Set<Path> pending = STOPPED_PENDING.get(currentGame.toAbsolutePath().normalize());
-            if (pending != null) records.addAll(pending);
-        }
+        Set<Path> records = new LinkedHashSet<>(StoppedScanSaves.pending(currentGame.toAbsolutePath().normalize()));
         KnownClients.Snapshot old = KnownClients.load(currentGame);
         records.addAll(old.paths);
         Map<Path, MigrationItem.DiscoveredSource> verified = new LinkedHashMap<>();
@@ -406,7 +380,7 @@ public final class InstanceDiscovery {
         }
         MigrationProgress.checkCancelled();
         return new Result(new ArrayList<>(combined.values()), unavailableDrives > 0, unavailable, checked,
-            excluded + links + unreadable + unavailableDrives, saveFailed, false,
+            excluded + links + unreadable + unavailableDrives, saveFailed, !old.writable,
             excluded, links, unreadable, unavailableDrives, completed, total);
     }
 
@@ -534,6 +508,95 @@ public final class InstanceDiscovery {
             return new String(out.toByteArray(), StandardCharsets.UTF_8);
         } catch (IOException | SecurityException e) {
             return "";
+        }
+    }
+
+    private enum CandidateKind {
+        NOT_GAME, GAME_ONLY, GTNH_CLIENT
+    }
+
+    /** One identity policy for launcher discovery, disk traversal, and cached paths. */
+    private static CandidateKind classifyClient(Path game, boolean current, Predicate<Path> hasCoreJar,
+                                                Predicate<Path> hasDedicatedForge) {
+        Path modsDir = game.resolve("mods");
+        boolean mods = directory(modsDir);
+        boolean config = directory(game.resolve("config"));
+        if (!mods && !config) return CandidateKind.NOT_GAME;
+
+        // Servers also ship the GTNH core JAR and map data. Dedicated markers win over all client evidence.
+        boolean dedicated = regular(game.resolve("server.properties"))
+            && (regular(game.resolve("eula.txt")) || regular(game.resolve("minecraft_server.1.7.10.jar"))
+                || hasDedicatedForge.test(game));
+        if (dedicated) return CandidateKind.GAME_ONLY;
+
+        boolean options = regular(game.resolve("options.txt"));
+        CandidateKind nonMatch = options && mods ? CandidateKind.GAME_ONLY : CandidateKind.NOT_GAME;
+        if (current) return nonMatch;
+
+        // servers.dat is a client's saved multiplayer list, unlike server.properties. Fresh
+        // launcher exports may have none of these files until first launch, so prove their
+        // client layout via a matching outer instance config and Minecraft/Forge manifest.
+        boolean client = options || regular(game.resolve("servers.dat"))
+            || (config && regular(game.resolve("config/GTNH-ClientTweaks.properties")))
+            || (directory(game.resolve("saves")) && directory(game.resolve("saves/NEI"))
+                && directory(game.resolve("saves/NEI/global"))
+                && (regular(game.resolve("saves/NEI/global/bookmarks.ini"))
+                    || regular(game.resolve("saves/NEI/global/favorites.ini"))));
+        if (!client && !prismStyleClient(game)) return nonMatch;
+
+        boolean gtnh = mods && hasCoreJar.test(modsDir);
+        if (!gtnh && config) {
+            String menu = metadata(game, MAX_METADATA, "config", "CustomMainMenu", "mainmenu.json");
+            gtnh = menu.contains("\"gtnhcredits\"") && menu.contains("\"menu.gtnh.singleplayer\"");
+        }
+        return gtnh ? CandidateKind.GTNH_CLIENT : nonMatch;
+    }
+
+    private static boolean prismStyleClient(Path game) {
+        Path owner = game.getParent();
+        if (!isWrappedGame(game) || owner == null) return false;
+        String config = metadata(owner, MAX_INSTANCE_CONFIG, "instance.cfg");
+        if (config.isEmpty()) return false;
+        String type = null, label = null;
+        for (String line : config.split("\\r?\\n")) {
+            String raw = line.startsWith("\ufeff") ? line.substring(1) : line;
+            int eq = raw.indexOf('=');
+            if (eq < 1) continue;
+            String key = raw.substring(0, eq).trim();
+            if (key.equalsIgnoreCase("InstanceType")) {
+                if (type != null) return false;
+                type = raw.substring(eq + 1).trim();
+            } else if (key.equalsIgnoreCase("name")) {
+                if (label != null) return false;
+                label = raw.substring(eq + 1).trim();
+            }
+        }
+        if (!"OneSix".equals(type) || label == null || label.isEmpty()) return false;
+        String rawPack = metadata(owner, MAX_METADATA, "mmc-pack.json");
+        if (rawPack.isEmpty()) return false;
+        try {
+            Map<String, Object> pack = MiniJson.asObject(MiniJson.parseMetadata(rawPack));
+            List<Object> parts = pack == null ? null : MiniJson.asArray(pack.get("components"));
+            if (parts == null) return false;
+            boolean minecraft = false, forge = false;
+            for (Object part : parts) {
+                MigrationProgress.checkCancelled();
+                Map<String, Object> item = MiniJson.asObject(part);
+                if (item == null) return false;
+                Object uid = item.get("uid"), version = item.get("version");
+                if ("net.minecraft".equals(uid)) {
+                    if (minecraft || !"1.7.10".equals(version)) return false;
+                    minecraft = true;
+                } else if ("net.minecraftforge".equals(uid)) {
+                    if (forge || !(version instanceof String) || !FORGE_1_7_10.matcher((String) version).matches()) {
+                        return false;
+                    }
+                    forge = true;
+                }
+            }
+            return minecraft && forge;
+        } catch (IllegalArgumentException e) {
+            return false;
         }
     }
 
@@ -851,27 +914,9 @@ public final class InstanceDiscovery {
         }
 
         boolean candidate(Path game) {
-            boolean mods = directory(game.resolve("mods"));
-            boolean config = directory(game.resolve("config"));
-            if (!mods && !config) return false;
-            boolean options = regular(game.resolve("options.txt"));
-            // GTNH's core JAR and map/prospecting data are shared by dedicated servers and clients.
-            // servers.dat, unlike server.properties, is the client's saved multiplayer list.
-            boolean client = options || regular(game.resolve("servers.dat"))
-                || (config && regular(game.resolve("config/GTNH-ClientTweaks.properties")))
-                || (directory(game.resolve("saves")) && directory(game.resolve("saves/NEI"))
-                    && directory(game.resolve("saves/NEI/global"))
-                    && (regular(game.resolve("saves/NEI/global/bookmarks.ini"))
-                        || regular(game.resolve("saves/NEI/global/favorites.ini"))));
-            boolean dedicated = regular(game.resolve("server.properties"))
-                && (regular(game.resolve("eula.txt")) || regular(game.resolve("minecraft_server.1.7.10.jar")));
-            if (game.equals(current) || !client || dedicated) return options && mods || dedicated;
-            boolean gtnh = mods && hasCoreJar(game.resolve("mods"));
-            if (!gtnh && config) {
-                String menu = metadata(game, MAX_METADATA, "config", "CustomMainMenu", "mainmenu.json");
-                gtnh = menu.contains("\"gtnhcredits\"") && menu.contains("\"menu.gtnh.singleplayer\"");
-            }
-            if (!gtnh) return options && mods;
+            CandidateKind kind = classifyClient(game, game.equals(current), this::hasCoreJar,
+                dir -> children(dir, p -> DEDICATED_FORGE.matcher(name(p)).matches() && regular(p)));
+            if (kind != CandidateKind.GTNH_CLIENT) return kind == CandidateKind.GAME_ONLY;
             Path real;
             try {
                 real = game.toRealPath();
