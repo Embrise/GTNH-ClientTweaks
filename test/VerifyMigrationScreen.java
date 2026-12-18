@@ -1251,6 +1251,12 @@ public final class VerifyMigrationScreen {
         screen.func_73866_w_();
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
+        String oldClientHint = L10n.tr("gtnhclienttweaks.migration.source.dirHint");
+        int subtitleY = field("panelTop").getInt(screen) + 23;
+        if (!oldClientHint.equals(screen.field_146289_q.lines.get(subtitleY))) {
+            throw new AssertionError("Old client subtitle must be rendered in full at width "
+                + screen.field_146294_l + ": " + screen.field_146289_q.lines.get(subtitleY));
+        }
         GuiButton browse = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 12).findFirst().get();
         GuiButton load = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 10).findFirst().get();
         GuiButton refresh = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 11).findFirst().get();
