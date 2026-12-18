@@ -892,7 +892,7 @@ public final class VerifyMigrationScreen {
         // No worker starts; this injects only one sample into the actual draw and cancel handlers.
         Object job = constructor.newInstance("", null, null);
         ((MigrationItem.ProgressListener) job).onProgress(
-            L10n.tr("gtnhclienttweaks.migration.worker.diskScanLive", "Z:", 271, 2, 1), 1, 3);
+            L10n.tr("gtnhclienttweaks.migration.worker.diskScanLive", "Z:", 3000000001L, 2, 1), 1, 3);
         field("activeJob").set(screen, job);
         field("diskSearch").setBoolean(screen, true);
         field("busy").setBoolean(screen, true);
@@ -917,14 +917,14 @@ public final class VerifyMigrationScreen {
             throw new AssertionError("Live hits must append during the scan without reordering or moving the list");
         }
         live.record(livePending);
-        field("activeDiskDirectories").set(screen, new java.util.concurrent.atomic.AtomicInteger(79009));
+        field("activeDiskDirectories").set(screen, new java.util.concurrent.atomic.AtomicLong(3000079009L));
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
         GuiButton cancel = (GuiButton) field("cancelBusyBtn").get(screen);
         if (cancel == null || !cancel.field_146124_l
             || !cancel.field_146126_j.equals(L10n.tr("gtnhclienttweaks.migration.btn.stopDiskScan"))
             || screen.field_146289_q.lines.values().stream().noneMatch(
-                line -> line.contains("Z:") && line.contains("271") && !line.contains("%"))
+                line -> line.contains("Z:") && line.contains("3000000001") && !line.contains("%"))
             || screen.field_146289_q.lines.values().stream().noneMatch(line -> line.contains("1/3") && !line.contains("%"))) {
             throw new AssertionError("Disk scan should show the current drive and visited count, not a guessed percent");
         }
@@ -952,8 +952,8 @@ public final class VerifyMigrationScreen {
         screen.func_73863_a(0, 0, 0);
         String summary = L10n.tr("gtnhclienttweaks.migration.source.diskScanSummary", 2, 2);
         String reason = L10n.tr("gtnhclienttweaks.migration.source.diskScanStopped");
-        String checked = L10n.tr("gtnhclienttweaks.migration.source.diskScanChecked", "79,009");
-        if (!(textY(screen, summary) < textY(screen, reason) && textY(screen, reason) < textY(screen, checked))) {
+        int checkedY = screen.field_146289_q.lines.entrySet().stream().filter(line -> line.getValue().contains("3,000,079,009")).mapToInt(java.util.Map.Entry::getKey).min().orElse(Integer.MAX_VALUE);
+        if (!(textY(screen, summary) < textY(screen, reason) && checkedY != Integer.MAX_VALUE && textY(screen, reason) < checkedY)) {
             throw new AssertionError("A stopped scan must show results first, then its reason and checked count");
         }
         field("sources").set(screen, new java.util.ArrayList<>(existing));

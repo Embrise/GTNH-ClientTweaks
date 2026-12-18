@@ -53,6 +53,7 @@ public class VerifyMigration {
         testDiskInstanceDiscovery();
         testKnownInstanceDiscovery();
         testUnusableKnownInstances();
+        testFullKnownInstanceCacheKeepsScanResults();
         testQuickAndDiskProgress();
         testLiveDiscoveryAndStoppedSave();
         testEndToEndDirectoryImport();
@@ -724,12 +725,15 @@ public class VerifyMigration {
             Path cached = fixtureClient(first.resolve("node_modules/NotInstalled/.minecraft"));
             Path deepLimit = first.resolve("z");
             for (int i = 0; i < 48; i++) deepLimit = deepLimit.resolve("z");
-            Files.createDirectories(deepLimit);
+            Path farDeeper = fixtureClient(deepLimit.resolve("GTNH"));
+            for (int i = 0; i < 100; i++) fixtureClient(first.resolve("c" + i));
             check(!hasClient(auto.sources, distant), "Normal discovery must not crawl disks");
             InstanceDiscovery.Result full = InstanceDiscovery.scanDisks(
                 current, Arrays.asList(first, second, instances), ignored -> {});
-            check(hasClient(full.sources, distant), "Disk scan missed a deeply nested client");
-            check(full.limited && hasClient(full.sources, other), "A first-root limit must not prevent later roots being scanned");
+            check(hasClient(full.sources, distant) && hasClient(full.sources, farDeeper),
+                "Explicit disk scan must find clients deeper than 48 levels");
+            check(hasClient(full.sources, other) && full.sources.size() == 104,
+                "Explicit disk scan must return more than 96 distinct clients and continue to later disks");
             check(hasClient(full.sources, clientWithServers) && !hasClient(full.sources, dedicated),
                 "Disk scan must preserve clients with server lists but reject dedicated servers");
             check(!hasClient(full.sources, protectedPath) && !hasClient(full.sources, cached),
@@ -790,7 +794,7 @@ public class VerifyMigration {
                 "Disk results borrow one hop within selected roots only");
             InstanceDiscovery.Result partial = InstanceDiscovery.scanDisks(
                 current, Arrays.asList(first, tmp.resolve("Unavailable")), ignored -> {});
-            check(partial.limited && !partial.folderUnavailable && partial.skipped > 0 && hasClient(partial.sources, direct),
+            check(partial.unavailableDisks == 1 && !partial.folderUnavailable && partial.skipped > 0 && hasClient(partial.sources, direct),
                 "An inaccessible selected root must be reported as a partial scan, without losing the accessible results");
             InstanceDiscovery.Result recalled = InstanceDiscovery.recall(current);
             check(hasClient(recalled.sources, direct) && hasClient(recalled.sources, loan)
@@ -849,6 +853,28 @@ public class VerifyMigration {
     }
 
 
+    private static void testFullKnownInstanceCacheKeepsScanResults() throws Exception {
+        Path tmp = Files.createTempDirectory("gtclient-cache-full");
+        try {
+            Path current = fixtureClient(tmp.resolve("Current/.minecraft"));
+            Path disk = tmp.resolve("Selected");
+            Path discovered = fixtureClient(disk.resolve("Old/.minecraft"));
+            Path unselected = tmp.resolve("Unselected");
+            Path[] entries = new Path[4096];
+            for (int i = 0; i < entries.length; i++) entries[i] = unselected.resolve("c" + i);
+            putKnownInstances(current, entries);
+            Path cache = current.resolve("clienttweaks/known-instances.json");
+            byte[] original = Files.readAllBytes(cache);
+            InstanceDiscovery.Result result = InstanceDiscovery.scanDisks(
+                current, Collections.singletonList(disk), ignored -> {});
+            check(hasClient(result.sources, discovered) && result.saveFailed
+                && Arrays.equals(original, Files.readAllBytes(cache)),
+                "A full cache must report a save failure without dropping results or overwriting saved paths");
+        } finally {
+            deleteTree(tmp);
+        }
+    }
+
     private static void testQuickAndDiskProgress() throws Exception {
         Path tmp = Files.createTempDirectory("gtclient-quick-progress");
         try {
@@ -876,24 +902,21 @@ public class VerifyMigration {
             Path firstClient = fixtureClient(firstDisk.resolve("Old/.minecraft"));
             Path secondClient = fixtureClient(secondDisk.resolve("Older/.minecraft"));
             Path excluded = fixtureClient(firstDisk.resolve("node_modules/NotInstalled/.minecraft"));
-            Path depthLimit = firstDisk.resolve("z");
-            for (int i = 0; i < 48; i++) depthLimit = depthLimit.resolve("z");
-            Files.createDirectories(depthLimit);
             java.util.List<InstanceDiscovery.DiskProgress> events = new java.util.ArrayList<>();
             InstanceDiscovery.Result result = InstanceDiscovery.scanSelectedDisks(
                 current, Arrays.asList(firstDisk, missingDisk, secondDisk), events::add);
             check(hasClient(result.sources, firstClient) && hasClient(result.sources, secondClient)
-                && !hasClient(result.sources, excluded), "Limits must not stop later disks or enter excluded subtrees");
-            check(result.totalDisks == 3 && result.completedDisks == 1 && result.unavailableDisks == 1,
-                "A depth-capped or unavailable disk must not count as a completed traversal");
+                && !hasClient(result.sources, excluded), "Unreadable roots must not stop later disks or enter excluded subtrees");
+            check(result.totalDisks == 3 && result.completedDisks == 2 && result.unavailableDisks == 1,
+                "An unavailable disk must not count as a completed traversal");
             check(result.skipped == result.excluded + result.links + result.unreadable + result.unavailableDisks,
-                "Unvisited subtrees after a limit do not count as skipped entries");
-            check(result.depthLimited && !result.budgetLimited && result.excluded > 0,
-                "Summary must distinguish depth and excluded folders from budget exhaustion");
+                "Summary must count exclusions, links, unreadable paths and unavailable drives consistently");
+            check(result.excluded > 0,
+                "Summary must report excluded folders");
             check(events.stream().anyMatch(p -> p.phase == InstanceDiscovery.ScanPhase.WALK
                     && p.currentDisk != null && p.totalDisks == 3)
                 && events.stream().anyMatch(p -> p.phase == InstanceDiscovery.ScanPhase.SAVE
-                    && p.checkedDirectories > 0 && p.found >= 2 && p.processedDisks == 3 && p.completedDisks == 1),
+                    && p.checkedDirectories > 0 && p.found >= 2 && p.processedDisks == 3 && p.completedDisks == 2),
                 "Progress must report a current disk while walking, and meaningful totals by save");
         } finally {
             deleteTree(tmp);

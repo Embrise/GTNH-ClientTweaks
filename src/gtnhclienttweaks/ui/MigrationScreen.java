@@ -37,7 +37,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private boolean diskSearchHasResults;
     private final List<String> diskReportNotes = new ArrayList<>();
     private List<String> diskFooterLines = Collections.emptyList();
-    private java.util.concurrent.atomic.AtomicInteger activeDiskDirectories;
+    private java.util.concurrent.atomic.AtomicLong activeDiskDirectories;
     private List<Path> diskOptions = Collections.emptyList();
     private final Set<Path> selectedDisks = new LinkedHashSet<>();
     private int diskSourceOffset;
@@ -1413,7 +1413,7 @@ public final class MigrationScreen extends SingleClickScreen {
         if (!busy || !busyCancellable) return;
         InstanceDiscovery.LiveScan live = activeDiskScan;
         List<MigrationItem.DiscoveredSource> accepted = live == null ? null : live.sealAndSnapshot();
-        int checked = activeDiskDirectories == null ? 0 : activeDiskDirectories.get();
+        long checked = activeDiskDirectories == null ? 0L : activeDiskDirectories.get();
         activeJob.cancel();
         clearBusyState();
         if (live != null) {
@@ -2422,7 +2422,7 @@ public final class MigrationScreen extends SingleClickScreen {
         activeDiskScan = live;
         diskSearch = true;
         resetDiskReport();
-        java.util.concurrent.atomic.AtomicInteger lastChecked = new java.util.concurrent.atomic.AtomicInteger();
+        java.util.concurrent.atomic.AtomicLong lastChecked = new java.util.concurrent.atomic.AtomicLong();
         activeDiskDirectories = lastChecked;
         worker(status, status, true, false, listener -> {
             InstanceDiscovery.Result result = InstanceDiscovery.scanSelectedDisks(game, selected, progress -> {
@@ -2458,8 +2458,6 @@ public final class MigrationScreen extends SingleClickScreen {
                     : result.saveFailed ? L10n.tr(key + "cacheSaveFailed") : "";
                 setDiskReport(counts, result.checkedDirectories);
                 if (result.unavailableDisks > 0) diskReportNotes.add(L10n.tr(key + "diskScanMissing", result.unavailableDisks));
-                if (result.depthLimited) diskReportNotes.add(L10n.tr(key + "diskScanDepth"));
-                if (result.budgetLimited) diskReportNotes.add(L10n.tr(key + "diskScanBudget"));
                 if (result.excluded > 0 || result.links > 0 || result.unreadable > 0) {
                     diskReportNotes.add(L10n.tr(key + "diskScanSkips", result.excluded, result.links, result.unreadable));
                 }
@@ -2475,7 +2473,7 @@ public final class MigrationScreen extends SingleClickScreen {
         diskFooterLines = Collections.emptyList();
     }
 
-    private void setDiskReport(InstanceDiscovery.LiveScan.Counts counts, int checked) {
+    private void setDiskReport(InstanceDiscovery.LiveScan.Counts counts, long checked) {
         resetDiskReport();
         String key = "gtnhclienttweaks.migration.source.";
         diskSearchHasResults = counts.confirmed > 0;
