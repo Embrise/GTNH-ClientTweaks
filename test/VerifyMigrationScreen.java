@@ -899,7 +899,15 @@ public final class VerifyMigrationScreen {
         field("busyCancellable").setBoolean(screen, true);
         field("busyImmediate").setBoolean(screen, true);
         screen.func_73866_w_();
-        java.util.List<?> existing = new java.util.ArrayList<>((List<?>) field("sources").get(screen));
+        @SuppressWarnings("unchecked")
+        List<MigrationItem.DiscoveredSource> sourceList = (List<MigrationItem.DiscoveredSource>) field("sources").get(screen);
+        List<MigrationItem.DiscoveredSource> originalSources = new java.util.ArrayList<>(sourceList);
+        for (int i = 0; i < 18; i++) {
+            sourceList.add(new MigrationItem.DiscoveredSource(Paths.get("test-scroll-" + i).toAbsolutePath(),
+                false, "Scroll Fixture " + i, "/fixture/client-" + i));
+        }
+        screen.func_73866_w_();
+        java.util.List<?> existing = new java.util.ArrayList<>(sourceList);
         int offset = field("offset").getInt(screen);
         gtnhclienttweaks.migration.InstanceDiscovery.LiveScan live =
             new gtnhclienttweaks.migration.InstanceDiscovery.LiveScan(java.util.Collections.emptyList());
@@ -916,6 +924,27 @@ public final class VerifyMigrationScreen {
                 || showing.get(existing.size()) != liveFirst || field("offset").getInt(screen) != offset) {
             throw new AssertionError("Live hits must append during the scan without reordering or moving the list");
         }
+        int listX = field("left").getInt(screen) + 5;
+        int listY = field("listY").getInt(screen) + 8;
+        hoverDiskRow(screen, listX, listY, offset);
+        Mouse.event = Mouse.accumulated = -120;
+        try {
+            screen.func_146269_k();
+        } finally {
+            Mouse.event = Mouse.accumulated = 0;
+        }
+        if (field("offset").getInt(screen) != offset + 1) {
+            throw new AssertionError("Wheel should browse the source list while a disk scan is running");
+        }
+        hoverDiskRow(screen, listX, listY, offset + 1);
+        click(screen, 0, false);
+        screen.func_73869_a('\r', 28);
+        if (field("activeJob").get(screen) != job || !field("busy").getBoolean(screen)
+            || !"SOURCE".equals(field("page").get(screen).toString())) {
+            throw new AssertionError("Hover is inspection only while scanning; click and Enter must not open a source");
+        }
+        offset = field("offset").getInt(screen);
+
         live.record(livePending);
         field("activeDiskDirectories").set(screen, new java.util.concurrent.atomic.AtomicLong(3000079009L));
         screen.field_146289_q.lines.clear();
@@ -956,8 +985,36 @@ public final class VerifyMigrationScreen {
         if (!(textY(screen, summary) < textY(screen, reason) && checkedY != Integer.MAX_VALUE && textY(screen, reason) < checkedY)) {
             throw new AssertionError("A stopped scan must show results first, then its reason and checked count");
         }
-        field("sources").set(screen, new java.util.ArrayList<>(existing));
+        Object firstVisible = ((List<?>) field("rows").get(screen)).get(offset);
+        Field rowClick = firstVisible.getClass().getDeclaredField("click");
+        rowClick.setAccessible(true);
+        java.util.concurrent.atomic.AtomicBoolean activated = new java.util.concurrent.atomic.AtomicBoolean();
+        rowClick.set(firstVisible, (Runnable) () -> activated.set(true));
+        click(screen, 0, false);
+        if (!activated.get()) throw new AssertionError("Old client rows must be actionable after stopping");
+
+        field("sources").set(screen, originalSources);
         screen.func_73866_w_();
+    }
+
+    private static void hoverDiskRow(MigrationScreen screen, int x, int y, int index) throws Exception {
+        Object row = ((List<?>) field("rows").get(screen)).get(index);
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(x, y, 0);
+        if (field("inspectedRow").get(screen) != row) {
+            throw new AssertionError("Hover should select the inspected row while scanning");
+        }
+        if (field("useSidePanel").getBoolean(screen)) return;
+        if (field("hovered").get(screen) != row) {
+            throw new AssertionError("Narrow layout must allow a source tooltip while scanning");
+        }
+        int withoutTooltip = screen.field_146289_q.drawn.size();
+        field("hoverStart").setLong(screen, System.nanoTime() - 1_000_000_000L);
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(x, y, 0);
+        if (screen.field_146289_q.drawn.size() <= withoutTooltip) {
+            throw new AssertionError("Delayed narrow source tooltip must render while scanning");
+        }
     }
 
     private static void checkDiskExternalClose(MigrationScreen screen) throws Exception {

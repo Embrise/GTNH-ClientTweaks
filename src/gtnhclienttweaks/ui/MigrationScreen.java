@@ -1576,6 +1576,8 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private void scan(Path path, String targetLabel) {
+        // Previewing a row while the live disk search runs must never replace its job.
+        if (busy || screenClosed) return;
         Path game = gameDir();
         String uuid = playerUuid();
         final Task scanTask = task;
@@ -1867,8 +1869,10 @@ public final class MigrationScreen extends SingleClickScreen {
         }
     }
 
+    private boolean canBrowseRows() { return !busy || diskSearch; }
+
     private void wheel(int delta) {
-        if ((!busy || diskSearch) && delta != 0 && rows.size() > capacity) scroll(offset - Integer.signum(delta));
+        if (canBrowseRows() && delta != 0 && rows.size() > capacity) scroll(offset - Integer.signum(delta));
     }
 
     private void scroll(int position) {
@@ -1904,15 +1908,16 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     protected void func_73864_a(int x, int y, int button) {
-        if (busy) {
-            if (busyCancellable) super.func_73864_a(x, y, button);
-            return;
-        }
-        if (button == 0 && rows.size() > capacity && track() > 8
+        // Scrollbar, wheel and hover are read-only even while the source list is growing.
+        if (canBrowseRows() && button == 0 && rows.size() > capacity && track() > 8
                 && x >= right + 2 && x <= right + 12
                 && y >= listY && y < listY + track()) {
             dragging = true;
             drag(y);
+            return;
+        }
+        if (busy) {
+            if (busyCancellable) super.func_73864_a(x, y, button); // onButton allows only the existing Stop/Cancel control.
             return;
         }
         if (field != null) field.func_146192_a(x, y, button);
@@ -1944,7 +1949,8 @@ public final class MigrationScreen extends SingleClickScreen {
 
     protected void func_73869_a(char key, int code) {
         if (busy) {
-            if (code == 1 && busyCancellable) cancelBusy();
+            if (code == 1 && busyCancellable) cancelBusy(); // Existing keyboard equivalent of Stop.
+            else if (diskSearch) scrollKey(code);
             return;
         }
         if (code == 1) { back(); return; }
@@ -1978,12 +1984,15 @@ public final class MigrationScreen extends SingleClickScreen {
             }
             return;
         }
-        if (rows.size() > capacity) {
-            if (code == 200) scroll(offset - 1);
-            else if (code == 208) scroll(offset + 1);
-            else if (code == 201) scroll(offset - capacity);
-            else if (code == 209) scroll(offset + capacity);
-        }
+        scrollKey(code);
+    }
+
+    private void scrollKey(int code) {
+        if (rows.size() <= capacity) return;
+        if (code == 200) scroll(offset - 1);
+        else if (code == 208) scroll(offset + 1);
+        else if (code == 201) scroll(offset - capacity);
+        else if (code == 209) scroll(offset + capacity);
     }
 
     private String validateExportDestinationName(String rawName, Path parentDir, boolean allowOverwrite) {
@@ -2150,7 +2159,7 @@ public final class MigrationScreen extends SingleClickScreen {
             int y = listY + i * rowH;
             int startX = rowLeft(row);
             int cardBottom = row.framed ? y + rowH - 5 : y + rowH - 2;
-            if (!busy && mx >= startX && mx < end && my >= y && my < cardBottom) {
+            if (canBrowseRows() && mx >= startX && mx < end && my >= y && my < cardBottom) {
                 hoveredRow = row;
                 break;
             }
@@ -2186,12 +2195,13 @@ public final class MigrationScreen extends SingleClickScreen {
             boolean isInspected = useSidePanel && row == inspectedRow;
             boolean isActive = useSidePanel ? (isInspected || (hover && row.detailCard == null)) : hover;
             boolean warnFrame = row.framed && row.frameBorder == 0xffb8862b;
+            boolean bluePreview = useSidePanel || diskSearch;
             if (row.framed) {
                 int borderColor = isActive
-                    ? (warnFrame ? 0xffe0a840 : useSidePanel ? 0xff6fa8c8 : 0xff909090)
+                    ? (warnFrame ? 0xffe0a840 : bluePreview ? 0xff6fa8c8 : 0xff909090)
                     : row.frameBorder;
                 int fillColor = isActive
-                    ? (useSidePanel ? 0xcc1a2530 : 0xcc222222)
+                    ? (bluePreview ? 0xcc1a2530 : 0xcc222222)
                     : 0x84000000;
                 drawCardFrame(startX, y, end, cardBottom, borderColor, fillColor);
             } else {
@@ -2276,7 +2286,7 @@ public final class MigrationScreen extends SingleClickScreen {
             int sh = track();
             int th = thumb();
             int tyBar = listY + offset * (sh - th) / (rows.size() - capacity);
-            boolean barHover = !busy && mx >= right + 2 && mx <= right + 12
+            boolean barHover = canBrowseRows() && mx >= right + 2 && mx <= right + 12
                 && my >= listY && my < listY + sh;
             func_73734_a(sx, listY, sx + 6, listY + sh, 0x66000000);
             int thumbColor = dragging ? 0xffffffff : barHover ? 0xffd8d8d8 : 0xff9a9a9a;
@@ -2334,7 +2344,7 @@ public final class MigrationScreen extends SingleClickScreen {
             }
         }
         super.func_73863_a(mx, my, dt);
-        if (!useSidePanel && !busy) {
+        if (!useSidePanel && canBrowseRows()) {
             renderNarrowTooltip(hoveredRow, mx, my);
         }
     }
