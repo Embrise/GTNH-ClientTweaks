@@ -53,6 +53,7 @@ public class VerifyMigration {
         testDiskInstanceDiscovery();
         testKnownInstanceDiscovery();
         testUnusableKnownInstances();
+        testQuickAndDiskProgress();
         testEndToEndDirectoryImport();
         testEndToEndSelectiveZipExportAndImport();
         testZipSlipRejected();
@@ -841,6 +842,58 @@ public class VerifyMigration {
                     && found.saveFailed && Arrays.equals(before, Files.readAllBytes(current.resolve(cache))),
                     "An invalid cache must remain intact without hiding valid scan results or yielding invalid loans");
             }
+        } finally {
+            deleteTree(tmp);
+        }
+    }
+
+
+    private static void testQuickAndDiskProgress() throws Exception {
+        Path tmp = Files.createTempDirectory("gtclient-quick-progress");
+        try {
+            Path instances = tmp.resolve("PrismLauncher/instances");
+            Path current = fixtureClient(instances.resolve("New/.minecraft"));
+            Path sibling = fixtureClient(instances.resolve("Old/.minecraft"));
+            Path remembered = fixtureClient(tmp.resolve("Archive/deep/other/Remembered/.minecraft"));
+            Path offline = tmp.resolve("OfflineDisk/Previous/.minecraft");
+            putKnownInstances(current, remembered, offline);
+            Path knownFile = current.resolve("clienttweaks/known-instances.json");
+            InstanceDiscovery.Result quick = InstanceDiscovery.quick(current);
+            check(hasClient(quick.sources, sibling) && hasClient(quick.sources, remembered),
+                "Quick scan merges nearby clients and verified remembered paths");
+            Path newlyAdded = fixtureClient(instances.resolve("Another/.minecraft"));
+            InstanceDiscovery.Result next = InstanceDiscovery.quick(current);
+            check(hasClient(next.sources, newlyAdded) && hasClient(next.sources, remembered),
+                "A new quick scan must discover changes without losing remembered clients");
+            check(new String(Files.readAllBytes(knownFile), StandardCharsets.UTF_8)
+                    .contains(MiniJson.toJson(offline.toAbsolutePath().toString(), false)),
+                "Quick scan must retain unknown paths from offline locations");
+
+            Path firstDisk = tmp.resolve("Disk-One");
+            Path secondDisk = tmp.resolve("Disk-Two");
+            Path missingDisk = tmp.resolve("Missing-Disk");
+            Path firstClient = fixtureClient(firstDisk.resolve("Old/.minecraft"));
+            Path secondClient = fixtureClient(secondDisk.resolve("Older/.minecraft"));
+            Path excluded = fixtureClient(firstDisk.resolve("node_modules/NotInstalled/.minecraft"));
+            Path depthLimit = firstDisk.resolve("z");
+            for (int i = 0; i < 48; i++) depthLimit = depthLimit.resolve("z");
+            Files.createDirectories(depthLimit);
+            java.util.List<InstanceDiscovery.DiskProgress> events = new java.util.ArrayList<>();
+            InstanceDiscovery.Result result = InstanceDiscovery.scanSelectedDisks(
+                current, Arrays.asList(firstDisk, missingDisk, secondDisk), events::add);
+            check(hasClient(result.sources, firstClient) && hasClient(result.sources, secondClient)
+                && !hasClient(result.sources, excluded), "Limits must not stop later disks or enter excluded subtrees");
+            check(result.totalDisks == 3 && result.completedDisks == 1 && result.unavailableDisks == 1,
+                "A depth-capped or unavailable disk must not count as a completed traversal");
+            check(result.skipped == result.excluded + result.links + result.unreadable + result.unavailableDisks,
+                "Unvisited subtrees after a limit do not count as skipped entries");
+            check(result.depthLimited && !result.budgetLimited && result.excluded > 0,
+                "Summary must distinguish depth and excluded folders from budget exhaustion");
+            check(events.stream().anyMatch(p -> p.phase == InstanceDiscovery.ScanPhase.WALK
+                    && p.currentDisk != null && p.totalDisks == 3)
+                && events.stream().anyMatch(p -> p.phase == InstanceDiscovery.ScanPhase.SAVE
+                    && p.checkedDirectories > 0 && p.found >= 2 && p.processedDisks == 3 && p.completedDisks == 1),
+                "Progress must report a current disk while walking, and meaningful totals by save");
         } finally {
             deleteTree(tmp);
         }

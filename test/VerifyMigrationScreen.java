@@ -883,6 +883,39 @@ public final class VerifyMigrationScreen {
         }
     }
 
+    private static void checkDiskBusyStatus(MigrationScreen screen) throws Exception {
+        Class<?> jobType = Class.forName("gtnhclienttweaks.ui.MigrationJob");
+        Class<?> workType = Class.forName("gtnhclienttweaks.ui.MigrationJob$Work");
+        java.lang.reflect.Constructor<?> constructor = jobType.getDeclaredConstructor(
+            String.class, workType, java.util.function.Consumer.class);
+        constructor.setAccessible(true);
+        // No worker starts; this injects only one sample into the actual draw and cancel handlers.
+        Object job = constructor.newInstance("", null, null);
+        ((MigrationItem.ProgressListener) job).onProgress(
+            L10n.tr("gtnhclienttweaks.migration.worker.diskScanLive", "Z:", 271, 2), 1, 3);
+        field("activeJob").set(screen, job);
+        field("diskSearch").setBoolean(screen, true);
+        field("busy").setBoolean(screen, true);
+        field("busyCancellable").setBoolean(screen, true);
+        field("busyImmediate").setBoolean(screen, true);
+        screen.func_73866_w_();
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(0, 0, 0);
+        GuiButton cancel = (GuiButton) field("cancelBusyBtn").get(screen);
+        if (cancel == null || !cancel.field_146124_l
+            || screen.field_146289_q.lines.values().stream().noneMatch(
+                line -> line.contains("Z:") && line.contains("271") && !line.contains("%"))
+            || screen.field_146289_q.lines.values().stream().noneMatch(line -> line.contains("1/3") && !line.contains("%"))) {
+            throw new AssertionError("Disk scan should show the current drive and visited count, not a guessed percent");
+        }
+        screen.func_73864_a(cancel.field_146128_h + 4, cancel.field_146129_i + 4, 0);
+        if (field("busy").getBoolean(screen) || field("activeJob").get(screen) != null
+            || !"SOURCE".equals(field("page").get(screen).toString())) {
+            throw new AssertionError("Cancel must detach the disk scan and keep the source page usable");
+        }
+    }
+
+
     private static void checkSourceBusy(MigrationScreen screen, int index, boolean escape) throws Exception {
         // A scan can finish on the worker, but only the next UI tick can consume its result.
         // This lets us test cancellation deterministically without sleeping or using real game data.
@@ -1097,6 +1130,7 @@ public final class VerifyMigrationScreen {
             checkSourceBusy(screen, 2, true);
         }
         checkDiskPicker(screen);
+        checkDiskBusyStatus(screen);
 
         for (Object t : field("task").getType().getEnumConstants()) {
             if ("ZIP".equals(t.toString())) field("task").set(screen, t);
