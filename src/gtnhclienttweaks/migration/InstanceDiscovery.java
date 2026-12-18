@@ -10,6 +10,7 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
+import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -30,8 +31,8 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.Function;
 import java.util.function.LongConsumer;
-import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /** Discover or recheck local clients without opening worlds; only explicit scans save verified paths. */
@@ -63,6 +64,9 @@ public final class InstanceDiscovery {
             .thenComparing(s -> s.path.toString());
     private static final int MAX_METADATA = 512 * 1024;
     private static final int MAX_INSTANCE_CONFIG = 128 * 1024;
+    private static final int NAMED_ARCHIVES = 8;
+    private static final int RENAMED_ARCHIVES = 24;
+    private static final int RENAMED_ENTRIES = 512;
     private static final Pattern FORGE_1_7_10 = Pattern.compile("10\\.13\\.4\\.[0-9]+");
     private static final Pattern DEDICATED_FORGE = Pattern.compile("(?i)forge-1\\.7\\.10-10\\.13\\.4\\.[0-9]+-1\\.7\\.10-universal\\.jar");
 
@@ -287,6 +291,7 @@ public final class InstanceDiscovery {
         Map<Path, MigrationItem.DiscoveredSource> confirmedKnown = new LinkedHashMap<>();
         Map<Path, MigrationItem.DiscoveredSource> walkedDonors = new LinkedHashMap<>();
         Set<Path> invalid = new HashSet<>();
+        Set<Path> missing = new HashSet<>();
         Set<Path> attempted = new HashSet<>();
         long checked = 0, excluded = 0, links = 0, unreadable = 0;
         int unavailableDrives = total - walkable.size(), processed = unavailableDrives, completed = 0;
@@ -300,7 +305,7 @@ public final class InstanceDiscovery {
             checked++;
             PathState state = pathState(path);
             if (state == PathState.MISSING) {
-                invalid.add(path);
+                missing.add(path);
             } else if (state == PathState.PRESENT) {
                 MigrationItem.DiscoveredSource client = verifyPresent(game, path, true);
                 if (client != null && within(client.path, walkable)) {
@@ -370,10 +375,12 @@ public final class InstanceDiscovery {
         MigrationProgress.checkCancelled();
 
         boolean saveFailed = false;
-        if (!unavailable && (!combined.isEmpty() || !invalid.isEmpty())) {
+        if (!unavailable && (!combined.isEmpty() || !invalid.isEmpty() || !missing.isEmpty())) {
             report(progress, ScanPhase.SAVE, null, processed, completed, total, checked, combined.size());
             // Re-read before saving to merge with any other newly saved records. No unselected or
-            // temporarily inaccessible record is removed.
+            // temporarily inaccessible record is removed. Recheck missing paths here in case
+            // a previously disconnected or moved directory became available during the walk.
+            for (Path path : missing) if (pathState(path) == PathState.MISSING) invalid.add(path);
             MigrationProgress.checkCancelled();
             try { KnownClients.merge(game, combined.keySet(), invalid); }
             catch (IOException | SecurityException e) { saveFailed = true; }
@@ -489,73 +496,127 @@ public final class InstanceDiscovery {
 
     /** Small launcher/pack metadata only. Refuse linked directories/files and growing oversized files. */
     static String metadata(Path root, int maxBytes, String... parts) {
-        Path path = root;
-        for (int n = 0; n < parts.length - 1; n++) {
-            path = path.resolve(parts[n]);
-            if (!directory(path)) return "";
-        }
-        path = path.resolve(parts[parts.length - 1]);
-        BasicFileAttributes a = attributes(path);
-        if (a == null || !a.isRegularFile() || a.size() > maxBytes) return "";
-        try (InputStream in = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS);
-             ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-            byte[] buf = new byte[4096];
-            for (int n; (n = in.read(buf)) != -1;) {
-                MigrationProgress.checkCancelled();
-                if (n > maxBytes - out.size()) return "";
-                out.write(buf, 0, n);
+        return new MarkerReads().text(root, maxBytes, parts);
+    }
+
+    /** The absence of a marker and the inability to look for it are not the same result. */
+    private static final class MarkerReads {
+        boolean incomplete;
+
+        BasicFileAttributes get(Path path) {
+            try {
+                BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                if (!attrs.isSymbolicLink() && !attrs.isOther()) return attrs;
+            } catch (NoSuchFileException | NotDirectoryException missing) {
+                return null;
+            } catch (IOException | SecurityException cannotRead) {
+                // Unreadable is distinct from a marker that is absent.
             }
-            return new String(out.toByteArray(), StandardCharsets.UTF_8);
-        } catch (IOException | SecurityException e) {
-            return "";
+            incomplete = true;
+            return null;
+        }
+
+        boolean directory(Path path) {
+            BasicFileAttributes attrs = get(path);
+            return attrs != null && attrs.isDirectory();
+        }
+
+        boolean regular(Path path) {
+            BasicFileAttributes attrs = get(path);
+            return attrs != null && attrs.isRegularFile();
+        }
+
+        String text(Path root, int maxBytes, String... parts) {
+            Path path = root;
+            for (int i = 0; i < parts.length - 1; i++) {
+                path = path.resolve(parts[i]);
+                if (!directory(path)) return "";
+            }
+            path = path.resolve(parts[parts.length - 1]);
+            BasicFileAttributes a = get(path);
+            if (a == null || !a.isRegularFile()) return "";
+            if (a.size() > maxBytes) { incomplete = true; return ""; }
+            try (InputStream in = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS);
+                 ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                byte[] buf = new byte[4096];
+                for (int n; (n = in.read(buf)) != -1;) {
+                    MigrationProgress.checkCancelled();
+                    if (n > maxBytes - out.size()) { incomplete = true; return ""; }
+                    out.write(buf, 0, n);
+                }
+                return new String(out.toByteArray(), StandardCharsets.UTF_8);
+            } catch (IOException | SecurityException cannotRead) {
+                incomplete = true;
+                return "";
+            }
         }
     }
 
-    private enum CandidateKind {
-        NOT_GAME, GAME_ONLY, GTNH_CLIENT
+    private enum ClientVerdict { INSUFFICIENT, UNVERIFIED, DEDICATED_SERVER, CONFIRMED_CLIENT }
+
+    private static final class ClientProbe {
+        final ClientVerdict verdict;
+        final boolean restrictGameContents;
+
+        ClientProbe(ClientVerdict verdict, boolean restrictGameContents) {
+            this.verdict = verdict;
+            this.restrictGameContents = restrictGameContents;
+        }
     }
 
     /** One identity policy for launcher discovery, disk traversal, and cached paths. */
-    private static CandidateKind classifyClient(Path game, boolean current, Predicate<Path> hasCoreJar,
-                                                Predicate<Path> hasDedicatedForge) {
+    private static ClientProbe classifyClient(Path game, boolean current,
+                                               Function<Path, GtnhCoreIdentity.State> coreIdentity,
+                                               Function<Path, GtnhCoreIdentity.State> dedicatedForge) {
+        MarkerReads layout = new MarkerReads();
         Path modsDir = game.resolve("mods");
-        boolean mods = directory(modsDir);
-        boolean config = directory(game.resolve("config"));
-        if (!mods && !config) return CandidateKind.NOT_GAME;
+        boolean mods = layout.directory(modsDir);
+        boolean config = layout.directory(game.resolve("config"));
+        if (!mods && !config) return new ClientProbe(
+            layout.incomplete ? ClientVerdict.UNVERIFIED : ClientVerdict.INSUFFICIENT, false);
 
-        // Servers also ship the GTNH core JAR and map data. Dedicated markers win over all client evidence.
-        boolean dedicated = regular(game.resolve("server.properties"))
-            && (regular(game.resolve("eula.txt")) || regular(game.resolve("minecraft_server.1.7.10.jar"))
-                || hasDedicatedForge.test(game));
-        if (dedicated) return CandidateKind.GAME_ONLY;
-
-        boolean options = regular(game.resolve("options.txt"));
-        CandidateKind nonMatch = options && mods ? CandidateKind.GAME_ONLY : CandidateKind.NOT_GAME;
-        if (current) return nonMatch;
-
-        // servers.dat is a client's saved multiplayer list, unlike server.properties. Fresh
-        // launcher exports may have none of these files until first launch, so prove their
-        // client layout via a matching outer instance config and Minecraft/Forge manifest.
-        boolean client = options || regular(game.resolve("servers.dat"))
-            || (config && regular(game.resolve("config/GTNH-ClientTweaks.properties")))
-            || (directory(game.resolve("saves")) && directory(game.resolve("saves/NEI"))
-                && directory(game.resolve("saves/NEI/global"))
-                && (regular(game.resolve("saves/NEI/global/bookmarks.ini"))
-                    || regular(game.resolve("saves/NEI/global/favorites.ini"))));
-        if (!client && !prismStyleClient(game)) return nonMatch;
-
-        boolean gtnh = mods && hasCoreJar.test(modsDir);
-        if (!gtnh && config) {
-            String menu = metadata(game, MAX_METADATA, "config", "CustomMainMenu", "mainmenu.json");
-            gtnh = menu.contains("\"gtnhcredits\"") && menu.contains("\"menu.gtnh.singleplayer\"");
+        // Servers ship the very same GTNH core. A positive dedicated role always wins.
+        MarkerReads server = new MarkerReads();
+        boolean serverProperties = server.regular(game.resolve("server.properties"));
+        if (serverProperties && (server.regular(game.resolve("eula.txt"))
+                || server.regular(game.resolve("minecraft_server.1.7.10.jar")))) {
+            return new ClientProbe(ClientVerdict.DEDICATED_SERVER, true);
         }
-        return gtnh ? CandidateKind.GTNH_CLIENT : nonMatch;
+        if (serverProperties) {
+            GtnhCoreIdentity.State serverArchive = dedicatedForge.apply(game);
+            if (serverArchive == GtnhCoreIdentity.State.MATCH) return new ClientProbe(ClientVerdict.DEDICATED_SERVER, true);
+            if (serverArchive == GtnhCoreIdentity.State.UNVERIFIED) server.incomplete = true;
+        }
+
+        // Only strong layout evidence, not an identity failure, controls subtree pruning.
+        // Flat/unknown folders may be containers for other instances and are traversed normally.
+        MarkerReads client = new MarkerReads();
+        boolean options = client.regular(game.resolve("options.txt"));
+        boolean wrapped = isWrappedGame(game);
+        if (current) return new ClientProbe(ClientVerdict.INSUFFICIENT, wrapped && options);
+        boolean clientEvidence = options || client.regular(game.resolve("servers.dat"))
+            || (config && client.regular(game.resolve("config/GTNH-ClientTweaks.properties")))
+            || (client.directory(game.resolve("saves")) && client.directory(game.resolve("saves/NEI"))
+                && client.directory(game.resolve("saves/NEI/global"))
+                && (client.regular(game.resolve("saves/NEI/global/bookmarks.ini"))
+                    || client.regular(game.resolve("saves/NEI/global/favorites.ini"))))
+            || (wrapped && prismStyleClient(game.getParent(), client));
+        boolean restrict = wrapped && clientEvidence;
+        if (server.incomplete || (!clientEvidence && (client.incomplete || layout.incomplete))) {
+            return new ClientProbe(ClientVerdict.UNVERIFIED, restrict);
+        }
+        if (!clientEvidence) return new ClientProbe(ClientVerdict.INSUFFICIENT, false);
+        if (!mods) return new ClientProbe(layout.incomplete ? ClientVerdict.UNVERIFIED : ClientVerdict.INSUFFICIENT, restrict);
+
+        GtnhCoreIdentity.State archive = coreIdentity.apply(modsDir);
+        ClientVerdict verdict = archive == GtnhCoreIdentity.State.MATCH ? ClientVerdict.CONFIRMED_CLIENT
+            : archive == GtnhCoreIdentity.State.UNVERIFIED ? ClientVerdict.UNVERIFIED : ClientVerdict.INSUFFICIENT;
+        return new ClientProbe(verdict, restrict);
     }
 
-    private static boolean prismStyleClient(Path game) {
-        Path owner = game.getParent();
-        if (!isWrappedGame(game) || owner == null) return false;
-        String config = metadata(owner, MAX_INSTANCE_CONFIG, "instance.cfg");
+    private static boolean prismStyleClient(Path owner, MarkerReads reads) {
+        if (owner == null) return false;
+        String config = reads.text(owner, MAX_INSTANCE_CONFIG, "instance.cfg");
         if (config.isEmpty()) return false;
         String type = null, label = null;
         for (String line : config.split("\\r?\\n")) {
@@ -572,7 +633,7 @@ public final class InstanceDiscovery {
             }
         }
         if (!"OneSix".equals(type) || label == null || label.isEmpty()) return false;
-        String rawPack = metadata(owner, MAX_METADATA, "mmc-pack.json");
+        String rawPack = reads.text(owner, MAX_METADATA, "mmc-pack.json");
         if (rawPack.isEmpty()) return false;
         try {
             Map<String, Object> pack = MiniJson.asObject(MiniJson.parseMetadata(rawPack));
@@ -596,7 +657,25 @@ public final class InstanceDiscovery {
             }
             return minecraft && forge;
         } catch (IllegalArgumentException e) {
+            reads.incomplete = true;
             return false;
+        }
+    }
+
+    private static final class ArchiveCandidate {
+        static final Comparator<ArchiveCandidate> BEST_FIRST =
+            Comparator.comparing((ArchiveCandidate file) -> !file.hint)
+                .thenComparing(Comparator.comparingLong((ArchiveCandidate file) -> file.size).reversed())
+                .thenComparing(file -> file.path.toString(), String.CASE_INSENSITIVE_ORDER);
+        final Path path;
+        final boolean hint;
+        final long size;
+
+        ArchiveCandidate(Path path, String name, long size) {
+            this.path = path;
+            String lower = name.toLowerCase(Locale.ROOT);
+            this.hint = lower.contains("gtnh") || lower.contains("horizon") || lower.contains("dreamcraft");
+            this.size = size;
         }
     }
 
@@ -839,7 +918,7 @@ public final class InstanceDiscovery {
             boolean known = confirmedKnown.contains(dir);
             if (known) reachedKnown.add(dir);
             int matchesBefore = found.size();
-            boolean game = known || candidate(dir);
+            boolean game = known ? isWrappedGame(dir) : candidate(dir);
             long now = System.nanoTime();
             if (progress != null && (probes == 1 || found.size() != matchesBefore || probes % 128 == 0
                     || now - lastProgress >= DISK_PROGRESS_NANOS)) {
@@ -914,15 +993,18 @@ public final class InstanceDiscovery {
         }
 
         boolean candidate(Path game) {
-            CandidateKind kind = classifyClient(game, game.equals(current), this::hasCoreJar,
-                dir -> children(dir, p -> DEDICATED_FORGE.matcher(name(p)).matches() && regular(p)));
-            if (kind != CandidateKind.GTNH_CLIENT) return kind == CandidateKind.GAME_ONLY;
+            ClientProbe probe = classifyClient(game, game.equals(current), this::coreIdentity, this::dedicatedArchive);
+            if (probe.verdict != ClientVerdict.CONFIRMED_CLIENT) {
+                if (full && probe.verdict == ClientVerdict.UNVERIFIED) unreadableCount++;
+                return probe.restrictGameContents;
+            }
             Path real;
             try {
                 real = game.toRealPath();
-                if (!canonical.add(real)) return true;
+                if (!canonical.add(real)) return probe.restrictGameContents;
             } catch (IOException | SecurityException ignored) {
-                return true;
+                if (full) unreadableCount++;
+                return probe.restrictGameContents;
             }
             Path owner = isWrappedGame(game) && game.getParent() != null ? game.getParent() : game;
             String label = SourceInfo.readInstanceName(owner, name(owner));
@@ -931,13 +1013,93 @@ public final class InstanceDiscovery {
             MigrationProgress.checkCancelled();
             found.add(source);
             if (onCandidate != null) onCandidate.accept(source);
-            return true;
+            return probe.restrictGameContents;
         }
 
-        boolean hasCoreJar(Path mods) {
-            if (children(mods, p -> CORE_JAR.matcher(name(p)).matches() && regular(p))) return true;
+        GtnhCoreIdentity.State dedicatedArchive(Path dir) {
+            MarkerReads reads = new MarkerReads();
+            try (DirectoryStream<Path> files = Files.newDirectoryStream(dir)) {
+                for (Path child : files) {
+                    if (!active()) return GtnhCoreIdentity.State.UNVERIFIED;
+                    entries++;
+                    if (DEDICATED_FORGE.matcher(name(child)).matches() && reads.regular(child)) {
+                        return GtnhCoreIdentity.State.MATCH;
+                    }
+                }
+            } catch (IOException | DirectoryIteratorException | SecurityException cannotRead) {
+                reads.incomplete = true;
+            }
+            return reads.incomplete ? GtnhCoreIdentity.State.UNVERIFIED : GtnhCoreIdentity.State.NO_MATCH;
+        }
+
+        GtnhCoreIdentity.State coreIdentity(Path mods) {
+            List<Path> roots = new ArrayList<>(2);
+            roots.add(mods);
+            MarkerReads reads = new MarkerReads();
             Path legacy = mods.resolve("1.7.10");
-            return directory(legacy) && children(legacy, p -> CORE_JAR.matcher(name(p)).matches() && regular(p));
+            if (reads.directory(legacy)) roots.add(legacy);
+            int opened = 0;
+            for (Path root : roots) {
+                try (DirectoryStream<Path> files = Files.newDirectoryStream(root)) {
+                    for (Path child : files) {
+                        if (!active()) return GtnhCoreIdentity.State.UNVERIFIED;
+                        entries++;
+                        if (!CORE_JAR.matcher(name(child)).matches()) continue;
+                        BasicFileAttributes attrs = reads.get(child);
+                        if (attrs == null || !attrs.isRegularFile()) continue;
+                        if (opened >= NAMED_ARCHIVES || attrs.size() > GtnhCoreIdentity.MAX_ARCHIVE_BYTES) {
+                            reads.incomplete = true;
+                            continue;
+                        }
+                        opened++;
+                        GtnhCoreIdentity.State state = GtnhCoreIdentity.probe(child);
+                        if (state == GtnhCoreIdentity.State.MATCH) return state;
+                        if (state == GtnhCoreIdentity.State.UNVERIFIED) reads.incomplete = true;
+                    }
+                } catch (IOException | DirectoryIteratorException | SecurityException cannotRead) {
+                    reads.incomplete = true;
+                }
+            }
+            // This function is reached only for a directory with independent client evidence.
+            // Try a small shortlist for renamed cores, rather than opening every mod on the disk.
+            return renamedCore(roots, reads);
+        }
+
+        GtnhCoreIdentity.State renamedCore(List<Path> roots, MarkerReads reads) {
+            List<ArchiveCandidate> shortlist = new ArrayList<>();
+            int remaining = RENAMED_ENTRIES;
+            search: for (Path root : roots) {
+                try (DirectoryStream<Path> files = Files.newDirectoryStream(root)) {
+                    for (Path child : files) {
+                        if (!active()) return GtnhCoreIdentity.State.UNVERIFIED;
+                        if (remaining-- == 0) { reads.incomplete = true; break search; }
+                        entries++;
+                        String name = name(child);
+                        if (!name.toLowerCase(Locale.ROOT).endsWith(".jar") || CORE_JAR.matcher(name).matches()) continue;
+                        BasicFileAttributes attrs = reads.get(child);
+                        if (attrs == null || !attrs.isRegularFile()) continue;
+                        if (attrs.size() > GtnhCoreIdentity.MAX_ARCHIVE_BYTES) { reads.incomplete = true; continue; }
+                        ArchiveCandidate candidate = new ArchiveCandidate(child, name, attrs.size());
+                        int index = Collections.binarySearch(shortlist, candidate, ArchiveCandidate.BEST_FIRST);
+                        if (index < 0) index = -index - 1;
+                        if (index < RENAMED_ARCHIVES) shortlist.add(index, candidate);
+                        else reads.incomplete = true;
+                        if (shortlist.size() > RENAMED_ARCHIVES) {
+                            shortlist.remove(shortlist.size() - 1);
+                            reads.incomplete = true;
+                        }
+                    }
+                } catch (IOException | DirectoryIteratorException | SecurityException cannotRead) {
+                    reads.incomplete = true;
+                }
+            }
+            for (ArchiveCandidate candidate : shortlist) {
+                if (!active()) return GtnhCoreIdentity.State.UNVERIFIED;
+                GtnhCoreIdentity.State state = GtnhCoreIdentity.probe(candidate.path);
+                if (state == GtnhCoreIdentity.State.MATCH) return state;
+                if (state == GtnhCoreIdentity.State.UNVERIFIED) reads.incomplete = true;
+            }
+            return reads.incomplete ? GtnhCoreIdentity.State.UNVERIFIED : GtnhCoreIdentity.State.NO_MATCH;
         }
 
         boolean children(Path dir, java.util.function.Predicate<Path> visitor) {

@@ -50,6 +50,8 @@ public class VerifyMigration {
         testServersDatMerger();
         testStorageTransition();
         testInstanceDiscovery();
+        testCoreJarIdentityAndPruning();
+        testFlatParentDoesNotHideNestedClient();
         testLauncherIdentityFallback();
         testDiskInstanceDiscovery();
         testKnownInstanceDiscovery();
@@ -629,9 +631,88 @@ public class VerifyMigration {
         }
     }
 
+    private static void putModIdentity(Path game, String relativeJar, String modId) throws IOException {
+        Path jar = game.resolve(relativeJar);
+        Files.createDirectories(jar.getParent());
+        try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(jar))) {
+            out.putNextEntry(new ZipEntry("mcmod.info"));
+            String metadata = "[{\"modid\":\"" + modId + "\",\"name\":\"GT: New Horizons\"}]";
+            out.write(metadata.getBytes(StandardCharsets.UTF_8));
+            out.closeEntry();
+        }
+    }
+
+    private static void testFlatParentDoesNotHideNestedClient() throws Exception {
+        Path tmp = Files.createTempDirectory("gtclient-flat-parent");
+        try {
+            Path current = fixtureClient(tmp.resolve("Current/.minecraft"));
+            Path disk = tmp.resolve("Selected");
+            Path plain = disk.resolve("Ordinary");
+            put(plain, "options.txt", "fixture");
+            putModIdentity(plain, "mods/unrelated.jar", "ordinary");
+            Path hidden = fixtureClient(plain.resolve("Custom Games/Nested"));
+            Path fake = disk.resolve("MenuOnly");
+            put(fake, "options.txt", "fixture");
+            put(fake, "mods/GTNewHorizonsCoreMod-2.9.108.jar", "");
+            put(fake, "config/CustomMainMenu/mainmenu.json",
+                "{\"modid\":\"gtnhcredits\",\"text\":\"menu.gtnh.singleplayer\"}");
+            InstanceDiscovery.Result found = InstanceDiscovery.scanDisks(
+                current, Collections.singletonList(disk), ignored -> {});
+            check(hasClient(found.sources, hidden) && !hasClient(found.sources, plain),
+                "An unverified flat Minecraft folder must not prune its arbitrary nested GTNH client");
+            check(!hasClient(found.sources, fake), "GTNH menu text and an empty same-name JAR cannot verify a client");
+        } finally {
+            deleteTree(tmp);
+        }
+    }
+
+    private static void testCoreJarIdentityAndPruning() throws Exception {
+        Path tmp = Files.createTempDirectory("gtclient-identity");
+        try {
+            Path disk = tmp.resolve("PrismLauncher/instances");
+            Path current = fixtureClient(disk.resolve("Current/.minecraft"));
+            Path renamed = disk.resolve("Renamed/.minecraft");
+            Path corrupt = disk.resolve("Corrupt/.minecraft");
+            Path wrong = disk.resolve("Wrong/.minecraft");
+            Path noClient = disk.resolve("NoClient/.minecraft");
+            for (Path client : Arrays.asList(renamed, corrupt, wrong)) put(client, "options.txt", "fixture");
+            putModIdentity(renamed, "mods/custom-core.jar", "dreamcraft");
+            put(corrupt, "mods/GTNewHorizonsCoreMod-2.9.108.jar", "not a ZIP");
+            putModIdentity(wrong, "mods/GTNewHorizonsCoreMod-2.9.108.jar", "not_dreamcraft");
+            putModIdentity(noClient, "mods/custom-core.jar", "dreamcraft");
+            put(noClient, "saves/World/level.dat", "fixture");
+
+            Path blockedPrefix = disk.resolve("Blocked");
+            Files.write(blockedPrefix, new byte[] { 0 });
+            Path blocked = blockedPrefix.resolve(".minecraft");
+            Path missing = disk.resolve("Missing/.minecraft");
+            putKnownInstances(current, blocked, missing);
+
+            InstanceDiscovery.Result quick = InstanceDiscovery.quick(current);
+            InstanceDiscovery.Result full = InstanceDiscovery.scanDisks(
+                current, Collections.singletonList(disk), ignored -> {});
+            for (InstanceDiscovery.Result scan : Arrays.asList(quick, full)) {
+                check(hasClient(scan.sources, renamed), "Renaming a real GTNH core JAR cannot hide a verified client");
+                check(!hasClient(scan.sources, corrupt) && !hasClient(scan.sources, wrong)
+                        && !hasClient(scan.sources, noClient),
+                    "A filename, wrong Forge ID or valid core without client evidence must not authenticate a client");
+            }
+            Path cache = current.resolve("clienttweaks/known-instances.json");
+            Map<String, Object> persisted = MiniJson.asObject(MiniJson.parseMetadata(
+                new String(Files.readAllBytes(cache), StandardCharsets.UTF_8)));
+            List<Object> paths = MiniJson.asArray(persisted.get("paths"));
+            check(paths.contains(blocked.toAbsolutePath().toString())
+                && !paths.contains(missing.toAbsolutePath().toString())
+                && paths.contains(renamed.toRealPath().toString()),
+                "A blocked ancestor must remain remembered, while a missing selected path is pruned");
+        } finally {
+            deleteTree(tmp);
+        }
+    }
+
     private static Path fixtureClient(Path dir) throws IOException {
         put(dir, "options.txt", "fixture");
-        put(dir, "mods/GTNewHorizonsCoreMod-2.9.108.jar", "fixture");
+        putModIdentity(dir, "mods/GTNewHorizonsCoreMod-2.9.108.jar", "dreamcraft");
         return dir;
     }
 
@@ -651,7 +732,7 @@ public class VerifyMigration {
             Path flat = fixtureClient(tmp.resolve("Axolotl/.Axolotl/profiles/GTNH 2.9.2"));
             Path isolated = tmp.resolve("PCL2/.minecraft/versions/隔离实例");
             put(isolated, "options.txt", "fixture");
-            put(isolated, "mods/1.7.10/GTNewHorizonsCoreMod-2.9.108.jar", "fixture");
+            putModIdentity(isolated, "mods/1.7.10/GTNewHorizonsCoreMod-2.9.108.jar", "dreamcraft");
             Path menu = tmp.resolve("More clients/Menu");
             put(menu, "options.txt", "fixture");
             put(menu, "config/CustomMainMenu/mainmenu.json", "{\"modid\":\"gtnhcredits\",\"text\":\"menu.gtnh.singleplayer\"}");
@@ -668,11 +749,12 @@ public class VerifyMigration {
             put(newerGame, "mods/otherwise-1.0.jar", "fixture");
 
             InstanceDiscovery.Result found = InstanceDiscovery.find(current, null);
-            for (Path expect : Arrays.asList(neighbor, custom, extra, flat, isolated, menu)) {
+            for (Path expect : Arrays.asList(neighbor, custom, extra, flat, isolated)) {
                 check(hasClient(found.sources, expect), "Missed an installed GTNH layout: " + expect.getFileName());
             }
             check(!hasClient(found.sources, generic) && !hasClient(found.sources, current)
                 && !hasClient(found.sources, newerGame), "Ordinary clients or the current client cannot be discovered");
+            check(!hasClient(found.sources, menu), "GTNH menu text alone does not prove an installed core mod");
             check(found.sources.stream().filter(f -> f.path.equals(extra.toAbsolutePath())).count() == 1,
                 "Duplicate launcher roots must not duplicate a game");
             check(found.sources.stream().anyMatch(f -> f.path.equals(flat.toAbsolutePath()) && f.modpackVersion.equals("GTNH 2.9.2")),
@@ -713,7 +795,7 @@ public class VerifyMigration {
             String forge = "{\"uid\":\"net.minecraftforge\",\"version\":\"10.13.4.1614\"}";
             String pack = "{\"components\":[" + minecraft + "," + forge + "]}";
             Path good = instances.resolve("Real/minecraft");
-            put(good, "mods/GTNewHorizonsCoreMod-2.8.4.jar", "fixture");
+            putModIdentity(good, "mods/GTNewHorizonsCoreMod-2.8.4.jar", "dreamcraft");
             put(good.getParent(), "instance.cfg", cfg);
             put(good.getParent(), "mmc-pack.json", pack);
 
@@ -725,7 +807,7 @@ public class VerifyMigration {
             for (int i = 0; i < 8; i++) {
                 Path game = instances.resolve("Rejected" + i + "/.minecraft");
                 negatives.add(game);
-                put(game, "mods/GTNewHorizonsCoreMod-2.8.4.jar", "fixture");
+                putModIdentity(game, "mods/GTNewHorizonsCoreMod-2.8.4.jar", "dreamcraft");
                 put(game, "saves/World/level.dat", "fixture");
                 put(game, "visualprospecting/client/index.dat", "fixture");
                 Path folder = game.getParent();
@@ -738,7 +820,7 @@ public class VerifyMigration {
             negatives.add(plain);
             Path dedicated = instances.resolve("Server/.minecraft");
             negatives.add(dedicated);
-            put(dedicated, "mods/GTNewHorizonsCoreMod-2.8.4.jar", "fixture");
+            putModIdentity(dedicated, "mods/GTNewHorizonsCoreMod-2.8.4.jar", "dreamcraft");
             put(dedicated, "server.properties", "level-name=world");
             put(dedicated, "forge-1.7.10-10.13.4.1614-1.7.10-universal.jar", "fixture");
             put(dedicated.getParent(), "instance.cfg", cfg);
@@ -773,7 +855,7 @@ public class VerifyMigration {
             Path clientWithServers = fixtureClient(instances.resolve("Old/.minecraft"));
             put(clientWithServers, "servers.dat", "fixture");
             Path dedicated = instances.resolve("Dedicated/.minecraft");
-            put(dedicated, "mods/GTNewHorizonsCoreMod-2.8.4.jar", "fixture");
+            putModIdentity(dedicated, "mods/GTNewHorizonsCoreMod-2.8.4.jar", "dreamcraft");
             put(dedicated, "visualprospecting/server/cache.dat", "fixture");
             put(dedicated, "server.properties", "level-name=world");
             put(dedicated, "forge-1.7.10-10.13.4.1614-1.7.10-universal.jar", "fixture");
@@ -888,7 +970,7 @@ public class VerifyMigration {
             Path borrower = fixtureClient(disk.resolve("Old/.minecraft"));
             Path concealed = fixtureClient(disk.resolve("node_modules/Lent/.minecraft"));
             Path dedicated = disk.resolve("node_modules/Dedicated/.minecraft");
-            put(dedicated, "mods/GTNewHorizonsCoreMod-2.8.4.jar", "fixture");
+            putModIdentity(dedicated, "mods/GTNewHorizonsCoreMod-2.8.4.jar", "dreamcraft");
             put(dedicated, "visualprospecting/server/cache.dat", "fixture");
             put(dedicated, "server.properties", "level-name=world");
             put(dedicated, "forge-1.7.10-10.13.4.1614-1.7.10-universal.jar", "fixture");
@@ -1088,7 +1170,7 @@ public class VerifyMigration {
             Files.createDirectories(oldInst);
             Files.write(oldInst.resolve("instance.cfg"), Collections.singletonList("name=GTNH 2.9.0 Old"), StandardCharsets.UTF_8);
 
-            put(oldMc, "mods/GTNewHorizonsCoreMod-2.9.99.jar", "fixture");
+            putModIdentity(oldMc, "mods/GTNewHorizonsCoreMod-2.9.99.jar", "dreamcraft");
             Path newInst = tmp.resolve("instances/GTNH_293");
             Path newMc = newInst.resolve(".minecraft");
             Files.createDirectories(newMc);
