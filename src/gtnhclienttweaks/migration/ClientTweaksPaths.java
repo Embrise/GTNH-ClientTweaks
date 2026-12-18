@@ -9,6 +9,7 @@ public final class ClientTweaksPaths {
     private ClientTweaksPaths() {}
 
     public static Path packages(Path game) { return game.resolve("clienttweaks/packages"); }
+    static Path knownClients(Path game) { return game.resolve("clienttweaks/known-instances.json"); }
     static Path temp(Path game) { return game.resolve("clienttweaks/temp"); }
     public static Path backups(Path game) { return game.resolve("clienttweaks/backups"); }
 

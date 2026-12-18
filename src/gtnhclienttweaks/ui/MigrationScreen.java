@@ -18,7 +18,7 @@ import net.minecraft.client.gui.GuiTextField;
  * Unified migration and backup flow built on UiChrome. Only final confirmation writes files.
  */
 public final class MigrationScreen extends SingleClickScreen {
-    private enum Page { HOME, SOURCE, SELECT, WARNING, REVIEW, BACKUPS, RESTORE, DONE }
+    private enum Page { HOME, SOURCE, DISKS, SELECT, WARNING, REVIEW, BACKUPS, RESTORE, DONE }
 
     private boolean wheelHandled, mouseReady;
 
@@ -30,7 +30,10 @@ public final class MigrationScreen extends SingleClickScreen {
     private final List<Row> rows = new ArrayList<>();
     private final List<MigrationItem.DiscoveredSource> sources = new ArrayList<>();
     private boolean discoveryLimited, diskSearch;
-    private String diskSearchNotice = "";
+    private String diskSearchNotice = "", cacheNotice = "";
+    private List<Path> diskOptions = Collections.emptyList();
+    private final Set<Path> selectedDisks = new LinkedHashSet<>();
+    private int diskSourceOffset;
     private List<Path> backups = Collections.emptyList();
     private Map<Path, MigrationBackup.BackupInfo> backupInfos = Collections.emptyMap();
     private final Set<String> expanded = new HashSet<>();
@@ -213,7 +216,7 @@ public final class MigrationScreen extends SingleClickScreen {
             && (page == Page.SOURCE || page == Page.SELECT || page == Page.BACKUPS || importReview)
             && field_146297_k.field_71441_e == null;
         useSidePanel = widePanel && !importReview;
-        int maxW = widePanel ? 720 : (page == Page.REVIEW && exporting() ? 640 : 500);
+        int maxW = widePanel ? 720 : (page == Page.DISKS ? 360 : page == Page.REVIEW && exporting() ? 640 : 500);
         int panelW = Math.min(maxW, field_146294_l - (widePanel ? 24 : 20));
         int panelH = Math.min(360, field_146295_m - 20);
         panelLeft = (field_146294_l - panelW) / 2;
@@ -263,6 +266,7 @@ public final class MigrationScreen extends SingleClickScreen {
 
         String next = "";
         int nextWidth = 84;
+        int backWidth = 76;
         String backLabel = L10n.tr("gtnhclienttweaks.migration.btn.back");
 
         switch (page) {
@@ -283,6 +287,7 @@ public final class MigrationScreen extends SingleClickScreen {
                     ? "gtnhclienttweaks.migration.source.zipHint"
                     : discoveryLimited ? "gtnhclienttweaks.migration.source.scanLimited"
                     : "gtnhclienttweaks.migration.source.dirHint");
+                if (task == Task.INSTANCE && !cacheNotice.isEmpty()) hint = cacheNotice;
                 if (task == Task.ZIP && !sources.isEmpty()) {
                     boolean anyNote = false;
                     if (!useSidePanel) {
@@ -370,6 +375,26 @@ public final class MigrationScreen extends SingleClickScreen {
                         L10n.tr("gtnhclienttweaks.migration.btn.scanDisks"), !busy);
                     listEnd -= 24;
                 }
+                break;
+
+            case DISKS:
+                title = L10n.tr("gtnhclienttweaks.migration.disks.title");
+                hint = L10n.tr("gtnhclienttweaks.migration.disks.hint", selectedDisks.size(), diskOptions.size());
+                rowH = 24;
+                for (Path root : diskOptions) {
+                    boolean selected = selectedDisks.contains(root);
+                    row((selected ? "[✓] " : "[ ] ") + root, "",
+                        selected ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY, () -> {
+                            if (!selectedDisks.remove(root)) selectedDisks.add(root);
+                            refresh();
+                        }, "", null);
+                }
+                backWidth = nextWidth = Math.min(94, (innerW - 12) / 3);
+                button(14, left + (innerW - backWidth) / 2, footerY, backWidth,
+                    L10n.tr(selectedDisks.size() == diskOptions.size()
+                        ? "gtnhclienttweaks.migration.preset.clear" : "gtnhclienttweaks.migration.preset.selectAll"), !busy);
+                backLabel = L10n.tr("gtnhclienttweaks.migration.btn.cancel");
+                next = L10n.tr("gtnhclienttweaks.migration.btn.startDiskScan");
                 break;
 
             case SELECT:
@@ -710,9 +735,10 @@ public final class MigrationScreen extends SingleClickScreen {
         }
         capacity = Math.max(1, (listEnd - listY) / rowH);
         offset = Math.min(Math.max(0, offset), Math.max(0, rows.size() - capacity));
-        button(0, left, footerY, 76, backLabel, !busy);
+        button(0, left, footerY, backWidth, backLabel, !busy);
         if (!next.isEmpty()) {
-            boolean nextEnabled = !busy && (page != Page.SELECT || count(items) > 0);
+            boolean nextEnabled = !busy && (page != Page.SELECT || count(items) > 0)
+                && (page != Page.DISKS || !selectedDisks.isEmpty());
             if (page == Page.REVIEW && exporting()) {
                 nextEnabled = !busy && ((destination != null && exportNameError.isEmpty())
                     || (editPath && !input.trim().isEmpty()));
@@ -1323,6 +1349,9 @@ public final class MigrationScreen extends SingleClickScreen {
             case SELECT:
                 go(exporting() ? Page.HOME : Page.SOURCE);
                 break;
+            case DISKS:
+                returnToSources();
+                break;
             case WARNING:
                 go(Page.SELECT, savedOffset);
                 break;
@@ -1401,6 +1430,7 @@ public final class MigrationScreen extends SingleClickScreen {
         task = action;
         discoveryLimited = false;
         diskSearchNotice = "";
+        cacheNotice = "";
         input = "";
         destination = null;
         destinationFromDialog = false;
@@ -1443,15 +1473,20 @@ public final class MigrationScreen extends SingleClickScreen {
         final boolean wantZips = task == Task.ZIP;
         String findTitle = L10n.tr(wantZips
             ? "gtnhclienttweaks.migration.worker.findingZips"
-            : "gtnhclienttweaks.migration.worker.findingInstances");
+            : "gtnhclienttweaks.migration.worker.recheckingClients");
         worker(findTitle, findTitle, true, false, listener -> {
-            InstanceDiscovery.Result instances = wantZips ? null : InstanceDiscovery.find(game, null);
+            InstanceDiscovery.Result instances = wantZips ? null : InstanceDiscovery.recall(game);
             List<MigrationItem.DiscoveredSource> found = wantZips
                 ? MigrationEngine.discoverSources(game, false, true, listener) : instances.sources;
             return () -> {
                 sources.clear();
                 sources.addAll(found);
                 discoveryLimited = instances != null && instances.limited;
+                if (instances != null && instances.cacheUnusable) {
+                    cacheNotice = L10n.tr("gtnhclienttweaks.migration.source.cacheUnreadable");
+                } else if (instances != null && instances.folderUnavailable) {
+                    cacheNotice = L10n.tr("gtnhclienttweaks.migration.source.cacheDrivesUnavailable");
+                }
                 go(Page.SOURCE);
             };
         });
@@ -1645,7 +1680,9 @@ public final class MigrationScreen extends SingleClickScreen {
         switch (id) {
             case 0: back(); break;
             case 3:
-                if (page == Page.SELECT) {
+                if (page == Page.DISKS) {
+                    startSelectedDisks();
+                } else if (page == Page.SELECT) {
                     savedOffset = offset;
                     sourceClosed = false;
                     if (exporting() && destination == null && !editPath) {
@@ -1673,7 +1710,14 @@ public final class MigrationScreen extends SingleClickScreen {
                 else pickOldClientDir();
                 break;
             case 13:
-                if (page == Page.SOURCE && task == Task.INSTANCE) scanFixedDisks();
+                if (page == Page.SOURCE && task == Task.INSTANCE) openDiskPicker();
+                break;
+            case 14:
+                if (page == Page.DISKS) {
+                    if (selectedDisks.size() == diskOptions.size()) selectedDisks.clear();
+                    else selectedDisks.addAll(diskOptions);
+                    refresh();
+                }
                 break;
             case 20:
                 packOrderManualOff = false;
@@ -2264,13 +2308,56 @@ public final class MigrationScreen extends SingleClickScreen {
         });
     }
 
-    private void scanFixedDisks() {
+    private void openDiskPicker() {
+        String progress = L10n.tr("gtnhclienttweaks.migration.worker.listingDrives");
+        worker(progress, progress, true, false, listener -> {
+            List<Path> drives = InstanceDiscovery.fixedDisks();
+            return () -> showDiskPicker(drives);
+        });
+    }
+
+    private void showDiskPicker(List<Path> drives) {
+        if (drives.isEmpty()) {
+            refresh();
+            error = L10n.tr("gtnhclienttweaks.migration.source.scanNoDisks");
+            return;
+        }
+        diskSourceOffset = offset;
+        diskOptions = new ArrayList<>(drives);
+        selectedDisks.clear();
+        go(Page.DISKS);
+    }
+
+    private void returnToSources() {
+        diskOptions = Collections.emptyList();
+        selectedDisks.clear();
+        go(Page.SOURCE, diskSourceOffset);
+    }
+
+    private List<Path> selectedDriveRoots() {
+        List<Path> roots = new ArrayList<>();
+        for (Path disk : diskOptions) if (selectedDisks.contains(disk)) roots.add(disk);
+        return roots;
+    }
+
+    private void startSelectedDisks() {
+        List<Path> selected = selectedDriveRoots();
+        if (selected.isEmpty()) return;
+        returnToSources();
+        scanFixedDisks(selected);
+    }
+
+    private void scanFixedDisks(List<Path> selected) {
         Path game = gameDir();
         String status = L10n.tr("gtnhclienttweaks.migration.worker.diskScan");
         diskSearch = true;
         diskSearchNotice = "";
         worker(status, status, true, false, listener -> {
-            InstanceDiscovery.Result result = InstanceDiscovery.scanDisks(game, checked ->
+            // A drive may have disappeared while the picker was open.
+            int requested = selected.size();
+            selected.retainAll(InstanceDiscovery.fixedDisks());
+            int disconnected = requested - selected.size();
+            InstanceDiscovery.Result result = InstanceDiscovery.scanDisks(game, selected, checked ->
                 listener.onProgress(L10n.tr("gtnhclienttweaks.migration.worker.diskScanProgress", checked)));
             return () -> {
                 if (result.folderUnavailable) {
@@ -2285,9 +2372,11 @@ public final class MigrationScreen extends SingleClickScreen {
                     .thenComparing(s -> s.displayName, String.CASE_INSENSITIVE_ORDER)
                     .thenComparing(s -> s.path.toString(), String.CASE_INSENSITIVE_ORDER));
                 discoveryLimited = false;
-                diskSearchNotice = L10n.tr(result.limited
+                cacheNotice = result.saveFailed ? L10n.tr("gtnhclienttweaks.migration.source.cacheSaveFailed")
+                    : disconnected > 0 ? L10n.tr("gtnhclienttweaks.migration.source.selectedDriveUnavailable") : "";
+                diskSearchNotice = L10n.tr(result.limited || disconnected > 0
                     ? "gtnhclienttweaks.migration.source.scanDiskPartial" : "gtnhclienttweaks.migration.source.scanDiskDone",
-                    result.sources.size(), result.skipped);
+                    result.sources.size(), result.skipped + disconnected);
                 go(Page.SOURCE, offset);
             };
         });

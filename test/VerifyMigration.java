@@ -51,6 +51,8 @@ public class VerifyMigration {
         testStorageTransition();
         testInstanceDiscovery();
         testDiskInstanceDiscovery();
+        testKnownInstanceDiscovery();
+        testUnusableKnownInstances();
         testEndToEndDirectoryImport();
         testEndToEndSelectiveZipExportAndImport();
         testZipSlipRejected();
@@ -740,6 +742,104 @@ public class VerifyMigration {
                 // Cancellation in the progress callback must stop traversal.
             } finally {
                 Thread.interrupted();
+            }
+        } finally {
+            deleteTree(tmp);
+        }
+    }
+
+
+    private static void putKnownInstances(Path game, Path... paths) throws IOException {
+        java.util.Map<String, Object> cache = new java.util.LinkedHashMap<>();
+        cache.put("schemaVersion", 1);
+        java.util.List<String> entries = new java.util.ArrayList<>();
+        for (Path path : paths) entries.add(path.toAbsolutePath().toString());
+        cache.put("paths", entries);
+        put(game, "clienttweaks/known-instances.json", MiniJson.toJson(cache, false));
+    }
+
+    private static void testKnownInstanceDiscovery() throws Exception {
+        Path tmp = Files.createTempDirectory("gtclient-recall");
+        try {
+            Path current = fixtureClient(tmp.resolve("New/.minecraft"));
+            Path first = tmp.resolve("disk-A");
+            Path second = tmp.resolve("disk-B");
+            Path direct = fixtureClient(first.resolve("Old/.minecraft"));
+            Path loan = fixtureClient(first.resolve("node_modules/Lent/.minecraft"));
+            Path transitive = fixtureClient(first.resolve("node_modules/Transitive/.minecraft"));
+            Path unselected = fixtureClient(second.resolve("Preserved/.minecraft"));
+            Path notClient = second.resolve("NotGTNH");
+            put(notClient, "options.txt", "fixture");
+            putKnownInstances(current, unselected, notClient, second.resolve("Missing"));
+            putKnownInstances(direct, loan, unselected);
+            putKnownInstances(loan, transitive);
+            Path directCache = direct.resolve("clienttweaks/known-instances.json");
+            Path loanCache = loan.resolve("clienttweaks/known-instances.json");
+            byte[] directBefore = Files.readAllBytes(directCache);
+            byte[] loanBefore = Files.readAllBytes(loanCache);
+
+            InstanceDiscovery.Result prior = InstanceDiscovery.recall(current);
+            check(hasClient(prior.sources, unselected) && !hasClient(prior.sources, notClient)
+                && !hasClient(prior.sources, direct), "Recall only verifies the current cache and ignores invalid entries");
+            InstanceDiscovery.Result found = InstanceDiscovery.scanDisks(
+                current, Collections.singletonList(first), ignored -> {});
+            check(!found.saveFailed && hasClient(found.sources, direct) && hasClient(found.sources, loan)
+                && !hasClient(found.sources, transitive) && !hasClient(found.sources, unselected),
+                "Disk results borrow one hop within selected roots only");
+            InstanceDiscovery.Result partial = InstanceDiscovery.scanDisks(
+                current, Arrays.asList(first, tmp.resolve("Unavailable")), ignored -> {});
+            check(partial.limited && !partial.folderUnavailable && partial.skipped > 0 && hasClient(partial.sources, direct),
+                "An inaccessible selected root must be reported as a partial scan, without losing the accessible results");
+            InstanceDiscovery.Result recalled = InstanceDiscovery.recall(current);
+            check(hasClient(recalled.sources, direct) && hasClient(recalled.sources, loan)
+                && hasClient(recalled.sources, unselected) && !hasClient(recalled.sources, transitive),
+                "Successful scan must merge results without wiping unselected roots or borrowing again");
+            check(Arrays.equals(directBefore, Files.readAllBytes(directCache))
+                && Arrays.equals(loanBefore, Files.readAllBytes(loanCache)),
+                "Borrowing must never modify other installations");
+        } finally {
+            deleteTree(tmp);
+        }
+    }
+
+
+    private static void testUnusableKnownInstances() throws Exception {
+        Path tmp = Files.createTempDirectory("gtclient-cache-invalid");
+        try {
+            Path instances = tmp.resolve("PrismLauncher/instances");
+            Path current = fixtureClient(instances.resolve("New/.minecraft"));
+            Path direct = fixtureClient(instances.resolve("Old/.minecraft"));
+            String cache = "clienttweaks/known-instances.json";
+            InstanceDiscovery.Result first = InstanceDiscovery.recall(current);
+            check(first.sources.isEmpty() && !first.cacheUnusable && !Files.exists(current.resolve(cache)),
+                "First use without a cache must not discover or write anything");
+
+            Path disk = tmp.resolve("disk-A");
+            Path borrower = fixtureClient(disk.resolve("Old/.minecraft"));
+            Path concealed = fixtureClient(disk.resolve("node_modules/Lent/.minecraft"));
+            Path dedicated = disk.resolve("node_modules/Dedicated/.minecraft");
+            put(dedicated, "mods/GTNewHorizonsCoreMod-2.8.4.jar", "fixture");
+            put(dedicated, "visualprospecting/server/cache.dat", "fixture");
+            put(dedicated, "server.properties", "level-name=world");
+            put(dedicated, "forge-1.7.10-10.13.4.1614-1.7.10-universal.jar", "fixture");
+            putKnownInstances(borrower, dedicated);
+            put(direct, cache, "{\"schemaVersion\":999,\"paths\":["
+                + MiniJson.toJson(concealed.toAbsolutePath().toString(), false) + "]}");
+            for (String invalid : Arrays.asList(
+                "{not-json",
+                "{\"schemaVersion\":999,\"paths\":["
+                    + MiniJson.toJson(direct.toAbsolutePath().toString(), false) + "]}")) {
+                put(current, cache, invalid);
+                byte[] before = Files.readAllBytes(current.resolve(cache));
+                InstanceDiscovery.Result unusable = InstanceDiscovery.recall(current);
+                check(unusable.sources.isEmpty() && unusable.cacheUnusable,
+                    "Malformed or newer cache must not trigger discovery");
+                InstanceDiscovery.Result found = InstanceDiscovery.scanDisks(
+                    current, Arrays.asList(disk, instances), ignored -> {});
+                check(hasClient(found.sources, borrower) && hasClient(found.sources, direct)
+                    && !hasClient(found.sources, concealed) && !hasClient(found.sources, dedicated)
+                    && found.saveFailed && Arrays.equals(before, Files.readAllBytes(current.resolve(cache))),
+                    "An invalid cache must remain intact without hiding valid scan results or yielding invalid loans");
             }
         } finally {
             deleteTree(tmp);

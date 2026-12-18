@@ -845,6 +845,44 @@ public final class VerifyMigrationScreen {
         }
     }
 
+    /** Exercise screen selection with a synthetic drive list: no Windows picker or scan starts here. */
+    private static void checkDiskPicker(MigrationScreen screen) throws Exception {
+        java.lang.reflect.Method show = MigrationScreen.class.getDeclaredMethod("showDiskPicker", List.class);
+        java.lang.reflect.Method selection = MigrationScreen.class.getDeclaredMethod("selectedDriveRoots");
+        show.setAccessible(true);
+        selection.setAccessible(true);
+        List<java.nio.file.Path> roots = java.util.Arrays.asList(Paths.get("C:/"), Paths.get("D:/"), Paths.get("E:/"));
+        int previous = ((List<?>) field("sources").get(screen)).size();
+        show.invoke(screen, roots);
+        GuiButton cancel = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 0).findFirst().get();
+        GuiButton all = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 14).findFirst().get();
+        GuiButton start = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 3).findFirst().get();
+        if (!"DISKS".equals(field("page").get(screen).toString()) || start.field_146124_l
+                || cancel.field_146128_h + cancel.field_146120_f > all.field_146128_h
+                || all.field_146128_h + all.field_146120_f > start.field_146128_h) {
+            throw new AssertionError("Drive picker must start empty and fit even in a narrow screen");
+        }
+        click(screen, 0, false);
+        if (!selection.invoke(screen).equals(java.util.Collections.singletonList(roots.get(0)))
+                || !screen.field_146292_n.stream().filter(b -> b.field_146127_k == 3).findFirst().get().field_146124_l) {
+            throw new AssertionError("A single selected drive must enable Start");
+        }
+        click(screen, 2, false);
+        if (!selection.invoke(screen).equals(java.util.Arrays.asList(roots.get(0), roots.get(2)))) {
+            throw new AssertionError("Nonadjacent drive selections must stay selected");
+        }
+        press(screen, 14);
+        if (!selection.invoke(screen).equals(roots)) throw new AssertionError("Select all must include every offered drive");
+        press(screen, 14);
+        if (!((List<?>) selection.invoke(screen)).isEmpty()) throw new AssertionError("Clear all must deselect every drive");
+        click(screen, 1, false);
+        screen.func_73869_a((char) 0, 1);
+        if (!"SOURCE".equals(field("page").get(screen).toString()) || field("busy").getBoolean(screen)
+                || field("activeJob").get(screen) != null || ((List<?>) field("sources").get(screen)).size() != previous) {
+            throw new AssertionError("Cancelling drive selection must keep the old list and must not start a scan");
+        }
+    }
+
     private static void checkSourceBusy(MigrationScreen screen, int index, boolean escape) throws Exception {
         // A scan can finish on the worker, but only the next UI tick can consume its result.
         // This lets us test cancellation deterministically without sleeping or using real game data.
@@ -1058,6 +1096,7 @@ public final class VerifyMigrationScreen {
             screen.func_73866_w_();
             checkSourceBusy(screen, 2, true);
         }
+        checkDiskPicker(screen);
 
         for (Object t : field("task").getType().getEnumConstants()) {
             if ("ZIP".equals(t.toString())) field("task").set(screen, t);
