@@ -195,25 +195,22 @@ public final class InstanceDiscovery {
         return LocalScanVolumes.fixedRoots();
     }
 
-    /** The source page and Refresh repeat the bounded launcher search, then recheck remembered paths. */
+    /** The source page and Refresh are the only entry points that migrate an old record file. */
     public static Result quick(Path currentGame) {
+        boolean migrationDeferred = false;
+        try { KnownClients.migrateLegacy(currentGame); }
+        catch (IOException | SecurityException e) { migrationDeferred = true; }
+        MigrationProgress.checkCancelled();
         Result fresh = find(currentGame, null);
         Map<Path, MigrationItem.DiscoveredSource> combined = new LinkedHashMap<>();
         for (MigrationItem.DiscoveredSource source : fresh.sources) combined.put(source.path, source);
-        // A path already checked by the launcher pass need not be probed again or enumerate drive types.
+        // Recheck the saved path hints separately. Only a match from this same refresh can
+        // supply an already fresh validation; a stored path is never evidence by itself.
         Result remembered = recall(currentGame, combined);
         for (MigrationItem.DiscoveredSource source : remembered.sources) combined.putIfAbsent(source.path, source);
-        boolean saveFailed = false;
-        if (!fresh.sources.isEmpty() && !remembered.cacheUnusable) {
-            List<Path> discovered = new ArrayList<>();
-            for (MigrationItem.DiscoveredSource source : fresh.sources) discovered.add(source.path);
-            MigrationProgress.checkCancelled();
-            try { KnownClients.merge(currentGame, discovered, Collections.emptyList()); }
-            catch (IOException | SecurityException e) { saveFailed = true; }
-        }
         return new Result(new ArrayList<>(combined.values()), fresh.limited || remembered.limited,
             remembered.folderUnavailable, fresh.checkedDirectories + remembered.checkedDirectories,
-            remembered.skipped, saveFailed, remembered.cacheUnusable);
+            remembered.skipped, remembered.saveFailed, remembered.cacheUnusable || migrationDeferred);
     }
 
     /** Checks only persisted paths; the quick source page also runs its separate launcher pass. */
@@ -226,6 +223,7 @@ public final class InstanceDiscovery {
         KnownClients.Snapshot old = KnownClients.load(currentGame);
         records.addAll(old.paths);
         Map<Path, MigrationItem.DiscoveredSource> verified = new LinkedHashMap<>();
+        Set<Path> missing = new LinkedHashSet<>();
         int checked = 0, skipped = 0;
         boolean limited = false, hasUnavailablePath = false;
         long began = System.nanoTime();
@@ -247,11 +245,19 @@ public final class InstanceDiscovery {
             checked++;
             PathState state = pathState(path);
             if (state == PathState.UNAVAILABLE) hasUnavailablePath = true;
+            else if (state == PathState.MISSING) missing.add(path);
             MigrationItem.DiscoveredSource client = state == PathState.PRESENT ? verifyPresent(currentGame, path) : null;
             if (client == null) skipped++;
             else verified.putIfAbsent(client.path, client);
         }
-        return new Result(new ArrayList<>(verified.values()), limited, hasUnavailablePath, checked, skipped, false, !old.writable);
+        boolean saveFailed = false;
+        if (!missing.isEmpty()) {
+            missing.removeIf(path -> pathState(path) != PathState.MISSING);
+            MigrationProgress.checkCancelled();
+            try { KnownClients.prune(currentGame, missing); }
+            catch (IOException | SecurityException e) { saveFailed = true; }
+        }
+        return new Result(new ArrayList<>(verified.values()), limited, hasUnavailablePath, checked, skipped, saveFailed, !old.writable);
     }
 
     /** Lightweight count callback used by command-line callers and fixtures. */
@@ -288,35 +294,14 @@ public final class InstanceDiscovery {
             if (!within(source.path, walkable) || combined.containsKey(source.path)) return;
             if (live == null || live.record(source)) combined.put(source.path, source);
         };
-        Map<Path, MigrationItem.DiscoveredSource> confirmedKnown = new LinkedHashMap<>();
         Map<Path, MigrationItem.DiscoveredSource> walkedDonors = new LinkedHashMap<>();
-        Set<Path> invalid = new HashSet<>();
-        Set<Path> missing = new HashSet<>();
-        Set<Path> attempted = new HashSet<>();
+        Set<Path> availableScopes = new LinkedHashSet<>();
         long checked = 0, excluded = 0, links = 0, unreadable = 0;
         int unavailableDrives = total - walkable.size(), processed = unavailableDrives, completed = 0;
         boolean unavailable = true;
 
-        // Saved locations on selected drives are checked before enumerating any directories there.
-        for (Path path : old.paths) {
-            MigrationProgress.checkCancelled();
-            if (!within(path, walkable)) continue;
-            attempted.add(path);
-            checked++;
-            PathState state = pathState(path);
-            if (state == PathState.MISSING) {
-                missing.add(path);
-            } else if (state == PathState.PRESENT) {
-                MigrationItem.DiscoveredSource client = verifyPresent(game, path, true);
-                if (client != null && within(client.path, walkable)) {
-                    accept.accept(client);
-                    confirmedKnown.put(path, client);
-                    confirmedKnown.put(client.path, client);
-                    if (!path.equals(client.path)) invalid.add(path);
-                }
-            }
-            if (checked % 32 == 0) report(progress, ScanPhase.RECHECK, null, processed, completed, total, checked, combined.size());
-        }
+        // An explicit scan starts at every selected root. Previously saved paths do not
+        // feed shortcuts, bypass folder exclusions, or appear as hits before the walk.
         for (Path root : walkable) {
             MigrationProgress.checkCancelled();
             final long prior = checked;
@@ -326,22 +311,18 @@ public final class InstanceDiscovery {
                 report(progress, ScanPhase.WALK, root, processedBefore, finishedBefore, total,
                     prior + partial.probes, combined.size()));
             scan.onCandidate = accept;
-            scan.confirmedKnown.addAll(confirmedKnown.keySet());
             Result single = scan.find(root);
             checked += single.checkedDirectories;
             excluded += scan.excludedCount;
             links += scan.linkCount;
             unreadable += scan.unreadableCount;
             if (single.folderUnavailable) unavailableDrives++;
+            else availableScopes.add(root);
             if (!single.limited && !single.folderUnavailable) completed++;
             processed++;
             unavailable &= single.folderUnavailable;
             for (MigrationItem.DiscoveredSource candidate : single.sources) {
                 if (combined.containsKey(candidate.path)) walkedDonors.putIfAbsent(candidate.path, candidate);
-            }
-            for (Path reached : scan.reachedKnown) {
-                MigrationItem.DiscoveredSource direct = confirmedKnown.get(reached);
-                walkedDonors.putIfAbsent(direct.path, direct);
             }
             report(progress, ScanPhase.WALK, root, processed, completed, total, checked, combined.size());
         }
@@ -357,8 +338,7 @@ public final class InstanceDiscovery {
                 MigrationProgress.checkCancelled();
                 for (Path path : KnownClients.load(donor.path).paths) {
                     MigrationProgress.checkCancelled();
-                    if (!within(path, walkable) || combined.containsKey(path) || attempted.contains(path)
-                            || !recent.add(path)) continue;
+                    if (!within(path, availableScopes) || combined.containsKey(path) || !recent.add(path)) continue;
                     if (recent.size() > BORROW_RECENT_PATHS) {
                         Iterator<Path> retained = recent.iterator();
                         retained.next();
@@ -374,20 +354,28 @@ public final class InstanceDiscovery {
         }
         MigrationProgress.checkCancelled();
 
-        boolean saveFailed = false;
-        if (!unavailable && (!combined.isEmpty() || !invalid.isEmpty() || !missing.isEmpty())) {
-            report(progress, ScanPhase.SAVE, null, processed, completed, total, checked, combined.size());
-            // Re-read before saving to merge with any other newly saved records. No unselected or
-            // temporarily inaccessible record is removed. Recheck missing paths here in case
-            // a previously disconnected or moved directory became available during the walk.
-            for (Path path : missing) if (pathState(path) == PathState.MISSING) invalid.add(path);
-            MigrationProgress.checkCancelled();
-            try { KnownClients.merge(game, combined.keySet(), invalid); }
-            catch (IOException | SecurityException e) { saveFailed = true; }
+        boolean saveFailed = false, cacheUnusable = !old.writable;
+        if (!unavailable) {
+            Set<Path> missing = new LinkedHashSet<>();
+            // Check physical existence only within selected, accessible scopes. An inaccessible
+            // disk or an existing folder that fails identity verification keeps its hint.
+            for (Path path : old.paths) {
+                MigrationProgress.checkCancelled();
+                if (within(path, availableScopes) && pathState(path) == PathState.MISSING) missing.add(path);
+            }
+            if (!combined.isEmpty() || !missing.isEmpty() || cacheUnusable) {
+                report(progress, ScanPhase.SAVE, null, processed, completed, total, checked, combined.size());
+                missing.removeIf(path -> pathState(path) != PathState.MISSING);
+                MigrationProgress.checkCancelled();
+                try {
+                    KnownClients.merge(game, combined.keySet(), missing);
+                    cacheUnusable = false;
+                } catch (IOException | SecurityException e) { saveFailed = true; }
+            }
         }
         MigrationProgress.checkCancelled();
         return new Result(new ArrayList<>(combined.values()), unavailableDrives > 0, unavailable, checked,
-            excluded + links + unreadable + unavailableDrives, saveFailed, !old.writable,
+            excluded + links + unreadable + unavailableDrives, saveFailed, cacheUnusable,
             excluded, links, unreadable, unavailableDrives, completed, total);
     }
 
@@ -696,8 +684,6 @@ public final class InstanceDiscovery {
         final Set<Path> launcherRoots = new HashSet<>();
         final Set<Path> inspected = new HashSet<>();
         final Set<Path> gameDirectories = new HashSet<>();
-        final Set<Path> confirmedKnown = new HashSet<>();
-        final Set<Path> reachedKnown = new HashSet<>();
         final Set<Path> canonical = new HashSet<>();
         final List<MigrationItem.DiscoveredSource> found = new ArrayList<>();
         long entries, probes, excludedCount, linkCount, unreadableCount;
@@ -915,10 +901,8 @@ public final class InstanceDiscovery {
             // Recheck without following links just before reading a newly reached directory.
             if (!directory(dir)) { unreadableCount++; return; }
             probes++;
-            boolean known = confirmedKnown.contains(dir);
-            if (known) reachedKnown.add(dir);
             int matchesBefore = found.size();
-            boolean game = known ? isWrappedGame(dir) : candidate(dir);
+            boolean game = candidate(dir);
             long now = System.nanoTime();
             if (progress != null && (probes == 1 || found.size() != matchesBefore || probes % 128 == 0
                     || now - lastProgress >= DISK_PROGRESS_NANOS)) {

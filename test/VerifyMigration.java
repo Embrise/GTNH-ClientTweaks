@@ -56,6 +56,7 @@ public class VerifyMigration {
         testDiskInstanceDiscovery();
         testKnownInstanceDiscovery();
         testUnusableKnownInstances();
+        testLegacyCacheMigrationAndFreshDiskWalk();
         testFullKnownInstanceCacheKeepsScanResults();
         testQuickAndDiskProgress();
         testLiveDiscoveryAndStoppedSave();
@@ -697,7 +698,7 @@ public class VerifyMigration {
                         && !hasClient(scan.sources, noClient),
                     "A filename, wrong Forge ID or valid core without client evidence must not authenticate a client");
             }
-            Path cache = current.resolve("clienttweaks/known-instances.json");
+            Path cache = current.resolve("clienttweaks/cache/known-instances.json");
             Map<String, Object> persisted = MiniJson.asObject(MiniJson.parseMetadata(
                 new String(Files.readAllBytes(cache), StandardCharsets.UTF_8)));
             List<Object> paths = MiniJson.asArray(persisted.get("paths"));
@@ -907,7 +908,7 @@ public class VerifyMigration {
         java.util.List<String> entries = new java.util.ArrayList<>();
         for (Path path : paths) entries.add(path.toAbsolutePath().toString());
         cache.put("paths", entries);
-        put(game, "clienttweaks/known-instances.json", MiniJson.toJson(cache, false));
+        put(game, "clienttweaks/cache/known-instances.json", MiniJson.toJson(cache, false));
     }
 
     private static void testKnownInstanceDiscovery() throws Exception {
@@ -925,8 +926,8 @@ public class VerifyMigration {
             putKnownInstances(current, unselected, notClient, second.resolve("Missing"));
             putKnownInstances(direct, loan, unselected);
             putKnownInstances(loan, transitive);
-            Path directCache = direct.resolve("clienttweaks/known-instances.json");
-            Path loanCache = loan.resolve("clienttweaks/known-instances.json");
+            Path directCache = direct.resolve("clienttweaks/cache/known-instances.json");
+            Path loanCache = loan.resolve("clienttweaks/cache/known-instances.json");
             byte[] directBefore = Files.readAllBytes(directCache);
             byte[] loanBefore = Files.readAllBytes(loanCache);
 
@@ -961,7 +962,7 @@ public class VerifyMigration {
             Path instances = tmp.resolve("PrismLauncher/instances");
             Path current = fixtureClient(instances.resolve("New/.minecraft"));
             Path direct = fixtureClient(instances.resolve("Old/.minecraft"));
-            String cache = "clienttweaks/known-instances.json";
+            String cache = "clienttweaks/cache/known-instances.json";
             InstanceDiscovery.Result first = InstanceDiscovery.recall(current);
             check(first.sources.isEmpty() && !first.cacheUnusable && !Files.exists(current.resolve(cache)),
                 "First use without a cache must not discover or write anything");
@@ -986,18 +987,90 @@ public class VerifyMigration {
                 InstanceDiscovery.Result unusable = InstanceDiscovery.recall(current);
                 check(unusable.sources.isEmpty() && unusable.cacheUnusable,
                     "Malformed or newer cache must not trigger discovery");
+                check(hasClient(InstanceDiscovery.quick(current).sources, direct)
+                    && Arrays.equals(before, Files.readAllBytes(current.resolve(cache))),
+                    "Quick must not overwrite an invalid active cache");
                 InstanceDiscovery.Result found = InstanceDiscovery.scanDisks(
                     current, Arrays.asList(disk, instances), ignored -> {});
                 check(hasClient(found.sources, borrower) && hasClient(found.sources, direct)
                     && !hasClient(found.sources, concealed) && !hasClient(found.sources, dedicated)
-                    && found.saveFailed && Arrays.equals(before, Files.readAllBytes(current.resolve(cache))),
-                    "An invalid cache must remain intact without hiding valid scan results or yielding invalid loans");
+                    && !found.saveFailed && !Arrays.equals(before, Files.readAllBytes(current.resolve(cache))),
+                    "Explicit disk scan may rebuild its invalid cache without yielding invalid loans");
             }
         } finally {
             deleteTree(tmp);
         }
     }
 
+
+    private static void testLegacyCacheMigrationAndFreshDiskWalk() throws Exception {
+        Path tmp = Files.createTempDirectory("gtclient-cache-relocated");
+        try {
+            Path instances = tmp.resolve("PrismLauncher/instances");
+            Path current = fixtureClient(instances.resolve("New/.minecraft"));
+            Path quickOnly = fixtureClient(instances.resolve("QuickOnly/.minecraft"));
+            Path disk = tmp.resolve("Selected");
+            Path direct = fixtureClient(disk.resolve("Known/.minecraft"));
+            Path protectedClient = fixtureClient(disk.resolve("node_modules/Existing/.minecraft"));
+            Path legacyLoan = fixtureClient(disk.resolve("node_modules/LegacyLoan/.minecraft"));
+            Path temporarilyInvalid = disk.resolve("Unverifiable");
+            put(temporarilyInvalid, "options.txt", "fixture");
+            Path missing = disk.resolve("Missing/.minecraft");
+            String oldKey = "clienttweaks/known-instances.json";
+            String newKey = "clienttweaks/cache/known-instances.json";
+            put(current, oldKey, "{\"schemaVersion\":1,\"paths\":"
+                + MiniJson.toJson(Arrays.asList(protectedClient.toString(), temporarilyInvalid.toString(), missing.toString()), false)
+                + "}");
+            put(direct, oldKey, "{\"schemaVersion\":1,\"paths\":"
+                + MiniJson.toJson(Collections.singletonList(legacyLoan.toString()), false) + "}");
+            check(InstanceDiscovery.recall(current).sources.isEmpty() && !Files.exists(current.resolve(newKey)),
+                "Only quick may import the legacy root cache");
+            InstanceDiscovery.Result quick = InstanceDiscovery.quick(current);
+            check(hasClient(quick.sources, quickOnly) && hasClient(quick.sources, protectedClient)
+                && !hasClient(quick.sources, temporarilyInvalid), "Quick search combines migrated, reverified records and new hits");
+            String afterQuick = new String(Files.readAllBytes(current.resolve(newKey)), StandardCharsets.UTF_8);
+            check(afterQuick.contains(MiniJson.toJson(protectedClient.toString(), false))
+                && !afterQuick.contains(MiniJson.toJson(quickOnly.toString(), false)),
+                "Migration must not persist unrelated quick-only hits");
+
+            InstanceDiscovery.Result fresh = InstanceDiscovery.scanDisks(
+                current, Collections.singletonList(disk), ignored -> {});
+            check(hasClient(fresh.sources, direct) && !hasClient(fresh.sources, protectedClient)
+                && !hasClient(fresh.sources, legacyLoan), "Full scan must start from the real walk and ignore legacy donor records");
+            String stored = new String(Files.readAllBytes(current.resolve(newKey)), StandardCharsets.UTF_8);
+            check(stored.contains(MiniJson.toJson(protectedClient.toString(), false))
+                && stored.contains(MiniJson.toJson(temporarilyInvalid.toString(), false))
+                && !stored.contains(MiniJson.toJson(missing.toString(), false)),
+                "Save must preserve excluded and unverifiable records, pruning a physically missing selected path");
+            Files.delete(current.resolve(newKey));
+            check(!hasClient(InstanceDiscovery.quick(current).sources, protectedClient) && !Files.exists(current.resolve(newKey)),
+                "Clearing the active cache must not resurrect consumed legacy records");
+
+            Path both = fixtureClient(instances.resolve("BothCaches/.minecraft"));
+            put(both, oldKey, "{\"schemaVersion\":1,\"paths\":"
+                + MiniJson.toJson(Collections.singletonList(protectedClient.toString()), false) + "}");
+            putKnownInstances(both, legacyLoan);
+            byte[] activeBefore = Files.readAllBytes(both.resolve(newKey));
+            InstanceDiscovery.Result coexist = InstanceDiscovery.quick(both);
+            check(hasClient(coexist.sources, legacyLoan) && !hasClient(coexist.sources, protectedClient)
+                && Arrays.equals(activeBefore, Files.readAllBytes(both.resolve(newKey)))
+                && !Files.exists(both.resolve(oldKey)),
+                "Coexisting caches must keep only the active index and move the legacy file out of the active root");
+            Files.delete(both.resolve(newKey));
+            InstanceDiscovery.Result cleared = InstanceDiscovery.quick(both);
+            check(!hasClient(cleared.sources, legacyLoan) && !hasClient(cleared.sources, protectedClient)
+                && !Files.exists(both.resolve(newKey)),
+                "Clearing the active index must not revive either cache or write fresh quick hits");
+
+            Path invalidLegacy = fixtureClient(instances.resolve("InvalidLegacy/.minecraft"));
+            put(invalidLegacy, oldKey, "{broken-json");
+            check(hasClient(InstanceDiscovery.quick(invalidLegacy).sources, quickOnly)
+                && !Files.exists(invalidLegacy.resolve(newKey)),
+                "Broken legacy must neither block ordinary quick scan nor create a new cache");
+        } finally {
+            deleteTree(tmp);
+        }
+    }
 
     private static void testFullKnownInstanceCacheKeepsScanResults() throws Exception {
         Path tmp = Files.createTempDirectory("gtclient-cache-full");
@@ -1009,7 +1082,7 @@ public class VerifyMigration {
             Path[] entries = new Path[4096];
             for (int i = 0; i < entries.length; i++) entries[i] = unselected.resolve("c" + i);
             putKnownInstances(current, entries);
-            Path cache = current.resolve("clienttweaks/known-instances.json");
+            Path cache = current.resolve("clienttweaks/cache/known-instances.json");
             byte[] original = Files.readAllBytes(cache);
             InstanceDiscovery.Result result = InstanceDiscovery.scanDisks(
                 current, Collections.singletonList(disk), ignored -> {});
@@ -1028,9 +1101,12 @@ public class VerifyMigration {
             Path current = fixtureClient(instances.resolve("New/.minecraft"));
             Path sibling = fixtureClient(instances.resolve("Old/.minecraft"));
             Path remembered = fixtureClient(tmp.resolve("Archive/deep/other/Remembered/.minecraft"));
-            Path offline = tmp.resolve("OfflineDisk/Previous/.minecraft");
+            Path obstructed = tmp.resolve("TemporarilyBlocked");
+            Files.write(obstructed, new byte[] { 0 });
+            Path offline = obstructed.resolve("Previous/.minecraft");
             putKnownInstances(current, remembered, offline);
-            Path knownFile = current.resolve("clienttweaks/known-instances.json");
+            Path knownFile = current.resolve("clienttweaks/cache/known-instances.json");
+            byte[] beforeQuick = Files.readAllBytes(knownFile);
             InstanceDiscovery.Result quick = InstanceDiscovery.quick(current);
             check(hasClient(quick.sources, sibling) && hasClient(quick.sources, remembered),
                 "Quick scan merges nearby clients and verified remembered paths");
@@ -1038,9 +1114,8 @@ public class VerifyMigration {
             InstanceDiscovery.Result next = InstanceDiscovery.quick(current);
             check(hasClient(next.sources, newlyAdded) && hasClient(next.sources, remembered),
                 "A new quick scan must discover changes without losing remembered clients");
-            check(new String(Files.readAllBytes(knownFile), StandardCharsets.UTF_8)
-                    .contains(MiniJson.toJson(offline.toAbsolutePath().toString(), false)),
-                "Quick scan must retain unknown paths from offline locations");
+            check(Arrays.equals(beforeQuick, Files.readAllBytes(knownFile)),
+                "Quick scan must retain paths blocked by a temporarily unverifiable ancestor");
 
             Path firstDisk = tmp.resolve("Disk-One");
             Path secondDisk = tmp.resolve("Disk-Two");
@@ -1103,7 +1178,7 @@ public class VerifyMigration {
             // Use an unwritten fixture for the asynchronous part, so the normal worker's
             // saved results cannot make an immediate re-open or stop-save test pass by accident.
             Path stoppedGame = fixtureClient(tmp.resolve("Stopped/.minecraft"));
-            Path cache = stoppedGame.resolve("clienttweaks/known-instances.json");
+            Path cache = stoppedGame.resolve("clienttweaks/cache/known-instances.json");
             check(!Files.exists(cache), "Stop-save fixture must not start with a stored result");
             java.util.concurrent.atomic.AtomicBoolean success = new java.util.concurrent.atomic.AtomicBoolean();
             java.util.concurrent.CountDownLatch saved = new java.util.concurrent.CountDownLatch(1);
@@ -1115,12 +1190,14 @@ public class VerifyMigration {
             check(Files.isRegularFile(cache) && hasClient(InstanceDiscovery.recall(stoppedGame).sources, baseline),
                 "Stopped candidates must remain available after save");
 
-            put(stoppedGame, "clienttweaks/known-instances.json", "{\"schemaVersion\":999,\"paths\":[]}");
+            put(stoppedGame, "clienttweaks/cache/known-instances.json", "{\"schemaVersion\":999,\"paths\":[]}");
             byte[] before = Files.readAllBytes(cache);
             java.util.concurrent.CountDownLatch refused = new java.util.concurrent.CountDownLatch(1);
             InstanceDiscovery.rememberStopped(stoppedGame, stopped, ok -> { success.set(ok); refused.countDown(); });
-            check(refused.await(10, java.util.concurrent.TimeUnit.SECONDS) && !success.get()
-                && Arrays.equals(before, Files.readAllBytes(cache)), "Stop must not overwrite an unknown cache format");
+            check(refused.await(10, java.util.concurrent.TimeUnit.SECONDS) && success.get()
+                && !Arrays.equals(before, Files.readAllBytes(cache))
+                && hasClient(InstanceDiscovery.recall(stoppedGame).sources, fresh),
+                "Explicit stop may rebuild its invalid cache from verified scan results");
         } finally {
             deleteTree(tmp);
         }
@@ -1141,7 +1218,7 @@ public class VerifyMigration {
                 if (ok) completed.incrementAndGet();
                 saves.countDown();
             };
-            Path cache = current.resolve("clienttweaks/known-instances.json");
+            Path cache = current.resolve("clienttweaks/cache/known-instances.json");
             synchronized (Class.forName("gtnhclienttweaks.migration.KnownClients")) {
                 InstanceDiscovery.rememberStopped(current, Collections.singletonList(first), listener);
                 InstanceDiscovery.rememberStopped(current, Collections.singletonList(second), listener);
