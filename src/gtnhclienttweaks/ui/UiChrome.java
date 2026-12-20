@@ -196,6 +196,9 @@ final class UiChrome {
         final boolean isPath;
         final int gapBefore;
         final boolean dividerBefore;
+        String trailing;
+        int trailingColor;
+        boolean highlight;
 
         DetailEntry(String label, String value, int color, boolean isPath, int gapBefore) {
             this(label, value, color, isPath, gapBefore, false);
@@ -215,6 +218,22 @@ final class UiChrome {
         final String heading;
         final int headingColor;
         int accentBorder;
+        String selection;
+
+        void addFileRow(String path, String counts, boolean changed, boolean skipped) {
+            DetailEntry entry = new DetailEntry("", path, changed ? 0x87d4ff : 0xc1cbd3, true, 7);
+            entry.trailing = counts;
+            entry.trailingColor = skipped ? ACCENT_GOLD : changed ? TEXT_PRIMARY : 0x9ca8af;
+            entries.add(entry);
+            layoutWidth = -1;
+        }
+
+        void addChange(String text) {
+            DetailEntry entry = new DetailEntry("", text, 0xb6f2ab, false, 4);
+            entry.highlight = true;
+            entries.add(entry);
+            layoutWidth = -1;
+        }
         final List<DetailEntry> entries = new ArrayList<>();
         private boolean pendingDivider;
         int scrollY, maxScroll;
@@ -242,14 +261,28 @@ final class UiChrome {
             layoutWidth = width;
             lines.clear();
             bodyHeight = 0;
-            for (String text : wrapText(fr, heading, width)) line(text, headingColor, 11);
+            if (selection == null)
+                for (String text : wrapText(fr, heading, width)) line(text, headingColor, 11);
             if (!lines.isEmpty() && !entries.isEmpty()) line(null, 0, 6);
             for (DetailEntry e : entries) {
                 if (e.dividerBefore) line(null, 0, 6);
                 else bodyHeight += e.gapBefore;
                 if (!e.label.isEmpty()) line(e.label, 0x999999, 10);
-                for (String text : e.isPath ? wrapPath(fr, e.value, width) : wrapText(fr, e.value, width))
-                    line(text, e.color, 11);
+                int textWidth = e.highlight ? width - 12 : width;
+                List<String> wrapped = e.isPath ? wrapPath(fr, e.value, textWidth) : wrapText(fr, e.value, textWidth);
+                for (String text : wrapped) {
+                    line(text, e.color, e.highlight ? 14 : 11);
+                    lines.get(lines.size() - 1).highlight = e.highlight;
+                }
+                if (e.trailing != null && !e.trailing.isEmpty()) {
+                    DetailLine last = lines.get(lines.size() - 1);
+                    if (fr.func_78256_a(last.text) + 10 + fr.func_78256_a(e.trailing) <= width) {
+                        last.trailing = e.trailing;
+                        last.trailingColor = e.trailingColor;
+                    } else {
+                        for (String text : wrapText(fr, e.trailing, width)) line(text, e.trailingColor, 11);
+                    }
+                }
             }
         }
 
@@ -361,6 +394,9 @@ final class UiChrome {
     private static final class DetailLine {
         final String text;
         final int color, y;
+        String trailing;
+        int trailingColor;
+        boolean highlight;
         DetailLine(String text, int color, int y) {
             this.text = text;
             this.color = color;
@@ -372,17 +408,29 @@ final class UiChrome {
         if (card == null || card.isEmpty()) return;
         int width = Math.min(300, screenW - 16);
         card.layout(fr, width - 20);
-        int height = Math.min(screenH - 16, card.bodyHeight + 16);
+        int header = card.selection == null ? 0 : 17;
+        int height = Math.min(screenH - 16, card.bodyHeight + 16 + header);
         int x = Math.max(8, Math.min(mx + 10, screenW - width - 8));
         int y = my + 14 + height <= screenH - 8 ? my + 14 : Math.max(8, my - height - 10);
         int border = card.accentBorder != 0 ? card.accentBorder : 0xff5a5a5a;
         drawFrame(x, y, x + width, y + height, border, 0xf2141418);
         int top = y + 8;
-        if (card.bodyHeight > height - 16) {
+        if (header > 0) {
+            preferenceHeader(fr, card, x + 8, top, width - 20);
+            top += header;
+        }
+        if (card.bodyHeight > height - 16 - header) {
             drawTrimmed(fr, L10n.tr("gtnhclienttweaks.migration.diff.scroll"), x + 8, top, width - 20, ACCENT_GOLD);
             top += 14;
         }
         drawViewport(fr, card, x + 8, top, x + width, y + height - 7);
+    }
+
+    private static void preferenceHeader(FontRenderer fr, DetailCard card, int x, int y, int width) {
+        int statusWidth = fr.func_78256_a(card.selection);
+        drawTrimmed(fr, card.heading, x, y, Math.max(20, width - statusWidth - 12), TEXT_PRIMARY);
+        fr.func_78261_a(card.selection, x + width - statusWidth, y, card.headingColor);
+        GuiScreen.func_73734_a(x, y + 12, x + width, y + 13, 0x45a8c8dd);
     }
 
     static void drawDetailPanel(FontRenderer fr, DetailCard card, int x1, int y1, int x2, int y2,
@@ -391,6 +439,11 @@ final class UiChrome {
         int border = (card != null && card.accentBorder != 0) ? card.accentBorder : 0xff3e3e3e;
         drawFrame(x1, y1, x2, y2, border, 0x84000000);
         int x = x1 + 8, top = y1 + 24, bottom = y2 - 7, width = x2 - x1 - 20;
+        if (card != null && card.selection != null) {
+            preferenceHeader(fr, card, x, y1 + 8, width);
+            drawViewport(fr, card, x, top + 2, x2, bottom);
+            return;
+        }
         drawTrimmed(fr, panelTitle, x, y1 + 8, width, 0x999999);
         GuiScreen.func_73734_a(x, y1 + 19, x2 - 8, y1 + 20, 0x28ffffff);
         if (card == null || card.isEmpty()) {
@@ -421,7 +474,15 @@ final class UiChrome {
             if (y < top) continue;
             if (y + 9 > bottom) break;
             if (line.text == null) GuiScreen.func_73734_a(x, y + 1, x + width, y + 2, 0x30ffffff);
-            else drawTrimmed(fr, line.text, x, y, width, line.color);
+            else if (line.highlight) {
+                GuiScreen.func_73734_a(x, y - 2, x + width, y + 11, 0x44335f46);
+                GuiScreen.func_73734_a(x, y - 2, x + 2, y + 11, 0xff83ce89);
+                drawTrimmed(fr, line.text, x + 6, y, width - 12, line.color);
+            } else {
+                drawTrimmed(fr, line.text, x, y, width, line.color);
+                if (line.trailing != null)
+                    fr.func_78261_a(line.trailing, x + width - fr.func_78256_a(line.trailing), y, line.trailingColor);
+            }
         }
         if (card.maxScroll > 0) {
             card.trackTop = top;

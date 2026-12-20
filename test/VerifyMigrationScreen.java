@@ -22,17 +22,33 @@ public final class VerifyMigrationScreen {
     public static void checkPreferenceDetails(MigrationItem game) {
         MigrationScreen screen = new MigrationScreen(null);
         UiChrome.DetailCard card = new UiChrome.DetailCard("Settings", 0xffffff);
+        card.selection = "Selected";
+        card.addText(game.importSummary, 0xffffff);
         MigrationScreen.addPreferenceFiles(card, game, false);
         UiChrome.drawDetailPanel(screen.field_146289_q, card, 0, 0, 260, 140, "Details", "");
         String first = String.join("", screen.field_146289_q.drawn);
-        if (!first.contains("lwjgl3ify.cfg") || !first.contains("→") || first.contains("HRTF")
+        if (!first.contains("Settings") || !first.contains("Selected") || !first.contains("lwjgl3ify.cfg") || !first.contains("→") || first.contains("HRTF")
                 || card.maxScroll <= 0 || !card.scroll(-120))
             throw new AssertionError("Changed files first, before/after and independent scrolling: " + first);
         card.drag(140);
         screen.field_146289_q.drawn.clear();
         UiChrome.drawDetailPanel(screen.field_146289_q, card, 0, 0, 260, 140, "Details", "");
-        if (!String.join("", screen.field_146289_q.drawn).contains("options.txt") || card.scrollY != card.maxScroll)
+        if (!screen.field_146289_q.drawn.contains("Selected") || !String.join("", screen.field_146289_q.drawn).contains("options.txt") || card.scrollY != card.maxScroll)
             throw new AssertionError("Last unchanged file unreachable");
+        UiChrome.DetailCard compact = new UiChrome.DetailCard("Game", 0xffffff);
+        compact.selection = "Selected";
+        compact.addText("1 update, 81 unchanged", 0xffffff);
+        compact.divide().addText("Files (6)", 0xffffff);
+        compact.addFileRow("config/lwjgl3ify.cfg", "1 update", true, false);
+        compact.addChange("Fullscreen  Off → On");
+        for (int i = 1; i < 6; i++) compact.addFileRow("config/mod" + i + ".cfg", "7 same", false, false);
+        compact.divide().addText("82 settings", 0xffffff);
+        compact.addText("43 KB", 0xffffff);
+        screen.field_146289_q.lines.clear();
+        UiChrome.drawDetailPanel(screen.field_146289_q, compact, 0, 0, 278, 260, "Details", "");
+        if (compact.maxScroll != 0 || !screen.field_146289_q.drawn.contains("config/mod5.cfg")
+                || !screen.field_146289_q.drawn.contains("43 KB"))
+            throw new AssertionError("Six-file summary should fit without scrolling");
         UiChrome.drawDetailTooltip(screen.field_146289_q, card, 300, 220, 320, 240);
         if (card.maxScroll == 0 || !card.scroll(120)) throw new AssertionError("Narrow detail overflow");
     }
