@@ -217,6 +217,41 @@ final class UiChrome {
         int accentBorder;
         final List<DetailEntry> entries = new ArrayList<>();
         private boolean pendingDivider;
+        int scrollY, maxScroll;
+        private int trackTop, travel, thumbHeight, layoutWidth = -1, bodyHeight;
+        private final List<DetailLine> lines = new ArrayList<>();
+
+        boolean scroll(int delta) {
+            int before = scrollY;
+            scrollY = Math.max(0, Math.min(maxScroll, scrollY - Integer.signum(delta) * 33));
+            return before != scrollY;
+        }
+
+        void drag(int y) {
+            scrollY = Math.max(0, Math.min(maxScroll, Math.round(
+                (y - trackTop - thumbHeight / 2f) * maxScroll / Math.max(1, travel))));
+        }
+
+        private void line(String value, int color, int height) {
+            lines.add(new DetailLine(value, color, bodyHeight));
+            bodyHeight += height;
+        }
+
+        private void layout(FontRenderer fr, int width) {
+            if (width == layoutWidth) return;
+            layoutWidth = width;
+            lines.clear();
+            bodyHeight = 0;
+            for (String text : wrapText(fr, heading, width)) line(text, headingColor, 11);
+            if (!lines.isEmpty() && !entries.isEmpty()) line(null, 0, 6);
+            for (DetailEntry e : entries) {
+                if (e.dividerBefore) line(null, 0, 6);
+                else bodyHeight += e.gapBefore;
+                if (!e.label.isEmpty()) line(e.label, 0x999999, 10);
+                for (String text : e.isPath ? wrapPath(fr, e.value, width) : wrapText(fr, e.value, width))
+                    line(text, e.color, 11);
+            }
+        }
 
         DetailCard(String heading, int headingColor) {
             this.heading = heading == null ? "" : heading;
@@ -242,6 +277,7 @@ final class UiChrome {
 
         DetailCard addSpaced(String label, String value, int color, boolean isPath, int gapBefore) {
             if (value == null || value.isEmpty()) return this;
+            layoutWidth = -1;
             entries.add(new DetailEntry(label, value, color, isPath, gapBefore, pendingDivider));
             pendingDivider = false;
             return this;
@@ -322,79 +358,31 @@ final class UiChrome {
         return lines;
     }
 
+    private static final class DetailLine {
+        final String text;
+        final int color, y;
+        DetailLine(String text, int color, int y) {
+            this.text = text;
+            this.color = color;
+            this.y = y;
+        }
+    }
+
     static void drawDetailTooltip(FontRenderer fr, DetailCard card, int mx, int my, int screenW, int screenH) {
         if (card == null || card.isEmpty()) return;
-        int maxContentW = Math.max(120, Math.min(280, screenW - 28));
-        List<String> headingLines = wrapText(fr, card.heading, maxContentW);
-        List<List<String>> entryLines = new ArrayList<>(card.entries.size());
-        int contentW = 0;
-        int contentH = 0;
-
-        for (String hl : headingLines) {
-            contentW = Math.max(contentW, Math.min(maxContentW, fr.func_78256_a(hl)));
-            contentH += 11;
-        }
-        boolean hasHeading = !headingLines.isEmpty();
-        if (hasHeading && !card.entries.isEmpty()) contentH += 6;
-
-        for (int i = 0; i < card.entries.size(); i++) {
-            DetailEntry e = card.entries.get(i);
-            if (e.dividerBefore && (i > 0 || hasHeading)) {
-                contentH += 6;
-            } else {
-                int gap = (i == 0 && !hasHeading) ? 0 : e.gapBefore;
-                contentH += gap;
-            }
-            if (!e.label.isEmpty()) {
-                contentW = Math.max(contentW, Math.min(maxContentW, fr.func_78256_a(e.label)));
-                contentH += 10;
-            }
-            List<String> wrapped = e.isPath
-                ? wrapPath(fr, e.value, maxContentW)
-                : wrapText(fr, e.value, maxContentW);
-            entryLines.add(wrapped);
-            for (String line : wrapped) {
-                contentW = Math.max(contentW, Math.min(maxContentW, fr.func_78256_a(line)));
-                contentH += 11;
-            }
-        }
-        if (contentH <= 0) return;
-
-        int padX = 8, padY = 7;
-        int boxW = Math.max(40, contentW + padX * 2);
-        int boxH = Math.max(20, contentH + padY * 2 - 2);
-        int bx = Math.max(8, Math.min(mx + 10, screenW - boxW - 8));
-        int by = (my + 14 + boxH <= screenH - 8) ? my + 14 : Math.max(8, my - boxH - 10);
+        int width = Math.min(300, screenW - 16);
+        card.layout(fr, width - 20);
+        int height = Math.min(screenH - 16, card.bodyHeight + 16);
+        int x = Math.max(8, Math.min(mx + 10, screenW - width - 8));
+        int y = my + 14 + height <= screenH - 8 ? my + 14 : Math.max(8, my - height - 10);
         int border = card.accentBorder != 0 ? card.accentBorder : 0xff5a5a5a;
-        drawFrame(bx, by, bx + boxW, by + boxH, border, 0xf2141418);
-
-        int x = bx + padX;
-        int cy = by + padY;
-        for (String hl : headingLines) {
-            fr.func_78261_a(ellipsis(fr, hl, maxContentW), x, cy, card.headingColor);
-            cy += 11;
+        drawFrame(x, y, x + width, y + height, border, 0xf2141418);
+        int top = y + 8;
+        if (card.bodyHeight > height - 16) {
+            drawTrimmed(fr, L10n.tr("gtnhclienttweaks.migration.diff.scroll"), x + 8, top, width - 20, ACCENT_GOLD);
+            top += 14;
         }
-        if (hasHeading && !card.entries.isEmpty()) {
-            GuiScreen.func_73734_a(x, cy + 1, bx + boxW - padX, cy + 2, 0x30ffffff);
-            cy += 6;
-        }
-        for (int i = 0; i < card.entries.size(); i++) {
-            DetailEntry e = card.entries.get(i);
-            if (e.dividerBefore && (i > 0 || hasHeading)) {
-                GuiScreen.func_73734_a(x, cy + 1, bx + boxW - padX, cy + 2, 0x30ffffff);
-                cy += 6;
-            } else {
-                cy += (i == 0 && !hasHeading) ? 0 : e.gapBefore;
-            }
-            if (!e.label.isEmpty()) {
-                drawTrimmed(fr, e.label, x, cy, maxContentW, 0x8c8c8c);
-                cy += 10;
-            }
-            for (String line : entryLines.get(i)) {
-                fr.func_78261_a(ellipsis(fr, line, maxContentW), x, cy, e.color);
-                cy += 11;
-            }
-        }
+        drawViewport(fr, card, x + 8, top, x + width, y + height - 7);
     }
 
     static void drawDetailPanel(FontRenderer fr, DetailCard card, int x1, int y1, int x2, int y2,
@@ -402,26 +390,47 @@ final class UiChrome {
         if (x2 - x1 < 40 || y2 - y1 < 30) return;
         int border = (card != null && card.accentBorder != 0) ? card.accentBorder : 0xff3e3e3e;
         drawFrame(x1, y1, x2, y2, border, 0x84000000);
-
-        int padX = 9, padY = 8;
-        int x = x1 + padX;
-        int contentW = Math.max(40, (x2 - x1) - padX * 2);
-        int bottomLimit = y2 - 8;
-
-        drawTrimmed(fr, panelTitle, x, y1 + padY, contentW, 0x8c8c8c);
-        GuiScreen.func_73734_a(x, y1 + padY + 11, x + contentW, y1 + padY + 12, 0x28ffffff);
-        int cy = y1 + padY + 16;
-
+        int x = x1 + 8, top = y1 + 24, bottom = y2 - 7, width = x2 - x1 - 20;
+        drawTrimmed(fr, panelTitle, x, y1 + 8, width, 0x999999);
+        GuiScreen.func_73734_a(x, y1 + 19, x2 - 8, y1 + 20, 0x28ffffff);
         if (card == null || card.isEmpty()) {
-            for (String line : wrapText(fr, emptyHint, contentW)) {
-                if (cy + 9 > bottomLimit) break;
-                drawTrimmed(fr, line, x, cy, contentW, 0x707070);
-                cy += 11;
+            for (String line : wrapText(fr, emptyHint, width)) {
+                if (top + 9 > bottom) break;
+                drawTrimmed(fr, line, x, top, width, 0x707070);
+                top += 11;
             }
             return;
         }
+        drawViewport(fr, card, x, top, x2, bottom);
+        if (card.maxScroll > 0) {
+            String hint = L10n.tr("gtnhclienttweaks.migration.diff.scroll");
+            int start = x2 - 9 - fr.func_78256_a(hint);
+            if (start > x + fr.func_78256_a(panelTitle) + 6)
+                fr.func_78261_a(hint, start, y1 + 8, 0x9ebacc);
+        }
+    }
 
-        renderCardBody(fr, card, x, cy, contentW, bottomLimit);
+    private static void drawViewport(FontRenderer fr, DetailCard card, int x, int top, int right, int bottom) {
+        int width = right - x - 12, height = bottom - top;
+        if (height < 10) return;
+        card.layout(fr, width);
+        card.maxScroll = Math.max(0, card.bodyHeight - height);
+        card.scrollY = Math.min(card.scrollY, card.maxScroll);
+        for (DetailLine line : card.lines) {
+            int y = top + line.y - card.scrollY;
+            if (y < top) continue;
+            if (y + 9 > bottom) break;
+            if (line.text == null) GuiScreen.func_73734_a(x, y + 1, x + width, y + 2, 0x30ffffff);
+            else drawTrimmed(fr, line.text, x, y, width, line.color);
+        }
+        if (card.maxScroll > 0) {
+            card.trackTop = top;
+            card.thumbHeight = Math.max(10, height * height / card.bodyHeight);
+            card.travel = height - card.thumbHeight;
+            int thumb = top + Math.round((float) card.travel * card.scrollY / card.maxScroll);
+            GuiScreen.func_73734_a(right - 7, top, right - 3, bottom, 0xff303030);
+            GuiScreen.func_73734_a(right - 7, thumb, right - 3, thumb + card.thumbHeight, 0xff9ebacc);
+        }
     }
 
     static int measureDetailCard(FontRenderer fr, DetailCard card, int cardWidth) {

@@ -52,6 +52,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private final List<UiChrome.DetailCard> pageCards = new ArrayList<>();
     private int[] pageCardHeights = new int[0];
     private UiChrome.DetailCard importReviewCard;
+    private boolean overDetail, draggingDetail;
     private boolean dragging, sourceClosed, packOrderManualOff, useSidePanel, compactLayout, importHadWarnings;
     private static final int CARD_HEIGHT = 38;
     private static final int EXPORT_CARD_HEIGHT = 72;
@@ -199,6 +200,7 @@ public final class MigrationScreen extends SingleClickScreen {
             Mouse.getDWheel();
             mouseReady = true;
         }
+        draggingDetail = false;
         dragging = false;
         hovered = null;
         inspectedRow = null;
@@ -234,7 +236,8 @@ public final class MigrationScreen extends SingleClickScreen {
         panelBottom = panelTop + panelH;
         left = panelLeft + 12;
         if (useSidePanel) {
-            int listInnerW = Math.min(440, panelW - 24 - 18 - 210);
+            int listInnerW = page == Page.SELECT ? (panelW - 42) * 59 / 100
+                : Math.min(440, panelW - 24 - 18 - 210);
             right = left + listInnerW;
             detailLeft = right + 18;
             detailRight = panelRight - 12;
@@ -1319,16 +1322,11 @@ public final class MigrationScreen extends SingleClickScreen {
                 card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.fileInfo"),
                     String.join(" | ", infoParts), 0x7ec8e3);
             }
-            card.addPath(L10n.tr("gtnhclienttweaks.migration.detail.label.relPath"), it.sourceRelDir, 0x8c8c8c);
-            if (it.files.size() > 1 && it.files.size() <= 4) {
-                boolean distinct = false;
-                for (String f : it.files) {
-                    if (!f.equals(it.sourceRelDir)) {
-                        distinct = true;
-                        break;
-                    }
-                }
-                if (distinct) {
+            if (it.category.personal()) {
+                addPreferenceFiles(card, it, exporting());
+            } else {
+                card.addPath(L10n.tr("gtnhclienttweaks.migration.detail.label.relPath"), it.sourceRelDir, 0x8c8c8c);
+                if (it.files.size() > 1 && it.files.size() <= 4) {
                     card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.files"),
                         String.join("\n", it.files), 0x8c8c8c);
                 }
@@ -1830,6 +1828,26 @@ public final class MigrationScreen extends SingleClickScreen {
         }
     }
 
+    static void addPreferenceFiles(UiChrome.DetailCard card, MigrationItem item, boolean exporting) {
+        List<String> paths = new ArrayList<>(item.files);
+        if (!exporting) paths.sort(java.util.Comparator.comparing(path -> {
+            MigrationItem.FilePreview p = item.filePreviews.get(path);
+            return p == null || p.changes.isEmpty();
+        }));
+        card.divide().addText(L10n.tr("gtnhclienttweaks.migration.diff.files", paths.size()), UiChrome.TEXT_PRIMARY);
+        for (String path : paths) {
+            MigrationItem.FilePreview p = exporting ? null : item.filePreviews.get(path);
+            boolean changed = p != null && !p.changes.isEmpty();
+            card.addSpaced("", path, changed ? 0x86d8ff : 0xbababa, true, 6);
+            if (p == null) continue;
+            String counts = changed ? L10n.tr("gtnhclienttweaks.migration.diff.changed", p.changes.size(), p.same)
+                : L10n.tr("gtnhclienttweaks.migration.diff.same", p.same);
+            if (p.skipped > 0) counts += " | " + L10n.tr("gtnhclienttweaks.migration.diff.skipped", p.skipped);
+            card.addSpaced("", counts, changed ? UiChrome.TEXT_PRIMARY : 0x999999, false, 1);
+            for (String line : p.changes) card.addSpaced("", line, UiChrome.ACCENT_GREEN, false, 1);
+        }
+    }
+
     private int rowLeft(Row row) { return left + 16 * row.depth; }
 
     private void renderNarrowTooltip(Row row, int mx, int my) {
@@ -1837,6 +1855,7 @@ public final class MigrationScreen extends SingleClickScreen {
             && row.detailCard != null && !row.detailCard.isEmpty()) ? row : null;
         if (eligible != hovered) {
             hovered = eligible;
+            if (hovered != null) hovered.detailCard.scrollY = 0;
             hoverStart = System.nanoTime();
         }
         if (hovered == null || System.nanoTime() - hoverStart < 300000000L) return;
@@ -1872,7 +1891,14 @@ public final class MigrationScreen extends SingleClickScreen {
     private boolean canBrowseRows() { return !busy || diskSearch; }
 
     private void wheel(int delta) {
-        if (canBrowseRows() && delta != 0 && rows.size() > capacity) scroll(offset - Integer.signum(delta));
+        if (!canBrowseRows() || delta == 0) return;
+        if (useSidePanel && overDetail) {
+            if (inspectedRow != null) inspectedRow.detailCard.scroll(delta);
+            return;
+        }
+        if (!useSidePanel && hovered != null && System.nanoTime() - hoverStart >= 300000000L
+                && hovered.detailCard.scroll(delta)) return;
+        if (rows.size() > capacity) scroll(offset - Integer.signum(delta));
     }
 
     private void scroll(int position) {
@@ -1898,16 +1924,25 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     protected void func_146273_a(int x, int y, int button, long held) {
-        if (dragging && button == 0) drag(y);
+        if (draggingDetail && button == 0 && inspectedRow != null) inspectedRow.detailCard.drag(y);
+        else if (dragging && button == 0) drag(y);
         else super.func_146273_a(x, y, button, held);
     }
 
     protected void func_146286_b(int x, int y, int button) {
+        draggingDetail = false;
         dragging = false;
         super.func_146286_b(x, y, button);
     }
 
     protected void func_73864_a(int x, int y, int button) {
+        if (canBrowseRows() && button == 0 && useSidePanel && inspectedRow != null
+                && x >= detailRight - 10 && x < detailRight && y >= detailTop + 22 && y < detailBottom
+                && inspectedRow.detailCard.maxScroll > 0) {
+            draggingDetail = true;
+            inspectedRow.detailCard.drag(y);
+            return;
+        }
         // Scrollbar, wheel and hover are read-only even while the source list is growing.
         if (canBrowseRows() && button == 0 && rows.size() > capacity && track() > 8
                 && x >= right + 2 && x <= right + 12
@@ -2164,7 +2199,9 @@ public final class MigrationScreen extends SingleClickScreen {
                 break;
             }
         }
-        if (hoveredRow != null && hoveredRow.detailCard != null && !hoveredRow.detailCard.isEmpty()) {
+        overDetail = mx >= detailLeft && mx < detailRight && my >= detailTop && my < detailBottom;
+        if (!draggingDetail && hoveredRow != null && hoveredRow.detailCard != null && !hoveredRow.detailCard.isEmpty()) {
+            if (inspectedRow != hoveredRow) hoveredRow.detailCard.scrollY = 0;
             inspectedRow = hoveredRow;
             inspectedKey = hoveredRow.inspectKey;
         }

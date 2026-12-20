@@ -64,6 +64,7 @@ final class PersonalSettings {
     }
 
     static String preview(DataSource src, MigrationItem item, Path game) {
+        item.filePreviews.clear();
         int changed = 0, same = 0, skipped = 0;
         Set<Category> chosen = EnumSet.of(item.category);
         for (String path : item.files) {
@@ -74,11 +75,19 @@ final class PersonalSettings {
                 byte[] target = absent ? null : Files.readAllBytes(file);
                 if (protectedConfig(path, target)) return L10n.tr("gtnhclienttweaks.migration.personal.previewNewer");
                 Map<String,String> current = absent ? Collections.emptyMap() : read(path, target, chosen);
+                MigrationItem.FilePreview preview = new MigrationItem.FilePreview();
                 for (Map.Entry<String,String> e : from.entrySet()) {
-                    if (e.getValue().equals(current.get(e.getKey()))) same++;
-                    else if (current.containsKey(e.getKey()) || TWEAKS.equals(path) || absent && OPTIONS.equals(path)) changed++;
-                    else skipped++;
+                    String key = e.getKey(), before = current.get(key);
+                    if (e.getValue().equals(before)) preview.same++;
+                    else if (before != null || TWEAKS.equals(path) || absent && OPTIONS.equals(path)) {
+                        String label = key.equals("window.B:borderless") ? L10n.tr("gtnhclienttweaks.migration.diff.borderless") : key;
+                        preview.changes.add(label + "  " + displayValue(before) + " → " + displayValue(e.getValue()));
+                    } else preview.skipped++;
                 }
+                item.filePreviews.put(path, preview);
+                changed += preview.changes.size();
+                same += preview.same;
+                skipped += preview.skipped;
             } catch (IOException e) {
                 return L10n.tr("gtnhclienttweaks.migration.personal.previewError", path);
             }
@@ -86,6 +95,13 @@ final class PersonalSettings {
         return skipped == 0
             ? L10n.tr("gtnhclienttweaks.migration.personal.preview", changed, same)
             : L10n.tr("gtnhclienttweaks.migration.personal.previewSkip", changed, same, skipped);
+    }
+
+    private static String displayValue(String value) {
+        if (value == null) return "—";
+        if ("true".equals(value)) return L10n.tr("gtnhclienttweaks.migration.diff.on");
+        if ("false".equals(value)) return L10n.tr("gtnhclienttweaks.migration.diff.off");
+        return value;
     }
 
     static boolean isValidPackName(String name) {

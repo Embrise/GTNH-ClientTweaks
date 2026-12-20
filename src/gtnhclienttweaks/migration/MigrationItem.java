@@ -238,6 +238,12 @@ public final class MigrationItem {
     public long bytes;
     public long lastModified;
     public String importSummary;
+    public final Map<String,FilePreview> filePreviews = new LinkedHashMap<>();
+
+    public static final class FilePreview {
+        public int same, skipped;
+        public final List<String> changes = new ArrayList<>();
+    }
     public String importedWorld;
     public String worldId;
     public String serverLabel;

@@ -1655,6 +1655,10 @@ public class VerifyMigration {
                     List<MigrationItem> items = MigrationEngine.scanSource(src, target, "");
                     for (MigrationItem item : items) item.choose(item.category == MigrationItem.Category.GAME
                         || item.category == MigrationItem.Category.KEYS);
+                    MigrationItem game = items.stream().filter(it -> it.category == MigrationItem.Category.GAME).findFirst().get();
+                    check(game.filePreviews.size() == 7 && game.filePreviews.get(lwjgl).changes.size() == 2,
+                        "Preview all game files and omit unchanged defaults");
+                    gtnhclienttweaks.ui.VerifyMigrationScreen.checkPreferenceDetails(game);
                     if (source.equals(old)) MigrationEngine.executeExport(old, items, zip, "prefs", null);
                     else {
                         String payload = new String(src.readFile(lwjgl), StandardCharsets.UTF_8);
