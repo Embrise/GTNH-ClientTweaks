@@ -176,7 +176,9 @@ python build.py
 
 ## 许可证
 
-本项目的原创代码与文档采用 [MIT 许可证](LICENSE)。分发副本或实质性部分时请保留版权与许可声明，构建生成的 JAR 内含 `META-INF/LICENSE`。Minecraft、GTNH 整合包及第三方模组适用其各自许可协议。
+本项目的原创代码与文档采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。第 2 条排除 Anthropic 及该条所列的其他主体。再分发时请保留版权声明和许可全文，衍生作品也须遵守第 2 条。
+
+构建生成的 JAR 内含 `META-INF/LICENSE`。此前按 MIT 发布的版本仍适用原许可。Minecraft、GTNH 整合包及第三方模组适用各自的许可协议。
 
 ## 贡献前的隐私检查
 
