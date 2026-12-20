@@ -258,6 +258,15 @@ final class UiChrome {
             bodyHeight += height;
         }
 
+        private void comparisonLine(String label, int color, String before, String after, int column, int height) {
+            DetailLine row = new DetailLine(label, color, bodyHeight);
+            row.before = before;
+            row.after = after;
+            row.column = column;
+            lines.add(row);
+            bodyHeight += height;
+        }
+
         private void layout(FontRenderer fr, int width) {
             if (width == layoutWidth) return;
             layoutWidth = width;
@@ -266,20 +275,36 @@ final class UiChrome {
             if (selection == null)
                 for (String text : wrapText(fr, heading, width)) line(text, headingColor, 11);
             if (!lines.isEmpty() && !entries.isEmpty()) line(null, 0, 6);
+            String setting = L10n.tr("gtnhclienttweaks.migration.diff.setting");
+            String current = L10n.tr("gtnhclienttweaks.migration.diff.current");
+            String after = L10n.tr("gtnhclienttweaks.migration.diff.after");
+            int column = Math.max(width / 5, Math.max(fr.func_78256_a(current), fr.func_78256_a(after)) + 4);
+            int labelWidth = width - 2 * column - 24;
+            boolean table = labelWidth >= fr.func_78256_a(setting);
+            int changeIndex = 0;
             for (DetailEntry e : entries) {
                 if (e.dividerBefore) line(null, 0, 6);
                 else bodyHeight += e.gapBefore;
                 if (!e.label.isEmpty()) line(e.label, 0x999999, 10);
                 boolean change = e.rawKey != null;
+                if (!change) changeIndex = 0;
+                if (change && table && changeIndex == 0) {
+                    comparisonLine(setting, 0xb2c7d5, current, after, column, 14);
+                }
                 int start = lines.size();
                 int textWidth = change ? Math.max(1, width - 12) : width;
+                String[] pair = change ? e.trailing.split(" → ", -1) : null;
+                boolean columns = change && table && pair.length == 2
+                    && fr.func_78256_a(e.value) <= labelWidth
+                    && fr.func_78256_a(pair[0]) <= column && fr.func_78256_a(pair[1]) <= column;
                 List<String> wrapped = e.isPath ? wrapPath(fr, e.value, textWidth) : wrapText(fr, e.value, textWidth);
                 for (String text : wrapped) {
-                    line(text, e.color, 11);
+                    if (columns) comparisonLine(text, e.color, pair[0], pair[1], column, 11);
+                    else line(text, e.color, 11);
                 }
-                if (e.trailing != null && !e.trailing.isEmpty()) {
+                if (!columns && e.trailing != null && !e.trailing.isEmpty()) {
                     DetailLine last = lines.get(lines.size() - 1);
-                    if (fr.func_78256_a(last.text) + 10 + fr.func_78256_a(e.trailing) <= textWidth) {
+                    if (!(change && table) && fr.func_78256_a(last.text) + 10 + fr.func_78256_a(e.trailing) <= textWidth) {
                         last.trailing = e.trailing;
                         last.trailingColor = e.trailingColor;
                     } else {
@@ -289,8 +314,14 @@ final class UiChrome {
                 if (change) {
                     if (!e.rawKey.isEmpty())
                         for (String text : wrapText(fr, e.rawKey, textWidth)) line(text, 0x97a8b5, 11);
-                    for (int i = start; i < lines.size(); i++) lines.get(i).highlight = true;
-                    bodyHeight += 3;
+                    int fill = changeIndex++ % 2 == 0 ? 0x85304250 : 0x85233340;
+                    for (int i = start; i < lines.size(); i++) {
+                        DetailLine row = lines.get(i);
+                        row.fill = fill;
+                        row.first = i == start;
+                        row.last = i == lines.size() - 1;
+                    }
+                    bodyHeight += 2;
                 }
             }
         }
@@ -405,7 +436,9 @@ final class UiChrome {
         final int color, y;
         String trailing;
         int trailingColor;
-        boolean highlight;
+        int fill, column;
+        boolean first, last;
+        String before, after;
         DetailLine(String text, int color, int y) {
             this.text = text;
             this.color = color;
@@ -484,9 +517,21 @@ final class UiChrome {
             if (y + 9 > bottom) break;
             if (line.text == null) GuiScreen.func_73734_a(x, y + 1, x + width, y + 2, 0x30ffffff);
             else {
-                int inset = line.highlight ? 6 : 0;
-                if (line.highlight) {
-                    GuiScreen.func_73734_a(x, y - 1, x + 1, y + 10, 0xff78b78b);
+                int inset = line.fill != 0 || line.column > 0 ? 6 : 0;
+                if (line.fill != 0) {
+                    int y1 = Math.max(top, y - (line.first ? 3 : 0));
+                    int y2 = Math.min(bottom, y + (line.last ? 13 : 11));
+                    GuiScreen.func_73734_a(x, y1, x + width, y2, line.fill);
+                    GuiScreen.func_73734_a(x, y1, x + 2, y2, 0xff76b9df);
+                }
+                if (line.column > 0) {
+                    int middle = x + width - 12 - line.column;
+                    int offset = (line.column + 12) / 2;
+                    fr.func_78261_a(line.before, middle - offset - fr.func_78256_a(line.before) / 2, y,
+                        line.fill == 0 ? line.color : 0xd4dbe0);
+                    fr.func_78261_a(line.after, middle + offset - fr.func_78256_a(line.after) / 2, y,
+                        line.fill == 0 ? line.color : 0xa7ed9d);
+                    if (line.fill != 0) fr.func_78261_a("→", middle - fr.func_78256_a("→") / 2, y, 0x94b2c5);
                 }
                 drawTrimmed(fr, line.text, x + inset, y, width - inset * 2, line.color);
                 if (line.trailing != null)

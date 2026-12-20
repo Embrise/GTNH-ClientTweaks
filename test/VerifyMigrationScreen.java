@@ -73,6 +73,14 @@ public final class VerifyMigrationScreen {
         if (compact.maxScroll != 0 || !screen.field_146289_q.drawn.contains("config/mod5.cfg")
                 || !screen.field_146289_q.drawn.contains("43 KB"))
             throw new AssertionError("Six-file summary should fit without scrolling");
+        UiChrome.DetailCard map = new UiChrome.DetailCard("Map", 0xffffff);
+        map.addChange("显示网格", "showGrid", "关闭 → 开启");
+        map.addChange("地图缩放等级", "zoomLevel", "3 → 0");
+        screen.field_146289_q.lines.clear();
+        UiChrome.drawDetailPanel(screen.field_146289_q, map, 0, 0, 360, 180, "Details", "");
+        if (!screen.field_146289_q.drawn.containsAll(java.util.Arrays.asList("显示网格", "showGrid",
+                "地图缩放等级", "zoomLevel", "关闭", "开启", "3", "0", "→")))
+            throw new AssertionError("Missing comparison columns");
         UiChrome.drawDetailTooltip(screen.field_146289_q, card, 300, 220, 320, 240);
         if (card.maxScroll == 0 || !card.scroll(120)) throw new AssertionError("Narrow detail overflow");
     }
