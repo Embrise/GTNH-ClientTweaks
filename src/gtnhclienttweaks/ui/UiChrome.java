@@ -198,7 +198,7 @@ final class UiChrome {
         final boolean dividerBefore;
         String trailing;
         int trailingColor;
-        boolean highlight;
+        String rawKey;
 
         DetailEntry(String label, String value, int color, boolean isPath, int gapBefore) {
             this(label, value, color, isPath, gapBefore, false);
@@ -228,9 +228,11 @@ final class UiChrome {
             layoutWidth = -1;
         }
 
-        void addChange(String text) {
-            DetailEntry entry = new DetailEntry("", text, 0xb6f2ab, false, 4);
-            entry.highlight = true;
+        void addChange(String name, String key, String values) {
+            DetailEntry entry = new DetailEntry("", name.isEmpty() ? key : name, 0xb6f2ab, false, 4);
+            entry.rawKey = name.isEmpty() ? "" : key;
+            entry.trailing = values;
+            entry.trailingColor = entry.color;
             entries.add(entry);
             layoutWidth = -1;
         }
@@ -268,20 +270,27 @@ final class UiChrome {
                 if (e.dividerBefore) line(null, 0, 6);
                 else bodyHeight += e.gapBefore;
                 if (!e.label.isEmpty()) line(e.label, 0x999999, 10);
-                int textWidth = e.highlight ? width - 12 : width;
+                boolean change = e.rawKey != null;
+                int start = lines.size();
+                int textWidth = change ? Math.max(1, width - 12) : width;
                 List<String> wrapped = e.isPath ? wrapPath(fr, e.value, textWidth) : wrapText(fr, e.value, textWidth);
                 for (String text : wrapped) {
-                    line(text, e.color, e.highlight ? 14 : 11);
-                    lines.get(lines.size() - 1).highlight = e.highlight;
+                    line(text, e.color, 11);
                 }
                 if (e.trailing != null && !e.trailing.isEmpty()) {
                     DetailLine last = lines.get(lines.size() - 1);
-                    if (fr.func_78256_a(last.text) + 10 + fr.func_78256_a(e.trailing) <= width) {
+                    if (fr.func_78256_a(last.text) + 10 + fr.func_78256_a(e.trailing) <= textWidth) {
                         last.trailing = e.trailing;
                         last.trailingColor = e.trailingColor;
                     } else {
-                        for (String text : wrapText(fr, e.trailing, width)) line(text, e.trailingColor, 11);
+                        for (String text : wrapText(fr, e.trailing, textWidth)) line(text, e.trailingColor, 11);
                     }
+                }
+                if (change) {
+                    if (!e.rawKey.isEmpty())
+                        for (String text : wrapText(fr, e.rawKey, textWidth)) line(text, 0xa2b5ad, 11);
+                    for (int i = start; i < lines.size(); i++) lines.get(i).highlight = true;
+                    bodyHeight += 3;
                 }
             }
         }
@@ -474,14 +483,15 @@ final class UiChrome {
             if (y < top) continue;
             if (y + 9 > bottom) break;
             if (line.text == null) GuiScreen.func_73734_a(x, y + 1, x + width, y + 2, 0x30ffffff);
-            else if (line.highlight) {
-                GuiScreen.func_73734_a(x, y - 2, x + width, y + 11, 0x44335f46);
-                GuiScreen.func_73734_a(x, y - 2, x + 2, y + 11, 0xff83ce89);
-                drawTrimmed(fr, line.text, x + 6, y, width - 12, line.color);
-            } else {
-                drawTrimmed(fr, line.text, x, y, width, line.color);
+            else {
+                int inset = line.highlight ? 6 : 0;
+                if (line.highlight) {
+                    GuiScreen.func_73734_a(x, y - 2, x + width, y + 11, 0x44335f46);
+                    GuiScreen.func_73734_a(x, y - 2, x + 2, y + 11, 0xff83ce89);
+                }
+                drawTrimmed(fr, line.text, x + inset, y, width - inset * 2, line.color);
                 if (line.trailing != null)
-                    fr.func_78261_a(line.trailing, x + width - fr.func_78256_a(line.trailing), y, line.trailingColor);
+                    fr.func_78261_a(line.trailing, x + width - inset - fr.func_78256_a(line.trailing), y, line.trailingColor);
             }
         }
         if (card.maxScroll > 0) {

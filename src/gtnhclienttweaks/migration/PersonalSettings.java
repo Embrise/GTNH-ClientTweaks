@@ -80,8 +80,7 @@ final class PersonalSettings {
                     String key = e.getKey(), before = current.get(key);
                     if (e.getValue().equals(before)) preview.same++;
                     else if (before != null || TWEAKS.equals(path) || absent && OPTIONS.equals(path)) {
-                        String label = key.equals("window.B:borderless") ? L10n.tr("gtnhclienttweaks.migration.diff.borderless") : key;
-                        preview.changes.add(label + "  " + displayValue(before) + " → " + displayValue(e.getValue()));
+                        preview.changes.put(key, displayValue(before) + " → " + displayValue(e.getValue()));
                     } else preview.skipped++;
                 }
                 item.filePreviews.put(path, preview);

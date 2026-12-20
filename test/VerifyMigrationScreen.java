@@ -40,12 +40,16 @@ public final class VerifyMigrationScreen {
         compact.addText("1 update, 81 unchanged", 0xffffff);
         compact.divide().addText("Files (6)", 0xffffff);
         compact.addFileRow("config/lwjgl3ify.cfg", "1 update", true, false);
-        compact.addChange("Fullscreen  Off → On");
+        String scale = MigrationScreen.preferenceName("fractionalGuiScale");
+        if (!scale.equals(L10n.tr("gtnhclienttweaks.settings.scalePatch"))) throw new AssertionError(scale);
+        compact.addChange(scale, "fractionalGuiScale", "Off → On");
         for (int i = 1; i < 6; i++) compact.addFileRow("config/mod" + i + ".cfg", "7 same", false, false);
         compact.divide().addText("82 settings", 0xffffff);
         compact.addText("43 KB", 0xffffff);
         screen.field_146289_q.lines.clear();
         UiChrome.drawDetailPanel(screen.field_146289_q, compact, 0, 0, 278, 260, "Details", "");
+        if (!screen.field_146289_q.drawn.contains(scale) || !screen.field_146289_q.drawn.contains("fractionalGuiScale")
+                || !screen.field_146289_q.drawn.contains("Off → On")) throw new AssertionError("Missing change details");
         if (compact.maxScroll != 0 || !screen.field_146289_q.drawn.contains("config/mod5.cfg")
                 || !screen.field_146289_q.drawn.contains("43 KB"))
             throw new AssertionError("Six-file summary should fit without scrolling");

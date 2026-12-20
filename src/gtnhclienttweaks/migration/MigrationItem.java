@@ -242,7 +242,7 @@ public final class MigrationItem {
 
     public static final class FilePreview {
         public int same, skipped;
-        public final List<String> changes = new ArrayList<>();
+        public final Map<String,String> changes = new LinkedHashMap<>();
     }
     public String importedWorld;
     public String worldId;
