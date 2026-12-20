@@ -7,6 +7,7 @@ import java.util.Collections;
 import java.util.List;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiScreen;
+import org.lwjgl.opengl.GL11;
 
 final class UiChrome {
     static final int CARD_BG = 0x70000000;
@@ -313,7 +314,9 @@ final class UiChrome {
                 }
                 if (change) {
                     if (!e.rawKey.isEmpty())
-                        for (String text : wrapText(fr, e.rawKey, textWidth)) line(text, 0x97a8b5, 11);
+                        for (String text : wrapText(fr, e.rawKey, columns ? labelWidth : textWidth))
+                            line(text, 0x97a8b5, 11);
+                    if (columns) lines.get(start).rowHeight = bodyHeight - lines.get(start).y;
                     int fill = changeIndex++ % 2 == 0 ? 0x85304250 : 0x85233340;
                     for (int i = start; i < lines.size(); i++) {
                         DetailLine row = lines.get(i);
@@ -436,7 +439,7 @@ final class UiChrome {
         final int color, y;
         String trailing;
         int trailingColor;
-        int fill, column;
+        int fill, column, rowHeight;
         boolean first, last;
         String before, after;
         DetailLine(String text, int color, int y) {
@@ -524,19 +527,35 @@ final class UiChrome {
                     GuiScreen.func_73734_a(x, y1, x + width, y2, line.fill);
                     GuiScreen.func_73734_a(x, y1, x + 2, y2, 0xff76b9df);
                 }
-                if (line.column > 0) {
+                if (line.column > 0 && line.fill == 0) {
                     int middle = x + width - 12 - line.column;
                     int offset = (line.column + 12) / 2;
                     fr.func_78261_a(line.before, middle - offset - fr.func_78256_a(line.before) / 2, y,
-                        line.fill == 0 ? line.color : 0xd4dbe0);
+                        line.color);
                     fr.func_78261_a(line.after, middle + offset - fr.func_78256_a(line.after) / 2, y,
-                        line.fill == 0 ? line.color : 0xa7ed9d);
-                    if (line.fill != 0) fr.func_78261_a("→", middle - fr.func_78256_a("→") / 2, y, 0x94b2c5);
+                        line.color);
                 }
                 drawTrimmed(fr, line.text, x + inset, y, width - inset * 2, line.color);
                 if (line.trailing != null)
                     fr.func_78261_a(line.trailing, x + width - inset - fr.func_78256_a(line.trailing), y, line.trailingColor);
             }
+        }
+        // Paint after all row backgrounds so continuation lines cannot cover the values.
+        for (DetailLine row : card.lines) {
+            if (row.rowHeight == 0) continue;
+            int y = top + row.y - card.scrollY;
+            if (y >= bottom) break;
+            if (y + row.rowHeight <= top) continue;
+            int widest = Math.max(fr.func_78256_a(row.before), fr.func_78256_a(row.after));
+            float scale = Math.min(4f / 3f, row.column / (float) Math.max(1, widest));
+            // Each 11px line ends with 2px of spacing below the 9px glyphs.
+            float centerY = y + (row.rowHeight - 2) / 2f;
+            if (centerY - 4.5f * scale < top || centerY + 4.5f * scale > bottom) continue;
+            int middle = x + width - 12 - row.column;
+            int offset = (row.column + 12) / 2;
+            centeredValue(fr, row.before, middle - offset, centerY, scale, 0xd4dbe0);
+            centeredValue(fr, "→", middle, centerY, scale, 0x94b2c5);
+            centeredValue(fr, row.after, middle + offset, centerY, scale, 0xa7ed9d);
         }
         if (card.maxScroll > 0) {
             card.trackTop = top;
@@ -545,6 +564,17 @@ final class UiChrome {
             int thumb = top + Math.round((float) card.travel * card.scrollY / card.maxScroll);
             GuiScreen.func_73734_a(right - 7, top, right - 3, bottom, 0xff303030);
             GuiScreen.func_73734_a(right - 7, thumb, right - 3, thumb + card.thumbHeight, 0xff9ebacc);
+        }
+    }
+
+    private static void centeredValue(FontRenderer fr, String text, int x, float y, float scale, int color) {
+        GL11.glPushMatrix();
+        try {
+            GL11.glTranslatef(x - fr.func_78256_a(text) * scale / 2, y - 4.5f * scale, 0);
+            GL11.glScalef(scale, scale, 1);
+            fr.func_78261_a(text, 0, 0, color);
+        } finally {
+            GL11.glPopMatrix();
         }
     }
 

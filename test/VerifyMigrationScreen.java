@@ -8,6 +8,7 @@ import java.lang.reflect.Field;
 import java.nio.file.Paths;
 import java.util.List;
 import org.lwjgl.input.Mouse;
+import org.lwjgl.opengl.GL11;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.gui.GuiTextField;
@@ -81,6 +82,11 @@ public final class VerifyMigrationScreen {
         if (!screen.field_146289_q.drawn.containsAll(java.util.Arrays.asList("显示网格", "showGrid",
                 "地图缩放等级", "zoomLevel", "关闭", "开启", "3", "0", "→")))
             throw new AssertionError("Missing comparison columns");
+        int keyY = screen.field_146289_q.lines.entrySet().stream()
+            .filter(e -> "zoomLevel".equals(e.getValue())).findFirst().get().getKey();
+        if (GL11.depth != 0 || GL11.valueScale <= 1
+                || Math.abs(GL11.valueY + 4.5f * GL11.valueScale - (keyY - 1)) > 0.01f)
+            throw new AssertionError("Values must center across both lines");
         UiChrome.drawDetailTooltip(screen.field_146289_q, card, 300, 220, 320, 240);
         if (card.maxScroll == 0 || !card.scroll(120)) throw new AssertionError("Narrow detail overflow");
     }
