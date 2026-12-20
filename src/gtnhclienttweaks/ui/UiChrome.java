@@ -229,10 +229,10 @@ final class UiChrome {
         }
 
         void addChange(String name, String key, String values) {
-            DetailEntry entry = new DetailEntry("", name.isEmpty() ? key : name, 0xb6f2ab, false, 4);
+            DetailEntry entry = new DetailEntry("", name.isEmpty() ? key : name, 0xe8f0f5, false, 4);
             entry.rawKey = name.isEmpty() ? "" : key;
             entry.trailing = values;
-            entry.trailingColor = entry.color;
+            entry.trailingColor = 0xa7ed9d;
             entries.add(entry);
             layoutWidth = -1;
         }
@@ -288,7 +288,7 @@ final class UiChrome {
                 }
                 if (change) {
                     if (!e.rawKey.isEmpty())
-                        for (String text : wrapText(fr, e.rawKey, textWidth)) line(text, 0xa2b5ad, 11);
+                        for (String text : wrapText(fr, e.rawKey, textWidth)) line(text, 0x97a8b5, 11);
                     for (int i = start; i < lines.size(); i++) lines.get(i).highlight = true;
                     bodyHeight += 3;
                 }
@@ -486,8 +486,7 @@ final class UiChrome {
             else {
                 int inset = line.highlight ? 6 : 0;
                 if (line.highlight) {
-                    GuiScreen.func_73734_a(x, y - 2, x + width, y + 11, 0x44335f46);
-                    GuiScreen.func_73734_a(x, y - 2, x + 2, y + 11, 0xff83ce89);
+                    GuiScreen.func_73734_a(x, y - 1, x + 1, y + 10, 0xff78b78b);
                 }
                 drawTrimmed(fr, line.text, x + inset, y, width - inset * 2, line.color);
                 if (line.trailing != null)

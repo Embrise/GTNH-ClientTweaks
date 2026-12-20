@@ -1833,6 +1833,15 @@ public final class MigrationScreen extends SingleClickScreen {
             return p == null || p.changes.isEmpty();
         }));
         card.divide().addText(L10n.tr("gtnhclienttweaks.migration.diff.files", paths.size()), UiChrome.TEXT_PRIMARY);
+        String directory = "";
+        if (paths.size() > 1) {
+            String first = paths.get(0);
+            String prefix = first.substring(0, first.lastIndexOf('/') + 1);
+            if (!prefix.isEmpty() && paths.stream().allMatch(path -> path.startsWith(prefix))) {
+                directory = prefix;
+                card.addPath("", directory, 0x9caebc);
+            }
+        }
         for (String path : paths) {
             MigrationItem.FilePreview p = exporting ? null : item.filePreviews.get(path);
             boolean changed = p != null && !p.changes.isEmpty();
@@ -1842,29 +1851,10 @@ public final class MigrationScreen extends SingleClickScreen {
                     : L10n.tr("gtnhclienttweaks.migration.diff.same", p.same);
                 if (p.skipped > 0) counts += " | " + L10n.tr("gtnhclienttweaks.migration.diff.skipped", p.skipped);
             }
-            card.addFileRow(path, counts, changed, p != null && p.skipped > 0);
+            card.addFileRow(path.substring(directory.length()), counts, changed, p != null && p.skipped > 0);
             if (changed) p.changes.forEach((key, values) ->
-                card.addChange(preferenceName(key), key, values));
+                card.addChange(PreferenceNames.resolve(key), key, values));
         }
-    }
-
-    static String preferenceName(String key) {
-        switch (key) {
-            case "window.B:borderless": return L10n.tr("gtnhclienttweaks.migration.diff.borderless");
-            case "fractionalGuiScale": return L10n.tr("gtnhclienttweaks.settings.scalePatch");
-            case "storageLayoutEnabled": return L10n.tr("gtnhclienttweaks.settings.stationPatch");
-            case "checkUpdates": return L10n.tr("gtnhclienttweaks.settings.autoCheck");
-            case "storageLayout": return L10n.tr("gtnhclienttweaks.settings.section.layout");
-        }
-        String id = key.substring(key.indexOf(':') + 1);
-        String lookup = "gtnhclienttweaks.migration.pref." + id;
-        String name = L10n.tr(lookup);
-        if (!name.equals(lookup)) return name;
-        if (key.startsWith("key_")) lookup = key.substring(4);
-        else if (key.startsWith("soundCategory_")) lookup = "soundCategory." + key.substring(14);
-        else lookup = "options." + id;
-        name = L10n.tr(lookup);
-        return name.equals(lookup) || name.equals(key) ? "" : name;
     }
 
     private int rowLeft(Row row) { return left + 16 * row.depth; }

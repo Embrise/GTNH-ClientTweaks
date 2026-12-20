@@ -17,6 +17,11 @@ public class I18n {
         language = (lang == null || lang.isEmpty()) ? "en_US" : lang;
     }
 
+    public static void override(String key, String value) {
+        if (value == null) messages(language).remove(key);
+        else messages(language).put(key, value);
+    }
+
     public static String getLanguage() {
         return language;
     }

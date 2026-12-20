@@ -40,7 +40,27 @@ public final class VerifyMigrationScreen {
         compact.addText("1 update, 81 unchanged", 0xffffff);
         compact.divide().addText("Files (6)", 0xffffff);
         compact.addFileRow("config/lwjgl3ify.cfg", "1 update", true, false);
-        String scale = MigrationScreen.preferenceName("fractionalGuiScale");
+        String previous = I18n.getLanguage();
+        try {
+            I18n.setLanguage("zh_CN");
+            I18n.override("jm.common.show_grid", "区块网格");
+            I18n.override("jm.minimap.show_time", "Show Time");
+            if (!"区块网格".equals(PreferenceNames.resolve("showGrid"))
+                    || !"显示游戏时间".equals(PreferenceNames.resolve("showTime"))
+                    || !"地图缩放等级".equals(PreferenceNames.resolve("zoomLevel"))
+                    || !"显示配方选项面板".equals(PreferenceNames.resolve("inventory.guirecipe.recipeOptions")))
+                throw new AssertionError("Preference translations");
+            I18n.override("jm.common.show_grid", null);
+            if (!"显示网格".equals(PreferenceNames.resolve("showGrid"))) throw new AssertionError("Grid fallback");
+            I18n.setLanguage("en_US");
+            if (!"Show Grid".equals(PreferenceNames.resolve("showGrid"))) throw new AssertionError("Grid locale");
+        } finally {
+            I18n.setLanguage("zh_CN");
+            I18n.override("jm.common.show_grid", null);
+            I18n.override("jm.minimap.show_time", null);
+            I18n.setLanguage(previous);
+        }
+        String scale = PreferenceNames.resolve("fractionalGuiScale");
         if (!scale.equals(L10n.tr("gtnhclienttweaks.settings.scalePatch"))) throw new AssertionError(scale);
         compact.addChange(scale, "fractionalGuiScale", "Off → On");
         for (int i = 1; i < 6; i++) compact.addFileRow("config/mod" + i + ".cfg", "7 same", false, false);
