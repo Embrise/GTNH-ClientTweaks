@@ -36,8 +36,8 @@ final class PersonalSettings {
         "managerEnabled|beaconEnabled|autoHideLabel|boldLabel|maxDistance|createDeathpoints|deleteDeathpointOnArrival");
 
     static void scan(DataSource src, List<MigrationItem> items) {
-        add(src, items, Category.GAME, "gtnhclienttweaks.migration.personal.gameDesc", Collections.singletonList(OPTIONS));
-        add(src, items, Category.KEYS, "gtnhclienttweaks.migration.personal.keysDesc", Collections.singletonList(OPTIONS));
+        add(src, items, Category.GAME, "gtnhclienttweaks.migration.personal.gameDesc", ModPreferences.GAME);
+        add(src, items, Category.KEYS, "gtnhclienttweaks.migration.personal.keysDesc", ModPreferences.KEYS);
         add(src, items, Category.TWEAKS, "gtnhclienttweaks.migration.personal.tweaksDesc", Collections.singletonList(TWEAKS));
         add(src, items, Category.NEI_PREFS, "gtnhclienttweaks.migration.personal.neiDesc", Collections.singletonList(NEI));
         add(src, items, Category.MAP_PREFS, "gtnhclienttweaks.migration.personal.mapDesc", MAP_FILES);
@@ -49,7 +49,7 @@ final class PersonalSettings {
         for (String path : paths) {
             if (!src.exists(path)) continue;
             try {
-                int n = read(path, src.readFile(path), EnumSet.of(cat)).size();
+                int n = sourceValues(path, src.readFile(path), EnumSet.of(cat), src.modpackVersion()).size();
                 if (n > 0) {
                     files.add(path);
                     count += n;
@@ -68,7 +68,7 @@ final class PersonalSettings {
         Set<Category> chosen = EnumSet.of(item.category);
         for (String path : item.files) {
             try {
-                Map<String,String> from = read(path, src.readFile(path), chosen);
+                Map<String,String> from = sourceValues(path, src.readFile(path), chosen, src.modpackVersion());
                 Path file = game.resolve(path);
                 boolean absent = !Files.exists(file) || Files.size(file) == 0;
                 byte[] target = absent ? null : Files.readAllBytes(file);
@@ -176,6 +176,12 @@ final class PersonalSettings {
         return chosen.contains(Category.MAP_PREFS) && MAP_FILES.contains(path) && DISPLAY.matcher(key).matches();
     }
 
+    private static Map<String,String> sourceValues(String path, byte[] data, Set<Category> chosen, String version) {
+        Map<String,String> values = read(path, data, chosen);
+        ModPreferences.removeDefaults(path, version, values);
+        return values;
+    }
+
     private static Map<String,String> read(String path, byte[] data, Set<Category> chosen) {
         if (TWEAKS.equals(path) && chosen.contains(Category.TWEAKS)) {
             Properties p = new Properties();
@@ -195,6 +201,9 @@ final class PersonalSettings {
     private static String process(String path, byte[] data, Set<Category> chosen,
                                   Map<String,String> found, Map<String,String> replacements) {
         String text = new String(data, StandardCharsets.UTF_8);
+        if (ModPreferences.json(path)) return ModPreferences.processJson(path, text, chosen, found, replacements);
+        boolean forge = ModPreferences.supports(path);
+        boolean inList = false;
         // JourneyMap writes CRLF in its header and LF in the JSON body.
         String[] lines = text.split("\n", -1);
         Deque<String> sections = new ArrayDeque<>();
@@ -214,6 +223,18 @@ final class PersonalSettings {
                 from = match.start(3);
                 to = match.end(3);
             } else {
+                if (forge) {
+                    if (trimmed.startsWith("#")) continue;
+                    if (inList) {
+                        if (trimmed.equals(">")) inList = false;
+                        continue;
+                    }
+                    if (trimmed.endsWith("<") && !trimmed.contains("=")) inList = true;
+                    if (trimmed.endsWith("{") && !trimmed.contains("="))
+                        sections.addLast(trimmed.substring(0, trimmed.length()-1).trim());
+                    if (trimmed.equals("}") && !sections.isEmpty()) sections.removeLast();
+                    if (sections.isEmpty()) continue;
+                }
                 if (NEI.equals(path)) {
                     if (trimmed.equals("{")) sections.addLast(header);
                     else if (trimmed.equals("}") && !sections.isEmpty()) sections.removeLast();
@@ -226,8 +247,13 @@ final class PersonalSettings {
                 value = line.substring(sep+1).trim();
                 from = sep+1;
                 to = line.length();
+                if (forge) {
+                    while (from < to && Character.isWhitespace(line.charAt(from))) from++;
+                    while (to > from && Character.isWhitespace(line.charAt(to-1))) to--;
+                }
             }
-            if (!allowed(path, key, value, chosen)) continue;
+            if (forge ? !chosen.contains(Category.GAME) || !ModPreferences.allowed(path, key, value)
+                      : !allowed(path, key, value, chosen)) continue;
             if (found != null) found.put(key, value);
             if (replacements != null && replacements.containsKey(key)) {
                 String next = replacements.get(key);
@@ -244,8 +270,8 @@ final class PersonalSettings {
         return String.join("\n", lines);
     }
 
-    static byte[] filter(String path, byte[] source, Set<Category> chosen) {
-        Map<String,String> values = read(path, source, chosen);
+    static byte[] filter(String path, byte[] source, Set<Category> chosen, String version) {
+        Map<String,String> values = sourceValues(path, source, chosen, version);
         if (OPTIONS.equals(path) && values.containsKey(RESOURCE_PACKS)) {
             List<String> parsed = parseResourcePacks(values.get(RESOURCE_PACKS));
             if (parsed == null || parsed.isEmpty()) values.remove(RESOURCE_PACKS);
@@ -255,6 +281,7 @@ final class PersonalSettings {
     }
 
     private static byte[] formatEntries(String path, Map<String,String> values) {
+        if (ModPreferences.supports(path)) return ModPreferences.exportFile(path, values).getBytes(StandardCharsets.UTF_8);
         List<String> out = new ArrayList<>();
         boolean json = MAP_FILES.contains(path);
         for (Map.Entry<String,String> entry : values.entrySet()) {
@@ -267,6 +294,7 @@ final class PersonalSettings {
     }
 
     private static String label(String path) {
+        if (ModPreferences.supports(path)) return path.substring(path.lastIndexOf('/') + 1);
         if (path.equals(OPTIONS)) return L10n.tr("gtnhclienttweaks.migration.personal.label.options");
         if (path.equals(NEI)) return L10n.tr("gtnhclienttweaks.migration.personal.label.nei");
         if (path.endsWith(".minimap2.config")) return L10n.tr("gtnhclienttweaks.migration.personal.label.minimap2");
@@ -288,8 +316,8 @@ final class PersonalSettings {
     }
 
     static byte[] merge(String path, byte[] source, byte[] target, Set<Category> chosen,
-                        Set<String> availablePacks, List<String> warnings) {
-        Map<String,String> values = read(path, source, chosen);
+                        Set<String> availablePacks, List<String> warnings, String version) {
+        Map<String,String> values = sourceValues(path, source, chosen, version);
         if (protectedConfig(path, target)) {
             warnings.add(L10n.tr("gtnhclienttweaks.migration.personal.warnNewer"));
             return target;
@@ -316,7 +344,7 @@ final class PersonalSettings {
         }
         if (values.isEmpty()) return target;
         if (target == null || target.length == 0) {
-            if (NEI.equals(path) || MAP_FILES.contains(path)) {
+            if (ModPreferences.supports(path) || NEI.equals(path) || MAP_FILES.contains(path)) {
                 warnings.add(L10n.tr("gtnhclienttweaks.migration.personal.warnNoFile", label(path), values.size()));
                 return target;
             }

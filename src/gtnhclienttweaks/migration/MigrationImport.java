@@ -85,7 +85,7 @@ final class MigrationImport {
             if (!processed.add(path)) continue;
             Path file = targetRoot.resolve(path);
             byte[] before = Files.isRegularFile(file) ? Files.readAllBytes(file) : null;
-            byte[] after = PersonalSettings.merge(path, src.readFile(path), before, chosen, availablePacks, warnings);
+            byte[] after = PersonalSettings.merge(path, src.readFile(path), before, chosen, availablePacks, warnings, src.modpackVersion());
             if (after != null && !java.util.Arrays.equals(before, after)) {
                 backup.write(file, after);
                 settingsFiles++;

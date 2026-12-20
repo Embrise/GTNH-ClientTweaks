@@ -400,8 +400,8 @@ gtnhclienttweaks.migration.item.jm=%d 个维度，%d 个路标，%d 张地图
 gtnhclienttweaks.migration.item.server=%s（补充缺少的地址）
 gtnhclienttweaks.migration.item.extra=仅补充缺失文件，不覆盖已有文件
 
-gtnhclienttweaks.migration.personal.gameDesc=视频、音量、语言、鼠标和聊天
-gtnhclienttweaks.migration.personal.keysDesc=游戏和模组的快捷键
+gtnhclienttweaks.migration.personal.gameDesc=视频、全屏、音效、鼠标、界面和聊天等
+gtnhclienttweaks.migration.personal.keysDesc=游戏、模组和 BogoSorter 快捷键
 gtnhclienttweaks.migration.personal.tweaksDesc=本模组的缩放、布局与更新设置
 gtnhclienttweaks.migration.personal.neiDesc=物品面板、书签显示、搜索和提示
 gtnhclienttweaks.migration.personal.mapDesc=JourneyMap 小地图、大地图和路标外观

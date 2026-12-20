@@ -538,7 +538,7 @@ public final class MigrationEngine {
                     if (rel.equals("servers.dat")) {
                         payload.write(MigrationPolicy.servers(src, items));
                     } else if (personal.contains(rel)) {
-                        payload.write(PersonalSettings.filter(rel, src.readFile(rel), chosen));
+                        payload.write(PersonalSettings.filter(rel, src.readFile(rel), chosen, modpackVersion));
                     } else {
                         src.transfer(rel, payload, buffer, progress);
                     }

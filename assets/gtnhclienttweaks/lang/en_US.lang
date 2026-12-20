@@ -400,8 +400,8 @@ gtnhclienttweaks.migration.item.jm=%d dims, %d waypoints, %d map tiles
 gtnhclienttweaks.migration.item.server=%s (add if missing)
 gtnhclienttweaks.migration.item.extra=Add missing files only; keep existing
 
-gtnhclienttweaks.migration.personal.gameDesc=Video, audio, language, mouse & chat
-gtnhclienttweaks.migration.personal.keysDesc=Vanilla and modded key bindings
+gtnhclienttweaks.migration.personal.gameDesc=Video, fullscreen, audio, mouse, HUD and more
+gtnhclienttweaks.migration.personal.keysDesc=Game and mod keys including BogoSorter
 gtnhclienttweaks.migration.personal.tweaksDesc=Scale, layout & update preferences for this mod
 gtnhclienttweaks.migration.personal.neiDesc=Item panel, bookmarks, search & tooltips
 gtnhclienttweaks.migration.personal.mapDesc=JourneyMap minimap, fullmap & waypoint appearance

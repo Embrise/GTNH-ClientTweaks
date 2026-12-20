@@ -35,6 +35,7 @@ public class VerifyMigration {
 
     public static void main(String[] args) throws Exception {
         if ("1".equals(System.getenv("CLIENTTWEAKS_LARGE_WORLD_TEST"))) testLargeWorld();
+        testModPreferences();
         testWorldScan();
         testWorldCopy();
         testCompanions();
@@ -1618,6 +1619,75 @@ public class VerifyMigration {
 
     private static String get(Path dir, String name) throws IOException {
         return new String(Files.readAllBytes(dir.resolve(name)), StandardCharsets.UTF_8);
+    }
+
+    private static void testModPreferences() throws Exception {
+        Path root = Files.createTempDirectory("mod-settings");
+        try {
+            Path old = root.resolve("GTNH_2.9.0"), target = root.resolve("new"), zip = root.resolve("prefs.zip");
+            String lwjgl = "config/lwjgl3ify.cfg", keys = "config/bogosorter/keybinds.json";
+            String video = "config/angelica-options.json";
+            String cfg = "# keep\r\nwindow {\r\n B:borderless=false\r\n B:maximized=false\r\n B:borderlessWindowsCompatibility=true\r\n}\r\n"
+                + "openalcontext {\r\n B:enableHRTF=true\r\n}\r\ninput {\r\n S:scrollSpeedMultiplier=1.0\r\n}\r\n";
+            put(old, "options.txt", "fullscreen:true\n");
+            put(target, "options.txt", "fullscreen:true\n");
+            put(old, lwjgl, cfg.replace("=false", "=true").replace("Compatibility=true", "Compatibility=false")
+                .replace("HRTF=true", "HRTF=false").replace("1.0", "99"));
+            put(target, lwjgl, cfg);
+            put(old, keys, "{\"move_all\":[-99,29],\"pin_slot\":[999],\"other\":[1]}");
+            put(target, keys, "{\"move_all\":[-100],\"pin_slot\":[2],\"other\":[4]}");
+            put(old, video, "{\"quality\":{\"grass_quality\":\"FAST\",\"biome_blend_radius\":3},\"advanced\":{\"unsafe\":true}}");
+            put(target, video, "{\"quality\":{\"grass_quality\":\"FANCY\",\"biome_blend_radius\":1},\"future\":999}");
+            String[][] mods = {
+                {"Waila.cfg", "general", "I:waila.cfg.posx", "400", "10000"},
+                {"GregTech/Client.cfg", "client {\n iface", "I:tooltipVerbosity", "1", "2"},
+                {"Schematica.cfg", "render", "B:highlightAir", "false", "true"},
+                {"gtnhlib-number-formatting.cfg", "number_formatting", "S:formatPattern", "ENGINEERING", "SCIENTIFIC"}
+            };
+            for (String[] row : mods) {
+                String base = row[1] + " {\n " + row[2] + "=";
+                String end = "\n}\n" + (row[1].contains("{") ? "}\n" : "");
+                put(old, "config/" + row[0], base + row[3] + end);
+                put(target, "config/" + row[0], base + row[4] + end);
+            }
+            for (Path source : Arrays.asList(old, zip)) {
+                try (DataSource src = DataSource.open(source)) {
+                    List<MigrationItem> items = MigrationEngine.scanSource(src, target, "");
+                    for (MigrationItem item : items) item.choose(item.category == MigrationItem.Category.GAME
+                        || item.category == MigrationItem.Category.KEYS);
+                    if (source.equals(old)) MigrationEngine.executeExport(old, items, zip, "prefs", null);
+                    else {
+                        String payload = new String(src.readFile(lwjgl), StandardCharsets.UTF_8);
+                        check(!payload.contains("HRTF") && !payload.contains("Compatibility")
+                            && !payload.contains("Multiplier"), "Filtered LWJGL export");
+                        check(!new String(src.readFile(video), StandardCharsets.UTF_8).contains("unsafe"), "Filtered video export");
+                    }
+                    MigrationItem.Report report = MigrationEngine.executeImport(src, items, target, "", null);
+                    check(get(target, lwjgl).equals(cfg.replace("=false", "=true")), "LWJGL defaults and CRLF");
+                    check(get(target, keys).replaceAll("\\s", "").equals("{\"move_all\":[-99,29],\"pin_slot\":[2],\"other\":[4]}"),
+                        "BogoSorter action and key range");
+                    String result = get(target, video).replaceAll("\\s", "");
+                    check(result.contains("FAST") && result.contains("\"biome_blend_radius\":1") && result.contains("\"future\":999"),
+                        "Angelica delta and target preservation");
+                    for (String[] row : mods) check(get(target, "config/" + row[0]).contains(row[2] + "=" + row[3]), row[0]);
+                    check(MigrationEngine.executeImport(src, items, target, "", null).filesWritten == 0, "No repeat writes");
+                    MigrationBackup.restore(target, report.backupDir);
+                    check(get(target, lwjgl).equals(cfg) && get(target, video).contains("FANCY"), "Restore native preferences");
+                }
+            }
+            for (String version : Arrays.asList("2.9.1", "2.9.2", "2.9.3", "unknown")) {
+                Path instance = root.resolve("GTNH_" + version);
+                put(instance, "options.txt", "fullscreen:true\n");
+                put(instance, lwjgl, cfg.replace("HRTF=true", "HRTF=false").replace("borderless=false", "borderless=true"));
+                try (DataSource src = DataSource.open(instance)) {
+                    List<MigrationItem> items = MigrationEngine.scanSource(src, target, "");
+                    for (MigrationItem item : items) item.choose(item.category == MigrationItem.Category.GAME);
+                    MigrationItem.Report report = MigrationEngine.executeImport(src, items, target, "", null);
+                    check(get(target, lwjgl).contains("HRTF=false") == !version.equals("unknown"), "HRTF " + version);
+                    MigrationBackup.restore(target, report.backupDir);
+                }
+            }
+        } finally { deleteTree(root); }
     }
 
     private static void testRecommendations() throws Exception {
