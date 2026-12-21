@@ -64,7 +64,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private Path backup, resultDir;
     private String instance, currentPackVersion, title, hint, input = "", result;
     private List<String> notes;
-    private final SelectionView selection = new SelectionView(list, this::refresh);
+    private final SelectionView selection = new SelectionView(this::refresh);
     private GuiTextField field;
     final TaskActivity activity = new TaskActivity();
     private int fieldX, fieldY, fieldW;
@@ -88,7 +88,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private void go(Page next) { go(next, 0); }
 
     private void go(Page next, int scroll) {
-        if (page == Page.SELECT && (next == Page.WARNING || next == Page.REVIEW)) selection.remember();
+        if (page == Page.SELECT && (next == Page.WARNING || next == Page.REVIEW)) selection.remember(list);
         if (next != page) list.clearInspected();
         page = next;
         list.offset = scroll;
@@ -278,10 +278,11 @@ public final class MigrationScreen extends SingleClickScreen {
             ? L10n.tr("gtnhclienttweaks.migration.select.exportHint", currentClientLabel())
             : importHint();
         boolean editing = list.fullDetail && !frame.useSidePanel;
-        selectionTree.render(items, list.rows, exporting(), reviewed == null ? new ScanCoverage() : reviewed.coverage,
+        List<Row> roots = new ArrayList<>();
+        selectionTree.render(items, roots, exporting(), reviewed == null ? new ScanCoverage() : reviewed.coverage,
             this::refresh, it -> { detail = it; go(Page.WARNING); });
-        modRows.select(list.rows, exporting(), this::refresh);
-        selection.bind();
+        modRows.select(roots, exporting(), this::refresh);
+        selection.bind(list, roots);
         if (!editing) {
             presetBar(frame.listY, frame.innerW);
             String collapse = L10n.tr("gtnhclienttweaks.migration.select.collapse");
@@ -725,7 +726,7 @@ public final class MigrationScreen extends SingleClickScreen {
             case 21: preset(MigrationPlan.Preset.SETTINGS); break;
             case 22: preset(MigrationPlan.Preset.CLEAR); break;
             case 24: preset(MigrationPlan.Preset.WORLDS); break;
-            case 25: selection.collapseAll(); break;
+            case 25: selection.collapseAll(list); break;
             case 23: preset(MigrationPlan.Preset.ALL); break;
             case 31: pickExportDestination(); break;
             case 32: field_146297_k.func_71400_g(); break;
@@ -890,13 +891,15 @@ public final class MigrationScreen extends SingleClickScreen {
             drawBusyStatus(frame.left, statusY, frame.right - frame.left);
         } else {
             String status = oldClientSources ? browser.diskSearchNotice : "";
+            int selected = 0;
             if (page == Page.SELECT || page == Page.REVIEW) {
+                selected = count(items);
                 long bytes = selectedBytes(items, true);
-                status = L10n.tr("gtnhclienttweaks.migration.status.selected", count(items), size(bytes));
+                status = L10n.tr("gtnhclienttweaks.migration.status.selected", selected, size(bytes));
             }
             String pending = page == Page.REVIEW ? pendingConfirmation() : null;
             if (pending != null) status = L10n.tr(pending);
-            if (page == Page.SELECT && count(items) == 0)
+            if (page == Page.SELECT && selected == 0)
                 status = L10n.tr(items.isEmpty() ? "gtnhclienttweaks.migration.status.noChanges"
                     : "gtnhclienttweaks.migration.status.choose");
             String range = list.rangeText();
@@ -908,7 +911,8 @@ public final class MigrationScreen extends SingleClickScreen {
             else if (showNameErr) status = exportForm.exportNameError;
 
             int statusColor = (!error.isEmpty() || showNameErr) ? UiChrome.ACCENT_RED
-                : onlyRange ? UiChrome.TEXT_MUTED : oldClientSources && browser.diskSearchHasResults
+                : onlyRange ? UiChrome.TEXT_MUTED : page == Page.SELECT && selected > 0 ? UiChrome.TEXT_SUB
+                : oldClientSources && browser.diskSearchHasResults
                 ? UiChrome.TEXT_PRIMARY : UiChrome.ACCENT_GOLD;
             List<String> footerNotes = oldClientSources && error.isEmpty() ? diskFooterLines : Collections.emptyList();
             int primaryY = statusY - footerNotes.size() * 10;

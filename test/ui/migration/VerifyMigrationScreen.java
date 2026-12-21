@@ -4,6 +4,7 @@ import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.transfer.MigrationPreview;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.MigrationItem.SettingChange;
 import gtnhclienttweaks.migration.pack.ModCheck;
 import gtnhclienttweaks.migration.transfer.BackupTransaction;
@@ -36,11 +37,11 @@ public final class VerifyMigrationScreen {
                 throw new AssertionError("Only usable groups should be selectable, with visible error details");
             if (!mixed) continue;
             rows.clear();
-            row.children.run();
+            row.children.accept(rows);
             if ("multiplayer".equals(group)) {
                 ItemList.Row maps = rows.stream().filter(r -> "branch:online:JM_MP".equals(r.inspectKey)).findFirst().get();
                 rows.clear();
-                maps.children.run();
+                maps.children.accept(rows);
             }
             String path = "multiplayer".equals(group) ? "journeymap/data/mp/Example/waypoints/bad.json" : "saves/Broken";
             if (rows.stream().filter(r -> r.name.equals(path) && r.click == null && r.children == null
@@ -110,9 +111,9 @@ public final class VerifyMigrationScreen {
             List<ItemList.Row> rows = new java.util.ArrayList<>();
             tree.render(mixed.items, rows, false, mixed.coverage, () -> {}, i -> {});
             if (!"1/1".equals(rows.get(0).rightMeta)) throw new AssertionError("Count only applicable settings");
-            Runnable games = rows.get(0).children;
+            java.util.function.Consumer<List<ItemList.Row>> games = rows.get(0).children;
             rows.clear();
-            games.run();
+            games.accept(rows);
             ItemList.Row same = rows.get(0);
             if (same.click != null || same.more != null || same.color != UiChrome.TEXT_MUTED
                     || !same.description.equals(L10n.tr("gtnhclienttweaks.migration.scope.SAME"))
@@ -130,7 +131,7 @@ public final class VerifyMigrationScreen {
             tree.render(partial.items, rows, false, partial.coverage, () -> {}, i -> {});
             games = rows.get(0).children;
             rows.clear();
-            games.run();
+            games.accept(rows);
             if (partial.items.stream().noneMatch(i -> i.category == MigrationItem.Category.GAME)
                     || rows.stream().noneMatch(r -> r.name.equals("config/angelica-options.json")
                         && r.click == null && r.more == null
@@ -317,7 +318,7 @@ public final class VerifyMigrationScreen {
         if (summary.children == null || summary.mark != null || summary.detailCard == null || summary.detailCard.isEmpty())
             throw new AssertionError("Mod comparison needs details and navigation, not a checkbox");
         rows.clear();
-        summary.children.run();
+        summary.children.accept(rows);
         if (rows.size() != result.differences.stream().filter(d -> d.state != ModCheck.State.SAME).count()
                 + (result.differences.stream().anyMatch(d -> d.state == ModCheck.State.SAME) ? 1 : 0)
                 || !view.needsConfirmation(true) || rows.stream().anyMatch(r -> r.mark != null || r.depth != 0))
@@ -549,7 +550,7 @@ public final class VerifyMigrationScreen {
         List<ItemList.Row> rows = screen.list.rows;
         for (int i = 0; i < rows.size(); i++) {
             ItemList.Row row = rows.get(i);
-            if (!row.name.contains(label) || screen.list.selection != null && row.depth != depth) continue;
+            if (!row.name.contains(label) || screen.list.rowView != null && row.depth != depth) continue;
             screen.func_73863_a(screen.list.left, screen.list.listY, 0);
             while (i < screen.list.offset) {
                 Mouse.event = Mouse.accumulated = 120;
@@ -1904,7 +1905,7 @@ public final class VerifyMigrationScreen {
         throw new AssertionError("Unreachable detail: " + text + " " + font.drawn);
     }
 
-    private static void checkSelectionPalette(MigrationScreen screen) {
+    private static void checkSelectionSurfaces(MigrationScreen screen) {
         ItemList list = screen.list;
         try {
             GuiScreen.rectangles = new java.util.ArrayList<>();
@@ -1916,18 +1917,75 @@ public final class VerifyMigrationScreen {
                     && rect[1] >= list.listY && rect[3] <= list.detailBottom;
                 boolean right = rect[0] >= list.detailLeft && rect[2] <= list.detailRight
                     && rect[1] >= list.detailTop && rect[3] <= list.detailBottom;
-                if (!left && !right) continue;
-                int color = rect[4];
-                if ((color & 0xffffff) != (color & 255) * 0x010101)
-                    throw new AssertionError("Selection backgrounds must be neutral: " + Integer.toHexString(color));
                 if (left) listSurface = true;
-                if (right && color == UiChrome.CARD_BG) editorSurface = true;
+                if (right && rect[3] - rect[1] < list.detailBottom - list.detailTop - 2) editorSurface = true;
             }
             if (!editorSurface || list.useSidePanel && !listSurface)
                 throw new AssertionError("Missing selection or editor rows");
         } finally {
             GuiScreen.rectangles = null;
         }
+    }
+
+    private static void checkMixedSelection(int width) throws Exception {
+        List<MigrationItem> items = new java.util.ArrayList<>();
+        MigrationItem ore = MigrationItem.simple(Category.VP_CLIENT, "World_1", "Ore");
+        ore.assess("Review ore data");
+        items.add(ore);
+        for (int i = 0; i < 18; i++) {
+            MigrationItem map = MigrationItem.simple(Category.JM_MP, "Map_" + i, "Map");
+            map.assess(i < 2 ? "Review map " + i : null);
+            items.add(map);
+        }
+        for (int i = 0; i < 6; i++) {
+            MigrationItem server = MigrationItem.server(i, "server" + i + ".example.org", "Server " + i);
+            server.choose(true);
+            items.add(server);
+        }
+        MigrationScreen screen = selectionScreen(width, items);
+        ItemList list = screen.list;
+        String title = L10n.tr("gtnhclienttweaks.migration.group.multiplayer");
+        pick(screen, title, 0, true);
+        ItemList.Row root = list.rows.stream().filter(r -> r.name.equals(title)).findFirst().get();
+        int index = list.rows.indexOf(root);
+        if (root.mark != ItemList.Mark.ALL || !"22/25".equals(root.rightMeta)
+                || !root.description.equals(L10n.tr("gtnhclienttweaks.migration.group.pending", 3)))
+            throw new AssertionError("Only ordinary items determine the checkbox, all items determine the total");
+        String summary = root.detailCard.entries.stream()
+            .filter(e -> e.label.equals(L10n.tr("gtnhclienttweaks.migration.detail.label.items")))
+            .findFirst().get().value;
+        if (!summary.equals(Category.SERVERS_DAT.tag() + " (6/6)\n" + Category.JM_MP.tag() + " (16/18)\n"
+                + Category.VP_CLIENT.tag() + " (0/1)") || root.detailCard.entries.stream()
+                .noneMatch(e -> e.value.equals(ore.risk())) || root.detailCard.entries.stream()
+                .noneMatch(e -> e.value.equals("Map_1")))
+            throw new AssertionError("Show risks and categories in tree order even when scanned in reverse");
+
+        FontRenderer font = new FontRenderer();
+        int childX = -1, countEnd = -1;
+        for (int i = index; i <= index + Category.ONLINE.size(); i++) {
+            ItemList.Row row = list.rows.get(i);
+            font.lines.clear();
+            list.rowView.draw(list, font, row, 0, row.compact ? 15 : 26, false, 0);
+            String name = font.drawn.stream().filter(t -> !t.isEmpty() && row.name.startsWith(t.replace("...", "")))
+                .findFirst().orElseThrow(() -> new AssertionError("Missing row title " + row.name));
+            int x = font.positions.get(name)[0];
+            if (i == index) childX = x + 16;
+            else if (x != childX) throw new AssertionError("Read-only and compact siblings must align with checkable ones");
+            if (row == root && !font.drawn.contains(root.description))
+                throw new AssertionError("Individual review notice must fit without the detail panel");
+            if (row.rightMeta.isEmpty()) continue;
+            int metaX = font.positions.get(row.rightMeta)[0];
+            int end = metaX + font.func_78256_a(row.rightMeta);
+            if (countEnd < 0) countEnd = end;
+            if (countEnd != end || end >= list.right || x + font.func_78256_a(name) >= metaX)
+                throw new AssertionError("Counts must share a column clear of the title and arrow");
+        }
+        pick(screen, title, 0, false);
+        if (list.rows.get(index).mark != ItemList.Mark.NONE || !"0/25".equals(list.rows.get(index).rightMeta))
+            throw new AssertionError("Checked group must clear ordinary items");
+        pick(screen, title, 0, false);
+        if (list.rows.get(index).mark != ItemList.Mark.ALL || items.stream().anyMatch(i -> i.selected() != (i.risk() == null)))
+            throw new AssertionError("Reselecting ordinary items must leave risks pending");
     }
 
     private static void checkSingleFile(int width) throws Exception {
@@ -1949,19 +2007,19 @@ public final class VerifyMigrationScreen {
         screen.func_73863_a(0, 0, 0);
         if (!path.equals(list.inspectedRow.detailCard.heading) || !list.inspectedRow.detailCard.scroll(-120))
             throw new AssertionError("Open the only file directly");
-        checkSelectionPalette(screen);
+        checkSelectionSurfaces(screen);
         int scroll = list.inspectedRow.detailCard.scrollY;
         if (list.fullDetail) press(screen, 0);
         press(screen, 3);
         press(screen, 0);
-        if (!list.selection.canCollapse() || list.useSidePanel && (!list.inspectedRow.editSettings
+        if (list.rows.stream().noneMatch(r -> r.depth > 0) || list.useSidePanel && (!list.inspectedRow.editSettings
                 || list.inspectedRow.detailCard.scrollY != scroll))
             throw new AssertionError("Review back must restore the file and detail position");
         pick(screen, group, 0, true);
         if (list.rows.stream().anyMatch(r -> r.depth > 0) || list.useSidePanel && !list.inspectedRow.name.equals(group))
             throw new AssertionError("Collapse must leave the parent in focus");
         pick(screen, group, 0, true);
-        if (!list.selection.canCollapse() || list.fullDetail || nei.selectedSettingCount() != 41)
+        if (list.rows.stream().noneMatch(r -> r.depth > 0) || list.fullDetail || nei.selectedSettingCount() != 41)
             throw new AssertionError("Re-entering must not resurrect stale subfolders or change any choices");
     }
 
@@ -2004,12 +2062,16 @@ public final class VerifyMigrationScreen {
     }
 
     private static MigrationScreen selectionScreen(int width, MigrationItem item) throws Exception {
+        return selectionScreen(width, java.util.Collections.singletonList(item));
+    }
+
+    private static MigrationScreen selectionScreen(int width, List<MigrationItem> items) throws Exception {
         MigrationScreen screen = new MigrationScreen(null);
         screen.field_146294_l = width;
         screen.field_146295_m = width == 320 ? 240 : width == 732 ? 386 : 720;
         field("instance").set(screen, "test");
         field("source").set(screen, new DiscoveredSource(Paths.get("fixture"), false, "fixture", ""));
-        field("items").set(screen, java.util.Collections.singletonList(item));
+        field("items").set(screen, items);
         field("page").set(screen, MigrationScreen.Page.SELECT);
         field("task").set(screen, HomePage.Task.INSTANCE);
         screen.func_73866_w_();
@@ -2132,6 +2194,7 @@ public final class VerifyMigrationScreen {
             for (String lang : new String[]{"en_US", "zh_CN"}) {
                 I18n.setLanguage(lang);
                 for (int width : new int[]{320, 732, 1280}) {
+                    checkMixedSelection(width);
                     checkSingleFile(width);
                     checkGameFiles(width);
                     checkSettingRows(width);

@@ -4,16 +4,22 @@ import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.ui.UiChrome;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Consumer;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiScreen;
 
 /** Scrollable row list, tree connectors, scrollbar, and detail-panel inspection state. */
 final class ItemList {
     enum Mark { NONE, SOME, ALL }
-    SelectionView selection;
+    /** A custom row view owns its click targets and keeps inspection pinned until a click. */
+    interface RowView {
+        void click(ItemList list, int index, int x);
+        void draw(ItemList list, FontRenderer fr, Row row, int y, int bottom, boolean hover, int mx);
+    }
+    RowView rowView;
 
     static final class Row {
-        Runnable children;
+        Consumer<List<Row>> children;
         Mark mark;
 
         void mark(boolean selected, boolean partial) {
@@ -36,7 +42,7 @@ final class ItemList {
         private int top;
         int frameBorder = 0xff3e3e3e;
         DetailRenderer.DetailCard detailCard;
-        boolean sideOnlyDetail, editSettings;
+        boolean editSettings;
         String inspectKey = "";
 
         Row(String name, String description, int color,
@@ -66,7 +72,7 @@ final class ItemList {
         dragging = false;
         hovered = null;
         overDetail = false;
-        selection = null;
+        rowView = null;
         savedDetailScroll = inspectedRow != null && inspectedRow.detailCard != null ? inspectedRow.detailCard.scrollY : 0;
         inspectedRow = null;
         lastOffset = capacity = contentHeight = 0;
@@ -273,8 +279,8 @@ final class ItemList {
         int index = rowAt(x, y);
         if (index < 0) return false;
         Row r = rows.get(index);
-        if (selection != null) {
-            selection.click(index, x);
+        if (rowView != null) {
+            rowView.click(this, index, x);
             return true;
         }
         boolean titleClick = overDisclosure(fr, r, x);
@@ -314,7 +320,7 @@ final class ItemList {
         int hoveredIndex = canBrowse ? rowAt(mx, my) : -1;
         Row hoveredRow = hoveredIndex < 0 ? null : rows.get(hoveredIndex);
         overDetail = mx >= detailLeft && mx < detailRight && my >= detailTop && my < detailBottom;
-        if (!draggingDetail && selection == null && hoveredRow != null
+        if (!draggingDetail && rowView == null && hoveredRow != null
                 && hoveredRow.detailCard != null && !hoveredRow.detailCard.isEmpty()) {
             if (inspectedRow != hoveredRow) hoveredRow.detailCard.scrollY = 0;
             inspectedRow = hoveredRow;
@@ -342,12 +348,16 @@ final class ItemList {
                 GuiScreen.func_73734_a(startX - 9, midY, startX, midY + 1, 0xff808080);
             }
             boolean overRow = (row == hoveredRow);
+            if (rowView != null) {
+                rowView.draw(this, fr, row, y, cardBottom, overRow, mx);
+                continue;
+            }
             boolean hover = overRow && row.click != null;
             boolean disabled = row.click == null && row.more == null && !row.action.isEmpty();
             boolean isInspected = useSidePanel && row == inspectedRow;
             boolean isActive = useSidePanel ? (isInspected || (hover && row.detailCard == null)) : hover;
             boolean warnFrame = row.framed && row.frameBorder == 0xffb8862b;
-            boolean bluePreview = selection == null && (useSidePanel || scanningDisks);
+            boolean bluePreview = useSidePanel || scanningDisks;
             if (row.framed) {
                 int borderColor = isActive
                     ? (warnFrame ? 0xffe0a840 : bluePreview ? 0xff6fa8c8 : 0xff909090)
@@ -356,36 +366,17 @@ final class ItemList {
                     ? (bluePreview ? 0xcc1a2530 : 0xcc222222)
                     : 0x84000000;
                 UiChrome.drawFrame(startX, y, end, cardBottom, borderColor, fillColor);
-            } else if (selection != null) {
-                if (isInspected) UiChrome.drawFrame(startX, y, end, cardBottom, 0xff999999, 0xb8222222);
-                else GuiScreen.func_73734_a(startX, y, end, cardBottom,
-                    overRow ? UiChrome.CARD_HOVER : row.compact ? 0x44000000 : UiChrome.CARD_BG);
             } else {
                 if (isActive) {
                     GuiScreen.func_73734_a(startX, y, end, cardBottom, useSidePanel ? 0xff6fa8c8 : 0xff808080);
                 }
                 int inset = isActive ? 1 : 0;
-                int fillColor = disabled || (row.compact && !isActive) ? 0x44000000
+                int fillColor = disabled ? 0x44000000
                     : isActive ? (useSidePanel ? 0xcc1a2530 : 0xcc222222)
                     : UiChrome.CARD_BG;
                 GuiScreen.func_73734_a(startX + inset, y + inset, end - inset, cardBottom - inset, fillColor);
             }
 
-            if (row.compact) {
-                int textY = y + (cardBottom - y - 8) / 2;
-                int space = end - startX - 16;
-                int reason = Math.min(fr.func_78256_a(row.description), Math.max(0, space - 10
-                    - Math.min(fr.func_78256_a(row.name), space / 2)));
-                int title = Math.max(0, space - reason - 10);
-                UiChrome.drawTrimmed(fr, UiChrome.ellipsis(fr, row.name, title), startX + 8, textY, title, row.color);
-                UiChrome.drawTrimmed(fr, UiChrome.ellipsis(fr, row.description, reason),
-                    end - 8 - reason, textY, reason, isActive ? row.descColor : 0x747474);
-                continue;
-            }
-            if (selection != null) {
-                selection.drawLabel(fr, row, y, cardBottom, overRow, mx);
-                continue;
-            }
             String action = row.action;
             int aw = action.isEmpty() ? 10 : Math.max(22, fr.func_78256_a(action) + 14);
             int padX = row.framed || reviewPage ? 10 : 8;
@@ -472,7 +463,7 @@ final class ItemList {
     }
 
     void drawNarrowTooltip(FontRenderer fr, Row row, int mx, int my, int screenW, int screenH) {
-        Row eligible = (row != null && !row.sideOnlyDetail && !row.editSettings
+        Row eligible = (row != null && !row.editSettings
             && row.detailCard != null && !row.detailCard.isEmpty()) ? row : null;
         if (eligible != hovered) {
             hovered = eligible;

@@ -192,7 +192,7 @@ public final class UiChrome {
 
     /** Pixel brackets match the classic [ ] label without depending on the font's check glyph. */
     public static void drawChoiceMark(int x, int y, boolean checked, boolean partial, boolean hover) {
-        int ink = 0xff000000 | (partial ? ACCENT_GOLD : checked ? ACCENT_GREEN : TEXT_MUTED);
+        int ink = 0xff000000 | (partial ? 0xc5d6e0 : checked ? 0x9cde93 : TEXT_MUTED);
         int edge = hover ? 0xffffffff : ink;
         for (int side = 0; side <= 10; side += 10) {
             int stem = x + side;

@@ -75,7 +75,7 @@ final class ModCheckRows {
             summaryColor, null, "", null);
         if (mixed) summary.descColor = UiChrome.ACCENT_GOLD;
         summary.inspectKey = "mods:summary";
-        if (!check.differences.isEmpty()) summary.children = () -> differences(rows, unchanged);
+        if (!check.differences.isEmpty()) summary.children = children -> differences(children, unchanged);
         DetailRenderer.DetailCard summaryCard = new DetailRenderer.DetailCard(summaryTitle, summaryColor);
         if (hasRisk()) summaryCard.accentBorder = 0xffb8862b;
         for (Map.Entry<ModCheck.State, Integer> entry : counts.entrySet()) {
@@ -99,9 +99,9 @@ final class ModCheckRows {
             Row rest = new Row(tr("others", unchanged), tr("same"), UiChrome.TEXT_MUTED, null, "", null);
             rest.inspectKey = "mods:unchanged";
             rest.detailCard = new DetailRenderer.DetailCard(rest.name, UiChrome.TEXT_PRIMARY).addText(rest.description, UiChrome.TEXT_SUB);
-            rest.children = () -> {
+            rest.children = children -> {
                 for (ModCheck.Difference d : check.differences)
-                    if (d.state == ModCheck.State.SAME) difference(rows, d);
+                    if (d.state == ModCheck.State.SAME) difference(children, d);
             };
             rows.add(rest);
         }
