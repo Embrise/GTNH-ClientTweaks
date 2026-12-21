@@ -35,6 +35,7 @@ public class VerifyMigration {
 
     public static void main(String[] args) throws Exception {
         if ("1".equals(System.getenv("CLIENTTWEAKS_LARGE_WORLD_TEST"))) testLargeWorld();
+        testPreferencePolicy();
         testModPreferences();
         testWorldScan();
         testWorldCopy();
@@ -1621,6 +1622,33 @@ public class VerifyMigration {
         return new String(Files.readAllBytes(dir.resolve(name)), StandardCharsets.UTF_8);
     }
 
+    private static void testPreferencePolicy() throws Exception {
+        Path root = Files.createTempDirectory("preference-policy");
+        try {
+            Path old = root.resolve("GTNH_2.9.0"), target = root.resolve("target");
+            String map = "journeymap/config/5.2/journeymap.minimap.config";
+            String lwjgl = "config/lwjgl3ify.cfg";
+            put(old, map, "{\n  \"enabled\":true\n}");
+            put(target, map, "{\n  \"enabled\":1\n}");
+            put(old, lwjgl, "window {\n B:borderless=false\n B:maximized=true\n}\n");
+            put(target, lwjgl, "window {\n B:borderless=true\n B:maximized=false\n}\n");
+            try (DataSource src = DataSource.open(old)) {
+                List<MigrationItem> items = MigrationEngine.scanSource(src, target, "");
+                for (MigrationItem item : items) {
+                    item.choose(true);
+                    if (item.files.contains(map)) {
+                        MigrationItem.FilePreview preview = item.filePreviews.get(map);
+                        check(preview.skipped == 1 && preview.changes.isEmpty(), "Type mismatch preview");
+                    }
+                }
+                MigrationItem.Report report = MigrationEngine.executeImport(src, items, target, "", null);
+                check(!report.warnings.isEmpty() && get(target, map).contains(":1"), "Type mismatch warning");
+                check(get(target, lwjgl).contains("borderless=true") && get(target, lwjgl).contains("maximized=true"),
+                    "Keep destination for pack defaults, import custom values");
+            }
+        } finally { deleteTree(root); }
+    }
+
     private static void testModPreferences() throws Exception {
         Path root = Files.createTempDirectory("mod-settings");
         try {
@@ -1688,7 +1716,9 @@ public class VerifyMigration {
                     for (MigrationItem item : items) item.choose(item.category == MigrationItem.Category.GAME);
                     MigrationItem.Report report = MigrationEngine.executeImport(src, items, target, "", null);
                     check(get(target, lwjgl).contains("HRTF=false") == !version.equals("unknown"), "HRTF " + version);
-                    MigrationBackup.restore(target, report.backupDir);
+                    if (version.equals("unknown")) {
+                        check(report.filesWritten == 0 && get(target, lwjgl).equals(cfg), "Unknown baseline must not write");
+                    } else MigrationBackup.restore(target, report.backupDir);
                 }
             }
         } finally { deleteTree(root); }

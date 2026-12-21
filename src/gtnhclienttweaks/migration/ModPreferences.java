@@ -2,8 +2,7 @@ package gtnhclienttweaks.migration;
 
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.migration.MigrationItem.Category;
-import java.io.IOException;
-import java.io.InputStream;
+import gtnhclienttweaks.migration.pack.PackCatalog;
 import java.util.*;
 
 /** Only native fields shared by the two clients. No renderer, printer or compatibility flags. */
@@ -17,15 +16,6 @@ final class ModPreferences {
     private static final String BOGO = "config/bogosorter/keybinds.json";
     static final List<String> GAME = Arrays.asList(PersonalSettings.OPTIONS, LWJGL, GT, NUMBERS, WAILA, SCHEMATICA, ANGELICA);
     static final List<String> KEYS = Arrays.asList(PersonalSettings.OPTIONS, BOGO);
-    private static final Properties DEFAULTS = new Properties();
-
-    static {
-        try (InputStream in = ModPreferences.class.getResourceAsStream("/assets/gtnhclienttweaks/migration-defaults.properties")) {
-            if (in != null) DEFAULTS.load(in);
-        } catch (IOException | IllegalArgumentException e) {
-            DEFAULTS.clear();
-        }
-    }
 
     static boolean supports(String path) {
         return !PersonalSettings.OPTIONS.equals(path) && (GAME.contains(path) || BOGO.equals(path));
@@ -36,14 +26,7 @@ final class ModPreferences {
     }
 
     static void removeDefaults(String path, String version, Map<String,String> values) {
-        if (!ANGELICA.equals(path) && !LWJGL.equals(path)) return;
-        String prefix = version == null ? "" : version.trim().replaceFirst("^GTNH\\s+", "");
-        values.entrySet().removeIf(entry -> {
-            String key = entry.getKey();
-            if (!ANGELICA.equals(path) && !key.equals("openalcontext.B:enableHRTF")) return false;
-            String baseline = DEFAULTS.getProperty(prefix + "." + key);
-            return baseline == null || baseline.equals(entry.getValue());
-        });
+        if (GAME.contains(path) && supports(path)) PackCatalog.filterDefaults(path, version, values);
     }
 
     private static boolean decimal(String value, double min, double max) {

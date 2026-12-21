@@ -1,4 +1,5 @@
 from pathlib import Path
+from tools import packs
 import sys
 from release_notes import release_history, release_notes
 import argparse
@@ -106,6 +107,7 @@ def check_lang_files():
                     raise SystemExit(f"Missing lang key in {java.relative_to(root)}: {lit}")
 
 check_lang_files()
+packs.validate(json.loads(packs.OUTPUT.read_text(encoding="utf8")))
 subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "test", "-p", "test_release_notes.py"],
                cwd=root, check=True)
 release_body = None
@@ -184,10 +186,9 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
                    "FMLCorePlugin: gtnhclienttweaks.Plugin\r\nFMLCorePluginContainsFMLMod: true\r\n\r\n")
         z.write(work/"template/tconstruct/tools/gui/CraftingStationGui.class", "station.bin")
         z.write(root/"mcmod.info", "mcmod.info")
-        defaults = "assets/gtnhclienttweaks/migration-defaults.properties"
-        z.write(root/defaults, defaults)
-        for lang in sorted((root/"assets/gtnhclienttweaks/lang").glob("*.lang")):
-            z.write(lang, lang.relative_to(root).as_posix())
+        for asset in sorted((root / "assets").rglob("*")):
+            if asset.is_file() and asset.suffix in (".json", ".lang", ".properties"):
+                z.write(asset, asset.relative_to(root).as_posix())
         z.write(root/"LICENSE", "META-INF/LICENSE")
         for f in classes.rglob("*.class"):
             z.write(f, f.relative_to(classes).as_posix())
@@ -276,7 +277,7 @@ update_payload = {
     "sha256": sha256_hex,
     "size": len(jar_bytes),
     "mcVersion": "1.7.10",
-    "gtnhRange": "2.9.0–2.9.3",
+    "gtnhRange": "–".join((packs.versions()[0], packs.versions()[-1])),
     "summary": summary_text,
     "requiredMods": {
         "TConstruct": {"min": "1.14.123"},

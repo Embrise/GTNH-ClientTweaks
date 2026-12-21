@@ -79,6 +79,7 @@ final class PersonalSettings {
                 for (Map.Entry<String,String> e : from.entrySet()) {
                     String key = e.getKey(), before = current.get(key);
                     if (e.getValue().equals(before)) preview.same++;
+                    else if (before != null && !compatible(path, before, e.getValue())) preview.skipped++;
                     else if (before != null || TWEAKS.equals(path) || absent && OPTIONS.equals(path)) {
                         preview.changes.put(key, displayValue(before) + " → " + displayValue(e.getValue()));
                     } else preview.skipped++;
@@ -94,6 +95,11 @@ final class PersonalSettings {
         return skipped == 0
             ? L10n.tr("gtnhclienttweaks.migration.personal.preview", changed, same)
             : L10n.tr("gtnhclienttweaks.migration.personal.previewSkip", changed, same, skipped);
+    }
+
+    private static boolean compatible(String path, String before, String after) {
+        return !MAP_FILES.contains(path) || (before.startsWith("\"") == after.startsWith("\"")
+            && before.matches("true|false") == after.matches("true|false"));
     }
 
     private static String displayValue(String value) {
@@ -272,8 +278,10 @@ final class PersonalSettings {
             if (found != null) found.put(key, value);
             if (replacements != null && replacements.containsKey(key)) {
                 String next = replacements.get(key);
-                if (json && (next.startsWith("\"") != value.startsWith("\"")
-                    || next.matches("true|false") != value.matches("true|false"))) continue;
+                if (!compatible(path, value, next)) {
+                    found.remove(key); // Merge reports unconsumed keys as skipped.
+                    continue;
+                }
                 if (OPTIONS.equals(path) && RESOURCE_PACKS.equals(key)) {
                     List<String> nextPacks = parseResourcePacks(next);
                     List<String> curPacks = parseResourcePacks(value);
