@@ -1,0 +1,48 @@
+package gtnhclienttweaks.migration;
+
+import gtnhclienttweaks.migration.MigrationItem.Category;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+
+/** Review and execution share the same selected records. Only the selection page edits them. */
+public final class MigrationPlan {
+    public final List<MigrationItem> selected;
+    public final int worlds, changes, skipped;
+    public final boolean shareMods;
+
+    public MigrationPlan(List<MigrationItem> items, boolean shareMods) {
+        List<MigrationItem> chosen = new ArrayList<>();
+        int saves = 0, changed = 0, ignored = 0;
+        for (MigrationItem item : items) {
+            if (!item.selected) continue;
+            chosen.add(item);
+            if (item.category == Category.WORLD) saves++;
+            for (MigrationItem.FilePreview preview : item.filePreviews.values()) {
+                changed += item.category == Category.CUSTOM_CFG ? item.selectedRuleCount() : preview.changes.size();
+                ignored += preview.skipped;
+            }
+        }
+        selected = Collections.unmodifiableList(chosen);
+        this.shareMods = shareMods;
+        worlds = saves;
+        changes = changed;
+        skipped = ignored;
+    }
+
+    public enum Preset { RECOMMENDED, SETTINGS, CLEAR, ALL, WORLDS }
+
+    public static void apply(List<MigrationItem> items, Preset preset) {
+        boolean keepWorlds = preset == Preset.WORLDS
+            && items.stream().anyMatch(it -> it.category == Category.WORLD && it.selected);
+        for (MigrationItem it : items) {
+            switch (preset) {
+                case RECOMMENDED: it.choose(it.recommended()); break;
+                case SETTINGS: it.choose(it.category.personal() || it.category == Category.NEI_GLOBAL); break;
+                case WORLDS: it.choose(it.category == Category.WORLD && (!keepWorlds || it.selected)); break;
+                case CLEAR: it.choose(false); break;
+                case ALL: it.choose(true); break;
+            }
+        }
+    }
+}

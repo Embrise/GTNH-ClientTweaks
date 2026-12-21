@@ -1,6 +1,8 @@
 package gtnhclienttweaks.migration.settings;
 
 import gtnhclienttweaks.migration.DataSource;
+import gtnhclienttweaks.migration.ScanCoverage;
+import gtnhclienttweaks.migration.ScanCoverage.Status;
 import gtnhclienttweaks.migration.MigrationItem;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.codec.MiniJson;
@@ -42,32 +44,51 @@ public final class PersonalSettings {
             || MAP_FILES.contains(path) || ModPreferences.supports(path);
     }
 
-    public static void scan(DataSource src, List<MigrationItem> items) {
-        add(src, items, Category.GAME, "gtnhclienttweaks.migration.personal.gameDesc", ModPreferences.GAME);
-        add(src, items, Category.KEYS, "gtnhclienttweaks.migration.personal.keysDesc", ModPreferences.KEYS);
-        add(src, items, Category.TWEAKS, "gtnhclienttweaks.migration.personal.tweaksDesc", Collections.singletonList(TWEAKS));
-        add(src, items, Category.NEI_PREFS, "gtnhclienttweaks.migration.personal.neiDesc", Collections.singletonList(NEI));
-        add(src, items, Category.MAP_PREFS, "gtnhclienttweaks.migration.personal.mapDesc", MAP_FILES);
+    public static void scan(DataSource src, List<MigrationItem> items, ScanCoverage coverage) {
+        add(src, items, coverage, Category.GAME, "gtnhclienttweaks.migration.personal.gameDesc", ModPreferences.GAME);
+        add(src, items, coverage, Category.KEYS, "gtnhclienttweaks.migration.personal.keysDesc", ModPreferences.KEYS);
+        add(src, items, coverage, Category.TWEAKS, "gtnhclienttweaks.migration.personal.tweaksDesc", Collections.singletonList(TWEAKS));
+        add(src, items, coverage, Category.NEI_PREFS, "gtnhclienttweaks.migration.personal.neiDesc", Collections.singletonList(NEI));
+        add(src, items, coverage, Category.MAP_PREFS, "gtnhclienttweaks.migration.personal.mapDesc", MAP_FILES);
     }
 
-    private static void add(DataSource src, List<MigrationItem> items, Category cat, String descKey, List<String> paths) {
+    private static void add(DataSource src, List<MigrationItem> items, ScanCoverage coverage, Category cat, String descKey, List<String> paths) {
         List<String> files = new ArrayList<>();
         int count = 0;
         for (String path : paths) {
             if (!src.exists(path)) continue;
             try {
-                int n = sourceValues(path, src.readFile(path), EnumSet.of(cat), src.modpackVersion()).size();
+                coverage.record(cat, Status.NO_KEYS);
+                byte[] data = src.readFile(path);
+                int n = sourceValues(path, data, EnumSet.of(cat), src.modpackVersion()).size();
+                if (n == 0 && invalidConfig(path, data)) coverage.problem(path, Status.PARSE);
                 if (n > 0) {
                     files.add(path);
                     count += n;
                 }
-            } catch (IOException ignored) { }
+            } catch (IOException e) { coverage.problem(path, Status.READ); }
         }
         if (count == 0) return;
         MigrationItem item = MigrationItem.simple(cat, files.get(0),
             L10n.tr("gtnhclienttweaks.migration.personal.summary", count, L10n.tr(descKey)));
         item.files.addAll(files);
         items.add(item);
+    }
+
+    private static boolean invalidConfig(String path, byte[] data) {
+        try {
+            if (TWEAKS.equals(path)) {
+                new Properties().load(new java.io.StringReader(new String(data, StandardCharsets.UTF_8)));
+            } else if (ModPreferences.json(path)) {
+                return gtnhclienttweaks.codec.MiniJson.asObject(gtnhclienttweaks.codec.MiniJson.parseMetadata(
+                    new String(data, StandardCharsets.UTF_8))) == null;
+            } else if (ModPreferences.supports(path)) {
+                return ForgeConfig.parse(data, null, null, null) == null;
+            }
+            return false;
+        } catch (IllegalArgumentException | IOException invalid) {
+            return true;
+        }
     }
 
     public static String preview(DataSource src, MigrationItem item, Path game) {

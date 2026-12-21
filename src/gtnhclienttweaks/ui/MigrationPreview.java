@@ -2,6 +2,7 @@ package gtnhclienttweaks.ui;
 
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.DataSource;
+import gtnhclienttweaks.migration.ScanCoverage;
 import gtnhclienttweaks.migration.MigrationEngine;
 import gtnhclienttweaks.migration.MigrationItem;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
@@ -20,7 +21,8 @@ import gtnhclienttweaks.migration.MigrationProgress;
 final class MigrationPreview {
     final DiscoveredSource source;
     final List<MigrationItem> items;
-    final ModCheck mods;
+    ModCheck mods;
+    final ScanCoverage coverage;
 
     private final Map<String,String> stamps = new HashMap<>();
 
@@ -60,7 +62,9 @@ final class MigrationPreview {
         checkFiles(src, game, true);
     }
 
-    private MigrationPreview(DiscoveredSource source, List<MigrationItem> items, ModCheck mods) {
+    private MigrationPreview(DiscoveredSource source, List<MigrationItem> items, ModCheck mods,
+                             ScanCoverage coverage) {
+        this.coverage = coverage;
         this.source = source;
         this.items = items;
         this.mods = mods;
@@ -78,14 +82,17 @@ final class MigrationPreview {
             DiscoveredSource source = new DiscoveredSource(actual, task == Task.ZIP, src.displayName(),
                 src.subtitle(), src.sourceInstance(), src.modpackVersion(), src.exportedAt(), src.sourceNote(),
                 src.sourceModVersion(), task == Task.ZIP ? Files.size(actual) : 0L, 0L);
-            List<MigrationItem> list = MigrationEngine.scanSource(src, game, uuid, listener);
-            list.removeIf(it -> it.empty);
+            ScanCoverage coverage = new ScanCoverage();
+            List<MigrationItem> list = MigrationEngine.scanSource(src, game, uuid, listener, coverage);
+            // The inspection still accounts for matching and unsupported files. Only offer real rule changes.
+            list.removeIf(it -> it.empty || (it.category == MigrationItem.Category.CUSTOM_CFG
+                && it.ruleChanges().isEmpty()));
             ModCheck check = null;
             if (task != Task.EXPORT) {
                 listener.onProgress(L10n.tr("gtnhclienttweaks.mods.scanning"));
                 check = ModCheck.compare(src, actual, game, targetVersion, listener);
             }
-            MigrationPreview result = new MigrationPreview(source, list, check);
+            MigrationPreview result = new MigrationPreview(source, list, check, coverage);
             result.checkFiles(src, game, false);
             return result;
         }

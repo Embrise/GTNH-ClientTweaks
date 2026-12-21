@@ -2,6 +2,8 @@ package gtnhclienttweaks.migration.settings;
 
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.DataSource;
+import gtnhclienttweaks.migration.ScanCoverage;
+import gtnhclienttweaks.migration.ScanCoverage.Status;
 import gtnhclienttweaks.migration.MigrationItem;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.pack.PackCatalog;
@@ -103,6 +105,10 @@ public final class CustomConfigs {
         if (ForgeConfig.parse(data, (k, v) -> allowed(path, k, v), found, null) == null || found.isEmpty()) {
             return Collections.emptyMap();
         }
+        return changes(path, version, found);
+    }
+
+    private static Map<String, String> changes(String path, String version, Map<String, String> found) {
         Map<String, String> modified = new LinkedHashMap<>();
         for (Map.Entry<String, String> e : found.entrySet()) {
             String key = e.getKey();
@@ -119,19 +125,34 @@ public final class CustomConfigs {
         return path.startsWith("config/") ? path.substring("config/".length()) : path;
     }
 
-    public static void scan(DataSource src, List<MigrationItem> items) {
+    public static void scan(DataSource src, List<MigrationItem> items, ScanCoverage coverage) {
         String ver = src.modpackVersion();
-        if (!PackCatalog.hasVersion(ver)) return;
+        MigrationItem.Category cat = MigrationItem.Category.CUSTOM_CFG;
+        if (!PackCatalog.hasVersion(ver)) {
+            coverage.record(cat, Status.BASELINE);
+            return;
+        }
         for (String path : FILES) {
             MigrationProgress.checkCancelled();
             if (!src.exists(path)) continue;
             byte[] data;
             try {
                 data = src.readFile(path);
-            } catch (IOException ignored) {
+            } catch (IOException e) {
+                coverage.problem(path, Status.READ);
                 continue;
             }
-            Map<String, String> modified = sourceModified(path, data, ver);
+            Map<String, String> found = new LinkedHashMap<>();
+            if (ForgeConfig.parse(data, (k, v) -> allowed(path, k, v), found, null) == null) {
+                coverage.problem(path, Status.PARSE);
+                continue;
+            }
+            if (found.isEmpty()) {
+                if (coverage.status(cat) == Status.NONE) coverage.record(cat, Status.NO_KEYS);
+                continue;
+            }
+            coverage.record(cat, Status.DEFAULTS);
+            Map<String, String> modified = changes(path, ver, found);
             if (modified.isEmpty()) continue;
             String shortKey = shortLabel(path);
             MigrationItem item = MigrationItem.customCfg(path, shortKey,
@@ -192,12 +213,18 @@ public final class CustomConfigs {
         }
     }
 
-    public static byte[] filter(String path, byte[] source, String version) {
-        return ForgeConfig.exportEntries(sourceModified(path, source, version)).getBytes(StandardCharsets.UTF_8);
+    private static Map<String,String> selected(MigrationItem item, byte[] source, String version) {
+        Map<String,String> values = new LinkedHashMap<>(sourceModified(item.sourceRelDir, source, version));
+        values.keySet().removeIf(key -> !item.includesRule(key));
+        return values;
     }
 
-    public static byte[] merge(String path, byte[] source, byte[] target, List<String> warnings, String version) {
-        return apply(path, target, sourceModified(path, source, version), warnings);
+    public static byte[] filter(MigrationItem item, byte[] source, String version) {
+        return ForgeConfig.exportEntries(selected(item, source, version)).getBytes(StandardCharsets.UTF_8);
+    }
+
+    public static byte[] merge(MigrationItem item, byte[] source, byte[] target, List<String> warnings, String version) {
+        return apply(item.sourceRelDir, target, selected(item, source, version), warnings);
     }
 
     private static byte[] apply(String path, byte[] target, Map<String, String> values, List<String> warnings) {

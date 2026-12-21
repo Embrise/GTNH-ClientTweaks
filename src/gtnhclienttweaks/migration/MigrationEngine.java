@@ -154,6 +154,11 @@ public final class MigrationEngine {
         String currentPlayerUuid,
         MigrationItem.ProgressListener progress
     ) {
+        return scanSource(src, targetGameDir, currentPlayerUuid, progress, new ScanCoverage());
+    }
+
+    public static List<MigrationItem> scanSource(DataSource src, Path targetGameDir, String currentPlayerUuid,
+            MigrationItem.ProgressListener progress, ScanCoverage coverage) {
         List<MigrationItem> items = new ArrayList<>();
         MigrationProgress.checkCancelled();
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanWorlds"));
@@ -220,8 +225,8 @@ public final class MigrationEngine {
             items.add(item);
         }
         MigrationPolicy.addServers(src, items);
-        PersonalSettings.scan(src, items);
-        CustomConfigs.scan(src, items);
+        PersonalSettings.scan(src, items, coverage);
+        CustomConfigs.scan(src, items, coverage);
         MigrationProgress.checkCancelled();
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanExtras"));
         ExtraFiles.scan(src, items);
@@ -258,6 +263,7 @@ public final class MigrationEngine {
         MigrationProgress.checkCancelled();
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanConflicts"));
         MigrationPolicy.prepare(src, items, targetGameDir, currentPlayerUuid);
+        coverage.summarize(items, exporting);
         MigrationProgress.checkCancelled();
         Collections.sort(items, (a, b) -> {
             if (a.empty != b.empty) return a.empty ? 1 : -1;
@@ -515,7 +521,7 @@ public final class MigrationEngine {
             MigrationItem.ProgressListener progress, Path tmpZip, boolean includeMods) throws IOException {
         Set<MigrationItem.Category> chosen = selection(items);
         Set<String> personal = new HashSet<>();
-        Set<String> customCfg = new HashSet<>();
+        Map<String, MigrationItem> customCfg = new LinkedHashMap<>();
 
         Set<String> relFiles = new LinkedHashSet<>();
         List<Map<String, Object>> manifestItems = new ArrayList<>();
@@ -528,7 +534,8 @@ public final class MigrationEngine {
                 Map<String, Object> m = new LinkedHashMap<>();
                 m.put("category", item.category.name());
                 m.put("key", item.sourceKey);
-                m.put("summary", item.detailSummary);
+                m.put("summary", item.category == MigrationItem.Category.CUSTOM_CFG
+                    ? L10n.tr("gtnhclienttweaks.migration.customCfg.summary", item.selectedRuleCount()) : item.detailSummary);
                 manifestItems.add(m);
 
                 if (item.world != null) {
@@ -538,7 +545,7 @@ public final class MigrationEngine {
                 if (item.category.personal() || item.category == MigrationItem.Category.PACK_ORDER) {
                     personal.addAll(item.files);
                 } else if (item.category == MigrationItem.Category.CUSTOM_CFG) {
-                    customCfg.addAll(item.files);
+                    customCfg.put(item.sourceRelDir, item);
                 }
             }
 
@@ -573,8 +580,8 @@ public final class MigrationEngine {
                         payload.write(MigrationPolicy.servers(src, items));
                     } else if (personal.contains(rel)) {
                         payload.write(PersonalSettings.filter(rel, src.readFile(rel), chosen, modpackVersion));
-                    } else if (customCfg.contains(rel)) {
-                        payload.write(CustomConfigs.filter(rel, src.readFile(rel), modpackVersion));
+                    } else if (customCfg.containsKey(rel)) {
+                        payload.write(CustomConfigs.filter(customCfg.get(rel), src.readFile(rel), modpackVersion));
                     } else {
                         src.transfer(rel, payload, buffer, progress);
                     }

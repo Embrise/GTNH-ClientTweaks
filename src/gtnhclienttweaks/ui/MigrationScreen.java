@@ -1,6 +1,7 @@
 package gtnhclienttweaks.ui;
 
 import gtnhclienttweaks.migration.model.MigrationReport;
+import gtnhclienttweaks.migration.pack.ModCheck;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.migration.discovery.InstanceDiscovery;
 import static gtnhclienttweaks.ui.MigrationDetails.*;
@@ -29,6 +30,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private Task task;
     private MigrationHome home;
     private MigrationPreview reviewed;
+    private MigrationPlan plan;
     private List<MigrationItem> items = Collections.emptyList();
     final MigrationList list = new MigrationList();
     final ExportForm exportForm = new ExportForm();
@@ -309,10 +311,20 @@ public final class MigrationScreen extends SingleClickScreen {
                     button(presetIds[i], bx, listY, wBtn, labels[i], !busy);
                 }
                 listY += 24;
+                selectionTree.worldsOnly = () -> preset(MigrationPlan.Preset.WORLDS);
                 selectionTree.render(items, list.rows, exporting(), this::refresh,
                     list::reveal,
                     it -> { detail = it; savedOffset = list.offset; go(Page.WARNING); });
-                modRows.select(list.rows, exporting(), this::refresh);
+                int modStart = list.rows.size();
+                modRows.select(list.rows, exporting(), () -> {
+                    list.reveal(modStart);
+                    refresh();
+                });
+                if (!exporting() && reviewed != null) {
+                    modRows.actions(list.rows, task == Task.INSTANCE ? () -> openMods(reviewed.source.path) : null,
+                        () -> openMods(gameDir()), this::recheckMods, this::refresh);
+                }
+                if (reviewed != null) selectionTree.coverage(reviewed.coverage);
                 next = L10n.tr("gtnhclienttweaks.migration.btn.next");
                 break;
 
@@ -359,7 +371,8 @@ public final class MigrationScreen extends SingleClickScreen {
                         UiChrome.measureDetailCard(field_146289_q, importReviewCard, innerW));
                     listY = cardTop + importCardHeight + 6;
                 }
-                boolean worldSelected = hasWorld();
+                plan = new MigrationPlan(items, exporting() && modRows.include);
+                boolean worldSelected = plan.worlds > 0;
                 modRows.review(list.rows, exporting(), worldSelected, this::refresh);
                 if (needsClosedSource()) {
                     row((sourceClosed ? "[✓] " : "[  ] ") + L10n.tr("gtnhclienttweaks.migration.world.closed"),
@@ -367,7 +380,23 @@ public final class MigrationScreen extends SingleClickScreen {
                         sourceClosed ? UiChrome.ACCENT_GREEN : UiChrome.ACCENT_GOLD,
                         () -> { sourceClosed = !sourceClosed; refresh(); }, "", null);
                 }
-                for (MigrationItem item : items) if (item.selected && item.risk() == null
+                if (!exporting() && worldSelected) {
+                    List<String> pending = modRows.checklist();
+                    if (!pending.isEmpty()) {
+                        row(L10n.tr("gtnhclienttweaks.mods.pending"), L10n.tr("gtnhclienttweaks.mods.view"),
+                            UiChrome.ACCENT_GOLD, () -> {
+                                modRows.showDetails();
+                                go(Page.SELECT, savedOffset);
+                                focusMods();
+                            }, "", null);
+                        for (String entry : pending) pathRows("", entry, UiChrome.ACCENT_GOLD);
+                    }
+                }
+                if (!exporting() && (plan.changes > 0 || plan.skipped > 0)) {
+                    info(L10n.tr("gtnhclienttweaks.migration.plan.title"),
+                        L10n.tr("gtnhclienttweaks.migration.plan.summary", plan.changes, plan.skipped, plan.worlds));
+                }
+                for (MigrationItem item : plan.selected) if (item.risk() == null
                         && (item.category.personal() || item.category == Category.NEI_GLOBAL)) {
                     pathRows(name(item), exporting() ? item.detailSummary : policy(item));
                 }
@@ -404,7 +433,10 @@ public final class MigrationScreen extends SingleClickScreen {
                         L10n.tr("gtnhclienttweaks.migration.customCfg.spNotice"));
                 }
                 for (MigrationItem item : selectedCustomCfg) {
-                    pathRows(name(item), exporting() ? item.detailSummary : policy(item));
+                    pathRows(name(item), MigrationSelection.ruleSummary(item));
+                    item.ruleChanges().forEach((key, values) -> {
+                        if (item.includesRule(key)) pathRows(PreferenceNames.resolve(key), values);
+                    });
                 }
                 for (MigrationItem item : items) if (item.selected && item.risk() == null
                         && item.category == Category.PACK_ORDER) {
@@ -555,6 +587,13 @@ public final class MigrationScreen extends SingleClickScreen {
 
     private boolean needsClosedSource() {
         return task == Task.INSTANCE && hasWorld();
+    }
+
+    private void preset(MigrationPlan.Preset preset) {
+        selectionTree.packOrderManualOff = false;
+        if (preset != MigrationPlan.Preset.ALL) modRows.include = false;
+        MigrationPlan.apply(items, preset);
+        refresh();
     }
 
     private void refresh() { go(page, list.offset); }
@@ -722,6 +761,39 @@ public final class MigrationScreen extends SingleClickScreen {
         });
     }
 
+    private void openMods(Path game) {
+        Path mods = game.resolve("mods");
+        if (!Files.isDirectory(mods) || !DesktopActions.openDirectory(mods)) error = L10n.tr("gtnhclienttweaks.mods.noFolder");
+    }
+
+    private void recheckMods() {
+        if (busy || reviewed == null) return;
+        Path path = reviewed.source.path;
+        Path game = gameDir();
+        String version = currentPackVersion;
+        String title = L10n.tr("gtnhclienttweaks.mods.scanning");
+        worker(title, title, true, false, listener -> {
+            try (DataSource src = DataSource.openResolved(path)) {
+                ModCheck result = ModCheck.compare(src, path, game, version, listener);
+                return () -> {
+                    reviewed.mods = result;
+                    modRows.rechecked(result);
+                    refresh();
+                    focusMods();
+                };
+            }
+        });
+    }
+
+    private void focusMods() {
+        for (int i = 0; i < list.rows.size(); i++) {
+            if (list.rows.get(i).inspectKey.startsWith("mods:")) {
+                list.scroll(i);
+                return;
+            }
+        }
+    }
+
     private void scan(Path path) {
         scan(path, "");
     }
@@ -769,7 +841,7 @@ public final class MigrationScreen extends SingleClickScreen {
 
     private void confirm() {
         if (page == Page.REVIEW && blocked()) return;
-        final boolean shareMods = modRows.include;
+        final MigrationPlan execution = plan;
         Path game = gameDir();
         String uuid = playerUuid();
         if (page == Page.RESTORE) {
@@ -801,17 +873,19 @@ public final class MigrationScreen extends SingleClickScreen {
                 try (DataSource src = DataSource.openResolved(game)) {
                     reviewed.verify(src, game, packVer, listener);
                 }
-                report = MigrationEngine.executeExport(game, items, targetZip, instance, packVer, noteText,
-                    overwrite, listener, shareMods);
+                report = MigrationEngine.executeExport(game, execution.selected, targetZip, instance, packVer, noteText,
+                    overwrite, listener, execution.shareMods);
             } else {
                 try (DataSource src = DataSource.openResolved(reviewed.source.path)) {
                     reviewed.verify(src, game, currentPackVersion, listener);
-                    report = MigrationEngine.executeImport(src, items, game, uuid, listener);
+                    report = MigrationEngine.executeImport(src, execution.selected, game, uuid, listener);
                 }
             }
             return () -> {
+                List<String> pending = !exporting() && execution.worlds > 0
+                    ? modRows.checklist() : Collections.emptyList();
                 String titleKey = exporting() ? "gtnhclienttweaks.migration.done.exportTitle"
-                    : !report.warnings.isEmpty() ? "gtnhclienttweaks.migration.done.importWarnTitle"
+                    : !report.warnings.isEmpty() || !pending.isEmpty() ? "gtnhclienttweaks.migration.done.importWarnTitle"
                     : report.filesWritten == 0 ? "gtnhclienttweaks.migration.done.noChangeTitle"
                     : "gtnhclienttweaks.migration.done.importTitle";
                 result = L10n.tr(titleKey, report.filesWritten);
@@ -822,8 +896,13 @@ public final class MigrationScreen extends SingleClickScreen {
                     importHadWarnings = false;
                 } else {
                     resultDir = report.backupDir;
-                    importHadWarnings = !report.warnings.isEmpty();
+                    importHadWarnings = !report.warnings.isEmpty() || !pending.isEmpty();
                     notes.add(report.toSummaryText());
+                    if (!pending.isEmpty()) {
+                        notes.add(L10n.tr("gtnhclienttweaks.mods.pending"));
+                        notes.add(L10n.tr("gtnhclienttweaks.mods.next"));
+                        notes.addAll(pending);
+                    }
                     for (MigrationItem it : items) if (it.selected && it.importedWorld != null) notes.add(it.importedWorld);
                     notes.addAll(report.warnings);
                 }
@@ -881,26 +960,10 @@ public final class MigrationScreen extends SingleClickScreen {
                     refresh();
                 }
                 break;
-            case 20:
-                selectionTree.packOrderManualOff = false;
-                for (MigrationItem it : items) it.choose(it.recommended());
-                refresh();
-                break;
-            case 21:
-                selectionTree.packOrderManualOff = false;
-                for (MigrationItem it : items) it.choose(it.category.personal() || it.category == Category.NEI_GLOBAL);
-                refresh();
-                break;
-            case 22:
-                selectionTree.packOrderManualOff = false;
-                for (MigrationItem it : items) it.choose(false);
-                refresh();
-                break;
-            case 23:
-                selectionTree.packOrderManualOff = false;
-                for (MigrationItem it : items) it.choose(true);
-                refresh();
-                break;
+            case 20: preset(MigrationPlan.Preset.RECOMMENDED); break;
+            case 21: preset(MigrationPlan.Preset.SETTINGS); break;
+            case 22: preset(MigrationPlan.Preset.CLEAR); break;
+            case 23: preset(MigrationPlan.Preset.ALL); break;
             case 31: pickExportDestination(); break;
             case 32: field_146297_k.func_71400_g(); break;
             case 33: go(Page.HOME); break;

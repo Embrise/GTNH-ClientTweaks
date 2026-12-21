@@ -32,6 +32,11 @@ public final class ModCheck {
             targetFile = dst == null ? "" : dst.name;
         }
 
+        public boolean needsReview() {
+            return state == State.MISSING || state == State.DISABLED || state == State.UNKNOWN
+                || state == State.VERSION || state == State.DIFFERENT || replacement;
+        }
+
         public String label() {
             return name.isEmpty() ? id : name;
         }
@@ -55,6 +60,14 @@ public final class ModCheck {
         for (Entry e : inv.entries) {
             rows.add(side + e.enabled + ":" + e.hash + ":" + e.name + ":" + e.ids);
         }
+    }
+
+    public boolean requiresWorldConfirmation() {
+        return unavailable || incomplete || missing > 0 || unconfirmed > 0;
+    }
+
+    public boolean needsReview() {
+        return requiresWorldConfirmation() || unknownPack || differences.stream().anyMatch(Difference::needsReview);
     }
 
     public boolean sameInventory(ModCheck other) {

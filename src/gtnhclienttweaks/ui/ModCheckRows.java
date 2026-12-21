@@ -11,16 +11,18 @@ import java.util.Map;
 /** Informational rows are never MigrationItems, even when selecting everything. */
 final class ModCheckRows {
     private ModCheck check;
-    private boolean open;
+    private boolean open, showOthers;
+    private String feedback = "";
     boolean include, accepted;
 
     void reset(ModCheck result) {
         check = result;
-        include = accepted = open = false;
+        include = accepted = open = showOthers = false;
+        feedback = "";
     }
 
     private boolean hasRisk() {
-        return check.incomplete || check.missing > 0 || check.unconfirmed > 0;
+        return check.requiresWorldConfirmation();
     }
 
     boolean needsConfirmation(boolean hasWorld) {
@@ -53,17 +55,19 @@ final class ModCheckRows {
             if (check.unknownPack) rows.add(notice("unknownPack", tr("unknownPack")));
             if (check.incomplete) rows.add(notice("incomplete", tr("incomplete")));
         }
-        if (check.differences.isEmpty()) return;
+        if (check.unavailable) return;
+        int reviewCount = (int) check.differences.stream().filter(ModCheck.Difference::needsReview).count();
         String summaryTitle = check.unconfirmed > 0
             ? tr("summaryUnconfirmed", check.differences.size(), check.missing, check.unconfirmed)
             : tr("summary", check.differences.size(), check.missing);
+        if (!check.needsReview()) summaryTitle = tr("clear");
+        else if (reviewCount > 0) summaryTitle = tr("toReview", reviewCount);
         int summaryColor = hasRisk()
             ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY;
         Runnable toggle = () -> { open = !open; refresh.run(); };
         Row summary = new Row(summaryTitle, tr("manual"), summaryColor,
             toggle, open ? "\u25bc" : "\u25c0", toggle);
         summary.inspectKey = "mods:summary";
-        summary.sideOnlyDetail = true;
         UiChrome.DetailCard summaryCard = new UiChrome.DetailCard(summaryTitle, summaryColor);
         if (hasRisk()) summaryCard.accentBorder = 0xffb8862b;
         Map<ModCheck.State, Integer> counts = new EnumMap<>(ModCheck.State.class);
@@ -80,29 +84,95 @@ final class ModCheckRows {
         summary.detailCard = summaryCard;
         rows.add(summary);
         if (!open) return;
-        for (ModCheck.Difference d : check.differences) {
-            String state = tr(d.state.name().toLowerCase(Locale.ROOT));
-            String versions = d.before + " → " + d.after;
-            int color = d.state == ModCheck.State.SAME ? UiChrome.ACCENT_GREEN
-                : d.state == ModCheck.State.MISSING ? UiChrome.ACCENT_RED : UiChrome.ACCENT_GOLD;
-            Row row = new Row(state + "  " + d.label(),
-                (d.replacement ? tr("replacement") + "  " : "") + versions,
-                color, null, "", null);
-            row.depth = 1;
-            row.inspectKey = "mods:" + d.state.name() + ":" + d.id + ":" + d.sourceFile + ":" + d.targetFile;
-            row.detailCard = new UiChrome.DetailCard(state, color);
-            if (d.state == ModCheck.State.MISSING || d.state == ModCheck.State.DISABLED) {
-                row.detailCard.accentBorder = 0xffb8862b;
-            }
-            row.detailCard.addText(d.label(), UiChrome.TEXT_PRIMARY);
-            if (!d.name.isEmpty()) row.detailCard.add(tr("modId"), d.id, UiChrome.TEXT_SUB);
-            row.detailCard.addText(versions, UiChrome.TEXT_SUB);
-            if (d.replacement) row.detailCard.addText(tr("replacement"), UiChrome.ACCENT_GOLD);
-            if (!d.sourceFile.isEmpty()) row.detailCard.addPath(tr("source"), d.sourceFile, UiChrome.TEXT_SUB);
-            if (!d.targetFile.isEmpty()) row.detailCard.addPath(tr("target"), d.targetFile, UiChrome.TEXT_SUB);
-            row.detailCard.addText(tr("manual"), UiChrome.ACCENT_GOLD);
-            rows.add(row);
+        for (ModCheck.Difference d : check.differences) if (d.needsReview()) difference(rows, d);
+        int others = check.differences.size() - reviewCount;
+        if (others > 0) {
+            Runnable more = () -> { showOthers = !showOthers; refresh.run(); };
+            Row rest = new Row(tr("others", others), tr("manual"), UiChrome.TEXT_SUB,
+                more, showOthers ? "▼" : "◀", more);
+            rest.depth = 1;
+            rows.add(rest);
+            if (showOthers) for (ModCheck.Difference d : check.differences) if (!d.needsReview()) difference(rows, d);
         }
+    }
+
+    private static void difference(List<Row> rows, ModCheck.Difference d) {
+        String state = tr(d.state.name().toLowerCase(Locale.ROOT));
+        String versions = d.before + " → " + d.after;
+        int color = d.state == ModCheck.State.SAME ? UiChrome.ACCENT_GREEN
+            : d.state == ModCheck.State.MISSING ? UiChrome.ACCENT_RED : UiChrome.ACCENT_GOLD;
+        Row row = new Row(state + "  " + d.label(),
+            (d.replacement ? tr("replacement") + "  " : "") + versions,
+            color, null, "", null);
+        row.depth = d.needsReview() ? 1 : 2;
+        row.inspectKey = "mods:" + d.state.name() + ":" + d.id + ":" + d.sourceFile + ":" + d.targetFile;
+        row.detailCard = new UiChrome.DetailCard(state, color);
+        if (d.state == ModCheck.State.MISSING || d.state == ModCheck.State.DISABLED) {
+            row.detailCard.accentBorder = 0xffb8862b;
+        }
+        row.detailCard.addText(d.label(), UiChrome.TEXT_PRIMARY);
+        if (!d.name.isEmpty()) row.detailCard.add(tr("modId"), d.id, UiChrome.TEXT_SUB);
+        row.detailCard.addText(versions, UiChrome.TEXT_SUB);
+        if (d.replacement) row.detailCard.addText(tr("replacement"), UiChrome.ACCENT_GOLD);
+        if (!d.sourceFile.isEmpty()) row.detailCard.addPath(tr("source"), d.sourceFile, UiChrome.TEXT_SUB);
+        if (!d.targetFile.isEmpty()) row.detailCard.addPath(tr("target"), d.targetFile, UiChrome.TEXT_SUB);
+        row.detailCard.addText(advice(d), UiChrome.ACCENT_GOLD);
+        rows.add(row);
+    }
+
+    private static String advice(ModCheck.Difference d) {
+        switch (d.state) {
+            case MISSING: return tr("install");
+            case DISABLED: return tr("enable");
+            case UNKNOWN: return tr("identify");
+            default: return tr("manual");
+        }
+    }
+
+    List<String> checklist() {
+        List<String> lines = new java.util.ArrayList<>();
+        if (check == null) return lines;
+        if (check.unavailable) lines.add(tr("requestList"));
+        if (check.unknownPack) lines.add(tr("unknownPack"));
+        if (check.incomplete) lines.add(tr("incomplete"));
+        for (ModCheck.Difference d : check.differences) if (d.needsReview()) {
+            String state = tr(d.state.name().toLowerCase(Locale.ROOT));
+            lines.add(state + "  " + d.label() + "  " + d.before + " → " + d.after
+                + (d.sourceFile.isEmpty() ? "" : "  " + d.sourceFile)
+                + (d.targetFile.isEmpty() ? "" : "  " + d.targetFile)
+                + (d.replacement ? "  " + tr("replacement") : ""));
+        }
+        return lines;
+    }
+
+    void actions(List<Row> rows, Runnable source, Runnable target, Runnable recheck, Runnable refresh) {
+        if (check == null || (!open && !check.unavailable)) return;
+        if (check.needsReview()) {
+            rows.add(new Row(tr("copy"), feedback.isEmpty() ? tr("copyHint") : feedback, UiChrome.TEXT_PRIMARY, () -> {
+                try {
+                    java.awt.datatransfer.StringSelection text =
+                        new java.awt.datatransfer.StringSelection(String.join("\n", checklist()));
+                    java.awt.Toolkit.getDefaultToolkit().getSystemClipboard().setContents(text, null);
+                    feedback = tr("copied");
+                } catch (RuntimeException | java.awt.AWTError e) {
+                    feedback = tr("copyFailed");
+                }
+                refresh.run();
+            }, "", null));
+        }
+        if (check.unavailable) return;
+        if (source != null) rows.add(new Row(tr("openSource"), tr("manual"), UiChrome.TEXT_PRIMARY, source, "", null));
+        rows.add(new Row(tr("openTarget"), tr("manual"), UiChrome.TEXT_PRIMARY, target, "", null));
+        rows.add(new Row(tr("recheck"), tr("recheckHint"), UiChrome.TEXT_PRIMARY, recheck, "", null));
+    }
+
+    void showDetails() {
+        open = true;
+    }
+
+    void rechecked(ModCheck result) {
+        reset(result);
+        open = true;
     }
 
     void review(List<Row> rows, boolean export, boolean hasWorld, Runnable refresh) {
@@ -113,16 +183,15 @@ final class ModCheckRows {
         if (check == null) return;
         if (hasWorld && hasRisk()) {
             String label;
-            if (check.incomplete && check.missing == 0 && check.unconfirmed == 0) label = tr("acceptIncomplete");
+            if (check.unavailable) label = tr("acceptUnavailable");
+            else if (check.incomplete && check.missing == 0 && check.unconfirmed == 0) label = tr("acceptIncomplete");
             else if (check.unconfirmed == 0) label = tr("accept", check.missing);
             else if (check.missing == 0) label = tr("acceptUnconfirmed", check.unconfirmed);
             else label = tr("acceptMixed", check.missing, check.unconfirmed);
             rows.add(new Row((accepted ? "[✓] " : "[  ] ") + label, tr("loss"),
                 accepted ? UiChrome.ACCENT_GREEN : UiChrome.ACCENT_GOLD,
                 () -> { accepted = !accepted; refresh.run(); }, "", null));
-        } else if (check.missing > 0 || check.unconfirmed > 0
-                || (hasWorld && (!check.differences.isEmpty() || check.unavailable
-                    || check.incomplete || check.unknownPack))) {
+        } else if (hasWorld && check.needsReview()) {
             rows.add(new Row(tr("review"), tr("manual"), UiChrome.ACCENT_GOLD, null, "", null));
         }
     }

@@ -2154,6 +2154,33 @@ public class VerifyMigration {
             }
 
             // Unknown source version yields zero CUSTOM_CFG items
+            Path partial = root.resolve("partial/GTNH_2.9.0");
+            Path destination = root.resolve("partial/GTNH_2.9.3");
+            put(partial, infernalPath, infernalSource.replace("ultraRarity=0", "ultraRarity=100"));
+            put(destination, infernalPath, infernalTarget);
+            put(partial, pollutionPath, "pollution {\n");
+            try (DataSource src = DataSource.open(partial)) {
+                gtnhclienttweaks.migration.ScanCoverage coverage = new gtnhclienttweaks.migration.ScanCoverage();
+                List<MigrationItem> choices = MigrationEngine.scanSource(src, destination, "", null, coverage);
+                check(coverage.problems().containsKey(pollutionPath), "Broken config must not look unchanged");
+                MigrationItem rules = choices.stream().filter(it -> it.category == MigrationItem.Category.CUSTOM_CFG)
+                    .findFirst().get();
+                check(rules.ruleChanges().size() == 2, "Both changed rules must be offered");
+                rules.choose(true);
+                rules.toggleRule("general.I:ultraRarity");
+                check(rules.selectedRuleCount() == 1, "Partial selection");
+                Path filtered = root.resolve("filtered.zip");
+                MigrationEngine.executeExport(partial, choices, filtered, "example", null);
+                try (ZipFile zf = new ZipFile(filtered.toFile(), StandardCharsets.UTF_8)) {
+                    String data = new String(readZipAll(zf, infernalPath), StandardCharsets.UTF_8);
+                    check(data.contains("eliteRarity=100") && !data.contains("ultraRarity"), "Partial export");
+                }
+                MigrationEngine.executeImport(src, choices, destination, "", null);
+                check(get(destination, infernalPath).equals(infernalTarget.replace("eliteRarity=20", "eliteRarity=100")),
+                    "Partial import preserves unchecked rule");
+                put(destination, infernalPath, infernalSource.replace("ultraRarity=0", "ultraRarity=100"));
+                gtnhclienttweaks.ui.VerifyMigrationScreen.checkMatchingRules(partial, destination);
+            }
             Path unknownSrc = root.resolve("GTNH_unknown");
             put(unknownSrc, pollutionPath, pollutionSource);
             try (DataSource src = DataSource.open(unknownSrc)) {

@@ -13,6 +13,50 @@ import static gtnhclienttweaks.ui.MigrationDetails.*;
 final class MigrationSelection {
     private final Set<String> expanded = new HashSet<>();
     boolean packOrderManualOff;
+    Runnable worldsOnly;
+
+    void coverage(ScanCoverage coverage) {
+        int index = rows.size();
+        String key = "scope";
+        boolean open = expanded.contains(key);
+        Runnable toggle = () -> {
+            if (!expanded.remove(key)) {
+                expanded.add(key);
+                reveal.accept(index);
+            }
+            refresh.run();
+        };
+        int issues = coverage.problems().size();
+        for (Category cat : Category.values()) {
+            ScanCoverage.Status state = coverage.status(cat);
+            if (state == ScanCoverage.Status.BASELINE
+                    || (state == ScanCoverage.Status.SKIPPED && cat != Category.CUSTOM_CFG)) issues++;
+        }
+        String prefix = "gtnhclienttweaks.migration.scope.";
+        String title = L10n.tr(prefix + "title");
+        String summary = L10n.tr(prefix + "summary", Category.values().length, issues);
+        Row header = new Row(title, issues > 0 ? L10n.tr(prefix + "issue") : summary,
+            issues > 0 ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY, toggle, open ? "▼" : "◀", toggle);
+        header.inspectKey = key;
+        header.detailCard = new UiChrome.DetailCard(title, header.color).addText(summary, UiChrome.TEXT_SUB);
+        rows.add(header);
+        if (!open) return;
+        coverage.problems().forEach((path, state) -> scopeRow(path, state, true));
+        coverage.matching().forEach((path, state) -> scopeRow(path, state, false));
+        for (Category cat : Category.values()) {
+            ScanCoverage.Status state = coverage.status(cat);
+            scopeRow(cat.tag(), state, state == ScanCoverage.Status.BASELINE || state == ScanCoverage.Status.SKIPPED);
+        }
+    }
+
+    private void scopeRow(String title, ScanCoverage.Status state, boolean warning) {
+        String text = L10n.tr("gtnhclienttweaks.migration.scope." + state.name());
+        Row row = new Row(title, text, warning ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY, null, "", null);
+        row.depth = 1;
+        row.inspectKey = "scope:" + title;
+        row.detailCard = new UiChrome.DetailCard(title, row.color).addText(text, UiChrome.TEXT_SUB);
+        rows.add(row);
+    }
     private List<MigrationItem> items;
     private List<Row> rows;
     private boolean exporting;
@@ -51,6 +95,12 @@ final class MigrationSelection {
         String title = L10n.tr("gtnhclienttweaks.migration.group.singleplayer");
         if (!branch("worlds", title, L10n.tr("gtnhclienttweaks.migration.group.singleplayerDesc"),
                 worlds, 0, false)) return;
+        if (worldsOnly != null) {
+            Row only = new Row(L10n.tr("gtnhclienttweaks.migration.scope.worldOnly"),
+                L10n.tr("gtnhclienttweaks.migration.scope.worldHint"), UiChrome.TEXT_PRIMARY, worldsOnly, "", null);
+            only.depth = 1;
+            rows.add(only);
+        }
         for (MigrationItem it : worlds) {
             String desc = size(it.bytes);
             if (it.lastModified > 0) desc += " | " + formatFullDate(it.lastModified);
@@ -167,6 +217,8 @@ final class MigrationSelection {
         if (list.isEmpty()) return false;
         int n = count(list);
         boolean open = expanded.contains(key);
+        boolean partial = list.stream().anyMatch(it -> it.selected && it.category == Category.CUSTOM_CFG
+            && it.selectedRuleCount() < it.ruleChanges().size());
         int index = rows.size();
         Runnable expand = () -> {
             if (open) expanded.remove(key);
@@ -179,10 +231,10 @@ final class MigrationSelection {
         };
         Runnable toggle = () -> {
             if ("extras".equals(key) || "extra:PACKS".equals(key)) packOrderManualOff = false;
-            for (MigrationItem it : list) it.choose(n < list.size());
+            for (MigrationItem it : list) it.choose(partial || n < list.size());
             refresh.run();
         };
-        String prefix = n == 0 ? "[  ] " : n == list.size() ? "[✓] " : "[-] ";
+        String prefix = n == 0 ? "[  ] " : n == list.size() && !partial ? "[✓] " : "[-] ";
         int color = risky ? UiChrome.ACCENT_GOLD : n > 0 ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY;
         Row row = new Row((risky ? "" : prefix) + label + " (" + n + "/" + list.size() + ")",
             desc, color, risky ? expand : toggle,
@@ -262,11 +314,25 @@ final class MigrationSelection {
                 }
             }
             int color = it.selected ? UiChrome.ACCENT_GREEN : risk ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY;
-            Row row = new Row((it.selected ? "[✓] " : "[  ] ") + label, desc, color, () -> {
+            boolean rules = it.category == Category.CUSTOM_CFG && !risk && !it.ruleChanges().isEmpty();
+            String branch = "rules:" + it.sourceRelDir;
+            boolean open = rules && expanded.contains(branch);
+            int index = rows.size();
+            Runnable expandRules = () -> {
+                if (!expanded.remove(branch)) {
+                    expanded.add(branch);
+                    reveal.accept(index);
+                }
+                refresh.run();
+            };
+            if (rules) desc = ruleSummary(it);
+            String prefix = !it.selected ? "[  ] " : rules && it.selectedRuleCount() < it.ruleChanges().size()
+                ? "[-] " : "[✓] ";
+            Row row = new Row(prefix + label, desc, color, () -> {
                 if (!it.selected && risk) {
                     warn.accept(it);
                 } else {
-                    it.choose(!it.selected);
+                    it.choose(!it.selected || (rules && it.selectedRuleCount() < it.ruleChanges().size()));
                     if (it.category == Category.PACK_ORDER) {
                         packOrderManualOff = !it.selected;
                     } else if (it.category == Category.PACKS && it.selected && it.packOrder > 0 && !packOrderManualOff) {
@@ -275,7 +341,7 @@ final class MigrationSelection {
                     }
                     refresh.run();
                 }
-            }, "", null);
+            }, rules ? (open ? "\u25bc" : "\u25c0") : "", rules ? expandRules : null);
             row.depth = depth;
             row.inspectKey = "leaf:" + it.category.name() + ":" + it.sourceKey + ":" + it.sourceRelDir;
             UiChrome.DetailCard card = new UiChrome.DetailCard(label, color);
@@ -385,6 +451,25 @@ final class MigrationSelection {
             }
             row.detailCard = card;
             rows.add(row);
+            if (open) it.ruleChanges().forEach((key, value) -> {
+                String title = PreferenceNames.resolve(key);
+                boolean checked = it.includesRule(key);
+                Row child = new Row((checked ? "[✓] " : "[  ] ") + title, value,
+                    checked ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY,
+                    () -> { it.toggleRule(key); refresh.run(); }, "", null);
+                child.depth = depth + 1;
+                child.inspectKey = branch + ":" + key;
+                child.detailCard = new UiChrome.DetailCard(title, child.color);
+                child.detailCard.addText(value, UiChrome.TEXT_PRIMARY);
+                child.detailCard.addText(key, UiChrome.TEXT_SUB);
+                String note = it.filePreviews.get(it.sourceRelDir).notes.get(key);
+                if (note != null) child.detailCard.addText(note, UiChrome.ACCENT_GOLD);
+                rows.add(child);
+            });
         }
+    }
+
+    static String ruleSummary(MigrationItem it) {
+        return L10n.tr("gtnhclienttweaks.migration.rules.chosen", it.selectedRuleCount(), it.ruleChanges().size());
     }
 }

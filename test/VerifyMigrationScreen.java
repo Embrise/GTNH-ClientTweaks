@@ -185,6 +185,9 @@ public final class VerifyMigrationScreen {
                     zipMissing = gtnhclienttweaks.migration.DataSource.openResolved(tmpZip);
                     ((ModCheckRows) field("modRows").get(screen)).reset(
                         ModCheck.compare(zipMissing, tmpZip, tmpZip.getParent(), ""));
+                    ModCheckRows view = (ModCheckRows) field("modRows").get(screen);
+                    if (!view.needsConfirmation(true) || view.needsConfirmation(false))
+                        throw new AssertionError("Missing manifest must gate only world imports");
                 } finally {
                     if (zipMissing != null) zipMissing.close();
                     java.nio.file.Files.deleteIfExists(tmpZip);
@@ -235,17 +238,22 @@ public final class VerifyMigrationScreen {
         view.select(rows, false, () -> {});
         MigrationList.Row summary = rows.get(0);
         if (!"\u25c0".equals(summary.action) || summary.name.startsWith("[")
-                || summary.detailCard == null || summary.detailCard.isEmpty() || !summary.sideOnlyDetail) {
-            throw new AssertionError("Mod check summary must use branch arrow and sideOnlyDetail card");
+                || summary.detailCard == null || summary.detailCard.isEmpty() || summary.sideOnlyDetail) {
+            throw new AssertionError("Mod check summary must use branch arrow and a small-window tooltip");
         }
         summary.click.run();
         rows.clear();
         view.select(rows, false, () -> {});
-        if (!"\u25bc".equals(rows.get(0).action) || rows.size() != result.differences.size() + 1
+        if (!"\u25bc".equals(rows.get(0).action) || rows.size() != 1 + result.differences.stream().filter(d -> d.needsReview()).count()
+                + (result.differences.stream().anyMatch(d -> !d.needsReview()) ? 1 : 0)
                 || !view.needsConfirmation(true)) {
             throw new AssertionError("Reset and expand");
         }
         rows.clear();
+        if (view.checklist().isEmpty()) throw new AssertionError("Missing action checklist");
+        view.accepted = true;
+        view.rechecked(result);
+        if (!view.needsConfirmation(true)) throw new AssertionError("Recheck must revoke consent");
         view.select(rows, true, () -> {});
         if (view.include) throw new AssertionError("Inventory must be opt-in");
         rows.get(0).click.run();
@@ -1940,6 +1948,13 @@ public final class VerifyMigrationScreen {
         }
     }
 
+    public static void checkMatchingRules(java.nio.file.Path source, java.nio.file.Path target) throws Exception {
+        MigrationPreview preview = MigrationPreview.read(MigrationHome.Task.INSTANCE, source, target, "", "2.9.3", m -> {});
+        if (preview.coverage.matching().isEmpty() || preview.coverage.problems().isEmpty()
+                || preview.items.stream().anyMatch(i -> i.category == MigrationItem.Category.CUSTOM_CFG))
+            throw new AssertionError("Matching and unreadable rules belong in inspection only");
+    }
+
     public static void checkCustomConfigs(List<MigrationItem> items) throws Exception {
         String previousLang = I18n.getLanguage();
         try {
@@ -1959,6 +1974,10 @@ public final class VerifyMigrationScreen {
                         if ("INSTANCE".equals(task.toString())) field("task").set(screen, task);
                     }
                     screen.func_73866_w_();
+                    ModCheckRows inventory = (ModCheckRows) field("modRows").get(screen);
+                    inventory.include = true;
+                    press(screen, 22);
+                    if (inventory.include) throw new AssertionError("Clear must reset manifest sharing");
                     press(screen, 20);
                     if (items.stream().anyMatch(i -> i.category == MigrationItem.Category.CUSTOM_CFG && i.selected)) {
                         throw new AssertionError("Recommended preset must leave CUSTOM_CFG unchecked in " + lang);
@@ -1998,6 +2017,14 @@ public final class VerifyMigrationScreen {
                     if (items.stream().noneMatch(i -> i.category == MigrationItem.Category.CUSTOM_CFG && i.selected)) {
                         throw new AssertionError("Toggling customCfg group must select items in " + lang);
                     }
+                    MigrationItem ruleFile = items.stream().filter(i -> i.category == MigrationItem.Category.CUSTOM_CFG
+                        && !i.ruleChanges().isEmpty()).findFirst().get();
+                    String key = ruleFile.ruleChanges().keySet().iterator().next();
+                    pick(screen, ruleFile.sourceKey, 1, true);
+                    pick(screen, PreferenceNames.resolve(key), 2, false);
+                    if (ruleFile.includesRule(key)) throw new AssertionError("Rule must toggle off");
+                    pick(screen, PreferenceNames.resolve(key), 2, false);
+                    if (!ruleFile.includesRule(key)) throw new AssertionError("Rule must toggle on");
                     screen.field_146289_q.lines.clear();
                     screen.func_73863_a(0, 0, 0);
                     for (String lineText : screen.field_146289_q.lines.values()) {

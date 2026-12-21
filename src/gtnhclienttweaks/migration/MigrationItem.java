@@ -81,6 +81,32 @@ public final class MigrationItem {
         public final Map<String,String> changes = new LinkedHashMap<>();
         public final Map<String,String> notes = new LinkedHashMap<>();
     }
+    // Null means the whole file was selected. A partial selection is a positive key allowlist.
+    private Set<String> selectedRules;
+
+    public Map<String,String> ruleChanges() {
+        FilePreview preview = filePreviews.get(sourceRelDir);
+        return preview == null ? java.util.Collections.emptyMap() : preview.changes;
+    }
+
+    public boolean includesRule(String key) {
+        return selected && (selectedRules == null || selectedRules.contains(key));
+    }
+
+    public void toggleRule(String key) {
+        if (category != Category.CUSTOM_CFG || !ruleChanges().containsKey(key) || risk != null) return;
+        if (selectedRules == null) {
+            selectedRules = new HashSet<>();
+            if (selected) selectedRules.addAll(ruleChanges().keySet());
+        }
+        if (!selectedRules.remove(key)) selectedRules.add(key);
+        selected = !selectedRules.isEmpty();
+    }
+
+    public int selectedRuleCount() {
+        return !selected ? 0 : selectedRules == null ? ruleChanges().size() : selectedRules.size();
+    }
+
     public String importedWorld;
     public String worldId;
     public String serverLabel;
@@ -173,6 +199,7 @@ public final class MigrationItem {
     }
 
     public void choose(boolean value) {
+        selectedRules = null;
         accepted = false;
         selected = value && !empty && risk == null;
     }
