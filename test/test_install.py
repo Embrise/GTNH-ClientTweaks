@@ -139,12 +139,62 @@ class InstallTests(unittest.TestCase):
                 install.install_to_instance(src_jar, len(payload), expected_sha, instances["GTNH292"])
             self.assertTrue((mods_disabled / "GTNH-ClientTweaks-2.9-0.3.0-dev12.jar.disabled").is_file())
 
-            self.assertEqual((res_old["backup"] / (res_old["removed"][0] + ".bak")).read_bytes(),
+            self.assertEqual(next(res_old["backup"].glob(res_old["removed"][0] + ".*.bak")).read_bytes(),
                              b"old-jar:" + res_old["removed"][0].encode())
             res_noop = install.install_to_instance(res_old["dest"], len(payload), expected_sha,
                                                    instances["GTNH293"])
             self.assertTrue(res_noop["unchanged"])
             self.assertEqual(res_noop["dest"].read_bytes(), payload)
+
+    def test_successful_installs_rotate_only_verified_backups(self):
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as tmp:
+            base = Path(tmp)
+            _, mods = _make_instance(base / "insts", "Fake")
+            instance = install.discover_instances(base / "insts")[0]
+            legacy = mods / ".clienttweaks-install-aaaaaaaa"
+            legacy.mkdir()
+            _write_jar(legacy / "GTNH-ClientTweaks-old.jar.bak")
+            folders = []
+            for i in range(8):
+                src = base / f"GTNH-ClientTweaks-2.9-0.3.{i}.jar"
+                _write_jar(src)
+                args = (src, *install.sha256_file(src), instance)
+                result = install.install_to_instance(*args)
+                self.assertTrue(install.install_to_instance(*args)["unchanged"])
+                if not i:
+                    continue
+                folder = result["backup"]
+                folders.append(folder)
+                if i == 1:
+                    next(folder.glob("*.bak")).write_bytes(b"changed")
+                if i == 2:
+                    (folder / "keep").touch()
+                install.os.utime(folder, (100 + i, 100 + i))
+            self.assertEqual(set(mods.glob(".clienttweaks-install-*")), {legacy, *folders[:2], *folders[-3:]})
+            self.assertEqual(next(folders[0].glob("*.bak")).read_bytes(), b"changed")
+            self.assertTrue((folders[1] / "keep").exists())
+            with patch.object(install, "_retain_install_backups", side_effect=PermissionError("locked")):
+                src = base / "GTNH-ClientTweaks-2.9-0.3.8.jar"
+                _write_jar(src)
+                with redirect_stderr(io.StringIO()) as errors:
+                    install.install_to_instance(src, *install.sha256_file(src), instance)
+                self.assertIn("cleanup skipped", errors.getvalue())
+                self.assertEqual(list(mods.glob("*.jar")), [mods / src.name])
+
+    def test_staging_aborts_if_old_jar_changes_in_place(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            _, mods = _make_instance(base / "insts", "Fake")
+            old = mods / "GTNH-ClientTweaks-old.jar"
+            _write_jar(old)
+            src = base / "GTNH-ClientTweaks-new.jar"
+            _write_jar(src)
+            instance = install.discover_instances(base / "insts")[0]
+            with self.assertRaisesRegex(RuntimeError, "changed during staging"):
+                install.install_to_instance(src, *install.sha256_file(src), instance,
+                                            before_replace=lambda _: old.write_bytes(b"manual replacement"))
+            self.assertEqual(list(mods.iterdir()), [old])
+            self.assertEqual(old.read_bytes(), b"manual replacement")
 
     def test_updater_backups_do_not_block_install_and_are_preserved(self):
         # Windows sandbox TEMP paths can leave too little room for a rollback digest.

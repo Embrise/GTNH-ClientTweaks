@@ -6,6 +6,7 @@ import os
 from pathlib import Path
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
@@ -269,6 +270,53 @@ def ensure_stopped(instance):
                            f"(PID {', '.join(map(str, pids))}). Close the game before installing.")
 
 
+def _plain_entry(path, kind):
+    info = path.lstat()
+    reparse = getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT
+    return kind(info.st_mode) and not reparse
+
+
+def _retain_install_backups(backup, digest):
+    # Only successful installs publish a digest. Leave interrupted and older recovery folders alone.
+    verified = backup.with_suffix("." + digest + ".bak")
+    if os.path.lexists(verified):
+        return
+    backup.rename(verified)
+    mods = verified.parent.parent
+    now = verified.parent.stat().st_mtime_ns
+    candidates = []
+    for folder in mods.glob(".clienttweaks-install-*"):
+        if not re.fullmatch(r"\.clienttweaks-install-[a-z0-9_]{8}", folder.name):
+            continue
+        if not _plain_entry(folder, stat.S_ISDIR):
+            continue
+        entries = list(folder.iterdir())
+        if len(entries) != 1:
+            continue
+        path = entries[0]
+        match = re.fullmatch(r"GTNH-ClientTweaks-[\w.-]+\.jar\.([A-F0-9]{64})\.bak", path.name)
+        stamp = folder.stat().st_mtime_ns
+        if not match or stamp > now or not _plain_entry(path, stat.S_ISREG):
+            continue
+        if sha256_file(path)[1] != match[1]:
+            continue
+        try:
+            validate_jar(path, check_name=False)
+        except ValueError:
+            continue
+        candidates.append((stamp, path, match[1]))
+    candidates.sort(reverse=True)
+    for stamp, path, expected in candidates[3:]:
+        if stamp >= candidates[2][0]:
+            continue
+        folder = path.parent
+        if (_plain_entry(folder, stat.S_ISDIR) and folder.stat().st_mtime_ns == stamp
+                and list(folder.iterdir()) == [path] and _plain_entry(path, stat.S_ISREG)
+                and sha256_file(path)[1] == expected):
+            path.unlink()
+            folder.rmdir()
+
+
 def install_to_instance(jar_path, jar_size, jar_sha256, instance, before_replace=None):
     jar_path = Path(jar_path)
     validate_jar(jar_path)
@@ -286,13 +334,12 @@ def install_to_instance(jar_path, jar_size, jar_sha256, instance, before_replace
     expected = (jar_size, jar_sha256)
     result = {"instance": instance, "dest": dest, "removed": [], "size": jar_size,
               "sha256": jar_sha256, "backup": None, "unchanged": False}
-    if jar_path.resolve() == dest.resolve():
-        if existing != [dest] or sha256_file(dest) != expected:
-            raise RuntimeError(f"Cannot confirm unique, unchanged JAR at {dest}")
-        return dict(result, unchanged=True)
-
     if len(existing) > 1:
         raise ValueError(f"Multiple ClientTweaks JARs in {mods_dir}; keep only the active version before installing.")
+    if existing == [dest] and sha256_file(dest) == expected:
+        return dict(result, unchanged=True)
+    if jar_path.resolve() == dest.resolve():
+        raise RuntimeError(f"Cannot confirm unique, unchanged JAR at {dest}")
     old = existing[0] if existing else None
     renamed = old is not None and old != dest
 
@@ -309,11 +356,12 @@ def install_to_instance(jar_path, jar_size, jar_sha256, instance, before_replace
         validate_jar(staged, check_name=False)
         if old is not None:
             shutil.copy2(old, backup)
-            if sha256_file(backup) != sha256_file(old):
+            prior = sha256_file(backup)
+            if prior != sha256_file(old):
                 raise RuntimeError(f"Backup SHA-256 mismatch: {old}")
         if before_replace:
             before_replace(instance)
-        if _find_clienttweaks_files(mods_dir) != existing:
+        if _find_clienttweaks_files(mods_dir) != existing or (old is not None and sha256_file(old) != prior):
             raise RuntimeError(f"ClientTweaks files changed during staging in {mods_dir}")
         started = True
         # Move the intact old JAR to the new name first, then atomically replace
@@ -324,8 +372,6 @@ def install_to_instance(jar_path, jar_size, jar_sha256, instance, before_replace
         if _find_clienttweaks_files(mods_dir) != [dest] or sha256_file(dest) != expected:
             raise RuntimeError(f"Installed JAR verification failed in {mods_dir}")
         keep_recovery = backup is not None
-        return dict(result, removed=[old.name] if old is not None else [],
-                    backup=recovery if keep_recovery else None)
     except BaseException as error:
         if started:
             keep_recovery = backup is not None
@@ -348,6 +394,14 @@ def install_to_instance(jar_path, jar_size, jar_sha256, instance, before_replace
     finally:
         if not keep_recovery:
             shutil.rmtree(recovery, ignore_errors=True)
+
+    if backup is not None:
+        try:
+            _retain_install_backups(backup, prior[1])
+        except (OSError, ValueError) as error:
+            print(f"Installed successfully, backup cleanup skipped: {error}", file=sys.stderr)
+    return dict(result, removed=[old.name] if old is not None else [],
+                backup=recovery if keep_recovery else None)
 
 
 
