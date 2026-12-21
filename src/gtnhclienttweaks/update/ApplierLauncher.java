@@ -31,41 +31,45 @@ final class ApplierLauncher {
         }
     }
 
-    static void launch(long pid, Path oldJar, Path pendingJarPath, String pendingSha256,
-                       Path activeModsDir, boolean restart) throws IOException {
-        Path tempDir = extractApplierToTemp();
-        String javaBin = resolveJavaExecutable();
-        String pendName = pendingJarPath.getFileName().toString();
-        String finalName = pendName.endsWith(".pending")
-            ? pendName.substring(0, pendName.length() - ".pending".length())
-            : pendName;
-        Path newJar = activeModsDir.resolve(finalName);
-        Path sidecar = activeModsDir.resolve(UpdateManager.SIDECAR_NAME);
-
+    static void launch(long pid, Path oldJar, String runningSha, String currentVersion,
+                       Path pending, String pendingSha, Path target, boolean restart) throws IOException {
+        Path mods = oldJar.getParent();
         List<String> cmd = new ArrayList<>();
-        cmd.add(javaBin);
+        cmd.add(resolveJavaExecutable());
         cmd.add("-cp");
+        Path tempDir = extractApplierToTemp();
+
         cmd.add(tempDir.toString());
         cmd.add("gtnhclienttweaks.update.UpdateApplier");
         cmd.add(Long.toString(pid));
         cmd.add(oldJar.toString());
-        cmd.add(pendingJarPath.toString());
-        cmd.add(newJar.toString());
-        cmd.add(pendingSha256);
-        cmd.add(sidecar.toString());
+        cmd.add(pending == null ? "" : pending.toString());
+        cmd.add(target.toString());
+        cmd.add(pendingSha);
+        cmd.add(pending == null ? "" : mods.resolve(UpdateManager.SIDECAR_NAME).toString());
         cmd.add(tempDir.toString());
-        String launcher = restart ? prismParent(activeModsDir) : null;
+        cmd.add(runningSha);
+        cmd.add(UpdateFiles.standardJar(mods, currentVersion).getFileName().toString());
+        String launcher = restart ? prismParent(mods) : null;
         if (launcher != null) cmd.add(launcher);
-        new ProcessBuilder(cmd).start();
+        try {
+            new ProcessBuilder(cmd).start();
+        } catch (IOException | RuntimeException e) {
+            UpdateApplier.cleanupTempDir(tempDir);
+            throw e;
+        }
     }
 
     static Path extractApplierToTemp() throws IOException {
         Path tempDir = Files.createTempDirectory("gtnh-ct-updater");
         Path pkgDir = tempDir.resolve("gtnhclienttweaks/update");
-        Files.createDirectories(pkgDir);
         try (InputStream in = ApplierLauncher.class.getResourceAsStream("/gtnhclienttweaks/update/UpdateApplier.class")) {
+            Files.createDirectories(pkgDir);
             if (in == null) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.missingApplier"));
             Files.copy(in, pkgDir.resolve("UpdateApplier.class"), StandardCopyOption.REPLACE_EXISTING);
+        } catch (IOException | RuntimeException e) {
+            UpdateApplier.cleanupTempDir(tempDir);
+            throw e;
         }
         return tempDir;
     }

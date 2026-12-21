@@ -33,6 +33,11 @@ public class VerifyUpdater {
     }
 
     public static void main(String[] args) throws Exception {
+        if (args.length == 3 && "exit".equals(args[0])) {
+            Path jar = Paths.get(args[1]);
+            UpdateManager.initializeOnStartup(jar.getParent(), jar, args[2], null);
+            return; // Exercise the actual shutdown hook and its standalone helper.
+        }
         testVersionAndCompat();
         testHistory();
         testOptionalPreview();
@@ -41,6 +46,8 @@ public class VerifyUpdater {
         testCrashRecoveryAndCleanup();
         testApplyNowAndRollback();
         testSubprocessApplier();
+        testExitRepair();
+        testRollbackRetention();
         testPrismRestart();
         testConcurrentAsyncGuards();
         testJarPathFromUrl();
@@ -297,6 +304,19 @@ public class VerifyUpdater {
             UpdateManager.checkSync("http://127.0.0.1:" + port + "/update/2.9/v1.json", "2.9-0.2.0-dev3", null, true);
             check(UpdateManager.getState() == UpdateManager.State.UPDATE_AVAILABLE, "Expected UPDATE_AVAILABLE");
 
+            Path blocked = Files.createDirectory(modsDir.resolve(UpdateManager.SIDECAR_NAME));
+            Path marker = Files.write(blocked.resolve("keep"), new byte[]{1});
+            try {
+                UpdateManager.downloadSync(UpdateManager.getLatestManifest(), modsDir, oldJar);
+                throw new AssertionError("An inaccessible recovery record must stop staging");
+            } catch (IOException expected) {
+                try (java.util.stream.Stream<Path> entries = Files.list(modsDir)) {
+                    check(entries.count() == 2 && Files.exists(marker) && Files.exists(oldJar),
+                        "Failed staging must not leave a temporary or orphaned pending file");
+                }
+            }
+            Files.delete(marker);
+            Files.delete(blocked);
             UpdateManager.downloadSync(UpdateManager.getLatestManifest(), modsDir, oldJar);
             check(UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY, "Expected READY_TO_APPLY after download");
             check(UpdateManager.getDownloadedBytes() == UpdateManager.getTotalBytes()
@@ -491,11 +511,12 @@ public class VerifyUpdater {
 
             String javaBin = Paths.get(System.getProperty("java.home"), "bin",
                 System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") ? "java.exe" : "java").toString();
+            String oldSha = sha256(Files.readAllBytes(oldJar));
             // A standalone helper given no trusted PID must never swap.
             Process refused = new ProcessBuilder(
                 javaBin, "-cp", tempDir.toString(), "gtnhclienttweaks.update.UpdateApplier",
                 "-1", oldJar.toString(), pendingJar.toString(), newJar.toString(),
-                sha256(newBytes), sidecar.toString(), tempDir.toString()
+                sha256(newBytes), sidecar.toString(), tempDir.toString(), oldSha, oldJar.getFileName().toString()
             ).start();
             check(refused.waitFor() == 0 && Files.isRegularFile(pendingJar) && Files.isRegularFile(sidecar),
                 "Unknown parent leaves update staged");
@@ -513,19 +534,128 @@ public class VerifyUpdater {
             Process p = new ProcessBuilder(
                 javaBin, "-cp", tempDir.toString(), "gtnhclienttweaks.update.UpdateApplier",
                 Long.toString(absentPid), oldJar.toString(), pendingJar.toString(), newJar.toString(),
-                sha256(newBytes), sidecar.toString(), tempDir.toString()
+                sha256(newBytes), sidecar.toString(), tempDir.toString(), oldSha, oldJar.getFileName().toString()
             ).start();
             int exit = p.waitFor();
             check(exit == 0, "UpdateApplier subprocess exited with " + exit);
-            check(!Files.exists(newJar), "No duplicate versioned JAR should be created");
+            check(!Files.exists(oldJar), "No stale versioned JAR should remain");
             check(!Files.exists(pendingJar), "Pending jar should be gone");
             check(!Files.exists(sidecar), "Sidecar should be gone");
-            check(Files.isRegularFile(oldJar) && java.util.Arrays.equals(newBytes, Files.readAllBytes(oldJar)),
+            check(Files.isRegularFile(newJar) && java.util.Arrays.equals(newBytes, Files.readAllBytes(newJar)),
                 "Subprocess must place newJar intact");
             check(!Files.exists(tempDir), "Extracted tempDir must clean itself up");
         } finally {
             deleteTree(tmp);
         }
+    }
+
+    private static void testExitRepair() throws Exception {
+        try { Class.forName("java.lang.ProcessHandle"); }
+        catch (ClassNotFoundException unsupported) { return; }
+        Path mods = Files.createTempDirectory("updater exit ");
+        try {
+            String current = "2.9-0.4.0-beta3";
+            Path old = mods.resolve("GTNH-ClientTweaks-2.9-0.3.3.jar");
+            Path target = mods.resolve("GTNH-ClientTweaks-" + current + ".jar");
+            byte[] installed = buildDummyModJar("gtnhclienttweaks", current);
+            Files.write(old, installed);
+            java.lang.reflect.Method plan = UpdateApplier.class.getDeclaredMethod("applyAndPlanRestart", String[].class);
+            plan.setAccessible(true);
+            String[] args = {"1", old.toString(), "", target.toString(), "", "", mods.toString(),
+                sha256(installed), target.getFileName().toString()};
+            Files.write(target, new byte[]{5});
+            plan.invoke(null, (Object) args);
+            check(Files.exists(old) && Files.size(target) == 1, "Existing target must win");
+            Path pendingConflict = Files.write(mods.resolve(target.getFileName() + ".pending"), installed);
+            check(!UpdateApplier.applyNow(old, pendingConflict, target, sha256(installed), null, 0L)
+                && Files.size(target) == 1 && Files.exists(pendingConflict) && Files.exists(old),
+                "Conflict must leave both existing files and staged download untouched");
+            Files.delete(pendingConflict);
+            Files.delete(target);
+            Files.write(old, new byte[]{6});
+            plan.invoke(null, (Object) args);
+            check(!Files.exists(target) && Files.size(old) == 1, "Do not rename a replacement JAR");
+            Files.write(old, installed);
+            for (String name : new String[]{"My Mod.jar", "GTNH-ClientTweaks-2.10-0.3.3.jar"}) {
+                Path custom = Files.move(old, mods.resolve(name));
+                args[1] = custom.toString();
+                plan.invoke(null, (Object) args);
+                check(Files.exists(custom) && !Files.exists(target), "Keep custom and other-track names");
+                Files.move(custom, old);
+            }
+            simulateExit(old, current, target);
+            check(!Files.exists(old) && java.util.Arrays.equals(installed, Files.readAllBytes(target)),
+                "Exit fixes the name left by a prior updater without changing bytes");
+            check(!Files.exists(rollbackPath(old, installed)), "Name repair creates no redundant backup");
+
+            Files.move(target, old);
+            String next = "2.9-0.4.0";
+            Path latest = mods.resolve("GTNH-ClientTweaks-" + next + ".jar");
+            byte[] update = buildDummyModJar("gtnhclienttweaks", next);
+            Path pending = Files.write(mods.resolve(latest.getFileName() + ".pending"), update);
+            Path record = Files.write(mods.resolve(UpdateManager.SIDECAR_NAME), ("version=" + next + "\nfileName="
+                + latest.getFileName() + "\nsha256=" + sha256(update) + "\n").getBytes(StandardCharsets.UTF_8));
+            simulateExit(old, current, latest);
+            check(Files.exists(rollbackPath(target, installed)), "Rollback uses actual version even for a stale name");
+            check(!Files.exists(old) && !Files.exists(target) && !Files.exists(pending) && !Files.exists(record)
+                && java.util.Arrays.equals(update, Files.readAllBytes(latest)), "Installation takes priority over name repair");
+        } finally { deleteTree(mods); }
+    }
+
+    private static void simulateExit(Path active, String version, Path expected) throws Exception {
+        String javaBin = Paths.get(System.getProperty("java.home"), "bin",
+            java.io.File.separatorChar == '\\' ? "java.exe" : "java").toString();
+        Process parent = new ProcessBuilder(javaBin, "-cp", System.getProperty("java.class.path"),
+            "VerifyUpdater", "exit", active.toString(), version).inheritIO().start();
+        check(parent.waitFor(15, TimeUnit.SECONDS) && parent.exitValue() == 0, "Simulated game shutdown");
+        long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
+        while ((!Files.exists(expected) || Files.exists(active.resolveSibling(UpdateManager.SIDECAR_NAME)))
+                && System.nanoTime() < deadline) Thread.sleep(50);
+        check(Files.exists(expected), "Missing JAR after shutdown: " + expected.getFileName());
+    }
+
+    private static void testRollbackRetention() throws Exception {
+        Path mods = Files.createTempDirectory("updater-history");
+        try {
+            Path active = mods.resolve("GTNH-ClientTweaks-2.9-0.3.1.jar");
+            byte[] bytes = buildDummyModJar("gtnhclienttweaks", "2.9-0.3.1");
+            Files.write(active, bytes);
+            Path[] backups = new Path[5];
+            for (int i = 0; i < backups.length; i++) {
+                String version = "2.9-0.3." + (i + 2);
+                Path target = mods.resolve("GTNH-ClientTweaks-" + version + ".jar");
+                byte[] next = buildDummyModJar("gtnhclienttweaks", version);
+                Path pending = Files.write(mods.resolve(target.getFileName() + ".pending"), next);
+                check(UpdateApplier.applyNow(active, pending, target, sha256(next), null, 0L), "Consecutive update");
+                check(!Files.exists(active) && Files.isRegularFile(target), "One active JAR after each update");
+                backups[i] = rollbackPath(active, bytes);
+                Files.setLastModifiedTime(backups[i], java.nio.file.attribute.FileTime.fromMillis(100000L + i * 2000L));
+                active = target;
+                bytes = next;
+            }
+            // Older updaters retained the original filename across multiple versions.
+            backups[4] = Files.move(backups[4], mods.resolve(backups[4].getFileName().toString()
+                .replace("0.3.5.jar", "0.3.1.jar")));
+            byte[] foreign = buildDummyModJar("other", "2.9-0.3.0");
+            byte[] otherTrack = buildDummyModJar("gtnhclienttweaks", "2.10-0.3.0");
+            Path[] protectedFiles = {
+                Files.write(rollbackPath(active, foreign), foreign),
+                Files.write(rollbackPath(active, otherTrack), otherTrack),
+                Files.write(rollbackPath(active, bytes), new byte[]{7}),
+                Files.write(rollbackPath(mods.resolve("manual.jar"), bytes), bytes),
+                Files.write(mods.resolve("manual.rollback"), bytes)
+            };
+            UpdateManager.initializeOnStartup(mods, active, "2.9-0.3.6", null);
+            check(Files.exists(backups[0]), "No pruning before startup succeeds");
+            java.lang.reflect.Method prune = gtnhclienttweaks.update.UpdateFiles.class
+                .getDeclaredMethod("pruneRollbacks", Path.class, String.class);
+            prune.setAccessible(true);
+            prune.invoke(null, mods, "2.9-0.3.6");
+            for (int i = 0; i < backups.length; i++)
+                check(Files.exists(backups[i]) == (i >= 2), "Keep only the newest verified backups: " + i);
+            for (Path file : protectedFiles) check(Files.exists(file), "Preserve unrelated and unverifiable files");
+            check(java.util.Arrays.equals(bytes, Files.readAllBytes(active)), "Never prune the active JAR");
+        } finally { deleteTree(mods); }
     }
 
     private static void testPrismRestart() throws Exception {
@@ -540,7 +670,8 @@ public class VerifyUpdater {
             Path active = Files.write(mods.resolve("old.jar"), new byte[]{1});
             Path pending = Files.write(mods.resolve("new.jar.pending"), new byte[]{2});
             String[] args = {"1", active.toString(), pending.toString(), mods.resolve("new.jar").toString(),
-                "bad", "", root.toString(), binary.toString()};
+                "bad", "", root.toString(), sha256(Files.readAllBytes(active)), "GTNH-ClientTweaks-2.9-0.3.3.jar",
+                binary.toString()};
             java.lang.reflect.Method plan = UpdateApplier.class.getDeclaredMethod("applyAndPlanRestart", String[].class);
             plan.setAccessible(true);
             check(plan.invoke(null, (Object) args) == null && Files.exists(pending), "Never restart a failed update");
@@ -549,7 +680,10 @@ public class VerifyUpdater {
             check(restart != null && restart.command().equals(java.util.Arrays.asList(binary.toString(),
                 "--dir", root.toString(), "--launch", "GTNH test")), "Restart only the current Prism instance");
             Files.write(pending, new byte[]{2});
-            check(plan.invoke(null, (Object) java.util.Arrays.copyOf(args, 7)) == null && !Files.exists(pending),
+            check(plan.invoke(null, (Object) args) == null && Files.exists(pending),
+                "Do not replace a JAR changed while waiting for the game to exit");
+            args[7] = sha256(Files.readAllBytes(active));
+            check(plan.invoke(null, (Object) java.util.Arrays.copyOf(args, 9)) == null && !Files.exists(pending),
                 "Normal exit installs without restart");
             java.lang.reflect.Method command = UpdateApplier.class.getDeclaredMethod("prismCommand", Path.class, String.class);
             command.setAccessible(true);

@@ -106,6 +106,7 @@ public final class MenuHook {
 
     @SubscribeEvent
     public void onDrawScreen(GuiScreenEvent.DrawScreenEvent.Pre event) {
+        UpdateManager.onFirstScreen();
         if (event.gui == hookedOptions && optionsButton != null) {
             syncOptionsLabel();
         }

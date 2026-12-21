@@ -4,6 +4,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
@@ -19,7 +20,7 @@ public final class UpdateApplier {
     private UpdateApplier() {}
 
     public static void main(String[] args) {
-        if (args == null || args.length < 7) return;
+        if (args == null || args.length < 9) return;
         Path tempDir = Paths.get(args[6]);
         try {
             long pid = parseLongSafe(args[0]);
@@ -39,12 +40,40 @@ public final class UpdateApplier {
 
     private static ProcessBuilder applyAndPlanRestart(String[] args) {
         Path oldJar = Paths.get(args[1]);
+        if (args[2].isEmpty()) {
+            // A previous updater already installed the bytes at the old path.
+            syncName(oldJar, Paths.get(args[3]), args[7]);
+            return null;
+        }
         Path pendingJar = Paths.get(args[2]);
         Path newJar = Paths.get(args[3]);
         String expectedSha256 = args[4];
         Path sidecar = args[5].isEmpty() ? null : Paths.get(args[5]);
-        if (!applyNow(oldJar, pendingJar, newJar, expectedSha256, sidecar, 60_000L)) return null;
-        return args.length == 8 ? prismCommand(oldJar.getParent(), args[7]) : null;
+        if (!install(oldJar, pendingJar, newJar, expectedSha256, sidecar, 60_000L, () -> {}, args[7], args[8])) return null;
+        return args.length == 10 ? prismCommand(oldJar.getParent(), args[9]) : null;
+    }
+
+    // Extracted alone. A custom name or another compatibility track is never a rename candidate.
+    static boolean standardNames(Path active, Path target) {
+        String version = "\\d+\\.\\d+\\.\\d+(?:-(?:beta|rc)[1-9]\\d*)?(?:-dev[1-9]\\d*)?\\.jar";
+        String prefix = "(GTNH-ClientTweaks-\\d+\\.\\d+(?:\\.\\d+)?-)";
+        java.util.regex.Matcher match = java.util.regex.Pattern.compile(prefix + version)
+            .matcher(active.getFileName().toString());
+        return match.matches() && target.getFileName().toString().matches(
+            java.util.regex.Pattern.quote(match.group(1)) + version);
+    }
+
+    private static void syncName(Path active, Path target, String sha) {
+        try {
+            if (active.equals(target) || !active.getParent().equals(target.getParent())
+                    || !standardNames(active, target) || !Files.isRegularFile(active, LinkOption.NOFOLLOW_LINKS)
+                    || !sha256Hex(active).equalsIgnoreCase(sha)
+                    || !Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) return;
+            // Same directory only. Never copy/delete as a fallback if atomic rename is unavailable.
+            Files.move(active, target, StandardCopyOption.ATOMIC_MOVE);
+        } catch (IOException | SecurityException ignored) {
+            // The installed JAR is already valid. A later normal exit can retry the rename.
+        }
     }
 
     // This class is extracted alone. Recheck the same layout after the game has released its files.
@@ -95,7 +124,13 @@ public final class UpdateApplier {
 
     static boolean applyNow(Path oldJar, Path pendingJar, Path newJar, String expectedSha256,
                             Path sidecar, long lockWaitMs, Runnable afterBackup) {
-        if (pendingJar == null || newJar == null || !Files.isRegularFile(pendingJar)) {
+        return install(oldJar, pendingJar, newJar, expectedSha256, sidecar, lockWaitMs, afterBackup, null, null);
+    }
+
+    private static boolean install(Path oldJar, Path pendingJar, Path newJar, String expectedSha256,
+                                   Path sidecar, long lockWaitMs, Runnable afterBackup,
+                                   String runningSha, String backupName) {
+        if (pendingJar == null || newJar == null || !Files.isRegularFile(pendingJar, LinkOption.NOFOLLOW_LINKS)) {
             return false;
         }
         try {
@@ -107,20 +142,25 @@ public final class UpdateApplier {
             return false;
         }
 
-        // Keep the launcher-visible filename unchanged: there must never be a gap
-        // without a JAR, nor a window with both versions discoverable by Forge.
+        // Commit at the existing path first. Renaming is independent of installation.
         if (oldJar == null) return false;
         Path active = oldJar.toAbsolutePath().normalize();
         Path pending = pendingJar.toAbsolutePath().normalize();
         Path advertised = newJar.toAbsolutePath().normalize();
-        if (!Files.isRegularFile(active) || active.equals(pending)
+        if (!Files.isRegularFile(active, LinkOption.NOFOLLOW_LINKS) || active.equals(pending)
             || !active.getParent().equals(pending.getParent())
             || !active.getParent().equals(advertised.getParent())
-            || (!active.equals(advertised) && Files.exists(advertised))) return false;
+            || (!active.equals(advertised) && !Files.notExists(advertised, LinkOption.NOFOLLOW_LINKS))) return false;
         try {
             String oldSha = sha256Hex(active);
-            Path backup = active.resolveSibling(active.getFileName() + "." + oldSha + ".rollback");
-            if (!Files.exists(backup)) {
+            if (runningSha != null && !oldSha.equals(runningSha)) return false;
+            // Even a custom or stale active name gets a rollback labelled with the actual version.
+            if (backupName == null) backupName = active.getFileName().toString();
+            else if (!backupName.matches("GTNH-ClientTweaks-[A-Za-z0-9._-]+[.]jar")
+                    || backupName.contains("..")) return false;
+            Path backup = active.resolveSibling(backupName + "." + oldSha + ".rollback");
+            boolean reuse = !Files.notExists(backup, LinkOption.NOFOLLOW_LINKS);
+            if (!reuse) {
                 Path staged = Files.createTempFile(active.getParent(), "gtnh-rollback-", ".tmp");
                 try {
                     Files.copy(active, staged, StandardCopyOption.REPLACE_EXISTING);
@@ -130,11 +170,17 @@ public final class UpdateApplier {
                     Files.deleteIfExists(staged);
                 }
             }
-            if (!oldSha.equals(sha256Hex(backup))) return false;
+            if (!Files.isRegularFile(backup, LinkOption.NOFOLLOW_LINKS) || !oldSha.equals(sha256Hex(backup))) return false;
+            // A repeat installation can reuse a verified backup. Keep it among the newest three.
+            if (reuse) Files.setLastModifiedTime(backup, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis()));
             afterBackup.run();
             long deadline = System.currentTimeMillis() + Math.max(0L, lockWaitMs);
             while (true) {
                 try {
+                    if (!Files.isRegularFile(active, LinkOption.NOFOLLOW_LINKS)
+                            || !Files.isRegularFile(pending, LinkOption.NOFOLLOW_LINKS)
+                            || !oldSha.equals(sha256Hex(active)) || !sha256Hex(pending).equalsIgnoreCase(expectedSha256.trim())
+                            || (!active.equals(advertised) && !Files.notExists(advertised, LinkOption.NOFOLLOW_LINKS))) return false;
                     Files.move(pending, active, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
                     break;
                 } catch (java.nio.file.AtomicMoveNotSupportedException e) {
@@ -151,8 +197,9 @@ public final class UpdateApplier {
             return false;
         }
 
+        syncName(active, advertised, expectedSha256.trim());
         if (sidecar != null) {
-            try { Files.deleteIfExists(sidecar); } catch (IOException ignored) {}
+            try { Files.deleteIfExists(sidecar); } catch (IOException | SecurityException ignored) {}
         }
         return true;
     }
@@ -210,7 +257,7 @@ public final class UpdateApplier {
         return sb.toString();
     }
 
-    private static void cleanupTempDir(Path tempDir) {
+    static void cleanupTempDir(Path tempDir) {
         if (tempDir == null) return;
         try {
             Path updateDir = tempDir.resolve("gtnhclienttweaks/update");

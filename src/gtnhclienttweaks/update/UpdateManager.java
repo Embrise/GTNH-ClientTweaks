@@ -66,6 +66,9 @@ public final class UpdateManager {
 
     private static volatile Path activeModsDir;
     private static volatile Path activeRunningJar;
+    private static volatile String runningSha;
+    private static volatile Path correctedName;
+    private static final AtomicBoolean cleanupStarted = new AtomicBoolean();
     private static volatile String currentVersion = BuildVersion.VALUE;
     private static volatile Map<String, String> installedModsSnapshot = Collections.emptyMap();
 
@@ -193,7 +196,20 @@ public final class UpdateManager {
         statusDetail = "";
         state = State.IDLE;
 
+        correctedName = null;
+        runningSha = null;
         if (activeModsDir == null || !Files.isDirectory(activeModsDir)) return;
+        if (activeRunningJar != null && activeModsDir.equals(activeRunningJar.getParent())
+                && UpdateFiles.verifyJar(activeRunningJar, currentVersion, null)) {
+            try {
+                runningSha = Sha256.computeSha256(activeRunningJar);
+                Path target = UpdateFiles.standardJar(activeModsDir, currentVersion);
+                if (!target.equals(activeRunningJar) && UpdateApplier.standardNames(activeRunningJar, target)) {
+                    correctedName = target;
+                    ensureShutdownHook();
+                }
+            } catch (IOException | SecurityException ignored) {}
+        }
 
         try { Files.deleteIfExists(activeModsDir.resolve(TMP_NAME)); } catch (IOException ignored) {}
         Path sidecar = activeModsDir.resolve(SIDECAR_NAME);
@@ -238,6 +254,16 @@ public final class UpdateManager {
             try { Files.deleteIfExists(pending); } catch (IOException ignored) {}
             try { Files.deleteIfExists(sidecar); } catch (IOException ignored) {}
         }
+    }
+
+    /** Defer housekeeping until the game actually draws a screen. Never block the render thread. */
+    public static void onFirstScreen() {
+        if (cleanupStarted.get() || runningSha == null || !cleanupStarted.compareAndSet(false, true)) return;
+        Path mods = activeModsDir;
+        String version = currentVersion;
+        Thread worker = new Thread(() -> UpdateFiles.pruneRollbacks(mods, version), "GTNH-Update-Cleanup");
+        worker.setDaemon(true);
+        worker.start();
     }
 
     public static String manifestUrlForVersion(String version) {
@@ -424,15 +450,20 @@ public final class UpdateManager {
             });
 
             Path pending = modsDir.resolve(m.fileName + ".pending");
-            Files.move(tmp, pending, StandardCopyOption.REPLACE_EXISTING);
-
             Path sidecar = modsDir.resolve(SIDECAR_NAME);
             Properties sidecarProps = new Properties();
             sidecarProps.setProperty("version", m.version);
             sidecarProps.setProperty("fileName", m.fileName);
             sidecarProps.setProperty("sha256", m.sha256.toLowerCase(Locale.ROOT));
             sidecarProps.setProperty("releaseUrl", m.releaseUrl != null ? m.releaseUrl : UpdateManifest.FALLBACK_RELEASE_URL);
+            // Publish the recovery record first. A crash can now only leave a tracked download or TMP_NAME.
             PropertyFiles.store(sidecar, sidecarProps, "GTNH-ClientTweaks pending update");
+            try {
+                Files.move(tmp, pending, StandardCopyOption.REPLACE_EXISTING);
+            } catch (IOException | SecurityException e) {
+                try { Files.deleteIfExists(sidecar); } catch (IOException | SecurityException ignored) {}
+                throw e;
+            }
 
             if (runningJar != null) activeRunningJar = runningJar.toAbsolutePath().normalize();
             pendingJarPath = pending;
@@ -469,9 +500,12 @@ public final class UpdateManager {
         }
         if (!applierLaunched.compareAndSet(false, true)) return true;
         try {
-            ApplierLauncher.launch(pid, oldJar, pendingJarPath, pendingSha256, activeModsDir, restart);
+            if (runningSha == null || !runningSha.equals(Sha256.computeSha256(oldJar)))
+                throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.applyUnavailable"));
+            ApplierLauncher.launch(pid, oldJar, runningSha, currentVersion, pendingJarPath, pendingSha256,
+                UpdateFiles.standardJar(activeModsDir, pendingVersion), restart);
             return true;
-        } catch (IOException e) {
+        } catch (IOException | SecurityException e) {
             applierLaunched.set(false);
             statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.launchFailed", e.getMessage());
             return false;
@@ -491,12 +525,28 @@ public final class UpdateManager {
         return ApplierLauncher.extractApplierToTemp();
     }
 
+    private static void onShutdown() {
+        if (state == State.READY_TO_APPLY) {
+            launchApplierOnce();
+            return;
+        }
+        Path target = correctedName;
+        long pid = ApplierLauncher.currentPid();
+        if (target == null || pid <= 0L || !ApplierLauncher.hasProcessHandle()
+                || !applierLaunched.compareAndSet(false, true)) return;
+        try {
+            ApplierLauncher.launch(pid, activeRunningJar, runningSha, currentVersion, null, "", target, false);
+        } catch (IOException | SecurityException ignored) {
+            // Nothing was changed. Retry on a later normal exit.
+        }
+    }
+
     private static void ensureShutdownHook() {
         if (shutdownHookRegistered) return;
         synchronized (UpdateManager.class) {
             if (shutdownHookRegistered) return;
             shutdownHookRegistered = true;
-            Runtime.getRuntime().addShutdownHook(new Thread(() -> launchApplierOnce(), "GTNH-Update-ShutdownHook"));
+            Runtime.getRuntime().addShutdownHook(new Thread(UpdateManager::onShutdown, "GTNH-Update-ShutdownHook"));
         }
     }
 
