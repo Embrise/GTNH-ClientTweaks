@@ -1753,6 +1753,69 @@ public class VerifyMigration {
                 check(uncOnly.missing == 0 && uncOnly.unconfirmed == 1, "Unconfirmed-only mod state");
                 gtnhclienttweaks.ui.VerifyMigrationScreen.checkUnconfirmedWorldGate(uncOnly);
             }
+
+            // Forge mcmod.info multiline strings vs strict metadata JSON checks.
+            String multiline = "[{\"modid\":\"IronChest\",\"name\":\"Iron Chests\",\"description\":\"line1\n\tline2\",\"version\":\"6.1.13\"}]";
+            Path multiOld = root.resolve("multi-old"), multiTarget = root.resolve("multi-target");
+            put(multiOld, "options.txt", "fullscreen:true\n");
+            Files.createDirectories(multiTarget.resolve("mods"));
+            try (ZipOutputStream zos = new ZipOutputStream(
+                    Files.newOutputStream(Files.createDirectories(multiOld.resolve("mods")).resolve("ironchest.jar")))) {
+                zos.putNextEntry(new ZipEntry("mcmod.info"));
+                zos.write(multiline.getBytes(StandardCharsets.UTF_8));
+                zos.closeEntry();
+            }
+            try (DataSource data = DataSource.open(multiOld)) {
+                ModCheck multiCheck = ModCheck.compare(data, multiOld, multiTarget, "GTNH 2.9.3");
+                check(!multiCheck.incomplete && multiCheck.missing == 1
+                    && multiCheck.differences.stream().anyMatch(d -> d.id.equals("IronChest")
+                        && "Iron Chests".equals(d.name) && "6.1.13".equals(d.before)),
+                    "Multiline Forge mcmod.info must parse cleanly");
+            }
+            for (String badJson : new String[]{
+                    "{\"k\":\"a\nb\"}",
+                    "{\"k\":\"a\0b\"}",
+                    "{\"k\":\"1\",\"k\":\"2\"}"}) {
+                boolean rejected = false;
+                try {
+                    if (badJson.contains("\n")) MiniJson.parseMetadata(badJson);
+                    else MiniJson.parseForgeMetadata(badJson);
+                } catch (IllegalArgumentException expected) { rejected = true; }
+                check(rejected, "Strict/Forge metadata JSON must reject unsafe input");
+            }
+
+            // Bounded in-memory Inventory session cache: hit, invalidation on overwrite, eviction on corruption.
+            Class<?> inv = Class.forName("gtnhclienttweaks.migration.pack.Inventory");
+            java.lang.reflect.Method clear = inv.getDeclaredMethod("clearCache");
+            java.lang.reflect.Method hits = inv.getDeclaredMethod("cacheHits");
+            java.lang.reflect.Method misses = inv.getDeclaredMethod("cacheMisses");
+            clear.setAccessible(true);
+            hits.setAccessible(true);
+            misses.setAccessible(true);
+            clear.invoke(null);
+            try (DataSource data = DataSource.open(extraOld)) {
+                ModCheck.compare(data, extraOld, extraTarget, "GTNH 2.9.3");
+                check((Long) misses.invoke(null) == 5L && (Long) hits.invoke(null) == 0L,
+                    "First scan must populate cache with 5 misses and 0 hits");
+                ModCheck second = ModCheck.compare(data, extraOld, extraTarget, "GTNH 2.9.3");
+                check((Long) misses.invoke(null) == 5L && (Long) hits.invoke(null) == 5L && second.missing == 2,
+                    "Second scan must hit cache for all 5 unchanged JARs");
+                try (ZipOutputStream zos = new ZipOutputStream(
+                        Files.newOutputStream(extraOld.resolve("mods/bom-mod.jar")))) {
+                    zos.putNextEntry(new ZipEntry("mcmod.info"));
+                    zos.write("[{\"modid\":\"bommod\",\"name\":\"BOM Display Name\",\"version\":\"2.0.0\"}]"
+                        .getBytes(StandardCharsets.UTF_8));
+                    zos.closeEntry();
+                }
+                ModCheck third = ModCheck.compare(data, extraOld, extraTarget, "GTNH 2.9.3");
+                check((Long) misses.invoke(null) == 6L && (Long) hits.invoke(null) == 9L
+                    && third.differences.stream().anyMatch(d -> d.id.equals("bommod") && "2.0.0".equals(d.before)),
+                    "Overwritten JAR must invalidate its cache entry immediately");
+                Files.write(extraOld.resolve("mods/bom-mod.jar"), "not a jar".getBytes(StandardCharsets.UTF_8));
+                ModCheck fourth = ModCheck.compare(data, extraOld, extraTarget, "GTNH 2.9.3");
+                check(fourth.incomplete && (Long) misses.invoke(null) == 7L,
+                    "Corrupt JAR must evict cache entry and mark scan incomplete");
+            }
         } finally { deleteTree(root); }
     }
 

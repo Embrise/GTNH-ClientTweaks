@@ -53,16 +53,21 @@ public final class MiniJson {
 
     public static Object parse(String text) {
         if (text == null) throw new IllegalArgumentException("JSON text is null");
-        return parse(text, false);
+        return parse(text, false, false);
     }
 
     /** Reject ambiguous keys and excessive nesting for migration control files. */
     public static Object parseMetadata(String text) {
-        return parse(text, true);
+        return parse(text, true, false);
     }
 
-    private static Object parse(String text, boolean strict) {
-        Parser p = new Parser(text, strict);
+    /** Parse Forge mcmod.info while preserving duplicate-key, nesting and control-char checks. */
+    public static Object parseForgeMetadata(String text) {
+        return parse(text, true, true);
+    }
+
+    private static Object parse(String text, boolean strict, boolean allowMultilineStrings) {
+        Parser p = new Parser(text, strict, allowMultilineStrings);
         p.skipWhitespace();
         Object value = p.readValue();
         p.skipWhitespace();
@@ -176,10 +181,12 @@ public final class MiniJson {
         int pos;
 
         final boolean strict;
+        final boolean allowMultilineStrings;
         int depth;
 
-        Parser(String s, boolean strict) {
+        Parser(String s, boolean strict, boolean allowMultilineStrings) {
             this.strict = strict;
+            this.allowMultilineStrings = allowMultilineStrings;
             this.s = s;
             if (!s.isEmpty() && s.charAt(0) == '\uFEFF') {
                 this.pos = 1;
@@ -297,7 +304,8 @@ public final class MiniJson {
                             throw new IllegalArgumentException("Invalid escape '\\" + esc + "' at index " + (pos - 1));
                     }
                 } else {
-                    if (strict && c < 32) throw new IllegalArgumentException("Invalid string");
+                    if (strict && c < 32 && !(allowMultilineStrings && (c == '\n' || c == '\r' || c == '\t')))
+                        throw new IllegalArgumentException("Invalid string");
                     sb.append(c);
                 }
             }

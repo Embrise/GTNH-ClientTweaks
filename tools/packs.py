@@ -71,7 +71,7 @@ def quality_defaults(pack, root):
 def identities(data):
     with zipfile.ZipFile(io.BytesIO(data)) as jar:
         try:
-            meta = json.loads(jar.read("mcmod.info").decode("utf-8-sig"))
+            meta = json.loads(jar.read("mcmod.info").decode("utf-8-sig"), strict=False)
             if isinstance(meta, dict):
                 meta = meta["modList"]
             return sorted({item["modid"] for item in meta if isinstance(item["modid"], str)})

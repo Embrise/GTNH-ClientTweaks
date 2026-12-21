@@ -81,7 +81,7 @@ public final class JarMetadata {
 
     private static List<Object> parse(String data) {
         if (data.startsWith("\uFEFF")) data = data.substring(1);
-        Object parsed = MiniJson.parseMetadata(data);
+        Object parsed = MiniJson.parseForgeMetadata(data);
         Map<String, Object> envelope = MiniJson.asObject(parsed);
         List<Object> mods = MiniJson.asArray(envelope == null ? parsed : envelope.get("modList"));
         return mods;
