@@ -273,17 +273,19 @@ update code
 | 目录 | 职责 |
 |---|---|
 | [source/](src/gtnhclienttweaks/migration/source/) | DataSource 统一读取目录和迁移包。LauncherMetadata 限制元数据读取范围，SourceInfo 处理版本和来源标签，ArchiveDiscovery 枚举迁移包 |
-| [transfer/](src/gtnhclienttweaks/migration/transfer/) | MigrationPreview 生成预览并在执行前复核。MigrationEngine 编排扫描、导入与导出，ExportDestination 校验目标，BackupTransaction 和 StagingArea 管理备份与暂存 |
+| [transfer/](src/gtnhclienttweaks/migration/transfer/) | MigrationPreview 生成预览并在执行前复核。MigrationEngine 编排扫描、导入与导出，ExportDestination 校验目标，BackupTransaction 和 StagingArea 管理备份与暂存，BackupInspection 只读汇总备份内容 |
 | [discovery/](src/gtnhclienttweaks/migration/discovery/) | 实例识别、磁盘查找与已知客户端缓存 |
-| [settings/](src/gtnhclienttweaks/migration/settings/) | 原生偏好字段、常用单人玩法规则白名单、格式校验、预览与合并 |
+| [settings/](src/gtnhclienttweaks/migration/settings/) | VanillaOptions 校验原版设置和按键，SettingsSnapshot 保存设置原件。个人偏好与常用单人玩法规则在这里预览和合并 |
 | [pack/](src/gtnhclienttweaks/migration/pack/) | 读取官方基准（`packs.json`）、只读扫描 JAR、对比实例及可选 ZIP 清单 |
 | [merge/](src/gtnhclienttweaks/migration/merge/) | 独立处理矿脉、地图、灵气节点、NEI 和服务器列表 |
-| [model/](src/gtnhclienttweaks/migration/model/) | 来源记录、迁移项目、选择计划、扫描状态、世界快照和执行报告 |
+| [model/](src/gtnhclienttweaks/migration/model/) | ItemSelection 管理单项勾选、局部规则与风险确认，MigrationPlan 保存确认时的选择副本，ScanCoverage 单独记录扫描状态和失败文件 |
 | [ui/migration/](src/gtnhclienttweaks/ui/migration/) | MigrationScreen 负责页面切换和输入，TaskActivity 管理任务生命周期和进度，PageLayout 管理页面布局和卡片滚动，PageCards 生成风险、备份和完成卡片，ItemList 管理滚动列表与详情检视，ExportForm 处理导出路径校验与完成摘要，SelectionTree 组织选择树，ReviewRows 按 MigrationPlan 生成确认列表，DetailContent 生成摘要和详情，DetailRenderer 负责详情排版和绘制，ModCheckRows 显示检查及风险确认 |
 
 [migration/](src/gtnhclienttweaks/migration/) 根目录仅保留路径约定和进度控制。业务包不能依赖界面包，包之间保持单向依赖。界面负责玩家交互，导入导出统一通过已复核的预览执行。构建时由 [test_migration_packages.py](test/test_migration_packages.py) 检查依赖方向和界面写入入口。
 
-额外模组检查独立于可勾选的迁移项，不能进入文件写入或恢复流程。直接读取实例时只检查 `mods/` 与 `mods/1.7.10/` 中的 JAR 和 `.jar.disabled`。按 SHA-256 识别原版文件，按 Mod ID 集合对比其他文件；无 `mcmod.info` 但双方哈希一致的文件标记为相同。`Inventory` 每次扫描重新计算 JAR 的 SHA-256 摘要，并按文件内容哈希校验进程内存中的有上限 LRU 元数据缓存（不落盘），防止大小与修改时间未变的替换返回旧结果。ZIP v1 可选的 `extraMods` 仅供展示，最多 256 个文件、1024 个 ID。来源版本未知时清单可能包含官方模组。清单缺失、无效、扫描不完整或存在待确认模组时不能视为兼容证明；导入单人存档前若存在缺失、禁用、扫描不完整或待确认的来源额外模组，均须单独确认风险；执行导入/导出前 `MigrationPreview.verify` 会复核来源与目标文件摘要（设置类计算 SHA-256）及单人存档对应的模组清单。
+额外模组检查独立于可勾选的迁移项，不能进入文件写入或恢复流程。直接读取实例时只检查 `mods/` 与 `mods/1.7.10/` 中的 JAR 和 `.jar.disabled`。按 SHA-256 识别原版文件，按 Mod ID 集合对比其他文件；无 `mcmod.info` 但双方哈希一致的文件标记为相同。`Inventory` 每次扫描重新计算 JAR 的 SHA-256 摘要，并按文件内容哈希校验进程内存中的有上限 LRU 元数据缓存（不落盘），防止大小与修改时间未变的替换返回旧结果。ZIP v1 可选的 `extraMods` 仅供展示，最多 256 个文件、1024 个 ID。来源版本未知时清单可能包含官方模组。清单缺失、无效、扫描不完整或存在待确认模组时不能视为兼容证明；导入单人存档前若存在缺失、禁用、扫描不完整或待确认的来源额外模组，均须单独确认风险。
+
+执行前按确认时的选择复核数据。设置文件与 `servers.dat` 逐字节比对来源原件，导入时也比对目标原件。导入资源包顺序时复核涉及的资源包是否仍可用。其他普通来源文件比对是否存在、大小和修改时间。单人存档另行检查文件树和会话锁，导入时还会复核模组清单。扫描中遇到无法读取或解析的数据时，保留可用条目，并在选择页显示具体的失败原因和相对路径。
 
 #### 官方客户端基准
 
