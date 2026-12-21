@@ -9,7 +9,17 @@ import net.minecraft.client.gui.GuiScreen;
 
 /** Scrollable row list, tree connectors, scrollbar, and detail-panel inspection state. */
 final class ItemList {
+    enum Mark { NONE, SOME, ALL }
+    SelectionView selection;
+
     static final class Row {
+        Runnable children;
+        Mark mark;
+
+        void mark(boolean selected, boolean partial) {
+            mark = partial ? Mark.SOME : selected ? Mark.ALL : Mark.NONE;
+        }
+
         final String name, description, action;
         final int color;
         final Runnable click, more;
@@ -55,13 +65,26 @@ final class ItemList {
         draggingDetail = false;
         dragging = false;
         hovered = null;
-        savedDetailScroll = inspectedRow != null && inspectedRow.editSettings ? inspectedRow.detailCard.scrollY : 0;
+        overDetail = false;
+        selection = null;
+        savedDetailScroll = inspectedRow != null && inspectedRow.detailCard != null ? inspectedRow.detailCard.scrollY : 0;
         inspectedRow = null;
         lastOffset = capacity = contentHeight = 0;
         rows.clear();
     }
 
+    void inspect(Row row) {
+        inspectedKey = row.inspectKey;
+        inspectedRow = row;
+    }
+
+    void restoreInspection(String key, int scroll) {
+        inspectedKey = key;
+        savedDetailScroll = scroll;
+    }
+
     void clearInspected() {
+        inspectedRow = null;
         inspectedKey = "";
         fullDetail = false;
     }
@@ -87,7 +110,19 @@ final class ItemList {
                 for (Row r : rows) {
                     if (r.detailCard != null && !r.detailCard.isEmpty() && inspectedKey.equals(r.inspectKey)) {
                         inspectedRow = r;
-                        if (r.editSettings) r.detailCard.scrollY = savedDetailScroll;
+                        r.detailCard.scrollY = savedDetailScroll;
+                        break;
+                    }
+                }
+            }
+            if (selection != null && selection.group != null && inspectedKey.equals(selection.group.inspectKey)) {
+                inspect(selection.group);
+                inspectedRow.detailCard.scrollY = savedDetailScroll;
+            }
+            if (inspectedRow == null && selection != null) {
+                for (Row row : rows) {
+                    if (row.editSettings) {
+                        inspect(row);
                         break;
                     }
                 }
@@ -247,22 +282,29 @@ final class ItemList {
             return true;
         }
         if (fullDetail) return false;
+        if (selection != null && selection.headerAt(x, y)) {
+            selection.click(selection.group, x);
+            return true;
+        }
         int index = rowAt(x, y);
         if (index < 0) return false;
         Row r = rows.get(index);
+        if (selection != null) {
+            selection.click(r, x);
+            return true;
+        }
         boolean titleClick = overDisclosure(fr, r, x);
         if (r.detailCard != null && !r.detailCard.isEmpty()) {
             inspectedRow = r;
             inspectedKey = r.inspectKey;
         }
-        if (r.editSettings && titleClick) fullDetail = !useSidePanel;
-        else if (titleClick) r.more.run();
+        if (titleClick) r.more.run();
         else if (r.click != null) r.click.run();
         return true;
     }
 
     private boolean overDisclosure(FontRenderer fr, Row row, int x) {
-        if (row.more == null && !row.editSettings) return false;
+        if (row.more == null) return false;
         if (row.click == row.more) return true;
         // Match the actual prefix and text inset, including partial and empty checkboxes.
         int end = row.name.indexOf("] ");
@@ -288,9 +330,8 @@ final class ItemList {
         int hoveredIndex = canBrowse ? rowAt(mx, my) : -1;
         Row hoveredRow = hoveredIndex < 0 ? null : rows.get(hoveredIndex);
         overDetail = mx >= detailLeft && mx < detailRight && my >= detailTop && my < detailBottom;
-        // Once an editor is active, crossing another row on the way to it must not replace it.
-        boolean editing = useSidePanel && inspectedRow != null && inspectedRow.editSettings;
-        if (!draggingDetail && !editing && hoveredRow != null && !hoveredRow.editSettings
+        if (selection != null) selection.drawHeader(fr, mx, my);
+        if (!draggingDetail && selection == null && hoveredRow != null
                 && hoveredRow.detailCard != null && !hoveredRow.detailCard.isEmpty()) {
             if (inspectedRow != hoveredRow) hoveredRow.detailCard.scrollY = 0;
             inspectedRow = hoveredRow;
@@ -302,6 +343,10 @@ final class ItemList {
             int y = rowY(idx);
             int startX = rowLeft(row);
             int cardBottom = rowY(idx + 1) - (row.framed ? 5 : 2);
+            if (selection != null) {
+                selection.drawRow(fr, row, y, cardBottom, useSidePanel && row == inspectedRow, row == hoveredRow, mx);
+                continue;
+            }
             if (row.depth > 0) {
                 int lineTop = i == 0 ? y : y - 2;
                 int midY = y + (cardBottom - y) / 2;
@@ -322,8 +367,6 @@ final class ItemList {
             boolean disabled = row.click == null && row.more == null && !row.action.isEmpty();
             boolean isInspected = useSidePanel && row == inspectedRow;
             boolean isActive = useSidePanel ? (isInspected || (hover && row.detailCard == null)) : hover;
-            if (overRow && !isInspected && (editing || row.editSettings))
-                GuiScreen.func_73734_a(startX, y, end, cardBottom, 0x403f6880);
             boolean warnFrame = row.framed && row.frameBorder == 0xffb8862b;
             boolean bluePreview = useSidePanel || scanningDisks;
             if (row.framed) {
@@ -356,8 +399,7 @@ final class ItemList {
                     end - 8 - reason, textY, reason, isActive ? row.descColor : 0x747474);
                 continue;
             }
-            String action = row.editSettings && !useSidePanel
-                ? L10n.tr("gtnhclienttweaks.migration.select.details") : row.action;
+            String action = row.action;
             int aw = action.isEmpty() ? 10 : Math.max(22, fr.func_78256_a(action) + 14);
             int padX = row.framed || reviewPage ? 10 : 8;
             int tw = end - startX - (row.framed ? 20 : 10 + aw);
@@ -404,14 +446,6 @@ final class ItemList {
                 }
             }
 
-            if (row.editSettings && useSidePanel) {
-                int cx = end - 11, cy = (y + cardBottom) / 2;
-                int ink = isInspected ? 0xff87d4ff : overRow ? 0xffffffff : 0xff939da3;
-                for (int dy = -3; dy <= 3; dy++) {
-                    int dx = 3 - Math.abs(dy);
-                    GuiScreen.func_73734_a(cx + dx, cy + dy, cx + dx + 2, cy + dy + 1, ink);
-                }
-            }
             if (!action.isEmpty()) {
                 boolean expandHover = hover && overDisclosure(fr, row, mx);
                 int actionColor = disabled ? UiChrome.TEXT_MUTED

@@ -12,12 +12,11 @@ import java.util.Map;
 /** Informational rows are never MigrationItems, even when selecting everything. */
 final class ModCheckRows {
     private ModCheck check;
-    private boolean open, showOthers;
     boolean include, accepted;
 
     void reset(ModCheck result) {
         check = result;
-        include = accepted = open = showOthers = false;
+        include = accepted = false;
     }
 
     private boolean hasRisk() {
@@ -43,8 +42,13 @@ final class ModCheckRows {
 
     void select(List<Row> rows, boolean export, Runnable refresh) {
         if (export) {
-            rows.add(new Row((include ? "[✓] " : "[  ] ") + tr("include"), tr("privacy"),
-                UiChrome.TEXT_PRIMARY, () -> { include = !include; refresh.run(); }, "", null));
+            Row share = new Row(tr("include"), tr("privacy"), UiChrome.TEXT_PRIMARY,
+                () -> { include = !include; refresh.run(); }, "", null);
+            share.mark(include, false);
+            share.inspectKey = "mods:include";
+            share.detailCard = new DetailRenderer.DetailCard(share.name, share.color)
+                .addText(share.description, UiChrome.TEXT_SUB);
+            rows.add(share);
             return;
         }
         if (check == null) return;
@@ -62,10 +66,9 @@ final class ModCheckRows {
         String summaryTitle = summary(changed, counts.getOrDefault(ModCheck.State.MISSING, 0), check.incomplete);
         int summaryColor = hasRisk()
             ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY;
-        Runnable toggle = check.differences.isEmpty() ? null : () -> { open = !open; refresh.run(); };
-        Row summary = new Row(summaryTitle, tr("manual"), summaryColor,
-            toggle, toggle == null ? "" : open ? "\u25bc" : "\u25c0", toggle);
+        Row summary = new Row(summaryTitle, tr("manual"), summaryColor, null, "", null);
         summary.inspectKey = "mods:summary";
+        if (!check.differences.isEmpty()) summary.children = () -> differences(rows, unchanged);
         DetailRenderer.DetailCard summaryCard = new DetailRenderer.DetailCard(summaryTitle, summaryColor);
         if (hasRisk()) summaryCard.accentBorder = 0xffb8862b;
         for (Map.Entry<ModCheck.State, Integer> entry : counts.entrySet()) {
@@ -77,20 +80,22 @@ final class ModCheckRows {
         summaryCard.divide().addText(tr("manual"), UiChrome.ACCENT_GOLD);
         summary.detailCard = summaryCard;
         rows.add(summary);
-        if (!open) return;
+    }
+
+    private void differences(List<Row> rows, int unchanged) {
         // Missing and disabled mods first, followed by version/file changes and target-only files.
         for (ModCheck.State state : ModCheck.State.values()) {
             if (state == ModCheck.State.SAME) continue;
             for (ModCheck.Difference d : check.differences) if (d.state == state) difference(rows, d);
         }
         if (unchanged > 0) {
-            Runnable more = () -> { showOthers = !showOthers; refresh.run(); };
-            Row rest = new Row(tr("others", unchanged), tr("same"), UiChrome.TEXT_MUTED,
-                more, showOthers ? "\u25bc" : "\u25c0", more);
-            rest.depth = 1;
+            Row rest = new Row(tr("others", unchanged), tr("same"), UiChrome.TEXT_MUTED, null, "", null);
+            rest.inspectKey = "mods:unchanged";
+            rest.children = () -> {
+                for (ModCheck.Difference d : check.differences)
+                    if (d.state == ModCheck.State.SAME) difference(rows, d);
+            };
             rows.add(rest);
-            if (showOthers) for (ModCheck.Difference d : check.differences)
-                if (d.state == ModCheck.State.SAME) difference(rows, d);
         }
     }
 
@@ -109,7 +114,6 @@ final class ModCheckRows {
         Row row = new Row(state + "  " + d.label(),
             (d.replacement ? tr("replacement") + "  " : "") + versions,
             color, null, "", null);
-        row.depth = d.state == ModCheck.State.SAME ? 2 : 1;
         row.inspectKey = "mods:" + d.state.name() + ":" + d.id + ":" + d.sourceFile + ":" + d.targetFile;
         row.detailCard = new DetailRenderer.DetailCard(state, color);
         if (d.state == ModCheck.State.MISSING || d.state == ModCheck.State.DISABLED) {

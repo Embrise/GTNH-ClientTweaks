@@ -9,12 +9,10 @@ import gtnhclienttweaks.ui.UiChrome;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
 import java.util.*;
 import java.util.function.Consumer;
-import java.util.function.IntConsumer;
 import static gtnhclienttweaks.ui.migration.DetailContent.*;
 
-/** Selection tree and its interactions. Navigation and worker lifetime belong to the screen. */
+/** Builds one level at a time. Child factories always read the live selection. */
 final class SelectionTree {
-    private final Set<String> expanded = new HashSet<>();
     boolean packOrderManualOff;
     private ScanCoverage coverage;
 
@@ -22,14 +20,13 @@ final class SelectionTree {
         return L10n.tr("gtnhclienttweaks.migration.scope." + state.name());
     }
 
-    private void inactive(String label, ScanCoverage.Status state, int depth) {
+    private void inactive(String label, ScanCoverage.Status state) {
         boolean warning = state == ScanCoverage.Status.BASELINE || state == ScanCoverage.Status.READ
             || state == ScanCoverage.Status.PARSE || state == ScanCoverage.Status.SKIPPED
             || state == ScanCoverage.Status.INVALID || state == ScanCoverage.Status.WORLD_READ;
         Row row = new Row(label, reason(state), UiChrome.TEXT_MUTED, null, "", null);
         row.compact = !warning;
         row.descColor = warning ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_MUTED;
-        row.depth = depth;
         row.inspectKey = "inactive:" + label;
         row.detailCard = new DetailRenderer.DetailCard(label, row.color).addText(row.description, row.descColor);
         rows.add(row);
@@ -39,22 +36,19 @@ final class SelectionTree {
     private List<Row> rows;
     private boolean exporting;
     private Runnable refresh;
-    private IntConsumer reveal;
     private Consumer<MigrationItem> warn;
 
     void reset() {
-        expanded.clear();
         packOrderManualOff = false;
     }
 
     void render(List<MigrationItem> items, List<Row> rows, boolean exporting, ScanCoverage coverage,
-                Runnable refresh, IntConsumer reveal, Consumer<MigrationItem> warn) {
+                Runnable refresh, Consumer<MigrationItem> warn) {
         this.coverage = coverage;
         this.items = items;
         this.rows = rows;
         this.exporting = exporting;
         this.refresh = refresh;
-        this.reveal = reveal;
         this.warn = warn;
         selectionRows();
     }
@@ -67,15 +61,18 @@ final class SelectionTree {
     private void worlds() {
         List<MigrationItem> worlds = records(items, Category.WORLD);
         String title = L10n.tr("gtnhclienttweaks.migration.group.singleplayer");
-        if (!branch("worlds", title, L10n.tr("gtnhclienttweaks.migration.group.singleplayerDesc"),
-                worlds, 0, Category.WORLD)) return;
+        branch("worlds", title, L10n.tr("gtnhclienttweaks.migration.group.singleplayerDesc"),
+            worlds, () -> worldRows(worlds), Category.WORLD);
+    }
+
+    private void worldRows(List<MigrationItem> worlds) {
         for (MigrationItem it : worlds) {
             String desc = size(it.bytes);
             if (it.lastModified > 0) desc += " | " + formatFullDate(it.lastModified);
-            String label = (it.selected() ? "[✓] " : "[  ] ") + worldName(it);
+            String label = worldName(it);
             Row row = new Row(label, desc, it.selected() ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY,
                 () -> { it.choose(!it.selected()); refresh.run(); }, "", null);
-            row.depth = 1;
+            row.mark(it.selected(), false);
             row.inspectKey = "world:" + it.sourceKey;
             DetailRenderer.DetailCard worldCard = new DetailRenderer.DetailCard(worldName(it),
                 it.selected() ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY)
@@ -106,29 +103,41 @@ final class SelectionTree {
             worldCard.addPath(L10n.tr("gtnhclienttweaks.migration.detail.label.relPath"), it.sourceRelDir, 0x8c8c8c);
             row.detailCard = worldCard;
             rows.add(row);
-            if (!it.selected()) continue;
-            for (MigrationItem.Companion part : MigrationItem.Companion.values()) {
-                if (!it.available(part)) continue;
-                boolean on = it.includes(part);
-                String partDesc = L10n.tr(part == MigrationItem.Companion.NODES ? "gtnhclienttweaks.migration.world.checkNodes"
-                    : part == MigrationItem.Companion.PROSPECTING ? "gtnhclienttweaks.migration.world.accounts"
-                    : "gtnhclienttweaks.migration.world.linked");
-                Row child = new Row((on ? "[✓] " : "[  ] ") + companionName(part),
-                    partDesc,
-                    on ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY,
-                    () -> { it.include(part, !on); refresh.run(); }, "", null);
-                child.depth = 2;
-                child.inspectKey = "comp:" + it.sourceKey + ":" + part.name();
-                child.detailCard = new DetailRenderer.DetailCard(companionName(part),
-                    on ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY)
-                    .add(L10n.tr("gtnhclienttweaks.migration.detail.label.status"),
-                        L10n.tr(on ? "gtnhclienttweaks.migration.detail.selected"
-                            : "gtnhclienttweaks.migration.detail.unselected"),
-                        on ? UiChrome.ACCENT_GREEN : 0x999999)
-                    .add(L10n.tr("gtnhclienttweaks.migration.detail.label.parentWorld"), worldName(it), 0x7ec8e3)
-                    .add(L10n.tr("gtnhclienttweaks.migration.detail.label.summary"), partDesc, UiChrome.TEXT_SUB);
-                rows.add(child);
+            if (!compLines.isEmpty()) row.children = () -> companions(it);
+        }
+    }
+
+    private void companions(MigrationItem it) {
+        for (MigrationItem.Companion part : MigrationItem.Companion.values()) {
+            if (!it.available(part)) continue;
+            if (!it.selected()) {
+                Row disabled = new Row(companionName(part), L10n.tr("gtnhclienttweaks.migration.select.worldFirst"),
+                    UiChrome.TEXT_MUTED, null, "", null);
+                disabled.inspectKey = "comp:" + it.sourceKey + ":" + part.name();
+                disabled.detailCard = new DetailRenderer.DetailCard(worldName(it), UiChrome.TEXT_PRIMARY)
+                    .addText(disabled.description, UiChrome.TEXT_SUB);
+                rows.add(disabled);
+                continue;
             }
+            boolean on = it.includes(part);
+            String partDesc = L10n.tr(part == MigrationItem.Companion.NODES ? "gtnhclienttweaks.migration.world.checkNodes"
+                : part == MigrationItem.Companion.PROSPECTING ? "gtnhclienttweaks.migration.world.accounts"
+                : "gtnhclienttweaks.migration.world.linked");
+            Row child = new Row(companionName(part),
+                partDesc,
+                on ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY,
+                () -> { it.include(part, !on); refresh.run(); }, "", null);
+            child.mark(on, false);
+            child.inspectKey = "comp:" + it.sourceKey + ":" + part.name();
+            child.detailCard = new DetailRenderer.DetailCard(companionName(part),
+                on ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY)
+                .add(L10n.tr("gtnhclienttweaks.migration.detail.label.status"),
+                    L10n.tr(on ? "gtnhclienttweaks.migration.detail.selected"
+                        : "gtnhclienttweaks.migration.detail.unselected"),
+                    on ? UiChrome.ACCENT_GREEN : 0x999999)
+                .add(L10n.tr("gtnhclienttweaks.migration.detail.label.parentWorld"), worldName(it), 0x7ec8e3)
+                .add(L10n.tr("gtnhclienttweaks.migration.detail.label.summary"), partDesc, UiChrome.TEXT_SUB);
+            rows.add(child);
         }
     }
 
@@ -145,24 +154,23 @@ final class SelectionTree {
                 if (value == ScanCoverage.Status.READ || value == ScanCoverage.Status.PARSE
                         || value == ScanCoverage.Status.SKIPPED) break;
             }
-            inactive(L10n.tr(prefix), state, 0);
+            inactive(L10n.tr(prefix), state);
         }
-        boolean open = !group.isEmpty() && branch(key, L10n.tr(prefix), L10n.tr(prefix + "Desc"), group, 0);
+        if (!group.isEmpty()) {
+            branch(key, L10n.tr(prefix), L10n.tr(prefix + "Desc"), group, () -> {
+                for (Category cat : categories) {
+                    List<MigrationItem> data = records(group, cat);
+                    if (data.isEmpty()) inactive(cat.tag(), coverage.status(cat));
+                    else leaves(data);
+                    coverage.fileErrors(cat).forEach((path, status) -> inactive(path, status));
+                }
+            });
+        }
         Row parent = rows.get(rows.size() - 1);
         for (Category cat : categories) {
             coverage.fileErrors(cat).forEach((path, status) ->
                 parent.detailCard.addPath(reason(status), path, UiChrome.ACCENT_GOLD));
-        }
-        if (!open && !group.isEmpty()) return;
-        for (Category cat : categories) {
-            List<MigrationItem> data = records(group, cat);
-            if (!data.isEmpty()) {
-                leaves(data, 1);
-                coverage.fileErrors(cat).forEach((path, status) -> inactive(path, status, 1));
-            } else {
-                if (open) inactive(cat.tag(), coverage.status(cat), 1);
-                else parent.detailCard.add(cat.tag(), reason(coverage.status(cat)), UiChrome.TEXT_SUB);
-            }
+            if (group.isEmpty()) parent.detailCard.add(cat.tag(), reason(coverage.status(cat)), UiChrome.TEXT_SUB);
         }
     }
 
@@ -178,52 +186,37 @@ final class SelectionTree {
 
         preferences("personal", Category.GAME, Category.KEYS);
         preferences("modPrefs", Category.TWEAKS, Category.NEI_PREFS, Category.MAP_PREFS, Category.NEI_GLOBAL);
-        if (branch("multiplayer", L10n.tr("gtnhclienttweaks.migration.group.multiplayer"),
-                L10n.tr("gtnhclienttweaks.migration.group.multiplayerDesc"), multiplayer, 0,
-                Category.ONLINE.toArray(new Category[0]))) {
-            for (Category cat : Category.ONLINE) {
-                List<MigrationItem> list = records(multiplayer, cat);
-                if (branch("online:" + cat.name(), cat.tag(), onlinePolicy(cat, exporting), list, 1, cat)) {
-                    leaves(list, 2);
+        branch("multiplayer", L10n.tr("gtnhclienttweaks.migration.group.multiplayer"),
+            L10n.tr("gtnhclienttweaks.migration.group.multiplayerDesc"), multiplayer, () -> {
+                for (Category cat : Category.ONLINE) {
+                    List<MigrationItem> list = records(multiplayer, cat);
+                    branch("online:" + cat.name(), cat.tag(), onlinePolicy(cat, exporting), list, () -> leaves(list), cat);
                 }
-            }
-        }
+            }, Category.ONLINE.toArray(new Category[0]));
         worlds();
-        if (branch("customCfg", L10n.tr("gtnhclienttweaks.migration.group.customCfg"),
-                L10n.tr("gtnhclienttweaks.migration.group.customCfgDesc"), customCfgs, 0)) {
-            leaves(customCfgs, 1);
-            coverage.problems().forEach((path, state) -> inactive(path, state, 1));
-            coverage.matching().forEach((path, state) -> inactive(path, state, 1));
-        }
-        if (branch("extras", L10n.tr("gtnhclienttweaks.migration.group.extras"),
-                L10n.tr("gtnhclienttweaks.migration.group.extrasDesc"), extras, 0)) {
-            for (Category cat : Category.values()) if (cat.extra()) {
-                List<MigrationItem> list = new ArrayList<>();
-                if (cat == Category.PACKS) list.addAll(records(extras, Category.PACK_ORDER));
-                list.addAll(records(extras, cat));
-                MigrationItem order = cat == Category.PACKS ? packOrderItem() : null;
-                String folderDesc = order != null
-                    ? L10n.tr("gtnhclienttweaks.migration.group.packsDesc", order.activePacks.size())
-                    : L10n.tr("gtnhclienttweaks.migration.group.extrasFolder");
-                if (branch("extra:" + cat.name(), cat.tag(), folderDesc, list, 1)) leaves(list, 2);
-            }
-        }
+        branch("customCfg", L10n.tr("gtnhclienttweaks.migration.group.customCfg"),
+            L10n.tr("gtnhclienttweaks.migration.group.customCfgDesc"), customCfgs, () -> {
+                leaves(customCfgs);
+                coverage.problems().forEach((path, state) -> inactive(path, state));
+                coverage.matching().forEach((path, state) -> inactive(path, state));
+            });
+        branch("extras", L10n.tr("gtnhclienttweaks.migration.group.extras"),
+            L10n.tr("gtnhclienttweaks.migration.group.extrasDesc"), extras, () -> {
+                for (Category cat : Category.values()) if (cat.extra()) {
+                    List<MigrationItem> list = new ArrayList<>();
+                    if (cat == Category.PACKS) list.addAll(records(extras, Category.PACK_ORDER));
+                    list.addAll(records(extras, cat));
+                    MigrationItem order = cat == Category.PACKS ? packOrderItem() : null;
+                    String folderDesc = order != null
+                        ? L10n.tr("gtnhclienttweaks.migration.group.packsDesc", order.activePacks.size())
+                        : L10n.tr("gtnhclienttweaks.migration.group.extrasFolder");
+                    branch("extra:" + cat.name(), cat.tag(), folderDesc, list, () -> leaves(list));
+                }
+            });
     }
 
-    private Runnable disclosure(String key, boolean open) {
-        int index = rows.size();
-        return () -> {
-            if (open) expanded.remove(key);
-            else {
-                expanded.add(key);
-                reveal.accept(index);
-            }
-            refresh.run();
-        };
-    }
-
-    private boolean branch(String key, String label, String desc, List<MigrationItem> list, int depth,
-                           Category... observed) {
+    private void branch(String key, String label, String desc, List<MigrationItem> list, Runnable children,
+                        Category... observed) {
         Map<String, ScanCoverage.Status> errors = new LinkedHashMap<>();
         for (Category cat : observed) errors.putAll(coverage.fileErrors(cat));
         if (list.isEmpty()) {
@@ -233,14 +226,14 @@ final class SelectionTree {
                     : coverage.problems().values().iterator().next();
             }
             if (!errors.isEmpty()) state = errors.values().iterator().next();
-            inactive(label, state, depth);
+            inactive(label, state);
             Row row = rows.get(rows.size() - 1);
             errors.forEach((path, status) -> row.detailCard.addPath(reason(status), path, UiChrome.ACCENT_GOLD));
             if ("customCfg".equals(key)) {
                 coverage.problems().forEach((path, status) -> row.detailCard.addPath(reason(status), path, UiChrome.ACCENT_GOLD));
                 coverage.matching().forEach((path, status) -> row.detailCard.addPath(reason(status), path, UiChrome.TEXT_SUB));
             }
-            return false;
+            return;
         }
         int n = count(list);
         int manual = 0, pending = 0;
@@ -251,9 +244,7 @@ final class SelectionTree {
         }
         boolean reviewOnly = manual == list.size();
         boolean hasWarnings = pending > 0 || !errors.isEmpty();
-        boolean open = expanded.contains(key);
         boolean partial = list.stream().anyMatch(MigrationItem::partial);
-        Runnable expand = disclosure(key, open);
         // The parent checkbox cannot grant or revoke per-item consent.
         int selectedSafe = n - (manual - pending);
         boolean selectSafe = partial || selectedSafe < list.size() - manual;
@@ -262,7 +253,6 @@ final class SelectionTree {
             for (MigrationItem it : list) if (it.risk() == null) it.choose(selectSafe);
             refresh.run();
         };
-        String prefix = n == 0 ? "[  ] " : n == list.size() && !partial ? "[✓] " : "[-] ";
         int color = reviewOnly && pending > 0 ? UiChrome.ACCENT_GOLD
             : n > 0 ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY;
         String status = "";
@@ -274,11 +264,15 @@ final class SelectionTree {
             if (!status.isEmpty()) status += " | ";
             status += L10n.tr("gtnhclienttweaks.migration.scope.failures", errors.size());
         }
-        Row row = new Row((reviewOnly ? "" : prefix) + label + " (" + n + "/" + list.size() + ")",
-            status.isEmpty() ? desc : status, color, reviewOnly ? expand : toggle,
-            open ? "\u25bc" : "\u25c0", expand);
+        Row row = new Row(label, status.isEmpty() ? desc : status, color, reviewOnly ? null : toggle, "", null);
+        row.rightMeta = n + "/" + list.size();
+        if (!reviewOnly) row.mark(n > 0, partial || n > 0 && n < list.size());
         if (hasWarnings) row.descColor = UiChrome.ACCENT_GOLD;
-        row.depth = depth;
+        row.children = () -> {
+            // Multiplayer lists its failed paths in the corresponding subcategory.
+            if (observed.length == 1) errors.forEach((path, failure) -> inactive(path, failure));
+            children.run();
+        };
         row.inspectKey = "branch:" + key;
         DetailRenderer.DetailCard branchCard = new DetailRenderer.DetailCard(label,
             hasWarnings ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY);
@@ -330,55 +324,58 @@ final class SelectionTree {
         row.detailCard = branchCard;
         row.sideOnlyDetail = manual == 0 && errors.isEmpty();
         rows.add(row);
-        // Multiplayer has a second level of branches, each responsible for its own failed files.
-        if (open && observed.length == 1) errors.forEach((path, failure) -> inactive(path, failure, depth + 1));
-        return open;
     }
 
-    private void preferenceFiles(MigrationItem item, int depth, String title, int color, Runnable choose) {
-        String id = "files:" + item.category.name();
-        boolean open = expanded.contains(id);
-        Row parent = new Row(title, SettingRows.summary(item), color, choose,
-            open ? "\u25bc" : "\u25c0", disclosure(id, open));
-        parent.depth = depth;
-        parent.inspectKey = id;
+    private void preferenceFiles(MigrationItem item, String title, int color, Runnable choose) {
+        if (item.filePreviews.size() == 1) {
+            String path = item.filePreviews.keySet().iterator().next();
+            preferenceFile(item, path, title);
+            return;
+        }
+        Row parent = new Row(title, L10n.tr("gtnhclienttweaks.migration.detail.fileCount", item.filePreviews.size()), color, choose, "", null);
+        parent.mark(item.selected(), item.partial());
+        parent.rightMeta = item.selectedSettingCount() + "/" + item.settingCount();
+        parent.inspectKey = "files:" + item.category.name();
+        parent.children = () -> {
+            List<String> paths = new ArrayList<>(item.filePreviews.keySet());
+            paths.sort(Comparator.comparing(path -> item.filePreviews.get(path).changes.isEmpty()));
+            for (String path : paths) preferenceFile(item, path, null);
+        };
         parent.sideOnlyDetail = true;
         parent.detailCard = new DetailRenderer.DetailCard(name(item), color)
-            .addText(parent.description, UiChrome.TEXT_PRIMARY)
+            .addText(SettingRows.summary(item), UiChrome.TEXT_PRIMARY)
             .addText(L10n.tr("gtnhclienttweaks.migration.detail.fileCount", item.files.size()), UiChrome.TEXT_SUB)
             .addText(L10n.tr("gtnhclienttweaks.migration.select.filesHint"), UiChrome.TEXT_SUB);
         if (item.bytes > 0) parent.detailCard.divide().addText(size(item.bytes), UiChrome.TEXT_MUTED);
         rows.add(parent);
-        if (!open) return;
-
-        // Partition by availability, never by selection: clearing a file must not move it.
-        List<String> paths = new ArrayList<>(item.filePreviews.keySet());
-        paths.sort(Comparator.comparing(path -> item.filePreviews.get(path).changes.isEmpty()));
-        for (String path : paths) {
-            MigrationItem.FilePreview preview = item.filePreviews.get(path);
-            int total = preview.changes.size(), selected = item.selectedCount(path);
-            String filename = path.substring(path.lastIndexOf('/') + 1);
-            List<String> counts = new ArrayList<>();
-            if (total > 0) counts.add(selected + "/" + total);
-            if (preview.same > 0) counts.add(L10n.tr("gtnhclienttweaks.migration.diff.same", preview.same));
-            if (preview.skipped > 0) counts.add(L10n.tr("gtnhclienttweaks.migration.diff.skipped", preview.skipped));
-            String prefix = total == 0 ? "" : selected == 0 ? "[  ] " : selected == total ? "[✓] " : "[-] ";
-            int fileColor = total == 0 ? UiChrome.TEXT_MUTED : selected > 0 ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY;
-            Row file = new Row(prefix + filename, String.join(" | ", counts), fileColor,
-                total == 0 ? null : () -> { item.toggleFile(path); refresh.run(); }, "", null);
-            file.depth = depth + 1;
-            file.inspectKey = id + ":" + path;
-            file.editSettings = total > 0;
-            file.compact = total == 0 && preview.skipped == 0;
-            if (preview.skipped > 0) file.descColor = UiChrome.ACCENT_GOLD;
-            file.detailCard = new DetailRenderer.DetailCard(path, fileColor);
-            if (file.editSettings) addSettings(file.detailCard, item, path, exporting, refresh);
-            else file.detailCard.addText(file.description, file.descColor);
-            rows.add(file);
-        }
     }
 
-    private void leaves(List<MigrationItem> list, int depth) {
+    private void preferenceFile(MigrationItem item, String path, String title) {
+        MigrationItem.FilePreview preview = item.filePreviews.get(path);
+        int total = preview.changes.size(), selected = item.selectedCount(path);
+        String filename = path.substring(path.lastIndexOf('/') + 1);
+        List<String> counts = new ArrayList<>();
+        if (title != null) counts.add(filename);
+        if (preview.same > 0) counts.add(L10n.tr("gtnhclienttweaks.migration.diff.same", preview.same));
+        if (preview.skipped > 0) counts.add(L10n.tr("gtnhclienttweaks.migration.diff.skipped", preview.skipped));
+        int fileColor = total == 0 ? UiChrome.TEXT_MUTED : selected > 0 ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY;
+        Row file = new Row(title != null ? title : filename, String.join(" | ", counts), fileColor,
+            total == 0 ? null : () -> { item.toggleFile(path); refresh.run(); }, "", null);
+        if (total > 0) {
+            file.mark(selected > 0, selected > 0 && selected < total);
+            file.rightMeta = selected + "/" + total;
+        }
+        file.inspectKey = "file:" + item.category.name() + ":" + path;
+        file.editSettings = total > 0;
+        file.compact = total == 0 && preview.skipped == 0;
+        if (preview.skipped > 0) file.descColor = UiChrome.ACCENT_GOLD;
+        file.detailCard = new DetailRenderer.DetailCard(path, fileColor);
+        if (file.editSettings) addSettings(file.detailCard, item, path, exporting, refresh);
+        else file.detailCard.addText(file.description, file.descColor);
+        rows.add(file);
+    }
+
+    private void leaves(List<MigrationItem> list) {
         for (MigrationItem it : list) {
             boolean risk = it.risk() != null;
             String label = name(it);
@@ -402,7 +399,6 @@ final class SelectionTree {
             if (editable) desc = SettingRows.summary(it);
             if (risk) desc = L10n.tr(it.selected() ? "gtnhclienttweaks.migration.detail.confirmed"
                 : "gtnhclienttweaks.migration.detail.pending") + " | " + it.risk();
-            String prefix = !it.selected() ? "[  ] " : partial ? "[-] " : "[✓] ";
             Runnable choose = () -> {
                 if (!it.selected() && risk) {
                     warn.accept(it);
@@ -418,13 +414,13 @@ final class SelectionTree {
                 }
             };
             if (editable && it.category.personal()) {
-                preferenceFiles(it, depth, prefix + label, color, choose);
+                preferenceFiles(it, label, color, choose);
                 continue;
             }
-            Row row = new Row(prefix + label, desc, color, choose, "", null);
+            Row row = new Row(label, desc, color, choose, "", null);
+            row.mark(it.selected(), partial);
             row.editSettings = editable;
             rows.add(row);
-            row.depth = depth;
             row.inspectKey = "leaf:" + it.category.name() + ":" + it.sourceKey + ":" + it.sourceRelDir;
             DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(label, color);
             if (risk) {

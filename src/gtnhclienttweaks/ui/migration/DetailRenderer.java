@@ -189,17 +189,16 @@ final class DetailRenderer {
             String use = comparison.apply(entry.change);
             int start = lines.size();
             int space = width - 2 * INSET;
-            int col = space * 30 / 100;
-            boolean inline = fr.func_78256_a(entry.value) + 2 * (col + GAP) <= space
-                && Math.max(fr.func_78256_a(keep), fr.func_78256_a(use)) + MARK + 6 <= col;
+            int col = (space - GAP) / 2;
             bodyHeight += ROW_PAD;
-            int valueY = bodyHeight;
             if (entry.rawKey.isEmpty()) identifier(fr, entry.value, space, entry.color);
-            else for (String part : wrapText(fr, entry.value, space)) line(part, entry.color, PITCH);
-            if (!inline) {
-                col = (space - GAP) / 2;
-                valueY = bodyHeight + 4;
+            else {
+                for (String part : wrapText(fr, entry.value, space)) line(part, entry.color, PITCH);
+                if (fr.func_78256_a(entry.value) + fr.func_78256_a(entry.rawKey) + 10 <= space)
+                    lines.get(start).key = entry.rawKey;
+                else identifier(fr, entry.rawKey, space, 0x92a2ae);
             }
+            int valueY = bodyHeight + 5;
             int right = width - INSET;
             ValueCell first = new ValueCell(fr, entry, keep, right - 2 * col - GAP, col, valueY, false);
             ValueCell second = new ValueCell(fr, entry, use, right - col, col, valueY, true);
@@ -207,7 +206,6 @@ final class DetailRenderer {
             choices.add(first);
             choices.add(second);
             bodyHeight = first.bottom + 3;
-            if (!entry.rawKey.isEmpty()) identifier(fr, entry.rawKey, space, 0x92a2ae);
             if (comparison == Comparison.DEFAULTS && entry.change.before != null) {
                 String reference = L10n.tr("gtnhclienttweaks.migration.diff.ruleDefault", entry.change.before);
                 for (String part : wrapText(fr, reference, space)) line(part, TEXT_SUB, PITCH);
@@ -304,7 +302,7 @@ final class DetailRenderer {
         final int color, y;
         int trailingColor;
         int inset, fill, column, rowHeight;
-        String before, after;
+        String before, after, key;
         boolean arrow;
         DetailLine(String text, int color, int y) {
             this.text = text;
@@ -404,6 +402,8 @@ final class DetailRenderer {
             if (y < top || y + 9 > bottom) continue;
             if (line.text == null) GuiScreen.func_73734_a(x, y + 1, x + width, y + 2, 0x30ffffff);
             else {
+                if (line.key != null)
+                    fr.func_78261_a(line.key, x + width - INSET - fr.func_78256_a(line.key), y, 0x92a2ae);
                 if (line.column > 0) drawValues(fr, line, x, y, width);
                 drawTrimmed(fr, line.text, x + line.inset, y, width - line.inset - (line.inset == 0 ? 0 : INSET), line.color);
             }

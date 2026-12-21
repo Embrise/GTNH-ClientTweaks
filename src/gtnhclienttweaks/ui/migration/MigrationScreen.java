@@ -64,7 +64,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private Path backup, resultDir;
     private String instance, currentPackVersion, title, hint, input = "", result;
     private List<String> notes;
-    private int savedOffset;
+    private final SelectionView selection = new SelectionView(list, this::refresh);
     private GuiTextField field;
     final TaskActivity activity = new TaskActivity();
     private int fieldX, fieldY, fieldW;
@@ -88,6 +88,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private void go(Page next) { go(next, 0); }
 
     private void go(Page next, int scroll) {
+        if (page == Page.SELECT && (next == Page.WARNING || next == Page.REVIEW)) selection.remember();
         if (next != page) list.clearInspected();
         page = next;
         list.offset = scroll;
@@ -277,17 +278,22 @@ public final class MigrationScreen extends SingleClickScreen {
             ? L10n.tr("gtnhclienttweaks.migration.select.exportHint", currentClientLabel())
             : importHint();
         boolean editing = list.fullDetail && !frame.useSidePanel;
-        if (!editing) presetBar(frame.listY, frame.innerW);
-        frame.listY += 24;
         selectionTree.render(items, list.rows, exporting(), reviewed == null ? new ScanCoverage() : reviewed.coverage,
-            this::refresh,
-            list::reveal,
-            it -> { detail = it; savedOffset = list.offset; go(Page.WARNING); });
-        int modStart = list.rows.size();
-        modRows.select(list.rows, exporting(), () -> {
-            list.reveal(modStart);
-            refresh();
-        });
+            this::refresh, it -> { detail = it; go(Page.WARNING); });
+        modRows.select(list.rows, exporting(), this::refresh);
+        String overview = L10n.tr("gtnhclienttweaks.migration.select.overview");
+        int rootWidth = Math.max(50, field_146289_q.func_78256_a(overview) + 12);
+        selection.bind(frame.right);
+        if (selection.depth() > 1) selection.headerRight -= rootWidth + 4;
+        if (!editing) {
+            if (selection.group == null) presetBar(frame.listY, frame.innerW);
+            else {
+                if (selection.depth() > 1)
+                    button(25, frame.right - rootWidth, frame.listY, rootWidth, overview, !activity.busy());
+                frame.backLabel = L10n.tr("gtnhclienttweaks.migration.select.up");
+            }
+        }
+        frame.listY += 24;
         if (!editing) frame.next = L10n.tr("gtnhclienttweaks.migration.btn.next");
     }
 
@@ -459,6 +465,10 @@ public final class MigrationScreen extends SingleClickScreen {
                     refresh();
                     break;
                 }
+                if (selection.group != null) {
+                    selection.up(false);
+                    break;
+                }
                 if (exporting()) go(Page.HOME);
                 else go(Page.SOURCE, sourceOffset);
                 break;
@@ -466,10 +476,8 @@ public final class MigrationScreen extends SingleClickScreen {
                 returnToSources();
                 break;
             case WARNING:
-                go(Page.SELECT, savedOffset);
-                break;
             case REVIEW:
-                go(Page.SELECT, savedOffset);
+                go(Page.SELECT);
                 break;
             case RESTORE:
                 go(Page.BACKUPS, backupOffset);
@@ -590,6 +598,7 @@ public final class MigrationScreen extends SingleClickScreen {
         worker(scanTitle, L10n.tr("gtnhclienttweaks.migration.worker.scanning"), true, false, listener -> {
             MigrationPreview preview = MigrationPreview.read(scanTask.mode(), path, game, uuid, targetVersion, listener);
             return () -> {
+                selection.reset();
                 selectionTree.reset();
                 reviewDisclosures.clear();
                 modRows.reset(preview.mods);
@@ -690,7 +699,6 @@ public final class MigrationScreen extends SingleClickScreen {
                 if (page == Page.DISKS) {
                     startSelectedDisks();
                 } else if (page == Page.SELECT) {
-                    savedOffset = list.offset;
                     sourceClosed = false;
                     modRows.accepted = false;
                     if (exporting()) exportForm.ensureDefault(gameDir());
@@ -724,6 +732,7 @@ public final class MigrationScreen extends SingleClickScreen {
             case 21: preset(MigrationPlan.Preset.SETTINGS); break;
             case 22: preset(MigrationPlan.Preset.CLEAR); break;
             case 24: preset(MigrationPlan.Preset.WORLDS); break;
+            case 25: selection.up(true); break;
             case 23: preset(MigrationPlan.Preset.ALL); break;
             case 31: pickExportDestination(); break;
             case 32: field_146297_k.func_71400_g(); break;
@@ -875,7 +884,7 @@ public final class MigrationScreen extends SingleClickScreen {
 
         drawListFooter();
         super.func_73863_a(mx, my, dt);
-        if (!list.useSidePanel && canBrowseRows()) {
+        if (!list.useSidePanel && page != Page.SELECT && canBrowseRows()) {
             list.drawNarrowTooltip(field_146289_q, hoveredRow, mx, my, field_146294_l, field_146295_m);
         }
     }
