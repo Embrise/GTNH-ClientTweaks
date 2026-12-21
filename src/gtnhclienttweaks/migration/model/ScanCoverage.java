@@ -5,7 +5,7 @@ import java.util.*;
 
 /** Observations are separate from selectable items. Absence alone never proves a successful check. */
 public final class ScanCoverage {
-    public enum Status { NONE, NO_KEYS, DEFAULTS, BASELINE, READ, PARSE, AVAILABLE, SAME, SKIPPED }
+    public enum Status { NONE, NO_KEYS, DEFAULTS, BASELINE, READ, PARSE, INVALID, WORLD_READ, AVAILABLE, SAME, SKIPPED }
 
     private final Map<Category,Status> states = new EnumMap<>(Category.class);
     private final Map<String,Status> matching = new LinkedHashMap<>();

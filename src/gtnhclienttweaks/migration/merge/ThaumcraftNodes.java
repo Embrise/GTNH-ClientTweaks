@@ -11,13 +11,10 @@ import java.util.Set;
 public final class ThaumcraftNodes {
     private ThaumcraftNodes() {}
 
+    /** A malformed file is distinct from a valid, empty node list. */
     public static int countTcNodes(byte[] jsonBytes) {
-        try {
-            List<Object> arr = MiniJson.asArray(MiniJson.parse(new String(jsonBytes, StandardCharsets.UTF_8)));
-            return arr != null ? arr.size() : 0;
-        } catch (RuntimeException e) {
-            return 0;
-        }
+        List<Object> nodes = parseJsonArraySafe(jsonBytes);
+        return nodes == null ? -1 : nodes.size();
     }
 
     public static MergeResult mergeTcNodes(byte[] srcBytes, byte[] dstBytes) {

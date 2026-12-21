@@ -18,6 +18,33 @@ import org.lwjgl.opengl.GL11;
 import static gtnhclienttweaks.ui.VerifyClientUi.*;
 
 public final class VerifyMigrationScreen {
+    public static void checkScanErrors(MigrationPreview preview, boolean mixed) {
+        SelectionTree tree = new SelectionTree();
+        List<ItemList.Row> rows = new java.util.ArrayList<>();
+        Runnable render = () -> {
+            rows.clear();
+            tree.render(preview.items, rows, false, preview.coverage, () -> {}, i -> {}, i -> {});
+        };
+        render.run();
+        for (String group : new String[]{"singleplayer", "multiplayer"}) {
+            String label = L10n.tr("gtnhclienttweaks.migration.group." + group);
+            ItemList.Row row = rows.stream().filter(r -> r.name.contains(label)).findFirst().get();
+            if (row.descColor != UiChrome.ACCENT_GOLD || row.detailCard == null
+                    || (row.click != null) != mixed || (row.more != null) != mixed)
+                throw new AssertionError("Only usable groups should be selectable, with visible error details");
+            if (mixed) row.more.run();
+        }
+        if (!mixed) return;
+        render.run();
+        rows.stream().filter(r -> "branch:online:JM_MP".equals(r.inspectKey)).findFirst().get().more.run();
+        render.run();
+        for (String path : new String[]{"saves/Broken", "journeymap/data/mp/Example/waypoints/bad.json"}) {
+            if (rows.stream().filter(r -> r.name.equals(path) && r.click == null && r.more == null
+                    && r.descColor == UiChrome.ACCENT_GOLD).count() != 1)
+                throw new AssertionError("Show each failed path once beside valid data");
+        }
+    }
+
     public static void checkExportRoot(java.nio.file.Path game) throws Exception {
         ExportForm form = new ExportForm();
         java.nio.file.Path existing = java.nio.file.Files.createFile(game.resolve("keep.zip"));

@@ -5,6 +5,7 @@ import gtnhclienttweaks.migration.settings.SettingsSnapshot;
 import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.source.DataSource;
 import gtnhclienttweaks.migration.source.SourceInfo;
@@ -17,20 +18,35 @@ import java.util.*;
 final class ConflictPolicy {
     private ConflictPolicy() {}
 
-    static void addServers(DataSource src, List<MigrationItem> items, SettingsSnapshot snapshot) {
-        if (!src.exists("servers.dat")) return;
+    static void addServers(DataSource src, List<MigrationItem> items, SettingsSnapshot snapshot, ScanCoverage coverage) {
+        String file = "servers.dat";
+        if (!src.exists(file)) return;
+        byte[] bytes;
         try {
+            bytes = snapshot.source(src, file);
+        } catch (IOException unreadable) {
+            coverage.fileError(Category.SERVERS_DAT, file, ScanCoverage.Status.READ);
+            return;
+        }
+        try {
+            NbtIo.Tag list = NbtIo.readAuto(bytes).get("servers");
+            if (!(list instanceof NbtIo.ListTag)) {
+                coverage.fileError(Category.SERVERS_DAT, file, ScanCoverage.Status.INVALID);
+                return;
+            }
             int index = -1;
-            for (NbtIo.Tag tag : NbtIo.readAuto(snapshot.source(src, "servers.dat")).getList("servers").items) {
+            for (NbtIo.Tag tag : ((NbtIo.ListTag) list).items) {
                 index++;
-                if (!(tag instanceof NbtIo.Compound)) continue;
-                NbtIo.Compound server = (NbtIo.Compound) tag;
-                String address = server.getString("ip", "").trim();
-                if (address.isEmpty()) continue;
+                NbtIo.Compound server = tag instanceof NbtIo.Compound ? (NbtIo.Compound) tag : null;
+                String address = server == null ? "" : server.getString("ip", "").trim();
+                if (address.isEmpty()) {
+                    coverage.fileError(Category.SERVERS_DAT, file, ScanCoverage.Status.INVALID);
+                    continue;
+                }
                 items.add(MigrationItem.server(index, address, server.getString("name", "").trim()));
             }
-        } catch (IOException ignored) {
-            // Do not offer a corrupt server list.
+        } catch (IOException invalid) {
+            coverage.fileError(Category.SERVERS_DAT, file, ScanCoverage.Status.INVALID);
         }
     }
 

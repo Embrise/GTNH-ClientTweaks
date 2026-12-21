@@ -3,7 +3,9 @@ package gtnhclienttweaks.migration.transfer;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.settings.SettingsSnapshot;
 import gtnhclienttweaks.migration.MigrationProgress;
-import gtnhclienttweaks.migration.merge.*;
+import gtnhclienttweaks.codec.MiniJson;
+import gtnhclienttweaks.migration.model.MigrationItem.Category;
+import gtnhclienttweaks.migration.model.ScanCoverage.Status;
 import gtnhclienttweaks.migration.merge.JourneyMap;
 import gtnhclienttweaks.migration.merge.Prospecting;
 import gtnhclienttweaks.migration.merge.ThaumcraftNodes;
@@ -30,46 +32,51 @@ final class SourceScanner {
         List<MigrationItem> items = new ArrayList<>();
         MigrationProgress.checkCancelled();
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanWorlds"));
-        Set<String> vpServerDirs = new HashSet<>(src.listChildren("visualprospecting/server"));
+        Set<String> vpServerDirs = new HashSet<>(children(src, "visualprospecting/server", Category.VP_CLIENT, coverage));
         Set<String> saveNames = new HashSet<>();
-        for (String name : src.listChildren("saves")) {
+        for (String name : children(src, "saves", Category.WORLD, coverage)) {
             MigrationProgress.checkCancelled();
             if (!name.equalsIgnoreCase("NEI") && src.exists("saves/" + name + "/level.dat")) {
                 saveNames.add(name);
-                WorldSave.scan(src, name, items, vpServerDirs);
+                WorldSave.scan(src, name, items, vpServerDirs, coverage);
             }
         }
 
         MigrationProgress.checkCancelled();
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanMp"));
-        List<String> vpPlayers = src.listChildren("visualprospecting/client");
+        List<String> vpPlayers = children(src, "visualprospecting/client", Category.VP_CLIENT, coverage);
         for (String pUuid : vpPlayers) {
             MigrationProgress.checkCancelled();
-            for (String worldDir : src.listChildren("visualprospecting/client/" + pUuid)) {
+            for (String worldDir : children(src, "visualprospecting/client/" + pUuid, Category.VP_CLIENT, coverage)) {
                 MigrationProgress.checkCancelled();
                 if (vpServerDirs.contains(worldDir) || matchesAnySave(worldDir, saveNames)) continue;
                 MigrationItem item = buildVpItem(
-                    MigrationItem.Category.VP_CLIENT, src,
-                    "visualprospecting/client/" + pUuid + "/" + worldDir, worldDir, pUuid
+                    Category.VP_CLIENT, src,
+                    "visualprospecting/client/" + pUuid + "/" + worldDir, worldDir, pUuid, coverage
                 );
                 if (item != null) items.add(item);
             }
         }
 
-        for (String folder : src.listChildren("journeymap/data/mp")) {
+        for (String folder : children(src, "journeymap/data/mp", Category.JM_MP, coverage)) {
             MigrationProgress.checkCancelled();
-            MigrationItem item = buildJmItem(MigrationItem.Category.JM_MP, src, "journeymap/data/mp/" + folder, folder);
+            MigrationItem item = buildJmItem(Category.JM_MP, src, "journeymap/data/mp/" + folder, folder, coverage);
             if (item != null) items.add(item);
         }
 
-        for (String folder : src.listChildren("TCNodeTracker")) {
+        for (String folder : children(src, "TCNodeTracker", Category.TC_NODES, coverage)) {
             MigrationProgress.checkCancelled();
             if (saveNames.contains(folder) || folder.equals("sp_world")) continue;
             String jsonRel = "TCNodeTracker/" + folder + "/nodes.json";
             if (!src.exists(jsonRel)) continue;
-            int count = 0;
-            try { count = ThaumcraftNodes.countTcNodes(src.readFile(jsonRel)); } catch (IOException ignored) {}
-            MigrationItem tcItem = new MigrationItem(MigrationItem.Category.TC_NODES,
+            byte[] bytes = read(src, jsonRel, Category.TC_NODES, coverage);
+            if (bytes == null) continue;
+            int count = ThaumcraftNodes.countTcNodes(bytes);
+            if (count < 0) {
+                coverage.fileError(Category.TC_NODES, jsonRel, Status.INVALID);
+                continue;
+            }
+            MigrationItem tcItem = new MigrationItem(Category.TC_NODES,
                 "TCNodeTracker/" + folder, folder, null, L10n.tr("gtnhclienttweaks.migration.item.tcNodes", count), count == 0);
             items.add(tcItem);
         }
@@ -80,23 +87,23 @@ final class SourceScanner {
             MigrationProgress.checkCancelled();
             String file = "saves/NEI/global/" + name;
             if (!src.exists(file)) continue;
-            int count = countNonCommentLines(src, file);
+            int count = countNonCommentLines(src, file, coverage);
             if (count == 0) continue;
-            MigrationItem item = MigrationItem.simple(MigrationItem.Category.NEI_GLOBAL, file,
+            MigrationItem item = MigrationItem.simple(Category.NEI_GLOBAL, file,
                 L10n.tr(name.equals("bookmarks.ini")
                     ? "gtnhclienttweaks.migration.item.neiBookmarks"
                     : "gtnhclienttweaks.migration.item.neiFavorites", count));
             item.files.add(file);
             items.add(item);
         }
-        ConflictPolicy.addServers(src, items, snapshot);
+        ConflictPolicy.addServers(src, items, snapshot, coverage);
         PersonalSettings.scan(src, items, coverage, snapshot);
         CustomConfigs.scan(src, items, coverage, snapshot);
         MigrationProgress.checkCancelled();
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanExtras"));
         ExtraFiles.scan(src, items);
         ExtraFiles.scanPackOrder(src, items, targetGameDir, snapshot);
-        boolean hasCustomCfg = items.stream().anyMatch(item -> item.category == MigrationItem.Category.CUSTOM_CFG);
+        boolean hasCustomCfg = items.stream().anyMatch(item -> item.category == Category.CUSTOM_CFG);
         boolean exporting = src.isSameRoot(targetGameDir);
         String targetVersion = !hasCustomCfg ? ""
             : exporting ? src.modpackVersion() : SourceInfo.detectModpackVersion(targetGameDir, null);
@@ -104,9 +111,9 @@ final class SourceScanner {
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanStats"));
         for (MigrationItem item : items) {
             MigrationProgress.checkCancelled();
-            if (item.category == MigrationItem.Category.TC_NODES) item.files.add(item.sourceRelDir + "/nodes.json");
+            if (item.category == Category.TC_NODES) item.files.add(item.sourceRelDir + "/nodes.json");
             if (item.category.personal()) item.importSummary = PersonalSettings.preview(src, item, targetGameDir, snapshot);
-            if (item.category == MigrationItem.Category.CUSTOM_CFG) {
+            if (item.category == Category.CUSTOM_CFG) {
                 item.importSummary = CustomConfigs.preview(src, item, targetGameDir, targetVersion, exporting, snapshot);
             }
             for (String path : item.files) {
@@ -128,11 +135,24 @@ final class SourceScanner {
         return items;
     }
 
+    private static List<String> children(DataSource src, String dir, Category cat, ScanCoverage coverage) {
+        return src.listChildren(dir, path -> coverage.fileError(cat, path, Status.READ));
+    }
+
+    private static byte[] read(DataSource src, String path, Category cat, ScanCoverage coverage) {
+        try {
+            return src.readFile(path);
+        } catch (IOException failure) {
+            coverage.fileError(cat, path, Status.READ);
+            return null;
+        }
+    }
+
     private static int compare(MigrationItem a, MigrationItem b) {
         if (a.empty != b.empty) return a.empty ? 1 : -1;
         int catCmp = Integer.compare(a.category.ordinal(), b.category.ordinal());
         if (catCmp != 0) return catCmp;
-        if (a.category == MigrationItem.Category.PACKS) {
+        if (a.category == Category.PACKS) {
             boolean aActive = a.packOrder > 0, bActive = b.packOrder > 0;
             if (aActive != bActive) return aActive ? -1 : 1;
             if (aActive) {
@@ -145,20 +165,27 @@ final class SourceScanner {
 
     private static MigrationItem buildVpItem(
         MigrationItem.Category cat, DataSource src, String relDir, String worldDir,
-        String playerUuid
+        String playerUuid, ScanCoverage coverage
     ) {
         int dimCount = 0, veins = 0, fluids = 0;
         List<String> files = new ArrayList<>();
-        for (String fn : src.listChildren(relDir)) {
+        for (String fn : children(src, relDir, cat, coverage)) {
             if (fn.matches("DIM-?[0-9]+[.]dat")) {
+                String path = relDir + "/" + fn;
+                byte[] bytes = read(src, path, cat, coverage);
+                if (bytes == null) continue;
                 try {
-                    Prospecting.VpDimStats stats = Prospecting.inspectVpDim(src.readFile(relDir + "/" + fn));
-                    if (stats.version < 2 || stats.version > 3 || !fn.equals("DIM"+stats.dimId+".dat")) continue;
-                    files.add(relDir + "/" + fn);
+                    Prospecting.VpDimStats stats = Prospecting.inspectVpDim(bytes);
+                    if (stats.version < 2 || stats.version > 3 || !fn.equals("DIM"+stats.dimId+".dat")) {
+                        coverage.fileError(cat, path, Status.INVALID);
+                        continue;
+                    }
+                    files.add(path);
                     dimCount++;
                     veins += stats.oreVeins;
                     fluids += stats.undergroundFluids;
-                } catch (IOException ignored) {
+                } catch (IOException invalid) {
+                    coverage.fileError(cat, path, Status.INVALID);
                 }
             }
         }
@@ -178,37 +205,49 @@ final class SourceScanner {
     }
 
     private static MigrationItem buildJmItem(
-        MigrationItem.Category cat, DataSource src, String relDir, String folder
+        MigrationItem.Category cat, DataSource src, String relDir, String folder, ScanCoverage coverage
     ) {
-        List<String> files = src.listFilesRecursive(relDir);
-        if (files.isEmpty() && src.listChildren(relDir).isEmpty()) return null;
+        List<String> files = src.listFilesRecursive(relDir, path -> coverage.fileError(cat, path, Status.READ));
+        if (files.isEmpty() && children(src, relDir, cat, coverage).isEmpty()) return null;
+        List<String> valid = new ArrayList<>();
         Set<String> dims = new HashSet<>();
         int tiles = 0, waypoints = 0;
         String prefix = relDir + "/";
         for (String f : files) {
+            MigrationProgress.checkCancelled();
             if (!f.startsWith(prefix)) continue;
             String sub = f.substring(prefix.length());
             if (sub.startsWith("waypoints/") && sub.endsWith(".json")) {
-                waypoints++;
+                byte[] bytes = read(src, f, cat, coverage);
+                if (bytes == null) continue;
+                try {
+                    if (MiniJson.parse(new String(bytes, StandardCharsets.UTF_8)) instanceof java.util.Map) {
+                        valid.add(f);
+                        waypoints++;
+                        continue;
+                    }
+                } catch (IllegalArgumentException invalid) {
+                    // Report malformed JSON and non-object roots alike.
+                }
+                coverage.fileError(cat, f, Status.INVALID);
             } else if (sub.startsWith("DIM")) {
                 int slash = sub.indexOf('/');
                 if (slash > 0) dims.add(sub.substring(0, slash));
-                if (sub.endsWith(".png")) tiles++;
+                if (sub.endsWith(".png")) {
+                    valid.add(f);
+                    tiles++;
+                }
             }
         }
+        if (valid.isEmpty() && files.stream().anyMatch(coverage.fileErrors(cat)::containsKey)) return null;
         MigrationItem item = new MigrationItem(cat, relDir, folder, null,
             L10n.tr("gtnhclienttweaks.migration.item.jm", dims.size(), waypoints, tiles), tiles == 0 && waypoints == 0);
-        for (String file : files) {
-            if (!file.startsWith(prefix)) continue;
-            String part = file.substring(prefix.length());
-            if ((part.startsWith("waypoints/") && part.endsWith(".json"))
-                || (part.startsWith("DIM") && part.endsWith(".png"))) item.files.add(file);
-        }
+        item.files.addAll(valid);
         item.worldId = JourneyMap.extractJmWorldId(folder);
         return item;
     }
 
-    private static int countNonCommentLines(DataSource src, String relPath) {
+    private static int countNonCommentLines(DataSource src, String relPath, ScanCoverage coverage) {
         try {
             String text = new String(src.readFile(relPath), StandardCharsets.UTF_8);
             int c = 0;
@@ -218,6 +257,7 @@ final class SourceScanner {
             }
             return c;
         } catch (IOException e) {
+            coverage.fileError(Category.NEI_GLOBAL, relPath, Status.READ);
             return 0;
         }
     }

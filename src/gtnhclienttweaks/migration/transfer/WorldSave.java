@@ -3,6 +3,7 @@ package gtnhclienttweaks.migration.transfer;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.migration.model.MigrationItem.Companion;
 import gtnhclienttweaks.migration.model.WorldSnapshot;
 import gtnhclienttweaks.migration.source.DataSource;
@@ -87,13 +88,14 @@ final class WorldSave {
             throw new IOException(L10n.tr("gtnhclienttweaks.migration.world.changed", save.folder));
     }
 
-    static void scan(DataSource src, String folder, List<MigrationItem> items, Set<String> vpIds) {
+    static void scan(DataSource src, String folder, List<MigrationItem> items, Set<String> vpIds,
+                     ScanCoverage coverage) {
         try {
             WorldSnapshot save = read(src, folder);
             if (!save.id.isEmpty()) vpIds.add(save.id);
             items.add(MigrationItem.world(save));
-        } catch (IOException | IllegalArgumentException ignored) {
-            // A damaged save must never become a partial copy or hide other valid saves.
+        } catch (IOException | IllegalArgumentException invalid) {
+            coverage.fileError(MigrationItem.Category.WORLD, "saves/" + folder, ScanCoverage.Status.WORLD_READ);
         }
     }
 }

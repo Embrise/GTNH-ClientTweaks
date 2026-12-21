@@ -24,7 +24,8 @@ final class SelectionTree {
 
     private void inactive(String label, ScanCoverage.Status state, int depth) {
         boolean warning = state == ScanCoverage.Status.BASELINE || state == ScanCoverage.Status.READ
-            || state == ScanCoverage.Status.PARSE || state == ScanCoverage.Status.SKIPPED;
+            || state == ScanCoverage.Status.PARSE || state == ScanCoverage.Status.SKIPPED
+            || state == ScanCoverage.Status.INVALID || state == ScanCoverage.Status.WORLD_READ;
         Row row = new Row(label, reason(state), UiChrome.TEXT_MUTED, null, "", null);
         row.descColor = warning ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_MUTED;
         row.depth = depth;
@@ -66,7 +67,7 @@ final class SelectionTree {
         List<MigrationItem> worlds = records(items, Category.WORLD);
         String title = L10n.tr("gtnhclienttweaks.migration.group.singleplayer");
         if (!branch("worlds", title, L10n.tr("gtnhclienttweaks.migration.group.singleplayerDesc"),
-                worlds, 0, false)) return;
+                worlds, 0, false, Category.WORLD)) return;
         for (MigrationItem it : worlds) {
             String desc = size(it.bytes);
             if (it.lastModified > 0) desc += " | " + formatFullDate(it.lastModified);
@@ -180,11 +181,14 @@ final class SelectionTree {
         preferences("personal", Category.GAME, Category.KEYS);
         preferences("modPrefs", Category.TWEAKS, Category.NEI_PREFS, Category.MAP_PREFS, Category.NEI_GLOBAL);
         if (branch("multiplayer", L10n.tr("gtnhclienttweaks.migration.group.multiplayer"),
-                L10n.tr("gtnhclienttweaks.migration.group.multiplayerDesc"), multiplayer, 0, false)) {
+                L10n.tr("gtnhclienttweaks.migration.group.multiplayerDesc"), multiplayer, 0, false,
+                Category.ONLINE.toArray(new Category[0]))) {
             for (Category cat : Category.ONLINE) {
                 List<MigrationItem> list = records(multiplayer, cat);
-                if (list.isEmpty() && !records(items, cat).isEmpty()) continue;
-                if (branch("online:" + cat.name(), cat.tag(), onlinePolicy(cat, exporting), list, 1, false)) leaves(list, 2);
+                if (list.isEmpty() && !records(items, cat).isEmpty() && coverage.fileErrors(cat).isEmpty()) continue;
+                if (branch("online:" + cat.name(), cat.tag(), onlinePolicy(cat, exporting), list, 1, false, cat)) {
+                    leaves(list, 2);
+                }
             }
         }
         worlds();
@@ -211,7 +215,10 @@ final class SelectionTree {
                 L10n.tr("gtnhclienttweaks.migration.group.warningsDesc"), warnings, 0, true)) leaves(warnings, 1);
     }
 
-    private boolean branch(String key, String label, String desc, List<MigrationItem> list, int depth, boolean risky) {
+    private boolean branch(String key, String label, String desc, List<MigrationItem> list, int depth,
+                           boolean risky, Category... observed) {
+        Map<String, ScanCoverage.Status> errors = new LinkedHashMap<>();
+        for (Category cat : observed) errors.putAll(coverage.fileErrors(cat));
         if (list.isEmpty()) {
             if (risky) return false;
             ScanCoverage.Status state = ScanCoverage.Status.NONE;
@@ -219,8 +226,10 @@ final class SelectionTree {
                 state = coverage.problems().isEmpty() ? coverage.status(Category.CUSTOM_CFG)
                     : coverage.problems().values().iterator().next();
             }
+            if (!errors.isEmpty()) state = errors.values().iterator().next();
             inactive(label, state, depth);
             Row row = rows.get(rows.size() - 1);
+            errors.forEach((path, status) -> row.detailCard.addPath(reason(status), path, UiChrome.ACCENT_GOLD));
             if ("customCfg".equals(key)) {
                 coverage.problems().forEach((path, status) -> row.detailCard.addPath(reason(status), path, UiChrome.ACCENT_GOLD));
                 coverage.matching().forEach((path, status) -> row.detailCard.addPath(reason(status), path, UiChrome.TEXT_SUB));
@@ -249,7 +258,8 @@ final class SelectionTree {
         String prefix = n == 0 ? "[  ] " : n == list.size() && !partial ? "[✓] " : "[-] ";
         int color = risky ? UiChrome.ACCENT_GOLD : n > 0 ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY;
         Row row = new Row((risky ? "" : prefix) + label + " (" + n + "/" + list.size() + ")",
-            desc, color, risky ? expand : toggle,
+            errors.isEmpty() ? desc : L10n.tr("gtnhclienttweaks.migration.scope.failures", errors.size()),
+            color, risky ? expand : toggle,
             open ? "\u25bc" : "\u25c0", expand);
         row.depth = depth;
         row.inspectKey = "branch:" + key;
@@ -299,9 +309,15 @@ final class SelectionTree {
         branchCard.addText(L10n.tr(risky
             ? "gtnhclienttweaks.migration.detail.riskBranchHint"
             : "gtnhclienttweaks.migration.detail.branchHint"), 0x999999);
+        if (!errors.isEmpty()) {
+            row.descColor = UiChrome.ACCENT_GOLD;
+            errors.forEach((path, status) -> branchCard.addPath(reason(status), path, UiChrome.ACCENT_GOLD));
+        }
         row.detailCard = branchCard;
         row.sideOnlyDetail = true;
         rows.add(row);
+        // Multiplayer has a second level of branches, each responsible for its own failed files.
+        if (open && observed.length == 1) errors.forEach((path, status) -> inactive(path, status, depth + 1));
         return open;
     }
 

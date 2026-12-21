@@ -48,6 +48,7 @@ public class VerifyMigration {
     public static void main(String[] args) throws Exception {
         if ("1".equals(System.getenv("CLIENTTWEAKS_LARGE_WORLD_TEST"))) testLargeWorld();
         testExtraMods();
+        testScanDiagnostics();
         testVanillaOptions();
         testPreviewConsistency();
         testPreferencePolicy();
@@ -111,6 +112,44 @@ public class VerifyMigration {
             check(expected.getMessage().equals(L10n.tr("gtnhclienttweaks.migration.err.stale")), expected.toString());
         }
         check(BackupTransaction.list(game).isEmpty(), "Stale input must not publish a backup");
+    }
+
+    private static void testScanDiagnostics() throws Exception {
+        Path root = Files.createTempDirectory("scan-errors");
+        try {
+            Path src = root.resolve("source"), dst = Files.createDirectory(root.resolve("target"));
+            String map = "journeymap/data/mp/Example/waypoints/";
+            String vp = "visualprospecting/client/example/World_a/DIM0.dat";
+            String nodes = "TCNodeTracker/Example/nodes.json";
+            put(src, "saves/Broken/level.dat", "bad");
+            put(src, "servers.dat", "bad");
+            put(src, map + "bad.json", "[");
+            put(src, nodes, "{}");
+            put(src, vp, "bad");
+            MigrationPreview p = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, src, dst, "", "", m -> {});
+            check(p.items.isEmpty(), "Invalid records must stay out of the plan");
+            check(p.coverage.fileErrors(MigrationItem.Category.VP_CLIENT).containsKey(vp)
+                && p.coverage.fileErrors(MigrationItem.Category.TC_NODES).containsKey(nodes)
+                && p.coverage.fileErrors(MigrationItem.Category.SERVERS_DAT).containsKey("servers.dat"),
+                "Report malformed native data separately");
+            gtnhclienttweaks.ui.migration.VerifyMigrationScreen.checkScanErrors(p, false);
+            makeWorld(src, "Good", "");
+            put(src, map + "good.json", "{}");
+            Files.write(src.resolve("servers.dat"), NbtIo.writeCompressed(new NbtIo.Compound()));
+            MigrationPreview mixed = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, src, dst, "", "", m -> {});
+            check(mixed.items.size() == 2 && mixed.items.stream().anyMatch(it ->
+                it.category == MigrationItem.Category.JM_MP && it.files.equals(Collections.singletonList(map + "good.json"))),
+                "Keep valid worlds and waypoints, filter damaged siblings");
+            check(mixed.coverage.fileErrors(MigrationItem.Category.SERVERS_DAT).containsKey("servers.dat"),
+                "Missing servers list differs from a valid empty list");
+            gtnhclienttweaks.ui.migration.VerifyMigrationScreen.checkScanErrors(mixed, true);
+            put(src, nodes, "[]");
+            Files.write(src.resolve("servers.dat"), makeServersDat("Example", "example.test", "", (byte)0));
+            MigrationPreview valid = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, src, dst, "", "", m -> {});
+            check(valid.coverage.fileErrors(MigrationItem.Category.TC_NODES).isEmpty()
+                && valid.coverage.fileErrors(MigrationItem.Category.SERVERS_DAT).isEmpty(),
+                "Empty node list and valid servers are not errors");
+        } finally { deleteTree(root); }
     }
 
     private static void testVanillaOptions() throws Exception {

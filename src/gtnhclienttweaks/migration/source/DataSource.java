@@ -23,6 +23,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Consumer;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
@@ -36,6 +37,12 @@ public interface DataSource extends Closeable {
     boolean exists(String relPath);
     List<String> listChildren(String relDir);
     List<String> listFilesRecursive(String relDir);
+    default List<String> listChildren(String dir, Consumer<String> unreadable) {
+        return listChildren(dir);
+    }
+    default List<String> listFilesRecursive(String dir, Consumer<String> unreadable) {
+        return listFilesRecursive(dir);
+    }
     // Whole-world copies must fail on unreadable subtrees instead of silently losing chunks.
     default List<String> completeTree(String dir) throws IOException {
         return listFilesRecursive(dir);
@@ -134,23 +141,32 @@ public interface DataSource extends Closeable {
         }
 
         public List<String> listChildren(String relDir) {
+            return listChildren(relDir, path -> {});
+        }
+
+        @Override public List<String> listChildren(String relDir, Consumer<String> unreadable) {
             Path dir = resolveSafe(relDir);
-            if (!Files.isDirectory(dir)) return Collections.emptyList();
+            if (Files.notExists(dir) || Files.isRegularFile(dir)) return Collections.emptyList();
             List<String> out = new ArrayList<>();
             try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir)) {
                 for (Path p : ds) {
                     MigrationProgress.checkCancelled();
                     out.add(p.getFileName().toString());
                 }
-            } catch (IOException ignored) {
+            } catch (IOException | java.nio.file.DirectoryIteratorException failure) {
+                unreadable.accept(relDir);
             }
             Collections.sort(out);
             return out;
         }
 
         public List<String> listFilesRecursive(String relDir) {
+            return listFilesRecursive(relDir, path -> {});
+        }
+
+        @Override public List<String> listFilesRecursive(String relDir, Consumer<String> unreadable) {
             Path dir = resolveSafe(relDir);
-            if (!Files.isDirectory(dir)) return Collections.emptyList();
+            if (Files.notExists(dir) || Files.isRegularFile(dir)) return Collections.emptyList();
             final List<String> out = new ArrayList<>();
             try {
                 Files.walkFileTree(dir, new java.nio.file.SimpleFileVisitor<Path>() {
@@ -176,10 +192,12 @@ public interface DataSource extends Closeable {
 
                     @Override
                     public java.nio.file.FileVisitResult visitFileFailed(Path file, IOException exc) {
+                        unreadable.accept(root.relativize(file).toString().replace('\\', '/'));
                         return java.nio.file.FileVisitResult.CONTINUE;
                     }
                 });
-            } catch (IOException ignored) {
+            } catch (IOException failure) {
+                unreadable.accept(relDir);
             }
             Collections.sort(out);
             return out;
