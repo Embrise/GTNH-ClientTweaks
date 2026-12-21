@@ -1904,6 +1904,32 @@ public final class VerifyMigrationScreen {
         throw new AssertionError("Unreachable detail: " + text + " " + font.drawn);
     }
 
+    private static void checkSelectionPalette(MigrationScreen screen) {
+        ItemList list = screen.list;
+        try {
+            GuiScreen.rectangles = new java.util.ArrayList<>();
+            screen.func_73863_a(list.detailLeft + 20, list.detailTop + 40, 0);
+            boolean listSurface = false, editorSurface = false;
+            for (int[] rect : GuiScreen.rectangles) {
+                if (rect[2] - rect[0] <= 12 || rect[3] - rect[1] <= 2) continue;
+                boolean left = !list.fullDetail && rect[0] >= list.left && rect[2] <= list.right
+                    && rect[1] >= list.listY && rect[3] <= list.detailBottom;
+                boolean right = rect[0] >= list.detailLeft && rect[2] <= list.detailRight
+                    && rect[1] >= list.detailTop && rect[3] <= list.detailBottom;
+                if (!left && !right) continue;
+                int color = rect[4];
+                if ((color & 0xffffff) != (color & 255) * 0x010101)
+                    throw new AssertionError("Selection backgrounds must be neutral: " + Integer.toHexString(color));
+                if (left) listSurface = true;
+                if (right && color == UiChrome.CARD_BG) editorSurface = true;
+            }
+            if (!editorSurface || list.useSidePanel && !listSurface)
+                throw new AssertionError("Missing selection or editor rows");
+        } finally {
+            GuiScreen.rectangles = null;
+        }
+    }
+
     private static void checkSingleFile(int width) throws Exception {
         String path = "config/NEI/client.cfg";
         MigrationItem nei = MigrationItem.simple(MigrationItem.Category.NEI_PREFS, path, "NEI");
@@ -1923,6 +1949,7 @@ public final class VerifyMigrationScreen {
         screen.func_73863_a(0, 0, 0);
         if (!path.equals(list.inspectedRow.detailCard.heading) || !list.inspectedRow.detailCard.scroll(-120))
             throw new AssertionError("Open the only file directly");
+        checkSelectionPalette(screen);
         int scroll = list.inspectedRow.detailCard.scrollY;
         if (list.fullDetail) press(screen, 0);
         press(screen, 3);

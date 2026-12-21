@@ -190,6 +190,24 @@ public final class UiChrome {
         return fr.func_78269_a("...", limit);
     }
 
+    /** Pixel brackets match the classic [ ] label without depending on the font's check glyph. */
+    public static void drawChoiceMark(int x, int y, boolean checked, boolean partial, boolean hover) {
+        int ink = 0xff000000 | (partial ? ACCENT_GOLD : checked ? ACCENT_GREEN : TEXT_MUTED);
+        int edge = hover ? 0xffffffff : ink;
+        for (int side = 0; side <= 10; side += 10) {
+            int stem = x + side;
+            int cap = side == 0 ? stem : stem - 2;
+            GuiScreen.func_73734_a(stem, y, stem + 1, y + 9, edge);
+            GuiScreen.func_73734_a(cap, y, cap + 3, y + 1, edge);
+            GuiScreen.func_73734_a(cap, y + 8, cap + 3, y + 9, edge);
+        }
+        if (partial) GuiScreen.func_73734_a(x + 3, y + 4, x + 8, y + 5, ink);
+        else if (checked) for (int i = 0; i < 7; i++) {
+            int dy = y + 6 - Math.abs(2 - i);
+            GuiScreen.func_73734_a(x + 2 + i, dy, x + 3 + i, dy + 1, ink);
+        }
+    }
+
     public static void drawFrame(int left, int top, int right, int bottom, int border, int fill) {
         GuiScreen.func_73734_a(left + 1, top + 1, right - 1, bottom - 1, fill);
         GuiScreen.func_73734_a(left, top, right, top + 1, border);

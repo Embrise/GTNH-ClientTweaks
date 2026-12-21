@@ -149,7 +149,7 @@ final class ItemList {
         for (int i = 0; i < 4; i++) {
             int span = 3 - i;
             if (open) GuiScreen.func_73734_a(x - span, y - 2 + i, x + span + 1, y - 1 + i, color);
-            else GuiScreen.func_73734_a(x + 1 - i, y - span, x + 2 - i, y + span + 1, color);
+            else GuiScreen.func_73734_a(x - 2 + i, y - span, x - 1 + i, y + span + 1, color);
         }
     }
 
@@ -326,10 +326,6 @@ final class ItemList {
             int y = rowY(idx);
             int startX = rowLeft(row);
             int cardBottom = rowY(idx + 1) - (row.framed ? 5 : 2);
-            if (selection != null) {
-                selection.drawRow(fr, row, y, cardBottom, useSidePanel && row == inspectedRow, row == hoveredRow, mx);
-                continue;
-            }
             if (row.depth > 0) {
                 int lineTop = i == 0 ? y : y - 2;
                 int midY = y + (cardBottom - y) / 2;
@@ -351,7 +347,7 @@ final class ItemList {
             boolean isInspected = useSidePanel && row == inspectedRow;
             boolean isActive = useSidePanel ? (isInspected || (hover && row.detailCard == null)) : hover;
             boolean warnFrame = row.framed && row.frameBorder == 0xffb8862b;
-            boolean bluePreview = useSidePanel || scanningDisks;
+            boolean bluePreview = selection == null && (useSidePanel || scanningDisks);
             if (row.framed) {
                 int borderColor = isActive
                     ? (warnFrame ? 0xffe0a840 : bluePreview ? 0xff6fa8c8 : 0xff909090)
@@ -360,6 +356,10 @@ final class ItemList {
                     ? (bluePreview ? 0xcc1a2530 : 0xcc222222)
                     : 0x84000000;
                 UiChrome.drawFrame(startX, y, end, cardBottom, borderColor, fillColor);
+            } else if (selection != null) {
+                if (isInspected) UiChrome.drawFrame(startX, y, end, cardBottom, 0xff999999, 0xb8222222);
+                else GuiScreen.func_73734_a(startX, y, end, cardBottom,
+                    overRow ? UiChrome.CARD_HOVER : row.compact ? 0x44000000 : UiChrome.CARD_BG);
             } else {
                 if (isActive) {
                     GuiScreen.func_73734_a(startX, y, end, cardBottom, useSidePanel ? 0xff6fa8c8 : 0xff808080);
@@ -380,6 +380,10 @@ final class ItemList {
                 UiChrome.drawTrimmed(fr, UiChrome.ellipsis(fr, row.name, title), startX + 8, textY, title, row.color);
                 UiChrome.drawTrimmed(fr, UiChrome.ellipsis(fr, row.description, reason),
                     end - 8 - reason, textY, reason, isActive ? row.descColor : 0x747474);
+                continue;
+            }
+            if (selection != null) {
+                selection.drawLabel(fr, row, y, cardBottom, overRow, mx);
                 continue;
             }
             String action = row.action;

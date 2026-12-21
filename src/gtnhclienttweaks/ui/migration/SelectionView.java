@@ -6,7 +6,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import net.minecraft.client.gui.FontRenderer;
-import net.minecraft.client.gui.GuiScreen;
 import static gtnhclienttweaks.ui.UiChrome.*;
 
 /** Keep the whole selection visible. Only disclosure keys, never old rows, survive a refresh. */
@@ -96,49 +95,25 @@ final class SelectionView {
         }
     }
 
-    void drawRow(FontRenderer fr, Row row, int y, int end, boolean active, boolean hover, int mx) {
+    void drawLabel(FontRenderer fr, Row row, int y, int end, boolean hover, int mx) {
         int left = list.rowLeft(row);
-        int fill = active ? 0xd8274558 : hover ? 0xb3263743 : row.compact ? 0x48000000
-            : row.depth == 0 ? 0xb31c2e3b : CARD_BG;
-        GuiScreen.func_73734_a(left, y, list.right, end, fill);
-        if (active) GuiScreen.func_73734_a(left, y, left + 2, end, 0xff91d5f8);
-        if (row.compact) {
-            int room = list.right - left - 20;
-            int reason = Math.min(fr.func_78256_a(row.description), room / 2);
-            drawTrimmed(fr, shortenFileName(fr, row.name, room - reason - 8), left + 8,
-                y + 3, room - reason - 8, TEXT_MUTED);
-            drawTrimmed(fr, ellipsis(fr, row.description, reason), list.right - reason - 8, y + 3, reason, TEXT_MUTED);
-            return;
-        }
         int titleY = row.description.isEmpty() ? (y + end - 8) / 2 : y + 3;
         int x = left + (row.mark == null ? 8 : CHECK_WIDTH);
-        if (row.mark != null) drawCheck(left + 7, titleY - 1, row.mark, hover && mx < x);
+        boolean partial = row.mark == ItemList.Mark.SOME;
+        if (row.mark != null) drawChoiceMark(left + 7, titleY, row.mark == ItemList.Mark.ALL, partial, hover && mx < x);
         boolean branch = row.children != null;
         boolean more = branch || !list.useSidePanel && row.detailCard != null;
         int right = list.right - (more ? 22 : 8);
-        int limit = right;
-        if (!row.rightMeta.isEmpty()) {
-            limit -= fr.func_78256_a(row.rightMeta);
-            fr.func_78261_a(row.rightMeta, limit, titleY, row.color);
-            limit -= 8;
-        }
-        int color = row.color == ACCENT_GREEN ? TEXT_PRIMARY : row.color;
-        drawTrimmed(fr, shortenFileName(fr, row.name, limit - x), x, titleY, limit - x, color);
+        String count = row.rightMeta.isEmpty() ? "" : " (" + row.rightMeta + ")";
+        int space = Math.max(0, right - x - fr.func_78256_a(count));
+        String title = shortenFileName(fr, row.name, space);
+        drawTrimmed(fr, title, x, titleY, space, partial ? TEXT_PRIMARY : row.color);
+        if (!count.isEmpty())
+            fr.func_78261_a(count, x + fr.func_78256_a(title), titleY, partial ? ACCENT_GOLD : row.color);
         if (!row.description.isEmpty())
             drawTrimmed(fr, ellipsis(fr, row.description, right - x), x, y + 14, right - x, row.descColor);
-        if (more) ItemList.drawDisclosure(list.right - 11, (y + end) / 2,
-            branch && expanded.contains(row.inspectKey), hover ? 0xffffffff : 0xffb2ccdc);
+        if (more) ItemList.drawDisclosure(list.right - 12, (y + end) / 2,
+            branch && expanded.contains(row.inspectKey), hover ? 0xffffffff : 0xffb8b8b8);
     }
 
-    private static void drawCheck(int x, int y, ItemList.Mark mark, boolean hover) {
-        int ink = mark == ItemList.Mark.ALL ? 0xffa7ed9d : mark == ItemList.Mark.SOME ? 0xffffcf76 : 0xff8598a4;
-        drawFrame(x, y, x + 11, y + 11, hover ? 0xffffffff : ink, hover ? 0xff334854 : 0xff14212b);
-        if (mark == ItemList.Mark.SOME) GuiScreen.func_73734_a(x + 2, y + 5, x + 9, y + 7, ink);
-        if (mark == ItemList.Mark.ALL) {
-            for (int i = 0; i < 7; i++) {
-                int dy = y + 7 - Math.abs(2 - i);
-                GuiScreen.func_73734_a(x + 2 + i, dy, x + 3 + i, dy + 2, ink);
-            }
-        }
-    }
 }

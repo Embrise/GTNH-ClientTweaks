@@ -87,7 +87,7 @@ final class SelectionTree {
             if (it.lastModified > 0) {
                 worldFileInfo += " | " + formatFullDate(it.lastModified);
             }
-            worldCard.add(L10n.tr("gtnhclienttweaks.migration.detail.label.fileInfo"), worldFileInfo, 0x7ec8e3);
+            worldCard.add(L10n.tr("gtnhclienttweaks.migration.detail.label.fileInfo"), worldFileInfo, UiChrome.TEXT_SUB);
             List<String> compLines = new ArrayList<>();
             for (MigrationItem.Companion part : MigrationItem.Companion.values()) {
                 if (!it.available(part)) continue;
@@ -135,7 +135,7 @@ final class SelectionTree {
                     L10n.tr(on ? "gtnhclienttweaks.migration.detail.selected"
                         : "gtnhclienttweaks.migration.detail.unselected"),
                     on ? UiChrome.ACCENT_GREEN : 0x999999)
-                .add(L10n.tr("gtnhclienttweaks.migration.detail.label.parentWorld"), worldName(it), 0x7ec8e3)
+                .add(L10n.tr("gtnhclienttweaks.migration.detail.label.parentWorld"), worldName(it), UiChrome.TEXT_SUB)
                 .add(L10n.tr("gtnhclienttweaks.migration.detail.label.summary"), partDesc, UiChrome.TEXT_SUB);
             rows.add(child);
         }
@@ -435,7 +435,7 @@ final class SelectionTree {
             else card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.status"), selection,
                 it.selected() ? UiChrome.ACCENT_GREEN : 0x999999);
             if (it.category == Category.SERVERS_DAT) {
-                card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.serverAddr"), it.sourceKey, 0x7ec8e3);
+                card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.serverAddr"), it.sourceKey, UiChrome.TEXT_SUB);
                 if (it.detailSummary != null && !it.detailSummary.isEmpty() && !it.detailSummary.equals(it.sourceKey)) {
                     card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.summary"), it.detailSummary, UiChrome.TEXT_SUB);
                 }
@@ -482,7 +482,7 @@ final class SelectionTree {
             } else {
                 if (it.category == Category.PACKS && it.packOrder > 0) {
                     card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.packOrder"),
-                        L10n.tr("gtnhclienttweaks.migration.detail.packActiveOrder", it.packOrder), 0x7ec8e3);
+                        L10n.tr("gtnhclienttweaks.migration.detail.packActiveOrder", it.packOrder), UiChrome.TEXT_SUB);
                 }
                 if (it.detailSummary != null && !it.detailSummary.isEmpty()) {
                     card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.summary"), it.detailSummary, UiChrome.TEXT_SUB);
@@ -499,7 +499,7 @@ final class SelectionTree {
                 }
                 if (it.lastModified > 0) infoParts.add(formatFullDate(it.lastModified));
                 card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.fileInfo"),
-                    String.join(" | ", infoParts), 0x7ec8e3);
+                    String.join(" | ", infoParts), UiChrome.TEXT_SUB);
             }
             if (!it.category.personal() && it.category != Category.CUSTOM_CFG) {
                 card.addPath(L10n.tr("gtnhclienttweaks.migration.detail.label.relPath"), it.sourceRelDir, 0x8c8c8c);
