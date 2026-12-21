@@ -1172,7 +1172,7 @@ public final class VerifyMigrationScreen {
                 }
                 press(screen, 0);
             }
-            field("backups").set(screen, java.util.Collections.nCopies(16, old));
+            field("backups").set(screen, java.util.Collections.nCopies(16, pending));
             screen.list.offset = 4;
             screen.func_73866_w_();
             click(screen, 0, false);

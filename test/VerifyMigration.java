@@ -69,7 +69,9 @@ public class VerifyMigration {
         testTcNodesMerger();
         testNeiMergers();
         testServersDatMerger();
-        testStorageTransition();
+        testStorageDiscovery();
+        testLegacyStorage();
+        testLegacyJournal();
         testInstanceDiscovery();
         testCoreJarIdentityAndPruning();
         testFlatParentDoesNotHideNestedClient();
@@ -840,7 +842,7 @@ public class VerifyMigration {
         return NbtIo.writeUncompressed(root);
     }
 
-    private static void testStorageTransition() throws Exception {
+    private static void testStorageDiscovery() throws Exception {
         Path tmp = Files.createTempDirectory("migration-paths");
         String home = System.getProperty("user.home");
         try {
@@ -854,13 +856,28 @@ public class VerifyMigration {
                 && !Files.exists(game.resolve("clienttweaks")), "Discovery must be scoped and read-only");
             for (Path root : Arrays.asList(game, other)) {
                 put(root, "clienttweaks/packages/new.zip", "");
-                put(root, "gtnh-migration-exports/old.zip", "");
             }
             List<DiscoveredSource> packages = MigrationEngine.discoverSources(game);
-            check(packages.size() == 4, "Discover current and sibling packs in both layouts");
+            check(packages.size() == 2, "Discover current and sibling packs");
             for (DiscoveredSource pack : packages) {
                 check(pack.isZip, "Discovered package entries must be ZIP sources");
             }
+        } finally {
+            if (home == null) System.clearProperty("user.home"); else System.setProperty("user.home", home);
+            deleteTree(tmp);
+        }
+    }
+
+    private static void testLegacyStorage() throws Exception {
+        Path tmp = Files.createTempDirectory("legacy-paths");
+        try {
+            Path game = Files.createDirectories(tmp.resolve("instances/current/.minecraft"));
+            Path other = Files.createDirectories(tmp.resolve("instances/other/.minecraft"));
+            for (Path root : Arrays.asList(game, other)) {
+                put(root, "clienttweaks/packages/new.zip", "");
+                put(root, "gtnh-migration-exports/old.zip", "");
+            }
+            check(MigrationEngine.discoverSources(game).size() == 4, "Discover both layouts in both instances");
             Path legacy = game.resolve("gtnh-migration-backups/20250102-030405");
             put(legacy, "options.txt", "old");
             put(game, "options.txt", "current");
@@ -872,8 +889,29 @@ public class VerifyMigration {
                 && backups.get(0).getParent().equals(game.resolve("clienttweaks/backups"))
                 && get(backups.get(0), "files/options.txt").equals("current"), "Mixed backups sorted by timestamp");
         } finally {
-            if (home == null) System.clearProperty("user.home"); else System.setProperty("user.home", home);
             deleteTree(tmp);
+        }
+    }
+
+    private static void testLegacyJournal() throws Exception {
+        Path game = Files.createTempDirectory("legacy-journal");
+        try {
+            // Format support is independent of scanning the historical directory.
+            Path moved = game.resolve("clienttweaks/backups/20250102-030406");
+            String hash = java.util.Base64.getEncoder().encodeToString(
+                java.security.MessageDigest.getInstance("SHA-256").digest("added".getBytes(StandardCharsets.UTF_8)));
+            String journal = hash + "\tscreenshots/new.png\n" + hash + "\tscreenshots/edited.png\n";
+            put(moved, "added.tsv", journal);
+            put(game, "screenshots/new.png", "added");
+            put(game, "screenshots/edited.png", "changed");
+            BackupTransaction.BackupInfo info = BackupTransaction.inspect(moved);
+            check(info.legacy && info.readable && info.addedCount == 2 && !info.interrupted,
+                "Recognize the old journal in the current backup directory");
+            BackupTransaction.restore(game, moved);
+            check(!Files.exists(game.resolve("screenshots/new.png")) && get(game, "screenshots/edited.png").equals("changed")
+                && get(moved, "added.tsv").equals(journal), "Journal undo preserves edited files and archive");
+        } finally {
+            deleteTree(game);
         }
     }
 
@@ -2646,7 +2684,7 @@ public class VerifyMigration {
                 for (MigrationItem item : items) item.choose(true);
                 backup = MigrationEngine.executeImport(src, items, game, "", null).backupDir;
             }
-            check(!BackupTransaction.isLegacy(backup) && Files.exists(backup.resolve("complete"))
+            check(backup.getFileName().toString().endsWith("-v1") && Files.exists(backup.resolve("complete"))
                 && get(backup, "manifest.json").contains("import") && get(game, settings).contains("3.5")
                 && get(game, "options.txt").contains("0.9"), "Versioned import backup");
             String meta = get(backup, "manifest.json");

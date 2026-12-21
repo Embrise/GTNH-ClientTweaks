@@ -15,7 +15,8 @@ def check_reviews(root, mod_version, channel, file, declaration, label):
         if not marker:
             raise SystemExit(f"{method[1]} needs // {label} X.Y.Z immediately above its declaration")
         if release >= tuple(map(int, marker[1].split("."))):
-            message = f"Review {method[1]} before {marker[1]}: retire it or document and reschedule it"
+            message = (f"Review {file}:{method[1]} before {marker[1]} (CONTRIBUTING.md 3.2): "
+                       "retire it or document and reschedule it")
             if channel == "stable":
                 raise SystemExit(message)
             print(message, file=sys.stderr)
@@ -70,3 +71,5 @@ def check_sources(root, mod_version, channel):
     check_lang_files(root)
     check_reviews(root, mod_version, channel, "config/ConfigStore.java", r"\bstatic\s+void\s+(migrate\w*)\s*\(", "CONFIG_REVIEW")
     check_reviews(root, mod_version, channel, "migration/ClientTweaksPaths.java", r"\bstatic\s+Path\s+(legacy\w*)\s*\(", "STORAGE_REVIEW")
+    check_reviews(root, mod_version, channel, "migration/transfer/BackupTransaction.java",
+                  r"\bstatic\s+boolean\s+(isLegacy\w*)\s*\(", "STORAGE_REVIEW")

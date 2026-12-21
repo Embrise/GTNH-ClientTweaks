@@ -325,6 +325,8 @@ public final class BackupTransaction implements AutoCloseable {
         return result;
     }
 
+    // A 0.2.x backup can survive in either root. Review its reader separately from directory discovery.
+    // STORAGE_REVIEW 0.5.0
     public static boolean isLegacy(Path backup) {
         return !backup.getFileName().toString().endsWith("-v1");
     }
