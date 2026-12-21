@@ -1,5 +1,9 @@
 package gtnhclienttweaks.ui;
 
+import gtnhclienttweaks.migration.model.MigrationReport;
+import gtnhclienttweaks.migration.model.DiscoveredSource;
+import gtnhclienttweaks.migration.discovery.InstanceDiscovery;
+import static gtnhclienttweaks.ui.MigrationDetails.*;
 import gtnhclienttweaks.BuildVersion;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.*;
@@ -29,7 +33,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private MigrationHome home;
     private List<MigrationItem> items = Collections.emptyList();
     private final List<Row> rows = new ArrayList<>();
-    private final List<MigrationItem.DiscoveredSource> sources = new ArrayList<>();
+    private final List<DiscoveredSource> sources = new ArrayList<>();
     private boolean discoveryLimited, diskSearch;
     private InstanceDiscovery.LiveScan activeDiskScan;
     private boolean screenClosed;
@@ -45,8 +49,8 @@ public final class MigrationScreen extends SingleClickScreen {
     private int diskSourceOffset;
     private List<Path> backups = Collections.emptyList();
     private Map<Path, MigrationBackup.BackupInfo> backupInfos = Collections.emptyMap();
-    private final Set<String> expanded = new HashSet<>();
-    private static final Category[] ONLINE = {Category.SERVERS_DAT, Category.JM_MP, Category.VP_CLIENT};
+    private final MigrationSelection selectionTree = new MigrationSelection();
+
     private Row hovered, inspectedRow;
     private long hoverStart;
     private MigrationItem detail;
@@ -54,7 +58,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private int[] pageCardHeights = new int[0];
     private UiChrome.DetailCard importReviewCard;
     private boolean overDetail, draggingDetail;
-    private boolean dragging, sourceClosed, packOrderManualOff, useSidePanel, compactLayout, importHadWarnings;
+    private boolean dragging, sourceClosed, useSidePanel, compactLayout, importHadWarnings;
     private static final int CARD_HEIGHT = 38;
     private static final int EXPORT_CARD_HEIGHT = 72;
     private static final int PICK_WIDTH = 72;
@@ -306,7 +310,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 if (task == Task.ZIP && !sources.isEmpty()) {
                     boolean anyNote = false;
                     if (!useSidePanel) {
-                        for (MigrationItem.DiscoveredSource s : sources) {
+                        for (DiscoveredSource s : sources) {
                             if (!s.note.isEmpty()) {
                                 anyNote = true;
                                 break;
@@ -314,7 +318,7 @@ public final class MigrationScreen extends SingleClickScreen {
                         }
                     }
                     rowH = (!useSidePanel && anyNote) ? 46 : 36;
-                    for (MigrationItem.DiscoveredSource s : sources) {
+                    for (DiscoveredSource s : sources) {
                         boolean newerMod = SourceInfo.isNewerModVersion(s.modVersion, BuildVersion.VALUE);
                         String sizeText = s.fileSize > 0L ? size(s.fileSize) : "";
                         Path parent = s.path.getParent();
@@ -344,7 +348,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 } else {
                     boolean anyTwoLine = false;
                     int pathW = Math.max(80, innerW - 20);
-                    for (MigrationItem.DiscoveredSource s : sources) {
+                    for (DiscoveredSource s : sources) {
                         String instLabel = SourceInfo.formatPackOrigin(s.modpackVersion, s.displayName);
                         if (instLabel.isEmpty()) instLabel = s.displayName;
                         List<String> wrapped = UiChrome.wrapPath(field_146289_q, s.subtitle, pathW);
@@ -440,7 +444,9 @@ public final class MigrationScreen extends SingleClickScreen {
                 }
                 listY += 24;
                 modRows.select(rows, exporting(), this::refresh);
-                selectionRows();
+                selectionTree.render(items, rows, exporting(), this::refresh,
+                    index -> offset = Math.max(offset, index + 2 - capacity),
+                    it -> { detail = it; savedOffset = offset; go(Page.WARNING); });
                 next = L10n.tr("gtnhclienttweaks.migration.btn.next");
                 break;
 
@@ -598,7 +604,7 @@ public final class MigrationScreen extends SingleClickScreen {
                     if (records.isEmpty()) continue;
                     int number = count(records);
                     info(L10n.tr("gtnhclienttweaks.migration.review.groupCount", cat.tag(), number, records.size()),
-                        number == 0 ? L10n.tr("gtnhclienttweaks.migration.review.skipped") : onlinePolicy(cat));
+                        number == 0 ? L10n.tr("gtnhclienttweaks.migration.review.skipped") : onlinePolicy(cat, exporting()));
                 }
                 for (Category cat : Category.values()) if (cat.extra()) {
                     List<MigrationItem> list = records(items, cat);
@@ -770,215 +776,9 @@ public final class MigrationScreen extends SingleClickScreen {
         }
     }
 
-    private static String stamp(Path path) {
-        return path.getFileName().toString().replaceFirst(
-            "(....)(..)(..)-(..)(..)(..).*", "$1-$2-$3  $4:$5:$6");
-    }
-
-    private static String formatRecentDate(long millis) {
-        if (millis <= 0L) return "";
-        Calendar now = Calendar.getInstance();
-        Calendar target = Calendar.getInstance();
-        target.setTimeInMillis(millis);
-        String pattern = now.get(Calendar.YEAR) == target.get(Calendar.YEAR) ? "MM-dd" : "yyyy-MM-dd";
-        return new SimpleDateFormat(pattern, Locale.ROOT).format(new Date(millis));
-    }
-
-    private static String formatFullDate(long millis) {
-        return new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(new Date(millis));
-    }
-
-    private static String formatSourceTime(MigrationItem.DiscoveredSource s) {
-        if (s.exportedAt != null && !s.exportedAt.isEmpty()) {
-            return s.exportedAt.length() >= 16 ? s.exportedAt.substring(0, 16) : s.exportedAt;
-        }
-        return s.lastModified > 0L ? formatFullDate(s.lastModified) : "";
-    }
-
-    private UiChrome.DetailCard sourceDetail(MigrationItem.DiscoveredSource s, boolean newerMod,
-            String originLabel, String directory) {
-        UiChrome.DetailCard card = new UiChrome.DetailCard(s.displayName, UiChrome.TEXT_PRIMARY);
-        if (newerMod) {
-            card.accentBorder = 0xffb8862b;
-            card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.newerMod"),
-                L10n.tr("gtnhclienttweaks.migration.source.newerModWarn", BuildVersion.VALUE),
-                UiChrome.ACCENT_GOLD, false, 0);
-        }
-        card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.origin"),
-            originLabel, 0x7ec8e3, false, card.entries.isEmpty() ? 0 : 2);
-        String time = formatSourceTime(s);
-        if (!time.isEmpty()) {
-            card.addSpaced(L10n.tr(s.exportedAt == null || s.exportedAt.isEmpty()
-                ? "gtnhclienttweaks.migration.detail.label.packModified"
-                : "gtnhclienttweaks.migration.detail.label.packExported"), time, UiChrome.TEXT_SUB, false, 2);
-        }
-        String contents = formatCategoryCounts(s.personalCount, s.multiplayerCount, s.worldCount, s.extraCount, s.fileCount);
-        if (!contents.isEmpty()) {
-            card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.contents"),
-                contents, UiChrome.TEXT_SUB, false, 2);
-        }
-        if (!s.worldNames.isEmpty()) {
-            String sep = L10n.tr("gtnhclienttweaks.migration.listSep");
-            int limit = Math.min(5, s.worldNames.size());
-            String worldText = String.join(sep, s.worldNames.subList(0, limit));
-            if (s.worldNames.size() > limit) worldText += sep + "...";
-            card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.worlds"),
-                worldText, UiChrome.TEXT_SUB, false, 2);
-        }
-        if (!s.note.isEmpty()) {
-            card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.note"),
-                s.note, 0xe6c87a, false, 2);
-        }
-        if (!s.modVersion.isEmpty()) {
-            card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.modTool"),
-                "GTNH-ClientTweaks v" + s.modVersion, UiChrome.TEXT_SUB, false, 2);
-        }
-        card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.dir"), directory, 0xa8a8a8, true, 2);
-        return card;
-    }
-
-    private UiChrome.DetailCard instanceDetail(MigrationItem.DiscoveredSource s) {
-        String instLabel = SourceInfo.formatPackOrigin(s.modpackVersion, s.displayName);
-        if (instLabel.isEmpty()) instLabel = s.displayName;
-        UiChrome.DetailCard card = new UiChrome.DetailCard(instLabel, UiChrome.TEXT_PRIMARY);
-        card.addPath(L10n.tr("gtnhclienttweaks.migration.detail.label.clientDir"), s.path.toString(), 0xa8a8a8);
-        if (s.lastModified > 0L) {
-            card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.lastModified"),
-                formatFullDate(s.lastModified), 0x7ec8e3);
-        }
-        return card;
-    }
-
     private MigrationBackup.BackupInfo backupInfo(Path p) {
         MigrationBackup.BackupInfo cached = backupInfos.get(p);
         return cached != null ? cached : MigrationBackup.inspect(p);
-    }
-
-    private static String backupOpLabel(MigrationBackup.BackupInfo info) {
-        if (info.legacy) return L10n.tr("gtnhclienttweaks.migration.backup.opLegacy");
-        if ("import".equals(info.operation)) return L10n.tr("gtnhclienttweaks.migration.backup.opImport");
-        if ("restore".equals(info.operation)) return L10n.tr("gtnhclienttweaks.migration.backup.opRestore");
-        return L10n.tr("gtnhclienttweaks.migration.backup.opAuto");
-    }
-
-    private static String backupCardDesc(MigrationBackup.BackupInfo info) {
-        String scopeStr = String.join(L10n.tr("gtnhclienttweaks.migration.listSep"), info.scopeTags);
-        if (!info.sourceLabel.isEmpty() && !scopeStr.isEmpty()) {
-            return L10n.tr("gtnhclienttweaks.migration.backup.cardFromScope", info.sourceLabel, scopeStr);
-        }
-        if (!scopeStr.isEmpty()) {
-            return L10n.tr("gtnhclienttweaks.migration.backup.cardScopeFiles", scopeStr, info.totalFiles());
-        }
-        if (info.totalFiles() > 0) {
-            return L10n.tr("gtnhclienttweaks.migration.backup.cardCounts", info.overwrittenCount, info.addedCount);
-        }
-        return L10n.tr(info.legacy
-            ? "gtnhclienttweaks.migration.backup.cardLegacy"
-            : "gtnhclienttweaks.migration.backup.cardFallback");
-    }
-
-    private UiChrome.DetailCard backupDetail(Path p, MigrationBackup.BackupInfo info) {
-        UiChrome.DetailCard card = new UiChrome.DetailCard(stamp(p) + " | " + backupOpLabel(info),
-            info.interrupted ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY);
-        if (info.interrupted) {
-            card.accentBorder = 0xffb8862b;
-            card.addText(L10n.tr("gtnhclienttweaks.migration.backup.interruptedDetail"), UiChrome.ACCENT_GOLD);
-        }
-        if (!info.sourceLabel.isEmpty()) {
-            card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.backupSource"), info.sourceLabel, 0x7ec8e3);
-        }
-        String scopeStr = String.join(L10n.tr("gtnhclienttweaks.migration.listSep"), info.scopeTags);
-        if (!scopeStr.isEmpty()) {
-            card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.backupScope"), scopeStr, UiChrome.TEXT_SUB);
-        }
-        if (info.totalFiles() > 0) {
-            String filesVal = L10n.tr("gtnhclienttweaks.migration.backup.filesDetail",
-                info.overwrittenCount, info.addedCount);
-            if (info.backupBytes > 0L) filesVal += " (" + size(info.backupBytes) + ")";
-            card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.backupFiles"), filesVal, UiChrome.TEXT_SUB);
-        }
-        if (!info.modVersion.isEmpty()) {
-            card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.backupTool"),
-                "GTNH-ClientTweaks v" + info.modVersion, 0xa8a8a8);
-        }
-        for (String note : info.treeNotes) card.addText(note, UiChrome.TEXT_SUB);
-        card.addPath(L10n.tr("gtnhclienttweaks.migration.detail.label.dir"), p.toString(), 0x8c8c8c);
-        return card;
-    }
-
-    private static String buildExportSummary(List<MigrationItem> items) {
-        int personal = 0, multiplayer = 0, worlds = 0, extras = 0;
-        for (MigrationItem it : items) {
-            if (!it.selected) continue;
-            if (it.category == Category.WORLD) worlds++;
-            else if (it.category.personal() || it.category == Category.NEI_GLOBAL) personal++;
-            else if (online(it.category) || it.category == Category.TC_NODES) multiplayer++;
-            else extras++;
-        }
-        return formatCategoryCounts(personal, multiplayer, worlds, extras, 0);
-    }
-
-    private static String formatCategoryCounts(int personal, int multiplayer, int worlds, int extras, int fileCount) {
-        int total = personal + multiplayer + worlds + extras;
-        if (total == 0) {
-            return fileCount > 0 ? L10n.tr("gtnhclienttweaks.migration.detail.fileCount", fileCount) : "";
-        }
-        List<String> parts = new ArrayList<>();
-        if (personal > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.done.summaryPersonal", personal));
-        if (multiplayer > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.done.summaryMp", multiplayer));
-        if (worlds > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.done.summaryWorlds", worlds));
-        if (extras > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.done.summaryExtras", extras));
-        String joinedParts = String.join(L10n.tr("gtnhclienttweaks.migration.listSep"), parts);
-        if (fileCount > 0) {
-            return L10n.tr("gtnhclienttweaks.migration.detail.contentsWithFiles", total, fileCount)
-                + "\n" + joinedParts;
-        }
-        return L10n.tr("gtnhclienttweaks.migration.done.summaryItems", total, joinedParts);
-    }
-
-    private static long selectedBytes(List<MigrationItem> list, boolean onlySelected) {
-        long bytes = 0L;
-        boolean options = false, servers = false;
-        for (MigrationItem it : list) {
-            if (onlySelected && !it.selected) continue;
-            if (it.category == Category.GAME || it.category == Category.KEYS || it.category == Category.PACK_ORDER) {
-                if (options) continue;
-                options = true;
-            }
-            if (it.category == Category.SERVERS_DAT) {
-                if (servers) continue;
-                servers = true;
-            }
-            bytes += it.bytes;
-        }
-        return bytes;
-    }
-
-    private static boolean online(Category cat) {
-        return cat == Category.SERVERS_DAT || cat == Category.JM_MP || cat == Category.VP_CLIENT;
-    }
-
-    private static List<MigrationItem> records(List<MigrationItem> list, Category cat) {
-        List<MigrationItem> matches = new ArrayList<>();
-        for (MigrationItem it : list) if (it.category == cat) matches.add(it);
-        return matches;
-    }
-
-    private String onlinePolicy(Category cat) {
-        if (cat == Category.SERVERS_DAT) return L10n.tr(exporting()
-            ? "gtnhclienttweaks.migration.policy.serversExport"
-            : "gtnhclienttweaks.migration.policy.serversImport");
-        if (cat == Category.JM_MP) return L10n.tr(exporting()
-            ? "gtnhclienttweaks.migration.policy.jmExport"
-            : "gtnhclienttweaks.migration.policy.jmImport");
-        return L10n.tr(exporting()
-            ? "gtnhclienttweaks.migration.policy.vpExport"
-            : "gtnhclienttweaks.migration.policy.vpImport");
-    }
-
-    private MigrationItem packOrderItem() {
-        for (MigrationItem it : items) if (it.category == Category.PACK_ORDER) return it;
-        return null;
     }
 
     private String policy(MigrationItem it) {
@@ -989,29 +789,6 @@ public final class MigrationScreen extends SingleClickScreen {
         return L10n.tr("gtnhclienttweaks.migration.policy.default");
     }
 
-    private static String name(MigrationItem it) {
-        if (it.category == Category.SERVERS_DAT) return it.serverLabel;
-        if (it.category == Category.NEI_GLOBAL) {
-            return L10n.tr(it.sourceKey.endsWith("bookmarks.ini")
-                ? "gtnhclienttweaks.migration.nei.bookmarks"
-                : "gtnhclienttweaks.migration.nei.favorites");
-        }
-        if (it.category.personal() || it.category == Category.PACK_ORDER) return it.category.tag();
-        return it.sourceKey;
-    }
-
-    private static String companionName(MigrationItem.Companion part) {
-        switch (part) {
-            case MAP: return L10n.tr("gtnhclienttweaks.migration.world.map");
-            case NODES: return L10n.tr("gtnhclienttweaks.migration.world.nodes");
-            default: return L10n.tr("gtnhclienttweaks.migration.world.vp");
-        }
-    }
-
-    private static String worldName(MigrationItem it) {
-        return it.detailSummary.equals(it.sourceKey) ? it.sourceKey : it.detailSummary + " (" + it.sourceKey + ")";
-    }
-
     private boolean blocked() {
         return needsClosedSource() && !sourceClosed ||
             !exporting() && modRows.needsConfirmation() && count(records(items, Category.WORLD)) > 0;
@@ -1019,342 +796,6 @@ public final class MigrationScreen extends SingleClickScreen {
 
     private boolean needsClosedSource() {
         return task == Task.INSTANCE && count(records(items, Category.WORLD)) > 0;
-    }
-
-    private void worlds() {
-        List<MigrationItem> worlds = records(items, Category.WORLD);
-        String title = L10n.tr("gtnhclienttweaks.migration.group.singleplayer");
-        if (worlds.isEmpty()) {
-            info(title, L10n.tr("gtnhclienttweaks.migration.world.empty"));
-            return;
-        }
-        if (!branch("worlds", title, L10n.tr("gtnhclienttweaks.migration.group.singleplayerDesc"),
-                worlds, 0, false)) return;
-        for (MigrationItem it : worlds) {
-            String desc = size(it.bytes);
-            if (it.lastModified > 0) desc += " | " + formatFullDate(it.lastModified);
-            String label = (it.selected ? "[✓] " : "[  ] ") + worldName(it);
-            Row row = new Row(label, desc, it.selected ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY,
-                () -> { it.choose(!it.selected); refresh(); }, "", null);
-            row.depth = 1;
-            row.inspectKey = "world:" + it.sourceKey;
-            UiChrome.DetailCard worldCard = new UiChrome.DetailCard(worldName(it),
-                it.selected ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY)
-                .add(L10n.tr("gtnhclienttweaks.migration.detail.label.status"),
-                    L10n.tr(it.selected ? "gtnhclienttweaks.migration.detail.selected"
-                        : "gtnhclienttweaks.migration.detail.unselected"),
-                    it.selected ? UiChrome.ACCENT_GREEN : 0x999999);
-            String worldFileInfo = size(it.bytes);
-            if (it.files.size() > 1) {
-                worldFileInfo += " | " + L10n.tr("gtnhclienttweaks.migration.detail.fileCount", it.files.size());
-            }
-            if (it.lastModified > 0) {
-                worldFileInfo += " | " + formatFullDate(it.lastModified);
-            }
-            worldCard.add(L10n.tr("gtnhclienttweaks.migration.detail.label.fileInfo"), worldFileInfo, 0x7ec8e3);
-            List<String> compLines = new ArrayList<>();
-            for (MigrationItem.Companion part : MigrationItem.Companion.values()) {
-                if (!it.available(part)) continue;
-                compLines.add((it.includes(part) ? "[✓] " : "[  ] ") + companionName(part));
-            }
-            if (!compLines.isEmpty()) {
-                worldCard.add(L10n.tr("gtnhclienttweaks.migration.detail.label.companions"),
-                    String.join("\n", compLines), UiChrome.TEXT_SUB);
-            }
-            worldCard.add(L10n.tr("gtnhclienttweaks.migration.detail.label.action"),
-                L10n.tr(exporting() ? "gtnhclienttweaks.migration.detail.worldExportAction"
-                    : "gtnhclienttweaks.migration.world.copyHint"), UiChrome.TEXT_SUB);
-            worldCard.addPath(L10n.tr("gtnhclienttweaks.migration.detail.label.relPath"), it.sourceRelDir, 0x8c8c8c);
-            row.detailCard = worldCard;
-            rows.add(row);
-            if (!it.selected) continue;
-            for (MigrationItem.Companion part : MigrationItem.Companion.values()) {
-                if (!it.available(part)) continue;
-                boolean on = it.includes(part);
-                String partDesc = L10n.tr(part == MigrationItem.Companion.NODES ? "gtnhclienttweaks.migration.world.checkNodes"
-                    : part == MigrationItem.Companion.PROSPECTING ? "gtnhclienttweaks.migration.world.accounts"
-                    : "gtnhclienttweaks.migration.world.linked");
-                Row child = new Row((on ? "[✓] " : "[  ] ") + companionName(part),
-                    partDesc,
-                    on ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY,
-                    () -> { it.include(part, !on); refresh(); }, "", null);
-                child.depth = 2;
-                child.inspectKey = "comp:" + it.sourceKey + ":" + part.name();
-                child.detailCard = new UiChrome.DetailCard(companionName(part),
-                    on ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY)
-                    .add(L10n.tr("gtnhclienttweaks.migration.detail.label.status"),
-                        L10n.tr(on ? "gtnhclienttweaks.migration.detail.selected"
-                            : "gtnhclienttweaks.migration.detail.unselected"),
-                        on ? UiChrome.ACCENT_GREEN : 0x999999)
-                    .add(L10n.tr("gtnhclienttweaks.migration.detail.label.parentWorld"), worldName(it), 0x7ec8e3)
-                    .add(L10n.tr("gtnhclienttweaks.migration.detail.label.summary"), partDesc, UiChrome.TEXT_SUB);
-                rows.add(child);
-            }
-        }
-    }
-
-    private void selectionRows() {
-        List<MigrationItem> personal = new ArrayList<>(), multiplayer = new ArrayList<>();
-        List<MigrationItem> extras = new ArrayList<>(), warnings = new ArrayList<>();
-        for (MigrationItem it : items) {
-            if (it.category == Category.WORLD) continue;
-            if (it.risk() != null) {
-                warnings.add(it);
-            } else if (it.category.personal() || it.category == Category.NEI_GLOBAL) {
-                personal.add(it);
-            } else if (online(it.category)) {
-                multiplayer.add(it);
-            } else {
-                extras.add(it);
-            }
-        }
-
-        if (branch("personal", L10n.tr("gtnhclienttweaks.migration.group.personal"),
-                L10n.tr("gtnhclienttweaks.migration.group.personalDesc"), personal, 0, false)) leaves(personal, 1);
-        if (branch("multiplayer", L10n.tr("gtnhclienttweaks.migration.group.multiplayer"),
-                L10n.tr("gtnhclienttweaks.migration.group.multiplayerDesc"), multiplayer, 0, false)) {
-            for (Category cat : ONLINE) {
-                List<MigrationItem> list = records(multiplayer, cat);
-                if (branch("online:" + cat.name(), cat.tag(), onlinePolicy(cat), list, 1, false)) leaves(list, 2);
-            }
-        }
-        worlds();
-        if (branch("extras", L10n.tr("gtnhclienttweaks.migration.group.extras"),
-                L10n.tr("gtnhclienttweaks.migration.group.extrasDesc"), extras, 0, false)) {
-            for (Category cat : Category.values()) if (cat.extra()) {
-                List<MigrationItem> list = new ArrayList<>();
-                if (cat == Category.PACKS) list.addAll(records(extras, Category.PACK_ORDER));
-                list.addAll(records(extras, cat));
-                MigrationItem order = cat == Category.PACKS ? packOrderItem() : null;
-                String folderDesc = order != null
-                    ? L10n.tr("gtnhclienttweaks.migration.group.packsDesc", order.activePacks.size())
-                    : L10n.tr("gtnhclienttweaks.migration.group.extrasFolder");
-                if (branch("extra:" + cat.name(), cat.tag(), folderDesc, list, 1, false)) leaves(list, 2);
-            }
-        }
-        if (branch("warnings", L10n.tr("gtnhclienttweaks.migration.group.warnings"),
-                L10n.tr("gtnhclienttweaks.migration.group.warningsDesc"), warnings, 0, true)) leaves(warnings, 1);
-        if (items.isEmpty()) info(L10n.tr("gtnhclienttweaks.migration.emptyList"),
-            L10n.tr("gtnhclienttweaks.migration.emptyListDesc"));
-    }
-
-    private boolean branch(String key, String label, String desc, List<MigrationItem> list, int depth, boolean risky) {
-        if (list.isEmpty()) return false;
-        int n = count(list);
-        boolean open = expanded.contains(key);
-        int index = rows.size();
-        Runnable expand = () -> {
-            if (open) expanded.remove(key);
-            else {
-                expanded.add(key);
-                // Reveal the first child even when expanding the last visible row.
-                offset = Math.max(offset, index + 2 - capacity);
-            }
-            refresh();
-        };
-        Runnable toggle = () -> {
-            if ("extras".equals(key) || "extra:PACKS".equals(key)) packOrderManualOff = false;
-            for (MigrationItem it : list) it.choose(n < list.size());
-            refresh();
-        };
-        String prefix = n == 0 ? "[  ] " : n == list.size() ? "[✓] " : "[-] ";
-        int color = risky ? UiChrome.ACCENT_GOLD : n > 0 ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY;
-        Row row = new Row((risky ? "" : prefix) + label + " (" + n + "/" + list.size() + ")",
-            desc, color, risky ? expand : toggle,
-            open ? "\u25bc" : "\u25c0", expand);
-        row.depth = depth;
-        row.inspectKey = "branch:" + key;
-        UiChrome.DetailCard branchCard = new UiChrome.DetailCard(label,
-            risky ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY);
-        if (risky) branchCard.accentBorder = 0xffb8862b;
-        branchCard.add(L10n.tr("gtnhclienttweaks.migration.detail.label.summary"), desc, UiChrome.TEXT_SUB);
-        long selBytes = selectedBytes(list, true);
-        long allBytes = selectedBytes(list, false);
-        String selText;
-        if (selBytes > 0L) {
-            selText = L10n.tr("gtnhclienttweaks.migration.detail.selectedWithSize", n, list.size(), size(selBytes));
-        } else if (allBytes > 0L) {
-            selText = n + "/" + list.size() + " ("
-                + L10n.tr("gtnhclienttweaks.migration.detail.groupTotalSize", size(allBytes)) + ")";
-        } else {
-            selText = n + "/" + list.size();
-        }
-        branchCard.add(L10n.tr("gtnhclienttweaks.migration.detail.label.selection"), selText,
-            risky ? UiChrome.ACCENT_GOLD : UiChrome.ACCENT_GREEN);
-        Map<Category, int[]> catCounts = new LinkedHashMap<>();
-        for (MigrationItem it : list) {
-            int[] pair = catCounts.computeIfAbsent(it.category, c -> new int[2]);
-            pair[1]++;
-            if (it.selected) pair[0]++;
-        }
-        if (catCounts.size() > 1) {
-            List<String> catLines = new ArrayList<>(catCounts.size());
-            for (Map.Entry<Category, int[]> entry : catCounts.entrySet()) {
-                int[] pair = entry.getValue();
-                catLines.add(entry.getKey().tag() + " (" + pair[0] + "/" + pair[1] + ")");
-            }
-            branchCard.add(L10n.tr("gtnhclienttweaks.migration.detail.label.items"),
-                String.join("\n", catLines), UiChrome.TEXT_SUB);
-        }
-        branchCard.addText(L10n.tr(risky
-            ? "gtnhclienttweaks.migration.detail.riskBranchHint"
-            : "gtnhclienttweaks.migration.detail.branchHint"), 0x999999);
-        row.detailCard = branchCard;
-        row.sideOnlyDetail = true;
-        rows.add(row);
-        return open;
-    }
-
-    private void leaves(List<MigrationItem> list, int depth) {
-        for (MigrationItem it : list) {
-            boolean risk = it.risk() != null;
-            String label = name(it);
-            if (risk && !it.category.personal() && it.category != Category.NEI_GLOBAL)
-                label = it.category.tag() + " | " + label;
-            String desc = risk ? it.risk() : !exporting() && it.importSummary != null ? it.importSummary : it.detailSummary;
-            if (it.category == Category.PACK_ORDER && !risk) {
-                desc = exporting() ? it.detailSummary : MigrationEngine.previewPackOrder(it, items);
-            }
-            boolean file = it.category.extra() || it.category == Category.JM_MP
-                || it.category == Category.VP_CLIENT || it.category == Category.TC_NODES;
-            if (it.category == Category.SERVERS_DAT) desc = it.sourceKey;
-            if (file && !risk) {
-                desc = size(it.bytes) + (it.lastModified > 0 ? " | " + formatRecentDate(it.lastModified) : "");
-                if (!it.category.extra()) desc += " | " + it.detailSummary;
-                if (it.category == Category.PACKS && it.packOrder > 0) {
-                    desc = L10n.tr("gtnhclienttweaks.migration.pack.active", it.packOrder) + " | " + desc;
-                }
-            }
-            int color = it.selected ? UiChrome.ACCENT_GREEN : risk ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY;
-            Row row = new Row((it.selected ? "[✓] " : "[  ] ") + label, desc, color, () -> {
-                if (!it.selected && risk) {
-                    detail = it;
-                    savedOffset = offset;
-                    go(Page.WARNING);
-                } else {
-                    it.choose(!it.selected);
-                    if (it.category == Category.PACK_ORDER) {
-                        packOrderManualOff = !it.selected;
-                    } else if (it.category == Category.PACKS && it.selected && it.packOrder > 0 && !packOrderManualOff) {
-                        MigrationItem order = packOrderItem();
-                        if (order != null) order.choose(true);
-                    }
-                    refresh();
-                }
-            }, "", null);
-            row.depth = depth;
-            row.inspectKey = "leaf:" + it.category.name() + ":" + it.sourceKey + ":" + it.sourceRelDir;
-            UiChrome.DetailCard card = new UiChrome.DetailCard(label, color);
-            if (risk) {
-                card.accentBorder = 0xffb8862b;
-                card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.risk"), it.risk(), UiChrome.ACCENT_GOLD);
-            }
-            String selection = L10n.tr(it.selected ? "gtnhclienttweaks.migration.detail.selected"
-                : "gtnhclienttweaks.migration.detail.unselected");
-            if (it.category.personal()) card.selection = selection;
-            else card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.status"), selection,
-                it.selected ? UiChrome.ACCENT_GREEN : 0x999999);
-            if (it.category == Category.SERVERS_DAT) {
-                card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.serverAddr"), it.sourceKey, 0x7ec8e3);
-                if (it.detailSummary != null && !it.detailSummary.isEmpty() && !it.detailSummary.equals(it.sourceKey)) {
-                    card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.summary"), it.detailSummary, UiChrome.TEXT_SUB);
-                }
-                card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.action"),
-                    onlinePolicy(Category.SERVERS_DAT), UiChrome.TEXT_SUB);
-            } else if (it.category == Category.PACK_ORDER) {
-                card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.action"), desc, UiChrome.TEXT_SUB);
-                if (!it.activePacks.isEmpty()) {
-                    StringBuilder orderList = new StringBuilder();
-                    int shown = 0;
-                    for (int i = it.activePacks.size() - 1; i >= 0; i--) {
-                        if (shown == 10) {
-                            orderList.append("\n...");
-                            break;
-                        }
-                        if (orderList.length() > 0) orderList.append('\n');
-                        orderList.append('#').append(it.activePacks.size() - i).append(' ').append(it.activePacks.get(i));
-                        shown++;
-                    }
-                    card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.packOrder"), orderList.toString(), 0xd0d0d0);
-                }
-            } else if (it.category.personal()) {
-                if (!exporting() && it.importSummary != null && !it.importSummary.isEmpty()) {
-                    card.addText(it.importSummary, UiChrome.TEXT_PRIMARY);
-                } else {
-                    String exportAct = (it.category == Category.GAME || it.category == Category.KEYS)
-                        ? "gtnhclienttweaks.migration.detail.exportFilterAction"
-                        : "gtnhclienttweaks.migration.detail.exportAction";
-                    card.addText(L10n.tr(exportAct), UiChrome.TEXT_SUB);
-                }
-                addPreferenceFiles(card, it, exporting());
-                if (it.detailSummary != null && !it.detailSummary.isEmpty())
-                    card.divide().addText(it.detailSummary, UiChrome.TEXT_SUB);
-                if (it.bytes > 0 || it.lastModified > 0)
-                    card.addText(size(it.bytes) + (it.lastModified > 0 ? "  |  " + formatFullDate(it.lastModified) : ""), 0x98a6af);
-            } else if (it.category == Category.JM_MP || it.category == Category.VP_CLIENT || it.category == Category.TC_NODES) {
-                if (it.detailSummary != null && !it.detailSummary.isEmpty()) {
-                    card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.summary"), it.detailSummary, UiChrome.TEXT_SUB);
-                }
-                if (it.category == Category.VP_CLIENT && it.playerUuid != null && !it.playerUuid.isEmpty()) {
-                    card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.playerUuid"), it.playerUuid, 0xa8a8a8);
-                }
-                String act = it.category == Category.TC_NODES
-                    ? L10n.tr(exporting() ? "gtnhclienttweaks.migration.detail.exportAction"
-                        : "gtnhclienttweaks.migration.policy.default")
-                    : onlinePolicy(it.category);
-                card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.action"), act, UiChrome.TEXT_SUB);
-            } else if (it.category == Category.NEI_GLOBAL) {
-                if (it.detailSummary != null && !it.detailSummary.isEmpty()) {
-                    card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.sourceEntries"), it.detailSummary, UiChrome.TEXT_SUB);
-                }
-                card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.action"),
-                    L10n.tr(exporting() ? "gtnhclienttweaks.migration.detail.exportAction"
-                        : "gtnhclienttweaks.migration.policy.neiGlobal"), UiChrome.TEXT_SUB);
-            } else {
-                if (it.category == Category.PACKS && it.packOrder > 0) {
-                    card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.packOrder"),
-                        L10n.tr("gtnhclienttweaks.migration.detail.packActiveOrder", it.packOrder), 0x7ec8e3);
-                }
-                if (it.detailSummary != null && !it.detailSummary.isEmpty()) {
-                    card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.summary"), it.detailSummary, UiChrome.TEXT_SUB);
-                }
-                card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.action"),
-                    L10n.tr(exporting() ? "gtnhclienttweaks.migration.review.extraExport"
-                        : "gtnhclienttweaks.migration.review.extraImport"), UiChrome.TEXT_SUB);
-            }
-            if (!it.category.personal() && it.category != Category.PACK_ORDER && (it.lastModified > 0 || it.bytes > 0 || it.files.size() > 1)) {
-                List<String> infoParts = new ArrayList<>();
-                if (it.bytes > 0 || it.lastModified > 0) infoParts.add(size(it.bytes));
-                if (it.files.size() > 1) {
-                    infoParts.add(L10n.tr("gtnhclienttweaks.migration.detail.fileCount", it.files.size()));
-                }
-                if (it.lastModified > 0) infoParts.add(formatFullDate(it.lastModified));
-                card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.fileInfo"),
-                    String.join(" | ", infoParts), 0x7ec8e3);
-            }
-            if (!it.category.personal()) {
-                card.addPath(L10n.tr("gtnhclienttweaks.migration.detail.label.relPath"), it.sourceRelDir, 0x8c8c8c);
-                if (it.files.size() > 1 && it.files.size() <= 4) {
-                    card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.files"),
-                        String.join("\n", it.files), 0x8c8c8c);
-                }
-            }
-            row.detailCard = card;
-            rows.add(row);
-        }
-    }
-
-    private static int count(List<MigrationItem> list) {
-        int n = 0;
-        for (MigrationItem it : list) if (it.selected) n++;
-        return n;
-    }
-
-    private static String size(long bytes) {
-        if (bytes >= 1073741824L) return String.format(Locale.ROOT, "%.2f GB", bytes / 1073741824.0);
-        if (bytes < 1024) return bytes + " B";
-        if (bytes < 1048576) return (bytes + 1023) / 1024 + " KB";
-        return String.format(Locale.ROOT, "%.1f MB", bytes / 1048576.0);
     }
 
     private void refresh() { go(page, offset); }
@@ -1437,7 +878,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private void stopBusy(boolean closing) {
         if (!busy || !busyCancellable) return;
         InstanceDiscovery.LiveScan live = activeDiskScan;
-        List<MigrationItem.DiscoveredSource> accepted = live == null ? null : live.sealAndSnapshot();
+        List<DiscoveredSource> accepted = live == null ? null : live.sealAndSnapshot();
         long checked = activeDiskDirectories == null ? 0L : activeDiskDirectories.get();
         activeJob.cancel();
         clearBusyState();
@@ -1561,7 +1002,7 @@ public final class MigrationScreen extends SingleClickScreen {
             : "gtnhclienttweaks.migration.worker.recheckingClients");
         worker(findTitle, findTitle, true, false, listener -> {
             InstanceDiscovery.Result instances = wantZips ? null : InstanceDiscovery.quick(game);
-            List<MigrationItem.DiscoveredSource> found = wantZips
+            List<DiscoveredSource> found = wantZips
                 ? MigrationEngine.discoverSources(game, false, true, listener) : instances.sources;
             return () -> {
                 sources.clear();
@@ -1588,7 +1029,7 @@ public final class MigrationScreen extends SingleClickScreen {
         String uuid = playerUuid();
         final String targetVersion = currentPackVersion;
         final Task scanTask = task;
-        final List<MigrationItem.DiscoveredSource> knownSources = new ArrayList<>(sources);
+        final List<DiscoveredSource> knownSources = new ArrayList<>(sources);
         String scanTitle;
         if (exporting()) {
             scanTitle = L10n.tr("gtnhclienttweaks.migration.worker.scanningCurrent");
@@ -1607,7 +1048,7 @@ public final class MigrationScreen extends SingleClickScreen {
             try (DataSource src = DataSource.open(actual)) {
                 String label = src.displayName();
                 if (scanTask == Task.INSTANCE) {
-                    for (MigrationItem.DiscoveredSource known : knownSources) {
+                    for (DiscoveredSource known : knownSources) {
                         if (known.path.equals(actual)) {
                             label = known.displayName;
                             break;
@@ -1632,8 +1073,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 }
                 final ModCheck resultCheck = check;
                 return () -> {
-                    expanded.clear();
-                    packOrderManualOff = false;
+                    selectionTree.reset();
                     modRows.reset(resultCheck);
                     items = list;
                     source = actual;
@@ -1722,7 +1162,7 @@ public final class MigrationScreen extends SingleClickScreen {
             ? "gtnhclienttweaks.migration.worker.exporting"
             : "gtnhclienttweaks.migration.worker.importing");
         worker(runTitle, runTitle, false, true, listener -> {
-            MigrationItem.Report report;
+            MigrationReport report;
             if (exporting()) {
                 report = MigrationEngine.executeExport(game, items, destination, instance, packVer, noteText,
                     destinationFromDialog, listener, shareMods);
@@ -1819,22 +1259,22 @@ public final class MigrationScreen extends SingleClickScreen {
                 }
                 break;
             case 20:
-                packOrderManualOff = false;
+                selectionTree.packOrderManualOff = false;
                 for (MigrationItem it : items) it.choose(it.recommended());
                 refresh();
                 break;
             case 21:
-                packOrderManualOff = false;
+                selectionTree.packOrderManualOff = false;
                 for (MigrationItem it : items) it.choose(it.category.personal() || it.category == Category.NEI_GLOBAL);
                 refresh();
                 break;
             case 22:
-                packOrderManualOff = false;
+                selectionTree.packOrderManualOff = false;
                 for (MigrationItem it : items) it.choose(false);
                 refresh();
                 break;
             case 23:
-                packOrderManualOff = false;
+                selectionTree.packOrderManualOff = false;
                 for (MigrationItem it : items) it.choose(true);
                 refresh();
                 break;
@@ -1845,37 +1285,6 @@ public final class MigrationScreen extends SingleClickScreen {
                 Path dir = page == Page.BACKUPS ? ClientTweaksPaths.backups(gameDir()) : resultDir;
                 if (!DesktopActions.openDirectory(dir)) error = dir.toString();
                 break;
-        }
-    }
-
-    static void addPreferenceFiles(UiChrome.DetailCard card, MigrationItem item, boolean exporting) {
-        List<String> paths = new ArrayList<>(item.files);
-        if (!exporting) paths.sort(java.util.Comparator.comparing(path -> {
-            MigrationItem.FilePreview p = item.filePreviews.get(path);
-            return p == null || p.changes.isEmpty();
-        }));
-        card.divide().addText(L10n.tr("gtnhclienttweaks.migration.diff.files", paths.size()), UiChrome.TEXT_PRIMARY);
-        String directory = "";
-        if (paths.size() > 1) {
-            String first = paths.get(0);
-            String prefix = first.substring(0, first.lastIndexOf('/') + 1);
-            if (!prefix.isEmpty() && paths.stream().allMatch(path -> path.startsWith(prefix))) {
-                directory = prefix;
-                card.addPath("", directory, 0x9caebc);
-            }
-        }
-        for (String path : paths) {
-            MigrationItem.FilePreview p = exporting ? null : item.filePreviews.get(path);
-            boolean changed = p != null && !p.changes.isEmpty();
-            String counts = "";
-            if (p != null) {
-                counts = changed ? L10n.tr("gtnhclienttweaks.migration.diff.changed", p.changes.size(), p.same)
-                    : L10n.tr("gtnhclienttweaks.migration.diff.same", p.same);
-                if (p.skipped > 0) counts += " | " + L10n.tr("gtnhclienttweaks.migration.diff.skipped", p.skipped);
-            }
-            card.addFileRow(path.substring(directory.length()), counts, changed, p != null && p.skipped > 0);
-            if (changed) p.changes.forEach((key, values) ->
-                card.addChange(PreferenceNames.resolve(key), key, values));
         }
     }
 
@@ -2516,7 +1925,7 @@ public final class MigrationScreen extends SingleClickScreen {
         String status = L10n.tr("gtnhclienttweaks.migration.worker.diskScan");
         confirmedThisRun.clear();
         List<Path> initialPaths = new ArrayList<>();
-        for (MigrationItem.DiscoveredSource item : sources) initialPaths.add(item.path.toAbsolutePath().normalize());
+        for (DiscoveredSource item : sources) initialPaths.add(item.path.toAbsolutePath().normalize());
         InstanceDiscovery.LiveScan live = new InstanceDiscovery.LiveScan(initialPaths);
         stoppedSaveFailed = null;
         activeDiskScan = live;
@@ -2595,14 +2004,14 @@ public final class MigrationScreen extends SingleClickScreen {
         return lines;
     }
 
-    private boolean appendDiskSources(List<MigrationItem.DiscoveredSource> accepted) {
+    private boolean appendDiskSources(List<DiscoveredSource> accepted) {
         if (accepted.isEmpty()) return false;
         Set<Path> listed = new HashSet<>();
-        for (MigrationItem.DiscoveredSource source : sources) {
+        for (DiscoveredSource source : sources) {
             listed.add(source.path.toAbsolutePath().normalize());
         }
         boolean changed = false;
-        for (MigrationItem.DiscoveredSource source : accepted) {
+        for (DiscoveredSource source : accepted) {
             Path path = source.path.toAbsolutePath().normalize();
             if (confirmedThisRun.add(path)) changed = true;
             if (listed.add(path)) {

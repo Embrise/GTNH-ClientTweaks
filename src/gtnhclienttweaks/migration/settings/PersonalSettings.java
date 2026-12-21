@@ -1,5 +1,7 @@
-package gtnhclienttweaks.migration;
+package gtnhclienttweaks.migration.settings;
 
+import gtnhclienttweaks.migration.DataSource;
+import gtnhclienttweaks.migration.MigrationItem;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.migration.MigrationItem.Category;
@@ -13,8 +15,8 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /** Native files, filtered on both sides. Never install an entire foreign config directory. */
-final class PersonalSettings {
-    static final String OPTIONS = "options.txt";
+public final class PersonalSettings {
+    public static final String OPTIONS = "options.txt";
     static final String RESOURCE_PACKS = "resourcePacks";
     static final String TWEAKS = "config/GTNH-ClientTweaks.properties";
     static final String NEI = "config/NEI/client.cfg";
@@ -35,7 +37,12 @@ final class PersonalSettings {
         "locationFormatVerbose|locationFormat|entityIconSetName|entityScale|entityBlur|zoomLevel|" +
         "managerEnabled|beaconEnabled|autoHideLabel|boldLabel|maxDistance|createDeathpoints|deleteDeathpointOnArrival");
 
-    static void scan(DataSource src, List<MigrationItem> items) {
+    public static boolean supports(String path) {
+        return OPTIONS.equals(path) || TWEAKS.equals(path) || NEI.equals(path)
+            || MAP_FILES.contains(path) || ModPreferences.supports(path);
+    }
+
+    public static void scan(DataSource src, List<MigrationItem> items) {
         add(src, items, Category.GAME, "gtnhclienttweaks.migration.personal.gameDesc", ModPreferences.GAME);
         add(src, items, Category.KEYS, "gtnhclienttweaks.migration.personal.keysDesc", ModPreferences.KEYS);
         add(src, items, Category.TWEAKS, "gtnhclienttweaks.migration.personal.tweaksDesc", Collections.singletonList(TWEAKS));
@@ -63,7 +70,7 @@ final class PersonalSettings {
         items.add(item);
     }
 
-    static String preview(DataSource src, MigrationItem item, Path game) {
+    public static String preview(DataSource src, MigrationItem item, Path game) {
         item.filePreviews.clear();
         int changed = 0, same = 0, skipped = 0;
         Set<Category> chosen = EnumSet.of(item.category);
@@ -109,7 +116,7 @@ final class PersonalSettings {
         return value;
     }
 
-    static boolean isValidPackName(String name) {
+    public static boolean isValidPackName(String name) {
         return name != null && !name.isEmpty() && !name.equals(".") && !name.equals("..")
             && name.indexOf('/') < 0 && name.indexOf('\\') < 0
             && name.indexOf('\0') < 0 && name.indexOf('\r') < 0 && name.indexOf('\n') < 0;
@@ -154,7 +161,7 @@ final class PersonalSettings {
         return Collections.emptyList();
     }
 
-    static List<String> readResourcePacks(DataSource src) {
+    public static List<String> readResourcePacks(DataSource src) {
         if (src == null || !src.exists(OPTIONS)) return Collections.emptyList();
         try {
             return readResourcePacks(src.readFile(OPTIONS));
@@ -163,7 +170,7 @@ final class PersonalSettings {
         }
     }
 
-    static List<String> readResourcePacks(Path gameDir) {
+    public static List<String> readResourcePacks(Path gameDir) {
         if (gameDir == null) return Collections.emptyList();
         Path file = gameDir.resolve(OPTIONS);
         if (!Files.isRegularFile(file)) return Collections.emptyList();
@@ -293,7 +300,7 @@ final class PersonalSettings {
         return String.join("\n", lines);
     }
 
-    static byte[] filter(String path, byte[] source, Set<Category> chosen, String version) {
+    public static byte[] filter(String path, byte[] source, Set<Category> chosen, String version) {
         Map<String,String> values = sourceValues(path, source, chosen, version);
         if (OPTIONS.equals(path) && values.containsKey(RESOURCE_PACKS)) {
             List<String> parsed = parseResourcePacks(values.get(RESOURCE_PACKS));
@@ -338,7 +345,7 @@ final class PersonalSettings {
         }
     }
 
-    static byte[] merge(String path, byte[] source, byte[] target, Set<Category> chosen,
+    public static byte[] merge(String path, byte[] source, byte[] target, Set<Category> chosen,
                         Set<String> availablePacks, List<String> warnings, String version) {
         Map<String,String> values = sourceValues(path, source, chosen, version);
         if (protectedConfig(path, target)) {

@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration;
 
+import gtnhclienttweaks.migration.discovery.InstanceDiscovery;
 import gtnhclienttweaks.common.ModVersion;
 import java.nio.file.Path;
 import java.util.Locale;

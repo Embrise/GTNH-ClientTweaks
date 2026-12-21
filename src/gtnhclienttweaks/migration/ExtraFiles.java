@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration;
 
+import gtnhclienttweaks.migration.settings.PersonalSettings;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.MigrationItem.Category;
 import java.io.IOException;

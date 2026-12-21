@@ -1,5 +1,6 @@
 package gtnhclienttweaks.ui;
 
+import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.migration.MigrationBackup;
 import gtnhclienttweaks.migration.MigrationEngine;
 import gtnhclienttweaks.migration.MigrationItem;
@@ -45,11 +46,16 @@ public final class VerifyMigrationScreen {
     }
 
     public static void checkPreferenceDetails(MigrationItem game) {
+        MigrationItem keys = MigrationItem.simple(MigrationItem.Category.KEYS, "options.txt", "keys");
+        keys.optionsBytes = game.optionsBytes;
+        keys.bytes = keys.optionsBytes + 20;
+        if (MigrationDetails.selectedBytes(java.util.Arrays.asList(game, keys), false) != game.bytes + 20)
+            throw new AssertionError("Only options.txt is shared across categories");
         MigrationScreen screen = new MigrationScreen(null);
         UiChrome.DetailCard card = new UiChrome.DetailCard("Settings", 0xffffff);
         card.selection = "Selected";
         card.addText(game.importSummary, 0xffffff);
-        MigrationScreen.addPreferenceFiles(card, game, false);
+        MigrationDetails.addPreferenceFiles(card, game, false);
         UiChrome.drawDetailPanel(screen.field_146289_q, card, 0, 0, 260, 140, "Details", "");
         String first = String.join("", screen.field_146289_q.drawn);
         if (!first.contains("Settings") || !first.contains("Selected") || !first.contains("lwjgl3ify.cfg") || !first.contains("→") || first.contains("HRTF")
@@ -996,20 +1002,20 @@ public final class VerifyMigrationScreen {
         field("busyImmediate").setBoolean(screen, true);
         screen.func_73866_w_();
         @SuppressWarnings("unchecked")
-        List<MigrationItem.DiscoveredSource> sourceList = (List<MigrationItem.DiscoveredSource>) field("sources").get(screen);
-        List<MigrationItem.DiscoveredSource> originalSources = new java.util.ArrayList<>(sourceList);
+        List<DiscoveredSource> sourceList = (List<DiscoveredSource>) field("sources").get(screen);
+        List<DiscoveredSource> originalSources = new java.util.ArrayList<>(sourceList);
         for (int i = 0; i < 18; i++) {
-            sourceList.add(new MigrationItem.DiscoveredSource(Paths.get("test-scroll-" + i).toAbsolutePath(),
+            sourceList.add(new DiscoveredSource(Paths.get("test-scroll-" + i).toAbsolutePath(),
                 false, "Scroll Fixture " + i, "/fixture/client-" + i));
         }
         screen.func_73866_w_();
         java.util.List<?> existing = new java.util.ArrayList<>(sourceList);
         int offset = field("offset").getInt(screen);
-        gtnhclienttweaks.migration.InstanceDiscovery.LiveScan live =
-            new gtnhclienttweaks.migration.InstanceDiscovery.LiveScan(java.util.Collections.emptyList());
-        MigrationItem.DiscoveredSource liveFirst = new MigrationItem.DiscoveredSource(
+        gtnhclienttweaks.migration.discovery.InstanceDiscovery.LiveScan live =
+            new gtnhclienttweaks.migration.discovery.InstanceDiscovery.LiveScan(java.util.Collections.emptyList());
+        DiscoveredSource liveFirst = new DiscoveredSource(
             Paths.get("test-live-first").toAbsolutePath(), false, "Live First", "Test fixture");
-        MigrationItem.DiscoveredSource livePending = new MigrationItem.DiscoveredSource(
+        DiscoveredSource livePending = new DiscoveredSource(
             Paths.get("test-live-pending").toAbsolutePath(), false, "Live Pending", "Test fixture");
         live.record(liveFirst);
         field("activeDiskScan").set(screen, live);
@@ -1122,9 +1128,9 @@ public final class VerifyMigrationScreen {
         java.lang.reflect.Field cancelled = jobType.getDeclaredField("cancelled");
         cancelled.setAccessible(true);
         Object closedJob = constructor.newInstance("", null, null);
-        gtnhclienttweaks.migration.InstanceDiscovery.LiveScan live =
-            new gtnhclienttweaks.migration.InstanceDiscovery.LiveScan(java.util.Collections.emptyList());
-        MigrationItem.DiscoveredSource pending = new MigrationItem.DiscoveredSource(
+        gtnhclienttweaks.migration.discovery.InstanceDiscovery.LiveScan live =
+            new gtnhclienttweaks.migration.discovery.InstanceDiscovery.LiveScan(java.util.Collections.emptyList());
+        DiscoveredSource pending = new DiscoveredSource(
             Paths.get("test-close-pending").toAbsolutePath(), false, "Close Pending", "Test fixture");
         live.record(pending);
         field("activeDiskScan").set(screen, live);
@@ -1145,7 +1151,7 @@ public final class VerifyMigrationScreen {
             java.nio.file.Files.deleteIfExists(blockedGame);
         }
         if (!cancelled.getBoolean(closedJob) || field("activeJob").get(screen) != null
-            || field("busy").getBoolean(screen) || live.record(new MigrationItem.DiscoveredSource(
+            || field("busy").getBoolean(screen) || live.record(new DiscoveredSource(
                 Paths.get("test-close-late").toAbsolutePath(), false, "Close Late", "Test fixture"))
             || !live.sealAndSnapshot().equals(java.util.Collections.singletonList(pending))
             || !oldButtons.equals(screen.field_146292_n) || !oldSources.equals(field("sources").get(screen))) {
@@ -1204,9 +1210,9 @@ public final class VerifyMigrationScreen {
         for (Object t : field("task").getType().getEnumConstants()) {
             if ("ZIP".equals(t.toString())) field("task").set(screen, t);
         }
-        List<MigrationItem.DiscoveredSource> sources = (List<MigrationItem.DiscoveredSource>) field("sources").get(screen);
+        List<DiscoveredSource> sources = (List<DiscoveredSource>) field("sources").get(screen);
         sources.clear();
-        sources.add(new MigrationItem.DiscoveredSource(
+        sources.add(new DiscoveredSource(
             Paths.get("/opt/ExampleLauncher/instances/GTNH290/.minecraft/clienttweaks/packages/custom.zip"),
             true,
             "custom.zip",
@@ -1225,7 +1231,7 @@ public final class VerifyMigrationScreen {
             14,
             java.util.Collections.singletonList("Test World")
         ));
-        sources.add(new MigrationItem.DiscoveredSource(
+        sources.add(new DiscoveredSource(
             Paths.get("/opt/legacy.zip"),
             true,
             "legacy.zip",
@@ -1331,7 +1337,7 @@ public final class VerifyMigrationScreen {
             if ("INSTANCE".equals(t.toString())) field("task").set(screen, t);
         }
         sources.clear();
-        sources.add(new MigrationItem.DiscoveredSource(
+        sources.add(new DiscoveredSource(
             Paths.get("/opt/instances/GTNH290/.minecraft"),
             false,
             "GTNH290",
@@ -1379,9 +1385,9 @@ public final class VerifyMigrationScreen {
         }
 
         if (expectSide) {
-            sources.add(new MigrationItem.DiscoveredSource(Paths.get("/opt/instances/GTNH292/.minecraft"),
+            sources.add(new DiscoveredSource(Paths.get("/opt/instances/GTNH292/.minecraft"),
                 false, "GTNH292", "/opt/instances/GTNH292"));
-            sources.add(new MigrationItem.DiscoveredSource(Paths.get("/opt/instances/GTNH291/.minecraft"),
+            sources.add(new DiscoveredSource(Paths.get("/opt/instances/GTNH291/.minecraft"),
                 false, "GTNH291", "/opt/instances/GTNH291"));
             screen.func_73866_w_();
             checkSourceBusy(screen, 2, true);

@@ -1,11 +1,13 @@
+import gtnhclienttweaks.migration.model.MigrationReport;
+import gtnhclienttweaks.migration.model.DiscoveredSource;
+import gtnhclienttweaks.migration.merge.*;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.pack.ModCheck;
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.config.ConfigStore;
-import gtnhclienttweaks.migration.DataMergers;
 import gtnhclienttweaks.migration.DataSource;
-import gtnhclienttweaks.migration.InstanceDiscovery;
+import gtnhclienttweaks.migration.discovery.InstanceDiscovery;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.MigrationBackup;
 import gtnhclienttweaks.migration.MigrationEngine;
@@ -206,7 +208,7 @@ public class VerifyMigration {
             try (DataSource ds = DataSource.open(source)) {
                 List<MigrationItem> items = MigrationEngine.scanSource(ds, target, "");
                 for (MigrationItem it : items) it.choose(true);
-                MigrationItem.Report report = MigrationEngine.executeImport(ds, items, target, "", null);
+                MigrationReport report = MigrationEngine.executeImport(ds, items, target, "", null);
                 Path copy = target.resolve("saves/A-import-1");
                 String id = NbtIo.readAuto(Files.readAllBytes(copy.resolve("data/visualprospecting.dat")))
                     .getCompound("data").getString("wId", "");
@@ -472,9 +474,9 @@ public class VerifyMigration {
             new byte[]{2, 1}, // RESCAN(trust 1), GENERATED(trust 3)
             "natural_gas", 8, 8, 300
         );
-        DataMergers.MergeResult m1 = DataMergers.mergeVpDim(srcV3, dstV3);
+        MergeResult m1 = Prospecting.mergeVpDim(srcV3, dstV3);
         check(m1.changed && m1.addedCount == 1 && m1.secondaryAddedCount == 1, "Expected 1 added vein and 1 fluid");
-        DataMergers.VpDimStats stats = DataMergers.inspectVpDim(m1.data);
+        Prospecting.VpDimStats stats = Prospecting.inspectVpDim(m1.data);
         check(stats.version == 3 && stats.oreVeins == 3 && stats.undergroundFluids == 2, "Unexpected merged VP stats");
 
         NbtIo.Compound mergedRoot = NbtIo.readAuto(m1.data);
@@ -495,19 +497,19 @@ public class VerifyMigration {
 
         // v2 + v3 merge
         byte[] srcV2 = buildVpV2(-1, new String[]{"ore.mix.sulfur"}, new int[]{-3}, new int[]{5}, new byte[]{1});
-        DataMergers.MergeResult passthrough = DataMergers.mergeVpDim(srcV2, null);
+        MergeResult passthrough = Prospecting.mergeVpDim(srcV2, null);
         check(Arrays.equals(srcV2, passthrough.data), "Missing dst should passthrough v2 bytes untouched");
 
         byte[] dstV3Nether = buildVpV3(-1, new String[]{"ore.mix.netherquartz"}, new int[]{4}, new int[]{4}, new byte[]{0}, new byte[]{1}, null, 0, 0, 0);
-        DataMergers.MergeResult m2 = DataMergers.mergeVpDim(srcV2, dstV3Nether);
+        MergeResult m2 = Prospecting.mergeVpDim(srcV2, dstV3Nether);
         check(m2.changed && m2.addedCount == 1, "Expected v2 -> v3 merge");
-        check(DataMergers.inspectVpDim(m2.data).oreVeins == 2, "Expected 2 veins after v2+v3 merge");
+        check(Prospecting.inspectVpDim(m2.data).oreVeins == 2, "Expected 2 veins after v2+v3 merge");
 
         // Unknown v4 safety
         NbtIo.Compound v4 = new NbtIo.Compound();
         v4.putInt("version", 4);
         byte[] v4Bytes = NbtIo.writeCompressed(v4);
-        DataMergers.MergeResult skipV4 = DataMergers.mergeVpDim(v4Bytes, dstV3Nether);
+        MergeResult skipV4 = Prospecting.mergeVpDim(v4Bytes, dstV3Nether);
         check(!skipV4.changed && skipV4.warning != null && Arrays.equals(dstV3Nether, skipV4.data), "v4 must be skipped safely");
     }
 
@@ -525,31 +527,31 @@ public class VerifyMigration {
     }
 
     private static void testJmHelpers() throws IOException {
-        String id = DataMergers.extractJmWorldId("Example~Old~_22222222~2222~4222~8222~222222222222");
+        String id = JourneyMap.extractJmWorldId("Example~Old~_22222222~2222~4222~8222~222222222222");
         check("22222222~2222~4222~8222~222222222222".equals(id), "WorldId extraction failed: " + id);
-        check(DataMergers.extractJmWorldId("LOCAL") == null, "Expected null worldId for LOCAL");
+        check(JourneyMap.extractJmWorldId("LOCAL") == null, "Expected null worldId for LOCAL");
 
         byte[] wp1 = "{\"name\":\"铁\",\"x\":10,\"y\":30,\"z\":-20,\"dimensions\":[0]}".getBytes(StandardCharsets.UTF_8);
         byte[] wp2 = "{\"name\":\"铁\",\"x\":10,\"y\":30,\"z\":-20,\"dimensions\":[0]}".getBytes(StandardCharsets.UTF_8);
-        check(DataMergers.waypointDedupKey(wp1, "a.json").equals(DataMergers.waypointDedupKey(wp2, "b.json")), "Waypoint dedup key mismatch");
+        check(JourneyMap.waypointDedupKey(wp1, "a.json").equals(JourneyMap.waypointDedupKey(wp2, "b.json")), "Waypoint dedup key mismatch");
 
         byte[] srcPng = makePng(0xFFFF0000, 0xFF00FF00);
         byte[] dstPng = makePng(0xFF0000FF, 0x00000000);
-        byte[] mergedPng = DataMergers.mergeJmTilePng(srcPng, dstPng);
+        byte[] mergedPng = JourneyMap.mergeJmTilePng(srcPng, dstPng);
         check(mergedPng != null, "Expected merged PNG bytes");
         BufferedImage out = ImageIO.read(new ByteArrayInputStream(mergedPng));
         check(out.getRGB(0, 0) == 0xFF0000FF, "Existing non-transparent dst pixel must be preserved");
         check(out.getRGB(2, 0) == 0xFF00FF00, "Transparent dst pixel must be filled from src");
-        check(DataMergers.mergeJmTilePng(srcPng, mergedPng) == null, "No-op tile merge should return null");
+        check(JourneyMap.mergeJmTilePng(srcPng, mergedPng) == null, "No-op tile merge should return null");
     }
 
     private static void testTcNodesMerger() {
         byte[] empty = "[]".getBytes(StandardCharsets.UTF_8);
-        check(DataMergers.countTcNodes(empty) == 0, "Empty TC node list count must be 0");
+        check(ThaumcraftNodes.countTcNodes(empty) == 0, "Empty TC node list count must be 0");
         byte[] src = "[{\"x\":1,\"y\":64,\"z\":2,\"dimID\":0,\"type\":\"NORMAL\",\"compound\":{\"ignis\":10}},{\"x\":9,\"y\":70,\"z\":8,\"dimID\":-1,\"type\":\"HUNGRY\"}]".getBytes(StandardCharsets.UTF_8);
         byte[] dst = "[{\"x\":1,\"y\":64,\"z\":2,\"dimID\":0,\"type\":\"PURE\"}]".getBytes(StandardCharsets.UTF_8);
-        DataMergers.MergeResult res = DataMergers.mergeTcNodes(src, dst);
-        check(res.changed && res.addedCount == 1 && DataMergers.countTcNodes(res.data) == 2, "Expected 2 nodes after dedup merge");
+        MergeResult res = ThaumcraftNodes.mergeTcNodes(src, dst);
+        check(res.changed && res.addedCount == 1 && ThaumcraftNodes.countTcNodes(res.data) == 2, "Expected 2 nodes after dedup merge");
         String outText = new String(res.data, StandardCharsets.UTF_8);
         check(outText.contains("\"PURE\"") && outText.contains("\"HUNGRY\""), "Target node must stay and new node added");
     }
@@ -557,7 +559,7 @@ public class VerifyMigration {
     private static void testNeiMergers() {
         byte[] dstFav = "{\"item\":{\"strId\":\"minecraft:stone\"}}\n".getBytes(StandardCharsets.UTF_8);
         byte[] srcFav = "{\"item\":{\"strId\":\"minecraft:stone\"}}\n{\"item\":{\"strId\":\"minecraft:iron_ingot\"}}\n".getBytes(StandardCharsets.UTF_8);
-        DataMergers.MergeResult favRes = DataMergers.mergeNeiFavorites(srcFav, dstFav);
+        MergeResult favRes = NeiBookmarks.mergeNeiFavorites(srcFav, dstFav);
         check(favRes.changed && favRes.addedCount == 1, "Expected 1 new favorite");
 
         byte[] dstBm = ("; {\"groups\":{\"0\":{\"viewmode\":\"DEFAULT\"},\"3\":{\"viewmode\":\"TODO_LIST\"}}}\n"
@@ -566,7 +568,7 @@ public class VerifyMigration {
         byte[] srcBm = ("; {\"groups\":{\"0\":{\"viewmode\":\"DEFAULT\"},\"3\":{\"viewmode\":\"CUSTOM\"}}}\n"
             + "{\"item\":{\"strId\":\"a\"},\"groupId\":0}\n"
             + "{\"item\":{\"strId\":\"c\"},\"groupId\":3}\n").getBytes(StandardCharsets.UTF_8);
-        DataMergers.MergeResult bmRes = DataMergers.mergeNeiBookmarks(srcBm, dstBm);
+        MergeResult bmRes = NeiBookmarks.mergeNeiBookmarks(srcBm, dstBm);
         check(bmRes.changed && bmRes.addedCount == 1, "Expected 1 new bookmark entry");
         String bmText = new String(bmRes.data, StandardCharsets.UTF_8);
         check(bmText.contains("\"4\"") && bmText.contains("\"groupId\":4"), "Conflicting non-zero groupId must be renumbered to 4");
@@ -576,9 +578,9 @@ public class VerifyMigration {
         byte[] src = makeServersDat("OldServer", "192.0.2.24:25565", "iconA", (byte) 1,
             "Shared", "play.example.com", "iconB", (byte) 0);
         byte[] dst = makeServersDat("NewServer", "PLAY.EXAMPLE.COM", "iconNew", (byte) 1);
-        DataMergers.MergeResult res = DataMergers.mergeServersDat(src, dst);
+        MergeResult res = ServerList.mergeServersDat(src, dst);
         check(res.changed && res.addedCount == 1, "Expected 1 new server");
-        check(DataMergers.countServers(res.data) == 2, "Expected 2 servers after IP-dedup merge");
+        check(ServerList.countServers(res.data) == 2, "Expected 2 servers after IP-dedup merge");
         NbtIo.ListTag servers = NbtIo.readAuto(res.data).getList("servers");
         check("iconNew".equals(servers.getCompound(0).getString("icon", "")), "Target icon must be preserved");
         check("iconA".equals(servers.getCompound(1).getString("icon", "")), "Added server icon must be preserved");
@@ -615,9 +617,9 @@ public class VerifyMigration {
                 put(root, "clienttweaks/packages/new.zip", "");
                 put(root, "gtnh-migration-exports/old.zip", "");
             }
-            List<MigrationItem.DiscoveredSource> packages = MigrationEngine.discoverSources(game);
+            List<DiscoveredSource> packages = MigrationEngine.discoverSources(game);
             check(packages.size() == 4, "Discover current and sibling packs in both layouts");
-            for (MigrationItem.DiscoveredSource pack : packages) {
+            for (DiscoveredSource pack : packages) {
                 check(pack.isZip, "Discovered package entries must be ZIP sources");
             }
             Path legacy = game.resolve("gtnh-migration-backups/20250102-030405");
@@ -721,7 +723,7 @@ public class VerifyMigration {
         return dir;
     }
 
-    private static boolean hasClient(List<MigrationItem.DiscoveredSource> clients, Path path) throws IOException {
+    private static boolean hasClient(List<DiscoveredSource> clients, Path path) throws IOException {
         Path real = path.toRealPath();
         return clients.stream().anyMatch(s -> s.path.equals(real));
     }
@@ -833,13 +835,13 @@ public class VerifyMigration {
 
             List<Path> remembered = new java.util.ArrayList<>(negatives);
             remembered.add(good);
-            List<MigrationItem.DiscoveredSource> automatic = InstanceDiscovery.find(current, null).sources;
+            List<DiscoveredSource> automatic = InstanceDiscovery.find(current, null).sources;
             putKnownInstances(current, remembered.toArray(new Path[0]));
-            List<List<MigrationItem.DiscoveredSource>> results = Arrays.asList(
+            List<List<DiscoveredSource>> results = Arrays.asList(
                 automatic, InstanceDiscovery.quick(current).sources,
                 InstanceDiscovery.scanDisks(current, Collections.singletonList(instances), ignored -> {}).sources,
                 InstanceDiscovery.recall(current).sources);
-            for (List<MigrationItem.DiscoveredSource> result : results) {
+            for (List<DiscoveredSource> result : results) {
                 check(hasClient(result, good), "Trusted launcher metadata should identify a GTNH client without options");
                 for (Path negative : negatives) {
                     check(!hasClient(result, negative), "Invalid metadata or non-client must be rejected: " + negative);
@@ -1159,8 +1161,8 @@ public class VerifyMigration {
             Path fresh = fixtureClient(rootA.resolve("Fresh/.minecraft")).toRealPath();
             Path later = fixtureClient(rootB.resolve("Later/.minecraft")).toRealPath();
             InstanceDiscovery.LiveScan live = new InstanceDiscovery.LiveScan(Collections.singletonList(baseline));
-            java.util.List<MigrationItem.DiscoveredSource> displayed = new java.util.ArrayList<>();
-            java.util.concurrent.atomic.AtomicReference<List<MigrationItem.DiscoveredSource>> sealed =
+            java.util.List<DiscoveredSource> displayed = new java.util.ArrayList<>();
+            java.util.concurrent.atomic.AtomicReference<List<DiscoveredSource>> sealed =
                 new java.util.concurrent.atomic.AtomicReference<>();
             InstanceDiscovery.scanSelectedDisks(current, Arrays.asList(rootA, rootB), progress -> {
                 if (progress.phase != InstanceDiscovery.ScanPhase.WALK || sealed.get() != null
@@ -1171,7 +1173,7 @@ public class VerifyMigration {
                 check(displayed.size() == 1, "Walk should publish a candidate before the scan returns");
                 sealed.set(live.sealAndSnapshot());
             }, live);
-            List<MigrationItem.DiscoveredSource> stopped = sealed.get();
+            List<DiscoveredSource> stopped = sealed.get();
             check(stopped != null && stopped.size() == 2 && hasClient(stopped, baseline)
                 && hasClient(stopped, fresh) && !hasClient(stopped, later),
                 "Stopping retains displayed and pending results exactly once, and rejects later disk hits");
@@ -1214,8 +1216,8 @@ public class VerifyMigration {
             Path current = fixtureClient(tmp.resolve("Current/.minecraft"));
             Path one = fixtureClient(tmp.resolve("OldOne/.minecraft")).toRealPath();
             Path two = fixtureClient(tmp.resolve("OldTwo/.minecraft")).toRealPath();
-            MigrationItem.DiscoveredSource first = new MigrationItem.DiscoveredSource(one, false, "Old One", "fixture");
-            MigrationItem.DiscoveredSource second = new MigrationItem.DiscoveredSource(two, false, "Old Two", "fixture");
+            DiscoveredSource first = new DiscoveredSource(one, false, "Old One", "fixture");
+            DiscoveredSource second = new DiscoveredSource(two, false, "Old Two", "fixture");
             java.util.concurrent.CountDownLatch saves = new java.util.concurrent.CountDownLatch(2);
             java.util.concurrent.atomic.AtomicInteger completed = new java.util.concurrent.atomic.AtomicInteger();
             java.util.function.Consumer<Boolean> listener = ok -> {
@@ -1223,10 +1225,10 @@ public class VerifyMigration {
                 saves.countDown();
             };
             Path cache = current.resolve("clienttweaks/cache/known-instances.json");
-            synchronized (Class.forName("gtnhclienttweaks.migration.KnownClients")) {
+            synchronized (Class.forName("gtnhclienttweaks.migration.discovery.KnownClients")) {
                 InstanceDiscovery.rememberStopped(current, Collections.singletonList(first), listener);
                 InstanceDiscovery.rememberStopped(current, Collections.singletonList(second), listener);
-                List<MigrationItem.DiscoveredSource> pending = InstanceDiscovery.recall(current).sources;
+                List<DiscoveredSource> pending = InstanceDiscovery.recall(current).sources;
                 check(saves.getCount() == 2 && !Files.exists(cache)
                     && hasClient(pending, one) && hasClient(pending, two),
                     "Overlapping stop snapshots should both remain visible while persistence is blocked");
@@ -1296,7 +1298,7 @@ public class VerifyMigration {
             Files.write(newJm.resolve("DIM0/0/0,0.png"), makePng(0xFF0000FF, 0x00000000));
             Files.write(newMc.resolve("servers.dat"), makeServersDat("New", "192.0.2.2:25565", "ic2", (byte) 0));
 
-            List<MigrationItem.DiscoveredSource> found = MigrationEngine.discoverSources(newMc);
+            List<DiscoveredSource> found = MigrationEngine.discoverSources(newMc);
             check(found.size() == 1 && "GTNH 2.9.0 Old".equals(found.get(0).displayName), "Expected auto-discovered old instance");
 
             try (DataSource src = DataSource.open(oldInst)) {
@@ -1317,14 +1319,14 @@ public class VerifyMigration {
                 check(vpSpClientItem == null, "Singleplayer cache must be excluded");
                 check(emptyTcItem != null && emptyTcItem.empty && !emptyTcItem.selected, "Empty TC item must default unselected");
 
-                MigrationItem.Report report = MigrationEngine.executeImport(src, items, newMc, pUuid, null);
+                MigrationReport report = MigrationEngine.executeImport(src, items, newMc, pUuid, null);
                 check(report.backupDir != null && Files.isDirectory(report.backupDir), "Backup directory should exist");
                 check(Files.isRegularFile(report.backupDir.resolve("files/servers.dat")), "Existing servers.dat must be backed up");
                 check(Files.isRegularFile(newMc.resolve("visualprospecting/client/" + pUuid + "/World_old/DIM0.dat")), "VP file missing");
                 check(!Files.exists(newJm.resolve("waypoints/铁_1,64,2.json")), "Do not auto-merge renamed map");
                 check(Files.isRegularFile(newMc.resolve(jmItem.sourceRelDir).resolve("waypoints/铁_1,64,2.json")), "Keep original map");
                 check(!Files.exists(newMc.resolve("TCNodeTracker/active_srv")), "Nodes require consent");
-                check(DataMergers.countServers(Files.readAllBytes(newMc.resolve("servers.dat"))) == 2, "Merged servers.dat should have 2 entries");
+                check(ServerList.countServers(Files.readAllBytes(newMc.resolve("servers.dat"))) == 2, "Merged servers.dat should have 2 entries");
                 check(!Files.exists(newMc.resolve("TCNodeTracker/empty_srv")), "Unselected empty TC dir should not be written");
             }
         } finally {
@@ -1355,7 +1357,7 @@ public class VerifyMigration {
                     // Select only VP_CLIENT, unselect servers.dat
                     it.selected = (it.category == MigrationItem.Category.VP_CLIENT);
                 }
-                MigrationItem.Report exportReport = MigrationEngine.executeExport(srcMc, items, outZip, "TestSrc", null);
+                MigrationReport exportReport = MigrationEngine.executeExport(srcMc, items, outZip, "TestSrc", null);
                 check(exportReport.filesWritten == 1, "Expected exactly 1 exported file");
             }
 
@@ -1368,7 +1370,7 @@ public class VerifyMigration {
             try (DataSource zipSrc = DataSource.open(outZip)) {
                 List<MigrationItem> items = MigrationEngine.scanSource(zipSrc, dstMc, pUuid);
                 check(items.size() == 1 && items.get(0).category == MigrationItem.Category.VP_CLIENT, "Expected 1 VP item in zip");
-                MigrationItem.Report importReport = MigrationEngine.executeImport(zipSrc, items, dstMc, pUuid, null);
+                MigrationReport importReport = MigrationEngine.executeImport(zipSrc, items, dstMc, pUuid, null);
                 check(importReport.addedVeins == 1 && Files.isRegularFile(dstMc.resolve("visualprospecting/client/" + pUuid + "/W1/DIM0.dat")),
                     "Zip import failed");
                 check(!Files.exists(dstMc.resolve(SourceInfo.MANIFEST_ENTRY)), "Manifest must not be copied into .minecraft");
@@ -1502,7 +1504,7 @@ public class VerifyMigration {
                             check(!exported.contains("balancedStorage") && !exported.contains("configVersion")
                                 && !exported.contains("checkUpdates"), "Sparse export " + version);
                         }
-                        MigrationItem.Report report = MigrationEngine.executeImport(src, items, target, "", null);
+                        MigrationReport report = MigrationEngine.executeImport(src, items, target, "", null);
                         String result = get(target, config);
                         // 0.1.0 only stores layout, so keep the target's explicit switch.
                         boolean importedSwitch = i == 3 || i == 4 ? !enabled : enabled;
@@ -1693,7 +1695,7 @@ public class VerifyMigration {
                         check(preview.skipped == 1 && preview.changes.isEmpty(), "Type mismatch preview");
                     }
                 }
-                MigrationItem.Report report = MigrationEngine.executeImport(src, items, target, "", null);
+                MigrationReport report = MigrationEngine.executeImport(src, items, target, "", null);
                 check(!report.warnings.isEmpty() && get(target, map).contains(":1"), "Type mismatch warning");
                 check(get(target, lwjgl).contains("borderless=true") && get(target, lwjgl).contains("maximized=true"),
                     "Keep destination for pack defaults, import custom values");
@@ -1746,7 +1748,7 @@ public class VerifyMigration {
                             && !payload.contains("Multiplier"), "Filtered LWJGL export");
                         check(!new String(src.readFile(video), StandardCharsets.UTF_8).contains("unsafe"), "Filtered video export");
                     }
-                    MigrationItem.Report report = MigrationEngine.executeImport(src, items, target, "", null);
+                    MigrationReport report = MigrationEngine.executeImport(src, items, target, "", null);
                     check(get(target, lwjgl).equals(cfg.replace("=false", "=true")), "LWJGL defaults and CRLF");
                     check(get(target, keys).replaceAll("\\s", "").equals("{\"move_all\":[-99,29],\"pin_slot\":[2],\"other\":[4]}"),
                         "BogoSorter action and key range");
@@ -1766,7 +1768,7 @@ public class VerifyMigration {
                 try (DataSource src = DataSource.open(instance)) {
                     List<MigrationItem> items = MigrationEngine.scanSource(src, target, "");
                     for (MigrationItem item : items) item.choose(item.category == MigrationItem.Category.GAME);
-                    MigrationItem.Report report = MigrationEngine.executeImport(src, items, target, "", null);
+                    MigrationReport report = MigrationEngine.executeImport(src, items, target, "", null);
                     check(get(target, lwjgl).contains("HRTF=false") == !version.equals("unknown"), "HRTF " + version);
                     if (version.equals("unknown")) {
                         check(report.filesWritten == 0 && get(target, lwjgl).equals(cfg), "Unknown baseline must not write");
@@ -1800,7 +1802,7 @@ public class VerifyMigration {
             put(target, bm, header + "{\"item\":3}\n");
             byte[] first = makeServersDat("First", "a.test", "", (byte)0);
             byte[] second = makeServersDat("Server", "b.test", "", (byte)0);
-            Files.write(old.resolve("servers.dat"), DataMergers.mergeServersDat(first, second).data);
+            Files.write(old.resolve("servers.dat"), ServerList.mergeServersDat(first, second).data);
             try (DataSource src = DataSource.open(old)) {
                 List<MigrationItem> items = MigrationEngine.scanSource(src, target, "");
                 MigrationItem bookmarks = null, vp = null;
@@ -1843,13 +1845,13 @@ public class VerifyMigration {
                 MigrationEngine.executeImport(src, items, target, "", null);
                 check(Files.getLastModifiedTime(target.resolve(waypoint)).toMillis() == originalDate, "Direct map date");
                 check(get(target,bm).endsWith(pages), "Second bookmark page lost");
-                check(DataMergers.countServers(Files.readAllBytes(target.resolve("servers.dat"))) == 1, "Address selection");
+                check(ServerList.countServers(Files.readAllBytes(target.resolve("servers.dat"))) == 1, "Address selection");
                 check(!Files.exists(target.resolve("TCNodeTracker")), "Nodes skipped");
                 check(!Files.exists(target.resolve("screenshots")), "Extras skipped");
                 Path zip = root.resolve("partial.zip");
                 MigrationEngine.executeExport(old, items, zip, "test", null);
                 try (DataSource archive = DataSource.open(zip)) {
-                    check(DataMergers.countServers(archive.readFile("servers.dat")) == 1, "Partial ZIP");
+                    check(ServerList.countServers(archive.readFile("servers.dat")) == 1, "Partial ZIP");
                     Path restored = root.resolve("fromZip");
                     List<MigrationItem> packed = MigrationEngine.scanSource(archive, restored, "");
                     MigrationEngine.executeImport(archive, packed, restored, "", null);
@@ -1928,7 +1930,7 @@ public class VerifyMigration {
                     && MigrationBackup.list(game).isEmpty(), "Partial commit rolled back");
                 check(!Files.exists(temp.resolve("txn-123")) && get(temp, "txn-124/personal").equals("preserve"),
                     "Cleanup must only touch owned work");
-                MigrationItem.Report result = MigrationEngine.executeImport(src, items, game, "", null);
+                MigrationReport result = MigrationEngine.executeImport(src, items, game, "", null);
                 check(result.filesWritten == 2 && !MigrationBackup.interrupted(result.backupDir), "Retry completed");
                 // Reproduce an interrupted commit on disk: first change present, second never applied.
                 Files.delete(result.backupDir.resolve("complete"));
@@ -2039,7 +2041,7 @@ public class VerifyMigration {
                 check(items.size() == 1, "keys-only category count");
                 check(items.get(0).importSummary.equals(L10n.tr("gtnhclienttweaks.migration.personal.previewSkip", 1, 0, 1)),
                     "preview changed and unsupported keys");
-                MigrationItem.Report report = MigrationEngine.executeImport(src, items, current, "", null);
+                MigrationReport report = MigrationEngine.executeImport(src, items, current, "", null);
                 check(get(current, "options.txt").equals(options.replace("jump:1", "jump:-98:CONTROL")), "key merge");
                 MigrationBackup.restore(current, report.backupDir);
                 check(get(current, "options.txt").equals(options), "restore keys");
@@ -2051,7 +2053,7 @@ public class VerifyMigration {
                 }
                 List<MigrationItem> items = MigrationEngine.scanSource(src, current, "");
                 for (MigrationItem it : items) it.selected = it.category != MigrationItem.Category.KEYS;
-                MigrationItem.Report report = MigrationEngine.executeImport(src, items, current, "", null);
+                MigrationReport report = MigrationEngine.executeImport(src, items, current, "", null);
                 check(get(current, "options.txt").equals(options.replace("0.1","0.9")), "settings only import");
                 check(get(current, tweaks).contains("scale=3.5") && get(current, tweaks).contains("newSetting=true")
                     && get(current, tweaks).contains("storageLayoutEnabled=false") && get(current, tweaks).contains("storageLayout=MIRROR"), "client tweaks merge");
@@ -2112,7 +2114,7 @@ public class VerifyMigration {
                         || it.sourceKey.equals("resourcepacks/hotbar-ui.zip")
                         || it.sourceKey.equals("resourcepacks/demo"));
                 }
-                MigrationItem.Report report = MigrationEngine.executeImport(src, items, target, "", null);
+                MigrationReport report = MigrationEngine.executeImport(src, items, target, "", null);
                 String opts = get(target, "options.txt");
                 check(opts.contains("mouseSensitivity:0.1") && opts.contains("key_key.jump:1"),
                     "Unselected settings must remain unchanged");
@@ -2145,7 +2147,7 @@ public class VerifyMigration {
                         || it.category == MigrationItem.Category.PACK_ORDER
                         || it.sourceKey.equals("resourcepacks/hotbar-ui.zip"));
                 }
-                MigrationItem.Report combReport = MigrationEngine.executeImport(src, combined, target, "", null);
+                MigrationReport combReport = MigrationEngine.executeImport(src, combined, target, "", null);
                 String combOpts = get(target, "options.txt");
                 check(combOpts.contains("mouseSensitivity:0.9") && combOpts.contains("key_key.jump:-98")
                     && combOpts.contains("resourcePacks:[\"builtin.zip\",\"hotbar-ui.zip\"]"),
@@ -2189,7 +2191,7 @@ public class VerifyMigration {
                     it.choose(it.category == MigrationItem.Category.PACK_ORDER
                         || it.sourceKey.equals("resourcepacks/demo"));
                 }
-                MigrationItem.Report noLineReport = MigrationEngine.executeImport(src, items, noLineTarget, "", null);
+                MigrationReport noLineReport = MigrationEngine.executeImport(src, items, noLineTarget, "", null);
                 String noLineOpts = get(noLineTarget, "options.txt");
                 check(noLineOpts.equals("mouseSensitivity:0.2\nresourcePacks:[\"demo\"]\n"),
                     "Missing resourcePacks line must append cleanly: " + noLineOpts);
@@ -2201,7 +2203,7 @@ public class VerifyMigration {
                 put(noneTarget, "options.txt", "resourcePacks:[\"keep-me.zip\"]\n");
                 items = MigrationEngine.scanSource(src, noneTarget, "");
                 for (MigrationItem it : items) it.choose(it.category == MigrationItem.Category.PACK_ORDER);
-                MigrationItem.Report noneReport = MigrationEngine.executeImport(src, items, noneTarget, "", null);
+                MigrationReport noneReport = MigrationEngine.executeImport(src, items, noneTarget, "", null);
                 check(get(noneTarget, "options.txt").equals("resourcePacks:[\"keep-me.zip\"]\n"),
                     "Target resourcePacks must be preserved when 0 source packs exist");
                 check(noneReport.warnings.contains(L10n.tr("gtnhclienttweaks.migration.packOrder.warnNone", 5)),
@@ -2320,9 +2322,9 @@ public class VerifyMigration {
                 && meta.fileCount >= 2 && meta.worldNames.contains("Test World"),
                 "peekZipMeta must expose pack version, modVersion, normalized note and item breakdown");
 
-            List<MigrationItem.DiscoveredSource> discovered = MigrationEngine.discoverSources(
+            List<DiscoveredSource> discovered = MigrationEngine.discoverSources(
                 Files.createDirectories(root.resolve("instances/Current/.minecraft")));
-            MigrationItem.DiscoveredSource zipSource = discovered.stream()
+            DiscoveredSource zipSource = discovered.stream()
                 .filter(s -> s.isZip && s.path.equals(packZip)).findFirst().get();
             check("custom-name.zip".equals(zipSource.displayName)
                 && "GTNH 2.9.3".equals(zipSource.modpackVersion)
@@ -2352,7 +2354,7 @@ public class VerifyMigration {
             try (DataSource dirSrc = DataSource.open(mc)) {
                 List<MigrationItem> dirItems = MigrationEngine.scanSource(dirSrc, dirBackupTarget, "");
                 for (MigrationItem it : dirItems) it.choose(it.category == MigrationItem.Category.GAME);
-                MigrationItem.Report dirReport = MigrationEngine.executeImport(dirSrc, dirItems, dirBackupTarget, "", null);
+                MigrationReport dirReport = MigrationEngine.executeImport(dirSrc, dirItems, dirBackupTarget, "", null);
                 MigrationBackup.BackupInfo bInfo = MigrationBackup.inspect(dirReport.backupDir);
                 check("OldBox (GTNH 2.9.3)".equals(bInfo.sourceLabel),
                     "DirDataSource import backup must record unified sourceLabel, got: " + bInfo.sourceLabel);

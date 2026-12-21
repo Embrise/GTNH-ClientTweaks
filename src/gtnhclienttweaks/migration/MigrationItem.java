@@ -62,170 +62,6 @@ public final class MigrationItem {
         }
     }
 
-    public static final class DiscoveredSource {
-        public final Path path;
-        public final boolean isZip;
-        public final String displayName;
-        public final String subtitle;
-        public final String sourceInstance;
-        public final String modpackVersion;
-        public final String exportedAt;
-        public final String note;
-        public final String modVersion;
-        public final long fileSize;
-        public final long lastModified;
-        public final int personalCount;
-        public final int multiplayerCount;
-        public final int worldCount;
-        public final int extraCount;
-        public final int fileCount;
-        public final List<String> worldNames;
-
-        public DiscoveredSource(Path path, boolean isZip, String displayName, String subtitle) {
-            this(path, isZip, displayName, subtitle, "", "", "", "", "", 0L, 0L);
-        }
-
-        public DiscoveredSource(
-            Path path,
-            boolean isZip,
-            String displayName,
-            String subtitle,
-            String sourceInstance,
-            String modpackVersion,
-            String exportedAt,
-            String note,
-            long fileSize,
-            long lastModified
-        ) {
-            this(path, isZip, displayName, subtitle, sourceInstance, modpackVersion, exportedAt, note, "", fileSize, lastModified);
-        }
-
-        public DiscoveredSource(
-            Path path,
-            boolean isZip,
-            String displayName,
-            String subtitle,
-            String sourceInstance,
-            String modpackVersion,
-            String exportedAt,
-            String note,
-            String modVersion,
-            long fileSize,
-            long lastModified
-        ) {
-            this(path, isZip, displayName, subtitle, sourceInstance, modpackVersion, exportedAt, note, modVersion,
-                fileSize, lastModified, 0, 0, 0, 0, 0, Collections.<String>emptyList());
-        }
-
-        public DiscoveredSource(
-            Path path,
-            boolean isZip,
-            String displayName,
-            String subtitle,
-            String sourceInstance,
-            String modpackVersion,
-            String exportedAt,
-            String note,
-            String modVersion,
-            long fileSize,
-            long lastModified,
-            int personalCount,
-            int multiplayerCount,
-            int worldCount,
-            int extraCount,
-            int fileCount,
-            List<String> worldNames
-        ) {
-            this.path = path;
-            this.isZip = isZip;
-            this.displayName = displayName;
-            this.subtitle = subtitle;
-            this.sourceInstance = sourceInstance == null ? "" : sourceInstance;
-            this.modpackVersion = modpackVersion == null ? "" : modpackVersion;
-            this.exportedAt = exportedAt == null ? "" : exportedAt;
-            this.note = note == null ? "" : note;
-            this.modVersion = modVersion == null ? "" : modVersion;
-            this.fileSize = fileSize;
-            this.lastModified = lastModified;
-            this.personalCount = personalCount;
-            this.multiplayerCount = multiplayerCount;
-            this.worldCount = worldCount;
-            this.extraCount = extraCount;
-            this.fileCount = fileCount;
-            this.worldNames = worldNames == null || worldNames.isEmpty()
-                ? Collections.<String>emptyList()
-                : Collections.unmodifiableList(new ArrayList<>(worldNames));
-        }
-    }
-
-    public static final class Report {
-        public final int itemsProcessed;
-        public final int filesWritten;
-        public final int settingsFiles, extraFiles;
-        public final int addedVeins;
-        public final int addedFluids;
-        public final int addedWaypoints;
-        public final int mergedTiles;
-        public final int addedNodes;
-        public final int addedNeiLines;
-        public final int addedServers;
-        public final Path backupDir;
-        public final Path outputZip;
-        public final List<String> warnings;
-
-        public Report(
-            int itemsProcessed,
-            int filesWritten, int settingsFiles, int extraFiles,
-            int addedVeins,
-            int addedFluids,
-            int addedWaypoints,
-            int mergedTiles,
-            int addedNodes,
-            int addedNeiLines,
-            int addedServers,
-            Path backupDir,
-            Path outputZip,
-            List<String> warnings
-        ) {
-            this.itemsProcessed = itemsProcessed;
-            this.filesWritten = filesWritten;
-            this.settingsFiles = settingsFiles;
-            this.extraFiles = extraFiles;
-            this.addedVeins = addedVeins;
-            this.addedFluids = addedFluids;
-            this.addedWaypoints = addedWaypoints;
-            this.mergedTiles = mergedTiles;
-            this.addedNodes = addedNodes;
-            this.addedNeiLines = addedNeiLines;
-            this.addedServers = addedServers;
-            this.backupDir = backupDir;
-            this.outputZip = outputZip;
-            this.warnings = warnings;
-        }
-
-        public String toSummaryText() {
-            if (outputZip != null) {
-                return L10n.tr("gtnhclienttweaks.migration.report.export", outputZip.getFileName(), filesWritten);
-            }
-            List<String> parts = new ArrayList<>();
-            if (settingsFiles > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.settings", settingsFiles));
-            if (extraFiles > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.extra", extraFiles));
-            if (addedVeins > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.veins", addedVeins));
-            if (addedFluids > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.fluids", addedFluids));
-            if (addedWaypoints > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.waypoints", addedWaypoints));
-            if (mergedTiles > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.tiles", mergedTiles));
-            if (addedNodes > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.nodes", addedNodes));
-            if (addedNeiLines > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.neiLines", addedNeiLines));
-            if (addedServers > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.servers", addedServers));
-            String delta = parts.isEmpty()
-                ? L10n.tr(filesWritten == 0 ? "gtnhclienttweaks.migration.report.noChange" : "gtnhclienttweaks.migration.report.written")
-                : String.join(L10n.tr("gtnhclienttweaks.migration.listSep"), parts);
-            String backupNote = backupDir != null ? L10n.tr("gtnhclienttweaks.migration.report.backup", backupDir.getFileName()) : "";
-            String warnNote = warnings.isEmpty() ? "" : L10n.tr("gtnhclienttweaks.migration.report.warnings", warnings.size());
-            return L10n.tr("gtnhclienttweaks.migration.report.import", filesWritten, delta, backupNote, warnNote);
-        }
-    }
-
     public final Category category;
     public final String sourceRelDir;
     public final String sourceKey;
@@ -236,6 +72,7 @@ public final class MigrationItem {
     public boolean selected;
     public final List<String> files = new ArrayList<>();
     public long bytes;
+    public long optionsBytes;
     public long lastModified;
     public String importSummary;
     public final Map<String,FilePreview> filePreviews = new LinkedHashMap<>();
@@ -325,8 +162,7 @@ public final class MigrationItem {
     private boolean accepted;
 
     public boolean recommended() {
-        return !empty && category != Category.WORLD && !category.extra() && category != Category.PACK_ORDER
-            && category != Category.TC_NODES && risk == null;
+        return MigrationPolicy.recommended(this);
     }
 
     public String risk() { return risk; }
@@ -350,7 +186,7 @@ public final class MigrationItem {
         return warning == null || (accepted && warning.equals(risk));
     }
 
-    static MigrationItem simple(Category cat, String key, String detail) {
+    public static MigrationItem simple(Category cat, String key, String detail) {
         return new MigrationItem(cat, key, key, null, detail, false);
     }
 

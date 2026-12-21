@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration;
 
+import gtnhclienttweaks.migration.settings.PersonalSettings;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.BuildVersion;
 import gtnhclienttweaks.codec.MiniJson;
@@ -60,8 +61,7 @@ public final class MigrationBackup implements AutoCloseable {
         }
         Path rel = root.relativize(path);
         String name = rel.toString().replace('\\','/');
-        if (!(name.equals("options.txt") || name.equals("servers.dat") || name.equals(PersonalSettings.TWEAKS)
-            || name.equals(PersonalSettings.NEI) || PersonalSettings.MAP_FILES.contains(name) || ModPreferences.supports(name)
+        if (!(name.equals("servers.dat") || PersonalSettings.supports(name)
             || name.matches("(visualprospecting|journeymap/data|TCNodeTracker|saves|screenshots|resourcepacks|shaderpacks|blueprints|schematics)/.+"))
             || name.contains(":") || name.contains("\n") || name.contains("\r") || name.contains("\t")) {
             throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.invalidPath", name));
@@ -475,8 +475,7 @@ public final class MigrationBackup implements AutoCloseable {
     private static void classifyScope(String rawPath, EnumSet<ScopeBucket> buckets) {
         if (rawPath == null || rawPath.isEmpty()) return;
         String path = rawPath.replace('\\', '/');
-        if (path.equals("options.txt") || path.equals(PersonalSettings.TWEAKS) || path.equals(PersonalSettings.NEI)
-                || PersonalSettings.MAP_FILES.contains(path) || ModPreferences.supports(path) || path.startsWith("saves/NEI/global/")) {
+        if (PersonalSettings.supports(path) || path.startsWith("saves/NEI/global/")) {
             buckets.add(ScopeBucket.PERSONAL);
         } else if (path.equals("servers.dat")) {
             buckets.add(ScopeBucket.SERVERS);

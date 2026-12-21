@@ -1,5 +1,9 @@
-package gtnhclienttweaks.migration;
+package gtnhclienttweaks.migration.discovery;
 
+import gtnhclienttweaks.migration.model.DiscoveredSource;
+import gtnhclienttweaks.migration.SourceInfo;
+import gtnhclienttweaks.migration.MigrationItem;
+import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.codec.MiniJson;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -57,8 +61,8 @@ public final class InstanceDiscovery {
     private static final long DISK_PROGRESS_NANOS = TimeUnit.MILLISECONDS.toNanos(250);
     private static final int BORROW_RECENT_PATHS = 4096;
     private static final List<String> GAME_CHILDREN = Arrays.asList("versions", ".minecraft", "minecraft");
-    private static final Comparator<MigrationItem.DiscoveredSource> ORDER =
-        Comparator.comparing((MigrationItem.DiscoveredSource s) -> s.modpackVersion.isEmpty())
+    private static final Comparator<DiscoveredSource> ORDER =
+        Comparator.comparing((DiscoveredSource s) -> s.modpackVersion.isEmpty())
             .thenComparing(s -> s.displayName, String.CASE_INSENSITIVE_ORDER)
             .thenComparing(s -> s.path.toString(), String.CASE_INSENSITIVE_ORDER)
             .thenComparing(s -> s.path.toString());
@@ -84,14 +88,14 @@ public final class InstanceDiscovery {
         }
 
         private final Set<Path> initial;
-        private final Map<Path, MigrationItem.DiscoveredSource> confirmed = new LinkedHashMap<>();
-        private final Deque<MigrationItem.DiscoveredSource> pending = new ArrayDeque<>();
+        private final Map<Path, DiscoveredSource> confirmed = new LinkedHashMap<>();
+        private final Deque<DiscoveredSource> pending = new ArrayDeque<>();
         private boolean sealed;
         private int added;
 
         public LiveScan(Collection<Path> initial) { this.initial = new HashSet<>(initial); }
 
-        public synchronized boolean record(MigrationItem.DiscoveredSource candidate) {
+        public synchronized boolean record(DiscoveredSource candidate) {
             if (sealed || candidate == null || candidate.isZip || confirmed.containsKey(candidate.path)) return false;
             confirmed.put(candidate.path, candidate);
             if (!initial.contains(candidate.path)) added++;
@@ -99,14 +103,14 @@ public final class InstanceDiscovery {
             return true;
         }
 
-        public synchronized List<MigrationItem.DiscoveredSource> take(int max) {
+        public synchronized List<DiscoveredSource> take(int max) {
             int n = Math.max(0, Math.min(max, pending.size()));
-            List<MigrationItem.DiscoveredSource> batch = new ArrayList<>(n);
+            List<DiscoveredSource> batch = new ArrayList<>(n);
             for (int i = 0; i < n; i++) batch.add(pending.removeFirst());
             return batch;
         }
 
-        public synchronized List<MigrationItem.DiscoveredSource> sealAndSnapshot() {
+        public synchronized List<DiscoveredSource> sealAndSnapshot() {
             sealed = true;
             pending.clear();
             return new ArrayList<>(confirmed.values());
@@ -116,30 +120,30 @@ public final class InstanceDiscovery {
     }
 
     /** Publish the sealed list immediately; save only the confirmed paths on a different worker. */
-    public static void rememberStopped(Path currentGame, List<MigrationItem.DiscoveredSource> verified,
+    public static void rememberStopped(Path currentGame, List<DiscoveredSource> verified,
                                        Consumer<Boolean> completedSuccessfully) {
         Path game = currentGame.toAbsolutePath().normalize();
         Set<Path> paths = new LinkedHashSet<>();
-        for (MigrationItem.DiscoveredSource source : verified) {
+        for (DiscoveredSource source : verified) {
             if (!source.isZip && !source.path.equals(game)) paths.add(source.path);
         }
         if (!paths.isEmpty()) StoppedScanSaves.submit(game, paths, completedSuccessfully);
     }
 
     public static final class Result {
-        public final List<MigrationItem.DiscoveredSource> sources;
+        public final List<DiscoveredSource> sources;
         public final boolean limited;
         public final boolean folderUnavailable, saveFailed, cacheUnusable;
         public final long checkedDirectories, skipped, excluded, links, unreadable;
         public final int unavailableDisks, completedDisks, totalDisks;
 
-        private Result(List<MigrationItem.DiscoveredSource> sources, boolean limited, boolean folderUnavailable,
+        private Result(List<DiscoveredSource> sources, boolean limited, boolean folderUnavailable,
                        long checkedDirectories, long skipped, boolean saveFailed, boolean cacheUnusable) {
             this(sources, limited, folderUnavailable, checkedDirectories, skipped, saveFailed, cacheUnusable,
                 0, 0, 0, 0, 0, 0);
         }
 
-        private Result(List<MigrationItem.DiscoveredSource> sources, boolean limited, boolean folderUnavailable,
+        private Result(List<DiscoveredSource> sources, boolean limited, boolean folderUnavailable,
                        long checkedDirectories, long skipped, boolean saveFailed, boolean cacheUnusable,
                        long excluded, long links, long unreadable, int unavailableDisks, int completedDisks,
                        int totalDisks) {
@@ -202,12 +206,12 @@ public final class InstanceDiscovery {
         catch (IOException | SecurityException e) { migrationDeferred = true; }
         MigrationProgress.checkCancelled();
         Result fresh = find(currentGame, null);
-        Map<Path, MigrationItem.DiscoveredSource> combined = new LinkedHashMap<>();
-        for (MigrationItem.DiscoveredSource source : fresh.sources) combined.put(source.path, source);
+        Map<Path, DiscoveredSource> combined = new LinkedHashMap<>();
+        for (DiscoveredSource source : fresh.sources) combined.put(source.path, source);
         // Recheck the saved path hints separately. Only a match from this same refresh can
         // supply an already fresh validation; a stored path is never evidence by itself.
         Result remembered = recall(currentGame, combined);
-        for (MigrationItem.DiscoveredSource source : remembered.sources) combined.putIfAbsent(source.path, source);
+        for (DiscoveredSource source : remembered.sources) combined.putIfAbsent(source.path, source);
         return new Result(new ArrayList<>(combined.values()), fresh.limited || remembered.limited,
             remembered.folderUnavailable, fresh.checkedDirectories + remembered.checkedDirectories,
             remembered.skipped, remembered.saveFailed, remembered.cacheUnusable || migrationDeferred);
@@ -218,11 +222,11 @@ public final class InstanceDiscovery {
         return recall(currentGame, Collections.emptyMap());
     }
 
-    private static Result recall(Path currentGame, Map<Path, MigrationItem.DiscoveredSource> alreadyChecked) {
+    private static Result recall(Path currentGame, Map<Path, DiscoveredSource> alreadyChecked) {
         Set<Path> records = new LinkedHashSet<>(StoppedScanSaves.pending(currentGame.toAbsolutePath().normalize()));
         KnownClients.Snapshot old = KnownClients.load(currentGame);
         records.addAll(old.paths);
-        Map<Path, MigrationItem.DiscoveredSource> verified = new LinkedHashMap<>();
+        Map<Path, DiscoveredSource> verified = new LinkedHashMap<>();
         Set<Path> missing = new LinkedHashSet<>();
         int checked = 0, skipped = 0;
         boolean limited = false, hasUnavailablePath = false;
@@ -238,7 +242,7 @@ public final class InstanceDiscovery {
         }
         for (Path path : records) {
             MigrationProgress.checkCancelled();
-            MigrationItem.DiscoveredSource known = alreadyChecked.get(path);
+            DiscoveredSource known = alreadyChecked.get(path);
             if (known != null) { verified.putIfAbsent(known.path, known); continue; }
             if (System.nanoTime() - began >= RECHECK_NANOS) { limited = true; break; }
             if (local != null && !within(path, local)) { skipped++; hasUnavailablePath = true; continue; }
@@ -246,7 +250,7 @@ public final class InstanceDiscovery {
             PathState state = pathState(path);
             if (state == PathState.UNAVAILABLE) hasUnavailablePath = true;
             else if (state == PathState.MISSING) missing.add(path);
-            MigrationItem.DiscoveredSource client = state == PathState.PRESENT ? verifyPresent(currentGame, path) : null;
+            DiscoveredSource client = state == PathState.PRESENT ? verifyPresent(currentGame, path) : null;
             if (client == null) skipped++;
             else verified.putIfAbsent(client.path, client);
         }
@@ -289,12 +293,12 @@ public final class InstanceDiscovery {
             walkable.removeIf(path -> path.getNameCount() == 0 && !ready.contains(path));
         }
         KnownClients.Snapshot old = KnownClients.load(game);
-        Map<Path, MigrationItem.DiscoveredSource> combined = new LinkedHashMap<>();
-        Consumer<MigrationItem.DiscoveredSource> accept = source -> {
+        Map<Path, DiscoveredSource> combined = new LinkedHashMap<>();
+        Consumer<DiscoveredSource> accept = source -> {
             if (!within(source.path, walkable) || combined.containsKey(source.path)) return;
             if (live == null || live.record(source)) combined.put(source.path, source);
         };
-        Map<Path, MigrationItem.DiscoveredSource> walkedDonors = new LinkedHashMap<>();
+        Map<Path, DiscoveredSource> walkedDonors = new LinkedHashMap<>();
         Set<Path> availableScopes = new LinkedHashSet<>();
         long checked = 0, excluded = 0, links = 0, unreadable = 0;
         int unavailableDrives = total - walkable.size(), processed = unavailableDrives, completed = 0;
@@ -321,7 +325,7 @@ public final class InstanceDiscovery {
             if (!single.limited && !single.folderUnavailable) completed++;
             processed++;
             unavailable &= single.folderUnavailable;
-            for (MigrationItem.DiscoveredSource candidate : single.sources) {
+            for (DiscoveredSource candidate : single.sources) {
                 if (combined.containsKey(candidate.path)) walkedDonors.putIfAbsent(candidate.path, candidate);
             }
             report(progress, ScanPhase.WALK, root, processed, completed, total, checked, combined.size());
@@ -334,7 +338,7 @@ public final class InstanceDiscovery {
             // Bound only the history of unsuccessful borrowed probes, not the scan itself.
             // Evicting one entry permits rechecking it; it does not suppress any discovery.
             Set<Path> recent = new LinkedHashSet<>();
-            for (MigrationItem.DiscoveredSource donor : walkedDonors.values()) {
+            for (DiscoveredSource donor : walkedDonors.values()) {
                 MigrationProgress.checkCancelled();
                 for (Path path : KnownClients.load(donor.path).paths) {
                     MigrationProgress.checkCancelled();
@@ -345,7 +349,7 @@ public final class InstanceDiscovery {
                         retained.remove();
                     }
                     checked++;
-                    MigrationItem.DiscoveredSource client = pathState(path) == PathState.PRESENT
+                    DiscoveredSource client = pathState(path) == PathState.PRESENT
                         ? verifyPresent(game, path, true) : null;
                     if (client != null) accept.accept(client);
                     if (checked % 32 == 0) report(progress, ScanPhase.BORROW, null, processed, completed, total, checked, combined.size());
@@ -407,17 +411,17 @@ public final class InstanceDiscovery {
         return PathState.PRESENT;
     }
 
-    private static MigrationItem.DiscoveredSource verifyPresent(Path game, Path path) {
+    private static DiscoveredSource verifyPresent(Path game, Path path) {
         return verifyPresent(game, path, false);
     }
 
-    private static MigrationItem.DiscoveredSource verifyPresent(Path game, Path path, boolean full) {
+    private static DiscoveredSource verifyPresent(Path game, Path path, boolean full) {
         Search probe = new Search(game, false, full, null);
         probe.candidate(path);
         return probe.found.isEmpty() ? null : probe.found.get(0);
     }
 
-    static boolean isWrappedGame(Path game) {
+    public static boolean isWrappedGame(Path game) {
         String name = name(game);
         return name.equalsIgnoreCase(".minecraft") || name.equalsIgnoreCase("minecraft");
     }
@@ -483,7 +487,7 @@ public final class InstanceDiscovery {
     }
 
     /** Small launcher/pack metadata only. Refuse linked directories/files and growing oversized files. */
-    static String metadata(Path root, int maxBytes, String... parts) {
+    public static String metadata(Path root, int maxBytes, String... parts) {
         return new MarkerReads().text(root, maxBytes, parts);
     }
 
@@ -679,13 +683,13 @@ public final class InstanceDiscovery {
         final long started = System.nanoTime();
         final boolean broad, full;
         final Consumer<Search> progress;
-        Consumer<MigrationItem.DiscoveredSource> onCandidate;
+        Consumer<DiscoveredSource> onCandidate;
         final Set<Path> scannedRoots = new LinkedHashSet<>();
         final Set<Path> launcherRoots = new HashSet<>();
         final Set<Path> inspected = new HashSet<>();
         final Set<Path> gameDirectories = new HashSet<>();
         final Set<Path> canonical = new HashSet<>();
-        final List<MigrationItem.DiscoveredSource> found = new ArrayList<>();
+        final List<DiscoveredSource> found = new ArrayList<>();
         long entries, probes, excludedCount, linkCount, unreadableCount;
         long lastProgress;
         boolean limited, depthLimited;
@@ -992,7 +996,7 @@ public final class InstanceDiscovery {
             }
             Path owner = isWrappedGame(game) && game.getParent() != null ? game.getParent() : game;
             String label = SourceInfo.readInstanceName(owner, name(owner));
-            MigrationItem.DiscoveredSource source = new MigrationItem.DiscoveredSource(real, false, label, game.toString(), label,
+            DiscoveredSource source = new DiscoveredSource(real, false, label, game.toString(), label,
                 SourceInfo.detectModpackVersion(game, null), "", "", "", 0L, lastModified(game));
             MigrationProgress.checkCancelled();
             found.add(source);

@@ -1,4 +1,4 @@
-package gtnhclienttweaks.migration;
+package gtnhclienttweaks.migration.discovery;
 
 import java.io.IOException;
 import java.nio.file.Path;

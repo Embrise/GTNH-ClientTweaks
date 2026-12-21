@@ -1,4 +1,4 @@
-package gtnhclienttweaks.migration;
+package gtnhclienttweaks.migration.discovery;
 
 import java.io.BufferedReader;
 import java.io.IOException;

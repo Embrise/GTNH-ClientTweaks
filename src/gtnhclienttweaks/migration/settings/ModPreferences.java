@@ -1,4 +1,4 @@
-package gtnhclienttweaks.migration;
+package gtnhclienttweaks.migration.settings;
 
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.migration.MigrationItem.Category;

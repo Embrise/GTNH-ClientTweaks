@@ -1,5 +1,6 @@
-package gtnhclienttweaks.migration;
+package gtnhclienttweaks.migration.discovery;
 
+import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.migration.pack.JarMetadata;
 import java.io.IOException;

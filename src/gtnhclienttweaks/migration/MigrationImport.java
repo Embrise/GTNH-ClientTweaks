@@ -1,5 +1,8 @@
 package gtnhclienttweaks.migration;
 
+import gtnhclienttweaks.migration.model.MigrationReport;
+import gtnhclienttweaks.migration.settings.PersonalSettings;
+import gtnhclienttweaks.migration.merge.*;
 import gtnhclienttweaks.L10n;
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
@@ -35,7 +38,7 @@ final class MigrationImport {
         this.backup = backup;
     }
 
-    MigrationItem.Report run(Set<MigrationItem.Category> chosen) throws IOException {
+    MigrationReport run(Set<MigrationItem.Category> chosen) throws IOException {
         Set<String> availablePacks = new HashSet<>(ExtraFiles.listPackNames(targetRoot));
         for (MigrationItem it : items) {
             if (it.selected && it.category == MigrationItem.Category.PACKS) {
@@ -71,7 +74,7 @@ final class MigrationImport {
         }
         for (MigrationItem item : items) if (item.selected && item.world != null) WorldSave.verify(src, item.world);
         backup.commit(progress);
-        return new MigrationItem.Report(
+        return new MigrationReport(
             itemsProcessed, filesWritten + extraFiles, settingsFiles, extraFiles, addedVeins, addedFluids,
             addedWaypoints, mergedTiles, addedNodes, addedNeiLines, addedServers,
             backup.dir, null, warnings
@@ -111,7 +114,7 @@ final class MigrationImport {
             byte[] dstBytes = Files.isRegularFile(dstFile) ? Files.readAllBytes(dstFile) : null;
             byte[] input = src.readFile(item.sourceRelDir + "/" + fn);
             if (java.util.Arrays.equals(input, dstBytes)) continue;
-            DataMergers.MergeResult res = DataMergers.mergeVpDim(input, dstBytes);
+            MergeResult res = Prospecting.mergeVpDim(input, dstBytes);
             if (res.warning != null) warnings.add(item.displayName + "/" + fn + ": " + res.warning);
             if (res.changed) {
                 backup.write(dstFile, res.data);
@@ -140,7 +143,7 @@ final class MigrationImport {
             byte[] srcBytes = src.readFile(f);
             if (sub.startsWith("waypoints/") && sub.endsWith(".json")) {
                 String wpFileName = sub.substring("waypoints/".length());
-                if (existingWaypointKeys.add(DataMergers.waypointDedupKey(srcBytes, wpFileName))) {
+                if (existingWaypointKeys.add(JourneyMap.waypointDedupKey(srcBytes, wpFileName))) {
                     Path dst = uniqueSibling(backup, dstDir.resolve("waypoints"), wpFileName);
                     backup.write(dst, srcBytes);
                     preserveDate(src, f, backup.staged(dst), warnings);
@@ -157,7 +160,7 @@ final class MigrationImport {
                 } else {
                     byte[] current = Files.readAllBytes(dstFile);
                     if (java.util.Arrays.equals(srcBytes, current)) continue;
-                    byte[] merged = DataMergers.mergeJmTilePng(srcBytes, current);
+                    byte[] merged = JourneyMap.mergeJmTilePng(srcBytes, current);
                     if (merged != null) {
                         backup.write(dstFile, merged);
                         filesWritten++;
@@ -172,7 +175,7 @@ final class MigrationImport {
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeTc", item.displayName));
         Path dstFile = targetRoot.resolve(item.sourceRelDir).resolve("nodes.json");
         byte[] dstBytes = Files.isRegularFile(dstFile) ? Files.readAllBytes(dstFile) : null;
-        DataMergers.MergeResult res = DataMergers.mergeTcNodes(src.readFile(item.sourceRelDir + "/nodes.json"), dstBytes);
+        MergeResult res = ThaumcraftNodes.mergeTcNodes(src.readFile(item.sourceRelDir + "/nodes.json"), dstBytes);
         if (res.warning != null) warnings.add(item.displayName + ": " + res.warning);
         if (res.changed) {
             backup.write(dstFile, res.data);
@@ -189,9 +192,9 @@ final class MigrationImport {
             byte[] dstBytes = Files.isRegularFile(dst) ? Files.readAllBytes(dst) : null;
             byte[] original = src.readFile(rel);
             if (java.util.Arrays.equals(original, dstBytes)) continue;
-            DataMergers.MergeResult res = isBookmarks
-                ? DataMergers.mergeNeiBookmarks(original, dstBytes)
-                : DataMergers.mergeNeiFavorites(original, dstBytes);
+            MergeResult res = isBookmarks
+                ? NeiBookmarks.mergeNeiBookmarks(original, dstBytes)
+                : NeiBookmarks.mergeNeiFavorites(original, dstBytes);
             if (res.changed) {
                 backup.write(dst, res.data);
                 filesWritten++;
@@ -205,7 +208,7 @@ final class MigrationImport {
         if (!processed.add("servers.dat")) return;
         Path dst = targetRoot.resolve("servers.dat");
         byte[] dstBytes = Files.isRegularFile(dst) ? Files.readAllBytes(dst) : null;
-        DataMergers.MergeResult res = DataMergers.mergeServersDat(MigrationPolicy.servers(src, items), dstBytes);
+        MergeResult res = ServerList.mergeServersDat(MigrationPolicy.servers(src, items), dstBytes);
         if (res.changed) {
             backup.write(dst, res.data);
             filesWritten++;
@@ -231,7 +234,7 @@ final class MigrationImport {
         try (DirectoryStream<Path> ds = Files.newDirectoryStream(waypointsDir, "*.json")) {
             for (Path p : ds) {
                 try {
-                    keys.add(DataMergers.waypointDedupKey(Files.readAllBytes(p), p.getFileName().toString()));
+                    keys.add(JourneyMap.waypointDedupKey(Files.readAllBytes(p), p.getFileName().toString()));
                 } catch (IOException ignored) {
                 }
             }

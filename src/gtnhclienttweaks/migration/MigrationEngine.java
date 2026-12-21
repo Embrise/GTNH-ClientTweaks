@@ -1,5 +1,10 @@
 package gtnhclienttweaks.migration;
 
+import gtnhclienttweaks.migration.model.MigrationReport;
+import gtnhclienttweaks.migration.model.DiscoveredSource;
+import gtnhclienttweaks.migration.settings.PersonalSettings;
+import gtnhclienttweaks.migration.discovery.InstanceDiscovery;
+import gtnhclienttweaks.migration.merge.*;
 import gtnhclienttweaks.BuildVersion;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.codec.MiniJson;
@@ -38,11 +43,11 @@ public final class MigrationEngine {
 
     private MigrationEngine() {}
 
-    public static List<MigrationItem.DiscoveredSource> discoverSources(Path currentGameDir) {
+    public static List<DiscoveredSource> discoverSources(Path currentGameDir) {
         return discoverSources(currentGameDir, true, true, null);
     }
 
-    public static List<MigrationItem.DiscoveredSource> discoverSources(
+    public static List<DiscoveredSource> discoverSources(
         Path currentGameDir,
         boolean includeInstances,
         boolean includeZips,
@@ -52,7 +57,7 @@ public final class MigrationEngine {
         Path currentInstance = current.getParent();
         Path instancesRoot = currentInstance != null ? currentInstance.getParent() : null;
 
-        List<MigrationItem.DiscoveredSource> result = new ArrayList<>();
+        List<DiscoveredSource> result = new ArrayList<>();
         Set<Path> exportDirs = new LinkedHashSet<>();
         if (includeInstances) {
             MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.worker.findingInstances"));
@@ -73,7 +78,7 @@ public final class MigrationEngine {
                 } catch (IOException ignored) {}
             }
             MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.worker.findingZips"));
-            List<MigrationItem.DiscoveredSource> zips = new ArrayList<>();
+            List<DiscoveredSource> zips = new ArrayList<>();
             Set<Path> seenZips = new HashSet<>();
             for (Path exportDir : exportDirs) collectZips(exportDir, seenZips, zips);
             Collections.sort(zips, (a, b) -> Long.compare(zipTimestamp(b), zipTimestamp(a)));
@@ -82,7 +87,7 @@ public final class MigrationEngine {
         return result;
     }
 
-    private static void collectZips(Path dir, Set<Path> seen, List<MigrationItem.DiscoveredSource> out) {
+    private static void collectZips(Path dir, Set<Path> seen, List<DiscoveredSource> out) {
         if (dir == null || !Files.isDirectory(dir)) return;
         try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir)) {
             for (Path p : ds) {
@@ -93,7 +98,7 @@ public final class MigrationEngine {
                 Path norm = p.toAbsolutePath().normalize();
                 if (seen.add(norm)) {
                     DataSource.ZipMeta meta = DataSource.peekZipMeta(norm);
-                    out.add(new MigrationItem.DiscoveredSource(
+                    out.add(new DiscoveredSource(
                         norm,
                         true,
                         fn,
@@ -118,7 +123,7 @@ public final class MigrationEngine {
         }
     }
 
-    private static long zipTimestamp(MigrationItem.DiscoveredSource source) {
+    private static long zipTimestamp(DiscoveredSource source) {
         if (source.exportedAt != null && !source.exportedAt.isEmpty()) {
             try {
                 SimpleDateFormat fmt = new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT);
@@ -191,7 +196,7 @@ public final class MigrationEngine {
             String jsonRel = "TCNodeTracker/" + folder + "/nodes.json";
             if (!src.exists(jsonRel)) continue;
             int count = 0;
-            try { count = DataMergers.countTcNodes(src.readFile(jsonRel)); } catch (IOException ignored) {}
+            try { count = ThaumcraftNodes.countTcNodes(src.readFile(jsonRel)); } catch (IOException ignored) {}
             MigrationItem tcItem = new MigrationItem(MigrationItem.Category.TC_NODES,
                 "TCNodeTracker/" + folder, folder, null, L10n.tr("gtnhclienttweaks.migration.item.tcNodes", count), count == 0);
             items.add(tcItem);
@@ -226,7 +231,9 @@ public final class MigrationEngine {
             if (item.category.personal()) item.importSummary = PersonalSettings.preview(src, item, targetGameDir);
             for (String path : item.files) {
                 MigrationProgress.checkCancelled();
-                item.bytes += src.size(path);
+                long size = src.size(path);
+                item.bytes += size;
+                if (PersonalSettings.OPTIONS.equals(path)) item.optionsBytes = size;
                 long mtime = src.lastModified(path);
                 if (mtime > item.lastModified) item.lastModified = mtime;
             }
@@ -283,7 +290,7 @@ public final class MigrationEngine {
         for (String fn : src.listChildren(relDir)) {
             if (fn.matches("DIM-?[0-9]+[.]dat")) {
                 try {
-                    DataMergers.VpDimStats stats = DataMergers.inspectVpDim(src.readFile(relDir + "/" + fn));
+                    Prospecting.VpDimStats stats = Prospecting.inspectVpDim(src.readFile(relDir + "/" + fn));
                     if (stats.version < 2 || stats.version > 3 || !fn.equals("DIM"+stats.dimId+".dat")) continue;
                     files.add(relDir + "/" + fn);
                     dimCount++;
@@ -335,7 +342,7 @@ public final class MigrationEngine {
             if ((part.startsWith("waypoints/") && part.endsWith(".json"))
                 || (part.startsWith("DIM") && part.endsWith(".png"))) item.files.add(file);
         }
-        item.worldId = DataMergers.extractJmWorldId(folder);
+        item.worldId = JourneyMap.extractJmWorldId(folder);
         return item;
     }
 
@@ -353,7 +360,7 @@ public final class MigrationEngine {
         }
     }
 
-    public static MigrationItem.Report executeImport(
+    public static MigrationReport executeImport(
         DataSource src,
         List<MigrationItem> items,
         Path targetGameDir,
@@ -428,7 +435,7 @@ public final class MigrationEngine {
         return ClientTweaksPaths.packages(norm).resolve(defaultExportFileName(norm));
     }
 
-    public static MigrationItem.Report executeExport(
+    public static MigrationReport executeExport(
         Path sourceGameDir,
         List<MigrationItem> items,
         Path outputZip,
@@ -438,7 +445,7 @@ public final class MigrationEngine {
         return executeExport(sourceGameDir, items, outputZip, instanceLabel, false, progress);
     }
 
-    public static MigrationItem.Report executeExport(
+    public static MigrationReport executeExport(
         Path sourceGameDir,
         List<MigrationItem> items,
         Path outputZip,
@@ -449,7 +456,7 @@ public final class MigrationEngine {
         return executeExport(sourceGameDir, items, outputZip, instanceLabel, null, null, overwrite, progress);
     }
 
-    public static MigrationItem.Report executeExport(
+    public static MigrationReport executeExport(
         Path sourceGameDir,
         List<MigrationItem> items,
         Path outputZip,
@@ -462,7 +469,7 @@ public final class MigrationEngine {
         return executeExport(sourceGameDir, items, outputZip, instanceLabel, modpackVersion, note, overwrite, progress, false);
     }
 
-    public static MigrationItem.Report executeExport(Path sourceGameDir, List<MigrationItem> items,
+    public static MigrationReport executeExport(Path sourceGameDir, List<MigrationItem> items,
             Path outputZip, String instanceLabel, String modpackVersion, String note, boolean overwrite,
             MigrationItem.ProgressListener progress, boolean includeMods) throws IOException {
         Path srcRoot = sourceGameDir.toAbsolutePath().normalize();
@@ -487,7 +494,7 @@ public final class MigrationEngine {
         }
     }
 
-    private static MigrationItem.Report pack(Path srcRoot, List<MigrationItem> items, Path zipTarget,
+    private static MigrationReport pack(Path srcRoot, List<MigrationItem> items, Path zipTarget,
             String instanceLabel, String modpackVersion, String note, boolean overwrite,
             MigrationItem.ProgressListener progress, Path tmpZip, boolean includeMods) throws IOException {
         Set<MigrationItem.Category> chosen = selection(items);
@@ -567,7 +574,7 @@ public final class MigrationEngine {
             for (MigrationItem item : items) if (item.selected && item.world != null) WorldSave.verify(src, item.world);
             if (overwrite) Files.move(tmpZip, zipTarget, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             else Files.move(tmpZip, zipTarget);
-            return new MigrationItem.Report(
+            return new MigrationReport(
                 itemsProcessed, count, 0, 0, 0, 0, 0, 0, 0, 0, 0,
                 null, zipTarget, Collections.<String>emptyList()
             );

@@ -9,13 +9,13 @@ public final class ClientTweaksPaths {
     private ClientTweaksPaths() {}
 
     public static Path packages(Path game) { return game.resolve("clienttweaks/packages"); }
-    static Path data(Path game) { return game.resolve("clienttweaks"); }
-    static Path cache(Path game) { return data(game).resolve("cache"); }
-    static Path knownClients(Path game) { return cache(game).resolve("known-instances.json"); }
-    static Path archivedKnownClients(Path game) { return cache(game).resolve("known-instances.legacy.json"); }
+    public static Path data(Path game) { return game.resolve("clienttweaks"); }
+    public static Path cache(Path game) { return data(game).resolve("cache"); }
+    public static Path knownClients(Path game) { return cache(game).resolve("known-instances.json"); }
+    public static Path archivedKnownClients(Path game) { return cache(game).resolve("known-instances.legacy.json"); }
 
     // STORAGE_REVIEW 0.4.0
-    static Path legacyKnownClients(Path game) { return data(game).resolve("known-instances.json"); }
+    public static Path legacyKnownClients(Path game) { return data(game).resolve("known-instances.json"); }
     static Path temp(Path game) { return game.resolve("clienttweaks/temp"); }
     public static Path backups(Path game) { return game.resolve("clienttweaks/backups"); }
 
