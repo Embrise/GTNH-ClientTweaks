@@ -104,10 +104,12 @@ final class ImportSession {
                              Set<String> availablePacks) throws IOException {
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.importItem", item.category.tag()));
         for (String path : item.files) {
+            if (!item.includesFile(path)) continue;
             if (!processed.add(path)) continue;
             Path file = targetRoot.resolve(path);
             byte[] before = snapshot.target(targetRoot, path);
-            byte[] after = PersonalSettings.merge(path, snapshot.source(src, path), before, chosen, availablePacks, warnings, src.modpackVersion());
+            byte[] after = PersonalSettings.merge(path, snapshot.source(src, path), before, chosen, availablePacks,
+                warnings, src.modpackVersion(), items);
             if (after != null && !java.util.Arrays.equals(before, after)) {
                 backup.writeMerged(file, before, after);
                 settingsFiles++;

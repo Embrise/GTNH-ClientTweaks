@@ -20,10 +20,9 @@ public final class MigrationPlan {
             if (!item.selected()) continue;
             chosen.add(item.snapshot());
             if (item.category == Category.WORLD) saves++;
-            for (MigrationItem.FilePreview preview : item.filePreviews.values()) {
-                changed += item.category == Category.CUSTOM_CFG ? item.selectedRuleCount() : preview.changes.size();
+            changed += item.selectedSettingCount();
+            if (!item.partial()) for (MigrationItem.FilePreview preview : item.filePreviews.values())
                 ignored += preview.skipped;
-            }
         }
         selected = Collections.unmodifiableList(chosen);
         this.shareMods = shareMods;

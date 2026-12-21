@@ -26,7 +26,7 @@ final class ItemList {
         private int top;
         int frameBorder = 0xff3e3e3e;
         DetailRenderer.DetailCard detailCard;
-        boolean sideOnlyDetail;
+        boolean sideOnlyDetail, editSettings;
         String inspectKey = "";
 
         Row(String name, String description, int color,
@@ -44,6 +44,9 @@ final class ItemList {
     Row hovered, inspectedRow;
     long hoverStart;
     String inspectedKey = "";
+    boolean fullDetail;
+    private boolean pinned;
+    private int savedDetailScroll;
     boolean overDetail, draggingDetail, dragging, useSidePanel;
     int left, right, listY, rowH, capacity, offset;
     int detailLeft, detailRight, detailTop, detailBottom;
@@ -53,6 +56,7 @@ final class ItemList {
         draggingDetail = false;
         dragging = false;
         hovered = null;
+        savedDetailScroll = inspectedRow != null && inspectedRow.editSettings ? inspectedRow.detailCard.scrollY : 0;
         inspectedRow = null;
         lastOffset = capacity = contentHeight = 0;
         rows.clear();
@@ -60,6 +64,8 @@ final class ItemList {
 
     void clearInspected() {
         inspectedKey = "";
+        fullDetail = false;
+        pinned = false;
     }
 
     void setBounds(int left, int right, int listY, int rowH, boolean useSidePanel,
@@ -69,24 +75,27 @@ final class ItemList {
         this.listY = listY;
         this.rowH = rowH;
         this.useSidePanel = useSidePanel;
-        this.detailLeft = detailLeft;
-        this.detailRight = detailRight;
+        if (useSidePanel) fullDetail = false;
+        this.detailLeft = fullDetail ? left : detailLeft;
+        this.detailRight = fullDetail ? right : detailRight;
         this.detailTop = detailTop;
         this.detailBottom = detailBottom;
     }
 
     void finishInit(int listEnd) {
         detailBottom = listEnd;
-        if (useSidePanel) {
+        if (useSidePanel || fullDetail) {
             if (!inspectedKey.isEmpty()) {
                 for (Row r : rows) {
                     if (r.detailCard != null && !r.detailCard.isEmpty() && inspectedKey.equals(r.inspectKey)) {
                         inspectedRow = r;
+                        if (r.editSettings) r.detailCard.scrollY = savedDetailScroll;
                         break;
                     }
                 }
             }
             if (inspectedRow == null) {
+                pinned = false;
                 for (Row r : rows) {
                     if (r.detailCard != null && !r.detailCard.isEmpty()) {
                         inspectedRow = r;
@@ -124,8 +133,9 @@ final class ItemList {
         }
     }
 
-    private int actionWidth(FontRenderer fr, Row r) {
-        return r.action.isEmpty() ? 10 : Math.max(22, fr.func_78256_a(r.action) + 14);
+    private String action(Row row) {
+        return useSidePanel && pinned && row == inspectedRow && row.editSettings
+            ? L10n.tr("gtnhclienttweaks.migration.select.unpin") : row.action;
     }
 
     private int height(Row row) { return row.compact ? 17 : rowH; }
@@ -150,6 +160,11 @@ final class ItemList {
     }
 
     void scrollKey(int code) {
+        if (fullDetail) {
+            if (code == 200 || code == 201) inspectedRow.detailCard.scroll(1);
+            if (code == 208 || code == 209) inspectedRow.detailCard.scroll(-1);
+            return;
+        }
         if (lastOffset == 0) return;
         if (code == 200) scroll(offset - 1);
         else if (code == 208) scroll(offset + 1);
@@ -159,7 +174,7 @@ final class ItemList {
 
     void wheel(int delta, boolean canBrowse) {
         if (!canBrowse || delta == 0) return;
-        if (useSidePanel && overDetail) {
+        if (fullDetail || (useSidePanel && overDetail)) {
             if (inspectedRow != null) inspectedRow.detailCard.scroll(delta);
             return;
         }
@@ -203,13 +218,14 @@ final class ItemList {
     }
 
     boolean handleScrollbarClick(int x, int y, int button, boolean canBrowse) {
-        if (canBrowse && button == 0 && useSidePanel && inspectedRow != null
+        if (canBrowse && button == 0 && (useSidePanel || fullDetail) && inspectedRow != null
                 && x >= detailRight - 10 && x < detailRight && y >= detailTop + 22 && y < detailBottom
                 && inspectedRow.detailCard.maxScroll > 0) {
             draggingDetail = true;
             inspectedRow.detailCard.drag(y);
             return true;
         }
+        if (fullDetail) return false;
         // Scrollbar, wheel and hover are read-only even while the source list is growing.
         if (canBrowse && button == 0 && lastOffset > 0 && track() > 8
                 && x >= right + 2 && x <= right + 12
@@ -233,20 +249,29 @@ final class ItemList {
 
     boolean handleRowClick(FontRenderer fr, int x, int y, int button) {
         if (button != 0) return false;
+        if ((useSidePanel || fullDetail) && inspectedRow != null && x >= detailLeft && x < detailRight
+                && y >= detailTop && y < detailBottom) {
+            inspectedRow.detailCard.click(x, y);
+            return true;
+        }
+        if (fullDetail) return false;
         int index = rowAt(x, y);
         if (index < 0) return false;
         Row r = rows.get(index);
+        boolean titleClick = overDisclosure(fr, r, x);
+        pinned = r.editSettings && !(useSidePanel && titleClick && pinned && r == inspectedRow);
         if (r.detailCard != null && !r.detailCard.isEmpty()) {
             inspectedRow = r;
             inspectedKey = r.inspectKey;
         }
-        if (overDisclosure(fr, r, x)) r.more.run();
+        if (r.editSettings && titleClick) fullDetail = !useSidePanel;
+        else if (titleClick) r.more.run();
         else if (r.click != null) r.click.run();
         return true;
     }
 
     private boolean overDisclosure(FontRenderer fr, Row row, int x) {
-        if (row.more == null) return false;
+        if (row.more == null && !row.editSettings) return false;
         if (row.click == row.more) return true;
         // Match the actual prefix and text inset, including partial and empty checkboxes.
         int end = row.name.indexOf("] ");
@@ -264,11 +289,17 @@ final class ItemList {
     }
 
     Row draw(FontRenderer fr, int mx, int my, boolean canBrowse, boolean reviewPage, boolean scanningDisks) {
+        if (fullDetail) {
+            drawPanel(fr, mx, my);
+            return null;
+        }
         int end = listRight();
         int hoveredIndex = canBrowse ? rowAt(mx, my) : -1;
         Row hoveredRow = hoveredIndex < 0 ? null : rows.get(hoveredIndex);
         overDetail = mx >= detailLeft && mx < detailRight && my >= detailTop && my < detailBottom;
-        if (!draggingDetail && hoveredRow != null && hoveredRow.detailCard != null && !hoveredRow.detailCard.isEmpty()) {
+        // Once an editor is active, crossing another row on the way to it must not replace it.
+        if (!draggingDetail && !pinned
+                && hoveredRow != null && hoveredRow.detailCard != null && !hoveredRow.detailCard.isEmpty()) {
             if (inspectedRow != hoveredRow) hoveredRow.detailCard.scrollY = 0;
             inspectedRow = hoveredRow;
             inspectedKey = hoveredRow.inspectKey;
@@ -299,6 +330,8 @@ final class ItemList {
             boolean disabled = row.click == null && row.more == null && !row.action.isEmpty();
             boolean isInspected = useSidePanel && row == inspectedRow;
             boolean isActive = useSidePanel ? (isInspected || (hover && row.detailCard == null)) : hover;
+            if (overRow && !isInspected && pinned)
+                GuiScreen.func_73734_a(startX, y, end, cardBottom, 0x403f6880);
             boolean warnFrame = row.framed && row.frameBorder == 0xffb8862b;
             boolean bluePreview = useSidePanel || scanningDisks;
             if (row.framed) {
@@ -331,7 +364,8 @@ final class ItemList {
                     end - 8 - reason, textY, reason, isActive ? row.descColor : 0x747474);
                 continue;
             }
-            int aw = actionWidth(fr, row);
+            String action = action(row);
+            int aw = action.isEmpty() ? 10 : Math.max(22, fr.func_78256_a(action) + 14);
             int padX = row.framed || reviewPage ? 10 : 8;
             int tw = end - startX - (row.framed ? 20 : 10 + aw);
             boolean multiLine = !row.detail.isEmpty() || !row.extra.isEmpty();
@@ -377,7 +411,7 @@ final class ItemList {
                 }
             }
 
-            if (!row.action.isEmpty()) {
+            if (!action.isEmpty()) {
                 boolean expandHover = hover && overDisclosure(fr, row, mx);
                 int actionColor = disabled ? UiChrome.TEXT_MUTED
                     : "\u25bc".equals(row.action) ? (expandHover ? 0xffffff : UiChrome.ACCENT_GOLD)
@@ -386,19 +420,13 @@ final class ItemList {
                     drawDisclosure(end - 13, (y + cardBottom) / 2, "\u25bc".equals(row.action), 0xff000000 | actionColor);
                     continue;
                 }
-                int actionW = fr.func_78256_a(row.action);
-                UiChrome.drawTrimmed(fr, row.action, end - actionW - 9,
+                int actionW = fr.func_78256_a(action);
+                UiChrome.drawTrimmed(fr, action, end - actionW - 9,
                     y + (cardBottom - y - 8) / 2, aw - 6, actionColor);
             }
         }
 
-        if (useSidePanel) {
-            DetailRenderer.drawDetailPanel(fr,
-                inspectedRow != null ? inspectedRow.detailCard : null,
-                detailLeft, detailTop, detailRight, detailBottom,
-                L10n.tr("gtnhclienttweaks.migration.detail.title"),
-                L10n.tr("gtnhclienttweaks.migration.detail.emptyHint"));
-        }
+        if (useSidePanel) drawPanel(fr, mx, my);
 
         if (lastOffset > 0 && track() > 8) {
             int sx = right + 4;
@@ -414,8 +442,15 @@ final class ItemList {
         return hoveredRow;
     }
 
+    private void drawPanel(FontRenderer fr, int mx, int my) {
+        DetailRenderer.drawDetailPanel(fr, inspectedRow == null ? null : inspectedRow.detailCard,
+            detailLeft, detailTop, detailRight, detailBottom,
+            L10n.tr("gtnhclienttweaks.migration.detail.title"),
+            L10n.tr("gtnhclienttweaks.migration.detail.emptyHint"), mx, my);
+    }
+
     void drawNarrowTooltip(FontRenderer fr, Row row, int mx, int my, int screenW, int screenH) {
-        Row eligible = (row != null && !row.sideOnlyDetail
+        Row eligible = (row != null && !row.sideOnlyDetail && !row.editSettings
             && row.detailCard != null && !row.detailCard.isEmpty()) ? row : null;
         if (eligible != hovered) {
             hovered = eligible;
@@ -427,6 +462,6 @@ final class ItemList {
     }
 
     String rangeText() {
-        return lastOffset > 0 ? (offset + 1) + "-" + (offset + capacity) + " / " + rows.size() : "";
+        return !fullDetail && lastOffset > 0 ? (offset + 1) + "-" + (offset + capacity) + " / " + rows.size() : "";
     }
 }

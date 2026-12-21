@@ -276,13 +276,20 @@ final class DetailContent {
         return String.format(Locale.ROOT, "%.1f MB", bytes / 1048576.0);
     }
 
-    static void addPreferenceFiles(DetailRenderer.DetailCard card, MigrationItem item, boolean exporting) {
+    static DetailRenderer.Comparison comparison(MigrationItem item, boolean exporting) {
+        if (!exporting) return DetailRenderer.Comparison.IMPORT;
+        return item.category == Category.CUSTOM_CFG
+            ? DetailRenderer.Comparison.DEFAULTS : DetailRenderer.Comparison.EXPORT;
+    }
+
+    static void addPreferenceFiles(DetailRenderer.DetailCard card, MigrationItem item, boolean exporting,
+                                   Runnable refresh) {
+        card.comparison = comparison(item, exporting);
         List<String> paths = new ArrayList<>(item.files);
-        if (!exporting) paths.sort(java.util.Comparator.comparing(path -> {
+        paths.sort(java.util.Comparator.comparing(path -> {
             MigrationItem.FilePreview p = item.filePreviews.get(path);
             return p == null || p.changes.isEmpty();
         }));
-        card.divide().addText(L10n.tr("gtnhclienttweaks.migration.diff.files", paths.size()), UiChrome.TEXT_PRIMARY);
         String directory = "";
         if (paths.size() > 1) {
             String first = paths.get(0);
@@ -293,49 +300,32 @@ final class DetailContent {
             }
         }
         for (String path : paths) {
-            MigrationItem.FilePreview p = exporting ? null : item.filePreviews.get(path);
-            addPreviewFile(card, path.substring(directory.length()), p, previewCounts(p));
-        }
-    }
-
-    static void addCustomConfigChanges(DetailRenderer.DetailCard card, MigrationItem item, boolean exporting) {
-        if (item.files.isEmpty()) return;
-        String path = item.files.get(0);
-        MigrationItem.FilePreview p = item.filePreviews.get(path);
-        card.exportDefaults = exporting;
-        if (item.selected() && p != null && item.selectedRuleCount() < p.changes.size()) {
-            String counts = exporting ? L10n.tr("gtnhclienttweaks.migration.customCfg.summary", item.selectedRuleCount())
-                : previewCounts(p, item.selectedRuleCount());
-            card.divide().addFileRow(path, counts, true, p.skipped > 0);
-            p.changes.forEach((key, values) -> {
-                if (item.includesRule(key)) addPreviewChange(card, p, key, values);
+            MigrationItem.FilePreview preview = item.filePreviews.get(path);
+            int total = preview == null ? 0 : preview.changes.size();
+            int selected = item.selectedCount(path);
+            List<String> counts = new ArrayList<>();
+            if (paths.size() > 1 && total > 0) counts.add(selected + "/" + total);
+            if (preview != null && preview.same > 0)
+                counts.add(L10n.tr("gtnhclienttweaks.migration.diff.same", preview.same));
+            boolean skipped = preview != null && preview.skipped > 0;
+            if (skipped) counts.add(L10n.tr("gtnhclienttweaks.migration.diff.skipped", preview.skipped));
+            DetailRenderer.DetailEntry file = card.addFileRow(path.substring(directory.length()),
+                String.join(" | ", counts), total > 0, skipped);
+            if (total == 0) continue;
+            if (refresh != null) file.selectable(selected, total, () -> {
+                item.toggleFile(path);
+                refresh.run();
             });
-            return;
+            preview.changes.forEach((key, values) -> {
+                boolean checked = item.includesSetting(path, key);
+                DetailRenderer.DetailEntry entry = card.addChange(PreferenceNames.resolve(key), key, values);
+                if (refresh != null) entry.selectable(checked ? 1 : 0, 1, () -> {
+                    item.toggleSetting(path, key);
+                    refresh.run();
+                });
+                card.addText(preview.notes.get(key), UiChrome.ACCENT_GOLD);
+            });
         }
-        addPreviewFile(card.divide(), path, p, exporting ? item.detailSummary : previewCounts(p));
-    }
-
-    static String previewCounts(MigrationItem.FilePreview p) {
-        return p == null ? "" : previewCounts(p, p.changes.size());
-    }
-
-    private static String previewCounts(MigrationItem.FilePreview p, int changed) {
-        String counts = changed == 0 ? L10n.tr("gtnhclienttweaks.migration.diff.same", p.same)
-            : L10n.tr("gtnhclienttweaks.migration.diff.changed", changed, p.same);
-        if (p.skipped > 0) counts += " | " + L10n.tr("gtnhclienttweaks.migration.diff.skipped", p.skipped);
-        return counts;
-    }
-
-    static void addPreviewFile(DetailRenderer.DetailCard card, String path, MigrationItem.FilePreview p, String counts) {
-        card.addFileRow(path, counts == null ? "" : counts, p != null && !p.changes.isEmpty(), p != null && p.skipped > 0);
-        if (p != null) p.changes.forEach((key, values) -> addPreviewChange(card, p, key, values));
-    }
-
-    private static void addPreviewChange(DetailRenderer.DetailCard card, MigrationItem.FilePreview p,
-                                         String key, String values) {
-        String note = p.notes.get(key);
-        String sub = (note == null || note.isEmpty()) ? key : key + "\n" + note;
-        card.addChange(PreferenceNames.resolve(key), sub, values);
     }
 
     static String onlinePolicy(Category cat, boolean exporting) {

@@ -50,6 +50,7 @@ public class VerifyMigration {
         testExtraMods();
         testScanDiagnostics();
         testVanillaOptions();
+        testSelectedSettings();
         testPreviewConsistency();
         testPreferencePolicy();
         testModPreferences();
@@ -182,6 +183,89 @@ public class VerifyMigration {
             p = MigrationPreview.read(MigrationPreview.Mode.ZIP, zip, dst, "", "", m -> {});
             p.importInto(dst, "", "", new MigrationPlan(p.items, false), m -> {});
             check(get(dst, "options.txt").equals(keep + valid), "ZIP and directory imports agree");
+        } finally { deleteTree(root); }
+    }
+
+    private static void testSelectedSettings() throws Exception {
+        Path root = Files.createTempDirectory("selected-settings");
+        try {
+            Path src = root.resolve("source"), dst = root.resolve("game"), zip = root.resolve("partial.zip");
+            String options = "options.txt", tweaks = "config/GTNH-ClientTweaks.properties", nei = "config/NEI/client.cfg";
+            String mini = "journeymap/config/5.2/journeymap.minimap.config";
+            String full = "journeymap/config/5.2/journeymap.fullmap.config";
+            String local = "gamma:0.1\nfov:0\nkey_key.jump:2\nkey_key.sneak:3\nresourcePacks:[]\n";
+            String expected = "gamma:0.7\nfov:0\nkey_key.jump:5\nkey_key.sneak:3\nresourcePacks:[\"demo.zip\"]\n";
+            String localMap = "{\n  \"zoomLevel\": 1,\n  \"showGrid\": false\n}\n";
+            String remoteMap = "{\n  \"zoomLevel\": 4,\n  \"showGrid\": true\n}\n";
+            put(src, options, "gamma:0.7\nfov:1\nkey_key.jump:5\nkey_key.sneak:6\nresourcePacks:[\"demo.zip\"]\n");
+            put(dst, options, local);
+            put(dst, "resourcepacks/demo.zip", "example");
+            put(src, tweaks, "fractionalGuiScale=true\nscale=3.5\n");
+            put(dst, tweaks, "fractionalGuiScale=false\nscale=3.0\n");
+            put(src, nei, "inventory\n{\n  hidden=true\n  itemIDs=1\n}\n");
+            put(dst, nei, "inventory\n{\n  hidden=false\n  itemIDs=0\n}\n");
+            for (String file : Arrays.asList(mini, full)) {
+                put(src, file, remoteMap);
+                put(dst, file, localMap);
+            }
+            for (boolean export : new boolean[]{false, true}) {
+                MigrationPreview preview = MigrationPreview.read(export ? MigrationPreview.Mode.EXPORT
+                    : MigrationPreview.Mode.INSTANCE, src, export ? src : dst, "", "", m -> {});
+                MigrationPlan.apply(preview.items, MigrationPlan.Preset.CLEAR);
+                for (MigrationItem item : preview.items) {
+                    switch (item.category) {
+                        case GAME: item.toggleSetting(options, "gamma"); break;
+                        case KEYS: item.toggleSetting(options, "key_key.jump"); break;
+                        case PACK_ORDER: item.choose(true); break;
+                        case NEI_PREFS: item.toggleSetting(nei, "inventory.hidden"); break;
+                        case TWEAKS: item.toggleSetting(tweaks, "scale"); break;
+                        case MAP_PREFS:
+                            item.toggleFile(mini);
+                            item.toggleFile(full);
+                            check(!item.partial() && item.selectedSettingCount() == 4, "Both files selected");
+                            item.toggleFile(mini);
+                            item.toggleSetting(full, "showGrid");
+                            check(!item.includesSetting(mini, "zoomLevel") && item.includesSetting(full, "zoomLevel"),
+                                "Same key in distinct files must not share selection");
+                            break;
+                        default: continue;
+                    }
+                    if (item.category != MigrationItem.Category.PACK_ORDER)
+                        check(item.partial() && item.selectedSettingCount() == 1, "Partial " + item.category);
+                }
+                MigrationPlan plan = new MigrationPlan(preview.items, false);
+                check(plan.changes == 5 && plan.selection().size() == 6, "Count selected settings, not all changes");
+                MigrationPlan.apply(preview.items, MigrationPlan.Preset.ALL);
+                plan.selection().forEach(item -> item.choose(false));
+                // A completely deselected file is not part of the confirmed transaction.
+                put(src, mini, remoteMap.replace(": 4", ": 3"));
+                if (export) {
+                    preview.exportTo(src, zip, false, "Example", "", "", plan, m -> {});
+                    try (DataSource archive = DataSource.openResolved(zip)) {
+                        check(!archive.exists(mini) && archive.exists(full), "Omit unchecked files");
+                        check(new String(archive.readFile(options), StandardCharsets.UTF_8)
+                            .equals("gamma:0.7\nkey_key.jump:5\nresourcePacks:[\"demo.zip\"]\n"), "Shared options ZIP");
+                        check(new String(archive.readFile(tweaks), StandardCharsets.UTF_8).equals("scale=3.5\n")
+                            && new String(archive.readFile(nei), StandardCharsets.UTF_8).equals("inventory.hidden=true\n")
+                            && !new String(archive.readFile(full), StandardCharsets.UTF_8).contains("showGrid"),
+                            "ZIP must omit unchecked settings");
+                    }
+                    preview = MigrationPreview.read(MigrationPreview.Mode.ZIP, zip, dst, "", "", m -> {});
+                    MigrationPlan.apply(preview.items, MigrationPlan.Preset.ALL);
+                    plan = new MigrationPlan(preview.items, false);
+                }
+                MigrationReport report = preview.importInto(dst, "", "", plan, m -> {});
+                check(get(dst, options).equals(expected), "Game, bindings and pack order: " + get(dst, options));
+                check(get(dst, tweaks).equals("fractionalGuiScale=false\nscale=3.5\n"), "Preserve unselected tweaks");
+                check(get(dst, nei).equals("inventory\n{\n  hidden=true\n  itemIDs=0\n}\n"), "Preserve NEI sections");
+                check(get(dst, mini).equals(localMap) && get(dst, full).equals(localMap.replace(": 1", ": 4")),
+                    "Write one key in one map only");
+                put(src, mini, remoteMap);
+                BackupTransaction.restore(dst, report.backupDir);
+                check(get(dst, options).equals(local) && get(dst, full).equals(localMap)
+                    && get(dst, tweaks).equals("fractionalGuiScale=false\nscale=3.0\n")
+                    && get(dst, nei).contains("hidden=false"), "Restore originals after partial merge");
+            }
         } finally { deleteTree(root); }
     }
 

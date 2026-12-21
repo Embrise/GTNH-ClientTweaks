@@ -257,8 +257,8 @@ gtnhclienttweaks.migration.detail.packActiveOrder=当前启用第 %d 位
 
 gtnhclienttweaks.migration.select.exportTitle=第 1 步：选择导出内容
 gtnhclienttweaks.migration.select.importTitle=第 2 步：选择迁移内容
-gtnhclienttweaks.migration.select.exportHint=当前客户端：%s  |  勾选方框，点击名称展开
-gtnhclienttweaks.migration.select.importHint=%s → %s  |  勾选方框，点击名称展开
+gtnhclienttweaks.migration.select.exportHint=当前客户端：%s  |  点分类展开，点设置名称逐项勾选
+gtnhclienttweaks.migration.select.importHint=%s → %s  |  点分类展开，点设置名称逐项勾选
 
 gtnhclienttweaks.migration.warning.title=确认勾选此项
 gtnhclienttweaks.migration.warning.locLabel=位置
@@ -554,15 +554,16 @@ gtnhclienttweaks.migration.diff.borderless=无边框全屏
 gtnhclienttweaks.migration.diff.on=开启
 gtnhclienttweaks.migration.diff.off=关闭
 gtnhclienttweaks.migration.diff.setting=设置项
-gtnhclienttweaks.migration.diff.current=当前
-gtnhclienttweaks.migration.diff.after=迁移后
+gtnhclienttweaks.migration.diff.current=本机值
+gtnhclienttweaks.migration.diff.after=来源值
 gtnhclienttweaks.migration.diff.default=默认值
 gtnhclienttweaks.migration.diff.export=导出值
-gtnhclienttweaks.migration.diff.grouped=随“%s”一起迁移
+gtnhclienttweaks.migration.diff.chosen=已选 %d/%d 项设置
 gtnhclienttweaks.migration.detail.partial=部分勾选
-gtnhclienttweaks.migration.diff.files=涉及文件（%d）
+gtnhclienttweaks.migration.select.details=详情
+gtnhclienttweaks.migration.select.editHint=点击文件或设置行切换勾选
 gtnhclienttweaks.migration.diff.same=相同 %d 项
-gtnhclienttweaks.migration.diff.changed=更新 %d，相同 %d
+gtnhclienttweaks.migration.select.unpin=取消固定
 gtnhclienttweaks.migration.diff.skipped=跳过 %d 项
 gtnhclienttweaks.migration.diff.scroll=滚轮查看更多
 

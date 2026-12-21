@@ -240,8 +240,7 @@ final class SelectionTree {
         boolean reviewOnly = manual == list.size();
         boolean hasWarnings = pending > 0 || !errors.isEmpty();
         boolean open = expanded.contains(key);
-        boolean partial = list.stream().anyMatch(it -> it.selected() && it.category == Category.CUSTOM_CFG
-            && it.selectedRuleCount() < it.ruleChanges().size());
+        boolean partial = list.stream().anyMatch(MigrationItem::partial);
         int index = rows.size();
         Runnable expand = () -> {
             if (open) expanded.remove(key);
@@ -334,7 +333,6 @@ final class SelectionTree {
     }
 
     private void leaves(List<MigrationItem> list, int depth) {
-        SettingRows settings = new SettingRows(rows, expanded, refresh, reveal);
         for (MigrationItem it : list) {
             boolean risk = it.risk() != null;
             String label = name(it);
@@ -353,10 +351,9 @@ final class SelectionTree {
                 }
             }
             int color = it.selected() ? UiChrome.ACCENT_GREEN : risk ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY;
-            boolean expandable = SettingRows.available(it, exporting);
-            boolean rules = expandable && it.category == Category.CUSTOM_CFG;
-            boolean partial = rules && it.selected() && it.selectedRuleCount() < it.ruleChanges().size();
-            if (rules) desc = ruleSummary(it);
+            boolean editable = SettingRows.available(it);
+            boolean partial = it.partial();
+            if (editable) desc = SettingRows.summary(it);
             if (risk) desc = L10n.tr(it.selected() ? "gtnhclienttweaks.migration.detail.confirmed"
                 : "gtnhclienttweaks.migration.detail.pending") + " | " + it.risk();
             String prefix = !it.selected() ? "[  ] " : partial ? "[-] " : "[✓] ";
@@ -374,12 +371,10 @@ final class SelectionTree {
                     refresh.run();
                 }
             };
-            Row row;
-            if (expandable) row = settings.add(it, depth, prefix + label, desc, color, choose);
-            else {
-                row = new Row(prefix + label, desc, color, choose, "", null);
-                rows.add(row);
-            }
+            Row row = new Row(prefix + label, desc, color, choose,
+                editable ? L10n.tr("gtnhclienttweaks.migration.select.details") : "", null);
+            row.editSettings = editable;
+            rows.add(row);
             row.depth = depth;
             row.inspectKey = "leaf:" + it.category.name() + ":" + it.sourceKey + ":" + it.sourceRelDir;
             DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(label, color);
@@ -391,7 +386,8 @@ final class SelectionTree {
             String selection = L10n.tr(partial ? "gtnhclienttweaks.migration.detail.partial"
                 : it.selected() ? "gtnhclienttweaks.migration.detail.selected"
                 : "gtnhclienttweaks.migration.detail.unselected");
-            if (it.category.personal() || it.category == Category.CUSTOM_CFG) card.selection = selection;
+            if (editable) card.selection = it.selectedSettingCount() + " / " + it.settingCount();
+            else if (it.category.personal() || it.category == Category.CUSTOM_CFG) card.selection = selection;
             else card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.status"), selection,
                 it.selected() ? UiChrome.ACCENT_GREEN : 0x999999);
             if (it.category == Category.SERVERS_DAT) {
@@ -417,32 +413,12 @@ final class SelectionTree {
                     }
                     card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.packOrder"), orderList.toString(), 0xd0d0d0);
                 }
-            } else if (it.category.personal()) {
-                if (!exporting && it.importSummary != null && !it.importSummary.isEmpty()) {
-                    card.addText(it.importSummary, UiChrome.TEXT_PRIMARY);
-                } else {
-                    String exportAct = (it.category == Category.GAME || it.category == Category.KEYS)
-                        ? "gtnhclienttweaks.migration.detail.exportFilterAction"
-                        : "gtnhclienttweaks.migration.detail.exportAction";
-                    card.addText(L10n.tr(exportAct), UiChrome.TEXT_SUB);
-                }
-                addPreferenceFiles(card, it, exporting);
-                if (it.detailSummary != null && !it.detailSummary.isEmpty())
-                    card.divide().addText(it.detailSummary, UiChrome.TEXT_SUB);
+            } else if (it.category.personal() || it.category == Category.CUSTOM_CFG) {
+                if (it.category == Category.CUSTOM_CFG)
+                    card.addText(L10n.tr("gtnhclienttweaks.migration.customCfg.spNotice"), 0xe6c87a);
+                addPreferenceFiles(card, it, exporting, editable ? refresh : null);
                 if (it.bytes > 0 || it.lastModified > 0)
-                    card.addText(size(it.bytes) + (it.lastModified > 0 ? "  |  " + formatFullDate(it.lastModified) : ""), 0x98a6af);
-            } else if (it.category == Category.CUSTOM_CFG) {
-                if (partial) {
-                    card.addText(ruleSummary(it), UiChrome.TEXT_PRIMARY);
-                } else if (!exporting && it.importSummary != null && !it.importSummary.isEmpty()) {
-                    card.addText(it.importSummary, UiChrome.TEXT_PRIMARY);
-                } else {
-                    card.addText(L10n.tr("gtnhclienttweaks.migration.customCfg.exportAction"), UiChrome.TEXT_SUB);
-                }
-                card.addText(L10n.tr("gtnhclienttweaks.migration.customCfg.spNotice"), 0xe6c87a);
-                addCustomConfigChanges(card, it, exporting);
-                if (it.bytes > 0 || it.lastModified > 0)
-                    card.addText(size(it.bytes) + (it.lastModified > 0 ? "  |  " + formatFullDate(it.lastModified) : ""), 0x98a6af);
+                    card.divide().addText(size(it.bytes) + (it.lastModified > 0 ? "  |  " + formatFullDate(it.lastModified) : ""), 0x98a6af);
             } else if (it.category == Category.JM_MP || it.category == Category.VP_CLIENT || it.category == Category.TC_NODES) {
                 if (it.detailSummary != null && !it.detailSummary.isEmpty()) {
                     card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.summary"), it.detailSummary, UiChrome.TEXT_SUB);
@@ -490,9 +466,5 @@ final class SelectionTree {
             }
             row.detailCard = card;
         }
-    }
-
-    static String ruleSummary(MigrationItem it) {
-        return L10n.tr("gtnhclienttweaks.migration.rules.chosen", it.selectedRuleCount(), it.ruleChanges().size());
     }
 }

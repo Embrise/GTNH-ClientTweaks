@@ -80,19 +80,29 @@ final class ArchiveWriter {
                 itemsProcessed++;
                 Map<String, Object> m = new LinkedHashMap<>();
                 m.put("category", item.category.name());
-                m.put("key", item.sourceKey);
+                String key = item.sourceKey;
+                if (item.category.personal() && item.partial()) {
+                    key = item.files.stream().filter(item::includesFile).findFirst().get();
+                }
+                m.put("key", key);
                 m.put("summary", item.category == MigrationItem.Category.CUSTOM_CFG
-                    ? L10n.tr("gtnhclienttweaks.migration.customCfg.summary", item.selectedRuleCount()) : item.detailSummary);
+                    ? L10n.tr("gtnhclienttweaks.migration.customCfg.summary", item.selectedRuleCount())
+                    : item.partial() ? L10n.tr("gtnhclienttweaks.migration.diff.chosen", item.selectedSettingCount(),
+                        item.settingCount()) : item.detailSummary);
                 manifestItems.add(m);
 
                 if (item.world() != null) {
                     WorldSave.verify(src, item.world());
                     relFiles.addAll(item.world().payload());
-                } else relFiles.addAll(item.files);
-                if (item.category.personal() || item.category == MigrationItem.Category.PACK_ORDER) {
-                    personal.addAll(item.files);
-                } else if (item.category == MigrationItem.Category.CUSTOM_CFG) {
-                    customCfg.put(item.sourceRelDir, item);
+                } else if (item.category.personal() || item.category == MigrationItem.Category.PACK_ORDER) {
+                    for (String path : item.files) {
+                        if (!item.includesFile(path)) continue;
+                        relFiles.add(path);
+                        personal.add(path);
+                    }
+                } else {
+                    relFiles.addAll(item.files);
+                    if (item.category == MigrationItem.Category.CUSTOM_CFG) customCfg.put(item.sourceRelDir, item);
                 }
             }
 
@@ -126,7 +136,7 @@ final class ArchiveWriter {
                     if (rel.equals("servers.dat")) {
                         payload.write(ConflictPolicy.servers(snapshot.source(src, rel), items));
                     } else if (personal.contains(rel)) {
-                        payload.write(PersonalSettings.filter(rel, snapshot.source(src, rel), chosen, modpackVersion));
+                        payload.write(PersonalSettings.filter(rel, snapshot.source(src, rel), chosen, modpackVersion, items));
                     } else if (customCfg.containsKey(rel)) {
                         payload.write(CustomConfigs.filter(customCfg.get(rel), snapshot.source(src, rel), modpackVersion));
                     } else {

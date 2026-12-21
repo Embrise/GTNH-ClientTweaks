@@ -10,25 +10,30 @@ import java.util.Set;
 import java.util.function.IntConsumer;
 import static gtnhclienttweaks.ui.migration.DetailContent.*;
 
-/** Shared setting comparisons. Only the selection page supplies a checkbox action. */
+/** Read-only confirmation list. Selection lives exclusively in the detail panel. */
 final class SettingRows {
     private final List<Row> rows;
     private final Set<String> toggled;
     private final Runnable refresh;
     private final IntConsumer reveal;
+    private final boolean exporting;
 
-    SettingRows(List<Row> rows, Set<String> toggled, Runnable refresh, IntConsumer reveal) {
+    SettingRows(List<Row> rows, Set<String> toggled, Runnable refresh, IntConsumer reveal, boolean exporting) {
         this.rows = rows;
         this.toggled = toggled;
         this.refresh = refresh;
         this.reveal = reveal;
+        this.exporting = exporting;
     }
 
-    static boolean available(MigrationItem item, boolean exporting) {
-        if (item.risk() != null) return false;
-        if (item.category == Category.CUSTOM_CFG) return !item.ruleChanges().isEmpty();
-        return !exporting && item.category.personal()
-            && item.filePreviews.values().stream().anyMatch(p -> !p.changes.isEmpty());
+    static boolean available(MigrationItem item) {
+        return item.risk() == null && (item.category.personal() || item.category == Category.CUSTOM_CFG)
+            && item.settingCount() > 0;
+    }
+
+    static String summary(MigrationItem item) {
+        return L10n.tr(item.category == Category.CUSTOM_CFG ? "gtnhclienttweaks.migration.rules.chosen"
+            : "gtnhclienttweaks.migration.diff.chosen", item.selectedSettingCount(), item.settingCount());
     }
 
     private Runnable disclosure(String id, boolean open) {
@@ -40,63 +45,51 @@ final class SettingRows {
         };
     }
 
-    Row add(MigrationItem item, int depth, String title, String summary, int color, Runnable choose) {
-        boolean review = choose == null;
-        boolean rules = item.category == Category.CUSTOM_CFG;
+    void add(MigrationItem item) {
+        String title = name(item);
+        String summary = summary(item);
         String id = "settings:" + item.category + ":" + item.sourceRelDir;
-        // Keep selected gameplay rules visible by default on the confirmation page.
-        boolean open = (review && rules) != toggled.contains(id);
+        // Imports show the actual changes immediately. Exports can contain hundreds of bindings.
+        boolean initiallyOpen = !exporting || item.category == Category.CUSTOM_CFG;
+        boolean open = initiallyOpen != toggled.contains(id);
         Runnable expand = disclosure(id, open);
-        Row parent = new Row(title, summary, color, review ? expand : choose, open ? "\u25bc" : "\u25c0", expand);
-        parent.depth = depth;
-        parent.inspectKey = id;
-        if (review) parent.detailCard = new DetailRenderer.DetailCard(title, color)
-            .addText(summary, UiChrome.TEXT_SUB);
+        Row parent = new Row(title, summary, UiChrome.TEXT_PRIMARY, expand, open ? "\u25bc" : "\u25c0", expand);
         rows.add(parent);
-        if (!open) return parent;
-
-        long changedFiles = item.filePreviews.values().stream().filter(p -> !p.changes.isEmpty()).count();
+        if (!open) return;
+        long changedFiles = item.filePreviews.keySet().stream().filter(path -> item.selectedCount(path) > 0).count();
         item.filePreviews.forEach((path, preview) -> {
-            if (preview.changes.isEmpty()) return;
+            int selected = item.selectedCount(path);
+            int total = preview.changes.size();
+            if (selected == 0) return;
             String fileId = id + ":" + path;
             boolean group = item.files.size() > 1;
             if (group) {
                 // A single changed file should expose its changes on the first click.
-                boolean show = (changedFiles == 1) != toggled.contains(fileId);
+                boolean show = (initiallyOpen || changedFiles == 1) != toggled.contains(fileId);
                 Runnable toggle = disclosure(fileId, show);
-                String counts = previewCounts(preview);
-                Row file = new Row(path.substring(path.lastIndexOf('/') + 1), counts, 0x87d4ff,
-                    toggle, show ? "\u25bc" : "\u25c0", toggle);
-                file.depth = depth + 1;
-                file.inspectKey = fileId;
-                if (preview.skipped > 0) file.descColor = UiChrome.ACCENT_GOLD;
-                file.detailCard = new DetailRenderer.DetailCard(name(item), UiChrome.TEXT_PRIMARY);
-                addPreviewFile(file.detailCard, path, preview, counts);
+                String counts = L10n.tr("gtnhclienttweaks.migration.diff.chosen", selected, total);
+                String fileName = path.substring(path.lastIndexOf('/') + 1);
+                Row file = new Row(fileName, counts, UiChrome.TEXT_PRIMARY, toggle,
+                    show ? "\u25bc" : "\u25c0", toggle);
+                file.depth = 1;
+                file.detailCard = new DetailRenderer.DetailCard(path, file.color);
                 rows.add(file);
                 if (!show) return;
             }
             preview.changes.forEach((key, values) -> {
-                if (review && rules && !item.includesRule(key)) return;
-                boolean editable = rules && !review;
-                boolean checked = editable && item.includesRule(key);
+                if (!item.includesSetting(path, key)) return;
                 String label = PreferenceNames.resolve(key);
                 if (label.isEmpty()) label = key;
-                String prefix = !editable ? "" : checked ? "[✓] " : "[  ] ";
-                Row change = new Row(prefix + label, values, checked ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY,
-                    editable ? () -> { item.toggleRule(key); refresh.run(); } : null, "", null);
-                change.depth = depth + (group ? 2 : 1);
-                change.inspectKey = fileId + ":" + key;
-                DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(label, change.color);
-                card.addText(values, UiChrome.TEXT_PRIMARY);
-                if (!label.equals(key)) card.addText(key, UiChrome.TEXT_SUB);
+                Row change = new Row(label, values, UiChrome.TEXT_PRIMARY, null, "", null);
+                change.depth = group ? 2 : 1;
+                DetailRenderer.DetailCard card = new DetailRenderer.DetailCard("", change.color);
+                card.comparison = comparison(item, exporting);
+                card.addChange(label, label.equals(key) ? "" : key, values);
                 card.addText(preview.notes.get(key), UiChrome.ACCENT_GOLD);
                 card.addPath("", path, 0x9caebc);
-                if (!rules && !review) card.addText(L10n.tr("gtnhclienttweaks.migration.diff.grouped",
-                    name(item)), UiChrome.TEXT_SUB);
                 change.detailCard = card;
                 rows.add(change);
             });
         });
-        return parent;
     }
 }

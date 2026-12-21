@@ -32,8 +32,8 @@ final class ReviewRows {
         }
         for (MigrationItem item : selection) if (item.category.preference()) {
             if (item.risk() != null) confirmed(item);
-            else if (SettingRows.available(item, exporting)) {
-                comparisons.add(item, 0, name(item), policy(item, selection), UiChrome.TEXT_PRIMARY, null);
+            else if (SettingRows.available(item)) {
+                comparisons.add(item);
             } else pathRows(name(item), exporting ? item.detailSummary : policy(item, selection));
         }
         for (Category cat : Category.ONLINE) {
@@ -64,9 +64,9 @@ final class ReviewRows {
         }
         for (MigrationItem item : selectedCustomCfg) {
             if (item.risk() != null) confirmed(item);
-            else if (SettingRows.available(item, exporting)) {
-                comparisons.add(item, 0, name(item), SelectionTree.ruleSummary(item), UiChrome.TEXT_PRIMARY, null);
-            } else pathRows(name(item), SelectionTree.ruleSummary(item));
+            else if (SettingRows.available(item)) {
+                comparisons.add(item);
+            } else pathRows(name(item), SettingRows.summary(item));
         }
         for (MigrationItem item : selection) if (item.category == Category.PACK_ORDER) {
             if (item.risk() != null) confirmed(item);

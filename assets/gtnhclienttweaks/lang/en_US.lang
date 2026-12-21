@@ -257,8 +257,8 @@ gtnhclienttweaks.migration.detail.packActiveOrder=Active #%d
 
 gtnhclienttweaks.migration.select.exportTitle=Step 1: Select Data to Export
 gtnhclienttweaks.migration.select.importTitle=Step 2: Select Data to Migrate
-gtnhclienttweaks.migration.select.exportHint=Current: %s  |  Check boxes, click title to expand
-gtnhclienttweaks.migration.select.importHint=%s → %s  |  Check boxes, click title to expand
+gtnhclienttweaks.migration.select.exportHint=Current: %s  |  Click a category to expand or a setting to edit
+gtnhclienttweaks.migration.select.importHint=%s → %s  |  Click a category to expand or a setting to edit
 
 gtnhclienttweaks.migration.warning.title=Confirm Selection
 gtnhclienttweaks.migration.warning.locLabel=Location
@@ -554,15 +554,16 @@ gtnhclienttweaks.migration.diff.borderless=Borderless fullscreen
 gtnhclienttweaks.migration.diff.on=On
 gtnhclienttweaks.migration.diff.off=Off
 gtnhclienttweaks.migration.diff.setting=Setting
-gtnhclienttweaks.migration.diff.current=Current
-gtnhclienttweaks.migration.diff.after=After
+gtnhclienttweaks.migration.diff.current=Local
+gtnhclienttweaks.migration.diff.after=Source
 gtnhclienttweaks.migration.diff.default=Default
 gtnhclienttweaks.migration.diff.export=Export
-gtnhclienttweaks.migration.diff.grouped=Included with %s
+gtnhclienttweaks.migration.diff.chosen=%d/%d settings selected
 gtnhclienttweaks.migration.detail.partial=Partly selected
-gtnhclienttweaks.migration.diff.files=Files (%d)
+gtnhclienttweaks.migration.select.details=Details
+gtnhclienttweaks.migration.select.editHint=Click a file or setting to toggle
 gtnhclienttweaks.migration.diff.same=%d same
-gtnhclienttweaks.migration.diff.changed=%d updates, %d same
+gtnhclienttweaks.migration.select.unpin=Unpin
 gtnhclienttweaks.migration.diff.skipped=%d skipped
 gtnhclienttweaks.migration.diff.scroll=Scroll for more
 

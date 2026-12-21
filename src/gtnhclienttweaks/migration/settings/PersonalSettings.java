@@ -84,13 +84,20 @@ public final class PersonalSettings {
         }
     }
 
-    public static String preview(DataSource src, MigrationItem item, Path game, SettingsSnapshot snapshot) {
+    public static String preview(DataSource src, MigrationItem item, Path game, SettingsSnapshot snapshot, boolean exporting) {
         item.filePreviews.clear();
         int changed = 0, same = 0, skipped = 0;
         Set<Category> chosen = EnumSet.of(item.category);
         for (String path : item.files) {
             try {
                 Map<String,String> from = sourceValues(path, snapshot.source(src, path), chosen, src.modpackVersion());
+                MigrationItem.FilePreview preview = new MigrationItem.FilePreview();
+                if (exporting) {
+                    // There is no target on export. Show the actual whitelisted payload.
+                    from.forEach((key, value) -> preview.changes.put(key, displayValue(value)));
+                    item.filePreviews.put(path, preview);
+                    continue;
+                }
                 byte[] target = snapshot.target(game, path);
                 boolean absent = target == null || target.length == 0;
                 if (protectedConfig(path, target)) return L10n.tr("gtnhclienttweaks.migration.personal.previewNewer");
@@ -98,7 +105,6 @@ public final class PersonalSettings {
                 // Run the same native-file transformation as import, entirely in memory.
                 byte[] merged = apply(path, target, chosen, new LinkedHashMap<>(from), new ArrayList<>());
                 Map<String,String> planned = merged == null ? Collections.emptyMap() : read(path, merged, chosen);
-                MigrationItem.FilePreview preview = new MigrationItem.FilePreview();
                 for (Map.Entry<String,String> e : from.entrySet()) {
                     String key = e.getKey(), before = current.get(key);
                     if (e.getValue().equals(before)) preview.same++;
@@ -114,6 +120,7 @@ public final class PersonalSettings {
                 return L10n.tr("gtnhclienttweaks.migration.personal.previewError", path);
             }
         }
+        if (exporting) return item.detailSummary;
         return skipped == 0
             ? L10n.tr("gtnhclienttweaks.migration.personal.preview", changed, same)
             : L10n.tr("gtnhclienttweaks.migration.personal.previewSkip", changed, same, skipped);
@@ -299,8 +306,32 @@ public final class PersonalSettings {
         return String.join("\n", lines);
     }
 
-    public static byte[] filter(String path, byte[] source, Set<Category> chosen, String version) {
+    private static Map<String,String> selectedValues(String path, byte[] source, Set<Category> chosen,
+                                                      String version, List<MigrationItem> items) {
         Map<String,String> values = sourceValues(path, source, chosen, version);
+        // options.txt is written once for game settings, bindings and resource pack order.
+        // Restrict only the keys belonging to a partially selected category.
+        for (MigrationItem item : items) {
+            if (!item.partial() || !item.category.personal() || !item.files.contains(path)) continue;
+            values.keySet().removeIf(key -> {
+                if (OPTIONS.equals(path)) {
+                    if (RESOURCE_PACKS.equals(key)) return false;
+                    Category owner = key.startsWith("key_") ? Category.KEYS : Category.GAME;
+                    if (owner != item.category) return false;
+                }
+                return !item.includesSetting(path, key);
+            });
+        }
+        return values;
+    }
+
+    public static byte[] filter(String path, byte[] source, Set<Category> chosen, String version) {
+        return filter(path, source, chosen, version, Collections.emptyList());
+    }
+
+    public static byte[] filter(String path, byte[] source, Set<Category> chosen, String version,
+                                List<MigrationItem> items) {
+        Map<String,String> values = selectedValues(path, source, chosen, version, items);
         if (OPTIONS.equals(path) && values.containsKey(RESOURCE_PACKS)) {
             List<String> parsed = parseResourcePacks(values.get(RESOURCE_PACKS));
             if (parsed == null || parsed.isEmpty()) values.remove(RESOURCE_PACKS);
@@ -346,7 +377,12 @@ public final class PersonalSettings {
 
     public static byte[] merge(String path, byte[] source, byte[] target, Set<Category> chosen,
                         Set<String> availablePacks, List<String> warnings, String version) {
-        Map<String,String> values = sourceValues(path, source, chosen, version);
+        return merge(path, source, target, chosen, availablePacks, warnings, version, Collections.emptyList());
+    }
+
+    public static byte[] merge(String path, byte[] source, byte[] target, Set<Category> chosen,
+                        Set<String> availablePacks, List<String> warnings, String version, List<MigrationItem> items) {
+        Map<String,String> values = selectedValues(path, source, chosen, version, items);
         if (protectedConfig(path, target)) {
             warnings.add(L10n.tr("gtnhclienttweaks.migration.personal.warnNewer"));
             return target;

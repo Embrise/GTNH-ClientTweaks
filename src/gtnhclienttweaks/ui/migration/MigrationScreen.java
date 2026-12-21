@@ -265,7 +265,9 @@ public final class MigrationScreen extends SingleClickScreen {
         hint = exporting()
             ? L10n.tr("gtnhclienttweaks.migration.select.exportHint", currentClientLabel())
             : L10n.tr("gtnhclienttweaks.migration.select.importHint", selectSourceLabel(), currentClientLabel());
-        presetBar(frame.listY, frame.innerW);
+        boolean editing = list.fullDetail && !frame.useSidePanel;
+        if (editing) hint = L10n.tr("gtnhclienttweaks.migration.select.editHint");
+        else presetBar(frame.listY, frame.innerW);
         frame.listY += 24;
         selectionTree.render(items, list.rows, exporting(), reviewed == null ? new ScanCoverage() : reviewed.coverage,
             this::refresh,
@@ -276,7 +278,7 @@ public final class MigrationScreen extends SingleClickScreen {
             list.reveal(modStart);
             refresh();
         });
-        frame.next = L10n.tr("gtnhclienttweaks.migration.btn.next");
+        if (!editing) frame.next = L10n.tr("gtnhclienttweaks.migration.btn.next");
     }
 
     private void warningPage() {
@@ -324,7 +326,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 sourceClosed ? UiChrome.ACCENT_GREEN : UiChrome.ACCENT_GOLD,
                 () -> { sourceClosed = !sourceClosed; refresh(); }, "", null);
         }
-        SettingRows comparisons = new SettingRows(list.rows, reviewDisclosures, this::refresh, list::reveal);
+        SettingRows comparisons = new SettingRows(list.rows, reviewDisclosures, this::refresh, list::reveal, exporting());
         new ReviewRows(list.rows, field_146289_q, frame.innerW).render(items, plan, exporting(), comparisons);
         frame.next = L10n.tr(exporting()
             ? "gtnhclienttweaks.migration.btn.confirmExport"
@@ -442,6 +444,11 @@ public final class MigrationScreen extends SingleClickScreen {
                 field_146297_k.func_147108_a(parent);
                 break;
             case SELECT:
+                if (list.fullDetail) {
+                    list.fullDetail = false;
+                    refresh();
+                    break;
+                }
                 if (exporting()) go(Page.HOME);
                 else go(Page.SOURCE, sourceOffset);
                 break;
@@ -766,7 +773,11 @@ public final class MigrationScreen extends SingleClickScreen {
                 && exportForm.mouseClicked(x, y, button, frame.left, frame.right, frame.cardTop, this::pickExportDestination)) {
             return;
         }
-        if (list.handleRowClick(field_146289_q, x, y, button)) return;
+        boolean editing = list.fullDetail;
+        if (list.handleRowClick(field_146289_q, x, y, button)) {
+            if (!editing && list.fullDetail) refresh();
+            return;
+        }
         super.func_73864_a(x, y, button);
     }
 

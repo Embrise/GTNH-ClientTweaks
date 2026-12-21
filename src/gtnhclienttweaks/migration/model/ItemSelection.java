@@ -1,19 +1,21 @@
 package gtnhclienttweaks.migration.model;
 
+import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Map;
 import java.util.Set;
 
 /** A choice belongs to one item. Bulk actions always clear explicit risk consent. */
 final class ItemSelection {
     private boolean selected;
     private String acceptedRisk;
-    // Null means the whole file. A partial selection is a positive key allowlist.
-    private Set<String> rules;
+    // Null means the entire category. Identical keys in different files are independent.
+    private Map<String, Set<String>> keys;
 
     boolean selected() { return selected; }
 
     void choose(boolean enabled) {
-        rules = null;
+        keys = null;
         acceptedRisk = null;
         selected = enabled;
     }
@@ -27,26 +29,45 @@ final class ItemSelection {
         return warning == null || warning.equals(acceptedRisk);
     }
 
-    boolean includes(String key) {
-        return selected && (rules == null || rules.contains(key));
+    boolean includes(String path, String key) {
+        return selected && (keys == null || (keys.containsKey(path) && keys.get(path).contains(key)));
     }
 
-    void toggle(String key, Set<String> available) {
-        if (!available.contains(key)) return;
-        if (rules == null) rules = selected ? new HashSet<>(available) : new HashSet<>();
-        if (!rules.remove(key)) rules.add(key);
-        selected = !rules.isEmpty();
+    void toggle(String path, String key, Map<String, MigrationItem.FilePreview> previews) {
+        MigrationItem.FilePreview file = previews.get(path);
+        if (file == null || file.changes.isEmpty() || (key != null && !file.changes.containsKey(key))) return;
+        if (keys == null) {
+            keys = new HashMap<>();
+            if (selected) previews.forEach((name, preview) -> {
+                if (!preview.changes.isEmpty()) keys.put(name, new HashSet<>(preview.changes.keySet()));
+            });
+        }
+        Set<String> chosen = keys.computeIfAbsent(path, ignored -> new HashSet<>());
+        if (key == null) {
+            if (chosen.size() == file.changes.size()) chosen.clear();
+            else chosen.addAll(file.changes.keySet());
+        } else if (!chosen.remove(key)) chosen.add(key);
+        if (chosen.isEmpty()) keys.remove(path);
+        selected = !keys.isEmpty();
+        if (!selected || previews.entrySet().stream().allMatch(e ->
+                count(e.getKey(), 0) == e.getValue().changes.size())) keys = null;
     }
 
-    int count(int total) {
-        return !selected ? 0 : rules == null ? total : rules.size();
+    boolean partial() { return keys != null; }
+
+    int count(String path, int total) {
+        if (!selected || keys == null) return selected ? total : 0;
+        return keys.containsKey(path) ? keys.get(path).size() : 0;
     }
 
     ItemSelection snapshot() {
         ItemSelection copy = new ItemSelection();
         copy.selected = selected;
         copy.acceptedRisk = acceptedRisk;
-        if (rules != null) copy.rules = new HashSet<>(rules);
+        if (keys != null) {
+            copy.keys = new HashMap<>();
+            keys.forEach((path, chosen) -> copy.keys.put(path, new HashSet<>(chosen)));
+        }
         return copy;
     }
 }

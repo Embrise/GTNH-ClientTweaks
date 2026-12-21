@@ -109,19 +109,43 @@ public final class MigrationItem {
         return preview == null ? java.util.Collections.emptyMap() : preview.changes;
     }
 
-    public boolean includesRule(String key) {
-        return selection.includes(key);
+    public boolean partial() { return selection.partial(); }
+
+    public boolean includesSetting(String path, String key) {
+        return selection.includes(path, key);
     }
 
-    public void toggleRule(String key) {
-        if (category == Category.CUSTOM_CFG && risk == null && !empty) {
-            selection.toggle(key, ruleChanges().keySet());
+    /** File-level scope shared by verification, archive metadata and native writes. */
+    public boolean includesFile(String path) {
+        return selected() && (!partial() || selectedCount(path) > 0);
+    }
+
+    public void toggleFile(String path) {
+        toggleSetting(path, null);
+    }
+
+    public void toggleSetting(String path, String key) {
+        if ((category.personal() || category == Category.CUSTOM_CFG) && risk == null && !empty) {
+            selection.toggle(path, key, filePreviews);
         }
     }
 
-    public int selectedRuleCount() {
-        return selection.count(ruleChanges().size());
+    public int selectedCount(String path) {
+        FilePreview file = filePreviews.get(path);
+        return file == null ? 0 : selection.count(path, file.changes.size());
     }
+
+    public int settingCount() {
+        return filePreviews.values().stream().mapToInt(p -> p.changes.size()).sum();
+    }
+
+    public int selectedSettingCount() {
+        return filePreviews.keySet().stream().mapToInt(this::selectedCount).sum();
+    }
+
+    public boolean includesRule(String key) { return includesSetting(sourceRelDir, key); }
+    public void toggleRule(String key) { toggleSetting(sourceRelDir, key); }
+    public int selectedRuleCount() { return selectedCount(sourceRelDir); }
 
     MigrationItem snapshot() {
         MigrationItem copy = new MigrationItem(category, sourceRelDir, sourceKey, playerUuid, detailSummary, empty,
