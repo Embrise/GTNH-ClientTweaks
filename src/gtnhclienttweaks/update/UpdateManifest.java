@@ -11,7 +11,7 @@ import java.util.Map;
 import java.util.TreeMap;
 
 /**
- * Update manifest model parsed from update.json with requiredMods compatibility checking.
+ * Update manifest for one compatibility track, including requiredMods checks.
  */
 public final class UpdateManifest {
     public static final String FALLBACK_RELEASE_URL = "https://github.com/Embrise/GTNH-ClientTweaks/releases/latest";

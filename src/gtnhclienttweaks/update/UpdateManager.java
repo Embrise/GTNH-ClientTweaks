@@ -33,7 +33,6 @@ import net.minecraft.client.Minecraft;
 public final class UpdateManager {
     public static final int SCHEMA_VERSION = 1;
     public static final String MANIFEST_BASE_URL = "https://embrise.github.io/GTNH-ClientTweaks/update/";
-    public static final String MANIFEST_URL = manifestUrlForVersion(BuildVersion.VALUE);
     public static final String TMP_NAME = ".gtnh-clienttweaks-update.tmp";
     public static final String SIDECAR_NAME = ".gtnh-clienttweaks-pending.properties";
 
@@ -198,7 +197,8 @@ public final class UpdateManager {
 
         correctedName = null;
         runningSha = null;
-        if (activeModsDir == null || !Files.isDirectory(activeModsDir)) return;
+        if (ModVersion.extractTrack(currentVersion).isEmpty()
+                || activeModsDir == null || !Files.isDirectory(activeModsDir)) return;
         if (activeRunningJar != null && activeModsDir.equals(activeRunningJar.getParent())
                 && UpdateFiles.verifyJar(activeRunningJar, currentVersion, null)) {
             try {
@@ -266,25 +266,29 @@ public final class UpdateManager {
         worker.start();
     }
 
+    /** No update endpoint exists without a compatibility track. */
     public static String manifestUrlForVersion(String version) {
         String track = ModVersion.extractTrack(version);
-        return track.isEmpty()
-            ? "https://embrise.github.io/GTNH-ClientTweaks/update.json"
-            : MANIFEST_BASE_URL + track + "/v" + SCHEMA_VERSION + ".json";
+        return track.isEmpty() ? null : MANIFEST_BASE_URL + track + "/v" + SCHEMA_VERSION + ".json";
     }
 
     private static boolean workReserved() {
         return state == State.CHECKING || state == State.DOWNLOADING || state == State.READY_TO_APPLY;
     }
 
-    private static boolean beginCheck() {
+    private static boolean beginCheck(String version) {
         synchronized (WORK_LOCK) {
             if (workReserved()) return false;
             latestManifest = preview = activeManifest = null;
             previewConflict = null;
             downloadError = false;
-            statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.checking");
             incompatibilityReason = "";
+            if (ModVersion.extractTrack(version).isEmpty()) {
+                statusDetail = "";
+                state = State.ERROR;
+                return false;
+            }
+            statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.checking");
             state = State.CHECKING;
             return true;
         }
@@ -295,8 +299,9 @@ public final class UpdateManager {
     }
 
     public static void checkAsync(final String manifestUrl, final boolean manual) {
-        if (!beginCheck()) return;
-        Thread t = new Thread(() -> runCheck(manifestUrl, currentVersion, installedModsSnapshot, manual), "GTNH-Update-Checker");
+        String version = currentVersion;
+        if (!beginCheck(version)) return;
+        Thread t = new Thread(() -> runCheck(manifestUrl, version, installedModsSnapshot, manual), "GTNH-Update-Checker");
         t.setDaemon(true);
         try {
             t.start();
@@ -313,7 +318,7 @@ public final class UpdateManager {
         Map<String, String> installedMods,
         boolean manual
     ) {
-        if (!beginCheck()) return;
+        if (!beginCheck(curVer)) return;
         runCheck(manifestUrl, curVer, installedMods, manual);
     }
 

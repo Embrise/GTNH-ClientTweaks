@@ -207,8 +207,9 @@ public class VerifyUpdater {
             UpdateManager.manifestUrlForVersion("2.9.4-0.3.0")), "manifestUrl 2.9.4");
         check("https://embrise.github.io/GTNH-ClientTweaks/update/2.10/v1.json".equals(
             UpdateManager.manifestUrlForVersion("2.10-0.2.0")), "manifestUrl 2.10");
-        check("https://embrise.github.io/GTNH-ClientTweaks/update.json".equals(
-            UpdateManager.manifestUrlForVersion("0.2.0")), "manifestUrl legacy fallback");
+        for (String invalid : new String[]{null, "", "0.1.0", "2.9-invalid"}) {
+            check(UpdateManager.manifestUrlForVersion(invalid) == null, "Unexpected endpoint for " + invalid);
+        }
 
         check(ModVersion.compareVersion("0.1.0", "2.9-0.2.0-dev1") < 0, "0.1.0 < 2.9-0.2.0-dev1");
         check(ModVersion.compareVersion("0.2.0-dev23", "2.9-0.2.0") < 0, "0.2.0-dev23 < 2.9-0.2.0");
@@ -279,7 +280,9 @@ public class VerifyUpdater {
                 + "\"summary\":\"新增数据迁移\""
                 + "}";
 
+            AtomicInteger requests = new AtomicInteger();
             server.createContext("/missing.json", exchange -> {
+                requests.incrementAndGet();
                 exchange.sendResponseHeaders(404, -1);
                 exchange.close();
             });
@@ -297,9 +300,19 @@ public class VerifyUpdater {
             Path oldJar = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0-dev3.jar");
             Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-dev3"));
 
+            Path record = Files.write(modsDir.resolve(UpdateManager.SIDECAR_NAME), new byte[]{1});
+            UpdateManager.initializeOnStartup(modsDir, oldJar, "0.1.0", null);
+            UpdateManager.checkAsync(false);
+            check(UpdateManager.getState() == UpdateManager.State.ERROR && Files.exists(record),
+                "Missing track must leave recovery data intact and skip automatic checks");
+            UpdateManager.checkSync("http://127.0.0.1:" + port + "/missing.json", "2.9-invalid", null, true);
+            check(UpdateManager.getState() == UpdateManager.State.ERROR && requests.get() == 0,
+                "Invalid local version must not contact an explicit endpoint");
+            Files.delete(record);
             UpdateManager.initializeOnStartup(modsDir, oldJar, "2.9-0.2.0-dev3", null);
             UpdateManager.checkSync("http://127.0.0.1:" + port + "/missing.json", "2.9-0.2.0-dev3", null, false);
-            check(UpdateManager.getState() == UpdateManager.State.NO_MANIFEST, "Expected NO_MANIFEST on 404");
+            check(UpdateManager.getState() == UpdateManager.State.NO_MANIFEST && requests.get() == 1,
+                "Valid local version must reach the endpoint and report 404");
             check("".equals(UpdateManager.getStatusDetail()), "Auto 404 check must stay silent");
 
             UpdateManager.checkSync("http://127.0.0.1:" + port + "/update/2.9/v1.json", "2.9-0.2.0-dev3", null, true);
