@@ -67,6 +67,7 @@ final class ForgeConfig {
     static Result parse(byte[] data, BiPredicate<String, String> accept,
                         Map<String, String> found, Map<String, String> replacements) {
         if (data == null || data.length == 0) return null;
+        Map<String,String> parsed = found == null ? null : new LinkedHashMap<>();
         String rawText = new String(data, StandardCharsets.UTF_8);
         boolean bom = rawText.startsWith("\ufeff");
         String body = bom ? rawText.substring(1) : rawText;
@@ -111,7 +112,7 @@ final class ForgeConfig {
             if (!validScalar(rawKey.charAt(0), rawVal)) continue;
             String fullKey = String.join(".", sections) + "." + rawKey;
             if (accept != null && !accept.test(fullKey, rawVal)) continue;
-            if (found != null) found.put(fullKey, rawVal);
+            if (parsed != null) parsed.put(fullKey, rawVal);
             if (replacements != null && replacements.containsKey(fullKey)) {
                 String next = replacements.get(fullKey);
                 if (next != null && validScalar(rawKey.charAt(0), next)
@@ -129,6 +130,7 @@ final class ForgeConfig {
             }
         }
         if (!sections.isEmpty() || inList) return null;
+        if (found != null) found.putAll(parsed);
         if (!changed) return new Result(rawText, false);
         return new Result((bom ? "\ufeff" : "") + String.join("\n", lines), true);
     }

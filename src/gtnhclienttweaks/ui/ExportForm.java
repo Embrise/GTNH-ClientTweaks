@@ -28,7 +28,8 @@ final class ExportForm {
 
     Path destination;
     String exportName = "", exportNote = "", exportNameError = "";
-    boolean editPath, destinationFromDialog, exportNameEdited;
+    boolean editPath, exportNameEdited;
+    Path approvedOverwrite;
     GuiTextField nameField, noteField;
     int nameFieldX, nameFieldW, noteFieldX, noteFieldW;
     int cardHeight = EXPORT_CARD_HEIGHT;
@@ -38,7 +39,7 @@ final class ExportForm {
 
     void reset() {
         destination = null;
-        destinationFromDialog = false;
+        approvedOverwrite = null;
         editPath = false;
         exportName = "";
         exportNote = "";
@@ -57,7 +58,7 @@ final class ExportForm {
     void ensureDefault(Path gameDir) {
         if (destination == null && !editPath) {
             destination = MigrationEngine.defaultExportPath(gameDir);
-            destinationFromDialog = false;
+            approvedOverwrite = null;
             exportName = MigrationEngine.stripZipSuffix(destination.getFileName().toString());
             exportNameError = "";
             exportNameEdited = false;
@@ -73,7 +74,7 @@ final class ExportForm {
         if (!exportNameEdited) {
             exportName = MigrationEngine.stripZipSuffix(destination.getFileName().toString());
         }
-        String nameErr = validateName(exportName, destination.getParent(), destinationFromDialog);
+        String nameErr = destinationError();
         exportNameError = nameErr == null ? "" : nameErr;
         String nameLabel = L10n.tr("gtnhclienttweaks.migration.review.nameLabel");
         String locLabel = L10n.tr("gtnhclienttweaks.migration.review.locLabel");
@@ -199,7 +200,7 @@ final class ExportForm {
     private void onNameChanged(String value, boolean busy, GuiButton confirmBtn, Runnable clearError) {
         exportName = value == null ? "" : value;
         exportNameEdited = true;
-        destinationFromDialog = false;
+        approvedOverwrite = null;
         clearError.run();
         Path parentDir = destination != null ? destination.getParent() : null;
         String err = validateName(exportName, parentDir, false);
@@ -216,17 +217,18 @@ final class ExportForm {
     }
 
     void applyPicked(Path chosen) {
-        destination = chosen;
-        exportName = MigrationEngine.stripZipSuffix(chosen.getFileName().toString());
+        destination = chosen.toString().toLowerCase(Locale.ROOT).endsWith(".zip")
+            ? chosen : chosen.resolveSibling(chosen.getFileName() + ".zip");
+        exportName = MigrationEngine.stripZipSuffix(destination.getFileName().toString());
         exportNameError = "";
         exportNameEdited = false;
-        destinationFromDialog = true;
+        approvedOverwrite = destination.equals(chosen) && Files.isRegularFile(chosen) ? chosen : null;
         editPath = false;
     }
 
     void enterManualFallback() {
         destination = null;
-        destinationFromDialog = false;
+        approvedOverwrite = null;
         editPath = true;
     }
 
@@ -239,16 +241,17 @@ final class ExportForm {
                 return null;
             }
             destination = candidate;
-            destinationFromDialog = false;
+            approvedOverwrite = null;
             return destination;
         }
         if (destination != null) {
-            String nameErr = validateName(exportName, destination.getParent(), destinationFromDialog);
+            String nameErr = destinationError();
             if (nameErr != null) {
                 exportNameError = nameErr;
                 onError.accept(nameErr);
                 return null;
             }
+            if (!exportNameEdited) return destination;
             String fileName = MigrationEngine.normalizeExportFileName(exportName);
             Path parentDir = destination.getParent();
             destination = parentDir != null
@@ -309,6 +312,14 @@ final class ExportForm {
         if (!doneSummary.isEmpty()) {
             card.add(L10n.tr("gtnhclienttweaks.migration.done.contents"), doneSummary, UiChrome.TEXT_SUB);
         }
+    }
+
+    private String destinationError() {
+        if (exportNameEdited) return validateName(exportName, destination.getParent(), false);
+        String error = MigrationEngine.exportFileNameError(exportName);
+        if (error != null) return error;
+        return !destination.equals(approvedOverwrite) && Files.exists(destination)
+            ? L10n.tr("gtnhclienttweaks.migration.exportExists") : null;
     }
 
     static String validateName(String rawName, Path parentDir, boolean allowOverwrite) {

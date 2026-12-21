@@ -23,6 +23,108 @@ import gtnhclienttweaks.update.UpdateManifest;
 
 public final class VerifyMigrationScreen {
     public static void checkExportRoot(java.nio.file.Path game) throws Exception {
+        ExportForm form = new ExportForm();
+        java.nio.file.Path existing = java.nio.file.Files.createFile(game.resolve("keep.zip"));
+        java.nio.file.Path picked = game.resolve("keep.zip.zip");
+        form.applyPicked(picked);
+        if (!picked.equals(form.resolveDestination(() -> null, msg -> { throw new AssertionError(msg); }))
+                || form.approvedOverwrite != null) throw new AssertionError("Dialog target changed");
+        form.applyPicked(game.resolve("keep"));
+        if (form.approvedOverwrite != null || form.resolveDestination(() -> null, msg -> {}) != null)
+            throw new AssertionError("Appending zip cannot grant overwrite");
+        form.applyPicked(existing);
+        if (!existing.equals(form.approvedOverwrite)) throw new AssertionError("Exact overwrite target lost");
+        java.nio.file.Files.delete(existing);
+        java.nio.file.Path options = game.resolve("options.txt");
+        java.nio.file.Files.write(options, "soundCategory_music:0.5".getBytes("UTF-8"));
+        MigrationPreview before = MigrationPreview.read(MigrationHome.Task.EXPORT, game, game, "", "", message -> {});
+        for (MigrationItem item : before.items) item.choose(true);
+        try (gtnhclienttweaks.migration.DataSource src = gtnhclienttweaks.migration.DataSource.openResolved(game)) {
+            before.verify(src, game, "", message -> {});
+            java.nio.file.Files.write(options, "soundCategory_music:0.6".getBytes("UTF-8"));
+            try {
+                before.verify(src, game, "", message -> {});
+                throw new AssertionError("Changed settings must invalidate preview");
+            } catch (java.io.IOException expected) {
+                if (!expected.getMessage().equals(L10n.tr("gtnhclienttweaks.migration.err.stale"))) throw expected;
+            }
+        }
+        java.nio.file.Files.delete(options);
+        java.nio.file.Path driftRoot = java.nio.file.Files.createTempDirectory("preview-verify");
+        try {
+            java.nio.file.Path srcDir = java.nio.file.Files.createDirectories(driftRoot.resolve("src"));
+            java.nio.file.Path dstDir = java.nio.file.Files.createDirectories(driftRoot.resolve("dst"));
+            java.nio.file.Files.createDirectories(srcDir.resolve("mods"));
+            java.nio.file.Files.createDirectories(dstDir.resolve("mods"));
+            java.nio.file.Files.write(srcDir.resolve("options.txt"), "soundCategory_music:0.4\n".getBytes("UTF-8"));
+            java.nio.file.Files.write(dstDir.resolve("options.txt"), "soundCategory_music:0.8\n".getBytes("UTF-8"));
+            java.nio.file.Path jarPath = srcDir.resolve("mods/extra.jar");
+            try (java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(java.nio.file.Files.newOutputStream(jarPath))) {
+                zos.putNextEntry(new java.util.zip.ZipEntry("mcmod.info"));
+                zos.write("[{\"modid\":\"ExtraA\",\"version\":\"1.0\"}]".getBytes("UTF-8"));
+            }
+            java.nio.file.Path worldDir = java.nio.file.Files.createDirectories(srcDir.resolve("saves/W"));
+            gtnhclienttweaks.codec.NbtIo.Compound rootTag = new gtnhclienttweaks.codec.NbtIo.Compound();
+            gtnhclienttweaks.codec.NbtIo.Compound dataTag = new gtnhclienttweaks.codec.NbtIo.Compound();
+            dataTag.putString("LevelName", "VerifyWorld");
+            dataTag.putLong("LastPlayed", 1000L);
+            rootTag.put("Data", dataTag);
+            java.nio.file.Files.write(worldDir.resolve("level.dat"), gtnhclienttweaks.codec.NbtIo.writeCompressed(rootTag));
+
+            // 1. Target settings drift invalidates import preview
+            MigrationPreview imp = MigrationPreview.read(MigrationHome.Task.INSTANCE, srcDir, dstDir, "", "", m -> {});
+            for (MigrationItem it : imp.items) it.choose(it.category == MigrationItem.Category.GAME);
+            try (gtnhclienttweaks.migration.DataSource ds = gtnhclienttweaks.migration.DataSource.openResolved(srcDir)) {
+                imp.verify(ds, dstDir, "", m -> {});
+                java.nio.file.Files.write(dstDir.resolve("options.txt"), "soundCategory_music:0.9\n".getBytes("UTF-8"));
+                try {
+                    imp.verify(ds, dstDir, "", m -> {});
+                    throw new AssertionError("Changed target settings must invalidate import preview");
+                } catch (java.io.IOException expected) {
+                    if (!expected.getMessage().equals(L10n.tr("gtnhclienttweaks.migration.err.stale"))) throw expected;
+                }
+            }
+
+            // 2. Deleted source settings file throws stale error
+            MigrationPreview delPreview = MigrationPreview.read(MigrationHome.Task.INSTANCE, srcDir, dstDir, "", "", m -> {});
+            for (MigrationItem it : delPreview.items) it.choose(it.category == MigrationItem.Category.GAME);
+            java.nio.file.Files.delete(srcDir.resolve("options.txt"));
+            try (gtnhclienttweaks.migration.DataSource ds = gtnhclienttweaks.migration.DataSource.openResolved(srcDir)) {
+                try {
+                    delPreview.verify(ds, dstDir, "", m -> {});
+                    throw new AssertionError("Deleted source settings must invalidate import preview");
+                } catch (java.io.IOException expected) {
+                    if (!expected.getMessage().equals(L10n.tr("gtnhclienttweaks.migration.err.stale"))) throw expected;
+                }
+            }
+
+            // 3. Target mods change invalidates world import preview
+            MigrationPreview worldImp = MigrationPreview.read(MigrationHome.Task.INSTANCE, srcDir, dstDir, "", "", m -> {});
+            for (MigrationItem it : worldImp.items) it.choose(it.category == MigrationItem.Category.WORLD);
+            try (gtnhclienttweaks.migration.DataSource ds = gtnhclienttweaks.migration.DataSource.openResolved(srcDir)) {
+                worldImp.verify(ds, dstDir, "", m -> {});
+                java.nio.file.Path addedJar = dstDir.resolve("mods/extra.jar");
+                try (java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(java.nio.file.Files.newOutputStream(addedJar))) {
+                    zos.putNextEntry(new java.util.zip.ZipEntry("mcmod.info"));
+                    zos.write("[{\"modid\":\"ExtraA\",\"version\":\"1.0\"}]".getBytes("UTF-8"));
+                }
+                try {
+                    worldImp.verify(ds, dstDir, "", m -> {});
+                    throw new AssertionError("Changed mods must invalidate world import preview");
+                } catch (java.io.IOException expected) {
+                    if (!expected.getMessage().equals(L10n.tr("gtnhclienttweaks.migration.err.stale"))) throw expected;
+                }
+            }
+
+            // 4. Complete 7-group SELECT ordering check across both languages
+            checkFullSelectOrdering();
+        } finally {
+            try (java.util.stream.Stream<java.nio.file.Path> walk = java.nio.file.Files.walk(driftRoot)) {
+                walk.sorted((a, b) -> b.compareTo(a)).forEach(p -> {
+                    try { java.nio.file.Files.deleteIfExists(p); } catch (java.io.IOException ignored) {}
+                });
+            }
+        }
         MigrationPreview preview = MigrationPreview.read(MigrationHome.Task.EXPORT, game, game, "", "", message -> {});
         if (!game.equals(preview.source.path) || preview.mods != null)
             throw new AssertionError("Export preview must use the running game directory without comparing mods");
@@ -34,6 +136,85 @@ public final class VerifyMigrationScreen {
         if (!preview.source.path.equals(path) || !"Renamed".equals(preview.source.sourceInstance)
                 || !preview.source.displayName.equals("Renamed") || preview.mods == null)
             throw new AssertionError("Reopened instance must supply fresh metadata and mod comparison");
+    }
+
+    public static void checkIncomplete(gtnhclienttweaks.migration.pack.ModCheck result) {
+        ModCheckRows rows = new ModCheckRows();
+        rows.reset(result);
+        if (!result.incomplete || !rows.needsConfirmation(true) || rows.needsConfirmation(false))
+            throw new AssertionError("Incomplete inventory must gate world import");
+    }
+
+    private static void checkFullSelectOrdering() throws Exception {
+        java.util.List<MigrationItem> all = new java.util.ArrayList<>();
+        all.add(MigrationItem.simple(MigrationItem.Category.GAME, "options.txt", "game"));
+        all.add(MigrationItem.simple(MigrationItem.Category.SERVERS_DAT, "example.com", "server"));
+        all.add(MigrationItem.simple(MigrationItem.Category.WORLD, "W", "World"));
+        all.add(MigrationItem.customCfg("config/GregTech/Pollution.cfg", "GregTech/Pollution.cfg", "1 modified"));
+        all.add(MigrationItem.simple(MigrationItem.Category.SHOTS, "screenshots/a.png", "shot"));
+        MigrationItem risky = MigrationItem.simple(MigrationItem.Category.TC_NODES, "nodes", "risk");
+        java.lang.reflect.Method assess = MigrationItem.class.getDeclaredMethod("assess", String.class);
+        assess.setAccessible(true);
+        assess.invoke(risky, "Risk warning");
+        all.add(risky);
+
+        String previousLang = I18n.getLanguage();
+        try {
+            for (String lang : new String[]{"en_US", "zh_CN"}) {
+                I18n.setLanguage(lang);
+                MigrationScreen screen = new MigrationScreen(null);
+                screen.field_146294_l = 1280;
+                screen.field_146295_m = 720;
+                field("instance").set(screen, "test");
+                field("source").set(screen, new DiscoveredSource(Paths.get("fixture"), false, "fixture", ""));
+                field("items").set(screen, all);
+                for (Object page : field("page").getType().getEnumConstants()) {
+                    if ("SELECT".equals(page.toString())) field("page").set(screen, page);
+                }
+                for (Object task : field("task").getType().getEnumConstants()) {
+                    if ("INSTANCE".equals(task.toString())) field("task").set(screen, task);
+                }
+                // Attach an unavailable ModCheck so modRows emits a visible notice row at the bottom.
+                gtnhclienttweaks.migration.DataSource zipMissing = null;
+                java.nio.file.Path tmpZip = java.nio.file.Files.createTempFile("order-mods", ".zip");
+                try {
+                    try (java.util.zip.ZipOutputStream zos = new java.util.zip.ZipOutputStream(java.nio.file.Files.newOutputStream(tmpZip))) {
+                        zos.putNextEntry(new java.util.zip.ZipEntry(gtnhclienttweaks.migration.SourceInfo.MANIFEST_ENTRY));
+                        zos.write("{\"formatVersion\":1,\"items\":[]}".getBytes("UTF-8"));
+                    }
+                    zipMissing = gtnhclienttweaks.migration.DataSource.openResolved(tmpZip);
+                    ((ModCheckRows) field("modRows").get(screen)).reset(
+                        ModCheck.compare(zipMissing, tmpZip, tmpZip.getParent(), ""));
+                } finally {
+                    if (zipMissing != null) zipMissing.close();
+                    java.nio.file.Files.deleteIfExists(tmpZip);
+                }
+                screen.func_73866_w_();
+                List<MigrationList.Row> r = screen.list.rows;
+                String[] expected = {
+                    L10n.tr("gtnhclienttweaks.migration.group.personal"),
+                    L10n.tr("gtnhclienttweaks.migration.group.multiplayer"),
+                    L10n.tr("gtnhclienttweaks.migration.group.singleplayer"),
+                    L10n.tr("gtnhclienttweaks.migration.group.customCfg"),
+                    L10n.tr("gtnhclienttweaks.migration.group.extras"),
+                    L10n.tr("gtnhclienttweaks.migration.group.warnings"),
+                    L10n.tr("gtnhclienttweaks.mods.unavailable")
+                };
+                int prev = -1;
+                for (String needle : expected) {
+                    int found = -1;
+                    for (int i = 0; i < r.size(); i++) {
+                        if (r.get(i).name.contains(needle)) { found = i; break; }
+                    }
+                    if (found <= prev) {
+                        throw new AssertionError("SELECT group order broken in " + lang + " at '" + needle + "' (found=" + found + ", prev=" + prev + ")");
+                    }
+                    prev = found;
+                }
+            }
+        } finally {
+            I18n.setLanguage(previousLang);
+        }
     }
 
     public static void checkMods(gtnhclienttweaks.migration.pack.ModCheck result) {
@@ -822,7 +1003,7 @@ public final class VerifyMigrationScreen {
             press(screen, 0);
             press(screen, 3);
             java.nio.file.Path defaultZip = screen.exportForm.destination;
-            if (!defaultZip.getParent().endsWith("clienttweaks/packages") || screen.exportForm.destinationFromDialog)
+            if (!defaultZip.getParent().endsWith("clienttweaks/packages") || screen.exportForm.approvedOverwrite != null)
                 throw new AssertionError("Unsafe default destination");
             if (!screen.field_146292_n.stream().anyMatch(b -> b.field_146127_k == 3 && b.field_146124_l))
                 throw new AssertionError("Default export must be enabled");
@@ -953,7 +1134,7 @@ public final class VerifyMigrationScreen {
         if (nameField.xPos + nameField.width >= btnPick.field_146128_h) {
             throw new AssertionError("Name field overlaps pick button");
         }
-        screen.exportForm.destinationFromDialog = true;
+        screen.exportForm.approvedOverwrite = screen.exportForm.destination;
         screen.func_73864_a(nameField.xPos + 2, nameField.yPos + 2, 0);
         if (!nameField.func_146206_l()) throw new AssertionError("Name field must focus on click");
         screen.func_73869_a('/', 0);
@@ -964,7 +1145,7 @@ public final class VerifyMigrationScreen {
         for (char c : "custom-pack".toCharArray()) screen.func_73869_a(c, 0);
         java.nio.file.Path updatedDest = screen.exportForm.destination;
         if (!btnExport.field_146124_l || !"custom-pack.zip".equals(updatedDest.getFileName().toString())
-                || screen.exportForm.destinationFromDialog) {
+                || screen.exportForm.approvedOverwrite != null) {
             throw new AssertionError("Valid custom name must update destination and clear dialog overwrite flag");
         }
         screen.func_73869_a('\t', 15);
@@ -1004,7 +1185,7 @@ public final class VerifyMigrationScreen {
             java.nio.file.Files.write(existing, new byte[0]);
             screen.exportForm.destination = tmpDir.resolve("free.zip");
             screen.exportForm.exportNameEdited = false;
-            screen.exportForm.destinationFromDialog = false;
+            screen.exportForm.approvedOverwrite = null;
             screen.func_73866_w_();
             GuiTextField nf = screen.exportForm.nameField;
             GuiButton confirm = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 3).findFirst().get();

@@ -47,7 +47,25 @@ public final class ModCheck {
     public final boolean unavailable, incomplete, unknownPack;
     public int missing, unconfirmed;
 
+    private final List<String> inventory;
+
+    private static void record(List<String> rows, String side, Inventory inv) {
+        if (inv == null) return;
+        rows.add(side + inv.version + ":" + inv.complete);
+        for (Entry e : inv.entries) {
+            rows.add(side + e.enabled + ":" + e.hash + ":" + e.name + ":" + e.ids);
+        }
+    }
+
+    public boolean sameInventory(ModCheck other) {
+        return other != null && inventory.equals(other.inventory);
+    }
+
     private ModCheck(Inventory source, Inventory target) {
+        inventory = new ArrayList<>();
+        record(inventory, "src:", source);
+        record(inventory, "dst:", target);
+        Collections.sort(inventory);
         unavailable = source == null;
         incomplete = !unavailable && (!source.complete || !target.complete);
         unknownPack = !unavailable && (source.version.isEmpty() || target.version.isEmpty());

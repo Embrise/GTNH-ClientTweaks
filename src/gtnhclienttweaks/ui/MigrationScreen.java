@@ -28,6 +28,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private Page page = Page.HOME;
     private Task task;
     private MigrationHome home;
+    private MigrationPreview reviewed;
     private List<MigrationItem> items = Collections.emptyList();
     final MigrationList list = new MigrationList();
     final ExportForm exportForm = new ExportForm();
@@ -746,6 +747,7 @@ public final class MigrationScreen extends SingleClickScreen {
             return () -> {
                 selectionTree.reset();
                 modRows.reset(preview.mods);
+                reviewed = preview;
                 items = preview.items;
                 source = preview.source;
                 sourceOffset = list.offset;
@@ -787,7 +789,7 @@ public final class MigrationScreen extends SingleClickScreen {
         final Path targetZip = exporting()
             ? exportForm.resolveDestination(this::enteredPath, msg -> error = msg) : null;
         if (exporting() && targetZip == null) return;
-        final boolean overwrite = exporting() && exportForm.destinationFromDialog;
+        final boolean overwrite = exporting() && targetZip.equals(exportForm.approvedOverwrite);
         final String packVer = exporting() ? SourceInfo.detectModpackVersion(game, currentWindowTitle()) : "";
         final String noteText = exporting() ? SourceInfo.normalizeNote(exportForm.exportNote) : "";
         String runTitle = L10n.tr(exporting()
@@ -795,11 +797,15 @@ public final class MigrationScreen extends SingleClickScreen {
             : "gtnhclienttweaks.migration.worker.importing");
         worker(runTitle, runTitle, false, true, listener -> {
             MigrationReport report;
-            if (exporting()) {
+            if (targetZip != null) {
+                try (DataSource src = DataSource.openResolved(game)) {
+                    reviewed.verify(src, game, packVer, listener);
+                }
                 report = MigrationEngine.executeExport(game, items, targetZip, instance, packVer, noteText,
                     overwrite, listener, shareMods);
             } else {
-                try (DataSource src = DataSource.openResolved(source.path)) {
+                try (DataSource src = DataSource.openResolved(reviewed.source.path)) {
+                    reviewed.verify(src, game, currentPackVersion, listener);
                     report = MigrationEngine.executeImport(src, items, game, uuid, listener);
                 }
             }

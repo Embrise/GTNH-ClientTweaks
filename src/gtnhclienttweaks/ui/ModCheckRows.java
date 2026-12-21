@@ -19,8 +19,12 @@ final class ModCheckRows {
         include = accepted = open = false;
     }
 
+    private boolean hasRisk() {
+        return check.incomplete || check.missing > 0 || check.unconfirmed > 0;
+    }
+
     boolean needsConfirmation(boolean hasWorld) {
-        return hasWorld && check != null && (check.missing > 0 || check.unconfirmed > 0) && !accepted;
+        return hasWorld && check != null && hasRisk() && !accepted;
     }
 
     private static String tr(String key, Object... args) {
@@ -53,7 +57,7 @@ final class ModCheckRows {
         String summaryTitle = check.unconfirmed > 0
             ? tr("summaryUnconfirmed", check.differences.size(), check.missing, check.unconfirmed)
             : tr("summary", check.differences.size(), check.missing);
-        int summaryColor = (check.missing > 0 || check.unconfirmed > 0)
+        int summaryColor = hasRisk()
             ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY;
         Runnable toggle = () -> { open = !open; refresh.run(); };
         Row summary = new Row(summaryTitle, tr("manual"), summaryColor,
@@ -61,7 +65,7 @@ final class ModCheckRows {
         summary.inspectKey = "mods:summary";
         summary.sideOnlyDetail = true;
         UiChrome.DetailCard summaryCard = new UiChrome.DetailCard(summaryTitle, summaryColor);
-        if (check.missing > 0 || check.unconfirmed > 0) summaryCard.accentBorder = 0xffb8862b;
+        if (hasRisk()) summaryCard.accentBorder = 0xffb8862b;
         Map<ModCheck.State, Integer> counts = new EnumMap<>(ModCheck.State.class);
         for (ModCheck.Difference d : check.differences) {
             counts.put(d.state, counts.getOrDefault(d.state, 0) + 1);
@@ -107,9 +111,10 @@ final class ModCheckRows {
             return;
         }
         if (check == null) return;
-        if (hasWorld && (check.missing > 0 || check.unconfirmed > 0)) {
+        if (hasWorld && hasRisk()) {
             String label;
-            if (check.unconfirmed == 0) label = tr("accept", check.missing);
+            if (check.incomplete && check.missing == 0 && check.unconfirmed == 0) label = tr("acceptIncomplete");
+            else if (check.unconfirmed == 0) label = tr("accept", check.missing);
             else if (check.missing == 0) label = tr("acceptUnconfirmed", check.unconfirmed);
             else label = tr("acceptMixed", check.missing, check.unconfirmed);
             rows.add(new Row((accepted ? "[✓] " : "[  ] ") + label, tr("loss"),

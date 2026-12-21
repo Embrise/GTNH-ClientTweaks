@@ -8,7 +8,6 @@ import gtnhclienttweaks.migration.MigrationProgress;
 import java.io.*;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.nio.file.attribute.FileTime;
 import java.security.MessageDigest;
 import java.util.*;
 
@@ -24,20 +23,13 @@ final class Inventory {
     private static long cacheHits, cacheMisses;
 
     private static final class CachedFile {
-        final long size;
-        final FileTime modified;
         final String hash, displayName;
-        final boolean metaLoaded;
         final Map<String,String> metaIds;
 
-        CachedFile(long size, FileTime modified, String hash,
-                   boolean metaLoaded, Map<String,String> metaIds, String displayName) {
-            this.size = size;
-            this.modified = modified;
-            this.hash = hash;
-            this.metaLoaded = metaLoaded;
-            this.metaIds = metaIds;
-            this.displayName = displayName == null ? "" : displayName;
+        CachedFile(Entry entry, boolean official) {
+            hash = entry.hash;
+            displayName = entry.displayName;
+            metaIds = official ? null : Collections.unmodifiableMap(new TreeMap<>(entry.ids));
         }
     }
 
@@ -148,69 +140,41 @@ final class Inventory {
                 BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
                 if (!attrs.isRegularFile() || attrs.isSymbolicLink() || attrs.isOther()
                         || attrs.size() > JarMetadata.MAX_ARCHIVE_BYTES) throw new IOException();
-                long size = attrs.size();
-                FileTime modified = attrs.lastModifiedTime();
+                // Size and modification time can survive a launcher replacement.
+                MessageDigest digest = Sha256.sha256Digest();
+                try (InputStream in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+                    int n;
+                    while ((n = in.read(buffer)) >= 0) {
+                        MigrationProgress.checkCancelled();
+                        digest.update(buffer, 0, n);
+                    }
+                }
+                entry.hash = Sha256.toHex(digest.digest());
                 key = file.toAbsolutePath().normalize();
+                Map<String,Object> known = PackCatalog.MODS == null ? null :
+                    MiniJson.asObject(PackCatalog.MODS.get(entry.hash));
+                boolean official = result.includes(known, "versions");
                 CachedFile cached;
                 synchronized (CACHE) {
                     cached = CACHE.get(key);
+                    if (cached == null || !entry.hash.equals(cached.hash) || !official && cached.metaIds == null) {
+                        cached = null;
+                        cacheMisses++;
+                    } else cacheHits++;
                 }
-                boolean validCache = cached != null && cached.size == size && cached.modified.equals(modified);
-                if (validCache) {
-                    entry.hash = cached.hash;
-                    Map<String,Object> known = PackCatalog.MODS == null ? null :
-                        MiniJson.asObject(PackCatalog.MODS.get(entry.hash));
-                    if (result.includes(known, "versions")) {
-                        entry.bundled = entry.enabled != result.includes(known, "disabled");
-                        for (Object id : MiniJson.asArray(known.get("ids"))) entry.ids.put((String) id, "");
-                        synchronized (CACHE) { cacheHits++; }
-                    } else if (cached.metaLoaded) {
-                        entry.ids.putAll(cached.metaIds);
-                        entry.displayName = cached.displayName;
-                        synchronized (CACHE) { cacheHits++; }
-                        if (!entry.ids.isEmpty()) {
-                            if (entry.ids.size() == 1 && entry.ids.containsKey("gtnhclienttweaks")) continue;
-                            entry.replacement = !Collections.disjoint(result.officialIds, entry.ids.keySet());
-                        }
-                    } else {
-                        synchronized (CACHE) { cacheMisses++; }
-                        readMeta(file, entry);
-                        CachedFile updated = new CachedFile(size, modified, entry.hash, true,
-                            Collections.unmodifiableMap(new TreeMap<>(entry.ids)), entry.displayName);
-                        synchronized (CACHE) { CACHE.put(key, updated); }
-                        if (!entry.ids.isEmpty()) {
-                            if (entry.ids.size() == 1 && entry.ids.containsKey("gtnhclienttweaks")) continue;
-                            entry.replacement = !Collections.disjoint(result.officialIds, entry.ids.keySet());
-                        }
-                    }
-                } else {
-                    synchronized (CACHE) { cacheMisses++; }
-                    MessageDigest digest = Sha256.sha256Digest();
-                    try (InputStream in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
-                        int n;
-                        while ((n = in.read(buffer)) >= 0) {
-                            MigrationProgress.checkCancelled();
-                            digest.update(buffer, 0, n);
-                        }
-                    }
-                    entry.hash = Sha256.toHex(digest.digest());
-                    Map<String,Object> known = PackCatalog.MODS == null ? null :
-                        MiniJson.asObject(PackCatalog.MODS.get(entry.hash));
-                    if (result.includes(known, "versions")) {
-                        entry.bundled = entry.enabled != result.includes(known, "disabled");
-                        for (Object id : MiniJson.asArray(known.get("ids"))) entry.ids.put((String) id, "");
-                        CachedFile stored = new CachedFile(size, modified, entry.hash, false, null, "");
-                        synchronized (CACHE) { CACHE.put(key, stored); }
-                    } else {
-                        readMeta(file, entry);
-                        CachedFile stored = new CachedFile(size, modified, entry.hash, true,
-                            Collections.unmodifiableMap(new TreeMap<>(entry.ids)), entry.displayName);
-                        synchronized (CACHE) { CACHE.put(key, stored); }
-                        if (!entry.ids.isEmpty()) {
-                            if (entry.ids.size() == 1 && entry.ids.containsKey("gtnhclienttweaks")) continue;
-                            entry.replacement = !Collections.disjoint(result.officialIds, entry.ids.keySet());
-                        }
-                    }
+                if (official) {
+                    entry.bundled = entry.enabled != result.includes(known, "disabled");
+                    for (Object id : MiniJson.asArray(known.get("ids"))) entry.ids.put((String) id, "");
+                } else if (cached != null) {
+                    entry.ids.putAll(cached.metaIds);
+                    entry.displayName = cached.displayName;
+                } else readMeta(file, entry);
+                if (cached == null) {
+                    synchronized (CACHE) { CACHE.put(key, new CachedFile(entry, official)); }
+                }
+                if (!official) {
+                    if (entry.ids.size() == 1 && entry.ids.containsKey("gtnhclienttweaks")) continue;
+                    entry.replacement = !Collections.disjoint(result.officialIds, entry.ids.keySet());
                 }
             } catch (IOException | IllegalArgumentException | SecurityException unreadable) {
                 if (key != null) {

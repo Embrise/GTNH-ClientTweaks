@@ -1785,6 +1785,24 @@ public class VerifyMigration {
                 check(rejected, "Strict/Forge metadata JSON must reject unsafe input");
             }
 
+            Path empty = Files.createDirectories(root.resolve("no-mods"));
+            try (DataSource data = DataSource.openResolved(empty)) {
+                gtnhclienttweaks.ui.VerifyMigrationScreen.checkIncomplete(ModCheck.compare(data, empty, empty, ""));
+            }
+            Path same = Files.createDirectories(root.resolve("same-stamp/mods")).resolve("mod.jar");
+            Object previous = null;
+            for (String id : Arrays.asList("Alpha", "Bravo")) {
+                try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(same))) {
+                    out.setLevel(0);
+                    out.putNextEntry(new ZipEntry("mcmod.info"));
+                    out.write(("[{\"modid\":\"" + id + "\"}]").getBytes(StandardCharsets.UTF_8));
+                }
+                Files.setLastModifiedTime(same, java.nio.file.attribute.FileTime.fromMillis(1700000000000L));
+                Object snapshot = ModCheck.snapshot(same.getParent().getParent(), "GTNH 2.9.3");
+                check(!snapshot.equals(previous) && snapshot.toString().contains(id), "Stale same-size JAR metadata");
+                previous = snapshot;
+            }
+
             // Bounded in-memory Inventory session cache: hit, invalidation on overwrite, eviction on corruption.
             Class<?> inv = Class.forName("gtnhclienttweaks.migration.pack.Inventory");
             java.lang.reflect.Method clear = inv.getDeclaredMethod("clearCache");
@@ -1821,6 +1839,17 @@ public class VerifyMigration {
     }
 
     private static void testPreferencePolicy() throws Exception {
+        String forgePath = "config/lwjgl3ify.cfg";
+        String valid = "openalcontext {\nB:enableHRTF=false\n}\n";
+        byte[] broken = valid.replace("}", "").getBytes(StandardCharsets.UTF_8);
+        java.util.Set<MigrationItem.Category> gameOnly = Collections.singleton(MigrationItem.Category.GAME);
+        List<String> parseWarnings = new java.util.ArrayList<>();
+        check(gtnhclienttweaks.migration.settings.PersonalSettings.filter(forgePath, broken, gameOnly, "GTNH 2.9.3").length == 0,
+            "Invalid Forge input must not export partial fields");
+        byte[] damaged = valid.replace("false", "true").replace("}", "").getBytes(StandardCharsets.UTF_8);
+        check(Arrays.equals(damaged, gtnhclienttweaks.migration.settings.PersonalSettings.merge(forgePath,
+            valid.getBytes(StandardCharsets.UTF_8), damaged, gameOnly, null, parseWarnings, "GTNH 2.9.3"))
+            && !parseWarnings.isEmpty(), "Invalid target must warn without writing");
         Path root = Files.createTempDirectory("preference-policy");
         try {
             Path old = root.resolve("GTNH_2.9.0"), target = root.resolve("target");

@@ -11,12 +11,54 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Map;
+import java.util.HashMap;
+import gtnhclienttweaks.common.Sha256;
+import gtnhclienttweaks.migration.MigrationProgress;
 
 /** One worker result. Labels, selectable data and mod differences come from the same opened source. */
 final class MigrationPreview {
     final DiscoveredSource source;
     final List<MigrationItem> items;
     final ModCheck mods;
+
+    private final Map<String,String> stamps = new HashMap<>();
+
+    // WorldSave verifies its own trees and session locks. Hash settings even on coarse timestamp filesystems.
+    private void checkFiles(DataSource src, Path game, boolean verify) throws IOException {
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (MigrationItem item : items) {
+            if ((verify && !item.selected) || item.category == MigrationItem.Category.WORLD) continue;
+            boolean settings = item.category.personal() || item.category == MigrationItem.Category.CUSTOM_CFG
+                || item.category == MigrationItem.Category.PACK_ORDER || item.category == MigrationItem.Category.SERVERS_DAT;
+            for (String path : item.files) {
+                if (!seen.add(path)) continue;
+                MigrationProgress.checkCancelled();
+                String stamp;
+                if (settings) {
+                    if (verify && !src.exists(path)) throw stale();
+                    stamp = Sha256.toHex(Sha256.sha256Digest().digest(src.readFile(path)));
+                    Path target = game.resolve(path);
+                    if (mods != null && Files.isRegularFile(target)) stamp += Sha256.computeSha256(target);
+                } else {
+                    stamp = src.exists(path) + ":" + src.size(path) + ":" + src.lastModified(path);
+                }
+                if (!verify) stamps.put(path, stamp);
+                else if (!stamp.equals(stamps.get(path))) throw stale();
+            }
+        }
+    }
+
+    private static IOException stale() {
+        return new IOException(L10n.tr("gtnhclienttweaks.migration.err.stale"));
+    }
+
+    void verify(DataSource src, Path game, String version, MigrationItem.ProgressListener listener) throws IOException {
+        if (!source.modpackVersion.equals(src.modpackVersion())) throw stale();
+        if (mods != null && items.stream().anyMatch(i -> i.selected && i.category == MigrationItem.Category.WORLD)
+                && !mods.sameInventory(ModCheck.compare(src, source.path, game, version, listener))) throw stale();
+        checkFiles(src, game, true);
+    }
 
     private MigrationPreview(DiscoveredSource source, List<MigrationItem> items, ModCheck mods) {
         this.source = source;
@@ -43,7 +85,9 @@ final class MigrationPreview {
                 listener.onProgress(L10n.tr("gtnhclienttweaks.mods.scanning"));
                 check = ModCheck.compare(src, actual, game, targetVersion, listener);
             }
-            return new MigrationPreview(source, list, check);
+            MigrationPreview result = new MigrationPreview(source, list, check);
+            result.checkFiles(src, game, false);
+            return result;
         }
     }
 }

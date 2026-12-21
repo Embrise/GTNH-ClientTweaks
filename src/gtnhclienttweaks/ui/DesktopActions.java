@@ -81,7 +81,7 @@ final class DesktopActions {
         if (os.contains("win")) {
             try {
                 Path chosen = chooseZipViaWindowsPowerShell(true, L10n.tr("gtnhclienttweaks.dialog.saveTitle"), fileName, initialDir);
-                return chosen == null ? null : Paths.get(ensureZipSuffix(chosen.toString())).toAbsolutePath().normalize();
+                return chosen == null ? null : chosen.toAbsolutePath().normalize();
             } catch (IOException ignored) {
             }
         } else {
@@ -90,7 +90,7 @@ final class DesktopActions {
         }
         Path selected = awtFileDialog(L10n.tr("gtnhclienttweaks.dialog.saveTitle"), FileDialog.SAVE, fileName, initialDir);
         if (selected == null) return null;
-        return Paths.get(ensureZipSuffix(selected.toString())).toAbsolutePath().normalize();
+        return selected.toAbsolutePath().normalize();
     }
 
     static Path chooseOpenZip(Path initialDir) {
@@ -428,7 +428,7 @@ final class DesktopActions {
         try {
             ProcessResult res = runProcess("osascript", "-e", script.toString());
             if (res.exitCode == 0 && !res.stdout.isEmpty()) {
-                String path = save ? ensureZipSuffix(res.stdout) : res.stdout;
+                String path = res.stdout;
                 return Paths.get(path).toAbsolutePath().normalize();
             }
             if (res.stderr.contains("-128") || res.stderr.toLowerCase(Locale.ROOT).contains("canceled")) {
@@ -461,7 +461,7 @@ final class DesktopActions {
             try {
                 ProcessResult res = runProcess(cmd);
                 if (res.exitCode == 0 && !res.stdout.isEmpty()) {
-                    String path = save ? ensureZipSuffix(res.stdout) : res.stdout;
+                    String path = res.stdout;
                     return Paths.get(path).toAbsolutePath().normalize();
                 }
                 if (res.exitCode == 1) return null;
