@@ -49,7 +49,7 @@ public final class ModCheck {
     }
 
     public final List<Difference> differences = new ArrayList<>();
-    public final boolean unavailable, incomplete, unknownPack;
+    public final boolean unavailable, incomplete, unknownPack, manifestOnly;
     public int missing, unconfirmed;
 
     private final List<String> inventory;
@@ -74,14 +74,17 @@ public final class ModCheck {
         return other != null && inventory.equals(other.inventory);
     }
 
-    private ModCheck(Inventory source, Inventory target) {
+    private ModCheck(Inventory source, Inventory target, boolean archive) {
         inventory = new ArrayList<>();
         record(inventory, "src:", source);
         record(inventory, "dst:", target);
         Collections.sort(inventory);
         unavailable = source == null;
-        incomplete = !unavailable && (!source.complete || !target.complete);
         unknownPack = !unavailable && (source.version.isEmpty() || target.version.isEmpty());
+        // A v1 manifest can omit bundled JARs. Without both catalogs, absence from
+        // the ZIP cannot establish that a file exists only on the target.
+        manifestOnly = archive && unknownPack;
+        incomplete = manifestOnly || !unavailable && (!source.complete || !target.complete);
         if (unavailable) return;
         for (Entry e : source.entries) {
             MigrationProgress.checkCancelled();
@@ -91,14 +94,11 @@ public final class ModCheck {
             State state;
             if (!unique(source, e) || matches.size() > 1) {
                 state = State.UNKNOWN;
+            } else if (other != null && !e.hash.isEmpty() && e.hash.equals(other.hash)
+                    && e.ids.keySet().equals(other.ids.keySet())) {
+                state = e.enabled == other.enabled ? State.SAME : e.enabled ? State.DISABLED : State.SOURCE_DISABLED;
             } else if (e.ids.isEmpty()) {
-                if (!e.hash.isEmpty() && other != null && e.hash.equals(other.hash)) {
-                    if (!e.enabled) state = State.SOURCE_DISABLED;
-                    else if (!other.enabled) state = State.DISABLED;
-                    else state = State.SAME;
-                } else {
-                    state = State.UNKNOWN;
-                }
+                state = State.UNKNOWN;
             } else if (!e.enabled) {
                 state = State.SOURCE_DISABLED;
             } else if (other == null) {
@@ -109,8 +109,6 @@ public final class ModCheck {
                 state = State.DISABLED;
             } else if (other.bundled) {
                 state = State.BUNDLED;
-            } else if (e.hash.equals(other.hash)) {
-                state = State.SAME;
             } else if (!e.ids.containsValue("") && !other.ids.containsValue("") && !e.ids.equals(other.ids)) {
                 state = State.VERSION;
             } else {
@@ -120,6 +118,11 @@ public final class ModCheck {
             else if (state == State.UNKNOWN && e.enabled) unconfirmed++;
             differences.add(new Difference(state, e, other));
         }
+        if (!manifestOnly) compareTargetOnly(source, target);
+        differences.sort(Comparator.comparing((Difference d) -> d.state).thenComparing(d -> d.id));
+    }
+
+    private void compareTargetOnly(Inventory source, Inventory target) {
         for (Entry e : target.entries) {
             MigrationProgress.checkCancelled();
             if (e.bundled) continue;
@@ -151,7 +154,6 @@ public final class ModCheck {
             boolean certain = source.complete && unique(target, e) && !e.ids.isEmpty() && e.enabled;
             differences.add(new Difference(certain ? State.TARGET_ONLY : State.UNKNOWN, null, e));
         }
-        differences.sort(Comparator.comparing((Difference d) -> d.state).thenComparing(d -> d.id));
     }
 
     private static boolean unique(Inventory inventory, Entry e) {
@@ -175,11 +177,12 @@ public final class ModCheck {
                                    MigrationItem.ProgressListener progress) {
         Inventory old;
         Inventory dst;
-        if (src instanceof DataSource.ZipDataSource) {
+        boolean archive = src instanceof DataSource.ZipDataSource;
+        if (archive) {
             old = Inventory.fromManifest(src.modpackVersion(), src.modSnapshot());
-            if (old == null) return new ModCheck(null, null);
+            if (old == null) return new ModCheck(null, null, true);
             Inventory.Listing dstFiles = Inventory.listFiles(target);
-            dst = Inventory.scan(target, version, dstFiles, progress, 0, dstFiles.files.size());
+            dst = Inventory.scan(target, old.version.isEmpty() ? "" : version, dstFiles, progress, 0, dstFiles.files.size());
         } else {
             Inventory.Listing srcFiles = Inventory.listFiles(source);
             Inventory.Listing dstFiles = Inventory.listFiles(target);
@@ -190,7 +193,7 @@ public final class ModCheck {
             old = Inventory.scan(source, bothKnown ? src.modpackVersion() : "", srcFiles, progress, 0, total);
             dst = Inventory.scan(target, bothKnown ? version : "", dstFiles, progress, srcFiles.files.size(), total);
         }
-        return new ModCheck(old, dst);
+        return new ModCheck(old, dst, archive);
     }
 
     public static Map<String,Object> snapshot(Path source, String version) {

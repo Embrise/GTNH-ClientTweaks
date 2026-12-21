@@ -29,6 +29,11 @@ final class SourceScanner {
 
     static List<MigrationItem> scan(DataSource src, Path targetGameDir, String currentPlayerUuid,
             MigrationItem.ProgressListener progress, ScanCoverage coverage, SettingsSnapshot snapshot) {
+        return scan(src, targetGameDir, currentPlayerUuid, progress, coverage, snapshot, null);
+    }
+
+    static List<MigrationItem> scan(DataSource src, Path targetGameDir, String currentPlayerUuid,
+            MigrationItem.ProgressListener progress, ScanCoverage coverage, SettingsSnapshot snapshot, String targetVersion) {
         List<MigrationItem> items = new ArrayList<>();
         MigrationProgress.checkCancelled();
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanWorlds"));
@@ -105,8 +110,8 @@ final class SourceScanner {
         ExtraFiles.scanPackOrder(src, items, targetGameDir, snapshot);
         boolean hasCustomCfg = items.stream().anyMatch(item -> item.category == Category.CUSTOM_CFG);
         boolean exporting = src.isSameRoot(targetGameDir);
-        String targetVersion = !hasCustomCfg ? ""
-            : exporting ? src.modpackVersion() : SourceInfo.detectModpackVersion(targetGameDir, null);
+        if (hasCustomCfg && targetVersion == null)
+            targetVersion = exporting ? src.modpackVersion() : SourceInfo.detectModpackVersion(targetGameDir, null);
         MigrationProgress.checkCancelled();
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanStats"));
         for (MigrationItem item : items) {

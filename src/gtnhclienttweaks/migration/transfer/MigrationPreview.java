@@ -9,6 +9,7 @@ import gtnhclienttweaks.migration.model.MigrationReport;
 import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.migration.pack.ModCheck;
 import gtnhclienttweaks.migration.source.DataSource;
+import gtnhclienttweaks.migration.source.SourceInfo;
 import gtnhclienttweaks.migration.MigrationProgress;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -27,6 +28,7 @@ public final class MigrationPreview {
     public final ScanCoverage coverage;
 
     private final SettingsSnapshot snapshot;
+    private final String diskVersion;
     private final Map<String,String> stamps = new HashMap<>();
 
     // WorldSave verifies its own trees and session locks. Compare actual setting bytes even on coarse timestamp filesystems.
@@ -63,8 +65,10 @@ public final class MigrationPreview {
     private void verify(DataSource src, Path game, String version, MigrationItem.ProgressListener listener,
                         List<MigrationItem> records) throws IOException {
         if (!source.modpackVersion.equals(src.modpackVersion())) throw stale();
+        if (mods != null && !diskVersion.equals(SourceInfo.detectModpackVersion(game, null)))
+            throw stale();
         if (mods != null && records.stream().anyMatch(i -> i.selected() && i.category == MigrationItem.Category.WORLD)
-                && !mods.sameInventory(ModCheck.compare(src, source.path, game, version, listener))) throw stale();
+                && !mods.sameInventory(ModCheck.compare(src, source.path, game, diskVersion.isEmpty() ? version : diskVersion, listener))) throw stale();
         checkFiles(src, game, records, true);
         if (mods != null) ExtraFiles.verifyPackOrder(records, game);
     }
@@ -89,7 +93,8 @@ public final class MigrationPreview {
     }
 
     private MigrationPreview(DiscoveredSource source, List<MigrationItem> items, ModCheck mods,
-                             ScanCoverage coverage, SettingsSnapshot snapshot) {
+                             ScanCoverage coverage, SettingsSnapshot snapshot, String diskVersion) {
+        this.diskVersion = diskVersion;
         this.snapshot = snapshot;
         this.coverage = coverage;
         this.source = source;
@@ -111,15 +116,17 @@ public final class MigrationPreview {
                 src.sourceModVersion(), task == Mode.ZIP ? Files.size(actual) : 0L, 0L);
             ScanCoverage coverage = new ScanCoverage();
             SettingsSnapshot snapshot = new SettingsSnapshot();
-            List<MigrationItem> list = SourceScanner.scan(src, game, uuid, listener, coverage, snapshot);
+            String diskVersion = task == Mode.EXPORT ? src.modpackVersion() : SourceInfo.detectModpackVersion(game, null);
+            String baseline = diskVersion.isEmpty() ? targetVersion : diskVersion;
+            List<MigrationItem> list = SourceScanner.scan(src, game, uuid, listener, coverage, snapshot, baseline);
             // Keep read-only observations out of presets, totals and the execution plan.
             list.removeIf(item -> !coverage.selectable(item));
             ModCheck check = null;
             if (task != Mode.EXPORT) {
                 MigrationProgress.report(listener, L10n.tr("gtnhclienttweaks.mods.scanning"));
-                check = ModCheck.compare(src, actual, game, targetVersion, listener);
+                check = ModCheck.compare(src, actual, game, baseline, listener);
             }
-            MigrationPreview result = new MigrationPreview(source, list, check, coverage, snapshot);
+            MigrationPreview result = new MigrationPreview(source, list, check, coverage, snapshot, diskVersion);
             result.checkFiles(src, game, list, false);
             snapshot.seal();
             return result;

@@ -48,6 +48,7 @@ public class VerifyMigration {
     public static void main(String[] args) throws Exception {
         if ("1".equals(System.getenv("CLIENTTWEAKS_LARGE_WORLD_TEST"))) testLargeWorld();
         testExtraMods();
+        for (int i = 0; i < args.length; i += 2) testFreshPack(args[i], java.nio.file.Paths.get(args[i + 1]));
         testScanDiagnostics();
         testVanillaOptions();
         testSelectedSettings();
@@ -285,6 +286,9 @@ public class VerifyMigration {
             check(get(game, "options.txt").contains("0.8"), "Preserve concurrent target edit");
             p = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, src, game, "", "", m -> {});
             expectStale(p, game, changeOn(src, importing, "0.7"));
+            p = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, src, game, "", "", m -> {});
+            put(game, "config/GTNewHorizons/dreamcraft.cfg", "S:ModPackVersion=2.9.3\n");
+            expectStale(p, game, m -> {});
             put(src, "options.txt", "resourcePacks:[\"demo.zip\"]\n");
             put(game, "resourcepacks/demo.zip", "demo");
             p = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, src, game, "", "", m -> {});
@@ -1872,6 +1876,37 @@ public class VerifyMigration {
         return new String(Files.readAllBytes(dir.resolve(name)), StandardCharsets.UTF_8);
     }
 
+    private static void testFreshPack(String version, Path game) throws Exception {
+        Path root = game.getParent();
+        Path unnamed = root.resolve("new game");
+        String label = "GTNH " + version;
+        check(label.equals(SourceInfo.detectModpackVersion(game, null)), "Unlaunched pack " + version);
+        Path secondary = root.resolve("secondary/config/DreamCoreMod.properties");
+        Files.createDirectories(secondary.getParent());
+        Files.copy(game.resolve("config/DreamCoreMod.properties"), secondary);
+        check(label.equals(SourceInfo.detectModpackVersion(root.resolve("secondary"), null)), "Secondary pack marker " + version);
+        Files.createDirectories(unnamed.resolve("mods"));
+        Files.copy(game.resolve("mods/sample.jar"), unnamed.resolve("mods/renamed.jar"));
+        put(game, "options.txt", "fullscreen:true\n");
+        Path zip = root.resolve("fresh.zip");
+        try (DataSource src = DataSource.openResolved(game)) {
+            ModCheck known = ModCheck.compare(src, game, unnamed, label);
+            check(!known.unknownPack && !known.incomplete && known.differences.isEmpty(), "Filter official sample");
+            ModCheck fallback = ModCheck.compare(src, game, unnamed, "");
+            check(fallback.unknownPack && fallback.differences.size() == 1
+                && fallback.differences.get(0).state == ModCheck.State.SAME, "Direct file fallback");
+            MigrationEngine.executeExport(game, MigrationEngine.scanSource(src, game, ""), zip,
+                "Example", null, null, false, null, true);
+        }
+        try (DataSource src = DataSource.openResolved(zip)) {
+            ModCheck limited = ModCheck.compare(src, zip, unnamed, "");
+            check(limited.unknownPack && limited.incomplete && limited.requiresWorldConfirmation()
+                && limited.differences.isEmpty(), "Filtered ZIP cannot infer target-only mods: " + limited.differences.size());
+            check(ModCheck.compare(src, zip, unnamed, label).differences.isEmpty(), "Known ZIP baseline");
+        }
+        System.out.println("Verified fresh pack metadata and official sample: " + version);
+    }
+
     private static void testExtraMods() throws Exception {
         Path root = Files.createTempDirectory("mod-check");
         try {
@@ -1904,6 +1939,10 @@ public class VerifyMigration {
                         for (MigrationItem it : items) it.choose(true);
                         MigrationEngine.executeExport(old, items, zip, "test", null, null, false, null, true);
                     } else {
+                        ModCheck limited = ModCheck.compare(data, path, target, "");
+                        check(limited.manifestOnly && limited.missing == 3 && limited.requiresWorldConfirmation()
+                            && limited.differences.stream().noneMatch(d -> d.state == ModCheck.State.TARGET_ONLY),
+                            "Limited ZIP comparison must preserve real missing and disabled mods");
                         String metadata = MiniJson.toJson(data.modSnapshot(), false);
                         check(!metadata.contains("private-label") && !data.exists("mods/private-label.jar")
                             && !data.exists("config/optional.cfg"), "Only mod identity metadata crosses instances");
@@ -1926,6 +1965,13 @@ public class VerifyMigration {
                     && filesOnly.differences.stream().anyMatch(d -> d.id.equals("same") && d.state == ModCheck.State.SAME)
                     && filesOnly.differences.stream().anyMatch(d -> d.state == ModCheck.State.DISABLED),
                     "One missing baseline must use file comparison on both sides without masking disabled mods");
+            }
+            putModIdentity(old, "mods/off.jar.disabled", "off");
+            Files.copy(old.resolve("mods/off.jar.disabled"), target.resolve("mods/off.jar.disabled"));
+            try (DataSource data = DataSource.open(old)) {
+                check(ModCheck.compare(data, old, target, "").differences.stream()
+                    .anyMatch(d -> d.id.equals("off") && d.state == ModCheck.State.SAME),
+                    "Identical disabled files are not differences");
             }
             putModIdentity(target, "mods/duplicate.jar", "same");
             put(target, "mods/broken.jar", "not a jar");

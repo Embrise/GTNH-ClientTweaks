@@ -795,6 +795,7 @@ gtnhclienttweaks.mods.uncertainOnly=Mods (%d unverified)
 gtnhclienttweaks.mods.uncertainCount=%d more could not be verified
 gtnhclienttweaks.mods.summary=Mods (%d differences, including %d missing)
 gtnhclienttweaks.mods.unavailable=No usable mod list in ZIP
+gtnhclienttweaks.mods.manifestOnly=Unknown pack, checking only mods listed in the ZIP
 gtnhclienttweaks.mods.unknownPack=Unknown pack, comparing files only
 gtnhclienttweaks.mods.incomplete=Incomplete mod scan
 gtnhclienttweaks.mods.manual=Read only. Add missing mods manually.

@@ -54,6 +54,8 @@ final class ModCheckRows {
         if (check == null) return;
         if (check.unavailable) {
             rows.add(notice("unavailable", tr("unavailable")));
+        } else if (check.manifestOnly) {
+            rows.add(notice("manifestOnly", tr("manifestOnly")));
         } else {
             if (check.unknownPack) rows.add(notice("unknownPack", tr("unknownPack")));
             if (check.incomplete) rows.add(notice("incomplete", tr("incomplete")));
