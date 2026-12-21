@@ -72,6 +72,7 @@ public class VerifyMigration {
         testStorageDiscovery();
         testLegacyStorage();
         testLegacyJournal();
+        testLegacyZipReexport();
         testInstanceDiscovery();
         testCoreJarIdentityAndPruning();
         testFlatParentDoesNotHideNestedClient();
@@ -1680,13 +1681,9 @@ public class VerifyMigration {
                     throw new AssertionError("Bad hash accepted");
                 } catch (IOException expected) { check(!Files.exists(game), "Rejected pack wrote data"); }
             }
-            pack(file, v1, path);
-            try (DataSource src = DataSource.open(file)) {
-                List<MigrationItem> items = MigrationEngine.scanSource(src, game, "");
-                items.get(0).choose(true);
-                MigrationEngine.executeImport(src, items, game, "", null);
-                check(get(game, path).equals("sample"), "v1 without SHA-256");
-            }
+            String actual = gtnhclienttweaks.common.Sha256.toHex(
+                java.security.MessageDigest.getInstance("SHA-256").digest("sample".getBytes(StandardCharsets.UTF_8)));
+            pack(file, v1.replace(":1", ":1,\"sha256\":{\"" + path + "\":\"" + actual + "\"}"), path);
             byte[] bytes = Files.readAllBytes(file);
             for (int i = bytes.length - 46; i >= 0; i--) {
                 if (bytes[i] == 80 && bytes[i+1] == 75 && bytes[i+2] == 1 && bytes[i+3] == 2) {
@@ -1697,8 +1694,43 @@ public class VerifyMigration {
             Files.write(file, bytes);
             try (DataSource src = DataSource.open(file)) {
                 MigrationEngine.executeImport(src, Collections.emptyList(), game, "", null);
-                throw new AssertionError("Bad legacy CRC accepted");
+                throw new AssertionError("Bad CRC accepted despite a valid file digest");
             } catch (IOException expected) {}
+        } finally { deleteTree(root); }
+    }
+
+    private static void testLegacyZipReexport() throws Exception {
+        Path root = Files.createTempDirectory("legacy-zip");
+        try {
+            Path old = root.resolve("old.zip"), converted = root.resolve("new.zip");
+            Path copy = root.resolve("copy"), target = root.resolve("target");
+            String path = "screenshots/example.png";
+            pack(old, "{\"formatVersion\":1,\"items\":[{\"category\":\"SHOTS\"}]}", path);
+            byte[] original = Files.readAllBytes(old);
+            try (DataSource src = DataSource.open(old)) {
+                List<MigrationItem> items = MigrationEngine.scanSource(src, copy, "");
+                items.get(0).choose(true);
+                MigrationEngine.executeImport(src, items, copy, "", null);
+                check(get(copy, path).equals("sample"), "v1 without SHA-256");
+            }
+            try (DataSource src = DataSource.open(copy)) {
+                List<MigrationItem> items = MigrationEngine.scanSource(src, copy, "");
+                for (MigrationItem item : items) item.choose(item.category == MigrationItem.Category.SHOTS);
+                MigrationEngine.executeExport(copy, items, converted, "copy", null);
+            }
+            try (ZipFile zip = new ZipFile(converted.toFile())) {
+                Map<String, Object> manifest = MiniJson.asObject(MiniJson.parseMetadata(
+                    new String(readZipAll(zip, SourceInfo.MANIFEST_ENTRY), StandardCharsets.UTF_8)));
+                Map<String, Object> hashes = MiniJson.asObject(manifest.get("sha256"));
+                check(hashes != null && hashes.size() == 1 && hashes.containsKey(path), "Re-export must add a digest");
+            }
+            try (DataSource src = DataSource.open(converted)) {
+                List<MigrationItem> items = MigrationEngine.scanSource(src, target, "");
+                items.get(0).choose(true);
+                MigrationEngine.executeImport(src, items, target, "", null);
+                check(get(target, path).equals("sample") && Arrays.equals(original, Files.readAllBytes(old)),
+                    "Re-export must preserve the selected file and original archive");
+            }
         } finally { deleteTree(root); }
     }
 
