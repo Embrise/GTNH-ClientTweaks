@@ -266,7 +266,33 @@ update code
 - **扫描与取消**：在读取大量文件的循环中调用 [MigrationProgress.checkCancelled](src/gtnhclienttweaks/migration/MigrationProgress.java)，让后台任务及时响应取消。界面在主线程处理当前任务的结果。
 - **版本与校验**：迁移和更新共用 [ModVersion](src/gtnhclienttweaks/common/ModVersion.java) 和 [Sha256](src/gtnhclienttweaks/common/Sha256.java)。改动版本比较或摘要规则时，同时验证迁移包和更新文件。
 
-编译桩位于 [`test/stubs/`](test/stubs/)，验证套件位于 [`test/`](test/)，交互式布局预览源码位于 [`template/`](template/) 与 [`preview.html`](preview.html)。
+编译桩位于 [`test/stubs/`](test/stubs/)，验证套件位于 [`test/`](test/)，交互式布局预览源码位于 [`template/`](template/) 与 [`template/preview.html`](template/preview.html)。
+
+#### 迁移代码导航
+
+| 目录 | 职责 |
+|---|---|
+| [discovery/](src/gtnhclienttweaks/migration/discovery/) | 实例识别、磁盘查找与已知客户端缓存 |
+| [settings/](src/gtnhclienttweaks/migration/settings/) | 原生偏好字段、格式校验、预览与合并 |
+| [pack/](src/gtnhclienttweaks/migration/pack/) | 读取官方基准、只读扫描 JAR、对比实例及可选 ZIP 清单 |
+| [merge/](src/gtnhclienttweaks/migration/merge/) | 独立处理矿脉、地图、灵气节点、NEI 和服务器列表 |
+| [model/](src/gtnhclienttweaks/migration/model/) | 来源记录和执行报告 |
+| [ui/](src/gtnhclienttweaks/ui/) | MigrationScreen 控制页面和任务，MigrationSelection 组织选择树，MigrationDetails 生成摘要和详情，ModCheckRows 显示检查及风险确认 |
+
+迁移流程、备份事务和世界复制入口仍在 [migration/](src/gtnhclienttweaks/migration/)。额外模组检查独立于可勾选的迁移项，不能进入文件写入或恢复流程。直接读取实例时只检查 `mods/` 与 `mods/1.7.10/` 中的 JAR 和 `.jar.disabled`。按 SHA-256 识别原版文件，按 Mod ID 集合对比其他文件。ZIP v1 可选的 `extraMods` 仅供展示，最多 256 个文件、1024 个 ID。来源版本未知时清单可能包含官方模组。清单缺失、无效或检查不完整不能视为兼容证明。
+
+#### 官方客户端基准
+
+[tools/versions.txt](tools/versions.txt) 按升序列出已确认的兼容范围，构建脚本从首尾版本生成更新清单的 `gtnhRange`。日常构建直接读取已提交的 [packs.json](assets/gtnhclienttweaks/packs.json)。新增支持版本时先按 3.1 节验证，再将全部对应的 Java 17–26 原版 ZIP 放入同一目录，使用 Python 3.10+ 和 JDK 17+ 运行以下命令。
+
+```bash
+python tools/packs.py "<官方客户端 ZIP 目录>"
+python release.py
+```
+
+生成器完整读取所有指定版本后才替换资源。相同模组文件共享一份摘要记录，相同配置共用一个值，变化的值按版本记录。Forge 文件提供显式默认值，Angelica 两个画质字段由 `javap` 读取并核对基础与 Java 17 构造器。遇到未识别的结构应核实来源。审查资源差异时检查各版本 JAR 数、核心模组身份、配置字段和各版本间的变化。原包与客户端实例都不提交。
+
+迁移字段必须先通过原生格式、类型及允许范围检查。基准只过滤已允许的字段，不能扩大可写范围。对具备原包基准的模组设置，来源值等于默认值或版本无法核实时跳过。按键、原版选项、NEI、JourneyMap 和本模组的显式偏好独立处理。预览以实际合并函数在内存中的输出为准。新增设置时同时检查直导、ZIP、重复导入、目标缺失、字段类型变化及恢复行为。
 
 ### 4.2 构建依赖与命令
 
@@ -279,7 +305,9 @@ update code
 | `GTNH_SRG_DIR` | RetroFuturaGradle 缓存目录，包含 `srg_merged_minecraft.jar` 与 `recompiled_minecraft-1.7.10.jar` |
 | `GTNH_PACK` | 目标 GTNH Java 17–26 客户端 ZIP 文件，或包含 `mods/` 的实例目录 |
 
-运行本地构建、预览与发布模拟检查
+根目录保留构建、安装和发布三个命令入口。内部检查、预览生成、基准提取和发行说明解析集中在 [tools/](tools/)。使用 `python -m unittest discover -s test -p "test_*.py"` 可单独运行工具测试。普通构建包含这些测试，GitHub Actions 另检查提交历史。
+
+运行本地构建、预览与发布模拟检查需要 Node.js 和 Git。此命令不会发布版本。
 
 ```bash
 python release.py
