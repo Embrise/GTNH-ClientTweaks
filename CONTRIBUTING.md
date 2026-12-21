@@ -279,7 +279,7 @@ update code
 | [model/](src/gtnhclienttweaks/migration/model/) | 来源记录和执行报告 |
 | [ui/](src/gtnhclienttweaks/ui/) | MigrationScreen 控制页面和任务，MigrationList 管理滚动列表与详情检视，ExportForm 处理导出路径校验与完成摘要，MigrationSelection 组织选择树，MigrationDetails 生成摘要和详情，ModCheckRows 显示检查及风险确认 |
 
-迁移流程、备份事务和世界复制入口仍在 [migration/](src/gtnhclienttweaks/migration/)。额外模组检查独立于可勾选的迁移项，不能进入文件写入或恢复流程。直接读取实例时只检查 `mods/` 与 `mods/1.7.10/` 中的 JAR 和 `.jar.disabled`。按 SHA-256 识别原版文件，按 Mod ID 集合对比其他文件；无 `mcmod.info` 但双方哈希一致的文件标记为相同。ZIP v1 可选的 `extraMods` 仅供展示，最多 256 个文件、1024 个 ID。来源版本未知时清单可能包含官方模组。清单缺失、无效、扫描不完整或存在待确认模组时不能视为兼容证明；导入单人存档前若存在缺失、禁用或待确认的来源额外模组，均须单独确认风险。
+迁移流程、备份事务和世界复制入口仍在 [migration/](src/gtnhclienttweaks/migration/)。额外模组检查独立于可勾选的迁移项，不能进入文件写入或恢复流程。直接读取实例时只检查 `mods/` 与 `mods/1.7.10/` 中的 JAR 和 `.jar.disabled`。按 SHA-256 识别原版文件，按 Mod ID 集合对比其他文件；无 `mcmod.info` 但双方哈希一致的文件标记为相同。`Inventory` 在进程内存中使用有上限的 LRU 缓存（按规范路径、文件大小与修改时间校验，不落盘）以减少重复哈希计算。ZIP v1 可选的 `extraMods` 仅供展示，最多 256 个文件、1024 个 ID。来源版本未知时清单可能包含官方模组。清单缺失、无效、扫描不完整或存在待确认模组时不能视为兼容证明；导入单人存档前若存在缺失、禁用或待确认的来源额外模组，均须单独确认风险。
 
 #### 官方客户端基准
 
