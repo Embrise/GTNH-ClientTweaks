@@ -360,6 +360,10 @@ gtnhclienttweaks.migration.group.warningsDesc=存在冲突或差异，展开后�
 gtnhclienttweaks.migration.emptyList=未找到可迁移的数据
 gtnhclienttweaks.migration.emptyListDesc=请检查所选路径是否正确
 
+gtnhclienttweaks.migration.status.closeSource=关闭源实例后，请勾选上方确认框
+gtnhclienttweaks.migration.status.modRisk=请先阅读并确认上方的模组风险
+gtnhclienttweaks.migration.status.noChanges=没有需要迁移的内容
+gtnhclienttweaks.migration.status.choose=请至少勾选一项再继续
 gtnhclienttweaks.migration.status.selected=已选 %d 项，源文件约 %s
 gtnhclienttweaks.migration.worker.interrupted=操作中断，请检查备份：%s
 gtnhclienttweaks.migration.worker.failed=操作失败：%s

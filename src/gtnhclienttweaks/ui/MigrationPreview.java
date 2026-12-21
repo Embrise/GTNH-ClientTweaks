@@ -3,6 +3,8 @@ package gtnhclienttweaks.ui;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.DataSource;
 import gtnhclienttweaks.migration.ScanCoverage;
+import gtnhclienttweaks.migration.MigrationPlan;
+import gtnhclienttweaks.migration.model.MigrationReport;
 import gtnhclienttweaks.migration.MigrationEngine;
 import gtnhclienttweaks.migration.MigrationItem;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
@@ -60,6 +62,23 @@ final class MigrationPreview {
         if (mods != null && items.stream().anyMatch(i -> i.selected && i.category == MigrationItem.Category.WORLD)
                 && !mods.sameInventory(ModCheck.compare(src, source.path, game, version, listener))) throw stale();
         checkFiles(src, game, true);
+    }
+
+    MigrationReport importInto(Path game, String uuid, String version, MigrationPlan plan,
+                               MigrationItem.ProgressListener listener) throws IOException {
+        try (DataSource src = DataSource.openResolved(source.path)) {
+            verify(src, game, version, listener);
+            return MigrationEngine.executeImport(src, plan.selected, game, uuid, listener);
+        }
+    }
+
+    MigrationReport exportTo(Path game, Path zip, boolean overwrite, String instance, String version,
+                             String note, MigrationPlan plan, MigrationItem.ProgressListener listener) throws IOException {
+        try (DataSource src = DataSource.openResolved(game)) {
+            verify(src, game, version, listener);
+        }
+        return MigrationEngine.executeExport(game, plan.selected, zip, instance, version, note,
+            overwrite, listener, plan.shareMods);
     }
 
     private MigrationPreview(DiscoveredSource source, List<MigrationItem> items, ModCheck mods,

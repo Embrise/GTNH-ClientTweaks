@@ -432,7 +432,7 @@ public final class VerifyMigrationScreen {
     }
 
     private static void click(MigrationScreen screen, int index, boolean action) throws Exception {
-        int x = action ? field("right").getInt(screen) - 30 : field("left").getInt(screen) + 5;
+        int x = action ? screen.frame.right - 30 : screen.frame.left + 5;
         screen.func_73864_a(x, screen.list.listY + index * screen.list.rowH + 8, 0);
     }
 
@@ -451,7 +451,7 @@ public final class VerifyMigrationScreen {
                 screen.func_146269_k();
                 Mouse.event = Mouse.accumulated = 0;
             }
-            int x = expand ? field("right").getInt(screen) - 30 : field("left").getInt(screen) + 16 * depth + 8;
+            int x = expand ? screen.frame.right - 30 : screen.frame.left + 16 * depth + 8;
             int y = screen.list.listY + (i - screen.list.offset) * 28 + 8;
             screen.func_73863_a(x, y, 0);
             screen.func_73864_a(x, y, 0);
@@ -593,6 +593,33 @@ public final class VerifyMigrationScreen {
         }
     }
 
+    private static void checkLongCards(MigrationScreen screen) {
+        MigrationFrame frame = new MigrationFrame(MigrationScreen.Page.RESTORE,
+            screen.field_146294_l, screen.field_146295_m, false, false);
+        UiChrome.DetailCard first = new UiChrome.DetailCard("Source", UiChrome.TEXT_PRIMARY);
+        UiChrome.DetailCard last = new UiChrome.DetailCard("Review", UiChrome.ACCENT_GOLD);
+        for (int i = 0; i < 65; i++) {
+            first.addText("Source " + i, UiChrome.TEXT_PRIMARY);
+            last.addText("Review " + i, UiChrome.TEXT_PRIMARY);
+        }
+        frame.pageCards.add(first);
+        frame.pageCards.add(last);
+        int footer = frame.compact(screen.field_146289_q, new MigrationList());
+        int x = frame.right - 5, y = footer - 20;
+        frame.drawCards(screen.field_146289_q, x, y);
+        if (!frame.wheel(-1) || first.scrollY != 0 || last.scrollY == 0)
+            throw new AssertionError("Wheel should scroll only the hovered card");
+        if (!frame.press(x, y, 0) || last.scrollY != last.maxScroll)
+            throw new AssertionError("Scrollbar should reach the end of the warning");
+        frame.release();
+        screen.field_146289_q.drawn.clear();
+        frame.drawCards(screen.field_146289_q, x, footer);
+        if (!screen.field_146289_q.drawn.contains("Review 64") || frame.wheel(1) || frame.press(x, footer, 0))
+            throw new AssertionError("Last message must be readable without capturing navigation");
+        screen.field_146289_q.drawn.clear();
+        screen.field_146289_q.lines.clear();
+    }
+
     private static void checkHomeScan(int width, int height) throws Exception {
         MigrationScreen screen = new MigrationScreen(null);
         screen.field_146294_l = width;
@@ -617,12 +644,12 @@ public final class VerifyMigrationScreen {
         }
         List<Integer> beforeScan = buttonBounds(screen);
         screen.clickCenter(export);
-        if (!field("busy").getBoolean(screen) || !"EXPORT".equals(String.valueOf(field("task").get(screen))))
+        if (!screen.activity.busy() || !"EXPORT".equals(String.valueOf(field("task").get(screen))))
             throw new AssertionError("Export must scan the current client");
-        field("busySinceMs").setLong(screen, 0L);
+        screen.activity.busySinceMs = 0L;
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
-        GuiButton cancel = (GuiButton) field("cancelBusyBtn").get(screen);
+        GuiButton cancel = screen.activity.cancelBusyBtn;
         if (cancel == null || !cancel.field_146124_l || cancel.field_146128_h != done.field_146128_h
                 || cancel.field_146129_i != done.field_146129_i
                 || screen.field_146292_n.stream().anyMatch(b -> b != cancel && b.field_146124_l))
@@ -649,7 +676,7 @@ public final class VerifyMigrationScreen {
         }
         screen.clickCenter(cancel);
         screen.func_73876_c();
-        if (field("busy").getBoolean(screen) || !"HOME".equals(field("page").get(screen).toString())
+        if (screen.activity.busy() || !"HOME".equals(field("page").get(screen).toString())
                 || screen.field_146292_n.stream().anyMatch(b -> !b.field_146124_l))
             throw new AssertionError("Cancelling an export scan must restore the home menu");
     }
@@ -798,7 +825,7 @@ public final class VerifyMigrationScreen {
                 if (screen.list.inspectedRow == null) {
                     throw new AssertionError("Wide SELECT must default-preview first item");
                 }
-                if (screen.list.detailTop != field("panelTop").getInt(screen) + 46) {
+                if (screen.list.detailTop != screen.frame.panelTop + 46) {
                     throw new AssertionError("Wide SELECT right detail panel must align with preset bar top");
                 }
                 screen.field_146289_q.lines.clear();
@@ -811,7 +838,7 @@ public final class VerifyMigrationScreen {
                 int listYVal = screen.list.listY;
                 int rowHVal = screen.list.rowH;
                 int capVal = screen.list.capacity;
-                int leftVal = field("left").getInt(screen);
+                int leftVal = screen.frame.left;
                 boolean checkedMp = false, checkedRisk = false;
                 for (int r = 0; r < Math.min(selRows.size(), capVal); r++) {
                     String rowTitle = selRows.get(r).name;
@@ -882,7 +909,7 @@ public final class VerifyMigrationScreen {
             press(screen, 20);
             if (world.selected) throw new AssertionError("World must be opt-in");
             int listRightBefore = screen.list.listRight();
-            if (listRightBefore != field("right").getInt(screen)) {
+            if (listRightBefore != screen.frame.right) {
                 throw new AssertionError("listRight must equal right before overflow");
             }
             List<MigrationList.Row> initialRows = screen.list.rows;
@@ -920,8 +947,8 @@ public final class VerifyMigrationScreen {
             if (screen.field_146292_n.stream().anyMatch(b -> b.field_146127_k == 1 || b.field_146127_k == 2)) {
                 throw new AssertionError("Scrollbar arrow buttons must be removed");
             }
-            int rightEdge = field("right").getInt(screen);
-            int panelRightEdge = field("panelRight").getInt(screen);
+            int rightEdge = screen.frame.right;
+            int panelRightEdge = screen.frame.panelRight;
             if (rightEdge + 10 > panelRightEdge) {
                 throw new AssertionError("Outer scrollbar must stay within panelRight");
             }
@@ -1061,7 +1088,7 @@ public final class VerifyMigrationScreen {
             if (btnExport.field_146124_l) throw new AssertionError("Export button must be disabled without destination");
             if (!btnPick.field_146124_l || !L10n.tr("gtnhclienttweaks.migration.btn.chooseLoc").equals(btnPick.field_146126_j))
                 throw new AssertionError("Pick location button mismatch");
-            int cardTop = field("cardTop").getInt(screen);
+            int cardTop = screen.frame.cardTop;
             if (btnPick.field_146129_i < cardTop || btnPick.field_146129_i + 20 > cardTop + 38)
                 throw new AssertionError("Pick button outside path card");
 
@@ -1079,6 +1106,7 @@ public final class VerifyMigrationScreen {
             checkExportCustomNameAndNote(screen);
             checkSourceCardsAndImportNote(screen);
 
+            checkLongCards(screen);
             // Exercise the backup selection and confirmation screens in both languages and all sizes.
             java.nio.file.Path old = java.nio.file.Paths.get("gtnh-migration-backups/20260101-010101");
             java.nio.file.Path pending = java.nio.file.Paths.get("clienttweaks/backups/20260101-010102-001-123-v1");
@@ -1102,8 +1130,8 @@ public final class VerifyMigrationScreen {
             for (int i = 0; i < 2; i++) {
                 click(screen, i, false);
                 if (!"RESTORE".equals(field("page").get(screen).toString())) throw new AssertionError("Restore confirmation");
-                if (!field("compactLayout").getBoolean(screen)
-                        || ((List<?>) field("pageCards").get(screen)).size() != 2) {
+                if (!screen.frame.compactLayout
+                        || screen.frame.pageCards.size() != 2) {
                     throw new AssertionError("RESTORE must use compact 2-card layout");
                 }
                 screen.field_146289_q.lines.clear();
@@ -1138,8 +1166,8 @@ public final class VerifyMigrationScreen {
     }
 
     private static void checkPresetBar(MigrationScreen screen) throws Exception {
-        int left = field("left").getInt(screen);
-        int right = field("right").getInt(screen);
+        int left = screen.frame.left;
+        int right = screen.frame.right;
         GuiButton[] presets = new GuiButton[5];
         int[] ids = {20, 21, 24, 23, 22};
         for (int i = 0; i < ids.length; i++) {
@@ -1165,7 +1193,7 @@ public final class VerifyMigrationScreen {
         if (nameField == null || noteField == null) throw new AssertionError("Missing export name/note fields");
         if (!"pack".equals(nameField.func_146179_b())) throw new AssertionError("Expected stem without .zip");
         if (nameField.xPos != noteField.xPos) throw new AssertionError("Name and note fields must align horizontally");
-        int cardTop = field("cardTop").getInt(screen);
+        int cardTop = screen.frame.cardTop;
         int cardH = screen.exportForm.cardHeight;
         if (btnPick.field_146129_i < cardTop || btnPick.field_146129_i + 20 > cardTop + cardH
                 || noteField.yPos + noteField.height >= cardTop + cardH) {
@@ -1296,26 +1324,18 @@ public final class VerifyMigrationScreen {
         if (!((List<?>) selection.invoke(screen)).isEmpty()) throw new AssertionError("Clear all must deselect every drive");
         click(screen, 1, false);
         screen.func_73869_a((char) 0, 1);
-        if (!"SOURCE".equals(field("page").get(screen).toString()) || field("busy").getBoolean(screen)
-                || field("activeJob").get(screen) != null || browser(screen).sources.size() != previous) {
+        if (!"SOURCE".equals(field("page").get(screen).toString()) || screen.activity.busy()
+                || screen.activity.current() != null || browser(screen).sources.size() != previous) {
             throw new AssertionError("Cancelling drive selection must keep the old list and must not start a scan");
         }
     }
 
     private static void checkDiskBusyStatus(MigrationScreen screen) throws Exception {
-        Class<?> jobType = Class.forName("gtnhclienttweaks.ui.MigrationJob");
-        Class<?> workType = Class.forName("gtnhclienttweaks.ui.MigrationJob$Work");
-        java.lang.reflect.Constructor<?> constructor = jobType.getDeclaredConstructor(
-            String.class, workType, java.util.function.Consumer.class);
-        constructor.setAccessible(true);
         // No worker starts; this injects only one sample into the actual draw and cancel handlers.
-        Object job = constructor.newInstance("", null, null);
-        ((MigrationItem.ProgressListener) job).onProgress(
+        MigrationJob job = new MigrationJob("", null, null);
+        job.onProgress(
             L10n.tr("gtnhclienttweaks.migration.worker.diskScanLive", "Z:", 3000000001L, 2, 1), 1, 3);
-        field("activeJob").set(screen, job);
-        field("busy").setBoolean(screen, true);
-        field("busyCancellable").setBoolean(screen, true);
-        field("busyImmediate").setBoolean(screen, true);
+        screen.activity.attach(job, "", true, true);
         List<DiscoveredSource> sourceList = browser(screen).sources;
         List<DiscoveredSource> originalSources = new java.util.ArrayList<>(sourceList);
         for (int i = 0; i < 18; i++) {
@@ -1334,12 +1354,12 @@ public final class VerifyMigrationScreen {
         live.record(liveFirst);
         screen.func_73876_c();
         List<?> showing = browser(screen).sources;
-        if (!field("busy").getBoolean(screen) || showing.size() != existing.size() + 1
+        if (!screen.activity.busy() || showing.size() != existing.size() + 1
                 || !showing.subList(0, existing.size()).equals(existing)
                 || showing.get(existing.size()) != liveFirst || screen.list.offset != offset) {
             throw new AssertionError("Live hits must append during the scan without reordering or moving the list");
         }
-        int listX = field("left").getInt(screen) + 5;
+        int listX = screen.frame.left + 5;
         int listY = screen.list.listY + 8;
         hoverDiskRow(screen, listX, listY, offset);
         Mouse.event = Mouse.accumulated = -120;
@@ -1354,7 +1374,7 @@ public final class VerifyMigrationScreen {
         hoverDiskRow(screen, listX, listY, offset + 1);
         click(screen, 0, false);
         screen.func_73869_a('\r', 28);
-        if (field("activeJob").get(screen) != job || !field("busy").getBoolean(screen)
+        if (screen.activity.current() != job || !screen.activity.busy()
             || !"SOURCE".equals(field("page").get(screen).toString())) {
             throw new AssertionError("Hover is inspection only while scanning; click and Enter must not open a source");
         }
@@ -1364,7 +1384,7 @@ public final class VerifyMigrationScreen {
         scan.checked = 3000079009L;
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
-        GuiButton cancel = (GuiButton) field("cancelBusyBtn").get(screen);
+        GuiButton cancel = screen.activity.cancelBusyBtn;
         if (cancel == null || !cancel.field_146124_l
             || !cancel.field_146126_j.equals(L10n.tr("gtnhclienttweaks.migration.btn.stopDiskScan"))
             || screen.field_146289_q.lines.values().stream().noneMatch(
@@ -1388,7 +1408,7 @@ public final class VerifyMigrationScreen {
                 || screen.list.offset != offset) {
             throw new AssertionError("Stop must include pending hits, preserve the prior list and avoid duplicates");
         }
-        if (field("busy").getBoolean(screen) || field("activeJob").get(screen) != null
+        if (screen.activity.busy() || screen.activity.current() != null
             || !"SOURCE".equals(field("page").get(screen).toString())) {
             throw new AssertionError("Cancel must detach the disk scan and keep the source page usable");
         }
@@ -1412,7 +1432,7 @@ public final class VerifyMigrationScreen {
         field("input").set(screen, entered);
         press(screen, 11);
         screen.func_73869_a((char) 0, 1);
-        if (field("busy").getBoolean(screen) || !entered.equals(field("input").get(screen))
+        if (screen.activity.busy() || !entered.equals(field("input").get(screen))
                 || !summary.equals(browser(screen).diskSearchNotice)) {
             throw new AssertionError("Cancelled refresh lost path or the last disk report");
         }
@@ -1452,22 +1472,18 @@ public final class VerifyMigrationScreen {
     }
 
     private static void checkDiskExternalClose(MigrationScreen screen) throws Exception {
-        Class<?> jobType = Class.forName("gtnhclienttweaks.ui.MigrationJob");
-        java.lang.reflect.Constructor<?> constructor = jobType.getDeclaredConstructors()[0];
-        constructor.setAccessible(true);
+        Class<?> jobType = MigrationJob.class;
         java.lang.reflect.Field completed = jobType.getDeclaredField("completed");
         completed.setAccessible(true);
         java.lang.reflect.Field cancelled = jobType.getDeclaredField("cancelled");
         cancelled.setAccessible(true);
-        Object closedJob = constructor.newInstance("", null, null);
+        MigrationJob closedJob = new MigrationJob("", null, null);
         MigrationSources.DiskScan scan = browser(screen).begin();
         gtnhclienttweaks.migration.discovery.InstanceDiscovery.LiveScan live = scan.live;
         DiscoveredSource pending = new DiscoveredSource(
             Paths.get("test-close-pending").toAbsolutePath(), false, "Close Pending", "Test fixture");
         live.record(pending);
-        field("activeJob").set(screen, closedJob);
-        field("busy").setBoolean(screen, true);
-        field("busyCancellable").setBoolean(screen, true);
+        screen.activity.attach(closedJob, "", true, false);
         screen.func_73866_w_();
         List<?> oldButtons = new java.util.ArrayList<>(screen.field_146292_n);
         List<?> oldSources = new java.util.ArrayList<>(browser(screen).sources);
@@ -1480,8 +1496,8 @@ public final class VerifyMigrationScreen {
             screen.field_146297_k.field_71412_D = original;
             java.nio.file.Files.deleteIfExists(blockedGame);
         }
-        if (!cancelled.getBoolean(closedJob) || field("activeJob").get(screen) != null
-            || field("busy").getBoolean(screen) || live.record(new DiscoveredSource(
+        if (!cancelled.getBoolean(closedJob) || screen.activity.current() != null
+            || screen.activity.busy() || live.record(new DiscoveredSource(
                 Paths.get("test-close-late").toAbsolutePath(), false, "Close Late", "Test fixture"))
             || !live.sealAndSnapshot().equals(java.util.Collections.singletonList(pending))
             || !oldButtons.equals(screen.field_146292_n) || !oldSources.equals(browser(screen).sources)) {
@@ -1492,12 +1508,10 @@ public final class VerifyMigrationScreen {
         screen.func_73866_w_();
         screen.func_73876_c();
 
-        Object writingJob = constructor.newInstance("", null, null);
-        field("activeJob").set(screen, writingJob);
-        field("busy").setBoolean(screen, true);
-        field("busyCancellable").setBoolean(screen, false);
+        MigrationJob writingJob = new MigrationJob("", null, null);
+        screen.activity.attach(writingJob, "", false, true);
         screen.func_146281_b();
-        if (cancelled.getBoolean(writingJob) || field("activeJob").get(screen) != null) {
+        if (cancelled.getBoolean(writingJob) || screen.activity.current() != null) {
             throw new AssertionError("Closing should detach, not cancel an irrevocable write");
         }
         screen.func_73866_w_();
@@ -1507,15 +1521,15 @@ public final class VerifyMigrationScreen {
         // A scan can finish on the worker, but only the next UI tick can consume its result.
         // This lets us test cancellation deterministically without sleeping or using real game data.
         click(screen, index, false);
-        if (!field("busy").getBoolean(screen) || screen.field_146292_n.stream().anyMatch(b -> b.field_146124_l))
+        if (!screen.activity.busy() || screen.field_146292_n.stream().anyMatch(b -> b.field_146124_l))
             throw new AssertionError("Scanning must disable the background controls");
-        field("busySinceMs").setLong(screen, 0L);
+        screen.activity.busySinceMs = 0L;
         screen.field_146289_q.lines.clear();
-        screen.func_73863_a(field("left").getInt(screen) + 6, screen.list.listY + 6, 0);
-        GuiButton cancel = (GuiButton) field("cancelBusyBtn").get(screen);
+        screen.func_73863_a(screen.frame.left + 6, screen.list.listY + 6, 0);
+        GuiButton cancel = screen.activity.cancelBusyBtn;
         if (cancel == null || !screen.field_146292_n.contains(cancel) || !cancel.field_146124_l
                 || !cancel.field_146126_j.equals(L10n.tr("gtnhclienttweaks.migration.btn.cancel"))
-                || cancel.field_146128_h != field("left").getInt(screen))
+                || cancel.field_146128_h != screen.frame.left)
             throw new AssertionError("Cancel must replace Back in the existing footer");
         int listEnd = screen.list.detailBottom;
         if (screen.field_146289_q.lines.entrySet().stream().noneMatch(line -> line.getKey() >= listEnd
@@ -1527,7 +1541,7 @@ public final class VerifyMigrationScreen {
         if (escape) screen.func_73869_a((char) 0, 1);
         else screen.func_73864_a(cancel.field_146128_h + 4, cancel.field_146129_i + 4, 0);
         screen.func_73876_c();
-        if (field("busy").getBoolean(screen) || !"SOURCE".equals(field("page").get(screen).toString())
+        if (screen.activity.busy() || !"SOURCE".equals(field("page").get(screen).toString())
                 || !field("error").get(screen).toString().isEmpty())
             throw new AssertionError("Cancelled scan must leave the source page usable");
         if (screen.list.useSidePanel
@@ -1613,15 +1627,15 @@ public final class VerifyMigrationScreen {
             throw new AssertionError("Side panel responsiveness mismatch at width " + screen.field_146294_l);
         }
         if (expectSide) {
-            int rEdge = field("right").getInt(screen);
+            int rEdge = screen.frame.right;
             int dLeft = screen.list.detailLeft;
             int dRight = screen.list.detailRight;
-            int pRight = field("panelRight").getInt(screen);
+            int pRight = screen.frame.panelRight;
             if (dLeft < rEdge + 18 || dRight > pRight || dRight - dLeft < 180) {
                 throw new AssertionError("Right detail panel geometry mismatch");
             }
             screen.field_146289_q.lines.clear();
-            screen.func_73863_a(field("left").getInt(screen) + 12, screen.list.listY + 10, 0);
+            screen.func_73863_a(screen.frame.left + 12, screen.list.listY + 10, 0);
             String sideDrawn = String.join("\n", screen.field_146289_q.drawn);
             if (!sideDrawn.contains(L10n.tr("gtnhclienttweaks.migration.detail.label.packExported"))
                     || !sideDrawn.contains("2026-12-15 10:55"))
@@ -1684,7 +1698,7 @@ public final class VerifyMigrationScreen {
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
         String oldClientHint = L10n.tr("gtnhclienttweaks.migration.source.dirHint");
-        int subtitleY = field("panelTop").getInt(screen) + 23;
+        int subtitleY = screen.frame.panelTop + 23;
         if (!oldClientHint.equals(screen.field_146289_q.lines.get(subtitleY))) {
             throw new AssertionError("Old client subtitle must be rendered in full at width "
                 + screen.field_146294_l + ": " + screen.field_146289_q.lines.get(subtitleY));
@@ -1736,8 +1750,8 @@ public final class VerifyMigrationScreen {
             if ("REVIEW".equals(p.toString())) field("page").set(screen, p);
         }
         screen.func_73866_w_();
-        if (field("importReviewCard").get(screen) == null
-                || screen.list.listY <= field("cardTop").getInt(screen) + 20) {
+        if (screen.frame.importReviewCard == null
+                || screen.list.listY <= screen.frame.cardTop + 20) {
             throw new AssertionError("Import REVIEW must render top framed summary card above listY");
         }
         screen.field_146289_q.lines.clear();
@@ -1754,8 +1768,8 @@ public final class VerifyMigrationScreen {
                     || !reviewFlat.contains(expectedGameDir)))) {
             throw new AssertionError("Import review must display paired origin/target with both full paths: " + reviewDrawn);
         }
-        int revHoverX = field("left").getInt(screen) + 12;
-        int revHoverY = field("cardTop").getInt(screen) + 12;
+        int revHoverX = screen.frame.left + 12;
+        int revHoverY = screen.frame.cardTop + 12;
         screen.func_73863_a(revHoverX, revHoverY, 0);
         if (screen.list.hovered != null) {
             throw new AssertionError("Top import summary card must not trigger a hover tooltip");
@@ -1795,7 +1809,7 @@ public final class VerifyMigrationScreen {
             if ("DONE".equals(p.toString())) field("page").set(screen, p);
         }
         screen.func_73866_w_();
-        if (!field("compactLayout").getBoolean(screen)) {
+        if (!screen.frame.compactLayout) {
             throw new AssertionError("DONE must use compact centered card layout");
         }
         screen.field_146289_q.lines.clear();

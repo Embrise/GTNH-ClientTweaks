@@ -360,6 +360,10 @@ gtnhclienttweaks.migration.group.warningsDesc=Conflicts or differences found; ex
 gtnhclienttweaks.migration.emptyList=No migratable data found
 gtnhclienttweaks.migration.emptyListDesc=Check whether the chosen path is a valid client
 
+gtnhclienttweaks.migration.status.closeSource=Close source and tick the box
+gtnhclienttweaks.migration.status.modRisk=Confirm the mod risk above
+gtnhclienttweaks.migration.status.noChanges=No changes to migrate
+gtnhclienttweaks.migration.status.choose=Select an item to continue
 gtnhclienttweaks.migration.status.selected=%d selected, ~%s
 gtnhclienttweaks.migration.worker.interrupted=Interrupted (check backup): %s
 gtnhclienttweaks.migration.worker.failed=Failed: %s
