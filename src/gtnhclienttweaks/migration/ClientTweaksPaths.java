@@ -16,7 +16,7 @@ public final class ClientTweaksPaths {
 
     // STORAGE_REVIEW 0.4.0
     public static Path legacyKnownClients(Path game) { return data(game).resolve("known-instances.json"); }
-    static Path temp(Path game) { return game.resolve("clienttweaks/temp"); }
+    public static Path temp(Path game) { return game.resolve("clienttweaks/temp"); }
     public static Path backups(Path game) { return game.resolve("clienttweaks/backups"); }
 
     // Discover 0.2.1 and earlier data in place. Never move or delete it.
@@ -26,11 +26,11 @@ public final class ClientTweaksPaths {
     // STORAGE_REVIEW 0.4.0
     private static Path legacyBackups(Path game) { return game.resolve("gtnh-migration-backups"); }
 
-    static List<Path> packageRoots(Path game) {
+    public static List<Path> packageRoots(Path game) {
         return Arrays.asList(packages(game), legacyPackages(game));
     }
 
-    static List<Path> backupRoots(Path game) {
+    public static List<Path> backupRoots(Path game) {
         return Arrays.asList(backups(game), legacyBackups(game));
     }
 }

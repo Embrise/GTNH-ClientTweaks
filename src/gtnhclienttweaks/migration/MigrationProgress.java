@@ -1,5 +1,7 @@
 package gtnhclienttweaks.migration;
 
+import gtnhclienttweaks.migration.model.MigrationItem;
+
 public final class MigrationProgress {
     private MigrationProgress() {}
 

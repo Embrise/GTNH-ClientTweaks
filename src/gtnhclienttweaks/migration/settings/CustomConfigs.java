@@ -1,12 +1,12 @@
 package gtnhclienttweaks.migration.settings;
 
 import gtnhclienttweaks.L10n;
-import gtnhclienttweaks.migration.DataSource;
-import gtnhclienttweaks.migration.ScanCoverage;
-import gtnhclienttweaks.migration.ScanCoverage.Status;
-import gtnhclienttweaks.migration.MigrationItem;
 import gtnhclienttweaks.migration.MigrationProgress;
+import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.model.ScanCoverage;
+import gtnhclienttweaks.migration.model.ScanCoverage.Status;
 import gtnhclienttweaks.migration.pack.PackCatalog;
+import gtnhclienttweaks.migration.source.DataSource;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;

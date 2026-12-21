@@ -1,13 +1,13 @@
 package gtnhclienttweaks.migration.settings;
 
-import gtnhclienttweaks.migration.DataSource;
-import gtnhclienttweaks.migration.ScanCoverage;
-import gtnhclienttweaks.migration.ScanCoverage.Status;
-import gtnhclienttweaks.migration.MigrationItem;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.codec.MiniJson;
-import gtnhclienttweaks.migration.MigrationItem.Category;
 import gtnhclienttweaks.config.ConfigStore;
+import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.model.MigrationItem.Category;
+import gtnhclienttweaks.migration.model.ScanCoverage;
+import gtnhclienttweaks.migration.model.ScanCoverage.Status;
+import gtnhclienttweaks.migration.source.DataSource;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;

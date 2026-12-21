@@ -1,13 +1,11 @@
 package gtnhclienttweaks.migration.discovery;
 
-import gtnhclienttweaks.migration.model.DiscoveredSource;
-import gtnhclienttweaks.migration.SourceInfo;
+import gtnhclienttweaks.codec.MiniJson;
+import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.discovery.ClientIdentity.ClientProbe;
 import gtnhclienttweaks.migration.discovery.ClientIdentity.ClientVerdict;
-import static gtnhclienttweaks.migration.discovery.ClientIdentity.isWrappedGame;
-import static gtnhclienttweaks.migration.discovery.ClientIdentity.metadata;
-import gtnhclienttweaks.migration.MigrationProgress;
-import gtnhclienttweaks.codec.MiniJson;
+import gtnhclienttweaks.migration.model.DiscoveredSource;
+import gtnhclienttweaks.migration.source.SourceInfo;
 import java.io.IOException;
 import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
@@ -35,6 +33,8 @@ import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
 import java.util.function.LongConsumer;
+import static gtnhclienttweaks.migration.source.LauncherMetadata.isWrappedGame;
+import static gtnhclienttweaks.migration.source.LauncherMetadata.metadata;
 
 /** Discover or recheck local clients without opening worlds; only explicit scans save verified paths. */
 public final class InstanceDiscovery {

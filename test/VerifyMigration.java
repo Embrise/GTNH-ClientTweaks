@@ -1,19 +1,26 @@
-import gtnhclienttweaks.migration.model.MigrationReport;
-import gtnhclienttweaks.migration.model.DiscoveredSource;
-import gtnhclienttweaks.migration.merge.*;
 import gtnhclienttweaks.L10n;
-import gtnhclienttweaks.migration.pack.ModCheck;
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.config.ConfigStore;
-import gtnhclienttweaks.migration.DataSource;
-import gtnhclienttweaks.migration.discovery.InstanceDiscovery;
-import gtnhclienttweaks.migration.MigrationProgress;
-import gtnhclienttweaks.migration.MigrationBackup;
-import gtnhclienttweaks.migration.MigrationEngine;
-import gtnhclienttweaks.migration.MigrationItem;
-import gtnhclienttweaks.migration.SourceInfo;
 import gtnhclienttweaks.config.StorageLayout;
+import gtnhclienttweaks.migration.MigrationProgress;
+import gtnhclienttweaks.migration.discovery.InstanceDiscovery;
+import gtnhclienttweaks.migration.merge.*;
+import gtnhclienttweaks.migration.merge.JourneyMap;
+import gtnhclienttweaks.migration.merge.MergeResult;
+import gtnhclienttweaks.migration.merge.NeiBookmarks;
+import gtnhclienttweaks.migration.merge.Prospecting;
+import gtnhclienttweaks.migration.merge.ServerList;
+import gtnhclienttweaks.migration.merge.ThaumcraftNodes;
+import gtnhclienttweaks.migration.model.DiscoveredSource;
+import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.model.MigrationReport;
+import gtnhclienttweaks.migration.pack.ModCheck;
+import gtnhclienttweaks.migration.source.DataSource;
+import gtnhclienttweaks.migration.source.SourceInfo;
+import gtnhclienttweaks.migration.transfer.BackupTransaction;
+import gtnhclienttweaks.migration.transfer.MigrationEngine;
+import gtnhclienttweaks.migration.transfer.ExportDestination;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -166,11 +173,11 @@ public class VerifyMigration {
                     } finally {
                         Thread.interrupted();
                     }
-                    List<Path> backups = MigrationBackup.list(target);
+                    List<Path> backups = BackupTransaction.list(target);
                     check(backups.size() == 1, "World-only operations preserve a recovery record");
                     Path backup = backups.get(0);
-                    check(MigrationBackup.interrupted(backup), "Partial publication is marked incomplete");
-                    MigrationBackup.BackupInfo info = MigrationBackup.inspect(backup);
+                    check(BackupTransaction.interrupted(backup), "Partial publication is marked incomplete");
+                    BackupTransaction.BackupInfo info = BackupTransaction.inspect(backup);
                     check(info.treeNotes.stream().anyMatch(n -> n.contains("journeymap/data/sp/A"))
                         && info.treeNotes.stream().anyMatch(n -> n.contains("saves/B")), "Recovery shows real paths");
                     if (failAfterWorld) put(target, "saves/A/DIM1/region/a.mca", "played");
@@ -180,10 +187,10 @@ public class VerifyMigration {
                         Files.delete(backup.resolve("tree-0.moved"));
                         String uncertain = gtnhclienttweaks.L10n.tr(
                             "gtnhclienttweaks.migration.world.tree.uncertain", "journeymap/data/sp/A");
-                        check(MigrationBackup.inspect(backup).treeNotes.contains(uncertain),
+                        check(BackupTransaction.inspect(backup).treeNotes.contains(uncertain),
                             "An unconfirmed move is never mistaken for a pending copy");
                     }
-                    MigrationBackup.restore(target, backup);
+                    BackupTransaction.restore(target, backup);
                     check(!Files.exists(target.resolve("saves/B")), "Recovery does not fabricate a pending world");
                     if (failAfterWorld) check(get(target, "saves/A/DIM1/region/a.mca").equals("played"), "Played world retained");
                     else check(get(target, map).equals("changed") && !Files.exists(target.resolve("saves/A")),
@@ -221,7 +228,7 @@ public class VerifyMigration {
                     .getString("LevelName", "").equals("Test World (1)"), "Unique title");
                 put(copy, "DIM1/region/a.mca", "played");
                 check(report.backupDir != null, "Mixed backup");
-                MigrationBackup.restore(target, report.backupDir);
+                BackupTransaction.restore(target, report.backupDir);
                 check(get(copy, "DIM1/region/a.mca").equals("played") && Files.exists(copy.resolve("level.dat"))
                     && get(target, "journeymap/data/sp/A-import-1/tile.png").equals("new"), "Whole save retained");
 
@@ -612,7 +619,7 @@ public class VerifyMigration {
             put(tmp, "Desktop/GTNH-Migration-ignore.zip", "");
             put(tmp, "Downloads/GTNH-Migration-ignore.zip", "");
             put(tmp, "instances/GTNH-Migration-ignore.zip", "");
-            check(MigrationEngine.discoverSources(game).isEmpty() && MigrationBackup.list(game).isEmpty()
+            check(MigrationEngine.discoverSources(game).isEmpty() && BackupTransaction.list(game).isEmpty()
                 && !Files.exists(game.resolve("clienttweaks")), "Discovery must be scoped and read-only");
             for (Path root : Arrays.asList(game, other)) {
                 put(root, "clienttweaks/packages/new.zip", "");
@@ -626,10 +633,10 @@ public class VerifyMigration {
             Path legacy = game.resolve("gtnh-migration-backups/20250102-030405");
             put(legacy, "options.txt", "old");
             put(game, "options.txt", "current");
-            MigrationBackup.restore(game, legacy);
+            BackupTransaction.restore(game, legacy);
             check(get(game, "options.txt").equals("old") && get(legacy, "options.txt").equals("old"),
                 "Restore legacy backup in place without altering it");
-            List<Path> backups = MigrationBackup.list(game);
+            List<Path> backups = BackupTransaction.list(game);
             check(backups.size() == 2 && backups.get(1).equals(legacy)
                 && backups.get(0).getParent().equals(game.resolve("clienttweaks/backups"))
                 && get(backups.get(0), "files/options.txt").equals("current"), "Mixed backups sorted by timestamp");
@@ -772,11 +779,11 @@ public class VerifyMigration {
             check(!Files.exists(current.resolve("clienttweaks")), "Instance discovery must not create directories");
 
             put(neighbor.getParent(), "instance.cfg", "name=Renamed\n");
-            gtnhclienttweaks.ui.VerifyMigrationScreen.checkReopenedInstance(current, neighbor);
+            gtnhclienttweaks.ui.migration.VerifyMigrationScreen.checkReopenedInstance(current, neighbor);
             Path nested = Files.createDirectories(tmp.resolve("Double/.minecraft/minecraft"));
             put(nested, "options.txt", "music:0.5");
             Path resolved = DataSource.resolveSourcePath(tmp.resolve("Double"));
-            gtnhclienttweaks.ui.VerifyMigrationScreen.checkExportRoot(resolved);
+            gtnhclienttweaks.ui.migration.VerifyMigrationScreen.checkExportRoot(resolved);
             try (DataSource opened = DataSource.openResolved(resolved)) {
                 check(resolved.equals(nested.getParent()) && !opened.exists("options.txt"),
                     "Opening a checked path must not descend into another game");
@@ -1360,7 +1367,7 @@ public class VerifyMigration {
                 buildVpV3(0, new String[]{"ore.mix.coal"}, new int[]{3}, new int[]{4}, new byte[]{0}, new byte[]{1}, null, 0, 0, 0));
             Files.write(srcMc.resolve("servers.dat"), makeServersDat("Exported", "192.0.2.3:25565", "i", (byte) 1));
 
-            Path outZip = MigrationEngine.defaultExportPath(srcMc);
+            Path outZip = ExportDestination.defaultExportPath(srcMc);
             check(outZip.getParent().equals(srcMc.resolve("clienttweaks/packages"))
                 && !Files.exists(outZip.getParent()), "Default export preview is lazy");
             try (DataSource.DirDataSource src = new DataSource.DirDataSource(srcMc, "TestSrc", srcMc.toString())) {
@@ -1524,7 +1531,7 @@ public class VerifyMigration {
                             && result.contains("storageLayout=" + (i == 3 || i == 4 ? layout : StorageLayout.SYMMETRIC))
                             && result.contains("scale=3.5") && result.contains("fractionalGuiScale=false"),
                             "Imported preferences " + version + " " + result);
-                        MigrationBackup.restore(target, report.backupDir);
+                        BackupTransaction.restore(target, report.backupDir);
                         check(get(target, config).equals(original), "Undo " + version);
                         put(target, config, "configVersion=99\nfuture=true\n");
                         MigrationEngine.executeImport(src, items, target, "", null);
@@ -1664,7 +1671,7 @@ public class VerifyMigration {
                     for (ModCheck.State state : Arrays.asList(ModCheck.State.VERSION, ModCheck.State.SAME,
                             ModCheck.State.DISABLED, ModCheck.State.TARGET_ONLY))
                         check(result.differences.stream().anyMatch(d -> d.state == state), "Mod state " + state);
-                    gtnhclienttweaks.ui.VerifyMigrationScreen.checkMods(result);
+                    gtnhclienttweaks.ui.migration.VerifyMigrationScreen.checkMods(result);
                     if (path.equals(old)) {
                         List<MigrationItem> items = MigrationEngine.scanSource(data, target, "");
                         for (MigrationItem it : items) it.choose(true);
@@ -1694,7 +1701,7 @@ public class VerifyMigration {
                     "Incomplete target cannot prove missing JARs and must count unconfirmed mods");
                 check(result.differences.stream().anyMatch(d -> d.id.equals("same")
                     && d.state == ModCheck.State.UNKNOWN), "Ambiguous identity");
-                gtnhclienttweaks.ui.VerifyMigrationScreen.checkModsNotices(result);
+                gtnhclienttweaks.ui.migration.VerifyMigrationScreen.checkModsNotices(result);
             }
 
             // BOM-prefixed metadata display name, hash-only identical JAR, target-side official override/disable, progress.
@@ -1752,7 +1759,7 @@ public class VerifyMigration {
             try (DataSource data = DataSource.open(uncOld)) {
                 ModCheck uncOnly = ModCheck.compare(data, uncOld, uncTarget, "GTNH 2.9.3");
                 check(uncOnly.missing == 0 && uncOnly.unconfirmed == 1, "Unconfirmed-only mod state");
-                gtnhclienttweaks.ui.VerifyMigrationScreen.checkUnconfirmedWorldGate(uncOnly);
+                gtnhclienttweaks.ui.migration.VerifyMigrationScreen.checkUnconfirmedWorldGate(uncOnly);
             }
 
             // Forge mcmod.info multiline strings vs strict metadata JSON checks.
@@ -1787,7 +1794,7 @@ public class VerifyMigration {
 
             Path empty = Files.createDirectories(root.resolve("no-mods"));
             try (DataSource data = DataSource.openResolved(empty)) {
-                gtnhclienttweaks.ui.VerifyMigrationScreen.checkIncomplete(ModCheck.compare(data, empty, empty, ""));
+                gtnhclienttweaks.ui.migration.VerifyMigrationScreen.checkIncomplete(ModCheck.compare(data, empty, empty, ""));
             }
             Path same = Files.createDirectories(root.resolve("same-stamp/mods")).resolve("mod.jar");
             Object previous = null;
@@ -1913,7 +1920,7 @@ public class VerifyMigration {
                     MigrationItem game = items.stream().filter(it -> it.category == MigrationItem.Category.GAME).findFirst().get();
                     check(game.filePreviews.size() == 7 && game.filePreviews.get(lwjgl).changes.size() == 2,
                         "Preview all game files and omit unchanged defaults");
-                    gtnhclienttweaks.ui.VerifyMigrationScreen.checkPreferenceDetails(game);
+                    gtnhclienttweaks.ui.migration.VerifyMigrationScreen.checkPreferenceDetails(game);
                     if (source.equals(old)) MigrationEngine.executeExport(old, items, zip, "prefs", null);
                     else {
                         String payload = new String(src.readFile(lwjgl), StandardCharsets.UTF_8);
@@ -1930,7 +1937,7 @@ public class VerifyMigration {
                         "Angelica delta and target preservation");
                     for (String[] row : mods) check(get(target, "config/" + row[0]).contains(row[2] + "=" + row[3]), row[0]);
                     check(MigrationEngine.executeImport(src, items, target, "", null).filesWritten == 0, "No repeat writes");
-                    MigrationBackup.restore(target, report.backupDir);
+                    BackupTransaction.restore(target, report.backupDir);
                     check(get(target, lwjgl).equals(cfg) && get(target, video).contains("FANCY"), "Restore native preferences");
                 }
             }
@@ -1945,7 +1952,7 @@ public class VerifyMigration {
                     check(get(target, lwjgl).contains("HRTF=false") == !version.equals("unknown"), "HRTF " + version);
                     if (version.equals("unknown")) {
                         check(report.filesWritten == 0 && get(target, lwjgl).equals(cfg), "Unknown baseline must not write");
-                    } else MigrationBackup.restore(target, report.backupDir);
+                    } else BackupTransaction.restore(target, report.backupDir);
                 }
             }
         } finally { deleteTree(root); }
@@ -2030,7 +2037,7 @@ public class VerifyMigration {
                 "settings.D:BloodMoonChance", "settings.B:BloodMoonNoSleep",
                 "general.I:eliteRarity", "general.I:ultraRarity", "general.I:infernoRarity"
             );
-            gtnhclienttweaks.ui.VerifyMigrationScreen.checkCustomConfigLabels(allCuratedKeys);
+            gtnhclienttweaks.ui.migration.VerifyMigrationScreen.checkCustomConfigLabels(allCuratedKeys);
 
             // Check UI tree, default-unchecked, preset exclusion, anti-regression, and REVIEW notice
             try (DataSource src = DataSource.open(old)) {
@@ -2090,7 +2097,7 @@ public class VerifyMigration {
                 }
 
                 // UI checks across languages and window sizes
-                gtnhclienttweaks.ui.VerifyMigrationScreen.checkCustomConfigs(scanItems);
+                gtnhclienttweaks.ui.migration.VerifyMigrationScreen.checkCustomConfigs(scanItems);
             }
 
             // Direct import + ZIP export/import round-trip + backup/restore
@@ -2130,10 +2137,10 @@ public class VerifyMigration {
                         "InfernalMobs.cfg must apply valid key and ignore out-of-range key");
                     check(get(target, "config/buildcraft/main.cfg").contains("7.1.66"),
                         "buildcraft/main.cfg must remain untouched");
-                    MigrationBackup.BackupInfo info = MigrationBackup.inspect(report.backupDir);
+                    BackupTransaction.BackupInfo info = BackupTransaction.inspect(report.backupDir);
                     check(info.scopeTags.contains(L10n.tr("gtnhclienttweaks.migration.cat.customCfg")),
                         "Backup scope must include CUSTOM_CFG");
-                    MigrationBackup.restore(target, report.backupDir);
+                    BackupTransaction.restore(target, report.backupDir);
                     check(get(target, pollutionPath).equals(pollutionTarget)
                         && get(target, solPath).equals(solTarget)
                         && get(target, gtPath).equals(gtTarget),
@@ -2160,7 +2167,7 @@ public class VerifyMigration {
             put(destination, infernalPath, infernalTarget);
             put(partial, pollutionPath, "pollution {\n");
             try (DataSource src = DataSource.open(partial)) {
-                gtnhclienttweaks.migration.ScanCoverage coverage = new gtnhclienttweaks.migration.ScanCoverage();
+                gtnhclienttweaks.migration.model.ScanCoverage coverage = new gtnhclienttweaks.migration.model.ScanCoverage();
                 List<MigrationItem> choices = MigrationEngine.scanSource(src, destination, "", null, coverage);
                 check(coverage.problems().containsKey(pollutionPath), "Broken config must not look unchanged");
                 MigrationItem rules = choices.stream().filter(it -> it.category == MigrationItem.Category.CUSTOM_CFG)
@@ -2179,7 +2186,7 @@ public class VerifyMigration {
                 check(get(destination, infernalPath).equals(infernalTarget.replace("eliteRarity=20", "eliteRarity=100")),
                     "Partial import preserves unchecked rule");
                 put(destination, infernalPath, infernalSource.replace("ultraRarity=0", "ultraRarity=100"));
-                gtnhclienttweaks.ui.VerifyMigrationScreen.checkMatchingRules(partial, destination);
+                gtnhclienttweaks.ui.migration.VerifyMigrationScreen.checkMatchingRules(partial, destination);
             }
             Path unknownSrc = root.resolve("GTNH_unknown");
             put(unknownSrc, pollutionPath, pollutionSource);
@@ -2243,7 +2250,7 @@ public class VerifyMigration {
                 check(bookmarks != null && !bookmarks.selected && bookmarks.risk()!=null, "Conflicting pages");
                 putModIdentity(old, "mods/world-extra.jar", "world_extra");
                 Files.createDirectories(target.resolve("mods"));
-                gtnhclienttweaks.ui.VerifyMigrationScreen.check(items, ModCheck.compare(src, old, target, "GTNH 2.9.3"));
+                gtnhclienttweaks.ui.migration.VerifyMigrationScreen.check(items, ModCheck.compare(src, old, target, "GTNH 2.9.3"));
                 for (MigrationItem it : items) {
                     if (it.category == MigrationItem.Category.SERVERS_DAT) it.choose(it.sourceKey.equals("a.test"));
                 }
@@ -2312,7 +2319,7 @@ public class VerifyMigration {
             put(temp, "txn-123/.clienttweaks-staging-v1", "");
             put(temp, "txn-123/next/unfinished", "partial");
             put(temp, "txn-124/personal", "preserve");
-            Path zip = MigrationEngine.defaultExportPath(source);
+            Path zip = ExportDestination.defaultExportPath(source);
             try (DataSource src = DataSource.open(source)) {
                 List<MigrationItem> items = MigrationEngine.scanSource(src, source, "");
                 for (MigrationItem item : items) item.selected = true;
@@ -2352,18 +2359,18 @@ public class VerifyMigration {
                     check(Thread.interrupted() && reached[0], "Interrupt flag preserved");
                 }
                 check(get(game, first).contains("0.1") && !Files.exists(game.resolve(second))
-                    && MigrationBackup.list(game).isEmpty(), "Partial commit rolled back");
+                    && BackupTransaction.list(game).isEmpty(), "Partial commit rolled back");
                 check(!Files.exists(temp.resolve("txn-123")) && get(temp, "txn-124/personal").equals("preserve"),
                     "Cleanup must only touch owned work");
                 MigrationReport result = MigrationEngine.executeImport(src, items, game, "", null);
-                check(result.filesWritten == 2 && !MigrationBackup.interrupted(result.backupDir), "Retry completed");
+                check(result.filesWritten == 2 && !BackupTransaction.interrupted(result.backupDir), "Retry completed");
                 // Reproduce an interrupted commit on disk: first change present, second never applied.
                 Files.delete(result.backupDir.resolve("complete"));
                 Files.delete(game.resolve(second));
-                check(MigrationBackup.interrupted(result.backupDir), "Interrupted backup marked");
-                MigrationBackup.restore(game, result.backupDir);
+                check(BackupTransaction.interrupted(result.backupDir), "Interrupted backup marked");
+                BackupTransaction.restore(game, result.backupDir);
                 check(get(game, first).contains("0.1") && !Files.exists(game.resolve(second))
-                    && !MigrationBackup.interrupted(result.backupDir), "Partial backup recovered");
+                    && !BackupTransaction.interrupted(result.backupDir), "Partial backup recovered");
                 try (java.util.stream.Stream<Path> dirs = Files.list(temp)) {
                     check(dirs.noneMatch(p -> Files.isDirectory(p) && !p.endsWith("txn-124")), "Staging leaked");
                 }
@@ -2387,29 +2394,29 @@ public class VerifyMigration {
                 for (MigrationItem item : items) item.selected = true;
                 backup = MigrationEngine.executeImport(src, items, game, "", null).backupDir;
             }
-            check(!MigrationBackup.isLegacy(backup) && Files.exists(backup.resolve("complete"))
+            check(!BackupTransaction.isLegacy(backup) && Files.exists(backup.resolve("complete"))
                 && get(backup, "manifest.json").contains("import") && get(game, settings).contains("3.5")
                 && get(game, "options.txt").contains("0.9"), "Versioned import backup");
             String meta = get(backup, "manifest.json");
             put(backup, "manifest.json", "{}");
-            try { MigrationBackup.restore(game, backup); throw new AssertionError("Bad metadata"); }
+            try { BackupTransaction.restore(game, backup); throw new AssertionError("Bad metadata"); }
             catch (IOException expected) {}
             put(backup, "manifest.json", meta);
             put(backup, "files/options.txt", "damaged");
-            try { MigrationBackup.restore(game, backup); throw new AssertionError("Bad payload"); }
+            try { BackupTransaction.restore(game, backup); throw new AssertionError("Bad payload"); }
             catch (IOException expected) {}
             check(get(game, settings).contains("3.5") && Files.exists(game.resolve("screenshots/demo.png"))
-                && MigrationBackup.list(game).size() == 1, "Preflight failure changed files");
+                && BackupTransaction.list(game).size() == 1, "Preflight failure changed files");
             put(backup, "files/options.txt", "mouseSensitivity:0.1\n");
             put(game, "options.txt", "my edits");
             Files.delete(game.resolve(settings));
-            MigrationBackup.restore(game, backup);
+            BackupTransaction.restore(game, backup);
             check(get(game, "options.txt").equals("my edits") && !Files.exists(game.resolve(settings))
                 && !Files.exists(game.resolve("screenshots/demo.png")), "Keep later edits and deletions");
-            List<Path> history = MigrationBackup.list(game);
+            List<Path> history = BackupTransaction.list(game);
             history.remove(backup);
             check(history.size() == 1 && get(history.get(0), "manifest.json").contains("restore"), "Undo restore recorded");
-            MigrationBackup.restore(game, history.get(0));
+            BackupTransaction.restore(game, history.get(0));
             check(get(game, "screenshots/demo.png").equals("sample"), "Undo restore recreated addition");
         } finally { deleteTree(root); }
     }
@@ -2468,7 +2475,7 @@ public class VerifyMigration {
                     "preview changed and unsupported keys");
                 MigrationReport report = MigrationEngine.executeImport(src, items, current, "", null);
                 check(get(current, "options.txt").equals(options.replace("jump:1", "jump:-98:CONTROL")), "key merge");
-                MigrationBackup.restore(current, report.backupDir);
+                BackupTransaction.restore(current, report.backupDir);
                 check(get(current, "options.txt").equals(options), "restore keys");
             }
             try (DataSource src = DataSource.open(all)) {
@@ -2490,7 +2497,7 @@ public class VerifyMigration {
                     && !Files.exists(current.resolve("saves/Home-import-1")), "No world imports");
                 check(get(current, "screenshots/a.png").equals("keep"), "preserve local files");
                 put(current, "screenshots/b.png", "changed");
-                MigrationBackup.restore(current, report.backupDir);
+                BackupTransaction.restore(current, report.backupDir);
                 check(get(current, "options.txt").equals(options) && get(current, "screenshots/b.png").equals("changed")
                     && !Files.exists(current.resolve("screenshots/c.png")), "undo additions");
                 check(!src.exists("saves/Home/level.dat"), "No world exports");
@@ -2531,7 +2538,7 @@ public class VerifyMigration {
                 check(packs.get(2).sourceKey.equals("resourcepacks/hotbar-ui.zip") && packs.get(2).packOrder == 4, "Third active pack");
                 check(packs.get(3).sourceKey.equals("resourcepacks/unused.zip") && packs.get(3).packOrder == -1, "Unused pack last");
 
-                gtnhclienttweaks.ui.VerifyMigrationScreen.checkPackOrder(MigrationEngine.scanSource(src, target, ""));
+                gtnhclienttweaks.ui.migration.VerifyMigrationScreen.checkPackOrder(MigrationEngine.scanSource(src, target, ""));
 
                 // 2. Direct import (PACK_ORDER + hotbar-ui.zip + demo; builtin.zip already on target).
                 for (MigrationItem it : items) {
@@ -2559,7 +2566,7 @@ public class VerifyMigration {
 
                 // Restore backup -> options.txt restored and copied packs removed.
                 put(target, "options.txt", opts);
-                MigrationBackup.restore(target, report.backupDir);
+                BackupTransaction.restore(target, report.backupDir);
                 check(get(target, "options.txt").contains("resourcePacks:[\"old.zip\"]"), "Backup restore options.txt");
                 check(!Files.exists(target.resolve("resourcepacks/hotbar-ui.zip"))
                     && !Files.exists(target.resolve("resourcepacks/demo/pack.mcmeta")), "Backup restore removed copied packs");
@@ -2577,7 +2584,7 @@ public class VerifyMigration {
                 check(combOpts.contains("mouseSensitivity:0.9") && combOpts.contains("key_key.jump:-98")
                     && combOpts.contains("resourcePacks:[\"builtin.zip\",\"hotbar-ui.zip\"]"),
                     "Combined import must merge GAME, KEYS, and PACK_ORDER atomically: " + combOpts);
-                MigrationBackup.restore(target, combReport.backupDir);
+                BackupTransaction.restore(target, combReport.backupDir);
             }
 
             // 1b. Empty or missing resourcePacks must not produce PACK_ORDER.
@@ -2710,18 +2717,18 @@ public class VerifyMigration {
             check("".equals(SourceInfo.formatPackOrigin("", "")),
                 "Empty inputs must return empty");
 
-            check(MigrationEngine.exportFileNameError("my-backup") == null, "Valid export name");
-            check(MigrationEngine.exportFileNameError("my-backup.ZIP") == null, "Valid export name with suffix");
-            check("my-backup.zip".equals(MigrationEngine.normalizeExportFileName("my-backup.ZIP")),
+            check(ExportDestination.exportFileNameError("my-backup") == null, "Valid export name");
+            check(ExportDestination.exportFileNameError("my-backup.ZIP") == null, "Valid export name with suffix");
+            check("my-backup.zip".equals(ExportDestination.normalizeExportFileName("my-backup.ZIP")),
                 "Normalize export suffix");
-            check(MigrationEngine.exportFileNameError("") != null, "Empty export name rejected");
-            check(MigrationEngine.exportFileNameError(".zip") != null, "Empty stem rejected");
-            check(MigrationEngine.exportFileNameError("bad/name") != null, "Slash rejected");
-            check(MigrationEngine.exportFileNameError("bad:name") != null, "Colon rejected");
-            check(MigrationEngine.exportFileNameError("CON") != null, "Windows reserved name rejected");
-            check(MigrationEngine.exportFileNameError("trail.") != null, "Trailing dot rejected");
+            check(ExportDestination.exportFileNameError("") != null, "Empty export name rejected");
+            check(ExportDestination.exportFileNameError(".zip") != null, "Empty stem rejected");
+            check(ExportDestination.exportFileNameError("bad/name") != null, "Slash rejected");
+            check(ExportDestination.exportFileNameError("bad:name") != null, "Colon rejected");
+            check(ExportDestination.exportFileNameError("CON") != null, "Windows reserved name rejected");
+            check(ExportDestination.exportFileNameError("trail.") != null, "Trailing dot rejected");
             String longName = String.join("", Collections.nCopies(180, "a"));
-            check(MigrationEngine.exportFileNameError(longName) != null, "Overlong name rejected");
+            check(ExportDestination.exportFileNameError(longName) != null, "Overlong name rejected");
 
             put(mc, "options.txt", "fov:0.5\n");
             makeWorld(mc, "AlphaWorld", "");
@@ -2781,7 +2788,7 @@ public class VerifyMigration {
                 List<MigrationItem> dirItems = MigrationEngine.scanSource(dirSrc, dirBackupTarget, "");
                 for (MigrationItem it : dirItems) it.choose(it.category == MigrationItem.Category.GAME);
                 MigrationReport dirReport = MigrationEngine.executeImport(dirSrc, dirItems, dirBackupTarget, "", null);
-                MigrationBackup.BackupInfo bInfo = MigrationBackup.inspect(dirReport.backupDir);
+                BackupTransaction.BackupInfo bInfo = BackupTransaction.inspect(dirReport.backupDir);
                 check("OldBox (GTNH 2.9.3)".equals(bInfo.sourceLabel),
                     "DirDataSource import backup must record unified sourceLabel, got: " + bInfo.sourceLabel);
             }

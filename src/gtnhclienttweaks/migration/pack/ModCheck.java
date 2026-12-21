@@ -1,9 +1,9 @@
 package gtnhclienttweaks.migration.pack;
 
-import gtnhclienttweaks.migration.DataSource;
-import gtnhclienttweaks.migration.MigrationItem;
 import gtnhclienttweaks.migration.MigrationProgress;
+import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.pack.Inventory.Entry;
+import gtnhclienttweaks.migration.source.DataSource;
 import java.nio.file.Path;
 import java.util.*;
 

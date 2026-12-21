@@ -1,7 +1,7 @@
 package gtnhclienttweaks.migration.settings;
 
 import gtnhclienttweaks.codec.MiniJson;
-import gtnhclienttweaks.migration.MigrationItem.Category;
+import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.pack.PackCatalog;
 import java.util.*;
 

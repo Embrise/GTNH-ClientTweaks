@@ -1,0 +1,83 @@
+package gtnhclienttweaks.ui.migration;
+
+import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.ui.UiChrome;
+import net.minecraft.client.gui.FontRenderer;
+import net.minecraft.client.gui.GuiButton;
+import net.minecraft.client.gui.GuiScreen;
+
+/** A screen owns at most one worker. Detach before running a completion that can start another job. */
+final class TaskActivity {
+    private static final long BUSY_STATUS_DELAY_MS = 120L;
+    private BackgroundJob activeJob;
+    private String busyTitle;
+    private boolean busyCancellable, busyImmediate;
+    long busySinceMs;
+    GuiButton cancelBusyBtn;
+
+    boolean busy() { return activeJob != null; }
+    boolean cancellable() { return busy() && busyCancellable; }
+    BackgroundJob current() { return activeJob; }
+
+    void attach(BackgroundJob job, String title, boolean cancellable, boolean immediate) {
+        if (busy()) throw new IllegalStateException("Migration already running");
+        activeJob = job;
+        busyTitle = title;
+        busyCancellable = cancellable;
+        busyImmediate = immediate;
+        busySinceMs = System.currentTimeMillis();
+    }
+
+    void detach() {
+        if (cancellable()) activeJob.cancel();
+        clear();
+    }
+
+    private void clear() {
+        activeJob = null;
+        cancelBusyBtn = null;
+    }
+
+    void tick() {
+        if (!busy()) return;
+        Runnable done = activeJob.completion();
+        if (done == null) return;
+        clear();
+        done.run();
+    }
+
+    void draw(FontRenderer font, int x, int y, int width, boolean scanning, boolean home) {
+        long now = System.currentTimeMillis();
+        if (!busy() || (!busyImmediate && now - busySinceMs < BUSY_STATUS_DELAY_MS)) return;
+        // Reuse Back (Done on the home page) so the footer never shifts during a scan.
+        if (cancelBusyBtn != null && !cancelBusyBtn.field_146124_l) {
+            cancelBusyBtn.field_146126_j = L10n.tr(scanning
+                ? "gtnhclienttweaks.migration.btn.stopDiskScan" : "gtnhclienttweaks.migration.btn.cancel");
+            cancelBusyBtn.field_146124_l = true;
+        }
+        BackgroundJob.Progress status = activeJob.progress();
+        if (scanning) {
+            int barWidth = status.total > 0 ? Math.min(48, width / 5) : 0;
+            if (barWidth > 0) {
+                int gaugeY = y - 10;
+                UiChrome.drawProgressBar(x, gaugeY + 2, x + barWidth, gaugeY + 7, status.current, status.total);
+                int remainingStart = x + 1 + (int) ((long) (barWidth - 2) * status.current / status.total);
+                int remaining = x + barWidth - 1 - remainingStart;
+                if (remaining > 0) {
+                    int marker = Math.min(5, remaining);
+                    int markerOffset = (int) ((now / 60L) % (remaining - marker + 1));
+                    GuiScreen.func_73734_a(remainingStart + markerOffset, gaugeY + 4,
+                        remainingStart + markerOffset + marker, gaugeY + 5, 0xffa6c86a);
+                }
+                UiChrome.drawTrimmed(font,
+                    L10n.tr("gtnhclienttweaks.migration.worker.diskStage", status.current, status.total),
+                    x + barWidth + 5, gaugeY, width - barWidth - 5, UiChrome.TEXT_PRIMARY);
+            }
+            // Give the real directory and match counts the full width even in a narrow GUI.
+            UiChrome.drawTrimmed(font, status.message, x, y, width, UiChrome.TEXT_PRIMARY);
+        } else {
+            UiChrome.drawBusyStatus(font, x, y, width, busyTitle, status.message,
+                status.current, status.total, home);
+        }
+    }
+}

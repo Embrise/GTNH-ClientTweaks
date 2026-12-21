@@ -1,10 +1,11 @@
 package gtnhclienttweaks.ui;
 
-import gtnhclienttweaks.L10n;
-import gtnhclienttweaks.update.UpdateManager;
 import cpw.mods.fml.common.eventhandler.EventPriority;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import cpw.mods.fml.common.gameevent.InputEvent;
+import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.ui.migration.MigrationScreen;
+import gtnhclienttweaks.update.UpdateManager;
 import java.util.List;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.GuiButton;

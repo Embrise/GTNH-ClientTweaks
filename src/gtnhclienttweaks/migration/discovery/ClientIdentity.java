@@ -1,17 +1,14 @@
 package gtnhclienttweaks.migration.discovery;
 
 import gtnhclienttweaks.migration.MigrationProgress;
+import gtnhclienttweaks.migration.source.LauncherMetadata.MarkerReads;
+import static gtnhclienttweaks.migration.source.LauncherMetadata.isWrappedGame;
+import static gtnhclienttweaks.migration.source.LauncherMetadata.name;
 import gtnhclienttweaks.codec.MiniJson;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryIteratorException;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
-import java.nio.file.LinkOption;
-import java.nio.file.NoSuchFileException;
-import java.nio.file.NotDirectoryException;
 import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
@@ -24,7 +21,7 @@ import java.util.function.IntPredicate;
 import java.util.regex.Pattern;
 
 /** Recognizes one local client. It never chooses search roots, publishes results or updates the cache. */
-public final class ClientIdentity {
+final class ClientIdentity {
     private static final Pattern CORE_JAR = Pattern.compile("(?i)(?:gt)?newhorizonscoremod[-_].+\\.jar");
     private static final int MAX_METADATA = 512 * 1024;
     private static final int MAX_INSTANCE_CONFIG = 128 * 1024;
@@ -38,73 +35,6 @@ public final class ClientIdentity {
     private final IntPredicate budget;
 
     ClientIdentity(IntPredicate budget) { this.budget = budget; }
-
-    public static boolean isWrappedGame(Path game) {
-        String name = name(game);
-        return name.equalsIgnoreCase(".minecraft") || name.equalsIgnoreCase("minecraft");
-    }
-
-    private static String name(Path path) {
-        return path == null || path.getFileName() == null ? "" : path.getFileName().toString();
-    }
-
-    /** Small launcher/pack metadata only. Refuse linked directories/files and growing oversized files. */
-    public static String metadata(Path root, int maxBytes, String... parts) {
-        return new MarkerReads().text(root, maxBytes, parts);
-    }
-
-    /** The absence of a marker and the inability to look for it are not the same result. */
-    private static final class MarkerReads {
-        boolean incomplete;
-
-        BasicFileAttributes get(Path path) {
-            try {
-                BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-                if (!attrs.isSymbolicLink() && !attrs.isOther()) return attrs;
-            } catch (NoSuchFileException | NotDirectoryException missing) {
-                return null;
-            } catch (IOException | SecurityException cannotRead) {
-                // Unreadable is distinct from a marker that is absent.
-            }
-            incomplete = true;
-            return null;
-        }
-
-        boolean directory(Path path) {
-            BasicFileAttributes attrs = get(path);
-            return attrs != null && attrs.isDirectory();
-        }
-
-        boolean regular(Path path) {
-            BasicFileAttributes attrs = get(path);
-            return attrs != null && attrs.isRegularFile();
-        }
-
-        String text(Path root, int maxBytes, String... parts) {
-            Path path = root;
-            for (int i = 0; i < parts.length - 1; i++) {
-                path = path.resolve(parts[i]);
-                if (!directory(path)) return "";
-            }
-            path = path.resolve(parts[parts.length - 1]);
-            BasicFileAttributes a = get(path);
-            if (a == null || !a.isRegularFile()) return "";
-            if (a.size() > maxBytes) { incomplete = true; return ""; }
-            try (InputStream in = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS);
-                 ByteArrayOutputStream out = new ByteArrayOutputStream()) {
-                byte[] buf = new byte[4096];
-                for (int n; (n = in.read(buf)) != -1;) {
-                    MigrationProgress.checkCancelled();
-                    if (n > maxBytes - out.size()) { incomplete = true; return ""; }
-                    out.write(buf, 0, n);
-                }
-                return new String(out.toByteArray(), StandardCharsets.UTF_8);
-            } catch (IOException | SecurityException cannotRead) {
-                incomplete = true;
-                return "";
-            }
-        }
-    }
 
     enum ClientVerdict { INSUFFICIENT, UNVERIFIED, DEDICATED_SERVER, CONFIRMED_CLIENT }
 
@@ -125,7 +55,7 @@ public final class ClientIdentity {
         boolean mods = layout.directory(modsDir);
         boolean config = layout.directory(game.resolve("config"));
         if (!mods && !config) return new ClientProbe(
-            layout.incomplete ? ClientVerdict.UNVERIFIED : ClientVerdict.INSUFFICIENT, false);
+            layout.incomplete() ? ClientVerdict.UNVERIFIED : ClientVerdict.INSUFFICIENT, false);
 
         // Servers ship the very same GTNH core. A positive dedicated role always wins.
         MarkerReads server = new MarkerReads();
@@ -137,7 +67,7 @@ public final class ClientIdentity {
         if (serverProperties) {
             GtnhCoreIdentity.State serverArchive = dedicatedArchive(game);
             if (serverArchive == GtnhCoreIdentity.State.MATCH) return new ClientProbe(ClientVerdict.DEDICATED_SERVER, true);
-            if (serverArchive == GtnhCoreIdentity.State.UNVERIFIED) server.incomplete = true;
+            if (serverArchive == GtnhCoreIdentity.State.UNVERIFIED) server.markIncomplete();
         }
 
         // Only strong layout evidence, not an identity failure, controls subtree pruning.
@@ -154,11 +84,11 @@ public final class ClientIdentity {
                     || client.regular(game.resolve("saves/NEI/global/favorites.ini"))))
             || (wrapped && prismStyleClient(game.getParent(), client));
         boolean restrict = wrapped && clientEvidence;
-        if (server.incomplete || (!clientEvidence && (client.incomplete || layout.incomplete))) {
+        if (server.incomplete() || (!clientEvidence && (client.incomplete() || layout.incomplete()))) {
             return new ClientProbe(ClientVerdict.UNVERIFIED, restrict);
         }
         if (!clientEvidence) return new ClientProbe(ClientVerdict.INSUFFICIENT, false);
-        if (!mods) return new ClientProbe(layout.incomplete ? ClientVerdict.UNVERIFIED : ClientVerdict.INSUFFICIENT, restrict);
+        if (!mods) return new ClientProbe(layout.incomplete() ? ClientVerdict.UNVERIFIED : ClientVerdict.INSUFFICIENT, restrict);
 
         GtnhCoreIdentity.State archive = coreIdentity(modsDir);
         ClientVerdict verdict = archive == GtnhCoreIdentity.State.MATCH ? ClientVerdict.CONFIRMED_CLIENT
@@ -209,7 +139,7 @@ public final class ClientIdentity {
             }
             return minecraft && forge;
         } catch (IllegalArgumentException e) {
-            reads.incomplete = true;
+            reads.markIncomplete();
             return false;
         }
     }
@@ -241,9 +171,9 @@ public final class ClientIdentity {
                 }
             }
         } catch (IOException | DirectoryIteratorException | SecurityException cannotRead) {
-            reads.incomplete = true;
+            reads.markIncomplete();
         }
-        return reads.incomplete ? GtnhCoreIdentity.State.UNVERIFIED : GtnhCoreIdentity.State.NO_MATCH;
+        return reads.incomplete() ? GtnhCoreIdentity.State.UNVERIFIED : GtnhCoreIdentity.State.NO_MATCH;
     }
 
     private GtnhCoreIdentity.State coreIdentity(Path mods) {
@@ -261,16 +191,16 @@ public final class ClientIdentity {
                     BasicFileAttributes attrs = reads.get(child);
                     if (attrs == null || !attrs.isRegularFile()) continue;
                     if (opened >= NAMED_ARCHIVES || attrs.size() > GtnhCoreIdentity.MAX_ARCHIVE_BYTES) {
-                        reads.incomplete = true;
+                        reads.markIncomplete();
                         continue;
                     }
                     opened++;
                     GtnhCoreIdentity.State state = GtnhCoreIdentity.probe(child);
                     if (state == GtnhCoreIdentity.State.MATCH) return state;
-                    if (state == GtnhCoreIdentity.State.UNVERIFIED) reads.incomplete = true;
+                    if (state == GtnhCoreIdentity.State.UNVERIFIED) reads.markIncomplete();
                 }
             } catch (IOException | DirectoryIteratorException | SecurityException cannotRead) {
-                reads.incomplete = true;
+                reads.markIncomplete();
             }
         }
         // This function is reached only for a directory with independent client evidence.
@@ -284,33 +214,33 @@ public final class ClientIdentity {
         search: for (Path root : roots) {
             try (DirectoryStream<Path> files = Files.newDirectoryStream(root)) {
                 for (Path child : files) {
-                    if (remaining-- == 0) { reads.incomplete = true; break search; }
+                    if (remaining-- == 0) { reads.markIncomplete(); break search; }
                     if (!budget.test(1)) return GtnhCoreIdentity.State.UNVERIFIED;
                     String name = name(child);
                     if (!name.toLowerCase(Locale.ROOT).endsWith(".jar") || CORE_JAR.matcher(name).matches()) continue;
                     BasicFileAttributes attrs = reads.get(child);
                     if (attrs == null || !attrs.isRegularFile()) continue;
-                    if (attrs.size() > GtnhCoreIdentity.MAX_ARCHIVE_BYTES) { reads.incomplete = true; continue; }
+                    if (attrs.size() > GtnhCoreIdentity.MAX_ARCHIVE_BYTES) { reads.markIncomplete(); continue; }
                     ArchiveCandidate candidate = new ArchiveCandidate(child, name, attrs.size());
                     int index = Collections.binarySearch(shortlist, candidate, ArchiveCandidate.BEST_FIRST);
                     if (index < 0) index = -index - 1;
                     if (index < RENAMED_ARCHIVES) shortlist.add(index, candidate);
-                    else reads.incomplete = true;
+                    else reads.markIncomplete();
                     if (shortlist.size() > RENAMED_ARCHIVES) {
                         shortlist.remove(shortlist.size() - 1);
-                        reads.incomplete = true;
+                        reads.markIncomplete();
                     }
                 }
             } catch (IOException | DirectoryIteratorException | SecurityException cannotRead) {
-                reads.incomplete = true;
+                reads.markIncomplete();
             }
         }
         for (ArchiveCandidate candidate : shortlist) {
             if (!budget.test(0)) return GtnhCoreIdentity.State.UNVERIFIED;
             GtnhCoreIdentity.State state = GtnhCoreIdentity.probe(candidate.path);
             if (state == GtnhCoreIdentity.State.MATCH) return state;
-            if (state == GtnhCoreIdentity.State.UNVERIFIED) reads.incomplete = true;
+            if (state == GtnhCoreIdentity.State.UNVERIFIED) reads.markIncomplete();
         }
-        return reads.incomplete ? GtnhCoreIdentity.State.UNVERIFIED : GtnhCoreIdentity.State.NO_MATCH;
+        return reads.incomplete() ? GtnhCoreIdentity.State.UNVERIFIED : GtnhCoreIdentity.State.NO_MATCH;
     }
 }

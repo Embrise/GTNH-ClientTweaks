@@ -17,7 +17,6 @@ import java.util.ArrayList;
 import java.util.Base64;
 import java.util.List;
 import java.util.Locale;
-
 import javax.swing.JFileChooser;
 import javax.swing.UIManager;
 
@@ -25,10 +24,10 @@ import javax.swing.UIManager;
  * Shared cross-platform helpers for opening local directories, release URLs,
  * and native OS file selection dialogs.
  */
-final class DesktopActions {
+public final class DesktopActions {
     private DesktopActions() {}
 
-    static boolean openDirectory(Path dir) {
+    public static boolean openDirectory(Path dir) {
         try {
             Files.createDirectories(dir);
             if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.OPEN)) {
@@ -71,7 +70,7 @@ final class DesktopActions {
         }
     }
 
-    static Path chooseSaveZip(String suggestedFileName, Path initialDir) {
+    public static Path chooseSaveZip(String suggestedFileName, Path initialDir) {
         String fileName = ensureZipSuffix(
             suggestedFileName == null || suggestedFileName.trim().isEmpty() ? "GTNH-Migration.zip" : suggestedFileName.trim());
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
@@ -93,7 +92,7 @@ final class DesktopActions {
         return selected.toAbsolutePath().normalize();
     }
 
-    static Path chooseOpenZip(Path initialDir) {
+    public static Path chooseOpenZip(Path initialDir) {
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         if (os.contains("mac")) {
             return chooseZipViaMacScript(false, null, initialDir);
@@ -110,7 +109,7 @@ final class DesktopActions {
         return awtFileDialog(L10n.tr("gtnhclienttweaks.dialog.openTitle"), FileDialog.LOAD, "*.zip", initialDir);
     }
 
-    static Path chooseDirectory(Path initialDir) {
+    public static Path chooseDirectory(Path initialDir) {
         String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
         String title = L10n.tr("gtnhclienttweaks.dialog.dirTitle");
         if (os.contains("mac")) {

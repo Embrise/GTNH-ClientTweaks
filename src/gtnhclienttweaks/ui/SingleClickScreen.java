@@ -3,7 +3,7 @@ package gtnhclienttweaks.ui;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
 
-abstract class SingleClickScreen extends GuiScreen {
+public abstract class SingleClickScreen extends GuiScreen {
     private boolean dispatching;
     private boolean handled;
 
