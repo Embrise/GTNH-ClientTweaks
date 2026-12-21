@@ -115,18 +115,6 @@ final class ItemList {
                     }
                 }
             }
-            if (selection != null && selection.group != null && inspectedKey.equals(selection.group.inspectKey)) {
-                inspect(selection.group);
-                inspectedRow.detailCard.scrollY = savedDetailScroll;
-            }
-            if (inspectedRow == null && selection != null) {
-                for (Row row : rows) {
-                    if (row.editSettings) {
-                        inspect(row);
-                        break;
-                    }
-                }
-            }
             if (inspectedRow == null) {
                 for (Row r : rows) {
                     if (r.detailCard != null && !r.detailCard.isEmpty()) {
@@ -157,7 +145,7 @@ final class ItemList {
     int rowLeft(Row row) { return left + 16 * row.depth; }
 
     // Render disclosure triangles independently of the active resource pack's glyph coverage.
-    private static void drawDisclosure(int x, int y, boolean open, int color) {
+    static void drawDisclosure(int x, int y, boolean open, int color) {
         for (int i = 0; i < 4; i++) {
             int span = 3 - i;
             if (open) GuiScreen.func_73734_a(x - span, y - 2 + i, x + span + 1, y - 1 + i, color);
@@ -282,15 +270,11 @@ final class ItemList {
             return true;
         }
         if (fullDetail) return false;
-        if (selection != null && selection.headerAt(x, y)) {
-            selection.click(selection.group, x);
-            return true;
-        }
         int index = rowAt(x, y);
         if (index < 0) return false;
         Row r = rows.get(index);
         if (selection != null) {
-            selection.click(r, x);
+            selection.click(index, x);
             return true;
         }
         boolean titleClick = overDisclosure(fr, r, x);
@@ -330,7 +314,6 @@ final class ItemList {
         int hoveredIndex = canBrowse ? rowAt(mx, my) : -1;
         Row hoveredRow = hoveredIndex < 0 ? null : rows.get(hoveredIndex);
         overDetail = mx >= detailLeft && mx < detailRight && my >= detailTop && my < detailBottom;
-        if (selection != null) selection.drawHeader(fr, mx, my);
         if (!draggingDetail && selection == null && hoveredRow != null
                 && hoveredRow.detailCard != null && !hoveredRow.detailCard.isEmpty()) {
             if (inspectedRow != hoveredRow) hoveredRow.detailCard.scrollY = 0;

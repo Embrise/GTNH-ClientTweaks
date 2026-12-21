@@ -545,18 +545,11 @@ public final class VerifyMigrationScreen {
         screen.func_73864_a(x, screen.list.rowY(screen.list.offset + index) + 8, 0);
     }
 
-    private static void toggleGroup(MigrationScreen screen) {
-        if (screen.list.selection.group.mark == null) throw new AssertionError("Group not selectable");
-        screen.func_73864_a(screen.list.left + 8, screen.list.listY - 15, 0);
-    }
-
     private static void pick(MigrationScreen screen, String label, int depth, boolean expand) throws Exception {
         List<ItemList.Row> rows = screen.list.rows;
         for (int i = 0; i < rows.size(); i++) {
             ItemList.Row row = rows.get(i);
-            if (!row.name.contains(label)) continue;
-            if (screen.list.selection != null && (screen.list.selection.depth() != depth || row.depth != 0))
-                throw new AssertionError("Unexpected level for " + label);
+            if (!row.name.contains(label) || screen.list.selection != null && row.depth != depth) continue;
             screen.func_73863_a(screen.list.left, screen.list.listY, 0);
             while (i < screen.list.offset) {
                 Mouse.event = Mouse.accumulated = 120;
@@ -568,7 +561,7 @@ public final class VerifyMigrationScreen {
                 screen.func_146269_k();
                 Mouse.event = Mouse.accumulated = 0;
             }
-            int x = expand ? screen.frame.right - 30 : screen.frame.left + 8;
+            int x = expand ? screen.frame.right - 10 : screen.list.rowLeft(row) + 8;
             int y = screen.list.rowY(i) + 8;
             screen.func_73863_a(x, y, 0);
             screen.func_73864_a(x, y, 0);
@@ -788,9 +781,9 @@ public final class VerifyMigrationScreen {
             String worlds = L10n.tr("gtnhclienttweaks.migration.group.singleplayer");
             pick(screen, worlds, 0, true);
             pick(screen, "Test World", 1, true);
-            if (screen.list.rows.stream().anyMatch(r -> r.mark != null))
+            if (screen.list.rows.stream().anyMatch(r -> r.inspectKey.startsWith("comp:") && r.mark != null))
                 throw new AssertionError("Companions require a selected world");
-            toggleGroup(screen);
+            pick(screen, "Test World", 1, false);
             MigrationItem world = items.stream().filter(i -> i.category == MigrationItem.Category.WORLD).findFirst().get();
             if (!world.selected() || !world.includes(MigrationItem.Companion.MAP)) throw new AssertionError("World toggle");
             String map = L10n.tr("gtnhclienttweaks.migration.world.map");
@@ -810,12 +803,12 @@ public final class VerifyMigrationScreen {
             if (screen.field_146292_n.stream().noneMatch(b -> b.field_146127_k == 3 && b.field_146124_l))
                 throw new AssertionError("Closed source confirmation");
             press(screen, 0);
-            if (screen.list.selection.depth() != 2 || !screen.list.selection.group.name.contains("Test World"))
+            if (screen.list.rows.stream().noneMatch(r -> r.depth == 2 && r.name.equals(map)))
                 throw new AssertionError("Review back must restore the world");
-            screen.func_73869_a((char) 0, 1);
-            if (screen.list.selection.depth() != 1 || screen.list.rows.stream().anyMatch(r -> r.name.equals(map)))
-                throw new AssertionError("Esc must close just the current folder");
-            press(screen, 0);
+            pick(screen, "Test World", 1, true);
+            if (screen.list.rows.stream().anyMatch(r -> r.name.equals(map))
+                    || !world.selected() || !world.includes(MigrationItem.Companion.MAP))
+                throw new AssertionError("Collapsing a world must preserve companion choices");
             checkPresetBar(screen);
             press(screen, 20);
             if (world.selected()) throw new AssertionError("World must be opt-in");
@@ -834,8 +827,11 @@ public final class VerifyMigrationScreen {
             if (listRightAfter != rightEdge) {
                 throw new AssertionError("listRight must stay fixed on overflow (0px jump)");
             }
-            if (screen.list.rows.stream().anyMatch(r -> r.depth != 0 || !r.inspectKey.startsWith("leaf:SERVERS_DAT:")))
-                throw new AssertionError("Only the chosen server category should be visible");
+            if (screen.list.rows.stream().noneMatch(r -> r.depth == 2 && r.inspectKey.startsWith("leaf:SERVERS_DAT:"))
+                    || screen.list.rows.stream().noneMatch(r -> r.depth == 1 && r.name.contains("Test World"))
+                    || screen.list.rows.stream().filter(r -> r.depth == 0).count() < 6)
+                throw new AssertionError("Expanded groups must coexist in the overview");
+            checkPresetBar(screen);
             int initial = screen.list.offset;
             Mouse.event = Mouse.accumulated = -120;
             screen.func_146269_k();
@@ -864,7 +860,7 @@ public final class VerifyMigrationScreen {
             screen.func_146286_b(x, y + h - 4, 0);
             if (screen.list.offset + screen.list.capacity != screen.list.rows.size())
                 throw new AssertionError("Drag to bottom");
-            toggleGroup(screen);
+            pick(screen, MigrationItem.Category.SERVERS_DAT.tag(), 1, false);
             for (MigrationItem item : items) {
                 if (item.category == MigrationItem.Category.SERVERS_DAT && item.selected()) throw new AssertionError("Address");
                 if (item.category == MigrationItem.Category.JM_MP && !item.selected()) throw new AssertionError("Map");
@@ -881,7 +877,10 @@ public final class VerifyMigrationScreen {
                     throw new AssertionError("Wide SELECT leaf detail must show server address, action and path: " + leafDrawn);
                 }
             }
-            press(screen, 0);
+            pick(screen, MigrationItem.Category.SERVERS_DAT.tag(), 1, true);
+            if (screen.list.rows.stream().anyMatch(r -> r.inspectKey.startsWith("leaf:SERVERS_DAT:"))
+                    || screen.list.rows.stream().noneMatch(r -> r.depth == 1 && r.name.contains("Test World")))
+                throw new AssertionError("Collapse only the chosen group");
             pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.jmMp"), 1, true);
             pick(screen, "Server", 2, false);
             if (items.stream().anyMatch(i -> i.category == MigrationItem.Category.JM_MP && i.selected()))
@@ -1045,19 +1044,19 @@ public final class VerifyMigrationScreen {
         pick(screen, group, 0, true);
         ItemList.Row row = screen.list.rows.stream().filter(r -> r.inspectKey.startsWith("leaf:NEI_GLOBAL:"))
             .findFirst().get();
-        if (row.depth != 0 || !row.description.contains(bookmark.risk())
+        if (row.depth != 1 || !row.description.contains(bookmark.risk())
                 || !row.description.startsWith(L10n.tr("gtnhclienttweaks.migration.detail.pending"))
                 || row.descColor != UiChrome.ACCENT_GOLD || bookmark.selected())
             throw new AssertionError("Risk and confirmation must be visible under Mod Settings & Bookmarks");
         pick(screen, label, 1, false);
         if (!"WARNING".equals(field("page").get(screen).toString())) throw new AssertionError("Bookmark warning");
         press(screen, 3);
-        if (!bookmark.selected() || !screen.list.selection.group.description.equals(
+        if (!bookmark.selected() || !screen.list.rows.stream().filter(r -> r.name.equals(group)).findFirst().get().description.equals(
                 L10n.tr("gtnhclienttweaks.migration.group.confirmed", 1)))
             throw new AssertionError("Confirmed bookmark count");
         pick(screen, label, 1, false);
         if (bookmark.selected()) throw new AssertionError("Revoke bookmark choice");
-        press(screen, 0);
+        pick(screen, group, 0, true);
     }
 
     private static void checkPresetBar(MigrationScreen screen) throws Exception {
@@ -1813,17 +1812,18 @@ public final class VerifyMigrationScreen {
                     pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.packs"), 1, true);
 
                     List<ItemList.Row> rows = screen.list.rows;
-                    if (!rows.get(0).name.contains(L10n.tr("gtnhclienttweaks.migration.cat.packOrder"))) {
+                    int packs = rows.indexOf(rows.stream().filter(r -> "branch:extra:PACKS".equals(r.inspectKey)).findFirst().get());
+                    if (!rows.get(packs + 1).name.contains(L10n.tr("gtnhclienttweaks.migration.cat.packOrder"))) {
                         throw new AssertionError("PACK_ORDER must appear first under PACKS");
                     }
-                    if (!rows.get(1).description.contains(L10n.tr("gtnhclienttweaks.migration.pack.active", 2))) {
+                    if (!rows.get(packs + 2).description.contains(L10n.tr("gtnhclienttweaks.migration.pack.active", 2))) {
                         throw new AssertionError("First existing active pack must show Active #2");
                     }
 
                     pick(screen, "hotbar-ui.zip", 2, false);
                     if (!order.selected()) throw new AssertionError("Selecting active pack must auto-enable PACK_ORDER");
                     rows = screen.list.rows;
-                    if (!rows.get(0).description.contains("2/5")) {
+                    if (!rows.get(packs + 1).description.contains("2/5")) {
                         throw new AssertionError("PACK_ORDER preview did not update after selecting pack");
                     }
 
@@ -1832,7 +1832,7 @@ public final class VerifyMigrationScreen {
                     pick(screen, "demo", 2, false);
                     if (order.selected()) throw new AssertionError("Manual-off must prevent re-enabling PACK_ORDER");
 
-                    toggleGroup(screen);
+                    pick(screen, MigrationItem.Category.PACKS.tag(), 1, false);
                     if (!order.selected() || items.stream().anyMatch(i -> i.category == MigrationItem.Category.PACKS && !i.selected())) {
                         throw new AssertionError("PACKS branch toggle must select all packs and PACK_ORDER");
                     }
@@ -1927,12 +1927,14 @@ public final class VerifyMigrationScreen {
         if (list.fullDetail) press(screen, 0);
         press(screen, 3);
         press(screen, 0);
-        if (list.selection.depth() != 1 || list.useSidePanel && (!list.inspectedRow.editSettings
+        if (!list.selection.canCollapse() || list.useSidePanel && (!list.inspectedRow.editSettings
                 || list.inspectedRow.detailCard.scrollY != scroll))
             throw new AssertionError("Review back must restore the file and detail position");
-        press(screen, 0);
         pick(screen, group, 0, true);
-        if (list.selection.depth() != 1 || list.fullDetail || nei.selectedSettingCount() != 41)
+        if (list.rows.stream().anyMatch(r -> r.depth > 0) || list.useSidePanel && !list.inspectedRow.name.equals(group))
+            throw new AssertionError("Collapse must leave the parent in focus");
+        pick(screen, group, 0, true);
+        if (!list.selection.canCollapse() || list.fullDetail || nei.selectedSettingCount() != 41)
             throw new AssertionError("Re-entering must not resurrect stale subfolders or change any choices");
     }
 
@@ -2009,7 +2011,7 @@ public final class VerifyMigrationScreen {
         pick(screen, title, 1, true);
         ItemList list = screen.list;
         if (list.fullDetail || !map.selected() || rows.stream().anyMatch(r -> r.depth > 2 || r.name.equals(zoom))
-                || rows.stream().noneMatch(r -> r.depth == 0 && r.name.endsWith("minimap.config") && r.click == null))
+                || rows.stream().noneMatch(r -> r.depth == 2 && r.name.endsWith("minimap.config") && r.click == null))
             throw new AssertionError("Expand to files only, including unchanged files as read-only rows");
         if (list.useSidePanel && list.right - list.left != (screen.frame.panelRight - screen.frame.panelLeft - 42) * 59 / 100)
             throw new AssertionError("Restore the selection list/detail split");
@@ -2043,11 +2045,13 @@ public final class VerifyMigrationScreen {
             throw new AssertionError("Confirmation must include only selected settings");
         press(screen, 0);
         if (list.offset != offset || !map.partial()) throw new AssertionError("Review changed selection or scroll");
-        toggleGroup(screen);
+        pick(screen, title, 1, false);
         if (map.selectedSettingCount() != 2 || map.partial()) throw new AssertionError("Restore full selection");
-        toggleGroup(screen);
+        pick(screen, title, 1, false);
         if (map.selected()) throw new AssertionError("Clear whole item");
         press(screen, 25);
+        if (list.offset != 0 || rows.stream().anyMatch(r -> r.depth != 0) || map.selected())
+            throw new AssertionError("Collapse all must return to the overview without selecting files");
         changed.changes.clear();
         if (SettingRows.available(map)) throw new AssertionError("No editor for unchanged settings");
 
@@ -2070,7 +2074,7 @@ public final class VerifyMigrationScreen {
         int index = rows.indexOf(partial);
         screen.list.scroll(index);
         screen.list.handleRowClick(screen.field_146289_q,
-            screen.list.left + 24,
+            screen.list.rowLeft(partial) + 24,
             screen.list.rowY(index) + 5, 0);
         if (rules.selectedRuleCount() != 1 || rows.stream().anyMatch(r -> r.depth == 2))
             throw new AssertionError("Clicking the first letter must inspect without selecting more rules");
@@ -2159,7 +2163,7 @@ public final class VerifyMigrationScreen {
                         throw new AssertionError("customCfg branch detail must list contained rule files in " + lang);
                     }
                     pick(screen, L10n.tr("gtnhclienttweaks.migration.group.customCfg"), 0, true);
-                    toggleGroup(screen);
+                    pick(screen, L10n.tr("gtnhclienttweaks.migration.group.customCfg"), 0, false);
                     if (items.stream().noneMatch(i -> i.category == MigrationItem.Category.CUSTOM_CFG && i.selected())) {
                         throw new AssertionError("Toggling customCfg group must select items in " + lang);
                     }

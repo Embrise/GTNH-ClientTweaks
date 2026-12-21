@@ -281,17 +281,14 @@ public final class MigrationScreen extends SingleClickScreen {
         selectionTree.render(items, list.rows, exporting(), reviewed == null ? new ScanCoverage() : reviewed.coverage,
             this::refresh, it -> { detail = it; go(Page.WARNING); });
         modRows.select(list.rows, exporting(), this::refresh);
-        String overview = L10n.tr("gtnhclienttweaks.migration.select.overview");
-        int rootWidth = Math.max(50, field_146289_q.func_78256_a(overview) + 12);
-        selection.bind(frame.right);
-        if (selection.depth() > 1) selection.headerRight -= rootWidth + 4;
+        selection.bind();
         if (!editing) {
-            if (selection.group == null) presetBar(frame.listY, frame.innerW);
-            else {
-                if (selection.depth() > 1)
-                    button(25, frame.right - rootWidth, frame.listY, rootWidth, overview, !activity.busy());
-                frame.backLabel = L10n.tr("gtnhclienttweaks.migration.select.up");
-            }
+            presetBar(frame.listY, frame.innerW);
+            String collapse = L10n.tr("gtnhclienttweaks.migration.select.collapse");
+            int room = frame.actionRight - frame.nextWidth - frame.left - frame.backWidth - 8;
+            int width = Math.min(room, Math.max(76, field_146289_q.func_78256_a(collapse) + 12));
+            button(25, frame.left + frame.backWidth + 4 + (room - width) / 2, frame.footerY,
+                width, collapse, selection.canCollapse() && !activity.busy());
         }
         frame.listY += 24;
         if (!editing) frame.next = L10n.tr("gtnhclienttweaks.migration.btn.next");
@@ -463,10 +460,6 @@ public final class MigrationScreen extends SingleClickScreen {
                 if (list.fullDetail) {
                     list.fullDetail = false;
                     refresh();
-                    break;
-                }
-                if (selection.group != null) {
-                    selection.up(false);
                     break;
                 }
                 if (exporting()) go(Page.HOME);
@@ -732,7 +725,7 @@ public final class MigrationScreen extends SingleClickScreen {
             case 21: preset(MigrationPlan.Preset.SETTINGS); break;
             case 22: preset(MigrationPlan.Preset.CLEAR); break;
             case 24: preset(MigrationPlan.Preset.WORLDS); break;
-            case 25: selection.up(true); break;
+            case 25: selection.collapseAll(); break;
             case 23: preset(MigrationPlan.Preset.ALL); break;
             case 31: pickExportDestination(); break;
             case 32: field_146297_k.func_71400_g(); break;
