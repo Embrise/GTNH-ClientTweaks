@@ -481,7 +481,31 @@ public final class UpdateManager {
         }
     }
 
+    // Trust only the actual parent executable. Never search PATH or run a launcher from instance metadata.
+    private static String prismParent() {
+        try {
+            Class<?> handle = Class.forName("java.lang.ProcessHandle");
+            Object current = handle.getMethod("current").invoke(null);
+            Object parent = ((java.util.Optional<?>) handle.getMethod("parent").invoke(current)).orElse(null);
+            if (parent == null) return null;
+            Object info = handle.getMethod("info").invoke(parent);
+            Object command = Class.forName("java.lang.ProcessHandle$Info").getMethod("command").invoke(info);
+            String executable = (String) ((java.util.Optional<?>) command).orElse(null);
+            return UpdateApplier.prismCommand(activeModsDir, executable) == null ? null : executable;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
+            return null;
+        }
+    }
+
+    public static boolean canRestart() {
+        return prismParent() != null;
+    }
+
     public static boolean launchApplierOnce() {
+        return launchApplierOnce(false);
+    }
+
+    private static boolean launchApplierOnce(boolean restart) {
         if (state != State.READY_TO_APPLY || pendingJarPath == null || !Files.isRegularFile(pendingJarPath)) return false;
         if (activeModsDir == null) return false;
         long pid = currentPid();
@@ -513,6 +537,8 @@ public final class UpdateManager {
             cmd.add(pendingSha256);
             cmd.add(sidecar.toString());
             cmd.add(tempDir.toString());
+            String launcher = restart ? prismParent() : null;
+            if (launcher != null) cmd.add(launcher);
             new ProcessBuilder(cmd).start();
             return true;
         } catch (IOException e) {
@@ -531,8 +557,8 @@ public final class UpdateManager {
         }
     }
 
-    public static boolean applyAndShutdownMinecraft() {
-        if (!launchApplierOnce()) return false;
+    public static boolean applyAndShutdownMinecraft(boolean restart) {
+        if (!launchApplierOnce(restart)) return false;
         Minecraft mc = Minecraft.func_71410_x();
         // Notify the server first. Vanilla shutdown unloads the world and saves integrated servers.
         if (mc.field_71441_e != null) mc.field_71441_e.func_72882_A();

@@ -56,6 +56,7 @@ gtnhclienttweaks.update.latest=Latest stable: %s
 gtnhclienttweaks.update.previewTarget=Latest %s: %s
 gtnhclienttweaks.update.notes=Release Notes
 gtnhclienttweaks.update.notesRange=Release Notes  %d–%d / %d
+gtnhclienttweaks.update.btn.restart=Apply & Restart
 gtnhclienttweaks.update.btn.apply=Apply & Quit
 gtnhclienttweaks.update.btn.downloadVersion=Download %s
 gtnhclienttweaks.update.btn.confirmPreview=Confirm %s

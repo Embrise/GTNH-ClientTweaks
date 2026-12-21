@@ -24,14 +24,61 @@ public final class UpdateApplier {
         try {
             long pid = parseLongSafe(args[0]);
             if (pid <= 0L || !waitForParentExit(pid, 60_000L)) return;
-            Path oldJar = Paths.get(args[1]);
-            Path pendingJar = Paths.get(args[2]);
-            Path newJar = Paths.get(args[3]);
-            String expectedSha256 = args[4];
-            Path sidecar = args[5].isEmpty() ? null : Paths.get(args[5]);
-            applyNow(oldJar, pendingJar, newJar, expectedSha256, sidecar, 60_000L);
+            ProcessBuilder launcher = applyAndPlanRestart(args);
+            if (launcher != null) {
+                try {
+                    launcher.inheritIO().start();
+                } catch (IOException | SecurityException ignored) {
+                    // Installation succeeded. Leave the new JAR in place for manual launch.
+                }
+            }
         } finally {
             cleanupTempDir(tempDir);
+        }
+    }
+
+    private static ProcessBuilder applyAndPlanRestart(String[] args) {
+        Path oldJar = Paths.get(args[1]);
+        Path pendingJar = Paths.get(args[2]);
+        Path newJar = Paths.get(args[3]);
+        String expectedSha256 = args[4];
+        Path sidecar = args[5].isEmpty() ? null : Paths.get(args[5]);
+        if (!applyNow(oldJar, pendingJar, newJar, expectedSha256, sidecar, 60_000L)) return null;
+        return args.length == 8 ? prismCommand(oldJar.getParent(), args[7]) : null;
+    }
+
+    // This class is extracted alone. Recheck the same layout after the game has released its files.
+    static ProcessBuilder prismCommand(Path mods, String executable) {
+        if (mods == null || executable == null) return null;
+        try {
+            Path binary = Paths.get(executable);
+            if (!binary.isAbsolute() || !Files.isRegularFile(binary) || !Files.isExecutable(binary)) return null;
+            String name = binary.getFileName().toString();
+            if (!"prismlauncher.exe".equalsIgnoreCase(name) && !"prismlauncher".equalsIgnoreCase(name)) return null;
+            if (!mods.isAbsolute() || !mods.endsWith("mods")) return null;
+            Path game = mods.getParent();
+            if (!game.endsWith(".minecraft") && !game.endsWith("minecraft")) return null;
+            Path instance = game.getParent();
+            if (instance == null || !Files.isRegularFile(instance.resolve("instance.cfg"))) return null;
+            Path instances = instance.getParent();
+            if (instances == null || !instances.endsWith("instances")) return null;
+            String id = instance.getFileName().toString();
+            if (id.startsWith("-") || id.trim().isEmpty() || id.contains("\"")) return null;
+            Path root = instances.getParent();
+            Path config = root.resolve("prismlauncher.cfg");
+            if (!Files.isRegularFile(config) || Files.size(config) > 1024 * 1024) return null;
+            for (String line : Files.readAllLines(config, java.nio.charset.StandardCharsets.UTF_8)) {
+                int eq = line.indexOf('=');
+                if (eq < 0) continue;
+                String key = line.substring(0, eq).trim();
+                String value = line.substring(eq + 1).trim();
+                if ("InstanceDir".equals(key) && !root.resolve(value).normalize().equals(instances)) return null;
+                if ("AdditionalInstanceDirs".equals(key) && !value.isEmpty() && !"[]".equals(value)) return null;
+            }
+            return new ProcessBuilder(binary.toString(), "--dir", root.toString(), "--launch", id)
+                .directory(root.toFile());
+        } catch (IOException | RuntimeException ignored) {
+            return null;
         }
     }
 

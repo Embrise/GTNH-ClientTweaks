@@ -50,7 +50,14 @@ public final class UpdateScreen extends SingleClickScreen {
     private String statusText = "", detailText = "";
     private int statusColor, detailColor;
 
+    private final boolean restart;
+
     public UpdateScreen(GuiScreen parent) {
+        this(parent, UpdateManager.canRestart());
+    }
+
+    UpdateScreen(GuiScreen parent, boolean restart) {
+        this.restart = restart;
         this.parent = parent;
     }
 
@@ -328,7 +335,8 @@ public final class UpdateScreen extends SingleClickScreen {
                         && UpdateManager.getActiveRunningJar() != null;
                     break;
                 case APPLY:
-                    label = L10n.tr("gtnhclienttweaks.update.btn.apply");
+                    label = L10n.tr(restart ? "gtnhclienttweaks.update.btn.restart"
+                        : "gtnhclienttweaks.update.btn.apply");
                     enabled = confirmDelay == 0;
                     break;
                 default:
@@ -399,7 +407,7 @@ public final class UpdateScreen extends SingleClickScreen {
                 break;
             case APPLY:
                 if (confirmDelay > 0) return;
-                if (UpdateManager.applyAndShutdownMinecraft()) {
+                if (UpdateManager.applyAndShutdownMinecraft(restart)) {
                     b.field_146124_l = false;
                 } else {
                     localFeedback = L10n.tr("gtnhclienttweaks.update.launchApplierFailed");

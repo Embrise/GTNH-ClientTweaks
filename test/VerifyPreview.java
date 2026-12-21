@@ -176,6 +176,18 @@ public final class VerifyPreview {
             GuiButton quit = button(screen, 1);
             assertTrue(quit.field_146124_l && quit.field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.apply")),
                 "Ready in world should offer quit");
+            for (int[] size : new int[][]{{320, 240}, {732, 386}, {1280, 720}}) {
+                UpdateScreen prism = new UpdateScreen(null, true);
+                prism.field_146294_l = size[0];
+                prism.field_146295_m = size[1];
+                prism.func_73866_w_();
+                prism.func_73863_a(0, 0, 0);
+                checkInvariants(prism);
+                GuiButton restart = button(prism, 1);
+                assertTrue(restart.field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.restart"))
+                    && prism.field_146289_q.func_78256_a(restart.field_146126_j) <= restart.field_146120_f - 8,
+                    "Restart label must fit the primary button");
+            }
             byte[] original = java.nio.file.Files.readAllBytes(oldJar);
             java.nio.file.Files.delete(oldJar);
             screen.clickCenter(quit);
