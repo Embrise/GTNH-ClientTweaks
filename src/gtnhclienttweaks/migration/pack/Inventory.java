@@ -122,9 +122,14 @@ final class Inventory {
         Map<String,Object> result = new LinkedHashMap<>();
         List<Object> mods = new ArrayList<>();
         boolean readable = complete;
+        int remaining = 1024;
         for (Entry e : entries) {
             if (e.bundled) continue;
-            if (e.ids.isEmpty() || mods.size() >= 256) { readable = false; continue; }
+            if (e.ids.isEmpty() || mods.size() >= 256 || e.ids.size() > remaining) {
+                readable = false;
+                continue;
+            }
+            remaining -= e.ids.size();
             Map<String,Object> record = new LinkedHashMap<>();
             record.put("ids", e.ids);
             record.put("sha256", e.hash);
@@ -143,12 +148,15 @@ final class Inventory {
         if (mods == null || mods.size() > 256) return null;
         Inventory result = new Inventory(label);
         result.complete = Boolean.TRUE.equals(section.get("complete"));
+        int remaining = 1024;
         for (Object item : mods) {
             MigrationProgress.checkCancelled();
             Map<String,Object> record = MiniJson.asObject(item);
             if (record == null || !(record.get("enabled") instanceof Boolean)) return null;
             Map<String,Object> ids = MiniJson.asObject(record.get("ids"));
             if (ids == null || ids.isEmpty() || ids.size() > 64) return null;
+            remaining -= ids.size();
+            if (remaining < 0) return null;
             Entry e = new Entry();
             e.hash = MiniJson.asString(record.get("sha256"), "");
             if (!e.hash.matches("[0-9a-f]{64}")) return null;

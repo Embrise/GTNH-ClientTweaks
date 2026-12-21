@@ -1,6 +1,7 @@
 package gtnhclienttweaks.ui;
 
 import gtnhclienttweaks.migration.model.DiscoveredSource;
+import gtnhclienttweaks.migration.pack.ModCheck;
 import gtnhclienttweaks.migration.MigrationBackup;
 import gtnhclienttweaks.migration.MigrationEngine;
 import gtnhclienttweaks.migration.MigrationItem;
@@ -355,7 +356,7 @@ public final class VerifyMigrationScreen {
     }
 
     // Exercise the scanned fixture through real click handlers without starting Minecraft.
-    public static void check(List<MigrationItem> items) throws Exception {
+    public static void check(List<MigrationItem> items, ModCheck mods) throws Exception {
         String previousLang = I18n.getLanguage();
         try {
             I18n.setLanguage("ja_JP");
@@ -365,7 +366,7 @@ public final class VerifyMigrationScreen {
             }
             for (String lang : new String[]{"en_US", "zh_CN"}) {
                 I18n.setLanguage(lang);
-                checkInLanguage(items);
+                checkInLanguage(items, mods);
             }
         } finally {
             I18n.setLanguage(previousLang);
@@ -403,7 +404,7 @@ public final class VerifyMigrationScreen {
         }
     }
 
-    private static void checkInLanguage(List<MigrationItem> items) throws Exception {
+    private static void checkInLanguage(List<MigrationItem> items, ModCheck mods) throws Exception {
         for (int width : new int[]{320, 732, 1280}) {
             MigrationScreen screen = new MigrationScreen(null);
             screen.field_146294_l = width;
@@ -570,10 +571,16 @@ public final class VerifyMigrationScreen {
             pick(screen, map, 2, false);
             if (world.includes(MigrationItem.Companion.MAP)) throw new AssertionError("Map exclusion");
             pick(screen, map, 2, false);
+            ModCheckRows modView = (ModCheckRows) field("modRows").get(screen);
+            modView.reset(mods);
             press(screen, 3);
             if (screen.field_146292_n.stream().anyMatch(b -> b.field_146127_k == 3 && b.field_146124_l))
                 throw new AssertionError("Must confirm closed source");
             pick(screen, L10n.tr("gtnhclienttweaks.migration.world.closed"), 0, false);
+            if (screen.field_146292_n.stream().anyMatch(b -> b.field_146127_k == 3 && b.field_146124_l))
+                throw new AssertionError("World missing mods must be confirmed independently");
+            pick(screen, L10n.tr("gtnhclienttweaks.mods.accept", 1), 0, false);
+            modView.reset(null);
             if (screen.field_146292_n.stream().noneMatch(b -> b.field_146127_k == 3 && b.field_146124_l))
                 throw new AssertionError("Closed source confirmation");
             press(screen, 0);

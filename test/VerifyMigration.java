@@ -1664,6 +1664,16 @@ public class VerifyMigration {
                     }
                 }
             }
+            try (DataSource data = DataSource.open(old)) {
+                List<MigrationItem> items = MigrationEngine.scanSource(data, target, "");
+                for (MigrationItem it : items) it.choose(true);
+                Path legacy = root.resolve("no-metadata.zip");
+                MigrationEngine.executeExport(old, items, legacy, "test", null);
+                try (DataSource plain = DataSource.open(legacy)) {
+                    check(plain.modSnapshot() == null && ModCheck.compare(plain, legacy, target, "2.9.3").unavailable,
+                        "Without consent the ZIP contains no mod list and must not imply a clean scan");
+                }
+            }
             putModIdentity(target, "mods/duplicate.jar", "same");
             put(target, "mods/broken.jar", "not a jar");
             try (DataSource data = DataSource.open(old)) {
@@ -1818,7 +1828,9 @@ public class VerifyMigration {
                 check(vp != null && !vp.selected && vp.risk()!=null && vp.lastModified > 0L,
                     "Other account must not be remapped and should record lastModified");
                 check(bookmarks != null && !bookmarks.selected && bookmarks.risk()!=null, "Conflicting pages");
-                gtnhclienttweaks.ui.VerifyMigrationScreen.check(items);
+                putModIdentity(old, "mods/world-extra.jar", "world_extra");
+                Files.createDirectories(target.resolve("mods"));
+                gtnhclienttweaks.ui.VerifyMigrationScreen.check(items, ModCheck.compare(src, old, target, "GTNH 2.9.3"));
                 for (MigrationItem it : items) {
                     if (it.category == MigrationItem.Category.SERVERS_DAT) it.choose(it.sourceKey.equals("a.test"));
                 }

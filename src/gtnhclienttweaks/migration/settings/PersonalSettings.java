@@ -82,12 +82,14 @@ public final class PersonalSettings {
                 byte[] target = absent ? null : Files.readAllBytes(file);
                 if (protectedConfig(path, target)) return L10n.tr("gtnhclienttweaks.migration.personal.previewNewer");
                 Map<String,String> current = absent ? Collections.emptyMap() : read(path, target, chosen);
+                // Run the same native-file transformation as import, entirely in memory.
+                byte[] merged = apply(path, target, chosen, new LinkedHashMap<>(from), new ArrayList<>());
+                Map<String,String> planned = merged == null ? Collections.emptyMap() : read(path, merged, chosen);
                 MigrationItem.FilePreview preview = new MigrationItem.FilePreview();
                 for (Map.Entry<String,String> e : from.entrySet()) {
                     String key = e.getKey(), before = current.get(key);
                     if (e.getValue().equals(before)) preview.same++;
-                    else if (before != null && !compatible(path, before, e.getValue())) preview.skipped++;
-                    else if (before != null || TWEAKS.equals(path) || absent && OPTIONS.equals(path)) {
+                    else if (e.getValue().equals(planned.get(key))) {
                         preview.changes.put(key, displayValue(before) + " → " + displayValue(e.getValue()));
                     } else preview.skipped++;
                 }
@@ -372,6 +374,11 @@ public final class PersonalSettings {
                 }
             }
         }
+        return apply(path, target, chosen, values, warnings);
+    }
+
+    private static byte[] apply(String path, byte[] target, Set<Category> chosen,
+                                Map<String,String> values, List<String> warnings) {
         if (values.isEmpty()) return target;
         if (target == null || target.length == 0) {
             if (ModPreferences.supports(path) || NEI.equals(path) || MAP_FILES.contains(path)) {

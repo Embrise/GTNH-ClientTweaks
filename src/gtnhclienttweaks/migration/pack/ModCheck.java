@@ -23,7 +23,7 @@ public final class ModCheck {
             id = ref.ids.isEmpty() ? ref.name : String.join(", ", ref.ids.keySet());
             before = version(src);
             after = version(dst);
-            replacement = ref.replacement;
+            replacement = ref.replacement || dst != null && dst.replacement;
             sourceFile = src == null ? "" : src.name;
             targetFile = dst == null ? "" : dst.name;
         }
@@ -65,9 +65,19 @@ public final class ModCheck {
         }
         for (Entry e : target.entries) {
             MigrationProgress.checkCancelled();
-            if (e.bundled || !matching(source, e).isEmpty()) continue;
+            if (e.bundled) continue;
+            List<Entry> from = matching(source, e);
+            if (!from.isEmpty()) {
+                // A target-side override must remain visible even if the source was pristine.
+                if (from.size() == 1 && from.get(0).bundled)
+                    differences.add(new Difference(State.UNKNOWN, from.get(0), e));
+                continue;
+            }
             // ZIPs deliberately omit unmodified official entries.
-            if (!Collections.disjoint(source.officialIds, e.ids.keySet())) continue;
+            if (!Collections.disjoint(source.officialIds, e.ids.keySet())) {
+                differences.add(new Difference(State.UNKNOWN, null, e));
+                continue;
+            }
             boolean certain = source.complete && unique(target, e) && !e.ids.isEmpty() && e.enabled;
             differences.add(new Difference(certain ? State.TARGET_ONLY : State.UNKNOWN, null, e));
         }
