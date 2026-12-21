@@ -10,5 +10,5 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: python3 privacy_check.py history
-      - run: python3 test_privacy.py
+      - run: python3 tools/privacy_check.py history
+      - run: python3 -m unittest discover -s test -p "test_*.py"

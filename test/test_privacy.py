@@ -7,7 +7,7 @@ import sys
 import tempfile
 import unittest
 
-import privacy_check as guard
+from tools import privacy_check as guard
 
 
 class PrivacyTests(unittest.TestCase):
@@ -30,7 +30,7 @@ class PrivacyTests(unittest.TestCase):
             def git(*args):
                 run("git", *args).check_returncode()
             def check(mode, blocked):
-                result = run(sys.executable, "privacy_check.py", mode)
+                result = run(sys.executable, "tools/privacy_check.py", mode)
                 self.assertEqual(result.returncode, int(blocked), result.stderr)
                 if blocked:
                     self.assertIn(b"credential", result.stderr)
@@ -40,7 +40,8 @@ class PrivacyTests(unittest.TestCase):
             git("config", "user.email", "fixture@example.invalid")
             git("config", "commit.gpgsign", "false")
             git("config", "core.hooksPath", "unused")
-            shutil.copy(guard.__file__, tmp)
+            Path(tmp, "tools").mkdir()
+            shutil.copy(guard.__file__, Path(tmp, "tools"))
             path = Path(tmp, "sample.txt")
             secret = "ghp_" + "x"*36
             path.write_text(secret)

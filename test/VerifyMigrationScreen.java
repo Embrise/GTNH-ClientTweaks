@@ -1541,9 +1541,18 @@ public final class VerifyMigrationScreen {
                 throw new AssertionError("Backup card missing sourceLabel summary: " + rendered);
             }
             if (width >= 640) {
-                if (!rendered.replace("\n", "").contains("4255635523699204764")
-                        || !rendered.contains("GTNH-ClientTweaks v2.9")) {
-                    throw new AssertionError("Wide BACKUPS default-preview missing folder ID / tool version: " + rendered);
+                if (!rendered.contains("GTNH-ClientTweaks v2.9"))
+                    throw new AssertionError("Wide BACKUPS default-preview missing tool version");
+                // A long temporary root can wrap the folder ID below the visible card.
+                if (!rendered.replace("\n", "").contains("4255635523699204764")) {
+                    MigrationScreen.Row inspected = (MigrationScreen.Row) field("inspectedRow").get(screen);
+                    if (inspected == null || inspected.detailCard.maxScroll <= 0)
+                        throw new AssertionError("Backup folder ID must be reachable");
+                    inspected.detailCard.drag(screen.field_146295_m);
+                    screen.field_146289_q.lines.clear();
+                    screen.func_73863_a(0, 0, 0);
+                    if (!String.join("", screen.field_146289_q.drawn).contains("4255635523699204764"))
+                        throw new AssertionError("Backup folder ID missing after scrolling");
                 }
             }
         } finally {

@@ -13,8 +13,8 @@ import urllib.error
 import urllib.request
 import zipfile
 
-from privacy_check import issues
-from release_notes import release_history, release_notes
+from tools.privacy_check import issues
+from tools.release_notes import release_history, release_notes
 
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build"
@@ -37,8 +37,7 @@ def git(*args, data=None, env=None):
 def check_build(args):
     log = BUILD / "release-check.log"
     with log.open("wb") as output:
-        for cmd in ([sys.executable, "build.py", *args], ["node", "test/preview.js"],
-                    [sys.executable, "-m", "unittest", "discover", "-s", "test", "-p", "test_release.py"]):
+        for cmd in ([sys.executable, "build.py", *args], ["node", "test/preview.js"]):
             if subprocess.call(cmd, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT):
                 output.flush()
                 print("\n".join(log.read_text(encoding="utf8", errors="replace").splitlines()[-14:]))

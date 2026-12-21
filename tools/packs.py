@@ -53,14 +53,19 @@ def quality_defaults(pack, root):
     name = "me/jellysquid/mods/sodium/client/gui/SodiumGameOptions$QualitySettings.class"
     with zipfile.ZipFile(io.BytesIO(pack.read(jar))) as mod, tempfile.TemporaryDirectory() as tmp:
         file = Path(tmp) / "QualitySettings.class"
+        defaults = None
         for prefix in ("", "META-INF/versions/17/"):
             file.write_bytes(mod.read(prefix + name))
             code = subprocess.check_output(["javap", "-c", str(file)], text=True)
-            for field, instruction in (("grassQuality", r"getstatic .*GraphicsQuality\.DEFAULT:.*"),
-                                       ("biomeBlendRadius", "iconst_3")):
-                if not re.search(instruction + r"\s+\d+: putfield .*// Field " + field + ":", code):
-                    raise ValueError(f"Review changed Angelica default for {field} in {jar}")
-    return {"grass_quality": "DEFAULT", "biome_blend_radius": "3"}
+            grass = re.findall(r"getstatic .*GraphicsQuality\.(\w+):.*\s+\d+: putfield .*// Field grassQuality:", code)
+            blend = re.findall(r"(?:iconst_|bipush\s+)(\d+)\s+\d+: putfield .*// Field biomeBlendRadius:", code)
+            if len(grass) != 1 or len(blend) != 1 or grass[0] not in ("DEFAULT", "FAST", "FANCY") or int(blend[0]) > 7:
+                raise ValueError(f"Review Angelica defaults in {jar}")
+            current = {"grass_quality": grass[0], "biome_blend_radius": blend[0]}
+            if prefix and current != defaults:
+                raise ValueError(f"Java-specific defaults in {jar}")
+            defaults = current
+    return defaults
 
 
 def identities(data):
@@ -121,6 +126,9 @@ def validate(data):
     if data["versions"] != versions() or not data["defaults"]:
         raise ValueError("Regenerate the pack catalog")
     for version in versions():
+        for path in ("config/lwjgl3ify.cfg", "config/GregTech/Client.cfg", "config/angelica-options.json"):
+            if not data["defaults"].get(path):
+                raise ValueError(f"Missing default group {path}")
         if not any(version in mod["versions"] and "dreamcraft" in mod["ids"] for mod in data["mods"].values()):
             raise ValueError("Missing GTNH core for " + version)
 

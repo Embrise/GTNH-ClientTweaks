@@ -1,12 +1,12 @@
 from pathlib import Path
-from tools import packs
+from tools import checks, packs, preview
 import sys
-from release_notes import release_history, release_notes
+from tools.release_notes import release_history, release_notes
 import argparse
-import csv, hashlib, json, os, re, subprocess, tempfile, zipfile, io
+import hashlib, json, os, re, subprocess, tempfile, zipfile, io
 
 root = Path(__file__).resolve().parent
-subprocess.run([sys.executable, str(root / "privacy_check.py"), "worktree"], check=True)
+subprocess.run([sys.executable, str(root / "tools/privacy_check.py"), "worktree"], check=True)
 version = json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["version"]
 
 def parse_version(value):
@@ -41,74 +41,9 @@ if channel in ("beta", "rc"):
 elif args.stable_manifest or args.notes:
     raise SystemExit("--stable-manifest and --notes only apply to Beta and RC builds")
 
-def check_reviews(file, declaration, label):
-    source = (root / "src/gtnhclienttweaks" / file).read_text(encoding="utf-8")
-    lines = source.splitlines()
-    release = tuple(map(int, mod_version.split(".")))
-    for i, line in enumerate(lines):
-        method = re.search(declaration, line)
-        if not method:
-            continue
-        marker = re.fullmatch(r"// " + label + r" (\d+\.\d+\.\d+)", lines[i-1].strip()) if i else None
-        if not marker:
-            raise SystemExit(f"{method[1]} needs // {label} X.Y.Z immediately above its declaration")
-        if release >= tuple(map(int, marker[1].split("."))):
-            message = f"Review {method[1]} before {marker[1]}: retire it or document and reschedule it"
-            if channel == "stable":
-                raise SystemExit(message)
-            print(message, file=sys.stderr)
-
-check_reviews("config/ConfigStore.java", r"\bstatic\s+void\s+(migrate\w*)\s*\(", "CONFIG_REVIEW")
-check_reviews("migration/ClientTweaksPaths.java", r"\bstatic\s+Path\s+(legacy\w*)\s*\(", "STORAGE_REVIEW")
-
-def check_lang_files():
-    def load_lang(path):
-        entries = {}
-        for lineno, raw in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
-            if not raw or raw.startswith("#"):
-                continue
-            if "=" not in raw:
-                raise SystemExit(f"{path.name}:{lineno} invalid lang line")
-            k, v = raw.split("=", 1)
-            if not k or not v:
-                raise SystemExit(f"{path.name}:{lineno} empty key or value")
-            if k in entries:
-                raise SystemExit(f"{path.name}:{lineno} duplicate key: {k}")
-            entries[k] = v
-        return entries
-
-    en = load_lang(root / "assets/gtnhclienttweaks/lang/en_US.lang")
-    zh = load_lang(root / "assets/gtnhclienttweaks/lang/zh_CN.lang")
-    missing_zh = sorted(set(en) - set(zh))
-    missing_en = sorted(set(zh) - set(en))
-    if missing_zh or missing_en:
-        raise SystemExit(f"Lang key mismatch: missing zh={missing_zh}, missing en={missing_en}")
-    fmt_re = re.compile(r"%(?:\d+\$)?[-#+ 0,(]*(?:\d+)?(?:\.\d+)?[a-zA-Z%]")
-    for k in en:
-        if fmt_re.findall(en[k]) != fmt_re.findall(zh[k]):
-            raise SystemExit(f"Format specifier mismatch for lang key {k}")
-    str_re = re.compile(r'/\*.*?\*/|//[^\n]*|"((?:\\.|[^"\\])*)"', re.S)
-    class_literals = {
-        "gtnhclienttweaks.scale.ScalePatch",
-        "gtnhclienttweaks.station.StationPatch",
-        "gtnhclienttweaks.ui.SettingsFactory",
-        "gtnhclienttweaks.update.UpdateApplier",
-    }
-    for java in sorted((root / "src").rglob("*.java")):
-        text = java.read_text(encoding="utf-8")
-        for m in str_re.finditer(text):
-            lit = m.group(1)
-            if lit is None:
-                continue
-            if re.search(r"[\u4e00-\u9fff]", lit):
-                raise SystemExit(f"Hardcoded Chinese string in {java.relative_to(root)}: {lit}")
-            if re.fullmatch(r"(?:key\.)?gtnhclienttweaks\.[A-Za-z0-9_.]+[A-Za-z0-9_]", lit):
-                if lit not in class_literals and lit not in en:
-                    raise SystemExit(f"Missing lang key in {java.relative_to(root)}: {lit}")
-
-check_lang_files()
+checks.check_sources(root, mod_version, channel)
 packs.validate(json.loads(packs.OUTPUT.read_text(encoding="utf8")))
-subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "test", "-p", "test_release_notes.py"],
+subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "test", "-p", "test_*.py"],
                cwd=root, check=True)
 release_body = None
 try:
@@ -229,34 +164,7 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         config.write_text(f"fractionalGuiScale={str(bool(scale)).lower()}\n"
                           f"storageLayoutEnabled={str(bool(station)).lower()}\n")
         verify("VerifyPlugin", f"{scale}{station}")
-    # Generate the offline viewer from the same transformed selector tested above.
-    layouts, pool, ids = {}, [], {}
-    with (work / "layouts.csv").open() as rows:
-        for key, count, *values in csv.reader(rows):
-            size, scale, header = key.split("/")
-            runs = layouts.setdefault(size, {}).setdefault(scale, {}).setdefault(header, [])
-            entry = tuple(map(int, values))
-            if entry not in ids:
-                ids[entry] = len(pool)
-                pool.append(entry)
-            if runs and runs[-1][1] == ids[entry]:
-                runs[-1][0] = int(count)
-            else:
-                runs.append([int(count), ids[entry]])
-    with (work / "metrics.csv").open() as rows:
-        metrics = {key: list(map(int, values)) for key, *values in csv.reader(rows)}
-    if not metrics or any(layouts[size][scale][h][-1][0] != 1024
-                          for size in layouts for scale in layouts[size] for h in ("0", "10")):
-        raise ValueError("Incomplete preview data")
-    html = (root / "preview.html").read_text(encoding="utf-8").replace("@VERSION@", version)
-    for token, payload in (("@DATA@", layouts), ("@POOL@", pool), ("@METRICS@", metrics)):
-        html = html.replace(token, json.dumps(payload, separators=(",", ":")))
-    preview = out.with_name(out.stem + "-preview.html")
-    (work / preview.name).write_bytes(html.replace("\r\n", "\n").encode("utf-8"))
-    (work / preview.name).replace(preview)
-    pages.mkdir(parents=True, exist_ok=True)
-    (pages / "index.html").write_bytes(preview.read_bytes())
-    print(preview, len(metrics) * 2 * 1024, "layouts")
+    preview.generate(root, work, out, pages, version)
     jar.replace(out)
 
 jar_bytes = out.read_bytes()

@@ -5,7 +5,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 BLOCKED = re.compile(
     r"(?i)(?:^|/)(?:\.env(?:\..*)?|build\.local\.json|id_(?:rsa|ed25519)|"
     r"servers\.dat.*|options.*\.txt|launcher_accounts.*\.json|usercache\.json|"

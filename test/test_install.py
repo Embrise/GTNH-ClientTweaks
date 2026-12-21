@@ -2,7 +2,7 @@
 import hashlib
 import io
 import json
-from contextlib import redirect_stdout
+from contextlib import redirect_stdout, redirect_stderr
 from pathlib import Path
 import tempfile
 import unittest
@@ -147,7 +147,8 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(res_noop["dest"].read_bytes(), payload)
 
     def test_updater_backups_do_not_block_install_and_are_preserved(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        # Windows sandbox TEMP paths can leave too little room for a rollback digest.
+        with tempfile.TemporaryDirectory(dir=Path(__file__).resolve().parent) as tmp:
             base = Path(tmp)
             old = "GTNH-ClientTweaks-old.jar"
             backup_data = b"verified prior version"
@@ -275,7 +276,9 @@ class InstallTests(unittest.TestCase):
                 self.assertIn("GTNH290", out)
                 self.assertIn("stopped", out)
 
-                rc_blocked = install.main(["290", "293"])
+                with redirect_stderr(io.StringIO()) as errors:
+                    rc_blocked = install.main(["290", "293"])
+                self.assertIn("running", errors.getvalue())
                 self.assertEqual(rc_blocked, 1)
                 self.assertTrue((mods290 / "GTNH-ClientTweaks-2.9-0.3.0-dev13.jar").is_file())
                 self.assertFalse((mods290 / "GTNH-ClientTweaks-2.9-0.3.0-dev14.jar").exists())

@@ -1,3 +1,4 @@
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -6,6 +7,13 @@ from tools import packs
 
 
 class PackTests(unittest.TestCase):
+    def test_checked_in_catalog(self):
+        data = json.loads(packs.OUTPUT.read_text(encoding="utf8"))
+        packs.validate(data)
+        data["versions"].pop()
+        with self.assertRaises(ValueError):
+            packs.validate(data)
+
     def test_partial_input(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / f"GT_New_Horizons_{packs.versions()[0]}_Java_17-26.zip").touch()

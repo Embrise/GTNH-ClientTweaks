@@ -2,7 +2,7 @@ import unittest
 
 from pathlib import Path
 import tempfile
-from release_notes import release_history, release_notes
+from tools.release_notes import release_history, release_notes
 
 
 class ReleaseNotesTest(unittest.TestCase):
