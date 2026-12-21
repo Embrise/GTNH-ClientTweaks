@@ -1,6 +1,7 @@
 package gtnhclienttweaks.migration.transfer;
 
 import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.migration.settings.SettingsSnapshot;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.settings.PersonalSettings;
@@ -39,8 +40,18 @@ final class ExtraFiles {
         return names;
     }
 
-    static void scanPackOrder(DataSource src, List<MigrationItem> items, Path targetGameDir) {
-        List<String> active = PersonalSettings.readResourcePacks(src);
+    static void verifyPackOrder(List<MigrationItem> items, Path game) throws IOException {
+        for (MigrationItem order : items) if (order.selected && order.category == Category.PACK_ORDER) {
+            Set<String> available = listPackNames(game);
+            for (String name : order.activePacks) {
+                if (order.targetExistingPacks.contains(name) != available.contains(name))
+                    throw new IOException(L10n.tr("gtnhclienttweaks.migration.err.stale"));
+            }
+        }
+    }
+
+    static void scanPackOrder(DataSource src, List<MigrationItem> items, Path targetGameDir, SettingsSnapshot snapshot) {
+        List<String> active = PersonalSettings.readResourcePacks(src, snapshot);
         if (active.isEmpty()) return;
         Map<String, Integer> priority = new HashMap<>();
         for (int i = 0; i < active.size(); i++) {
@@ -56,7 +67,7 @@ final class ExtraFiles {
         order.files.add(PersonalSettings.OPTIONS);
         order.activePacks.addAll(active);
         order.targetExistingPacks.addAll(listPackNames(targetGameDir));
-        order.targetActivePacks.addAll(PersonalSettings.readResourcePacks(targetGameDir));
+        order.targetActivePacks.addAll(PersonalSettings.readResourcePacks(targetGameDir, snapshot));
         items.add(order);
     }
 

@@ -10,7 +10,6 @@ import gtnhclienttweaks.migration.model.ScanCoverage.Status;
 import gtnhclienttweaks.migration.source.DataSource;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.regex.Matcher;
@@ -44,22 +43,22 @@ public final class PersonalSettings {
             || MAP_FILES.contains(path) || ModPreferences.supports(path);
     }
 
-    public static void scan(DataSource src, List<MigrationItem> items, ScanCoverage coverage) {
-        add(src, items, coverage, Category.GAME, "gtnhclienttweaks.migration.personal.gameDesc", ModPreferences.GAME);
-        add(src, items, coverage, Category.KEYS, "gtnhclienttweaks.migration.personal.keysDesc", ModPreferences.KEYS);
-        add(src, items, coverage, Category.TWEAKS, "gtnhclienttweaks.migration.personal.tweaksDesc", Collections.singletonList(TWEAKS));
-        add(src, items, coverage, Category.NEI_PREFS, "gtnhclienttweaks.migration.personal.neiDesc", Collections.singletonList(NEI));
-        add(src, items, coverage, Category.MAP_PREFS, "gtnhclienttweaks.migration.personal.mapDesc", MAP_FILES);
+    public static void scan(DataSource src, List<MigrationItem> items, ScanCoverage coverage, SettingsSnapshot snapshot) {
+        add(src, items, coverage, snapshot, Category.GAME, "gtnhclienttweaks.migration.personal.gameDesc", ModPreferences.GAME);
+        add(src, items, coverage, snapshot, Category.KEYS, "gtnhclienttweaks.migration.personal.keysDesc", ModPreferences.KEYS);
+        add(src, items, coverage, snapshot, Category.TWEAKS, "gtnhclienttweaks.migration.personal.tweaksDesc", Collections.singletonList(TWEAKS));
+        add(src, items, coverage, snapshot, Category.NEI_PREFS, "gtnhclienttweaks.migration.personal.neiDesc", Collections.singletonList(NEI));
+        add(src, items, coverage, snapshot, Category.MAP_PREFS, "gtnhclienttweaks.migration.personal.mapDesc", MAP_FILES);
     }
 
-    private static void add(DataSource src, List<MigrationItem> items, ScanCoverage coverage, Category cat, String descKey, List<String> paths) {
+    private static void add(DataSource src, List<MigrationItem> items, ScanCoverage coverage, SettingsSnapshot snapshot, Category cat, String descKey, List<String> paths) {
         List<String> files = new ArrayList<>();
         int count = 0;
         for (String path : paths) {
             if (!src.exists(path)) continue;
             try {
                 if (coverage.status(cat) == Status.NONE) coverage.record(cat, Status.NO_KEYS);
-                byte[] data = src.readFile(path);
+                byte[] data = snapshot.source(src, path);
                 int n = sourceValues(path, data, EnumSet.of(cat), src.modpackVersion()).size();
                 if (n == 0 && invalidConfig(path, data)) coverage.fileError(cat, path, Status.PARSE);
                 if (n > 0) {
@@ -91,16 +90,15 @@ public final class PersonalSettings {
         }
     }
 
-    public static String preview(DataSource src, MigrationItem item, Path game) {
+    public static String preview(DataSource src, MigrationItem item, Path game, SettingsSnapshot snapshot) {
         item.filePreviews.clear();
         int changed = 0, same = 0, skipped = 0;
         Set<Category> chosen = EnumSet.of(item.category);
         for (String path : item.files) {
             try {
-                Map<String,String> from = sourceValues(path, src.readFile(path), chosen, src.modpackVersion());
-                Path file = game.resolve(path);
-                boolean absent = !Files.exists(file) || Files.size(file) == 0;
-                byte[] target = absent ? null : Files.readAllBytes(file);
+                Map<String,String> from = sourceValues(path, snapshot.source(src, path), chosen, src.modpackVersion());
+                byte[] target = snapshot.target(game, path);
+                boolean absent = target == null || target.length == 0;
                 if (protectedConfig(path, target)) return L10n.tr("gtnhclienttweaks.migration.personal.previewNewer");
                 Map<String,String> current = absent ? Collections.emptyMap() : read(path, target, chosen);
                 // Run the same native-file transformation as import, entirely in memory.
@@ -184,21 +182,19 @@ public final class PersonalSettings {
         return Collections.emptyList();
     }
 
-    public static List<String> readResourcePacks(DataSource src) {
+    public static List<String> readResourcePacks(DataSource src, SettingsSnapshot snapshot) {
         if (src == null || !src.exists(OPTIONS)) return Collections.emptyList();
         try {
-            return readResourcePacks(src.readFile(OPTIONS));
+            return readResourcePacks(snapshot.source(src, OPTIONS));
         } catch (IOException e) {
             return Collections.emptyList();
         }
     }
 
-    public static List<String> readResourcePacks(Path gameDir) {
+    public static List<String> readResourcePacks(Path gameDir, SettingsSnapshot snapshot) {
         if (gameDir == null) return Collections.emptyList();
-        Path file = gameDir.resolve(OPTIONS);
-        if (!Files.isRegularFile(file)) return Collections.emptyList();
         try {
-            return readResourcePacks(Files.readAllBytes(file));
+            return readResourcePacks(snapshot.target(gameDir, OPTIONS));
         } catch (IOException e) {
             return Collections.emptyList();
         }

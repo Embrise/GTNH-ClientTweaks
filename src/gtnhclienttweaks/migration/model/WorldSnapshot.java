@@ -24,6 +24,14 @@ public final class WorldSnapshot {
         this.parts = parts;
     }
 
+    // The file index is built once by WorldSave. Only companion choices change during review.
+    WorldSnapshot snapshot() {
+        WorldSnapshot copy = new WorldSnapshot(folder, label, id, played, session, stamps, parts);
+        copy.selected.clear();
+        copy.selected.addAll(selected);
+        return copy;
+    }
+
     public boolean sameSource(WorldSnapshot other) {
         return Arrays.equals(session, other.session) && stamps.equals(other.stamps)
             && id.equals(other.id) && label.equals(other.label) && played == other.played;

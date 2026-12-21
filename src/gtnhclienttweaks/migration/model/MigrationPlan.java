@@ -9,7 +9,7 @@ import java.util.Set;
 
 /** Review and execution share the same selected records. Only the selection page edits them. */
 public final class MigrationPlan {
-    public final List<MigrationItem> selected;
+    private final List<MigrationItem> selected;
     public final int worlds, changes, skipped;
     public final boolean shareMods;
 
@@ -18,7 +18,7 @@ public final class MigrationPlan {
         int saves = 0, changed = 0, ignored = 0;
         for (MigrationItem item : items) {
             if (!item.selected) continue;
-            chosen.add(item);
+            chosen.add(item.snapshot());
             if (item.category == Category.WORLD) saves++;
             for (MigrationItem.FilePreview preview : item.filePreviews.values()) {
                 changed += item.category == Category.CUSTOM_CFG ? item.selectedRuleCount() : preview.changes.size();
@@ -30,6 +30,13 @@ public final class MigrationPlan {
         worlds = saves;
         changes = changed;
         skipped = ignored;
+    }
+
+    /** Review and execution each receive their own view of the confirmed choices. */
+    public List<MigrationItem> selection() {
+        List<MigrationItem> result = new ArrayList<>(selected.size());
+        for (MigrationItem item : selected) result.add(item.snapshot());
+        return result;
     }
 
     public static Set<Category> categories(List<MigrationItem> items) {

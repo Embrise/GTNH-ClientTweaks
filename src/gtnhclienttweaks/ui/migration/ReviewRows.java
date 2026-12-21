@@ -25,12 +25,13 @@ final class ReviewRows {
     }
 
     void render(List<MigrationItem> items, MigrationPlan plan, boolean exporting) {
+        List<MigrationItem> selection = plan.selection();
         if (!exporting && (plan.changes > 0 || plan.skipped > 0)) {
             info(L10n.tr("gtnhclienttweaks.migration.plan.title"),
                 L10n.tr("gtnhclienttweaks.migration.plan.summary", plan.changes, plan.skipped, plan.worlds));
         }
-        for (MigrationItem item : plan.selected) if (item.risk() == null && item.category.preference()) {
-            pathRows(name(item), exporting ? item.detailSummary : policy(item, items));
+        for (MigrationItem item : selection) if (item.risk() == null && item.category.preference()) {
+            pathRows(name(item), exporting ? item.detailSummary : policy(item, selection));
         }
         for (Category cat : Category.ONLINE) {
             List<MigrationItem> records = records(items, cat);
@@ -40,7 +41,7 @@ final class ReviewRows {
             info(L10n.tr("gtnhclienttweaks.migration.review.groupCount", cat.tag(), number, records.size()),
                 number == 0 ? L10n.tr("gtnhclienttweaks.migration.review.skipped") : onlinePolicy(cat, exporting));
         }
-        for (MigrationItem it : records(plan.selected, Category.WORLD)) {
+        for (MigrationItem it : records(selection, Category.WORLD)) {
             String summary = size(it.bytes);
             List<String> comps = new ArrayList<>();
             for (MigrationItem.Companion part : MigrationItem.Companion.values()) {
@@ -52,7 +53,7 @@ final class ReviewRows {
         if (!exporting && plan.worlds > 0)
             pathRows(L10n.tr("gtnhclienttweaks.migration.world.copyTitle"),
                 L10n.tr("gtnhclienttweaks.migration.world.copyHint"));
-        List<MigrationItem> selectedCustomCfg = records(plan.selected, Category.CUSTOM_CFG);
+        List<MigrationItem> selectedCustomCfg = records(selection, Category.CUSTOM_CFG);
         selectedCustomCfg.removeIf(item -> item.risk() != null);
         if (!exporting && !selectedCustomCfg.isEmpty()) {
             info(L10n.tr("gtnhclienttweaks.migration.customCfg.reviewTitle"),
@@ -64,9 +65,9 @@ final class ReviewRows {
                 if (item.includesRule(key)) pathRows(PreferenceNames.resolve(key), values);
             });
         }
-        for (MigrationItem item : plan.selected) if (item.risk() == null
+        for (MigrationItem item : selection) if (item.risk() == null
                 && item.category == Category.PACK_ORDER) {
-            pathRows(name(item), exporting ? item.detailSummary : policy(item, items));
+            pathRows(name(item), exporting ? item.detailSummary : policy(item, selection));
         }
         for (Category cat : Category.values()) if (cat.extra()) {
             List<MigrationItem> group = records(items, cat);
@@ -77,7 +78,7 @@ final class ReviewRows {
                     ? "gtnhclienttweaks.migration.review.extraExport"
                     : "gtnhclienttweaks.migration.review.extraImport"));
         }
-        for (MigrationItem item : plan.selected) if (item.risk() != null) {
+        for (MigrationItem item : selection) if (item.risk() != null) {
             pathRows(L10n.tr("gtnhclienttweaks.migration.review.riskItem", name(item)), item.risk());
         }
     }

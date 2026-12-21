@@ -1,6 +1,7 @@
 package gtnhclienttweaks.migration.transfer;
 
 import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.migration.settings.SettingsSnapshot;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.discovery.InstanceDiscovery;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
@@ -60,7 +61,7 @@ public final class MigrationEngine {
 
     public static List<MigrationItem> scanSource(DataSource src, Path targetGameDir, String currentPlayerUuid,
             MigrationItem.ProgressListener progress, ScanCoverage coverage) {
-        return SourceScanner.scan(src, targetGameDir, currentPlayerUuid, progress, coverage);
+        return SourceScanner.scan(src, targetGameDir, currentPlayerUuid, progress, coverage, new SettingsSnapshot());
     }
 
     public static String previewPackOrder(MigrationItem order, List<MigrationItem> items) {
@@ -91,6 +92,11 @@ public final class MigrationEngine {
         String currentPlayerUuid,
         MigrationItem.ProgressListener progress
     ) throws IOException {
+        return executeImport(src, items, targetGameDir, currentPlayerUuid, progress, new SettingsSnapshot());
+    }
+
+    static MigrationReport executeImport(DataSource src, List<MigrationItem> items, Path targetGameDir,
+            String currentPlayerUuid, MigrationItem.ProgressListener progress, SettingsSnapshot snapshot) throws IOException {
         Path targetRoot = targetGameDir.toAbsolutePath().normalize();
         if (src instanceof DataSource.ZipDataSource) {
             MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.ds.checking"));
@@ -101,7 +107,7 @@ public final class MigrationEngine {
         String backupSource = SourceInfo.formatPackOrigin(src.modpackVersion(), src.sourceInstance());
         if (backupSource.isEmpty()) backupSource = src.displayName();
         try (BackupTransaction backup = new BackupTransaction(targetRoot, "import", backupSource)) {
-            return new ImportSession(src, items, targetRoot, progress, backup).run(MigrationPlan.categories(items));
+            return new ImportSession(src, items, targetRoot, progress, backup, snapshot).run(MigrationPlan.categories(items));
         }
     }
 
@@ -143,7 +149,7 @@ public final class MigrationEngine {
             Path outputZip, String instanceLabel, String modpackVersion, String note, boolean overwrite,
             MigrationItem.ProgressListener progress, boolean includeMods) throws IOException {
         return ArchiveWriter.write(sourceGameDir, items, outputZip, instanceLabel, modpackVersion,
-            note, overwrite, progress, includeMods);
+            note, overwrite, progress, includeMods, new SettingsSnapshot());
     }
 
 }

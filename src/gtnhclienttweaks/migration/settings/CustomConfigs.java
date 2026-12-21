@@ -9,7 +9,6 @@ import gtnhclienttweaks.migration.pack.PackCatalog;
 import gtnhclienttweaks.migration.source.DataSource;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -125,7 +124,7 @@ public final class CustomConfigs {
         return path.startsWith("config/") ? path.substring("config/".length()) : path;
     }
 
-    public static void scan(DataSource src, List<MigrationItem> items, ScanCoverage coverage) {
+    public static void scan(DataSource src, List<MigrationItem> items, ScanCoverage coverage, SettingsSnapshot snapshot) {
         String ver = src.modpackVersion();
         MigrationItem.Category cat = MigrationItem.Category.CUSTOM_CFG;
         if (!PackCatalog.hasVersion(ver)) {
@@ -137,7 +136,7 @@ public final class CustomConfigs {
             if (!src.exists(path)) continue;
             byte[] data;
             try {
-                data = src.readFile(path);
+                data = snapshot.source(src, path);
             } catch (IOException e) {
                 coverage.problem(path, Status.READ);
                 continue;
@@ -162,12 +161,12 @@ public final class CustomConfigs {
         }
     }
 
-    public static String preview(DataSource src, MigrationItem item, Path game, String targetVersion, boolean exporting) {
+    public static String preview(DataSource src, MigrationItem item, Path game, String targetVersion, boolean exporting, SettingsSnapshot snapshot) {
         item.filePreviews.clear();
         if (item.files.isEmpty()) return item.detailSummary;
         String path = item.files.get(0);
         try {
-            Map<String, String> modified = sourceModified(path, src.readFile(path), src.modpackVersion());
+            Map<String, String> modified = sourceModified(path, snapshot.source(src, path), src.modpackVersion());
             MigrationItem.FilePreview preview = new MigrationItem.FilePreview();
             if (exporting) {
                 for (Map.Entry<String, String> e : modified.entrySet()) {
@@ -178,9 +177,8 @@ public final class CustomConfigs {
                 item.filePreviews.put(path, preview);
                 return item.detailSummary;
             }
-            Path file = game.resolve(path);
-            boolean absent = !Files.exists(file) || Files.size(file) == 0;
-            byte[] target = absent ? null : Files.readAllBytes(file);
+            byte[] target = snapshot.target(game, path);
+            boolean absent = target == null || target.length == 0;
             Map<String, String> current = absent ? Collections.<String, String>emptyMap() : readScalars(target);
             byte[] merged = apply(path, target, new LinkedHashMap<>(modified), new ArrayList<String>());
             Map<String, String> planned = merged == null ? Collections.<String, String>emptyMap() : readScalars(merged);

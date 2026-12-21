@@ -18,7 +18,7 @@ public final class MigrationReport {
     public final int addedServers;
     public final Path backupDir;
     public final Path outputZip;
-    public final List<String> warnings;
+    public final List<String> warnings, importedWorlds;
 
     public MigrationReport(
         int itemsProcessed,
@@ -32,7 +32,7 @@ public final class MigrationReport {
         int addedServers,
         Path backupDir,
         Path outputZip,
-        List<String> warnings
+        List<String> warnings, List<String> importedWorlds
     ) {
         this.itemsProcessed = itemsProcessed;
         this.filesWritten = filesWritten;
@@ -48,6 +48,7 @@ public final class MigrationReport {
         this.backupDir = backupDir;
         this.outputZip = outputZip;
         this.warnings = warnings;
+        this.importedWorlds = java.util.Collections.unmodifiableList(new ArrayList<>(importedWorlds));
     }
 
     public String toSummaryText() {

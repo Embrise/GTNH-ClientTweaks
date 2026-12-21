@@ -2,6 +2,7 @@ package gtnhclienttweaks.migration.transfer;
 
 import gtnhclienttweaks.BuildVersion;
 import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.migration.settings.SettingsSnapshot;
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.common.Sha256;
 import gtnhclienttweaks.migration.ClientTweaksPaths;
@@ -39,7 +40,7 @@ final class ArchiveWriter {
 
     static MigrationReport write(Path sourceGameDir, List<MigrationItem> items,
             Path outputZip, String instanceLabel, String modpackVersion, String note, boolean overwrite,
-            MigrationItem.ProgressListener progress, boolean includeMods) throws IOException {
+            MigrationItem.ProgressListener progress, boolean includeMods, SettingsSnapshot snapshot) throws IOException {
         Path srcRoot = sourceGameDir.toAbsolutePath().normalize();
         Path zipTarget = outputZip.toAbsolutePath().normalize();
         if (zipTarget.startsWith(srcRoot.resolve("saves"))) throw DataSource.ZipDataSource.invalid();
@@ -55,7 +56,7 @@ final class ArchiveWriter {
             Path parent = managed ? work.dir : zipTarget.getParent();
             Path tmpZip = Files.createTempFile(parent, "gtnh-mig-", ".tmp");
             try {
-                return pack(srcRoot, items, zipTarget, instanceLabel, resolvedPackVersion, cleanedNote, overwrite, progress, tmpZip, includeMods);
+                return pack(srcRoot, items, zipTarget, instanceLabel, resolvedPackVersion, cleanedNote, overwrite, progress, tmpZip, includeMods, snapshot);
             } finally {
                 Files.deleteIfExists(tmpZip);
             }
@@ -64,7 +65,7 @@ final class ArchiveWriter {
 
     private static MigrationReport pack(Path srcRoot, List<MigrationItem> items, Path zipTarget,
             String instanceLabel, String modpackVersion, String note, boolean overwrite,
-            MigrationItem.ProgressListener progress, Path tmpZip, boolean includeMods) throws IOException {
+            MigrationItem.ProgressListener progress, Path tmpZip, boolean includeMods, SettingsSnapshot snapshot) throws IOException {
         Set<MigrationItem.Category> chosen = MigrationPlan.categories(items);
         Set<String> personal = new HashSet<>();
         Map<String, MigrationItem> customCfg = new LinkedHashMap<>();
@@ -123,11 +124,11 @@ final class ArchiveWriter {
                     if (modified > 0) entry.setLastModifiedTime(java.nio.file.attribute.FileTime.fromMillis(modified));
                     zos.putNextEntry(entry);
                     if (rel.equals("servers.dat")) {
-                        payload.write(ConflictPolicy.servers(src, items));
+                        payload.write(ConflictPolicy.servers(snapshot.source(src, rel), items));
                     } else if (personal.contains(rel)) {
-                        payload.write(PersonalSettings.filter(rel, src.readFile(rel), chosen, modpackVersion));
+                        payload.write(PersonalSettings.filter(rel, snapshot.source(src, rel), chosen, modpackVersion));
                     } else if (customCfg.containsKey(rel)) {
-                        payload.write(CustomConfigs.filter(customCfg.get(rel), src.readFile(rel), modpackVersion));
+                        payload.write(CustomConfigs.filter(customCfg.get(rel), snapshot.source(src, rel), modpackVersion));
                     } else {
                         src.transfer(rel, payload, buffer, progress);
                     }
@@ -146,11 +147,12 @@ final class ArchiveWriter {
                 validated.verifyContents(progress);
             }
             for (MigrationItem item : items) if (item.selected && item.world() != null) WorldSave.verify(src, item.world());
+            for (String rel : relFiles) if (snapshot.contains(rel)) snapshot.verify(src, srcRoot, rel, false);
             if (overwrite) Files.move(tmpZip, zipTarget, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             else Files.move(tmpZip, zipTarget);
             return new MigrationReport(
                 itemsProcessed, count, 0, 0, 0, 0, 0, 0, 0, 0, 0,
-                null, zipTarget, Collections.<String>emptyList()
+                null, zipTarget, Collections.emptyList(), Collections.emptyList()
             );
         }
     }

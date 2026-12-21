@@ -173,6 +173,14 @@ public final class BackupTransaction implements AutoCloseable {
         return work.resolve("next").resolve(relative(file));
     }
 
+    void writeMerged(Path file, byte[] input, byte[] output) throws IOException {
+        write(file, output);
+        String expected = input == null ? ABSENT : Base64.getEncoder().encodeToString(
+            gtnhclienttweaks.common.Sha256.sha256Digest().digest(input));
+        if (!changes.get(relative(file)).before.equals(expected))
+            throw new IOException(L10n.tr("gtnhclienttweaks.migration.err.stale"));
+    }
+
     void write(Path file, byte[] bytes) throws IOException {
         write(file, new ByteArrayInputStream(bytes));
     }

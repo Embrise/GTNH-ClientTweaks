@@ -1,6 +1,7 @@
 package gtnhclienttweaks.migration.transfer;
 
 import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.migration.settings.SettingsSnapshot;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.merge.*;
 import gtnhclienttweaks.migration.merge.JourneyMap;
@@ -28,10 +29,12 @@ import java.util.Set;
 /** One import transaction. All handlers stage into the same backup before commit. */
 final class ImportSession {
     private final DataSource src;
+    private final SettingsSnapshot snapshot;
     private final List<MigrationItem> items;
     private final Path targetRoot;
     private final MigrationItem.ProgressListener progress;
     private final BackupTransaction backup;
+    private final List<String> importedWorlds = new ArrayList<>();
     private final List<String> warnings = new ArrayList<>();
     private final Set<String> processed = new HashSet<>();
     private WorldTargets targets;
@@ -40,7 +43,8 @@ final class ImportSession {
     private int addedNodes, addedNeiLines, addedServers;
 
     ImportSession(DataSource src, List<MigrationItem> items, Path targetRoot,
-                    MigrationItem.ProgressListener progress, BackupTransaction backup) {
+                    MigrationItem.ProgressListener progress, BackupTransaction backup, SettingsSnapshot snapshot) {
+        this.snapshot = snapshot;
         this.src = src;
         this.items = items;
         this.targetRoot = targetRoot;
@@ -84,11 +88,13 @@ final class ImportSession {
             extraFiles += ExtraFiles.copy(entry.getKey(), entry.getValue(), src, targetRoot, backup, warnings, progress);
         }
         for (MigrationItem item : items) if (item.selected && item.world() != null) WorldSave.verify(src, item.world());
+        for (String path : processed) snapshot.verify(src, targetRoot, path, true);
+        if (snapshot.reviewed()) ExtraFiles.verifyPackOrder(items, targetRoot);
         backup.commit(progress);
         return new MigrationReport(
             itemsProcessed, filesWritten + extraFiles, settingsFiles, extraFiles, addedVeins, addedFluids,
             addedWaypoints, mergedTiles, addedNodes, addedNeiLines, addedServers,
-            backup.dir, null, warnings
+            backup.dir, null, warnings, importedWorlds
         );
     }
 
@@ -98,10 +104,10 @@ final class ImportSession {
         for (String path : item.files) {
             if (!processed.add(path)) continue;
             Path file = targetRoot.resolve(path);
-            byte[] before = Files.isRegularFile(file) ? Files.readAllBytes(file) : null;
-            byte[] after = PersonalSettings.merge(path, src.readFile(path), before, chosen, availablePacks, warnings, src.modpackVersion());
+            byte[] before = snapshot.target(targetRoot, path);
+            byte[] after = PersonalSettings.merge(path, snapshot.source(src, path), before, chosen, availablePacks, warnings, src.modpackVersion());
             if (after != null && !java.util.Arrays.equals(before, after)) {
-                backup.write(file, after);
+                backup.writeMerged(file, before, after);
                 settingsFiles++;
                 filesWritten++;
             }
@@ -113,10 +119,10 @@ final class ImportSession {
         for (String path : item.files) {
             if (!processed.add(path)) continue;
             Path file = targetRoot.resolve(path);
-            byte[] before = Files.isRegularFile(file) ? Files.readAllBytes(file) : null;
-            byte[] after = CustomConfigs.merge(item, src.readFile(path), before, warnings, src.modpackVersion());
+            byte[] before = snapshot.target(targetRoot, path);
+            byte[] after = CustomConfigs.merge(item, snapshot.source(src, path), before, warnings, src.modpackVersion());
             if (after != null && !java.util.Arrays.equals(before, after)) {
-                backup.write(file, after);
+                backup.writeMerged(file, before, after);
                 settingsFiles++;
                 filesWritten++;
             }
@@ -127,7 +133,7 @@ final class ImportSession {
         if (targets == null) targets = new WorldTargets(targetRoot);
         WorldTargets.Copy copy = targets.new Copy(item.world());
         filesWritten += copy.stage(src, backup, progress);
-        item.importedWorld = L10n.tr("gtnhclienttweaks.migration.world.added", copy.label, "saves/" + copy.folder);
+        importedWorlds.add(L10n.tr("gtnhclienttweaks.migration.world.added", copy.label, "saves/" + copy.folder));
     }
 
     private void prospecting(MigrationItem item) throws IOException {
@@ -233,10 +239,10 @@ final class ImportSession {
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeServers"));
         if (!processed.add("servers.dat")) return;
         Path dst = targetRoot.resolve("servers.dat");
-        byte[] dstBytes = Files.isRegularFile(dst) ? Files.readAllBytes(dst) : null;
-        MergeResult res = ServerList.mergeServersDat(ConflictPolicy.servers(src, items), dstBytes);
+        byte[] dstBytes = snapshot.target(targetRoot, "servers.dat");
+        MergeResult res = ServerList.mergeServersDat(ConflictPolicy.servers(snapshot.source(src, "servers.dat"), items), dstBytes);
         if (res.changed) {
-            backup.write(dst, res.data);
+            backup.writeMerged(dst, dstBytes, res.data);
             filesWritten++;
         }
         addedServers += res.addedCount;

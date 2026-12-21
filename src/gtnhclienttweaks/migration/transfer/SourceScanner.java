@@ -1,6 +1,7 @@
 package gtnhclienttweaks.migration.transfer;
 
 import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.migration.settings.SettingsSnapshot;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.merge.*;
 import gtnhclienttweaks.migration.merge.JourneyMap;
@@ -25,7 +26,7 @@ final class SourceScanner {
     private SourceScanner() {}
 
     static List<MigrationItem> scan(DataSource src, Path targetGameDir, String currentPlayerUuid,
-            MigrationItem.ProgressListener progress, ScanCoverage coverage) {
+            MigrationItem.ProgressListener progress, ScanCoverage coverage, SettingsSnapshot snapshot) {
         List<MigrationItem> items = new ArrayList<>();
         MigrationProgress.checkCancelled();
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanWorlds"));
@@ -88,13 +89,13 @@ final class SourceScanner {
             item.files.add(file);
             items.add(item);
         }
-        ConflictPolicy.addServers(src, items);
-        PersonalSettings.scan(src, items, coverage);
-        CustomConfigs.scan(src, items, coverage);
+        ConflictPolicy.addServers(src, items, snapshot);
+        PersonalSettings.scan(src, items, coverage, snapshot);
+        CustomConfigs.scan(src, items, coverage, snapshot);
         MigrationProgress.checkCancelled();
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanExtras"));
         ExtraFiles.scan(src, items);
-        ExtraFiles.scanPackOrder(src, items, targetGameDir);
+        ExtraFiles.scanPackOrder(src, items, targetGameDir, snapshot);
         boolean hasCustomCfg = items.stream().anyMatch(item -> item.category == MigrationItem.Category.CUSTOM_CFG);
         boolean exporting = src.isSameRoot(targetGameDir);
         String targetVersion = !hasCustomCfg ? ""
@@ -104,9 +105,9 @@ final class SourceScanner {
         for (MigrationItem item : items) {
             MigrationProgress.checkCancelled();
             if (item.category == MigrationItem.Category.TC_NODES) item.files.add(item.sourceRelDir + "/nodes.json");
-            if (item.category.personal()) item.importSummary = PersonalSettings.preview(src, item, targetGameDir);
+            if (item.category.personal()) item.importSummary = PersonalSettings.preview(src, item, targetGameDir, snapshot);
             if (item.category == MigrationItem.Category.CUSTOM_CFG) {
-                item.importSummary = CustomConfigs.preview(src, item, targetGameDir, targetVersion, exporting);
+                item.importSummary = CustomConfigs.preview(src, item, targetGameDir, targetVersion, exporting, snapshot);
             }
             for (String path : item.files) {
                 MigrationProgress.checkCancelled();

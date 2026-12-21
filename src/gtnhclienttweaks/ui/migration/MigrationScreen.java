@@ -634,13 +634,13 @@ public final class MigrationScreen extends SingleClickScreen {
                 notes = new ArrayList<>();
                 if (exporting()) {
                     resultDir = targetZip.getParent();
-                    exportForm.recordDone(targetZip, packVer, instance, noteText, items);
+                    exportForm.recordDone(targetZip, packVer, instance, noteText, execution.selection());
                     importHadWarnings = false;
                 } else {
                     resultDir = report.backupDir;
                     importHadWarnings = !report.warnings.isEmpty();
                     notes.add(report.toSummaryText());
-                    for (MigrationItem it : items) if (it.selected && it.importedWorld != null) notes.add(it.importedWorld);
+                    notes.addAll(report.importedWorlds);
                     notes.addAll(report.warnings);
                 }
                 go(Page.DONE);

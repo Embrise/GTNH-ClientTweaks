@@ -1,7 +1,7 @@
 package gtnhclienttweaks.migration.transfer;
 
 import gtnhclienttweaks.L10n;
-import gtnhclienttweaks.common.Sha256;
+import gtnhclienttweaks.migration.settings.SettingsSnapshot;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationPlan;
@@ -26,27 +26,25 @@ public final class MigrationPreview {
     public final ModCheck mods;
     public final ScanCoverage coverage;
 
+    private final SettingsSnapshot snapshot;
     private final Map<String,String> stamps = new HashMap<>();
 
-    // WorldSave verifies its own trees and session locks. Hash settings even on coarse timestamp filesystems.
-    private void checkFiles(DataSource src, Path game, boolean verify) throws IOException {
+    // WorldSave verifies its own trees and session locks. Compare actual setting bytes even on coarse timestamp filesystems.
+    private void checkFiles(DataSource src, Path game, List<MigrationItem> records, boolean verify) throws IOException {
         java.util.Set<String> seen = new java.util.HashSet<>();
-        for (MigrationItem item : items) {
+        for (MigrationItem item : records) {
             if ((verify && !item.selected) || item.category == MigrationItem.Category.WORLD) continue;
             boolean settings = item.category.personal() || item.category == MigrationItem.Category.CUSTOM_CFG
                 || item.category == MigrationItem.Category.PACK_ORDER || item.category == MigrationItem.Category.SERVERS_DAT;
             for (String path : item.files) {
                 if (!seen.add(path)) continue;
                 MigrationProgress.checkCancelled();
-                String stamp;
                 if (settings) {
-                    if (verify && !src.exists(path)) throw stale();
-                    stamp = Sha256.toHex(Sha256.sha256Digest().digest(src.readFile(path)));
-                    Path target = game.resolve(path);
-                    if (mods != null && Files.isRegularFile(target)) stamp += Sha256.computeSha256(target);
-                } else {
-                    stamp = src.exists(path) + ":" + src.size(path) + ":" + src.lastModified(path);
+                    if (verify) snapshot.verify(src, game, path, mods != null);
+                    else if (mods != null) snapshot.target(game, path);
+                    continue;
                 }
+                String stamp = src.exists(path) + ":" + src.size(path) + ":" + src.lastModified(path);
                 if (!verify) stamps.put(path, stamp);
                 else if (!stamp.equals(stamps.get(path))) throw stale();
             }
@@ -58,31 +56,40 @@ public final class MigrationPreview {
     }
 
     public void verify(DataSource src, Path game, String version, MigrationItem.ProgressListener listener) throws IOException {
+        verify(src, game, version, listener, items);
+    }
+
+    private void verify(DataSource src, Path game, String version, MigrationItem.ProgressListener listener,
+                        List<MigrationItem> records) throws IOException {
         if (!source.modpackVersion.equals(src.modpackVersion())) throw stale();
-        if (mods != null && items.stream().anyMatch(i -> i.selected && i.category == MigrationItem.Category.WORLD)
+        if (mods != null && records.stream().anyMatch(i -> i.selected && i.category == MigrationItem.Category.WORLD)
                 && !mods.sameInventory(ModCheck.compare(src, source.path, game, version, listener))) throw stale();
-        checkFiles(src, game, true);
+        checkFiles(src, game, records, true);
+        if (mods != null) ExtraFiles.verifyPackOrder(records, game);
     }
 
     public MigrationReport importInto(Path game, String uuid, String version, MigrationPlan plan,
                                MigrationItem.ProgressListener listener) throws IOException {
+        List<MigrationItem> records = plan.selection();
         try (DataSource src = DataSource.openResolved(source.path)) {
-            verify(src, game, version, listener);
-            return MigrationEngine.executeImport(src, plan.selected, game, uuid, listener);
+            verify(src, game, version, listener, records);
+            return MigrationEngine.executeImport(src, records, game, uuid, listener, snapshot);
         }
     }
 
     public MigrationReport exportTo(Path game, Path zip, boolean overwrite, String instance, String version,
                              String note, MigrationPlan plan, MigrationItem.ProgressListener listener) throws IOException {
+        List<MigrationItem> records = plan.selection();
         try (DataSource src = DataSource.openResolved(game)) {
-            verify(src, game, version, listener);
+            verify(src, game, version, listener, records);
         }
-        return MigrationEngine.executeExport(game, plan.selected, zip, instance, version, note,
-            overwrite, listener, plan.shareMods);
+        return ArchiveWriter.write(game, records, zip, instance, version, note,
+            overwrite, listener, plan.shareMods, snapshot);
     }
 
     private MigrationPreview(DiscoveredSource source, List<MigrationItem> items, ModCheck mods,
-                             ScanCoverage coverage) {
+                             ScanCoverage coverage, SettingsSnapshot snapshot) {
+        this.snapshot = snapshot;
         this.coverage = coverage;
         this.source = source;
         this.items = items;
@@ -102,16 +109,18 @@ public final class MigrationPreview {
                 src.subtitle(), src.sourceInstance(), src.modpackVersion(), src.exportedAt(), src.sourceNote(),
                 src.sourceModVersion(), task == Mode.ZIP ? Files.size(actual) : 0L, 0L);
             ScanCoverage coverage = new ScanCoverage();
-            List<MigrationItem> list = MigrationEngine.scanSource(src, game, uuid, listener, coverage);
+            SettingsSnapshot snapshot = new SettingsSnapshot();
+            List<MigrationItem> list = SourceScanner.scan(src, game, uuid, listener, coverage, snapshot);
             // Keep read-only observations out of presets, totals and the execution plan.
             list.removeIf(item -> !coverage.selectable(item));
             ModCheck check = null;
             if (task != Mode.EXPORT) {
-                listener.onProgress(L10n.tr("gtnhclienttweaks.mods.scanning"));
+                MigrationProgress.report(listener, L10n.tr("gtnhclienttweaks.mods.scanning"));
                 check = ModCheck.compare(src, actual, game, targetVersion, listener);
             }
-            MigrationPreview result = new MigrationPreview(source, list, check, coverage);
-            result.checkFiles(src, game, false);
+            MigrationPreview result = new MigrationPreview(source, list, check, coverage, snapshot);
+            result.checkFiles(src, game, list, false);
+            snapshot.seal();
             return result;
         }
     }

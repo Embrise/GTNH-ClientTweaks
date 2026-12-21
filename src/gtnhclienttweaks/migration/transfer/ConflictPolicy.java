@@ -1,6 +1,7 @@
 package gtnhclienttweaks.migration.transfer;
 
 import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.migration.settings.SettingsSnapshot;
 import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.model.MigrationItem;
@@ -16,11 +17,11 @@ import java.util.*;
 final class ConflictPolicy {
     private ConflictPolicy() {}
 
-    static void addServers(DataSource src, List<MigrationItem> items) {
+    static void addServers(DataSource src, List<MigrationItem> items, SettingsSnapshot snapshot) {
         if (!src.exists("servers.dat")) return;
         try {
             int index = -1;
-            for (NbtIo.Tag tag : NbtIo.readAuto(src.readFile("servers.dat")).getList("servers").items) {
+            for (NbtIo.Tag tag : NbtIo.readAuto(snapshot.source(src, "servers.dat")).getList("servers").items) {
                 index++;
                 if (!(tag instanceof NbtIo.Compound)) continue;
                 NbtIo.Compound server = (NbtIo.Compound) tag;
@@ -33,8 +34,8 @@ final class ConflictPolicy {
         }
     }
 
-    static byte[] servers(DataSource src, List<MigrationItem> items) throws IOException {
-        NbtIo.Compound root = NbtIo.readAuto(src.readFile("servers.dat"));
+    static byte[] servers(byte[] data, List<MigrationItem> items) throws IOException {
+        NbtIo.Compound root = NbtIo.readAuto(data);
         NbtIo.ListTag servers = root.getList("servers");
         Set<Integer> selected = new HashSet<>();
         for (MigrationItem item : items) {
@@ -68,7 +69,7 @@ final class ConflictPolicy {
             if (!it.approved(risk(src, it, target, player)))
                 throw new IOException(L10n.tr("gtnhclienttweaks.migration.policy.needsConfirm", it.category.tag()));
         }
-        if (hasServers) servers(src, items);
+        if (hasServers) servers(src.readFile("servers.dat"), items);
     }
 
     private static String risk(DataSource src, MigrationItem it, Path target, String player) throws IOException {

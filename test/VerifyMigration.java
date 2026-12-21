@@ -14,6 +14,8 @@ import gtnhclienttweaks.migration.merge.ServerList;
 import gtnhclienttweaks.migration.merge.ThaumcraftNodes;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.model.MigrationPlan;
+import gtnhclienttweaks.migration.transfer.MigrationPreview;
 import gtnhclienttweaks.migration.model.MigrationReport;
 import gtnhclienttweaks.migration.pack.ModCheck;
 import gtnhclienttweaks.migration.source.DataSource;
@@ -46,6 +48,7 @@ public class VerifyMigration {
     public static void main(String[] args) throws Exception {
         if ("1".equals(System.getenv("CLIENTTWEAKS_LARGE_WORLD_TEST"))) testLargeWorld();
         testExtraMods();
+        testPreviewConsistency();
         testPreferencePolicy();
         testModPreferences();
         testCustomConfigs();
@@ -89,6 +92,73 @@ public class VerifyMigration {
         testResourcePackOrder();
         testPackMetadataAndCustomName();
         System.out.println("VerifyMigration: all tests passed");
+    }
+
+    private static MigrationItem.ProgressListener changeOn(Path root, String phase, String value) {
+        return message -> {
+            if (!message.equals(phase)) return;
+            try { put(root, "options.txt", "mouseSensitivity:" + value + "\n"); }
+            catch (IOException e) { throw new AssertionError(e); }
+        };
+    }
+
+    private static void expectStale(MigrationPreview preview, Path game, MigrationItem.ProgressListener progress) throws Exception {
+        try {
+            preview.importInto(game, "", "", new MigrationPlan(preview.items, false), progress);
+            throw new AssertionError("Imported unreviewed settings");
+        } catch (IOException expected) {
+            check(expected.getMessage().equals(L10n.tr("gtnhclienttweaks.migration.err.stale")), expected.toString());
+        }
+        check(BackupTransaction.list(game).isEmpty(), "Stale input must not publish a backup");
+    }
+
+    private static void testPreviewConsistency() throws Exception {
+        Path root = Files.createTempDirectory("preview-consistency");
+        try {
+            Path src = root.resolve("source"), game = root.resolve("game");
+            put(src, "options.txt", "mouseSensitivity:0.5\n");
+            put(game, "options.txt", "mouseSensitivity:0.1\n");
+            MigrationPreview p = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, src, game, "", "",
+                changeOn(src, L10n.tr("gtnhclienttweaks.mods.scanning"), "0.9"));
+            expectStale(p, game, m -> {});
+            check(get(game, "options.txt").contains("0.1"), "Drift during mod scan");
+            p = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, src, game, "", "", m -> {});
+            String importing = L10n.tr("gtnhclienttweaks.migration.progress.importItem", MigrationItem.Category.GAME.tag());
+            expectStale(p, game, changeOn(game, importing, "0.8"));
+            check(get(game, "options.txt").contains("0.8"), "Preserve concurrent target edit");
+            p = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, src, game, "", "", m -> {});
+            expectStale(p, game, changeOn(src, importing, "0.7"));
+            put(src, "options.txt", "resourcePacks:[\"demo.zip\"]\n");
+            put(game, "resourcepacks/demo.zip", "demo");
+            p = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, src, game, "", "", m -> {});
+            MigrationPlan.apply(p.items, MigrationPlan.Preset.ALL);
+            Files.delete(game.resolve("resourcepacks/demo.zip"));
+            expectStale(p, game, m -> {});
+
+            put(src, "options.txt", "mouseSensitivity:0.5\n");
+            makeWorld(src, "Example", "");
+            put(src, "journeymap/data/sp/Example/tile.png", "tile");
+            p = MigrationPreview.read(MigrationPreview.Mode.EXPORT, src, src, "", "", m -> {});
+            MigrationPlan.apply(p.items, MigrationPlan.Preset.ALL);
+            MigrationPlan plan = new MigrationPlan(p.items, false);
+            for (MigrationItem item : p.items) {
+                item.choose(false);
+                item.include(MigrationItem.Companion.MAP, false);
+            }
+            plan.selection().forEach(item -> item.choose(false));
+            Path zip = root.resolve("confirmed.zip");
+            p.exportTo(src, zip, false, "Example", "", "", plan, m -> {});
+            try (DataSource archive = DataSource.openResolved(zip)) {
+                check(archive.exists("options.txt") && archive.exists("journeymap/data/sp/Example/tile.png"), "Frozen choices");
+            }
+            put(src, "options.txt", "mouseSensitivity:0.4\n");
+            try {
+                p.exportTo(src, zip, true, "Example", "", "", plan, m -> {});
+                throw new AssertionError("Clearing UI choices bypassed verification");
+            } catch (IOException expected) {
+                check(expected.getMessage().equals(L10n.tr("gtnhclienttweaks.migration.err.stale")), expected.toString());
+            }
+        } finally { deleteTree(root); }
     }
 
     private static void makeWorld(Path src, String folder, String id) throws IOException {

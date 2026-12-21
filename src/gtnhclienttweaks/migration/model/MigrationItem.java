@@ -118,7 +118,36 @@ public final class MigrationItem {
         return !selected ? 0 : selectedRules == null ? ruleChanges().size() : selectedRules.size();
     }
 
-    public String importedWorld;
+    MigrationItem snapshot() {
+        MigrationItem copy = new MigrationItem(category, sourceRelDir, sourceKey, playerUuid, detailSummary, empty);
+        copy.selected = selected;
+        copy.files.addAll(files);
+        copy.bytes = bytes;
+        copy.optionsBytes = optionsBytes;
+        copy.lastModified = lastModified;
+        copy.importSummary = importSummary;
+        filePreviews.forEach((path, preview) -> {
+            FilePreview p = new FilePreview();
+            p.same = preview.same;
+            p.skipped = preview.skipped;
+            p.changes.putAll(preview.changes);
+            p.notes.putAll(preview.notes);
+            copy.filePreviews.put(path, p);
+        });
+        if (selectedRules != null) copy.selectedRules = new HashSet<>(selectedRules);
+        copy.world = world == null ? null : world.snapshot();
+        copy.worldId = worldId;
+        copy.serverLabel = serverLabel;
+        copy.serverIndex = serverIndex;
+        copy.packOrder = packOrder;
+        copy.activePacks.addAll(activePacks);
+        copy.targetExistingPacks.addAll(targetExistingPacks);
+        copy.targetActivePacks.addAll(targetActivePacks);
+        copy.risk = risk;
+        copy.accepted = accepted;
+        return copy;
+    }
+
     public String worldId;
     public String serverLabel;
     public int packOrder = -1;
