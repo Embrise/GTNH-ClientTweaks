@@ -198,10 +198,10 @@ public final class UiChrome {
     /** A recessed checkbox, including a dash for partial selections, independent of font coverage. */
     public static void drawChoiceMark(int x, int y, boolean checked, boolean partial, boolean hover) {
         drawFrame(x, y - 1, x + 11, y + 10, hover ? 0xffffffff : 0xffa0a0a0, 0xff000000);
-        if (partial) GuiScreen.func_73734_a(x + 3, y + 4, x + 8, y + 5, 0xffffffff);
+        if (partial) GuiScreen.func_73734_a(x + 3, y + 4, x + 8, y + 5, 0xff000000 | ACCENT_GOLD);
         else if (checked) for (int i = 0; i < 7; i++) {
             int dy = y + 6 - Math.abs(2 - i);
-            GuiScreen.func_73734_a(x + 2 + i, dy, x + 3 + i, dy + 2, 0xffffffff);
+            GuiScreen.func_73734_a(x + 2 + i, dy, x + 3 + i, dy + 2, 0xff000000 | ACCENT_GREEN);
         }
     }
 

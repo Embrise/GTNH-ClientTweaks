@@ -25,8 +25,6 @@ final class SelectionView implements ItemList.RowView {
         resumeKey = null;
     }
 
-    boolean canCollapse() { return !expanded.isEmpty(); }
-
     void remember(ItemList list) {
         Row row = list.inspectedRow;
         resumeKey = list.inspectedKey;
@@ -53,13 +51,6 @@ final class SelectionView implements ItemList.RowView {
             row.children.accept(children);
             append(visible, children, depth + 1);
         }
-    }
-
-    void collapseAll(ItemList list) {
-        expanded.clear();
-        list.clearInspected();
-        list.offset = 0;
-        refresh.run();
     }
 
     @Override

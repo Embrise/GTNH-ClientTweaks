@@ -50,7 +50,7 @@ final class SelectionGroup {
         else if (manual > 0) notes.add(L10n.tr("gtnhclienttweaks.migration.group.confirmed", manual));
         if (failures > 0) notes.add(L10n.tr("gtnhclienttweaks.migration.scope.failures", failures));
         String status = String.join(" | ", notes);
-        Row row = new Row(label, status.isEmpty() ? desc : status, TEXT_PRIMARY, mark == null ? null : toggle, "", null);
+        Row row = new Row(label, status.isEmpty() ? desc : status, TEXT_PRIMARY, mark == null ? null : toggle);
         row.mark = mark;
         row.rightMeta = selected + "/" + items.size();
         if (pending > 0 || failures > 0) row.descColor = ACCENT_GOLD;

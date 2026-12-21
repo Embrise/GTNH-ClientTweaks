@@ -22,13 +22,14 @@ final class ItemList {
         Consumer<List<Row>> children;
         Mark mark;
 
-        void mark(boolean selected, boolean partial) {
+        Row mark(boolean selected, boolean partial) {
             mark = partial ? Mark.SOME : selected ? Mark.ALL : Mark.NONE;
+            return this;
         }
 
-        final String name, description, action;
+        final String name, description;
         final int color;
-        final Runnable click, more;
+        final Runnable click;
         int depth;
         int descColor = UiChrome.TEXT_SUB;
         String detail = "";
@@ -42,17 +43,14 @@ final class ItemList {
         private int top;
         int frameBorder = UiChrome.LIST_EDGE;
         DetailRenderer.DetailCard detailCard;
-        boolean editSettings;
+        Boolean expanded;
         String inspectKey = "";
 
-        Row(String name, String description, int color,
-                Runnable click, String action, Runnable more) {
+        Row(String name, String description, int color, Runnable click) {
             this.name = name;
             this.description = description;
             this.color = color;
             this.click = click;
-            this.action = action == null ? "" : action;
-            this.more = more;
         }
     }
 
@@ -271,7 +269,7 @@ final class ItemList {
         return -1;
     }
 
-    boolean handleRowClick(FontRenderer fr, int x, int y, int button) {
+    boolean handleRowClick(int x, int y, int button) {
         if (button != 0) return false;
         if ((useSidePanel || fullDetail) && inspectedRow != null && x >= detailLeft && x < detailRight
                 && y >= detailTop && y < detailBottom) {
@@ -286,23 +284,9 @@ final class ItemList {
             rowView.click(this, index, x);
             return true;
         }
-        boolean titleClick = overDisclosure(fr, r, x);
-        if (r.detailCard != null && !r.detailCard.isEmpty()) {
-            inspectedRow = r;
-            inspectedKey = r.inspectKey;
-        }
-        if (titleClick) r.more.run();
-        else if (r.click != null) r.click.run();
+        if (r.detailCard != null && !r.detailCard.isEmpty()) inspect(r);
+        if (r.click != null) r.click.run();
         return true;
-    }
-
-    private boolean overDisclosure(FontRenderer fr, Row row, int x) {
-        if (row.more == null) return false;
-        if (row.click == row.more) return true;
-        // Match the actual prefix and text inset, including partial and empty checkboxes.
-        int end = row.name.indexOf("] ");
-        String prefix = end >= 0 && row.name.startsWith("[") ? row.name.substring(0, end + 2) : "";
-        return x >= rowLeft(row) + 8 + fr.func_78256_a(prefix);
     }
 
     Row draw(FontRenderer fr, int mx, int my, boolean canBrowse, boolean reviewPage) {
@@ -330,13 +314,12 @@ final class ItemList {
             int cardBottom = rowY(idx + 1) - (row.framed ? 5 : 2);
             boolean overRow = (row == hoveredRow);
             boolean hover = overRow && row.click != null;
-            boolean disabled = row.click == null && row.more == null && !row.action.isEmpty();
             if (useSidePanel && row == inspectedRow) {
                 int edge = row.framed && row.frameBorder == 0xffb8862b ? 0xffe0a840 : 0xff808080;
                 UiChrome.drawFrame(startX, y, end, cardBottom, edge, 0xff000000);
             } else if (row.framed) {
                 UiChrome.drawFrame(startX, y, end, cardBottom, row.frameBorder, hover ? 0xcc222222 : UiChrome.LIST_BG);
-            } else if (overRow && (rowView != null || hover || row.more != null)) {
+            } else if (overRow && (rowView != null || hover)) {
                 GuiScreen.func_73734_a(startX, y, end, cardBottom, UiChrome.CARD_HOVER);
             }
             if (rowView != null) {
@@ -344,23 +327,20 @@ final class ItemList {
                 continue;
             }
 
-            String action = row.action;
-            int aw = action.isEmpty() ? 10 : Math.max(22, fr.func_78256_a(action) + 14);
             int padX = row.framed || reviewPage ? 10 : 8;
-            int tw = end - startX - (row.framed ? 20 : 10 + aw);
             boolean multiLine = !row.detail.isEmpty() || !row.extra.isEmpty();
             int pitch = row.framed ? 12 : 11;
-            int ty;
-            if (row.framed) {
-                if (multiLine) {
-                    ty = (!row.extra.isEmpty() || !row.detail.isEmpty()) ? y + 4
-                        : rowH >= 42 ? y + 7 : y + 5;
-                } else {
-                    ty = rowH >= 42 ? y + 7 : Math.max(y + 4, y + (rowH - 5 - 21) / 2);
-                }
-            } else {
-                ty = multiLine ? y + 4 : y + (rowH - 20) / 2;
+            int ty = y + 4;
+            if (!multiLine) {
+                if (row.description.isEmpty()) ty = (y + cardBottom - 8) / 2;
+                else if (row.framed) ty = rowH >= 42 ? y + 7 : Math.max(y + 4, y + (rowH - 26) / 2);
+                else ty = y + (rowH - 20) / 2;
             }
+            if (row.mark != null) {
+                UiChrome.drawChoiceMark(startX + padX, ty, row.mark == Mark.ALL, row.mark == Mark.SOME, hover);
+                startX += 16;
+            }
+            int tw = end - startX - padX - (row.expanded == null ? 10 : 24);
             int titleWidth = tw;
             if (!row.rightMeta.isEmpty()) {
                 int metaW = fr.func_78256_a(row.rightMeta);
@@ -377,8 +357,7 @@ final class ItemList {
                 String shownName = row.framed ? UiChrome.shortenFileName(fr, row.name, titleWidth) : row.name;
                 UiChrome.drawTrimmed(fr, shownName, startX + padX, ty, titleWidth, row.color);
             }
-            UiChrome.drawTrimmed(fr, description, startX + padX, ty + pitch, tw,
-                disabled ? UiChrome.TEXT_MUTED : row.descColor);
+            UiChrome.drawTrimmed(fr, description, startX + padX, ty + pitch, tw, row.descColor);
             if (multiLine) {
                 int nextY = ty + pitch * 2;
                 if (!row.detail.isEmpty()) {
@@ -391,19 +370,8 @@ final class ItemList {
                 }
             }
 
-            if (!action.isEmpty()) {
-                boolean expandHover = hover && overDisclosure(fr, row, mx);
-                int actionColor = disabled ? UiChrome.TEXT_MUTED
-                    : "\u25bc".equals(row.action) ? (expandHover ? 0xffffff : UiChrome.ACCENT_GOLD)
-                    : (expandHover ? UiChrome.ACCENT_GOLD : 0xb8b8b8);
-                if ("\u25bc".equals(row.action) || "\u25c0".equals(row.action)) {
-                    drawDisclosure(end - 13, (y + cardBottom) / 2, "\u25bc".equals(row.action), 0xff000000 | actionColor);
-                    continue;
-                }
-                int actionW = fr.func_78256_a(action);
-                UiChrome.drawTrimmed(fr, action, end - actionW - 9,
-                    y + (cardBottom - y - 8) / 2, aw - 6, actionColor);
-            }
+            if (row.expanded != null)
+                drawDisclosure(end - 12, (y + cardBottom) / 2, row.expanded, hover ? 0xffffffff : 0xffb8b8b8);
         }
 
         if (useSidePanel) drawPanel(fr, mx, my);
@@ -430,8 +398,7 @@ final class ItemList {
     }
 
     void drawNarrowTooltip(FontRenderer fr, Row row, int mx, int my, int screenW, int screenH) {
-        Row eligible = (row != null && !row.editSettings
-            && row.detailCard != null && !row.detailCard.isEmpty()) ? row : null;
+        Row eligible = (row != null && row.detailCard != null && !row.detailCard.isEmpty()) ? row : null;
         if (eligible != hovered) {
             hovered = eligible;
             if (hovered != null) hovered.detailCard.scrollY = 0;

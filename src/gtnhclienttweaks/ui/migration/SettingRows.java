@@ -52,8 +52,8 @@ final class SettingRows {
         // Imports show the actual changes immediately. Exports can contain hundreds of bindings.
         boolean initiallyOpen = !exporting || item.category == Category.CUSTOM_CFG;
         boolean open = initiallyOpen != toggled.contains(id);
-        Runnable expand = disclosure(id, open);
-        Row parent = new Row(title, summary, UiChrome.TEXT_PRIMARY, expand, open ? "\u25bc" : "\u25c0", expand);
+        Row parent = new Row(title, summary, UiChrome.TEXT_PRIMARY, disclosure(id, open));
+        parent.expanded = open;
         rows.add(parent);
         if (!open) return;
         long changedFiles = item.filePreviews.keySet().stream().filter(path -> item.selectedCount(path) > 0).count();
@@ -66,11 +66,10 @@ final class SettingRows {
             if (group) {
                 // A single changed file should expose its changes on the first click.
                 boolean show = (initiallyOpen || changedFiles == 1) != toggled.contains(fileId);
-                Runnable toggle = disclosure(fileId, show);
                 String counts = L10n.tr("gtnhclienttweaks.migration.diff.chosen", selected, total);
                 String fileName = path.substring(path.lastIndexOf('/') + 1);
-                Row file = new Row(fileName, counts, UiChrome.TEXT_PRIMARY, toggle,
-                    show ? "\u25bc" : "\u25c0", toggle);
+                Row file = new Row(fileName, counts, UiChrome.TEXT_PRIMARY, disclosure(fileId, show));
+                file.expanded = show;
                 file.depth = 1;
                 file.detailCard = new DetailRenderer.DetailCard(path, file.color);
                 rows.add(file);
@@ -81,7 +80,7 @@ final class SettingRows {
                 String label = PreferenceNames.resolve(key);
                 if (label.isEmpty()) label = key;
                 DetailRenderer.Comparison mode = comparison(item, exporting);
-                Row change = new Row(label, mode.summary(values), UiChrome.TEXT_PRIMARY, null, "", null);
+                Row change = new Row(label, mode.summary(values), UiChrome.TEXT_PRIMARY, null);
                 change.depth = group ? 2 : 1;
                 DetailRenderer.DetailCard card = new DetailRenderer.DetailCard("", change.color);
                 card.comparison = mode;

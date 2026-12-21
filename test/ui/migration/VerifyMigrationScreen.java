@@ -115,7 +115,7 @@ public final class VerifyMigrationScreen {
             rows.clear();
             games.accept(rows);
             ItemList.Row same = rows.get(0);
-            if (same.click != null || same.more != null || same.color != UiChrome.TEXT_MUTED
+            if (same.click != null || same.children != null || same.color != UiChrome.TEXT_MUTED
                     || !same.description.equals(L10n.tr("gtnhclienttweaks.migration.scope.SAME"))
                     || rows.stream().filter(r -> r.name.contains(MigrationItem.Category.GAME.tag())).count() != 1)
                 throw new AssertionError("Show unchanged game settings once, in place and disabled");
@@ -134,7 +134,7 @@ public final class VerifyMigrationScreen {
             games.accept(rows);
             if (partial.items.stream().noneMatch(i -> i.category == MigrationItem.Category.GAME)
                     || rows.stream().noneMatch(r -> r.name.equals("config/angelica-options.json")
-                        && r.click == null && r.more == null
+                        && r.click == null && r.children == null
                         && r.description.equals(L10n.tr("gtnhclienttweaks.migration.scope.PARSE"))))
                 throw new AssertionError("Keep partial scan errors next to usable settings");
             java.nio.file.Files.delete(broken);
@@ -276,7 +276,7 @@ public final class VerifyMigrationScreen {
                 int x = screen.list.left + 8;
                 int y = screen.list.listY + 28;
                 screen.func_73864_a(x + 24, y + 14, 0);
-                if (screen.list.inspectedRow != r.get(1) || screen.list.handleRowClick(screen.field_146289_q, x, y + 15, 0))
+                if (screen.list.inspectedRow != r.get(1) || screen.list.handleRowClick(x, y + 15, 0))
                     throw new AssertionError("Hit testing must stop at the bottom of the compact row");
                 screen.func_73864_a(x, y + 17, 0);
                 if (screen.list.inspectedRow != r.get(2))
@@ -453,6 +453,7 @@ public final class VerifyMigrationScreen {
                 I18n.setLanguage(lang);
                 checkChangeTable();
                 checkCompactChoices();
+                checkMixedChoices();
             }
         } finally {
             I18n.setLanguage(previous);
@@ -503,6 +504,42 @@ public final class VerifyMigrationScreen {
         int[] end = fr.positions.get(fr.drawn.get(fr.drawn.size() - 1));
         wide.click(end[0], end[1]);
         if (chosen[0] != 2) throw new AssertionError("Wrapped text must share the same target");
+    }
+
+    private static void checkMixedChoices() {
+        String name = I18n.getLanguage().equals("zh_CN") ? "物品面板缩放比例（百分比）" : "Item panel scale (percent)";
+        DetailRenderer.DetailCard card = new DetailRenderer.DetailCard("config/NEI/client.cfg", UiChrome.ACCENT_GREEN);
+        card.selection = "2 / 3";
+        int[] changed = {-1};
+        card.addChange("ID", "id", new SettingChange("0", "1")).selectable(true, () -> changed[0] = 0);
+        card.addChange(name, "scale", new SettingChange("80", "90")).selectable(false, () -> changed[0] = 1);
+        card.addChange("NEI", "nei", new SettingChange("2", "3")).selectable(true, () -> changed[0] = 2);
+        FontRenderer fr = new FontRenderer();
+        for (int width : new int[]{339, 276, 287, 339}) {
+            fr.lines.clear();
+            DetailRenderer.drawDetailPanel(fr, card, 0, 0, width, 180, "Details", "");
+            if (!String.join("", fr.drawn).contains(name)) throw new AssertionError("Truncated name " + fr.drawn);
+            int[] keepX = new int[3], useX = new int[3];
+            String[] before = {"0", "80", "2"}, after = {"1", "90", "3"};
+            for (int i = 0; i < 3; i++) {
+                String keep = L10n.tr("gtnhclienttweaks.migration.diff.keep", before[i]);
+                String use = L10n.tr("gtnhclienttweaks.migration.diff.use", after[i]);
+                int[] left = fr.positions.get(keep), right = fr.positions.get(use);
+                if (left == null || right == null || left[1] != right[1] || left[0] + fr.func_78256_a(keep) >= right[0] - 14
+                        || right[0] + fr.func_78256_a(use) > width - 12)
+                    throw new AssertionError("Overlapping choices at " + width + " " + fr.drawn);
+                keepX[i] = left[0];
+                useX[i] = right[0];
+                if (keepX[i] != keepX[0] || useX[i] != useX[0])
+                    throw new AssertionError("Choices must stay in their columns when names wrap");
+                if (fr.colors.get(i == 1 ? keep : use) != UiChrome.ACCENT_GREEN
+                        || fr.colors.get(i == 1 ? use : keep) != UiChrome.TEXT_SECONDARY)
+                    throw new AssertionError("Only the chosen value should be green");
+                changed[0] = -1;
+                card.click(i == 1 ? right[0] : left[0], left[1]);
+                if (changed[0] != i) throw new AssertionError("Wrong row after wrapping");
+            }
+        }
     }
 
     private static void checkChangeTable() {
@@ -935,12 +972,9 @@ public final class VerifyMigrationScreen {
             pick(screen, "Server", 2, false);
             if (items.stream().anyMatch(i -> i.category == MigrationItem.Category.JM_MP && i.selected()))
                 throw new AssertionError("Map toggle");
-            press(screen, 25);
             pick(screen, L10n.tr("gtnhclienttweaks.migration.group.extras"), 0, true);
             pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.shots"), 1, true);
             pick(screen, "screenshots/one.png", 2, false);
-            press(screen, 25);
-            pick(screen, L10n.tr("gtnhclienttweaks.migration.group.multiplayer"), 0, true);
             pick(screen, MigrationItem.Category.VP_CLIENT.tag(), 1, true);
             pick(screen, "World_a", 2, false);
             press(screen, 0);
@@ -961,7 +995,6 @@ public final class VerifyMigrationScreen {
                     || review.stream().filter(row -> row.name.equals(vpRisk)).count() != 1)
                 throw new AssertionError("Count confirmed records once and show them below their original category");
             press(screen, 0);
-            press(screen, 25);
             for (int step = 0; step < 2; step++) {
                 pick(screen, L10n.tr("gtnhclienttweaks.migration.group.multiplayer"), 0, false);
                 if (!vp.selected() || !vp.approved(vp.risk())
@@ -1112,6 +1145,8 @@ public final class VerifyMigrationScreen {
     private static void checkPresetBar(MigrationScreen screen) throws Exception {
         int left = screen.frame.left;
         int right = screen.frame.right;
+        if (screen.field_146292_n.stream().anyMatch(b -> b.field_146127_k == 25))
+            throw new AssertionError("Selection footer should only offer Back and Next");
         GuiButton[] presets = new GuiButton[5];
         int[] ids = {20, 21, 24, 23, 22};
         for (int i = 0; i < ids.length; i++) {
@@ -1934,6 +1969,10 @@ public final class VerifyMigrationScreen {
             throw new AssertionError("Matching and unreadable rules belong in inspection only");
     }
 
+    private static boolean editable(ItemList.Row row) {
+        return row.detailCard != null && row.detailCard.entries.stream().anyMatch(e -> e.toggle != null);
+    }
+
     private static void clickDetail(MigrationScreen screen, String text) {
         ItemList list = screen.list;
         FontRenderer font = screen.field_146289_q;
@@ -2049,7 +2088,7 @@ public final class VerifyMigrationScreen {
         ItemList list = screen.list;
         String group = L10n.tr("gtnhclienttweaks.migration.group.modPrefs");
         pick(screen, group, 0, true);
-        if (list.rows.stream().filter(r -> r.editSettings).count() != 1 || list.rows.stream()
+        if (list.rows.stream().filter(VerifyMigrationScreen::editable).count() != 1 || list.rows.stream()
                 .noneMatch(r -> r.children == null && r.name.equals(nei.category.tag()) && r.description.contains("client.cfg")))
             throw new AssertionError("Single file must not add another folder");
         pick(screen, nei.category.tag(), 1, true);
@@ -2061,7 +2100,7 @@ public final class VerifyMigrationScreen {
         if (list.fullDetail) press(screen, 0);
         press(screen, 3);
         press(screen, 0);
-        if (list.rows.stream().noneMatch(r -> r.depth > 0) || list.useSidePanel && (!list.inspectedRow.editSettings
+        if (list.rows.stream().noneMatch(r -> r.depth > 0) || list.useSidePanel && (!editable(list.inspectedRow)
                 || list.inspectedRow.detailCard.scrollY != scroll))
             throw new AssertionError("Review back must restore the file and detail position");
         pick(screen, group, 0, true);
@@ -2093,8 +2132,11 @@ public final class VerifyMigrationScreen {
         FontRenderer font = screen.field_146289_q;
         font.lines.clear();
         screen.func_73863_a(0, 0, 0);
-        int[] label = font.positions.get(PreferenceNames.resolve("mouseSensitivity"));
-        if (label == null || font.drawn.contains("mouseSensitivity")) throw new AssertionError("Show the localized setting");
+        String name = PreferenceNames.resolve("mouseSensitivity");
+        if (!String.join("", font.drawn).contains(name) || font.drawn.contains("mouseSensitivity"))
+            throw new AssertionError("Show the full localized setting");
+        int[] label = font.positions.get(font.drawn.stream().filter(part -> !part.isEmpty() && name.startsWith(part))
+            .findFirst().get());
         screen.func_73863_a(label[0], label[1], 0);
         if (screen.tooltip == null || !screen.tooltip.contains("mouseSensitivity"))
             throw new AssertionError("Raw key should be in the native tooltip");
@@ -2165,7 +2207,7 @@ public final class VerifyMigrationScreen {
         if (map.selected()) throw new AssertionError("File checkbox must clear the item");
         pick(screen, "fullmap.config", 2, true);
         int offset = list.offset;
-        if (list.fullDetail != (width == 320) || !list.inspectedRow.editSettings || map.selected()
+        if (list.fullDetail != (width == 320) || !editable(list.inspectedRow) || map.selected()
                 || !full.equals(list.inspectedRow.detailCard.heading))
             throw new AssertionError("Clicking a filename opens only its options");
         screen.func_73863_a(list.left + 10, list.listY + 4, 0);
@@ -2195,9 +2237,9 @@ public final class VerifyMigrationScreen {
         if (map.selectedSettingCount() != 2 || map.partial()) throw new AssertionError("Restore full selection");
         pick(screen, title, 1, false);
         if (map.selected()) throw new AssertionError("Clear whole item");
-        press(screen, 25);
-        if (list.offset != 0 || rows.stream().anyMatch(r -> r.depth != 0) || map.selected())
-            throw new AssertionError("Collapse all must return to the overview without selecting files");
+        pick(screen, L10n.tr("gtnhclienttweaks.migration.group.modPrefs"), 0, true);
+        if (rows.stream().anyMatch(r -> r.depth != 0) || map.selected())
+            throw new AssertionError("Closing the group must leave file selections unchanged");
         changed.changes.clear();
         if (SettingRows.available(map)) throw new AssertionError("No editor for unchanged settings");
 
@@ -2219,7 +2261,7 @@ public final class VerifyMigrationScreen {
             throw new AssertionError("Partial rules must remain editable");
         int index = rows.indexOf(partial);
         screen.list.scroll(index);
-        screen.list.handleRowClick(screen.field_146289_q,
+        screen.list.handleRowClick(
             screen.list.rowLeft(partial) + 24,
             screen.list.rowY(index) + 5, 0);
         if (rules.selectedRuleCount() != 1 || rows.stream().anyMatch(r -> r.depth == 2))
@@ -2297,7 +2339,7 @@ public final class VerifyMigrationScreen {
                         else if (rn.contains(L10n.tr("gtnhclienttweaks.migration.group.extras"))) extrasIdx = i;
                     }
                     if (items.stream().noneMatch(i -> i.category == MigrationItem.Category.WORLD)) {
-                        if (worldsIdx < 0 || topRows.get(worldsIdx).click != null || topRows.get(worldsIdx).more != null
+                        if (worldsIdx < 0 || topRows.get(worldsIdx).click != null || topRows.get(worldsIdx).children != null
                                 || topRows.get(worldsIdx).color != UiChrome.TEXT_MUTED)
                             throw new AssertionError("Empty worlds must stay visible and disabled in " + lang);
                     }

@@ -84,7 +84,7 @@ final class PageCards {
         String opLabel = backupOpLabel(info);
         Row r = new Row(cardTitle, backupCardDesc(info),
             info.interrupted ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY,
-            open, "", null);
+            open);
         r.inspectKey = p.toString();
         r.framed = true;
         r.frameBorder = info.interrupted ? 0xffb8862b : 0xff3e3e3e;

@@ -105,12 +105,8 @@ public final class MigrationScreen extends SingleClickScreen {
         return b;
     }
 
-    private void row(String name, String desc, int color, Runnable click, String action, Runnable more) {
-        list.rows.add(new Row(name, desc, color, click, action, more));
-    }
-
     private void info(String name, String desc) {
-        list.rows.add(new Row(name, desc, UiChrome.TEXT_PRIMARY, null, "", null));
+        list.rows.add(new Row(name, desc, UiChrome.TEXT_PRIMARY, null));
     }
 
     private void textField(int boxX, int boxY, int boxW) {
@@ -245,11 +241,11 @@ public final class MigrationScreen extends SingleClickScreen {
         frame.rowH = 24;
         for (Path root : diskOptions) {
             boolean selected = selectedDisks.contains(root);
-            row((selected ? "[✓] " : "[ ] ") + root, "",
+            list.rows.add(new Row(root.toString(), "",
                 selected ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY, () -> {
                     if (!selectedDisks.remove(root)) selectedDisks.add(root);
                     refresh();
-                }, "", null);
+                }).mark(selected, false));
         }
         frame.backWidth = frame.nextWidth = Math.min(94, (frame.innerW - 12) / 3);
         button(14, frame.left + (frame.innerW - frame.backWidth) / 2, frame.footerY, frame.backWidth,
@@ -285,14 +281,9 @@ public final class MigrationScreen extends SingleClickScreen {
         selection.bind(list, roots);
         if (!editing) {
             presetBar(frame.listY, frame.innerW);
-            String collapse = L10n.tr("gtnhclienttweaks.migration.select.collapse");
-            int room = frame.actionRight - frame.nextWidth - frame.left - frame.backWidth - 8;
-            int width = Math.min(room, Math.max(76, field_146289_q.func_78256_a(collapse) + 12));
-            button(25, frame.left + frame.backWidth + 4 + (room - width) / 2, frame.footerY,
-                width, collapse, selection.canCollapse() && !activity.busy());
+            frame.next = L10n.tr("gtnhclienttweaks.migration.btn.next");
         }
         frame.listY += 24;
-        if (!editing) frame.next = L10n.tr("gtnhclienttweaks.migration.btn.next");
     }
 
     private void warningPage() {
@@ -335,10 +326,10 @@ public final class MigrationScreen extends SingleClickScreen {
         boolean worldSelected = plan.worlds > 0;
         modRows.review(list.rows, exporting(), worldSelected, this::refresh);
         if (needsClosedSource()) {
-            row((sourceClosed ? "[✓] " : "[  ] ") + L10n.tr("gtnhclienttweaks.migration.world.closed"),
+            list.rows.add(new Row(L10n.tr("gtnhclienttweaks.migration.world.closed"),
                 L10n.tr("gtnhclienttweaks.migration.world.closeHint"),
                 sourceClosed ? UiChrome.ACCENT_GREEN : UiChrome.ACCENT_GOLD,
-                () -> { sourceClosed = !sourceClosed; refresh(); }, "", null);
+                () -> { sourceClosed = !sourceClosed; refresh(); }).mark(sourceClosed, false));
         }
         SettingRows comparisons = new SettingRows(list.rows, reviewDisclosures, this::refresh, list::reveal, exporting());
         new ReviewRows(list.rows, field_146289_q, frame.innerW).render(items, plan, exporting(), comparisons);
@@ -726,7 +717,6 @@ public final class MigrationScreen extends SingleClickScreen {
             case 21: preset(MigrationPlan.Preset.SETTINGS); break;
             case 22: preset(MigrationPlan.Preset.CLEAR); break;
             case 24: preset(MigrationPlan.Preset.WORLDS); break;
-            case 25: selection.collapseAll(list); break;
             case 23: preset(MigrationPlan.Preset.ALL); break;
             case 31: pickExportDestination(); break;
             case 32: field_146297_k.func_71400_g(); break;
@@ -787,7 +777,7 @@ public final class MigrationScreen extends SingleClickScreen {
             return;
         }
         boolean editing = list.fullDetail;
-        if (list.handleRowClick(field_146289_q, x, y, button)) {
+        if (list.handleRowClick(x, y, button)) {
             if (!editing && list.fullDetail) refresh();
             return;
         }
@@ -905,7 +895,7 @@ public final class MigrationScreen extends SingleClickScreen {
             if (page == Page.SELECT && selected == 0)
                 status = L10n.tr(items.isEmpty() ? "gtnhclienttweaks.migration.status.noChanges"
                     : "gtnhclienttweaks.migration.status.choose");
-            String range = list.rangeText();
+            String range = page == Page.SELECT ? "" : list.rangeText();
             boolean onlyRange = status.isEmpty();
             if (onlyRange) status = range;
             boolean showNameErr = error.isEmpty() && page == Page.REVIEW && exporting() && !exportForm.editPath

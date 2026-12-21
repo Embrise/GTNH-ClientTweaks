@@ -569,7 +569,6 @@ gtnhclienttweaks.migration.diff.leaveEmpty=不添加
 gtnhclienttweaks.migration.diff.include=导出 %s
 gtnhclienttweaks.migration.diff.omit=不导出
 gtnhclienttweaks.migration.diff.ruleDefault=默认值：%s
-gtnhclienttweaks.migration.select.collapse=全部收起
 gtnhclienttweaks.migration.select.worldFirst=先勾选上方存档，再选择附属数据
 gtnhclienttweaks.migration.diff.same=相同 %d 项
 gtnhclienttweaks.migration.diff.skipped=跳过 %d 项

@@ -569,7 +569,6 @@ gtnhclienttweaks.migration.diff.leaveEmpty=Skip
 gtnhclienttweaks.migration.diff.include=Export %s
 gtnhclienttweaks.migration.diff.omit=Skip
 gtnhclienttweaks.migration.diff.ruleDefault=Default: %s
-gtnhclienttweaks.migration.select.collapse=Collapse All
 gtnhclienttweaks.migration.select.worldFirst=Select the world above first
 gtnhclienttweaks.migration.diff.same=%d same
 gtnhclienttweaks.migration.diff.skipped=%d skipped

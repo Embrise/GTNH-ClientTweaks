@@ -90,7 +90,7 @@ final class ReviewRows {
     }
 
     private void info(String name, String description) {
-        rows.add(new Row(name, description, UiChrome.TEXT_PRIMARY, null, "", null));
+        rows.add(new Row(name, description, UiChrome.TEXT_PRIMARY, null));
     }
 
     @SuppressWarnings("unchecked")
@@ -100,11 +100,11 @@ final class ReviewRows {
             lines.add(String.valueOf(line));
         }
         if (lines.isEmpty()) return;
-        rows.add(new Row(name, lines.get(0), UiChrome.TEXT_PRIMARY, null, "", null));
+        rows.add(new Row(name, lines.get(0), UiChrome.TEXT_PRIMARY, null));
         for (int i = 1; i < lines.size(); i += 2) {
             String first = lines.get(i);
             String second = (i + 1 < lines.size()) ? lines.get(i + 1) : "";
-            rows.add(new Row(first, second, UiChrome.TEXT_SUB, null, "", null));
+            rows.add(new Row(first, second, UiChrome.TEXT_SUB, null));
         }
     }
 

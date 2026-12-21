@@ -32,7 +32,7 @@ final class ModCheckRows {
     }
 
     private static Row notice(String key, String message) {
-        Row row = new Row(message, tr("manual"), UiChrome.ACCENT_GOLD, null, "", null);
+        Row row = new Row(message, tr("manual"), UiChrome.ACCENT_GOLD, null);
         row.inspectKey = "mods:notice:" + key;
         row.detailCard = new DetailRenderer.DetailCard(message, UiChrome.ACCENT_GOLD);
         row.detailCard.accentBorder = 0xffb8862b;
@@ -43,7 +43,7 @@ final class ModCheckRows {
     void select(List<Row> rows, boolean export, Runnable refresh) {
         if (export) {
             Row share = new Row(tr("include"), tr("privacy"), UiChrome.TEXT_PRIMARY,
-                () -> { include = !include; refresh.run(); }, "", null);
+                () -> { include = !include; refresh.run(); });
             share.mark(include, false);
             share.inspectKey = "mods:include";
             share.detailCard = new DetailRenderer.DetailCard(share.name, share.color)
@@ -72,7 +72,7 @@ final class ModCheckRows {
             ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY;
         boolean mixed = unknown > 0 && changed > 0;
         Row summary = new Row(summaryTitle, mixed ? tr("uncertainCount", unknown) : tr("manual"),
-            summaryColor, null, "", null);
+            summaryColor, null);
         if (mixed) summary.descColor = UiChrome.ACCENT_GOLD;
         summary.inspectKey = "mods:summary";
         if (!check.differences.isEmpty()) summary.children = children -> differences(children, unchanged);
@@ -96,7 +96,7 @@ final class ModCheckRows {
             for (ModCheck.Difference d : check.differences) if (d.state == state) difference(rows, d);
         }
         if (unchanged > 0) {
-            Row rest = new Row(tr("others", unchanged), tr("same"), UiChrome.TEXT_MUTED, null, "", null);
+            Row rest = new Row(tr("others", unchanged), tr("same"), UiChrome.TEXT_MUTED, null);
             rest.inspectKey = "mods:unchanged";
             rest.detailCard = new DetailRenderer.DetailCard(rest.name, UiChrome.TEXT_PRIMARY).addText(rest.description, UiChrome.TEXT_SUB);
             rest.children = children -> {
@@ -121,7 +121,7 @@ final class ModCheckRows {
             : d.state == ModCheck.State.MISSING ? UiChrome.ACCENT_RED : d.needsReview() ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_SUB;
         Row row = new Row(state + "  " + d.label(),
             (d.replacement ? tr("replacement") + "  " : "") + versions,
-            color, null, "", null);
+            color, null);
         row.inspectKey = "mods:" + d.state.name() + ":" + d.id + ":" + d.sourceFile + ":" + d.targetFile;
         row.detailCard = new DetailRenderer.DetailCard(state, color);
         if (d.state == ModCheck.State.MISSING || d.state == ModCheck.State.DISABLED) {
@@ -138,7 +138,7 @@ final class ModCheckRows {
 
     void review(List<Row> rows, boolean export, boolean hasWorld, Runnable refresh) {
         if (export) {
-            if (include) rows.add(new Row(tr("include"), tr("privacy"), UiChrome.TEXT_PRIMARY, null, "", null));
+            if (include) rows.add(new Row(tr("include"), tr("privacy"), UiChrome.TEXT_PRIMARY, null));
             return;
         }
         if (check == null) return;
@@ -149,11 +149,11 @@ final class ModCheckRows {
             else if (check.unconfirmed == 0) label = tr("accept", check.missing);
             else if (check.missing == 0) label = tr("acceptUnconfirmed", check.unconfirmed);
             else label = tr("acceptMixed", check.missing, check.unconfirmed);
-            rows.add(new Row((accepted ? "[✓] " : "[  ] ") + label, tr("loss"),
+            rows.add(new Row(label, tr("loss"),
                 accepted ? UiChrome.ACCENT_GREEN : UiChrome.ACCENT_GOLD,
-                () -> { accepted = !accepted; refresh.run(); }, "", null));
+                () -> { accepted = !accepted; refresh.run(); }).mark(accepted, false));
         } else if (hasWorld && check.needsReview()) {
-            rows.add(new Row(tr("review"), tr("manual"), UiChrome.ACCENT_GOLD, null, "", null));
+            rows.add(new Row(tr("review"), tr("manual"), UiChrome.ACCENT_GOLD, null));
         }
     }
 }

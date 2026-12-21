@@ -46,7 +46,7 @@ final class DetailRenderer {
         final boolean dividerBefore;
         SettingChange change;
         int trailingColor;
-        String rawKey;
+        String rawKey, keep, use;
         Runnable toggle;
         boolean checked;
 
@@ -184,37 +184,52 @@ final class DetailRenderer {
             finishRow(start);
         }
 
-        // Each choice names its effect, even when the file heading has scrolled out of view.
-        private void choiceRow(FontRenderer fr, DetailEntry entry, int width) {
-            String keep = comparison.skip(entry.change);
-            String use = comparison.apply(entry.change);
+        // Measure the whole file once. Never move either choice because one label wraps.
+        private int choiceWidth(FontRenderer fr, int width) {
+            int space = width - 2 * (INSET + GAP);
+            int longestName = 0, longestAction = 0;
+            int count = 0, tooWide = 0;
+            int limit = space * 3 / 8;
+            for (DetailEntry entry : entries) {
+                if (entry.toggle == null) continue;
+                entry.keep = comparison.skip(entry.change);
+                entry.use = comparison.apply(entry.change);
+                longestName = Math.max(longestName, fr.func_78256_a(entry.value));
+                int action = Math.max(fr.func_78256_a(entry.keep), fr.func_78256_a(entry.use)) + MARK + 6;
+                longestAction = Math.max(longestAction, action);
+                count++;
+                if (action > limit) tooWide++;
+            }
+            // When most values would wrap, put the name above both choices for the entire file.
+            if (tooWide * 2 >= count) return 0;
+            int name = Math.min(space / 2, Math.max(space / 3, longestName));
+            return Math.min(limit, Math.max(longestAction, (space - name) / 2));
+        }
+
+        private void choiceRow(FontRenderer fr, DetailEntry entry, int width, int col) {
             int start = lines.size();
             int space = width - 2 * INSET;
-            int col = (space - 2 * GAP) / 3;
-            int longest = Math.max(fr.func_78256_a(keep), fr.func_78256_a(use));
-            boolean inline = fr.func_78256_a(entry.value) <= col && longest + MARK + 6 <= col;
-            int valueY = bodyHeight + (CHOICE_HEIGHT - GLYPH) / 2;
-            if (inline) {
-                lines.add(new DetailLine(entry.value, entry.color, valueY));
-            } else {
-                bodyHeight += ROW_PAD;
-                col = (space - GAP) / 2;
-                if (entry.rawKey.isEmpty()) identifier(fr, entry.value, space, entry.color);
-                else for (String part : wrapText(fr, entry.value, space)) identifier(fr, part, space, entry.color);
-                valueY = bodyHeight + 4;
-            }
+            int nameWidth = col == 0 ? space : space - 2 * (col + GAP);
+            bodyHeight += (CHOICE_HEIGHT - GLYPH) / 2;
+            int valueY = bodyHeight;
+            if (entry.rawKey.isEmpty()) identifier(fr, entry.value, nameWidth, entry.color);
+            else for (String part : wrapText(fr, entry.value, nameWidth)) identifier(fr, part, nameWidth, entry.color);
             for (int i = start; i < lines.size(); i++) {
                 DetailLine label = lines.get(i);
                 label.inset = INSET;
                 label.key = entry.rawKey;
             }
+            if (col == 0) {
+                col = (space - GAP) / 2;
+                valueY = bodyHeight + 4;
+            }
             int right = width - INSET;
-            ValueCell first = new ValueCell(fr, entry, keep, right - 2 * col - GAP, col, valueY, false);
-            ValueCell second = new ValueCell(fr, entry, use, right - col, col, valueY, true);
-            first.bottom = second.bottom = Math.max(first.bottom, second.bottom);
+            ValueCell first = new ValueCell(fr, entry, entry.keep, right - 2 * col - GAP, col, valueY, false);
+            ValueCell second = new ValueCell(fr, entry, entry.use, right - col, col, valueY, true);
+            first.bottom = second.bottom = Math.max(bodyHeight + 1, Math.max(first.bottom, second.bottom));
             choices.add(first);
             choices.add(second);
-            bodyHeight = inline ? bodyHeight + CHOICE_HEIGHT : first.bottom + 2;
+            bodyHeight = first.bottom + 2;
             if (comparison == Comparison.DEFAULTS && entry.change.before != null) {
                 String reference = L10n.tr("gtnhclienttweaks.migration.diff.ruleDefault", entry.change.before);
                 for (String part : wrapText(fr, reference, space)) line(part, TEXT_SUB, PITCH);
@@ -239,6 +254,7 @@ final class DetailRenderer {
             int column = Math.max(width / 5, Math.max(exportValues ? 0 : fr.func_78256_a(current),
                 fr.func_78256_a(after)) + 4);
             int reserve = exportValues ? column : 2 * column + ARROW_WIDTH;
+            int choiceWidth = choiceWidth(fr, width);
             boolean headerShown = false;
             for (DetailEntry e : entries) {
                 if (e.dividerBefore) line(null, 0, 6);
@@ -246,7 +262,7 @@ final class DetailRenderer {
                 if (!e.label.isEmpty()) line(e.label, 0x999999, 10);
                 if (e.rawKey != null) {
                     if (e.toggle != null) {
-                        choiceRow(fr, e, width);
+                        choiceRow(fr, e, width, choiceWidth);
                         continue;
                     }
                     int inset = INSET;
@@ -477,7 +493,7 @@ final class DetailRenderer {
                 if (visible(y, start, end)) {
                     if (y == start + top - scroll) drawChoiceMark(x + left + 2, y + 4, chosen, false, hover);
                     fr.func_78261_a(part, x + left + MARK + 4, y + 4,
-                        hover ? TEXT_HOVER : chosen ? TEXT_PRIMARY : TEXT_SECONDARY);
+                        chosen ? ACCENT_GREEN : hover ? TEXT_HOVER : TEXT_SECONDARY);
                 }
                 y += PITCH;
             }

@@ -189,7 +189,7 @@ final class SourceBrowser {
             Path parent = s.path.getParent();
             String directory = parent == null ? s.path.toString() : parent.toString();
             Row r = new Row(s.displayName, directory, UiChrome.TEXT_PRIMARY,
-                () -> scan.accept(s.path, s.displayName), "", null);
+                () -> scan.accept(s.path, s.displayName));
             r.inspectKey = s.path.toString();
             r.framed = true;
             r.frameBorder = newerMod ? 0xffb8862b : 0xff3e3e3e;
@@ -231,7 +231,7 @@ final class SourceBrowser {
             }
             if (!line2.isEmpty()) anyTwoLine = true;
             final String scanLabel = instLabel;
-            Row r = new Row(instLabel, line1, UiChrome.TEXT_PRIMARY, () -> scan.accept(s.path, scanLabel), "", null);
+            Row r = new Row(instLabel, line1, UiChrome.TEXT_PRIMARY, () -> scan.accept(s.path, scanLabel));
             r.inspectKey = s.path.toString();
             r.framed = true;
             r.descColor = 0x8c8c8c;

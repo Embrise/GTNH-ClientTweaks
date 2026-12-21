@@ -30,7 +30,7 @@ final class SelectionTree {
         boolean warning = state == ScanCoverage.Status.BASELINE || state == ScanCoverage.Status.READ
             || state == ScanCoverage.Status.PARSE || state == ScanCoverage.Status.SKIPPED
             || state == ScanCoverage.Status.INVALID || state == ScanCoverage.Status.WORLD_READ;
-        Row row = new Row(label, reason(state), UiChrome.TEXT_MUTED, null, "", null);
+        Row row = new Row(label, reason(state), UiChrome.TEXT_MUTED, null);
         row.compact = !warning;
         row.descColor = warning ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_MUTED;
         row.inspectKey = "inactive:" + label;
@@ -76,7 +76,7 @@ final class SelectionTree {
             if (it.lastModified > 0) desc += " | " + formatFullDate(it.lastModified);
             String label = worldName(it);
             Row row = new Row(label, desc, it.selected() ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY,
-                () -> { it.choose(!it.selected()); refresh.run(); }, "", null);
+                () -> { it.choose(!it.selected()); refresh.run(); });
             row.mark(it.selected(), false);
             row.inspectKey = "world:" + it.sourceKey;
             DetailRenderer.DetailCard worldCard = new DetailRenderer.DetailCard(worldName(it),
@@ -117,7 +117,7 @@ final class SelectionTree {
             if (!it.available(part)) continue;
             if (!it.selected()) {
                 Row disabled = new Row(companionName(part), L10n.tr("gtnhclienttweaks.migration.select.worldFirst"),
-                    UiChrome.TEXT_MUTED, null, "", null);
+                    UiChrome.TEXT_MUTED, null);
                 disabled.inspectKey = "comp:" + it.sourceKey + ":" + part.name();
                 disabled.detailCard = new DetailRenderer.DetailCard(worldName(it), UiChrome.TEXT_PRIMARY)
                     .addText(disabled.description, UiChrome.TEXT_SUB);
@@ -131,7 +131,7 @@ final class SelectionTree {
             Row child = new Row(companionName(part),
                 partDesc,
                 on ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY,
-                () -> { it.include(part, !on); refresh.run(); }, "", null);
+                () -> { it.include(part, !on); refresh.run(); });
             child.mark(on, false);
             child.inspectKey = "comp:" + it.sourceKey + ":" + part.name();
             child.detailCard = new DetailRenderer.DetailCard(companionName(part),
@@ -258,7 +258,7 @@ final class SelectionTree {
             preferenceFile(rows, item, path, title);
             return;
         }
-        Row parent = new Row(title, L10n.tr("gtnhclienttweaks.migration.detail.fileCount", item.filePreviews.size()), color, choose, "", null);
+        Row parent = new Row(title, L10n.tr("gtnhclienttweaks.migration.detail.fileCount", item.filePreviews.size()), color, choose);
         parent.mark(item.selected(), item.partial());
         parent.rightMeta = item.selectedSettingCount() + "/" + item.settingCount();
         parent.inspectKey = "files:" + item.category.name();
@@ -285,17 +285,16 @@ final class SelectionTree {
         if (preview.skipped > 0) counts.add(L10n.tr("gtnhclienttweaks.migration.diff.skipped", preview.skipped));
         int fileColor = total == 0 ? UiChrome.TEXT_MUTED : selected > 0 ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY;
         Row file = new Row(title != null ? title : filename, String.join(" | ", counts), fileColor,
-            total == 0 ? null : () -> { item.toggleFile(path); refresh.run(); }, "", null);
+            total == 0 ? null : () -> { item.toggleFile(path); refresh.run(); });
         if (total > 0) {
             file.mark(selected > 0, selected > 0 && selected < total);
             file.rightMeta = selected + "/" + total;
         }
         file.inspectKey = "file:" + item.category.name() + ":" + path;
-        file.editSettings = total > 0;
         file.compact = total == 0 && preview.skipped == 0;
         if (preview.skipped > 0) file.descColor = UiChrome.ACCENT_GOLD;
         file.detailCard = new DetailRenderer.DetailCard(path, fileColor);
-        if (file.editSettings) addSettings(file.detailCard, item, path, exporting, refresh);
+        if (total > 0) addSettings(file.detailCard, item, path, exporting, refresh);
         else file.detailCard.addText(file.description, file.descColor);
         rows.add(file);
     }
@@ -341,9 +340,8 @@ final class SelectionTree {
                 preferenceFiles(rows, it, label, color, choose);
                 continue;
             }
-            Row row = new Row(label, desc, color, choose, "", null);
+            Row row = new Row(label, desc, color, choose);
             row.mark(it.selected(), partial);
-            row.editSettings = editable;
             rows.add(row);
             row.inspectKey = "leaf:" + it.category.name() + ":" + it.sourceKey + ":" + it.sourceRelDir;
             DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(label, color);
