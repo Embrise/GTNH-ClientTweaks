@@ -1,6 +1,7 @@
 package gtnhclienttweaks.migration.pack;
 
 import gtnhclienttweaks.migration.DataSource;
+import gtnhclienttweaks.migration.MigrationItem;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.pack.Inventory.Entry;
 import java.nio.file.Path;
@@ -14,18 +15,25 @@ public final class ModCheck {
 
     public static final class Difference {
         public final State state;
-        public final String id, before, after, sourceFile, targetFile;
+        public final String id, name, before, after, sourceFile, targetFile;
         public final boolean replacement;
 
         Difference(State state, Entry src, Entry dst) {
             this.state = state;
             Entry ref = src != null ? src : dst;
             id = ref.ids.isEmpty() ? ref.name : String.join(", ", ref.ids.keySet());
+            String rawName = src != null && !src.displayName.isEmpty() ? src.displayName
+                : (dst != null ? dst.displayName : "");
+            name = rawName.equalsIgnoreCase(id) ? "" : rawName;
             before = version(src);
             after = version(dst);
             replacement = ref.replacement || dst != null && dst.replacement;
             sourceFile = src == null ? "" : src.name;
             targetFile = dst == null ? "" : dst.name;
+        }
+
+        public String label() {
+            return name.isEmpty() ? id : name;
         }
 
         private static String version(Entry entry) {
@@ -37,7 +45,7 @@ public final class ModCheck {
 
     public final List<Difference> differences = new ArrayList<>();
     public final boolean unavailable, incomplete, unknownPack;
-    public int missing;
+    public int missing, unconfirmed;
 
     private ModCheck(Inventory source, Inventory target) {
         unavailable = source == null;
@@ -50,17 +58,35 @@ public final class ModCheck {
             List<Entry> matches = matching(target, e);
             Entry other = matches.size() == 1 ? matches.get(0) : null;
             State state;
-            if (e.ids.isEmpty() || !unique(source, e) || matches.size() > 1) state = State.UNKNOWN;
-            else if (!e.enabled) state = State.SOURCE_DISABLED;
-            else if (other == null) state = target.complete ? State.MISSING : State.UNKNOWN;
-            else if (!other.ids.keySet().equals(e.ids.keySet())) state = State.UNKNOWN;
-            else if (!other.enabled) state = State.DISABLED;
-            else if (other.bundled) state = State.BUNDLED;
-            else if (e.hash.equals(other.hash)) state = State.SAME;
-            else if (!e.ids.containsValue("") && !other.ids.containsValue("") && !e.ids.equals(other.ids))
+            if (!unique(source, e) || matches.size() > 1) {
+                state = State.UNKNOWN;
+            } else if (e.ids.isEmpty()) {
+                if (!e.hash.isEmpty() && other != null && e.hash.equals(other.hash)) {
+                    if (!e.enabled) state = State.SOURCE_DISABLED;
+                    else if (!other.enabled) state = State.DISABLED;
+                    else state = State.SAME;
+                } else {
+                    state = State.UNKNOWN;
+                }
+            } else if (!e.enabled) {
+                state = State.SOURCE_DISABLED;
+            } else if (other == null) {
+                state = target.complete ? State.MISSING : State.UNKNOWN;
+            } else if (!other.ids.keySet().equals(e.ids.keySet())) {
+                state = State.UNKNOWN;
+            } else if (!other.enabled) {
+                state = State.DISABLED;
+            } else if (other.bundled) {
+                state = State.BUNDLED;
+            } else if (e.hash.equals(other.hash)) {
+                state = State.SAME;
+            } else if (!e.ids.containsValue("") && !other.ids.containsValue("") && !e.ids.equals(other.ids)) {
                 state = State.VERSION;
-            else state = State.DIFFERENT;
+            } else {
+                state = State.DIFFERENT;
+            }
             if (state == State.MISSING || state == State.DISABLED) missing++;
+            else if (state == State.UNKNOWN && e.enabled) unconfirmed++;
             differences.add(new Difference(state, e, other));
         }
         for (Entry e : target.entries) {
@@ -69,13 +95,26 @@ public final class ModCheck {
             List<Entry> from = matching(source, e);
             if (!from.isEmpty()) {
                 // A target-side override must remain visible even if the source was pristine.
-                if (from.size() == 1 && from.get(0).bundled)
-                    differences.add(new Difference(State.UNKNOWN, from.get(0), e));
+                if (from.size() == 1 && from.get(0).bundled) {
+                    Entry bundled = from.get(0);
+                    State state;
+                    if (bundled.enabled && !e.enabled) state = State.DISABLED;
+                    else if (e.enabled && e.replacement) state = State.DIFFERENT;
+                    else if (!bundled.enabled && e.enabled) state = State.TARGET_ONLY;
+                    else state = State.UNKNOWN;
+                    if (state == State.DISABLED) missing++;
+                    differences.add(new Difference(state, bundled, e));
+                }
                 continue;
             }
             // ZIPs deliberately omit unmodified official entries.
             if (!Collections.disjoint(source.officialIds, e.ids.keySet())) {
-                differences.add(new Difference(State.UNKNOWN, null, e));
+                State state;
+                if (!e.enabled) state = State.DISABLED;
+                else if (e.replacement) state = State.DIFFERENT;
+                else state = State.UNKNOWN;
+                if (state == State.DISABLED) missing++;
+                differences.add(new Difference(state, null, e));
                 continue;
             }
             boolean certain = source.complete && unique(target, e) && !e.ids.isEmpty() && e.enabled;
@@ -98,13 +137,35 @@ public final class ModCheck {
     }
 
     public static ModCheck compare(DataSource src, Path source, Path target, String version) {
-        Inventory old = src instanceof DataSource.ZipDataSource
-            ? Inventory.fromManifest(src.modpackVersion(), src.modSnapshot())
-            : Inventory.scan(source, src.modpackVersion());
-        return new ModCheck(old, old == null ? null : Inventory.scan(target, version));
+        return compare(src, source, target, version, null);
+    }
+
+    public static ModCheck compare(DataSource src, Path source, Path target, String version,
+                                   MigrationItem.ProgressListener progress) {
+        Inventory old;
+        Inventory dst;
+        if (src instanceof DataSource.ZipDataSource) {
+            old = Inventory.fromManifest(src.modpackVersion(), src.modSnapshot());
+            if (old == null) return new ModCheck(null, null);
+            Inventory.Listing dstFiles = Inventory.listFiles(target);
+            dst = Inventory.scan(target, version, dstFiles, progress, 0, dstFiles.files.size());
+        } else {
+            Inventory.Listing srcFiles = Inventory.listFiles(source);
+            Inventory.Listing dstFiles = Inventory.listFiles(target);
+            int total = srcFiles.files.size() + dstFiles.files.size();
+            old = Inventory.scan(source, src.modpackVersion(), srcFiles, progress, 0, total);
+            dst = Inventory.scan(target, version, dstFiles, progress, srcFiles.files.size(), total);
+        }
+        return new ModCheck(old, dst);
     }
 
     public static Map<String,Object> snapshot(Path source, String version) {
-        return Inventory.scan(source, version).manifest();
+        return snapshot(source, version, null);
+    }
+
+    public static Map<String,Object> snapshot(Path source, String version,
+                                              MigrationItem.ProgressListener progress) {
+        Inventory.Listing files = Inventory.listFiles(source);
+        return Inventory.scan(source, version, files, progress, 0, files.files.size()).manifest();
     }
 }

@@ -534,7 +534,7 @@ public final class MigrationEngine {
             if (note != null && !note.isEmpty()) manifest.put("note", note);
             manifest.put("items", manifestItems);
             if (includeMods) manifest.put("extraMods",
-                gtnhclienttweaks.migration.pack.ModCheck.snapshot(srcRoot, modpackVersion));
+                gtnhclienttweaks.migration.pack.ModCheck.snapshot(srcRoot, modpackVersion, progress));
 
             int count = 0;
             try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(tmpZip), StandardCharsets.UTF_8)) {

@@ -38,26 +38,89 @@ public final class VerifyMigrationScreen {
 
     public static void checkMods(gtnhclienttweaks.migration.pack.ModCheck result) {
         ModCheckRows view = new ModCheckRows();
-        List<MigrationScreen.Row> rows = new java.util.ArrayList<>();
+        List<MigrationList.Row> rows = new java.util.ArrayList<>();
         view.reset(result);
-        view.world = true;
-        view.review(rows, false, () -> {});
-        if (!view.needsConfirmation()) throw new AssertionError("Missing mod warning");
+        view.review(rows, false, true, () -> {});
+        if (!view.needsConfirmation(true)) throw new AssertionError("Missing mod warning");
+        if (view.needsConfirmation(false)) throw new AssertionError("Non-world import must not block");
+        if (rows.get(0).color != UiChrome.ACCENT_GOLD) throw new AssertionError("Unconfirmed risk must be gold");
         rows.get(0).click.run();
-        if (view.needsConfirmation()) throw new AssertionError("World confirmation");
+        if (view.needsConfirmation(true)) throw new AssertionError("World confirmation");
+        rows.clear();
+        view.review(rows, false, true, () -> {});
+        if (rows.get(0).color != UiChrome.ACCENT_GREEN) throw new AssertionError("Confirmed risk must be green");
         view.reset(result);
         rows.clear();
         view.select(rows, false, () -> {});
-        rows.get(0).click.run();
+        MigrationList.Row summary = rows.get(0);
+        if (!"\u25c0".equals(summary.action) || summary.name.startsWith("[")
+                || summary.detailCard == null || summary.detailCard.isEmpty() || !summary.sideOnlyDetail) {
+            throw new AssertionError("Mod check summary must use branch arrow and sideOnlyDetail card");
+        }
+        summary.click.run();
         rows.clear();
         view.select(rows, false, () -> {});
-        if (rows.size() != result.differences.size() + 1 || !view.needsConfirmation())
+        if (!"\u25bc".equals(rows.get(0).action) || rows.size() != result.differences.size() + 1
+                || !view.needsConfirmation(true)) {
             throw new AssertionError("Reset and expand");
+        }
         rows.clear();
         view.select(rows, true, () -> {});
         if (view.include) throw new AssertionError("Inventory must be opt-in");
         rows.get(0).click.run();
         if (!view.include) throw new AssertionError("Inventory sharing");
+    }
+
+    public static void checkModsNotices(gtnhclienttweaks.migration.pack.ModCheck result) {
+        String previous = I18n.getLanguage();
+        try {
+            for (String lang : new String[]{"zh_CN", "en_US"}) {
+                I18n.setLanguage(lang);
+                ModCheckRows view = new ModCheckRows();
+                view.reset(result);
+                List<MigrationList.Row> rows = new java.util.ArrayList<>();
+                view.select(rows, false, () -> {});
+                boolean sawUnknown = false, sawIncomplete = false;
+                for (MigrationList.Row r : rows) {
+                    if (r.name.equals(L10n.tr("gtnhclienttweaks.mods.unknownPack"))) sawUnknown = true;
+                    if (r.name.equals(L10n.tr("gtnhclienttweaks.mods.incomplete"))) sawIncomplete = true;
+                    if (r.name.contains("gtnhclienttweaks.") || r.description.contains("gtnhclienttweaks.")) {
+                        throw new AssertionError("Untranslated mod notice in " + lang);
+                    }
+                }
+                if (!sawUnknown || !sawIncomplete) {
+                    throw new AssertionError("Both unknownPack and incomplete notices must appear in " + lang);
+                }
+            }
+        } finally {
+            I18n.setLanguage(previous);
+        }
+    }
+
+    public static void checkUnconfirmedWorldGate(gtnhclienttweaks.migration.pack.ModCheck result) {
+        String previous = I18n.getLanguage();
+        try {
+            for (String lang : new String[]{"zh_CN", "en_US"}) {
+                I18n.setLanguage(lang);
+                ModCheckRows view = new ModCheckRows();
+                view.reset(result);
+                if (!view.needsConfirmation(true)) {
+                    throw new AssertionError("Unconfirmed-only mod scan must still gate world import");
+                }
+                List<MigrationList.Row> rows = new java.util.ArrayList<>();
+                view.review(rows, false, true, () -> {});
+                if (rows.size() != 1 || !rows.get(0).name.contains(L10n.tr("gtnhclienttweaks.mods.acceptUnconfirmed", 1))
+                        || rows.get(0).color != UiChrome.ACCENT_GOLD) {
+                    throw new AssertionError("Expected unconfirmed world risk prompt in " + lang);
+                }
+                rows.get(0).click.run();
+                if (view.needsConfirmation(true)) {
+                    throw new AssertionError("Accepting unconfirmed risk must unblock world import");
+                }
+            }
+        } finally {
+            I18n.setLanguage(previous);
+        }
     }
 
     public static void checkPreferenceDetails(MigrationItem game) {
@@ -144,30 +207,26 @@ public final class VerifyMigrationScreen {
 
     private static void click(MigrationScreen screen, int index, boolean action) throws Exception {
         int x = action ? field("right").getInt(screen) - 30 : field("left").getInt(screen) + 5;
-        screen.func_73864_a(x, field("listY").getInt(screen) + index * field("rowH").getInt(screen) + 8, 0);
+        screen.func_73864_a(x, screen.list.listY + index * screen.list.rowH + 8, 0);
     }
 
     private static void pick(MigrationScreen screen, String label, int depth, boolean expand) throws Exception {
-        List<?> rows = (List<?>)field("rows").get(screen);
+        List<MigrationList.Row> rows = screen.list.rows;
         for (int i = 0; i < rows.size(); i++) {
-            Object row = rows.get(i);
-            Field name = row.getClass().getDeclaredField("name");
-            Field level = row.getClass().getDeclaredField("depth");
-            name.setAccessible(true);
-            level.setAccessible(true);
-            if (level.getInt(row) != depth || !name.get(row).toString().contains(label)) continue;
-            while (i < field("offset").getInt(screen)) {
+            MigrationList.Row row = rows.get(i);
+            if (row.depth != depth || !row.name.contains(label)) continue;
+            while (i < screen.list.offset) {
                 Mouse.event = Mouse.accumulated = 120;
                 screen.func_146269_k();
                 Mouse.event = Mouse.accumulated = 0;
             }
-            while (i >= field("offset").getInt(screen) + field("capacity").getInt(screen)) {
+            while (i >= screen.list.offset + screen.list.capacity) {
                 Mouse.event = Mouse.accumulated = -120;
                 screen.func_146269_k();
                 Mouse.event = Mouse.accumulated = 0;
             }
             int x = expand ? field("right").getInt(screen) - 30 : field("left").getInt(screen) + 16 * depth + 8;
-            int y = field("listY").getInt(screen) + (i - field("offset").getInt(screen)) * 28 + 8;
+            int y = screen.list.listY + (i - screen.list.offset) * 28 + 8;
             screen.func_73863_a(x, y, 0);
             screen.func_73864_a(x, y, 0);
             return;
@@ -510,10 +569,10 @@ public final class VerifyMigrationScreen {
             }
             screen.func_73866_w_();
             if (width >= 640) {
-                if (field("inspectedRow").get(screen) == null) {
+                if (screen.list.inspectedRow == null) {
                     throw new AssertionError("Wide SELECT must default-preview first item");
                 }
-                if (field("detailTop").getInt(screen) != field("panelTop").getInt(screen) + 46) {
+                if (screen.list.detailTop != field("panelTop").getInt(screen) + 46) {
                     throw new AssertionError("Wide SELECT right detail panel must align with preset bar top");
                 }
                 screen.field_146289_q.lines.clear();
@@ -522,16 +581,14 @@ public final class VerifyMigrationScreen {
                 branchHintPrefix = branchHintPrefix.substring(0, Math.min(12, branchHintPrefix.length()));
                 String riskHintPrefix = L10n.tr("gtnhclienttweaks.migration.detail.riskBranchHint");
                 riskHintPrefix = riskHintPrefix.substring(0, Math.min(12, riskHintPrefix.length()));
-                List<?> selRows = (List<?>) field("rows").get(screen);
-                int listYVal = field("listY").getInt(screen);
-                int rowHVal = field("rowH").getInt(screen);
-                int capVal = field("capacity").getInt(screen);
+                List<MigrationList.Row> selRows = screen.list.rows;
+                int listYVal = screen.list.listY;
+                int rowHVal = screen.list.rowH;
+                int capVal = screen.list.capacity;
                 int leftVal = field("left").getInt(screen);
                 boolean checkedMp = false, checkedRisk = false;
                 for (int r = 0; r < Math.min(selRows.size(), capVal); r++) {
-                    Field nameF = selRows.get(r).getClass().getDeclaredField("name");
-                    nameF.setAccessible(true);
-                    String rowTitle = nameF.get(selRows.get(r)).toString();
+                    String rowTitle = selRows.get(r).name;
                     if (rowTitle.contains(L10n.tr("gtnhclienttweaks.migration.group.multiplayer"))) {
                         screen.field_146289_q.lines.clear();
                         screen.func_73863_a(leftVal + 12, listYVal + r * rowHVal + 8, 0);
@@ -572,9 +629,6 @@ public final class VerifyMigrationScreen {
                 throw new AssertionError("Select All must select all non-risk items without skipping risk confirmation");
             }
             press(screen, 20);
-            Object group = ((List<?>) field("rows").get(screen)).get(2);
-            Field name = group.getClass().getDeclaredField("name");
-            name.setAccessible(true);
             for (Object task : field("task").getType().getEnumConstants())
                 if ("INSTANCE".equals(task.toString())) field("task").set(screen, task);
             String worlds = L10n.tr("gtnhclienttweaks.migration.group.singleplayer");
@@ -601,40 +655,34 @@ public final class VerifyMigrationScreen {
             press(screen, 0);
             press(screen, 20);
             if (world.selected) throw new AssertionError("World must be opt-in");
-            java.lang.reflect.Method listRightM = MigrationScreen.class.getDeclaredMethod("listRight");
-            listRightM.setAccessible(true);
-            int listRightBefore = ((Number) listRightM.invoke(screen)).intValue();
+            int listRightBefore = screen.list.listRight();
             if (listRightBefore != field("right").getInt(screen)) {
                 throw new AssertionError("listRight must equal right before overflow");
             }
-            List<?> initialRows = (List<?>) field("rows").get(screen);
-            Field actionF = initialRows.get(0).getClass().getDeclaredField("action");
-            actionF.setAccessible(true);
-            if (!"\u25c0".equals(actionF.get(initialRows.get(0)))) {
+            List<MigrationList.Row> initialRows = screen.list.rows;
+            if (!"\u25c0".equals(initialRows.get(0).action)) {
                 throw new AssertionError("Collapsed branch must show left triangle icon");
             }
-            List<?> afterWorldRows = (List<?>) field("rows").get(screen);
-            Field depthField = afterWorldRows.get(0).getClass().getDeclaredField("depth");
-            depthField.setAccessible(true);
+            List<MigrationList.Row> afterWorldRows = screen.list.rows;
             int worldGroupIdx = -1;
             int lastWorldChildIdx = -1;
             for (int r = 0; r < afterWorldRows.size(); r++) {
-                String rn = name.get(afterWorldRows.get(r)).toString();
+                String rn = afterWorldRows.get(r).name;
                 if (rn.contains(worlds)) worldGroupIdx = r;
-                else if (worldGroupIdx >= 0 && depthField.getInt(afterWorldRows.get(r)) > 0) lastWorldChildIdx = r;
-                else if (worldGroupIdx >= 0 && depthField.getInt(afterWorldRows.get(r)) == 0) break;
+                else if (worldGroupIdx >= 0 && afterWorldRows.get(r).depth > 0) lastWorldChildIdx = r;
+                else if (worldGroupIdx >= 0 && afterWorldRows.get(r).depth == 0) break;
             }
-            if (worldGroupIdx < 0 || !"\u25bc".equals(actionF.get(afterWorldRows.get(worldGroupIdx)))) {
+            if (worldGroupIdx < 0 || !"\u25bc".equals(afterWorldRows.get(worldGroupIdx).action)) {
                 throw new AssertionError("Expanded branch must show down triangle icon");
             }
-            if (lastWorldChildIdx < 0 || screen.hasMoreAtLevel(lastWorldChildIdx, 0)) {
+            if (lastWorldChildIdx < 0 || screen.list.hasMoreAtLevel(lastWorldChildIdx, 0)) {
                 throw new AssertionError("Last child in group must terminate vertical connector line");
             }
             pick(screen, worlds, 0, true);
-            List<?> collapsedWorldRows = (List<?>) field("rows").get(screen);
-            for (Object row : collapsedWorldRows) {
-                if (name.get(row).toString().contains(worlds)) {
-                    if (!"\u25c0".equals(actionF.get(row))) {
+            List<MigrationList.Row> collapsedWorldRows = screen.list.rows;
+            for (MigrationList.Row row : collapsedWorldRows) {
+                if (row.name.contains(worlds)) {
+                    if (!"\u25c0".equals(row.action)) {
                         throw new AssertionError("Collapsed branch must revert to left triangle icon");
                     }
                     break;
@@ -651,56 +699,56 @@ public final class VerifyMigrationScreen {
             if (rightEdge + 10 > panelRightEdge) {
                 throw new AssertionError("Outer scrollbar must stay within panelRight");
             }
-            int listRightAfter = ((Number) listRightM.invoke(screen)).intValue();
+            int listRightAfter = screen.list.listRight();
             if (listRightAfter != rightEdge) {
                 throw new AssertionError("listRight must stay fixed on overflow (0px jump)");
             }
             int multiplayerGroupIdx = -1;
             int firstChildUnderMultiplayer = -1;
             int lastChildUnderServers = -1;
-            List<?> mpRows = (List<?>) field("rows").get(screen);
+            List<MigrationList.Row> mpRows = screen.list.rows;
             for (int r = 0; r < mpRows.size(); r++) {
-                String rn = name.get(mpRows.get(r)).toString();
+                String rn = mpRows.get(r).name;
                 if (rn.contains(L10n.tr("gtnhclienttweaks.migration.group.multiplayer"))) multiplayerGroupIdx = r;
-                else if (multiplayerGroupIdx >= 0 && firstChildUnderMultiplayer < 0 && depthField.getInt(mpRows.get(r)) == 1) {
+                else if (multiplayerGroupIdx >= 0 && firstChildUnderMultiplayer < 0 && mpRows.get(r).depth == 1) {
                     firstChildUnderMultiplayer = r;
                 }
-                if (depthField.getInt(mpRows.get(r)) == 2) lastChildUnderServers = r;
+                if (mpRows.get(r).depth == 2) lastChildUnderServers = r;
             }
-            if (firstChildUnderMultiplayer < 0 || !screen.hasMoreAtLevel(firstChildUnderMultiplayer, 0)) {
+            if (firstChildUnderMultiplayer < 0 || !screen.list.hasMoreAtLevel(firstChildUnderMultiplayer, 0)) {
                 throw new AssertionError("Non-last child at level 0 must keep vertical connector");
             }
-            if (lastChildUnderServers < 0 || screen.hasMoreAtLevel(lastChildUnderServers, 1)
-                    || !screen.hasMoreAtLevel(lastChildUnderServers, 0)) {
+            if (lastChildUnderServers < 0 || screen.list.hasMoreAtLevel(lastChildUnderServers, 1)
+                    || !screen.list.hasMoreAtLevel(lastChildUnderServers, 0)) {
                 throw new AssertionError("Nested child connector mismatch at levels 0/1");
             }
-            int initial = field("offset").getInt(screen);
+            int initial = screen.list.offset;
             Mouse.event = Mouse.accumulated = -120;
             screen.func_146269_k();
-            if (field("offset").getInt(screen) != initial + 1) throw new AssertionError("Multiplayer wheel");
+            if (screen.list.offset != initial + 1) throw new AssertionError("Multiplayer wheel");
             Mouse.event = 0;
             Mouse.accumulated = -120;
             screen.func_146269_k();
-            if (field("offset").getInt(screen) != initial + 2) throw new AssertionError("Multiplayer fallback");
+            if (screen.list.offset != initial + 2) throw new AssertionError("Multiplayer fallback");
             screen.func_73869_a('\0', 200);
-            if (field("offset").getInt(screen) != initial + 1) throw new AssertionError("Up key scroll");
+            if (screen.list.offset != initial + 1) throw new AssertionError("Up key scroll");
             screen.func_73869_a('\0', 208);
-            if (field("offset").getInt(screen) != initial + 2) throw new AssertionError("Down key scroll");
+            if (screen.list.offset != initial + 2) throw new AssertionError("Down key scroll");
             screen.func_73869_a('\0', 201);
-            if (field("offset").getInt(screen) > initial + 2 - 1 && initial + 2 > 0) {
+            if (screen.list.offset > initial + 2 - 1 && initial + 2 > 0) {
                 throw new AssertionError("PageUp key scroll");
             }
             screen.func_73869_a('\0', 209);
-            if (field("offset").getInt(screen) == 0 && ((List<?>) field("rows").get(screen)).size() > field("capacity").getInt(screen)) {
+            if (screen.list.offset == 0 && screen.list.rows.size() > screen.list.capacity) {
                 throw new AssertionError("PageDown key scroll");
             }
             int x = rightEdge + 7;
-            int y = field("listY").getInt(screen);
-            int h = field("capacity").getInt(screen) * 28;
+            int y = screen.list.listY;
+            int h = screen.list.capacity * 28;
             screen.func_73864_a(x, y + 4, 0);
             screen.func_146273_a(x, y + h - 4, 0, 50);
             screen.func_146286_b(x, y + h - 4, 0);
-            if (field("offset").getInt(screen) + h / 28 != ((List<?>)field("rows").get(screen)).size())
+            if (screen.list.offset + h / 28 != screen.list.rows.size())
                 throw new AssertionError("Drag to bottom");
             pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.serversDat"), 1, false);
             for (MigrationItem item : items) {
@@ -726,15 +774,15 @@ public final class VerifyMigrationScreen {
             pick(screen, L10n.tr("gtnhclienttweaks.migration.group.multiplayer"), 0, true);
             pick(screen, L10n.tr("gtnhclienttweaks.migration.group.extras"), 0, true);
             pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.shots"), 1, true);
-            List<?> extraRows = (List<?>) field("rows").get(screen);
+            List<MigrationList.Row> extraRows = screen.list.rows;
             int shotLeafIdx = -1;
             for (int r = 0; r < extraRows.size(); r++) {
-                if (name.get(extraRows.get(r)).toString().contains("screenshots/one.png")) {
+                if (extraRows.get(r).name.contains("screenshots/one.png")) {
                     shotLeafIdx = r;
                     break;
                 }
             }
-            if (shotLeafIdx < 0 || screen.hasMoreAtLevel(shotLeafIdx, 0) || screen.hasMoreAtLevel(shotLeafIdx, 1)) {
+            if (shotLeafIdx < 0 || screen.list.hasMoreAtLevel(shotLeafIdx, 0) || screen.list.hasMoreAtLevel(shotLeafIdx, 1)) {
                 throw new AssertionError("Depth-2 child under last depth-1 group must not draw outer level-0 line");
             }
             pick(screen, "screenshots/one.png", 2, false);
@@ -773,13 +821,13 @@ public final class VerifyMigrationScreen {
             }
             press(screen, 0);
             press(screen, 3);
-            java.nio.file.Path defaultZip = (java.nio.file.Path) field("destination").get(screen);
-            if (!defaultZip.getParent().endsWith("clienttweaks/packages") || field("destinationFromDialog").getBoolean(screen))
+            java.nio.file.Path defaultZip = screen.exportForm.destination;
+            if (!defaultZip.getParent().endsWith("clienttweaks/packages") || screen.exportForm.destinationFromDialog)
                 throw new AssertionError("Unsafe default destination");
             if (!screen.field_146292_n.stream().anyMatch(b -> b.field_146127_k == 3 && b.field_146124_l))
                 throw new AssertionError("Default export must be enabled");
-            field("destination").set(screen, null);
-            field("editPath").set(screen, false);
+            screen.exportForm.destination = null;
+            screen.exportForm.editPath = false;
             screen.func_73866_w_();
             screen.func_73863_a(0, 0, 0);
             GuiButton btnExport = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 3).findFirst().get();
@@ -792,7 +840,7 @@ public final class VerifyMigrationScreen {
                 throw new AssertionError("Pick button outside path card");
 
             GuiButton beforePick = btnPick;
-            field("destination").set(screen, java.nio.file.Paths.get(longPath));
+            screen.exportForm.destination = java.nio.file.Paths.get(longPath);
             screen.func_73866_w_();
             screen.func_73863_a(0, 0, 0);
             btnExport = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 3).findFirst().get();
@@ -816,15 +864,13 @@ public final class VerifyMigrationScreen {
                 if ("BACKUPS".equals(page.toString())) field("page").set(screen, page);
             }
             screen.func_73866_w_();
-            if (width >= 640 && field("inspectedRow").get(screen) == null) {
+            if (width >= 640 && screen.list.inspectedRow == null) {
                 throw new AssertionError("Wide BACKUPS must default-preview first backup");
             }
-            List<?> history = (List<?>)field("rows").get(screen);
-            if (!name.get(history.get(0)).equals(L10n.tr("gtnhclienttweaks.migration.backup.pending", "2026-01-01  01:01:02")))
+            List<MigrationList.Row> history = screen.list.rows;
+            if (!history.get(0).name.equals(L10n.tr("gtnhclienttweaks.migration.backup.pending", "2026-01-01  01:01:02")))
                 throw new AssertionError("Missing interruption label");
-            Field description = group.getClass().getDeclaredField("description");
-            description.setAccessible(true);
-            if (description.get(history.get(0)).toString().contains("20260101-010102-001-123-v1")) {
+            if (history.get(0).description.contains("20260101-010102-001-123-v1")) {
                 throw new AssertionError("Backup card must not expose opaque folder ID");
             }
             for (int i = 0; i < 2; i++) {
@@ -855,12 +901,12 @@ public final class VerifyMigrationScreen {
                 press(screen, 0);
             }
             field("backups").set(screen, java.util.Collections.nCopies(16, old));
-            field("offset").setInt(screen, 4);
+            screen.list.offset = 4;
             screen.func_73866_w_();
             click(screen, 0, false);
             if (!"RESTORE".equals(field("page").get(screen).toString())) throw new AssertionError("Scrolled backup");
             press(screen, 0);
-            if (field("offset").getInt(screen) != 4) throw new AssertionError("Lost backup scroll position");
+            if (screen.list.offset != 4) throw new AssertionError("Lost backup scroll position");
             checkBackupInspectionAndCard(screen, width);
         }
     }
@@ -884,15 +930,15 @@ public final class VerifyMigrationScreen {
     }
 
     private static void checkExportCustomNameAndNote(MigrationScreen screen) throws Exception {
-        GuiTextField nameField = (GuiTextField) field("nameField").get(screen);
-        GuiTextField noteField = (GuiTextField) field("noteField").get(screen);
+        GuiTextField nameField = screen.exportForm.nameField;
+        GuiTextField noteField = screen.exportForm.noteField;
         GuiButton btnPick = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 31).findFirst().get();
         GuiButton btnExport = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 3).findFirst().get();
         if (nameField == null || noteField == null) throw new AssertionError("Missing export name/note fields");
         if (!"pack".equals(nameField.func_146179_b())) throw new AssertionError("Expected stem without .zip");
         if (nameField.xPos != noteField.xPos) throw new AssertionError("Name and note fields must align horizontally");
         int cardTop = field("cardTop").getInt(screen);
-        int cardH = field("exportCardHeight").getInt(screen);
+        int cardH = screen.exportForm.cardHeight;
         if (btnPick.field_146129_i < cardTop || btnPick.field_146129_i + 20 > cardTop + cardH
                 || noteField.yPos + noteField.height >= cardTop + cardH) {
             throw new AssertionError("Export card controls exceed exportCardHeight");
@@ -907,18 +953,18 @@ public final class VerifyMigrationScreen {
         if (nameField.xPos + nameField.width >= btnPick.field_146128_h) {
             throw new AssertionError("Name field overlaps pick button");
         }
-        field("destinationFromDialog").setBoolean(screen, true);
+        screen.exportForm.destinationFromDialog = true;
         screen.func_73864_a(nameField.xPos + 2, nameField.yPos + 2, 0);
         if (!nameField.func_146206_l()) throw new AssertionError("Name field must focus on click");
         screen.func_73869_a('/', 0);
-        if (btnExport.field_146124_l || field("exportNameError").get(screen).toString().isEmpty()) {
+        if (btnExport.field_146124_l || screen.exportForm.exportNameError.isEmpty()) {
             throw new AssertionError("Invalid export filename must disable export button");
         }
         for (int i = 0; i < 6; i++) screen.func_73869_a('\0', 14);
         for (char c : "custom-pack".toCharArray()) screen.func_73869_a(c, 0);
-        java.nio.file.Path updatedDest = (java.nio.file.Path) field("destination").get(screen);
+        java.nio.file.Path updatedDest = screen.exportForm.destination;
         if (!btnExport.field_146124_l || !"custom-pack.zip".equals(updatedDest.getFileName().toString())
-                || field("destinationFromDialog").getBoolean(screen)) {
+                || screen.exportForm.destinationFromDialog) {
             throw new AssertionError("Valid custom name must update destination and clear dialog overwrite flag");
         }
         screen.func_73869_a('\t', 15);
@@ -926,7 +972,7 @@ public final class VerifyMigrationScreen {
             throw new AssertionError("Tab must move focus to note field");
         }
         for (char c : "before 2.9.3".toCharArray()) screen.func_73869_a(c, 0);
-        if (!"before 2.9.3".equals(field("exportNote").get(screen))) {
+        if (!"before 2.9.3".equals(screen.exportForm.exportNote)) {
             throw new AssertionError("Note field must update exportNote");
         }
         String ps = DesktopActions.buildWindowsDialogScript(true, "Title's", "pack.zip", Paths.get("."));
@@ -956,23 +1002,33 @@ public final class VerifyMigrationScreen {
         try {
             java.nio.file.Path existing = tmpDir.resolve("taken.zip");
             java.nio.file.Files.write(existing, new byte[0]);
-            field("destination").set(screen, tmpDir.resolve("free.zip"));
-            field("exportNameEdited").setBoolean(screen, false);
-            field("destinationFromDialog").setBoolean(screen, false);
+            screen.exportForm.destination = tmpDir.resolve("free.zip");
+            screen.exportForm.exportNameEdited = false;
+            screen.exportForm.destinationFromDialog = false;
             screen.func_73866_w_();
-            GuiTextField nf = (GuiTextField) field("nameField").get(screen);
+            GuiTextField nf = screen.exportForm.nameField;
             GuiButton confirm = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 3).findFirst().get();
             if (!confirm.field_146124_l) throw new AssertionError("Non-existing name should enable export");
             screen.func_73864_a(nf.xPos + 2, nf.yPos + 2, 0);
             for (int i = 0; i < 4; i++) screen.func_73869_a('\0', 14);
             for (char c : "taken".toCharArray()) screen.func_73869_a(c, 0);
             if (confirm.field_146124_l || !L10n.tr("gtnhclienttweaks.migration.exportExists")
-                    .equals(field("exportNameError").get(screen))) {
+                    .equals(screen.exportForm.exportNameError)) {
                 throw new AssertionError("Existing filename must disable export with exportExists error");
             }
         } finally {
             java.nio.file.Files.deleteIfExists(tmpDir.resolve("taken.zip"));
             java.nio.file.Files.deleteIfExists(tmpDir);
+        }
+
+        // Manual fallback must reject non-.zip input without leaving editPath mode.
+        ExportForm manual = new ExportForm();
+        manual.enterManualFallback();
+        String[] manualErr = {""};
+        java.nio.file.Path bad = manual.resolveDestination(() -> Paths.get("not-a-zip.txt"), msg -> manualErr[0] = msg);
+        if (bad != null || manual.destination != null || !manual.editPath
+                || !L10n.tr("gtnhclienttweaks.migration.err.needZipExt").equals(manualErr[0])) {
+            throw new AssertionError("Manual fallback must keep destination null and stay in editPath on invalid input");
         }
     }
 
@@ -1041,7 +1097,7 @@ public final class VerifyMigrationScreen {
         java.util.List<?> existing = new java.util.ArrayList<>(sourceList);
         MigrationSources.DiskScan scan = browser(screen).begin();
         screen.func_73866_w_();
-        int offset = field("offset").getInt(screen);
+        int offset = screen.list.offset;
         gtnhclienttweaks.migration.discovery.InstanceDiscovery.LiveScan live = scan.live;
         DiscoveredSource liveFirst = new DiscoveredSource(
             Paths.get("test-live-first").toAbsolutePath(), false, "Live First", "Test fixture");
@@ -1052,11 +1108,11 @@ public final class VerifyMigrationScreen {
         List<?> showing = browser(screen).sources;
         if (!field("busy").getBoolean(screen) || showing.size() != existing.size() + 1
                 || !showing.subList(0, existing.size()).equals(existing)
-                || showing.get(existing.size()) != liveFirst || field("offset").getInt(screen) != offset) {
+                || showing.get(existing.size()) != liveFirst || screen.list.offset != offset) {
             throw new AssertionError("Live hits must append during the scan without reordering or moving the list");
         }
         int listX = field("left").getInt(screen) + 5;
-        int listY = field("listY").getInt(screen) + 8;
+        int listY = screen.list.listY + 8;
         hoverDiskRow(screen, listX, listY, offset);
         Mouse.event = Mouse.accumulated = -120;
         try {
@@ -1064,7 +1120,7 @@ public final class VerifyMigrationScreen {
         } finally {
             Mouse.event = Mouse.accumulated = 0;
         }
-        if (field("offset").getInt(screen) != offset + 1) {
+        if (screen.list.offset != offset + 1) {
             throw new AssertionError("Wheel should browse the source list while a disk scan is running");
         }
         hoverDiskRow(screen, listX, listY, offset + 1);
@@ -1074,7 +1130,7 @@ public final class VerifyMigrationScreen {
             || !"SOURCE".equals(field("page").get(screen).toString())) {
             throw new AssertionError("Hover is inspection only while scanning; click and Enter must not open a source");
         }
-        offset = field("offset").getInt(screen);
+        offset = screen.list.offset;
 
         live.record(livePending);
         scan.checked = 3000079009L;
@@ -1101,7 +1157,7 @@ public final class VerifyMigrationScreen {
         List<?> stopped = browser(screen).sources;
         if (stopped.size() != existing.size() + 2 || !stopped.subList(0, existing.size()).equals(existing)
                 || stopped.get(existing.size()) != liveFirst || stopped.get(existing.size() + 1) != livePending
-                || field("offset").getInt(screen) != offset) {
+                || screen.list.offset != offset) {
             throw new AssertionError("Stop must include pending hits, preserve the prior list and avoid duplicates");
         }
         if (field("busy").getBoolean(screen) || field("activeJob").get(screen) != null
@@ -1116,7 +1172,7 @@ public final class VerifyMigrationScreen {
         if (!(textY(screen, summary) < textY(screen, reason) && checkedY != Integer.MAX_VALUE && textY(screen, reason) < checkedY)) {
             throw new AssertionError("A stopped scan must show results first, then its reason and checked count");
         }
-        Object firstVisible = ((List<?>) field("rows").get(screen)).get(offset);
+        MigrationList.Row firstVisible = screen.list.rows.get(offset);
         Field rowClick = firstVisible.getClass().getDeclaredField("click");
         rowClick.setAccessible(true);
         java.util.concurrent.atomic.AtomicBoolean activated = new java.util.concurrent.atomic.AtomicBoolean();
@@ -1148,18 +1204,18 @@ public final class VerifyMigrationScreen {
     }
 
     private static void hoverDiskRow(MigrationScreen screen, int x, int y, int index) throws Exception {
-        Object row = ((List<?>) field("rows").get(screen)).get(index);
+        MigrationList.Row row = screen.list.rows.get(index);
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(x, y, 0);
-        if (field("inspectedRow").get(screen) != row) {
+        if (screen.list.inspectedRow != row) {
             throw new AssertionError("Hover should select the inspected row while scanning");
         }
-        if (field("useSidePanel").getBoolean(screen)) return;
-        if (field("hovered").get(screen) != row) {
+        if (screen.list.useSidePanel) return;
+        if (screen.list.hovered != row) {
             throw new AssertionError("Narrow layout must allow a source tooltip while scanning");
         }
         int withoutTooltip = screen.field_146289_q.drawn.size();
-        field("hoverStart").setLong(screen, System.nanoTime() - 1_000_000_000L);
+        screen.list.hoverStart = System.nanoTime() - 1_000_000_000L;
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(x, y, 0);
         if (screen.field_146289_q.drawn.size() <= withoutTooltip) {
@@ -1227,18 +1283,18 @@ public final class VerifyMigrationScreen {
             throw new AssertionError("Scanning must disable the background controls");
         field("busySinceMs").setLong(screen, 0L);
         screen.field_146289_q.lines.clear();
-        screen.func_73863_a(field("left").getInt(screen) + 6, field("listY").getInt(screen) + 6, 0);
+        screen.func_73863_a(field("left").getInt(screen) + 6, screen.list.listY + 6, 0);
         GuiButton cancel = (GuiButton) field("cancelBusyBtn").get(screen);
         if (cancel == null || !screen.field_146292_n.contains(cancel) || !cancel.field_146124_l
                 || !cancel.field_146126_j.equals(L10n.tr("gtnhclienttweaks.migration.btn.cancel"))
                 || cancel.field_146128_h != field("left").getInt(screen))
             throw new AssertionError("Cancel must replace Back in the existing footer");
-        int listEnd = field("detailBottom").getInt(screen);
+        int listEnd = screen.list.detailBottom;
         if (screen.field_146289_q.lines.entrySet().stream().noneMatch(line -> line.getKey() >= listEnd
                 && line.getKey() + 9 <= cancel.field_146129_i && !line.getValue().isEmpty()))
             throw new AssertionError("Scan status must fit between the list and the footer controls");
-        if (field("useSidePanel").getBoolean(screen)
-                && field("inspectedRow").get(screen) != ((List<?>) field("rows").get(screen)).get(index))
+        if (screen.list.useSidePanel
+                && screen.list.inspectedRow != screen.list.rows.get(index))
             throw new AssertionError("Scan preview jumped away from the clicked source");
         if (escape) screen.func_73869_a((char) 0, 1);
         else screen.func_73864_a(cancel.field_146128_h + 4, cancel.field_146129_i + 4, 0);
@@ -1246,8 +1302,8 @@ public final class VerifyMigrationScreen {
         if (field("busy").getBoolean(screen) || !"SOURCE".equals(field("page").get(screen).toString())
                 || !field("error").get(screen).toString().isEmpty())
             throw new AssertionError("Cancelled scan must leave the source page usable");
-        if (field("useSidePanel").getBoolean(screen)
-                && field("inspectedRow").get(screen) != ((List<?>) field("rows").get(screen)).get(index))
+        if (screen.list.useSidePanel
+                && screen.list.inspectedRow != screen.list.rows.get(index))
             throw new AssertionError("Cancelled scan lost the inspected source");
     }
 
@@ -1317,32 +1373,32 @@ public final class VerifyMigrationScreen {
         field("input").set(screen, "");
         screen.func_73866_w_();
         boolean expectSide = screen.field_146294_l >= 640;
-        if (expectSide && field("inspectedRow").get(screen) == null) {
+        if (expectSide && screen.list.inspectedRow == null) {
             throw new AssertionError("Wide SOURCE must default-preview first item before hover");
         }
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
-        if (field("rowH").getInt(screen) != (expectSide ? 36 : 46)) {
+        if (screen.list.rowH != (expectSide ? 36 : 46)) {
             throw new AssertionError("ZIP source row height mismatch for side panel=" + expectSide);
         }
-        if (field("useSidePanel").getBoolean(screen) != expectSide) {
+        if (screen.list.useSidePanel != expectSide) {
             throw new AssertionError("Side panel responsiveness mismatch at width " + screen.field_146294_l);
         }
         if (expectSide) {
             int rEdge = field("right").getInt(screen);
-            int dLeft = field("detailLeft").getInt(screen);
-            int dRight = field("detailRight").getInt(screen);
+            int dLeft = screen.list.detailLeft;
+            int dRight = screen.list.detailRight;
             int pRight = field("panelRight").getInt(screen);
             if (dLeft < rEdge + 18 || dRight > pRight || dRight - dLeft < 180) {
                 throw new AssertionError("Right detail panel geometry mismatch");
             }
             screen.field_146289_q.lines.clear();
-            screen.func_73863_a(field("left").getInt(screen) + 12, field("listY").getInt(screen) + 10, 0);
+            screen.func_73863_a(field("left").getInt(screen) + 12, screen.list.listY + 10, 0);
             String sideDrawn = String.join("\n", screen.field_146289_q.drawn);
             if (!sideDrawn.contains(L10n.tr("gtnhclienttweaks.migration.detail.label.packExported"))
                     || !sideDrawn.contains("2026-12-15 10:55"))
                 throw new AssertionError("Missing export time in the package details: " + sideDrawn);
-            if (field("inspectedRow").get(screen) == null
+            if (screen.list.inspectedRow == null
                     || !sideDrawn.replace("\n", "").replace('\\', '/').contains("clienttweaks/packages")
                     || !sideDrawn.contains("GTNH-ClientTweaks v2.9")
                     || !sideDrawn.contains(L10n.tr("gtnhclienttweaks.migration.detail.label.newerMod"))
@@ -1453,7 +1509,7 @@ public final class VerifyMigrationScreen {
         }
         screen.func_73866_w_();
         if (field("importReviewCard").get(screen) == null
-                || field("listY").getInt(screen) <= field("cardTop").getInt(screen) + 20) {
+                || screen.list.listY <= field("cardTop").getInt(screen) + 20) {
             throw new AssertionError("Import REVIEW must render top framed summary card above listY");
         }
         screen.field_146289_q.lines.clear();
@@ -1473,7 +1529,7 @@ public final class VerifyMigrationScreen {
         int revHoverX = field("left").getInt(screen) + 12;
         int revHoverY = field("cardTop").getInt(screen) + 12;
         screen.func_73863_a(revHoverX, revHoverY, 0);
-        if (field("hovered").get(screen) != null) {
+        if (screen.list.hovered != null) {
             throw new AssertionError("Top import summary card must not trigger a hover tooltip");
         }
 
@@ -1499,14 +1555,14 @@ public final class VerifyMigrationScreen {
         for (Object t : field("task").getType().getEnumConstants()) {
             if ("EXPORT".equals(t.toString())) field("task").set(screen, t);
         }
-        field("destination").set(screen, Paths.get("/opt/exports/custom-pack.zip"));
+        screen.exportForm.destination = Paths.get("/opt/exports/custom-pack.zip");
         field("result").set(screen, L10n.tr("gtnhclienttweaks.migration.done.exportTitle", 12));
-        field("doneExportBytes").setLong(screen, 4096L);
-        field("doneExportTime").set(screen, "2026-12-15 11:50");
-        field("doneExportOrigin").set(screen, "GTNH290 (GTNH 2.9.0)");
-        field("doneExportNote").set(screen, "export done note");
-        field("doneExportSummary").set(screen, L10n.tr("gtnhclienttweaks.migration.done.summaryItems", 3,
-            L10n.tr("gtnhclienttweaks.migration.done.summaryPersonal", 3)));
+        screen.exportForm.doneBytes = 4096L;
+        screen.exportForm.doneTime = "2026-12-15 11:50";
+        screen.exportForm.doneOrigin = "GTNH290 (GTNH 2.9.0)";
+        screen.exportForm.doneNote = "export done note";
+        screen.exportForm.doneSummary = L10n.tr("gtnhclienttweaks.migration.done.summaryItems", 3,
+            L10n.tr("gtnhclienttweaks.migration.done.summaryPersonal", 3));
         for (Object p : field("page").getType().getEnumConstants()) {
             if ("DONE".equals(p.toString())) field("page").set(screen, p);
         }
@@ -1564,10 +1620,8 @@ public final class VerifyMigrationScreen {
                 if ("BACKUPS".equals(p.toString())) field("page").set(screen, p);
             }
             screen.func_73866_w_();
-            List<?> bRows = (List<?>) field("rows").get(screen);
-            Field bDescF = bRows.get(0).getClass().getDeclaredField("description");
-            bDescF.setAccessible(true);
-            if (bDescF.get(bRows.get(0)).toString().contains("4255635523699204764")) {
+            List<MigrationList.Row> bRows = screen.list.rows;
+            if (bRows.get(0).description.contains("4255635523699204764")) {
                 throw new AssertionError("Backup card row must not expose opaque folder ID");
             }
             screen.field_146289_q.lines.clear();
@@ -1584,7 +1638,7 @@ public final class VerifyMigrationScreen {
                     throw new AssertionError("Wide BACKUPS default-preview missing tool version");
                 // A long temporary root can wrap the folder ID below the visible card.
                 if (!rendered.replace("\n", "").contains("4255635523699204764")) {
-                    MigrationScreen.Row inspected = (MigrationScreen.Row) field("inspectedRow").get(screen);
+                    MigrationList.Row inspected = screen.list.inspectedRow;
                     if (inspected == null || inspected.detailCard.maxScroll <= 0)
                         throw new AssertionError("Backup folder ID must be reachable");
                     inspected.detailCard.drag(screen.field_146295_m);
@@ -1631,34 +1685,27 @@ public final class VerifyMigrationScreen {
                     pick(screen, L10n.tr("gtnhclienttweaks.migration.group.extras"), 0, true);
                     pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.packs"), 1, true);
 
-                    List<?> rows = (List<?>) field("rows").get(screen);
-                    Field nameF = rows.get(0).getClass().getDeclaredField("name");
-                    Field descF = rows.get(0).getClass().getDeclaredField("description");
-                    Field depthF = rows.get(0).getClass().getDeclaredField("depth");
-                    nameF.setAccessible(true);
-                    descF.setAccessible(true);
-                    depthF.setAccessible(true);
-
+                    List<MigrationList.Row> rows = screen.list.rows;
                     int packsIdx = -1;
                     for (int i = 0; i < rows.size(); i++) {
-                        if (depthF.getInt(rows.get(i)) == 1
-                                && nameF.get(rows.get(i)).toString().contains(L10n.tr("gtnhclienttweaks.migration.cat.packs"))) {
+                        if (rows.get(i).depth == 1
+                                && rows.get(i).name.contains(L10n.tr("gtnhclienttweaks.migration.cat.packs"))) {
                             packsIdx = i;
                             break;
                         }
                     }
                     if (packsIdx < 0 || packsIdx + 2 >= rows.size()) throw new AssertionError("Missing PACKS rows");
-                    if (!nameF.get(rows.get(packsIdx + 1)).toString().contains(L10n.tr("gtnhclienttweaks.migration.cat.packOrder"))) {
+                    if (!rows.get(packsIdx + 1).name.contains(L10n.tr("gtnhclienttweaks.migration.cat.packOrder"))) {
                         throw new AssertionError("PACK_ORDER must appear first under PACKS");
                     }
-                    if (!descF.get(rows.get(packsIdx + 2)).toString().contains(L10n.tr("gtnhclienttweaks.migration.pack.active", 2))) {
+                    if (!rows.get(packsIdx + 2).description.contains(L10n.tr("gtnhclienttweaks.migration.pack.active", 2))) {
                         throw new AssertionError("First existing active pack must show Active #2");
                     }
 
                     pick(screen, "hotbar-ui.zip", 2, false);
                     if (!order.selected) throw new AssertionError("Selecting active pack must auto-enable PACK_ORDER");
-                    rows = (List<?>) field("rows").get(screen);
-                    if (!descF.get(rows.get(packsIdx + 1)).toString().contains("2/5")) {
+                    rows = screen.list.rows;
+                    if (!rows.get(packsIdx + 1).description.contains("2/5")) {
                         throw new AssertionError("PACK_ORDER preview did not update after selecting pack");
                     }
 

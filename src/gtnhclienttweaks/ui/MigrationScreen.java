@@ -8,14 +8,13 @@ import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.*;
 import gtnhclienttweaks.migration.MigrationItem.Category;
 import gtnhclienttweaks.ui.MigrationHome.Task;
-import java.io.IOException;
-import org.lwjgl.input.Mouse;
+import gtnhclienttweaks.ui.MigrationList.Row;
 import java.nio.file.*;
-import java.text.SimpleDateFormat;
 import java.util.*;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.gui.GuiTextField;
+import org.lwjgl.input.Mouse;
 
 /**
  * Unified migration and backup flow built on UiChrome. Only final confirmation writes files.
@@ -30,7 +29,8 @@ public final class MigrationScreen extends SingleClickScreen {
     private Task task;
     private MigrationHome home;
     private List<MigrationItem> items = Collections.emptyList();
-    private final List<Row> rows = new ArrayList<>();
+    final MigrationList list = new MigrationList();
+    final ExportForm exportForm = new ExportForm();
     private final MigrationSources browser = new MigrationSources();
     private boolean screenClosed;
     private List<String> diskFooterLines = Collections.emptyList();
@@ -42,35 +42,22 @@ public final class MigrationScreen extends SingleClickScreen {
     private Map<Path, MigrationBackup.BackupInfo> backupInfos = Collections.emptyMap();
     private final MigrationSelection selectionTree = new MigrationSelection();
 
-    private Row hovered, inspectedRow;
-    private long hoverStart;
     private MigrationItem detail;
     private final List<UiChrome.DetailCard> pageCards = new ArrayList<>();
     private int[] pageCardHeights = new int[0];
     private UiChrome.DetailCard importReviewCard;
-    private boolean overDetail, draggingDetail;
-    private boolean dragging, sourceClosed, useSidePanel, compactLayout, importHadWarnings;
-    private static final int CARD_HEIGHT = 38;
-    private static final int EXPORT_CARD_HEIGHT = 72;
-    private static final int PICK_WIDTH = 72;
+    private boolean sourceClosed, compactLayout, importHadWarnings;
     private GuiButton confirmBtn, loadBtn;
     private DiscoveredSource source;
-    private Path destination, backup, resultDir;
+    private Path backup, resultDir;
     private String instance, currentPackVersion, title, hint, input = "", result;
-    private String exportName = "", exportNote = "", exportNameError = "";
-    private long doneExportBytes;
-    private String doneExportTime = "", doneExportOrigin = "", doneExportNote = "", doneExportSummary = "";
     private List<String> notes;
     private int panelLeft, panelTop, panelRight, panelBottom, cardTop, compactTop, importCardHeight;
-    private int exportCardHeight = EXPORT_CARD_HEIGHT;
-    private List<String> exportDirLines = Collections.emptyList();
-    private int detailLeft, detailRight, detailTop, detailBottom;
-    private int left, right, top, bottom, listY, rowH, capacity, offset, savedOffset;
-    private GuiTextField field, nameField, noteField;
-    private boolean busy, editPath, destinationFromDialog, exportNameEdited;
-    private int fieldX, fieldY, fieldW, nameFieldX, nameFieldW, noteFieldX, noteFieldW;
+    private int left, right, savedOffset;
+    private GuiTextField field;
+    private boolean busy;
+    private int fieldX, fieldY, fieldW;
     private String error = "";
-    private String inspectedKey = "";
     private String busyTitle = "";
     private boolean busyCancellable, busyImmediate;
     private long busySinceMs;
@@ -79,36 +66,6 @@ public final class MigrationScreen extends SingleClickScreen {
     private static final long BUSY_STATUS_DELAY_MS = 120L;
 
     private final ModCheckRows modRows = new ModCheckRows();
-
-    static final class Row {
-        final String name, description, action;
-        final int color;
-        final Runnable click, more;
-        int depth;
-        int descColor = UiChrome.TEXT_SUB;
-        String detail = "";
-        int detailColor = UiChrome.TEXT_MUTED;
-        String extra = "";
-        int extraColor = UiChrome.ACCENT_GOLD;
-        String packOrigin = "";
-        String rightMeta = "";
-        int rightMetaColor = 0xaaaaaa;
-        boolean framed;
-        int frameBorder = 0xff3e3e3e;
-        UiChrome.DetailCard detailCard;
-        boolean sideOnlyDetail;
-        String inspectKey = "";
-
-        Row(String name, String description, int color,
-                Runnable click, String action, Runnable more) {
-            this.name = name;
-            this.description = description;
-            this.color = color;
-            this.click = click;
-            this.action = action == null ? "" : action;
-            this.more = more;
-        }
-    }
 
     public MigrationScreen(GuiScreen parent) { this.parent = parent; }
 
@@ -121,12 +78,14 @@ public final class MigrationScreen extends SingleClickScreen {
 
     private boolean exporting() { return task == Task.EXPORT; }
 
+    private boolean hasWorld() { return count(records(items, Category.WORLD)) > 0; }
+
     private void go(Page next) { go(next, 0); }
 
     private void go(Page next, int scroll) {
-        if (next != page) inspectedKey = "";
+        if (next != page) list.clearInspected();
         page = next;
-        offset = scroll;
+        list.offset = scroll;
         error = "";
         func_73866_w_();
     }
@@ -145,11 +104,11 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private void row(String name, String desc, int color, Runnable click, String action, Runnable more) {
-        rows.add(new Row(name, desc, color, click, action, more));
+        list.rows.add(new Row(name, desc, color, click, action, more));
     }
 
     private void info(String name, String desc) {
-        rows.add(new Row(name, desc, UiChrome.TEXT_PRIMARY, null, "", null));
+        list.rows.add(new Row(name, desc, UiChrome.TEXT_PRIMARY, null, "", null));
     }
 
     private void pathRows(String name, String text) {
@@ -164,11 +123,11 @@ public final class MigrationScreen extends SingleClickScreen {
             lines.add(String.valueOf(line));
         }
         if (lines.isEmpty()) return;
-        rows.add(new Row(name, lines.get(0), color, null, "", null));
+        list.rows.add(new Row(name, lines.get(0), color, null, "", null));
         for (int i = 1; i < lines.size(); i += 2) {
             String first = lines.get(i);
             String second = (i + 1 < lines.size()) ? lines.get(i + 1) : "";
-            rows.add(new Row(first, second, UiChrome.TEXT_SUB, null, "", null));
+            list.rows.add(new Row(first, second, UiChrome.TEXT_SUB, null, "", null));
         }
     }
 
@@ -198,33 +157,26 @@ public final class MigrationScreen extends SingleClickScreen {
             Mouse.getDWheel();
             mouseReady = true;
         }
-        draggingDetail = false;
-        dragging = false;
-        hovered = null;
-        inspectedRow = null;
+        list.clearForInit();
         compactLayout = false;
         importReviewCard = null;
         importCardHeight = 0;
-        exportCardHeight = EXPORT_CARD_HEIGHT;
-        exportDirLines = Collections.emptyList();
+        exportForm.clearWidgets();
         pageCards.clear();
         pageCardHeights = new int[0];
         field_146292_n.clear();
         field = null;
-        nameField = null;
-        noteField = null;
         confirmBtn = null;
         loadBtn = null;
         cancelBusyBtn = null;
         home = null;
-        rows.clear();
 
         // Keep the frame and navigation fixed across all three import steps.
         boolean importReview = page == Page.REVIEW && !exporting();
         boolean widePanel = field_146294_l >= 640
             && (page == Page.SOURCE || page == Page.SELECT || page == Page.BACKUPS || importReview)
             && field_146297_k.field_71441_e == null;
-        useSidePanel = widePanel && !importReview;
+        boolean useSidePanel = widePanel && !importReview;
         int maxW = widePanel ? 720 : (page == Page.DISKS ? 360 : page == Page.REVIEW && exporting() ? 640 : 500);
         int panelW = Math.min(maxW, field_146294_l - (widePanel ? 24 : 20));
         int panelH = Math.min(360, field_146295_m - 20);
@@ -233,6 +185,7 @@ public final class MigrationScreen extends SingleClickScreen {
         panelRight = panelLeft + panelW;
         panelBottom = panelTop + panelH;
         left = panelLeft + 12;
+        int detailLeft = 0, detailRight = 0;
         if (useSidePanel) {
             int listInnerW = page == Page.SELECT ? (panelW - 42) * 59 / 100
                 : Math.min(440, panelW - 24 - 18 - 210);
@@ -241,15 +194,11 @@ public final class MigrationScreen extends SingleClickScreen {
             detailRight = panelRight - 12;
         } else {
             right = panelRight - 12;
-            detailLeft = 0;
-            detailRight = 0;
         }
         int actionRight = useSidePanel ? detailRight : right;
-        top = panelTop;
-        bottom = panelBottom;
-        listY = panelTop + 46;
+        int listY = panelTop + 46;
         cardTop = importReview ? listY : panelTop + 42;
-        rowH = 28;
+        int rowH = 28;
         int innerW = right - left;
         int footerY = panelBottom - 29;
         int listEnd = panelBottom - 53;
@@ -285,8 +234,8 @@ public final class MigrationScreen extends SingleClickScreen {
                 home.addActions(field_146292_n, busy);
                 button(0, home.left, home.footerY, UiChrome.ENTRY_WIDTH,
                     L10n.tr("gtnhclienttweaks.migration.home.done"), !busy);
-                capacity = 1;
-                offset = 0;
+                list.capacity = 1;
+                list.offset = 0;
                 return;
 
             case SOURCE:
@@ -295,10 +244,10 @@ public final class MigrationScreen extends SingleClickScreen {
                     : "gtnhclienttweaks.migration.source.dirTitle");
                 hint = browser.hint(task == Task.ZIP);
                 if (!browser.sources.isEmpty()) {
-                    rowH = task == Task.ZIP ? browser.zipRows(rows, useSidePanel, this::scan)
-                        : browser.instanceRows(rows, field_146289_q, innerW, this::scan);
+                    rowH = task == Task.ZIP ? browser.zipRows(list.rows, useSidePanel, this::scan)
+                        : browser.instanceRows(list.rows, field_146289_q, innerW, this::scan);
                 }
-                if (rows.isEmpty()) info(L10n.tr("gtnhclienttweaks.migration.source.noneTitle"),
+                if (list.rows.isEmpty()) info(L10n.tr("gtnhclienttweaks.migration.source.noneTitle"),
                     L10n.tr(task == Task.ZIP
                         ? "gtnhclienttweaks.migration.source.noneZipDesc"
                         : "gtnhclienttweaks.migration.source.noneDirDesc"));
@@ -363,10 +312,10 @@ public final class MigrationScreen extends SingleClickScreen {
                     button(presetIds[i], bx, listY, wBtn, labels[i], !busy);
                 }
                 listY += 24;
-                modRows.select(rows, exporting(), this::refresh);
-                selectionTree.render(items, rows, exporting(), this::refresh,
-                    index -> offset = Math.max(offset, index + 2 - capacity),
-                    it -> { detail = it; savedOffset = offset; go(Page.WARNING); });
+                modRows.select(list.rows, exporting(), this::refresh);
+                selectionTree.render(items, list.rows, exporting(), this::refresh,
+                    list::reveal,
+                    it -> { detail = it; savedOffset = list.offset; go(Page.WARNING); });
                 next = L10n.tr("gtnhclienttweaks.migration.btn.next");
                 break;
 
@@ -396,59 +345,11 @@ public final class MigrationScreen extends SingleClickScreen {
                     ? "gtnhclienttweaks.migration.review.exportHint"
                     : "gtnhclienttweaks.migration.review.importHint");
                 if (exporting()) {
-                    int rightPad = right - 8;
-                    button(31, rightPad - PICK_WIDTH, cardTop + 7, PICK_WIDTH,
-                        L10n.tr(destination == null ? "gtnhclienttweaks.migration.btn.chooseLoc"
+                    button(31, right - 8 - ExportForm.PICK_WIDTH, cardTop + 7, ExportForm.PICK_WIDTH,
+                        L10n.tr(exportForm.destination == null ? "gtnhclienttweaks.migration.btn.chooseLoc"
                             : "gtnhclienttweaks.migration.btn.changeLoc"), !busy);
-                    if (destination != null) {
-                        if (!exportNameEdited) {
-                            exportName = MigrationEngine.stripZipSuffix(destination.getFileName().toString());
-                        }
-                        String nameErr = validateExportDestinationName(exportName, destination.getParent(), destinationFromDialog);
-                        exportNameError = nameErr == null ? "" : nameErr;
-                        String nameLabel = L10n.tr("gtnhclienttweaks.migration.review.nameLabel");
-                        String locLabel = L10n.tr("gtnhclienttweaks.migration.review.locLabel");
-                        String noteLabel = L10n.tr("gtnhclienttweaks.migration.review.noteLabel");
-                        int labelW = Math.max(Math.max(field_146289_q.func_78256_a(nameLabel),
-                            field_146289_q.func_78256_a(locLabel)),
-                            field_146289_q.func_78256_a(noteLabel)) + 8;
-                        int fieldX = left + 10 + labelW;
-                        int zipReserved = field_146289_q.func_78256_a(".zip") + 13;
-                        nameFieldX = fieldX;
-                        nameFieldW = Math.max(40, (rightPad - PICK_WIDTH - zipReserved) - fieldX);
-                        nameField = new GuiTextField(field_146289_q, nameFieldX, cardTop + 9, nameFieldW, 16);
-                        nameField.func_146203_f(MigrationEngine.MAX_EXPORT_NAME_LENGTH);
-                        nameField.func_146180_a(exportName);
-
-                        String dirStr = destination.getParent() != null
-                            ? destination.getParent().toString() : destination.toString();
-                        int dirW = Math.max(40, rightPad - fieldX);
-                        List<String> wrappedDir = UiChrome.wrapPath(field_146289_q, dirStr, dirW);
-                        if (wrappedDir.isEmpty()) wrappedDir = Collections.singletonList(dirStr);
-                        if (wrappedDir.size() > 3) {
-                            List<String> capped = new ArrayList<>(3);
-                            capped.add(wrappedDir.get(0));
-                            capped.add(wrappedDir.get(1));
-                            StringBuilder rest = new StringBuilder();
-                            for (int i = 2; i < wrappedDir.size(); i++) rest.append(wrappedDir.get(i));
-                            capped.add(UiChrome.ellipsis(field_146289_q, rest.toString(), dirW));
-                            wrappedDir = capped;
-                        }
-                        exportDirLines = wrappedDir;
-                        int extraLocH = Math.max(0, exportDirLines.size() - 1) * 11;
-                        exportCardHeight = EXPORT_CARD_HEIGHT + extraLocH;
-                        listY = cardTop + exportCardHeight + 6;
-
-                        noteFieldX = fieldX;
-                        noteFieldW = Math.max(40, rightPad - fieldX);
-                        noteField = new GuiTextField(field_146289_q, noteFieldX, cardTop + 47 + extraLocH, noteFieldW, 16);
-                        noteField.func_146203_f(SourceInfo.MAX_NOTE_LENGTH);
-                        noteField.func_146180_a(exportNote);
-                    } else {
-                        exportNameError = "";
-                        listY = cardTop + CARD_HEIGHT + 6;
-                    }
-                    if (editPath) {
+                    listY = exportForm.layoutReview(field_146289_q, left, right, cardTop);
+                    if (exportForm.editPath) {
                         textField(left, panelBottom - 73, innerW);
                         listEnd = panelBottom - 76;
                     }
@@ -461,7 +362,8 @@ public final class MigrationScreen extends SingleClickScreen {
                         UiChrome.measureDetailCard(field_146289_q, importReviewCard, innerW));
                     listY = cardTop + importCardHeight + 6;
                 }
-                modRows.review(rows, exporting(), this::refresh);
+                boolean worldSelected = hasWorld();
+                modRows.review(list.rows, exporting(), worldSelected, this::refresh);
                 if (needsClosedSource()) {
                     row((sourceClosed ? "[✓] " : "[  ] ") + L10n.tr("gtnhclienttweaks.migration.world.closed"),
                         L10n.tr("gtnhclienttweaks.migration.world.closeHint"),
@@ -477,7 +379,7 @@ public final class MigrationScreen extends SingleClickScreen {
                     if (!comps.isEmpty()) summary += " | " + String.join(L10n.tr("gtnhclienttweaks.migration.listSep"), comps);
                     pathRows(worldName(it), summary);
                 }
-                if (!exporting() && count(records(items, Category.WORLD)) > 0)
+                if (!exporting() && worldSelected)
                     pathRows(L10n.tr("gtnhclienttweaks.migration.world.copyTitle"),
                         L10n.tr("gtnhclienttweaks.migration.world.copyHint"));
                 for (MigrationItem item : items) if (item.selected && item.risk() != null) {
@@ -491,10 +393,10 @@ public final class MigrationScreen extends SingleClickScreen {
                         number == 0 ? L10n.tr("gtnhclienttweaks.migration.review.skipped") : onlinePolicy(cat, exporting()));
                 }
                 for (Category cat : Category.values()) if (cat.extra()) {
-                    List<MigrationItem> list = records(items, cat);
-                    int selected = count(list);
+                    List<MigrationItem> group = records(items, cat);
+                    int selected = count(group);
                     if (selected > 0) info(
-                        L10n.tr("gtnhclienttweaks.migration.review.groupCount", cat.tag(), selected, list.size()),
+                        L10n.tr("gtnhclienttweaks.migration.review.groupCount", cat.tag(), selected, group.size()),
                         L10n.tr(exporting()
                             ? "gtnhclienttweaks.migration.review.extraExport"
                             : "gtnhclienttweaks.migration.review.extraImport"));
@@ -519,7 +421,7 @@ public final class MigrationScreen extends SingleClickScreen {
                     String opLabel = backupOpLabel(info);
                     Row r = new Row(cardTitle, backupCardDesc(info),
                         info.interrupted ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY,
-                        () -> { backupOffset = offset; backup = p; go(Page.RESTORE); }, "", null);
+                        () -> { backupOffset = list.offset; backup = p; go(Page.RESTORE); }, "", null);
                     r.inspectKey = p.toString();
                     r.framed = true;
                     r.frameBorder = info.interrupted ? 0xffb8862b : 0xff3e3e3e;
@@ -527,9 +429,9 @@ public final class MigrationScreen extends SingleClickScreen {
                     r.rightMetaColor = info.interrupted ? 0xffd060 : 0x7ec8e3;
                     r.descColor = 0xb8b8b8;
                     r.detailCard = backupDetail(p, info);
-                    rows.add(r);
+                    list.rows.add(r);
                 }
-                if (rows.isEmpty()) info(L10n.tr("gtnhclienttweaks.migration.backups.emptyTitle"),
+                if (list.rows.isEmpty()) info(L10n.tr("gtnhclienttweaks.migration.backups.emptyTitle"),
                     L10n.tr("gtnhclienttweaks.migration.backups.emptyDesc"));
                 button(30, actionRight - 96, footerY, 96, L10n.tr("gtnhclienttweaks.migration.btn.openBackups"), !busy);
                 break;
@@ -569,31 +471,8 @@ public final class MigrationScreen extends SingleClickScreen {
                     : "gtnhclienttweaks.migration.done.importHint");
                 UiChrome.DetailCard doneCard = new UiChrome.DetailCard("", UiChrome.TEXT_PRIMARY);
                 doneCard.accentBorder = (!exporting() && importHadWarnings) ? 0xffb8862b : 0xff4f9a4f;
-                if (exporting() && destination != null) {
-                    String fileLine = destination.getFileName().toString()
-                        + (doneExportBytes > 0L ? " (" + size(doneExportBytes) + ")" : "");
-                    doneCard.add(L10n.tr("gtnhclienttweaks.migration.done.exportFile"), fileLine, UiChrome.TEXT_PRIMARY);
-                    if (destination.getParent() != null) {
-                        doneCard.addPath(L10n.tr("gtnhclienttweaks.migration.done.saveDir"),
-                            destination.getParent().toString(), 0xb8b8b8);
-                    }
-                    String originTime = "";
-                    if (!doneExportTime.isEmpty() && !doneExportOrigin.isEmpty()) {
-                        originTime = doneExportTime + " | " + doneExportOrigin;
-                    } else if (!doneExportTime.isEmpty()) {
-                        originTime = doneExportTime;
-                    } else {
-                        originTime = doneExportOrigin;
-                    }
-                    if (!originTime.isEmpty()) {
-                        doneCard.add(L10n.tr("gtnhclienttweaks.migration.done.originTime"), originTime, 0x7ec8e3);
-                    }
-                    if (!doneExportNote.isEmpty()) {
-                        doneCard.add(L10n.tr("gtnhclienttweaks.migration.review.noteLabel"), doneExportNote, 0xe6c87a);
-                    }
-                    if (!doneExportSummary.isEmpty()) {
-                        doneCard.add(L10n.tr("gtnhclienttweaks.migration.done.contents"), doneExportSummary, UiChrome.TEXT_SUB);
-                    }
+                if (exporting() && exportForm.destination != null) {
+                    exportForm.fillDoneCard(doneCard);
                 } else {
                     if (notes != null && !notes.isEmpty()) {
                         doneCard.add(L10n.tr("gtnhclienttweaks.migration.done.result"), notes.get(0), UiChrome.TEXT_PRIMARY);
@@ -624,36 +503,15 @@ public final class MigrationScreen extends SingleClickScreen {
                 return;
         }
 
-        detailTop = (page == Page.SELECT) ? panelTop + 46 : listY;
-        detailBottom = listEnd;
-        if (useSidePanel) {
-            if (!inspectedKey.isEmpty()) {
-                for (Row r : rows) {
-                    if (r.detailCard != null && !r.detailCard.isEmpty() && inspectedKey.equals(r.inspectKey)) {
-                        inspectedRow = r;
-                        break;
-                    }
-                }
-            }
-            if (inspectedRow == null) {
-                for (Row r : rows) {
-                    if (r.detailCard != null && !r.detailCard.isEmpty()) {
-                        inspectedRow = r;
-                        inspectedKey = r.inspectKey;
-                        break;
-                    }
-                }
-            }
-        }
-        capacity = Math.max(1, (listEnd - listY) / rowH);
-        offset = Math.min(Math.max(0, offset), Math.max(0, rows.size() - capacity));
+        int detailTop = (page == Page.SELECT) ? panelTop + 46 : listY;
+        list.setBounds(left, right, listY, rowH, useSidePanel, detailLeft, detailRight, detailTop, listEnd);
+        list.finishInit(listEnd);
         button(0, left, footerY, backWidth, backLabel, !busy);
         if (!next.isEmpty()) {
             boolean nextEnabled = !busy && (page != Page.SELECT || count(items) > 0)
                 && (page != Page.DISKS || !selectedDisks.isEmpty());
             if (page == Page.REVIEW && exporting()) {
-                nextEnabled = !busy && ((destination != null && exportNameError.isEmpty())
-                    || (editPath && !input.trim().isEmpty()));
+                nextEnabled = exportForm.canConfirm(busy, input);
             }
             if (page == Page.REVIEW && blocked()) nextEnabled = false;
             confirmBtn = button(3, actionRight - nextWidth, footerY, nextWidth, next, nextEnabled);
@@ -675,14 +533,14 @@ public final class MigrationScreen extends SingleClickScreen {
 
     private boolean blocked() {
         return needsClosedSource() && !sourceClosed ||
-            !exporting() && modRows.needsConfirmation() && count(records(items, Category.WORLD)) > 0;
+            !exporting() && modRows.needsConfirmation(hasWorld());
     }
 
     private boolean needsClosedSource() {
-        return task == Task.INSTANCE && count(records(items, Category.WORLD)) > 0;
+        return task == Task.INSTANCE && hasWorld();
     }
 
-    private void refresh() { go(page, offset); }
+    private void refresh() { go(page, list.offset); }
 
     private void back() {
         if (busy) return;
@@ -784,9 +642,9 @@ public final class MigrationScreen extends SingleClickScreen {
                 int remaining = x + barWidth - 1 - remainingStart;
                 if (remaining > 0) {
                     int marker = Math.min(5, remaining);
-                    int offset = (int) ((now / 60L) % (remaining - marker + 1));
-                    func_73734_a(remainingStart + offset, gaugeY + 4,
-                        remainingStart + offset + marker, gaugeY + 5, 0xffa6c86a);
+                    int markerOffset = (int) ((now / 60L) % (remaining - marker + 1));
+                    func_73734_a(remainingStart + markerOffset, gaugeY + 4,
+                        remainingStart + markerOffset + marker, gaugeY + 5, 0xffa6c86a);
                 }
                 UiChrome.drawTrimmed(field_146289_q,
                     L10n.tr("gtnhclienttweaks.migration.worker.diskStage", status.current, status.total),
@@ -842,7 +700,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 ? MigrationEngine.discoverSources(game, false, true, listener) : instances.sources;
             return () -> {
                 browser.replace(found, instances);
-                go(Page.SOURCE, page == Page.SOURCE ? offset : 0);
+                go(Page.SOURCE, page == Page.SOURCE ? list.offset : 0);
             };
         });
     }
@@ -874,16 +732,10 @@ public final class MigrationScreen extends SingleClickScreen {
                 modRows.reset(preview.mods);
                 items = preview.items;
                 source = preview.source;
-                sourceOffset = offset;
+                sourceOffset = list.offset;
                 if (scanTask == Task.EXPORT) {
                     input = "";
-                    destination = null;
-                    destinationFromDialog = false;
-                    editPath = false;
-                    exportName = "";
-                    exportNote = "";
-                    exportNameError = "";
-                    exportNameEdited = false;
+                    exportForm.reset();
                 }
                 go(Page.SELECT);
             };
@@ -916,42 +768,20 @@ public final class MigrationScreen extends SingleClickScreen {
             });
             return;
         }
-        if (exporting()) {
-            if (editPath) {
-                destination = enteredPath();
-                destinationFromDialog = false;
-            } else if (destination != null) {
-                String nameErr = validateExportDestinationName(exportName, destination.getParent(), destinationFromDialog);
-                if (nameErr != null) {
-                    exportNameError = nameErr;
-                    error = nameErr;
-                    return;
-                }
-                String fileName = MigrationEngine.normalizeExportFileName(exportName);
-                Path parentDir = destination.getParent();
-                destination = parentDir != null
-                    ? parentDir.resolve(fileName)
-                    : Paths.get(fileName).toAbsolutePath().normalize();
-            }
-            if (destination == null) {
-                error = L10n.tr("gtnhclienttweaks.migration.err.noDest");
-                return;
-            }
-            if (!destination.toString().toLowerCase(Locale.ROOT).endsWith(".zip")) {
-                error = L10n.tr("gtnhclienttweaks.migration.err.needZipExt");
-                return;
-            }
-        }
+        final Path targetZip = exporting()
+            ? exportForm.resolveDestination(this::enteredPath, msg -> error = msg) : null;
+        if (exporting() && targetZip == null) return;
+        final boolean overwrite = exporting() && exportForm.destinationFromDialog;
         final String packVer = exporting() ? SourceInfo.detectModpackVersion(game, currentWindowTitle()) : "";
-        final String noteText = exporting() ? SourceInfo.normalizeNote(exportNote) : "";
+        final String noteText = exporting() ? SourceInfo.normalizeNote(exportForm.exportNote) : "";
         String runTitle = L10n.tr(exporting()
             ? "gtnhclienttweaks.migration.worker.exporting"
             : "gtnhclienttweaks.migration.worker.importing");
         worker(runTitle, runTitle, false, true, listener -> {
             MigrationReport report;
             if (exporting()) {
-                report = MigrationEngine.executeExport(game, items, destination, instance, packVer, noteText,
-                    destinationFromDialog, listener, shareMods);
+                report = MigrationEngine.executeExport(game, items, targetZip, instance, packVer, noteText,
+                    overwrite, listener, shareMods);
             } else {
                 try (DataSource src = DataSource.openResolved(source.path)) {
                     report = MigrationEngine.executeImport(src, items, game, uuid, listener);
@@ -965,16 +795,8 @@ public final class MigrationScreen extends SingleClickScreen {
                 result = L10n.tr(titleKey, report.filesWritten);
                 notes = new ArrayList<>();
                 if (exporting()) {
-                    resultDir = destination.getParent();
-                    try {
-                        doneExportBytes = Files.size(destination);
-                    } catch (IOException ignored) {
-                        doneExportBytes = 0L;
-                    }
-                    doneExportTime = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(new Date());
-                    doneExportOrigin = SourceInfo.formatPackOrigin(packVer, instance);
-                    doneExportNote = noteText;
-                    doneExportSummary = buildExportSummary(items);
+                    resultDir = targetZip.getParent();
+                    exportForm.recordDone(targetZip, packVer, instance, noteText, items);
                     importHadWarnings = false;
                 } else {
                     resultDir = report.backupDir;
@@ -1006,17 +828,10 @@ public final class MigrationScreen extends SingleClickScreen {
                 if (page == Page.DISKS) {
                     startSelectedDisks();
                 } else if (page == Page.SELECT) {
-                    savedOffset = offset;
+                    savedOffset = list.offset;
                     sourceClosed = false;
-                    modRows.world = count(records(items, Category.WORLD)) > 0;
                     modRows.accepted = false;
-                    if (exporting() && destination == null && !editPath) {
-                        destination = MigrationEngine.defaultExportPath(gameDir());
-                        destinationFromDialog = false;
-                        exportName = MigrationEngine.stripZipSuffix(destination.getFileName().toString());
-                        exportNameError = "";
-                        exportNameEdited = false;
-                    }
+                    if (exporting()) exportForm.ensureDefault(gameDir());
                     go(Page.REVIEW);
                 } else if (page == Page.WARNING) {
                     detail.acceptRisk();
@@ -1074,26 +889,6 @@ public final class MigrationScreen extends SingleClickScreen {
         }
     }
 
-    private int rowLeft(Row row) { return left + 16 * row.depth; }
-
-    private void renderNarrowTooltip(Row row, int mx, int my) {
-        Row eligible = (row != null && !row.sideOnlyDetail
-            && row.detailCard != null && !row.detailCard.isEmpty()) ? row : null;
-        if (eligible != hovered) {
-            hovered = eligible;
-            if (hovered != null) hovered.detailCard.scrollY = 0;
-            hoverStart = System.nanoTime();
-        }
-        if (hovered == null || System.nanoTime() - hoverStart < 300000000L) return;
-        UiChrome.drawDetailTooltip(field_146289_q, hovered.detailCard, mx, my, field_146294_l, field_146295_m);
-    }
-
-    private int listRight() { return right; }
-
-    private int actionWidth(Row r) {
-        return r.action.isEmpty() ? 10 : Math.max(22, field_146289_q.func_78256_a(r.action) + 14);
-    }
-
     // Some input hooks consume individual events. Use the accumulated delta only
     // when no wheel event was delivered during this input pass.
     @Override
@@ -1101,7 +896,7 @@ public final class MigrationScreen extends SingleClickScreen {
         int accumulated = Mouse.getDWheel();
         wheelHandled = false;
         super.func_146269_k();
-        if (!wheelHandled) wheel(accumulated);
+        if (!wheelHandled) list.wheel(accumulated, canBrowseRows());
     }
 
     @Override
@@ -1110,133 +905,49 @@ public final class MigrationScreen extends SingleClickScreen {
         super.func_146274_d();
         if (delta != 0) {
             wheelHandled = true;
-            wheel(delta);
+            list.wheel(delta, canBrowseRows());
         }
     }
 
     private boolean canBrowseRows() { return !busy || browser.scanning(); }
 
-    private void wheel(int delta) {
-        if (!canBrowseRows() || delta == 0) return;
-        if (useSidePanel && overDetail) {
-            if (inspectedRow != null) inspectedRow.detailCard.scroll(delta);
-            return;
-        }
-        if (!useSidePanel && hovered != null && System.nanoTime() - hoverStart >= 300000000L
-                && hovered.detailCard.scroll(delta)) return;
-        if (rows.size() > capacity) scroll(offset - Integer.signum(delta));
-    }
-
-    private void scroll(int position) {
-        offset = Math.max(0, Math.min(rows.size() - capacity, position));
-    }
-
-    private int listBottomGap() { return !rows.isEmpty() && rows.get(0).framed ? 5 : 2; }
-    private int track() { return capacity * rowH - listBottomGap(); }
-    private int thumb() { return Math.max(12, Math.min(track(), track() * capacity / rows.size())); }
-
-    private void drag(int y) {
-        int span = Math.max(1, track() - thumb());
-        scroll(Math.round((y - listY - thumb() / 2.0f) * (rows.size() - capacity) / span));
-    }
-
-    boolean hasMoreAtLevel(int index, int level) {
-        for (int j = index + 1; j < rows.size(); j++) {
-            int d = rows.get(j).depth;
-            if (d <= level) return false;
-            if (d == level + 1) return true;
-        }
-        return false;
-    }
-
     protected void func_146273_a(int x, int y, int button, long held) {
-        if (draggingDetail && button == 0 && inspectedRow != null) inspectedRow.detailCard.drag(y);
-        else if (dragging && button == 0) drag(y);
-        else super.func_146273_a(x, y, button, held);
+        if (!list.mouseDrag(y, button)) super.func_146273_a(x, y, button, held);
     }
 
     protected void func_146286_b(int x, int y, int button) {
-        draggingDetail = false;
-        dragging = false;
+        list.mouseReleased();
         super.func_146286_b(x, y, button);
     }
 
     protected void func_73864_a(int x, int y, int button) {
-        if (canBrowseRows() && button == 0 && useSidePanel && inspectedRow != null
-                && x >= detailRight - 10 && x < detailRight && y >= detailTop + 22 && y < detailBottom
-                && inspectedRow.detailCard.maxScroll > 0) {
-            draggingDetail = true;
-            inspectedRow.detailCard.drag(y);
-            return;
-        }
-        // Scrollbar, wheel and hover are read-only even while the source list is growing.
-        if (canBrowseRows() && button == 0 && rows.size() > capacity && track() > 8
-                && x >= right + 2 && x <= right + 12
-                && y >= listY && y < listY + track()) {
-            dragging = true;
-            drag(y);
-            return;
-        }
+        if (list.handleScrollbarClick(x, y, button, canBrowseRows())) return;
         if (busy) {
             if (busyCancellable) super.func_73864_a(x, y, button); // onButton allows only the existing Stop/Cancel control.
             return;
         }
         if (field != null) field.func_146192_a(x, y, button);
-        if (nameField != null) nameField.func_146192_a(x, y, button);
-        if (noteField != null) noteField.func_146192_a(x, y, button);
-        if (button == 0 && page == Page.REVIEW && exporting() && destination == null && !editPath
-                && x >= left && x < right - 8 - PICK_WIDTH && y >= cardTop && y < cardTop + CARD_HEIGHT) {
-            pickExportDestination();
+        if (page == Page.REVIEW && exporting()
+                && exportForm.mouseClicked(x, y, button, left, right, cardTop, this::pickExportDestination)) {
             return;
         }
-        int end = listRight();
-        if (button == 0 && x >= left && x < end && y >= listY && y < listY + capacity * rowH) {
-            int index = offset + (y - listY) / rowH;
-            if (index < rows.size()) {
-                Row r = rows.get(index);
-                if (r.framed && y >= listY + (index - offset) * rowH + rowH - 5) return;
-                if (x < rowLeft(r)) return;
-                if (r.detailCard != null && !r.detailCard.isEmpty()) {
-                    inspectedRow = r;
-                    inspectedKey = r.inspectKey;
-                }
-                if (r.more != null && x >= rowLeft(r) + 12 + field_146289_q.func_78256_a("[✓] ")) r.more.run();
-                else if (r.click != null) r.click.run();
-                return;
-            }
-        }
+        if (list.handleRowClick(field_146289_q, x, y, button)) return;
         super.func_73864_a(x, y, button);
     }
 
     protected void func_73869_a(char key, int code) {
         if (busy) {
             if (code == 1 && busyCancellable) cancelBusy(); // Existing keyboard equivalent of Stop.
-            else if (browser.scanning()) scrollKey(code);
+            else if (browser.scanning()) list.scrollKey(code);
             return;
         }
         if (code == 1) { back(); return; }
-        if (code == 15 && nameField != null && noteField != null
-                && (nameField.func_146206_l() || noteField.func_146206_l())) {
-            boolean toNote = nameField.func_146206_l();
-            nameField.func_146195_b(!toNote);
-            noteField.func_146195_b(toNote);
-            return;
-        }
-        if (nameField != null && nameField.func_146206_l()) {
-            nameField.func_146201_a(key, code);
-            onExportNameChanged(nameField.func_146179_b());
-            return;
-        }
-        if (noteField != null && noteField.func_146206_l()) {
-            noteField.func_146201_a(key, code);
-            exportNote = noteField.func_146179_b();
-            return;
-        }
+        if (exportForm.keyTyped(key, code, busy, confirmBtn, () -> error = "")) return;
         if (field != null && field.func_146206_l()) {
             field.func_146201_a(key, code);
             input = field.func_146179_b();
             if (loadBtn != null) loadBtn.field_146124_l = !busy && !input.trim().isEmpty();
-            if (page == Page.REVIEW && exporting() && editPath && confirmBtn != null) {
+            if (page == Page.REVIEW && exporting() && exportForm.editPath && confirmBtn != null) {
                 confirmBtn.field_146124_l = !busy && !input.trim().isEmpty();
             }
             if (page == Page.SOURCE && (code == 28 || code == 156)) {
@@ -1245,46 +956,7 @@ public final class MigrationScreen extends SingleClickScreen {
             }
             return;
         }
-        scrollKey(code);
-    }
-
-    private void scrollKey(int code) {
-        if (rows.size() <= capacity) return;
-        if (code == 200) scroll(offset - 1);
-        else if (code == 208) scroll(offset + 1);
-        else if (code == 201) scroll(offset - capacity);
-        else if (code == 209) scroll(offset + capacity);
-    }
-
-    private String validateExportDestinationName(String rawName, Path parentDir, boolean allowOverwrite) {
-        String err = MigrationEngine.exportFileNameError(rawName);
-        if (err != null) return err;
-        if (!allowOverwrite && parentDir != null) {
-            Path candidate = parentDir.resolve(MigrationEngine.normalizeExportFileName(rawName));
-            if (Files.exists(candidate)) {
-                return L10n.tr("gtnhclienttweaks.migration.exportExists");
-            }
-        }
-        return null;
-    }
-
-    private void onExportNameChanged(String value) {
-        exportName = value == null ? "" : value;
-        exportNameEdited = true;
-        destinationFromDialog = false;
-        error = "";
-        Path parentDir = destination != null ? destination.getParent() : null;
-        String err = validateExportDestinationName(exportName, parentDir, false);
-        exportNameError = err == null ? "" : err;
-        if (err == null && destination != null) {
-            String fileName = MigrationEngine.normalizeExportFileName(exportName);
-            destination = parentDir != null
-                ? parentDir.resolve(fileName)
-                : Paths.get(fileName).toAbsolutePath().normalize();
-        }
-        if (confirmBtn != null && page == Page.REVIEW && exporting() && !editPath) {
-            confirmBtn.field_146124_l = !busy && destination != null && exportNameError.isEmpty();
-        }
+        list.scrollKey(code);
     }
 
     private static String currentWindowTitle() {
@@ -1329,13 +1001,9 @@ public final class MigrationScreen extends SingleClickScreen {
         left = panelLeft;
         right = panelRight;
         compactTop = panelTop + headerH;
-        capacity = 1;
-        offset = 0;
+        list.capacity = 1;
+        list.offset = 0;
         return compactTop + cardsBlockH + 12;
-    }
-
-    private void drawCardFrame(int x1, int y1, int x2, int y2, int borderColor, int bgColor) {
-        UiChrome.drawFrame(x1, y1, x2, y2, borderColor, bgColor);
     }
 
     public void func_73863_a(int mx, int my, float dt) {
@@ -1369,192 +1037,12 @@ public final class MigrationScreen extends SingleClickScreen {
             UiChrome.drawStaticDetailCard(field_146289_q, importReviewCard,
                 left, cardTop, right, cardTop + importCardHeight);
         } else if (page == Page.REVIEW && exporting()) {
-            boolean chosen = destination != null;
-            int cardH = chosen ? exportCardHeight : CARD_HEIGHT;
-            int borderColor = !chosen ? 0xffaa8833 : exportNameError.isEmpty() ? 0xff4f9a4f : 0xffcc4444;
-            drawCardFrame(left, cardTop, right, cardTop + cardH, borderColor, 0x94000000);
-            if (chosen) {
-                String nameLabel = L10n.tr("gtnhclienttweaks.migration.review.nameLabel");
-                String locLabel = L10n.tr("gtnhclienttweaks.migration.review.locLabel");
-                String noteLabel = L10n.tr("gtnhclienttweaks.migration.review.noteLabel");
-                UiChrome.drawTrimmed(field_146289_q, nameLabel, left + 10, cardTop + 13, nameFieldX - left - 14, UiChrome.TEXT_SUB);
-                if (nameField != null) nameField.func_146194_f();
-                UiChrome.drawTrimmed(field_146289_q, ".zip", nameFieldX + nameFieldW + 5, cardTop + 13,
-                    right - 8 - PICK_WIDTH - (nameFieldX + nameFieldW + 5),
-                    exportNameError.isEmpty() ? UiChrome.ACCENT_GREEN : UiChrome.ACCENT_RED);
-
-                int dirW = Math.max(40, (right - 8) - nameFieldX);
-                UiChrome.drawTrimmed(field_146289_q, locLabel, left + 10, cardTop + 32, nameFieldX - left - 14, UiChrome.TEXT_MUTED);
-                for (int i = 0; i < exportDirLines.size(); i++) {
-                    UiChrome.drawTrimmed(field_146289_q, exportDirLines.get(i),
-                        nameFieldX, cardTop + 32 + i * 11, dirW, UiChrome.TEXT_SUB);
-                }
-
-                int noteLabelY = cardTop + 51 + Math.max(0, exportDirLines.size() - 1) * 11;
-                UiChrome.drawTrimmed(field_146289_q, noteLabel, left + 10, noteLabelY, noteFieldX - left - 14, UiChrome.TEXT_SUB);
-                if (noteField != null) {
-                    noteField.func_146194_f();
-                    if (exportNote.isEmpty() && !noteField.func_146206_l()) {
-                        UiChrome.drawTrimmed(field_146289_q,
-                            L10n.tr("gtnhclienttweaks.migration.review.notePlaceholder"),
-                            noteFieldX + 4, noteLabelY, noteFieldW - 8, 0x6e6e6e);
-                    }
-                }
-            } else {
-                int textX = left + 10;
-                int textW = (right - 8 - PICK_WIDTH) - textX - 8;
-                UiChrome.drawTrimmed(field_146289_q, L10n.tr("gtnhclienttweaks.migration.review.destEmpty"),
-                    textX, cardTop + 7, textW, UiChrome.ACCENT_GOLD);
-                UiChrome.drawTrimmed(field_146289_q,
-                    L10n.tr(editPath
-                        ? "gtnhclienttweaks.migration.review.destEditHint"
-                        : "gtnhclienttweaks.migration.review.destPickHint"),
-                    textX, cardTop + 21, textW, UiChrome.TEXT_SUB);
-            }
+            exportForm.drawReview(field_146289_q, left, right, cardTop);
         }
 
-        int end = listRight();
-        Row hoveredRow = null;
-        for (int i = 0; i < capacity && i + offset < rows.size(); i++) {
-            Row row = rows.get(i + offset);
-            int y = listY + i * rowH;
-            int startX = rowLeft(row);
-            int cardBottom = row.framed ? y + rowH - 5 : y + rowH - 2;
-            if (canBrowseRows() && mx >= startX && mx < end && my >= y && my < cardBottom) {
-                hoveredRow = row;
-                break;
-            }
-        }
-        overDetail = mx >= detailLeft && mx < detailRight && my >= detailTop && my < detailBottom;
-        if (!draggingDetail && hoveredRow != null && hoveredRow.detailCard != null && !hoveredRow.detailCard.isEmpty()) {
-            if (inspectedRow != hoveredRow) hoveredRow.detailCard.scrollY = 0;
-            inspectedRow = hoveredRow;
-            inspectedKey = hoveredRow.inspectKey;
-        }
-        for (int i = 0; i < capacity && i + offset < rows.size(); i++) {
-            int idx = i + offset;
-            Row row = rows.get(idx);
-            int y = listY + i * rowH;
-            int startX = rowLeft(row);
-            int cardBottom = row.framed ? y + rowH - 5 : y + rowH - 2;
-            if (row.depth > 0) {
-                int lineTop = i == 0 ? y : y - 2;
-                int midY = y + (cardBottom - y) / 2;
-                for (int level = 0; level < row.depth; level++) {
-                    int lx = left + level * 16 + 7;
-                    boolean more = hasMoreAtLevel(idx, level);
-                    if (level < row.depth - 1) {
-                        if (more) func_73734_a(lx, lineTop, lx + 1, cardBottom, 0xff808080);
-                    } else {
-                        int lineBottom = more ? cardBottom : midY + 1;
-                        func_73734_a(lx, lineTop, lx + 1, lineBottom, 0xff808080);
-                    }
-                }
-                func_73734_a(startX - 9, midY, startX, midY + 1, 0xff808080);
-            }
-            boolean overRow = (row == hoveredRow);
-            boolean hover = overRow && row.click != null;
-            boolean disabled = row.click == null && row.more == null && !row.action.isEmpty();
-            boolean isInspected = useSidePanel && row == inspectedRow;
-            boolean isActive = useSidePanel ? (isInspected || (hover && row.detailCard == null)) : hover;
-            boolean warnFrame = row.framed && row.frameBorder == 0xffb8862b;
-            boolean bluePreview = useSidePanel || browser.scanning();
-            if (row.framed) {
-                int borderColor = isActive
-                    ? (warnFrame ? 0xffe0a840 : bluePreview ? 0xff6fa8c8 : 0xff909090)
-                    : row.frameBorder;
-                int fillColor = isActive
-                    ? (bluePreview ? 0xcc1a2530 : 0xcc222222)
-                    : 0x84000000;
-                drawCardFrame(startX, y, end, cardBottom, borderColor, fillColor);
-            } else {
-                if (isActive) {
-                    func_73734_a(startX, y, end, cardBottom, useSidePanel ? 0xff6fa8c8 : 0xff808080);
-                }
-                int inset = isActive ? 1 : 0;
-                int fillColor = disabled ? 0x44000000
-                    : isActive ? (useSidePanel ? 0xcc1a2530 : 0xcc222222)
-                    : UiChrome.CARD_BG;
-                func_73734_a(startX + inset, y + inset, end - inset, cardBottom - inset, fillColor);
-            }
+        Row hoveredRow = list.draw(field_146289_q, mx, my, canBrowseRows(),
+            page == Page.REVIEW, browser.scanning());
 
-            int aw = actionWidth(row);
-            int padX = row.framed || page == Page.REVIEW ? 10 : 8;
-            int tw = end - startX - (row.framed ? 20 : 10 + aw);
-            boolean multiLine = !row.detail.isEmpty() || !row.extra.isEmpty();
-            int pitch = row.framed ? 12 : 11;
-            int ty;
-            if (row.framed) {
-                if (multiLine) {
-                    ty = (!row.extra.isEmpty() || !row.detail.isEmpty()) ? y + 4
-                        : rowH >= 42 ? y + 7 : y + 5;
-                } else {
-                    ty = rowH >= 42 ? y + 7 : Math.max(y + 4, y + (rowH - 5 - 21) / 2);
-                }
-            } else {
-                ty = multiLine ? y + 4 : y + (rowH - 20) / 2;
-            }
-            int titleWidth = tw;
-            if (!row.rightMeta.isEmpty()) {
-                int metaW = field_146289_q.func_78256_a(row.rightMeta);
-                if (tw - metaW - 10 >= Math.min(120, field_146289_q.func_78256_a(row.name))) {
-                    titleWidth -= metaW + 10;
-                    UiChrome.drawTrimmed(field_146289_q, row.rightMeta, end - padX - metaW, ty, metaW, row.rightMetaColor);
-                }
-            }
-            String description = row.description;
-            if (!row.packOrigin.isEmpty()) {
-                UiChrome.drawPackTitle(field_146289_q, row.name, row.packOrigin, startX + padX, ty, titleWidth);
-                description = UiChrome.shortenPath(field_146289_q, description, tw);
-            } else {
-                String shownName = row.framed ? UiChrome.shortenFileName(field_146289_q, row.name, titleWidth) : row.name;
-                UiChrome.drawTrimmed(field_146289_q, shownName, startX + padX, ty, titleWidth, row.color);
-            }
-            UiChrome.drawTrimmed(field_146289_q, description, startX + padX, ty + pitch, tw,
-                disabled ? UiChrome.TEXT_MUTED : row.descColor);
-            if (multiLine) {
-                int nextY = ty + pitch * 2;
-                if (!row.detail.isEmpty()) {
-                    UiChrome.drawTrimmed(field_146289_q, row.detail, startX + padX, nextY, tw, row.detailColor);
-                    nextY += pitch;
-                }
-                if (!row.extra.isEmpty()) {
-                    String shownExtra = row.framed ? UiChrome.ellipsis(field_146289_q, row.extra, tw) : row.extra;
-                    UiChrome.drawTrimmed(field_146289_q, shownExtra, startX + padX, nextY, tw, row.extraColor);
-                }
-            }
-
-            if (!row.action.isEmpty()) {
-                boolean expandHover = row.more != null && hover
-                    && mx >= startX + 12 + field_146289_q.func_78256_a("[✓] ");
-                int actionColor = disabled ? UiChrome.TEXT_MUTED
-                    : "\u25bc".equals(row.action) ? (expandHover ? 0xffffff : UiChrome.ACCENT_GOLD)
-                    : (expandHover ? UiChrome.ACCENT_GOLD : 0xb8b8b8);
-                int actionW = field_146289_q.func_78256_a(row.action);
-                UiChrome.drawTrimmed(field_146289_q, row.action, end - actionW - 9,
-                    y + (cardBottom - y - 8) / 2, aw - 6, actionColor);
-            }
-        }
-
-        if (useSidePanel) {
-            UiChrome.drawDetailPanel(field_146289_q,
-                inspectedRow != null ? inspectedRow.detailCard : null,
-                detailLeft, detailTop, detailRight, detailBottom,
-                L10n.tr("gtnhclienttweaks.migration.detail.title"),
-                L10n.tr("gtnhclienttweaks.migration.detail.emptyHint"));
-        }
-
-        if (rows.size() > capacity && track() > 8) {
-            int sx = right + 4;
-            int sh = track();
-            int th = thumb();
-            int tyBar = listY + offset * (sh - th) / (rows.size() - capacity);
-            boolean barHover = canBrowseRows() && mx >= right + 2 && mx <= right + 12
-                && my >= listY && my < listY + sh;
-            func_73734_a(sx, listY, sx + 6, listY + sh, 0x66000000);
-            int thumbColor = dragging ? 0xffffffff : barHover ? 0xffd8d8d8 : 0xff9a9a9a;
-            func_73734_a(sx + 1, tyBar, sx + 5, tyBar + th, thumbColor);
-        }
         if (field != null) {
             field.func_146194_f();
             if (input.isEmpty() && !field.func_146206_l()) {
@@ -1563,7 +1051,7 @@ public final class MigrationScreen extends SingleClickScreen {
                     ph = L10n.tr(task == Task.ZIP
                         ? "gtnhclienttweaks.migration.source.zipPlaceholder"
                         : "gtnhclienttweaks.migration.source.dirPlaceholder");
-                } else if (page == Page.REVIEW && exporting() && editPath) {
+                } else if (page == Page.REVIEW && exporting() && exportForm.editPath) {
                     ph = L10n.tr("gtnhclienttweaks.migration.review.pathPlaceholder");
                 }
                 if (!ph.isEmpty()) {
@@ -1574,7 +1062,7 @@ public final class MigrationScreen extends SingleClickScreen {
             }
         }
 
-        int statusRight = useSidePanel ? detailRight : right;
+        int statusRight = list.useSidePanel ? list.detailRight : right;
         boolean oldClientSources = page == Page.SOURCE && task == Task.INSTANCE;
         int statusY = panelBottom - (oldClientSources ? 73 : 49);
         if (busy) {
@@ -1585,60 +1073,51 @@ public final class MigrationScreen extends SingleClickScreen {
                 long bytes = selectedBytes(items, true);
                 status = L10n.tr("gtnhclienttweaks.migration.status.selected", count(items), size(bytes));
             }
-            String range = rows.size() > capacity ? (offset + 1) + "-" + (offset + capacity) + " / " + rows.size() : "";
+            String range = list.rangeText();
             if (!range.isEmpty() && (!oldClientSources || status.isEmpty())) {
                 status = status.isEmpty() ? range : status + "    " + range;
             }
-            boolean showNameErr = error.isEmpty() && page == Page.REVIEW && exporting() && !editPath
-                && destination != null && !exportNameError.isEmpty();
+            boolean showNameErr = error.isEmpty() && page == Page.REVIEW && exporting() && !exportForm.editPath
+                && exportForm.destination != null && !exportForm.exportNameError.isEmpty();
             boolean onlyRange = error.isEmpty() && !showNameErr && !range.isEmpty() && status.equals(range);
             if (!error.isEmpty()) status = error;
-            else if (showNameErr) status = exportNameError;
+            else if (showNameErr) status = exportForm.exportNameError;
 
             int statusColor = (!error.isEmpty() || showNameErr) ? UiChrome.ACCENT_RED
                 : onlyRange ? UiChrome.TEXT_MUTED : oldClientSources && browser.diskSearchHasResults
                 ? UiChrome.TEXT_PRIMARY : UiChrome.ACCENT_GOLD;
-            List<String> notes = oldClientSources && error.isEmpty() ? diskFooterLines : Collections.emptyList();
-            int primaryY = statusY - notes.size() * 10;
+            List<String> footerNotes = oldClientSources && error.isEmpty() ? diskFooterLines : Collections.emptyList();
+            int primaryY = statusY - footerNotes.size() * 10;
             UiChrome.drawTrimmed(field_146289_q, status, left, primaryY, statusRight - left, statusColor);
-            for (int i = 0; i < notes.size(); i++) {
-                UiChrome.drawTrimmed(field_146289_q, notes.get(i), left, primaryY + (i + 1) * 10,
+            for (int i = 0; i < footerNotes.size(); i++) {
+                UiChrome.drawTrimmed(field_146289_q, footerNotes.get(i), left, primaryY + (i + 1) * 10,
                     statusRight - left, UiChrome.TEXT_MUTED);
             }
         }
         super.func_73863_a(mx, my, dt);
-        if (!useSidePanel && canBrowseRows()) {
-            renderNarrowTooltip(hoveredRow, mx, my);
+        if (!list.useSidePanel && canBrowseRows()) {
+            list.drawNarrowTooltip(field_146289_q, hoveredRow, mx, my, field_146294_l, field_146295_m);
         }
     }
 
     private void pickExportDestination() {
-        String suggested = MigrationEngine.exportFileNameError(exportName) == null
-            ? MigrationEngine.normalizeExportFileName(exportName)
-            : MigrationEngine.defaultExportFileName(gameDir());
-        Path initialDir = destination != null ? destination.getParent() : null;
+        String suggested = exportForm.suggestedFileName(gameDir());
+        Path initialDir = exportForm.destination != null ? exportForm.destination.getParent() : null;
         worker(L10n.tr("gtnhclienttweaks.migration.worker.pickingSave"), listener -> {
             try {
                 Path chosen = DesktopActions.chooseSaveZip(suggested, initialDir);
                 return () -> {
                     if (chosen != null) {
-                        destination = chosen;
+                        exportForm.applyPicked(chosen);
                         input = chosen.toString();
-                        exportName = MigrationEngine.stripZipSuffix(chosen.getFileName().toString());
-                        exportNameError = "";
-                        exportNameEdited = false;
-                        destinationFromDialog = true;
-                        editPath = false;
                         error = "";
                     }
                     refresh();
                 };
             } catch (UnsupportedOperationException ex) {
                 return () -> {
-                    input = destination == null ? "" : destination.toString();
-                    destination = null;
-                    destinationFromDialog = false;
-                    editPath = true;
+                    input = exportForm.destination == null ? "" : exportForm.destination.toString();
+                    exportForm.enterManualFallback();
                     refresh();
                     error = L10n.tr("gtnhclienttweaks.migration.err.saveDialogUnavailable");
                 };
@@ -1681,7 +1160,7 @@ public final class MigrationScreen extends SingleClickScreen {
             error = L10n.tr("gtnhclienttweaks.migration.source.scanNoDisks");
             return;
         }
-        diskSourceOffset = offset;
+        diskSourceOffset = list.offset;
         diskOptions = new ArrayList<>(drives);
         selectedDisks.clear();
         go(Page.DISKS);

@@ -3,7 +3,7 @@ package gtnhclienttweaks.ui;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.*;
 import gtnhclienttweaks.migration.MigrationItem.Category;
-import gtnhclienttweaks.ui.MigrationScreen.Row;
+import gtnhclienttweaks.ui.MigrationList.Row;
 import java.util.*;
 import java.util.function.Consumer;
 import java.util.function.IntConsumer;

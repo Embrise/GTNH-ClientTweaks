@@ -288,7 +288,7 @@ public final class PersonalSettings {
             if (replacements != null && replacements.containsKey(key)) {
                 String next = replacements.get(key);
                 if (!compatible(path, value, next)) {
-                    found.remove(key); // Merge reports unconsumed keys as skipped.
+                    if (found != null) found.remove(key); // Merge reports unconsumed keys as skipped.
                     continue;
                 }
                 if (OPTIONS.equals(path) && RESOURCE_PACKS.equals(key)) {

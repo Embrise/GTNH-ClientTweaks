@@ -6,7 +6,7 @@ import gtnhclienttweaks.migration.MigrationItem;
 import gtnhclienttweaks.migration.SourceInfo;
 import gtnhclienttweaks.migration.discovery.InstanceDiscovery;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
-import gtnhclienttweaks.ui.MigrationScreen.Row;
+import gtnhclienttweaks.ui.MigrationList.Row;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;

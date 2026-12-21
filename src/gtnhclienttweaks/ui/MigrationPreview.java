@@ -41,7 +41,7 @@ final class MigrationPreview {
             ModCheck check = null;
             if (task != Task.EXPORT) {
                 listener.onProgress(L10n.tr("gtnhclienttweaks.mods.scanning"));
-                check = ModCheck.compare(src, actual, game, targetVersion);
+                check = ModCheck.compare(src, actual, game, targetVersion, listener);
             }
             return new MigrationPreview(source, list, check);
         }

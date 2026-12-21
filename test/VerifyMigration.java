@@ -1689,10 +1689,69 @@ public class VerifyMigration {
             put(target, "mods/broken.jar", "not a jar");
             try (DataSource data = DataSource.open(old)) {
                 ModCheck result = ModCheck.compare(data, old, target, "unknown");
-                check(result.unknownPack && result.incomplete && result.missing == 1,
-                    "Incomplete target cannot prove missing JARs");
+                check(result.unknownPack && result.incomplete && result.missing == 1 && result.unconfirmed > 0,
+                    "Incomplete target cannot prove missing JARs and must count unconfirmed mods");
                 check(result.differences.stream().anyMatch(d -> d.id.equals("same")
                     && d.state == ModCheck.State.UNKNOWN), "Ambiguous identity");
+                gtnhclienttweaks.ui.VerifyMigrationScreen.checkModsNotices(result);
+            }
+
+            // BOM-prefixed metadata display name, hash-only identical JAR, target-side official override/disable, progress.
+            Path extraOld = root.resolve("extra/GTNH_2.9.0"), extraTarget = root.resolve("extra-target");
+            put(extraOld, "options.txt", "fullscreen:true\n");
+            try (ZipOutputStream zos = new ZipOutputStream(
+                    Files.newOutputStream(Files.createDirectories(extraOld.resolve("mods")).resolve("bom-mod.jar")))) {
+                zos.putNextEntry(new ZipEntry("mcmod.info"));
+                zos.write("\uFEFF[{\"modid\":\"bommod\",\"name\":\"BOM Display Name\",\"version\":\"1.2.3\"}]"
+                    .getBytes(StandardCharsets.UTF_8));
+                zos.closeEntry();
+            }
+            try (ZipOutputStream zos = new ZipOutputStream(
+                    Files.newOutputStream(extraOld.resolve("mods/no-meta-lib.jar")))) {
+                zos.putNextEntry(new ZipEntry("META-INF/MANIFEST.MF"));
+                zos.write("Manifest-Version: 1.0\r\n".getBytes(StandardCharsets.UTF_8));
+                zos.closeEntry();
+            }
+            Files.createDirectories(extraTarget.resolve("mods"));
+            Files.copy(extraOld.resolve("mods/no-meta-lib.jar"), extraTarget.resolve("mods/no-meta-lib-renamed.jar"));
+            putModIdentity(extraTarget, "mods/gt-override.jar", "dreamcraft");
+            putModIdentity(extraTarget, "mods/gt-disabled.jar.disabled", "gregtech");
+            int[] progressCalls = {0, 0};
+            try (DataSource data = DataSource.open(extraOld)) {
+                ModCheck detailed = ModCheck.compare(data, extraOld, extraTarget, "GTNH 2.9.3",
+                    new MigrationItem.ProgressListener() {
+                        @Override public void onProgress(String message) {}
+                        @Override public void onProgress(String message, int current, int total) {
+                            check(total > 0 && current >= 0 && current <= total, "Bounded mod scan progress");
+                            progressCalls[0]++;
+                            progressCalls[1] = total;
+                        }
+                    });
+                check(progressCalls[0] > 0 && progressCalls[1] == 5, "Expected progress reports across all 5 JARs");
+                ModCheck.Difference bomDiff = detailed.differences.stream()
+                    .filter(d -> d.id.equals("bommod")).findFirst().orElse(null);
+                check(bomDiff != null && bomDiff.state == ModCheck.State.MISSING
+                    && "BOM Display Name".equals(bomDiff.name) && "BOM Display Name".equals(bomDiff.label()),
+                    "BOM mcmod.info display name must parse cleanly");
+                check(detailed.differences.stream().anyMatch(d -> d.state == ModCheck.State.SAME
+                    && d.sourceFile.equals("no-meta-lib.jar")),
+                    "Hash-identical metadata-less JAR must report SAME");
+                check(detailed.differences.stream().anyMatch(d -> d.id.equals("dreamcraft")
+                    && d.state == ModCheck.State.DIFFERENT && d.replacement),
+                    "Target-side official replacement must report DIFFERENT with replacement flag");
+                check(detailed.differences.stream().anyMatch(d -> d.id.equals("gregtech")
+                    && d.state == ModCheck.State.DISABLED) && detailed.missing == 2,
+                    "Target-side disabled official mod must report DISABLED");
+            }
+            // Unconfirmed-only (missing == 0) must still require world import confirmation.
+            Path uncOld = root.resolve("unc-old"), uncTarget = root.resolve("unc-target");
+            put(uncOld, "options.txt", "fullscreen:true\n");
+            putModIdentity(uncOld, "mods/only-src.jar", "onlysrc");
+            put(uncTarget, "mods/broken.jar", "not a jar");
+            try (DataSource data = DataSource.open(uncOld)) {
+                ModCheck uncOnly = ModCheck.compare(data, uncOld, uncTarget, "GTNH 2.9.3");
+                check(uncOnly.missing == 0 && uncOnly.unconfirmed == 1, "Unconfirmed-only mod state");
+                gtnhclienttweaks.ui.VerifyMigrationScreen.checkUnconfirmedWorldGate(uncOnly);
             }
         } finally { deleteTree(root); }
     }

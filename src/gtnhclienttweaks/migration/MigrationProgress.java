@@ -9,11 +9,11 @@ public final class MigrationProgress {
         if (Thread.currentThread().isInterrupted()) throw new CancelledException();
     }
 
-    static void report(MigrationItem.ProgressListener progress, String message) {
+    public static void report(MigrationItem.ProgressListener progress, String message) {
         if (progress != null) progress.onProgress(message);
     }
 
-    static void report(MigrationItem.ProgressListener progress, String message, int current, int total) {
+    public static void report(MigrationItem.ProgressListener progress, String message, int current, int total) {
         if (progress != null) progress.onProgress(message, current, total);
     }
 }
