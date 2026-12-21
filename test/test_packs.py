@@ -12,6 +12,10 @@ class PackTests(unittest.TestCase):
     def test_checked_in_catalog(self):
         data = json.loads(packs.OUTPUT.read_text(encoding="utf8"))
         packs.validate(data)
+        self.assertIn("config/GregTech/Pollution.cfg", data["defaults"])
+        self.assertIn('pollution.B:"Activate Pollution"', data["defaults"]["config/GregTech/Pollution.cfg"])
+        self.assertIn("config/SpiceOfLife.cfg", data["defaults"])
+        self.assertIn(" main .B:food.modifier.enabled", data["defaults"]["config/SpiceOfLife.cfg"])
         data["versions"].pop()
         with self.assertRaises(ValueError):
             packs.validate(data)
@@ -38,8 +42,8 @@ class PackTests(unittest.TestCase):
             "pollution {\n"
             '    B:"Activate Pollution"=true\n'
             "}\n"
-            '"alchemy potion blacklist" {\n'
-            '    B:"Fire Resistance"=false\n'
+            '" main " {\n'
+            "    B:food.modifier.enabled=true\n"
             "    S:skip <\n"
             "        entry\n"
             "    >\n"
@@ -47,16 +51,7 @@ class PackTests(unittest.TestCase):
         )
         self.assertEqual(packs.forge_cfg_entries(sample), {
             'pollution.B:"Activate Pollution"': "true",
-            'alchemy potion blacklist.B:"Fire Resistance"': "false",
+            " main .B:food.modifier.enabled": "true",
         })
         self.assertFalse(packs.forge_cfg_entries('[{"aspect":"aer"}]'))
         self.assertIsNone(packs.forge_cfg_entries("general {\n B:open=true\n"))
-
-    def test_checked_in_cfg_catalog(self):
-        cfg = packs.load_cfgs()
-        packs.validate_cfgs(cfg)
-        self.assertIn("config/GregTech/Pollution.cfg", cfg["files"])
-        self.assertNotIn("config/defaultserverlist.cfg", cfg["files"])
-        cfg["versions"].pop()
-        with self.assertRaises(ValueError):
-            packs.validate_cfgs(cfg)

@@ -326,7 +326,8 @@ final class MigrationDetails {
         if (changed) {
             p.changes.forEach((key, values) -> {
                 String note = p.notes.get(key);
-                card.addChange(key, note == null ? "" : note, values);
+                String sub = (note == null || note.isEmpty()) ? key : key + "\n" + note;
+                card.addChange(PreferenceNames.resolve(key), sub, values);
             });
         }
     }

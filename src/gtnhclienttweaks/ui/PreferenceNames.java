@@ -9,6 +9,7 @@ final class PreferenceNames {
     static String resolve(String key) {
         switch (key) {
             case "window.B:borderless": return L10n.tr("gtnhclienttweaks.migration.diff.borderless");
+            case "pollution.B:\"Activate Pollution\"": return L10n.tr("gtnhclienttweaks.migration.pref.activatePollution");
             case "fractionalGuiScale": return L10n.tr("gtnhclienttweaks.settings.scalePatch");
             case "storageLayoutEnabled": return L10n.tr("gtnhclienttweaks.settings.stationPatch");
             case "checkUpdates": return L10n.tr("gtnhclienttweaks.settings.autoCheck");

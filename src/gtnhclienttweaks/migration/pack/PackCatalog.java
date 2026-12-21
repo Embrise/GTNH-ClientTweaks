@@ -32,6 +32,46 @@ public final class PackCatalog {
         return !ROOT.isEmpty() && MiniJson.asArray(ROOT.get("versions")).contains(v) ? v : "";
     }
 
+    public static boolean hasVersion(String label) {
+        return !version(label).isEmpty();
+    }
+
+    public static String defaultValue(String path, String label, String key) {
+        if (DEFAULTS == null || path == null || key == null) return null;
+        String version = version(label);
+        if (version.isEmpty()) return null;
+        Map<String,Object> fields = MiniJson.asObject(DEFAULTS.get(path));
+        if (fields == null) return null;
+        Object rule = fields.get(key);
+        if (rule == null) return null;
+        if (rule instanceof String) return (String) rule;
+        if (rule instanceof Map) {
+            Object val = MiniJson.asObject(rule).get(version);
+            return val instanceof String ? (String) val : null;
+        }
+        return null;
+    }
+
+    public static boolean defaultChanged(String path, String srcLabel, String dstLabel, String key) {
+        String a = defaultValue(path, srcLabel, key);
+        String b = defaultValue(path, dstLabel, key);
+        return a != null && b != null && !sameValue(key, a, b);
+    }
+
+    private static boolean sameValue(String key, String a, String b) {
+        if (a.equals(b)) return true;
+        if (key.contains(".I:")) {
+            try {
+                return Long.parseLong(a) == Long.parseLong(b);
+            } catch (NumberFormatException ignored) {}
+        } else if (key.contains(".D:")) {
+            try {
+                return Double.parseDouble(a) == Double.parseDouble(b);
+            } catch (NumberFormatException ignored) {}
+        }
+        return false;
+    }
+
     /** Filter native pack settings only. Key bindings and other explicit personal preferences are independent. */
     public static void filterDefaults(String path, String label, Map<String,String> values) {
         String version = version(label);

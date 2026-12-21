@@ -1,6 +1,5 @@
 """Build the offline catalog from one complete set of official modern Java ZIPs."""
 import argparse
-import gzip
 import hashlib
 import io
 import json
@@ -14,10 +13,54 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 ASSETS = ROOT / "assets/gtnhclienttweaks"
 OUTPUT = ASSETS / "packs.json"
-CFG_OUTPUT = ASSETS / "pack-cfgs.json.gz"
-CFG_EXCLUDED = {"config/defaultserverlist.cfg"}
 FORGE = ("lwjgl3ify.cfg", "GregTech/Client.cfg", "gtnhlib-number-formatting.cfg", "Waila.cfg", "Schematica.cfg")
 FORGE_KEY_RE = re.compile(r'^([BIDS]:(?:"[^"\r\n=]+"|[^\s=]+))=(.*)$')
+GAMEPLAY_CFGS = {
+    "config/GregTech/Pollution.cfg": (
+        'pollution.B:"Activate Pollution"',
+        "pollution.B:furnacesPollute",
+        "pollution.B:railcraftPollutes",
+        "pollution.B:rocketsPollute",
+        "pollution.B:pollutionBlockRecolor",
+    ),
+    "config/GregTech/GregTech.cfg": (
+        "gregtech.machines.B:machineExplosions",
+        "gregtech.machines.B:machineFireExplosions",
+        "gregtech.machines.B:machineRainExplosions",
+        "gregtech.machines.B:machineThunderExplosions",
+        "gregtech.machines.B:machineNonWrenchExplosions",
+        "gregtech.machines.B:machineFlammable",
+        "gregtech.machines.B:machineWireFire",
+        "gregtech.general.B:enableCleanroom",
+        "gregtech.general.B:timber",
+        "gregtech.general.B:harderMobSpawner",
+        "gregtech.general.B:lowGravProcessing",
+    ),
+    "config/AppliedEnergistics2/AppliedEnergistics2.cfg": (
+        "features.networkfeatures.B:Channels",
+    ),
+    "config/Thaumcraft.cfg": (
+        "general.B:wuss_mode",
+        "general.B:biome_taint_from_flux",
+        "general.I:biome_taint_spread",
+    ),
+    "config/WarpTheory.cfg": (
+        "general.B:wussMode",
+        "general.B:addWarpEffects",
+    ),
+    "config/SpiceOfLife.cfg": (
+        " main .B:food.modifier.enabled",
+    ),
+    "config/RandomThings.cfg": (
+        "settings.D:BloodMoonChance",
+        "settings.B:BloodMoonNoSleep",
+    ),
+    "config/InfernalMobs.cfg": (
+        "general.I:eliteRarity",
+        "general.I:ultraRarity",
+        "general.I:infernoRarity",
+    ),
+}
 
 
 def versions():
@@ -151,6 +194,16 @@ def generate(directory):
                 path = "config/" + name
                 if root + path in pack.namelist():
                     settings[path] = dict(forge_defaults(pack.read(root + path).decode("utf8")))
+            for path, allow_keys in GAMEPLAY_CFGS.items():
+                if root + path not in pack.namelist():
+                    raise ValueError(f"Missing gameplay config {path} in {version}")
+                parsed = forge_cfg_entries(pack.read(root + path).decode("utf8"))
+                if parsed is None:
+                    raise ValueError(f"Malformed Forge config {path} in {version}")
+                missing_keys = [k for k in allow_keys if k not in parsed]
+                if missing_keys:
+                    raise ValueError(f"Missing gameplay keys in {path} ({version}): {', '.join(missing_keys)}")
+                settings[path] = {k: parsed[k] for k in allow_keys}
             if not settings["config/lwjgl3ify.cfg"] or "config/GregTech/Client.cfg" not in settings:
                 raise ValueError(f"Incomplete pack {version}")
             for path, fields in settings.items():
@@ -186,109 +239,30 @@ def validate(data):
         for path in ("config/lwjgl3ify.cfg", "config/GregTech/Client.cfg", "config/angelica-options.json"):
             if not data["defaults"].get(path):
                 raise ValueError(f"Missing default group {path}")
+        for path, allow_keys in GAMEPLAY_CFGS.items():
+            group = data["defaults"].get(path)
+            if not isinstance(group, dict):
+                raise ValueError(f"Missing gameplay default group {path}")
+            for key in allow_keys:
+                rule = group.get(key)
+                if isinstance(rule, dict):
+                    if version not in rule:
+                        raise ValueError(f"Missing {path} {key} for {version}")
+                elif not isinstance(rule, str):
+                    raise ValueError(f"Missing {path} {key}")
         if not any(version in mod["versions"] and "dreamcraft" in mod["ids"] for mod in data["mods"].values()):
             raise ValueError("Missing GTNH core for " + version)
-
-
-def generate_cfgs(directory):
-    supported = versions()
-    files = {v: directory / f"GT_New_Horizons_{v}_Java_17-26.zip" for v in supported}
-    missing = [v for v, p in files.items() if not p.is_file()]
-    if missing:
-        raise ValueError("Missing official client ZIPs: " + ", ".join(missing))
-    file_hashes, file_keys = {}, {}
-    for version, file in files.items():
-        root = f"GT New Horizons {version}/.minecraft/"
-        count = 0
-        with zipfile.ZipFile(file) as pack:
-            for name in sorted(pack.namelist()):
-                if name.endswith("/"):
-                    continue
-                rel = name.removeprefix(root)
-                if rel == name or not rel.startswith("config/") or not rel.lower().endswith(".cfg"):
-                    continue
-                if rel in CFG_EXCLUDED:
-                    continue
-                data = pack.read(name)
-                try:
-                    text = data.decode("utf8")
-                except UnicodeDecodeError:
-                    continue
-                entries = forge_cfg_entries(text)
-                if not entries:
-                    continue
-                file_hashes.setdefault(rel, {})[version] = hashlib.sha256(data).hexdigest()
-                keys_map = file_keys.setdefault(rel, {})
-                for key, val in entries.items():
-                    keys_map.setdefault(key, {})[version] = val
-                count += 1
-        print(version, count, "Forge .cfg files")
-    out_files = {}
-    for rel in sorted(file_hashes):
-        hashes = file_hashes[rel]
-        hash_entry = next(iter(hashes.values())) if len(hashes) == len(supported) and len(set(hashes.values())) == 1 else dict(sorted(hashes.items()))
-        out_keys = {}
-        for key in sorted(file_keys[rel]):
-            vals = file_keys[rel][key]
-            if len(vals) == len(supported) and len(set(vals.values())) == 1:
-                out_keys[key] = next(iter(vals.values()))
-            else:
-                out_keys[key] = dict(sorted(vals.items()))
-        out_files[rel] = {"hash": hash_entry, "keys": out_keys}
-    return {"versions": supported, "files": out_files}
-
-
-def load_cfgs(path=CFG_OUTPUT):
-    with gzip.open(path, "rt", encoding="utf8") as f:
-        return json.load(f)
-
-
-def write_cfgs(cfg_data, path=CFG_OUTPUT):
-    payload = (json.dumps(cfg_data, ensure_ascii=False, sort_keys=True, separators=(",", ":")) + "\n").encode("utf8")
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    with tmp.open("wb") as raw:
-        with gzip.GzipFile(filename="", mode="wb", fileobj=raw, compresslevel=9, mtime=0) as gz:
-            gz.write(payload)
-    tmp.replace(path)
-
-
-def validate_cfgs(cfg_data):
-    supported = versions()
-    if cfg_data.get("versions") != supported:
-        raise ValueError("Regenerate the pack .cfg catalog")
-    files = cfg_data.get("files")
-    if not isinstance(files, dict) or not files:
-        raise ValueError("Empty pack .cfg catalog")
-    for excluded in CFG_EXCLUDED:
-        if excluded in files:
-            raise ValueError(f"Excluded config present in catalog: {excluded}")
-    pollution = files.get("config/GregTech/Pollution.cfg")
-    if not isinstance(pollution, dict):
-        raise ValueError("Missing config/GregTech/Pollution.cfg in catalog")
-    pol_key = pollution.get("keys", {}).get('pollution.B:"Activate Pollution"')
-    if isinstance(pol_key, dict):
-        if any(v not in pol_key for v in supported):
-            raise ValueError("Incomplete pollution default across supported versions")
-    elif not isinstance(pol_key, str):
-        raise ValueError("Missing pollution default key in catalog")
-    for rel, entry in files.items():
-        if not isinstance(entry, dict) or not entry.get("hash") or not isinstance(entry.get("keys"), dict) or not entry["keys"]:
-            raise ValueError(f"Invalid catalog entry for {rel}")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    directory = parser.parse_args().directory
-    data = generate(directory)
+    data = generate(parser.parse_args().directory)
     validate(data)
-    cfg_data = generate_cfgs(directory)
-    validate_cfgs(cfg_data)
-    # One complete snapshot per resource, never replace current resources on extraction failure.
+    # One complete snapshot, never replace the current resource on extraction failure.
     tmp = OUTPUT.with_suffix(".tmp")
     header = json.dumps({k: data[k] for k in ("versions", "defaults")}, sort_keys=True, indent=2)
     entries = [f'    "{digest}": {json.dumps(mod, sort_keys=True)}' for digest, mod in sorted(data["mods"].items())]
     tmp.write_text(header[:-2] + ',\n  "mods": {\n' + ",\n".join(entries) + "\n  }\n}\n",
                    encoding="utf8", newline="\n")
     tmp.replace(OUTPUT)
-    write_cfgs(cfg_data, CFG_OUTPUT)

@@ -1,18 +1,17 @@
 package gtnhclienttweaks.migration.settings;
 
 import gtnhclienttweaks.L10n;
-import gtnhclienttweaks.common.Sha256;
 import gtnhclienttweaks.migration.DataSource;
 import gtnhclienttweaks.migration.MigrationItem;
-import gtnhclienttweaks.migration.MigrationItem.Category;
 import gtnhclienttweaks.migration.MigrationProgress;
-import gtnhclienttweaks.migration.pack.PackCfgCatalog;
+import gtnhclienttweaks.migration.pack.PackCatalog;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Deque;
 import java.util.LinkedHashMap;
@@ -22,10 +21,23 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Opt-in migration of official Forge .cfg keys modified away from the source pack defaults.
- * Files owned by PersonalSettings (and excluded configs such as defaultserverlist.cfg) are skipped.
+ * Opt-in migration of a curated allowlist of common singleplayer gameplay rules modified away
+ * from the source pack defaults. Never scans arbitrary pack configs or mod-rewritten metadata.
  */
 public final class CustomConfigs {
+    private static final String POLLUTION = "config/GregTech/Pollution.cfg";
+    private static final String GREGTECH = "config/GregTech/GregTech.cfg";
+    private static final String AE2 = "config/AppliedEnergistics2/AppliedEnergistics2.cfg";
+    private static final String THAUMCRAFT = "config/Thaumcraft.cfg";
+    private static final String WARP_THEORY = "config/WarpTheory.cfg";
+    private static final String SPICE_OF_LIFE = "config/SpiceOfLife.cfg";
+    private static final String RANDOM_THINGS = "config/RandomThings.cfg";
+    private static final String INFERNAL_MOBS = "config/InfernalMobs.cfg";
+
+    private static final List<String> FILES = Collections.unmodifiableList(Arrays.asList(
+        POLLUTION, GREGTECH, AE2, THAUMCRAFT, WARP_THEORY, SPICE_OF_LIFE, RANDOM_THINGS, INFERNAL_MOBS
+    ));
+
     private static final Pattern KEY_LINE = Pattern.compile("^([BIDS]:(?:\"[^\"\\r\\n=]+\"|[^\\s=]+))=(.*)$");
     private static final Pattern FULL_KEY = Pattern.compile("^(.+)\\.([BIDS]:(?:\"[^\"\\r\\n=]+\"|[^\\s=]+))$");
     private static final Pattern SIMPLE_SECTION = Pattern.compile("^[A-Za-z0-9_]+$");
@@ -34,7 +46,60 @@ public final class CustomConfigs {
     private CustomConfigs() {}
 
     public static boolean supports(String path) {
-        return path != null && !PersonalSettings.supports(path) && PackCfgCatalog.contains(path);
+        return path != null && FILES.contains(path);
+    }
+
+    private static boolean intRange(String v, int min, int max) {
+        if (!INT_VALUE.matcher(v).matches()) return false;
+        try {
+            long n = Long.parseLong(v);
+            return n >= min && n <= max;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    private static boolean doubleRange(String v, double min, double max) {
+        try {
+            double n = Double.parseDouble(v);
+            return Double.isFinite(n) && n >= min && n <= max;
+        } catch (NumberFormatException e) {
+            return false;
+        }
+    }
+
+    static boolean allowed(String path, String key, String v) {
+        if (path == null || key == null || v == null) return false;
+        boolean bool = "true".equals(v) || "false".equals(v);
+        switch (path) {
+            case POLLUTION:
+                return bool && (key.equals("pollution.B:\"Activate Pollution\"")
+                    || key.equals("pollution.B:furnacesPollute")
+                    || key.equals("pollution.B:railcraftPollutes")
+                    || key.equals("pollution.B:rocketsPollute")
+                    || key.equals("pollution.B:pollutionBlockRecolor"));
+            case GREGTECH:
+                return bool && (key.matches("gregtech\\.machines\\.B:(machineExplosions|machineFireExplosions"
+                    + "|machineRainExplosions|machineThunderExplosions|machineNonWrenchExplosions"
+                    + "|machineFlammable|machineWireFire)")
+                    || key.matches("gregtech\\.general\\.B:(enableCleanroom|timber|harderMobSpawner|lowGravProcessing)"));
+            case AE2:
+                return bool && key.equals("features.networkfeatures.B:Channels");
+            case THAUMCRAFT:
+                if (key.equals("general.B:wuss_mode") || key.equals("general.B:biome_taint_from_flux")) return bool;
+                return key.equals("general.I:biome_taint_spread") && intRange(v, 0, 10000);
+            case WARP_THEORY:
+                return bool && (key.equals("general.B:wussMode") || key.equals("general.B:addWarpEffects"));
+            case SPICE_OF_LIFE:
+                return bool && key.equals(" main .B:food.modifier.enabled");
+            case RANDOM_THINGS:
+                if (key.equals("settings.B:BloodMoonNoSleep")) return bool;
+                return key.equals("settings.D:BloodMoonChance") && doubleRange(v, 0.0, 1.0);
+            case INFERNAL_MOBS:
+                return key.matches("general\\.I:(elite|ultra|inferno)Rarity") && intRange(v, 1, 100000);
+            default:
+                return false;
+        }
     }
 
     public static boolean valuesEqual(String key, String a, String b) {
@@ -166,7 +231,7 @@ public final class CustomConfigs {
     }
 
     private static Map<String, String> sourceModified(String path, byte[] data, String version) {
-        if (data == null || !PackCfgCatalog.hasVersion(version) || !supports(path)) {
+        if (data == null || !PackCatalog.hasVersion(version) || !supports(path)) {
             return Collections.emptyMap();
         }
         Map<String, String> found = readScalars(data);
@@ -175,7 +240,8 @@ public final class CustomConfigs {
         for (Map.Entry<String, String> e : found.entrySet()) {
             String key = e.getKey();
             String val = e.getValue();
-            String official = PackCfgCatalog.defaultValue(path, version, key);
+            if (!allowed(path, key, val)) continue;
+            String official = PackCatalog.defaultValue(path, version, key);
             if (official != null && !valuesEqual(key, val, official)) {
                 modified.put(key, val);
             }
@@ -196,18 +262,16 @@ public final class CustomConfigs {
 
     public static void scan(DataSource src, List<MigrationItem> items) {
         String ver = src.modpackVersion();
-        if (!PackCfgCatalog.hasVersion(ver)) return;
-        for (String path : PackCfgCatalog.paths()) {
+        if (!PackCatalog.hasVersion(ver)) return;
+        for (String path : FILES) {
             MigrationProgress.checkCancelled();
-            if (!supports(path) || !PackCfgCatalog.hasFileInVersion(path, ver) || !src.exists(path)) continue;
+            if (!src.exists(path)) continue;
             byte[] data;
             try {
                 data = src.readFile(path);
             } catch (IOException ignored) {
                 continue;
             }
-            String hash = Sha256.toHex(Sha256.sha256Digest().digest(data));
-            if (PackCfgCatalog.matchesOfficialHash(path, ver, hash)) continue;
             Map<String, String> modified = sourceModified(path, data, ver);
             if (modified.isEmpty()) continue;
             String shortKey = shortLabel(path);
@@ -228,7 +292,7 @@ public final class CustomConfigs {
             if (exporting) {
                 for (Map.Entry<String, String> e : modified.entrySet()) {
                     String key = e.getKey();
-                    String def = PackCfgCatalog.defaultValue(path, src.modpackVersion(), key);
+                    String def = PackCatalog.defaultValue(path, src.modpackVersion(), key);
                     preview.changes.put(key, displayValue(def) + " → " + displayValue(e.getValue()));
                 }
                 item.filePreviews.put(path, preview);
@@ -240,7 +304,7 @@ public final class CustomConfigs {
             Map<String, String> current = absent ? Collections.<String, String>emptyMap() : readScalars(target);
             byte[] merged = apply(path, target, new LinkedHashMap<>(modified), new ArrayList<String>());
             Map<String, String> planned = merged == null ? Collections.<String, String>emptyMap() : readScalars(merged);
-            boolean hasTargetVer = PackCfgCatalog.hasVersion(targetVersion);
+            boolean hasTargetVer = PackCatalog.hasVersion(targetVersion);
             for (Map.Entry<String, String> e : modified.entrySet()) {
                 String key = e.getKey();
                 String val = e.getValue();
@@ -250,9 +314,9 @@ public final class CustomConfigs {
                     preview.same++;
                 } else if (after != null && valuesEqual(key, after, val)) {
                     preview.changes.put(key, displayValue(before) + " → " + displayValue(val));
-                    if (hasTargetVer && PackCfgCatalog.defaultChanged(path, src.modpackVersion(), targetVersion, key)) {
-                        String srcDef = PackCfgCatalog.defaultValue(path, src.modpackVersion(), key);
-                        String dstDef = PackCfgCatalog.defaultValue(path, targetVersion, key);
+                    if (hasTargetVer && PackCatalog.defaultChanged(path, src.modpackVersion(), targetVersion, key)) {
+                        String srcDef = PackCatalog.defaultValue(path, src.modpackVersion(), key);
+                        String dstDef = PackCatalog.defaultValue(path, targetVersion, key);
                         preview.notes.put(key, L10n.tr("gtnhclienttweaks.migration.customCfg.defaultChanged",
                             displayValue(srcDef), displayValue(dstDef)));
                     }

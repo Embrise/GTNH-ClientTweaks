@@ -1946,70 +1946,122 @@ public class VerifyMigration {
                     "Unchanged default renderPollutionFog must be filtered out");
             }
 
-            // 2. Modified official Forge .cfg files under CUSTOM_CFG (opt-in, default unchecked)
+            // 2. Curated singleplayer gameplay rules allowlist (opt-in, default unchecked)
             Path old = root.resolve("src/GTNH_2.9.0");
             Path target = root.resolve("dst/GTNH_2.9.3");
             Path zip = root.resolve("custom-cfgs.zip");
             String pollutionPath = "config/GregTech/Pollution.cfg";
-            String bloodPath = "config/AWWayofTime.cfg";
-            String openBlocksPath = "config/OpenBlocks.cfg";
-            String iguanaPath = "config/IguanaTinkerTweaks/Modules.cfg";
-            String pollutionTarget = "# keep comment\r\npollution {\r\n    B:\"Activate Pollution\"=true\r\n    D:pollutionPerSecond=1.0\r\n}\r\n";
-            String pollutionSource = "# source comment\r\npollution {\r\n    B:\"Activate Pollution\"=false\r\n    D:pollutionPerSecond=1\r\n}\r\n";
-            String bloodTarget = "\"alchemy potion blacklist\" {\n    B:\"Fire Resistance\"=false\n    B:keepOther=true\n}\n";
-            String bloodSource = "\"alchemy potion blacklist\" {\n    B:\"Fire Resistance\"=true\n    B:keepOther=true\n}\n";
-            String obTarget = "features {\n    B:explosiveEnchantGrief=false\n}\n";
-            String obSource = "features {\n    B:explosiveEnchantGrief=false\n}\n";
-            String iguanaTarget = "\"tinker's construct addon: iguana tweaks for tinkers construct\" {\n    B:Debug=false\n    B:Items=true\n}\n";
-            String iguanaSource = "\"tinker's construct addon: iguana tweaks for tinkers construct\" {\n    B:Debug=true\n    B:Items=true\n}\n";
-            // Source 2.9.0 defaults: explosiveEnchantGrief=true; target 2.9.3 default=false
+            String gtPath = "config/GregTech/GregTech.cfg";
+            String solPath = "config/SpiceOfLife.cfg";
+            String rtPath = "config/RandomThings.cfg";
+            String infernalPath = "config/InfernalMobs.cfg";
+            String pollutionTarget = "# keep comment\r\npollution {\r\n    B:\"Activate Pollution\"=true\r\n    I:pollutionEBFPerSecond=400\r\n}\r\n";
+            String pollutionSource = "# source comment\r\npollution {\r\n    B:\"Activate Pollution\"=false\r\n    I:pollutionEBFPerSecond=999\r\n}\r\n";
+            String gtTarget = "gregtech {\n    machines {\n        B:machineExplosions=true\n    }\n    debug {\n        B:D1=false\n    }\n}\n";
+            String gtSource = "gregtech {\n    machines {\n        B:machineExplosions=false\n    }\n    debug {\n        B:D1=true\n    }\n}\n";
+            String solTarget = "\" main \" {\n    B:food.modifier.enabled=true\n}\n";
+            String solSource = "\" main \" {\n    B:food.modifier.enabled=false\n}\n";
+            String rtTarget = "settings {\n    D:BloodMoonChance=0.01\n}\n";
+            String rtSource = "settings {\n    D:BloodMoonChance=0\n}\n";
+            String infernalTarget = "general {\n    I:eliteRarity=20\n    I:ultraRarity=10\n}\n";
+            String infernalSource = "general {\n    I:eliteRarity=100\n    I:ultraRarity=0\n}\n";
             put(old, pollutionPath, pollutionSource);
             put(target, pollutionPath, pollutionTarget);
-            put(old, bloodPath, bloodSource);
-            put(target, bloodPath, bloodTarget);
-            put(old, openBlocksPath, obSource);
-            put(target, openBlocksPath, obTarget);
-            put(old, iguanaPath, iguanaSource);
-            put(target, iguanaPath, iguanaTarget);
+            put(old, gtPath, gtSource);
+            put(target, gtPath, gtTarget);
+            put(old, solPath, solSource);
+            put(target, solPath, solTarget);
+            put(old, rtPath, rtSource);
+            put(target, rtPath, rtTarget);
+            put(old, infernalPath, infernalSource);
+            put(target, infernalPath, infernalTarget);
+            // Anti-regression: mod-rewritten / non-allowlisted configs must NEVER appear
+            put(old, "config/buildcraft/main.cfg", "general {\n    S:version=7.1.65\n}\n");
+            put(target, "config/buildcraft/main.cfg", "general {\n    S:version=7.1.66\n}\n");
+            put(old, "config/angelica-modules.cfg", "general {\n    B:enableIris=false\n}\n");
+            put(old, "config/betterquesting.cfg", "notifications {\n    B:\"Notification Hint Seen\"=true\n}\n");
             put(old, "config/defaultserverlist.cfg", "general {\n    S:servers=example.com:25565\n}\n");
-            // Add a personal setting so preset checks cover both
             put(old, "options.txt", "fov:0.5\n");
             put(target, "options.txt", "fov:0.7\n");
 
-            // Check UI tree, default-unchecked, preset exclusion, and REVIEW notice
+            List<String> allCuratedKeys = Arrays.asList(
+                "pollution.B:\"Activate Pollution\"", "pollution.B:furnacesPollute",
+                "pollution.B:railcraftPollutes", "pollution.B:rocketsPollute",
+                "pollution.B:pollutionBlockRecolor",
+                "gregtech.machines.B:machineExplosions", "gregtech.machines.B:machineFireExplosions",
+                "gregtech.machines.B:machineRainExplosions", "gregtech.machines.B:machineThunderExplosions",
+                "gregtech.machines.B:machineNonWrenchExplosions", "gregtech.machines.B:machineFlammable",
+                "gregtech.machines.B:machineWireFire", "gregtech.general.B:enableCleanroom",
+                "gregtech.general.B:timber", "gregtech.general.B:harderMobSpawner",
+                "gregtech.general.B:lowGravProcessing",
+                "features.networkfeatures.B:Channels",
+                "general.B:wuss_mode", "general.B:biome_taint_from_flux", "general.I:biome_taint_spread",
+                "general.B:wussMode", "general.B:addWarpEffects",
+                " main .B:food.modifier.enabled",
+                "settings.D:BloodMoonChance", "settings.B:BloodMoonNoSleep",
+                "general.I:eliteRarity", "general.I:ultraRarity", "general.I:infernoRarity"
+            );
+            gtnhclienttweaks.ui.VerifyMigrationScreen.checkCustomConfigLabels(allCuratedKeys);
+
+            // Check UI tree, default-unchecked, preset exclusion, anti-regression, and REVIEW notice
             try (DataSource src = DataSource.open(old)) {
                 List<MigrationItem> scanItems = MigrationEngine.scanSource(src, target, "");
                 MigrationItem pol = scanItems.stream()
                     .filter(i -> i.category == MigrationItem.Category.CUSTOM_CFG && pollutionPath.equals(i.sourceRelDir))
                     .findFirst().orElse(null);
-                MigrationItem blood = scanItems.stream()
-                    .filter(i -> i.category == MigrationItem.Category.CUSTOM_CFG && bloodPath.equals(i.sourceRelDir))
+                MigrationItem gt = scanItems.stream()
+                    .filter(i -> i.category == MigrationItem.Category.CUSTOM_CFG && gtPath.equals(i.sourceRelDir))
                     .findFirst().orElse(null);
-                MigrationItem ob = scanItems.stream()
-                    .filter(i -> i.category == MigrationItem.Category.CUSTOM_CFG && openBlocksPath.equals(i.sourceRelDir))
+                MigrationItem sol = scanItems.stream()
+                    .filter(i -> i.category == MigrationItem.Category.CUSTOM_CFG && solPath.equals(i.sourceRelDir))
                     .findFirst().orElse(null);
-                check(pol != null && blood != null && ob != null, "All modified official .cfg files detected");
-                check(!pol.selected && !pol.recommended() && !blood.selected && !ob.selected,
+                MigrationItem rt = scanItems.stream()
+                    .filter(i -> i.category == MigrationItem.Category.CUSTOM_CFG && rtPath.equals(i.sourceRelDir))
+                    .findFirst().orElse(null);
+                MigrationItem inf = scanItems.stream()
+                    .filter(i -> i.category == MigrationItem.Category.CUSTOM_CFG && infernalPath.equals(i.sourceRelDir))
+                    .findFirst().orElse(null);
+                check(pol != null && gt != null && sol != null && rt != null && inf != null,
+                    "All allowlisted modified gameplay files detected");
+                check(!pol.selected && !pol.recommended() && !gt.selected && !sol.selected && !rt.selected && !inf.selected,
                     "CUSTOM_CFG items must be unchecked by default");
-                check(scanItems.stream().noneMatch(i -> i.sourceRelDir.contains("defaultserverlist")),
-                    "defaultserverlist.cfg must never appear");
+                for (String forbidden : Arrays.asList("buildcraft/main.cfg", "angelica-modules.cfg",
+                        "betterquesting.cfg", "defaultserverlist.cfg")) {
+                    check(scanItems.stream().noneMatch(i -> i.sourceRelDir.contains(forbidden)),
+                        "Non-allowlisted config must never appear: " + forbidden);
+                }
                 MigrationItem.FilePreview polPreview = pol.filePreviews.get(pollutionPath);
                 check(polPreview.changes.size() == 1 && polPreview.changes.containsKey("pollution.B:\"Activate Pollution\""),
-                    "Float normalization (1.0 vs 1) must not emit false diff");
-                MigrationItem.FilePreview bloodPreview = blood.filePreviews.get(bloodPath);
-                check(bloodPreview.changes.containsKey("alchemy potion blacklist.B:\"Fire Resistance\""),
-                    "Spaced quoted section and quoted key must appear in preview");
-                // Target default changed notice for OpenBlocks explosiveEnchantGrief (2.9.0=true -> 2.9.3=false)
-                Path freshTarget = root.resolve("dst2/GTNH_2.9.3");
-                put(freshTarget, openBlocksPath, "features {\n    B:explosiveEnchantGrief=true\n}\n");
-                List<MigrationItem> freshItems = MigrationEngine.scanSource(src, freshTarget, "");
-                MigrationItem freshOb = freshItems.stream()
-                    .filter(i -> i.category == MigrationItem.Category.CUSTOM_CFG && openBlocksPath.equals(i.sourceRelDir))
-                    .findFirst().get();
-                String obNote = freshOb.filePreviews.get(openBlocksPath).notes.get("features.B:explosiveEnchantGrief");
-                check(obNote != null && !obNote.isEmpty(),
-                    "Target pack default change note must be populated for OpenBlocks explosiveEnchantGrief");
-                gtnhclienttweaks.ui.VerifyMigrationScreen.checkCustomConfigs(freshItems);
+                    "Unlisted key pollutionEBFPerSecond must be ignored");
+                MigrationItem.FilePreview gtPreview = gt.filePreviews.get(gtPath);
+                check(gtPreview.changes.size() == 1 && gtPreview.changes.containsKey("gregtech.machines.B:machineExplosions"),
+                    "Unlisted key gregtech.debug.B:D1 must be ignored");
+                MigrationItem.FilePreview infPreview = inf.filePreviews.get(infernalPath);
+                check(infPreview.changes.size() == 1 && infPreview.changes.containsKey("general.I:eliteRarity"),
+                    "Out-of-range ultraRarity=0 must be rejected");
+                check(sol.filePreviews.get(solPath).changes.containsKey(" main .B:food.modifier.enabled"),
+                    "Spaced quoted section ' main ' must appear in preview");
+                check(rt.filePreviews.get(rtPath).changes.containsKey("settings.D:BloodMoonChance"),
+                    "BloodMoonChance=0 must be accepted");
+
+                // Out-of-range double (2.0) and float-equal default (0.010) must be ignored
+                Path badRt = root.resolve("badRt/GTNH_2.9.0");
+                put(badRt, rtPath, "settings {\n    D:BloodMoonChance=2.0\n}\n");
+                try (DataSource badSrc = DataSource.open(badRt)) {
+                    check(MigrationEngine.scanSource(badSrc, target, "").stream()
+                        .noneMatch(i -> i.category == MigrationItem.Category.CUSTOM_CFG),
+                        "Out-of-range BloodMoonChance=2.0 must be rejected");
+                }
+                Path sameRt = root.resolve("sameRt/GTNH_2.9.0");
+                put(sameRt, rtPath, "settings {\n    D:BloodMoonChance=0.010\n}\n");
+                try (DataSource sameSrc = DataSource.open(sameRt)) {
+                    check(MigrationEngine.scanSource(sameSrc, target, "").stream()
+                        .noneMatch(i -> i.category == MigrationItem.Category.CUSTOM_CFG),
+                        "Numerically equal BloodMoonChance (0.010 vs 0.01) must be ignored");
+                }
+
+                // UI checks across languages and window sizes
+                gtnhclienttweaks.ui.VerifyMigrationScreen.checkCustomConfigs(scanItems);
             }
 
             // Direct import + ZIP export/import round-trip + backup/restore
@@ -2020,50 +2072,50 @@ public class VerifyMigration {
                     if (source.equals(old)) {
                         MigrationEngine.executeExport(old, items, zip, "custom", null);
                         try (ZipFile zf = new ZipFile(zip.toFile(), StandardCharsets.UTF_8)) {
-                            String exportedPol = new String(
-                                readZipAll(zf, pollutionPath), StandardCharsets.UTF_8);
+                            check(zf.getEntry("config/buildcraft/main.cfg") == null
+                                && zf.getEntry("config/angelica-modules.cfg") == null
+                                && zf.getEntry("config/betterquesting.cfg") == null,
+                                "ZIP export must exclude non-allowlisted configs");
+                            String exportedPol = new String(readZipAll(zf, pollutionPath), StandardCharsets.UTF_8);
                             check(exportedPol.contains("B:\"Activate Pollution\"=false")
-                                && !exportedPol.contains("pollutionPerSecond"),
-                                "ZIP export must contain only modified keys");
-                            String exportedBlood = new String(
-                                readZipAll(zf, bloodPath), StandardCharsets.UTF_8);
-                            check(exportedBlood.contains("\"alchemy potion blacklist\" {")
-                                && exportedBlood.contains("B:\"Fire Resistance\"=true")
-                                && !exportedBlood.contains("keepOther"),
-                                "ZIP export must quote spaced sections");
-                            String exportedIguana = new String(
-                                readZipAll(zf, iguanaPath), StandardCharsets.UTF_8);
-                            check(exportedIguana.contains("\"tinker's construct addon: iguana tweaks for tinkers construct\" {")
-                                && exportedIguana.contains("B:Debug=true")
-                                && !exportedIguana.contains("B:Items"),
-                                "ZIP export must handle sections containing colons");
+                                && !exportedPol.contains("pollutionEBFPerSecond"),
+                                "ZIP export must contain only allowlisted modified keys");
+                            String exportedSol = new String(readZipAll(zf, solPath), StandardCharsets.UTF_8);
+                            check(exportedSol.contains("\" main \" {")
+                                && exportedSol.contains("B:food.modifier.enabled=false"),
+                                "ZIP export must quote ' main ' section");
                         }
                     }
                     MigrationReport report = MigrationEngine.executeImport(src, items, target, "", null);
                     String afterPol = get(target, pollutionPath);
                     check(afterPol.equals(pollutionTarget.replace("=true", "=false")),
-                        "Pollution.cfg must replace in-place preserving comments, CRLF and float");
-                    String afterBlood = get(target, bloodPath);
-                    check(afterBlood.contains("B:\"Fire Resistance\"=true") && afterBlood.contains("B:keepOther=true"),
-                        "AWWayofTime.cfg must preserve unrelated keys");
-                    String afterIguana = get(target, iguanaPath);
-                    check(afterIguana.contains("B:Debug=true") && afterIguana.contains("B:Items=true"),
-                        "IguanaTinkerTweaks Modules.cfg must apply B:Debug and preserve B:Items");
+                        "Pollution.cfg must replace in-place preserving comments, CRLF and unlisted keys");
+                    String afterGt = get(target, gtPath);
+                    check(afterGt.contains("B:machineExplosions=false") && afterGt.contains("B:D1=false"),
+                        "GregTech.cfg must preserve unlisted debug keys");
+                    check(get(target, solPath).contains("B:food.modifier.enabled=false"),
+                        "SpiceOfLife.cfg must apply food.modifier.enabled=false");
+                    check(get(target, rtPath).contains("D:BloodMoonChance=0"),
+                        "RandomThings.cfg must apply BloodMoonChance=0");
+                    check(get(target, infernalPath).contains("I:eliteRarity=100") && get(target, infernalPath).contains("I:ultraRarity=10"),
+                        "InfernalMobs.cfg must apply valid key and ignore out-of-range key");
+                    check(get(target, "config/buildcraft/main.cfg").contains("7.1.66"),
+                        "buildcraft/main.cfg must remain untouched");
                     MigrationBackup.BackupInfo info = MigrationBackup.inspect(report.backupDir);
                     check(info.scopeTags.contains(L10n.tr("gtnhclienttweaks.migration.cat.customCfg")),
                         "Backup scope must include CUSTOM_CFG");
                     MigrationBackup.restore(target, report.backupDir);
                     check(get(target, pollutionPath).equals(pollutionTarget)
-                        && get(target, bloodPath).equals(bloodTarget)
-                        && get(target, iguanaPath).equals(iguanaTarget),
-                        "Restore must revert modified official configs");
+                        && get(target, solPath).equals(solTarget)
+                        && get(target, gtPath).equals(gtTarget),
+                        "Restore must revert modified gameplay configs");
                 }
             }
 
             // Missing target file & missing target key warnings
             Path emptyTarget = root.resolve("emptyTarget");
             Files.createDirectories(emptyTarget);
-            put(emptyTarget, bloodPath, "\"alchemy potion blacklist\" {\n    B:keepOther=true\n}\n");
+            put(emptyTarget, solPath, "\" main \" {\n    B:other=true\n}\n");
             try (DataSource src = DataSource.open(old)) {
                 List<MigrationItem> items = MigrationEngine.scanSource(src, emptyTarget, "");
                 for (MigrationItem it : items) it.choose(it.category == MigrationItem.Category.CUSTOM_CFG);

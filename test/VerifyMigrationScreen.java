@@ -1742,6 +1742,23 @@ public final class VerifyMigrationScreen {
         }
     }
 
+    public static void checkCustomConfigLabels(List<String> keys) {
+        String previousLang = I18n.getLanguage();
+        try {
+            for (String lang : new String[]{"en_US", "zh_CN"}) {
+                I18n.setLanguage(lang);
+                for (String key : keys) {
+                    String label = PreferenceNames.resolve(key);
+                    if (label == null || label.trim().isEmpty() || label.contains("gtnhclienttweaks.")) {
+                        throw new AssertionError("Missing localized label in " + lang + " for " + key + ": " + label);
+                    }
+                }
+            }
+        } finally {
+            I18n.setLanguage(previousLang);
+        }
+    }
+
     public static void checkCustomConfigs(List<MigrationItem> items) throws Exception {
         String previousLang = I18n.getLanguage();
         try {

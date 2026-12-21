@@ -1,5 +1,8 @@
 {
   "defaults": {
+    "config/AppliedEnergistics2/AppliedEnergistics2.cfg": {
+      "features.networkfeatures.B:Channels": "true"
+    },
     "config/GregTech/Client.cfg": {
       "client.blockoverlay.I:alpha": "127",
       "client.blockoverlay.I:blue": "0",
@@ -53,6 +56,43 @@
       "client.render.B:useBlockUpdateHandler": "false",
       "client.waila.B:wailaAverageNS": "false",
       "client.waila.B:wailaTransformerVoltageTier": "true"
+    },
+    "config/GregTech/GregTech.cfg": {
+      "gregtech.general.B:enableCleanroom": "true",
+      "gregtech.general.B:harderMobSpawner": "true",
+      "gregtech.general.B:lowGravProcessing": "true",
+      "gregtech.general.B:timber": "false",
+      "gregtech.machines.B:machineExplosions": "true",
+      "gregtech.machines.B:machineFireExplosions": "true",
+      "gregtech.machines.B:machineFlammable": "true",
+      "gregtech.machines.B:machineNonWrenchExplosions": "true",
+      "gregtech.machines.B:machineRainExplosions": "true",
+      "gregtech.machines.B:machineThunderExplosions": "true",
+      "gregtech.machines.B:machineWireFire": "true"
+    },
+    "config/GregTech/Pollution.cfg": {
+      "pollution.B:\"Activate Pollution\"": "true",
+      "pollution.B:furnacesPollute": "true",
+      "pollution.B:pollutionBlockRecolor": "true",
+      "pollution.B:railcraftPollutes": "true",
+      "pollution.B:rocketsPollute": "true"
+    },
+    "config/InfernalMobs.cfg": {
+      "general.I:eliteRarity": "20",
+      "general.I:infernoRarity": "7",
+      "general.I:ultraRarity": "10"
+    },
+    "config/RandomThings.cfg": {
+      "settings.B:BloodMoonNoSleep": "true",
+      "settings.D:BloodMoonChance": "0.01"
+    },
+    "config/SpiceOfLife.cfg": {
+      " main .B:food.modifier.enabled": "true"
+    },
+    "config/Thaumcraft.cfg": {
+      "general.B:biome_taint_from_flux": "true",
+      "general.B:wuss_mode": "false",
+      "general.I:biome_taint_spread": "200"
     },
     "config/Waila.cfg": {
       "general.B:waila.cfg.keybind": "true",
@@ -298,6 +338,10 @@
       "server_forcing.B:wawla.tinkers.showDryerTime": "false",
       "server_forcing.B:wawla.tinkers.showFurnace": "false",
       "server_forcing.B:wawla.tnt.fuse": "false"
+    },
+    "config/WarpTheory.cfg": {
+      "general.B:addWarpEffects": "true",
+      "general.B:wussMode": "false"
     },
     "config/angelica-options.json": {
       "biome_blend_radius": "3",

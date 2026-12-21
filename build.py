@@ -43,7 +43,6 @@ elif args.stable_manifest or args.notes:
 
 checks.check_sources(root, mod_version, channel)
 packs.validate(json.loads(packs.OUTPUT.read_text(encoding="utf8")))
-packs.validate_cfgs(packs.load_cfgs())
 subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "test", "-p", "test_*.py"],
                cwd=root, check=True)
 release_body = None
@@ -123,7 +122,7 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         z.write(work/"template/tconstruct/tools/gui/CraftingStationGui.class", "station.bin")
         z.write(root/"mcmod.info", "mcmod.info")
         for asset in sorted((root / "assets").rglob("*")):
-            if asset.is_file() and asset.suffix in (".json", ".lang", ".properties", ".gz"):
+            if asset.is_file() and asset.suffix in (".json", ".lang", ".properties"):
                 z.write(asset, asset.relative_to(root).as_posix())
         z.write(root/"LICENSE", "META-INF/LICENSE")
         for f in classes.rglob("*.class"):
