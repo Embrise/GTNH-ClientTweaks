@@ -16,14 +16,14 @@ final class PageCards {
     static DetailRenderer.DetailCard inWorld() {
         DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(
             L10n.tr("gtnhclienttweaks.migration.inWorld.infoTitle"), UiChrome.ACCENT_GOLD);
-        card.accentBorder = 0xffb8862b;
+        card.accentBorder = UiChrome.WARNING_EDGE;
         card.addText(L10n.tr("gtnhclienttweaks.migration.inWorld.infoDesc"), UiChrome.TEXT_SUB);
         return card;
     }
 
     static DetailRenderer.DetailCard warning(MigrationItem detail) {
         DetailRenderer.DetailCard warnCard = new DetailRenderer.DetailCard(name(detail), UiChrome.ACCENT_GOLD);
-        warnCard.accentBorder = 0xffb8862b;
+        warnCard.accentBorder = UiChrome.WARNING_EDGE;
         warnCard.addPath(L10n.tr("gtnhclienttweaks.migration.warning.locLabel"),
             detail.sourceRelDir, 0xa8a8a8);
         warnCard.add(L10n.tr("gtnhclienttweaks.migration.warning.riskLabel"),
@@ -41,7 +41,7 @@ final class PageCards {
         }
         DetailRenderer.DetailCard noticeCard = new DetailRenderer.DetailCard(
             L10n.tr("gtnhclienttweaks.migration.restore.noticeTitle"), UiChrome.ACCENT_GOLD);
-        noticeCard.accentBorder = 0xffb8862b;
+        noticeCard.accentBorder = UiChrome.WARNING_EDGE;
         noticeCard.add(L10n.tr("gtnhclienttweaks.migration.restore.overwriteTitle"),
             L10n.tr(restoreInfo.legacy
                 ? "gtnhclienttweaks.migration.restore.legacy"
@@ -57,7 +57,7 @@ final class PageCards {
     static DetailRenderer.DetailCard done(boolean exporting, ExportForm exportForm, boolean importHadWarnings,
                                     List<String> notes, Path resultDir) {
         DetailRenderer.DetailCard doneCard = new DetailRenderer.DetailCard("", UiChrome.TEXT_PRIMARY);
-        doneCard.accentBorder = (!exporting && importHadWarnings) ? 0xffb8862b : 0xff4f9a4f;
+        doneCard.accentBorder = (!exporting && importHadWarnings) ? UiChrome.WARNING_EDGE : 0xff4f9a4f;
         if (exporting && exportForm.destination != null) {
             exportForm.fillDoneCard(doneCard);
         } else {
@@ -87,9 +87,9 @@ final class PageCards {
             open);
         r.inspectKey = p.toString();
         r.framed = true;
-        r.frameBorder = info.interrupted ? 0xffb8862b : 0xff3e3e3e;
+        r.frameBorder = info.interrupted ? UiChrome.WARNING_EDGE : UiChrome.LIST_EDGE;
         r.rightMeta = info.backupBytes > 0L ? opLabel + " | " + size(info.backupBytes) : opLabel;
-        r.rightMetaColor = info.interrupted ? 0xffd060 : 0x7ec8e3;
+        r.rightMetaColor = info.interrupted ? 0xffd060 : UiChrome.ACCENT_BLUE;
         r.descColor = 0xb8b8b8;
         r.detailCard = backupDetail(p, info);
         return r;

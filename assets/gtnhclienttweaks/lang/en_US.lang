@@ -258,7 +258,8 @@ gtnhclienttweaks.migration.detail.packActiveOrder=Active #%d
 gtnhclienttweaks.migration.select.exportTitle=Step 1: Select Data to Export
 gtnhclienttweaks.migration.select.importTitle=Step 2: Select Data to Migrate
 gtnhclienttweaks.migration.select.exportHint=Export from %s
-gtnhclienttweaks.migration.select.importHint=Import from %s into %s
+gtnhclienttweaks.migration.select.importHint=%s → %s
+gtnhclienttweaks.migration.select.controls=Check to select, click a name to expand or inspect
 
 gtnhclienttweaks.migration.warning.title=Confirm Selection
 gtnhclienttweaks.migration.warning.locLabel=Location
@@ -571,6 +572,7 @@ gtnhclienttweaks.migration.diff.omit=Skip
 gtnhclienttweaks.migration.diff.ruleDefault=Default: %s
 gtnhclienttweaks.migration.select.worldFirst=Select the world above first
 gtnhclienttweaks.migration.diff.same=%d same
+gtnhclienttweaks.migration.diff.update=Update %d
 gtnhclienttweaks.migration.diff.skipped=%d skipped
 gtnhclienttweaks.migration.diff.scroll=Scroll for more
 

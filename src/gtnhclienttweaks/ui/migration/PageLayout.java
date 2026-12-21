@@ -41,8 +41,10 @@ final class PageLayout {
         left = panelLeft + 12;
 
         if (useSidePanel) {
-            int listInnerW = page == Page.SELECT ? (panelW - 42) / 2
-                : Math.min(440, panelW - 24 - 18 - 210);
+            // Give the tree about 60%, retaining room for both values on smaller screens.
+            int available = panelW - 42;
+            int listInnerW = page == Page.SELECT ? Math.min(400, available - 276)
+                : Math.min(440, available - 210);
             right = left + listInnerW;
             detailLeft = right + 18;
             detailRight = panelRight - 12;

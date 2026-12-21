@@ -55,13 +55,16 @@ final class SelectionGroup {
         row.rightMeta = selected + "/" + items.size();
         if (pending > 0 || failures > 0) row.descColor = ACCENT_GOLD;
 
-        DetailCard card = new DetailCard(label, TEXT_PRIMARY);
+        boolean partial = selected > 0 && (selected < items.size() || mark == Mark.SOME);
+        row.rightMetaColor = selectionColor(selected > 0, partial);
+        DetailCard card = new DetailCard(label, row.rightMetaColor);
+        card.selection = selectionLabel(selected > 0, partial);
         if (!status.isEmpty()) card.addText(status, row.descColor);
-        String hint = mark == null ? "riskBranchHint" : manual > 0 ? "mixedBranchHint" : "branchHint";
-        card.addText(L10n.tr("gtnhclienttweaks.migration.detail." + hint), TEXT_MUTED);
         card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.selection"), selectionText(row.rightMeta),
             selected > 0 ? TEXT_SUB : TEXT_MUTED);
         addContents(card, desc);
+        String hint = mark == null ? "riskBranchHint" : manual > 0 ? "mixedBranchHint" : "branchHint";
+        card.divide().addText(L10n.tr("gtnhclienttweaks.migration.detail." + hint), TEXT_MUTED);
         if (pending > 0) addPending(card);
         row.detailCard = card;
         return row;

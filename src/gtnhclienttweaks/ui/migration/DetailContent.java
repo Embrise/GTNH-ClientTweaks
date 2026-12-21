@@ -18,7 +18,7 @@ final class DetailContent {
     static DetailRenderer.DetailCard importReview(DiscoveredSource source, String originLabel, String targetLabel, Path game) {
         boolean newerMod = SourceInfo.isNewerModVersion(source.modVersion, BuildVersion.VALUE);
         DetailRenderer.DetailCard card = new DetailRenderer.DetailCard("", UiChrome.TEXT_PRIMARY);
-        card.accentBorder = newerMod ? 0xffb8862b : 0xff465a6a;
+        card.accentBorder = newerMod ? UiChrome.WARNING_EDGE : 0xff465a6a;
         if (newerMod) {
             card.addSpaced(L10n.tr("gtnhclienttweaks.migration.review.newerModTitle"),
                 L10n.tr("gtnhclienttweaks.migration.review.newerModDesc",
@@ -46,7 +46,7 @@ final class DetailContent {
         card.divide();
         card.addSpaced("",
             L10n.tr("gtnhclienttweaks.migration.review.fromToDesc", targetLabel),
-            0x7ec8e3, false, 0);
+            UiChrome.ACCENT_BLUE, false, 0);
         if (game != null) {
             card.addSpaced("", game.toString(), 0x9a9a9a, true, 1);
         }
@@ -82,13 +82,13 @@ final class DetailContent {
             String originLabel, String directory) {
         DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(s.displayName, UiChrome.TEXT_PRIMARY);
         if (newerMod) {
-            card.accentBorder = 0xffb8862b;
+            card.accentBorder = UiChrome.WARNING_EDGE;
             card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.newerMod"),
                 L10n.tr("gtnhclienttweaks.migration.source.newerModWarn", BuildVersion.VALUE),
                 UiChrome.ACCENT_GOLD, false, 0);
         }
         card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.origin"),
-            originLabel, 0x7ec8e3, false, card.entries.isEmpty() ? 0 : 2);
+            originLabel, UiChrome.ACCENT_BLUE, false, card.entries.isEmpty() ? 0 : 2);
         String time = formatSourceTime(s);
         if (!time.isEmpty()) {
             card.addSpaced(L10n.tr(s.exportedAt == null || s.exportedAt.isEmpty()
@@ -127,7 +127,7 @@ final class DetailContent {
         card.addPath(L10n.tr("gtnhclienttweaks.migration.detail.label.clientDir"), s.path.toString(), 0xa8a8a8);
         if (s.lastModified > 0L) {
             card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.lastModified"),
-                formatFullDate(s.lastModified), 0x7ec8e3);
+                formatFullDate(s.lastModified), UiChrome.ACCENT_BLUE);
         }
         return card;
     }
@@ -159,11 +159,11 @@ final class DetailContent {
         DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(stamp(p) + " | " + backupOpLabel(info),
             info.interrupted ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY);
         if (info.interrupted) {
-            card.accentBorder = 0xffb8862b;
+            card.accentBorder = UiChrome.WARNING_EDGE;
             card.addText(L10n.tr("gtnhclienttweaks.migration.backup.interruptedDetail"), UiChrome.ACCENT_GOLD);
         }
         if (!info.sourceLabel.isEmpty()) {
-            card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.backupSource"), info.sourceLabel, 0x7ec8e3);
+            card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.backupSource"), info.sourceLabel, UiChrome.ACCENT_BLUE);
         }
         String scopeStr = String.join(L10n.tr("gtnhclienttweaks.migration.listSep"), info.scopeTags);
         if (!scopeStr.isEmpty()) {
@@ -274,6 +274,16 @@ final class DetailContent {
         if (bytes < 1024) return bytes + " B";
         if (bytes < 1048576) return (bytes + 1023) / 1024 + " KB";
         return String.format(Locale.ROOT, "%.1f MB", bytes / 1048576.0);
+    }
+
+    static String selectionLabel(boolean selected, boolean partial) {
+        return L10n.tr(partial ? "gtnhclienttweaks.migration.detail.partial"
+            : selected ? "gtnhclienttweaks.migration.detail.selected"
+            : "gtnhclienttweaks.migration.detail.unselected");
+    }
+
+    static int selectionColor(boolean selected, boolean partial) {
+        return partial ? UiChrome.ACCENT_GOLD : selected ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_MUTED;
     }
 
     static DetailRenderer.Comparison comparison(MigrationItem item, boolean exporting) {

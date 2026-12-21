@@ -82,9 +82,7 @@ final class SelectionTree {
             DetailRenderer.DetailCard worldCard = new DetailRenderer.DetailCard(worldName(it),
                 it.selected() ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY)
                 .add(L10n.tr("gtnhclienttweaks.migration.detail.label.status"),
-                    L10n.tr(it.selected() ? "gtnhclienttweaks.migration.detail.selected"
-                        : "gtnhclienttweaks.migration.detail.unselected"),
-                    it.selected() ? UiChrome.ACCENT_GREEN : 0x999999);
+                    selectionLabel(it.selected(), false), selectionColor(it.selected(), false));
             String worldFileInfo = size(it.bytes);
             if (it.files.size() > 1) {
                 worldFileInfo += " | " + L10n.tr("gtnhclienttweaks.migration.detail.fileCount", it.files.size());
@@ -137,9 +135,7 @@ final class SelectionTree {
             child.detailCard = new DetailRenderer.DetailCard(companionName(part),
                 on ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY)
                 .add(L10n.tr("gtnhclienttweaks.migration.detail.label.status"),
-                    L10n.tr(on ? "gtnhclienttweaks.migration.detail.selected"
-                        : "gtnhclienttweaks.migration.detail.unselected"),
-                    on ? UiChrome.ACCENT_GREEN : 0x999999)
+                    selectionLabel(on, false), selectionColor(on, false))
                 .add(L10n.tr("gtnhclienttweaks.migration.detail.label.parentWorld"), worldName(it), UiChrome.TEXT_SUB)
                 .add(L10n.tr("gtnhclienttweaks.migration.detail.label.summary"), partDesc, UiChrome.TEXT_SUB);
             rows.add(child);
@@ -252,57 +248,31 @@ final class SelectionTree {
         rows.add(row);
     }
 
-    private void preferenceFiles(List<Row> rows, MigrationItem item, String title, int color, Runnable choose) {
-        if (item.filePreviews.size() == 1) {
-            String path = item.filePreviews.keySet().iterator().next();
-            preferenceFile(rows, item, path, title);
+    private void toggle(MigrationItem item) {
+        if (!item.selected() && item.risk() != null) {
+            warn.accept(item);
             return;
         }
-        Row parent = new Row(title, L10n.tr("gtnhclienttweaks.migration.detail.fileCount", item.filePreviews.size()), color, choose);
-        parent.mark(item.selected(), item.partial());
-        parent.rightMeta = item.selectedSettingCount() + "/" + item.settingCount();
-        parent.inspectKey = "files:" + item.category.name();
-        parent.children = children -> {
-            List<String> paths = new ArrayList<>(item.filePreviews.keySet());
-            paths.sort(Comparator.comparing(path -> item.filePreviews.get(path).changes.isEmpty()));
-            for (String path : paths) preferenceFile(children, item, path, null);
-        };
-        parent.detailCard = new DetailRenderer.DetailCard(name(item), color)
-            .addText(SettingRows.summary(item), UiChrome.TEXT_PRIMARY)
-            .addText(L10n.tr("gtnhclienttweaks.migration.detail.fileCount", item.files.size()), UiChrome.TEXT_SUB)
-            .addText(L10n.tr("gtnhclienttweaks.migration.select.filesHint"), UiChrome.TEXT_SUB);
-        if (item.bytes > 0) parent.detailCard.divide().addText(size(item.bytes), UiChrome.TEXT_MUTED);
-        rows.add(parent);
-    }
-
-    private void preferenceFile(List<Row> rows, MigrationItem item, String path, String title) {
-        MigrationItem.FilePreview preview = item.filePreviews.get(path);
-        int total = preview.changes.size(), selected = item.selectedCount(path);
-        String filename = path.substring(path.lastIndexOf('/') + 1);
-        List<String> counts = new ArrayList<>();
-        if (title != null) counts.add(filename);
-        if (preview.same > 0) counts.add(L10n.tr("gtnhclienttweaks.migration.diff.same", preview.same));
-        if (preview.skipped > 0) counts.add(L10n.tr("gtnhclienttweaks.migration.diff.skipped", preview.skipped));
-        int fileColor = total == 0 ? UiChrome.TEXT_MUTED : selected > 0 ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY;
-        Row file = new Row(title != null ? title : filename, String.join(" | ", counts), fileColor,
-            total == 0 ? null : () -> { item.toggleFile(path); refresh.run(); });
-        if (total > 0) {
-            file.mark(selected > 0, selected > 0 && selected < total);
-            file.rightMeta = selected + "/" + total;
+        item.choose(!item.selected() || item.partial());
+        if (item.category == Category.PACK_ORDER) {
+            packOrderManualOff = !item.selected();
+        } else if (item.category == Category.PACKS && item.selected() && item.packOrder > 0
+                && !packOrderManualOff && packOrder != null) {
+            packOrder.choose(true);
         }
-        file.inspectKey = "file:" + item.category.name() + ":" + path;
-        file.compact = total == 0 && preview.skipped == 0;
-        if (preview.skipped > 0) file.descColor = UiChrome.ACCENT_GOLD;
-        file.detailCard = new DetailRenderer.DetailCard(path, fileColor);
-        if (total > 0) addSettings(file.detailCard, item, path, exporting, refresh);
-        else file.detailCard.addText(file.description, file.descColor);
-        rows.add(file);
+        refresh.run();
     }
 
     private void leaves(List<Row> rows, List<MigrationItem> list) {
         for (MigrationItem it : list) {
             boolean risk = it.risk() != null;
             String label = name(it);
+            boolean editable = SettingRows.available(it);
+            Runnable choose = () -> toggle(it);
+            if (editable && it.category.personal()) {
+                rows.add(new PreferenceRows(it, exporting, refresh).root(label, choose));
+                continue;
+            }
             String desc = !exporting && it.importSummary != null ? it.importSummary : it.detailSummary;
             if (it.category == Category.PACK_ORDER && !risk) {
                 desc = exporting ? it.detailSummary : MigrationEngine.previewPackOrder(it, items);
@@ -318,28 +288,10 @@ final class SelectionTree {
                 }
             }
             int color = it.selected() ? UiChrome.ACCENT_GREEN : risk ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY;
-            boolean editable = SettingRows.available(it);
             boolean partial = it.partial();
             if (editable) desc = SettingRows.summary(it);
             if (risk) desc = L10n.tr(it.selected() ? "gtnhclienttweaks.migration.detail.confirmed"
                 : "gtnhclienttweaks.migration.detail.pending") + " | " + it.risk();
-            Runnable choose = () -> {
-                if (!it.selected() && risk) {
-                    warn.accept(it);
-                } else {
-                    it.choose(!it.selected() || partial);
-                    if (it.category == Category.PACK_ORDER) {
-                        packOrderManualOff = !it.selected();
-                    } else if (it.category == Category.PACKS && it.selected() && it.packOrder > 0 && !packOrderManualOff) {
-                        if (packOrder != null) packOrder.choose(true);
-                    }
-                    refresh.run();
-                }
-            };
-            if (editable && it.category.personal()) {
-                preferenceFiles(rows, it, label, color, choose);
-                continue;
-            }
             Row row = new Row(label, desc, color, choose);
             row.mark(it.selected(), partial);
             rows.add(row);
@@ -347,12 +299,10 @@ final class SelectionTree {
             DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(label, color);
             if (risk) {
                 row.descColor = it.selected() ? UiChrome.TEXT_SUB : UiChrome.ACCENT_GOLD;
-                card.accentBorder = 0xffb8862b;
+                card.accentBorder = UiChrome.WARNING_EDGE;
                 card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.risk"), it.risk(), UiChrome.ACCENT_GOLD);
             }
-            String selection = L10n.tr(partial ? "gtnhclienttweaks.migration.detail.partial"
-                : it.selected() ? "gtnhclienttweaks.migration.detail.selected"
-                : "gtnhclienttweaks.migration.detail.unselected");
+            String selection = selectionLabel(it.selected(), partial);
             if (it.category.personal() || it.category == Category.CUSTOM_CFG) card.selection = selection;
             else card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.status"), selection,
                 it.selected() ? UiChrome.ACCENT_GREEN : 0x999999);

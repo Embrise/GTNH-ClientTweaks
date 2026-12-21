@@ -46,9 +46,9 @@ final class DetailRenderer {
         final boolean dividerBefore;
         SettingChange change;
         int trailingColor;
-        String rawKey, keep, use;
+        String rawKey, keep, use, fileCounts;
         Runnable toggle;
-        boolean checked;
+        boolean checked, preview;
 
         void selectable(boolean checked, Runnable toggle) {
             this.checked = checked;
@@ -96,6 +96,13 @@ final class DetailRenderer {
             ValueCell cell = hit(x, y);
             if (cell != null && cell.source != cell.entry.checked)
                 cell.entry.toggle.run();
+        }
+
+        void addFile(String path, String counts, int color) {
+            DetailEntry entry = new DetailEntry("", path, color, true, 7);
+            entry.fileCounts = counts;
+            entries.add(entry);
+            layoutWidth = -1;
         }
 
         DetailEntry addChange(String name, String key, SettingChange change) {
@@ -154,6 +161,21 @@ final class DetailRenderer {
             line(key, color, PITCH);
         }
 
+        private void fileRow(FontRenderer fr, DetailEntry entry, int width) {
+            for (String part : wrapPath(fr, entry.value, width)) line(part, entry.color, PITCH);
+            if (entry.fileCounts.isEmpty()) return;
+            int countWidth = fr.func_78256_a(entry.fileCounts);
+            if (countWidth > width) {
+                for (String part : wrapText(fr, entry.fileCounts, width)) line(part, entry.color, PITCH);
+                return;
+            }
+            DetailLine last = lines.get(lines.size() - 1);
+            if (fr.func_78256_a(last.text) + 8 + countWidth > width) line("", 0, PITCH);
+            DetailLine counts = lines.get(lines.size() - 1);
+            counts.fileCounts = entry.fileCounts;
+            counts.trailingColor = entry.color == ACCENT_BLUE ? TEXT_SUB : entry.color;
+        }
+
         private void changeRow(FontRenderer fr, DetailEntry e, int width, int column) {
             boolean exportValues = comparison == Comparison.EXPORT;
             int start = lines.size();
@@ -182,6 +204,7 @@ final class DetailRenderer {
             }
             if (!e.rawKey.isEmpty()) identifier(fr, e.rawKey, space, TEXT_MUTED);
             finishRow(start);
+            lines.get(start).preview = e.preview;
         }
 
         // Measure the whole file once. Never move either choice because one label wraps.
@@ -196,14 +219,14 @@ final class DetailRenderer {
                 entry.use = comparison.apply(entry.change);
                 longestName = Math.max(longestName, fr.func_78256_a(entry.value));
                 int action = Math.max(fr.func_78256_a(entry.keep), fr.func_78256_a(entry.use)) + MARK + 6;
-                longestAction = Math.max(longestAction, action);
                 count++;
                 if (action > limit) tooWide++;
+                else longestAction = Math.max(longestAction, action);
             }
             // When most values would wrap, put the name above both choices for the entire file.
             if (tooWide * 2 >= count) return 0;
             int name = Math.min(space / 2, Math.max(space / 3, longestName));
-            return Math.min(limit, Math.max(longestAction, (space - name) / 2));
+            return Math.max(longestAction, (space - name) / 2);
         }
 
         private void choiceRow(FontRenderer fr, DetailEntry entry, int width, int col) {
@@ -260,7 +283,11 @@ final class DetailRenderer {
                 if (e.dividerBefore) line(null, 0, 6);
                 else bodyHeight += e.gapBefore;
                 if (!e.label.isEmpty()) line(e.label, 0x999999, 10);
-                if (e.rawKey != null) {
+                if (e.fileCounts != null) {
+                    fileRow(fr, e, width);
+                    continue;
+                }
+                if (e.change != null) {
                     if (e.toggle != null) {
                         choiceRow(fr, e, width, choiceWidth);
                         continue;
@@ -268,7 +295,7 @@ final class DetailRenderer {
                     int inset = INSET;
                     boolean table = (exportValues || e.change.before != null)
                         && width - reserve - inset - INSET >= fr.func_78256_a(setting) + 6;
-                    if (!headerShown && table) {
+                    if (!e.preview && !headerShown && table) {
                         headerShown = true;
                         DetailLine header = new DetailLine(setting, TEXT_SUB, bodyHeight + 5);
                         header.inset = inset;
@@ -327,8 +354,8 @@ final class DetailRenderer {
         final int color, y;
         int trailingColor;
         int inset, column, rowHeight;
-        String before, after, key;
-        boolean arrow;
+        String before, after, key, fileCounts;
+        boolean arrow, preview;
         DetailLine(String text, int color, int y) {
             this.text = text;
             this.color = color;
@@ -426,8 +453,12 @@ final class DetailRenderer {
                 int rowTop = y - ROW_PAD;
                 int rowEnd = rowTop + line.rowHeight;
                 if (rowEnd <= top) continue;
-                GuiScreen.func_73734_a(x, Math.max(top, rowTop), x + width, Math.min(bottom, rowEnd), CARD_BG);
-                if (rowTop > top) GuiScreen.func_73734_a(x, rowTop, x + width, rowTop + 1, 0x30ffffff);
+                if (line.preview) {
+                    GuiScreen.func_73734_a(x, Math.max(top, rowTop), x + 1, Math.min(bottom, rowEnd), 0xff609860);
+                } else {
+                    GuiScreen.func_73734_a(x, Math.max(top, rowTop), x + width, Math.min(bottom, rowEnd), CARD_BG);
+                    if (rowTop > top) GuiScreen.func_73734_a(x, rowTop, x + width, rowTop + 1, 0x30ffffff);
+                }
             }
             if (y < top || y + 9 > bottom) continue;
             if (line.text == null) GuiScreen.func_73734_a(x, y + 1, x + width, y + 2, 0x30ffffff);
@@ -436,6 +467,8 @@ final class DetailRenderer {
                         && mx >= x + line.inset && mx < x + line.inset + fr.func_78256_a(line.text))
                     card.hoveredKey = line.key;
                 if (line.column > 0) drawValues(fr, line, x, y, width);
+                if (line.fileCounts != null)
+                    fr.func_78261_a(line.fileCounts, x + width - fr.func_78256_a(line.fileCounts), y, line.trailingColor);
                 drawTrimmed(fr, line.text, x + line.inset, y, width - line.inset - (line.inset == 0 ? 0 : INSET), line.color);
             }
         }

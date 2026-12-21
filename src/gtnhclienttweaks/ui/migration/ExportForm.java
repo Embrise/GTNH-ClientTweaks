@@ -290,7 +290,7 @@ final class ExportForm {
             originTime = doneOrigin;
         }
         if (!originTime.isEmpty()) {
-            card.add(L10n.tr("gtnhclienttweaks.migration.done.originTime"), originTime, 0x7ec8e3);
+            card.add(L10n.tr("gtnhclienttweaks.migration.done.originTime"), originTime, UiChrome.ACCENT_BLUE);
         }
         if (!doneNote.isEmpty()) {
             card.add(L10n.tr("gtnhclienttweaks.migration.review.noteLabel"), doneNote, 0xe6c87a);

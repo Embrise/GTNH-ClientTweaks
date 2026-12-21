@@ -86,22 +86,26 @@ final class SelectionView implements ItemList.RowView {
         if (row.mark != null)
             drawChoiceMark(left + 7, titleY, row.mark == ItemList.Mark.ALL, row.mark == ItemList.Mark.SOME, hover && mx < x);
         int space = Math.max(0, right - x);
-        String meta = row.compact ? row.description : row.rightMeta;
-        if (!meta.isEmpty()) {
-            int limit = row.compact ? space - Math.min(fr.func_78256_a(row.name), space / 2) - 8 : space - 32;
-            String shown = ellipsis(fr, meta, Math.max(0, limit));
+        String count = row.rightMeta.isEmpty() ? "" : " (" + row.rightMeta + ")";
+        if (row.compact) {
+            int limit = space - Math.min(fr.func_78256_a(row.name), space / 2) - 8;
+            String shown = ellipsis(fr, row.description, Math.max(0, limit));
             int width = fr.func_78256_a(shown);
-            drawTrimmed(fr, shown, right - width, titleY, width, row.compact ? TEXT_MUTED : TEXT_SECONDARY);
+            drawTrimmed(fr, shown, right - width, titleY, width, TEXT_MUTED);
             space = Math.max(0, space - width - 8);
         }
-        int color = hover && mx >= x ? TEXT_HOVER : row.mark != null ? TEXT_PRIMARY : row.color;
-        drawTrimmed(fr, shortenFileName(fr, row.name, space), x, titleY, space, color);
+        int color = row.mark == ItemList.Mark.ALL ? ACCENT_GREEN
+            : row.mark == ItemList.Mark.SOME ? ACCENT_GOLD : row.color;
+        if (hover && mx >= x && color == TEXT_PRIMARY) color = TEXT_HOVER;
+        String name = shortenFileName(fr, row.name, space - fr.func_78256_a(count));
+        fr.func_78261_a(name, x, titleY, color);
+        if (!count.isEmpty()) fr.func_78261_a(count, x + fr.func_78256_a(name), titleY, row.rightMetaColor);
         if (!row.compact && !row.description.isEmpty()) {
-            int descColor = row.descColor == TEXT_SUB ? TEXT_SECONDARY : row.descColor;
-            drawTrimmed(fr, ellipsis(fr, row.description, right - x), x, y + 14, right - x, descColor);
+            int summaryX = left + 7;
+            drawTrimmed(fr, ellipsis(fr, row.description, right - summaryX), summaryX, y + 15, right - summaryX, row.descColor);
         }
         if (row.children != null || !list.useSidePanel && row.detailCard != null)
             ItemList.drawDisclosure(list.right - 12, (y + bottom) / 2,
-                row.children != null && expanded.contains(row.inspectKey), hover ? 0xffffffff : 0xffb8b8b8);
+                row.children != null && expanded.contains(row.inspectKey), hover ? 0xff000000 | ACCENT_GOLD : 0xffb8b8b8);
     }
 }

@@ -258,7 +258,8 @@ gtnhclienttweaks.migration.detail.packActiveOrder=当前启用第 %d 位
 gtnhclienttweaks.migration.select.exportTitle=第 1 步：选择导出内容
 gtnhclienttweaks.migration.select.importTitle=第 2 步：选择迁移内容
 gtnhclienttweaks.migration.select.exportHint=从 %s 导出
-gtnhclienttweaks.migration.select.importHint=从 %s 导入到 %s
+gtnhclienttweaks.migration.select.importHint=%s → %s
+gtnhclienttweaks.migration.select.controls=点方框勾选，点名称展开或查看
 
 gtnhclienttweaks.migration.warning.title=确认勾选此项
 gtnhclienttweaks.migration.warning.locLabel=位置
@@ -571,6 +572,7 @@ gtnhclienttweaks.migration.diff.omit=不导出
 gtnhclienttweaks.migration.diff.ruleDefault=默认值：%s
 gtnhclienttweaks.migration.select.worldFirst=先勾选上方存档，再选择附属数据
 gtnhclienttweaks.migration.diff.same=相同 %d 项
+gtnhclienttweaks.migration.diff.update=更新 %d 项
 gtnhclienttweaks.migration.diff.skipped=跳过 %d 项
 gtnhclienttweaks.migration.diff.scroll=滚轮查看更多
 

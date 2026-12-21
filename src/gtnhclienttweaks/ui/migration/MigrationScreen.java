@@ -280,6 +280,8 @@ public final class MigrationScreen extends SingleClickScreen {
         modRows.select(roots, exporting(), this::refresh);
         selection.bind(list, roots);
         if (!editing) {
+            String guided = hint + "  |  " + L10n.tr("gtnhclienttweaks.migration.select.controls");
+            if (field_146289_q.func_78256_a(guided) <= frame.panelRight - frame.panelLeft - 16) hint = guided;
             presetBar(frame.listY, frame.innerW);
             frame.next = L10n.tr("gtnhclienttweaks.migration.btn.next");
         }
@@ -904,7 +906,7 @@ public final class MigrationScreen extends SingleClickScreen {
             else if (showNameErr) status = exportForm.exportNameError;
 
             int statusColor = (!error.isEmpty() || showNameErr) ? UiChrome.ACCENT_RED
-                : onlyRange ? UiChrome.TEXT_MUTED : page == Page.SELECT && selected > 0 ? UiChrome.TEXT_SUB
+                : onlyRange ? UiChrome.TEXT_MUTED
                 : oldClientSources && browser.diskSearchHasResults
                 ? UiChrome.TEXT_PRIMARY : UiChrome.ACCENT_GOLD;
             List<String> footerNotes = oldClientSources && error.isEmpty() ? diskFooterLines : Collections.emptyList();

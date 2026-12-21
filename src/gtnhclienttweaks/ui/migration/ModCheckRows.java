@@ -35,7 +35,7 @@ final class ModCheckRows {
         Row row = new Row(message, tr("manual"), UiChrome.ACCENT_GOLD, null);
         row.inspectKey = "mods:notice:" + key;
         row.detailCard = new DetailRenderer.DetailCard(message, UiChrome.ACCENT_GOLD);
-        row.detailCard.accentBorder = 0xffb8862b;
+        row.detailCard.accentBorder = UiChrome.WARNING_EDGE;
         row.detailCard.addText(tr("manual"), UiChrome.TEXT_SUB);
         return row;
     }
@@ -77,7 +77,7 @@ final class ModCheckRows {
         summary.inspectKey = "mods:summary";
         if (!check.differences.isEmpty()) summary.children = children -> differences(children, unchanged);
         DetailRenderer.DetailCard summaryCard = new DetailRenderer.DetailCard(summaryTitle, summaryColor);
-        if (hasRisk()) summaryCard.accentBorder = 0xffb8862b;
+        if (hasRisk()) summaryCard.accentBorder = UiChrome.WARNING_EDGE;
         for (Map.Entry<ModCheck.State, Integer> entry : counts.entrySet()) {
             ModCheck.State st = entry.getKey();
             int c = st == ModCheck.State.SAME ? UiChrome.ACCENT_GREEN
@@ -125,7 +125,7 @@ final class ModCheckRows {
         row.inspectKey = "mods:" + d.state.name() + ":" + d.id + ":" + d.sourceFile + ":" + d.targetFile;
         row.detailCard = new DetailRenderer.DetailCard(state, color);
         if (d.state == ModCheck.State.MISSING || d.state == ModCheck.State.DISABLED) {
-            row.detailCard.accentBorder = 0xffb8862b;
+            row.detailCard.accentBorder = UiChrome.WARNING_EDGE;
         }
         row.detailCard.addText(d.label(), UiChrome.TEXT_PRIMARY);
         if (!d.name.isEmpty()) row.detailCard.add(tr("modId"), d.id, UiChrome.TEXT_SUB);

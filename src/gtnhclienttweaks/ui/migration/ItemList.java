@@ -31,6 +31,8 @@ final class ItemList {
         final int color;
         final Runnable click;
         int depth;
+        private Row parent;
+        private boolean hasNextSibling;
         int descColor = UiChrome.TEXT_SUB;
         String detail = "";
         int detailColor = UiChrome.TEXT_MUTED;
@@ -38,7 +40,7 @@ final class ItemList {
         int extraColor = UiChrome.ACCENT_GOLD;
         String packOrigin = "";
         String rightMeta = "";
-        int rightMetaColor = 0xaaaaaa;
+        int rightMetaColor = UiChrome.TEXT_SECONDARY;
         boolean framed, compact;
         private int top;
         int frameBorder = UiChrome.LIST_EDGE;
@@ -131,7 +133,16 @@ final class ItemList {
         }
         viewport = Math.max(rowH, listEnd - listY);
         contentHeight = 0;
+        Row previous = null;
         for (Row row : rows) {
+            // Walk back up the open branches once, so off-screen siblings still guide the lines.
+            while (previous != null && previous.depth > row.depth) previous = previous.parent;
+            if (previous != null && previous.depth == row.depth) {
+                previous.hasNextSibling = true;
+                row.parent = previous.parent;
+            } else row.parent = previous;
+            row.hasNextSibling = false;
+            previous = row;
             row.top = contentHeight;
             contentHeight += height(row);
         }
@@ -147,6 +158,17 @@ final class ItemList {
     int listRight() { return right; }
 
     int rowLeft(Row row) { return left + 16 * row.depth; }
+
+    private void drawBranches(Row row, int y, int bottom) {
+        int start = Math.max(listY, y - 2), middle = (y + bottom) / 2;
+        for (Row branch = row; branch.parent != null; branch = branch.parent) {
+            int x = rowLeft(branch.parent) + 7;
+            if (branch == row)
+                GuiScreen.func_73734_a(x, middle, rowLeft(row), middle + 1, UiChrome.TREE_LINE);
+            if (branch.hasNextSibling || branch == row)
+                GuiScreen.func_73734_a(x, start, x + 1, branch.hasNextSibling ? bottom : middle, UiChrome.TREE_LINE);
+        }
+    }
 
     // Render disclosure triangles independently of the active resource pack's glyph coverage.
     static void drawDisclosure(int x, int y, boolean open, int color) {
@@ -304,7 +326,7 @@ final class ItemList {
             inspectedRow = hoveredRow;
             inspectedKey = hoveredRow.inspectKey;
         }
-        if (!rows.isEmpty() && !rows.get(0).framed)
+        if (rowView == null && !rows.isEmpty() && !rows.get(0).framed)
             UiChrome.drawFrame(left, listY, right, listY + viewport, UiChrome.LIST_EDGE, UiChrome.LIST_BG);
         for (int i = 0; i < capacity && i + offset < rows.size(); i++) {
             int idx = i + offset;
@@ -314,12 +336,15 @@ final class ItemList {
             int cardBottom = rowY(idx + 1) - (row.framed ? 5 : 2);
             boolean overRow = (row == hoveredRow);
             boolean hover = overRow && row.click != null;
+            drawBranches(row, y, cardBottom);
             if (useSidePanel && row == inspectedRow) {
-                int edge = row.framed && row.frameBorder == 0xffb8862b ? 0xffe0a840 : 0xff808080;
-                UiChrome.drawFrame(startX, y, end, cardBottom, edge, 0xff000000);
+                int edge = row.frameBorder == UiChrome.WARNING_EDGE ? UiChrome.WARNING_EDGE : UiChrome.FOCUS_EDGE;
+                UiChrome.drawFrame(startX, y, end, cardBottom, edge, UiChrome.FOCUS_BG);
             } else if (row.framed) {
                 UiChrome.drawFrame(startX, y, end, cardBottom, row.frameBorder, hover ? 0xcc222222 : UiChrome.LIST_BG);
-            } else if (overRow && (rowView != null || hover)) {
+            } else if (rowView != null) {
+                GuiScreen.func_73734_a(startX, y, end, cardBottom, overRow ? 0xc0303030 : UiChrome.CARD_BG);
+            } else if (hover) {
                 GuiScreen.func_73734_a(startX, y, end, cardBottom, UiChrome.CARD_HOVER);
             }
             if (rowView != null) {

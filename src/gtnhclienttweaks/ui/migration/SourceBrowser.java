@@ -192,7 +192,7 @@ final class SourceBrowser {
                 () -> scan.accept(s.path, s.displayName));
             r.inspectKey = s.path.toString();
             r.framed = true;
-            r.frameBorder = newerMod ? 0xffb8862b : 0xff3e3e3e;
+            r.frameBorder = newerMod ? UiChrome.WARNING_EDGE : UiChrome.LIST_EDGE;
             if (newerMod) {
                 String tag = L10n.tr("gtnhclienttweaks.migration.source.newerModTag");
                 r.rightMeta = sizeText.isEmpty() ? tag : tag + " | " + sizeText;

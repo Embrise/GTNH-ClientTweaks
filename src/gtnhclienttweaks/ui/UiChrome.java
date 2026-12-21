@@ -12,6 +12,10 @@ public final class UiChrome {
     public static final int CARD_BG = 0x70000000;
     public static final int LIST_BG = 0x84000000;
     public static final int LIST_EDGE = 0xff3e3e3e;
+    public static final int FOCUS_BG = 0xe6304b5d;
+    public static final int FOCUS_EDGE = 0xff76acca;
+    public static final int WARNING_EDGE = 0xffb8862b;
+    public static final int TREE_LINE = 0xff817d78;
     public static final int CHOICE_HEIGHT = 20;
     public static final int CARD_HOVER = 0x28ffffff;
     public static final int TEXT_HOVER = 0xffffa0;
@@ -20,6 +24,7 @@ public final class UiChrome {
     public static final int TEXT_SUB = 0xcccccc;
     public static final int TEXT_MUTED = 0x999999;
     public static final int ACCENT_GREEN = 0x55ff55;
+    public static final int ACCENT_BLUE = 0x7ec8e3;
     public static final int ACCENT_GOLD = 0xffff55;
     public static final int ACCENT_RED = 0xff5555;
 
@@ -109,7 +114,7 @@ public final class UiChrome {
         String shown = shortenFileName(fr, file, width - gap - originWidth);
         int fileWidth = fr.func_78256_a(shown);
         fr.func_78261_a(shown, x, y, TEXT_PRIMARY);
-        fr.func_78261_a(separator + ellipsis(fr, origin, width - fileWidth - gap), x + fileWidth, y, 0x7ec8e3);
+        fr.func_78261_a(separator + ellipsis(fr, origin, width - fileWidth - gap), x + fileWidth, y, ACCENT_BLUE);
     }
 
     public static String shortenFileName(FontRenderer fr, String name, int maxWidth) {
@@ -197,7 +202,8 @@ public final class UiChrome {
 
     /** A recessed checkbox, including a dash for partial selections, independent of font coverage. */
     public static void drawChoiceMark(int x, int y, boolean checked, boolean partial, boolean hover) {
-        drawFrame(x, y - 1, x + 11, y + 10, hover ? 0xffffffff : 0xffa0a0a0, 0xff000000);
+        int edge = partial ? ACCENT_GOLD : checked ? ACCENT_GREEN : TEXT_SECONDARY;
+        drawFrame(x, y - 1, x + 11, y + 10, hover ? 0xffffffff : 0xff000000 | edge, 0xff000000);
         if (partial) GuiScreen.func_73734_a(x + 3, y + 4, x + 8, y + 5, 0xff000000 | ACCENT_GOLD);
         else if (checked) for (int i = 0; i < 7; i++) {
             int dy = y + 6 - Math.abs(2 - i);

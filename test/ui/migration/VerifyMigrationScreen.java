@@ -454,6 +454,7 @@ public final class VerifyMigrationScreen {
                 checkChangeTable();
                 checkCompactChoices();
                 checkMixedChoices();
+                checkPreferenceOverview();
             }
         } finally {
             I18n.setLanguage(previous);
@@ -540,6 +541,38 @@ public final class VerifyMigrationScreen {
                 if (changed[0] != i) throw new AssertionError("Wrong row after wrapping");
             }
         }
+    }
+
+    private static void checkPreferenceOverview() {
+        String path = "config/lwjgl3ify.cfg", options = "options.txt";
+        MigrationItem game = MigrationItem.simple(Category.GAME, options, "Game");
+        MigrationItem.FilePreview window = new MigrationItem.FilePreview();
+        window.same = 6;
+        window.changes.put("window.B:borderless", new SettingChange("Off", "On"));
+        MigrationItem.FilePreview unchanged = new MigrationItem.FilePreview();
+        unchanged.same = 46;
+        game.filePreviews.put(options, unchanged);
+        game.filePreviews.put(path, window);
+        game.choose(true);
+        PreferenceRows rows = new PreferenceRows(game, false, () -> {});
+        ItemList.Row root = rows.root("Game", () -> {});
+        FontRenderer font = new FontRenderer();
+        DetailRenderer.drawDetailPanel(font, root.detailCard, 0, 0, 278, 261, "Details", "");
+        if (!root.description.equals(L10n.tr("gtnhclienttweaks.migration.personal.preview", 1, 52))
+                || font.colors.get(path) != UiChrome.ACCENT_BLUE || font.colors.get(options) != UiChrome.TEXT_MUTED
+                || font.positions.get("Off")[1] != font.positions.get("On")[1]
+                || font.positions.get("On")[1] >= font.positions.get(options)[1]
+                || !font.drawn.contains("window.B:borderless") || editable(root))
+            throw new AssertionError("Expected one highlighted change above unchanged files: " + font.drawn);
+        window.changes.put("exampleA", new SettingChange("2", "4"));
+        window.changes.put("exampleB", new SettingChange("1", "5"));
+        root = rows.root("Game", () -> {});
+        if (root.detailCard.entries.stream().anyMatch(e -> e.change != null))
+            throw new AssertionError("The overview should summarize large diffs");
+        List<ItemList.Row> files = new java.util.ArrayList<>();
+        root.children.accept(files);
+        if (files.get(0).detailCard.entries.stream().filter(e -> e.toggle != null).count() != 3)
+            throw new AssertionError("All changes must remain editable in the file");
     }
 
     private static void checkChangeTable() {
@@ -1998,18 +2031,19 @@ public final class VerifyMigrationScreen {
         try {
             GuiScreen.rectangles = new java.util.ArrayList<>();
             screen.func_73863_a(list.detailLeft + 20, list.detailTop + 40, 0);
-            boolean listSurface = false, editorSurface = false;
+            boolean focus = false, outline = false, branch = false, editorSurface = false;
             for (int[] rect : GuiScreen.rectangles) {
-                if (rect[2] - rect[0] < 11) continue;
                 boolean left = !list.fullDetail && rect[0] >= list.left && rect[2] <= list.right
                     && rect[1] >= list.listY && rect[3] <= list.detailBottom;
                 boolean right = rect[0] >= list.detailLeft && rect[2] <= list.detailRight
                     && rect[1] >= list.detailTop && rect[3] <= list.detailBottom;
-                if (left && rect[2] - rect[0] == list.right - list.left && rect[1] == list.listY) listSurface = true;
+                if (left && rect[4] == UiChrome.FOCUS_BG && rect[0] == list.rowLeft(list.inspectedRow) + 1) focus = true;
+                if (left && rect[4] == UiChrome.FOCUS_EDGE) outline = true;
+                if (left && rect[4] == UiChrome.TREE_LINE && rect[2] == list.rowLeft(list.inspectedRow)) branch = true;
                 if (right && rect[2] - rect[0] == 11 && rect[3] - rect[1] == 1) editorSurface = true;
             }
-            if (!editorSurface || list.useSidePanel && !listSurface)
-                throw new AssertionError("Missing selection or editor rows");
+            if (!editorSurface || list.useSidePanel && !(focus && outline && branch))
+                throw new AssertionError("Missing tree connector, focused row or editor choices");
         } finally {
             GuiScreen.rectangles = null;
         }
@@ -2049,7 +2083,7 @@ public final class VerifyMigrationScreen {
             throw new AssertionError("Show risks and categories in tree order even when scanned in reverse");
 
         FontRenderer font = new FontRenderer();
-        int childX = -1, countEnd = -1;
+        int childX = -1;
         for (int i = index; i <= index + Category.ONLINE.size(); i++) {
             ItemList.Row row = list.rows.get(i);
             font.lines.clear();
@@ -2062,11 +2096,12 @@ public final class VerifyMigrationScreen {
             if (row == root && !font.drawn.contains(root.description))
                 throw new AssertionError("Individual review notice must fit without the detail panel");
             if (row.rightMeta.isEmpty()) continue;
-            int metaX = font.positions.get(row.rightMeta)[0];
-            int end = metaX + font.func_78256_a(row.rightMeta);
-            if (countEnd < 0) countEnd = end;
-            if (countEnd != end || end >= list.right || x + font.func_78256_a(name) >= metaX)
-                throw new AssertionError("Counts must share a column clear of the title and arrow");
+            String count = " (" + row.rightMeta + ")";
+            int metaX = font.positions.get(count)[0];
+            if (metaX != x + font.func_78256_a(name) || metaX + font.func_78256_a(count) > list.right - 22)
+                throw new AssertionError("Counts belong beside the title, clear of the disclosure arrow");
+            if (row == root && (font.colors.get(name) != UiChrome.ACCENT_GREEN || font.colors.get(count) != UiChrome.ACCENT_GOLD))
+                throw new AssertionError("Distinguish checked ordinary items from pending confirmations");
         }
         pick(screen, title, 0, false);
         if (list.rows.get(index).mark != ItemList.Mark.NONE || !"0/25".equals(list.rows.get(index).rightMeta))
@@ -2201,10 +2236,27 @@ public final class VerifyMigrationScreen {
         if (list.fullDetail || !map.selected() || rows.stream().anyMatch(r -> r.depth > 2 || r.name.equals(zoom))
                 || rows.stream().noneMatch(r -> r.depth == 2 && r.name.endsWith("minimap.config") && r.click == null))
             throw new AssertionError("Expand to files only, including unchanged files as read-only rows");
-        if (list.useSidePanel && Math.abs(list.right - list.left - (list.detailRight - list.detailLeft)) > 1)
-            throw new AssertionError("Give settings and file names equal space");
+        if (list.useSidePanel) {
+            int tree = list.right - list.left, panel = list.detailRight - list.detailLeft;
+            if (tree <= panel || panel < 276 || tree > panel * 3 / 2)
+                throw new AssertionError("The tree needs more space without crowding the editor");
+            FontRenderer font = screen.field_146289_q;
+            font.lines.clear();
+            screen.func_73863_a(0, 0, 0);
+            String rendered = String.join("", font.drawn);
+            if (!rendered.contains(full) || !rendered.contains(mini) || rendered.indexOf(full) >= rendered.indexOf(mini)
+                    || !rendered.contains("zoomLevel") || !font.drawn.contains("3")
+                    || !font.drawn.contains(map.importSummary) || editable(list.inspectedRow))
+                throw new AssertionError("Changed files and their read-only diffs must precede unchanged files: " + font.drawn);
+            if (font.colors.get("3") != UiChrome.ACCENT_GREEN)
+                throw new AssertionError("Highlight the resulting value");
+        }
         pick(screen, "fullmap.config", 2, false);
         if (map.selected()) throw new AssertionError("File checkbox must clear the item");
+        ItemList.Row folder = list.rows.stream().filter(r -> r.name.equals(title)).findFirst().get();
+        if (!folder.description.equals(L10n.tr("gtnhclienttweaks.migration.personal.preview", 0, 38))
+                || folder.detailCard.entries.stream().anyMatch(e -> e.change != null))
+            throw new AssertionError("Cleared changes must disappear from the preview and its totals");
         pick(screen, "fullmap.config", 2, true);
         int offset = list.offset;
         if (list.fullDetail != (width == 320) || !editable(list.inspectedRow) || map.selected()
