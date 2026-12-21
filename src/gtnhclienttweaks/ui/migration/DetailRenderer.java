@@ -12,6 +12,9 @@ import static gtnhclienttweaks.ui.UiChrome.*;
 final class DetailRenderer {
     private DetailRenderer() {}
 
+    private static final int INSET = 6, ARROW_WIDTH = 16;
+    private static final int GLYPH = 8, PITCH = 11, ROW_PAD = 5;
+
     static final class DetailEntry {
         final String label, value;
         final int color;
@@ -51,7 +54,7 @@ final class DetailRenderer {
         }
 
         void addChange(String name, String key, String values) {
-            DetailEntry entry = new DetailEntry("", name.isEmpty() ? key : name, 0xe8f0f5, false, 4);
+            DetailEntry entry = new DetailEntry("", name.isEmpty() ? key : name, 0xe8f0f5, false, 0);
             entry.rawKey = name.isEmpty() ? "" : key;
             entry.trailing = values;
             entry.trailingColor = 0xa7ed9d;
@@ -80,13 +83,31 @@ final class DetailRenderer {
             bodyHeight += height;
         }
 
-        private void comparisonLine(String label, int color, String before, String after, int column, int height) {
-            DetailLine row = new DetailLine(label, color, bodyHeight);
-            row.before = before;
-            row.after = after;
+        private void changeRow(FontRenderer fr, DetailEntry e, int width, int labelWidth,
+                int column, String[] pair, int index) {
+            int start = lines.size();
+            int top = bodyHeight;
+            bodyHeight += ROW_PAD;
+            int textWidth = width - 2 * INSET;
+            int nameWidth = column > 0 ? labelWidth : textWidth;
+            List<String> names = wrapText(fr, e.value, nameWidth);
+            if (names.isEmpty()) line("", e.color, PITCH);
+            for (String part : names) line(part, e.color, PITCH);
+            if (!e.rawKey.isEmpty())
+                for (String part : wrapText(fr, e.rawKey, nameWidth)) line(part, 0x92a2ae, PITCH);
+            if (column == 0)
+                for (String part : wrapText(fr, e.trailing, textWidth)) line(part, e.trailingColor, PITCH);
+            bodyHeight += ROW_PAD - (PITCH - GLYPH);
+
+            DetailLine row = lines.get(start);
+            row.rowHeight = bodyHeight - top;
+            row.fill = index % 2 == 0 ? 0x9930404b : 0x9925343f;
             row.column = column;
-            lines.add(row);
-            bodyHeight += height;
+            if (column > 0) {
+                row.before = pair[0];
+                row.after = pair[1];
+            }
+            for (int i = start; i < lines.size(); i++) lines.get(i).inset = INSET;
         }
 
         private void layout(FontRenderer fr, int width) {
@@ -101,51 +122,44 @@ final class DetailRenderer {
             String current = L10n.tr("gtnhclienttweaks.migration.diff.current");
             String after = L10n.tr("gtnhclienttweaks.migration.diff.after");
             int column = Math.max(width / 5, Math.max(fr.func_78256_a(current), fr.func_78256_a(after)) + 4);
-            int labelWidth = width - 2 * column - 24;
-            boolean table = labelWidth >= fr.func_78256_a(setting);
+            int labelWidth = width - 2 * column - ARROW_WIDTH - 2 * INSET - 4;
+            boolean table = labelWidth >= Math.max(24, fr.func_78256_a(setting));
             int changeIndex = 0;
+            boolean inColumns = false;
             for (DetailEntry e : entries) {
                 if (e.dividerBefore) line(null, 0, 6);
                 else bodyHeight += e.gapBefore;
                 if (!e.label.isEmpty()) line(e.label, 0x999999, 10);
-                boolean change = e.rawKey != null;
-                if (!change) changeIndex = 0;
-                if (change && table && changeIndex == 0) {
-                    comparisonLine(setting, 0xb2c7d5, current, after, column, 16);
+                if (e.rawKey != null) {
+                    String[] pair = e.trailing.split(" → ", -1);
+                    boolean columns = table && pair.length == 2 && fr.func_78256_a(e.value) <= labelWidth
+                        && fr.func_78256_a(pair[0]) <= column && fr.func_78256_a(pair[1]) <= column;
+                    if (changeIndex == 0) bodyHeight += 3;
+                    if (columns && !inColumns) {
+                        DetailLine header = new DetailLine(setting, 0xb2c7d5, bodyHeight + 4);
+                        header.inset = INSET;
+                        header.column = column;
+                        header.before = current;
+                        header.after = after;
+                        lines.add(header);
+                        bodyHeight += 16;
+                    }
+                    changeRow(fr, e, width, labelWidth, columns ? column : 0, pair, changeIndex++);
+                    inColumns = columns;
+                    continue;
                 }
-                int start = lines.size();
-                int textWidth = change ? Math.max(1, width - 12) : width;
-                String[] pair = change ? e.trailing.split(" → ", -1) : null;
-                boolean columns = change && table && pair.length == 2
-                    && fr.func_78256_a(e.value) <= labelWidth
-                    && fr.func_78256_a(pair[0]) <= column && fr.func_78256_a(pair[1]) <= column;
-                List<String> wrapped = e.isPath ? wrapPath(fr, e.value, textWidth) : wrapText(fr, e.value, textWidth);
-                for (String text : wrapped) {
-                    if (columns) comparisonLine(text, e.color, pair[0], pair[1], column, 11);
-                    else line(text, e.color, 11);
-                }
-                if (!columns && e.trailing != null && !e.trailing.isEmpty()) {
+                changeIndex = 0;
+                inColumns = false;
+                List<String> wrapped = e.isPath ? wrapPath(fr, e.value, width) : wrapText(fr, e.value, width);
+                for (String text : wrapped) line(text, e.color, 11);
+                if (e.trailing != null && !e.trailing.isEmpty()) {
                     DetailLine last = lines.get(lines.size() - 1);
-                    if (!(change && table) && fr.func_78256_a(last.text) + 10 + fr.func_78256_a(e.trailing) <= textWidth) {
+                    if (fr.func_78256_a(last.text) + 10 + fr.func_78256_a(e.trailing) <= width) {
                         last.trailing = e.trailing;
                         last.trailingColor = e.trailingColor;
                     } else {
-                        for (String text : wrapText(fr, e.trailing, textWidth)) line(text, e.trailingColor, 11);
+                        for (String text : wrapText(fr, e.trailing, width)) line(text, e.trailingColor, 11);
                     }
-                }
-                if (change) {
-                    if (!e.rawKey.isEmpty())
-                        for (String text : wrapText(fr, e.rawKey, columns ? labelWidth : textWidth))
-                            line(text, 0x97a8b5, 11);
-                    if (columns) lines.get(start).rowHeight = bodyHeight - lines.get(start).y;
-                    int fill = changeIndex++ % 2 == 0 ? 0x85304250 : 0x85233340;
-                    for (int i = start; i < lines.size(); i++) {
-                        DetailLine row = lines.get(i);
-                        row.fill = fill;
-                        row.first = i == start;
-                        row.last = i == lines.size() - 1;
-                    }
-                    bodyHeight += 3;
                 }
             }
         }
@@ -190,8 +204,7 @@ final class DetailRenderer {
         final int color, y;
         String trailing;
         int trailingColor;
-        int fill, column, rowHeight;
-        boolean first, last;
+        int inset, fill, column, rowHeight;
         String before, after;
         DetailLine(String text, int color, int y) {
             this.text = text;
@@ -268,46 +281,23 @@ final class DetailRenderer {
         card.scrollY = Math.min(card.scrollY, card.maxScroll);
         for (DetailLine line : card.lines) {
             int y = top + line.y - card.scrollY;
-            if (y < top) continue;
-            if (y + 9 > bottom) break;
+            if (y - ROW_PAD >= bottom) break;
+            if (line.rowHeight > 0 && y - ROW_PAD + line.rowHeight > top)
+                drawChange(fr, line, x, y - ROW_PAD, width, top, bottom);
+            if (y < top || y + 9 > bottom) continue;
             if (line.text == null) GuiScreen.func_73734_a(x, y + 1, x + width, y + 2, 0x30ffffff);
             else {
-                int inset = line.fill != 0 || line.column > 0 ? 6 : 0;
-                if (line.fill != 0) {
-                    int y1 = Math.max(top, y - (line.first ? 3 : 0));
-                    int y2 = Math.min(bottom, y + (line.last ? 12 : 11));
-                    GuiScreen.func_73734_a(x, y1, x + width, y2, line.fill);
-                    GuiScreen.func_73734_a(x, y1, x + 2, y2, 0xff76b9df);
+                if (line.column > 0 && line.rowHeight == 0) {
+                    int middle = arrowX(x, width, line.column);
+                    int offset = (line.column + ARROW_WIDTH) / 2;
+                    fr.func_78261_a(line.before, middle - offset - fr.func_78256_a(line.before) / 2, y, line.color);
+                    fr.func_78261_a(line.after, middle + offset - fr.func_78256_a(line.after) / 2, y, 0xa2cfa2);
+                    if (y + 12 <= bottom) GuiScreen.func_73734_a(x, y + 11, x + width, y + 12, 0x609dbaca);
                 }
-                if (line.column > 0 && line.fill == 0) {
-                    int middle = x + width - 12 - line.column;
-                    int offset = (line.column + 12) / 2;
-                    fr.func_78261_a(line.before, middle - offset - fr.func_78256_a(line.before) / 2, y,
-                        line.color);
-                    fr.func_78261_a(line.after, middle + offset - fr.func_78256_a(line.after) / 2, y,
-                        line.color);
-                }
-                drawTrimmed(fr, line.text, x + inset, y, width - inset * 2, line.color);
+                drawTrimmed(fr, line.text, x + line.inset, y, width - line.inset * 2, line.color);
                 if (line.trailing != null)
-                    fr.func_78261_a(line.trailing, x + width - inset - fr.func_78256_a(line.trailing), y, line.trailingColor);
+                    fr.func_78261_a(line.trailing, x + width - fr.func_78256_a(line.trailing), y, line.trailingColor);
             }
-        }
-        // Paint after all row backgrounds so continuation lines cannot cover the values.
-        for (DetailLine row : card.lines) {
-            if (row.rowHeight == 0) continue;
-            int y = top + row.y - card.scrollY;
-            if (y >= bottom) break;
-            if (y + row.rowHeight <= top) continue;
-            int widest = Math.max(fr.func_78256_a(row.before), fr.func_78256_a(row.after));
-            float scale = Math.min(4f / 3f, row.column / (float) Math.max(1, widest));
-            // Each 11px line ends with 2px of spacing below the 9px glyphs.
-            float centerY = y + (row.rowHeight - 2) / 2f;
-            if (centerY - 4.5f * scale < top || centerY + 4.5f * scale > bottom) continue;
-            int middle = x + width - 12 - row.column;
-            int offset = (row.column + 12) / 2;
-            centeredValue(fr, row.before, middle - offset, centerY, scale, 0xd4dbe0);
-            centeredValue(fr, "→", middle, centerY, scale, 0x94b2c5);
-            centeredValue(fr, row.after, middle + offset, centerY, scale, 0xa7ed9d);
         }
         if (card.maxScroll > 0) {
             card.trackTop = top;
@@ -319,10 +309,33 @@ final class DetailRenderer {
         }
     }
 
+    private static int arrowX(int x, int width, int column) {
+        return x + width - INSET - column - ARROW_WIDTH / 2;
+    }
+
+    private static void drawChange(FontRenderer fr, DetailLine row, int x, int y, int width, int top, int bottom) {
+        // Keep the entire row together, including the part behind a wrapped key when scrolled.
+        GuiScreen.func_73734_a(x, Math.max(top, y), x + width, Math.min(bottom, y + row.rowHeight), row.fill);
+        if (row.column == 0) return;
+        int widest = Math.max(fr.func_78256_a(row.before), fr.func_78256_a(row.after));
+        float scale = Math.min(1.25f, row.column / (float) Math.max(1, widest));
+        float center = y + row.rowHeight / 2f;
+        if (center - GLYPH * scale / 2 < top || center + (GLYPH / 2 + 1) * scale > bottom) return;
+        int middle = arrowX(x, width, row.column);
+        int offset = (row.column + ARROW_WIDTH) / 2;
+        centeredValue(fr, row.before, middle - offset, center, scale, 0xd4dbe0);
+        centeredValue(fr, row.after, middle + offset, center, scale, 0xa7ed9d);
+        // Pixel arrow stays on the same axis even when a font pack changes the arrow glyph.
+        int cy = (int) center;
+        GuiScreen.func_73734_a(middle - 4, cy, middle + 4, cy + 1, 0xff91adbc);
+        for (int i = 0; i < 4; i++)
+            GuiScreen.func_73734_a(middle + 1 + i, cy - 3 + i, middle + 2 + i, cy + 4 - i, 0xff91adbc);
+    }
+
     private static void centeredValue(FontRenderer fr, String text, int x, float y, float scale, int color) {
         GL11.glPushMatrix();
         try {
-            GL11.glTranslatef(x - fr.func_78256_a(text) * scale / 2, y - 4.5f * scale, 0);
+            GL11.glTranslatef(x - fr.func_78256_a(text) * scale / 2, y - GLYPH * scale / 2, 0);
             GL11.glScalef(scale, scale, 1);
             fr.func_78261_a(text, 0, 0, color);
         } finally {

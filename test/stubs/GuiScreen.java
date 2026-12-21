@@ -28,7 +28,10 @@ public class GuiScreen extends Gui {
     public void func_73863_a(int x, int y, float dt) {
         for (GuiButton b : field_146292_n) b.func_146112_a(field_146297_k, x, y);
     }
-    public static void func_73734_a(int x, int y, int right, int bottom, int color) {}
+    public static java.util.List<int[]> rectangles;
+    public static void func_73734_a(int x, int y, int right, int bottom, int color) {
+        if (rectangles != null) rectangles.add(new int[]{x, y, right, bottom, color});
+    }
     public void func_146269_k() {
         if (org.lwjgl.input.Mouse.event != 0) func_146274_d();
     }

@@ -10,7 +10,9 @@ import gtnhclienttweaks.ui.UiChrome;
 import java.lang.reflect.Field;
 import java.nio.file.Paths;
 import java.util.List;
+import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiButton;
+import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.gui.GuiTextField;
 import net.minecraft.client.resources.I18n;
 import org.lwjgl.input.Mouse;
@@ -395,7 +397,9 @@ public final class VerifyMigrationScreen {
         DetailContent.addPreferenceFiles(card, game, false);
         DetailRenderer.drawDetailPanel(screen.field_146289_q, card, 0, 0, 260, 140, "Details", "");
         String first = String.join("", screen.field_146289_q.drawn);
-        if (!first.contains("Settings") || !first.contains("Selected") || !first.contains("lwjgl3ify.cfg") || !first.contains("→") || first.contains("HRTF")
+        if (!first.contains("Settings") || !first.contains("Selected") || !first.contains("lwjgl3ify.cfg")
+                || (!first.contains("→") && !first.contains(L10n.tr("gtnhclienttweaks.migration.diff.current")))
+                || first.contains("HRTF")
                 || card.maxScroll <= 0 || !card.scroll(-120))
             throw new AssertionError("Changed files first, before/after and independent scrolling: " + first);
         card.drag(140);
@@ -441,21 +445,60 @@ public final class VerifyMigrationScreen {
         if (compact.maxScroll != 0 || !screen.field_146289_q.drawn.contains("config/mod5.cfg")
                 || !screen.field_146289_q.drawn.contains("43 KB"))
             throw new AssertionError("Six-file summary should fit without scrolling");
-        DetailRenderer.DetailCard map = new DetailRenderer.DetailCard("Map", 0xffffff);
-        map.addChange("显示网格", "showGrid", "关闭 → 开启");
-        map.addChange("地图缩放等级", "zoomLevel", "3 → 0");
-        screen.field_146289_q.lines.clear();
-        DetailRenderer.drawDetailPanel(screen.field_146289_q, map, 0, 0, 360, 180, "Details", "");
-        if (!screen.field_146289_q.drawn.containsAll(java.util.Arrays.asList("显示网格", "showGrid",
-                "地图缩放等级", "zoomLevel", "关闭", "开启", "3", "0", "→")))
-            throw new AssertionError("Missing comparison columns");
-        int keyY = screen.field_146289_q.lines.entrySet().stream()
-            .filter(e -> "zoomLevel".equals(e.getValue())).findFirst().get().getKey();
-        if (GL11.depth != 0 || GL11.valueScale <= 1
-                || Math.abs(GL11.valueY + 4.5f * GL11.valueScale - (keyY - 1)) > 0.01f)
-            throw new AssertionError("Values must center across both lines");
+        try {
+            for (String lang : new String[]{"zh_CN", "en_US"}) {
+                I18n.setLanguage(lang);
+                checkChangeTable();
+            }
+        } finally {
+            I18n.setLanguage(previous);
+        }
         DetailRenderer.drawDetailTooltip(screen.field_146289_q, card, 300, 220, 320, 240);
         if (card.maxScroll == 0 || !card.scroll(120)) throw new AssertionError("Narrow detail overflow");
+    }
+
+    private static void checkChangeTable() {
+        FontRenderer fr = new FontRenderer();
+        DetailRenderer.DetailCard map = new DetailRenderer.DetailCard("Map", 0xffffff);
+        String grid = PreferenceNames.resolve("showGrid");
+        String zoom = PreferenceNames.resolve("zoomLevel");
+        String header = L10n.tr("gtnhclienttweaks.migration.diff.setting");
+        map.addChange(grid, "showGrid", "关闭 → 开启");
+        map.addChange(zoom, "zoomLevel", "3 → 0");
+        try {
+            GuiScreen.rectangles = new java.util.ArrayList<>();
+            GL11.valueY = -1;
+            DetailRenderer.drawDetailPanel(fr, map, 0, 0, 360, 180, "Details", "");
+            if (!fr.drawn.containsAll(java.util.Arrays.asList(header, grid, "showGrid", zoom, "zoomLevel",
+                    "关闭", "开启", "3", "0")) || java.util.Collections.frequency(fr.drawn, header) != 1)
+                throw new AssertionError("Missing or repeated comparison columns: " + fr.drawn);
+            int keyY = fr.lines.entrySet().stream()
+                .filter(e -> "zoomLevel".equals(e.getValue())).findFirst().get().getKey();
+            int[] row = GuiScreen.rectangles.stream().filter(r -> r[2] - r[0] == 340
+                && r[1] < keyY && r[3] > keyY && r[3] - r[1] < 40).findFirst().get();
+            float center = (row[1] + row[3]) / 2f;
+            if (GL11.depth != 0 || GL11.valueScale <= 1
+                    || Math.abs(GL11.valueY + 4 * GL11.valueScale - center) > 0.01f
+                    || !zoom.equals(fr.lines.get(row[1] + 5)) || keyY + 8 != row[3] - 5
+                    || GuiScreen.rectangles.stream().noneMatch(r -> r[2] - r[0] == 8
+                        && r[3] - r[1] == 1 && (r[1] + r[3]) / 2f == center))
+                throw new AssertionError("Text, arrow and values must center on the same row");
+            fr.lines.clear();
+            GuiScreen.rectangles.clear();
+            // A 20px viewport clips the label by 1px but fits the key and its shadow.
+            map.scrollY = row[1] - 24 + 6;
+            DetailRenderer.drawDetailPanel(fr, map, 0, 0, 360, 51, "Details", "");
+            if (!fr.drawn.contains("zoomLevel") || fr.drawn.contains(zoom)
+                    || GuiScreen.rectangles.stream().noneMatch(r -> r[4] == row[4] && r[1] == 24 && r[3] == 44))
+                throw new AssertionError("Clipped row must retain its background");
+        } finally {
+            GuiScreen.rectangles = null;
+        }
+        fr.lines.clear();
+        DetailRenderer.drawDetailPanel(fr, map, 0, 0, 130, 180, "Details", "");
+        if (fr.drawn.contains(header) || !fr.drawn.containsAll(java.util.Arrays.asList("showGrid", "关闭 → 开启",
+                "zoomLevel", "3 → 0")) || map.maxScroll != 0)
+            throw new AssertionError("Narrow comparison should stack without orphaned headings");
     }
 
     private static Field field(String name) throws Exception {

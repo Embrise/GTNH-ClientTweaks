@@ -319,7 +319,7 @@ final class ItemList {
                 int title = Math.max(0, space - reason - 10);
                 UiChrome.drawTrimmed(fr, UiChrome.ellipsis(fr, row.name, title), startX + 8, textY, title, row.color);
                 UiChrome.drawTrimmed(fr, UiChrome.ellipsis(fr, row.description, reason),
-                    end - 8 - reason, textY, reason, row.descColor);
+                    end - 8 - reason, textY, reason, isActive ? row.descColor : 0x747474);
                 continue;
             }
             int aw = actionWidth(fr, row);
