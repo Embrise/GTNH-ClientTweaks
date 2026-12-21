@@ -332,7 +332,9 @@ final class DetailContent {
     }
 
     static String onlinePolicy(Category cat, boolean exporting) {
-        if (cat == Category.TC_NODES) return L10n.tr("gtnhclienttweaks.migration.detail.exportAction");
+        if (cat == Category.TC_NODES) return L10n.tr(exporting
+            ? "gtnhclienttweaks.migration.detail.exportAction"
+            : "gtnhclienttweaks.migration.policy.default");
         if (cat == Category.SERVERS_DAT) return L10n.tr(exporting
             ? "gtnhclienttweaks.migration.policy.serversExport"
             : "gtnhclienttweaks.migration.policy.serversImport");

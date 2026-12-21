@@ -401,21 +401,25 @@ public final class MigrationScreen extends SingleClickScreen {
         boolean any = items.stream().anyMatch(i -> i.risk() == null);
         boolean[] enabled = {items.stream().anyMatch(MigrationItem::recommended), settings, worlds,
             any, count(items) > 0 || modRows.include};
-        // Leave a wider gap between task presets and bulk selection.
-        int gap = 3, split = 7;
-        int available = width - 4 * gap - split;
+        int gap = 4;
+        int available = width - (keys.length - 1) * gap;
         int[] widths = new int[keys.length];
+        int spare = available, widest = 0;
         for (int i = 0; i < keys.length; i++) {
             keys[i] = L10n.tr("gtnhclienttweaks.migration.preset." + keys[i]);
             widths[i] = field_146289_q.func_78256_a(keys[i]) + 6;
-            available -= widths[i];
+            widest = Math.max(widest, widths[i]);
+            spare -= widths[i];
         }
+        // Prefer equal widths. Reserve more space for longer translations when necessary.
         int x = frame.left;
         for (int i = 0; i < keys.length; i++) {
-            int w = widths[i] + available * (i + 1) / keys.length - available * i / keys.length;
-            String label = keys[i];
-            button(ids[i], x, y, w, label, !activity.busy() && enabled[i]);
-            x += w + gap + (i == 2 ? split : 0);
+            int w = available * (i + 1) / keys.length - available * i / keys.length;
+            if (widest > available / keys.length) {
+                w = widths[i] + spare * (i + 1) / keys.length - spare * i / keys.length;
+            }
+            button(ids[i], x, y, w, keys[i], !activity.busy() && enabled[i]);
+            x += w + gap;
         }
     }
 

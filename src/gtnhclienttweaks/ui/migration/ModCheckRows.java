@@ -59,8 +59,7 @@ final class ModCheckRows {
         for (ModCheck.Difference d : check.differences) counts.merge(d.state, 1, Integer::sum);
         int unchanged = counts.getOrDefault(ModCheck.State.SAME, 0);
         int changed = check.differences.size() - unchanged;
-        String summaryTitle = changed > 0 ? tr("summary", changed, counts.getOrDefault(ModCheck.State.MISSING, 0))
-            : tr(check.incomplete ? "partial" : "clear");
+        String summaryTitle = summary(changed, counts.getOrDefault(ModCheck.State.MISSING, 0), check.incomplete);
         int summaryColor = hasRisk()
             ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY;
         Runnable toggle = check.differences.isEmpty() ? null : () -> { open = !open; refresh.run(); };
@@ -93,6 +92,13 @@ final class ModCheckRows {
             if (showOthers) for (ModCheck.Difference d : check.differences)
                 if (d.state == ModCheck.State.SAME) difference(rows, d);
         }
+    }
+
+    static String summary(int changed, int missing, boolean incomplete) {
+        if (changed == 0) return tr(incomplete ? "partial" : "clear");
+        if (missing == changed) return tr("onlyMissing", missing);
+        if (missing == 0) return tr("changes", changed);
+        return tr("summary", changed, missing);
     }
 
     private static void difference(List<Row> rows, ModCheck.Difference d) {

@@ -175,7 +175,7 @@ public final class VerifyMigrationScreen {
                 }
             }
 
-            // 4. Complete 7-group SELECT ordering check across both languages
+            // 4. Complete SELECT ordering check across both languages
             checkFullSelectOrdering();
         } finally {
             try (java.util.stream.Stream<java.nio.file.Path> walk = java.nio.file.Files.walk(driftRoot)) {
@@ -212,9 +212,7 @@ public final class VerifyMigrationScreen {
         all.add(MigrationItem.customCfg("config/GregTech/Pollution.cfg", "GregTech/Pollution.cfg", "1 modified"));
         all.add(MigrationItem.simple(MigrationItem.Category.SHOTS, "screenshots/a.png", "shot"));
         MigrationItem risky = MigrationItem.simple(MigrationItem.Category.TC_NODES, "nodes", "risk");
-        java.lang.reflect.Method assess = MigrationItem.class.getDeclaredMethod("assess", String.class);
-        assess.setAccessible(true);
-        assess.invoke(risky, "Risk warning");
+        risky.assess("Risk warning");
         all.add(risky);
 
         String previousLang = I18n.getLanguage();
@@ -255,13 +253,25 @@ public final class VerifyMigrationScreen {
                 List<ItemList.Row> r = screen.list.rows;
                 String[] expected = {
                     L10n.tr("gtnhclienttweaks.migration.group.personal"),
+                    L10n.tr("gtnhclienttweaks.migration.group.modPrefs"),
                     L10n.tr("gtnhclienttweaks.migration.group.multiplayer"),
                     L10n.tr("gtnhclienttweaks.migration.group.singleplayer"),
                     L10n.tr("gtnhclienttweaks.migration.group.customCfg"),
                     L10n.tr("gtnhclienttweaks.migration.group.extras"),
-                    L10n.tr("gtnhclienttweaks.migration.group.warnings"),
                     L10n.tr("gtnhclienttweaks.mods.unavailable")
                 };
+                if (r.size() != expected.length) throw new AssertionError("No separate manual group");
+                if (!r.get(1).compact || screen.list.rowY(2) - screen.list.rowY(1) != 17
+                        || screen.list.rowY(1) - screen.list.rowY(0) != 28)
+                    throw new AssertionError("Inactive rows should use one line");
+                int x = screen.list.left + 8;
+                int y = screen.list.listY + 28;
+                screen.func_73863_a(x, y + 14, 0);
+                if (screen.list.inspectedRow != r.get(1) || screen.list.handleRowClick(screen.field_146289_q, x, y + 15, 0))
+                    throw new AssertionError("Hit testing must stop at the bottom of the compact row");
+                screen.func_73863_a(x, y + 17, 0);
+                if (screen.list.inspectedRow != r.get(2))
+                    throw new AssertionError("First pixel after the gap belongs to the next group");
                 int prev = -1;
                 for (String needle : expected) {
                     int found = -1;
@@ -456,7 +466,7 @@ public final class VerifyMigrationScreen {
 
     private static void click(MigrationScreen screen, int index, boolean action) throws Exception {
         int x = action ? screen.frame.right - 30 : screen.frame.left + 5;
-        screen.func_73864_a(x, screen.list.listY + index * screen.list.rowH + 8, 0);
+        screen.func_73864_a(x, screen.list.rowY(screen.list.offset + index) + 8, 0);
     }
 
     private static void pick(MigrationScreen screen, String label, int depth, boolean expand) throws Exception {
@@ -475,7 +485,7 @@ public final class VerifyMigrationScreen {
                 Mouse.event = Mouse.accumulated = 0;
             }
             int x = expand ? screen.frame.right - 30 : screen.frame.left + 16 * depth + 8;
-            int y = screen.list.listY + (i - screen.list.offset) * 28 + 8;
+            int y = screen.list.rowY(i) + 8;
             screen.func_73863_a(x, y, 0);
             screen.func_73864_a(x, y, 0);
             return;
@@ -590,6 +600,11 @@ public final class VerifyMigrationScreen {
             }
             for (String lang : new String[]{"en_US", "zh_CN"}) {
                 I18n.setLanguage(lang);
+                if (!ModCheckRows.summary(1, 1, false).equals(L10n.tr("gtnhclienttweaks.mods.onlyMissing", 1))
+                        || !ModCheckRows.summary(3, 1, false).equals(L10n.tr("gtnhclienttweaks.mods.summary", 3, 1))
+                        || !ModCheckRows.summary(2, 0, false).equals(L10n.tr("gtnhclienttweaks.mods.changes", 2))
+                        || !ModCheckRows.summary(0, 0, true).equals(L10n.tr("gtnhclienttweaks.mods.partial")))
+                    throw new AssertionError("Separate missing-only, mixed, non-missing and incomplete summaries");
                 checkInLanguage(items, mods);
             }
         } finally {
@@ -636,13 +651,9 @@ public final class VerifyMigrationScreen {
                 }
                 screen.field_146289_q.lines.clear();
                 screen.func_73863_a(0, 0, 0);
-                String branchHintPrefix = L10n.tr("gtnhclienttweaks.migration.detail.branchHint");
-                branchHintPrefix = branchHintPrefix.substring(0, Math.min(12, branchHintPrefix.length()));
-                String riskHintPrefix = L10n.tr("gtnhclienttweaks.migration.detail.riskBranchHint");
-                riskHintPrefix = riskHintPrefix.substring(0, Math.min(12, riskHintPrefix.length()));
+                String mixedHint = L10n.tr("gtnhclienttweaks.migration.detail.mixedBranchHint");
+                String hintPrefix = mixedHint.substring(0, Math.min(12, mixedHint.length()));
                 List<ItemList.Row> selRows = screen.list.rows;
-                int listYVal = screen.list.listY;
-                int rowHVal = screen.list.rowH;
                 int capVal = screen.list.capacity;
                 int leftVal = screen.frame.left;
                 boolean checkedMp = false, checkedRisk = false;
@@ -650,32 +661,27 @@ public final class VerifyMigrationScreen {
                     String rowTitle = selRows.get(r).name;
                     if (rowTitle.contains(L10n.tr("gtnhclienttweaks.migration.group.multiplayer"))) {
                         screen.field_146289_q.lines.clear();
-                        screen.func_73863_a(leftVal + 12, listYVal + r * rowHVal + 8, 0);
+                        screen.func_73863_a(leftVal + 12, screen.list.rowY(r) + 8, 0);
                         String mpDrawn = String.join("\n", screen.field_146289_q.drawn);
                         if (!mpDrawn.contains(L10n.tr("gtnhclienttweaks.migration.detail.label.items"))
                                 || !mpDrawn.contains(L10n.tr("gtnhclienttweaks.migration.cat.serversDat"))
                                 || !mpDrawn.contains(L10n.tr("gtnhclienttweaks.migration.cat.jmMp"))
-                                || !mpDrawn.contains(branchHintPrefix)) {
-                            throw new AssertionError("Wide SELECT multiplayer branch must show category summary and branchHint: " + mpDrawn);
+                                || !mpDrawn.contains(hintPrefix)) {
+                            throw new AssertionError("Wide SELECT multiplayer branch must show category summary and mixed selection hint: " + mpDrawn);
                         }
                         if (mpDrawn.contains("[✓] First") || mpDrawn.contains("[✓] Server")) {
                             throw new AssertionError("Wide SELECT branch detail must not dump raw leaf items: " + mpDrawn);
                         }
                         checkedMp = true;
-                    } else if (rowTitle.contains(L10n.tr("gtnhclienttweaks.migration.group.warnings"))) {
-                        screen.field_146289_q.lines.clear();
-                        screen.func_73863_a(leftVal + 12, listYVal + r * rowHVal + 8, 0);
-                        String riskBranchDrawn = String.join("\n", screen.field_146289_q.drawn);
-                        if (!riskBranchDrawn.contains(riskHintPrefix)
-                                || riskBranchDrawn.contains(branchHintPrefix)) {
-                            throw new AssertionError("Risk group detail must show riskBranchHint instead of checkbox hint: " + riskBranchDrawn);
-                        }
+                    } else if (rowTitle.contains(L10n.tr("gtnhclienttweaks.migration.group.modPrefs"))) {
+                        ItemList.Row group = selRows.get(r);
+                        if (!group.description.equals(L10n.tr("gtnhclienttweaks.migration.group.pending", 1))
+                                || group.descColor != UiChrome.ACCENT_GOLD || group.compact || group.name.startsWith("["))
+                            throw new AssertionError("Bookmarks needing confirmation must stay in an expandable group");
                         checkedRisk = true;
                     }
                 }
-                if (!checkedMp || !checkedRisk) {
-                    throw new AssertionError("Expected multiplayer and warnings branches on SELECT");
-                }
+                if (!checkedMp || !checkedRisk) throw new AssertionError("Expected inline review indications");
             }
             press(screen, 20);
             screen.func_73863_a(0, 0, 0);
@@ -687,6 +693,10 @@ public final class VerifyMigrationScreen {
                     || items.stream().anyMatch(i -> i.risk() != null && i.selected())) {
                 throw new AssertionError("Select All must select all non-risk items without skipping risk confirmation");
             }
+            if (!DetailContent.onlinePolicy(MigrationItem.Category.TC_NODES, false)
+                    .equals(L10n.tr("gtnhclienttweaks.migration.policy.default")))
+                throw new AssertionError("Importing nodes must not show export guidance");
+            checkBookmarksInPlace(screen, items);
             press(screen, 20);
             for (Object task : field("task").getType().getEnumConstants())
                 if ("INSTANCE".equals(task.toString())) field("task").set(screen, task);
@@ -803,11 +813,11 @@ public final class VerifyMigrationScreen {
             }
             int x = rightEdge + 7;
             int y = screen.list.listY;
-            int h = screen.list.capacity * 28;
+            int h = screen.frame.listEnd - y;
             screen.func_73864_a(x, y + 4, 0);
             screen.func_146273_a(x, y + h - 4, 0, 50);
             screen.func_146286_b(x, y + h - 4, 0);
-            if (screen.list.offset + h / 28 != screen.list.rows.size())
+            if (screen.list.offset + screen.list.capacity != screen.list.rows.size())
                 throw new AssertionError("Drag to bottom");
             pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.serversDat"), 1, false);
             for (MigrationItem item : items) {
@@ -845,15 +855,34 @@ public final class VerifyMigrationScreen {
                 throw new AssertionError("Depth-2 child under last depth-1 group must not draw outer level-0 line");
             }
             pick(screen, "screenshots/one.png", 2, false);
-            pick(screen, L10n.tr("gtnhclienttweaks.migration.group.warnings"), 0, true);
-            pick(screen, "World_a", 1, false);
+            pick(screen, L10n.tr("gtnhclienttweaks.migration.group.multiplayer"), 0, true);
+            pick(screen, MigrationItem.Category.VP_CLIENT.tag(), 1, true);
+            pick(screen, "World_a", 2, false);
             press(screen, 0);
             if (!"SELECT".equals(field("page").get(screen).toString())) throw new AssertionError("Cancel skipped selection");
             if (items.stream().anyMatch(i -> i.risk() != null && i.selected())) throw new AssertionError("Cancel");
-            pick(screen, "World_a", 1, false);
+            pick(screen, "World_a", 2, false);
             press(screen, 3);
             if (!"SELECT".equals(field("page").get(screen).toString())) throw new AssertionError("Confirm skipped selection");
-            if (items.stream().noneMatch(i -> i.risk() != null && i.selected())) throw new AssertionError("Confirm");
+            MigrationItem vp = items.stream().filter(i -> i.category == MigrationItem.Category.VP_CLIENT).findFirst().get();
+            if (!vp.selected() || !vp.approved(vp.risk())) throw new AssertionError("Confirm");
+            press(screen, 3);
+            String vpCount = L10n.tr("gtnhclienttweaks.migration.review.groupCount", vp.category.tag(), 1, 1);
+            String vpRisk = L10n.tr("gtnhclienttweaks.migration.review.riskItem", DetailContent.name(vp));
+            List<ItemList.Row> review = screen.list.rows;
+            int groupIndex = -1;
+            for (int i = 0; i < review.size(); i++) if (review.get(i).name.equals(vpCount)) groupIndex = i;
+            if (groupIndex < 0 || !review.get(groupIndex + 1).name.equals(vpRisk)
+                    || review.stream().filter(row -> row.name.equals(vpRisk)).count() != 1)
+                throw new AssertionError("Count confirmed records once and show them below their original category");
+            press(screen, 0);
+            for (int step = 0; step < 2; step++) {
+                pick(screen, L10n.tr("gtnhclienttweaks.migration.group.multiplayer"), 0, false);
+                if (!vp.selected() || !vp.approved(vp.risk())
+                        || items.stream().anyMatch(i -> i.risk() != null && i != vp && i.selected()))
+                    throw new AssertionError("Mixed group must leave all manual decisions untouched");
+                if (address.selected() != (step == 0)) throw new AssertionError("Toggle ordinary items in mixed group");
+            }
             press(screen, 20);
             if (items.stream().anyMatch(i -> i.risk() != null && i.selected())) throw new AssertionError("Reset");
             press(screen, 3);
@@ -971,6 +1000,29 @@ public final class VerifyMigrationScreen {
         }
     }
 
+    private static void checkBookmarksInPlace(MigrationScreen screen, List<MigrationItem> items) throws Exception {
+        String group = L10n.tr("gtnhclienttweaks.migration.group.modPrefs");
+        String label = L10n.tr("gtnhclienttweaks.migration.nei.bookmarks");
+        MigrationItem bookmark = items.stream().filter(it -> it.category == MigrationItem.Category.NEI_GLOBAL)
+            .findFirst().get();
+        pick(screen, group, 0, false);
+        ItemList.Row row = screen.list.rows.stream().filter(r -> r.inspectKey.startsWith("leaf:NEI_GLOBAL:"))
+            .findFirst().get();
+        if (row.depth != 1 || !row.description.contains(bookmark.risk())
+                || !row.description.startsWith(L10n.tr("gtnhclienttweaks.migration.detail.pending"))
+                || row.descColor != UiChrome.ACCENT_GOLD || bookmark.selected())
+            throw new AssertionError("Risk and confirmation must be visible under Mod Settings & Bookmarks");
+        pick(screen, label, 1, false);
+        if (!"WARNING".equals(field("page").get(screen).toString())) throw new AssertionError("Bookmark warning");
+        press(screen, 3);
+        if (!bookmark.selected() || screen.list.rows.stream().noneMatch(r -> r.name.contains(group)
+                && r.description.equals(L10n.tr("gtnhclienttweaks.migration.group.confirmed", 1))))
+            throw new AssertionError("Confirmed bookmark count");
+        pick(screen, label, 1, false);
+        if (bookmark.selected()) throw new AssertionError("Revoke bookmark choice");
+        pick(screen, group, 0, true);
+    }
+
     private static void checkPresetBar(MigrationScreen screen) throws Exception {
         int left = screen.frame.left;
         int right = screen.frame.right;
@@ -985,9 +1037,10 @@ public final class VerifyMigrationScreen {
             if (presets[i].field_146128_h < left || presets[i].field_146128_h + presets[i].field_146120_f > right) {
                 throw new AssertionError("Preset button out of bounds: " + id);
             }
-            if (i > 0 && presets[i].field_146128_h < presets[i - 1].field_146128_h + presets[i - 1].field_146120_f) {
-                throw new AssertionError("Preset buttons overlap");
-            }
+            int expectedX = i == 0 ? left : presets[i - 1].field_146128_h + presets[i - 1].field_146120_f + 4;
+            if (presets[i].field_146128_h != expectedX || presets[i].field_146129_i != presets[0].field_146129_i
+                    || (i == ids.length - 1 && presets[i].field_146128_h + presets[i].field_146120_f != right))
+                throw new AssertionError("Evenly space presets across the full list width");
         }
     }
 
@@ -1835,7 +1888,7 @@ public final class VerifyMigrationScreen {
                     if (items.stream().anyMatch(i -> i.category == MigrationItem.Category.CUSTOM_CFG && i.selected())) {
                         throw new AssertionError("Settings-only preset must leave CUSTOM_CFG unchecked in " + lang);
                     }
-                    // Verify top-level SELECT ordering: personal < customCfg < extras < warnings < modRows
+                    // Verify top-level SELECT ordering: personal < customCfg < extras < modRows
                     List<ItemList.Row> topRows = screen.list.rows;
                     int personalIdx = -1, customIdx = -1, worldsIdx = -1, extrasIdx = -1;
                     for (int i = 0; i < topRows.size(); i++) {

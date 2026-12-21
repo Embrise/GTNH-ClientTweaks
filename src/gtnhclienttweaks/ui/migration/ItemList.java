@@ -22,7 +22,8 @@ final class ItemList {
         String packOrigin = "";
         String rightMeta = "";
         int rightMetaColor = 0xaaaaaa;
-        boolean framed;
+        boolean framed, compact;
+        private int top;
         int frameBorder = 0xff3e3e3e;
         DetailRenderer.DetailCard detailCard;
         boolean sideOnlyDetail;
@@ -46,12 +47,14 @@ final class ItemList {
     boolean overDetail, draggingDetail, dragging, useSidePanel;
     int left, right, listY, rowH, capacity, offset;
     int detailLeft, detailRight, detailTop, detailBottom;
+    private int viewport, contentHeight, lastOffset, revealIndex = -1;
 
     void clearForInit() {
         draggingDetail = false;
         dragging = false;
         hovered = null;
         inspectedRow = null;
+        lastOffset = capacity = contentHeight = 0;
         rows.clear();
     }
 
@@ -93,8 +96,19 @@ final class ItemList {
                 }
             }
         }
-        capacity = Math.max(1, (listEnd - listY) / rowH);
-        offset = Math.min(Math.max(0, offset), Math.max(0, rows.size() - capacity));
+        viewport = Math.max(rowH, listEnd - listY);
+        contentHeight = 0;
+        for (Row row : rows) {
+            row.top = contentHeight;
+            contentHeight += height(row);
+        }
+        lastOffset = firstVisible(rows.size());
+        // Expansion inserts children during this rebuild. Use their actual heights.
+        if (revealIndex >= 0) {
+            offset = Math.max(offset, firstVisible(Math.min(rows.size(), revealIndex + 2)));
+            revealIndex = -1;
+        }
+        scroll(offset);
     }
 
     int listRight() { return right; }
@@ -114,19 +128,32 @@ final class ItemList {
         return r.action.isEmpty() ? 10 : Math.max(22, fr.func_78256_a(r.action) + 14);
     }
 
-    void reveal(int index) {
-        offset = Math.max(offset, index + 2 - capacity);
+    private int height(Row row) { return row.compact ? 17 : rowH; }
+
+    private int top(int index) { return index == rows.size() ? contentHeight : rows.get(index).top; }
+
+    int rowY(int index) { return listY + top(index) - top(offset); }
+
+    private int firstVisible(int end) {
+        int start = end;
+        while (start > 0 && top(end) - top(start - 1) <= viewport) start--;
+        return start;
     }
 
+    void reveal(int index) { revealIndex = index; }
+
     void scroll(int position) {
-        offset = Math.max(0, Math.min(rows.size() - capacity, position));
+        offset = Math.max(0, Math.min(lastOffset, position));
+        int end = offset;
+        while (end < rows.size() && top(end + 1) - top(offset) <= viewport) end++;
+        capacity = end - offset;
     }
 
     void scrollKey(int code) {
-        if (rows.size() <= capacity) return;
+        if (lastOffset == 0) return;
         if (code == 200) scroll(offset - 1);
         else if (code == 208) scroll(offset + 1);
-        else if (code == 201) scroll(offset - capacity);
+        else if (code == 201) scroll(firstVisible(offset));
         else if (code == 209) scroll(offset + capacity);
     }
 
@@ -138,16 +165,24 @@ final class ItemList {
         }
         if (!useSidePanel && hovered != null && System.nanoTime() - hoverStart >= 300000000L
                 && hovered.detailCard.scroll(delta)) return;
-        if (rows.size() > capacity) scroll(offset - Integer.signum(delta));
+        if (lastOffset > 0) scroll(offset - Integer.signum(delta));
     }
 
     private int listBottomGap() { return !rows.isEmpty() && rows.get(0).framed ? 5 : 2; }
-    private int track() { return capacity * rowH - listBottomGap(); }
-    private int thumb() { return Math.max(12, Math.min(track(), track() * capacity / rows.size())); }
+    private int track() { return viewport - listBottomGap(); }
+    private int thumb() { return Math.max(12, (int) ((long) track() * viewport / contentHeight)); }
 
     private void drag(int y) {
         int span = Math.max(1, track() - thumb());
-        scroll(Math.round((y - listY - thumb() / 2.0f) * (rows.size() - capacity) / span));
+        int target = Math.round((y - listY - thumb() / 2.0f) * top(lastOffset) / span);
+        int lo = 0, hi = lastOffset;
+        while (lo < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (top(mid) < target) lo = mid + 1;
+            else hi = mid;
+        }
+        if (lo > 0 && target - top(lo - 1) < top(lo) - target) lo--;
+        scroll(lo);
     }
 
     boolean mouseDrag(int y, int button) {
@@ -176,7 +211,7 @@ final class ItemList {
             return true;
         }
         // Scrollbar, wheel and hover are read-only even while the source list is growing.
-        if (canBrowse && button == 0 && rows.size() > capacity && track() > 8
+        if (canBrowse && button == 0 && lastOffset > 0 && track() > 8
                 && x >= right + 2 && x <= right + 12
                 && y >= listY && y < listY + track()) {
             dragging = true;
@@ -186,14 +221,21 @@ final class ItemList {
         return false;
     }
 
+    private int rowAt(int x, int y) {
+        if (rows.isEmpty() || x < left || x >= listRight() || y < listY) return -1;
+        for (int i = offset; i < offset + capacity; i++) {
+            Row row = rows.get(i);
+            int bottom = rowY(i + 1);
+            if (y < bottom) return x >= rowLeft(row) && y < bottom - (row.framed ? 5 : 2) ? i : -1;
+        }
+        return -1;
+    }
+
     boolean handleRowClick(FontRenderer fr, int x, int y, int button) {
-        int end = listRight();
-        if (button != 0 || x < left || x >= end || y < listY || y >= listY + capacity * rowH) return false;
-        int index = offset + (y - listY) / rowH;
-        if (index >= rows.size()) return false;
+        if (button != 0) return false;
+        int index = rowAt(x, y);
+        if (index < 0) return false;
         Row r = rows.get(index);
-        if (r.framed && y >= listY + (index - offset) * rowH + rowH - 5) return true;
-        if (x < rowLeft(r)) return true;
         if (r.detailCard != null && !r.detailCard.isEmpty()) {
             inspectedRow = r;
             inspectedKey = r.inspectKey;
@@ -214,17 +256,8 @@ final class ItemList {
 
     Row draw(FontRenderer fr, int mx, int my, boolean canBrowse, boolean reviewPage, boolean scanningDisks) {
         int end = listRight();
-        Row hoveredRow = null;
-        for (int i = 0; i < capacity && i + offset < rows.size(); i++) {
-            Row row = rows.get(i + offset);
-            int y = listY + i * rowH;
-            int startX = rowLeft(row);
-            int cardBottom = row.framed ? y + rowH - 5 : y + rowH - 2;
-            if (canBrowse && mx >= startX && mx < end && my >= y && my < cardBottom) {
-                hoveredRow = row;
-                break;
-            }
-        }
+        int hoveredIndex = canBrowse ? rowAt(mx, my) : -1;
+        Row hoveredRow = hoveredIndex < 0 ? null : rows.get(hoveredIndex);
         overDetail = mx >= detailLeft && mx < detailRight && my >= detailTop && my < detailBottom;
         if (!draggingDetail && hoveredRow != null && hoveredRow.detailCard != null && !hoveredRow.detailCard.isEmpty()) {
             if (inspectedRow != hoveredRow) hoveredRow.detailCard.scrollY = 0;
@@ -234,9 +267,9 @@ final class ItemList {
         for (int i = 0; i < capacity && i + offset < rows.size(); i++) {
             int idx = i + offset;
             Row row = rows.get(idx);
-            int y = listY + i * rowH;
+            int y = rowY(idx);
             int startX = rowLeft(row);
-            int cardBottom = row.framed ? y + rowH - 5 : y + rowH - 2;
+            int cardBottom = rowY(idx + 1) - (row.framed ? 5 : 2);
             if (row.depth > 0) {
                 int lineTop = i == 0 ? y : y - 2;
                 int midY = y + (cardBottom - y) / 2;
@@ -272,12 +305,23 @@ final class ItemList {
                     GuiScreen.func_73734_a(startX, y, end, cardBottom, useSidePanel ? 0xff6fa8c8 : 0xff808080);
                 }
                 int inset = isActive ? 1 : 0;
-                int fillColor = disabled ? 0x44000000
+                int fillColor = disabled || (row.compact && !isActive) ? 0x44000000
                     : isActive ? (useSidePanel ? 0xcc1a2530 : 0xcc222222)
                     : UiChrome.CARD_BG;
                 GuiScreen.func_73734_a(startX + inset, y + inset, end - inset, cardBottom - inset, fillColor);
             }
 
+            if (row.compact) {
+                int textY = y + (cardBottom - y - 8) / 2;
+                int space = end - startX - 16;
+                int reason = Math.min(fr.func_78256_a(row.description), Math.max(0, space - 10
+                    - Math.min(fr.func_78256_a(row.name), space / 2)));
+                int title = Math.max(0, space - reason - 10);
+                UiChrome.drawTrimmed(fr, UiChrome.ellipsis(fr, row.name, title), startX + 8, textY, title, row.color);
+                UiChrome.drawTrimmed(fr, UiChrome.ellipsis(fr, row.description, reason),
+                    end - 8 - reason, textY, reason, row.descColor);
+                continue;
+            }
             int aw = actionWidth(fr, row);
             int padX = row.framed || reviewPage ? 10 : 8;
             int tw = end - startX - (row.framed ? 20 : 10 + aw);
@@ -348,11 +392,11 @@ final class ItemList {
                 L10n.tr("gtnhclienttweaks.migration.detail.emptyHint"));
         }
 
-        if (rows.size() > capacity && track() > 8) {
+        if (lastOffset > 0 && track() > 8) {
             int sx = right + 4;
             int sh = track();
             int th = thumb();
-            int tyBar = listY + offset * (sh - th) / (rows.size() - capacity);
+            int tyBar = listY + (int) ((long) top(offset) * (sh - th) / top(lastOffset));
             boolean barHover = canBrowse && mx >= right + 2 && mx <= right + 12
                 && my >= listY && my < listY + sh;
             GuiScreen.func_73734_a(sx, listY, sx + 6, listY + sh, 0x66000000);
@@ -375,6 +419,6 @@ final class ItemList {
     }
 
     String rangeText() {
-        return rows.size() > capacity ? (offset + 1) + "-" + (offset + capacity) + " / " + rows.size() : "";
+        return lastOffset > 0 ? (offset + 1) + "-" + (offset + capacity) + " / " + rows.size() : "";
     }
 }

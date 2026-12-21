@@ -30,16 +30,18 @@ final class ReviewRows {
             info(L10n.tr("gtnhclienttweaks.migration.plan.title"),
                 L10n.tr("gtnhclienttweaks.migration.plan.summary", plan.changes, plan.skipped, plan.worlds));
         }
-        for (MigrationItem item : selection) if (item.risk() == null && item.category.preference()) {
-            pathRows(name(item), exporting ? item.detailSummary : policy(item, selection));
+        for (MigrationItem item : selection) if (item.category.preference()) {
+            if (item.risk() != null) confirmed(item);
+            else pathRows(name(item), exporting ? item.detailSummary : policy(item, selection));
         }
         for (Category cat : Category.ONLINE) {
             List<MigrationItem> records = records(items, cat);
-            records.removeIf(item -> item.risk() != null);
             if (records.isEmpty()) continue;
-            int number = count(records);
+            List<MigrationItem> chosen = records(selection, cat);
+            int number = chosen.size();
             info(L10n.tr("gtnhclienttweaks.migration.review.groupCount", cat.tag(), number, records.size()),
                 number == 0 ? L10n.tr("gtnhclienttweaks.migration.review.skipped") : onlinePolicy(cat, exporting));
+            for (MigrationItem item : chosen) if (item.risk() != null) confirmed(item);
         }
         for (MigrationItem it : records(selection, Category.WORLD)) {
             String summary = size(it.bytes);
@@ -54,33 +56,36 @@ final class ReviewRows {
             pathRows(L10n.tr("gtnhclienttweaks.migration.world.copyTitle"),
                 L10n.tr("gtnhclienttweaks.migration.world.copyHint"));
         List<MigrationItem> selectedCustomCfg = records(selection, Category.CUSTOM_CFG);
-        selectedCustomCfg.removeIf(item -> item.risk() != null);
         if (!exporting && !selectedCustomCfg.isEmpty()) {
             info(L10n.tr("gtnhclienttweaks.migration.customCfg.reviewTitle"),
                 L10n.tr("gtnhclienttweaks.migration.customCfg.spNotice"));
         }
         for (MigrationItem item : selectedCustomCfg) {
-            pathRows(name(item), SelectionTree.ruleSummary(item));
+            if (item.risk() != null) confirmed(item);
+            else pathRows(name(item), SelectionTree.ruleSummary(item));
             item.ruleChanges().forEach((key, values) -> {
                 if (item.includesRule(key)) pathRows(PreferenceNames.resolve(key), values);
             });
         }
-        for (MigrationItem item : selection) if (item.risk() == null
-                && item.category == Category.PACK_ORDER) {
-            pathRows(name(item), exporting ? item.detailSummary : policy(item, selection));
+        for (MigrationItem item : selection) if (item.category == Category.PACK_ORDER) {
+            if (item.risk() != null) confirmed(item);
+            else pathRows(name(item), exporting ? item.detailSummary : policy(item, selection));
         }
         for (Category cat : Category.values()) if (cat.extra()) {
             List<MigrationItem> group = records(items, cat);
-            int selected = count(group);
+            List<MigrationItem> chosen = records(selection, cat);
+            int selected = chosen.size();
             if (selected > 0) info(
                 L10n.tr("gtnhclienttweaks.migration.review.groupCount", cat.tag(), selected, group.size()),
                 L10n.tr(exporting
                     ? "gtnhclienttweaks.migration.review.extraExport"
                     : "gtnhclienttweaks.migration.review.extraImport"));
+            for (MigrationItem item : chosen) if (item.risk() != null) confirmed(item);
         }
-        for (MigrationItem item : selection) if (item.risk() != null) {
-            pathRows(L10n.tr("gtnhclienttweaks.migration.review.riskItem", name(item)), item.risk());
-        }
+    }
+
+    private void confirmed(MigrationItem item) {
+        pathRows(L10n.tr("gtnhclienttweaks.migration.review.riskItem", name(item)), item.risk());
     }
 
     private void info(String name, String description) {
@@ -105,7 +110,6 @@ final class ReviewRows {
     private static String policy(MigrationItem it, List<MigrationItem> items) {
         if (it.category == Category.PACK_ORDER) return MigrationEngine.previewPackOrder(it, items);
         if (it.importSummary != null) return it.importSummary;
-        if (it.risk() != null) return it.risk();
         if (it.category == Category.NEI_GLOBAL) return L10n.tr("gtnhclienttweaks.migration.policy.neiGlobal");
         return L10n.tr("gtnhclienttweaks.migration.policy.default");
     }
