@@ -10,7 +10,7 @@ import static gtnhclienttweaks.ui.UiChrome.*;
 
 /** Keep the whole selection visible. Only disclosure keys, never old rows, survive a refresh. */
 final class SelectionView implements ItemList.RowView {
-    private static final int CHECK_WIDTH = 24;
+    private static final int INSET = 7, CHECK_WIDTH = 24;
     private final Set<String> expanded = new HashSet<>();
     private final Runnable refresh;
     private String resumeKey;
@@ -43,6 +43,8 @@ final class SelectionView implements ItemList.RowView {
     }
 
     private void append(List<Row> visible, List<Row> siblings, int depth) {
+        // Stable within each branch, including notices added after the migration groups.
+        siblings.sort(java.util.Comparator.comparing(row -> row.inactive));
         for (Row row : siblings) {
             row.depth = depth;
             visible.add(row);
@@ -79,15 +81,15 @@ final class SelectionView implements ItemList.RowView {
     @Override
     public void draw(ItemList list, FontRenderer fr, Row row, int y, int bottom, boolean hover, int mx) {
         int left = list.rowLeft(row);
-        // Reserve the same marker and disclosure columns even for read-only rows.
-        int x = left + CHECK_WIDTH;
+        int contentX = left + INSET;
+        int x = row.mark == null ? contentX : left + CHECK_WIDTH;
         int right = list.right - 22;
-        int titleY = row.compact || row.description.isEmpty() ? (y + bottom - 8) / 2 : y + 3;
+        int titleY = row.inactive || row.description.isEmpty() ? (y + bottom - 8) / 2 : y + 3;
         if (row.mark != null)
-            drawChoiceMark(left + 7, titleY, row.mark == ItemList.Mark.ALL, row.mark == ItemList.Mark.SOME, hover && mx < x);
+            drawChoiceMark(contentX, titleY, row.mark == ItemList.Mark.ALL, row.mark == ItemList.Mark.SOME, hover && mx < x);
         int space = Math.max(0, right - x);
         String count = row.rightMeta.isEmpty() ? "" : " (" + row.rightMeta + ")";
-        if (row.compact) {
+        if (row.inactive) {
             int limit = space - Math.min(fr.func_78256_a(row.name), space / 2) - 8;
             String shown = ellipsis(fr, row.description, Math.max(0, limit));
             int width = fr.func_78256_a(shown);
@@ -100,9 +102,8 @@ final class SelectionView implements ItemList.RowView {
         String name = shortenFileName(fr, row.name, space - fr.func_78256_a(count));
         fr.func_78261_a(name, x, titleY, color);
         if (!count.isEmpty()) fr.func_78261_a(count, x + fr.func_78256_a(name), titleY, row.rightMetaColor);
-        if (!row.compact && !row.description.isEmpty()) {
-            int summaryX = row.mark == null ? x : left + 7;
-            drawTrimmed(fr, ellipsis(fr, row.description, right - summaryX), summaryX, y + 15, right - summaryX, row.descColor);
+        if (!row.inactive && !row.description.isEmpty()) {
+            drawTrimmed(fr, ellipsis(fr, row.description, right - contentX), contentX, y + 15, right - contentX, row.descColor);
         }
         if (row.children != null || !list.useSidePanel && row.detailCard != null)
             ItemList.drawDisclosure(list.right - 12, (y + bottom) / 2,

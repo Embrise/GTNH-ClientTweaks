@@ -31,7 +31,7 @@ final class SelectionTree {
             || state == ScanCoverage.Status.PARSE || state == ScanCoverage.Status.SKIPPED
             || state == ScanCoverage.Status.INVALID || state == ScanCoverage.Status.WORLD_READ;
         Row row = new Row(label, reason(state), UiChrome.TEXT_MUTED, null);
-        row.compact = !warning;
+        row.inactive = !warning;
         row.descColor = warning ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_MUTED;
         row.inspectKey = "inactive:" + label;
         row.detailCard = new DetailRenderer.DetailCard(label, row.color).addText(row.description, row.descColor);

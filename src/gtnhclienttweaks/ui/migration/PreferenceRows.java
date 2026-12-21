@@ -92,7 +92,7 @@ final class PreferenceRows {
         Row row = new Row(title != null ? title : filename, description, total == 0 ? TEXT_MUTED : TEXT_PRIMARY,
             total == 0 ? null : () -> { item.toggleFile(path); refresh.run(); });
         row.inspectKey = "file:" + item.category.name() + ":" + path;
-        row.compact = total == 0 && preview.skipped == 0;
+        row.inactive = total == 0 && preview.skipped == 0;
         if (preview.skipped > 0) row.descColor = ACCENT_GOLD;
         boolean partial = selected > 0 && selected < total;
         row.rightMetaColor = selectionColor(selected > 0, partial);

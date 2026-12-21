@@ -41,7 +41,7 @@ final class ItemList {
         String packOrigin = "";
         String rightMeta = "";
         int rightMetaColor = UiChrome.TEXT_SECONDARY;
-        boolean framed, compact;
+        boolean framed, inactive;
         private int top;
         int frameBorder = UiChrome.LIST_EDGE;
         DetailRenderer.DetailCard detailCard;
@@ -180,7 +180,7 @@ final class ItemList {
     }
 
     private int height(Row row) {
-        if (row.compact) return 17;
+        if (row.inactive) return 17;
         return rowView != null && row.description.isEmpty() ? UiChrome.CHOICE_HEIGHT : rowH;
     }
 

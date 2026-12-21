@@ -262,25 +262,26 @@ public final class VerifyMigrationScreen {
                 List<ItemList.Row> r = screen.list.rows;
                 String[] expected = {
                     L10n.tr("gtnhclienttweaks.migration.group.personal"),
-                    L10n.tr("gtnhclienttweaks.migration.group.modPrefs"),
                     L10n.tr("gtnhclienttweaks.migration.group.multiplayer"),
                     L10n.tr("gtnhclienttweaks.migration.group.singleplayer"),
                     L10n.tr("gtnhclienttweaks.migration.group.customCfg"),
                     L10n.tr("gtnhclienttweaks.migration.group.extras"),
-                    L10n.tr("gtnhclienttweaks.mods.unavailable")
+                    L10n.tr("gtnhclienttweaks.mods.unavailable"),
+                    L10n.tr("gtnhclienttweaks.migration.group.modPrefs")
                 };
                 if (r.size() != expected.length) throw new AssertionError("No separate manual group");
-                if (!r.get(1).compact || screen.list.rowY(2) - screen.list.rowY(1) != 17
-                        || screen.list.rowY(1) - screen.list.rowY(0) != 28)
-                    throw new AssertionError("Inactive rows should use one line");
+                int last = r.size() - 1;
+                int y = screen.list.rowY(last);
+                if (!r.get(last).inactive || screen.list.rowY(last + 1) - y != 17
+                        || y - screen.list.rowY(last - 1) != 28)
+                    throw new AssertionError("Inactive rows should use one line after warnings");
                 int x = screen.list.left + 8;
-                int y = screen.list.listY + 28;
-                screen.func_73864_a(x + 24, y + 14, 0);
-                if (screen.list.inspectedRow != r.get(1) || screen.list.handleRowClick(x, y + 15, 0))
+                screen.func_73864_a(x, y, 0);
+                if (screen.list.inspectedRow != r.get(last) || screen.list.handleRowClick(x, y + 15, 0))
                     throw new AssertionError("Hit testing must stop at the bottom of the compact row");
-                screen.func_73864_a(x, y + 17, 0);
-                if (screen.list.inspectedRow != r.get(2))
-                    throw new AssertionError("First pixel after the gap belongs to the next group");
+                screen.func_73864_a(x, y - 3, 0);
+                if (screen.list.inspectedRow != r.get(last - 1))
+                    throw new AssertionError("Last pixel before the gap belongs to the preceding notice");
                 int prev = -1;
                 for (String needle : expected) {
                     int found = -1;
@@ -317,7 +318,7 @@ public final class VerifyMigrationScreen {
                 FontRenderer font = new FontRenderer();
                 list.right = 400;
                 new SelectionView(() -> {}).draw(list, font, row, 0, 26, false, 0);
-                if (font.positions.get(row.name)[0] != font.positions.get(row.description)[0])
+                if (font.positions.get(row.name)[0] != 7 || font.positions.get(row.description)[0] != 7)
                     throw new AssertionError("Read-only description should align with its title");
                 DetailRenderer.drawDetailPanel(font, card, 0, 0, 278, 160, "Details", "");
                 if (!font.drawn.contains(card.heading) || !font.drawn.contains(card.selection) || card.maxScroll != 0)
@@ -904,7 +905,7 @@ public final class VerifyMigrationScreen {
                     } else if (rowTitle.contains(L10n.tr("gtnhclienttweaks.migration.group.modPrefs"))) {
                         ItemList.Row group = selRows.get(r);
                         if (!group.description.equals(L10n.tr("gtnhclienttweaks.migration.group.pending", 1))
-                                || group.descColor != UiChrome.ACCENT_GOLD || group.compact || group.name.startsWith("["))
+                                || group.descColor != UiChrome.ACCENT_GOLD || group.inactive || group.name.startsWith("["))
                             throw new AssertionError("Bookmarks needing confirmation must stay in an expandable group");
                         checkedRisk = true;
                     }
@@ -2113,16 +2114,15 @@ public final class VerifyMigrationScreen {
             throw new AssertionError("Show risks and categories in tree order even when scanned in reverse");
 
         FontRenderer font = new FontRenderer();
-        int childX = -1;
         for (int i = index; i <= index + Category.ONLINE.size(); i++) {
             ItemList.Row row = list.rows.get(i);
             font.lines.clear();
-            list.rowView.draw(list, font, row, 0, row.compact ? 15 : 26, false, 0);
+            list.rowView.draw(list, font, row, 0, row.inactive ? 15 : 26, false, 0);
             String name = font.drawn.stream().filter(t -> !t.isEmpty() && row.name.startsWith(t.replace("...", "")))
                 .findFirst().orElseThrow(() -> new AssertionError("Missing row title " + row.name));
             int x = font.positions.get(name)[0];
-            if (i == index) childX = x + 16;
-            else if (x != childX) throw new AssertionError("Read-only and compact siblings must align with checkable ones");
+            if (x != list.rowLeft(row) + (row.mark == null ? 7 : 24))
+                throw new AssertionError("Only checkable rows should reserve a checkbox column");
             if (row == root && !font.drawn.contains(root.description))
                 throw new AssertionError("Individual review notice must fit without the detail panel");
             if (row.rightMeta.isEmpty()) continue;
@@ -2153,6 +2153,9 @@ public final class VerifyMigrationScreen {
         ItemList list = screen.list;
         String group = L10n.tr("gtnhclienttweaks.migration.group.modPrefs");
         pick(screen, group, 0, true);
+        if (!list.rows.get(0).name.equals(group) || !list.rows.get(1).name.equals(nei.category.tag())
+                || !list.rows.get(2).inactive || list.rows.get(2).depth != 1)
+            throw new AssertionError("Inactive siblings must follow the editable file inside its group");
         if (list.rows.stream().filter(VerifyMigrationScreen::editable).count() != 1 || list.rows.stream()
                 .noneMatch(r -> r.children == null && r.name.equals(nei.category.tag()) && r.description.contains("client.cfg")))
             throw new AssertionError("Single file must not add another folder");
