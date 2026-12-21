@@ -69,6 +69,7 @@ public interface DataSource extends Closeable {
     long size(String path);
     long lastModified(String path);
 
+    default Object modSnapshot() { return null; }
     default String sourceInstance() { return ""; }
     default String modpackVersion() { return ""; }
     default String exportedAt() { return ""; }
@@ -358,6 +359,9 @@ public interface DataSource extends Closeable {
         private String note = "";
         private String modVersion = "";
 
+        private Object modSnapshot;
+        @Override public Object modSnapshot() { return modSnapshot; }
+
         public ZipDataSource(Path zipPath) throws IOException {
             this.zipPath = zipPath.toAbsolutePath().normalize();
             this.zip = new ZipFile(this.zipPath.toFile(), StandardCharsets.UTF_8);
@@ -432,6 +436,7 @@ public interface DataSource extends Closeable {
                 String packNote = SourceInfo.normalizeNote(MiniJson.asString(obj.get("note"), ""));
                 String modVer = MiniJson.asString(obj.get("modVersion"), "").trim();
                 this.sourceInstance = src;
+                this.modSnapshot = obj.get("extraMods");
                 this.modpackVersion = packVer;
                 this.exportedAt = at;
                 this.note = packNote;

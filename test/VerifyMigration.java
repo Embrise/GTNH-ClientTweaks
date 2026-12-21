@@ -1,4 +1,5 @@
 import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.migration.pack.ModCheck;
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.config.ConfigStore;
@@ -35,6 +36,7 @@ public class VerifyMigration {
 
     public static void main(String[] args) throws Exception {
         if ("1".equals(System.getenv("CLIENTTWEAKS_LARGE_WORLD_TEST"))) testLargeWorld();
+        testExtraMods();
         testPreferencePolicy();
         testModPreferences();
         testWorldScan();
@@ -1620,6 +1622,56 @@ public class VerifyMigration {
 
     private static String get(Path dir, String name) throws IOException {
         return new String(Files.readAllBytes(dir.resolve(name)), StandardCharsets.UTF_8);
+    }
+
+    private static void testExtraMods() throws Exception {
+        Path root = Files.createTempDirectory("mod-check");
+        try {
+            Path old = root.resolve("GTNH_2.9.0"), target = root.resolve("target"), zip = root.resolve("check.zip");
+            put(old, "options.txt", "fullscreen:true\n");
+            put(old, "config/optional.cfg", "unrelated");
+            putModIdentity(old, "mods/private-label.jar", "optional");
+            putModIdentity(old, "mods/disabled.jar", "disabled");
+            putModIdentity(target, "mods/disabled.jar.disabled", "disabled");
+            putModIdentity(old, "mods/1.7.10/extra.jar", "same");
+            Files.copy(old.resolve("mods/1.7.10/extra.jar"), target.resolve("mods/renamed.jar"));
+            putModIdentity(target, "mods/new.jar", "added");
+            putModIdentity(old, "mods/tweaks.jar", "gtnhclienttweaks");
+            putModIdentity(old, "mods/custom.jar", "dreamcraft");
+            putModIdentity(old, "mods/changed.jar", "changed\",\"version\":\"1");
+            putModIdentity(target, "mods/changed.jar", "changed\",\"version\":\"2");
+            for (Path path : Arrays.asList(old, zip)) {
+                try (DataSource data = DataSource.open(path)) {
+                    ModCheck result = ModCheck.compare(data, path, target, "GTNH 2.9.3");
+                    check(!result.incomplete && !result.unknownPack && result.missing == 3
+                        && result.differences.size() == 6, "Local/ZIP mod inventory");
+                    check(result.differences.stream().anyMatch(d -> d.replacement && d.id.equals("dreamcraft")),
+                        "Replaced official JAR");
+                    for (ModCheck.State state : Arrays.asList(ModCheck.State.VERSION, ModCheck.State.SAME,
+                            ModCheck.State.DISABLED, ModCheck.State.TARGET_ONLY))
+                        check(result.differences.stream().anyMatch(d -> d.state == state), "Mod state " + state);
+                    gtnhclienttweaks.ui.VerifyMigrationScreen.checkMods(result);
+                    if (path.equals(old)) {
+                        List<MigrationItem> items = MigrationEngine.scanSource(data, target, "");
+                        for (MigrationItem it : items) it.choose(true);
+                        MigrationEngine.executeExport(old, items, zip, "test", null, null, false, null, true);
+                    } else {
+                        String metadata = MiniJson.toJson(data.modSnapshot(), false);
+                        check(!metadata.contains("private-label") && !data.exists("mods/private-label.jar")
+                            && !data.exists("config/optional.cfg"), "Only mod identity metadata crosses instances");
+                    }
+                }
+            }
+            putModIdentity(target, "mods/duplicate.jar", "same");
+            put(target, "mods/broken.jar", "not a jar");
+            try (DataSource data = DataSource.open(old)) {
+                ModCheck result = ModCheck.compare(data, old, target, "unknown");
+                check(result.unknownPack && result.incomplete && result.missing == 1,
+                    "Incomplete target cannot prove missing JARs");
+                check(result.differences.stream().anyMatch(d -> d.id.equals("same")
+                    && d.state == ModCheck.State.UNKNOWN), "Ambiguous identity");
+            }
+        } finally { deleteTree(root); }
     }
 
     private static void testPreferencePolicy() throws Exception {

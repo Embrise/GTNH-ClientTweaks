@@ -459,6 +459,12 @@ public final class MigrationEngine {
         boolean overwrite,
         MigrationItem.ProgressListener progress
     ) throws IOException {
+        return executeExport(sourceGameDir, items, outputZip, instanceLabel, modpackVersion, note, overwrite, progress, false);
+    }
+
+    public static MigrationItem.Report executeExport(Path sourceGameDir, List<MigrationItem> items,
+            Path outputZip, String instanceLabel, String modpackVersion, String note, boolean overwrite,
+            MigrationItem.ProgressListener progress, boolean includeMods) throws IOException {
         Path srcRoot = sourceGameDir.toAbsolutePath().normalize();
         Path zipTarget = outputZip.toAbsolutePath().normalize();
         if (zipTarget.startsWith(srcRoot.resolve("saves"))) throw DataSource.ZipDataSource.invalid();
@@ -474,7 +480,7 @@ public final class MigrationEngine {
             Path parent = managed ? work.dir : zipTarget.getParent();
             Path tmpZip = Files.createTempFile(parent, "gtnh-mig-", ".tmp");
             try {
-                return pack(srcRoot, items, zipTarget, instanceLabel, resolvedPackVersion, cleanedNote, overwrite, progress, tmpZip);
+                return pack(srcRoot, items, zipTarget, instanceLabel, resolvedPackVersion, cleanedNote, overwrite, progress, tmpZip, includeMods);
             } finally {
                 Files.deleteIfExists(tmpZip);
             }
@@ -483,7 +489,7 @@ public final class MigrationEngine {
 
     private static MigrationItem.Report pack(Path srcRoot, List<MigrationItem> items, Path zipTarget,
             String instanceLabel, String modpackVersion, String note, boolean overwrite,
-            MigrationItem.ProgressListener progress, Path tmpZip) throws IOException {
+            MigrationItem.ProgressListener progress, Path tmpZip, boolean includeMods) throws IOException {
         Set<MigrationItem.Category> chosen = selection(items);
         Set<String> personal = new HashSet<>();
 
@@ -520,6 +526,8 @@ public final class MigrationEngine {
             if (modpackVersion != null && !modpackVersion.isEmpty()) manifest.put("modpackVersion", modpackVersion);
             if (note != null && !note.isEmpty()) manifest.put("note", note);
             manifest.put("items", manifestItems);
+            if (includeMods) manifest.put("extraMods",
+                gtnhclienttweaks.migration.pack.ModCheck.snapshot(srcRoot, modpackVersion));
 
             int count = 0;
             try (ZipOutputStream zos = new ZipOutputStream(Files.newOutputStream(tmpZip), StandardCharsets.UTF_8)) {

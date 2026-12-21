@@ -3,6 +3,7 @@ package gtnhclienttweaks.ui;
 import gtnhclienttweaks.BuildVersion;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.*;
+import gtnhclienttweaks.migration.pack.ModCheck;
 import gtnhclienttweaks.migration.MigrationItem.Category;
 import gtnhclienttweaks.ui.MigrationHome.Task;
 import java.io.IOException;
@@ -82,7 +83,9 @@ public final class MigrationScreen extends SingleClickScreen {
     private GuiButton cancelBusyBtn;
     private static final long BUSY_STATUS_DELAY_MS = 120L;
 
-    private static final class Row {
+    private final ModCheckRows modRows = new ModCheckRows();
+
+    static final class Row {
         final String name, description, action;
         final int color;
         final Runnable click, more;
@@ -436,6 +439,7 @@ public final class MigrationScreen extends SingleClickScreen {
                     button(presetIds[i], bx, listY, wBtn, labels[i], !busy);
                 }
                 listY += 24;
+                modRows.select(rows, exporting(), this::refresh);
                 selectionRows();
                 next = L10n.tr("gtnhclienttweaks.migration.btn.next");
                 break;
@@ -567,6 +571,7 @@ public final class MigrationScreen extends SingleClickScreen {
                         UiChrome.measureDetailCard(field_146289_q, importReviewCard, innerW));
                     listY = cardTop + importCardHeight + 6;
                 }
+                modRows.review(rows, exporting(), this::refresh);
                 if (needsClosedSource()) {
                     row((sourceClosed ? "[✓] " : "[  ] ") + L10n.tr("gtnhclienttweaks.migration.world.closed"),
                         L10n.tr("gtnhclienttweaks.migration.world.closeHint"),
@@ -760,7 +765,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 nextEnabled = !busy && ((destination != null && exportNameError.isEmpty())
                     || (editPath && !input.trim().isEmpty()));
             }
-            if (page == Page.REVIEW && needsClosedSource() && !sourceClosed) nextEnabled = false;
+            if (page == Page.REVIEW && blocked()) nextEnabled = false;
             confirmBtn = button(3, actionRight - nextWidth, footerY, nextWidth, next, nextEnabled);
         }
     }
@@ -1005,6 +1010,11 @@ public final class MigrationScreen extends SingleClickScreen {
 
     private static String worldName(MigrationItem it) {
         return it.detailSummary.equals(it.sourceKey) ? it.sourceKey : it.detailSummary + " (" + it.sourceKey + ")";
+    }
+
+    private boolean blocked() {
+        return needsClosedSource() && !sourceClosed ||
+            !exporting() && modRows.needsConfirmation() && count(records(items, Category.WORLD)) > 0;
     }
 
     private boolean needsClosedSource() {
@@ -1576,6 +1586,7 @@ public final class MigrationScreen extends SingleClickScreen {
         if (busy || screenClosed) return;
         Path game = gameDir();
         String uuid = playerUuid();
+        final String targetVersion = currentPackVersion;
         final Task scanTask = task;
         final List<MigrationItem.DiscoveredSource> knownSources = new ArrayList<>(sources);
         String scanTitle;
@@ -1614,9 +1625,16 @@ public final class MigrationScreen extends SingleClickScreen {
                 long fileBytes = scanTask == Task.ZIP && Files.isRegularFile(actual) ? Files.size(actual) : 0L;
                 List<MigrationItem> list = MigrationEngine.scanSource(src, game, uuid, listener);
                 list.removeIf(it -> it.empty);
+                ModCheck check = null;
+                if (scanTask != Task.EXPORT) {
+                    listener.onProgress(L10n.tr("gtnhclienttweaks.mods.scanning"));
+                    check = ModCheck.compare(src, actual, game, targetVersion);
+                }
+                final ModCheck resultCheck = check;
                 return () -> {
                     expanded.clear();
                     packOrderManualOff = false;
+                    modRows.reset(resultCheck);
                     items = list;
                     source = actual;
                     sourceName = selectedLabel;
@@ -1654,6 +1672,8 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private void confirm() {
+        if (page == Page.REVIEW && blocked()) return;
+        final boolean shareMods = modRows.include;
         Path game = gameDir();
         String uuid = playerUuid();
         if (page == Page.RESTORE) {
@@ -1705,7 +1725,7 @@ public final class MigrationScreen extends SingleClickScreen {
             MigrationItem.Report report;
             if (exporting()) {
                 report = MigrationEngine.executeExport(game, items, destination, instance, packVer, noteText,
-                    destinationFromDialog, listener);
+                    destinationFromDialog, listener, shareMods);
             } else {
                 try (DataSource src = DataSource.open(source)) {
                     report = MigrationEngine.executeImport(src, items, game, uuid, listener);
@@ -1762,6 +1782,8 @@ public final class MigrationScreen extends SingleClickScreen {
                 } else if (page == Page.SELECT) {
                     savedOffset = offset;
                     sourceClosed = false;
+                    modRows.world = count(records(items, Category.WORLD)) > 0;
+                    modRows.accepted = false;
                     if (exporting() && destination == null && !editPath) {
                         destination = MigrationEngine.defaultExportPath(gameDir());
                         destinationFromDialog = false;

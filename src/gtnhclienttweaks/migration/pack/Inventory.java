@@ -1,0 +1,165 @@
+package gtnhclienttweaks.migration.pack;
+
+import gtnhclienttweaks.codec.MiniJson;
+import gtnhclienttweaks.common.Sha256;
+import gtnhclienttweaks.migration.MigrationProgress;
+import java.io.*;
+import java.nio.file.*;
+import java.security.MessageDigest;
+import java.util.*;
+
+/** One entry per physical JAR. Never load classes, open config files or follow links. */
+final class Inventory {
+    static final int LIMIT = 1024;
+    final List<Entry> entries = new ArrayList<>();
+    final Set<String> officialIds = new HashSet<>();
+    final String version;
+    boolean complete = true;
+
+    static final class Entry {
+        final Map<String,String> ids = new TreeMap<>();
+        String hash = "", name = "";
+        boolean enabled, bundled, replacement;
+    }
+
+    private Inventory(String label) {
+        version = PackCatalog.version(label);
+        if (version.isEmpty() || PackCatalog.MODS == null) return;
+        for (Object raw : PackCatalog.MODS.values()) {
+            Map<String,Object> mod = MiniJson.asObject(raw);
+            if (includes(mod, "versions")) {
+                for (Object id : MiniJson.asArray(mod.get("ids"))) officialIds.add((String) id);
+            }
+        }
+    }
+
+    private boolean includes(Map<String,Object> mod, String key) {
+        return mod != null && mod.containsKey(key) && MiniJson.asArray(mod.get(key)).contains(version);
+    }
+
+    static Inventory scan(Path root, String label) {
+        Inventory result = new Inventory(label);
+        Path mods = root.resolve("mods");
+        if (!Files.isDirectory(mods, LinkOption.NOFOLLOW_LINKS)) {
+            result.complete = false;
+            return result;
+        }
+        result.directory(mods);
+        Path nested = mods.resolve("1.7.10");
+        if (!Files.notExists(nested, LinkOption.NOFOLLOW_LINKS)) result.directory(nested);
+        return result;
+    }
+
+    private void directory(Path dir) {
+        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+            complete = false;
+            return;
+        }
+        byte[] buffer = new byte[65536];
+        try (DirectoryStream<Path> files = Files.newDirectoryStream(dir)) {
+            for (Path file : files) {
+                MigrationProgress.checkCancelled();
+                String name = file.getFileName().toString();
+                String lower = name.toLowerCase(Locale.ROOT);
+                if (!lower.endsWith(".jar") && !lower.endsWith(".jar.disabled")) continue;
+                if (entries.size() >= LIMIT) { complete = false; break; }
+                Entry entry = new Entry();
+                entry.name = clean(name);
+                entry.enabled = lower.endsWith(".jar");
+                try {
+                    if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
+                            || Files.size(file) > JarMetadata.MAX_ARCHIVE_BYTES) throw new IOException();
+                    MessageDigest digest = Sha256.sha256Digest();
+                    try (InputStream in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+                        int n;
+                        while ((n = in.read(buffer)) >= 0) {
+                            MigrationProgress.checkCancelled();
+                            digest.update(buffer, 0, n);
+                        }
+                    }
+                    entry.hash = Sha256.toHex(digest.digest());
+                    Map<String,Object> known = PackCatalog.MODS == null ? null :
+                        MiniJson.asObject(PackCatalog.MODS.get(entry.hash));
+                    if (includes(known, "versions")) {
+                        entry.bundled = entry.enabled != includes(known, "disabled");
+                        for (Object id : MiniJson.asArray(known.get("ids"))) entry.ids.put((String) id, "");
+                    } else {
+                        List<Object> meta = JarMetadata.read(file);
+                        if (meta == null || meta.size() > 64) throw new IOException();
+                        for (Object raw : meta) {
+                            Map<String,Object> mod = MiniJson.asObject(raw);
+                            if (mod == null) throw new IOException();
+                            String id = MiniJson.asString(mod.get("modid"), "");
+                            String v = clean(MiniJson.asString(mod.get("version"), ""));
+                            if (!validId(id) || entry.ids.put(id, v.contains("$") ? "" : v) != null)
+                                throw new IOException();
+                        }
+                        if (entry.ids.isEmpty()) throw new IOException();
+                        if (entry.ids.size() == 1 && entry.ids.containsKey("gtnhclienttweaks")) continue;
+                        entry.replacement = !Collections.disjoint(officialIds, entry.ids.keySet());
+                    }
+                } catch (IOException | IllegalArgumentException | SecurityException unreadable) {
+                    complete = false;
+                    entry.ids.clear();
+                }
+                entries.add(entry);
+            }
+        } catch (IOException | DirectoryIteratorException | SecurityException unreadable) {
+            complete = false;
+        }
+    }
+
+    static boolean validId(String id) {
+        return !id.isEmpty() && id.length() <= 128 && id.equals(clean(id)) && id.indexOf('/') < 0 && id.indexOf('\\') < 0;
+    }
+
+    static String clean(String s) {
+        return s.substring(0, Math.min(128, s.length())).replaceAll("[\\p{C}\\u00a7]", "").trim();
+    }
+
+    // No local paths, JAR filenames, config values or executable payload in the manifest.
+    Map<String,Object> manifest() {
+        Map<String,Object> result = new LinkedHashMap<>();
+        List<Object> mods = new ArrayList<>();
+        boolean readable = complete;
+        for (Entry e : entries) {
+            if (e.bundled) continue;
+            if (e.ids.isEmpty() || mods.size() >= 256) { readable = false; continue; }
+            Map<String,Object> record = new LinkedHashMap<>();
+            record.put("ids", e.ids);
+            record.put("sha256", e.hash);
+            record.put("enabled", e.enabled);
+            mods.add(record);
+        }
+        result.put("complete", readable);
+        result.put("entries", mods);
+        return result;
+    }
+
+    static Inventory fromManifest(String label, Object raw) {
+        Map<String,Object> section = MiniJson.asObject(raw);
+        if (section == null) return null;
+        List<Object> mods = MiniJson.asArray(section.get("entries"));
+        if (mods == null || mods.size() > 256) return null;
+        Inventory result = new Inventory(label);
+        result.complete = Boolean.TRUE.equals(section.get("complete"));
+        for (Object item : mods) {
+            MigrationProgress.checkCancelled();
+            Map<String,Object> record = MiniJson.asObject(item);
+            if (record == null || !(record.get("enabled") instanceof Boolean)) return null;
+            Map<String,Object> ids = MiniJson.asObject(record.get("ids"));
+            if (ids == null || ids.isEmpty() || ids.size() > 64) return null;
+            Entry e = new Entry();
+            e.hash = MiniJson.asString(record.get("sha256"), "");
+            if (!e.hash.matches("[0-9a-f]{64}")) return null;
+            e.enabled = Boolean.TRUE.equals(record.get("enabled"));
+            for (Map.Entry<String,Object> field : ids.entrySet()) {
+                if (!validId(field.getKey()) || !(field.getValue() instanceof String)) return null;
+                e.ids.put(field.getKey(), clean((String)field.getValue()));
+            }
+            e.replacement = !Collections.disjoint(result.officialIds, e.ids.keySet());
+            result.entries.add(e);
+        }
+        return result;
+    }
+}

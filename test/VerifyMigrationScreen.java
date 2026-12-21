@@ -20,6 +20,30 @@ import gtnhclienttweaks.update.UpdateManager;
 import gtnhclienttweaks.update.UpdateManifest;
 
 public final class VerifyMigrationScreen {
+    public static void checkMods(gtnhclienttweaks.migration.pack.ModCheck result) {
+        ModCheckRows view = new ModCheckRows();
+        List<MigrationScreen.Row> rows = new java.util.ArrayList<>();
+        view.reset(result);
+        view.world = true;
+        view.review(rows, false, () -> {});
+        if (!view.needsConfirmation()) throw new AssertionError("Missing mod warning");
+        rows.get(0).click.run();
+        if (view.needsConfirmation()) throw new AssertionError("World confirmation");
+        view.reset(result);
+        rows.clear();
+        view.select(rows, false, () -> {});
+        rows.get(0).click.run();
+        rows.clear();
+        view.select(rows, false, () -> {});
+        if (rows.size() != result.differences.size() + 1 || !view.needsConfirmation())
+            throw new AssertionError("Reset and expand");
+        rows.clear();
+        view.select(rows, true, () -> {});
+        if (view.include) throw new AssertionError("Inventory must be opt-in");
+        rows.get(0).click.run();
+        if (!view.include) throw new AssertionError("Inventory sharing");
+    }
+
     public static void checkPreferenceDetails(MigrationItem game) {
         MigrationScreen screen = new MigrationScreen(null);
         UiChrome.DetailCard card = new UiChrome.DetailCard("Settings", 0xffffff);
