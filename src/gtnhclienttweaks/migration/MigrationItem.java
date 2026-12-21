@@ -36,6 +36,18 @@ public final class MigrationItem {
             return this == GAME || this == KEYS || this == TWEAKS || this == NEI_PREFS || this == MAP_PREFS;
         }
 
+        /** Bookmarks belong to the preferences preset but use their own native merger. */
+        public boolean preference() {
+            return personal() || this == NEI_GLOBAL;
+        }
+
+        public static final List<Category> ONLINE = java.util.Collections.unmodifiableList(
+            java.util.Arrays.asList(SERVERS_DAT, JM_MP, VP_CLIENT, TC_NODES));
+
+        public boolean online() {
+            return ONLINE.contains(this);
+        }
+
         public boolean extra() {
             return this == PLANS || this == PACKS || this == SHADERS || this == SHOTS;
         }

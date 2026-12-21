@@ -2,11 +2,10 @@ package gtnhclienttweaks.config;
 
 import java.io.IOException;
 import java.io.Reader;
-import java.io.Writer;
+import gtnhclienttweaks.common.PropertyFiles;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -144,15 +143,7 @@ public final class ConfigStore {
             backup = parent.resolve(file.getFileName() + ".upgrade-" + java.util.UUID.randomUUID() + ".bak");
             Files.copy(file, backup);
         }
-        Path tmp = Files.createTempFile(parent, "clienttweaks", ".tmp");
-        try {
-            try (Writer writer = Files.newBufferedWriter(tmp)) {
-                settings.store(writer, "GTNH-ClientTweaks");
-            }
-            Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
-        } finally {
-            Files.deleteIfExists(tmp);
-        }
+        PropertyFiles.store(file, settings, "GTNH-ClientTweaks");
         if (backup != null) pruneBackups(parent, file, backup);
     }
 

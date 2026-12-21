@@ -62,9 +62,9 @@ final class ModCheckRows {
             : tr(check.incomplete ? "partial" : "clear");
         int summaryColor = hasRisk()
             ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY;
-        Runnable toggle = () -> { open = !open; refresh.run(); };
+        Runnable toggle = check.differences.isEmpty() ? null : () -> { open = !open; refresh.run(); };
         Row summary = new Row(summaryTitle, tr("manual"), summaryColor,
-            toggle, open ? "\u25bc" : "\u25c0", toggle);
+            toggle, toggle == null ? "" : open ? "\u25bc" : "\u25c0", toggle);
         summary.inspectKey = "mods:summary";
         UiChrome.DetailCard summaryCard = new UiChrome.DetailCard(summaryTitle, summaryColor);
         if (hasRisk()) summaryCard.accentBorder = 0xffb8862b;

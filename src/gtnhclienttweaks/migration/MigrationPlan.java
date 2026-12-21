@@ -3,7 +3,9 @@ package gtnhclienttweaks.migration;
 import gtnhclienttweaks.migration.MigrationItem.Category;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.List;
+import java.util.Set;
 
 /** Review and execution share the same selected records. Only the selection page edits them. */
 public final class MigrationPlan {
@@ -30,6 +32,12 @@ public final class MigrationPlan {
         skipped = ignored;
     }
 
+    static Set<Category> categories(List<MigrationItem> items) {
+        Set<Category> chosen = EnumSet.noneOf(Category.class);
+        for (MigrationItem it : items) if (it.selected) chosen.add(it.category);
+        return chosen;
+    }
+
     public enum Preset { RECOMMENDED, SETTINGS, CLEAR, ALL, WORLDS }
 
     public static void apply(List<MigrationItem> items, Preset preset) {
@@ -38,7 +46,7 @@ public final class MigrationPlan {
         for (MigrationItem it : items) {
             switch (preset) {
                 case RECOMMENDED: it.choose(it.recommended()); break;
-                case SETTINGS: it.choose(it.category.personal() || it.category == Category.NEI_GLOBAL); break;
+                case SETTINGS: it.choose(it.category.preference()); break;
                 case WORLDS: it.choose(it.category == Category.WORLD && (!keepWorlds || it.selected)); break;
                 case CLEAR: it.choose(false); break;
                 case ALL: it.choose(true); break;

@@ -2737,12 +2737,13 @@ public class VerifyMigration {
                     "line1\nline2\tbefore update", false, null);
             }
 
-            DataSource.ZipMeta meta = DataSource.peekZipMeta(packZip);
+            DiscoveredSource meta = DataSource.peekZipMeta(packZip);
             check(meta != null && "GTNH293".equals(meta.sourceInstance)
                 && "GTNH 2.9.3".equals(meta.modpackVersion)
                 && !meta.exportedAt.isEmpty()
                 && !meta.modVersion.isEmpty()
                 && "line1 line2 before update".equals(meta.note)
+                && meta.path.equals(packZip.toAbsolutePath().normalize()) && meta.isZip
                 && meta.personalCount >= 1 && meta.worldCount == 1
                 && meta.fileCount >= 2 && meta.worldNames.contains("Test World"),
                 "peekZipMeta must expose pack version, modVersion, normalized note and item breakdown");
@@ -2802,7 +2803,7 @@ public class VerifyMigration {
                     .getBytes(StandardCharsets.UTF_8));
                 zos.closeEntry();
             }
-            DataSource.ZipMeta legacyMeta = DataSource.peekZipMeta(legacyZip);
+            DiscoveredSource legacyMeta = DataSource.peekZipMeta(legacyZip);
             check(legacyMeta != null && "OldInst".equals(legacyMeta.sourceInstance)
                 && legacyMeta.modpackVersion.isEmpty() && legacyMeta.note.isEmpty(),
                 "Legacy manifest without optional fields must parse cleanly");

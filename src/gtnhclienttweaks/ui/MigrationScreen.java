@@ -109,26 +109,6 @@ public final class MigrationScreen extends SingleClickScreen {
         list.rows.add(new Row(name, desc, UiChrome.TEXT_PRIMARY, null, "", null));
     }
 
-    private void pathRows(String name, String text) {
-        pathRows(name, text, UiChrome.TEXT_PRIMARY);
-    }
-
-    @SuppressWarnings("unchecked")
-    private void pathRows(String name, String text, int color) {
-        int wrapW = Math.max(100, (right - left) - 36);
-        List<String> lines = new ArrayList<>();
-        for (Object line : field_146289_q.func_78271_c(text, wrapW)) {
-            lines.add(String.valueOf(line));
-        }
-        if (lines.isEmpty()) return;
-        list.rows.add(new Row(name, lines.get(0), color, null, "", null));
-        for (int i = 1; i < lines.size(); i += 2) {
-            String first = lines.get(i);
-            String second = (i + 1 < lines.size()) ? lines.get(i + 1) : "";
-            list.rows.add(new Row(first, second, UiChrome.TEXT_SUB, null, "", null));
-        }
-    }
-
     private void textField(int boxX, int boxY, int boxW) {
         fieldX = boxX + 2;
         fieldY = boxY + 2;
@@ -361,65 +341,7 @@ public final class MigrationScreen extends SingleClickScreen {
                         sourceClosed ? UiChrome.ACCENT_GREEN : UiChrome.ACCENT_GOLD,
                         () -> { sourceClosed = !sourceClosed; refresh(); }, "", null);
                 }
-                if (!exporting() && (plan.changes > 0 || plan.skipped > 0)) {
-                    info(L10n.tr("gtnhclienttweaks.migration.plan.title"),
-                        L10n.tr("gtnhclienttweaks.migration.plan.summary", plan.changes, plan.skipped, plan.worlds));
-                }
-                for (MigrationItem item : plan.selected) if (item.risk() == null
-                        && (item.category.personal() || item.category == Category.NEI_GLOBAL)) {
-                    pathRows(name(item), exporting() ? item.detailSummary : policy(item));
-                }
-                for (Category cat : ONLINE) {
-                    List<MigrationItem> records = records(items, cat);
-                    records.removeIf(item -> item.risk() != null);
-                    if (records.isEmpty()) continue;
-                    int number = count(records);
-                    info(L10n.tr("gtnhclienttweaks.migration.review.groupCount", cat.tag(), number, records.size()),
-                        number == 0 ? L10n.tr("gtnhclienttweaks.migration.review.skipped") : onlinePolicy(cat, exporting()));
-                }
-                for (MigrationItem it : records(items, Category.WORLD)) if (it.selected) {
-                    String summary = size(it.bytes);
-                    List<String> comps = new ArrayList<>();
-                    for (MigrationItem.Companion part : MigrationItem.Companion.values()) {
-                        if (it.includes(part)) comps.add(companionName(part));
-                    }
-                    if (!comps.isEmpty()) summary += " | " + String.join(L10n.tr("gtnhclienttweaks.migration.listSep"), comps);
-                    pathRows(worldName(it), summary);
-                }
-                if (!exporting() && worldSelected)
-                    pathRows(L10n.tr("gtnhclienttweaks.migration.world.copyTitle"),
-                        L10n.tr("gtnhclienttweaks.migration.world.copyHint"));
-                List<MigrationItem> selectedCustomCfg = new ArrayList<>();
-                for (MigrationItem item : items) if (item.selected && item.risk() == null
-                        && item.category == Category.CUSTOM_CFG) {
-                    selectedCustomCfg.add(item);
-                }
-                if (!exporting() && !selectedCustomCfg.isEmpty()) {
-                    info(L10n.tr("gtnhclienttweaks.migration.customCfg.reviewTitle"),
-                        L10n.tr("gtnhclienttweaks.migration.customCfg.spNotice"));
-                }
-                for (MigrationItem item : selectedCustomCfg) {
-                    pathRows(name(item), MigrationSelection.ruleSummary(item));
-                    item.ruleChanges().forEach((key, values) -> {
-                        if (item.includesRule(key)) pathRows(PreferenceNames.resolve(key), values);
-                    });
-                }
-                for (MigrationItem item : items) if (item.selected && item.risk() == null
-                        && item.category == Category.PACK_ORDER) {
-                    pathRows(name(item), exporting() ? item.detailSummary : policy(item));
-                }
-                for (Category cat : Category.values()) if (cat.extra()) {
-                    List<MigrationItem> group = records(items, cat);
-                    int selected = count(group);
-                    if (selected > 0) info(
-                        L10n.tr("gtnhclienttweaks.migration.review.groupCount", cat.tag(), selected, group.size()),
-                        L10n.tr(exporting()
-                            ? "gtnhclienttweaks.migration.review.extraExport"
-                            : "gtnhclienttweaks.migration.review.extraImport"));
-                }
-                for (MigrationItem item : items) if (item.selected && item.risk() != null) {
-                    pathRows(L10n.tr("gtnhclienttweaks.migration.review.riskItem", name(item)), item.risk());
-                }
+                new MigrationReview(list.rows, field_146289_q, innerW).render(items, plan, exporting());
                 next = L10n.tr(exporting()
                     ? "gtnhclienttweaks.migration.btn.confirmExport"
                     : "gtnhclienttweaks.migration.btn.confirmImport");
@@ -538,14 +460,6 @@ public final class MigrationScreen extends SingleClickScreen {
         return cached != null ? cached : MigrationBackup.inspect(p);
     }
 
-    private String policy(MigrationItem it) {
-        if (it.category == Category.PACK_ORDER) return MigrationEngine.previewPackOrder(it, items);
-        if (it.importSummary != null) return it.importSummary;
-        if (it.risk() != null) return it.risk();
-        if (it.category == Category.NEI_GLOBAL) return L10n.tr("gtnhclienttweaks.migration.policy.neiGlobal");
-        return L10n.tr("gtnhclienttweaks.migration.policy.default");
-    }
-
     private boolean blocked() {
         return needsClosedSource() && !sourceClosed ||
             !exporting() && modRows.needsConfirmation(hasWorld());
@@ -558,8 +472,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private void presetBar(int y, int width) {
         int[] ids = {20, 21, 24, 23, 22};
         String[] keys = {"recommended", "settingsOnly", "worlds", "all", "none"};
-        boolean settings = items.stream().anyMatch(i -> i.risk() == null
-            && (i.category.personal() || i.category == Category.NEI_GLOBAL));
+        boolean settings = items.stream().anyMatch(i -> i.risk() == null && i.category.preference());
         boolean worlds = items.stream().anyMatch(i -> i.category == Category.WORLD);
         boolean any = items.stream().anyMatch(i -> i.risk() == null);
         boolean[] enabled = {items.stream().anyMatch(MigrationItem::recommended), settings, worlds,

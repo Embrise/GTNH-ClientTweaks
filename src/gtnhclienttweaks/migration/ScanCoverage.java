@@ -11,6 +11,23 @@ public final class ScanCoverage {
     private final Map<String,Status> matching = new LinkedHashMap<>();
     private final Map<String,Status> problems = new LinkedHashMap<>();
 
+    private final Map<Category, Map<String, Status>> fileErrors = new EnumMap<>(Category.class);
+
+    public void fileError(Category category, String path, Status status) {
+        fileErrors.computeIfAbsent(category, key -> new LinkedHashMap<>()).put(path, status);
+        record(category, status);
+    }
+
+    public Map<String, Status> fileErrors(Category category) {
+        return Collections.unmodifiableMap(fileErrors.getOrDefault(category, Collections.emptyMap()));
+    }
+
+    public boolean selectable(MigrationItem item) {
+        if (item.empty) return false;
+        if (item.category == Category.CUSTOM_CFG) return !item.ruleChanges().isEmpty();
+        return !item.category.personal() || status(item.category) == Status.AVAILABLE;
+    }
+
     public void record(Category category, Status status) {
         states.put(category, status);
     }
@@ -46,6 +63,7 @@ public final class ScanCoverage {
                 if (status == Status.SAME) matching.put(item.sourceRelDir, status);
                 if (status == Status.SKIPPED) problem(item.sourceRelDir, status);
             }
+            if (status != Status.AVAILABLE && fileErrors.containsKey(item.category)) continue;
             if (status(item.category) != Status.AVAILABLE
                     && (status != Status.SAME || status(item.category) != Status.SKIPPED)) record(item.category, status);
         }

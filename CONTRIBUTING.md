@@ -255,9 +255,9 @@ update code
 | 设置保存与重置 | [ClientSettings](src/gtnhclienttweaks/ClientSettings.java) 负责应用设置，[ConfigStore](src/gtnhclienttweaks/config/ConfigStore.java) 负责配置读写与升级 | [VerifyPlugin](test/VerifyPlugin.java) |
 | 界面缩放 | [ScalePatch](src/gtnhclienttweaks/scale/ScalePatch.java) 分派补丁，渲染和裁剪共用 [ScaleInstructions](src/gtnhclienttweaks/scale/ScaleInstructions.java) 的指令匹配方法 | [VerifyScale](test/VerifyScale.java) |
 | 合成站布局 | [StationPatch](src/gtnhclienttweaks/station/StationPatch.java) 注入[合成站模板](template/CraftingStationGui.java)，[Panel](src/gtnhclienttweaks/station/Panel.java) 计算布局 | [VerifyStation](test/VerifyStation.java) |
-| 数据迁移 | [MigrationEngine](src/gtnhclienttweaks/migration/MigrationEngine.java) 负责发现、扫描和导入导出流程，[MigrationImport](src/gtnhclienttweaks/migration/MigrationImport.java) 按数据类型处理导入 | [VerifyMigration](test/VerifyMigration.java) |
+| 数据迁移 | [MigrationEngine](src/gtnhclienttweaks/migration/MigrationEngine.java) 提供统一入口。ArchiveDiscovery 读取迁移包摘要，MigrationScanner 收集项目并预览冲突，MigrationImport 和 MigrationExport 分别执行导入与导出 | [VerifyMigration](test/VerifyMigration.java) |
 | 迁移界面 | [MigrationScreen](src/gtnhclienttweaks/ui/MigrationScreen.java) 管理页面和交互，[MigrationJob](src/gtnhclienttweaks/ui/MigrationJob.java) 运行后台任务并传递进度和完成回调 | [VerifyMigrationScreen](test/VerifyMigrationScreen.java) |
-| 在线更新 | [UpdateManager](src/gtnhclienttweaks/update/UpdateManager.java) 管理更新状态和菜单提示，[UpdateFiles](src/gtnhclienttweaks/update/UpdateFiles.java) 校验更新文件 | [VerifyUpdater](test/VerifyUpdater.java) |
+| 在线更新 | [UpdateManager](src/gtnhclienttweaks/update/UpdateManager.java) 管理更新状态和菜单提示，[UpdateHttp](src/gtnhclienttweaks/update/UpdateHttp.java) 处理请求、重定向和下载进度，[UpdateFiles](src/gtnhclienttweaks/update/UpdateFiles.java) 校验更新文件 | [VerifyUpdater](test/VerifyUpdater.java) |
 
 维护时注意以下几处跨功能行为：
 
@@ -277,7 +277,7 @@ update code
 | [pack/](src/gtnhclienttweaks/migration/pack/) | 读取官方基准（`packs.json`）、只读扫描 JAR、对比实例及可选 ZIP 清单 |
 | [merge/](src/gtnhclienttweaks/migration/merge/) | 独立处理矿脉、地图、灵气节点、NEI 和服务器列表 |
 | [model/](src/gtnhclienttweaks/migration/model/) | 来源记录和执行报告 |
-| [ui/](src/gtnhclienttweaks/ui/) | MigrationScreen 控制页面和任务，MigrationList 管理滚动列表与详情检视，ExportForm 处理导出路径校验与完成摘要，MigrationSelection 组织选择树，MigrationDetails 生成摘要和详情，ModCheckRows 显示检查及风险确认 |
+| [ui/](src/gtnhclienttweaks/ui/) | MigrationScreen 控制页面和任务，MigrationList 管理滚动列表与详情检视，ExportForm 处理导出路径校验与完成摘要，MigrationSelection 组织选择树，MigrationReview 按 MigrationPlan 生成确认列表，MigrationDetails 生成摘要和详情，ModCheckRows 显示检查及风险确认 |
 
 迁移流程、备份事务和世界复制入口仍在 [migration/](src/gtnhclienttweaks/migration/)。额外模组检查独立于可勾选的迁移项，不能进入文件写入或恢复流程。直接读取实例时只检查 `mods/` 与 `mods/1.7.10/` 中的 JAR 和 `.jar.disabled`。按 SHA-256 识别原版文件，按 Mod ID 集合对比其他文件；无 `mcmod.info` 但双方哈希一致的文件标记为相同。`Inventory` 每次扫描重新计算 JAR 的 SHA-256 摘要，并按文件内容哈希校验进程内存中的有上限 LRU 元数据缓存（不落盘），防止大小与修改时间未变的替换返回旧结果。ZIP v1 可选的 `extraMods` 仅供展示，最多 256 个文件、1024 个 ID。来源版本未知时清单可能包含官方模组。清单缺失、无效、扫描不完整或存在待确认模组时不能视为兼容证明；导入单人存档前若存在缺失、禁用、扫描不完整或待确认的来源额外模组，均须单独确认风险；执行导入/导出前 `MigrationPreview.verify` 会复核来源与目标文件摘要（设置类计算 SHA-256）及单人存档对应的模组清单。
 

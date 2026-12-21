@@ -85,9 +85,7 @@ final class MigrationPreview {
             ScanCoverage coverage = new ScanCoverage();
             List<MigrationItem> list = MigrationEngine.scanSource(src, game, uuid, listener, coverage);
             // Keep read-only observations out of presets, totals and the execution plan.
-            list.removeIf(it -> it.empty || (it.category == MigrationItem.Category.CUSTOM_CFG
-                && it.ruleChanges().isEmpty()) || (it.category.personal()
-                && coverage.status(it.category) != ScanCoverage.Status.AVAILABLE));
+            list.removeIf(item -> !coverage.selectable(item));
             ModCheck check = null;
             if (task != Task.EXPORT) {
                 listener.onProgress(L10n.tr("gtnhclienttweaks.mods.scanning"));

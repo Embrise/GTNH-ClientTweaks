@@ -145,12 +145,18 @@ final class MigrationSelection {
             inactive(L10n.tr(prefix), state, 0);
         }
         boolean open = !group.isEmpty() && branch(key, L10n.tr(prefix), L10n.tr(prefix + "Desc"), group, 0, false);
-        if (!open && !group.isEmpty()) return;
         Row parent = rows.get(rows.size() - 1);
         for (Category cat : categories) {
+            coverage.fileErrors(cat).forEach((path, status) ->
+                parent.detailCard.addPath(reason(status), path, UiChrome.ACCENT_GOLD));
+        }
+        if (!open && !group.isEmpty()) return;
+        for (Category cat : categories) {
             List<MigrationItem> data = records(group, cat);
-            if (!data.isEmpty()) leaves(data, 1);
-            else if (records(items, cat).isEmpty()) {
+            if (!data.isEmpty()) {
+                leaves(data, 1);
+                coverage.fileErrors(cat).forEach((path, status) -> inactive(path, status, 1));
+            } else if (records(items, cat).isEmpty()) {
                 if (open) inactive(cat.tag(), coverage.status(cat), 1);
                 else parent.detailCard.add(cat.tag(), reason(coverage.status(cat)), UiChrome.TEXT_SUB);
             }
@@ -163,16 +169,16 @@ final class MigrationSelection {
         for (MigrationItem it : items) {
             if (it.category == Category.WORLD) continue;
             if (it.risk() != null) warnings.add(it);
-            else if (online(it.category)) multiplayer.add(it);
+            else if (it.category.online()) multiplayer.add(it);
             else if (it.category == Category.CUSTOM_CFG) customCfgs.add(it);
-            else if (!it.category.personal() && it.category != Category.NEI_GLOBAL) extras.add(it);
+            else if (!it.category.preference()) extras.add(it);
         }
 
         preferences("personal", Category.GAME, Category.KEYS);
         preferences("modPrefs", Category.TWEAKS, Category.NEI_PREFS, Category.MAP_PREFS, Category.NEI_GLOBAL);
         if (branch("multiplayer", L10n.tr("gtnhclienttweaks.migration.group.multiplayer"),
                 L10n.tr("gtnhclienttweaks.migration.group.multiplayerDesc"), multiplayer, 0, false)) {
-            for (Category cat : ONLINE) {
+            for (Category cat : Category.ONLINE) {
                 List<MigrationItem> list = records(multiplayer, cat);
                 if (list.isEmpty() && !records(items, cat).isEmpty()) continue;
                 if (branch("online:" + cat.name(), cat.tag(), onlinePolicy(cat, exporting), list, 1, false)) leaves(list, 2);
@@ -300,7 +306,7 @@ final class MigrationSelection {
         for (MigrationItem it : list) {
             boolean risk = it.risk() != null;
             String label = name(it);
-            if (risk && !it.category.personal() && it.category != Category.NEI_GLOBAL)
+            if (risk && !it.category.preference())
                 label = it.category.tag() + " | " + label;
             String desc = risk ? it.risk() : !exporting && it.importSummary != null ? it.importSummary : it.detailSummary;
             if (it.category == Category.PACK_ORDER && !risk) {

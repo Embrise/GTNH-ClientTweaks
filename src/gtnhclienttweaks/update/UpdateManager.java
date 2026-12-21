@@ -10,11 +10,9 @@ import cpw.mods.fml.common.Loader;
 import cpw.mods.fml.common.ModContainer;
 import java.io.IOException;
 import java.io.InputStream;
-import java.io.OutputStream;
 import java.io.Reader;
-import java.io.Writer;
+import gtnhclienttweaks.common.PropertyFiles;
 import java.lang.management.ManagementFactory;
-import java.net.HttpURLConnection;
 import java.net.URI;
 import java.net.URL;
 import java.nio.charset.StandardCharsets;
@@ -22,7 +20,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
-import java.security.MessageDigest;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
@@ -43,7 +40,6 @@ public final class UpdateManager {
     public static final String MANIFEST_URL = manifestUrlForVersion(BuildVersion.VALUE);
     public static final String TMP_NAME = ".gtnh-clienttweaks-update.tmp";
     public static final String SIDECAR_NAME = ".gtnh-clienttweaks-pending.properties";
-    private static final long MAX_DOWNLOAD_BYTES = 20L * 1024L * 1024L;
 
     public enum State {
         IDLE,
@@ -255,20 +251,29 @@ public final class UpdateManager {
             : MANIFEST_BASE_URL + track + "/v" + SCHEMA_VERSION + ".json";
     }
 
-    public static void checkAsync(final boolean manual) {
-        checkAsync(manifestUrlForVersion(currentVersion), manual);
+    private static boolean workReserved() {
+        return state == State.CHECKING || state == State.DOWNLOADING || state == State.READY_TO_APPLY;
     }
 
-    public static void checkAsync(final String manifestUrl, final boolean manual) {
+    private static boolean beginCheck() {
         synchronized (WORK_LOCK) {
-            if (state == State.CHECKING || state == State.DOWNLOADING || state == State.READY_TO_APPLY) return;
-            state = State.CHECKING;
+            if (workReserved()) return false;
             latestManifest = preview = activeManifest = null;
             previewConflict = null;
             downloadError = false;
             statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.checking");
             incompatibilityReason = "";
+            state = State.CHECKING;
+            return true;
         }
+    }
+
+    public static void checkAsync(final boolean manual) {
+        checkAsync(manifestUrlForVersion(currentVersion), manual);
+    }
+
+    public static void checkAsync(final String manifestUrl, final boolean manual) {
+        if (!beginCheck()) return;
         Thread t = new Thread(() -> runCheck(manifestUrl, currentVersion, installedModsSnapshot, manual), "GTNH-Update-Checker");
         t.setDaemon(true);
         try {
@@ -286,15 +291,7 @@ public final class UpdateManager {
         Map<String, String> installedMods,
         boolean manual
     ) {
-        synchronized (WORK_LOCK) {
-            if (state == State.CHECKING || state == State.DOWNLOADING || state == State.READY_TO_APPLY) return;
-            state = State.CHECKING;
-            latestManifest = preview = activeManifest = null;
-            previewConflict = null;
-            downloadError = false;
-            statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.checking");
-            incompatibilityReason = "";
-        }
+        if (!beginCheck()) return;
         runCheck(manifestUrl, curVer, installedMods, manual);
     }
 
@@ -305,7 +302,7 @@ public final class UpdateManager {
         boolean manual
     ) {
         try {
-            HttpResult res = fetchUrl(manifestUrl, 5000, 10000, 2 * 1024 * 1024L);
+            UpdateHttp.HttpResult res = UpdateHttp.manifest(manifestUrl);
             if (res.code == 404) {
                 statusDetail = manual ? L10n.tr("gtnhclienttweaks.update.mgr.noManifestManual") : "";
                 state = State.NO_MANIFEST;
@@ -352,6 +349,16 @@ public final class UpdateManager {
             || state == State.INCOMPATIBLE_UPDATE);
     }
 
+    // Called under WORK_LOCK after checking the caller's eligibility.
+    private static void beginDownload(UpdateManifest m) {
+        activeManifest = m;
+        downloadError = false;
+        downloadedBytes = 0L;
+        totalBytes = Math.max(0L, m.size);
+        statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.downloading", m.version);
+        state = State.DOWNLOADING;
+    }
+
     public static void downloadAsync() {
         if (state == State.UPDATE_AVAILABLE) downloadAsync(latestManifest);
     }
@@ -362,12 +369,7 @@ public final class UpdateManager {
             if (m == preview) {
                 if (previewConflict != null || !canOfferPreview()) return;
             } else if (m != latestManifest || state != State.UPDATE_AVAILABLE) return;
-            activeManifest = m;
-            downloadError = false;
-            state = State.DOWNLOADING;
-            downloadedBytes = 0L;
-            totalBytes = Math.max(0L, m.size);
-            statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.downloading", m.version);
+            beginDownload(m);
         }
         Thread t = new Thread(() -> {
             try {
@@ -388,12 +390,8 @@ public final class UpdateManager {
     public static void downloadSync(UpdateManifest m, Path modsDir, Path runningJar) throws IOException {
         if (m == null) throw new IllegalArgumentException(L10n.tr("gtnhclienttweaks.update.mgr.noManifestDownload"));
         synchronized (WORK_LOCK) {
-            activeManifest = m;
-            downloadError = false;
-            state = State.DOWNLOADING;
-            downloadedBytes = 0L;
-            totalBytes = Math.max(0L, m.size);
-            statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.downloading", m.version);
+            if (workReserved()) throw new IllegalStateException("Update in progress or staged");
+            beginDownload(m);
         }
         try {
             runDownload(m, modsDir, runningJar);
@@ -424,35 +422,10 @@ public final class UpdateManager {
 
         boolean success = false;
         try {
-            HttpURLConnection conn = openWithRedirects(m.downloadUrl, 5000, 15000);
-            try {
-                int code = conn.getResponseCode();
-                if (code < 200 || code >= 300) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.downloadHttpError", code));
-                long contentLen = conn.getContentLengthLong();
-                if (contentLen > MAX_DOWNLOAD_BYTES) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.tooLarge"));
-                if (contentLen > 0L && totalBytes <= 0L) totalBytes = contentLen;
-
-                MessageDigest md = Sha256.sha256Digest();
-                byte[] buf = new byte[8192];
-                try (InputStream in = conn.getInputStream();
-                     OutputStream out = Files.newOutputStream(tmp)) {
-                    int n;
-                    while ((n = in.read(buf)) >= 0) {
-                        downloadedBytes += n;
-                        if (downloadedBytes > MAX_DOWNLOAD_BYTES) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.tooLargeLimit"));
-                        md.update(buf, 0, n);
-                        out.write(buf, 0, n);
-                    }
-                }
-                if (!Sha256.toHex(md.digest()).equalsIgnoreCase(m.sha256)) {
-                    throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.shaMismatch"));
-                }
-                if (!UpdateFiles.verifyJar(tmp, m.version, m.sha256)) {
-                    throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.verifyFailed"));
-                }
-            } finally {
-                conn.disconnect();
-            }
+            UpdateHttp.download(m, tmp, (received, length) -> {
+                if (length > 0L && totalBytes <= 0L) totalBytes = length;
+                downloadedBytes = received;
+            });
 
             Path pending = modsDir.resolve(m.fileName + ".pending");
             Files.move(tmp, pending, StandardCopyOption.REPLACE_EXISTING);
@@ -463,7 +436,7 @@ public final class UpdateManager {
             sidecarProps.setProperty("fileName", m.fileName);
             sidecarProps.setProperty("sha256", m.sha256.toLowerCase(Locale.ROOT));
             sidecarProps.setProperty("releaseUrl", m.releaseUrl != null ? m.releaseUrl : UpdateManifest.FALLBACK_RELEASE_URL);
-            writePropertiesAtomic(sidecar, sidecarProps);
+            PropertyFiles.store(sidecar, sidecarProps, "GTNH-ClientTweaks pending update");
 
             if (runningJar != null) activeRunningJar = runningJar.toAbsolutePath().normalize();
             pendingJarPath = pending;
@@ -643,62 +616,6 @@ public final class UpdateManager {
         } catch (Throwable ignored) {
         }
         return map;
-    }
-
-    private static final class HttpResult {
-        final int code;
-        final byte[] body;
-        HttpResult(int code, byte[] body) { this.code = code; this.body = body; }
-    }
-
-    private static HttpResult fetchUrl(String url, int connectTimeoutMs, int readTimeoutMs, long maxBytes) throws IOException {
-        HttpURLConnection conn = openWithRedirects(url, connectTimeoutMs, readTimeoutMs);
-        try {
-            int code = conn.getResponseCode();
-            if (code == 404) return new HttpResult(404, new byte[0]);
-            if (code < 200 || code >= 300) return new HttpResult(code, new byte[0]);
-            try (InputStream in = conn.getInputStream()) {
-                return new HttpResult(code, UpdateFiles.readStream(in, maxBytes));
-            }
-        } finally {
-            conn.disconnect();
-        }
-    }
-
-    private static HttpURLConnection openWithRedirects(String rawUrl, int connectTimeoutMs, int readTimeoutMs) throws IOException {
-        String current = rawUrl;
-        for (int i = 0; i <= 5; i++) {
-            if (!UpdateFiles.isHttpUrl(current)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.unsupportedProtocol", current));
-            HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
-            conn.setInstanceFollowRedirects(false);
-            conn.setConnectTimeout(connectTimeoutMs);
-            conn.setReadTimeout(readTimeoutMs);
-            conn.setRequestProperty("User-Agent", "GTNH-ClientTweaks/" + currentVersion);
-            int code = conn.getResponseCode();
-            if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
-                String location = conn.getHeaderField("Location");
-                conn.disconnect();
-                if (location == null || location.trim().isEmpty()) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.missingRedirect"));
-                current = new URL(new URL(current), location.trim()).toString();
-                continue;
-            }
-            return conn;
-        }
-        throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.tooManyRedirects"));
-    }
-
-    private static void writePropertiesAtomic(Path target, Properties props) throws IOException {
-        Path parent = target.toAbsolutePath().getParent();
-        if (parent != null) Files.createDirectories(parent);
-        Path tmp = Files.createTempFile(parent, "gtnh-pending", ".tmp");
-        try {
-            try (Writer w = Files.newBufferedWriter(tmp, StandardCharsets.UTF_8)) {
-                props.store(w, "GTNH-ClientTweaks pending update");
-            }
-            Files.move(tmp, target, StandardCopyOption.REPLACE_EXISTING);
-        } finally {
-            Files.deleteIfExists(tmp);
-        }
     }
 
     private static String resolveJavaExecutable() {

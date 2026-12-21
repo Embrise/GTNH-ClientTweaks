@@ -1,6 +1,7 @@
 package gtnhclienttweaks.migration;
 
 import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.common.Sha256;
 import java.io.ByteArrayOutputStream;
@@ -77,151 +78,8 @@ public interface DataSource extends Closeable {
     default String sourceNote() { return ""; }
     default String sourceModVersion() { return ""; }
 
-    final class ZipMeta {
-        public final String sourceInstance;
-        public final String modpackVersion;
-        public final String exportedAt;
-        public final String note;
-        public final String modVersion;
-        public final int personalCount;
-        public final int multiplayerCount;
-        public final int worldCount;
-        public final int extraCount;
-        public final int customCfgCount;
-        public final int fileCount;
-        public final List<String> worldNames;
-
-        public ZipMeta(String sourceInstance, String modpackVersion, String exportedAt, String note) {
-            this(sourceInstance, modpackVersion, exportedAt, note, "");
-        }
-
-        public ZipMeta(String sourceInstance, String modpackVersion, String exportedAt, String note, String modVersion) {
-            this(sourceInstance, modpackVersion, exportedAt, note, modVersion,
-                0, 0, 0, 0, 0, Collections.<String>emptyList());
-        }
-
-        public ZipMeta(
-            String sourceInstance,
-            String modpackVersion,
-            String exportedAt,
-            String note,
-            String modVersion,
-            int personalCount,
-            int multiplayerCount,
-            int worldCount,
-            int extraCount,
-            int fileCount,
-            List<String> worldNames
-        ) {
-            this(sourceInstance, modpackVersion, exportedAt, note, modVersion,
-                personalCount, multiplayerCount, worldCount, extraCount, 0, fileCount, worldNames);
-        }
-
-        public ZipMeta(
-            String sourceInstance,
-            String modpackVersion,
-            String exportedAt,
-            String note,
-            String modVersion,
-            int personalCount,
-            int multiplayerCount,
-            int worldCount,
-            int extraCount,
-            int customCfgCount,
-            int fileCount,
-            List<String> worldNames
-        ) {
-            this.sourceInstance = sourceInstance == null ? "" : sourceInstance;
-            this.modpackVersion = modpackVersion == null ? "" : modpackVersion;
-            this.exportedAt = exportedAt == null ? "" : exportedAt;
-            this.note = note == null ? "" : note;
-            this.modVersion = modVersion == null ? "" : modVersion;
-            this.personalCount = personalCount;
-            this.multiplayerCount = multiplayerCount;
-            this.worldCount = worldCount;
-            this.extraCount = extraCount;
-            this.customCfgCount = customCfgCount;
-            this.fileCount = fileCount;
-            this.worldNames = worldNames == null || worldNames.isEmpty()
-                ? Collections.<String>emptyList()
-                : Collections.unmodifiableList(new ArrayList<>(worldNames));
-        }
-    }
-
-    static ZipMeta peekZipMeta(Path zipPath) {
-        if (zipPath == null || !Files.isRegularFile(zipPath)) return null;
-        try (ZipFile zip = new ZipFile(zipPath.toFile(), StandardCharsets.UTF_8)) {
-            ZipEntry manifest = zip.getEntry(SourceInfo.MANIFEST_ENTRY);
-            if (manifest == null || manifest.isDirectory() || manifest.getSize() < 0
-                    || manifest.getSize() > ZipDataSource.MAX_MANIFEST) {
-                return null;
-            }
-            byte[] raw = ZipDataSource.readEntry(zip, manifest);
-            CRC32 crc = new CRC32();
-            crc.update(raw);
-            if (crc.getValue() != manifest.getCrc()) return null;
-            String text = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(raw)).toString();
-            Map<String, Object> obj = MiniJson.asObject(MiniJson.parseMetadata(text));
-            List<Object> items = obj == null ? null : MiniJson.asArray(obj.get("items"));
-            if (obj == null || !(obj.get("formatVersion") instanceof Number)
-                    || !"1".equals(obj.get("formatVersion").toString())
-                    || items == null) {
-                return null;
-            }
-            String src = MiniJson.asString(obj.get("sourceInstance"), "").trim();
-            String packVer = MiniJson.asString(obj.get("modpackVersion"), "").trim();
-            String at = MiniJson.asString(obj.get("exportedAt"), "").trim();
-            String note = SourceInfo.normalizeNote(MiniJson.asString(obj.get("note"), ""));
-            String modVer = MiniJson.asString(obj.get("modVersion"), "").trim();
-            int personalCount = 0, multiplayerCount = 0, worldCount = 0, extraCount = 0, customCfgCount = 0;
-            Set<String> worldSet = new LinkedHashSet<>();
-            for (Object entry : items) {
-                Map<String, Object> row = MiniJson.asObject(entry);
-                if (row == null) continue;
-                String catName = MiniJson.asString(row.get("category"), "").trim();
-                if (catName.isEmpty()) continue;
-                try {
-                    MigrationItem.Category cat = MigrationItem.Category.valueOf(catName);
-                    if (cat == MigrationItem.Category.WORLD) {
-                        worldCount++;
-                        String worldTitle = MiniJson.asString(row.get("summary"), "").trim();
-                        if (worldTitle.isEmpty()) worldTitle = MiniJson.asString(row.get("key"), "").trim();
-                        if (!worldTitle.isEmpty()) worldSet.add(worldTitle);
-                    } else if (cat.personal() || cat == MigrationItem.Category.NEI_GLOBAL) {
-                        personalCount++;
-                    } else if (cat == MigrationItem.Category.SERVERS_DAT
-                            || cat == MigrationItem.Category.JM_MP
-                            || cat == MigrationItem.Category.VP_CLIENT
-                            || cat == MigrationItem.Category.TC_NODES) {
-                        multiplayerCount++;
-                    } else if (cat == MigrationItem.Category.CUSTOM_CFG) {
-                        customCfgCount++;
-                    } else {
-                        extraCount++;
-                    }
-                } catch (IllegalArgumentException ignored) {
-                }
-            }
-            int fileCount = 0;
-            Map<String, Object> sha = MiniJson.asObject(obj.get("sha256"));
-            if (sha != null) {
-                fileCount = sha.size();
-            } else {
-                Enumeration<? extends ZipEntry> en = zip.entries();
-                while (en.hasMoreElements()) {
-                    MigrationProgress.checkCancelled();
-                    ZipEntry ze = en.nextElement();
-                    if (!ze.isDirectory() && !SourceInfo.MANIFEST_ENTRY.equals(ze.getName())) {
-                        fileCount++;
-                    }
-                }
-            }
-            return new ZipMeta(src, packVer, at, note, modVer,
-                personalCount, multiplayerCount, worldCount, extraCount, customCfgCount, fileCount,
-                new ArrayList<>(worldSet));
-        } catch (IOException | RuntimeException ignored) {
-            return null;
-        }
+    static DiscoveredSource peekZipMeta(Path zipPath) {
+        return ArchiveDiscovery.peek(zipPath);
     }
 
     final class DirDataSource implements DataSource {

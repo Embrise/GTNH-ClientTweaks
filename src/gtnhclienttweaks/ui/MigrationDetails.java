@@ -186,8 +186,8 @@ final class MigrationDetails {
         for (MigrationItem it : items) {
             if (!it.selected) continue;
             if (it.category == Category.WORLD) worlds++;
-            else if (it.category.personal() || it.category == Category.NEI_GLOBAL) personal++;
-            else if (online(it.category)) multiplayer++;
+            else if (it.category.preference()) personal++;
+            else if (it.category.online()) multiplayer++;
             else if (it.category == Category.CUSTOM_CFG) customCfg++;
             else extras++;
         }
@@ -229,10 +229,6 @@ final class MigrationDetails {
             bytes += it.bytes;
         }
         return bytes;
-    }
-
-    static boolean online(Category cat) {
-        return cat == Category.SERVERS_DAT || cat == Category.JM_MP || cat == Category.VP_CLIENT || cat == Category.TC_NODES;
     }
 
     static List<MigrationItem> records(List<MigrationItem> list, Category cat) {
@@ -332,7 +328,6 @@ final class MigrationDetails {
         }
     }
 
-    static final Category[] ONLINE = {Category.SERVERS_DAT, Category.JM_MP, Category.VP_CLIENT, Category.TC_NODES};
     static String onlinePolicy(Category cat, boolean exporting) {
         if (cat == Category.TC_NODES) return L10n.tr("gtnhclienttweaks.migration.detail.exportAction");
         if (cat == Category.SERVERS_DAT) return L10n.tr(exporting

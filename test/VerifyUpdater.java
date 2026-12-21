@@ -299,6 +299,17 @@ public class VerifyUpdater {
 
             UpdateManager.downloadSync(UpdateManager.getLatestManifest(), modsDir, oldJar);
             check(UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY, "Expected READY_TO_APPLY after download");
+            check(UpdateManager.getDownloadedBytes() == UpdateManager.getTotalBytes()
+                && UpdateManager.getDownloadedBytes() > 0, "Redirected download progress must match payload");
+            UpdateManager.checkSync("http://127.0.0.1:" + port + "/missing.json", "2.9-0.2.0-dev3", null, true);
+            check(UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY,
+                "Rechecking must preserve a staged update");
+            try {
+                UpdateManager.downloadSync(UpdateManager.getLatestManifest(), modsDir, oldJar);
+                throw new AssertionError("A second download must not replace staged work");
+            } catch (IllegalStateException expected) {
+                check(UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY, "Lost staged update");
+            }
             check(Files.isRegularFile(modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0.jar.pending")), "Pending jar missing");
             check(Files.isRegularFile(modsDir.resolve(UpdateManager.SIDECAR_NAME)), "Sidecar missing");
             check(!Files.exists(modsDir.resolve(UpdateManager.TMP_NAME)), "Temp download file must be gone");
@@ -324,6 +335,7 @@ public class VerifyUpdater {
             Path oldJar = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0-dev3.jar");
             Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-dev3"));
 
+            UpdateManager.initializeOnStartup(modsDir, oldJar, "2.9-0.2.0-dev3", null);
             String badShaJson = "{\"version\":\"2.9-0.2.0\",\"downloadUrl\":\"http://127.0.0.1:" + port + "/evil.jar\",\"fileName\":\"GTNH-ClientTweaks-2.9-0.2.0.jar\",\"sha256\":\"" + repeatChar('f', 64) + "\"}";
             boolean rejectedSha = false;
             try {

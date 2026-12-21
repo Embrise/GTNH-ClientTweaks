@@ -93,6 +93,20 @@ public final class VerifyMigrationScreen {
             java.nio.file.Files.write(srcDir.resolve("options.txt"), "soundCategory_music:0.4\n".getBytes("UTF-8"));
             java.nio.file.Files.write(dstDir.resolve("options.txt"), "soundCategory_music:0.8\n".getBytes("UTF-8"));
 
+            // A broken secondary file must neither hide a valid change nor disappear from the inspection.
+            java.nio.file.Path broken = java.nio.file.Files.createDirectories(srcDir.resolve("config"))
+                .resolve("angelica-options.json");
+            java.nio.file.Files.write(broken, "{".getBytes("UTF-8"));
+            MigrationPreview partial = MigrationPreview.read(MigrationHome.Task.INSTANCE, srcDir, dstDir, "", "", m -> {});
+            rows.clear();
+            tree.render(partial.items, rows, false, partial.coverage, () -> {}, i -> {}, i -> {});
+            if (partial.items.stream().noneMatch(i -> i.category == MigrationItem.Category.GAME)
+                    || rows.stream().noneMatch(r -> r.name.equals("config/angelica-options.json")
+                        && r.click == null && r.more == null
+                        && r.description.equals(L10n.tr("gtnhclienttweaks.migration.scope.PARSE"))))
+                throw new AssertionError("Keep partial scan errors next to usable settings");
+            java.nio.file.Files.delete(broken);
+
             // 1. Target settings drift invalidates import preview
             MigrationPreview imp = MigrationPreview.read(MigrationHome.Task.INSTANCE, srcDir, dstDir, "", "", m -> {});
             for (MigrationItem it : imp.items) it.choose(it.category == MigrationItem.Category.GAME);
