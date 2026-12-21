@@ -101,7 +101,7 @@ final class SelectionView implements ItemList.RowView {
         fr.func_78261_a(name, x, titleY, color);
         if (!count.isEmpty()) fr.func_78261_a(count, x + fr.func_78256_a(name), titleY, row.rightMetaColor);
         if (!row.compact && !row.description.isEmpty()) {
-            int summaryX = left + 7;
+            int summaryX = row.mark == null ? x : left + 7;
             drawTrimmed(fr, ellipsis(fr, row.description, right - summaryX), summaryX, y + 15, right - summaryX, row.descColor);
         }
         if (row.children != null || !list.useSidePanel && row.detailCard != null)

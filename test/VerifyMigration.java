@@ -1892,6 +1892,7 @@ public class VerifyMigration {
         try (DataSource src = DataSource.openResolved(game)) {
             ModCheck known = ModCheck.compare(src, game, unnamed, label);
             check(!known.unknownPack && !known.incomplete && known.differences.isEmpty(), "Filter official sample");
+            gtnhclienttweaks.ui.migration.VerifyMigrationScreen.checkClearMods(known);
             ModCheck fallback = ModCheck.compare(src, game, unnamed, "");
             check(fallback.unknownPack && fallback.differences.size() == 1
                 && fallback.differences.get(0).state == ModCheck.State.SAME, "Direct file fallback");

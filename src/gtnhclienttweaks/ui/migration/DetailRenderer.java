@@ -320,7 +320,8 @@ final class DetailRenderer {
         }
 
         DetailCard divide() {
-            if (!entries.isEmpty() || !heading.isEmpty()) pendingDivider = true;
+            // Both heading styles already separate the title from the first entry.
+            if (!entries.isEmpty()) pendingDivider = true;
             return this;
         }
 

@@ -71,12 +71,17 @@ final class ModCheckRows {
         int summaryColor = hasRisk() || unknown > 0
             ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY;
         boolean mixed = unknown > 0 && changed > 0;
-        Row summary = new Row(summaryTitle, mixed ? tr("uncertainCount", unknown) : tr("manual"),
+        boolean clear = changed == 0 && unknown == 0 && !check.needsReview();
+        String hint = tr(hasRisk() || unknown > 0 ? "manual" : "readOnly");
+        Row summary = new Row(summaryTitle, mixed ? tr("uncertainCount", unknown) : hint,
             summaryColor, null);
         if (mixed) summary.descColor = UiChrome.ACCENT_GOLD;
         summary.inspectKey = "mods:summary";
         if (!check.differences.isEmpty()) summary.children = children -> differences(children, unchanged);
-        DetailRenderer.DetailCard summaryCard = new DetailRenderer.DetailCard(summaryTitle, summaryColor);
+        DetailRenderer.DetailCard summaryCard = clear
+            ? new DetailRenderer.DetailCard(tr("title"), UiChrome.ACCENT_GREEN)
+            : new DetailRenderer.DetailCard(summaryTitle, summaryColor);
+        if (clear) summaryCard.selection = tr("noDifferences");
         if (hasRisk()) summaryCard.accentBorder = UiChrome.WARNING_EDGE;
         for (Map.Entry<ModCheck.State, Integer> entry : counts.entrySet()) {
             ModCheck.State st = entry.getKey();
@@ -84,7 +89,8 @@ final class ModCheckRows {
                 : st == ModCheck.State.MISSING ? UiChrome.ACCENT_RED : UiChrome.TEXT_SUB;
             summaryCard.add(tr(st.name().toLowerCase(Locale.ROOT)), String.valueOf(entry.getValue()), c);
         }
-        summaryCard.divide().addText(tr("manual"), UiChrome.ACCENT_GOLD);
+        summaryCard.divide().addText(clear ? tr("scope") : hint,
+            hasRisk() || unknown > 0 ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_SUB);
         summary.detailCard = summaryCard;
         rows.add(summary);
     }

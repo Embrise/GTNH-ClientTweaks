@@ -298,6 +298,36 @@ public final class VerifyMigrationScreen {
         }
     }
 
+    public static void checkClearMods(ModCheck result) {
+        String previous = I18n.getLanguage();
+        try {
+            for (String lang : new String[]{"zh_CN", "en_US"}) {
+                I18n.setLanguage(lang);
+                ModCheckRows view = new ModCheckRows();
+                view.reset(result);
+                ItemList list = new ItemList();
+                view.select(list.rows, false, () -> {});
+                ItemList.Row row = list.rows.get(0);
+                DetailRenderer.DetailCard card = row.detailCard;
+                if (!row.description.equals(L10n.tr("gtnhclienttweaks.mods.readOnly"))
+                        || !L10n.tr("gtnhclienttweaks.mods.noDifferences").equals(card.selection)
+                        || card.headingColor != UiChrome.ACCENT_GREEN || card.entries.size() != 1
+                        || card.entries.get(0).dividerBefore || card.entries.get(0).color != UiChrome.TEXT_SUB)
+                    throw new AssertionError("Clean mod comparison should have one header and no warning");
+                FontRenderer font = new FontRenderer();
+                list.right = 400;
+                new SelectionView(() -> {}).draw(list, font, row, 0, 26, false, 0);
+                if (font.positions.get(row.name)[0] != font.positions.get(row.description)[0])
+                    throw new AssertionError("Read-only description should align with its title");
+                DetailRenderer.drawDetailPanel(font, card, 0, 0, 278, 160, "Details", "");
+                if (!font.drawn.contains(card.heading) || !font.drawn.contains(card.selection) || card.maxScroll != 0)
+                    throw new AssertionError("Mod result must fit the side panel in " + lang);
+            }
+        } finally {
+            I18n.setLanguage(previous);
+        }
+    }
+
     public static void checkMods(gtnhclienttweaks.migration.pack.ModCheck result) {
         ModCheckRows view = new ModCheckRows();
         List<ItemList.Row> rows = new java.util.ArrayList<>();
