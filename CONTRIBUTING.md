@@ -175,6 +175,29 @@ update code
 4. `build.py` 检查上述方法的标记。缺少或格式错误时构建失败。达到复查版本时开发构建提示，正式构建暂停。维护者须检查窗口内的版本是否仍可能原样留下旧配置，尤其是升级后未保存设置的情况。
 5. 确认可淘汰后，同一提交删除转换、调用、标记及专用测试，保留通用测试，在正式版 [更新日志](CHANGELOG.md) 说明影响和升级路径。若仍需兼容，在方法注释写明延期依据并设定下一次复查版本。不得只修改日期绕过检查。
 
+#### 旧版兼容代码退场计划
+
+**目标是在 `0.6.0` 验收时，让新版 JAR 中仅为 `0.3.x` 及更早发行版保留的专用分支归零。** 以下是 `2.9` 线的开发目标。已发布的旧版可以承担最后一次恢复或转存，当前版本无需永久携带所有旧读取器。下表按次版本连续发布推算，跳号时按实际发布的前两个系列重算。各项独立验收，未经验证不对外承诺停用日期。
+
+| 目标版本 | 保障直升 | 工作与通过条件 |
+| --- | --- | --- |
+| `0.4.x` | `0.2.x`、`0.3.x` | 冻结旧格式。正式版预告旧目录扫描及旧备份恢复的退场计划。用两代样例验证直升，另在副本中验证旧备份恢复，记录最后可用的正式版、下载位置和操作步骤。 |
+| `0.5.0` | `0.3.x`、`0.4.x` | 按下方清单分别移除两个旧目录入口和旧备份读取器。验证旧数据保持原样、新目录仅列出 `-v1` 备份、旧 ZIP 仍可手选。复查无兼容线的更新地址回退。预告下一轮对 ZIP 摘要的要求。 |
+| `0.5.x` | 同上 | 留出一代手动转存期。在隔离实例导入可信的无摘要 ZIP，核对所需内容后重新导出，验证带摘要的新包能在目标版本导入。记录哪些内容可能被跳过。 |
+| `0.6.0` | `0.4.x`、`0.5.x` | 转存路径验证通过后，停止接受无逐文件 `sha256` 的 ZIP。自动发现及手动导入都执行新要求。核对本表、代码、资源和测试，列明仍未关闭的项目及原因。 |
+
+**构建标记未覆盖的两项检查**
+
+- [更新地址](src/gtnhclienttweaks/update/UpdateManager.java)的 `manifestUrlForVersion` 在缺少兼容线时回退到根目录 `update.json`。[构建入口](build.py)已要求发行号带兼容线。确认所有受支持入口后删除回退，验证无效版本停止联网且不影响启动，正常版本仍请求本线 `v1.json`。保留其他用途的版本比较和可选 `history` 处理。不改旧客户端或线上清单。
+- `0.2.0`、`0.2.1` 与 `0.3.0` 写出的 ZIP 都标为 `formatVersion=1`，从 `0.3.0` 起才写逐文件摘要。退场时同步修改 [ArchiveDiscovery](src/gtnhclienttweaks/migration/source/ArchiveDiscovery.java) 的无摘要计数和 [DataSource](src/gtnhclienttweaks/migration/source/DataSource.java) 的可选校验。保留 CRC、大小和路径检查。缺摘要、摘要不全或不符时写入前拒绝。当前导出仍可能省略 `extraMods` 或 `modpackVersion`，继续按信息不足处理。不得按文件名或自报版本放行。
+
+**每轮交接**
+
+1. 新增专用分支时写明最后产生旧数据的正式系列、必需的缓冲期、预计删除版本和验证方法。若 `0.4.x` 最后写入旧格式，`0.5.x`、`0.6.x` 负责过渡，`0.7.0` 首次可删。无需为没有格式变化的版本追加转换。
+2. 验收时分别测试干净安装、两代直升、从未打开过迁移页的连续升级、新旧混放和拒绝写入。恢复和转存只在副本中验证，保留原件。旧备份可能覆盖文件或依照 `added.tsv` 移除文件，不能要求玩家直接在正在使用的实例降级。转存受导入筛选与冲突保护影响，不承诺原样还原。
+3. 删除后从实际入口复核，确认没有旧路径扫描、旧格式解析、专用提示或无调用的辅助方法。保留拒绝不受支持输入且原件不变的测试。通用的高版本只读、实例扫描排除、隐私检查、改名失败后重试和回滚继续保留。
+4. 已完成项从本节移除，正式版更新日志保留适用范围和最后可用路径。未通过的项目只延期受阻部分，写明失败样例、缺少的验证和下次复查版本。仍有专用分支时不得标为清理完成。
+
 #### 配置与目录过渡期
 
 `0.4.0-beta3` 已移除 `0.0.1` 至 `0.1.0` 遗留的 `balancedStorage` 转换。`0.2.x` 和 `0.3.x` 均已在加载时转换该键。仅开发版使用的旧实例缓存路径也已退场。准备 `0.4.0` 正式版时在更新日志提醒从 `0.1.0` 或更早版本直升的玩家核对合成站布局开关。
@@ -189,7 +212,7 @@ update code
 
 - `ClientTweaksPaths` 旧路径用单行 `private static Path legacy名称(Path game)` 声明。`BackupTransaction` 的旧格式判定用单行 `static boolean isLegacy…(` 声明。紧上一行写 `// STORAGE_REVIEW X.Y.Z`。构建规则与 `CONFIG_REVIEW` 一致。见 [检查代码](tools/checks.py) 和 [独立复查测试](test/test_checks.py)。
 - 退场时核对 `packageRoots`、`backupRoots` 和 `ArchiveDiscovery`。保留 `InstanceDiscovery`、`.gitignore` 与 `tools/privacy_check.py` 的历史目录排除规则，防止误扫描和误提交。
-- 停止旧格式恢复时收紧 `BackupTransaction.list` 的后缀匹配，核对 `interrupted`、`isLegacy`、`restoreLegacy`、`JOURNAL`、`BackupInfo.legacy`、`BackupInspection.readLegacy`。同步检查 `DetailContent`、`PageCards` 和中英文 `opLegacy`、`cardLegacy`、`restore.legacy`。
+- 停止旧格式恢复时收紧 `BackupTransaction.list` 的后缀匹配，核对 `interrupted`、`isLegacy`、`restoreLegacy`、`JOURNAL`、`BackupInfo.legacy`、`BackupInspection.readLegacy`。同步检查 `DetailContent`、`PageCards` 和中英文 `opLegacy`、`cardLegacy`、`restore.legacy`。最后一个旧备份判定移除后，一并移除仅匹配该判定的构建检查和专用测试，保留通用复查能力。
 - [VerifyMigration](test/VerifyMigration.java) 中分别检查 `testLegacyStorage`、`testLegacyJournal`，保留 `testStorageDiscovery`、新版恢复、旧 ZIP 和高版本只读测试。[VerifyMigrationScreen](test/ui/migration/VerifyMigrationScreen.java) 仅移除旧备份样例和对应分支，保留中断标记、恢复确认、滚动位置与双语布局测试。
 - 保持轻量静默兼容，不额外添加过渡期界面提示。禁止自动搬运、删除或改写历史文件，不开发旧备份转换工具。
 - 默认导出到 `clienttweaks/packages/`，允许自选路径。自动备份写入 `clienttweaks/backups/`。发现及预览不创建目录，不将工作目录打入迁移包。目录不引入版本号，文件格式按各自兼容性独立演进。
