@@ -27,6 +27,13 @@ public final class SourceInfo {
         "(?i)(?:GT\\s*:?\\s*New\\s+Horizons|GTNH)\\s+v?(\\d+\\.\\d+(?:\\.\\d+)?(?:-[A-Za-z0-9.]+)?)");
     private static final Pattern PACK_FOLDER_VER = Pattern.compile(
         "(?i)(?:GT[_ -]*New[_ -]*Horizons|GTNH)[_ -]*v?(\\d+\\.\\d+(?:\\.\\d+)?(?:-[A-Za-z0-9.]+)?)");
+    // These are pack versions, not the core mod's savedVersion or a launcher nickname.
+    private static final String CONFIG_VERSION = "\\h*=\\h*v?(\\d+\\.\\d+\\.\\d+(?:-[A-Za-z0-9.]+)?)\\h*$";
+    private static final Pattern DREAMCRAFT_VERSION = Pattern.compile(
+        "(?m)^\\uFEFF?\\h*S:ModPackVersion" + CONFIG_VERSION);
+    private static final Pattern DREAMCORE_VERSION = Pattern.compile(
+        "(?m)^\\uFEFF?\\h*displayedModpackVersion" + CONFIG_VERSION);
+
     public static String normalizeNote(String raw) {
         if (raw == null) return "";
         String cleaned = raw.replace("\r\n", " ").replace('\r', ' ').replace('\n', ' ').replace('\t', ' ').trim();
@@ -59,6 +66,12 @@ public final class SourceInfo {
     public static String detectModpackVersion(Path gameDir, String windowTitle) {
         if (gameDir != null) {
             Path norm = gameDir.toAbsolutePath().normalize();
+            String pack = extractPackVersion(LauncherMetadata.metadata(norm, 512 * 1024,
+                "config", "GTNewHorizons", "dreamcraft.cfg"), DREAMCRAFT_VERSION);
+            if (!pack.isEmpty()) return "GTNH " + pack;
+            String displayed = extractPackVersion(LauncherMetadata.metadata(norm, 128 * 1024,
+                "config", "DreamCoreMod.properties"), DREAMCORE_VERSION);
+            if (!displayed.isEmpty()) return "GTNH " + displayed;
             String[] configCandidates = {
                 "config/CustomMainMenu/mainmenu.json",
                 "config/CustomMainMenu/menu.json",

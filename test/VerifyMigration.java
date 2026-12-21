@@ -1920,6 +1920,13 @@ public class VerifyMigration {
                         "Without consent the ZIP contains no mod list and must not imply a clean scan");
                 }
             }
+            try (DataSource data = DataSource.open(old)) {
+                ModCheck filesOnly = ModCheck.compare(data, old, target, "");
+                check(filesOnly.unknownPack && filesOnly.differences.stream().noneMatch(d -> d.replacement)
+                    && filesOnly.differences.stream().anyMatch(d -> d.id.equals("same") && d.state == ModCheck.State.SAME)
+                    && filesOnly.differences.stream().anyMatch(d -> d.state == ModCheck.State.DISABLED),
+                    "One missing baseline must use file comparison on both sides without masking disabled mods");
+            }
             putModIdentity(target, "mods/duplicate.jar", "same");
             put(target, "mods/broken.jar", "not a jar");
             try (DataSource data = DataSource.open(old)) {
@@ -2931,6 +2938,16 @@ public class VerifyMigration {
                 "Folder fallback modpack version detection");
             check("".equals(SourceInfo.detectModpackVersion(titleOnlyMc, "Minecraft 1.7.10")),
                 "Unrelated title must return empty modpack version");
+
+            Path renamed = Files.createDirectories(root.resolve("instances/GTNH293example/.minecraft"));
+            put(renamed, "config/DreamCoreMod.properties", "# displayedModpackVersion=2.9.0\nsavedVersion=2.9.105\n");
+            put(renamed, "config/GTNewHorizons/dreamcraft.cfg", "    S:ModPackVersion=2.9.x\n");
+            check(SourceInfo.detectModpackVersion(renamed, "").isEmpty(), "Never infer a baseline from nicknames or core versions");
+            put(renamed, "config/DreamCoreMod.properties", "\uFEFFdisplayedModpackVersion=2.9.2\r\nsavedVersion=2.9.106\r\n");
+            check("GTNH 2.9.2".equals(SourceInfo.detectModpackVersion(renamed, "")), "Displayed pack version fallback");
+            put(renamed, "config/GTNewHorizons/dreamcraft.cfg", "general {\r\n    S:ModPackVersion=2.9.3\r\n}\r\n");
+            check("GTNH 2.9.3".equals(SourceInfo.detectModpackVersion(renamed, null)),
+                "Explicit pack version beats stale generated metadata without a window title");
 
             check("GTNH290 (GTNH 2.9.0)".equals(SourceInfo.formatPackOrigin("GTNH 2.9.0", "GTNH290")),
                 "Distinct pack and instance format");

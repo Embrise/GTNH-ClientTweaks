@@ -184,8 +184,11 @@ public final class ModCheck {
             Inventory.Listing srcFiles = Inventory.listFiles(source);
             Inventory.Listing dstFiles = Inventory.listFiles(target);
             int total = srcFiles.files.size() + dstFiles.files.size();
-            old = Inventory.scan(source, src.modpackVersion(), srcFiles, progress, 0, total);
-            dst = Inventory.scan(target, version, dstFiles, progress, srcFiles.files.size(), total);
+            // A directory has the full inventory. With only one baseline, filtering one side
+            // would turn identical official JARs into apparent overrides on the other side.
+            boolean bothKnown = PackCatalog.hasVersion(src.modpackVersion()) && PackCatalog.hasVersion(version);
+            old = Inventory.scan(source, bothKnown ? src.modpackVersion() : "", srcFiles, progress, 0, total);
+            dst = Inventory.scan(target, bothKnown ? version : "", dstFiles, progress, srcFiles.files.size(), total);
         }
         return new ModCheck(old, dst);
     }

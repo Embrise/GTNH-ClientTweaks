@@ -346,6 +346,13 @@ public final class VerifyMigrationScreen {
                         throw new AssertionError("Untranslated mod notice in " + lang);
                     }
                 }
+                long uncertain = result.differences.stream().filter(d -> d.state == ModCheck.State.UNKNOWN).count();
+                int changes = (int) result.differences.stream()
+                    .filter(d -> d.state != ModCheck.State.UNKNOWN && d.state != ModCheck.State.SAME).count();
+                ItemList.Row summary = rows.stream().filter(r -> "mods:summary".equals(r.inspectKey)).findFirst().get();
+                if (!summary.description.equals(L10n.tr("gtnhclienttweaks.mods.uncertainCount", uncertain))
+                        || !summary.name.equals(ModCheckRows.summary(changes, 0, true)))
+                    throw new AssertionError("Unverified entries must not inflate the difference count");
                 if (!sawUnknown || !sawIncomplete) {
                     throw new AssertionError("Both unknownPack and incomplete notices must appear in " + lang);
                 }
@@ -366,6 +373,11 @@ public final class VerifyMigrationScreen {
                     throw new AssertionError("Unconfirmed-only mod scan must still gate world import");
                 }
                 List<ItemList.Row> rows = new java.util.ArrayList<>();
+                view.select(rows, false, () -> {});
+                long unknown = result.differences.stream().filter(d -> d.state == ModCheck.State.UNKNOWN).count();
+                if (rows.stream().noneMatch(r -> r.name.equals(L10n.tr("gtnhclienttweaks.mods.uncertainOnly", unknown))))
+                    throw new AssertionError("An uncertain scan is neither a mismatch nor a clean result");
+                rows.clear();
                 view.review(rows, false, true, () -> {});
                 if (rows.size() != 1 || !rows.get(0).name.contains(L10n.tr("gtnhclienttweaks.mods.acceptUnconfirmed", 1))
                         || rows.get(0).color != UiChrome.ACCENT_GOLD) {
@@ -1892,6 +1904,38 @@ public final class VerifyMigrationScreen {
         throw new AssertionError("Unreachable detail: " + text + " " + font.drawn);
     }
 
+    private static void checkSingleFile(int width) throws Exception {
+        String path = "config/NEI/client.cfg";
+        MigrationItem nei = MigrationItem.simple(MigrationItem.Category.NEI_PREFS, path, "NEI");
+        nei.files.add(path);
+        MigrationItem.FilePreview file = new MigrationItem.FilePreview();
+        for (int i = 0; i < 41; i++) file.changes.put("example.key_" + i, new SettingChange("0", "1"));
+        nei.filePreviews.put(path, file);
+        nei.choose(true);
+        MigrationScreen screen = selectionScreen(width, nei);
+        ItemList list = screen.list;
+        String group = L10n.tr("gtnhclienttweaks.migration.group.modPrefs");
+        pick(screen, group, 0, true);
+        if (list.rows.stream().filter(r -> r.editSettings).count() != 1 || list.rows.stream()
+                .noneMatch(r -> r.children == null && r.name.equals(nei.category.tag()) && r.description.contains("client.cfg")))
+            throw new AssertionError("Single file must not add another folder");
+        pick(screen, nei.category.tag(), 1, true);
+        screen.func_73863_a(0, 0, 0);
+        if (!path.equals(list.inspectedRow.detailCard.heading) || !list.inspectedRow.detailCard.scroll(-120))
+            throw new AssertionError("Open the only file directly");
+        int scroll = list.inspectedRow.detailCard.scrollY;
+        if (list.fullDetail) press(screen, 0);
+        press(screen, 3);
+        press(screen, 0);
+        if (list.selection.depth() != 1 || list.useSidePanel && (!list.inspectedRow.editSettings
+                || list.inspectedRow.detailCard.scrollY != scroll))
+            throw new AssertionError("Review back must restore the file and detail position");
+        press(screen, 0);
+        pick(screen, group, 0, true);
+        if (list.selection.depth() != 1 || list.fullDetail || nei.selectedSettingCount() != 41)
+            throw new AssertionError("Re-entering must not resurrect stale subfolders or change any choices");
+    }
+
     private static void checkGameFiles(int width) throws Exception {
         String options = "options.txt", video = "config/angelica-options.json";
         MigrationItem game = MigrationItem.simple(MigrationItem.Category.GAME, options, "Game");
@@ -2057,6 +2101,7 @@ public final class VerifyMigrationScreen {
             for (String lang : new String[]{"en_US", "zh_CN"}) {
                 I18n.setLanguage(lang);
                 for (int width : new int[]{320, 732, 1280}) {
+                    checkSingleFile(width);
                     checkGameFiles(width);
                     checkSettingRows(width);
                     MigrationScreen screen = new MigrationScreen(null);

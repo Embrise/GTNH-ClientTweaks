@@ -62,11 +62,16 @@ final class ModCheckRows {
         Map<ModCheck.State, Integer> counts = new EnumMap<>(ModCheck.State.class);
         for (ModCheck.Difference d : check.differences) counts.merge(d.state, 1, Integer::sum);
         int unchanged = counts.getOrDefault(ModCheck.State.SAME, 0);
-        int changed = check.differences.size() - unchanged;
-        String summaryTitle = summary(changed, counts.getOrDefault(ModCheck.State.MISSING, 0), check.incomplete);
-        int summaryColor = hasRisk()
+        int unknown = counts.getOrDefault(ModCheck.State.UNKNOWN, 0);
+        int changed = check.differences.size() - unchanged - unknown;
+        String summaryTitle = changed == 0 && unknown > 0 ? tr("uncertainOnly", unknown)
+            : summary(changed, counts.getOrDefault(ModCheck.State.MISSING, 0), check.incomplete);
+        int summaryColor = hasRisk() || unknown > 0
             ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY;
-        Row summary = new Row(summaryTitle, tr("manual"), summaryColor, null, "", null);
+        boolean mixed = unknown > 0 && changed > 0;
+        Row summary = new Row(summaryTitle, mixed ? tr("uncertainCount", unknown) : tr("manual"),
+            summaryColor, null, "", null);
+        if (mixed) summary.descColor = UiChrome.ACCENT_GOLD;
         summary.inspectKey = "mods:summary";
         if (!check.differences.isEmpty()) summary.children = () -> differences(rows, unchanged);
         DetailRenderer.DetailCard summaryCard = new DetailRenderer.DetailCard(summaryTitle, summaryColor);
@@ -91,6 +96,7 @@ final class ModCheckRows {
         if (unchanged > 0) {
             Row rest = new Row(tr("others", unchanged), tr("same"), UiChrome.TEXT_MUTED, null, "", null);
             rest.inspectKey = "mods:unchanged";
+            rest.detailCard = new DetailRenderer.DetailCard(rest.name, UiChrome.TEXT_PRIMARY).addText(rest.description, UiChrome.TEXT_SUB);
             rest.children = () -> {
                 for (ModCheck.Difference d : check.differences)
                     if (d.state == ModCheck.State.SAME) difference(rows, d);
