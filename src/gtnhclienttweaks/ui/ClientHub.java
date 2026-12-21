@@ -15,6 +15,7 @@ public final class ClientHub extends SingleClickScreen {
     }
 
     @Override
+    @SuppressWarnings("unchecked")
     public void func_73866_w_() {
         field_146292_n.clear();
         int width = Math.max(1, Math.min(200, field_146294_l - 16));

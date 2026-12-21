@@ -99,10 +99,6 @@ public final class MigrationScreen extends SingleClickScreen {
         return b;
     }
 
-    private void row(String name, String desc, Runnable click) {
-        row(name, desc, UiChrome.TEXT_PRIMARY, click, "", null);
-    }
-
     private void row(String name, String desc, int color, Runnable click, String action, Runnable more) {
         list.rows.add(new Row(name, desc, color, click, action, more));
     }
@@ -312,10 +308,10 @@ public final class MigrationScreen extends SingleClickScreen {
                     button(presetIds[i], bx, listY, wBtn, labels[i], !busy);
                 }
                 listY += 24;
-                modRows.select(list.rows, exporting(), this::refresh);
                 selectionTree.render(items, list.rows, exporting(), this::refresh,
                     list::reveal,
                     it -> { detail = it; savedOffset = list.offset; go(Page.WARNING); });
+                modRows.select(list.rows, exporting(), this::refresh);
                 next = L10n.tr("gtnhclienttweaks.migration.btn.next");
                 break;
 
@@ -370,6 +366,21 @@ public final class MigrationScreen extends SingleClickScreen {
                         sourceClosed ? UiChrome.ACCENT_GREEN : UiChrome.ACCENT_GOLD,
                         () -> { sourceClosed = !sourceClosed; refresh(); }, "", null);
                 }
+                for (MigrationItem item : items) if (item.selected && item.risk() == null
+                        && (item.category.personal() || item.category == Category.NEI_GLOBAL)) {
+                    pathRows(name(item), exporting() ? item.detailSummary : policy(item));
+                }
+                for (Category cat : ONLINE) {
+                    List<MigrationItem> records = records(items, cat);
+                    if (records.isEmpty()) continue;
+                    int number = count(records);
+                    info(L10n.tr("gtnhclienttweaks.migration.review.groupCount", cat.tag(), number, records.size()),
+                        number == 0 ? L10n.tr("gtnhclienttweaks.migration.review.skipped") : onlinePolicy(cat, exporting()));
+                }
+                for (MigrationItem item : items) if (item.selected && item.risk() == null
+                        && item.category == Category.TC_NODES) {
+                    pathRows(name(item), exporting() ? item.detailSummary : policy(item));
+                }
                 for (MigrationItem it : records(items, Category.WORLD)) if (it.selected) {
                     String summary = size(it.bytes);
                     List<String> comps = new ArrayList<>();
@@ -382,15 +393,21 @@ public final class MigrationScreen extends SingleClickScreen {
                 if (!exporting() && worldSelected)
                     pathRows(L10n.tr("gtnhclienttweaks.migration.world.copyTitle"),
                         L10n.tr("gtnhclienttweaks.migration.world.copyHint"));
-                for (MigrationItem item : items) if (item.selected && item.risk() != null) {
-                    pathRows(L10n.tr("gtnhclienttweaks.migration.review.riskItem", name(item)), item.risk());
+                List<MigrationItem> selectedCustomCfg = new ArrayList<>();
+                for (MigrationItem item : items) if (item.selected && item.risk() == null
+                        && item.category == Category.CUSTOM_CFG) {
+                    selectedCustomCfg.add(item);
                 }
-                for (Category cat : ONLINE) {
-                    List<MigrationItem> records = records(items, cat);
-                    if (records.isEmpty()) continue;
-                    int number = count(records);
-                    info(L10n.tr("gtnhclienttweaks.migration.review.groupCount", cat.tag(), number, records.size()),
-                        number == 0 ? L10n.tr("gtnhclienttweaks.migration.review.skipped") : onlinePolicy(cat, exporting()));
+                if (!exporting() && !selectedCustomCfg.isEmpty()) {
+                    info(L10n.tr("gtnhclienttweaks.migration.customCfg.reviewTitle"),
+                        L10n.tr("gtnhclienttweaks.migration.customCfg.spNotice"));
+                }
+                for (MigrationItem item : selectedCustomCfg) {
+                    pathRows(name(item), exporting() ? item.detailSummary : policy(item));
+                }
+                for (MigrationItem item : items) if (item.selected && item.risk() == null
+                        && item.category == Category.PACK_ORDER) {
+                    pathRows(name(item), exporting() ? item.detailSummary : policy(item));
                 }
                 for (Category cat : Category.values()) if (cat.extra()) {
                     List<MigrationItem> group = records(items, cat);
@@ -401,19 +418,8 @@ public final class MigrationScreen extends SingleClickScreen {
                             ? "gtnhclienttweaks.migration.review.extraExport"
                             : "gtnhclienttweaks.migration.review.extraImport"));
                 }
-                boolean hasSelectedCustomCfg = false;
-                for (MigrationItem item : items) if (item.selected && item.risk() == null
-                        && item.category == Category.CUSTOM_CFG) {
-                    hasSelectedCustomCfg = true;
-                    break;
-                }
-                if (!exporting() && hasSelectedCustomCfg) {
-                    info(L10n.tr("gtnhclienttweaks.migration.customCfg.reviewTitle"),
-                        L10n.tr("gtnhclienttweaks.migration.customCfg.spNotice"));
-                }
-                for (MigrationItem item : items) if (item.selected && item.risk() == null
-                        && item.category != Category.WORLD && !online(item.category) && !item.category.extra()) {
-                    pathRows(name(item), exporting() ? item.detailSummary : policy(item));
+                for (MigrationItem item : items) if (item.selected && item.risk() != null) {
+                    pathRows(L10n.tr("gtnhclienttweaks.migration.review.riskItem", name(item)), item.risk());
                 }
                 next = L10n.tr(exporting()
                     ? "gtnhclienttweaks.migration.btn.confirmExport"

@@ -111,7 +111,7 @@ public final class PersonalSettings {
             && before.matches("true|false") == after.matches("true|false"));
     }
 
-    private static String displayValue(String value) {
+    static String displayValue(String value) {
         if (value == null) return "—";
         if ("true".equals(value)) return L10n.tr("gtnhclienttweaks.migration.diff.on");
         if ("false".equals(value)) return L10n.tr("gtnhclienttweaks.migration.diff.off");
@@ -232,8 +232,12 @@ public final class PersonalSettings {
                                   Map<String,String> found, Map<String,String> replacements) {
         String text = new String(data, StandardCharsets.UTF_8);
         if (ModPreferences.json(path)) return ModPreferences.processJson(path, text, chosen, found, replacements);
-        boolean forge = ModPreferences.supports(path);
-        boolean inList = false;
+        if (ModPreferences.supports(path)) {
+            ForgeConfig.Result res = ForgeConfig.parse(data,
+                (k, v) -> chosen.contains(Category.GAME) && ModPreferences.allowed(path, k, v),
+                found, replacements);
+            return res != null && res.changed ? res.text : text;
+        }
         // JourneyMap writes CRLF in its header and LF in the JSON body.
         String[] lines = text.split("\n", -1);
         Deque<String> sections = new ArrayDeque<>();
@@ -253,18 +257,6 @@ public final class PersonalSettings {
                 from = match.start(3);
                 to = match.end(3);
             } else {
-                if (forge) {
-                    if (trimmed.startsWith("#")) continue;
-                    if (inList) {
-                        if (trimmed.equals(">")) inList = false;
-                        continue;
-                    }
-                    if (trimmed.endsWith("<") && !trimmed.contains("=")) inList = true;
-                    if (trimmed.endsWith("{") && !trimmed.contains("="))
-                        sections.addLast(trimmed.substring(0, trimmed.length()-1).trim());
-                    if (trimmed.equals("}") && !sections.isEmpty()) sections.removeLast();
-                    if (sections.isEmpty()) continue;
-                }
                 if (NEI.equals(path)) {
                     if (trimmed.equals("{")) sections.addLast(header);
                     else if (trimmed.equals("}") && !sections.isEmpty()) sections.removeLast();
@@ -277,13 +269,8 @@ public final class PersonalSettings {
                 value = line.substring(sep+1).trim();
                 from = sep+1;
                 to = line.length();
-                if (forge) {
-                    while (from < to && Character.isWhitespace(line.charAt(from))) from++;
-                    while (to > from && Character.isWhitespace(line.charAt(to-1))) to--;
-                }
             }
-            if (forge ? !chosen.contains(Category.GAME) || !ModPreferences.allowed(path, key, value)
-                      : !allowed(path, key, value, chosen)) continue;
+            if (!allowed(path, key, value, chosen)) continue;
             if (found != null) found.put(key, value);
             if (replacements != null && replacements.containsKey(key)) {
                 String next = replacements.get(key);

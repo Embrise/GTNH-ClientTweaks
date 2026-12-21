@@ -233,9 +233,7 @@ public final class MigrationEngine {
                 break;
             }
         }
-        boolean exporting = src instanceof DataSource.DirDataSource
-            && ((DataSource.DirDataSource) src).root.toAbsolutePath().normalize()
-                .equals(targetGameDir.toAbsolutePath().normalize());
+        boolean exporting = src.isSameRoot(targetGameDir);
         String targetVersion = !hasCustomCfg ? ""
             : exporting ? src.modpackVersion() : SourceInfo.detectModpackVersion(targetGameDir, null);
         MigrationProgress.checkCancelled();

@@ -1786,6 +1786,32 @@ public final class VerifyMigrationScreen {
                     if (items.stream().anyMatch(i -> i.category == MigrationItem.Category.CUSTOM_CFG && i.selected)) {
                         throw new AssertionError("Settings-only preset must leave CUSTOM_CFG unchecked in " + lang);
                     }
+                    // Verify top-level SELECT ordering: personal < customCfg < extras < warnings < modRows
+                    List<MigrationList.Row> topRows = screen.list.rows;
+                    int personalIdx = -1, customIdx = -1, worldsIdx = -1, extrasIdx = -1;
+                    for (int i = 0; i < topRows.size(); i++) {
+                        String rn = topRows.get(i).name;
+                        if (rn.contains(L10n.tr("gtnhclienttweaks.migration.group.personal"))) personalIdx = i;
+                        else if (rn.contains(L10n.tr("gtnhclienttweaks.migration.group.singleplayer"))) worldsIdx = i;
+                        else if (rn.contains(L10n.tr("gtnhclienttweaks.migration.group.customCfg"))) customIdx = i;
+                        else if (rn.contains(L10n.tr("gtnhclienttweaks.migration.group.extras"))) extrasIdx = i;
+                    }
+                    if (items.stream().noneMatch(i -> i.category == MigrationItem.Category.WORLD) && worldsIdx >= 0) {
+                        throw new AssertionError("Empty worlds must not emit a stub row in " + lang);
+                    }
+                    if (customIdx < 0 || (personalIdx >= 0 && customIdx <= personalIdx)
+                            || (extrasIdx >= 0 && customIdx >= extrasIdx)) {
+                        throw new AssertionError("customCfg must appear after personal/worlds and before extras in " + lang);
+                    }
+                    // Verify muted 0/N color and contained file preview in customCfg branch detail card
+                    UiChrome.DetailCard customCard = topRows.get(customIdx).detailCard;
+                    if (customCard == null || customCard.entries.stream().noneMatch(e -> e.color == 0x999999)) {
+                        throw new AssertionError("Unselected customCfg branch detail must show muted 0/N color in " + lang);
+                    }
+                    String itemsLabel = L10n.tr("gtnhclienttweaks.migration.detail.label.items");
+                    if (customCard.entries.stream().noneMatch(e -> itemsLabel.equals(e.label) && e.value.contains("Pollution.cfg"))) {
+                        throw new AssertionError("customCfg branch detail must list contained rule files in " + lang);
+                    }
                     pick(screen, L10n.tr("gtnhclienttweaks.migration.group.customCfg"), 0, true);
                     pick(screen, L10n.tr("gtnhclienttweaks.migration.group.customCfg"), 0, false);
                     if (items.stream().noneMatch(i -> i.category == MigrationItem.Category.CUSTOM_CFG && i.selected)) {

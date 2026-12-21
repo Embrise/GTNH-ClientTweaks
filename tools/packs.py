@@ -70,26 +70,19 @@ def versions():
     return entries
 
 
+FORGE_FULL_KEY_RE = re.compile(r'^(.+)\.([BIDS]:(?:"[^"\r\n=]+"|[^\s=]+))$')
+FORGE_DEFAULT_KEY_RE = re.compile(r"^[BIDS]:[\w.]+$")
+FORGE_DEFAULT_VAL_RE = re.compile(r"^(?:true|false|[\d.]+|[A-Z_]+)$")
+
+
 def forge_defaults(text):
-    sections = []
-    in_list = False
-    for raw in text.splitlines():
-        line = raw.strip()
-        if not line or line.startswith("#"):
-            continue
-        if in_list:
-            in_list = line != ">"
-        elif line.endswith("<") and "=" not in line:
-            in_list = True
-        elif line.endswith("{") and "=" not in line:
-            sections.append(line[:-1].strip())
-        elif line == "}":
-            sections.pop()
-        elif sections and re.fullmatch(r"[BIDS]:[\w.]+=(?:true|false|[\d.]+|[A-Z_]+)", line):
-            key, value = line.split("=")
-            yield ".".join([*sections, key]), value
-    if sections or in_list:
+    entries = forge_cfg_entries(text)
+    if entries is None:
         raise ValueError("Unclosed Forge section")
+    for full_key, value in entries.items():
+        match = FORGE_FULL_KEY_RE.fullmatch(full_key)
+        if match and FORGE_DEFAULT_KEY_RE.fullmatch(match.group(2)) and FORGE_DEFAULT_VAL_RE.fullmatch(value):
+            yield full_key, value
 
 
 def forge_cfg_entries(text):

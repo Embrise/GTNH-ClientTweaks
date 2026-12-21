@@ -9,16 +9,12 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
 
 /**
  * Opt-in migration of a curated allowlist of common singleplayer gameplay rules modified away
@@ -38,11 +34,6 @@ public final class CustomConfigs {
         POLLUTION, GREGTECH, AE2, THAUMCRAFT, WARP_THEORY, SPICE_OF_LIFE, RANDOM_THINGS, INFERNAL_MOBS
     ));
 
-    private static final Pattern KEY_LINE = Pattern.compile("^([BIDS]:(?:\"[^\"\\r\\n=]+\"|[^\\s=]+))=(.*)$");
-    private static final Pattern FULL_KEY = Pattern.compile("^(.+)\\.([BIDS]:(?:\"[^\"\\r\\n=]+\"|[^\\s=]+))$");
-    private static final Pattern SIMPLE_SECTION = Pattern.compile("^[A-Za-z0-9_]+$");
-    private static final Pattern INT_VALUE = Pattern.compile("^-?\\d+$");
-
     private CustomConfigs() {}
 
     public static boolean supports(String path) {
@@ -50,13 +41,9 @@ public final class CustomConfigs {
     }
 
     private static boolean intRange(String v, int min, int max) {
-        if (!INT_VALUE.matcher(v).matches()) return false;
-        try {
-            long n = Long.parseLong(v);
-            return n >= min && n <= max;
-        } catch (NumberFormatException e) {
-            return false;
-        }
+        if (!ForgeConfig.isInt(v)) return false;
+        long n = Long.parseLong(v);
+        return n >= min && n <= max;
     }
 
     private static boolean doubleRange(String v, double min, double max) {
@@ -102,147 +89,26 @@ public final class CustomConfigs {
         }
     }
 
-    public static boolean valuesEqual(String key, String a, String b) {
-        if (a == null || b == null) return a == b;
-        if (a.equals(b)) return true;
-        Matcher m = key == null ? null : FULL_KEY.matcher(key);
-        char kind = (m != null && m.matches()) ? m.group(2).charAt(0) : 0;
-        if (kind == 'I') {
-            try {
-                return Long.parseLong(a) == Long.parseLong(b);
-            } catch (NumberFormatException ignored) {}
-        } else if (kind == 'D') {
-            try {
-                return Double.parseDouble(a) == Double.parseDouble(b);
-            } catch (NumberFormatException ignored) {}
-        }
-        return false;
-    }
-
-    private static boolean validScalar(char kind, String value) {
-        switch (kind) {
-            case 'B':
-                return "true".equals(value) || "false".equals(value);
-            case 'I':
-                if (!INT_VALUE.matcher(value).matches()) return false;
-                try {
-                    Long.parseLong(value);
-                    return true;
-                } catch (NumberFormatException e) {
-                    return false;
-                }
-            case 'D':
-                try {
-                    return Double.isFinite(Double.parseDouble(value));
-                } catch (NumberFormatException e) {
-                    return false;
-                }
-            case 'S':
-                if (value.length() > 4096) return false;
-                for (int i = 0; i < value.length(); i++) {
-                    if (value.charAt(i) < 32) return false;
-                }
-                return true;
-            default:
-                return false;
-        }
-    }
-
-    private static final class ParseResult {
-        final String text;
-        final boolean changed;
-
-        ParseResult(String text, boolean changed) {
-            this.text = text;
-            this.changed = changed;
-        }
-    }
-
-    private static ParseResult parse(byte[] data, Map<String, String> found, Map<String, String> replacements) {
-        if (data == null || data.length == 0) return null;
-        String rawText = new String(data, StandardCharsets.UTF_8);
-        boolean bom = rawText.startsWith("\ufeff");
-        String body = bom ? rawText.substring(1) : rawText;
-        String[] lines = body.split("\n", -1);
-        Deque<String> sections = new ArrayDeque<>();
-        boolean inList = false;
-        boolean changed = false;
-
-        for (int i = 0; i < lines.length; i++) {
-            String raw = lines[i];
-            String end = raw.endsWith("\r") ? "\r" : "";
-            String line = raw.substring(0, raw.length() - end.length());
-            String trimmed = line.trim();
-            if (trimmed.isEmpty() || trimmed.startsWith("#")) continue;
-            if (inList) {
-                if (trimmed.equals(">")) inList = false;
-                continue;
-            }
-            if (trimmed.endsWith("<") && trimmed.indexOf('=') < 0) {
-                inList = true;
-                continue;
-            }
-            if (trimmed.endsWith("{") && trimmed.indexOf('=') < 0) {
-                String sec = trimmed.substring(0, trimmed.length() - 1).trim();
-                if (sec.length() >= 2 && sec.charAt(0) == '"' && sec.charAt(sec.length() - 1) == '"') {
-                    sec = sec.substring(1, sec.length() - 1);
-                }
-                if (sec.isEmpty() || sec.indexOf('.') >= 0 || sec.indexOf('"') >= 0) return null;
-                sections.addLast(sec);
-                continue;
-            }
-            if (trimmed.equals("}")) {
-                if (sections.isEmpty()) return null;
-                sections.removeLast();
-                continue;
-            }
-            if (sections.isEmpty()) continue;
-            Matcher m = KEY_LINE.matcher(trimmed);
-            if (!m.matches()) continue;
-            String rawKey = m.group(1);
-            String rawVal = m.group(2).trim();
-            if (!validScalar(rawKey.charAt(0), rawVal)) continue;
-            String fullKey = String.join(".", sections) + "." + rawKey;
-            if (found != null) found.put(fullKey, rawVal);
-            if (replacements != null && replacements.containsKey(fullKey)) {
-                String next = replacements.get(fullKey);
-                if (next != null && validScalar(rawKey.charAt(0), next) && !valuesEqual(fullKey, rawVal, next)) {
-                    int eq = line.indexOf('=');
-                    if (eq >= 0) {
-                        int valStart = eq + 1;
-                        while (valStart < line.length() && Character.isWhitespace(line.charAt(valStart))) valStart++;
-                        int valEnd = line.length();
-                        while (valEnd > valStart && Character.isWhitespace(line.charAt(valEnd - 1))) valEnd--;
-                        lines[i] = line.substring(0, valStart) + next + line.substring(valEnd) + end;
-                        changed = true;
-                    }
-                }
-            }
-        }
-        if (!sections.isEmpty() || inList) return null;
-        if (!changed) return new ParseResult(rawText, false);
-        return new ParseResult((bom ? "\ufeff" : "") + String.join("\n", lines), true);
-    }
-
     private static Map<String, String> readScalars(byte[] data) {
         if (data == null || data.length == 0) return Collections.emptyMap();
         Map<String, String> found = new LinkedHashMap<>();
-        return parse(data, found, null) != null ? found : Collections.<String, String>emptyMap();
+        return ForgeConfig.parse(data, null, found, null) != null ? found : Collections.<String, String>emptyMap();
     }
 
     private static Map<String, String> sourceModified(String path, byte[] data, String version) {
         if (data == null || !PackCatalog.hasVersion(version) || !supports(path)) {
             return Collections.emptyMap();
         }
-        Map<String, String> found = readScalars(data);
-        if (found.isEmpty()) return Collections.emptyMap();
+        Map<String, String> found = new LinkedHashMap<>();
+        if (ForgeConfig.parse(data, (k, v) -> allowed(path, k, v), found, null) == null || found.isEmpty()) {
+            return Collections.emptyMap();
+        }
         Map<String, String> modified = new LinkedHashMap<>();
         for (Map.Entry<String, String> e : found.entrySet()) {
             String key = e.getKey();
             String val = e.getValue();
-            if (!allowed(path, key, val)) continue;
             String official = PackCatalog.defaultValue(path, version, key);
-            if (official != null && !valuesEqual(key, val, official)) {
+            if (official != null && !PackCatalog.sameValue(key, val, official)) {
                 modified.put(key, val);
             }
         }
@@ -251,13 +117,6 @@ public final class CustomConfigs {
 
     private static String shortLabel(String path) {
         return path.startsWith("config/") ? path.substring("config/".length()) : path;
-    }
-
-    private static String displayValue(String value) {
-        if (value == null) return "—";
-        if ("true".equals(value)) return L10n.tr("gtnhclienttweaks.migration.diff.on");
-        if ("false".equals(value)) return L10n.tr("gtnhclienttweaks.migration.diff.off");
-        return value;
     }
 
     public static void scan(DataSource src, List<MigrationItem> items) {
@@ -293,7 +152,7 @@ public final class CustomConfigs {
                 for (Map.Entry<String, String> e : modified.entrySet()) {
                     String key = e.getKey();
                     String def = PackCatalog.defaultValue(path, src.modpackVersion(), key);
-                    preview.changes.put(key, displayValue(def) + " → " + displayValue(e.getValue()));
+                    preview.changes.put(key, PersonalSettings.displayValue(def) + " → " + PersonalSettings.displayValue(e.getValue()));
                 }
                 item.filePreviews.put(path, preview);
                 return item.detailSummary;
@@ -310,15 +169,15 @@ public final class CustomConfigs {
                 String val = e.getValue();
                 String before = current.get(key);
                 String after = planned.get(key);
-                if (before != null && valuesEqual(key, before, val)) {
+                if (before != null && PackCatalog.sameValue(key, before, val)) {
                     preview.same++;
-                } else if (after != null && valuesEqual(key, after, val)) {
-                    preview.changes.put(key, displayValue(before) + " → " + displayValue(val));
+                } else if (after != null && PackCatalog.sameValue(key, after, val)) {
+                    preview.changes.put(key, PersonalSettings.displayValue(before) + " → " + PersonalSettings.displayValue(val));
                     if (hasTargetVer && PackCatalog.defaultChanged(path, src.modpackVersion(), targetVersion, key)) {
                         String srcDef = PackCatalog.defaultValue(path, src.modpackVersion(), key);
                         String dstDef = PackCatalog.defaultValue(path, targetVersion, key);
                         preview.notes.put(key, L10n.tr("gtnhclienttweaks.migration.customCfg.defaultChanged",
-                            displayValue(srcDef), displayValue(dstDef)));
+                            PersonalSettings.displayValue(srcDef), PersonalSettings.displayValue(dstDef)));
                     }
                 } else {
                     preview.skipped++;
@@ -334,32 +193,11 @@ public final class CustomConfigs {
     }
 
     public static byte[] filter(String path, byte[] source, String version) {
-        Map<String, String> modified = sourceModified(path, source, version);
-        Map<String, List<String>> sections = new LinkedHashMap<>();
-        for (Map.Entry<String, String> e : modified.entrySet()) {
-            String key = e.getKey();
-            Matcher m = FULL_KEY.matcher(key);
-            if (!m.matches()) continue;
-            String section = m.group(1);
-            String rawKey = m.group(2);
-            sections.computeIfAbsent(section, k -> new ArrayList<String>()).add(rawKey + "=" + e.getValue());
-        }
-        StringBuilder out = new StringBuilder();
-        for (Map.Entry<String, List<String>> e : sections.entrySet()) {
-            String[] parts = e.getKey().split("\\.");
-            for (String part : parts) {
-                boolean needsQuote = !SIMPLE_SECTION.matcher(part).matches();
-                out.append(needsQuote ? "\"" + part + "\"" : part).append(" {\n");
-            }
-            for (String line : e.getValue()) out.append(line).append('\n');
-            for (int i = 0; i < parts.length; i++) out.append("}\n");
-        }
-        return out.toString().getBytes(StandardCharsets.UTF_8);
+        return ForgeConfig.exportEntries(sourceModified(path, source, version)).getBytes(StandardCharsets.UTF_8);
     }
 
     public static byte[] merge(String path, byte[] source, byte[] target, List<String> warnings, String version) {
-        Map<String, String> values = sourceModified(path, source, version);
-        return apply(path, target, values, warnings);
+        return apply(path, target, sourceModified(path, source, version), warnings);
     }
 
     private static byte[] apply(String path, byte[] target, Map<String, String> values, List<String> warnings) {
@@ -370,7 +208,7 @@ public final class CustomConfigs {
             return target;
         }
         Map<String, String> existing = new LinkedHashMap<>();
-        ParseResult res = parse(target, existing, values);
+        ForgeConfig.Result res = ForgeConfig.parse(target, null, existing, values);
         if (res == null) {
             warnings.add(L10n.tr("gtnhclienttweaks.migration.personal.warnSkippedKeys", label, values.size()));
             return target;

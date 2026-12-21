@@ -58,15 +58,17 @@ public final class PackCatalog {
         return a != null && b != null && !sameValue(key, a, b);
     }
 
-    private static boolean sameValue(String key, String a, String b) {
+    public static boolean sameValue(String key, String a, String b) {
+        if (a == null || b == null) return a == b;
         if (a.equals(b)) return true;
-        if (key.contains(".I:")) {
+        if (key != null && key.contains(".I:")) {
             try {
                 return Long.parseLong(a) == Long.parseLong(b);
             } catch (NumberFormatException ignored) {}
-        } else if (key.contains(".D:")) {
+        } else if (key != null && (key.contains(".D:") || key.contains(".S:"))) {
             try {
-                return Double.parseDouble(a) == Double.parseDouble(b);
+                double da = Double.parseDouble(a), db = Double.parseDouble(b);
+                return Double.isFinite(da) && Double.isFinite(db) && da == db;
             } catch (NumberFormatException ignored) {}
         }
         return false;
@@ -86,13 +88,7 @@ public final class PackCatalog {
             if (rule == null) return false;
             if (version.isEmpty()) return true;
             if (rule instanceof Map) rule = MiniJson.asObject(rule).get(version);
-            if (rule == null || rule.equals(entry.getValue())) return true;
-            if (entry.getKey().contains(".S:") || entry.getKey().contains(".D:")) {
-                try {
-                    return Double.parseDouble(rule.toString()) == Double.parseDouble(entry.getValue());
-                } catch (NumberFormatException ignored) {}
-            }
-            return false;
+            return rule == null || sameValue(entry.getKey(), rule.toString(), entry.getValue());
         });
     }
 }

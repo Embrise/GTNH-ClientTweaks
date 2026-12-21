@@ -57,8 +57,7 @@ final class MigrationPolicy {
     }
 
     static void prepare(DataSource src, List<MigrationItem> items, Path target, String player) {
-        boolean export = src instanceof DataSource.DirDataSource
-            && ((DataSource.DirDataSource)src).root.toAbsolutePath().normalize().equals(target.toAbsolutePath().normalize());
+        boolean export = src.isSameRoot(target);
         for (MigrationItem it : items) {
             try {
                 it.assess(export ? null : risk(src, it, target, player));

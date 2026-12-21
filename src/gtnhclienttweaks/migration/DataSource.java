@@ -69,6 +69,7 @@ public interface DataSource extends Closeable {
     long size(String path);
     long lastModified(String path);
 
+    default boolean isSameRoot(Path target) { return false; }
     default Object modSnapshot() { return null; }
     default String sourceInstance() { return ""; }
     default String modpackVersion() { return ""; }
@@ -238,6 +239,11 @@ public interface DataSource extends Closeable {
         }
 
         public String displayName() { return name; }
+
+        @Override
+        public boolean isSameRoot(Path target) {
+            return target != null && root.equals(target.toAbsolutePath().normalize());
+        }
         public String subtitle() { return sub; }
         @Override public String sourceInstance() { return name == null ? "" : name; }
         @Override public String modpackVersion() { return modpackVersion; }

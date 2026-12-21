@@ -120,19 +120,6 @@ final class ModPreferences {
             return MiniJson.toJson(ANGELICA.equals(path) ? Collections.singletonMap("quality", fields) : fields, true) + "\n";
         }
         // Rebuild only allowlisted Forge categories, without source comments or unrelated settings.
-        Map<String,List<String>> sections = new LinkedHashMap<>();
-        values.forEach((k, v) -> {
-            int split = k.lastIndexOf('.', k.indexOf(':'));
-            sections.computeIfAbsent(k.substring(0, split), ignored -> new ArrayList<>())
-                .add(k.substring(split + 1) + "=" + v);
-        });
-        StringBuilder out = new StringBuilder();
-        sections.forEach((section, lines) -> {
-            String[] parts = section.split("\\.");
-            for (String part : parts) out.append(part).append(" {\n");
-            for (String line : lines) out.append(line).append('\n');
-            for (String ignored : parts) out.append("}\n");
-        });
-        return out.toString();
+        return ForgeConfig.exportEntries(values);
     }
 }

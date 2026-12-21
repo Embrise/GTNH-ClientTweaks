@@ -47,11 +47,8 @@ final class MigrationSelection {
 
     private void worlds() {
         List<MigrationItem> worlds = records(items, Category.WORLD);
+        if (worlds.isEmpty()) return;
         String title = L10n.tr("gtnhclienttweaks.migration.group.singleplayer");
-        if (worlds.isEmpty()) {
-            info(title, L10n.tr("gtnhclienttweaks.migration.world.empty"));
-            return;
-        }
         if (!branch("worlds", title, L10n.tr("gtnhclienttweaks.migration.group.singleplayerDesc"),
                 worlds, 0, false)) return;
         for (MigrationItem it : worlds) {
@@ -145,6 +142,8 @@ final class MigrationSelection {
             }
         }
         worlds();
+        if (branch("customCfg", L10n.tr("gtnhclienttweaks.migration.group.customCfg"),
+                L10n.tr("gtnhclienttweaks.migration.group.customCfgDesc"), customCfgs, 0, false)) leaves(customCfgs, 1);
         if (branch("extras", L10n.tr("gtnhclienttweaks.migration.group.extras"),
                 L10n.tr("gtnhclienttweaks.migration.group.extrasDesc"), extras, 0, false)) {
             for (Category cat : Category.values()) if (cat.extra()) {
@@ -158,8 +157,6 @@ final class MigrationSelection {
                 if (branch("extra:" + cat.name(), cat.tag(), folderDesc, list, 1, false)) leaves(list, 2);
             }
         }
-        if (branch("customCfg", L10n.tr("gtnhclienttweaks.migration.group.customCfg"),
-                L10n.tr("gtnhclienttweaks.migration.group.customCfgDesc"), customCfgs, 0, false)) leaves(customCfgs, 1);
         if (branch("warnings", L10n.tr("gtnhclienttweaks.migration.group.warnings"),
                 L10n.tr("gtnhclienttweaks.migration.group.warningsDesc"), warnings, 0, true)) leaves(warnings, 1);
         if (items.isEmpty()) info(L10n.tr("gtnhclienttweaks.migration.emptyList"),
@@ -208,7 +205,7 @@ final class MigrationSelection {
             selText = n + "/" + list.size();
         }
         branchCard.add(L10n.tr("gtnhclienttweaks.migration.detail.label.selection"), selText,
-            risky ? UiChrome.ACCENT_GOLD : UiChrome.ACCENT_GREEN);
+            risky ? UiChrome.ACCENT_GOLD : n > 0 ? UiChrome.ACCENT_GREEN : 0x999999);
         Map<Category, int[]> catCounts = new LinkedHashMap<>();
         for (MigrationItem it : list) {
             int[] pair = catCounts.computeIfAbsent(it.category, c -> new int[2]);
@@ -223,6 +220,17 @@ final class MigrationSelection {
             }
             branchCard.add(L10n.tr("gtnhclienttweaks.migration.detail.label.items"),
                 String.join("\n", catLines), UiChrome.TEXT_SUB);
+        } else if (catCounts.size() == 1 && (catCounts.containsKey(Category.CUSTOM_CFG)
+                || catCounts.containsKey(Category.WORLD))) {
+            List<String> names = new ArrayList<>();
+            int limit = Math.min(8, list.size());
+            for (int i = 0; i < limit; i++) {
+                MigrationItem it = list.get(i);
+                names.add(it.category == Category.WORLD ? worldName(it) : name(it));
+            }
+            if (list.size() > limit) names.add("...");
+            branchCard.add(L10n.tr("gtnhclienttweaks.migration.detail.label.items"),
+                String.join("\n", names), UiChrome.TEXT_SUB);
         }
         branchCard.addText(L10n.tr(risky
             ? "gtnhclienttweaks.migration.detail.riskBranchHint"

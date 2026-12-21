@@ -1,9 +1,7 @@
 package gtnhclienttweaks.migration;
 
 import gtnhclienttweaks.L10n;
-import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
