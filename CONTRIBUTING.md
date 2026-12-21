@@ -273,8 +273,8 @@ update code
 | 目录 | 职责 |
 |---|---|
 | [discovery/](src/gtnhclienttweaks/migration/discovery/) | 实例识别、磁盘查找与已知客户端缓存 |
-| [settings/](src/gtnhclienttweaks/migration/settings/) | 原生偏好字段、已修改的官方 Forge `.cfg` 差异检测、格式校验、预览与合并 |
-| [pack/](src/gtnhclienttweaks/migration/pack/) | 读取官方模组与配置基准（`packs.json`、`pack-cfgs.json.gz`）、只读扫描 JAR、对比实例及可选 ZIP 清单 |
+| [settings/](src/gtnhclienttweaks/migration/settings/) | 原生偏好字段、常用单人玩法规则白名单、格式校验、预览与合并 |
+| [pack/](src/gtnhclienttweaks/migration/pack/) | 读取官方基准（`packs.json`）、只读扫描 JAR、对比实例及可选 ZIP 清单 |
 | [merge/](src/gtnhclienttweaks/migration/merge/) | 独立处理矿脉、地图、灵气节点、NEI 和服务器列表 |
 | [model/](src/gtnhclienttweaks/migration/model/) | 来源记录和执行报告 |
 | [ui/](src/gtnhclienttweaks/ui/) | MigrationScreen 控制页面和任务，MigrationList 管理滚动列表与详情检视，ExportForm 处理导出路径校验与完成摘要，MigrationSelection 组织选择树，MigrationDetails 生成摘要和详情，ModCheckRows 显示检查及风险确认 |
@@ -283,14 +283,14 @@ update code
 
 #### 官方客户端基准
 
-[tools/versions.txt](tools/versions.txt) 按升序列出已确认的兼容范围，构建脚本从首尾版本生成更新清单的 `gtnhRange`。日常构建直接读取已提交的 [packs.json](assets/gtnhclienttweaks/packs.json) 与 [pack-cfgs.json.gz](assets/gtnhclienttweaks/pack-cfgs.json.gz)。新增支持版本时先按 3.1 节验证，再将全部对应的 Java 17–26 原版 ZIP 放入同一目录，使用 Python 3.10+ 和 JDK 17+ 运行以下命令。
+[tools/versions.txt](tools/versions.txt) 按升序列出已确认的兼容范围，构建脚本从首尾版本生成更新清单的 `gtnhRange`。日常构建直接读取已提交的 [packs.json](assets/gtnhclienttweaks/packs.json)。新增支持版本时先按 3.1 节验证，再将全部对应的 Java 17–26 原版 ZIP 放入同一目录，使用 Python 3.10+ 和 JDK 17+ 运行以下命令。
 
 ```bash
 python tools/packs.py "<官方客户端 ZIP 目录>"
 python release.py
 ```
 
-生成器完整读取所有指定版本后才替换资源。相同模组文件共享一份摘要记录，相同配置共用一个值，变化的值按版本记录。`packs.json` 记录 Forge 个人偏好默认值与 `javap` 提取的 Angelica 画质字段（并核对基础与 Java 17 构造器）及模组摘要。`pack-cfgs.json.gz`（排除 `config/defaultserverlist.cfg`，使用确定性 gzip）记录官方 Forge `.cfg` 的标量默认值与文件摘要，供「已修改的官方配置」（`Category.CUSTOM_CFG`，默认不勾选、排除 `PersonalSettings` 已接管文件）做差异检测、按需导出和原位替换；遇到目标版本官方默认值已变更的键会在预览中提示。遇到未识别的结构应核实来源。审查资源差异时检查各版本 JAR 数、核心模组身份、配置字段和各版本间的变化。原包与客户端实例都不提交。
+生成器完整读取所有指定版本后才替换资源。相同模组文件共享一份摘要记录，相同配置共用一个值，变化的值按版本记录。`packs.json` 统一记录 Forge 个人偏好默认值、Angelica 画质字段（`javap` 提取并核对基础与 Java 17 构造器）、模组摘要，以及「单人玩法规则」（`Category.CUSTOM_CFG`，默认不勾选）的 8 个常用整合包 `.cfg` 白名单键（28 项，避免扫描全量配置或误抓模组运行时回写的版本戳）。遇到未识别的结构应核实来源。审查资源差异时检查各版本 JAR 数、核心模组身份、配置字段和各版本间的变化。原包与客户端实例都不提交。
 
 迁移字段必须先通过原生格式、类型及允许范围检查。基准只过滤已允许的字段，不能扩大可写范围。对具备原包基准的模组设置，来源值等于默认值或版本无法核实时跳过。按键、原版选项、NEI、JourneyMap 和本模组的显式偏好独立处理。预览以实际合并函数在内存中的输出为准。新增设置时同时检查直导、ZIP、重复导入、目标缺失、字段类型变化及恢复行为。
 
