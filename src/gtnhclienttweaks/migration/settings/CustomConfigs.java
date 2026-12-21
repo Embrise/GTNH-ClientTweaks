@@ -27,6 +27,8 @@ import java.util.regex.Pattern;
  */
 public final class CustomConfigs {
     private static final Pattern KEY_LINE = Pattern.compile("^([BIDS]:(?:\"[^\"\\r\\n=]+\"|[^\\s=]+))=(.*)$");
+    private static final Pattern FULL_KEY = Pattern.compile("^(.+)\\.([BIDS]:(?:\"[^\"\\r\\n=]+\"|[^\\s=]+))$");
+    private static final Pattern SIMPLE_SECTION = Pattern.compile("^[A-Za-z0-9_]+$");
     private static final Pattern INT_VALUE = Pattern.compile("^-?\\d+$");
 
     private CustomConfigs() {}
@@ -38,11 +40,13 @@ public final class CustomConfigs {
     public static boolean valuesEqual(String key, String a, String b) {
         if (a == null || b == null) return a == b;
         if (a.equals(b)) return true;
-        if (key != null && key.contains(".I:")) {
+        Matcher m = key == null ? null : FULL_KEY.matcher(key);
+        char kind = (m != null && m.matches()) ? m.group(2).charAt(0) : 0;
+        if (kind == 'I') {
             try {
                 return Long.parseLong(a) == Long.parseLong(b);
             } catch (NumberFormatException ignored) {}
-        } else if (key != null && key.contains(".D:")) {
+        } else if (kind == 'D') {
             try {
                 return Double.parseDouble(a) == Double.parseDouble(b);
             } catch (NumberFormatException ignored) {}
@@ -270,18 +274,17 @@ public final class CustomConfigs {
         Map<String, List<String>> sections = new LinkedHashMap<>();
         for (Map.Entry<String, String> e : modified.entrySet()) {
             String key = e.getKey();
-            int colon = key.indexOf(':');
-            int split = key.lastIndexOf('.', colon);
-            if (split <= 0) continue;
-            String section = key.substring(0, split);
-            String rawKey = key.substring(split + 1);
+            Matcher m = FULL_KEY.matcher(key);
+            if (!m.matches()) continue;
+            String section = m.group(1);
+            String rawKey = m.group(2);
             sections.computeIfAbsent(section, k -> new ArrayList<String>()).add(rawKey + "=" + e.getValue());
         }
         StringBuilder out = new StringBuilder();
         for (Map.Entry<String, List<String>> e : sections.entrySet()) {
             String[] parts = e.getKey().split("\\.");
             for (String part : parts) {
-                boolean needsQuote = part.indexOf(' ') >= 0 || part.indexOf('\t') >= 0;
+                boolean needsQuote = !SIMPLE_SECTION.matcher(part).matches();
                 out.append(needsQuote ? "\"" + part + "\"" : part).append(" {\n");
             }
             for (String line : e.getValue()) out.append(line).append('\n');

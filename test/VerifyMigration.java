@@ -1953,12 +1953,15 @@ public class VerifyMigration {
             String pollutionPath = "config/GregTech/Pollution.cfg";
             String bloodPath = "config/AWWayofTime.cfg";
             String openBlocksPath = "config/OpenBlocks.cfg";
+            String iguanaPath = "config/IguanaTinkerTweaks/Modules.cfg";
             String pollutionTarget = "# keep comment\r\npollution {\r\n    B:\"Activate Pollution\"=true\r\n    D:pollutionPerSecond=1.0\r\n}\r\n";
             String pollutionSource = "# source comment\r\npollution {\r\n    B:\"Activate Pollution\"=false\r\n    D:pollutionPerSecond=1\r\n}\r\n";
             String bloodTarget = "\"alchemy potion blacklist\" {\n    B:\"Fire Resistance\"=false\n    B:keepOther=true\n}\n";
             String bloodSource = "\"alchemy potion blacklist\" {\n    B:\"Fire Resistance\"=true\n    B:keepOther=true\n}\n";
             String obTarget = "features {\n    B:explosiveEnchantGrief=false\n}\n";
             String obSource = "features {\n    B:explosiveEnchantGrief=false\n}\n";
+            String iguanaTarget = "\"tinker's construct addon: iguana tweaks for tinkers construct\" {\n    B:Debug=false\n    B:Items=true\n}\n";
+            String iguanaSource = "\"tinker's construct addon: iguana tweaks for tinkers construct\" {\n    B:Debug=true\n    B:Items=true\n}\n";
             // Source 2.9.0 defaults: explosiveEnchantGrief=true; target 2.9.3 default=false
             put(old, pollutionPath, pollutionSource);
             put(target, pollutionPath, pollutionTarget);
@@ -1966,6 +1969,8 @@ public class VerifyMigration {
             put(target, bloodPath, bloodTarget);
             put(old, openBlocksPath, obSource);
             put(target, openBlocksPath, obTarget);
+            put(old, iguanaPath, iguanaSource);
+            put(target, iguanaPath, iguanaTarget);
             put(old, "config/defaultserverlist.cfg", "general {\n    S:servers=example.com:25565\n}\n");
             // Add a personal setting so preset checks cover both
             put(old, "options.txt", "fov:0.5\n");
@@ -2026,6 +2031,12 @@ public class VerifyMigration {
                                 && exportedBlood.contains("B:\"Fire Resistance\"=true")
                                 && !exportedBlood.contains("keepOther"),
                                 "ZIP export must quote spaced sections");
+                            String exportedIguana = new String(
+                                readZipAll(zf, iguanaPath), StandardCharsets.UTF_8);
+                            check(exportedIguana.contains("\"tinker's construct addon: iguana tweaks for tinkers construct\" {")
+                                && exportedIguana.contains("B:Debug=true")
+                                && !exportedIguana.contains("B:Items"),
+                                "ZIP export must handle sections containing colons");
                         }
                     }
                     MigrationReport report = MigrationEngine.executeImport(src, items, target, "", null);
@@ -2035,12 +2046,16 @@ public class VerifyMigration {
                     String afterBlood = get(target, bloodPath);
                     check(afterBlood.contains("B:\"Fire Resistance\"=true") && afterBlood.contains("B:keepOther=true"),
                         "AWWayofTime.cfg must preserve unrelated keys");
+                    String afterIguana = get(target, iguanaPath);
+                    check(afterIguana.contains("B:Debug=true") && afterIguana.contains("B:Items=true"),
+                        "IguanaTinkerTweaks Modules.cfg must apply B:Debug and preserve B:Items");
                     MigrationBackup.BackupInfo info = MigrationBackup.inspect(report.backupDir);
                     check(info.scopeTags.contains(L10n.tr("gtnhclienttweaks.migration.cat.customCfg")),
                         "Backup scope must include CUSTOM_CFG");
                     MigrationBackup.restore(target, report.backupDir);
                     check(get(target, pollutionPath).equals(pollutionTarget)
-                        && get(target, bloodPath).equals(bloodTarget),
+                        && get(target, bloodPath).equals(bloodTarget)
+                        && get(target, iguanaPath).equals(iguanaTarget),
                         "Restore must revert modified official configs");
                 }
             }
