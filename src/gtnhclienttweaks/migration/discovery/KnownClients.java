@@ -27,7 +27,6 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
-import java.util.UUID;
 
 /** A bounded, local, path-only index. Loading never creates or writes files. */
 final class KnownClients {
@@ -73,36 +72,6 @@ final class KnownClients {
         }
     }
 
-    /** Consume one valid old file in place; never replace an existing active cache. */
-    static synchronized void migrateLegacy(Path game) throws IOException {
-        game = game.toAbsolutePath().normalize();
-        if (!dataDirectory(game, false)) return;
-        Path legacy = ClientTweaksPaths.legacyKnownClients(game);
-        Snapshot original = read(legacy);
-        if (original.absent || !original.writable) return;
-        Path target = ClientTweaksPaths.knownClients(game);
-        cacheDirectory(game, true);
-        Snapshot active = read(target);
-        if (!original.sameFile(read(legacy))) throw new IOException("Legacy known clients cache changed");
-        MigrationProgress.checkCancelled();
-        if (active.absent) {
-            try {
-                // Same-volume move without REPLACE_EXISTING; an independently created active file wins.
-                Files.move(legacy, target);
-                return;
-            } catch (FileAlreadyExistsException raced) {
-                read(target); // Refuse a newly inserted link or inaccessible object.
-            }
-        }
-
-        // Match an existing active cache rather than reviving stale legacy entries after a cache clear.
-        Path archive = ClientTweaksPaths.archivedKnownClients(game);
-        try {
-            Files.move(legacy, archive);
-        } catch (FileAlreadyExistsException exists) {
-            Files.move(legacy, archive.resolveSibling("known-instances.legacy-" + UUID.randomUUID() + ".json"));
-        }
-    }
 
     /** Merge explicit scan results; a readable invalid cache may be rebuilt atomically. */
     static synchronized void merge(Path game, Collection<Path> confirmed, Collection<Path> invalid) throws IOException {

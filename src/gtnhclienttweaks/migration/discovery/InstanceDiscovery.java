@@ -188,11 +188,7 @@ public final class InstanceDiscovery {
         return LocalScanVolumes.fixedRoots();
     }
 
-    /** The source page and Refresh are the only entry points that migrate an old record file. */
     public static Result quick(Path currentGame) {
-        boolean migrationDeferred = false;
-        try { KnownClients.migrateLegacy(currentGame); }
-        catch (IOException | SecurityException e) { migrationDeferred = true; }
         MigrationProgress.checkCancelled();
         Result fresh = find(currentGame, null);
         Map<Path, DiscoveredSource> combined = new LinkedHashMap<>();
@@ -203,7 +199,7 @@ public final class InstanceDiscovery {
         for (DiscoveredSource source : remembered.sources) combined.putIfAbsent(source.path, source);
         return new Result(new ArrayList<>(combined.values()), fresh.limited || remembered.limited,
             remembered.folderUnavailable, fresh.checkedDirectories + remembered.checkedDirectories,
-            remembered.skipped, remembered.saveFailed, remembered.cacheUnusable || migrationDeferred);
+            remembered.skipped, remembered.saveFailed, remembered.cacheUnusable);
     }
 
     /** Checks only persisted paths; the quick source page also runs its separate launcher pass. */

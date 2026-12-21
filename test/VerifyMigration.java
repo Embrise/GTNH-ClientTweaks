@@ -77,7 +77,7 @@ public class VerifyMigration {
         testDiskInstanceDiscovery();
         testKnownInstanceDiscovery();
         testUnusableKnownInstances();
-        testLegacyCacheMigrationAndFreshDiskWalk();
+        testFreshDiskWalk();
         testFullKnownInstanceCacheKeepsScanResults();
         testQuickAndDiskProgress();
         testLiveDiscoveryAndStoppedSave();
@@ -1259,7 +1259,7 @@ public class VerifyMigration {
     }
 
 
-    private static void testLegacyCacheMigrationAndFreshDiskWalk() throws Exception {
+    private static void testFreshDiskWalk() throws Exception {
         Path tmp = Files.createTempDirectory("gtclient-cache-relocated");
         try {
             Path instances = tmp.resolve("PrismLauncher/instances");
@@ -1268,31 +1268,23 @@ public class VerifyMigration {
             Path disk = tmp.resolve("Selected");
             Path direct = fixtureClient(disk.resolve("Known/.minecraft"));
             Path protectedClient = fixtureClient(disk.resolve("node_modules/Existing/.minecraft"));
-            Path legacyLoan = fixtureClient(disk.resolve("node_modules/LegacyLoan/.minecraft"));
             Path temporarilyInvalid = disk.resolve("Unverifiable");
             put(temporarilyInvalid, "options.txt", "fixture");
             Path missing = disk.resolve("Missing/.minecraft");
-            String oldKey = "clienttweaks/known-instances.json";
             String newKey = "clienttweaks/cache/known-instances.json";
-            put(current, oldKey, "{\"schemaVersion\":1,\"paths\":"
-                + MiniJson.toJson(Arrays.asList(protectedClient.toString(), temporarilyInvalid.toString(), missing.toString()), false)
-                + "}");
-            put(direct, oldKey, "{\"schemaVersion\":1,\"paths\":"
-                + MiniJson.toJson(Collections.singletonList(legacyLoan.toString()), false) + "}");
-            check(InstanceDiscovery.recall(current).sources.isEmpty() && !Files.exists(current.resolve(newKey)),
-                "Only quick may import the legacy root cache");
+            putKnownInstances(current, protectedClient, temporarilyInvalid, missing);
             InstanceDiscovery.Result quick = InstanceDiscovery.quick(current);
             check(hasClient(quick.sources, quickOnly) && hasClient(quick.sources, protectedClient)
-                && !hasClient(quick.sources, temporarilyInvalid), "Quick search combines migrated, reverified records and new hits");
+                && !hasClient(quick.sources, temporarilyInvalid), "Quick search combines reverified records and new hits");
             String afterQuick = new String(Files.readAllBytes(current.resolve(newKey)), StandardCharsets.UTF_8);
             check(afterQuick.contains(MiniJson.toJson(protectedClient.toString(), false))
                 && !afterQuick.contains(MiniJson.toJson(quickOnly.toString(), false)),
-                "Migration must not persist unrelated quick-only hits");
+                "Quick search must not persist unrelated quick-only hits");
 
             InstanceDiscovery.Result fresh = InstanceDiscovery.scanDisks(
                 current, Collections.singletonList(disk), ignored -> {});
-            check(hasClient(fresh.sources, direct) && !hasClient(fresh.sources, protectedClient)
-                && !hasClient(fresh.sources, legacyLoan), "Full scan must start from the real walk and ignore legacy donor records");
+            check(hasClient(fresh.sources, direct) && !hasClient(fresh.sources, protectedClient),
+                "Full scan must start from the real walk and ignore excluded paths");
             String stored = new String(Files.readAllBytes(current.resolve(newKey)), StandardCharsets.UTF_8);
             check(stored.contains(MiniJson.toJson(protectedClient.toString(), false))
                 && stored.contains(MiniJson.toJson(temporarilyInvalid.toString(), false))
@@ -1300,29 +1292,7 @@ public class VerifyMigration {
                 "Save must preserve excluded and unverifiable records, pruning a physically missing selected path");
             Files.delete(current.resolve(newKey));
             check(!hasClient(InstanceDiscovery.quick(current).sources, protectedClient) && !Files.exists(current.resolve(newKey)),
-                "Clearing the active cache must not resurrect consumed legacy records");
-
-            Path both = fixtureClient(instances.resolve("BothCaches/.minecraft"));
-            put(both, oldKey, "{\"schemaVersion\":1,\"paths\":"
-                + MiniJson.toJson(Collections.singletonList(protectedClient.toString()), false) + "}");
-            putKnownInstances(both, legacyLoan);
-            byte[] activeBefore = Files.readAllBytes(both.resolve(newKey));
-            InstanceDiscovery.Result coexist = InstanceDiscovery.quick(both);
-            check(hasClient(coexist.sources, legacyLoan) && !hasClient(coexist.sources, protectedClient)
-                && Arrays.equals(activeBefore, Files.readAllBytes(both.resolve(newKey)))
-                && !Files.exists(both.resolve(oldKey)),
-                "Coexisting caches must keep only the active index and move the legacy file out of the active root");
-            Files.delete(both.resolve(newKey));
-            InstanceDiscovery.Result cleared = InstanceDiscovery.quick(both);
-            check(!hasClient(cleared.sources, legacyLoan) && !hasClient(cleared.sources, protectedClient)
-                && !Files.exists(both.resolve(newKey)),
-                "Clearing the active index must not revive either cache or write fresh quick hits");
-
-            Path invalidLegacy = fixtureClient(instances.resolve("InvalidLegacy/.minecraft"));
-            put(invalidLegacy, oldKey, "{broken-json");
-            check(hasClient(InstanceDiscovery.quick(invalidLegacy).sources, quickOnly)
-                && !Files.exists(invalidLegacy.resolve(newKey)),
-                "Broken legacy must neither block ordinary quick scan nor create a new cache");
+                "Clearing the active cache must not resurrect saved records");
         } finally {
             deleteTree(tmp);
         }
@@ -1719,11 +1689,8 @@ public class VerifyMigration {
         Path root = Files.createTempDirectory("release-preferences");
         String config = "config/GTNH-ClientTweaks.properties";
         try {
-            // 0.1.0 could keep the 0.0.x file unchanged until a layout was saved.
-            String[] versions = {"0.0.1", "0.0.2", "0.1.0-unsaved", "0.1.0", "0.1.0-mixed", "v2"};
-            String[] layouts = {"balancedStorage=false", "balancedStorage=true", "balancedStorage=false",
-                "storageLayout=ORIGINAL", "storageLayout=MIRROR\nbalancedStorage=false",
-                "configVersion=2\nstorageLayoutEnabled=false\nbalancedStorage=true"};
+            String[] versions = {"layout-only", "v2"};
+            String[] layouts = {"storageLayout=MIRROR", "configVersion=2\nstorageLayoutEnabled=false"};
             for (int i = 0; i < versions.length; i++) {
                 String version = versions[i];
                 Path base = root.resolve(version), old = base.resolve("old/.minecraft");
@@ -1732,10 +1699,10 @@ public class VerifyMigration {
                 Path upgrade = base.resolve("local.properties");
                 Files.write(upgrade, raw.getBytes(StandardCharsets.UTF_8));
                 Properties p = ConfigStore.load(upgrade);
-                boolean enabled = i == 1 || i == 3 || i == 4;
-                StorageLayout layout = i == 3 ? StorageLayout.ORIGINAL : i == 4 ? StorageLayout.MIRROR : StorageLayout.ADAPTIVE;
+                boolean enabled = i == 0;
+                StorageLayout layout = enabled ? StorageLayout.MIRROR : StorageLayout.ADAPTIVE;
                 check(ConfigStore.enabled(p, ConfigStore.STATION_PATCH) == enabled && StorageLayout.read(p) == layout
-                    && !p.containsKey("balancedStorage") && "3.5".equals(p.getProperty("scale"))
+                    && "3.5".equals(p.getProperty("scale"))
                     && !ConfigStore.enabled(p, ConfigStore.SCALE_PATCH), "Startup upgrade " + version);
                 Path zip = base.resolve("preferences.zip");
                 for (Path source : Arrays.asList(old, zip)) {
@@ -1751,15 +1718,14 @@ public class VerifyMigration {
                         if (source == old) MigrationEngine.executeExport(old, items, zip, "preferences", null);
                         else {
                             String exported = new String(src.readFile(config), StandardCharsets.UTF_8);
-                            check(!exported.contains("balancedStorage") && !exported.contains("configVersion")
+                            check(!exported.contains("configVersion")
                                 && !exported.contains("checkUpdates"), "Sparse export " + version);
                         }
                         MigrationReport report = MigrationEngine.executeImport(src, items, target, "", null);
                         String result = get(target, config);
-                        // 0.1.0 only stores layout, so keep the target's explicit switch.
-                        boolean importedSwitch = i == 3 || i == 4 ? !enabled : enabled;
-                        check(result.contains("storageLayoutEnabled=" + importedSwitch) && result.contains("checkUpdates=false")
-                            && result.contains("storageLayout=" + (i == 3 || i == 4 ? layout : StorageLayout.SYMMETRIC))
+                        // Keep an explicit target switch when the source only specifies the layout.
+                        check(result.contains("storageLayoutEnabled=false") && result.contains("checkUpdates=false")
+                            && result.contains("storageLayout=" + (i == 0 ? layout : StorageLayout.SYMMETRIC))
                             && result.contains("scale=3.5") && result.contains("fractionalGuiScale=false"),
                             "Imported preferences " + version + " " + result);
                         BackupTransaction.restore(target, report.backupDir);

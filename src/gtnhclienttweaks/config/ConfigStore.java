@@ -55,20 +55,9 @@ public final class ConfigStore {
         return (Properties) DEFAULTS.clone();
     }
 
-    // 0.0.1/0.0.2 and unsaved 0.1.0 used a patch switch, not a layout choice.
-    // Keep direct upgrades through the 0.3.x directory transition.
-    // CONFIG_REVIEW 0.4.0
-    private static void migrateLegacyStorage(Properties p) {
-        if (parseVersion(p.getProperty(KEY_VERSION)) != 0 || p.containsKey(STATION_PATCH)
-                || p.containsKey("storageLayout")) return;
-        String old = p.getProperty("balancedStorage");
-        if (old != null) p.setProperty(STATION_PATCH, old);
-    }
 
     // Only explicit valid preferences cross instances. Defaults belong to local startup.
-    public static Map<String,String> preferences(Properties source) {
-        Properties p = (Properties) source.clone();
-        migrateLegacyStorage(p);
+    public static Map<String,String> preferences(Properties p) {
         Map<String,String> result = new LinkedHashMap<>();
         for (String key : DEFAULTS.stringPropertyNames()) {
             if (KEY_VERSION.equals(key) || !p.containsKey(key)) continue;
