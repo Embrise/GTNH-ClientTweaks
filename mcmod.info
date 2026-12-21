@@ -2,7 +2,7 @@
   {
     "modid": "gtnhclienttweaks",
     "name": "GTNH-ClientTweaks",
-    "version": "2.9-0.4.0-beta3",
+    "version": "2.9-0.4.0",
     "license": "LicenseRef-MITNC-1.0",
     "mcversion": "1.7.10",
     "description": "GTNH 2.9.0–2.9.3 客户端界面调整、数据迁移与更新工具。从「选项」直接进入「客户端增强」或「数据迁移与备份」。支持 3.5× 缩放、四种合成站储物布局、个人设置与按键导入导出、多人联机数据迁移、备份恢复及游戏内检查更新。",
