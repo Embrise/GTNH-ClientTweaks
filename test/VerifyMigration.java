@@ -41,6 +41,7 @@ public class VerifyMigration {
         testExtraMods();
         testPreferencePolicy();
         testModPreferences();
+        testCustomConfigs();
         testWorldScan();
         testWorldCopy();
         testCompanions();
@@ -1919,6 +1920,162 @@ public class VerifyMigration {
                 }
             }
         } finally { deleteTree(root); }
+    }
+
+    private static void testCustomConfigs() throws Exception {
+        Path root = Files.createTempDirectory("custom-cfgs");
+        try {
+            // 1. renderPollutionFog migrates under GAME only when changed from default (true)
+            Path fogSrc = root.resolve("GTNH_2.9.0"), fogDst = root.resolve("GTNH_2.9.3");
+            String gtClient = "config/GregTech/Client.cfg";
+            put(fogSrc, gtClient, "client {\n    render {\n        B:renderPollutionFog=false\n    }\n}\n");
+            put(fogDst, gtClient, "client {\n    render {\n        B:renderPollutionFog=true\n    }\n}\n");
+            try (DataSource src = DataSource.open(fogSrc)) {
+                List<MigrationItem> items = MigrationEngine.scanSource(src, fogDst, "");
+                MigrationItem game = items.stream().filter(i -> i.category == MigrationItem.Category.GAME).findFirst().get();
+                check(game.filePreviews.get(gtClient).changes.containsKey("client.render.B:renderPollutionFog"),
+                    "renderPollutionFog change must appear in GAME preview");
+                for (MigrationItem it : items) it.choose(it.category == MigrationItem.Category.GAME);
+                MigrationEngine.executeImport(src, items, fogDst, "", null);
+                check(get(fogDst, gtClient).contains("B:renderPollutionFog=false"), "renderPollutionFog migrated");
+            }
+            put(fogSrc, gtClient, "client {\n    render {\n        B:renderPollutionFog=true\n    }\n}\n");
+            try (DataSource src = DataSource.open(fogSrc)) {
+                List<MigrationItem> items = MigrationEngine.scanSource(src, fogDst, "");
+                check(items.stream().noneMatch(i -> i.category == MigrationItem.Category.GAME),
+                    "Unchanged default renderPollutionFog must be filtered out");
+            }
+
+            // 2. Modified official Forge .cfg files under CUSTOM_CFG (opt-in, default unchecked)
+            Path old = root.resolve("src/GTNH_2.9.0");
+            Path target = root.resolve("dst/GTNH_2.9.3");
+            Path zip = root.resolve("custom-cfgs.zip");
+            String pollutionPath = "config/GregTech/Pollution.cfg";
+            String bloodPath = "config/AWWayofTime.cfg";
+            String openBlocksPath = "config/OpenBlocks.cfg";
+            String pollutionTarget = "# keep comment\r\npollution {\r\n    B:\"Activate Pollution\"=true\r\n    D:pollutionPerSecond=1.0\r\n}\r\n";
+            String pollutionSource = "# source comment\r\npollution {\r\n    B:\"Activate Pollution\"=false\r\n    D:pollutionPerSecond=1\r\n}\r\n";
+            String bloodTarget = "\"alchemy potion blacklist\" {\n    B:\"Fire Resistance\"=false\n    B:keepOther=true\n}\n";
+            String bloodSource = "\"alchemy potion blacklist\" {\n    B:\"Fire Resistance\"=true\n    B:keepOther=true\n}\n";
+            String obTarget = "features {\n    B:explosiveEnchantGrief=false\n}\n";
+            String obSource = "features {\n    B:explosiveEnchantGrief=false\n}\n";
+            // Source 2.9.0 defaults: explosiveEnchantGrief=true; target 2.9.3 default=false
+            put(old, pollutionPath, pollutionSource);
+            put(target, pollutionPath, pollutionTarget);
+            put(old, bloodPath, bloodSource);
+            put(target, bloodPath, bloodTarget);
+            put(old, openBlocksPath, obSource);
+            put(target, openBlocksPath, obTarget);
+            put(old, "config/defaultserverlist.cfg", "general {\n    S:servers=example.com:25565\n}\n");
+            // Add a personal setting so preset checks cover both
+            put(old, "options.txt", "fov:0.5\n");
+            put(target, "options.txt", "fov:0.7\n");
+
+            // Check UI tree, default-unchecked, preset exclusion, and REVIEW notice
+            try (DataSource src = DataSource.open(old)) {
+                List<MigrationItem> scanItems = MigrationEngine.scanSource(src, target, "");
+                MigrationItem pol = scanItems.stream()
+                    .filter(i -> i.category == MigrationItem.Category.CUSTOM_CFG && pollutionPath.equals(i.sourceRelDir))
+                    .findFirst().orElse(null);
+                MigrationItem blood = scanItems.stream()
+                    .filter(i -> i.category == MigrationItem.Category.CUSTOM_CFG && bloodPath.equals(i.sourceRelDir))
+                    .findFirst().orElse(null);
+                MigrationItem ob = scanItems.stream()
+                    .filter(i -> i.category == MigrationItem.Category.CUSTOM_CFG && openBlocksPath.equals(i.sourceRelDir))
+                    .findFirst().orElse(null);
+                check(pol != null && blood != null && ob != null, "All modified official .cfg files detected");
+                check(!pol.selected && !pol.recommended() && !blood.selected && !ob.selected,
+                    "CUSTOM_CFG items must be unchecked by default");
+                check(scanItems.stream().noneMatch(i -> i.sourceRelDir.contains("defaultserverlist")),
+                    "defaultserverlist.cfg must never appear");
+                MigrationItem.FilePreview polPreview = pol.filePreviews.get(pollutionPath);
+                check(polPreview.changes.size() == 1 && polPreview.changes.containsKey("pollution.B:\"Activate Pollution\""),
+                    "Float normalization (1.0 vs 1) must not emit false diff");
+                MigrationItem.FilePreview bloodPreview = blood.filePreviews.get(bloodPath);
+                check(bloodPreview.changes.containsKey("alchemy potion blacklist.B:\"Fire Resistance\""),
+                    "Spaced quoted section and quoted key must appear in preview");
+                // Target default changed notice for OpenBlocks explosiveEnchantGrief (2.9.0=true -> 2.9.3=false)
+                Path freshTarget = root.resolve("dst2/GTNH_2.9.3");
+                put(freshTarget, openBlocksPath, "features {\n    B:explosiveEnchantGrief=true\n}\n");
+                List<MigrationItem> freshItems = MigrationEngine.scanSource(src, freshTarget, "");
+                MigrationItem freshOb = freshItems.stream()
+                    .filter(i -> i.category == MigrationItem.Category.CUSTOM_CFG && openBlocksPath.equals(i.sourceRelDir))
+                    .findFirst().get();
+                String obNote = freshOb.filePreviews.get(openBlocksPath).notes.get("features.B:explosiveEnchantGrief");
+                check(obNote != null && !obNote.isEmpty(),
+                    "Target pack default change note must be populated for OpenBlocks explosiveEnchantGrief");
+                gtnhclienttweaks.ui.VerifyMigrationScreen.checkCustomConfigs(freshItems);
+            }
+
+            // Direct import + ZIP export/import round-trip + backup/restore
+            for (Path source : Arrays.asList(old, zip)) {
+                try (DataSource src = DataSource.open(source)) {
+                    List<MigrationItem> items = MigrationEngine.scanSource(src, target, "");
+                    for (MigrationItem it : items) it.choose(it.category == MigrationItem.Category.CUSTOM_CFG);
+                    if (source.equals(old)) {
+                        MigrationEngine.executeExport(old, items, zip, "custom", null);
+                        try (ZipFile zf = new ZipFile(zip.toFile(), StandardCharsets.UTF_8)) {
+                            String exportedPol = new String(
+                                readZipAll(zf, pollutionPath), StandardCharsets.UTF_8);
+                            check(exportedPol.contains("B:\"Activate Pollution\"=false")
+                                && !exportedPol.contains("pollutionPerSecond"),
+                                "ZIP export must contain only modified keys");
+                            String exportedBlood = new String(
+                                readZipAll(zf, bloodPath), StandardCharsets.UTF_8);
+                            check(exportedBlood.contains("\"alchemy potion blacklist\" {")
+                                && exportedBlood.contains("B:\"Fire Resistance\"=true")
+                                && !exportedBlood.contains("keepOther"),
+                                "ZIP export must quote spaced sections");
+                        }
+                    }
+                    MigrationReport report = MigrationEngine.executeImport(src, items, target, "", null);
+                    String afterPol = get(target, pollutionPath);
+                    check(afterPol.equals(pollutionTarget.replace("=true", "=false")),
+                        "Pollution.cfg must replace in-place preserving comments, CRLF and float");
+                    String afterBlood = get(target, bloodPath);
+                    check(afterBlood.contains("B:\"Fire Resistance\"=true") && afterBlood.contains("B:keepOther=true"),
+                        "AWWayofTime.cfg must preserve unrelated keys");
+                    MigrationBackup.BackupInfo info = MigrationBackup.inspect(report.backupDir);
+                    check(info.scopeTags.contains(L10n.tr("gtnhclienttweaks.migration.cat.customCfg")),
+                        "Backup scope must include CUSTOM_CFG");
+                    MigrationBackup.restore(target, report.backupDir);
+                    check(get(target, pollutionPath).equals(pollutionTarget)
+                        && get(target, bloodPath).equals(bloodTarget),
+                        "Restore must revert modified official configs");
+                }
+            }
+
+            // Missing target file & missing target key warnings
+            Path emptyTarget = root.resolve("emptyTarget");
+            Files.createDirectories(emptyTarget);
+            put(emptyTarget, bloodPath, "\"alchemy potion blacklist\" {\n    B:keepOther=true\n}\n");
+            try (DataSource src = DataSource.open(old)) {
+                List<MigrationItem> items = MigrationEngine.scanSource(src, emptyTarget, "");
+                for (MigrationItem it : items) it.choose(it.category == MigrationItem.Category.CUSTOM_CFG);
+                MigrationReport report = MigrationEngine.executeImport(src, items, emptyTarget, "", null);
+                check(!Files.exists(emptyTarget.resolve(pollutionPath)) && report.warnings.size() >= 2,
+                    "Missing target file and missing target key must warn without creating files");
+            }
+
+            // Unknown source version yields zero CUSTOM_CFG items
+            Path unknownSrc = root.resolve("GTNH_unknown");
+            put(unknownSrc, pollutionPath, pollutionSource);
+            try (DataSource src = DataSource.open(unknownSrc)) {
+                List<MigrationItem> items = MigrationEngine.scanSource(src, target, "");
+                check(items.stream().noneMatch(i -> i.category == MigrationItem.Category.CUSTOM_CFG),
+                    "Unknown source pack version must yield zero CUSTOM_CFG items");
+            }
+        } finally { deleteTree(root); }
+    }
+
+    private static byte[] readZipAll(ZipFile zf, String name) throws IOException {
+        try (java.io.InputStream in = zf.getInputStream(zf.getEntry(name))) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buf = new byte[4096];
+            int n;
+            while ((n = in.read(buf)) >= 0) out.write(buf, 0, n);
+            return out.toByteArray();
+        }
     }
 
     private static void testRecommendations() throws Exception {

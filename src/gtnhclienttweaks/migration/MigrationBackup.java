@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration;
 
+import gtnhclienttweaks.migration.settings.CustomConfigs;
 import gtnhclienttweaks.migration.settings.PersonalSettings;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.BuildVersion;
@@ -61,7 +62,7 @@ public final class MigrationBackup implements AutoCloseable {
         }
         Path rel = root.relativize(path);
         String name = rel.toString().replace('\\','/');
-        if (!(name.equals("servers.dat") || PersonalSettings.supports(name)
+        if (!(name.equals("servers.dat") || PersonalSettings.supports(name) || CustomConfigs.supports(name)
             || name.matches("(visualprospecting|journeymap/data|TCNodeTracker|saves|screenshots|resourcepacks|shaderpacks|blueprints|schematics)/.+"))
             || name.contains(":") || name.contains("\n") || name.contains("\r") || name.contains("\t")) {
             throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.invalidPath", name));
@@ -350,6 +351,7 @@ public final class MigrationBackup implements AutoCloseable {
 
     private enum ScopeBucket {
         PERSONAL("gtnhclienttweaks.migration.backup.scope.personal"),
+        CUSTOM_CFG("gtnhclienttweaks.migration.cat.customCfg"),
         SERVERS("gtnhclienttweaks.migration.cat.serversDat"),
         MAPS("gtnhclienttweaks.migration.cat.jmMp"),
         VP("gtnhclienttweaks.migration.cat.vpClient"),
@@ -477,6 +479,8 @@ public final class MigrationBackup implements AutoCloseable {
         String path = rawPath.replace('\\', '/');
         if (PersonalSettings.supports(path) || path.startsWith("saves/NEI/global/")) {
             buckets.add(ScopeBucket.PERSONAL);
+        } else if (CustomConfigs.supports(path)) {
+            buckets.add(ScopeBucket.CUSTOM_CFG);
         } else if (path.equals("servers.dat")) {
             buckets.add(ScopeBucket.SERVERS);
         } else if (path.startsWith("journeymap/data/")) {

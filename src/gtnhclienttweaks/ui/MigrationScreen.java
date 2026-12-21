@@ -401,6 +401,16 @@ public final class MigrationScreen extends SingleClickScreen {
                             ? "gtnhclienttweaks.migration.review.extraExport"
                             : "gtnhclienttweaks.migration.review.extraImport"));
                 }
+                boolean hasSelectedCustomCfg = false;
+                for (MigrationItem item : items) if (item.selected && item.risk() == null
+                        && item.category == Category.CUSTOM_CFG) {
+                    hasSelectedCustomCfg = true;
+                    break;
+                }
+                if (!exporting() && hasSelectedCustomCfg) {
+                    info(L10n.tr("gtnhclienttweaks.migration.customCfg.reviewTitle"),
+                        L10n.tr("gtnhclienttweaks.migration.customCfg.spNotice"));
+                }
                 for (MigrationItem item : items) if (item.selected && item.risk() == null
                         && item.category != Category.WORLD && !online(item.category) && !item.category.extra()) {
                     pathRows(name(item), exporting() ? item.detailSummary : policy(item));

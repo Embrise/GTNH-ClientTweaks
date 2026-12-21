@@ -1741,4 +1741,61 @@ public final class VerifyMigrationScreen {
             I18n.setLanguage(previousLang);
         }
     }
+
+    public static void checkCustomConfigs(List<MigrationItem> items) throws Exception {
+        String previousLang = I18n.getLanguage();
+        try {
+            for (String lang : new String[]{"en_US", "zh_CN"}) {
+                I18n.setLanguage(lang);
+                for (int width : new int[]{320, 732, 1280}) {
+                    MigrationScreen screen = new MigrationScreen(null);
+                    screen.field_146294_l = width;
+                    screen.field_146295_m = width == 320 ? 240 : width == 732 ? 386 : 720;
+                    field("instance").set(screen, "test");
+                    field("source").set(screen, new DiscoveredSource(Paths.get("fixture"), false, "fixture", ""));
+                    field("items").set(screen, items);
+                    for (Object page : field("page").getType().getEnumConstants()) {
+                        if ("SELECT".equals(page.toString())) field("page").set(screen, page);
+                    }
+                    for (Object task : field("task").getType().getEnumConstants()) {
+                        if ("INSTANCE".equals(task.toString())) field("task").set(screen, task);
+                    }
+                    screen.func_73866_w_();
+                    press(screen, 20);
+                    if (items.stream().anyMatch(i -> i.category == MigrationItem.Category.CUSTOM_CFG && i.selected)) {
+                        throw new AssertionError("Recommended preset must leave CUSTOM_CFG unchecked in " + lang);
+                    }
+                    press(screen, 21);
+                    if (items.stream().anyMatch(i -> i.category == MigrationItem.Category.CUSTOM_CFG && i.selected)) {
+                        throw new AssertionError("Settings-only preset must leave CUSTOM_CFG unchecked in " + lang);
+                    }
+                    pick(screen, L10n.tr("gtnhclienttweaks.migration.group.customCfg"), 0, true);
+                    pick(screen, L10n.tr("gtnhclienttweaks.migration.group.customCfg"), 0, false);
+                    if (items.stream().noneMatch(i -> i.category == MigrationItem.Category.CUSTOM_CFG && i.selected)) {
+                        throw new AssertionError("Toggling customCfg group must select items in " + lang);
+                    }
+                    screen.field_146289_q.lines.clear();
+                    screen.func_73863_a(0, 0, 0);
+                    for (String lineText : screen.field_146289_q.lines.values()) {
+                        if (lineText.contains("gtnhclienttweaks.") || lineText.contains("Format error:")) {
+                            throw new AssertionError("Untranslated text on SELECT with customCfg: " + lineText);
+                        }
+                    }
+                    press(screen, 3);
+                    if (!"REVIEW".equals(field("page").get(screen).toString())) {
+                        throw new AssertionError("Expected REVIEW page");
+                    }
+                    screen.field_146289_q.lines.clear();
+                    screen.func_73863_a(0, 0, 0);
+                    for (String lineText : screen.field_146289_q.lines.values()) {
+                        if (lineText.contains("gtnhclienttweaks.") || lineText.contains("Format error:")) {
+                            throw new AssertionError("Untranslated text on REVIEW with customCfg: " + lineText);
+                        }
+                    }
+                }
+            }
+        } finally {
+            I18n.setLanguage(previousLang);
+        }
+    }
 }

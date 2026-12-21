@@ -92,7 +92,7 @@ final class MigrationDetails {
                 ? "gtnhclienttweaks.migration.detail.label.packModified"
                 : "gtnhclienttweaks.migration.detail.label.packExported"), time, UiChrome.TEXT_SUB, false, 2);
         }
-        String contents = formatCategoryCounts(s.personalCount, s.multiplayerCount, s.worldCount, s.extraCount, s.fileCount);
+        String contents = formatCategoryCounts(s.personalCount, s.multiplayerCount, s.worldCount, s.extraCount, s.customCfgCount, s.fileCount);
         if (!contents.isEmpty()) {
             card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.contents"),
                 contents, UiChrome.TEXT_SUB, false, 2);
@@ -182,19 +182,20 @@ final class MigrationDetails {
     }
 
     static String buildExportSummary(List<MigrationItem> items) {
-        int personal = 0, multiplayer = 0, worlds = 0, extras = 0;
+        int personal = 0, multiplayer = 0, worlds = 0, extras = 0, customCfg = 0;
         for (MigrationItem it : items) {
             if (!it.selected) continue;
             if (it.category == Category.WORLD) worlds++;
             else if (it.category.personal() || it.category == Category.NEI_GLOBAL) personal++;
             else if (online(it.category) || it.category == Category.TC_NODES) multiplayer++;
+            else if (it.category == Category.CUSTOM_CFG) customCfg++;
             else extras++;
         }
-        return formatCategoryCounts(personal, multiplayer, worlds, extras, 0);
+        return formatCategoryCounts(personal, multiplayer, worlds, extras, customCfg, 0);
     }
 
-    static String formatCategoryCounts(int personal, int multiplayer, int worlds, int extras, int fileCount) {
-        int total = personal + multiplayer + worlds + extras;
+    static String formatCategoryCounts(int personal, int multiplayer, int worlds, int extras, int customCfg, int fileCount) {
+        int total = personal + multiplayer + worlds + extras + customCfg;
         if (total == 0) {
             return fileCount > 0 ? L10n.tr("gtnhclienttweaks.migration.detail.fileCount", fileCount) : "";
         }
@@ -203,6 +204,7 @@ final class MigrationDetails {
         if (multiplayer > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.done.summaryMp", multiplayer));
         if (worlds > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.done.summaryWorlds", worlds));
         if (extras > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.done.summaryExtras", extras));
+        if (customCfg > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.done.summaryCustomCfg", customCfg));
         String joinedParts = String.join(L10n.tr("gtnhclienttweaks.migration.listSep"), parts);
         if (fileCount > 0) {
             return L10n.tr("gtnhclienttweaks.migration.detail.contentsWithFiles", total, fileCount)
@@ -303,6 +305,29 @@ final class MigrationDetails {
             card.addFileRow(path.substring(directory.length()), counts, changed, p != null && p.skipped > 0);
             if (changed) p.changes.forEach((key, values) ->
                 card.addChange(PreferenceNames.resolve(key), key, values));
+        }
+    }
+
+    static void addCustomConfigChanges(UiChrome.DetailCard card, MigrationItem item, boolean exporting) {
+        if (item.files.isEmpty()) return;
+        String path = item.files.get(0);
+        MigrationItem.FilePreview p = item.filePreviews.get(path);
+        boolean changed = p != null && !p.changes.isEmpty();
+        String counts = "";
+        if (exporting) {
+            counts = item.detailSummary != null ? item.detailSummary : "";
+        } else if (p != null) {
+            counts = changed ? L10n.tr("gtnhclienttweaks.migration.diff.changed", p.changes.size(), p.same)
+                : L10n.tr("gtnhclienttweaks.migration.diff.same", p.same);
+            if (p.skipped > 0) counts += " | " + L10n.tr("gtnhclienttweaks.migration.diff.skipped", p.skipped);
+        }
+        card.divide();
+        card.addFileRow(path, counts, changed, p != null && p.skipped > 0);
+        if (changed) {
+            p.changes.forEach((key, values) -> {
+                String note = p.notes.get(key);
+                card.addChange(key, note == null ? "" : note, values);
+            });
         }
     }
 

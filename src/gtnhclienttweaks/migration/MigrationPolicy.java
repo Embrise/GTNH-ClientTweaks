@@ -53,7 +53,7 @@ final class MigrationPolicy {
 
     static boolean recommended(MigrationItem item) {
         return !item.empty && item.category != Category.WORLD && !item.category.extra() && item.category != Category.PACK_ORDER
-            && item.category != Category.TC_NODES && item.risk() == null;
+            && item.category != Category.TC_NODES && item.category != Category.CUSTOM_CFG && item.risk() == null;
     }
 
     static void prepare(DataSource src, List<MigrationItem> items, Path target, String player) {

@@ -45,7 +45,7 @@ final class ModPreferences {
                     || key.matches("input\\.B:(rawMouseInput|invertHorizontalScroll|invertScrollWheel|forceDiscreteScrolling)"));
             case GT:
                 return bool && key.matches("client\\.(iface\\.B:coverTabs(Visible|Flipped)|preference\\.B:invertCircuitScrollDirection"
-                    + "|render\\.B:render(ItemChargeBar|ItemDurabilityBar|IndicatorsOnHatch)|waila\\.B:waila(AverageNS|TransformerVoltageTier))")
+                    + "|render\\.B:render(ItemChargeBar|ItemDurabilityBar|IndicatorsOnHatch|PollutionFog)|waila\\.B:waila(AverageNS|TransformerVoltageTier))")
                     || key.matches("client\\.iface\\.I:tooltip(Shift)?Verbosity") && v.matches("[0-3]");
             case NUMBERS:
                 return bool && key.matches("number_formatting\\.B:(disableFormattedNotation|globalDisableExponentialNotation|useForgeFluidMillibuckets|showFluidUnitInSlots)")

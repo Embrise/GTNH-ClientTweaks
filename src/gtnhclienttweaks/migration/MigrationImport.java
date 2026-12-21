@@ -1,6 +1,7 @@
 package gtnhclienttweaks.migration;
 
 import gtnhclienttweaks.migration.model.MigrationReport;
+import gtnhclienttweaks.migration.settings.CustomConfigs;
 import gtnhclienttweaks.migration.settings.PersonalSettings;
 import gtnhclienttweaks.migration.merge.*;
 import gtnhclienttweaks.L10n;
@@ -66,6 +67,7 @@ final class MigrationImport {
                 case TC_NODES: nodes(item); break;
                 case NEI_GLOBAL: nei(item); break;
                 case SERVERS_DAT: servers(); break;
+                case CUSTOM_CFG: customConfig(item); break;
             }
         }
 
@@ -89,6 +91,21 @@ final class MigrationImport {
             Path file = targetRoot.resolve(path);
             byte[] before = Files.isRegularFile(file) ? Files.readAllBytes(file) : null;
             byte[] after = PersonalSettings.merge(path, src.readFile(path), before, chosen, availablePacks, warnings, src.modpackVersion());
+            if (after != null && !java.util.Arrays.equals(before, after)) {
+                backup.write(file, after);
+                settingsFiles++;
+                filesWritten++;
+            }
+        }
+    }
+
+    private void customConfig(MigrationItem item) throws IOException {
+        MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.importItem", item.sourceKey));
+        for (String path : item.files) {
+            if (!processed.add(path)) continue;
+            Path file = targetRoot.resolve(path);
+            byte[] before = Files.isRegularFile(file) ? Files.readAllBytes(file) : null;
+            byte[] after = CustomConfigs.merge(path, src.readFile(path), before, warnings, src.modpackVersion());
             if (after != null && !java.util.Arrays.equals(before, after)) {
                 backup.write(file, after);
                 settingsFiles++;

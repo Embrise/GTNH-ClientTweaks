@@ -119,7 +119,7 @@ final class MigrationSelection {
 
     private void selectionRows() {
         List<MigrationItem> personal = new ArrayList<>(), multiplayer = new ArrayList<>();
-        List<MigrationItem> extras = new ArrayList<>(), warnings = new ArrayList<>();
+        List<MigrationItem> extras = new ArrayList<>(), customCfgs = new ArrayList<>(), warnings = new ArrayList<>();
         for (MigrationItem it : items) {
             if (it.category == Category.WORLD) continue;
             if (it.risk() != null) {
@@ -128,6 +128,8 @@ final class MigrationSelection {
                 personal.add(it);
             } else if (online(it.category)) {
                 multiplayer.add(it);
+            } else if (it.category == Category.CUSTOM_CFG) {
+                customCfgs.add(it);
             } else {
                 extras.add(it);
             }
@@ -156,6 +158,8 @@ final class MigrationSelection {
                 if (branch("extra:" + cat.name(), cat.tag(), folderDesc, list, 1, false)) leaves(list, 2);
             }
         }
+        if (branch("customCfg", L10n.tr("gtnhclienttweaks.migration.group.customCfg"),
+                L10n.tr("gtnhclienttweaks.migration.group.customCfgDesc"), customCfgs, 0, false)) leaves(customCfgs, 1);
         if (branch("warnings", L10n.tr("gtnhclienttweaks.migration.group.warnings"),
                 L10n.tr("gtnhclienttweaks.migration.group.warningsDesc"), warnings, 0, true)) leaves(warnings, 1);
         if (items.isEmpty()) info(L10n.tr("gtnhclienttweaks.migration.emptyList"),
@@ -273,7 +277,7 @@ final class MigrationSelection {
             }
             String selection = L10n.tr(it.selected ? "gtnhclienttweaks.migration.detail.selected"
                 : "gtnhclienttweaks.migration.detail.unselected");
-            if (it.category.personal()) card.selection = selection;
+            if (it.category.personal() || it.category == Category.CUSTOM_CFG) card.selection = selection;
             else card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.status"), selection,
                 it.selected ? UiChrome.ACCENT_GREEN : 0x999999);
             if (it.category == Category.SERVERS_DAT) {
@@ -313,6 +317,16 @@ final class MigrationSelection {
                     card.divide().addText(it.detailSummary, UiChrome.TEXT_SUB);
                 if (it.bytes > 0 || it.lastModified > 0)
                     card.addText(size(it.bytes) + (it.lastModified > 0 ? "  |  " + formatFullDate(it.lastModified) : ""), 0x98a6af);
+            } else if (it.category == Category.CUSTOM_CFG) {
+                if (!exporting && it.importSummary != null && !it.importSummary.isEmpty()) {
+                    card.addText(it.importSummary, UiChrome.TEXT_PRIMARY);
+                } else {
+                    card.addText(L10n.tr("gtnhclienttweaks.migration.customCfg.exportAction"), UiChrome.TEXT_SUB);
+                }
+                card.addText(L10n.tr("gtnhclienttweaks.migration.customCfg.spNotice"), 0xe6c87a);
+                addCustomConfigChanges(card, it, exporting);
+                if (it.bytes > 0 || it.lastModified > 0)
+                    card.addText(size(it.bytes) + (it.lastModified > 0 ? "  |  " + formatFullDate(it.lastModified) : ""), 0x98a6af);
             } else if (it.category == Category.JM_MP || it.category == Category.VP_CLIENT || it.category == Category.TC_NODES) {
                 if (it.detailSummary != null && !it.detailSummary.isEmpty()) {
                     card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.summary"), it.detailSummary, UiChrome.TEXT_SUB);
@@ -344,7 +358,7 @@ final class MigrationSelection {
                     L10n.tr(exporting ? "gtnhclienttweaks.migration.review.extraExport"
                         : "gtnhclienttweaks.migration.review.extraImport"), UiChrome.TEXT_SUB);
             }
-            if (!it.category.personal() && it.category != Category.PACK_ORDER && (it.lastModified > 0 || it.bytes > 0 || it.files.size() > 1)) {
+            if (!it.category.personal() && it.category != Category.CUSTOM_CFG && it.category != Category.PACK_ORDER && (it.lastModified > 0 || it.bytes > 0 || it.files.size() > 1)) {
                 List<String> infoParts = new ArrayList<>();
                 if (it.bytes > 0 || it.lastModified > 0) infoParts.add(size(it.bytes));
                 if (it.files.size() > 1) {
@@ -354,7 +368,7 @@ final class MigrationSelection {
                 card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.fileInfo"),
                     String.join(" | ", infoParts), 0x7ec8e3);
             }
-            if (!it.category.personal()) {
+            if (!it.category.personal() && it.category != Category.CUSTOM_CFG) {
                 card.addPath(L10n.tr("gtnhclienttweaks.migration.detail.label.relPath"), it.sourceRelDir, 0x8c8c8c);
                 if (it.files.size() > 1 && it.files.size() <= 4) {
                     card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.files"),

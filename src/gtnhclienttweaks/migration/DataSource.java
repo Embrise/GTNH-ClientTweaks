@@ -86,6 +86,7 @@ public interface DataSource extends Closeable {
         public final int multiplayerCount;
         public final int worldCount;
         public final int extraCount;
+        public final int customCfgCount;
         public final int fileCount;
         public final List<String> worldNames;
 
@@ -111,6 +112,24 @@ public interface DataSource extends Closeable {
             int fileCount,
             List<String> worldNames
         ) {
+            this(sourceInstance, modpackVersion, exportedAt, note, modVersion,
+                personalCount, multiplayerCount, worldCount, extraCount, 0, fileCount, worldNames);
+        }
+
+        public ZipMeta(
+            String sourceInstance,
+            String modpackVersion,
+            String exportedAt,
+            String note,
+            String modVersion,
+            int personalCount,
+            int multiplayerCount,
+            int worldCount,
+            int extraCount,
+            int customCfgCount,
+            int fileCount,
+            List<String> worldNames
+        ) {
             this.sourceInstance = sourceInstance == null ? "" : sourceInstance;
             this.modpackVersion = modpackVersion == null ? "" : modpackVersion;
             this.exportedAt = exportedAt == null ? "" : exportedAt;
@@ -120,6 +139,7 @@ public interface DataSource extends Closeable {
             this.multiplayerCount = multiplayerCount;
             this.worldCount = worldCount;
             this.extraCount = extraCount;
+            this.customCfgCount = customCfgCount;
             this.fileCount = fileCount;
             this.worldNames = worldNames == null || worldNames.isEmpty()
                 ? Collections.<String>emptyList()
@@ -152,7 +172,7 @@ public interface DataSource extends Closeable {
             String at = MiniJson.asString(obj.get("exportedAt"), "").trim();
             String note = SourceInfo.normalizeNote(MiniJson.asString(obj.get("note"), ""));
             String modVer = MiniJson.asString(obj.get("modVersion"), "").trim();
-            int personalCount = 0, multiplayerCount = 0, worldCount = 0, extraCount = 0;
+            int personalCount = 0, multiplayerCount = 0, worldCount = 0, extraCount = 0, customCfgCount = 0;
             Set<String> worldSet = new LinkedHashSet<>();
             for (Object entry : items) {
                 Map<String, Object> row = MiniJson.asObject(entry);
@@ -173,6 +193,8 @@ public interface DataSource extends Closeable {
                             || cat == MigrationItem.Category.VP_CLIENT
                             || cat == MigrationItem.Category.TC_NODES) {
                         multiplayerCount++;
+                    } else if (cat == MigrationItem.Category.CUSTOM_CFG) {
+                        customCfgCount++;
                     } else {
                         extraCount++;
                     }
@@ -194,7 +216,7 @@ public interface DataSource extends Closeable {
                 }
             }
             return new ZipMeta(src, packVer, at, note, modVer,
-                personalCount, multiplayerCount, worldCount, extraCount, fileCount,
+                personalCount, multiplayerCount, worldCount, extraCount, customCfgCount, fileCount,
                 new ArrayList<>(worldSet));
         } catch (IOException | RuntimeException ignored) {
             return null;

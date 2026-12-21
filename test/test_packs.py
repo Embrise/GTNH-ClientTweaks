@@ -31,3 +31,32 @@ class PackTests(unittest.TestCase):
         with zipfile.ZipFile(buf, "w") as jar:
             jar.writestr("mcmod.info", '[{"modid":"IronChest","description":"line1\n\tline2"}]')
         self.assertEqual(packs.identities(buf.getvalue()), ["IronChest"])
+
+    def test_forge_cfg_entries(self):
+        sample = (
+            "\ufeff# header\n"
+            "pollution {\n"
+            '    B:"Activate Pollution"=true\n'
+            "}\n"
+            '"alchemy potion blacklist" {\n'
+            '    B:"Fire Resistance"=false\n'
+            "    S:skip <\n"
+            "        entry\n"
+            "    >\n"
+            "}\n"
+        )
+        self.assertEqual(packs.forge_cfg_entries(sample), {
+            'pollution.B:"Activate Pollution"': "true",
+            'alchemy potion blacklist.B:"Fire Resistance"': "false",
+        })
+        self.assertFalse(packs.forge_cfg_entries('[{"aspect":"aer"}]'))
+        self.assertIsNone(packs.forge_cfg_entries("general {\n B:open=true\n"))
+
+    def test_checked_in_cfg_catalog(self):
+        cfg = packs.load_cfgs()
+        packs.validate_cfgs(cfg)
+        self.assertIn("config/GregTech/Pollution.cfg", cfg["files"])
+        self.assertNotIn("config/defaultserverlist.cfg", cfg["files"])
+        cfg["versions"].pop()
+        with self.assertRaises(ValueError):
+            packs.validate_cfgs(cfg)

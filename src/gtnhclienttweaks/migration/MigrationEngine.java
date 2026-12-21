@@ -2,6 +2,7 @@ package gtnhclienttweaks.migration;
 
 import gtnhclienttweaks.migration.model.MigrationReport;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
+import gtnhclienttweaks.migration.settings.CustomConfigs;
 import gtnhclienttweaks.migration.settings.PersonalSettings;
 import gtnhclienttweaks.migration.discovery.InstanceDiscovery;
 import gtnhclienttweaks.migration.merge.*;
@@ -114,6 +115,7 @@ public final class MigrationEngine {
                         meta != null ? meta.multiplayerCount : 0,
                         meta != null ? meta.worldCount : 0,
                         meta != null ? meta.extraCount : 0,
+                        meta != null ? meta.customCfgCount : 0,
                         meta != null ? meta.fileCount : 0,
                         meta != null ? meta.worldNames : Collections.<String>emptyList()
                     ));
@@ -219,16 +221,32 @@ public final class MigrationEngine {
         }
         MigrationPolicy.addServers(src, items);
         PersonalSettings.scan(src, items);
+        CustomConfigs.scan(src, items);
         MigrationProgress.checkCancelled();
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanExtras"));
         ExtraFiles.scan(src, items);
         ExtraFiles.scanPackOrder(src, items, targetGameDir);
+        boolean hasCustomCfg = false;
+        for (MigrationItem item : items) {
+            if (item.category == MigrationItem.Category.CUSTOM_CFG) {
+                hasCustomCfg = true;
+                break;
+            }
+        }
+        boolean exporting = src instanceof DataSource.DirDataSource
+            && ((DataSource.DirDataSource) src).root.toAbsolutePath().normalize()
+                .equals(targetGameDir.toAbsolutePath().normalize());
+        String targetVersion = !hasCustomCfg ? ""
+            : exporting ? src.modpackVersion() : SourceInfo.detectModpackVersion(targetGameDir, null);
         MigrationProgress.checkCancelled();
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanStats"));
         for (MigrationItem item : items) {
             MigrationProgress.checkCancelled();
             if (item.category == MigrationItem.Category.TC_NODES) item.files.add(item.sourceRelDir + "/nodes.json");
             if (item.category.personal()) item.importSummary = PersonalSettings.preview(src, item, targetGameDir);
+            if (item.category == MigrationItem.Category.CUSTOM_CFG) {
+                item.importSummary = CustomConfigs.preview(src, item, targetGameDir, targetVersion, exporting);
+            }
             for (String path : item.files) {
                 MigrationProgress.checkCancelled();
                 long size = src.size(path);
@@ -499,6 +517,7 @@ public final class MigrationEngine {
             MigrationItem.ProgressListener progress, Path tmpZip, boolean includeMods) throws IOException {
         Set<MigrationItem.Category> chosen = selection(items);
         Set<String> personal = new HashSet<>();
+        Set<String> customCfg = new HashSet<>();
 
         Set<String> relFiles = new LinkedHashSet<>();
         List<Map<String, Object>> manifestItems = new ArrayList<>();
@@ -520,6 +539,8 @@ public final class MigrationEngine {
                 } else relFiles.addAll(item.files);
                 if (item.category.personal() || item.category == MigrationItem.Category.PACK_ORDER) {
                     personal.addAll(item.files);
+                } else if (item.category == MigrationItem.Category.CUSTOM_CFG) {
+                    customCfg.addAll(item.files);
                 }
             }
 
@@ -554,6 +575,8 @@ public final class MigrationEngine {
                         payload.write(MigrationPolicy.servers(src, items));
                     } else if (personal.contains(rel)) {
                         payload.write(PersonalSettings.filter(rel, src.readFile(rel), chosen, modpackVersion));
+                    } else if (customCfg.contains(rel)) {
+                        payload.write(CustomConfigs.filter(rel, src.readFile(rel), modpackVersion));
                     } else {
                         src.transfer(rel, payload, buffer, progress);
                     }

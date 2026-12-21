@@ -31,7 +31,8 @@ public final class MigrationItem {
         PACKS("gtnhclienttweaks.migration.cat.packs", 0xffdb91),
         SHADERS("gtnhclienttweaks.migration.cat.shaders", 0xffdb91),
         WORLD("gtnhclienttweaks.migration.group.singleplayer", 0x82dcff),
-        SHOTS("gtnhclienttweaks.migration.cat.shots", 0xffdb91);
+        SHOTS("gtnhclienttweaks.migration.cat.shots", 0xffdb91),
+        CUSTOM_CFG("gtnhclienttweaks.migration.cat.customCfg", 0xffdb91);
 
         public boolean personal() {
             return this == GAME || this == KEYS || this == TWEAKS || this == NEI_PREFS || this == MAP_PREFS;
@@ -80,6 +81,7 @@ public final class MigrationItem {
     public static final class FilePreview {
         public int same, skipped;
         public final Map<String,String> changes = new LinkedHashMap<>();
+        public final Map<String,String> notes = new LinkedHashMap<>();
     }
     public String importedWorld;
     public String worldId;
@@ -188,6 +190,10 @@ public final class MigrationItem {
 
     public static MigrationItem simple(Category cat, String key, String detail) {
         return new MigrationItem(cat, key, key, null, detail, false);
+    }
+
+    public static MigrationItem customCfg(String relPath, String displayKey, String detail) {
+        return new MigrationItem(Category.CUSTOM_CFG, relPath, displayKey, null, detail, false);
     }
 
     MigrationItem(Category category, String dir, String key, String player, String summary, boolean empty) {
