@@ -593,7 +593,11 @@ public interface DataSource extends Closeable {
     }
 
     static DataSource open(Path rawInput) throws IOException {
-        Path resolved = resolveSourcePath(rawInput);
+        return openResolved(resolveSourcePath(rawInput));
+    }
+
+    /** Open exactly the path already checked by the preview, even for nested launcher layouts. */
+    static DataSource openResolved(Path resolved) throws IOException {
         if (Files.isRegularFile(resolved) && resolved.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".zip")) {
             return new ZipDataSource(resolved);
         }
@@ -601,7 +605,7 @@ public interface DataSource extends Closeable {
             String label = SourceInfo.readGameInstanceName(resolved);
             return new DirDataSource(resolved, label, resolved.toString());
         }
-        throw new IOException(L10n.tr("gtnhclienttweaks.migration.ds.invalidSource", rawInput));
+        throw new IOException(L10n.tr("gtnhclienttweaks.migration.ds.invalidSource", resolved));
     }
 
     static Path resolveSourcePath(Path rawInput) {

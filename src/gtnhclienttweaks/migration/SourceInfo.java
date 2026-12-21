@@ -1,6 +1,6 @@
 package gtnhclienttweaks.migration;
 
-import gtnhclienttweaks.migration.discovery.InstanceDiscovery;
+import gtnhclienttweaks.migration.discovery.ClientIdentity;
 import gtnhclienttweaks.common.ModVersion;
 import java.nio.file.Path;
 import java.util.Locale;
@@ -36,7 +36,7 @@ public final class SourceInfo {
 
     public static String readInstanceName(Path instanceDir, String fallback) {
         if (instanceDir == null) return fallback;
-        String config = InstanceDiscovery.metadata(instanceDir, 128 * 1024, "instance.cfg");
+        String config = ClientIdentity.metadata(instanceDir, 128 * 1024, "instance.cfg");
         for (String line : config.split("\r?\n")) {
             String raw = line.startsWith("\uFEFF") ? line.substring(1) : line;
             if (raw.startsWith("name=")) {
@@ -48,12 +48,12 @@ public final class SourceInfo {
     }
 
     public static String readGameInstanceName(Path gameDir) {
-        Path instanceDir = InstanceDiscovery.isWrappedGame(gameDir) && gameDir.getParent() != null
+        Path instanceDir = ClientIdentity.isWrappedGame(gameDir) && gameDir.getParent() != null
             ? gameDir.getParent() : gameDir;
         Path name = gameDir.getFileName();
         String fallback = name == null ? "" : name.toString();
         // Retain the generic label for a shared game folder; do not substitute a Windows account name.
-        if (!InstanceDiscovery.isWrappedGame(gameDir)) return readInstanceName(gameDir, fallback);
+        if (!ClientIdentity.isWrappedGame(gameDir)) return readInstanceName(gameDir, fallback);
         return readInstanceName(instanceDir, fallback);
     }
 
@@ -68,7 +68,7 @@ public final class SourceInfo {
                 "config/betterloadingscreen/betterloadingscreen.cfg"
             };
             for (String rel : configCandidates) {
-                String content = InstanceDiscovery.metadata(norm, 512 * 1024, rel.split("/"));
+                String content = ClientIdentity.metadata(norm, 512 * 1024, rel.split("/"));
                 String ver = extractPackVersion(content, PACK_TITLE_VER);
                 if (!ver.isEmpty()) return "GTNH " + ver;
             }
@@ -77,7 +77,7 @@ public final class SourceInfo {
         if (!fromTitle.isEmpty()) return "GTNH " + fromTitle;
         if (gameDir != null) {
             Path game = gameDir.toAbsolutePath().normalize();
-            Path instanceDir = InstanceDiscovery.isWrappedGame(game) && game.getParent() != null ? game.getParent() : game;
+            Path instanceDir = ClientIdentity.isWrappedGame(game) && game.getParent() != null ? game.getParent() : game;
             if (instanceDir.getFileName() != null) {
                 String fromFolder = extractPackVersion(instanceDir.getFileName().toString(), PACK_FOLDER_VER);
                 if (!fromFolder.isEmpty()) return "GTNH " + fromFolder;

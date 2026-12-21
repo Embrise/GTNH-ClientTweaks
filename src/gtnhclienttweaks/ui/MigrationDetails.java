@@ -12,6 +12,44 @@ import java.util.*;
 final class MigrationDetails {
     private MigrationDetails() {}
 
+    static UiChrome.DetailCard importReview(DiscoveredSource source, String originLabel, String targetLabel, Path game) {
+        boolean newerMod = SourceInfo.isNewerModVersion(source.modVersion, BuildVersion.VALUE);
+        UiChrome.DetailCard card = new UiChrome.DetailCard("", UiChrome.TEXT_PRIMARY);
+        card.accentBorder = newerMod ? 0xffb8862b : 0xff465a6a;
+        if (newerMod) {
+            card.addSpaced(L10n.tr("gtnhclienttweaks.migration.review.newerModTitle"),
+                L10n.tr("gtnhclienttweaks.migration.review.newerModDesc",
+                    source.modVersion, BuildVersion.VALUE), UiChrome.ACCENT_GOLD, false, 0);
+            card.divide();
+        }
+        String sourceHeader = L10n.tr("gtnhclienttweaks.migration.review.fromToTitle", originLabel);
+        if (source.isZip) {
+            StringBuilder sb = new StringBuilder(sourceHeader);
+            if (source.fileSize > 0L) sb.append(" | ").append(size(source.fileSize));
+            if (!source.exportedAt.isEmpty()) {
+                String shortAt = source.exportedAt.length() >= 16
+                    ? source.exportedAt.substring(0, 16) : source.exportedAt;
+                sb.append(" | ").append(shortAt);
+            }
+            sourceHeader = sb.toString();
+        }
+        card.addSpaced("", sourceHeader, UiChrome.TEXT_PRIMARY, false, 0);
+        card.addSpaced("", source.path.toString(), 0x9a9a9a, true, 1);
+        if (!source.note.isEmpty()) {
+            card.addSpaced("",
+                L10n.tr("gtnhclienttweaks.migration.source.notePrefix", source.note),
+                0xe6c87a, false, 2);
+        }
+        card.divide();
+        card.addSpaced("",
+            L10n.tr("gtnhclienttweaks.migration.review.fromToDesc", targetLabel),
+            0x7ec8e3, false, 0);
+        if (game != null) {
+            card.addSpaced("", game.toString(), 0x9a9a9a, true, 1);
+        }
+        return card;
+    }
+
     static String stamp(Path path) {
         return path.getFileName().toString().replaceFirst(
             "(....)(..)(..)-(..)(..)(..).*", "$1-$2-$3  $4:$5:$6");

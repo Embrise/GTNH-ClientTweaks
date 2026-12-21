@@ -22,6 +22,20 @@ import gtnhclienttweaks.update.UpdateManager;
 import gtnhclienttweaks.update.UpdateManifest;
 
 public final class VerifyMigrationScreen {
+    public static void checkExportRoot(java.nio.file.Path game) throws Exception {
+        MigrationPreview preview = MigrationPreview.read(MigrationHome.Task.EXPORT, game, game, "", "", message -> {});
+        if (!game.equals(preview.source.path) || preview.mods != null)
+            throw new AssertionError("Export preview must use the running game directory without comparing mods");
+    }
+
+    public static void checkReopenedInstance(java.nio.file.Path game, java.nio.file.Path path) throws Exception {
+        MigrationPreview preview = MigrationPreview.read(MigrationHome.Task.INSTANCE, path.getParent(),
+            game, "", "GTNH 2.9.3", message -> {});
+        if (!preview.source.path.equals(path) || !"Renamed".equals(preview.source.sourceInstance)
+                || !preview.source.displayName.equals("Renamed") || preview.mods == null)
+            throw new AssertionError("Reopened instance must supply fresh metadata and mod comparison");
+    }
+
     public static void checkMods(gtnhclienttweaks.migration.pack.ModCheck result) {
         ModCheckRows view = new ModCheckRows();
         List<MigrationScreen.Row> rows = new java.util.ArrayList<>();
@@ -489,6 +503,7 @@ public final class VerifyMigrationScreen {
                         || right.field_146127_k != MenuHook.MIGRATION_BUTTON_ID)
                     throw new AssertionError("Options shortcuts");
             }
+            field("source").set(screen, new DiscoveredSource(Paths.get("fixture"), false, "fixture", ""));
             field("items").set(screen, longList);
             for (Object page : field("page").getType().getEnumConstants()) {
                 if ("SELECT".equals(page.toString())) field("page").set(screen, page);
@@ -839,6 +854,13 @@ public final class VerifyMigrationScreen {
                 }
                 press(screen, 0);
             }
+            field("backups").set(screen, java.util.Collections.nCopies(16, old));
+            field("offset").setInt(screen, 4);
+            screen.func_73866_w_();
+            click(screen, 0, false);
+            if (!"RESTORE".equals(field("page").get(screen).toString())) throw new AssertionError("Scrolled backup");
+            press(screen, 0);
+            if (field("offset").getInt(screen) != 4) throw new AssertionError("Lost backup scroll position");
             checkBackupInspectionAndCard(screen, width);
         }
     }
@@ -954,6 +976,10 @@ public final class VerifyMigrationScreen {
         }
     }
 
+    private static MigrationSources browser(MigrationScreen screen) throws Exception {
+        return (MigrationSources) field("browser").get(screen);
+    }
+
     /** Exercise screen selection with a synthetic drive list: no Windows picker or scan starts here. */
     private static void checkDiskPicker(MigrationScreen screen) throws Exception {
         java.lang.reflect.Method show = MigrationScreen.class.getDeclaredMethod("showDiskPicker", List.class);
@@ -961,7 +987,7 @@ public final class VerifyMigrationScreen {
         show.setAccessible(true);
         selection.setAccessible(true);
         List<java.nio.file.Path> roots = java.util.Arrays.asList(Paths.get("C:/"), Paths.get("D:/"), Paths.get("E:/"));
-        int previous = ((List<?>) field("sources").get(screen)).size();
+        int previous = browser(screen).sources.size();
         show.invoke(screen, roots);
         GuiButton cancel = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 0).findFirst().get();
         GuiButton all = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 14).findFirst().get();
@@ -987,7 +1013,7 @@ public final class VerifyMigrationScreen {
         click(screen, 1, false);
         screen.func_73869_a((char) 0, 1);
         if (!"SOURCE".equals(field("page").get(screen).toString()) || field("busy").getBoolean(screen)
-                || field("activeJob").get(screen) != null || ((List<?>) field("sources").get(screen)).size() != previous) {
+                || field("activeJob").get(screen) != null || browser(screen).sources.size() != previous) {
             throw new AssertionError("Cancelling drive selection must keep the old list and must not start a scan");
         }
     }
@@ -1003,31 +1029,27 @@ public final class VerifyMigrationScreen {
         ((MigrationItem.ProgressListener) job).onProgress(
             L10n.tr("gtnhclienttweaks.migration.worker.diskScanLive", "Z:", 3000000001L, 2, 1), 1, 3);
         field("activeJob").set(screen, job);
-        field("diskSearch").setBoolean(screen, true);
         field("busy").setBoolean(screen, true);
         field("busyCancellable").setBoolean(screen, true);
         field("busyImmediate").setBoolean(screen, true);
-        screen.func_73866_w_();
-        @SuppressWarnings("unchecked")
-        List<DiscoveredSource> sourceList = (List<DiscoveredSource>) field("sources").get(screen);
+        List<DiscoveredSource> sourceList = browser(screen).sources;
         List<DiscoveredSource> originalSources = new java.util.ArrayList<>(sourceList);
         for (int i = 0; i < 18; i++) {
             sourceList.add(new DiscoveredSource(Paths.get("test-scroll-" + i).toAbsolutePath(),
                 false, "Scroll Fixture " + i, "/fixture/client-" + i));
         }
-        screen.func_73866_w_();
         java.util.List<?> existing = new java.util.ArrayList<>(sourceList);
+        MigrationSources.DiskScan scan = browser(screen).begin();
+        screen.func_73866_w_();
         int offset = field("offset").getInt(screen);
-        gtnhclienttweaks.migration.discovery.InstanceDiscovery.LiveScan live =
-            new gtnhclienttweaks.migration.discovery.InstanceDiscovery.LiveScan(java.util.Collections.emptyList());
+        gtnhclienttweaks.migration.discovery.InstanceDiscovery.LiveScan live = scan.live;
         DiscoveredSource liveFirst = new DiscoveredSource(
             Paths.get("test-live-first").toAbsolutePath(), false, "Live First", "Test fixture");
         DiscoveredSource livePending = new DiscoveredSource(
             Paths.get("test-live-pending").toAbsolutePath(), false, "Live Pending", "Test fixture");
         live.record(liveFirst);
-        field("activeDiskScan").set(screen, live);
         screen.func_73876_c();
-        List<?> showing = (List<?>) field("sources").get(screen);
+        List<?> showing = browser(screen).sources;
         if (!field("busy").getBoolean(screen) || showing.size() != existing.size() + 1
                 || !showing.subList(0, existing.size()).equals(existing)
                 || showing.get(existing.size()) != liveFirst || field("offset").getInt(screen) != offset) {
@@ -1055,7 +1077,7 @@ public final class VerifyMigrationScreen {
         offset = field("offset").getInt(screen);
 
         live.record(livePending);
-        field("activeDiskDirectories").set(screen, new java.util.concurrent.atomic.AtomicLong(3000079009L));
+        scan.checked = 3000079009L;
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
         GuiButton cancel = (GuiButton) field("cancelBusyBtn").get(screen);
@@ -1076,7 +1098,7 @@ public final class VerifyMigrationScreen {
             screen.field_146297_k.field_71412_D = original;
             java.nio.file.Files.deleteIfExists(blockedGame);
         }
-        List<?> stopped = (List<?>) field("sources").get(screen);
+        List<?> stopped = browser(screen).sources;
         if (stopped.size() != existing.size() + 2 || !stopped.subList(0, existing.size()).equals(existing)
                 || stopped.get(existing.size()) != liveFirst || stopped.get(existing.size() + 1) != livePending
                 || field("offset").getInt(screen) != offset) {
@@ -1102,7 +1124,26 @@ public final class VerifyMigrationScreen {
         click(screen, 0, false);
         if (!activated.get()) throw new AssertionError("Old client rows must be actionable after stopping");
 
-        field("sources").set(screen, originalSources);
+        String entered = "manual-client-path";
+        field("input").set(screen, entered);
+        press(screen, 11);
+        screen.func_73869_a((char) 0, 1);
+        if (field("busy").getBoolean(screen) || !entered.equals(field("input").get(screen))
+                || !summary.equals(browser(screen).diskSearchNotice)) {
+            throw new AssertionError("Cancelled refresh lost path or the last disk report");
+        }
+        field("input").set(screen, "");
+        MigrationSources browser = browser(screen);
+        MigrationSources.DiskScan recheck = browser.begin();
+        DiscoveredSource renamed = new DiscoveredSource(liveFirst.path, false, "Renamed", "Updated path label");
+        recheck.live.record(renamed);
+        if (!browser.tick() || browser.sources.get(existing.size()) != renamed
+                || browser.sources.size() != existing.size() + 2 || recheck.live.counts().added != 0)
+            throw new AssertionError("A rechecked path must replace stale metadata in place");
+        browser.failed();
+        if (browser.scanning() || recheck.live.record(livePending))
+            throw new AssertionError("A failed disk scan must seal its results");
+        browser.replace(originalSources, null);
         screen.func_73866_w_();
     }
 
@@ -1135,19 +1176,17 @@ public final class VerifyMigrationScreen {
         java.lang.reflect.Field cancelled = jobType.getDeclaredField("cancelled");
         cancelled.setAccessible(true);
         Object closedJob = constructor.newInstance("", null, null);
-        gtnhclienttweaks.migration.discovery.InstanceDiscovery.LiveScan live =
-            new gtnhclienttweaks.migration.discovery.InstanceDiscovery.LiveScan(java.util.Collections.emptyList());
+        MigrationSources.DiskScan scan = browser(screen).begin();
+        gtnhclienttweaks.migration.discovery.InstanceDiscovery.LiveScan live = scan.live;
         DiscoveredSource pending = new DiscoveredSource(
             Paths.get("test-close-pending").toAbsolutePath(), false, "Close Pending", "Test fixture");
         live.record(pending);
-        field("activeDiskScan").set(screen, live);
         field("activeJob").set(screen, closedJob);
         field("busy").setBoolean(screen, true);
         field("busyCancellable").setBoolean(screen, true);
-        field("diskSearch").setBoolean(screen, true);
         screen.func_73866_w_();
         List<?> oldButtons = new java.util.ArrayList<>(screen.field_146292_n);
-        List<?> oldSources = new java.util.ArrayList<>((List<?>) field("sources").get(screen));
+        List<?> oldSources = new java.util.ArrayList<>(browser(screen).sources);
         java.nio.file.Path blockedGame = java.nio.file.Files.createTempFile("close-scan-ui", ".tmp");
         java.io.File original = screen.field_146297_k.field_71412_D;
         try {
@@ -1161,7 +1200,7 @@ public final class VerifyMigrationScreen {
             || field("busy").getBoolean(screen) || live.record(new DiscoveredSource(
                 Paths.get("test-close-late").toAbsolutePath(), false, "Close Late", "Test fixture"))
             || !live.sealAndSnapshot().equals(java.util.Collections.singletonList(pending))
-            || !oldButtons.equals(screen.field_146292_n) || !oldSources.equals(field("sources").get(screen))) {
+            || !oldButtons.equals(screen.field_146292_n) || !oldSources.equals(browser(screen).sources)) {
             throw new AssertionError("Closing should seal pending hits and detach without rebuilding or editing closed UI");
         }
         completed.set(closedJob, (Runnable) () -> { throw new AssertionError("Closed scan changed the screen"); });
@@ -1217,7 +1256,7 @@ public final class VerifyMigrationScreen {
         for (Object t : field("task").getType().getEnumConstants()) {
             if ("ZIP".equals(t.toString())) field("task").set(screen, t);
         }
-        List<DiscoveredSource> sources = (List<DiscoveredSource>) field("sources").get(screen);
+        List<DiscoveredSource> sources = browser(screen).sources;
         sources.clear();
         sources.add(new DiscoveredSource(
             Paths.get("/opt/ExampleLauncher/instances/GTNH290/.minecraft/clienttweaks/packages/custom.zip"),
@@ -1406,17 +1445,12 @@ public final class VerifyMigrationScreen {
         for (Object t : field("task").getType().getEnumConstants()) {
             if ("ZIP".equals(t.toString())) field("task").set(screen, t);
         }
-        field("sourceName").set(screen, "GTNH290 (GTNH 2.9.0) | custom.zip");
-        field("sourceOrigin").set(screen, "GTNH290 (GTNH 2.9.0)");
-        field("sourceFileName").set(screen, "custom.zip");
-        field("sourceFileSize").setLong(screen, 2048L);
-        field("sourceExportedAt").set(screen, "2026-12-15 10:55:04");
-        field("sourceNote").set(screen, "my test note");
-        field("sourceModVersion").set(screen, "2.9-9.9.9");
+        field("source").set(screen, new DiscoveredSource(Paths.get("/opt/imports/custom.zip"),
+            true, "custom.zip", "", "GTNH290", "GTNH 2.9.0", "2026-12-15 10:55:04", "my test note",
+            "2.9-9.9.9", 2048L, 0L));
         for (Object p : field("page").getType().getEnumConstants()) {
             if ("REVIEW".equals(p.toString())) field("page").set(screen, p);
         }
-        field("source").set(screen, Paths.get("/opt/imports/custom.zip"));
         screen.func_73866_w_();
         if (field("importReviewCard").get(screen) == null
                 || field("listY").getInt(screen) <= field("cardTop").getInt(screen) + 20) {
@@ -1447,10 +1481,8 @@ public final class VerifyMigrationScreen {
         for (Object t : field("task").getType().getEnumConstants()) {
             if ("INSTANCE".equals(t.toString())) field("task").set(screen, t);
         }
-        field("source").set(screen, Paths.get("/opt/instances/GTNH284/.minecraft"));
-        field("sourceOrigin").set(screen, "GTNH284 (GTNH 2.8.4)");
-        field("sourceNote").set(screen, "");
-        field("sourceModVersion").set(screen, "");
+        field("source").set(screen, new DiscoveredSource(Paths.get("/opt/instances/GTNH284/.minecraft"),
+            false, "GTNH284", "", "GTNH284", "GTNH 2.8.4", "", "", 0L, 0L));
         screen.func_73866_w_();
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
@@ -1581,6 +1613,7 @@ public final class VerifyMigrationScreen {
                     screen.field_146294_l = width;
                     screen.field_146295_m = width == 320 ? 240 : width == 732 ? 386 : 720;
                     field("instance").set(screen, "test");
+                    field("source").set(screen, new DiscoveredSource(Paths.get("fixture"), false, "fixture", ""));
                     field("items").set(screen, items);
                     for (Object page : field("page").getType().getEnumConstants()) {
                         if ("SELECT".equals(page.toString())) field("page").set(screen, page);

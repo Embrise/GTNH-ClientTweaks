@@ -770,6 +770,17 @@ public class VerifyMigration {
                 && DataSource.resolveSourcePath(newerGame).equals(newerGame), "Manual path selection must remain available");
             check(!Files.exists(current.resolve("clienttweaks")), "Instance discovery must not create directories");
 
+            put(neighbor.getParent(), "instance.cfg", "name=Renamed\n");
+            gtnhclienttweaks.ui.VerifyMigrationScreen.checkReopenedInstance(current, neighbor);
+            Path nested = Files.createDirectories(tmp.resolve("Double/.minecraft/minecraft"));
+            put(nested, "options.txt", "music:0.5");
+            Path resolved = DataSource.resolveSourcePath(tmp.resolve("Double"));
+            gtnhclienttweaks.ui.VerifyMigrationScreen.checkExportRoot(resolved);
+            try (DataSource opened = DataSource.openResolved(resolved)) {
+                check(resolved.equals(nested.getParent()) && !opened.exists("options.txt"),
+                    "Opening a checked path must not descend into another game");
+            }
+
             Path selected = tmp.resolve("Extra archive");
             Path saved = fixtureClient(selected.resolve("old/client 1/.minecraft"));
             Path hidden = fixtureClient(selected.resolve("OneDrive - Example/Remote/.minecraft"));
