@@ -94,7 +94,7 @@ public final class PersonalSettings {
                 MigrationItem.FilePreview preview = new MigrationItem.FilePreview();
                 if (exporting) {
                     // There is no target on export. Show the actual whitelisted payload.
-                    from.forEach((key, value) -> preview.changes.put(key, displayValue(value)));
+                    from.forEach((key, value) -> preview.changes.put(key, change(null, value)));
                     item.filePreviews.put(path, preview);
                     continue;
                 }
@@ -109,7 +109,7 @@ public final class PersonalSettings {
                     String key = e.getKey(), before = current.get(key);
                     if (e.getValue().equals(before)) preview.same++;
                     else if (e.getValue().equals(planned.get(key))) {
-                        preview.changes.put(key, displayValue(before) + " → " + displayValue(e.getValue()));
+                        preview.changes.put(key, change(before, e.getValue()));
                     } else preview.skipped++;
                 }
                 item.filePreviews.put(path, preview);
@@ -129,6 +129,10 @@ public final class PersonalSettings {
     private static boolean compatible(String path, String before, String after) {
         return !MAP_FILES.contains(path) || (before.startsWith("\"") == after.startsWith("\"")
             && before.matches("true|false") == after.matches("true|false"));
+    }
+
+    static MigrationItem.SettingChange change(String before, String value) {
+        return new MigrationItem.SettingChange(before == null ? null : displayValue(before), displayValue(value));
     }
 
     static String displayValue(String value) {

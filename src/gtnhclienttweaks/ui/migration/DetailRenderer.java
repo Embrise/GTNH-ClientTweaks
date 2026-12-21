@@ -1,6 +1,7 @@
 package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.migration.model.MigrationItem.SettingChange;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.gui.FontRenderer;
@@ -11,11 +12,30 @@ import static gtnhclienttweaks.ui.UiChrome.*;
 final class DetailRenderer {
     private DetailRenderer() {}
 
-    private static final int INSET = 6, CHECK = 15, ARROW_WIDTH = 16;
+    private static final int INSET = 6, MARK = 12, GAP = 4, ARROW_WIDTH = 16;
     private static final int GLYPH = 8, PITCH = 11, ROW_PAD = 5;
 
     enum Comparison {
-        IMPORT, DEFAULTS, EXPORT
+        IMPORT, DEFAULTS, EXPORT;
+
+        String skip(SettingChange change) {
+            if (this != IMPORT) return L10n.tr("gtnhclienttweaks.migration.diff.omit");
+            return change.before == null ? L10n.tr("gtnhclienttweaks.migration.diff.leaveEmpty")
+                : L10n.tr("gtnhclienttweaks.migration.diff.keep", change.before);
+        }
+
+        String apply(SettingChange change) {
+            return L10n.tr(this != IMPORT ? "gtnhclienttweaks.migration.diff.include"
+                : change.before == null ? "gtnhclienttweaks.migration.diff.add" : "gtnhclienttweaks.migration.diff.use",
+                change.value);
+        }
+
+        String summary(SettingChange change) {
+            if (change.before == null || this == EXPORT) return apply(change);
+            if (this == DEFAULTS) return apply(change) + "  |  "
+                + L10n.tr("gtnhclienttweaks.migration.diff.ruleDefault", change.before);
+            return change.before + " → " + change.value;
+        }
     }
 
     static final class DetailEntry {
@@ -24,15 +44,14 @@ final class DetailRenderer {
         final boolean isPath;
         final int gapBefore;
         final boolean dividerBefore;
-        String trailing;
+        SettingChange change;
         int trailingColor;
         String rawKey;
         Runnable toggle;
-        boolean checked, partial;
+        boolean checked;
 
-        void selectable(int selected, int total, Runnable toggle) {
-            checked = selected > 0;
-            partial = checked && selected < total;
+        void selectable(boolean checked, Runnable toggle) {
+            this.checked = checked;
             this.toggle = toggle;
         }
 
@@ -58,36 +77,29 @@ final class DetailRenderer {
         Comparison comparison = Comparison.IMPORT;
         private int viewX, viewTop, viewRight, viewBottom;
 
-        // Both pointer feedback and clicks use the measured row, clipped to the rendered viewport.
-        private DetailLine hit(int x, int y) {
+        private final List<ValueCell> choices = new ArrayList<>();
+
+        private ValueCell hit(int x, int y) {
             if (x < viewX || x >= viewRight || y < viewTop || y >= viewBottom) return null;
             int localY = y - viewTop + scrollY;
-            for (DetailLine line : lines) {
-                if (line.y - ROW_PAD > localY) break;
-                if (line.entry != null && line.entry.toggle != null && localY < line.y - ROW_PAD + line.rowHeight)
-                    return line;
+            for (ValueCell cell : choices) {
+                if (cell.top > localY) break;
+                if (localY < cell.bottom && x >= viewX + cell.left && x < viewX + cell.right)
+                    return cell;
             }
             return null;
         }
 
         void click(int x, int y) {
-            DetailLine row = hit(x, y);
-            if (row != null) row.entry.toggle.run();
+            ValueCell cell = hit(x, y);
+            if (cell != null && cell.source != cell.entry.checked)
+                cell.entry.toggle.run();
         }
 
-        DetailEntry addFileRow(String path, String counts, boolean changed, boolean skipped) {
-            DetailEntry entry = new DetailEntry("", path, changed ? 0x87d4ff : 0xc1cbd3, true, 7);
-            entry.trailing = counts;
-            entry.trailingColor = skipped ? ACCENT_GOLD : changed ? TEXT_PRIMARY : 0x9ca8af;
-            entries.add(entry);
-            layoutWidth = -1;
-            return entry;
-        }
-
-        DetailEntry addChange(String name, String key, String values) {
+        DetailEntry addChange(String name, String key, SettingChange change) {
             DetailEntry entry = new DetailEntry("", name.isEmpty() ? key : name, 0xe8f0f5, false, 0);
             entry.rawKey = name.isEmpty() ? "" : key;
-            entry.trailing = values;
+            entry.change = change;
             entry.trailingColor = 0xa7ed9d;
             entries.add(entry);
             layoutWidth = -1;
@@ -116,14 +128,12 @@ final class DetailRenderer {
             bodyHeight += height;
         }
 
-        private void finishRow(int start, DetailEntry entry, int fill) {
+        private void finishRow(int start, int fill) {
             bodyHeight += ROW_PAD - (PITCH - GLYPH);
             DetailLine row = lines.get(start);
-            row.entry = entry;
             row.rowHeight = bodyHeight - row.y + ROW_PAD;
             row.fill = fill;
-            int inset = INSET + (entry.toggle == null ? 0 : CHECK);
-            for (int i = start; i < lines.size(); i++) lines.get(i).inset = inset;
+            for (int i = start; i < lines.size(); i++) lines.get(i).inset = INSET;
         }
 
         // Raw keys are identifiers, not sentences. Prefer a section boundary and avoid a one-letter tail.
@@ -147,14 +157,13 @@ final class DetailRenderer {
             boolean exportValues = comparison == Comparison.EXPORT;
             int start = lines.size();
             bodyHeight += ROW_PAD;
-            boolean selected = e.toggle == null || e.checked;
-            int space = width - 2 * INSET - (e.toggle == null ? 0 : CHECK);
-            String[] pair = exportValues ? new String[]{"", e.trailing} : e.trailing.split(" → ", 2);
-            boolean fits = column > 0 && pair.length == 2 && fr.func_78256_a(pair[0]) <= column
-                && fr.func_78256_a(pair[1]) <= column;
+            int space = width - 2 * INSET;
+            SettingChange change = e.change;
+            boolean fits = column > 0 && fr.func_78256_a(change.value) <= column
+                && (exportValues || change.before != null && fr.func_78256_a(change.before) <= column);
             int reserve = exportValues ? column : 2 * column + ARROW_WIDTH;
             boolean inline = fits && fr.func_78256_a(e.value) + 6 <= space - reserve;
-            int color = selected ? e.color : 0xb7bdc2;
+            int color = e.color;
             if (e.rawKey.isEmpty()) identifier(fr, e.value, space, color);
             else for (String part : wrapText(fr, e.value, space)) line(part, color, PITCH);
             if (lines.size() == start) line("", e.color, PITCH);
@@ -162,36 +171,55 @@ final class DetailRenderer {
                 if (!inline) line("", 0, PITCH);
                 DetailLine values = lines.get(lines.size() - 1);
                 values.column = column;
-                values.before = exportValues ? null : pair[0];
-                values.after = pair[1];
-                values.trailingColor = selected ? e.trailingColor : 0xb0bcc4;
+                values.before = exportValues ? null : change.before;
+                values.arrow = comparison == Comparison.IMPORT;
+                values.after = change.value;
+                values.trailingColor = e.trailingColor;
             } else {
-                for (String part : wrapText(fr, e.trailing, space))
-                    line(part, selected ? e.trailingColor : 0xb0bcc4, PITCH);
+                for (String part : wrapText(fr, comparison.summary(change), space))
+                    line(part, e.trailingColor, PITCH);
             }
             if (!e.rawKey.isEmpty()) identifier(fr, e.rawKey, space, 0x92a2ae);
-            finishRow(start, e, !selected ? 0x80202225 : index % 2 == 0 ? 0x9930404b : 0x9925343f);
+            finishRow(start, index % 2 == 0 ? 0x9930404b : 0x9925343f);
         }
 
-        private void fileRow(FontRenderer fr, DetailEntry e, int width) {
+        // Each choice names its effect, even when the file heading has scrolled out of view.
+        private void choiceRow(FontRenderer fr, DetailEntry entry, int width, int index) {
+            String keep = comparison.skip(entry.change);
+            String use = comparison.apply(entry.change);
             int start = lines.size();
+            int space = width - 2 * INSET;
+            int col = space * 30 / 100;
+            boolean inline = fr.func_78256_a(entry.value) + 2 * (col + GAP) <= space
+                && Math.max(fr.func_78256_a(keep), fr.func_78256_a(use)) + MARK + 6 <= col;
             bodyHeight += ROW_PAD;
-            int space = width - CHECK - 2 * INSET;
-            for (String part : wrapPath(fr, e.value, space)) line(part, e.color, PITCH);
-            DetailLine last = lines.get(lines.size() - 1);
-            if (!e.trailing.isEmpty()) {
-                if (fr.func_78256_a(last.text) + 10 + fr.func_78256_a(e.trailing) <= space) {
-                    last.trailing = e.trailing;
-                    last.trailingColor = e.trailingColor;
-                } else for (String part : wrapText(fr, e.trailing, space)) line(part, e.trailingColor, PITCH);
+            int valueY = bodyHeight;
+            if (entry.rawKey.isEmpty()) identifier(fr, entry.value, space, entry.color);
+            else for (String part : wrapText(fr, entry.value, space)) line(part, entry.color, PITCH);
+            if (!inline) {
+                col = (space - GAP) / 2;
+                valueY = bodyHeight + 4;
             }
-            finishRow(start, e, 0xb01a3345);
+            int right = width - INSET;
+            ValueCell first = new ValueCell(fr, entry, keep, right - 2 * col - GAP, col, valueY, false);
+            ValueCell second = new ValueCell(fr, entry, use, right - col, col, valueY, true);
+            first.bottom = second.bottom = Math.max(first.bottom, second.bottom);
+            choices.add(first);
+            choices.add(second);
+            bodyHeight = first.bottom + 3;
+            if (!entry.rawKey.isEmpty()) identifier(fr, entry.rawKey, space, 0x92a2ae);
+            if (comparison == Comparison.DEFAULTS && entry.change.before != null) {
+                String reference = L10n.tr("gtnhclienttweaks.migration.diff.ruleDefault", entry.change.before);
+                for (String part : wrapText(fr, reference, space)) line(part, TEXT_SUB, PITCH);
+            }
+            finishRow(start, index % 2 == 0 ? 0x9930404b : 0x9925343f);
         }
 
         private void layout(FontRenderer fr, int width) {
             if (width == layoutWidth) return;
             layoutWidth = width;
             lines.clear();
+            choices.clear();
             bodyHeight = 0;
             if (selection == null)
                 for (String text : wrapText(fr, heading, width)) line(text, headingColor, 11);
@@ -211,12 +239,16 @@ final class DetailRenderer {
                 else bodyHeight += e.gapBefore;
                 if (!e.label.isEmpty()) line(e.label, 0x999999, 10);
                 if (e.rawKey != null) {
-                    int inset = INSET + (e.toggle == null ? 0 : CHECK);
-                    boolean table = width - reserve - inset - INSET >= fr.func_78256_a(setting) + 6;
+                    if (e.toggle != null) {
+                        choiceRow(fr, e, width, changeIndex++);
+                        continue;
+                    }
+                    int inset = INSET;
+                    boolean table = (exportValues || e.change.before != null)
+                        && width - reserve - inset - INSET >= fr.func_78256_a(setting) + 6;
                     if (changeIndex == 0 && table) {
                         DetailLine header = new DetailLine(setting, 0xb2c7d5, bodyHeight + 5);
                         header.inset = inset;
-                        header.header = true;
                         header.column = column;
                         header.before = exportValues ? null : current;
                         header.after = after;
@@ -227,22 +259,8 @@ final class DetailRenderer {
                     changeRow(fr, e, width, table ? column : 0, changeIndex++);
                     continue;
                 }
-                if (e.isPath) changeIndex = 0;
-                if (e.toggle != null) {
-                    fileRow(fr, e, width);
-                    continue;
-                }
                 List<String> wrapped = e.isPath ? wrapPath(fr, e.value, width) : wrapText(fr, e.value, width);
                 for (String text : wrapped) line(text, e.color, 11);
-                if (e.trailing != null && !e.trailing.isEmpty()) {
-                    DetailLine last = lines.get(lines.size() - 1);
-                    if (fr.func_78256_a(last.text) + 10 + fr.func_78256_a(e.trailing) <= width) {
-                        last.trailing = e.trailing;
-                        last.trailingColor = e.trailingColor;
-                    } else {
-                        for (String text : wrapText(fr, e.trailing, width)) line(text, e.trailingColor, 11);
-                    }
-                }
             }
         }
 
@@ -284,12 +302,10 @@ final class DetailRenderer {
     private static final class DetailLine {
         final String text;
         final int color, y;
-        String trailing;
         int trailingColor;
         int inset, fill, column, rowHeight;
         String before, after;
-        boolean header;
-        DetailEntry entry;
+        boolean arrow;
         DetailLine(String text, int color, int y) {
             this.text = text;
             this.color = color;
@@ -322,7 +338,7 @@ final class DetailRenderer {
     private static void preferenceHeader(FontRenderer fr, DetailCard card, int x, int y, int width) {
         int statusWidth = fr.func_78256_a(card.selection);
         int available = Math.max(20, width - statusWidth - 12);
-        drawTrimmed(fr, shortenFileName(fr, card.heading, available), x, y, available, TEXT_PRIMARY);
+        drawTrimmed(fr, shortenPath(fr, card.heading, available), x, y, available, TEXT_PRIMARY);
         fr.func_78261_a(card.selection, x + width - statusWidth, y, card.headingColor);
         GuiScreen.func_73734_a(x, y + 12, x + width, y + 13, 0x45a8c8dd);
     }
@@ -378,21 +394,23 @@ final class DetailRenderer {
         card.scrollStep = Math.min(33, Math.max(1, height - 10));
         card.maxScroll = Math.max(0, card.bodyHeight - height);
         card.scrollY = Math.min(card.scrollY, card.maxScroll);
-        DetailLine hover = card.hit(mx, my);
+        ValueCell hover = card.hit(mx, my);
         for (DetailLine line : card.lines) {
             int y = top + line.y - card.scrollY;
             if (y - ROW_PAD >= bottom) break;
             if (line.rowHeight > 0 && y - ROW_PAD + line.rowHeight > top)
-                drawRow(line, x, y - ROW_PAD, width, top, bottom, line == hover);
+                GuiScreen.func_73734_a(x, Math.max(top, y - ROW_PAD), x + width,
+                    Math.min(bottom, y - ROW_PAD + line.rowHeight), line.fill);
             if (y < top || y + 9 > bottom) continue;
             if (line.text == null) GuiScreen.func_73734_a(x, y + 1, x + width, y + 2, 0x30ffffff);
             else {
                 if (line.column > 0) drawValues(fr, line, x, y, width);
                 drawTrimmed(fr, line.text, x + line.inset, y, width - line.inset - (line.inset == 0 ? 0 : INSET), line.color);
-                if (line.trailing != null)
-                    fr.func_78261_a(line.trailing, x + width - (line.inset == 0 ? 0 : INSET)
-                        - fr.func_78256_a(line.trailing), y, line.trailingColor);
             }
+        }
+        for (ValueCell cell : card.choices) {
+            if (cell.top - card.scrollY >= height) break;
+            if (cell.bottom > card.scrollY) cell.draw(fr, x, top, bottom, card.scrollY, cell == hover);
         }
         if (card.maxScroll > 0) {
             card.trackTop = top;
@@ -404,18 +422,55 @@ final class DetailRenderer {
         }
     }
 
-    private static void drawRow(DetailLine row, int x, int y, int width, int top, int bottom, boolean hover) {
-        GuiScreen.func_73734_a(x, Math.max(top, y), x + width, Math.min(bottom, y + row.rowHeight),
-            hover ? 0xdd39566b : row.fill);
-        if (row.entry.toggle == null || y + ROW_PAD < top || y + ROW_PAD + 9 > bottom) return;
-        int left = x + INSET, base = y + ROW_PAD;
-        int ink = hover ? 0xffffffff : row.entry.checked ? 0xffa7ed9d : 0xff98a6af;
-        drawFrame(left, base, left + 9, base + 9, ink, 0xff12202a);
-        if (row.entry.partial) GuiScreen.func_73734_a(left + 2, base + 4, left + 7, base + 5, ink);
-        else if (row.entry.checked) {
-            for (int i = 0; i < 6; i++) {
-                int dy = 5 - Math.abs(2 - i);
-                GuiScreen.func_73734_a(left + 2 + i, base + dy, left + 3 + i, base + dy + 2, ink);
+    /** Local coordinates shared by drawing, scrolling and hit testing. */
+    private static final class ValueCell {
+        final DetailEntry entry;
+        final boolean source;
+        final int left, right, top;
+        int bottom;
+        final List<String> text = new ArrayList<>();
+
+        ValueCell(FontRenderer fr, DetailEntry entry, String action, int left, int width, int y, boolean source) {
+            this.entry = entry;
+            this.source = source;
+            this.left = left;
+            this.right = left + width;
+            this.top = y - 4;
+            int space = width - MARK - 6;
+            for (String line : wrapText(fr, action, space)) {
+                while (fr.func_78256_a(line) > space && line.length() > 1) {
+                    int split = Math.max(1, fr.func_78269_a(line, space).length());
+                    text.add(line.substring(0, split));
+                    line = line.substring(split);
+                }
+                text.add(line);
+            }
+            bottom = y + text.size() * PITCH + 1;
+        }
+
+        void draw(FontRenderer fr, int x, int start, int end, int scroll, boolean hover) {
+            boolean chosen = entry.checked == source;
+            int y = start + top - scroll;
+            int ink = source ? 0xa7ed9d : 0x9bd6ff;
+            int fill = chosen ? source ? 0xff244634 : 0xff26435a : 0xff19232c;
+            int border = hover ? 0xffffffff : chosen ? 0xff000000 | ink : 0xff53636e;
+            int y1 = Math.max(start, y), y2 = Math.min(end, start + bottom - scroll);
+            GuiScreen.func_73734_a(x + left, y1, x + right, y2, border);
+            if (y2 - y1 > 2)
+                GuiScreen.func_73734_a(x + left + 1, y1 + 1, x + right - 1, y2 - 1, fill);
+            for (String part : text) {
+                if (y + 4 >= start && y + 13 <= end) {
+                    if (chosen && y == start + top - scroll) {
+                        for (int i = 0; i < 6; i++) {
+                            int dy = y + 9 - Math.abs(2 - i);
+                            GuiScreen.func_73734_a(x + left + 3 + i, dy, x + left + 4 + i, dy + 2, 0xff000000 | ink);
+                        }
+                    }
+                    int center = x + (left + right + MARK) / 2;
+                    fr.func_78261_a(part, center - fr.func_78256_a(part) / 2, y + 4,
+                        hover ? TEXT_PRIMARY : chosen ? ink : 0xc1cbd3);
+                }
+                y += PITCH;
             }
         }
     }
@@ -426,7 +481,7 @@ final class DetailRenderer {
         if (line.before == null) return;
         int left = right - ARROW_WIDTH - line.column;
         fr.func_78261_a(line.before, left - fr.func_78256_a(line.before) / 2, y, 0xc3d0d9);
-        if (line.header) return;
+        if (!line.arrow) return;
         int middle = (left + right) / 2, cy = y + GLYPH / 2;
         GuiScreen.func_73734_a(middle - 4, cy, middle + 4, cy + 1, 0xff91adbc);
         for (int i = 0; i < 4; i++)

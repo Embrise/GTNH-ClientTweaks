@@ -87,9 +87,19 @@ public final class MigrationItem {
     public String importSummary;
     public final Map<String,FilePreview> filePreviews = new LinkedHashMap<>();
 
+    /** Display values kept separate: null means no prior value, never a placeholder or delimiter. */
+    public static final class SettingChange {
+        public final String before, value;
+
+        public SettingChange(String before, String value) {
+            this.before = before;
+            this.value = value;
+        }
+    }
+
     public static final class FilePreview {
         public int same, skipped;
-        public final Map<String,String> changes = new LinkedHashMap<>();
+        public final Map<String,SettingChange> changes = new LinkedHashMap<>();
         public final Map<String,String> notes = new LinkedHashMap<>();
 
         private FilePreview snapshot() {
@@ -104,7 +114,7 @@ public final class MigrationItem {
 
     public boolean selected() { return selection.selected(); }
 
-    public Map<String,String> ruleChanges() {
+    public Map<String,SettingChange> ruleChanges() {
         FilePreview preview = filePreviews.get(sourceRelDir);
         return preview == null ? java.util.Collections.emptyMap() : preview.changes;
     }

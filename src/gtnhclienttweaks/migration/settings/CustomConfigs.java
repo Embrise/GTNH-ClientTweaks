@@ -172,7 +172,7 @@ public final class CustomConfigs {
                 for (Map.Entry<String, String> e : modified.entrySet()) {
                     String key = e.getKey();
                     String def = PackCatalog.defaultValue(path, src.modpackVersion(), key);
-                    preview.changes.put(key, PersonalSettings.displayValue(def) + " → " + PersonalSettings.displayValue(e.getValue()));
+                    preview.changes.put(key, PersonalSettings.change(def, e.getValue()));
                 }
                 item.filePreviews.put(path, preview);
                 return item.detailSummary;
@@ -191,7 +191,7 @@ public final class CustomConfigs {
                 if (before != null && PackCatalog.sameValue(key, before, val)) {
                     preview.same++;
                 } else if (after != null && PackCatalog.sameValue(key, after, val)) {
-                    preview.changes.put(key, PersonalSettings.displayValue(before) + " → " + PersonalSettings.displayValue(val));
+                    preview.changes.put(key, PersonalSettings.change(before, val));
                     if (hasTargetVer && PackCatalog.defaultChanged(path, src.modpackVersion(), targetVersion, key)) {
                         String srcDef = PackCatalog.defaultValue(path, src.modpackVersion(), key);
                         String dstDef = PackCatalog.defaultValue(path, targetVersion, key);

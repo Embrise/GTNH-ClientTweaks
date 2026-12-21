@@ -80,10 +80,11 @@ final class SettingRows {
                 if (!item.includesSetting(path, key)) return;
                 String label = PreferenceNames.resolve(key);
                 if (label.isEmpty()) label = key;
-                Row change = new Row(label, values, UiChrome.TEXT_PRIMARY, null, "", null);
+                DetailRenderer.Comparison mode = comparison(item, exporting);
+                Row change = new Row(label, mode.summary(values), UiChrome.TEXT_PRIMARY, null, "", null);
                 change.depth = group ? 2 : 1;
                 DetailRenderer.DetailCard card = new DetailRenderer.DetailCard("", change.color);
-                card.comparison = comparison(item, exporting);
+                card.comparison = mode;
                 card.addChange(label, label.equals(key) ? "" : key, values);
                 card.addText(preview.notes.get(key), UiChrome.ACCENT_GOLD);
                 card.addPath("", path, 0x9caebc);

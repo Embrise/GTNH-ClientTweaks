@@ -41,7 +41,7 @@ final class PageLayout {
         left = panelLeft + 12;
 
         if (useSidePanel) {
-            int listInnerW = page == Page.SELECT ? (panelW - 42) / 2
+            int listInnerW = page == Page.SELECT ? (panelW - 42) * 59 / 100
                 : Math.min(440, panelW - 24 - 18 - 210);
             right = left + listInnerW;
             detailLeft = right + 18;

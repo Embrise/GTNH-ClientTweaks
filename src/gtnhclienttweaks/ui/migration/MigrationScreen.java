@@ -258,16 +258,26 @@ public final class MigrationScreen extends SingleClickScreen {
         frame.next = L10n.tr("gtnhclienttweaks.migration.btn.startDiskScan");
     }
 
+    private String importHint() {
+        String from = selectSourceLabel(), to = currentClientLabel();
+        String key = "gtnhclienttweaks.migration.select.importHint";
+        int room = frame.panelRight - frame.panelLeft - 16 - field_146289_q.func_78256_a(L10n.tr(key, "", ""));
+        int left = field_146289_q.func_78256_a(from), right = field_146289_q.func_78256_a(to);
+        if (left + right <= room) return L10n.tr(key, from, to);
+        int share = Math.min(left, Math.max(room / 2, room - right));
+        return L10n.tr(key, UiChrome.shortenFileName(field_146289_q, from, share),
+            UiChrome.shortenFileName(field_146289_q, to, room - share));
+    }
+
     private void selectPage() {
         title = L10n.tr(exporting()
             ? "gtnhclienttweaks.migration.select.exportTitle"
             : "gtnhclienttweaks.migration.select.importTitle");
         hint = exporting()
             ? L10n.tr("gtnhclienttweaks.migration.select.exportHint", currentClientLabel())
-            : L10n.tr("gtnhclienttweaks.migration.select.importHint", selectSourceLabel(), currentClientLabel());
+            : importHint();
         boolean editing = list.fullDetail && !frame.useSidePanel;
-        if (editing) hint = L10n.tr("gtnhclienttweaks.migration.select.editHint");
-        else presetBar(frame.listY, frame.innerW);
+        if (!editing) presetBar(frame.listY, frame.innerW);
         frame.listY += 24;
         selectionTree.render(items, list.rows, exporting(), reviewed == null ? new ScanCoverage() : reviewed.coverage,
             this::refresh,

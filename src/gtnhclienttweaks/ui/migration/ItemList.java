@@ -45,7 +45,6 @@ final class ItemList {
     long hoverStart;
     String inspectedKey = "";
     boolean fullDetail;
-    private boolean pinned;
     private int savedDetailScroll;
     boolean overDetail, draggingDetail, dragging, useSidePanel;
     int left, right, listY, rowH, capacity, offset;
@@ -65,7 +64,6 @@ final class ItemList {
     void clearInspected() {
         inspectedKey = "";
         fullDetail = false;
-        pinned = false;
     }
 
     void setBounds(int left, int right, int listY, int rowH, boolean useSidePanel,
@@ -95,7 +93,6 @@ final class ItemList {
                 }
             }
             if (inspectedRow == null) {
-                pinned = false;
                 for (Row r : rows) {
                     if (r.detailCard != null && !r.detailCard.isEmpty()) {
                         inspectedRow = r;
@@ -131,11 +128,6 @@ final class ItemList {
             if (open) GuiScreen.func_73734_a(x - span, y - 2 + i, x + span + 1, y - 1 + i, color);
             else GuiScreen.func_73734_a(x + 1 - i, y - span, x + 2 - i, y + span + 1, color);
         }
-    }
-
-    private String action(Row row) {
-        return useSidePanel && pinned && row == inspectedRow && row.editSettings
-            ? L10n.tr("gtnhclienttweaks.migration.select.unpin") : row.action;
     }
 
     private int height(Row row) { return row.compact ? 17 : rowH; }
@@ -259,7 +251,6 @@ final class ItemList {
         if (index < 0) return false;
         Row r = rows.get(index);
         boolean titleClick = overDisclosure(fr, r, x);
-        pinned = r.editSettings && !(useSidePanel && titleClick && pinned && r == inspectedRow);
         if (r.detailCard != null && !r.detailCard.isEmpty()) {
             inspectedRow = r;
             inspectedKey = r.inspectKey;
@@ -298,8 +289,9 @@ final class ItemList {
         Row hoveredRow = hoveredIndex < 0 ? null : rows.get(hoveredIndex);
         overDetail = mx >= detailLeft && mx < detailRight && my >= detailTop && my < detailBottom;
         // Once an editor is active, crossing another row on the way to it must not replace it.
-        if (!draggingDetail && !pinned
-                && hoveredRow != null && hoveredRow.detailCard != null && !hoveredRow.detailCard.isEmpty()) {
+        boolean editing = useSidePanel && inspectedRow != null && inspectedRow.editSettings;
+        if (!draggingDetail && !editing && hoveredRow != null && !hoveredRow.editSettings
+                && hoveredRow.detailCard != null && !hoveredRow.detailCard.isEmpty()) {
             if (inspectedRow != hoveredRow) hoveredRow.detailCard.scrollY = 0;
             inspectedRow = hoveredRow;
             inspectedKey = hoveredRow.inspectKey;
@@ -330,7 +322,7 @@ final class ItemList {
             boolean disabled = row.click == null && row.more == null && !row.action.isEmpty();
             boolean isInspected = useSidePanel && row == inspectedRow;
             boolean isActive = useSidePanel ? (isInspected || (hover && row.detailCard == null)) : hover;
-            if (overRow && !isInspected && pinned)
+            if (overRow && !isInspected && (editing || row.editSettings))
                 GuiScreen.func_73734_a(startX, y, end, cardBottom, 0x403f6880);
             boolean warnFrame = row.framed && row.frameBorder == 0xffb8862b;
             boolean bluePreview = useSidePanel || scanningDisks;
@@ -364,7 +356,8 @@ final class ItemList {
                     end - 8 - reason, textY, reason, isActive ? row.descColor : 0x747474);
                 continue;
             }
-            String action = action(row);
+            String action = row.editSettings && !useSidePanel
+                ? L10n.tr("gtnhclienttweaks.migration.select.details") : row.action;
             int aw = action.isEmpty() ? 10 : Math.max(22, fr.func_78256_a(action) + 14);
             int padX = row.framed || reviewPage ? 10 : 8;
             int tw = end - startX - (row.framed ? 20 : 10 + aw);
@@ -411,6 +404,14 @@ final class ItemList {
                 }
             }
 
+            if (row.editSettings && useSidePanel) {
+                int cx = end - 11, cy = (y + cardBottom) / 2;
+                int ink = isInspected ? 0xff87d4ff : overRow ? 0xffffffff : 0xff939da3;
+                for (int dy = -3; dy <= 3; dy++) {
+                    int dx = 3 - Math.abs(dy);
+                    GuiScreen.func_73734_a(cx + dx, cy + dy, cx + dx + 2, cy + dy + 1, ink);
+                }
+            }
             if (!action.isEmpty()) {
                 boolean expandHover = hover && overDisclosure(fr, row, mx);
                 int actionColor = disabled ? UiChrome.TEXT_MUTED

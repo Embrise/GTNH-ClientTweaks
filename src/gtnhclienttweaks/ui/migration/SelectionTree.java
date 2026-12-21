@@ -210,6 +210,18 @@ final class SelectionTree {
         }
     }
 
+    private Runnable disclosure(String key, boolean open) {
+        int index = rows.size();
+        return () -> {
+            if (open) expanded.remove(key);
+            else {
+                expanded.add(key);
+                reveal.accept(index);
+            }
+            refresh.run();
+        };
+    }
+
     private boolean branch(String key, String label, String desc, List<MigrationItem> list, int depth,
                            Category... observed) {
         Map<String, ScanCoverage.Status> errors = new LinkedHashMap<>();
@@ -241,16 +253,7 @@ final class SelectionTree {
         boolean hasWarnings = pending > 0 || !errors.isEmpty();
         boolean open = expanded.contains(key);
         boolean partial = list.stream().anyMatch(MigrationItem::partial);
-        int index = rows.size();
-        Runnable expand = () -> {
-            if (open) expanded.remove(key);
-            else {
-                expanded.add(key);
-                // Reveal the first child even when expanding the last visible row.
-                reveal.accept(index);
-            }
-            refresh.run();
-        };
+        Runnable expand = disclosure(key, open);
         // The parent checkbox cannot grant or revoke per-item consent.
         int selectedSafe = n - (manual - pending);
         boolean selectSafe = partial || selectedSafe < list.size() - manual;
@@ -332,6 +335,49 @@ final class SelectionTree {
         return open;
     }
 
+    private void preferenceFiles(MigrationItem item, int depth, String title, int color, Runnable choose) {
+        String id = "files:" + item.category.name();
+        boolean open = expanded.contains(id);
+        Row parent = new Row(title, SettingRows.summary(item), color, choose,
+            open ? "\u25bc" : "\u25c0", disclosure(id, open));
+        parent.depth = depth;
+        parent.inspectKey = id;
+        parent.sideOnlyDetail = true;
+        parent.detailCard = new DetailRenderer.DetailCard(name(item), color)
+            .addText(parent.description, UiChrome.TEXT_PRIMARY)
+            .addText(L10n.tr("gtnhclienttweaks.migration.detail.fileCount", item.files.size()), UiChrome.TEXT_SUB)
+            .addText(L10n.tr("gtnhclienttweaks.migration.select.filesHint"), UiChrome.TEXT_SUB);
+        if (item.bytes > 0) parent.detailCard.divide().addText(size(item.bytes), UiChrome.TEXT_MUTED);
+        rows.add(parent);
+        if (!open) return;
+
+        // Partition by availability, never by selection: clearing a file must not move it.
+        List<String> paths = new ArrayList<>(item.filePreviews.keySet());
+        paths.sort(Comparator.comparing(path -> item.filePreviews.get(path).changes.isEmpty()));
+        for (String path : paths) {
+            MigrationItem.FilePreview preview = item.filePreviews.get(path);
+            int total = preview.changes.size(), selected = item.selectedCount(path);
+            String filename = path.substring(path.lastIndexOf('/') + 1);
+            List<String> counts = new ArrayList<>();
+            if (total > 0) counts.add(selected + "/" + total);
+            if (preview.same > 0) counts.add(L10n.tr("gtnhclienttweaks.migration.diff.same", preview.same));
+            if (preview.skipped > 0) counts.add(L10n.tr("gtnhclienttweaks.migration.diff.skipped", preview.skipped));
+            String prefix = total == 0 ? "" : selected == 0 ? "[  ] " : selected == total ? "[✓] " : "[-] ";
+            int fileColor = total == 0 ? UiChrome.TEXT_MUTED : selected > 0 ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY;
+            Row file = new Row(prefix + filename, String.join(" | ", counts), fileColor,
+                total == 0 ? null : () -> { item.toggleFile(path); refresh.run(); }, "", null);
+            file.depth = depth + 1;
+            file.inspectKey = id + ":" + path;
+            file.editSettings = total > 0;
+            file.compact = total == 0 && preview.skipped == 0;
+            if (preview.skipped > 0) file.descColor = UiChrome.ACCENT_GOLD;
+            file.detailCard = new DetailRenderer.DetailCard(path, fileColor);
+            if (file.editSettings) addSettings(file.detailCard, item, path, exporting, refresh);
+            else file.detailCard.addText(file.description, file.descColor);
+            rows.add(file);
+        }
+    }
+
     private void leaves(List<MigrationItem> list, int depth) {
         for (MigrationItem it : list) {
             boolean risk = it.risk() != null;
@@ -371,8 +417,11 @@ final class SelectionTree {
                     refresh.run();
                 }
             };
-            Row row = new Row(prefix + label, desc, color, choose,
-                editable ? L10n.tr("gtnhclienttweaks.migration.select.details") : "", null);
+            if (editable && it.category.personal()) {
+                preferenceFiles(it, depth, prefix + label, color, choose);
+                continue;
+            }
+            Row row = new Row(prefix + label, desc, color, choose, "", null);
             row.editSettings = editable;
             rows.add(row);
             row.depth = depth;
@@ -386,8 +435,7 @@ final class SelectionTree {
             String selection = L10n.tr(partial ? "gtnhclienttweaks.migration.detail.partial"
                 : it.selected() ? "gtnhclienttweaks.migration.detail.selected"
                 : "gtnhclienttweaks.migration.detail.unselected");
-            if (editable) card.selection = it.selectedSettingCount() + " / " + it.settingCount();
-            else if (it.category.personal() || it.category == Category.CUSTOM_CFG) card.selection = selection;
+            if (it.category.personal() || it.category == Category.CUSTOM_CFG) card.selection = selection;
             else card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.status"), selection,
                 it.selected() ? UiChrome.ACCENT_GREEN : 0x999999);
             if (it.category == Category.SERVERS_DAT) {
@@ -416,7 +464,7 @@ final class SelectionTree {
             } else if (it.category.personal() || it.category == Category.CUSTOM_CFG) {
                 if (it.category == Category.CUSTOM_CFG)
                     card.addText(L10n.tr("gtnhclienttweaks.migration.customCfg.spNotice"), 0xe6c87a);
-                addPreferenceFiles(card, it, exporting, editable ? refresh : null);
+                if (editable) addSettings(card, it, it.sourceRelDir, exporting, refresh);
                 if (it.bytes > 0 || it.lastModified > 0)
                     card.divide().addText(size(it.bytes) + (it.lastModified > 0 ? "  |  " + formatFullDate(it.lastModified) : ""), 0x98a6af);
             } else if (it.category == Category.JM_MP || it.category == Category.VP_CLIENT || it.category == Category.TC_NODES) {

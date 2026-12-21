@@ -4,6 +4,7 @@ import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.transfer.MigrationPreview;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.model.MigrationItem.SettingChange;
 import gtnhclienttweaks.migration.pack.ModCheck;
 import gtnhclienttweaks.migration.transfer.BackupTransaction;
 import gtnhclienttweaks.ui.UiChrome;
@@ -390,25 +391,23 @@ public final class VerifyMigrationScreen {
         if (DetailContent.selectedBytes(java.util.Arrays.asList(game, keys), false) != game.bytes + 20)
             throw new AssertionError("Only options.txt is shared across categories");
         MigrationScreen screen = new MigrationScreen(null);
-        DetailRenderer.DetailCard card = new DetailRenderer.DetailCard("Settings", 0xffffff);
-        card.selection = "Selected";
-        card.addText(game.importSummary, 0xffffff);
-        DetailContent.addPreferenceFiles(card, game, false, null);
-        DetailRenderer.drawDetailPanel(screen.field_146289_q, card, 0, 0, 260, 140, "Details", "");
-        String first = String.join("", screen.field_146289_q.drawn);
-        if (!first.contains("Settings") || !first.contains("Selected") || !first.contains("lwjgl3ify.cfg")
-                || (!first.contains("→") && !first.contains(L10n.tr("gtnhclienttweaks.migration.diff.current")))
-                || first.contains("HRTF")
-                || card.maxScroll <= 0 || !card.scroll(-120))
-            throw new AssertionError("Changed files first, before/after and independent scrolling: " + first);
-        card.drag(140);
-        screen.field_146289_q.drawn.clear();
-        DetailRenderer.drawDetailPanel(screen.field_146289_q, card, 0, 0, 260, 140, "Details", "");
-        if (!screen.field_146289_q.drawn.contains("Selected") || !String.join("", screen.field_146289_q.drawn).contains("options.txt") || card.scrollY != card.maxScroll)
-            throw new AssertionError("Last unchanged file unreachable");
+        String path = "config/lwjgl3ify.cfg";
+        DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(path, 0xffffff);
+        DetailContent.addSettings(card, game, path, false, () -> {});
+        FontRenderer font = screen.field_146289_q;
+        DetailRenderer.drawDetailPanel(font, card, 0, 0, 260, 74, "Details", "");
+        String first = String.join("", font.drawn);
+        if (!first.contains("lwjgl3ify.cfg") || first.contains("HRTF") || card.maxScroll <= 0 || !card.scroll(-120)
+                || card.entries.stream().filter(e -> e.toggle != null).count() != 2
+                || card.entries.stream().anyMatch(e -> e.isPath))
+            throw new AssertionError("Only this file's changed options belong in the detail panel: " + first);
+        card.drag(74);
+        font.lines.clear();
+        DetailRenderer.drawDetailPanel(font, card, 0, 0, 260, 74, "Details", "");
+        if (card.scrollY != card.maxScroll || !String.join("", font.drawn).contains("lwjgl3ify.cfg"))
+            throw new AssertionError("File heading must remain visible");
         DetailRenderer.DetailCard compact = new DetailRenderer.DetailCard("Game", 0xffffff);
-        compact.selection = "Selected";
-        compact.addFileRow("config/lwjgl3ify.cfg", "1/1", true, false).selectable(1, 1, () -> {});
+        compact.selection = "1 / 1";
         String previous = I18n.getLanguage();
         try {
             I18n.setLanguage("zh_CN");
@@ -431,16 +430,14 @@ public final class VerifyMigrationScreen {
         }
         String scale = PreferenceNames.resolve("fractionalGuiScale");
         if (!scale.equals(L10n.tr("gtnhclienttweaks.settings.scalePatch"))) throw new AssertionError(scale);
-        compact.addChange(scale, "fractionalGuiScale", "Off → On").selectable(1, 1, () -> {});
-        for (int i = 1; i < 6; i++) compact.addFileRow("config/mod" + i + ".cfg", "7 same", false, false);
-        compact.addText("43 KB", 0xffffff);
+        compact.addChange(scale, "fractionalGuiScale", new SettingChange("Off", "On")).selectable(true, () -> {});
         screen.field_146289_q.lines.clear();
         DetailRenderer.drawDetailPanel(screen.field_146289_q, compact, 0, 0, 278, 260, "Details", "");
         if (!screen.field_146289_q.drawn.contains(scale) || !screen.field_146289_q.drawn.contains("fractionalGuiScale")
-                || !screen.field_146289_q.drawn.containsAll(java.util.Arrays.asList("Off", "On"))) throw new AssertionError("Missing change details");
-        if (compact.maxScroll != 0 || !screen.field_146289_q.drawn.contains("config/mod5.cfg")
-                || !screen.field_146289_q.drawn.contains("43 KB"))
-            throw new AssertionError("Six-file summary should fit without scrolling");
+                || !font.drawn.contains(L10n.tr("gtnhclienttweaks.migration.diff.keep", "Off"))
+                || !font.drawn.contains(L10n.tr("gtnhclienttweaks.migration.diff.use", "On"))
+                || compact.maxScroll != 0)
+            throw new AssertionError("Actions should include their values: " + font.drawn);
         try {
             for (String lang : new String[]{"zh_CN", "en_US"}) {
                 I18n.setLanguage(lang);
@@ -449,18 +446,24 @@ public final class VerifyMigrationScreen {
         } finally {
             I18n.setLanguage(previous);
         }
-        DetailRenderer.drawDetailTooltip(screen.field_146289_q, card, 300, 220, 320, 240);
+        for (int i = 0; i < 20; i++) card.addText("Extra " + i, 0xffffff);
+        DetailRenderer.drawDetailTooltip(font, card, 300, 220, 320, 240);
         if (card.maxScroll == 0 || !card.scroll(120)) throw new AssertionError("Narrow detail overflow");
     }
 
     private static void checkChangeTable() {
+        DetailRenderer.Comparison mode = DetailRenderer.Comparison.IMPORT;
+        if (!mode.skip(new SettingChange("—", "2")).equals(L10n.tr("gtnhclienttweaks.migration.diff.keep", "—"))
+                || !mode.apply(new SettingChange(null, "2")).equals(L10n.tr("gtnhclienttweaks.migration.diff.add", "2"))
+                || !mode.skip(new SettingChange("A → B", "C")).equals(L10n.tr("gtnhclienttweaks.migration.diff.keep", "A → B")))
+            throw new AssertionError("Values are data, not delimiters or missing-value markers");
         FontRenderer fr = new FontRenderer();
         DetailRenderer.DetailCard map = new DetailRenderer.DetailCard("Map", 0xffffff);
         String grid = PreferenceNames.resolve("showGrid");
         String zoom = PreferenceNames.resolve("zoomLevel");
         String header = L10n.tr("gtnhclienttweaks.migration.diff.setting");
-        map.addChange(grid, "showGrid", "关闭 → 开启");
-        map.addChange(zoom, "zoomLevel", "3 → 0");
+        map.addChange(grid, "showGrid", new SettingChange("关闭", "开启"));
+        map.addChange(zoom, "zoomLevel", new SettingChange("3", "0"));
         try {
             GuiScreen.rectangles = new java.util.ArrayList<>();
             DetailRenderer.drawDetailPanel(fr, map, 0, 0, 360, 180, "Details", "");
@@ -499,10 +502,11 @@ public final class VerifyMigrationScreen {
         String identifier = "gregtech.general.B:enableCleanroom";
         int[] clicks = {0};
         export.selection = "0 / 1";
-        export.addChange("Example", identifier, "Off").selectable(0, 1, () -> clicks[0]++);
+        export.addChange("Example", identifier, new SettingChange(null, "Off")).selectable(false, () -> clicks[0]++);
         DetailRenderer.drawDetailPanel(fr, export, 0, 0, 360, 180, "Details", "");
-        if (!fr.drawn.contains(identifier) || !fr.drawn.contains("Off")
-                || !fr.drawn.contains(L10n.tr("gtnhclienttweaks.migration.diff.export"))
+        String include = L10n.tr("gtnhclienttweaks.migration.diff.include", "Off");
+        if (!fr.drawn.contains(identifier) || !fr.drawn.contains(include)
+                || !fr.drawn.contains(L10n.tr("gtnhclienttweaks.migration.diff.omit"))
                 || fr.drawn.contains(L10n.tr("gtnhclienttweaks.migration.diff.current"))
                 || fr.drawn.contains(L10n.tr("gtnhclienttweaks.migration.diff.default")))
             throw new AssertionError("Export values and full-width identifier: " + fr.drawn);
@@ -510,6 +514,9 @@ public final class VerifyMigrationScreen {
         export.click(at[0], at[1]);
         export.click(355, at[1]);
         export.click(at[0], 165);
+        if (clicks[0] != 0) throw new AssertionError("Keys and blank space must not change choices");
+        int[] button = fr.positions.get(include);
+        export.click(button[0], button[1]);
         if (clicks[0] != 1) throw new AssertionError("Key, scrollbar and blank hit regions");
         fr.lines.clear();
         DetailRenderer.drawDetailPanel(fr, export, 0, 0, 344, 180, "Details", "");
@@ -1936,6 +1943,57 @@ public final class VerifyMigrationScreen {
         throw new AssertionError("Unreachable detail: " + text + " " + font.drawn);
     }
 
+    private static void checkGameFiles(int width) throws Exception {
+        String options = "options.txt", video = "config/angelica-options.json";
+        MigrationItem game = MigrationItem.simple(MigrationItem.Category.GAME, options, "Game");
+        game.files.add(options);
+        game.files.add(video);
+        MigrationItem.FilePreview mouse = new MigrationItem.FilePreview();
+        mouse.changes.put("mouseSensitivity", new SettingChange("0.5", "0.43"));
+        game.filePreviews.put(options, mouse);
+        MigrationItem.FilePreview graphics = new MigrationItem.FilePreview();
+        graphics.changes.put("biome_blend_radius", new SettingChange("3", "2"));
+        graphics.changes.put("grass_quality", new SettingChange("DEFAULT", "FAST"));
+        game.filePreviews.put(video, graphics);
+        game.choose(true);
+        MigrationScreen screen = selectionScreen(width, game);
+        ItemList list = screen.list;
+        pick(screen, L10n.tr("gtnhclienttweaks.migration.group.personal"), 0, true);
+        pick(screen, game.category.tag(), 1, true);
+        pick(screen, options, 2, true);
+        clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.keep", "0.5"));
+        if (list.fullDetail) press(screen, 0);
+        pick(screen, "angelica-options.json", 2, true);
+        if (!video.equals(list.inspectedRow.detailCard.heading) || list.inspectedRow.detailCard.entries.size() != 2)
+            throw new AssertionError("Switching files must replace the editor");
+        clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.keep", "3"));
+        clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.use", "FAST"));
+        if (game.selectedSettingCount() != 1 || !game.includesSetting(video, "grass_quality"))
+            throw new AssertionError("Actions leaked to another setting or file");
+        if (list.fullDetail) press(screen, 0);
+        pick(screen, options, 2, true);
+        if (list.inspectedRow.detailCard.entries.get(0).checked)
+            throw new AssertionError("Switching back must retain the previous choice");
+        if (list.fullDetail) press(screen, 0);
+        press(screen, 3);
+        if (list.rows.stream().noneMatch(r -> "DEFAULT → FAST".equals(r.description) && r.click == null)
+                || list.rows.stream().anyMatch(r -> "3 → 2".equals(r.description) || r.name.equals(options)))
+            throw new AssertionError("Review must show only the selected graphics change");
+    }
+
+    private static MigrationScreen selectionScreen(int width, MigrationItem item) throws Exception {
+        MigrationScreen screen = new MigrationScreen(null);
+        screen.field_146294_l = width;
+        screen.field_146295_m = width == 320 ? 240 : width == 732 ? 386 : 720;
+        field("instance").set(screen, "test");
+        field("source").set(screen, new DiscoveredSource(Paths.get("fixture"), false, "fixture", ""));
+        field("items").set(screen, java.util.Collections.singletonList(item));
+        field("page").set(screen, MigrationScreen.Page.SELECT);
+        field("task").set(screen, HomePage.Task.INSTANCE);
+        screen.func_73866_w_();
+        return screen;
+    }
+
     private static void checkSettingRows(int width) throws Exception {
         String full = "journeymap/config/5.2/journeymap.fullmap.config";
         String mini = "journeymap/config/5.2/journeymap.minimap.config";
@@ -1946,39 +2004,40 @@ public final class VerifyMigrationScreen {
         unchanged.same = 38;
         map.filePreviews.put(mini, unchanged);
         MigrationItem.FilePreview changed = new MigrationItem.FilePreview();
-        changed.changes.put("showGrid", "On → Off");
-        changed.changes.put("zoomLevel", "0 → 3");
+        changed.changes.put("showGrid", new SettingChange("On", "Off"));
+        changed.changes.put("zoomLevel", new SettingChange("0", "3"));
         map.filePreviews.put(full, changed);
         map.importSummary = L10n.tr("gtnhclienttweaks.migration.personal.preview", 2, 38);
         map.choose(true);
-        MigrationScreen screen = new MigrationScreen(null);
-        screen.field_146294_l = width;
-        screen.field_146295_m = width == 320 ? 240 : width == 732 ? 386 : 720;
-        field("instance").set(screen, "test");
-        field("source").set(screen, new DiscoveredSource(Paths.get("fixture"), false, "fixture", ""));
-        field("items").set(screen, java.util.Collections.singletonList(map));
-        field("page").set(screen, MigrationScreen.Page.SELECT);
-        field("task").set(screen, HomePage.Task.INSTANCE);
-        screen.func_73866_w_();
+        MigrationScreen screen = selectionScreen(width, map);
         List<ItemList.Row> rows = screen.list.rows;
         String title = map.category.tag(), zoom = PreferenceNames.resolve("zoomLevel");
         pick(screen, L10n.tr("gtnhclienttweaks.migration.group.modPrefs"), 0, true);
         pick(screen, title, 1, true);
         ItemList list = screen.list;
+        if (list.fullDetail || !map.selected() || rows.stream().anyMatch(r -> r.depth > 2 || r.name.equals(zoom))
+                || rows.stream().noneMatch(r -> r.depth == 2 && r.name.endsWith("minimap.config") && r.click == null))
+            throw new AssertionError("Expand to files only, including unchanged files as read-only rows");
+        if (list.useSidePanel && list.right - list.left != (screen.frame.panelRight - screen.frame.panelLeft - 42) * 59 / 100)
+            throw new AssertionError("Restore the selection list/detail split");
+        pick(screen, "fullmap.config", 2, false);
+        if (map.selected()) throw new AssertionError("File checkbox must clear the item");
+        pick(screen, "fullmap.config", 2, true);
         int offset = list.offset;
-        if (list.fullDetail != (width == 320) || !map.selected() || rows.stream().anyMatch(r -> r.depth > 1)
-                || list.inspectedRow.more != null || !list.inspectedRow.editSettings)
-            throw new AssertionError("Settings must open only in the editor");
+        if (list.fullDetail != (width == 320) || !list.inspectedRow.editSettings || map.selected()
+                || !full.equals(list.inspectedRow.detailCard.heading))
+            throw new AssertionError("Clicking a filename opens only its options");
         screen.func_73863_a(list.left + 10, list.listY + 4, 0);
-        if (!list.inspectedRow.name.contains(title)) throw new AssertionError("Hover replaced the pinned editor");
+        if (!list.inspectedRow.name.contains("fullmap.config")) throw new AssertionError("Hover switched files");
         screen.func_73864_a(list.detailLeft + 10, list.detailTop + 6, 0);
         screen.func_73864_a(list.detailRight - 4, list.detailTop + 50, 0);
         screen.func_146286_b(list.detailRight - 4, list.detailTop + 50, 0);
-        if (map.selectedSettingCount() != 2) throw new AssertionError("Header or scrollbar toggled a row");
+        if (map.selected()) throw new AssertionError("Header or scrollbar toggled a row");
         list.inspectedRow.detailCard.scrollY = 0;
-        clickDetail(screen, "journeymap.fullmap.config");
-        if (map.selected()) throw new AssertionError("File toggle must clear the item");
-        clickDetail(screen, zoom);
+        clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.keep", "0"));
+        if (map.selected()) throw new AssertionError("Choosing the current value must be idempotent");
+        clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.use", "3"));
+        clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.use", "3"));
         if (!map.partial() || map.selectedCount(full) != 1 || !map.includesSetting(full, "zoomLevel")
                 || !list.inspectedRow.name.startsWith("[-] ") || list.inspectedRow.detailCard.entries.stream()
                     .noneMatch(e -> "showGrid".equals(e.rawKey) && !e.checked && e.toggle != null))
@@ -2001,8 +2060,8 @@ public final class VerifyMigrationScreen {
         MigrationItem rules = MigrationItem.customCfg("config/test.cfg", "test.cfg", "2");
         rules.files.add(rules.sourceRelDir);
         MigrationItem.FilePreview preview = new MigrationItem.FilePreview();
-        preview.changes.put("showGrid", "On → Off");
-        preview.changes.put("zoomLevel", "0 → 3");
+        preview.changes.put("showGrid", new SettingChange("On", "Off"));
+        preview.changes.put("zoomLevel", new SettingChange("0", "3"));
         rules.filePreviews.put(rules.sourceRelDir, preview);
         rules.choose(true);
         rules.toggleRule("showGrid");
@@ -2027,12 +2086,19 @@ public final class VerifyMigrationScreen {
                 || rows.stream().anyMatch(r -> r.name.equals(PreferenceNames.resolve("showGrid"))))
             throw new AssertionError("Review must only include selected rules");
         DetailRenderer.DetailCard export = new DetailRenderer.DetailCard("test.cfg", 0xffffff);
-        DetailContent.addPreferenceFiles(export, rules, true, null);
+        DetailContent.addSettings(export, rules, rules.sourceRelDir, true, () -> {});
         FontRenderer font = new FontRenderer();
         DetailRenderer.drawDetailPanel(font, export, 0, 0, 420, 240, "Details", "");
-        if (!font.drawn.contains(L10n.tr("gtnhclienttweaks.migration.diff.default"))
-                || !font.drawn.contains(L10n.tr("gtnhclienttweaks.migration.diff.export")))
-            throw new AssertionError("Export comparison must label defaults and export values");
+        if (!font.drawn.contains(L10n.tr("gtnhclienttweaks.migration.diff.ruleDefault", "On"))
+                || !font.drawn.contains(L10n.tr("gtnhclienttweaks.migration.diff.include", "Off")))
+            throw new AssertionError("Rule defaults must remain reference values on export");
+        List<ItemList.Row> review = new java.util.ArrayList<>();
+        new SettingRows(review, new java.util.HashSet<>(), () -> {}, i -> {}, true).add(rules);
+        ItemList.Row selected = review.stream().filter(r -> zoom.equals(r.name)).findFirst().get();
+        if (!selected.description.contains(L10n.tr("gtnhclienttweaks.migration.diff.include", "3"))
+                || !selected.description.contains(L10n.tr("gtnhclienttweaks.migration.diff.ruleDefault", "0"))
+                || selected.click != null || selected.detailCard.comparison != DetailRenderer.Comparison.DEFAULTS)
+            throw new AssertionError("Export review must distinguish the exported rule from its default");
     }
 
     public static void checkCustomConfigs(List<MigrationItem> items) throws Exception {
@@ -2041,6 +2107,7 @@ public final class VerifyMigrationScreen {
             for (String lang : new String[]{"en_US", "zh_CN"}) {
                 I18n.setLanguage(lang);
                 for (int width : new int[]{320, 732, 1280}) {
+                    checkGameFiles(width);
                     checkSettingRows(width);
                     MigrationScreen screen = new MigrationScreen(null);
                     screen.field_146294_l = width;
@@ -2105,9 +2172,10 @@ public final class VerifyMigrationScreen {
                         && !i.ruleChanges().isEmpty()).findFirst().get();
                     String key = ruleFile.ruleChanges().keySet().iterator().next();
                     pick(screen, ruleFile.sourceKey, 1, true);
-                    clickDetail(screen, PreferenceNames.resolve(key));
+                    SettingChange pair = ruleFile.ruleChanges().get(key);
+                    clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.keep", pair.before));
                     if (ruleFile.includesRule(key)) throw new AssertionError("Rule must toggle off");
-                    clickDetail(screen, PreferenceNames.resolve(key));
+                    clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.use", pair.value));
                     if (!ruleFile.includesRule(key)) throw new AssertionError("Rule must toggle on");
                     if (screen.list.fullDetail) press(screen, 0);
                     screen.field_146289_q.lines.clear();

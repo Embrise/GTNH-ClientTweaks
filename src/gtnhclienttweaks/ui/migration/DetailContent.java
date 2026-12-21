@@ -282,50 +282,19 @@ final class DetailContent {
             ? DetailRenderer.Comparison.DEFAULTS : DetailRenderer.Comparison.EXPORT;
     }
 
-    static void addPreferenceFiles(DetailRenderer.DetailCard card, MigrationItem item, boolean exporting,
-                                   Runnable refresh) {
+    static void addSettings(DetailRenderer.DetailCard card, MigrationItem item, String path,
+                            boolean exporting, Runnable refresh) {
+        MigrationItem.FilePreview preview = item.filePreviews.get(path);
+        card.selection = item.selectedCount(path) + " / " + preview.changes.size();
         card.comparison = comparison(item, exporting);
-        List<String> paths = new ArrayList<>(item.files);
-        paths.sort(java.util.Comparator.comparing(path -> {
-            MigrationItem.FilePreview p = item.filePreviews.get(path);
-            return p == null || p.changes.isEmpty();
-        }));
-        String directory = "";
-        if (paths.size() > 1) {
-            String first = paths.get(0);
-            String prefix = first.substring(0, first.lastIndexOf('/') + 1);
-            if (!prefix.isEmpty() && paths.stream().allMatch(path -> path.startsWith(prefix))) {
-                directory = prefix;
-                card.addPath("", directory, 0x9caebc);
-            }
-        }
-        for (String path : paths) {
-            MigrationItem.FilePreview preview = item.filePreviews.get(path);
-            int total = preview == null ? 0 : preview.changes.size();
-            int selected = item.selectedCount(path);
-            List<String> counts = new ArrayList<>();
-            if (paths.size() > 1 && total > 0) counts.add(selected + "/" + total);
-            if (preview != null && preview.same > 0)
-                counts.add(L10n.tr("gtnhclienttweaks.migration.diff.same", preview.same));
-            boolean skipped = preview != null && preview.skipped > 0;
-            if (skipped) counts.add(L10n.tr("gtnhclienttweaks.migration.diff.skipped", preview.skipped));
-            DetailRenderer.DetailEntry file = card.addFileRow(path.substring(directory.length()),
-                String.join(" | ", counts), total > 0, skipped);
-            if (total == 0) continue;
-            if (refresh != null) file.selectable(selected, total, () -> {
-                item.toggleFile(path);
+        preview.changes.forEach((key, values) -> {
+            DetailRenderer.DetailEntry entry = card.addChange(PreferenceNames.resolve(key), key, values);
+            entry.selectable(item.includesSetting(path, key), () -> {
+                item.toggleSetting(path, key);
                 refresh.run();
             });
-            preview.changes.forEach((key, values) -> {
-                boolean checked = item.includesSetting(path, key);
-                DetailRenderer.DetailEntry entry = card.addChange(PreferenceNames.resolve(key), key, values);
-                if (refresh != null) entry.selectable(checked ? 1 : 0, 1, () -> {
-                    item.toggleSetting(path, key);
-                    refresh.run();
-                });
-                card.addText(preview.notes.get(key), UiChrome.ACCENT_GOLD);
-            });
-        }
+            card.addText(preview.notes.get(key), UiChrome.ACCENT_GOLD);
+        });
     }
 
     static String onlinePolicy(Category cat, boolean exporting) {
