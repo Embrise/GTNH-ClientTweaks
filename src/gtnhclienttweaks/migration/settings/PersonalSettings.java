@@ -58,15 +58,15 @@ public final class PersonalSettings {
         for (String path : paths) {
             if (!src.exists(path)) continue;
             try {
-                coverage.record(cat, Status.NO_KEYS);
+                if (coverage.status(cat) == Status.NONE) coverage.record(cat, Status.NO_KEYS);
                 byte[] data = src.readFile(path);
                 int n = sourceValues(path, data, EnumSet.of(cat), src.modpackVersion()).size();
-                if (n == 0 && invalidConfig(path, data)) coverage.problem(path, Status.PARSE);
+                if (n == 0 && invalidConfig(path, data)) coverage.record(cat, Status.PARSE);
                 if (n > 0) {
                     files.add(path);
                     count += n;
                 }
-            } catch (IOException e) { coverage.problem(path, Status.READ); }
+            } catch (IOException e) { coverage.record(cat, Status.READ); }
         }
         if (count == 0) return;
         MigrationItem item = MigrationItem.simple(cat, files.get(0),

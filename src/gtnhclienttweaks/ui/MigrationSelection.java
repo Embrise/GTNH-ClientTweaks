@@ -13,50 +13,23 @@ import static gtnhclienttweaks.ui.MigrationDetails.*;
 final class MigrationSelection {
     private final Set<String> expanded = new HashSet<>();
     boolean packOrderManualOff;
-    Runnable worldsOnly;
+    private ScanCoverage coverage;
 
-    void coverage(ScanCoverage coverage) {
-        int index = rows.size();
-        String key = "scope";
-        boolean open = expanded.contains(key);
-        Runnable toggle = () -> {
-            if (!expanded.remove(key)) {
-                expanded.add(key);
-                reveal.accept(index);
-            }
-            refresh.run();
-        };
-        int issues = coverage.problems().size();
-        for (Category cat : Category.values()) {
-            ScanCoverage.Status state = coverage.status(cat);
-            if (state == ScanCoverage.Status.BASELINE
-                    || (state == ScanCoverage.Status.SKIPPED && cat != Category.CUSTOM_CFG)) issues++;
-        }
-        String prefix = "gtnhclienttweaks.migration.scope.";
-        String title = L10n.tr(prefix + "title");
-        String summary = L10n.tr(prefix + "summary", Category.values().length, issues);
-        Row header = new Row(title, issues > 0 ? L10n.tr(prefix + "issue") : summary,
-            issues > 0 ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY, toggle, open ? "▼" : "◀", toggle);
-        header.inspectKey = key;
-        header.detailCard = new UiChrome.DetailCard(title, header.color).addText(summary, UiChrome.TEXT_SUB);
-        rows.add(header);
-        if (!open) return;
-        coverage.problems().forEach((path, state) -> scopeRow(path, state, true));
-        coverage.matching().forEach((path, state) -> scopeRow(path, state, false));
-        for (Category cat : Category.values()) {
-            ScanCoverage.Status state = coverage.status(cat);
-            scopeRow(cat.tag(), state, state == ScanCoverage.Status.BASELINE || state == ScanCoverage.Status.SKIPPED);
-        }
+    private static String reason(ScanCoverage.Status state) {
+        return L10n.tr("gtnhclienttweaks.migration.scope." + state.name());
     }
 
-    private void scopeRow(String title, ScanCoverage.Status state, boolean warning) {
-        String text = L10n.tr("gtnhclienttweaks.migration.scope." + state.name());
-        Row row = new Row(title, text, warning ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY, null, "", null);
-        row.depth = 1;
-        row.inspectKey = "scope:" + title;
-        row.detailCard = new UiChrome.DetailCard(title, row.color).addText(text, UiChrome.TEXT_SUB);
+    private void inactive(String label, ScanCoverage.Status state, int depth) {
+        boolean warning = state == ScanCoverage.Status.BASELINE || state == ScanCoverage.Status.READ
+            || state == ScanCoverage.Status.PARSE || state == ScanCoverage.Status.SKIPPED;
+        Row row = new Row(label, reason(state), UiChrome.TEXT_MUTED, null, "", null);
+        row.descColor = warning ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_MUTED;
+        row.depth = depth;
+        row.inspectKey = "inactive:" + label;
+        row.detailCard = new UiChrome.DetailCard(label, row.color).addText(row.description, row.descColor);
         rows.add(row);
     }
+
     private List<MigrationItem> items;
     private List<Row> rows;
     private boolean exporting;
@@ -69,8 +42,9 @@ final class MigrationSelection {
         packOrderManualOff = false;
     }
 
-    void render(List<MigrationItem> items, List<Row> rows, boolean exporting,
+    void render(List<MigrationItem> items, List<Row> rows, boolean exporting, ScanCoverage coverage,
                 Runnable refresh, IntConsumer reveal, Consumer<MigrationItem> warn) {
+        this.coverage = coverage;
         this.items = items;
         this.rows = rows;
         this.exporting = exporting;
@@ -80,10 +54,6 @@ final class MigrationSelection {
         selectionRows();
     }
 
-    private void info(String title, String description) {
-        rows.add(new Row(title, description, UiChrome.TEXT_PRIMARY, null, "", null));
-    }
-
     private MigrationItem packOrderItem() {
         for (MigrationItem it : items) if (it.category == Category.PACK_ORDER) return it;
         return null;
@@ -91,16 +61,9 @@ final class MigrationSelection {
 
     private void worlds() {
         List<MigrationItem> worlds = records(items, Category.WORLD);
-        if (worlds.isEmpty()) return;
         String title = L10n.tr("gtnhclienttweaks.migration.group.singleplayer");
         if (!branch("worlds", title, L10n.tr("gtnhclienttweaks.migration.group.singleplayerDesc"),
                 worlds, 0, false)) return;
-        if (worldsOnly != null) {
-            Row only = new Row(L10n.tr("gtnhclienttweaks.migration.scope.worldOnly"),
-                L10n.tr("gtnhclienttweaks.migration.scope.worldHint"), UiChrome.TEXT_PRIMARY, worldsOnly, "", null);
-            only.depth = 1;
-            rows.add(only);
-        }
         for (MigrationItem it : worlds) {
             String desc = size(it.bytes);
             if (it.lastModified > 0) desc += " | " + formatFullDate(it.lastModified);
@@ -164,36 +127,64 @@ final class MigrationSelection {
         }
     }
 
-    private void selectionRows() {
-        List<MigrationItem> personal = new ArrayList<>(), multiplayer = new ArrayList<>();
-        List<MigrationItem> extras = new ArrayList<>(), customCfgs = new ArrayList<>(), warnings = new ArrayList<>();
-        for (MigrationItem it : items) {
-            if (it.category == Category.WORLD) continue;
-            if (it.risk() != null) {
-                warnings.add(it);
-            } else if (it.category.personal() || it.category == Category.NEI_GLOBAL) {
-                personal.add(it);
-            } else if (online(it.category)) {
-                multiplayer.add(it);
-            } else if (it.category == Category.CUSTOM_CFG) {
-                customCfgs.add(it);
-            } else {
-                extras.add(it);
+    private void preferences(String key, Category... categories) {
+        List<MigrationItem> group = new ArrayList<>();
+        for (Category cat : categories) for (MigrationItem item : records(items, cat)) {
+            if (item.risk() == null) group.add(item);
+        }
+        String prefix = "gtnhclienttweaks.migration.group." + key;
+        if (group.isEmpty()) {
+            ScanCoverage.Status state = ScanCoverage.Status.NONE;
+            for (Category cat : categories) {
+                ScanCoverage.Status value = coverage.status(cat);
+                if (value == ScanCoverage.Status.AVAILABLE) continue;
+                if (value != ScanCoverage.Status.NONE) state = value;
+                if (value == ScanCoverage.Status.READ || value == ScanCoverage.Status.PARSE
+                        || value == ScanCoverage.Status.SKIPPED) break;
+            }
+            inactive(L10n.tr(prefix), state, 0);
+        }
+        boolean open = !group.isEmpty() && branch(key, L10n.tr(prefix), L10n.tr(prefix + "Desc"), group, 0, false);
+        if (!open && !group.isEmpty()) return;
+        Row parent = rows.get(rows.size() - 1);
+        for (Category cat : categories) {
+            List<MigrationItem> data = records(group, cat);
+            if (!data.isEmpty()) leaves(data, 1);
+            else if (records(items, cat).isEmpty()) {
+                if (open) inactive(cat.tag(), coverage.status(cat), 1);
+                else parent.detailCard.add(cat.tag(), reason(coverage.status(cat)), UiChrome.TEXT_SUB);
             }
         }
+    }
 
-        if (branch("personal", L10n.tr("gtnhclienttweaks.migration.group.personal"),
-                L10n.tr("gtnhclienttweaks.migration.group.personalDesc"), personal, 0, false)) leaves(personal, 1);
+    private void selectionRows() {
+        List<MigrationItem> multiplayer = new ArrayList<>(), extras = new ArrayList<>();
+        List<MigrationItem> customCfgs = new ArrayList<>(), warnings = new ArrayList<>();
+        for (MigrationItem it : items) {
+            if (it.category == Category.WORLD) continue;
+            if (it.risk() != null) warnings.add(it);
+            else if (online(it.category)) multiplayer.add(it);
+            else if (it.category == Category.CUSTOM_CFG) customCfgs.add(it);
+            else if (!it.category.personal() && it.category != Category.NEI_GLOBAL) extras.add(it);
+        }
+
+        preferences("personal", Category.GAME, Category.KEYS);
+        preferences("modPrefs", Category.TWEAKS, Category.NEI_PREFS, Category.MAP_PREFS, Category.NEI_GLOBAL);
         if (branch("multiplayer", L10n.tr("gtnhclienttweaks.migration.group.multiplayer"),
                 L10n.tr("gtnhclienttweaks.migration.group.multiplayerDesc"), multiplayer, 0, false)) {
             for (Category cat : ONLINE) {
                 List<MigrationItem> list = records(multiplayer, cat);
+                if (list.isEmpty() && !records(items, cat).isEmpty()) continue;
                 if (branch("online:" + cat.name(), cat.tag(), onlinePolicy(cat, exporting), list, 1, false)) leaves(list, 2);
             }
         }
         worlds();
         if (branch("customCfg", L10n.tr("gtnhclienttweaks.migration.group.customCfg"),
-                L10n.tr("gtnhclienttweaks.migration.group.customCfgDesc"), customCfgs, 0, false)) leaves(customCfgs, 1);
+                L10n.tr("gtnhclienttweaks.migration.group.customCfgDesc"), customCfgs, 0, false)) {
+            leaves(customCfgs, 1);
+            coverage.problems().forEach((path, state) -> inactive(path, state, 1));
+            coverage.matching().forEach((path, state) -> inactive(path, state, 1));
+        }
         if (branch("extras", L10n.tr("gtnhclienttweaks.migration.group.extras"),
                 L10n.tr("gtnhclienttweaks.migration.group.extrasDesc"), extras, 0, false)) {
             for (Category cat : Category.values()) if (cat.extra()) {
@@ -209,12 +200,24 @@ final class MigrationSelection {
         }
         if (branch("warnings", L10n.tr("gtnhclienttweaks.migration.group.warnings"),
                 L10n.tr("gtnhclienttweaks.migration.group.warningsDesc"), warnings, 0, true)) leaves(warnings, 1);
-        if (items.isEmpty()) info(L10n.tr("gtnhclienttweaks.migration.emptyList"),
-            L10n.tr("gtnhclienttweaks.migration.emptyListDesc"));
     }
 
     private boolean branch(String key, String label, String desc, List<MigrationItem> list, int depth, boolean risky) {
-        if (list.isEmpty()) return false;
+        if (list.isEmpty()) {
+            if (risky) return false;
+            ScanCoverage.Status state = ScanCoverage.Status.NONE;
+            if ("customCfg".equals(key)) {
+                state = coverage.problems().isEmpty() ? coverage.status(Category.CUSTOM_CFG)
+                    : coverage.problems().values().iterator().next();
+            }
+            inactive(label, state, depth);
+            Row row = rows.get(rows.size() - 1);
+            if ("customCfg".equals(key)) {
+                coverage.problems().forEach((path, status) -> row.detailCard.addPath(reason(status), path, UiChrome.ACCENT_GOLD));
+                coverage.matching().forEach((path, status) -> row.detailCard.addPath(reason(status), path, UiChrome.TEXT_SUB));
+            }
+            return false;
+        }
         int n = count(list);
         boolean open = expanded.contains(key);
         boolean partial = list.stream().anyMatch(it -> it.selected && it.category == Category.CUSTOM_CFG

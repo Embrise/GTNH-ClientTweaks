@@ -71,6 +71,28 @@ public final class VerifyMigrationScreen {
             rootTag.put("Data", dataTag);
             java.nio.file.Files.write(worldDir.resolve("level.dat"), gtnhclienttweaks.codec.NbtIo.writeCompressed(rootTag));
 
+            java.nio.file.Files.write(srcDir.resolve("options.txt"), "soundCategory_music:0.8\nkey_key.jump:1\n".getBytes("UTF-8"));
+            java.nio.file.Files.write(dstDir.resolve("options.txt"), "soundCategory_music:0.8\nkey_key.jump:2\n".getBytes("UTF-8"));
+            MigrationPreview mixed = MigrationPreview.read(MigrationHome.Task.INSTANCE, srcDir, dstDir, "", "", m -> {});
+            gtnhclienttweaks.migration.MigrationPlan.apply(mixed.items, gtnhclienttweaks.migration.MigrationPlan.Preset.ALL);
+            if (mixed.items.stream().anyMatch(i -> i.category == MigrationItem.Category.GAME)
+                    || mixed.items.stream().noneMatch(i -> i.category == MigrationItem.Category.KEYS && i.selected))
+                throw new AssertionError("Select All must exclude unchanged settings sharing options.txt");
+            MigrationSelection tree = new MigrationSelection();
+            List<MigrationList.Row> rows = new java.util.ArrayList<>();
+            tree.render(mixed.items, rows, false, mixed.coverage, () -> {}, i -> {}, i -> {});
+            if (!rows.get(0).name.contains("(1/1)")) throw new AssertionError("Count only applicable settings");
+            rows.get(0).more.run();
+            rows.clear();
+            tree.render(mixed.items, rows, false, mixed.coverage, () -> {}, i -> {}, i -> {});
+            MigrationList.Row same = rows.get(1);
+            if (same.click != null || same.more != null || same.color != UiChrome.TEXT_MUTED
+                    || !same.description.equals(L10n.tr("gtnhclienttweaks.migration.scope.SAME"))
+                    || rows.stream().filter(r -> r.name.contains(MigrationItem.Category.GAME.tag())).count() != 1)
+                throw new AssertionError("Show unchanged game settings once, in place and disabled");
+            java.nio.file.Files.write(srcDir.resolve("options.txt"), "soundCategory_music:0.4\n".getBytes("UTF-8"));
+            java.nio.file.Files.write(dstDir.resolve("options.txt"), "soundCategory_music:0.8\n".getBytes("UTF-8"));
+
             // 1. Target settings drift invalidates import preview
             MigrationPreview imp = MigrationPreview.read(MigrationHome.Task.INSTANCE, srcDir, dstDir, "", "", m -> {});
             for (MigrationItem it : imp.items) it.choose(it.category == MigrationItem.Category.GAME);
@@ -244,16 +266,17 @@ public final class VerifyMigrationScreen {
         summary.click.run();
         rows.clear();
         view.select(rows, false, () -> {});
-        if (!"\u25bc".equals(rows.get(0).action) || rows.size() != 1 + result.differences.stream().filter(d -> d.needsReview()).count()
-                + (result.differences.stream().anyMatch(d -> !d.needsReview()) ? 1 : 0)
+        if (!"\u25bc".equals(rows.get(0).action) || rows.size() != 1 + result.differences.stream().filter(d -> d.state != ModCheck.State.SAME).count()
+                + (result.differences.stream().anyMatch(d -> d.state == ModCheck.State.SAME) ? 1 : 0)
                 || !view.needsConfirmation(true)) {
             throw new AssertionError("Reset and expand");
         }
+        for (int i = 1; i < rows.size(); i++) {
+            MigrationList.Row child = rows.get(i);
+            if (child.depth != 1 || (child.click != null && child.more == null))
+                throw new AssertionError("Expected only read-only mod tree children");
+        }
         rows.clear();
-        if (view.checklist().isEmpty()) throw new AssertionError("Missing action checklist");
-        view.accepted = true;
-        view.rechecked(result);
-        if (!view.needsConfirmation(true)) throw new AssertionError("Recheck must revoke consent");
         view.select(rows, true, () -> {});
         if (view.include) throw new AssertionError("Inventory must be opt-in");
         rows.get(0).click.run();
@@ -849,7 +872,7 @@ public final class VerifyMigrationScreen {
                 throw new AssertionError("listRight must equal right before overflow");
             }
             List<MigrationList.Row> initialRows = screen.list.rows;
-            if (!"\u25c0".equals(initialRows.get(0).action)) {
+            if (initialRows.stream().noneMatch(r -> "\u25c0".equals(r.action))) {
                 throw new AssertionError("Collapsed branch must show left triangle icon");
             }
             List<MigrationList.Row> afterWorldRows = screen.list.rows;
@@ -1103,12 +1126,14 @@ public final class VerifyMigrationScreen {
     private static void checkPresetBar(MigrationScreen screen) throws Exception {
         int left = field("left").getInt(screen);
         int right = field("right").getInt(screen);
-        GuiButton[] presets = new GuiButton[4];
-        int[] ids = {20, 21, 23, 22};
+        GuiButton[] presets = new GuiButton[5];
+        int[] ids = {20, 21, 24, 23, 22};
         for (int i = 0; i < ids.length; i++) {
             int id = ids[i];
             presets[i] = screen.field_146292_n.stream().filter(b -> b.field_146127_k == id).findFirst()
                 .orElseThrow(() -> new AssertionError("Missing preset button " + id));
+            if (screen.field_146289_q.func_78256_a(presets[i].field_146126_j) > presets[i].field_146120_f - 4)
+                throw new AssertionError("Preset text overflow: " + presets[i].field_146126_j);
             if (presets[i].field_146128_h < left || presets[i].field_146128_h + presets[i].field_146120_f > right) {
                 throw new AssertionError("Preset button out of bounds: " + id);
             }
@@ -1976,6 +2001,7 @@ public final class VerifyMigrationScreen {
                     screen.func_73866_w_();
                     ModCheckRows inventory = (ModCheckRows) field("modRows").get(screen);
                     inventory.include = true;
+                    screen.func_73866_w_();
                     press(screen, 22);
                     if (inventory.include) throw new AssertionError("Clear must reset manifest sharing");
                     press(screen, 20);
@@ -1996,8 +2022,10 @@ public final class VerifyMigrationScreen {
                         else if (rn.contains(L10n.tr("gtnhclienttweaks.migration.group.customCfg"))) customIdx = i;
                         else if (rn.contains(L10n.tr("gtnhclienttweaks.migration.group.extras"))) extrasIdx = i;
                     }
-                    if (items.stream().noneMatch(i -> i.category == MigrationItem.Category.WORLD) && worldsIdx >= 0) {
-                        throw new AssertionError("Empty worlds must not emit a stub row in " + lang);
+                    if (items.stream().noneMatch(i -> i.category == MigrationItem.Category.WORLD)) {
+                        if (worldsIdx < 0 || topRows.get(worldsIdx).click != null || topRows.get(worldsIdx).more != null
+                                || topRows.get(worldsIdx).color != UiChrome.TEXT_MUTED)
+                            throw new AssertionError("Empty worlds must stay visible and disabled in " + lang);
                     }
                     if (customIdx < 0 || (personalIdx >= 0 && customIdx <= personalIdx)
                             || (extrasIdx >= 0 && customIdx >= extrasIdx)) {

@@ -290,7 +290,7 @@ final class UiChrome {
                 boolean change = e.rawKey != null;
                 if (!change) changeIndex = 0;
                 if (change && table && changeIndex == 0) {
-                    comparisonLine(setting, 0xb2c7d5, current, after, column, 14);
+                    comparisonLine(setting, 0xb2c7d5, current, after, column, 16);
                 }
                 int start = lines.size();
                 int textWidth = change ? Math.max(1, width - 12) : width;
@@ -324,7 +324,7 @@ final class UiChrome {
                         row.first = i == start;
                         row.last = i == lines.size() - 1;
                     }
-                    bodyHeight += 2;
+                    bodyHeight += 3;
                 }
             }
         }
@@ -523,7 +523,7 @@ final class UiChrome {
                 int inset = line.fill != 0 || line.column > 0 ? 6 : 0;
                 if (line.fill != 0) {
                     int y1 = Math.max(top, y - (line.first ? 3 : 0));
-                    int y2 = Math.min(bottom, y + (line.last ? 13 : 11));
+                    int y2 = Math.min(bottom, y + (line.last ? 12 : 11));
                     GuiScreen.func_73734_a(x, y1, x + width, y2, line.fill);
                     GuiScreen.func_73734_a(x, y1, x + 2, y2, 0xff76b9df);
                 }

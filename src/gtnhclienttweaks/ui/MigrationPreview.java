@@ -21,7 +21,7 @@ import gtnhclienttweaks.migration.MigrationProgress;
 final class MigrationPreview {
     final DiscoveredSource source;
     final List<MigrationItem> items;
-    ModCheck mods;
+    final ModCheck mods;
     final ScanCoverage coverage;
 
     private final Map<String,String> stamps = new HashMap<>();
@@ -84,9 +84,10 @@ final class MigrationPreview {
                 src.sourceModVersion(), task == Task.ZIP ? Files.size(actual) : 0L, 0L);
             ScanCoverage coverage = new ScanCoverage();
             List<MigrationItem> list = MigrationEngine.scanSource(src, game, uuid, listener, coverage);
-            // The inspection still accounts for matching and unsupported files. Only offer real rule changes.
+            // Keep read-only observations out of presets, totals and the execution plan.
             list.removeIf(it -> it.empty || (it.category == MigrationItem.Category.CUSTOM_CFG
-                && it.ruleChanges().isEmpty()));
+                && it.ruleChanges().isEmpty()) || (it.category.personal()
+                && coverage.status(it.category) != ScanCoverage.Status.AVAILABLE));
             ModCheck check = null;
             if (task != Task.EXPORT) {
                 listener.onProgress(L10n.tr("gtnhclienttweaks.mods.scanning"));

@@ -100,6 +100,15 @@ final class MigrationList {
 
     int rowLeft(Row row) { return left + 16 * row.depth; }
 
+    // Render disclosure triangles independently of the active resource pack's glyph coverage.
+    private static void drawDisclosure(int x, int y, boolean open, int color) {
+        for (int i = 0; i < 4; i++) {
+            int span = 3 - i;
+            if (open) GuiScreen.func_73734_a(x - span, y - 2 + i, x + span + 1, y - 1 + i, color);
+            else GuiScreen.func_73734_a(x + 1 - i, y - span, x + 2 - i, y + span + 1, color);
+        }
+    }
+
     private int actionWidth(FontRenderer fr, Row r) {
         return r.action.isEmpty() ? 10 : Math.max(22, fr.func_78256_a(r.action) + 14);
     }
@@ -320,6 +329,10 @@ final class MigrationList {
                 int actionColor = disabled ? UiChrome.TEXT_MUTED
                     : "\u25bc".equals(row.action) ? (expandHover ? 0xffffff : UiChrome.ACCENT_GOLD)
                     : (expandHover ? UiChrome.ACCENT_GOLD : 0xb8b8b8);
+                if ("\u25bc".equals(row.action) || "\u25c0".equals(row.action)) {
+                    drawDisclosure(end - 13, (y + cardBottom) / 2, "\u25bc".equals(row.action), 0xff000000 | actionColor);
+                    continue;
+                }
                 int actionW = fr.func_78256_a(row.action);
                 UiChrome.drawTrimmed(fr, row.action, end - actionW - 9,
                     y + (cardBottom - y - 8) / 2, aw - 6, actionColor);

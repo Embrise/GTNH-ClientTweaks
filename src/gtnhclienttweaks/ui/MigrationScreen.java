@@ -1,7 +1,6 @@
 package gtnhclienttweaks.ui;
 
 import gtnhclienttweaks.migration.model.MigrationReport;
-import gtnhclienttweaks.migration.pack.ModCheck;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.migration.discovery.InstanceDiscovery;
 import static gtnhclienttweaks.ui.MigrationDetails.*;
@@ -296,23 +295,10 @@ public final class MigrationScreen extends SingleClickScreen {
                 hint = exporting()
                     ? L10n.tr("gtnhclienttweaks.migration.select.exportHint", currentClientLabel())
                     : L10n.tr("gtnhclienttweaks.migration.select.importHint", selectSourceLabel(), currentClientLabel());
-                int[] presetIds = {20, 21, 23, 22};
-                String[] labels = {
-                    L10n.tr("gtnhclienttweaks.migration.preset.recommended"),
-                    L10n.tr("gtnhclienttweaks.migration.preset.settingsOnly"),
-                    L10n.tr("gtnhclienttweaks.migration.preset.selectAll"),
-                    L10n.tr("gtnhclienttweaks.migration.preset.clear")
-                };
-                int gap = 4;
-                int bw = (innerW - gap * (labels.length - 1)) / labels.length;
-                for (int i = 0; i < labels.length; i++) {
-                    int bx = left + i * (bw + gap);
-                    int wBtn = (i == labels.length - 1) ? (right - bx) : bw;
-                    button(presetIds[i], bx, listY, wBtn, labels[i], !busy);
-                }
+                presetBar(listY, innerW);
                 listY += 24;
-                selectionTree.worldsOnly = () -> preset(MigrationPlan.Preset.WORLDS);
-                selectionTree.render(items, list.rows, exporting(), this::refresh,
+                selectionTree.render(items, list.rows, exporting(), reviewed == null ? new ScanCoverage() : reviewed.coverage,
+                    this::refresh,
                     list::reveal,
                     it -> { detail = it; savedOffset = list.offset; go(Page.WARNING); });
                 int modStart = list.rows.size();
@@ -320,11 +306,6 @@ public final class MigrationScreen extends SingleClickScreen {
                     list.reveal(modStart);
                     refresh();
                 });
-                if (!exporting() && reviewed != null) {
-                    modRows.actions(list.rows, task == Task.INSTANCE ? () -> openMods(reviewed.source.path) : null,
-                        () -> openMods(gameDir()), this::recheckMods, this::refresh);
-                }
-                if (reviewed != null) selectionTree.coverage(reviewed.coverage);
                 next = L10n.tr("gtnhclienttweaks.migration.btn.next");
                 break;
 
@@ -380,18 +361,6 @@ public final class MigrationScreen extends SingleClickScreen {
                         sourceClosed ? UiChrome.ACCENT_GREEN : UiChrome.ACCENT_GOLD,
                         () -> { sourceClosed = !sourceClosed; refresh(); }, "", null);
                 }
-                if (!exporting() && worldSelected) {
-                    List<String> pending = modRows.checklist();
-                    if (!pending.isEmpty()) {
-                        row(L10n.tr("gtnhclienttweaks.mods.pending"), L10n.tr("gtnhclienttweaks.mods.view"),
-                            UiChrome.ACCENT_GOLD, () -> {
-                                modRows.showDetails();
-                                go(Page.SELECT, savedOffset);
-                                focusMods();
-                            }, "", null);
-                        for (String entry : pending) pathRows("", entry, UiChrome.ACCENT_GOLD);
-                    }
-                }
                 if (!exporting() && (plan.changes > 0 || plan.skipped > 0)) {
                     info(L10n.tr("gtnhclienttweaks.migration.plan.title"),
                         L10n.tr("gtnhclienttweaks.migration.plan.summary", plan.changes, plan.skipped, plan.worlds));
@@ -402,14 +371,11 @@ public final class MigrationScreen extends SingleClickScreen {
                 }
                 for (Category cat : ONLINE) {
                     List<MigrationItem> records = records(items, cat);
+                    records.removeIf(item -> item.risk() != null);
                     if (records.isEmpty()) continue;
                     int number = count(records);
                     info(L10n.tr("gtnhclienttweaks.migration.review.groupCount", cat.tag(), number, records.size()),
                         number == 0 ? L10n.tr("gtnhclienttweaks.migration.review.skipped") : onlinePolicy(cat, exporting()));
-                }
-                for (MigrationItem item : items) if (item.selected && item.risk() == null
-                        && item.category == Category.TC_NODES) {
-                    pathRows(name(item), exporting() ? item.detailSummary : policy(item));
                 }
                 for (MigrationItem it : records(items, Category.WORLD)) if (it.selected) {
                     String summary = size(it.bytes);
@@ -589,6 +555,33 @@ public final class MigrationScreen extends SingleClickScreen {
         return task == Task.INSTANCE && hasWorld();
     }
 
+    private void presetBar(int y, int width) {
+        int[] ids = {20, 21, 24, 23, 22};
+        String[] keys = {"recommended", "settingsOnly", "worlds", "all", "none"};
+        boolean settings = items.stream().anyMatch(i -> i.risk() == null
+            && (i.category.personal() || i.category == Category.NEI_GLOBAL));
+        boolean worlds = items.stream().anyMatch(i -> i.category == Category.WORLD);
+        boolean any = items.stream().anyMatch(i -> i.risk() == null);
+        boolean[] enabled = {items.stream().anyMatch(MigrationItem::recommended), settings, worlds,
+            any, count(items) > 0 || modRows.include};
+        // Leave a wider gap between task presets and bulk selection.
+        int gap = 3, split = 7;
+        int available = width - 4 * gap - split;
+        int[] widths = new int[keys.length];
+        for (int i = 0; i < keys.length; i++) {
+            keys[i] = L10n.tr("gtnhclienttweaks.migration.preset." + keys[i]);
+            widths[i] = field_146289_q.func_78256_a(keys[i]) + 6;
+            available -= widths[i];
+        }
+        int x = left;
+        for (int i = 0; i < keys.length; i++) {
+            int w = widths[i] + available * (i + 1) / keys.length - available * i / keys.length;
+            String label = keys[i];
+            button(ids[i], x, y, w, label, !busy && enabled[i]);
+            x += w + gap + (i == 2 ? split : 0);
+        }
+    }
+
     private void preset(MigrationPlan.Preset preset) {
         selectionTree.packOrderManualOff = false;
         if (preset != MigrationPlan.Preset.ALL) modRows.include = false;
@@ -761,39 +754,6 @@ public final class MigrationScreen extends SingleClickScreen {
         });
     }
 
-    private void openMods(Path game) {
-        Path mods = game.resolve("mods");
-        if (!Files.isDirectory(mods) || !DesktopActions.openDirectory(mods)) error = L10n.tr("gtnhclienttweaks.mods.noFolder");
-    }
-
-    private void recheckMods() {
-        if (busy || reviewed == null) return;
-        Path path = reviewed.source.path;
-        Path game = gameDir();
-        String version = currentPackVersion;
-        String title = L10n.tr("gtnhclienttweaks.mods.scanning");
-        worker(title, title, true, false, listener -> {
-            try (DataSource src = DataSource.openResolved(path)) {
-                ModCheck result = ModCheck.compare(src, path, game, version, listener);
-                return () -> {
-                    reviewed.mods = result;
-                    modRows.rechecked(result);
-                    refresh();
-                    focusMods();
-                };
-            }
-        });
-    }
-
-    private void focusMods() {
-        for (int i = 0; i < list.rows.size(); i++) {
-            if (list.rows.get(i).inspectKey.startsWith("mods:")) {
-                list.scroll(i);
-                return;
-            }
-        }
-    }
-
     private void scan(Path path) {
         scan(path, "");
     }
@@ -882,10 +842,8 @@ public final class MigrationScreen extends SingleClickScreen {
                 }
             }
             return () -> {
-                List<String> pending = !exporting() && execution.worlds > 0
-                    ? modRows.checklist() : Collections.emptyList();
                 String titleKey = exporting() ? "gtnhclienttweaks.migration.done.exportTitle"
-                    : !report.warnings.isEmpty() || !pending.isEmpty() ? "gtnhclienttweaks.migration.done.importWarnTitle"
+                    : !report.warnings.isEmpty() ? "gtnhclienttweaks.migration.done.importWarnTitle"
                     : report.filesWritten == 0 ? "gtnhclienttweaks.migration.done.noChangeTitle"
                     : "gtnhclienttweaks.migration.done.importTitle";
                 result = L10n.tr(titleKey, report.filesWritten);
@@ -896,13 +854,8 @@ public final class MigrationScreen extends SingleClickScreen {
                     importHadWarnings = false;
                 } else {
                     resultDir = report.backupDir;
-                    importHadWarnings = !report.warnings.isEmpty() || !pending.isEmpty();
+                    importHadWarnings = !report.warnings.isEmpty();
                     notes.add(report.toSummaryText());
-                    if (!pending.isEmpty()) {
-                        notes.add(L10n.tr("gtnhclienttweaks.mods.pending"));
-                        notes.add(L10n.tr("gtnhclienttweaks.mods.next"));
-                        notes.addAll(pending);
-                    }
                     for (MigrationItem it : items) if (it.selected && it.importedWorld != null) notes.add(it.importedWorld);
                     notes.addAll(report.warnings);
                 }
@@ -963,6 +916,7 @@ public final class MigrationScreen extends SingleClickScreen {
             case 20: preset(MigrationPlan.Preset.RECOMMENDED); break;
             case 21: preset(MigrationPlan.Preset.SETTINGS); break;
             case 22: preset(MigrationPlan.Preset.CLEAR); break;
+            case 24: preset(MigrationPlan.Preset.WORLDS); break;
             case 23: preset(MigrationPlan.Preset.ALL); break;
             case 31: pickExportDestination(); break;
             case 32: field_146297_k.func_71400_g(); break;
