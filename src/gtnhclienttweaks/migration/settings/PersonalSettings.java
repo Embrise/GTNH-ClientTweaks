@@ -24,12 +24,6 @@ public final class PersonalSettings {
     static final String MAP = "journeymap/config/5.2/journeymap.";
     static final List<String> MAP_FILES = Arrays.asList(MAP+"minimap.config", MAP+"minimap2.config",
         MAP+"fullmap.config", MAP+"waypoint.config");
-    private static final Set<String> GAME_KEYS = new HashSet<>(Arrays.asList((
-        "invertYMouse mouseSensitivity fov gamma saturation renderDistance guiScale particles bobView " +
-        "anaglyph3d advancedOpengl maxFps fboEnable fancyGraphics ao clouds lang chatVisibility chatColors " +
-        "chatLinks chatLinksPrompt chatOpacity fullscreen enableVsync hideServerAddress advancedItemTooltips " +
-        "pauseOnLostFocus showCape touchscreen heldItemTooltips chatHeightFocused chatHeightUnfocused " +
-        "chatScale chatWidth mipmapLevels anisotropicFiltering forceUnicodeFont").split(" ")));
     private static final Pattern JSON_LINE = Pattern.compile(
         "^(\\s*\"(\\w+)\"\\s*:\\s*)(true|false|-?\\d+(?:\\.\\d+)?|\"[\\w .,:;/()+-]+\")\\s*,?\\s*$");
     private static final Pattern DISPLAY = Pattern.compile(
@@ -206,10 +200,9 @@ public final class PersonalSettings {
                 return chosen.contains(Category.PACK_ORDER) && parseResourcePacks(value) != null;
             }
             if (key.startsWith("key_")) {
-                return chosen.contains(Category.KEYS) && value.matches("-?\\d{1,5}(:[A-Z_]+)*");
+                return chosen.contains(Category.KEYS) && VanillaOptions.binding(value);
             }
-            return chosen.contains(Category.GAME) && (GAME_KEYS.contains(key) || key.matches("soundCategory_\\w+"))
-                && value.matches("true|false|-?\\d+(\\.\\d+)?([Ee][+-]?\\d+)?|[a-zA-Z]{2,3}_[a-zA-Z]{2,4}");
+            return chosen.contains(Category.GAME) && VanillaOptions.allowed(key, value);
         }
         if (TWEAKS.equals(path)) {
             return chosen.contains(Category.TWEAKS) && ConfigStore.isPreference(key);

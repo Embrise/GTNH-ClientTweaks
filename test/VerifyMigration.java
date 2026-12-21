@@ -48,6 +48,7 @@ public class VerifyMigration {
     public static void main(String[] args) throws Exception {
         if ("1".equals(System.getenv("CLIENTTWEAKS_LARGE_WORLD_TEST"))) testLargeWorld();
         testExtraMods();
+        testVanillaOptions();
         testPreviewConsistency();
         testPreferencePolicy();
         testModPreferences();
@@ -110,6 +111,39 @@ public class VerifyMigration {
             check(expected.getMessage().equals(L10n.tr("gtnhclienttweaks.migration.err.stale")), expected.toString());
         }
         check(BackupTransaction.list(game).isEmpty(), "Stale input must not publish a backup");
+    }
+
+    private static void testVanillaOptions() throws Exception {
+        Path root = Files.createTempDirectory("native-options");
+        try {
+            Path src = root.resolve("src"), dst = root.resolve("dst"), zip = root.resolve("settings.zip");
+            String invalid = "guiScale:true\ninvertYMouse:42\nrenderDistance:en_US\nlang:5\nparticles:3\n"
+                + "ao:0.5\ngamma:1e309\nchatVisibility:-1\nchatWidth:1.5\nmaxFps:999999999999\n"
+                + "soundCategory_music:-0.1\nmipmapLevels:5\nanisotropicFiltering:3\nkey_key.jump:-101\n";
+            String keep = "guiScale:3\ninvertYMouse:false\nrenderDistance:8\nlang:en_US\nparticles:1\n"
+                + "ao:1\ngamma:0.3\nchatVisibility:1\nchatWidth:0.9\nmaxFps:60\n"
+                + "soundCategory_music:0.25\nmipmapLevels:2\nanisotropicFiltering:4\nkey_key.jump:2\n";
+            String valid = "mouseSensitivity:5.0E-1\nfov:-1.0\nclouds:true\nkey_key.sneak:-98:CONTROL\n";
+            put(src, "options.txt", invalid);
+            put(dst, "options.txt", keep + "mouseSensitivity:0.1\nfov:1\nclouds:false\nkey_key.sneak:2\n");
+            MigrationPreview p = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, src, dst, "", "", m -> {});
+            check(p.items.isEmpty(), "Bad types and out-of-range values are not selectable");
+            put(src, "options.txt", invalid + valid);
+            p = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, src, dst, "", "", m -> {});
+            MigrationPlan plan = new MigrationPlan(p.items, false);
+            check(plan.changes == 4, "Only validated options appear in preview");
+            MigrationReport report = p.importInto(dst, "", "", plan, m -> {});
+            check(get(dst, "options.txt").equals(keep + valid), "Keep valid target values on direct import");
+            BackupTransaction.restore(dst, report.backupDir);
+            p = MigrationPreview.read(MigrationPreview.Mode.EXPORT, src, src, "", "", m -> {});
+            p.exportTo(src, zip, false, "Example", "", "", new MigrationPlan(p.items, false), m -> {});
+            try (DataSource archive = DataSource.openResolved(zip)) {
+                check(valid.equals(new String(archive.readFile("options.txt"), StandardCharsets.UTF_8)), "ZIP field filter");
+            }
+            p = MigrationPreview.read(MigrationPreview.Mode.ZIP, zip, dst, "", "", m -> {});
+            p.importInto(dst, "", "", new MigrationPlan(p.items, false), m -> {});
+            check(get(dst, "options.txt").equals(keep + valid), "ZIP and directory imports agree");
+        } finally { deleteTree(root); }
     }
 
     private static void testPreviewConsistency() throws Exception {
