@@ -177,19 +177,14 @@ update code
 
 #### 旧版兼容代码退场计划
 
-**目标是在 `0.6.0` 验收时，让新版 JAR 中仅为 `0.3.x` 及更早发行版保留的专用分支归零。** 以下是 `2.9` 线的开发目标。已发布的旧版可以承担最后一次恢复或转存，当前版本无需永久携带所有旧读取器。下表按次版本连续发布推算，跳号时按实际发布的前两个系列重算。各项独立验收，未经验证不对外承诺停用日期。
+**满足条件就当轮完成。** 复查版本是最迟检查时间。确认没有受支持的读写入口依赖某项专用逻辑后，立即验证并删除。能先完成的验证、文档和独立清理都在当前迭代完成，不等整批到期，不为转存另加一代。只有会破坏两代直升、造成数据损失或尚有可复现的技术阻碍时，才单独保留必要部分。
 
 | 目标版本 | 保障直升 | 工作与通过条件 |
 | --- | --- | --- |
-| `0.4.x` | `0.2.x`、`0.3.x` | 冻结旧格式。正式版预告旧目录扫描及旧备份恢复的退场计划。用两代样例验证直升，另在副本中验证旧备份恢复，记录最后可用的正式版、下载位置和操作步骤。 |
-| `0.5.0` | `0.3.x`、`0.4.x` | 按下方清单分别移除两个旧目录入口和旧备份读取器。验证旧数据保持原样、新目录仅列出 `-v1` 备份、旧 ZIP 仍可手选。复查无兼容线的更新地址回退。预告下一轮对 ZIP 摘要的要求。 |
-| `0.5.x` | 同上 | 留出一代手动转存期。在隔离实例导入可信的无摘要 ZIP，核对所需内容后重新导出，验证带摘要的新包能在目标版本导入。记录哪些内容可能被跳过。 |
-| `0.6.0` | `0.4.x`、`0.5.x` | 转存路径验证通过后，停止接受无逐文件 `sha256` 的 ZIP。自动发现及手动导入都执行新要求。核对本表、代码、资源和测试，列明仍未关闭的项目及原因。 |
+| `0.4.x` | `0.2.x`、`0.3.x` | 本轮即提供旧备份恢复和无摘要 ZIP 转存。正式版预告下方四项退场计划，记录可用版本、下载位置以及在副本中操作的步骤。 |
+| `0.5.0` | `0.3.x`、`0.4.x` | 开发开始即逐项清理，目标清零现有 `0.2.x` 专用分支。核对 `0.3.x`、`0.4.x` 样例和转存包可读，原件不变。确认新目录仅列出 `-v1` 备份，发现和手选 ZIP 均执行摘要要求。 |
 
-**构建标记未覆盖的两项检查**
-
-- [更新地址](src/gtnhclienttweaks/update/UpdateManager.java)的 `manifestUrlForVersion` 在缺少兼容线时回退到根目录 `update.json`。[构建入口](build.py)已要求发行号带兼容线。确认所有受支持入口后删除回退，验证无效版本停止联网且不影响启动，正常版本仍请求本线 `v1.json`。保留其他用途的版本比较和可选 `history` 处理。不改旧客户端或线上清单。
-- `0.2.0`、`0.2.1` 与 `0.3.0` 写出的 ZIP 都标为 `formatVersion=1`，从 `0.3.0` 起才写逐文件摘要。退场时同步修改 [ArchiveDiscovery](src/gtnhclienttweaks/migration/source/ArchiveDiscovery.java) 的无摘要计数和 [DataSource](src/gtnhclienttweaks/migration/source/DataSource.java) 的可选校验。保留 CRC、大小和路径检查。缺摘要、摘要不全或不符时写入前拒绝。当前导出仍可能省略 `extraMods` 或 `modpackVersion`，继续按信息不足处理。不得按文件名或自报版本放行。
+`0.4.0-beta3` 已移除无兼容线的根目录 `update.json` 回退。[构建入口](build.py)要求发行号带兼容线，[VerifyUpdater](test/VerifyUpdater.java) 验证无法确定兼容线时不联网、不清理待恢复文件。有效版本继续请求本线 `v1.json`。
 
 **每轮交接**
 
@@ -202,18 +197,20 @@ update code
 
 `0.4.0-beta3` 已移除 `0.0.1` 至 `0.1.0` 遗留的 `balancedStorage` 转换。`0.2.x` 和 `0.3.x` 均已在加载时转换该键。仅开发版使用的旧实例缓存路径也已退场。准备 `0.4.0` 正式版时在更新日志提醒从 `0.1.0` 或更早版本直升的玩家核对合成站布局开关。
 
-**下一次复查为 `0.5.0`。** 下面三项分别决定保留或退场。配置可以随启动转换，旧目录和备份可能跨多次升级原样留存。旧格式仅维护必要修复，不扩展专用字段或界面。若仍有唯一恢复途径依赖旧读取器，应延期或明确可用的恢复路径后再移除。
+**下一次复查为 `0.5.0`。** `0.2.0`、`0.2.1` 仍会生成下列旧数据，`0.4.x` 保障两代直升时仍需读取。旧目录和备份可能跨多次升级原样留存。旧格式仅维护必要修复，不扩展专用字段或界面。移除前确认有可用的恢复或转存路径。
 
 | 对象 | 当前静默兼容 | 后续确认清理时 |
 | --- | --- | --- |
 | `gtnh-migration-exports/` | 在当前及同级实例发现旧 ZIP | 移除旧路径扫描，保留手动选取受支持的 ZIP |
 | `gtnh-migration-backups/` | 仅在本实例列出并允许恢复 | 移除旧路径读取，保留新目录恢复功能 |
 | 无 `-v1` 后缀的旧备份及可选 `added.tsv` | 两个根目录均可识别，恢复前提示覆盖风险 | 清单式备份继续要求校验。同步核对下列读写、界面和测试 |
+| 缺少逐文件 `sha256` 的 v1 ZIP | 可在副本中导入可信包，核对所选文件后重新导出 | `0.3.0` 起已写摘要。移除无摘要读取，保留带摘要的 v1 ZIP 手选导入 |
 
 - `ClientTweaksPaths` 旧路径用单行 `private static Path legacy名称(Path game)` 声明。`BackupTransaction` 的旧格式判定用单行 `static boolean isLegacy…(` 声明。紧上一行写 `// STORAGE_REVIEW X.Y.Z`。构建规则与 `CONFIG_REVIEW` 一致。见 [检查代码](tools/checks.py) 和 [独立复查测试](test/test_checks.py)。
 - 退场时核对 `packageRoots`、`backupRoots` 和 `ArchiveDiscovery`。保留 `InstanceDiscovery`、`.gitignore` 与 `tools/privacy_check.py` 的历史目录排除规则，防止误扫描和误提交。
 - 停止旧格式恢复时收紧 `BackupTransaction.list` 的后缀匹配，核对 `interrupted`、`isLegacy`、`restoreLegacy`、`JOURNAL`、`BackupInfo.legacy`、`BackupInspection.readLegacy`。同步检查 `DetailContent`、`PageCards` 和中英文 `opLegacy`、`cardLegacy`、`restore.legacy`。最后一个旧备份判定移除后，一并移除仅匹配该判定的构建检查和专用测试，保留通用复查能力。
-- [VerifyMigration](test/VerifyMigration.java) 中分别检查 `testLegacyStorage`、`testLegacyJournal`，保留 `testStorageDiscovery`、新版恢复、旧 ZIP 和高版本只读测试。[VerifyMigrationScreen](test/ui/migration/VerifyMigrationScreen.java) 仅移除旧备份样例和对应分支，保留中断标记、恢复确认、滚动位置与双语布局测试。
+- ZIP 摘要要求须单独核对，构建标记只覆盖前面三项。同步修改 [ArchiveDiscovery](src/gtnhclienttweaks/migration/source/ArchiveDiscovery.java) 的无摘要计数和 [DataSource](src/gtnhclienttweaks/migration/source/DataSource.java) 的可选校验。保留 CRC、大小和路径检查。缺摘要、摘要不全或不符时写入前拒绝。当前导出仍可能省略 `extraMods` 或 `modpackVersion`，继续按信息不足处理。
+- [VerifyMigration](test/VerifyMigration.java) 中分别检查 `testLegacyStorage`、`testLegacyJournal`、`testLegacyZipReexport`，保留 `testStorageDiscovery`、新版恢复、带摘要 ZIP 的 CRC 检查和高版本只读测试。旧 ZIP 转存使用单个截图文件样例，不能推断整包无损。[VerifyMigrationScreen](test/ui/migration/VerifyMigrationScreen.java) 仅移除旧备份样例和对应分支，保留中断标记、恢复确认、滚动位置与双语布局测试。
 - 保持轻量静默兼容，不额外添加过渡期界面提示。禁止自动搬运、删除或改写历史文件，不开发旧备份转换工具。
 - 默认导出到 `clienttweaks/packages/`，允许自选路径。自动备份写入 `clienttweaks/backups/`。发现及预览不创建目录，不将工作目录打入迁移包。目录不引入版本号，文件格式按各自兼容性独立演进。
 
