@@ -10,7 +10,12 @@ import net.minecraft.client.gui.GuiScreen;
 
 public final class UiChrome {
     public static final int CARD_BG = 0x70000000;
-    public static final int CARD_HOVER = 0x99555555;
+    public static final int LIST_BG = 0x84000000;
+    public static final int LIST_EDGE = 0xff3e3e3e;
+    public static final int CHOICE_HEIGHT = 20;
+    public static final int CARD_HOVER = 0x28ffffff;
+    public static final int TEXT_HOVER = 0xffffa0;
+    public static final int TEXT_SECONDARY = 0xaaaaaa;
     public static final int TEXT_PRIMARY = 0xffffff;
     public static final int TEXT_SUB = 0xcccccc;
     public static final int TEXT_MUTED = 0x999999;
@@ -190,21 +195,13 @@ public final class UiChrome {
         return fr.func_78269_a("...", limit);
     }
 
-    /** Pixel brackets match the classic [ ] label without depending on the font's check glyph. */
+    /** A recessed checkbox, including a dash for partial selections, independent of font coverage. */
     public static void drawChoiceMark(int x, int y, boolean checked, boolean partial, boolean hover) {
-        int ink = 0xff000000 | (partial ? 0xc5d6e0 : checked ? 0x9cde93 : TEXT_MUTED);
-        int edge = hover ? 0xffffffff : ink;
-        for (int side = 0; side <= 10; side += 10) {
-            int stem = x + side;
-            int cap = side == 0 ? stem : stem - 2;
-            GuiScreen.func_73734_a(stem, y, stem + 1, y + 9, edge);
-            GuiScreen.func_73734_a(cap, y, cap + 3, y + 1, edge);
-            GuiScreen.func_73734_a(cap, y + 8, cap + 3, y + 9, edge);
-        }
-        if (partial) GuiScreen.func_73734_a(x + 3, y + 4, x + 8, y + 5, ink);
+        drawFrame(x, y - 1, x + 11, y + 10, hover ? 0xffffffff : 0xffa0a0a0, 0xff000000);
+        if (partial) GuiScreen.func_73734_a(x + 3, y + 4, x + 8, y + 5, 0xffffffff);
         else if (checked) for (int i = 0; i < 7; i++) {
             int dy = y + 6 - Math.abs(2 - i);
-            GuiScreen.func_73734_a(x + 2 + i, dy, x + 3 + i, dy + 1, ink);
+            GuiScreen.func_73734_a(x + 2 + i, dy, x + 3 + i, dy + 2, 0xffffffff);
         }
     }
 

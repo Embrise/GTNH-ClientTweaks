@@ -74,6 +74,7 @@ final class DetailRenderer {
         final int headingColor;
         int accentBorder;
         String selection;
+        String hoveredKey = "";
         Comparison comparison = Comparison.IMPORT;
         private int viewX, viewTop, viewRight, viewBottom;
 
@@ -84,8 +85,9 @@ final class DetailRenderer {
             int localY = y - viewTop + scrollY;
             for (ValueCell cell : choices) {
                 if (cell.top > localY) break;
-                if (localY < cell.bottom && x >= viewX + cell.left && x < viewX + cell.right)
-                    return cell;
+                if (localY < cell.bottom && x >= viewX + cell.left && x < viewX + cell.right) {
+                    return cell.visible(viewTop + cell.top - scrollY, viewTop, viewBottom) ? cell : null;
+                }
             }
             return null;
         }
@@ -188,26 +190,35 @@ final class DetailRenderer {
             String use = comparison.apply(entry.change);
             int start = lines.size();
             int space = width - 2 * INSET;
-            int col = (space - GAP) / 2;
-            bodyHeight += ROW_PAD;
-            if (entry.rawKey.isEmpty()) identifier(fr, entry.value, space, entry.color);
-            else {
-                for (String part : wrapText(fr, entry.value, space)) line(part, entry.color, PITCH);
-                identifier(fr, entry.rawKey, space, TEXT_MUTED);
+            int col = (space - 2 * GAP) / 3;
+            int longest = Math.max(fr.func_78256_a(keep), fr.func_78256_a(use));
+            boolean inline = fr.func_78256_a(entry.value) <= col && longest + MARK + 6 <= col;
+            int valueY = bodyHeight + (CHOICE_HEIGHT - GLYPH) / 2;
+            if (inline) {
+                lines.add(new DetailLine(entry.value, entry.color, valueY));
+            } else {
+                bodyHeight += ROW_PAD;
+                col = (space - GAP) / 2;
+                if (entry.rawKey.isEmpty()) identifier(fr, entry.value, space, entry.color);
+                else for (String part : wrapText(fr, entry.value, space)) identifier(fr, part, space, entry.color);
+                valueY = bodyHeight + 4;
             }
-            int valueY = bodyHeight + 6;
+            for (int i = start; i < lines.size(); i++) {
+                DetailLine label = lines.get(i);
+                label.inset = INSET;
+                label.key = entry.rawKey;
+            }
             int right = width - INSET;
             ValueCell first = new ValueCell(fr, entry, keep, right - 2 * col - GAP, col, valueY, false);
             ValueCell second = new ValueCell(fr, entry, use, right - col, col, valueY, true);
             first.bottom = second.bottom = Math.max(first.bottom, second.bottom);
             choices.add(first);
             choices.add(second);
-            bodyHeight = first.bottom + 3;
+            bodyHeight = inline ? bodyHeight + CHOICE_HEIGHT : first.bottom + 2;
             if (comparison == Comparison.DEFAULTS && entry.change.before != null) {
                 String reference = L10n.tr("gtnhclienttweaks.migration.diff.ruleDefault", entry.change.before);
                 for (String part : wrapText(fr, reference, space)) line(part, TEXT_SUB, PITCH);
             }
-            finishRow(start);
         }
 
         private void layout(FontRenderer fr, int width) {
@@ -300,7 +311,7 @@ final class DetailRenderer {
         final int color, y;
         int trailingColor;
         int inset, column, rowHeight;
-        String before, after;
+        String before, after, key;
         boolean arrow;
         DetailLine(String text, int color, int y) {
             this.text = text;
@@ -347,8 +358,8 @@ final class DetailRenderer {
     static void drawDetailPanel(FontRenderer fr, DetailCard card, int x1, int y1, int x2, int y2,
             String panelTitle, String emptyHint, int mx, int my) {
         if (x2 - x1 < 40 || y2 - y1 < 30) return;
-        int border = (card != null && card.accentBorder != 0) ? card.accentBorder : 0xff3e3e3e;
-        drawFrame(x1, y1, x2, y2, border, 0x84000000);
+        int border = (card != null && card.accentBorder != 0) ? card.accentBorder : LIST_EDGE;
+        drawFrame(x1, y1, x2, y2, border, LIST_BG);
         int x = x1 + 8, top = y1 + 24, bottom = y2 - 7, width = x2 - x1 - 20;
         if (card != null && card.selection != null) {
             preferenceHeader(fr, card, x, y1 + 8, width);
@@ -385,9 +396,10 @@ final class DetailRenderer {
         card.viewTop = top;
         card.viewRight = x + width;
         card.viewBottom = bottom;
+        card.hoveredKey = "";
         if (height < 10) return;
         card.layout(fr, width);
-        card.scrollStep = Math.min(33, Math.max(1, height - 10));
+        card.scrollStep = Math.min(card.choices.isEmpty() ? 33 : CHOICE_HEIGHT, Math.max(1, height - 10));
         card.maxScroll = Math.max(0, card.bodyHeight - height);
         card.scrollY = Math.min(card.scrollY, card.maxScroll);
         ValueCell hover = card.hit(mx, my);
@@ -404,6 +416,9 @@ final class DetailRenderer {
             if (y < top || y + 9 > bottom) continue;
             if (line.text == null) GuiScreen.func_73734_a(x, y + 1, x + width, y + 2, 0x30ffffff);
             else {
+                if (line.key != null && !line.key.isEmpty() && my >= y && my < y + 9
+                        && mx >= x + line.inset && mx < x + line.inset + fr.func_78256_a(line.text))
+                    card.hoveredKey = line.key;
                 if (line.column > 0) drawValues(fr, line, x, y, width);
                 drawTrimmed(fr, line.text, x + line.inset, y, width - line.inset - (line.inset == 0 ? 0 : INSET), line.color);
             }
@@ -448,16 +463,21 @@ final class DetailRenderer {
             bottom = y + text.size() * PITCH + 1;
         }
 
+        // Include the square and its border when clipping an action or testing a click.
+        private boolean visible(int y, int start, int end) {
+            return y + 3 >= start && y + 14 <= end;
+        }
+
         void draw(FontRenderer fr, int x, int start, int end, int scroll, boolean hover) {
             boolean chosen = entry.checked == source;
             int y = start + top - scroll;
             if (hover) GuiScreen.func_73734_a(x + left, Math.max(start, y), x + right,
                 Math.min(end, start + bottom - scroll), CARD_HOVER);
             for (String part : text) {
-                if (y + 4 >= start && y + 13 <= end) {
+                if (visible(y, start, end)) {
                     if (y == start + top - scroll) drawChoiceMark(x + left + 2, y + 4, chosen, false, hover);
                     fr.func_78261_a(part, x + left + MARK + 4, y + 4,
-                        chosen ? ACCENT_GREEN : hover ? TEXT_PRIMARY : TEXT_SUB);
+                        hover ? TEXT_HOVER : chosen ? TEXT_PRIMARY : TEXT_SECONDARY);
                 }
                 y += PITCH;
             }
@@ -486,7 +506,7 @@ final class DetailRenderer {
     // Use the same wrapped lines for measurement, painting and scrollbar hit testing.
     static void drawStaticDetailCard(FontRenderer fr, DetailCard card, int x1, int y1, int x2, int y2) {
         if (card == null || x2 - x1 < 40 || y2 - y1 < 24) return;
-        drawFrame(x1, y1, x2, y2, card.accentBorder != 0 ? card.accentBorder : 0xff424242, 0x88000000);
+        drawFrame(x1, y1, x2, y2, card.accentBorder != 0 ? card.accentBorder : LIST_EDGE, LIST_BG);
         drawViewport(fr, card, x1 + 8, y1 + 7, x2, y2 - 7);
     }
 }

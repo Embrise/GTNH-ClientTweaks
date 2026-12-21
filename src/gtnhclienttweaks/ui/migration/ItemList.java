@@ -8,7 +8,7 @@ import java.util.function.Consumer;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiScreen;
 
-/** Scrollable row list, tree connectors, scrollbar, and detail-panel inspection state. */
+/** Scrollable row list, scrollbar, and detail-panel inspection state. */
 final class ItemList {
     enum Mark { NONE, SOME, ALL }
     /** A custom row view owns its click targets and keeps inspection pinned until a click. */
@@ -40,7 +40,7 @@ final class ItemList {
         int rightMetaColor = 0xaaaaaa;
         boolean framed, compact;
         private int top;
-        int frameBorder = 0xff3e3e3e;
+        int frameBorder = UiChrome.LIST_EDGE;
         DetailRenderer.DetailCard detailCard;
         boolean editSettings;
         String inspectKey = "";
@@ -159,7 +159,10 @@ final class ItemList {
         }
     }
 
-    private int height(Row row) { return row.compact ? 17 : rowH; }
+    private int height(Row row) {
+        if (row.compact) return 17;
+        return rowView != null && row.description.isEmpty() ? UiChrome.CHOICE_HEIGHT : rowH;
+    }
 
     private int top(int index) { return index == rows.size() ? contentHeight : rows.get(index).top; }
 
@@ -302,16 +305,7 @@ final class ItemList {
         return x >= rowLeft(row) + 8 + fr.func_78256_a(prefix);
     }
 
-    boolean hasMoreAtLevel(int index, int level) {
-        for (int j = index + 1; j < rows.size(); j++) {
-            int d = rows.get(j).depth;
-            if (d <= level) return false;
-            if (d == level + 1) return true;
-        }
-        return false;
-    }
-
-    Row draw(FontRenderer fr, int mx, int my, boolean canBrowse, boolean reviewPage, boolean scanningDisks) {
+    Row draw(FontRenderer fr, int mx, int my, boolean canBrowse, boolean reviewPage) {
         if (fullDetail) {
             drawPanel(fr, mx, my);
             return null;
@@ -326,55 +320,28 @@ final class ItemList {
             inspectedRow = hoveredRow;
             inspectedKey = hoveredRow.inspectKey;
         }
+        if (!rows.isEmpty() && !rows.get(0).framed)
+            UiChrome.drawFrame(left, listY, right, listY + viewport, UiChrome.LIST_EDGE, UiChrome.LIST_BG);
         for (int i = 0; i < capacity && i + offset < rows.size(); i++) {
             int idx = i + offset;
             Row row = rows.get(idx);
             int y = rowY(idx);
             int startX = rowLeft(row);
             int cardBottom = rowY(idx + 1) - (row.framed ? 5 : 2);
-            if (row.depth > 0) {
-                int lineTop = i == 0 ? y : y - 2;
-                int midY = y + (cardBottom - y) / 2;
-                for (int level = 0; level < row.depth; level++) {
-                    int lx = left + level * 16 + 7;
-                    boolean more = hasMoreAtLevel(idx, level);
-                    if (level < row.depth - 1) {
-                        if (more) GuiScreen.func_73734_a(lx, lineTop, lx + 1, cardBottom, 0xff808080);
-                    } else {
-                        int lineBottom = more ? cardBottom : midY + 1;
-                        GuiScreen.func_73734_a(lx, lineTop, lx + 1, lineBottom, 0xff808080);
-                    }
-                }
-                GuiScreen.func_73734_a(startX - 9, midY, startX, midY + 1, 0xff808080);
-            }
             boolean overRow = (row == hoveredRow);
+            boolean hover = overRow && row.click != null;
+            boolean disabled = row.click == null && row.more == null && !row.action.isEmpty();
+            if (useSidePanel && row == inspectedRow) {
+                int edge = row.framed && row.frameBorder == 0xffb8862b ? 0xffe0a840 : 0xff808080;
+                UiChrome.drawFrame(startX, y, end, cardBottom, edge, 0xff000000);
+            } else if (row.framed) {
+                UiChrome.drawFrame(startX, y, end, cardBottom, row.frameBorder, hover ? 0xcc222222 : UiChrome.LIST_BG);
+            } else if (overRow && (rowView != null || hover || row.more != null)) {
+                GuiScreen.func_73734_a(startX, y, end, cardBottom, UiChrome.CARD_HOVER);
+            }
             if (rowView != null) {
                 rowView.draw(this, fr, row, y, cardBottom, overRow, mx);
                 continue;
-            }
-            boolean hover = overRow && row.click != null;
-            boolean disabled = row.click == null && row.more == null && !row.action.isEmpty();
-            boolean isInspected = useSidePanel && row == inspectedRow;
-            boolean isActive = useSidePanel ? (isInspected || (hover && row.detailCard == null)) : hover;
-            boolean warnFrame = row.framed && row.frameBorder == 0xffb8862b;
-            boolean bluePreview = useSidePanel || scanningDisks;
-            if (row.framed) {
-                int borderColor = isActive
-                    ? (warnFrame ? 0xffe0a840 : bluePreview ? 0xff6fa8c8 : 0xff909090)
-                    : row.frameBorder;
-                int fillColor = isActive
-                    ? (bluePreview ? 0xcc1a2530 : 0xcc222222)
-                    : 0x84000000;
-                UiChrome.drawFrame(startX, y, end, cardBottom, borderColor, fillColor);
-            } else {
-                if (isActive) {
-                    GuiScreen.func_73734_a(startX, y, end, cardBottom, useSidePanel ? 0xff6fa8c8 : 0xff808080);
-                }
-                int inset = isActive ? 1 : 0;
-                int fillColor = disabled ? 0x44000000
-                    : isActive ? (useSidePanel ? 0xcc1a2530 : 0xcc222222)
-                    : UiChrome.CARD_BG;
-                GuiScreen.func_73734_a(startX + inset, y + inset, end - inset, cardBottom - inset, fillColor);
             }
 
             String action = row.action;

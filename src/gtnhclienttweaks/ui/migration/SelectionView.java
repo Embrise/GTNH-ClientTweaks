@@ -6,7 +6,6 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import net.minecraft.client.gui.FontRenderer;
-import net.minecraft.client.gui.GuiScreen;
 import static gtnhclienttweaks.ui.UiChrome.*;
 
 /** Keep the whole selection visible. Only disclosure keys, never old rows, survive a refresh. */
@@ -89,12 +88,6 @@ final class SelectionView implements ItemList.RowView {
     @Override
     public void draw(ItemList list, FontRenderer fr, Row row, int y, int bottom, boolean hover, int mx) {
         int left = list.rowLeft(row);
-        boolean active = list.useSidePanel && row == list.inspectedRow;
-        int fill = active ? 0xd0364148 : hover ? CARD_HOVER : row.compact ? 0x50000000
-            : row.depth == 0 ? 0xb0252525 : CARD_BG;
-        GuiScreen.func_73734_a(left, y, list.right, bottom, fill);
-        if (active) GuiScreen.func_73734_a(left, y, left + 2, bottom, 0xffabc5d4);
-
         // Reserve the same marker and disclosure columns even for read-only rows.
         int x = left + CHECK_WIDTH;
         int right = list.right - 22;
@@ -107,13 +100,13 @@ final class SelectionView implements ItemList.RowView {
             int limit = row.compact ? space - Math.min(fr.func_78256_a(row.name), space / 2) - 8 : space - 32;
             String shown = ellipsis(fr, meta, Math.max(0, limit));
             int width = fr.func_78256_a(shown);
-            drawTrimmed(fr, shown, right - width, titleY, width, row.compact ? TEXT_MUTED : TEXT_SUB);
+            drawTrimmed(fr, shown, right - width, titleY, width, row.compact ? TEXT_MUTED : TEXT_SECONDARY);
             space = Math.max(0, space - width - 8);
         }
-        int color = row.mark != null ? TEXT_PRIMARY : row.color;
+        int color = hover && mx >= x ? TEXT_HOVER : row.mark != null ? TEXT_PRIMARY : row.color;
         drawTrimmed(fr, shortenFileName(fr, row.name, space), x, titleY, space, color);
         if (!row.compact && !row.description.isEmpty()) {
-            int descColor = row.descColor == TEXT_SUB ? 0xaaaaaa : row.descColor;
+            int descColor = row.descColor == TEXT_SUB ? TEXT_SECONDARY : row.descColor;
             drawTrimmed(fr, ellipsis(fr, row.description, right - x), x, y + 14, right - x, descColor);
         }
         if (row.children != null || !list.useSidePanel && row.detailCard != null)

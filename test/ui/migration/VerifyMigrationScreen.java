@@ -443,7 +443,7 @@ public final class VerifyMigrationScreen {
         compact.addChange(scale, "fractionalGuiScale", new SettingChange("Off", "On")).selectable(true, () -> {});
         screen.field_146289_q.lines.clear();
         DetailRenderer.drawDetailPanel(screen.field_146289_q, compact, 0, 0, 278, 260, "Details", "");
-        if (!screen.field_146289_q.drawn.contains(scale) || !screen.field_146289_q.drawn.contains("fractionalGuiScale")
+        if (!screen.field_146289_q.drawn.contains(scale) || font.drawn.contains("fractionalGuiScale")
                 || !font.drawn.contains(L10n.tr("gtnhclienttweaks.migration.diff.keep", "Off"))
                 || !font.drawn.contains(L10n.tr("gtnhclienttweaks.migration.diff.use", "On"))
                 || compact.maxScroll != 0)
@@ -452,6 +452,7 @@ public final class VerifyMigrationScreen {
             for (String lang : new String[]{"zh_CN", "en_US"}) {
                 I18n.setLanguage(lang);
                 checkChangeTable();
+                checkCompactChoices();
             }
         } finally {
             I18n.setLanguage(previous);
@@ -459,6 +460,49 @@ public final class VerifyMigrationScreen {
         for (int i = 0; i < 20; i++) card.addText("Extra " + i, 0xffffff);
         DetailRenderer.drawDetailTooltip(font, card, 300, 220, 320, 240);
         if (card.maxScroll == 0 || !card.scroll(120)) throw new AssertionError("Narrow detail overflow");
+    }
+
+    private static void checkCompactChoices() {
+        FontRenderer fr = new FontRenderer();
+        DetailRenderer.DetailCard card = new DetailRenderer.DetailCard("options.txt", 0xffffff);
+        card.selection = "0 / 31";
+        int[] chosen = {-1};
+        for (int i = 0; i < 31; i++) {
+            int index = i;
+            card.addChange("FOV " + i, "test.fov." + i, new SettingChange("0", String.valueOf(i + 1)))
+                .selectable(false, () -> chosen[0] = index);
+        }
+        // Full-size selection panel, including the fixed file header and bottom padding.
+        DetailRenderer.drawDetailPanel(fr, card, 0, 0, 339, 261, "Details", "");
+        String use = L10n.tr("gtnhclienttweaks.migration.diff.use", 1);
+        int[] at = fr.positions.get(use);
+        if (at == null || at[1] != fr.positions.get("FOV 0")[1] || !fr.drawn.contains("FOV 10")
+                || !fr.drawn.contains(L10n.tr("gtnhclienttweaks.migration.diff.use", 11))
+                || fr.drawn.contains("FOV 11") || fr.drawn.contains("test.fov.0"))
+            throw new AssertionError("Expected eleven compact rows with actions aligned to names");
+        card.scrollY = 9;
+        fr.lines.clear();
+        DetailRenderer.drawDetailPanel(fr, card, 0, 0, 339, 261, "Details", "");
+        card.click(at[0], 27);
+        if (chosen[0] >= 0 || fr.drawn.contains(use)) throw new AssertionError("Clipped action accepted a click");
+        card.scrollY = 0;
+        card.scroll(-1);
+        DetailRenderer.drawDetailPanel(fr, card, 0, 0, 339, 261, "Details", "");
+        card.click(at[0], at[1]);
+        if (chosen[0] != 1) throw new AssertionError("Wheel and hit target disagree");
+
+        DetailRenderer.DetailCard wide = new DetailRenderer.DetailCard("test.cfg", 0xffffff);
+        wide.selection = "0 / 1";
+        String value = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+        wide.addChange("Long setting name", "example", new SettingChange("0", value))
+            .selectable(false, () -> chosen[0] = 2);
+        fr.lines.clear();
+        DetailRenderer.drawDetailPanel(fr, wide, 0, 0, 276, 154, "Details", "");
+        if (!String.join("", fr.drawn).contains(value) || wide.maxScroll > 0)
+            throw new AssertionError("Long action must wrap intact below its name");
+        int[] end = fr.positions.get(fr.drawn.get(fr.drawn.size() - 1));
+        wide.click(end[0], end[1]);
+        if (chosen[0] != 2) throw new AssertionError("Wrapped text must share the same target");
     }
 
     private static void checkChangeTable() {
@@ -515,12 +559,14 @@ public final class VerifyMigrationScreen {
         export.addChange("Example", identifier, new SettingChange(null, "Off")).selectable(false, () -> clicks[0]++);
         DetailRenderer.drawDetailPanel(fr, export, 0, 0, 360, 180, "Details", "");
         String include = L10n.tr("gtnhclienttweaks.migration.diff.include", "Off");
-        if (!fr.drawn.contains(identifier) || !fr.drawn.contains(include)
+        if (!fr.drawn.contains("Example") || fr.drawn.contains(identifier) || !fr.drawn.contains(include)
                 || !fr.drawn.contains(L10n.tr("gtnhclienttweaks.migration.diff.omit"))
                 || fr.drawn.contains(L10n.tr("gtnhclienttweaks.migration.diff.current"))
                 || fr.drawn.contains(L10n.tr("gtnhclienttweaks.migration.diff.default")))
-            throw new AssertionError("Export values and full-width identifier: " + fr.drawn);
-        int[] at = fr.positions.get(identifier);
+            throw new AssertionError("Export values and translated name: " + fr.drawn);
+        int[] at = fr.positions.get("Example");
+        DetailRenderer.drawDetailPanel(fr, export, 0, 0, 360, 180, "Details", "", at[0], at[1]);
+        if (!identifier.equals(export.hoveredKey)) throw new AssertionError("Hover must expose the original key");
         export.click(at[0], at[1]);
         export.click(355, at[1]);
         export.click(at[0], 165);
@@ -529,7 +575,10 @@ public final class VerifyMigrationScreen {
         export.click(button[0], button[1]);
         if (clicks[0] != 1) throw new AssertionError("Key, scrollbar and blank hit regions");
         fr.lines.clear();
-        DetailRenderer.drawDetailPanel(fr, export, 0, 0, 344, 180, "Details", "");
+        DetailRenderer.DetailCard unknown = new DetailRenderer.DetailCard("Options", 0xffffff);
+        unknown.selection = "0 / 1";
+        unknown.addChange("", identifier, new SettingChange("1", "2")).selectable(false, () -> {});
+        DetailRenderer.drawDetailPanel(fr, unknown, 0, 0, 322, 180, "Details", "");
         String wrapped = String.join("", fr.drawn);
         if (!wrapped.contains(identifier) || fr.drawn.contains("m"))
             throw new AssertionError("Long identifiers should wrap without isolated last letters");
@@ -1912,13 +1961,13 @@ public final class VerifyMigrationScreen {
             screen.func_73863_a(list.detailLeft + 20, list.detailTop + 40, 0);
             boolean listSurface = false, editorSurface = false;
             for (int[] rect : GuiScreen.rectangles) {
-                if (rect[2] - rect[0] <= 12 || rect[3] - rect[1] <= 2) continue;
+                if (rect[2] - rect[0] < 11) continue;
                 boolean left = !list.fullDetail && rect[0] >= list.left && rect[2] <= list.right
                     && rect[1] >= list.listY && rect[3] <= list.detailBottom;
                 boolean right = rect[0] >= list.detailLeft && rect[2] <= list.detailRight
                     && rect[1] >= list.detailTop && rect[3] <= list.detailBottom;
-                if (left) listSurface = true;
-                if (right && rect[3] - rect[1] < list.detailBottom - list.detailTop - 2) editorSurface = true;
+                if (left && rect[2] - rect[0] == list.right - list.left && rect[1] == list.listY) listSurface = true;
+                if (right && rect[2] - rect[0] == 11 && rect[3] - rect[1] == 1) editorSurface = true;
             }
             if (!editorSurface || list.useSidePanel && !listSurface)
                 throw new AssertionError("Missing selection or editor rows");
@@ -2041,6 +2090,14 @@ public final class VerifyMigrationScreen {
         pick(screen, L10n.tr("gtnhclienttweaks.migration.group.personal"), 0, true);
         pick(screen, game.category.tag(), 1, true);
         pick(screen, options, 2, true);
+        FontRenderer font = screen.field_146289_q;
+        font.lines.clear();
+        screen.func_73863_a(0, 0, 0);
+        int[] label = font.positions.get(PreferenceNames.resolve("mouseSensitivity"));
+        if (label == null || font.drawn.contains("mouseSensitivity")) throw new AssertionError("Show the localized setting");
+        screen.func_73863_a(label[0], label[1], 0);
+        if (screen.tooltip == null || !screen.tooltip.contains("mouseSensitivity"))
+            throw new AssertionError("Raw key should be in the native tooltip");
         clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.keep", "0.5"));
         if (list.fullDetail) press(screen, 0);
         pick(screen, "angelica-options.json", 2, true);
@@ -2102,8 +2159,8 @@ public final class VerifyMigrationScreen {
         if (list.fullDetail || !map.selected() || rows.stream().anyMatch(r -> r.depth > 2 || r.name.equals(zoom))
                 || rows.stream().noneMatch(r -> r.depth == 2 && r.name.endsWith("minimap.config") && r.click == null))
             throw new AssertionError("Expand to files only, including unchanged files as read-only rows");
-        if (list.useSidePanel && list.right - list.left != (screen.frame.panelRight - screen.frame.panelLeft - 42) * 59 / 100)
-            throw new AssertionError("Restore the selection list/detail split");
+        if (list.useSidePanel && Math.abs(list.right - list.left - (list.detailRight - list.detailLeft)) > 1)
+            throw new AssertionError("Give settings and file names equal space");
         pick(screen, "fullmap.config", 2, false);
         if (map.selected()) throw new AssertionError("File checkbox must clear the item");
         pick(screen, "fullmap.config", 2, true);
@@ -2196,7 +2253,12 @@ public final class VerifyMigrationScreen {
                 for (int width : new int[]{320, 732, 1280}) {
                     checkMixedSelection(width);
                     checkSingleFile(width);
-                    checkGameFiles(width);
+                    I18n.override("options.sensitivity", "zh_CN".equals(lang) ? "鼠标灵敏度" : "Sensitivity");
+                    try {
+                        checkGameFiles(width);
+                    } finally {
+                        I18n.override("options.sensitivity", null);
+                    }
                     checkSettingRows(width);
                     MigrationScreen screen = new MigrationScreen(null);
                     screen.field_146294_l = width;

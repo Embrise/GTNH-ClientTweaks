@@ -23,6 +23,8 @@ public class GuiScreen extends Gui {
         func_73864_a(b.field_146128_h + b.field_146120_f / 2, b.field_146129_i + b.field_146121_g / 2, 0);
     }
 
+    public java.util.List<String> tooltip;
+    protected void func_146283_a(java.util.List<String> text, int x, int y) { tooltip = text; }
     public void func_146276_q_() {}
     public void func_146281_b() {}
     public void func_73863_a(int x, int y, float dt) {

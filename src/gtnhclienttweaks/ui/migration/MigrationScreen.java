@@ -854,8 +854,7 @@ public final class MigrationScreen extends SingleClickScreen {
             exportForm.drawReview(field_146289_q, frame.left, frame.right, frame.cardTop);
         }
 
-        Row hoveredRow = list.draw(field_146289_q, mx, my, canBrowseRows(),
-            page == Page.REVIEW, browser.scanning());
+        Row hoveredRow = list.draw(field_146289_q, mx, my, canBrowseRows(), page == Page.REVIEW);
 
         if (field != null) {
             field.func_146194_f();
@@ -878,6 +877,10 @@ public final class MigrationScreen extends SingleClickScreen {
 
         drawListFooter();
         super.func_73863_a(mx, my, dt);
+        if (page == Page.SELECT && (list.useSidePanel || list.fullDetail) && list.inspectedRow != null) {
+            String key = list.inspectedRow.detailCard.hoveredKey;
+            if (!key.isEmpty()) func_146283_a(UiChrome.wrapText(field_146289_q, key, field_146294_l / 2 - 24), mx, my);
+        }
         if (!list.useSidePanel && page != Page.SELECT && canBrowseRows()) {
             list.drawNarrowTooltip(field_146289_q, hoveredRow, mx, my, field_146294_l, field_146295_m);
         }
