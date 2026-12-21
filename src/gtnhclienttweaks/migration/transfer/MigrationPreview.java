@@ -33,7 +33,7 @@ public final class MigrationPreview {
     private void checkFiles(DataSource src, Path game, List<MigrationItem> records, boolean verify) throws IOException {
         java.util.Set<String> seen = new java.util.HashSet<>();
         for (MigrationItem item : records) {
-            if ((verify && !item.selected) || item.category == MigrationItem.Category.WORLD) continue;
+            if ((verify && !item.selected()) || item.category == MigrationItem.Category.WORLD) continue;
             boolean settings = item.category.personal() || item.category == MigrationItem.Category.CUSTOM_CFG
                 || item.category == MigrationItem.Category.PACK_ORDER || item.category == MigrationItem.Category.SERVERS_DAT;
             for (String path : item.files) {
@@ -62,7 +62,7 @@ public final class MigrationPreview {
     private void verify(DataSource src, Path game, String version, MigrationItem.ProgressListener listener,
                         List<MigrationItem> records) throws IOException {
         if (!source.modpackVersion.equals(src.modpackVersion())) throw stale();
-        if (mods != null && records.stream().anyMatch(i -> i.selected && i.category == MigrationItem.Category.WORLD)
+        if (mods != null && records.stream().anyMatch(i -> i.selected() && i.category == MigrationItem.Category.WORLD)
                 && !mods.sameInventory(ModCheck.compare(src, source.path, game, version, listener))) throw stale();
         checkFiles(src, game, records, true);
         if (mods != null) ExtraFiles.verifyPackOrder(records, game);

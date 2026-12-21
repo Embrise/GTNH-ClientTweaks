@@ -71,17 +71,17 @@ final class SelectionTree {
         for (MigrationItem it : worlds) {
             String desc = size(it.bytes);
             if (it.lastModified > 0) desc += " | " + formatFullDate(it.lastModified);
-            String label = (it.selected ? "[✓] " : "[  ] ") + worldName(it);
-            Row row = new Row(label, desc, it.selected ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY,
-                () -> { it.choose(!it.selected); refresh.run(); }, "", null);
+            String label = (it.selected() ? "[✓] " : "[  ] ") + worldName(it);
+            Row row = new Row(label, desc, it.selected() ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY,
+                () -> { it.choose(!it.selected()); refresh.run(); }, "", null);
             row.depth = 1;
             row.inspectKey = "world:" + it.sourceKey;
             DetailRenderer.DetailCard worldCard = new DetailRenderer.DetailCard(worldName(it),
-                it.selected ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY)
+                it.selected() ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY)
                 .add(L10n.tr("gtnhclienttweaks.migration.detail.label.status"),
-                    L10n.tr(it.selected ? "gtnhclienttweaks.migration.detail.selected"
+                    L10n.tr(it.selected() ? "gtnhclienttweaks.migration.detail.selected"
                         : "gtnhclienttweaks.migration.detail.unselected"),
-                    it.selected ? UiChrome.ACCENT_GREEN : 0x999999);
+                    it.selected() ? UiChrome.ACCENT_GREEN : 0x999999);
             String worldFileInfo = size(it.bytes);
             if (it.files.size() > 1) {
                 worldFileInfo += " | " + L10n.tr("gtnhclienttweaks.migration.detail.fileCount", it.files.size());
@@ -105,7 +105,7 @@ final class SelectionTree {
             worldCard.addPath(L10n.tr("gtnhclienttweaks.migration.detail.label.relPath"), it.sourceRelDir, 0x8c8c8c);
             row.detailCard = worldCard;
             rows.add(row);
-            if (!it.selected) continue;
+            if (!it.selected()) continue;
             for (MigrationItem.Companion part : MigrationItem.Companion.values()) {
                 if (!it.available(part)) continue;
                 boolean on = it.includes(part);
@@ -238,7 +238,7 @@ final class SelectionTree {
         }
         int n = count(list);
         boolean open = expanded.contains(key);
-        boolean partial = list.stream().anyMatch(it -> it.selected && it.category == Category.CUSTOM_CFG
+        boolean partial = list.stream().anyMatch(it -> it.selected() && it.category == Category.CUSTOM_CFG
             && it.selectedRuleCount() < it.ruleChanges().size());
         int index = rows.size();
         Runnable expand = () -> {
@@ -284,7 +284,7 @@ final class SelectionTree {
         for (MigrationItem it : list) {
             int[] pair = catCounts.computeIfAbsent(it.category, c -> new int[2]);
             pair[1]++;
-            if (it.selected) pair[0]++;
+            if (it.selected()) pair[0]++;
         }
         if (catCounts.size() > 1) {
             List<String> catLines = new ArrayList<>(catCounts.size());
@@ -341,7 +341,7 @@ final class SelectionTree {
                     desc = L10n.tr("gtnhclienttweaks.migration.pack.active", it.packOrder) + " | " + desc;
                 }
             }
-            int color = it.selected ? UiChrome.ACCENT_GREEN : risk ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY;
+            int color = it.selected() ? UiChrome.ACCENT_GREEN : risk ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY;
             boolean rules = it.category == Category.CUSTOM_CFG && !risk && !it.ruleChanges().isEmpty();
             String branch = "rules:" + it.sourceRelDir;
             boolean open = rules && expanded.contains(branch);
@@ -354,16 +354,16 @@ final class SelectionTree {
                 refresh.run();
             };
             if (rules) desc = ruleSummary(it);
-            String prefix = !it.selected ? "[  ] " : rules && it.selectedRuleCount() < it.ruleChanges().size()
+            String prefix = !it.selected() ? "[  ] " : rules && it.selectedRuleCount() < it.ruleChanges().size()
                 ? "[-] " : "[✓] ";
             Row row = new Row(prefix + label, desc, color, () -> {
-                if (!it.selected && risk) {
+                if (!it.selected() && risk) {
                     warn.accept(it);
                 } else {
-                    it.choose(!it.selected || (rules && it.selectedRuleCount() < it.ruleChanges().size()));
+                    it.choose(!it.selected() || (rules && it.selectedRuleCount() < it.ruleChanges().size()));
                     if (it.category == Category.PACK_ORDER) {
-                        packOrderManualOff = !it.selected;
-                    } else if (it.category == Category.PACKS && it.selected && it.packOrder > 0 && !packOrderManualOff) {
+                        packOrderManualOff = !it.selected();
+                    } else if (it.category == Category.PACKS && it.selected() && it.packOrder > 0 && !packOrderManualOff) {
                         MigrationItem order = packOrderItem();
                         if (order != null) order.choose(true);
                     }
@@ -377,11 +377,11 @@ final class SelectionTree {
                 card.accentBorder = 0xffb8862b;
                 card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.risk"), it.risk(), UiChrome.ACCENT_GOLD);
             }
-            String selection = L10n.tr(it.selected ? "gtnhclienttweaks.migration.detail.selected"
+            String selection = L10n.tr(it.selected() ? "gtnhclienttweaks.migration.detail.selected"
                 : "gtnhclienttweaks.migration.detail.unselected");
             if (it.category.personal() || it.category == Category.CUSTOM_CFG) card.selection = selection;
             else card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.status"), selection,
-                it.selected ? UiChrome.ACCENT_GREEN : 0x999999);
+                it.selected() ? UiChrome.ACCENT_GREEN : 0x999999);
             if (it.category == Category.SERVERS_DAT) {
                 card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.serverAddr"), it.sourceKey, 0x7ec8e3);
                 if (it.detailSummary != null && !it.detailSummary.isEmpty() && !it.detailSummary.equals(it.sourceKey)) {

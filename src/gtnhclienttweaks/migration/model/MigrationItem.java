@@ -79,7 +79,7 @@ public final class MigrationItem {
     public final String displayName;
     public final String detailSummary;
     public final boolean empty;
-    public boolean selected;
+    private final ItemSelection selection;
     public final List<String> files = new ArrayList<>();
     public long bytes;
     public long optionsBytes;
@@ -91,9 +91,18 @@ public final class MigrationItem {
         public int same, skipped;
         public final Map<String,String> changes = new LinkedHashMap<>();
         public final Map<String,String> notes = new LinkedHashMap<>();
+
+        private FilePreview snapshot() {
+            FilePreview copy = new FilePreview();
+            copy.same = same;
+            copy.skipped = skipped;
+            copy.changes.putAll(changes);
+            copy.notes.putAll(notes);
+            return copy;
+        }
     }
-    // Null means the whole file was selected. A partial selection is a positive key allowlist.
-    private Set<String> selectedRules;
+
+    public boolean selected() { return selection.selected(); }
 
     public Map<String,String> ruleChanges() {
         FilePreview preview = filePreviews.get(sourceRelDir);
@@ -101,40 +110,28 @@ public final class MigrationItem {
     }
 
     public boolean includesRule(String key) {
-        return selected && (selectedRules == null || selectedRules.contains(key));
+        return selection.includes(key);
     }
 
     public void toggleRule(String key) {
-        if (category != Category.CUSTOM_CFG || !ruleChanges().containsKey(key) || risk != null) return;
-        if (selectedRules == null) {
-            selectedRules = new HashSet<>();
-            if (selected) selectedRules.addAll(ruleChanges().keySet());
+        if (category == Category.CUSTOM_CFG && risk == null && !empty) {
+            selection.toggle(key, ruleChanges().keySet());
         }
-        if (!selectedRules.remove(key)) selectedRules.add(key);
-        selected = !selectedRules.isEmpty();
     }
 
     public int selectedRuleCount() {
-        return !selected ? 0 : selectedRules == null ? ruleChanges().size() : selectedRules.size();
+        return selection.count(ruleChanges().size());
     }
 
     MigrationItem snapshot() {
-        MigrationItem copy = new MigrationItem(category, sourceRelDir, sourceKey, playerUuid, detailSummary, empty);
-        copy.selected = selected;
+        MigrationItem copy = new MigrationItem(category, sourceRelDir, sourceKey, playerUuid, detailSummary, empty,
+            selection.snapshot());
         copy.files.addAll(files);
         copy.bytes = bytes;
         copy.optionsBytes = optionsBytes;
         copy.lastModified = lastModified;
         copy.importSummary = importSummary;
-        filePreviews.forEach((path, preview) -> {
-            FilePreview p = new FilePreview();
-            p.same = preview.same;
-            p.skipped = preview.skipped;
-            p.changes.putAll(preview.changes);
-            p.notes.putAll(preview.notes);
-            copy.filePreviews.put(path, p);
-        });
-        if (selectedRules != null) copy.selectedRules = new HashSet<>(selectedRules);
+        filePreviews.forEach((path, preview) -> copy.filePreviews.put(path, preview.snapshot()));
         copy.world = world == null ? null : world.snapshot();
         copy.worldId = worldId;
         copy.serverLabel = serverLabel;
@@ -144,7 +141,6 @@ public final class MigrationItem {
         copy.targetExistingPacks.addAll(targetExistingPacks);
         copy.targetActivePacks.addAll(targetActivePacks);
         copy.risk = risk;
-        copy.accepted = accepted;
         return copy;
     }
 
@@ -205,7 +201,6 @@ public final class MigrationItem {
     }
 
     private String risk;
-    private boolean accepted;
 
     public boolean recommended() {
         return !empty && category != Category.WORLD && !category.extra() && category != Category.PACK_ORDER
@@ -220,18 +215,15 @@ public final class MigrationItem {
     }
 
     public void choose(boolean value) {
-        selectedRules = null;
-        accepted = false;
-        selected = value && !empty && risk == null;
+        selection.choose(value && !empty && risk == null);
     }
 
     public void acceptRisk() {
-        accepted = risk != null;
-        selected = !empty;
+        if (!empty) selection.accept(risk);
     }
 
     public boolean approved(String warning) {
-        return warning == null || (accepted && warning.equals(risk));
+        return selection.approved(warning);
     }
 
     public static MigrationItem simple(Category cat, String key, String detail) {
@@ -243,6 +235,12 @@ public final class MigrationItem {
     }
 
     public MigrationItem(Category category, String dir, String key, String player, String summary, boolean empty) {
+        this(category, dir, key, player, summary, empty, new ItemSelection());
+    }
+
+    private MigrationItem(Category category, String dir, String key, String player, String summary,
+                          boolean empty, ItemSelection selection) {
+        this.selection = selection;
         this.category = category;
         sourceRelDir = dir;
         sourceKey = key;

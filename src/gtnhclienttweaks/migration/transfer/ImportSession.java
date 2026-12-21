@@ -20,6 +20,7 @@ import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.List;
@@ -53,17 +54,18 @@ final class ImportSession {
     }
 
     MigrationReport run(Set<MigrationItem.Category> chosen) throws IOException {
-        Set<String> availablePacks = new HashSet<>(ExtraFiles.listPackNames(targetRoot));
-        for (MigrationItem it : items) {
-            if (it.selected && it.category == MigrationItem.Category.PACKS) {
-                availablePacks.add(MigrationItem.packName(it.sourceKey));
-            }
+        Set<String> availablePacks = Collections.emptySet();
+        for (MigrationItem order : items) {
+            if (!order.selected() || order.category != MigrationItem.Category.PACK_ORDER) continue;
+            Set<String> existing = snapshot.reviewed() ? order.targetExistingPacks : ExtraFiles.listPackNames(targetRoot);
+            availablePacks = ExtraFiles.availablePacks(existing, items);
+            break;
         }
         Map<MigrationItem.Category, List<String>> extras = new EnumMap<>(MigrationItem.Category.class);
         int itemsProcessed = 0, extraFiles = 0;
 
         for (MigrationItem item : items) {
-            if (!item.selected) continue;
+            if (!item.selected()) continue;
             itemsProcessed++;
             if (item.category.personal() || item.category == MigrationItem.Category.PACK_ORDER) {
                 preferences(item, chosen, availablePacks);
@@ -87,7 +89,7 @@ final class ImportSession {
         for (Map.Entry<MigrationItem.Category, List<String>> entry : extras.entrySet()) {
             extraFiles += ExtraFiles.copy(entry.getKey(), entry.getValue(), src, targetRoot, backup, warnings, progress);
         }
-        for (MigrationItem item : items) if (item.selected && item.world() != null) WorldSave.verify(src, item.world());
+        for (MigrationItem item : items) if (item.selected() && item.world() != null) WorldSave.verify(src, item.world());
         for (String path : processed) snapshot.verify(src, targetRoot, path, true);
         if (snapshot.reviewed()) ExtraFiles.verifyPackOrder(items, targetRoot);
         backup.commit(progress);

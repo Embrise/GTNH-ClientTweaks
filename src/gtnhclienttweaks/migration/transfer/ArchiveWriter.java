@@ -76,7 +76,7 @@ final class ArchiveWriter {
 
         try (DataSource.DirDataSource src = new DataSource.DirDataSource(srcRoot, instanceLabel, srcRoot.toString())) {
             for (MigrationItem item : items) {
-                if (!item.selected) continue;
+                if (!item.selected()) continue;
                 itemsProcessed++;
                 Map<String, Object> m = new LinkedHashMap<>();
                 m.put("category", item.category.name());
@@ -146,7 +146,7 @@ final class ArchiveWriter {
             try (DataSource.ZipDataSource validated = new DataSource.ZipDataSource(tmpZip)) {
                 validated.verifyContents(progress);
             }
-            for (MigrationItem item : items) if (item.selected && item.world() != null) WorldSave.verify(src, item.world());
+            for (MigrationItem item : items) if (item.selected() && item.world() != null) WorldSave.verify(src, item.world());
             for (String rel : relFiles) if (snapshot.contains(rel)) snapshot.verify(src, srcRoot, rel, false);
             if (overwrite) Files.move(tmpZip, zipTarget, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             else Files.move(tmpZip, zipTarget);

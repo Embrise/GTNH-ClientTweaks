@@ -15,7 +15,6 @@ import gtnhclienttweaks.migration.source.SourceInfo;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 
@@ -65,12 +64,7 @@ public final class MigrationEngine {
     }
 
     public static String previewPackOrder(MigrationItem order, List<MigrationItem> items) {
-        Set<String> available = new HashSet<>(order.targetExistingPacks);
-        for (MigrationItem it : items) {
-            if (it.selected && it.category == MigrationItem.Category.PACKS) {
-                available.add(MigrationItem.packName(it.sourceKey));
-            }
-        }
+        Set<String> available = ExtraFiles.availablePacks(order.targetExistingPacks, items);
         List<String> kept = new ArrayList<>();
         int missing = 0;
         for (String p : order.activePacks) {

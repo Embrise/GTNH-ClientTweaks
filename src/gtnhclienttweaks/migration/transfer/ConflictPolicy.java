@@ -55,7 +55,7 @@ final class ConflictPolicy {
         NbtIo.ListTag servers = root.getList("servers");
         Set<Integer> selected = new HashSet<>();
         for (MigrationItem item : items) {
-            if (item.category != Category.SERVERS_DAT || !item.selected) continue;
+            if (item.category != Category.SERVERS_DAT || !item.selected()) continue;
             int i = item.serverIndex();
             if (i < 0 || i >= servers.size() || !(servers.items.get(i) instanceof NbtIo.Compound)
                 || !item.sourceKey.equals(((NbtIo.Compound)servers.items.get(i)).getString("ip", "").trim()))
@@ -80,7 +80,7 @@ final class ConflictPolicy {
     static void verify(DataSource src, List<MigrationItem> items, Path target, String player) throws IOException {
         boolean hasServers = false;
         for (MigrationItem it : items) {
-            if (!it.selected) continue;
+            if (!it.selected()) continue;
             if (it.category == Category.SERVERS_DAT) hasServers = true;
             if (!it.approved(risk(src, it, target, player)))
                 throw new IOException(L10n.tr("gtnhclienttweaks.migration.policy.needsConfirm", it.category.tag()));

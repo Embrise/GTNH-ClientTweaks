@@ -40,8 +40,16 @@ final class ExtraFiles {
         return names;
     }
 
+    static Set<String> availablePacks(Set<String> existing, List<MigrationItem> items) {
+        Set<String> available = new HashSet<>(existing);
+        for (MigrationItem it : items) {
+            if (it.selected() && it.category == Category.PACKS) available.add(MigrationItem.packName(it.sourceKey));
+        }
+        return available;
+    }
+
     static void verifyPackOrder(List<MigrationItem> items, Path game) throws IOException {
-        for (MigrationItem order : items) if (order.selected && order.category == Category.PACK_ORDER) {
+        for (MigrationItem order : items) if (order.selected() && order.category == Category.PACK_ORDER) {
             Set<String> available = listPackNames(game);
             for (String name : order.activePacks) {
                 if (order.targetExistingPacks.contains(name) != available.contains(name))

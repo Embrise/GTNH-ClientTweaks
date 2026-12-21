@@ -484,7 +484,7 @@ public class VerifyMigration {
             List<MigrationItem> list = MigrationEngine.scanSource(src, root, "");
             check(list.size() == 1, "Only valid saves");
             MigrationItem it = list.get(0);
-            check(it.category == MigrationItem.Category.WORLD && !it.selected && !it.recommended(), "Opt in");
+            check(it.category == MigrationItem.Category.WORLD && !it.selected() && !it.recommended(), "Opt in");
             check(it.detailSummary.equals("Test World") && it.worldId.equals("unique-id")
                 && it.lastModified == 12345 && it.bytes > 0 && it.files.size() == 3, "Native metadata");
             check(!it.files.contains("saves/A/session.lock"), "Never copy session lock");
@@ -1475,11 +1475,11 @@ public class VerifyMigration {
                     if (it.category == MigrationItem.Category.VP_CLIENT && "World_old".equals(it.sourceKey)) vpMpItem = it;
                     if (it.category == MigrationItem.Category.VP_CLIENT && spVpWorld.equals(it.sourceKey)) vpSpClientItem = it;
                 }
-                check(jmItem != null && jmItem.selected, "New map should default to its own directory");
+                check(jmItem != null && jmItem.selected(), "New map should default to its own directory");
                 check(jmWorldId.equals(jmItem.worldId), "Expected JM worldId");
                 check(vpMpItem != null && !vpMpItem.files.isEmpty(), "Expected MP VP metadata");
                 check(vpSpClientItem == null, "Singleplayer cache must be excluded");
-                check(emptyTcItem != null && emptyTcItem.empty && !emptyTcItem.selected, "Empty TC item must default unselected");
+                check(emptyTcItem != null && emptyTcItem.empty && !emptyTcItem.selected(), "Empty TC item must default unselected");
 
                 MigrationReport report = MigrationEngine.executeImport(src, items, newMc, pUuid, null);
                 check(report.backupDir != null && Files.isDirectory(report.backupDir), "Backup directory should exist");
@@ -1517,7 +1517,7 @@ public class VerifyMigration {
                 List<MigrationItem> items = MigrationEngine.scanSource(src, srcMc, pUuid);
                 for (MigrationItem it : items) {
                     // Select only VP_CLIENT, unselect servers.dat
-                    it.selected = (it.category == MigrationItem.Category.VP_CLIENT);
+                    it.choose(it.category == MigrationItem.Category.VP_CLIENT);
                 }
                 MigrationReport exportReport = MigrationEngine.executeExport(srcMc, items, outZip, "TestSrc", null);
                 check(exportReport.filesWritten == 1, "Expected exactly 1 exported file");
@@ -1578,7 +1578,7 @@ public class VerifyMigration {
             pack(file, v1.replace(":1", ":1,\"sha256\":{\"" + path + "\":\"" + hash + "\"}"), path);
             try (DataSource src = DataSource.open(file)) {
                 List<MigrationItem> items = MigrationEngine.scanSource(src, game, "");
-                items.get(0).selected = true;
+                items.get(0).choose(true);
                 try {
                     MigrationEngine.executeImport(src, items, game, "", null);
                     throw new AssertionError("Bad hash accepted");
@@ -1587,7 +1587,7 @@ public class VerifyMigration {
             pack(file, v1, path);
             try (DataSource src = DataSource.open(file)) {
                 List<MigrationItem> items = MigrationEngine.scanSource(src, game, "");
-                items.get(0).selected = true;
+                items.get(0).choose(true);
                 MigrationEngine.executeImport(src, items, game, "", null);
                 check(get(game, path).equals("sample"), "v1 without SHA-256");
             }
@@ -2202,7 +2202,7 @@ public class VerifyMigration {
                     .findFirst().orElse(null);
                 check(pol != null && gt != null && sol != null && rt != null && inf != null,
                     "All allowlisted modified gameplay files detected");
-                check(!pol.selected && !pol.recommended() && !gt.selected && !sol.selected && !rt.selected && !inf.selected,
+                check(!pol.selected() && !pol.recommended() && !gt.selected() && !sol.selected() && !rt.selected() && !inf.selected(),
                     "CUSTOM_CFG items must be unchecked by default");
                 for (String forbidden : Arrays.asList("buildcraft/main.cfg", "angelica-modules.cfg",
                         "betterquesting.cfg", "defaultserverlist.cfg")) {
@@ -2384,13 +2384,13 @@ public class VerifyMigration {
                     if (it.category == MigrationItem.Category.JM_MP) check(it.serverLabel == null, "No name matching");
                     check(!it.sourceRelDir.contains("/sp/"), "SP maps excluded");
                     if (it.category == MigrationItem.Category.NEI_GLOBAL) bookmarks = it;
-                    if (it.category == MigrationItem.Category.SHOTS) check(!it.selected && it.risk()==null, "Optional files");
-                    if (it.category == MigrationItem.Category.TC_NODES) check(!it.selected && it.risk()!=null, "Nodes risk");
+                    if (it.category == MigrationItem.Category.SHOTS) check(!it.selected() && it.risk()==null, "Optional files");
+                    if (it.category == MigrationItem.Category.TC_NODES) check(!it.selected() && it.risk()!=null, "Nodes risk");
                     if (it.category == MigrationItem.Category.SERVERS_DAT) it.choose(it.sourceKey.equals("a.test"));
                 }
-                check(vp != null && !vp.selected && vp.risk()!=null && vp.lastModified > 0L,
+                check(vp != null && !vp.selected() && vp.risk()!=null && vp.lastModified > 0L,
                     "Other account must not be remapped and should record lastModified");
-                check(bookmarks != null && !bookmarks.selected && bookmarks.risk()!=null, "Conflicting pages");
+                check(bookmarks != null && !bookmarks.selected() && bookmarks.risk()!=null, "Conflicting pages");
                 putModIdentity(old, "mods/world-extra.jar", "world_extra");
                 Files.createDirectories(target.resolve("mods"));
                 gtnhclienttweaks.ui.migration.VerifyMigrationScreen.check(items, ModCheck.compare(src, old, target, "GTNH 2.9.3"));
@@ -2398,14 +2398,19 @@ public class VerifyMigration {
                     if (it.category == MigrationItem.Category.SERVERS_DAT) it.choose(it.sourceKey.equals("a.test"));
                 }
                 bookmarks.choose(true);
-                check(!bookmarks.selected, "Bulk select must not consent");
-                bookmarks.selected = true;
+                check(!bookmarks.selected(), "Bulk select must not consent");
+                // Simulate an earlier assessment that did not see the current conflict.
+                String warning = bookmarks.risk();
+                bookmarks.assess(null);
+                bookmarks.choose(true);
+                check(bookmarks.selected() && !bookmarks.approved(warning), "No implicit risk consent");
                 try {
                     MigrationEngine.executeImport(src, items, target, "", null);
                     throw new AssertionError("Must reject missing risk consent");
                 } catch (IOException expected) {
                     check(!Files.exists(target.resolve("options.txt")), "Preflight before first write");
                 }
+                bookmarks.assess(warning);
                 bookmarks.acceptRisk();
                 put(target, "journeymap/data/mp/Server/waypoints/a.json", "{\"x\":1}");
                 try {
@@ -2441,7 +2446,7 @@ public class VerifyMigration {
                 for (MigrationItem it : repeated) {
                     if (it.category == MigrationItem.Category.NEI_GLOBAL) it.acceptRisk();
                     if (it.category == MigrationItem.Category.SERVERS_DAT) {
-                        check(it.selected, "Servers recommended on fresh scan");
+                        check(it.selected(), "Servers recommended on fresh scan");
                         it.choose(it.sourceKey.equals("a.test"));
                     }
                 }
@@ -2465,7 +2470,7 @@ public class VerifyMigration {
             Path zip = ExportDestination.defaultExportPath(source);
             try (DataSource src = DataSource.open(source)) {
                 List<MigrationItem> items = MigrationEngine.scanSource(src, source, "");
-                for (MigrationItem item : items) item.selected = true;
+                for (MigrationItem item : items) item.choose(true);
                 MigrationEngine.executeExport(source, items, zip, "demo", null);
                 byte[] original = Files.readAllBytes(zip);
                 Files.delete(source.resolve(second));
@@ -2480,7 +2485,7 @@ public class VerifyMigration {
             String applying = L10n.tr("gtnhclienttweaks.migration.backup.applying", 2, 2);
             try (DataSource src = DataSource.open(zip)) {
                 List<MigrationItem> items = MigrationEngine.scanSource(src, game, "");
-                for (MigrationItem item : items) item.selected = true;
+                for (MigrationItem item : items) item.choose(true);
                 boolean[] reached = {false};
                 try {
                     MigrationEngine.executeImport(src, items, game, "", msg -> {
@@ -2534,7 +2539,7 @@ public class VerifyMigration {
             Path backup;
             try (DataSource src = DataSource.open(source)) {
                 List<MigrationItem> items = MigrationEngine.scanSource(src, game, "");
-                for (MigrationItem item : items) item.selected = true;
+                for (MigrationItem item : items) item.choose(true);
                 backup = MigrationEngine.executeImport(src, items, game, "", null).backupDir;
             }
             check(!BackupTransaction.isLegacy(backup) && Files.exists(backup.resolve("complete"))
@@ -2603,9 +2608,9 @@ public class VerifyMigration {
                         && !selected.exists("screenshots/c.png") && selected.exists("resourcepacks/demo/pack.mcmeta")
                         && selected.exists("resourcepacks/demo/assets/demo/a.png"), "Only selected extras exported");
                 }
-                for (MigrationItem it : items) it.selected = it.category == MigrationItem.Category.KEYS;
+                for (MigrationItem it : items) it.choose(it.category == MigrationItem.Category.KEYS);
                 MigrationEngine.executeExport(old, items, keys, "keys", null);
-                for (MigrationItem it : items) it.selected = true;
+                for (MigrationItem it : items) it.choose(true);
                 MigrationEngine.executeExport(old, items, all, "all", null);
             }
             try (DataSource src = DataSource.open(keys)) {
@@ -2627,7 +2632,7 @@ public class VerifyMigration {
                     check(!data.contains("private") && !data.contains("secret") && !data.contains("cheatmode"), "filter "+f);
                 }
                 List<MigrationItem> items = MigrationEngine.scanSource(src, current, "");
-                for (MigrationItem it : items) it.selected = it.category != MigrationItem.Category.KEYS;
+                for (MigrationItem it : items) it.choose(it.category != MigrationItem.Category.KEYS);
                 MigrationReport report = MigrationEngine.executeImport(src, items, current, "", null);
                 check(get(current, "options.txt").equals(options.replace("0.1","0.9")), "settings only import");
                 check(get(current, tweaks).contains("scale=3.5") && get(current, tweaks).contains("newSetting=true")
@@ -2669,7 +2674,7 @@ public class VerifyMigration {
                 List<MigrationItem> items = MigrationEngine.scanSource(src, target, "");
                 MigrationItem order = items.stream()
                     .filter(i -> i.category == MigrationItem.Category.PACK_ORDER).findFirst().orElse(null);
-                check(order != null && !order.selected && !order.recommended(), "PACK_ORDER must exist and be opt-in");
+                check(order != null && !order.selected() && !order.recommended(), "PACK_ORDER must exist and be opt-in");
                 check(Arrays.asList("builtin.zip", "hotbar-ui.zip", "demo", "极简 UI.zip", "missing.zip").equals(order.activePacks),
                     "PACK_ORDER must strip invalid names and preserve order: " + order.activePacks);
 

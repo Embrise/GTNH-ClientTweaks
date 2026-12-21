@@ -99,7 +99,7 @@ public final class VerifyMigrationScreen {
             MigrationPreview mixed = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, srcDir, dstDir, "", "", m -> {});
             gtnhclienttweaks.migration.model.MigrationPlan.apply(mixed.items, gtnhclienttweaks.migration.model.MigrationPlan.Preset.ALL);
             if (mixed.items.stream().anyMatch(i -> i.category == MigrationItem.Category.GAME)
-                    || mixed.items.stream().noneMatch(i -> i.category == MigrationItem.Category.KEYS && i.selected))
+                    || mixed.items.stream().noneMatch(i -> i.category == MigrationItem.Category.KEYS && i.selected()))
                 throw new AssertionError("Select All must exclude unchanged settings sharing options.txt");
             SelectionTree tree = new SelectionTree();
             List<ItemList.Row> rows = new java.util.ArrayList<>();
@@ -683,8 +683,8 @@ public final class VerifyMigrationScreen {
                 throw new AssertionError("Repeated credit");
             checkPresetBar(screen);
             press(screen, 23);
-            if (items.stream().anyMatch(i -> i.risk() == null && !i.empty && !i.selected)
-                    || items.stream().anyMatch(i -> i.risk() != null && i.selected)) {
+            if (items.stream().anyMatch(i -> i.risk() == null && !i.empty && !i.selected())
+                    || items.stream().anyMatch(i -> i.risk() != null && i.selected())) {
                 throw new AssertionError("Select All must select all non-risk items without skipping risk confirmation");
             }
             press(screen, 20);
@@ -694,7 +694,7 @@ public final class VerifyMigrationScreen {
             pick(screen, worlds, 0, true);
             pick(screen, "Test World", 1, false);
             MigrationItem world = items.stream().filter(i -> i.category == MigrationItem.Category.WORLD).findFirst().get();
-            if (!world.selected || !world.includes(MigrationItem.Companion.MAP)) throw new AssertionError("World toggle");
+            if (!world.selected() || !world.includes(MigrationItem.Companion.MAP)) throw new AssertionError("World toggle");
             String map = L10n.tr("gtnhclienttweaks.migration.world.map");
             pick(screen, map, 2, false);
             if (world.includes(MigrationItem.Companion.MAP)) throw new AssertionError("Map exclusion");
@@ -713,7 +713,7 @@ public final class VerifyMigrationScreen {
                 throw new AssertionError("Closed source confirmation");
             press(screen, 0);
             press(screen, 20);
-            if (world.selected) throw new AssertionError("World must be opt-in");
+            if (world.selected()) throw new AssertionError("World must be opt-in");
             int listRightBefore = screen.list.listRight();
             if (listRightBefore != screen.frame.right) {
                 throw new AssertionError("listRight must equal right before overflow");
@@ -811,11 +811,11 @@ public final class VerifyMigrationScreen {
                 throw new AssertionError("Drag to bottom");
             pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.serversDat"), 1, false);
             for (MigrationItem item : items) {
-                if (item.category == MigrationItem.Category.SERVERS_DAT && item.selected) throw new AssertionError("Address");
-                if (item.category == MigrationItem.Category.JM_MP && !item.selected) throw new AssertionError("Map");
+                if (item.category == MigrationItem.Category.SERVERS_DAT && item.selected()) throw new AssertionError("Address");
+                if (item.category == MigrationItem.Category.JM_MP && !item.selected()) throw new AssertionError("Map");
             }
             pick(screen, "First", 2, false);
-            if (items.stream().filter(i -> i.category == MigrationItem.Category.SERVERS_DAT && i.selected).count() != 1)
+            if (items.stream().filter(i -> i.category == MigrationItem.Category.SERVERS_DAT && i.selected()).count() != 1)
                 throw new AssertionError("Single address");
             if (width >= 640) {
                 String leafDrawn = String.join("\n", screen.field_146289_q.drawn);
@@ -828,7 +828,7 @@ public final class VerifyMigrationScreen {
             pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.serversDat"), 1, true);
             pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.jmMp"), 1, true);
             pick(screen, "Server", 2, false);
-            if (items.stream().anyMatch(i -> i.category == MigrationItem.Category.JM_MP && i.selected))
+            if (items.stream().anyMatch(i -> i.category == MigrationItem.Category.JM_MP && i.selected()))
                 throw new AssertionError("Map toggle");
             pick(screen, L10n.tr("gtnhclienttweaks.migration.group.multiplayer"), 0, true);
             pick(screen, L10n.tr("gtnhclienttweaks.migration.group.extras"), 0, true);
@@ -849,13 +849,13 @@ public final class VerifyMigrationScreen {
             pick(screen, "World_a", 1, false);
             press(screen, 0);
             if (!"SELECT".equals(field("page").get(screen).toString())) throw new AssertionError("Cancel skipped selection");
-            if (items.stream().anyMatch(i -> i.risk() != null && i.selected)) throw new AssertionError("Cancel");
+            if (items.stream().anyMatch(i -> i.risk() != null && i.selected())) throw new AssertionError("Cancel");
             pick(screen, "World_a", 1, false);
             press(screen, 3);
             if (!"SELECT".equals(field("page").get(screen).toString())) throw new AssertionError("Confirm skipped selection");
-            if (items.stream().noneMatch(i -> i.risk() != null && i.selected)) throw new AssertionError("Confirm");
+            if (items.stream().noneMatch(i -> i.risk() != null && i.selected())) throw new AssertionError("Confirm");
             press(screen, 20);
-            if (items.stream().anyMatch(i -> i.risk() != null && i.selected)) throw new AssertionError("Reset");
+            if (items.stream().anyMatch(i -> i.risk() != null && i.selected())) throw new AssertionError("Reset");
             press(screen, 3);
             if (!"REVIEW".equals(field("page").get(screen).toString())) throw new AssertionError("Review");
 
@@ -1717,7 +1717,7 @@ public final class VerifyMigrationScreen {
 
                     MigrationItem order = items.stream()
                         .filter(i -> i.category == MigrationItem.Category.PACK_ORDER).findFirst().get();
-                    if (order.selected) throw new AssertionError("PACK_ORDER must not be selected by default");
+                    if (order.selected()) throw new AssertionError("PACK_ORDER must not be selected by default");
 
                     pick(screen, L10n.tr("gtnhclienttweaks.migration.group.extras"), 0, true);
                     pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.packs"), 1, true);
@@ -1740,19 +1740,19 @@ public final class VerifyMigrationScreen {
                     }
 
                     pick(screen, "hotbar-ui.zip", 2, false);
-                    if (!order.selected) throw new AssertionError("Selecting active pack must auto-enable PACK_ORDER");
+                    if (!order.selected()) throw new AssertionError("Selecting active pack must auto-enable PACK_ORDER");
                     rows = screen.list.rows;
                     if (!rows.get(packsIdx + 1).description.contains("2/5")) {
                         throw new AssertionError("PACK_ORDER preview did not update after selecting pack");
                     }
 
                     pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.packOrder"), 2, false);
-                    if (order.selected) throw new AssertionError("Unchecking PACK_ORDER");
+                    if (order.selected()) throw new AssertionError("Unchecking PACK_ORDER");
                     pick(screen, "demo", 2, false);
-                    if (order.selected) throw new AssertionError("Manual-off must prevent re-enabling PACK_ORDER");
+                    if (order.selected()) throw new AssertionError("Manual-off must prevent re-enabling PACK_ORDER");
 
                     pick(screen, L10n.tr("gtnhclienttweaks.migration.cat.packs"), 1, false);
-                    if (!order.selected || items.stream().anyMatch(i -> i.category == MigrationItem.Category.PACKS && !i.selected)) {
+                    if (!order.selected() || items.stream().anyMatch(i -> i.category == MigrationItem.Category.PACKS && !i.selected())) {
                         throw new AssertionError("PACKS branch toggle must select all packs and PACK_ORDER");
                     }
 
@@ -1828,11 +1828,11 @@ public final class VerifyMigrationScreen {
                     press(screen, 22);
                     if (inventory.include) throw new AssertionError("Clear must reset manifest sharing");
                     press(screen, 20);
-                    if (items.stream().anyMatch(i -> i.category == MigrationItem.Category.CUSTOM_CFG && i.selected)) {
+                    if (items.stream().anyMatch(i -> i.category == MigrationItem.Category.CUSTOM_CFG && i.selected())) {
                         throw new AssertionError("Recommended preset must leave CUSTOM_CFG unchecked in " + lang);
                     }
                     press(screen, 21);
-                    if (items.stream().anyMatch(i -> i.category == MigrationItem.Category.CUSTOM_CFG && i.selected)) {
+                    if (items.stream().anyMatch(i -> i.category == MigrationItem.Category.CUSTOM_CFG && i.selected())) {
                         throw new AssertionError("Settings-only preset must leave CUSTOM_CFG unchecked in " + lang);
                     }
                     // Verify top-level SELECT ordering: personal < customCfg < extras < warnings < modRows
@@ -1865,7 +1865,7 @@ public final class VerifyMigrationScreen {
                     }
                     pick(screen, L10n.tr("gtnhclienttweaks.migration.group.customCfg"), 0, true);
                     pick(screen, L10n.tr("gtnhclienttweaks.migration.group.customCfg"), 0, false);
-                    if (items.stream().noneMatch(i -> i.category == MigrationItem.Category.CUSTOM_CFG && i.selected)) {
+                    if (items.stream().noneMatch(i -> i.category == MigrationItem.Category.CUSTOM_CFG && i.selected())) {
                         throw new AssertionError("Toggling customCfg group must select items in " + lang);
                     }
                     MigrationItem ruleFile = items.stream().filter(i -> i.category == MigrationItem.Category.CUSTOM_CFG

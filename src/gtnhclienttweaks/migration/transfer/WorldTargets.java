@@ -100,7 +100,7 @@ final class WorldTargets {
 
     static void space(List<MigrationItem> list, Path destination) throws IOException {
         long needed = 0;
-        for (MigrationItem it : list) if (it.selected && it.world() != null)
+        for (MigrationItem it : list) if (it.selected() && it.world() != null)
             needed = Math.addExact(needed, it.bytes);
         if (needed == 0) return;
         Path existing = destination;

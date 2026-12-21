@@ -187,7 +187,7 @@ final class DetailContent {
     static String buildExportSummary(List<MigrationItem> items) {
         int personal = 0, multiplayer = 0, worlds = 0, extras = 0, customCfg = 0;
         for (MigrationItem it : items) {
-            if (!it.selected) continue;
+            if (!it.selected()) continue;
             if (it.category == Category.WORLD) worlds++;
             else if (it.category.preference()) personal++;
             else if (it.category.online()) multiplayer++;
@@ -220,7 +220,7 @@ final class DetailContent {
         long bytes = 0L;
         boolean options = false, servers = false;
         for (MigrationItem it : list) {
-            if (onlySelected && !it.selected) continue;
+            if (onlySelected && !it.selected()) continue;
             if (it.category == Category.GAME || it.category == Category.KEYS || it.category == Category.PACK_ORDER) {
                 if (options) bytes -= it.optionsBytes;
                 if (it.optionsBytes > 0) options = true;
@@ -265,7 +265,7 @@ final class DetailContent {
 
     static int count(List<MigrationItem> list) {
         int n = 0;
-        for (MigrationItem it : list) if (it.selected) n++;
+        for (MigrationItem it : list) if (it.selected()) n++;
         return n;
     }
 
