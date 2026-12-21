@@ -64,15 +64,32 @@ public final class UpdateApplier {
     }
 
     private static void syncName(Path active, Path target, String sha) {
-        try {
-            if (active.equals(target) || !active.getParent().equals(target.getParent())
-                    || !standardNames(active, target) || !Files.isRegularFile(active, LinkOption.NOFOLLOW_LINKS)
-                    || !sha256Hex(active).equalsIgnoreCase(sha)
-                    || !Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) return;
-            // Same directory only. Never copy/delete as a fallback if atomic rename is unavailable.
-            Files.move(active, target, StandardCopyOption.ATOMIC_MOVE);
-        } catch (IOException | SecurityException ignored) {
-            // The installed JAR is already valid. A later normal exit can retry the rename.
+        if (active.equals(target) || active.getParent() == null || !active.getParent().equals(target.getParent())
+                || !standardNames(active, target)) return;
+        // Windows sharing violations may surface as a generic FileSystemException.
+        // Only the helper waits. A later exit can retry if the installed JAR remains locked.
+        int retries = java.io.File.separatorChar == '\\' ? 12 : 0;
+        while (true) {
+            try {
+                if (!Files.isRegularFile(active, LinkOption.NOFOLLOW_LINKS)
+                        || !sha256Hex(active).equalsIgnoreCase(sha)
+                        || !Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) return;
+                Files.move(active, target, StandardCopyOption.ATOMIC_MOVE);
+                return;
+            } catch (java.nio.file.AtomicMoveNotSupportedException | java.nio.file.FileAlreadyExistsException
+                    | java.nio.file.NoSuchFileException stop) {
+                return;
+            } catch (java.nio.file.FileSystemException busy) {
+                if (retries-- == 0) return;
+                try {
+                    Thread.sleep(250L);
+                } catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    return;
+                }
+            } catch (IOException | SecurityException ignored) {
+                return;
+            }
         }
     }
 

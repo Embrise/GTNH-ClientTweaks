@@ -47,6 +47,7 @@ public class VerifyUpdater {
         testApplyNowAndRollback();
         testSubprocessApplier();
         testExitRepair();
+        testWindowsRenameRetry();
         testRollbackRetention();
         testPrismRestart();
         testConcurrentAsyncGuards();
@@ -547,6 +548,47 @@ public class VerifyUpdater {
         } finally {
             deleteTree(tmp);
         }
+    }
+
+    private static void testWindowsRenameRetry() throws Exception {
+        if (java.io.File.separatorChar != '\\') return;
+        java.nio.file.OpenOption noDelete = (java.nio.file.OpenOption)
+            Class.forName("com.sun.nio.file.ExtendedOpenOption").getField("NOSHARE_DELETE").get(null);
+        java.lang.reflect.Method rename = UpdateApplier.class.getDeclaredMethod("syncName", Path.class, Path.class, String.class);
+        rename.setAccessible(true);
+        Path mods = Files.createTempDirectory("locked-jar");
+        try {
+            Path active = mods.resolve("GTNH-ClientTweaks-2.9-0.3.3.jar");
+            Path target = mods.resolve("GTNH-ClientTweaks-2.9-0.4.0.jar");
+            byte[] installed = {1, 2, 3};
+            for (String scenario : new String[]{"release", "conflict", "changed"}) {
+                Files.write(active, installed);
+                java.util.concurrent.FutureTask<Object> result = new java.util.concurrent.FutureTask<>(
+                    () -> rename.invoke(null, active, target, sha256(installed)));
+                Thread worker = new Thread(result);
+                try (java.nio.channels.FileChannel lock = java.nio.channels.FileChannel.open(active,
+                        java.nio.file.StandardOpenOption.READ, noDelete)) {
+                    worker.start();
+                    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
+                    while (!result.isDone() && worker.getState() != Thread.State.TIMED_WAITING
+                            && System.nanoTime() < deadline) Thread.sleep(5);
+                    check(worker.getState() == Thread.State.TIMED_WAITING && Files.exists(active),
+                        "Sharing violation should delay the rename");
+                    if ("conflict".equals(scenario)) Files.write(target, new byte[]{9});
+                    if ("changed".equals(scenario)) Files.write(active, new byte[]{8});
+                }
+                result.get(5, TimeUnit.SECONDS);
+                if ("release".equals(scenario)) {
+                    check(!Files.exists(active) && java.util.Arrays.equals(installed, Files.readAllBytes(target)),
+                        "Rename after Windows releases the JAR");
+                } else if ("conflict".equals(scenario)) {
+                    check(Files.exists(active) && Files.size(target) == 1, "Recheck target on retry");
+                } else {
+                    check(Files.size(active) == 1 && !Files.exists(target), "Recheck active digest on retry");
+                }
+                Files.deleteIfExists(target);
+            }
+        } finally { deleteTree(mods); }
     }
 
     private static void testExitRepair() throws Exception {
