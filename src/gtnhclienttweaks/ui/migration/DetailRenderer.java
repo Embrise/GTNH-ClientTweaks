@@ -44,6 +44,7 @@ final class DetailRenderer {
         final int headingColor;
         int accentBorder;
         String selection;
+        boolean exportDefaults;
 
         void addFileRow(String path, String counts, boolean changed, boolean skipped) {
             DetailEntry entry = new DetailEntry("", path, changed ? 0x87d4ff : 0xc1cbd3, true, 7);
@@ -119,8 +120,10 @@ final class DetailRenderer {
                 for (String text : wrapText(fr, heading, width)) line(text, headingColor, 11);
             if (!lines.isEmpty() && !entries.isEmpty()) line(null, 0, 6);
             String setting = L10n.tr("gtnhclienttweaks.migration.diff.setting");
-            String current = L10n.tr("gtnhclienttweaks.migration.diff.current");
-            String after = L10n.tr("gtnhclienttweaks.migration.diff.after");
+            String current = L10n.tr(exportDefaults ? "gtnhclienttweaks.migration.diff.default"
+                : "gtnhclienttweaks.migration.diff.current");
+            String after = L10n.tr(exportDefaults ? "gtnhclienttweaks.migration.diff.export"
+                : "gtnhclienttweaks.migration.diff.after");
             int column = Math.max(width / 5, Math.max(fr.func_78256_a(current), fr.func_78256_a(after)) + 4);
             int labelWidth = width - 2 * column - ARROW_WIDTH - 2 * INSET - 4;
             boolean table = labelWidth >= Math.max(24, fr.func_78256_a(setting));

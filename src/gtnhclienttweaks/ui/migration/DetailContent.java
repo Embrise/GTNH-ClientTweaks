@@ -294,16 +294,7 @@ final class DetailContent {
         }
         for (String path : paths) {
             MigrationItem.FilePreview p = exporting ? null : item.filePreviews.get(path);
-            boolean changed = p != null && !p.changes.isEmpty();
-            String counts = "";
-            if (p != null) {
-                counts = changed ? L10n.tr("gtnhclienttweaks.migration.diff.changed", p.changes.size(), p.same)
-                    : L10n.tr("gtnhclienttweaks.migration.diff.same", p.same);
-                if (p.skipped > 0) counts += " | " + L10n.tr("gtnhclienttweaks.migration.diff.skipped", p.skipped);
-            }
-            card.addFileRow(path.substring(directory.length()), counts, changed, p != null && p.skipped > 0);
-            if (changed) p.changes.forEach((key, values) ->
-                card.addChange(PreferenceNames.resolve(key), key, values));
+            addPreviewFile(card, path.substring(directory.length()), p, previewCounts(p));
         }
     }
 
@@ -311,24 +302,40 @@ final class DetailContent {
         if (item.files.isEmpty()) return;
         String path = item.files.get(0);
         MigrationItem.FilePreview p = item.filePreviews.get(path);
-        boolean changed = p != null && !p.changes.isEmpty();
-        String counts = "";
-        if (exporting) {
-            counts = item.detailSummary != null ? item.detailSummary : "";
-        } else if (p != null) {
-            counts = changed ? L10n.tr("gtnhclienttweaks.migration.diff.changed", p.changes.size(), p.same)
-                : L10n.tr("gtnhclienttweaks.migration.diff.same", p.same);
-            if (p.skipped > 0) counts += " | " + L10n.tr("gtnhclienttweaks.migration.diff.skipped", p.skipped);
-        }
-        card.divide();
-        card.addFileRow(path, counts, changed, p != null && p.skipped > 0);
-        if (changed) {
+        card.exportDefaults = exporting;
+        if (item.selected() && p != null && item.selectedRuleCount() < p.changes.size()) {
+            String counts = exporting ? L10n.tr("gtnhclienttweaks.migration.customCfg.summary", item.selectedRuleCount())
+                : previewCounts(p, item.selectedRuleCount());
+            card.divide().addFileRow(path, counts, true, p.skipped > 0);
             p.changes.forEach((key, values) -> {
-                String note = p.notes.get(key);
-                String sub = (note == null || note.isEmpty()) ? key : key + "\n" + note;
-                card.addChange(PreferenceNames.resolve(key), sub, values);
+                if (item.includesRule(key)) addPreviewChange(card, p, key, values);
             });
+            return;
         }
+        addPreviewFile(card.divide(), path, p, exporting ? item.detailSummary : previewCounts(p));
+    }
+
+    static String previewCounts(MigrationItem.FilePreview p) {
+        return p == null ? "" : previewCounts(p, p.changes.size());
+    }
+
+    private static String previewCounts(MigrationItem.FilePreview p, int changed) {
+        String counts = changed == 0 ? L10n.tr("gtnhclienttweaks.migration.diff.same", p.same)
+            : L10n.tr("gtnhclienttweaks.migration.diff.changed", changed, p.same);
+        if (p.skipped > 0) counts += " | " + L10n.tr("gtnhclienttweaks.migration.diff.skipped", p.skipped);
+        return counts;
+    }
+
+    static void addPreviewFile(DetailRenderer.DetailCard card, String path, MigrationItem.FilePreview p, String counts) {
+        card.addFileRow(path, counts == null ? "" : counts, p != null && !p.changes.isEmpty(), p != null && p.skipped > 0);
+        if (p != null) p.changes.forEach((key, values) -> addPreviewChange(card, p, key, values));
+    }
+
+    private static void addPreviewChange(DetailRenderer.DetailCard card, MigrationItem.FilePreview p,
+                                         String key, String values) {
+        String note = p.notes.get(key);
+        String sub = (note == null || note.isEmpty()) ? key : key + "\n" + note;
+        card.addChange(PreferenceNames.resolve(key), sub, values);
     }
 
     static String onlinePolicy(Category cat, boolean exporting) {

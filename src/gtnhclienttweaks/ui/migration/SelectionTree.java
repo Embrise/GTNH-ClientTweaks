@@ -334,6 +334,7 @@ final class SelectionTree {
     }
 
     private void leaves(List<MigrationItem> list, int depth) {
+        SettingRows settings = new SettingRows(rows, expanded, refresh, reveal);
         for (MigrationItem it : list) {
             boolean risk = it.risk() != null;
             String label = name(it);
@@ -352,27 +353,18 @@ final class SelectionTree {
                 }
             }
             int color = it.selected() ? UiChrome.ACCENT_GREEN : risk ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY;
-            boolean rules = it.category == Category.CUSTOM_CFG && !risk && !it.ruleChanges().isEmpty();
-            String branch = "rules:" + it.sourceRelDir;
-            boolean open = rules && expanded.contains(branch);
-            int index = rows.size();
-            Runnable expandRules = () -> {
-                if (!expanded.remove(branch)) {
-                    expanded.add(branch);
-                    reveal.accept(index);
-                }
-                refresh.run();
-            };
+            boolean expandable = SettingRows.available(it, exporting);
+            boolean rules = expandable && it.category == Category.CUSTOM_CFG;
+            boolean partial = rules && it.selected() && it.selectedRuleCount() < it.ruleChanges().size();
             if (rules) desc = ruleSummary(it);
             if (risk) desc = L10n.tr(it.selected() ? "gtnhclienttweaks.migration.detail.confirmed"
                 : "gtnhclienttweaks.migration.detail.pending") + " | " + it.risk();
-            String prefix = !it.selected() ? "[  ] " : rules && it.selectedRuleCount() < it.ruleChanges().size()
-                ? "[-] " : "[✓] ";
-            Row row = new Row(prefix + label, desc, color, () -> {
+            String prefix = !it.selected() ? "[  ] " : partial ? "[-] " : "[✓] ";
+            Runnable choose = () -> {
                 if (!it.selected() && risk) {
                     warn.accept(it);
                 } else {
-                    it.choose(!it.selected() || (rules && it.selectedRuleCount() < it.ruleChanges().size()));
+                    it.choose(!it.selected() || partial);
                     if (it.category == Category.PACK_ORDER) {
                         packOrderManualOff = !it.selected();
                     } else if (it.category == Category.PACKS && it.selected() && it.packOrder > 0 && !packOrderManualOff) {
@@ -381,7 +373,13 @@ final class SelectionTree {
                     }
                     refresh.run();
                 }
-            }, rules ? (open ? "\u25bc" : "\u25c0") : "", rules ? expandRules : null);
+            };
+            Row row;
+            if (expandable) row = settings.add(it, depth, prefix + label, desc, color, choose);
+            else {
+                row = new Row(prefix + label, desc, color, choose, "", null);
+                rows.add(row);
+            }
             row.depth = depth;
             row.inspectKey = "leaf:" + it.category.name() + ":" + it.sourceKey + ":" + it.sourceRelDir;
             DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(label, color);
@@ -390,7 +388,8 @@ final class SelectionTree {
                 card.accentBorder = 0xffb8862b;
                 card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.risk"), it.risk(), UiChrome.ACCENT_GOLD);
             }
-            String selection = L10n.tr(it.selected() ? "gtnhclienttweaks.migration.detail.selected"
+            String selection = L10n.tr(partial ? "gtnhclienttweaks.migration.detail.partial"
+                : it.selected() ? "gtnhclienttweaks.migration.detail.selected"
                 : "gtnhclienttweaks.migration.detail.unselected");
             if (it.category.personal() || it.category == Category.CUSTOM_CFG) card.selection = selection;
             else card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.status"), selection,
@@ -433,7 +432,9 @@ final class SelectionTree {
                 if (it.bytes > 0 || it.lastModified > 0)
                     card.addText(size(it.bytes) + (it.lastModified > 0 ? "  |  " + formatFullDate(it.lastModified) : ""), 0x98a6af);
             } else if (it.category == Category.CUSTOM_CFG) {
-                if (!exporting && it.importSummary != null && !it.importSummary.isEmpty()) {
+                if (partial) {
+                    card.addText(ruleSummary(it), UiChrome.TEXT_PRIMARY);
+                } else if (!exporting && it.importSummary != null && !it.importSummary.isEmpty()) {
                     card.addText(it.importSummary, UiChrome.TEXT_PRIMARY);
                 } else {
                     card.addText(L10n.tr("gtnhclienttweaks.migration.customCfg.exportAction"), UiChrome.TEXT_SUB);
@@ -488,22 +489,6 @@ final class SelectionTree {
                 }
             }
             row.detailCard = card;
-            rows.add(row);
-            if (open) it.ruleChanges().forEach((key, value) -> {
-                String title = PreferenceNames.resolve(key);
-                boolean checked = it.includesRule(key);
-                Row child = new Row((checked ? "[✓] " : "[  ] ") + title, value,
-                    checked ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY,
-                    () -> { it.toggleRule(key); refresh.run(); }, "", null);
-                child.depth = depth + 1;
-                child.inspectKey = branch + ":" + key;
-                child.detailCard = new DetailRenderer.DetailCard(title, child.color);
-                child.detailCard.addText(value, UiChrome.TEXT_PRIMARY);
-                child.detailCard.addText(key, UiChrome.TEXT_SUB);
-                String note = it.filePreviews.get(it.sourceRelDir).notes.get(key);
-                if (note != null) child.detailCard.addText(note, UiChrome.ACCENT_GOLD);
-                rows.add(child);
-            });
         }
     }
 

@@ -240,9 +240,18 @@ final class ItemList {
             inspectedRow = r;
             inspectedKey = r.inspectKey;
         }
-        if (r.more != null && x >= rowLeft(r) + 12 + fr.func_78256_a("[✓] ")) r.more.run();
+        if (overDisclosure(fr, r, x)) r.more.run();
         else if (r.click != null) r.click.run();
         return true;
+    }
+
+    private boolean overDisclosure(FontRenderer fr, Row row, int x) {
+        if (row.more == null) return false;
+        if (row.click == row.more) return true;
+        // Match the actual prefix and text inset, including partial and empty checkboxes.
+        int end = row.name.indexOf("] ");
+        String prefix = end >= 0 && row.name.startsWith("[") ? row.name.substring(0, end + 2) : "";
+        return x >= rowLeft(row) + 8 + fr.func_78256_a(prefix);
     }
 
     boolean hasMoreAtLevel(int index, int level) {
@@ -369,8 +378,7 @@ final class ItemList {
             }
 
             if (!row.action.isEmpty()) {
-                boolean expandHover = row.more != null && hover
-                    && mx >= startX + 12 + fr.func_78256_a("[✓] ");
+                boolean expandHover = hover && overDisclosure(fr, row, mx);
                 int actionColor = disabled ? UiChrome.TEXT_MUTED
                     : "\u25bc".equals(row.action) ? (expandHover ? 0xffffff : UiChrome.ACCENT_GOLD)
                     : (expandHover ? UiChrome.ACCENT_GOLD : 0xb8b8b8);

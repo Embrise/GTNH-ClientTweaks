@@ -1899,12 +1899,112 @@ public final class VerifyMigrationScreen {
             throw new AssertionError("Matching and unreadable rules belong in inspection only");
     }
 
+    private static void checkSettingRows(int width) throws Exception {
+        String full = "journeymap/config/5.2/journeymap.fullmap.config";
+        String mini = "journeymap/config/5.2/journeymap.minimap.config";
+        MigrationItem map = MigrationItem.simple(MigrationItem.Category.MAP_PREFS, mini, "Map");
+        map.files.add(mini);
+        map.files.add(full);
+        MigrationItem.FilePreview unchanged = new MigrationItem.FilePreview();
+        unchanged.same = 38;
+        map.filePreviews.put(mini, unchanged);
+        MigrationItem.FilePreview changed = new MigrationItem.FilePreview();
+        changed.changes.put("showGrid", "On → Off");
+        changed.changes.put("zoomLevel", "0 → 3");
+        map.filePreviews.put(full, changed);
+        map.importSummary = L10n.tr("gtnhclienttweaks.migration.personal.preview", 2, 38);
+        map.choose(true);
+        MigrationScreen screen = new MigrationScreen(null);
+        screen.field_146294_l = width;
+        screen.field_146295_m = width == 320 ? 240 : width == 732 ? 386 : 720;
+        field("instance").set(screen, "test");
+        field("source").set(screen, new DiscoveredSource(Paths.get("fixture"), false, "fixture", ""));
+        field("items").set(screen, java.util.Collections.singletonList(map));
+        field("page").set(screen, MigrationScreen.Page.SELECT);
+        field("task").set(screen, HomePage.Task.INSTANCE);
+        screen.func_73866_w_();
+        List<ItemList.Row> rows = screen.list.rows;
+        String title = map.category.tag(), zoom = PreferenceNames.resolve("zoomLevel");
+        pick(screen, L10n.tr("gtnhclienttweaks.migration.group.modPrefs"), 0, true);
+        pick(screen, title, 1, true);
+        ItemList.Row value = rows.stream().filter(r -> r.name.equals(zoom)).findFirst().get();
+        if (value.depth != 3 || value.click != null || value.more != null || !value.description.equals("0 → 3")
+                || value.detailCard.entries.stream().noneMatch(e -> full.equals(e.value))
+                || rows.stream().anyMatch(r -> r.name.endsWith("minimap.config")) || !map.selected())
+            throw new AssertionError("Only changed files and read-only settings should expand");
+        pick(screen, zoom, 3, false);
+        pick(screen, "fullmap.config", 2, true);
+        if (!map.selected() || rows.stream().anyMatch(r -> r.name.equals(zoom)))
+            throw new AssertionError("Inspecting or folding a file changed its selection");
+        pick(screen, "fullmap.config", 2, true);
+        pick(screen, title, 1, false);
+        if (map.selected() || rows.stream().noneMatch(r -> r.name.equals(zoom)))
+            throw new AssertionError("Checkbox must leave the comparison open");
+        pick(screen, title, 1, false);
+        int offset = screen.list.offset;
+        press(screen, 3);
+        pick(screen, title, 0, true);
+        if (rows.stream().noneMatch(r -> r.depth == 2 && r.name.equals(zoom) && r.click == null))
+            throw new AssertionError("Review must expose the same changes");
+        press(screen, 0);
+        if (screen.list.offset != offset || !map.selected() || rows.stream().noneMatch(r -> r.name.equals(zoom)))
+            throw new AssertionError("Review changed selection, expansion or scroll position");
+
+        unchanged.changes.put("zoomLevel", "2 → 4");
+        screen.func_73866_w_();
+        pick(screen, "minimap.config", 2, true);
+        pick(screen, "fullmap.config", 2, true);
+        if (rows.stream().filter(r -> r.name.equals(zoom)).map(r -> r.inspectKey).distinct().count() != 2)
+            throw new AssertionError("Same setting in different files must inspect independently");
+        if (SettingRows.available(map, true)) throw new AssertionError("No target comparison on export");
+        changed.changes.clear();
+        unchanged.changes.clear();
+        if (SettingRows.available(map, false)) throw new AssertionError("No disclosure for unchanged settings");
+
+        MigrationItem rules = MigrationItem.customCfg("config/test.cfg", "test.cfg", "2");
+        rules.files.add(rules.sourceRelDir);
+        MigrationItem.FilePreview preview = new MigrationItem.FilePreview();
+        preview.changes.put("showGrid", "On → Off");
+        preview.changes.put("zoomLevel", "0 → 3");
+        rules.filePreviews.put(rules.sourceRelDir, preview);
+        rules.choose(true);
+        rules.toggleRule("showGrid");
+        field("items").set(screen, java.util.Collections.singletonList(rules));
+        screen.func_73866_w_();
+        pick(screen, L10n.tr("gtnhclienttweaks.migration.group.customCfg"), 0, true);
+        ItemList.Row partial = rows.stream().filter(r -> r.name.contains("test.cfg")).findFirst().get();
+        if (!partial.name.startsWith("[-] ") || !partial.detailCard.selection.equals(
+                L10n.tr("gtnhclienttweaks.migration.detail.partial"))
+                || partial.detailCard.entries.stream().anyMatch(e -> "showGrid".equals(e.rawKey))
+                || partial.detailCard.entries.stream().noneMatch(e -> "zoomLevel".equals(e.rawKey)))
+            throw new AssertionError("Partial rule preview must match the actual choice");
+        int index = rows.indexOf(partial);
+        screen.list.scroll(index);
+        screen.list.handleRowClick(screen.field_146289_q,
+            screen.list.rowLeft(partial) + 8 + screen.field_146289_q.func_78256_a("[-] "),
+            screen.list.rowY(index) + 5, 0);
+        if (rules.selectedRuleCount() != 1 || rows.stream().filter(r -> r.depth == 2).count() != 2)
+            throw new AssertionError("Clicking the first letter should expand without selecting more rules");
+        press(screen, 3);
+        if (rows.stream().noneMatch(r -> r.name.equals(zoom) && r.click == null)
+                || rows.stream().anyMatch(r -> r.name.equals(PreferenceNames.resolve("showGrid"))))
+            throw new AssertionError("Review must only include selected rules");
+        DetailRenderer.DetailCard export = new DetailRenderer.DetailCard("test.cfg", 0xffffff);
+        DetailContent.addCustomConfigChanges(export, rules, true);
+        FontRenderer font = new FontRenderer();
+        DetailRenderer.drawDetailPanel(font, export, 0, 0, 420, 240, "Details", "");
+        if (!font.drawn.contains(L10n.tr("gtnhclienttweaks.migration.diff.default"))
+                || !font.drawn.contains(L10n.tr("gtnhclienttweaks.migration.diff.export")))
+            throw new AssertionError("Export comparison must label defaults and export values");
+    }
+
     public static void checkCustomConfigs(List<MigrationItem> items) throws Exception {
         String previousLang = I18n.getLanguage();
         try {
             for (String lang : new String[]{"en_US", "zh_CN"}) {
                 I18n.setLanguage(lang);
                 for (int width : new int[]{320, 732, 1280}) {
+                    checkSettingRows(width);
                     MigrationScreen screen = new MigrationScreen(null);
                     screen.field_146294_l = width;
                     screen.field_146295_m = width == 320 ? 240 : width == 732 ? 386 : 720;

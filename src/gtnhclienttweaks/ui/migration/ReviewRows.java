@@ -24,7 +24,7 @@ final class ReviewRows {
         this.wrapW = Math.max(100, width - 36);
     }
 
-    void render(List<MigrationItem> items, MigrationPlan plan, boolean exporting) {
+    void render(List<MigrationItem> items, MigrationPlan plan, boolean exporting, SettingRows comparisons) {
         List<MigrationItem> selection = plan.selection();
         if (!exporting && (plan.changes > 0 || plan.skipped > 0)) {
             info(L10n.tr("gtnhclienttweaks.migration.plan.title"),
@@ -32,7 +32,9 @@ final class ReviewRows {
         }
         for (MigrationItem item : selection) if (item.category.preference()) {
             if (item.risk() != null) confirmed(item);
-            else pathRows(name(item), exporting ? item.detailSummary : policy(item, selection));
+            else if (SettingRows.available(item, exporting)) {
+                comparisons.add(item, 0, name(item), policy(item, selection), UiChrome.TEXT_PRIMARY, null);
+            } else pathRows(name(item), exporting ? item.detailSummary : policy(item, selection));
         }
         for (Category cat : Category.ONLINE) {
             List<MigrationItem> records = records(items, cat);
@@ -62,10 +64,9 @@ final class ReviewRows {
         }
         for (MigrationItem item : selectedCustomCfg) {
             if (item.risk() != null) confirmed(item);
-            else pathRows(name(item), SelectionTree.ruleSummary(item));
-            item.ruleChanges().forEach((key, values) -> {
-                if (item.includesRule(key)) pathRows(PreferenceNames.resolve(key), values);
-            });
+            else if (SettingRows.available(item, exporting)) {
+                comparisons.add(item, 0, name(item), SelectionTree.ruleSummary(item), UiChrome.TEXT_PRIMARY, null);
+            } else pathRows(name(item), SelectionTree.ruleSummary(item));
         }
         for (MigrationItem item : selection) if (item.category == Category.PACK_ORDER) {
             if (item.risk() != null) confirmed(item);

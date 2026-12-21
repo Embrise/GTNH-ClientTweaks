@@ -54,6 +54,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private List<Path> backups = Collections.emptyList();
     private Map<Path, BackupTransaction.BackupInfo> backupInfos = Collections.emptyMap();
     private final SelectionTree selectionTree = new SelectionTree();
+    private final Set<String> reviewDisclosures = new HashSet<>();
 
     private MigrationItem detail;
     PageLayout frame;
@@ -323,7 +324,8 @@ public final class MigrationScreen extends SingleClickScreen {
                 sourceClosed ? UiChrome.ACCENT_GREEN : UiChrome.ACCENT_GOLD,
                 () -> { sourceClosed = !sourceClosed; refresh(); }, "", null);
         }
-        new ReviewRows(list.rows, field_146289_q, frame.innerW).render(items, plan, exporting());
+        SettingRows comparisons = new SettingRows(list.rows, reviewDisclosures, this::refresh, list::reveal);
+        new ReviewRows(list.rows, field_146289_q, frame.innerW).render(items, plan, exporting(), comparisons);
         frame.next = L10n.tr(exporting()
             ? "gtnhclienttweaks.migration.btn.confirmExport"
             : "gtnhclienttweaks.migration.btn.confirmImport");
@@ -572,6 +574,7 @@ public final class MigrationScreen extends SingleClickScreen {
             MigrationPreview preview = MigrationPreview.read(scanTask.mode(), path, game, uuid, targetVersion, listener);
             return () -> {
                 selectionTree.reset();
+                reviewDisclosures.clear();
                 modRows.reset(preview.mods);
                 reviewed = preview;
                 items = preview.items;
