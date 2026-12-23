@@ -186,9 +186,10 @@ public final class ConfigStore {
         if (raw != null) {
             try {
                 double val = Double.parseDouble(raw.trim());
-                if (val == 2.5d) return "2.5";
                 if (val == 3.0d) return "3.0";
-                if (val == 3.5d) return "3.5";
+                // Even the minimum physical width must fit in a signed int.
+                if (val >= 2.5d && val * 320 <= Integer.MAX_VALUE && val % 1 == 0.5d)
+                    return (int)val + ".5";
             } catch (NumberFormatException ignored) {
             }
         }

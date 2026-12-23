@@ -11,8 +11,7 @@ public final class Scale {
     private static int read() {
         try {
             String value = ConfigStore.scale(ConfigStore.load());
-            if ("2.5".equals(value)) return 2;
-            if ("3.5".equals(value)) return 3;
+            if (value.endsWith(".5")) return Integer.parseInt(value.substring(0, value.length() - 2));
         } catch (IOException | IllegalArgumentException e) {
             System.err.println("[GTNH-ClientTweaks] " + e);
         }
@@ -21,18 +20,20 @@ public final class Scale {
 
     // Slider: Auto, 1, 2, 2.5, 3, 3.5, 4, ...
     public static int position(int base) {
-        if (base == 2 || base == 3) return 2 * base - 2 + (halfBase == base ? 1 : 0);
-        return base < 2 ? base : base + 2;
+        return base < 2 ? base : 2 * base - 2 + (halfBase == base ? 1 : 0);
     }
 
     private static int integerBase(int position) {
-        if (position <= 2) return position;
-        return position <= 5 ? (position + 2) / 2 : position - 2;
+        return position <= 2 ? position : position / 2 + 1;
+    }
+
+    private static boolean halfStep(int position) {
+        return position >= 3 && position % 2 == 1;
     }
 
     public static int select(int position) {
         int base = integerBase(position);
-        int next = position == 3 || position == 5 ? base : 0;
+        int next = halfStep(position) ? base : 0;
         if (next != halfBase) {
             try {
                 ConfigStore.saveScale(next == 0 ? "3.0" : next + ".5");
@@ -46,7 +47,7 @@ public final class Scale {
 
     public static String label(String original, int position) {
         if (position <= 2) return original;
-        return integerBase(position) + (position == 3 || position == 5 ? ".5x" : "x");
+        return integerBase(position) + (halfStep(position) ? ".5x" : "x");
     }
 
     private static boolean fits(int base, int width, int height) {
@@ -54,10 +55,9 @@ public final class Scale {
     }
 
     public static int maximum(int base, int width, int height) {
-        if (base >= 4) return base + 2;
-        if (fits(3, width, height)) return 5;
-        if (base >= 3) return 4;
-        return fits(2, width, height) ? 3 : base;
+        // Preserve Angelica's integer range even when the window is too small for 3x.
+        if (base < 2) return base;
+        return 2 * base - 2 + (fits(base, width, height) ? 1 : 0);
     }
 
     public static int quarters(double vanilla, int setting, int width, int height) {

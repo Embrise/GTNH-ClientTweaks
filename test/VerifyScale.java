@@ -1,4 +1,5 @@
 import gtnhclienttweaks.scale.*;
+import gtnhclienttweaks.config.ConfigStore;
 import org.objectweb.asm.*;
 import org.objectweb.asm.tree.*;
 import org.objectweb.asm.tree.analysis.*;
@@ -9,7 +10,7 @@ public class VerifyScale extends ClassLoader {
     static void check(boolean ok) { if (!ok) throw new AssertionError(); }
     public static void main(String[] args) throws Exception {
         if (args[0].equals("restart")) {
-            check(Scale.position(3)==5);
+            check(Scale.position(8)==15 && Scale.quarters(8,8,3840,2160)==34);
             System.out.println("Restart OK");
             return;
         }
@@ -47,8 +48,20 @@ public class VerifyScale extends ClassLoader {
         check(projections == 5);
         System.out.println("Executed " + projections + " projection paths");
         testProjection();
-        for(int i=0;i<=11;i++) check(Scale.position(Scale.select(i))==i);
-        check(Scale.maximum(6,2560,1440)==8 && Scale.maximum(3,1100,840)==4);
+        for(int i=0;i<=16;i++) check(Scale.position(Scale.select(i))==i);
+        for(int base=2;base<=12;base++) {
+            int w=320*base+160, h=240*base+120, pos=2*base-1;
+            check(Scale.select(pos)==base && Scale.label("",pos).equals(base+".5x"));
+            check(Scale.maximum(base,w,h)==pos && Scale.maximum(base,w-1,h)==pos-1);
+            check(Scale.maximum(base,w,h-1)==pos-1);
+            check(Scale.quarters(base,base,w-1,h)==4*base && Scale.quarters(base,base,w,h-1)==4*base);
+            check(Scale.quarters(base,base,w,h)==4*base+2 && Scale.quarters(base,0,w,h)==4*base);
+            check(ConfigStore.scale(ConfigStore.load()).equals(base+".5"));
+        }
+        for(String bad:new String[]{"1.5","4.0","4.25","NaN","Infinity","7000000.5"})
+            check(ConfigStore.normalizeScale(bad).equals("3.0"));
+        check(Scale.maximum(4,1920,1080)==7 && Scale.maximum(9,3840,2160)==16);
+        check(Scale.maximum(6,2560,1440)==10 && Scale.maximum(3,1100,840)==4);
         // Angelica keeps the 3x option even when the window only fits 1x or 2x.
         check(Scale.maximum(3,300,288)==4 && Scale.maximum(3,816,512)==4);
         check(Scale.maximum(3,800,600)==4 && Scale.maximum(3,1120,840)==5);
@@ -61,7 +74,7 @@ public class VerifyScale extends ClassLoader {
         check(Scale.inset(.5f,1f)>.5f && Scale.inset(.5f,-1f)<.5f);
         Scale.select(4);
         check(Scale.inset(.5f,1f)==.5f);
-        Scale.select(5);
+        Scale.select(15);
         System.out.println("Verified " + total + " class variants");
     }
 
@@ -109,12 +122,12 @@ public class VerifyScale extends ClassLoader {
                 byte[] bytes=out.toByteArray();
                 Class<?> type=defineClass(null,bytes,0,bytes.length);
                 net.minecraft.client.Minecraft mc=net.minecraft.client.Minecraft.func_71410_x();
-                for (int pos : new int[]{0,1,2,3,4,5,6,7}) {
+                for (int pos : new int[]{0,1,2,3,4,5,6,7,8,9,10}) {
                     mc.field_71474_y.field_74335_Z=Scale.select(pos);
                     Object res=sr.getConstructors()[0].newInstance(mc,2560,1440);
                     type.getMethod("run",sr).invoke(null,res);
-                    double factor=new double[]{6,1,2,2.5,3,3.5,4,5}[pos];
-                    double offset=pos==3 || pos==5 ? -0.125/factor : 0;
+                    double factor=new double[]{6,1,2,2.5,3,3.5,4,4.5,5,5.5,6}[pos];
+                    double offset=factor%1!=0 ? -0.125/factor : 0;
                     boolean loading=renderer.name.endsWith("LoadingScreenRenderer");
                     check(Arrays.equals(org.lwjgl.opengl.GL11.ortho,new double[]{
                             offset,2560/factor+offset,1440/factor+offset,offset,
@@ -139,15 +152,15 @@ public class VerifyScale extends ClassLoader {
         for(int[] size:new int[][]{{2560,1351},{2560,1440},{2560,1600},{1920,1080},{1120,840},{1919,1079}}) {
             mc.field_71443_c=size[0];
             mc.field_71440_d=size[1];
-            for(int q:new int[]{4,8,10,12,14,16,20,24}) {
+            for(int q:new int[]{4,8,10,12,14,16,18,20,22,24,34}) {
                 double scale=q/4.0;
                 int w=(int)Math.ceil(size[0]/scale), h=(int)Math.ceil(size[1]/scale);
-                check(GuiPixels.outputWidth(w,q)==(q==10 || q==14 ? size[0] : w*q/4));
-                check(GuiPixels.outputHeight(h,q)==(q==10 || q==14 ? size[1] : h*q/4));
+                check(GuiPixels.outputWidth(w,q)==(scale%1!=0 ? size[0] : w*q/4));
+                check(GuiPixels.outputHeight(h,q)==(scale%1!=0 ? size[1] : h*q/4));
                 for(int extent:size) {
                     double lo=GuiPixels.limit(0,q), hi=GuiPixels.limit(extent/scale,q);
                     check(hi-lo==extent/scale);
-                    if(q!=10 && q!=14) check(lo==0 && hi==extent/scale);
+                    if(scale%1==0) check(lo==0 && hi==extent/scale);
                     for(int x=0;x<extent/scale;x++) {
                         double screen=(x-lo)*extent/(hi-lo);
                         check(Math.abs(screen-Math.floor(screen)-.5)>.1);
@@ -178,14 +191,14 @@ public class VerifyScale extends ClassLoader {
         clip.invoke(null,11,21,101,81);
         check(Arrays.equals(org.lwjgl.opengl.GL11.rect,new int[]{39,1083,353,283}));
         net.minecraft.client.Minecraft mc=net.minecraft.client.Minecraft.func_71410_x();
-        for(int pos:new int[]{0,1,2,4,6,7}) {
+        for(int pos:new int[]{0,1,2,4,6,8,10}) {
             mc.field_71474_y.field_74335_Z=Scale.select(pos);
             int s=pos==0?6:mc.field_71474_y.field_74335_Z;
             clip.invoke(null,11,21,101,81);
             check(Arrays.equals(org.lwjgl.opengl.GL11.rect,new int[]{11*s,1440-102*s,101*s,81*s}));
         }
         mc.field_71440_d=1351;
-        for (int pos : new int[]{2,3,4,5,6}) {
+        for (int pos : new int[]{2,3,4,5,6,7,8,9}) {
             mc.field_71474_y.field_74335_Z=Scale.select(pos);
             double s=1 + pos / 2.0;
             int base=pos%2==0 && c.name.startsWith("com/gtnewhorizons/modularui/")
@@ -265,6 +278,9 @@ public class VerifyScale extends ClassLoader {
         mc.field_71474_y.field_74335_Z = Scale.select(3);
         clip.invoke(null,mc,11,21,101,81,2);
         check(Arrays.equals(org.lwjgl.opengl.GL11.rect,new int[]{28,1185,252,202}));
+        mc.field_71474_y.field_74335_Z = Scale.select(7);
+        clip.invoke(null,mc,11,21,101,81,4);
+        check(Arrays.equals(org.lwjgl.opengl.GL11.rect,new int[]{50,981,454,364}));
     }
 
     void testLeaderboard(ClassNode c) throws Exception {
@@ -311,7 +327,7 @@ public class VerifyScale extends ClassLoader {
     void formatter(byte[] bytes) throws Exception {
         Class<?> type = defineClass(null,bytes,0,bytes.length);
         Object formatter = type.getMethod("guiScale").invoke(null);
-        String[] labels = {"options.guiScale.auto","1x","2x","2.5x","3x","3.5x","4x","5x","6x"};
+        String[] labels = {"options.guiScale.auto","1x","2x","2.5x","3x","3.5x","4x","4.5x","5x","5.5x","6x"};
         for(int i=0;i<labels.length;i++)
             check(type.getMethod("format",int.class).invoke(formatter,i).equals(labels[i]));
     }
@@ -319,9 +335,9 @@ public class VerifyScale extends ClassLoader {
     void exercise(byte[] bytes) throws Exception {
         Class<?> sr = defineClass(null,bytes,0,bytes.length);
         net.minecraft.client.Minecraft mc = new net.minecraft.client.Minecraft();
-        for (int pos=0;pos<=8;pos++) {
+        for (int pos=0;pos<=10;pos++) {
             mc.field_71474_y.field_74335_Z = Scale.select(pos);
-            double scale = new double[]{6,1,2,2.5,3,3.5,4,5,6}[pos];
+            double scale = new double[]{6,1,2,2.5,3,3.5,4,4.5,5,5.5,6}[pos];
             Object res = sr.getConstructors()[0].newInstance(mc,2560,1440);
             check(sr.getMethod("func_78326_a").invoke(res).equals((int)Math.ceil(2560/scale)));
             check(sr.getMethod("func_78328_b").invoke(res).equals((int)Math.ceil(1440/scale)));

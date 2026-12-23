@@ -4,7 +4,7 @@ import net.minecraft.client.Minecraft;
 
 /** Conversion between GUI units and physical pixels. q is four times the actual scale. */
 public final class GuiPixels {
-    private static boolean halfStep(int q) { return q == 10 || q == 14; }
+    private static boolean halfStep(int q) { return q % 4 == 2; }
     private static final double BIAS = 0.125;
 
     private GuiPixels() {}
@@ -33,7 +33,7 @@ public final class GuiPixels {
 
     // Some renderers cache the vanilla integer or recompute it from GameSettings.
     public static int current(int scale) {
-        if (scale != 2 && scale != 3) return scale * 4;
+        if (scale < 2) return scale * 4;
         Minecraft mc = Minecraft.func_71410_x();
         return Scale.quarters(scale, mc.field_71474_y.field_74335_Z, mc.field_71443_c, mc.field_71440_d);
     }

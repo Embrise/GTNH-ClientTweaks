@@ -220,9 +220,8 @@ public final class VerifyClientUi {
         settings.func_73863_a(scaleBtn.field_146128_h + 10, scaleBtn.field_146129_i + 10, 0);
         checkEntry(settings, 10);
         String tipScale = L10n.tr("gtnhclienttweaks.settings.tip.scale");
-        String tipScaleShown = UiChrome.ellipsis(settings.field_146289_q, tipScale, Math.min(302, settings.field_146294_l - 16));
-        if (settings.field_146289_q.drawn.stream().noneMatch(t -> t.startsWith(tipScale.substring(0, Math.min(8, tipScale.length()))))) {
-            throw new AssertionError("Settings fixed bottom bar missing hovered hint: " + tipScaleShown);
+        if (!settings.field_146289_q.drawn.contains(tipScale)) {
+            throw new AssertionError("Missing or truncated scale hint at width " + width + ": " + tipScale);
         }
         checkUpdates(width, height);
     }
