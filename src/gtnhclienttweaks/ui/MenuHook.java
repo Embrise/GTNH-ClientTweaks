@@ -56,23 +56,28 @@ public final class MenuHook {
     }
 
     static GuiButton addShortcuts(List<GuiButton> buttons, int w, int h, boolean atTitle) {
-        int left = w / 2 - 155, right = w / 2 + 5, y = h / 6 + 42;
+        // Keep the vanilla centre gap and four pixels of clearance on both sides.
+        int width = Math.min(150, w / 2 - 5 - 4) & ~1; // GuiButton draws two equal halves.
+        if (width <= 0) return null;
+        int left = w / 2 - 5 - width, right = w / 2 + 5, y = h / 6 + 42;
         // Prefer a complete row before falling back to separate free slots.
-        if (!free(buttons, left, y, 310) && free(buttons, left, y - 24, 310)) y -= 24;
+        int row = 2 * width + 10;
+        if (!free(buttons, left, y, row) && free(buttons, left, y - 24, row)) y -= 24;
+        int edge = Math.min(8, left);
         int[][] slots = {
             {left, y}, {right, y}, {left, h / 6 + 18}, {right, h / 6 + 18},
-            {8, h - 28}, {w - 158, h - 28}, {8, 8}, {w - 158, 8}
+            {edge, h - 28}, {w - edge - width, h - 28}, {edge, 8}, {w - edge - width, 8}
         };
         GuiButton settings = null;
         for (int[] slot : slots) {
             int x = slot[0], top = slot[1];
-            if (x < 4 || x + 150 > w - 4 || top < 4 || top + 20 > h - 4 || !free(buttons, x, top, 150)) continue;
+            if (x < 4 || x + width > w - 4 || top < 4 || top + 20 > h - 4 || !free(buttons, x, top, width)) continue;
             if (settings == null) {
-                settings = new GuiButton(SETTINGS_BUTTON_ID, x, top, 150, 20,
+                settings = new GuiButton(SETTINGS_BUTTON_ID, x, top, width, 20,
                     L10n.tr("gtnhclienttweaks.menu.settings"));
                 buttons.add(settings);
             } else {
-                GuiButton migration = new GuiButton(MIGRATION_BUTTON_ID, x, top, 150, 20,
+                GuiButton migration = new GuiButton(MIGRATION_BUTTON_ID, x, top, width, 20,
                     L10n.tr(atTitle ? "gtnhclienttweaks.menu.migration" : "gtnhclienttweaks.menu.migrationDisabled"));
                 migration.field_146124_l = atTitle;
                 buttons.add(migration);

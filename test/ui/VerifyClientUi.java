@@ -228,12 +228,26 @@ public final class VerifyClientUi {
     }
 
     public static void checkShortcuts(int width, int height) {
+        checkShortcutRow(width, height, 150, false);
+        checkShortcutRow(300, 288, 140, false);
+        checkShortcutRow(317, 240, 148, false);
+        checkShortcutRow(318, 240, 150, false);
+        checkShortcutRow(300, 288, 140, true);
+    }
+
+    private static void checkShortcutRow(int width, int height, int size, boolean occupied) {
         for (boolean title : new boolean[]{true, false}) {
             List<GuiButton> buttons = new java.util.ArrayList<>();
-            MenuHook.addShortcuts(buttons, width, height, title);
-            GuiButton left = buttons.get(0), right = buttons.get(1);
-            if (left.field_146128_h != width / 2 - 155 || right.field_146128_h != width / 2 + 5
-                    || left.field_146129_i != height / 6 + 42
+            int y = height / 6 + 42;
+            buttons.add(new GuiButton(1, 0, y - 48, width, 20, "FOV"));
+            buttons.add(new GuiButton(2, 0, y + 30, width, 20, "Sound"));
+            if (occupied) buttons.add(new GuiButton(3, 10, y, 60, 20, "Mod"));
+            int start = buttons.size();
+            GuiButton left = MenuHook.addShortcuts(buttons, width, height, title);
+            GuiButton right = buttons.get(start + 1);
+            if (left != buttons.get(start) || left.field_146120_f != size || right.field_146120_f != size
+                    || left.field_146128_h != width / 2 - size - 5 || right.field_146128_h != width / 2 + 5
+                    || left.field_146129_i != y - (occupied ? 24 : 0)
                     || left.field_146129_i != right.field_146129_i || right.field_146124_l != title
                     || left.field_146127_k != MenuHook.SETTINGS_BUTTON_ID
                     || right.field_146127_k != MenuHook.MIGRATION_BUTTON_ID)

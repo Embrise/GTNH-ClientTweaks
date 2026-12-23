@@ -49,8 +49,9 @@ public class VerifyScale extends ClassLoader {
         testProjection();
         for(int i=0;i<=11;i++) check(Scale.position(Scale.select(i))==i);
         check(Scale.maximum(6,2560,1440)==8 && Scale.maximum(3,1100,840)==4);
-        check(Scale.maximum(2,799,600)==2 && Scale.maximum(2,800,599)==2);
-        check(Scale.maximum(2,800,600)==3 && Scale.maximum(3,1120,840)==5);
+        // Angelica keeps the 3x option even when the window only fits 1x or 2x.
+        check(Scale.maximum(3,300,288)==4 && Scale.maximum(3,816,512)==4);
+        check(Scale.maximum(3,800,600)==4 && Scale.maximum(3,1120,840)==5);
         check(Scale.select(3)==2 && Scale.quarters(2,2,800,600)==10);
         check(Scale.quarters(2,2,799,600)==8 && Scale.quarters(2,2,800,599)==8);
         check(Scale.quarters(2,0,800,600)==8 && Scale.quarters(3,3,1120,840)==12);
@@ -258,9 +259,12 @@ public class VerifyScale extends ClassLoader {
         Class<?> nav = defineClass(null, bytes, 0, bytes.length);
         net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.func_71410_x();
         mc.field_71474_y.field_74335_Z = Scale.select(5);
-        nav.getMethod("setScissor",mc.getClass(),int.class,int.class,int.class,int.class,int.class)
-                .invoke(null,mc,11,21,101,81,3);
+        java.lang.reflect.Method clip = nav.getMethod("setScissor",mc.getClass(),int.class,int.class,int.class,int.class,int.class);
+        clip.invoke(null,mc,11,21,101,81,3);
         check(Arrays.equals(org.lwjgl.opengl.GL11.rect,new int[]{39,1083,353,283}));
+        mc.field_71474_y.field_74335_Z = Scale.select(3);
+        clip.invoke(null,mc,11,21,101,81,2);
+        check(Arrays.equals(org.lwjgl.opengl.GL11.rect,new int[]{28,1185,252,202}));
     }
 
     void testLeaderboard(ClassNode c) throws Exception {
