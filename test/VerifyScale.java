@@ -9,7 +9,7 @@ public class VerifyScale extends ClassLoader {
     static void check(boolean ok) { if (!ok) throw new AssertionError(); }
     public static void main(String[] args) throws Exception {
         if (args[0].equals("restart")) {
-            check(Scale.position(3)==4);
+            check(Scale.position(3)==5);
             System.out.println("Restart OK");
             return;
         }
@@ -48,14 +48,19 @@ public class VerifyScale extends ClassLoader {
         System.out.println("Executed " + projections + " projection paths");
         testProjection();
         for(int i=0;i<=11;i++) check(Scale.position(Scale.select(i))==i);
-        check(Scale.maximum(6,2560,1440)==7 && Scale.maximum(3,1100,840)==3);
-        check(Scale.label("Auto",0).equals("Auto") && Scale.label("4x",4).equals("3.5x"));
-        net.minecraft.client.Minecraft.func_71410_x().field_71474_y.field_74335_Z=Scale.select(4);
+        check(Scale.maximum(6,2560,1440)==8 && Scale.maximum(3,1100,840)==4);
+        check(Scale.maximum(2,799,600)==2 && Scale.maximum(2,800,599)==2);
+        check(Scale.maximum(2,800,600)==3 && Scale.maximum(3,1120,840)==5);
+        check(Scale.select(3)==2 && Scale.quarters(2,2,800,600)==10);
+        check(Scale.quarters(2,2,799,600)==8 && Scale.quarters(2,2,800,599)==8);
+        check(Scale.quarters(2,0,800,600)==8 && Scale.quarters(3,3,1120,840)==12);
+        check(Scale.label("Auto",0).equals("Auto") && Scale.label("5x",5).equals("3.5x"));
+        net.minecraft.client.Minecraft.func_71410_x().field_71474_y.field_74335_Z=Scale.select(5);
         check(GuiPixels.pixels(100,14)==350);
         check(Scale.inset(.5f,1f)>.5f && Scale.inset(.5f,-1f)<.5f);
-        Scale.select(3);
-        check(Scale.inset(.5f,1f)==.5f);
         Scale.select(4);
+        check(Scale.inset(.5f,1f)==.5f);
+        Scale.select(5);
         System.out.println("Verified " + total + " class variants");
     }
 
@@ -103,12 +108,12 @@ public class VerifyScale extends ClassLoader {
                 byte[] bytes=out.toByteArray();
                 Class<?> type=defineClass(null,bytes,0,bytes.length);
                 net.minecraft.client.Minecraft mc=net.minecraft.client.Minecraft.func_71410_x();
-                for (int pos : new int[]{0,1,2,3,4,5,6}) {
+                for (int pos : new int[]{0,1,2,3,4,5,6,7}) {
                     mc.field_71474_y.field_74335_Z=Scale.select(pos);
                     Object res=sr.getConstructors()[0].newInstance(mc,2560,1440);
                     type.getMethod("run",sr).invoke(null,res);
-                    double factor=new double[]{6,1,2,3,3.5,4,5}[pos];
-                    double offset=pos==4 ? -0.125/factor : 0;
+                    double factor=new double[]{6,1,2,2.5,3,3.5,4,5}[pos];
+                    double offset=pos==3 || pos==5 ? -0.125/factor : 0;
                     boolean loading=renderer.name.endsWith("LoadingScreenRenderer");
                     check(Arrays.equals(org.lwjgl.opengl.GL11.ortho,new double[]{
                             offset,2560/factor+offset,1440/factor+offset,offset,
@@ -133,15 +138,15 @@ public class VerifyScale extends ClassLoader {
         for(int[] size:new int[][]{{2560,1351},{2560,1440},{2560,1600},{1920,1080},{1120,840},{1919,1079}}) {
             mc.field_71443_c=size[0];
             mc.field_71440_d=size[1];
-            for(int q:new int[]{4,8,12,14,16,20,24}) {
+            for(int q:new int[]{4,8,10,12,14,16,20,24}) {
                 double scale=q/4.0;
                 int w=(int)Math.ceil(size[0]/scale), h=(int)Math.ceil(size[1]/scale);
-                check(GuiPixels.outputWidth(w,q)==(q==14 ? size[0] : w*q/4));
-                check(GuiPixels.outputHeight(h,q)==(q==14 ? size[1] : h*q/4));
+                check(GuiPixels.outputWidth(w,q)==(q==10 || q==14 ? size[0] : w*q/4));
+                check(GuiPixels.outputHeight(h,q)==(q==10 || q==14 ? size[1] : h*q/4));
                 for(int extent:size) {
                     double lo=GuiPixels.limit(0,q), hi=GuiPixels.limit(extent/scale,q);
                     check(hi-lo==extent/scale);
-                    if(q!=14) check(lo==0 && hi==extent/scale);
+                    if(q!=10 && q!=14) check(lo==0 && hi==extent/scale);
                     for(int x=0;x<extent/scale;x++) {
                         double screen=(x-lo)*extent/(hi-lo);
                         check(Math.abs(screen-Math.floor(screen)-.5)>.1);
@@ -165,24 +170,24 @@ public class VerifyScale extends ClassLoader {
         cw.visitEnd();
         byte[] bytes = cw.toByteArray();
         Class<?> type = defineClass(null,bytes,0,bytes.length);
-        net.minecraft.client.Minecraft.func_71410_x().field_71474_y.field_74335_Z = Scale.select(4);
+        net.minecraft.client.Minecraft.func_71410_x().field_71474_y.field_74335_Z = Scale.select(5);
         type.getMethod("applyScissor",int.class,int.class,int.class,int.class).invoke(null,10,20,100,80);
         check(Arrays.equals(org.lwjgl.opengl.GL11.rect, new int[]{35,1090,350,280}));
         java.lang.reflect.Method clip=type.getMethod("applyScissor",int.class,int.class,int.class,int.class);
         clip.invoke(null,11,21,101,81);
         check(Arrays.equals(org.lwjgl.opengl.GL11.rect,new int[]{39,1083,353,283}));
-        for(int pos:new int[]{0,1,2,3,5,6}) {
-            net.minecraft.client.Minecraft.func_71410_x().field_71474_y.field_74335_Z=Scale.select(pos);
-            int s=pos==0?6:pos>4?pos-1:pos;
+        net.minecraft.client.Minecraft mc=net.minecraft.client.Minecraft.func_71410_x();
+        for(int pos:new int[]{0,1,2,4,6,7}) {
+            mc.field_71474_y.field_74335_Z=Scale.select(pos);
+            int s=pos==0?6:mc.field_71474_y.field_74335_Z;
             clip.invoke(null,11,21,101,81);
             check(Arrays.equals(org.lwjgl.opengl.GL11.rect,new int[]{11*s,1440-102*s,101*s,81*s}));
         }
-        net.minecraft.client.Minecraft mc=net.minecraft.client.Minecraft.func_71410_x();
         mc.field_71440_d=1351;
-        for (int pos : new int[]{3,4,5}) {
+        for (int pos : new int[]{2,3,4,5,6}) {
             mc.field_71474_y.field_74335_Z=Scale.select(pos);
-            double s=pos==4 ? 3.5 : pos==3 ? 3 : 4;
-            int base=pos!=4 && c.name.startsWith("com/gtnewhorizons/modularui/")
+            double s=1 + pos / 2.0;
+            int base=pos%2==0 && c.name.startsWith("com/gtnewhorizons/modularui/")
                     ? (int)(Math.ceil(1351/s)*s) : 1351;
             clip.invoke(null,11,21,101,81);
             int[] a=org.lwjgl.opengl.GL11.rect;
@@ -234,9 +239,9 @@ public class VerifyScale extends ClassLoader {
     void testScaleCache(byte[] bytes) throws Exception {
         Class<?> display = defineClass(null, bytes, 0, bytes.length);
         net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.func_71410_x();
-        for (int pos : new int[]{3,4,3}) {
+        for (int pos : new int[]{4,5,4}) {
             mc.field_71474_y.field_74335_Z = Scale.select(pos);
-            check(display.getMethod("scaledWidth").invoke(null).equals(pos == 4 ? 732 : 854));
+            check(display.getMethod("scaledWidth").invoke(null).equals(pos == 5 ? 732 : 854));
             check(display.getMethod("scaleFactor").invoke(null).equals(3));
         }
     }
@@ -252,7 +257,7 @@ public class VerifyScale extends ClassLoader {
         byte[] bytes = out.toByteArray();
         Class<?> nav = defineClass(null, bytes, 0, bytes.length);
         net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.func_71410_x();
-        mc.field_71474_y.field_74335_Z = Scale.select(4);
+        mc.field_71474_y.field_74335_Z = Scale.select(5);
         nav.getMethod("setScissor",mc.getClass(),int.class,int.class,int.class,int.class,int.class)
                 .invoke(null,mc,11,21,101,81,3);
         check(Arrays.equals(org.lwjgl.opengl.GL11.rect,new int[]{39,1083,353,283}));
@@ -275,11 +280,11 @@ public class VerifyScale extends ClassLoader {
         net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.func_71410_x();
         for (int height : new int[]{1351,1440,839}) {
             mc.field_71440_d = height;
-            for (int pos : new int[]{3,4,5,4,3}) {
+            for (int pos : new int[]{4,5,6,5,4}) {
                 mc.field_71474_y.field_74335_Z = Scale.select(pos);
                 Object res = sr.getConstructors()[0].newInstance(mc,2560,height);
                 int base = (Integer)sr.getMethod("func_78325_e").invoke(res);
-                boolean half = pos == 4 && height >= 840;
+                boolean half = pos == 5 && height >= 840;
                 Object list = ctor.newInstance(287,123,124,140);
                 clip.invoke(list, res);
                 int bottom = half ? height - 921 : (int)((height/(double)base - 263)*base);
@@ -302,7 +307,7 @@ public class VerifyScale extends ClassLoader {
     void formatter(byte[] bytes) throws Exception {
         Class<?> type = defineClass(null,bytes,0,bytes.length);
         Object formatter = type.getMethod("guiScale").invoke(null);
-        String[] labels = {"options.guiScale.auto","1x","2x","3x","3.5x","4x","5x","6x"};
+        String[] labels = {"options.guiScale.auto","1x","2x","2.5x","3x","3.5x","4x","5x","6x"};
         for(int i=0;i<labels.length;i++)
             check(type.getMethod("format",int.class).invoke(formatter,i).equals(labels[i]));
     }
@@ -310,16 +315,16 @@ public class VerifyScale extends ClassLoader {
     void exercise(byte[] bytes) throws Exception {
         Class<?> sr = defineClass(null,bytes,0,bytes.length);
         net.minecraft.client.Minecraft mc = new net.minecraft.client.Minecraft();
-        for (int pos=0;pos<=7;pos++) {
+        for (int pos=0;pos<=8;pos++) {
             mc.field_71474_y.field_74335_Z = Scale.select(pos);
-            double scale = new double[]{6,1,2,3,3.5,4,5,6}[pos];
+            double scale = new double[]{6,1,2,2.5,3,3.5,4,5,6}[pos];
             Object res = sr.getConstructors()[0].newInstance(mc,2560,1440);
             check(sr.getMethod("func_78326_a").invoke(res).equals((int)Math.ceil(2560/scale)));
             check(sr.getMethod("func_78328_b").invoke(res).equals((int)Math.ceil(1440/scale)));
             check(sr.getMethod("func_78327_c").invoke(res).equals(2560/scale));
             check(sr.getMethod("func_78324_d").invoke(res).equals(1440/scale));
         }
-        check(Scale.select(4)==3 && Scale.quarters(3,0,1200,900)==12);
+        check(Scale.select(5)==3 && Scale.quarters(3,0,1200,900)==12);
         check(Scale.quarters(3,3,1024,768)==12);
     }
 }

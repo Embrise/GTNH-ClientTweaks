@@ -52,7 +52,7 @@ final class ModClipPatch {
         String method = METHODS.get(name);
         for (MethodNode m : c.methods) {
             if (!m.name.equals(method)) continue;
-            // The raw option is 3 for both 3x and 3.5x. Invalidate cached logical dimensions on a switch.
+            // Each half step shares its raw option with the preceding integer. Invalidate cached logical dimensions on a switch.
             if (name.equals(DISPLAY)) {
                 int keys = 0;
                 for (AbstractInsnNode n : m.instructions.toArray()) {
