@@ -6,7 +6,6 @@ import argparse
 import hashlib, json, os, re, subprocess, tempfile, zipfile, io
 
 root = Path(__file__).resolve().parent
-subprocess.run([sys.executable, str(root / "tools/privacy_check.py"), "worktree"], check=True)
 version = json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["version"]
 
 def parse_version(value):
@@ -19,9 +18,15 @@ def parse_version(value):
 
 track, mod_version, channel, order = parse_version(version)
 parser = argparse.ArgumentParser()
+parser.add_argument("--check-sources", action="store_true", help="Validate version, sources and pack data without building")
 parser.add_argument("--stable-manifest", type=Path, help="Published v1.json to preserve when staging a Beta or RC")
 parser.add_argument("--notes", type=Path, help="UTF-8 Beta/RC release notes (Markdown or plain text)")
 args = parser.parse_args()
+if args.check_sources:
+    if args.stable_manifest or args.notes:
+        parser.error("--check-sources cannot be combined with release options")
+else:
+    subprocess.run([sys.executable, str(root / "tools/privacy_check.py"), "worktree"], check=True)
 baseline = None
 if channel in ("beta", "rc"):
     if args.stable_manifest:
@@ -43,6 +48,9 @@ elif args.stable_manifest or args.notes:
 
 checks.check_sources(root, mod_version, channel)
 packs.validate(json.loads(packs.OUTPUT.read_text(encoding="utf8")))
+if args.check_sources:
+    print(f"Source checks passed for {version}")
+    sys.exit(0)
 subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "test", "-p", "test_*.py"],
                cwd=root, check=True)
 release_body = None

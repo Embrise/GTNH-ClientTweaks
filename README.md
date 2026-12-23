@@ -202,6 +202,6 @@ python build.py
 首次克隆后，检查已有 Git 钩子与仓库中的脚本。没有自定义钩子时运行 `git config --local core.hooksPath .githooks` 启用提交前检查。已有钩子请将 `python tools/privacy_check.py index` 合入原流程，失败时终止提交。
 
 - 提交钩子读取 Git 暂存区，构建前自动检查工作区。可运行 `python -m unittest discover -s test -p "test_*.py"` 验证规则。
-- GitHub Actions 在推送及 PR 时运行 `python tools/privacy_check.py history`，扫描当前提交可达的全部历史文件。推送后的告警无法撤回已公开的数据。
+- 推送和 PR 会触发 [CI](.github/workflows/ci.yml)，分别检查隐私、源码和 Python 工具。Privacy 使用 `python tools/privacy_check.py history` 扫描当前提交可达的全部历史文件。推送后的告警无法撤回已公开的数据。
 - 测试请使用虚构编号、example.com 和文档专用地址。检查涵盖常见凭据、私有文件、IPv4、UUID、个人路径、邮箱及部分服务器网址。公开链接误报时请审查并精确调整规则。
 - 提交前仍须人工检查截图、二进制文件、提交说明和暂存区差异。禁止用真实凭据测试。

@@ -394,7 +394,17 @@ python release.py
 | `GTNH_SRG_DIR` | RetroFuturaGradle 缓存目录，包含 `srg_merged_minecraft.jar` 与 `recompiled_minecraft-1.7.10.jar` |
 | `GTNH_PACK` | 目标 GTNH Java 17–26 客户端 ZIP 文件，或包含 `mods/` 的实例目录 |
 
-根目录保留构建、安装和发布三个命令入口。内部检查、预览生成、基准提取和发行说明解析集中在 [tools/](tools/)。使用 `python -m unittest discover -s test -p "test_*.py"` 可单独运行工具测试。普通构建包含这些测试，GitHub Actions 另检查提交历史。
+根目录保留构建、安装和发布三个命令入口。内部检查、预览生成、基准提取和发行说明解析集中在 [tools/](tools/)。
+
+推送和 PR 会触发 [CI](.github/workflows/ci.yml) 的三项独立检查。无需配置本地游戏依赖即可在仓库根目录复现。
+
+| 检查 | 本地命令 | 范围 |
+|---|---|---|
+| Privacy | `python tools/privacy_check.py history` | 扫描当前提交可达的历史文件，需完整克隆 |
+| Source checks | `python build.py --check-sources` | 校验版本格式、中英文语言键与占位符、Java 硬编码中文、迁移复查标记和整合包基准数据 |
+| Python tests | `python -m unittest discover -s test -p "test_*.py" -v` | 运行 Python 工具测试 |
+
+CI 未编译 Java 或运行游戏兼容性测试。源码改动提交前仍须运行完整的 `python build.py`，其中包含工作区隐私检查、上述源码检查和 Python 测试。
 
 运行本地构建、预览与发布模拟检查需要 Node.js 和 Git。此命令不会发布版本。
 
