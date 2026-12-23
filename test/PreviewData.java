@@ -12,7 +12,7 @@ final class PreviewData {
              PrintWriter metrics = new PrintWriter("metrics.csv")) {
             Method original=gui.getMethod("selectChestLayout");
             for(int[] size:new int[][]{{1920,1080},{2560,1350},{2560,1351},{2560,1440},{2560,1500},{2560,1600},{3440,1440},{3840,2160}})
-            for(int scale:new int[]{2,4,6,7,8,10,12,14,16})
+            for(int scale:new int[]{2,4,5,6,7,8,10,12,14,16})
             for(int header:new int[]{0,10}){
                 int W=(size[0]*2+scale-1)/scale,H=(size[1]*2+scale-1)/scale;
                 if(size[0]*2<320*scale || size[1]*2<240*scale)continue;

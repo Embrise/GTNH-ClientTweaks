@@ -22,7 +22,7 @@
 #physical{background:#19212a;border-left:3px solid #86dbc7;padding:8px 12px;color:#cbd8e1;font-size:14px;font-variant-numeric:tabular-nums}#physical strong{color:#fff}#physical b{white-space:nowrap}
 a{color:#9be5d5}h2{font-size:18px}h1 small{font-size:14px}button:focus-visible{outline:2px solid #86dbc7}</style>
 <header><h1>GTNH-ClientTweaks <small>@VERSION@</small></h1><a href="https://github.com/Embrise/GTNH-ClientTweaks">GitHub ↗</a></header>
-<p>GTNH 2.9.0 客户端界面调整 · 支持 3.5× 缩放、任务书纹理修正和合成站储物布局切换。</p>
+<p>GTNH 2.9.0 客户端界面调整 · 支持 2.5× 和 3.5× 缩放、任务书纹理修正和合成站储物布局切换。</p>
 <h2>合成站布局预览</h2>
 <section><label>窗口<select id="size"></select></label><label>缩放<select id="scale"></select></label><small id="dim"></small></section>
 <section><label>可用容量<input id="count" type="number" min="1" max="1024" value="72">格</label><input type="range" id="range" min="1" max="1024" value="72" aria-label="容量滑块"></section><section><div id="quick"></div></section>
@@ -102,7 +102,7 @@ function draw(keep=false,mini=false){
  }
  const k=mini?Math.min(1,900/w):ratio;canvas.width=mini?w*k:width;canvas.height=mini?h*k:height;const g=canvas.getContext('2d');g.scale(k,k);
  function box(a,b,d,e,f){g.fillStyle=f;
-  if(!mini && ratio===3.5){
+  if(!mini && !Number.isInteger(ratio)){
    const X=Math.round(a*k),Y=Math.round(b*k);
    g.fillRect(X/k,Y/k,(Math.round((a+d)*k)-X)/k,(Math.round((b+e)*k)-Y)/k)
   }else g.fillRect(a,b,d,e)}

@@ -186,6 +186,7 @@ public final class ConfigStore {
         if (raw != null) {
             try {
                 double val = Double.parseDouble(raw.trim());
+                if (val == 2.5d) return "2.5";
                 if (val == 3.0d) return "3.0";
                 if (val == 3.5d) return "3.5";
             } catch (NumberFormatException ignored) {

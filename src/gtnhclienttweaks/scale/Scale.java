@@ -5,66 +5,74 @@ import java.io.IOException;
 import java.nio.file.*;
 
 public final class Scale {
-    private static final int MIN_WIDTH = 1120, MIN_HEIGHT = 840;
-    private static volatile int extra = read();
+    // Zero means integer scaling. Otherwise store the integer below the selected half step.
+    private static volatile int halfBase = read();
 
     private static int read() {
         try {
             String value = ConfigStore.scale(ConfigStore.load());
-            for (int i = 0; i <= 1; i++)
-                if (Double.toString(3 + i / 2.0).equals(value)) return i;
+            if ("2.5".equals(value)) return 2;
+            if ("3.5".equals(value)) return 3;
         } catch (IOException | IllegalArgumentException e) {
             System.err.println("[GTNH-ClientTweaks] " + e);
         }
         return 0;
     }
 
-    // Slider position 4 is the only extra stop. Vanilla only sees integers.
+    // Slider: Auto, 1, 2, 2.5, 3, 3.5, 4, ...
     public static int position(int base) {
-        return base < 3 ? base : base == 3 ? 3 + extra : base + 1;
+        if (base == 2 || base == 3) return 2 * base - 2 + (halfBase == base ? 1 : 0);
+        return base < 2 ? base : base + 2;
+    }
+
+    private static int integerBase(int position) {
+        if (position <= 2) return position;
+        return position <= 5 ? (position + 2) / 2 : position - 2;
     }
 
     public static int select(int position) {
-        int next = position == 4 ? 1 : 0;
-        if (next != extra) {
+        int base = integerBase(position);
+        int next = position == 3 || position == 5 ? base : 0;
+        if (next != halfBase) {
             try {
-                ConfigStore.saveScale(Double.toString(3 + next / 2.0));
-                extra = next;
+                ConfigStore.saveScale(next == 0 ? "3.0" : next + ".5");
+                halfBase = next;
             } catch (IOException | IllegalArgumentException e) {
                 System.err.println("[GTNH-ClientTweaks] Cannot save scale: " + e);
             }
         }
-        return position < 4 ? position : position - 1;
+        return base;
     }
 
     public static String label(String original, int position) {
-        if (position <= 3) return original;
-        if (position == 4) return "3.5x";
-        return (position - 1) + "x";
+        if (position <= 2) return original;
+        return integerBase(position) + (position == 3 || position == 5 ? ".5x" : "x");
     }
 
-    private static boolean fits(int width, int height) {
-        return width >= MIN_WIDTH && height >= MIN_HEIGHT;
+    private static boolean fits(int base, int width, int height) {
+        return width >= 320 * base + 160 && height >= 240 * base + 120;
     }
 
     public static int maximum(int base, int width, int height) {
-        if (base >= 4) return base + 1;
-        return fits(width, height) ? 4 : 3;
+        if (base >= 4) return base + 2;
+        if (fits(3, width, height)) return 5;
+        if (base >= 3) return 4;
+        return fits(2, width, height) ? 3 : base;
     }
 
-    // Store the actual divisor per ScaledResolution in quarter units.
     public static int quarters(double vanilla, int setting, int width, int height) {
         int q = (int)vanilla * 4;
-        if (vanilla != 3 || setting != 3) return q;
-        return extra == 1 && fits(width, height) ? GuiPixels.HALF_STEP : q;
+        int base = halfBase;
+        return base != 0 && vanilla == base && setting == base && fits(base, width, height) ? q + 2 : q;
     }
 
     // Keep edge samples inside each atlas tile when a texel boundary falls on a pixel centre.
     public static float inset(float uv, float direction) {
-        if (extra == 0) return uv;
+        int base = halfBase;
+        if (base == 0) return uv;
         net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.func_71410_x();
-        if (mc == null || mc.field_71474_y == null || quarters(3, mc.field_71474_y.field_74335_Z,
-                mc.field_71443_c, mc.field_71440_d) != GuiPixels.HALF_STEP) return uv;
+        if (mc == null || mc.field_71474_y == null || quarters(base, mc.field_71474_y.field_74335_Z,
+                mc.field_71443_c, mc.field_71440_d) != base * 4 + 2) return uv;
         return uv + direction * (0.04f/256f);
     }
 }
