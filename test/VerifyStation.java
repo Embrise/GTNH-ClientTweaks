@@ -1,6 +1,7 @@
 import gtnhclienttweaks.config.StorageLayout;
 import gtnhclienttweaks.station.*;
 import java.awt.Rectangle;
+import net.minecraft.client.gui.Gui;
 import java.lang.reflect.*;
 import org.objectweb.asm.*;
 import org.objectweb.asm.tree.*;
@@ -229,12 +230,26 @@ public class VerifyStation extends ClassLoader {
             check(panel.get(g)==null);
             gui.getField("MIN_BOOKMARK_COLUMNS").set(null,4);
             gui.getField("header").set(g,0);
-            for(int total:new int[]{54,61,100,150,200,223,224,225,259,260,261,300,332,333,512,400}){
-                boolean triple=total==400;
+            for(boolean adaptive:new boolean[]{false,true})
+            for(int total:adaptive ? new int[]{140,200,243,400} : new int[]{54,61,100,150,200,223,224,225,259,260,261,300,332,333,512,400}){
+                boolean triple=!adaptive && total==400;
                 int center=triple?427:366, height=triple?500:386;
+                if (adaptive && total==140) {center=274; height=309;}
+                if (adaptive && total==400) {center=384; height=432;}
                 gui.getField("field_146295_m").set(g,height);
                 gui.getField("craftingLeft").set(g,center-88);
                 Panel p=Panel.plan(2*center,height,total,0);
+                if (adaptive) {
+                    gui.getField("field_146294_l").set(g,2*center+(total==140?1:0));
+                    gui.getField("chestSlotCount").set(g,total);
+                    select.invoke(g);
+                    p=(Panel)panel.get(g);
+                    check(p!=null && p.scroll==(total==400));
+                    if(total==140) check(p.topColumns==15 && p.capacity==80 && p.rightStart==0);
+                    if(total==243) check(p.topColumns==25 && p.topCount==75 && p.capacity==159 && p.rightStart==3);
+                    if(total==400) check(p.topColumns==18 && p.capacity==210 && p.rightRows==20 && p.columns==7);
+                    if(total==200 || total==400) check((center-p.centerOffset()-9)/18==7);
+                }
                 if(total==54) {check(p==null);continue;}
                 int left=center-p.centerOffset();
                 if(total==150) check(!p.scroll && p.capacity+p.rows*p.columns==150);
@@ -245,13 +260,41 @@ public class VerifyStation extends ClassLoader {
                 check(gui.getField("chestLeft").getInt(g)==left);
                 GuiSliderWidget slider=(GuiSliderWidget)gui.getField("slider").get(g);
                 check(((GuiBorderWidget)gui.getField("border").get(g)).width==p.width+(p.scroll?slider.width:0));
+                GuiBorderWidget frame=(GuiBorderWidget)gui.getField("border").get(g);
+                int sideTop=14+p.step, bottom=sideTop+(!adaptive && p.rows==9?166:p.rows*18);
+                int half=adaptive && p.middle==11 ? 92 : 88;
+                int a=center-half, b=center+half;
+                int thickness=adaptive ? 7 : 11;
+                Gui.atlas=new int[bottom][left+frame.width];
+                p.border(frame,0);
+                for(int i=0;i<7;i++) {
+                    check((Gui.atlas[i][center]-1)/64==i);
+                    check((Gui.atlas[bottom-7+i][left+10]-1)/64==57+i);
+                    check((Gui.atlas[sideTop][a-7+i]-1)%64==57+i);
+                    check((Gui.atlas[sideTop][b+i]-1)%64==i);
+                }
+                for(int j=sideTop;j<bottom;j++){
+                    for(int i=0;i<thickness;i++)check(Gui.atlas[j][a-1-i]>0 && Gui.atlas[j][b+i]>0);
+                    check(Gui.atlas[j][a]==0 && Gui.atlas[j][b-1]==0);
+                }
+                // Only symmetric mode adds four logical pixels on both
+                // sides. Sample away from the elbow and bottom border so the
+                // horizontal frame cannot hide a duplicated divider fill.
+                int gapRow=sideTop+10;
+                if (gapRow<bottom-7)
+                    check(Gui.atlas[gapRow][a-thickness-1]==0 && Gui.atlas[gapRow][b+thickness]==0);
+                Gui.atlas=null;
+                for(int edge:new int[]{a-1,b}) {
+                    check((boolean)hit.invoke(g,new Rectangle(edge,bottom-1,1,1)));
+                    check(!(boolean)hit.invoke(g,new Rectangle(edge,bottom,1,1)));
+                }
                 if(total==200)check(p.columns==6 && p.topCount==92 && p.capacity==146 && p.rightRows==9 && !p.scroll);
                 if(total==223 || total==224)check(!p.scroll && p.topCount==92 && p.capacity==158 && p.rightRows==11);
                 if(triple) check(p.columns==8 && p.topCount==162 && p.capacity==282 && !p.scroll);
                 if(total==260) check(p.leftColumns==6 && p.rows==14 && left==152);
                 if(total==300) check(p.topCount==108 && p.rows==12 && p.columns==8);
-                if(!triple) check(p.scroll==(total>332));
-                if(p.scroll) check(p.topCount==76 && p.capacity==188 && p.rightRows==18 && p.columns==7);
+                if(!adaptive && !triple) check(p.scroll==(total>332));
+                if(!adaptive && p.scroll) check(p.topCount==76 && p.capacity==188 && p.rightRows==18 && p.columns==7);
                 int pages=Math.max(0,(total-p.capacity+p.columns-1)/p.columns-p.rightRows);
                 if(p.scroll) {
                     check(slider.xPos==left+p.width-7 && slider.yPos==7 && slider.height==18*p.rightRows);
@@ -278,8 +321,8 @@ public class VerifyStation extends ClassLoader {
                         boolean right=i>=p.capacity;
                         int index=top?i:right?i-p.capacity-page*p.columns:i-p.topCount;
                         int cols=top?p.topColumns:right?p.columns:p.leftColumns;
-                        int x=left+8+index%cols*18+(right?p.wing+198+(p.scroll?6:0):0);
-                        int y=8+index/cols*18+(top||(right && p.scroll)?0:p.step);
+                        int x=left+8+index%cols*18+(right?p.wing+(p.middle==10?190:198)+(p.scroll&&!adaptive?6:0):0);
+                        int y=8+index/cols*18+(top||(right && (p.scroll || p.middle==10))?0:p.step);
                         check(drawn.remove(new java.awt.Point(x-1,y-1)));
                         check(slot.field_75223_e==x && slot.field_75221_f==y);
                         check((boolean)hit.invoke(g,new Rectangle(x,y,16,16)));

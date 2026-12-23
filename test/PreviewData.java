@@ -37,6 +37,9 @@ final class PreviewData {
                         Field f=layout.getDeclaredField(key);f.setAccessible(true);row.append(",").append(f.getInt(o));
                     }
                     if(u!=null)row.append(","+u.leftColumns+","+u.topRows+","+u.rows+","+(u.scroll?1:0));
+                    Panel adaptive=(Panel)panel.get(g);
+                    if (adaptive!=null) row.append(","+adaptive.leftColumns+","+adaptive.topRows+","
+                            +adaptive.rows+","+(adaptive.scroll?1:0)+","+adaptive.middle);
                     out.println(row);
                 }
             }

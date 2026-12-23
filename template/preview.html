@@ -77,16 +77,20 @@ function draw(keep=false,mini=false){
  const names={'木箱':'箱子','陷阱箱':'箱子','双箱':'大型箱子','双陷阱箱':'大型箱子','铜箱':'Copper Chest','铁箱':'Iron Chest','钢箱':'Steel Chest','银箱':'Silver Chest','金箱':'Gold Chest','钻石箱':'Diamond Chest','水晶箱':'Crystal Chest','黑曜石箱':'Obsidian Chest','饕餮箱':'Hungry Chest'};
  const title=choice&&!choice.key.endsWith(' 格')?(names[choice.key]??choice.key):'';
  const H=title?10:0,[w,h]=size.value.split('x').map(a=>Math.ceil(2*a/scale.value)),cx=Math.floor(w/2),x=cx-88,y=Math.floor((h-166)/2);
- let [auto,lower,pw,off,craft,c,tc,t,v,fixed,cap,ph,sep,u,ut,ur,scroll]=pool[data[size.value][scale.value][H].find(a=>a[0]>=n)[1]];
+ let [auto,lower,pw,off,craft,c,tc,t,v,fixed,cap,ph,sep,u,ut,ur,scroll,...adaptive]=pool[data[size.value][scale.value][H].find(a=>a[0]>=n)[1]];
  const gold=auto===2 && mode===0;
  if(gold)[lower,pw,off,craft,c,tc,t,v,fixed,cap,ph,sep]=[104,248,0,50+H,5,13,2,11,26,81,248+H,0];
  const metal=auto===3 && mode===0;
  if(metal)[lower,pw,off,craft,c,tc,t,v,fixed,cap,ph,sep]=[86,266,0,50+H,4,14,2,11,28,72,248+H,0];
  if(!mini){active=choice?.key||'';for(const p of picks)p.b.setAttribute('aria-pressed',p===choice)}
  const kind=n===72?(mini?'钢箱 / 银箱':active):n===81?'金箱':n+' 格';
- const mirror=mode===2,use=mode===0?auto===1:mode===1&&u,margin=cx-106-18*u,l=use?margin:mirror?Math.min(x,x+176+lower-pw):x-lower,r=use?margin+w%2:mirror?w-x-176-lower:w-Math.max(x+176,l+pw);
+ const custom=mode===0 && auto===1;
+ let middle=11;
+ if(custom)[u,ut,ur,scroll,middle]=adaptive;
+ const split=scroll || middle===10;
+ const mirror=mode===2,use=mode===0?auto===1:mode===1&&u,margin=cx-(middle===10?102:106)-18*u,l=use?margin:mirror?Math.min(x,x+176+lower-pw):x-lower,r=use?margin+w%2:mirror?w-x-176-lower:w-Math.max(x+176,l+pw);
  const L=Math.max(0,Math.floor((l-9)/18)),R=Math.max(0,Math.floor(r/18)),old=Math.max(0,Math.floor((x-lower-9)/18)),target=Math.max(5,Math.floor((x-9)/36));
- const cols=use?u-scroll:c,anchor=use?(11+2*u-scroll*u)*ut+u*ur:fixed,rows=use?ur+scroll*ut:v;
+ const cols=use?u-scroll:c,anchor=use?(middle+2*u-(split?u:0))*ut+u*ur:fixed,rows=use?ur+(split?ut:0):v;
  const max=Math.max(0,Math.ceil((n-anchor)/cols)-rows);
  if(!keep)page.value=0;page.max=max;$('pageBox').hidden=!max;$('pos').textContent=(+page.value+1)+' / '+(max+1);
  buttons.forEach((b,i)=>b.setAttribute('aria-pressed',i===mode));
@@ -112,9 +116,12 @@ function draw(keep=false,mini=false){
  function bar(a,b){if(max){box(a,b,11,rows*18,'#454952');box(a,b+(rows*18-18)*page.value/max,11,18,'#9be5d5')}}
  let topY,titleX=l+7;
  if(use){
-  let b=y-18*ut,top=11+2*u-scroll*u,rx=x+187+6*scroll,ry=y-scroll*18*ut;
-  topY=b-H-7;box(l,topY,w-l-r,18*ut+H+14,bg);box(l,y-7,14+18*u,ur*18+14,bg);box(x+180,y-7,14+18*u,ur*18+14,bg);
-  grid(l+7,b,top,top*ut);grid(l+7,y,u,u*ur);grid(rx,ry,cols,bottom);bar(rx+cols*18,ry)
+  let b=y-18*ut,top=middle+2*u-(split?u:0),rx=x+(middle===10?183:187)+6*(custom?0:scroll),ry=split?b:y;
+  topY=b-H-7;box(l,topY,w-l-r,18*ut+H+14,bg);const sideHeight=ur*18+14+(!custom&&ur===9?4:0);
+  const wing=custom?14+18*u:x-l;
+  box(l,y-7,wing,sideHeight,bg);box(w-r-wing,y-7,wing,sideHeight,bg);
+  if(middle===10)box(rx-6,b,2,18*ut,'#454952');
+  grid(l+7,b,top,top*ut);grid(l+7,y,u,u*ur);grid(rx,ry,cols,bottom);bar(rx+cols*18+(custom?6:0),ry)
  }else{
   topY=y-craft+off;let b=topY+7+H;
   const side=mirror?x+176:l,top=mirror?side+lower-pw:l;

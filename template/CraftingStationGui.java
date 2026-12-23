@@ -88,7 +88,7 @@ public class CraftingStationGui {
         int height=14+header+(p.rows+p.topRows)*18;
         int offset=14+header+p.step;
         int visible=p.capacity+p.rightRows*p.columns;
-        return new ChestLayout(true,p.scroll,p.columns,p.leftColumns+p.columns+Panel.GAP/18,p.capacity,p.topRows,0,
+        return new ChestLayout(true,p.scroll,p.columns,p.leftColumns+p.columns+p.middle,p.capacity,p.topRows,0,
             p.rightRows,p.totalRows,width,p.centerOffset()-88,height,Math.max(height,offset+166),0,offset,
             visible,Math.max(0,visible-chestSlotCount),0.0,true,null);
     }
