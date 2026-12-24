@@ -103,8 +103,7 @@ final class ImportSession {
     private void preferences(MigrationItem item, Set<MigrationItem.Category> chosen,
                              Set<String> availablePacks) throws IOException {
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.importItem", item.category.tag()));
-        for (String path : item.files) {
-            if (!item.includesFile(path)) continue;
+        for (String path : item.selectedFiles()) {
             if (!processed.add(path)) continue;
             Path file = targetRoot.resolve(path);
             byte[] before = snapshot.target(targetRoot, path);

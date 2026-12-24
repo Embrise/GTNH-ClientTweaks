@@ -53,6 +53,9 @@ public class VerifyMigration {
         VerifyPersonalPreview.run();
         VerifyMigrationSelection.run();
         VerifyScanCoverage.run();
+        VerifySelectedPaths.run();
+        VerifyExportClassification.run();
+        VerifySettingDiff.run();
         VerifyPackOrderCalculation.run();
         testIncompletePacks();
         testExtraFileOwnership();

@@ -173,8 +173,8 @@ public final class CustomConfigs {
                 return L10n.tr("gtnhclienttweaks.migration.personal.previewError", path);
             }
             Map<String, String> modified = sourceModified(path, source, src.modpackVersion());
-            MigrationItem.FilePreview preview = new MigrationItem.FilePreview();
             if (exporting) {
+                MigrationItem.FilePreview preview = new MigrationItem.FilePreview();
                 for (Map.Entry<String, String> e : modified.entrySet()) {
                     String key = e.getKey();
                     String def = PackCatalog.defaultValue(path, src.modpackVersion(), key);
@@ -196,25 +196,14 @@ public final class CustomConfigs {
                 coverage.fileError(item.category, path, Status.PARSE);
                 return L10n.tr("gtnhclienttweaks.migration.personal.previewError", path);
             }
-            boolean hasTargetVer = PackCatalog.hasVersion(targetVersion);
-            for (Map.Entry<String, String> e : modified.entrySet()) {
-                String key = e.getKey();
-                String val = e.getValue();
-                String before = current.get(key);
-                String after = planned.get(key);
-                if (before != null && PackCatalog.sameValue(key, before, val)) {
-                    preview.same++;
-                } else if (after != null && PackCatalog.sameValue(key, after, val)) {
-                    preview.changes.put(key, PersonalSettings.change(before, val));
-                    if (hasTargetVer && PackCatalog.defaultChanged(path, src.modpackVersion(), targetVersion, key)) {
-                        String srcDef = PackCatalog.defaultValue(path, src.modpackVersion(), key);
-                        String dstDef = PackCatalog.defaultValue(path, targetVersion, key);
-                        preview.notes.put(key, L10n.tr("gtnhclienttweaks.migration.customCfg.defaultChanged",
-                            PersonalSettings.displayValue(srcDef), PersonalSettings.displayValue(dstDef)));
-                    }
-                } else {
-                    preview.skipped++;
-                }
+            MigrationItem.FilePreview preview = PersonalSettings.classifyChanges(modified, current, planned,
+                PackCatalog::sameValue);
+            if (PackCatalog.hasVersion(targetVersion)) for (String key : preview.changes.keySet()) {
+                if (!PackCatalog.defaultChanged(path, src.modpackVersion(), targetVersion, key)) continue;
+                String srcDef = PackCatalog.defaultValue(path, src.modpackVersion(), key);
+                String dstDef = PackCatalog.defaultValue(path, targetVersion, key);
+                preview.notes.put(key, L10n.tr("gtnhclienttweaks.migration.customCfg.defaultChanged",
+                    PersonalSettings.displayValue(srcDef), PersonalSettings.displayValue(dstDef)));
             }
             item.filePreviews.put(path, preview);
             return preview.skipped == 0

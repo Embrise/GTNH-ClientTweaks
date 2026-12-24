@@ -72,7 +72,33 @@ public final class VerifyScanCoverage {
         check(coverage.fileErrors(cat).get(matched) == Status.PARSE && !coverage.matching(cat).containsKey(matched),
             "A later concrete failure supersedes matching for that very file");
         coverage.fileError(cat, changed, Status.PARSE);
-        check(coverage.status(cat) != Status.AVAILABLE, "A failed former preview is not a successful sibling");
+        check(coverage.status(cat) != Status.AVAILABLE && !coverage.selectable(good),
+            "A failed former preview cannot remain selectable");
+        coverage.summarize(Collections.singletonList(good), false);
+        good.choose(true);
+        check(good.filePreviews.isEmpty() && good.selectedFiles().isEmpty(),
+            "A contradicted custom rule is removed from both preview and actual payload");
+
+        ScanCoverage mixedCoverage = new ScanCoverage();
+        MigrationItem mixed = preview(Category.GAME, shared, 0, 0, true);
+        String sibling = "config/lwjgl3ify.cfg";
+        MigrationItem.FilePreview usable = new MigrationItem.FilePreview();
+        usable.changes.put("setting", new MigrationItem.SettingChange("1", "2"));
+        usable.skipped = 1;
+        mixed.files.add(sibling);
+        mixed.filePreviews.put(sibling, usable);
+        mixedCoverage.fileError(Category.GAME, shared, Status.PARSE);
+        mixedCoverage.summarize(Collections.singletonList(mixed), false);
+        mixed.choose(true);
+        check(mixedCoverage.status(Category.GAME) == Status.AVAILABLE && mixedCoverage.selectable(mixed)
+            && mixed.files.equals(Collections.singletonList(sibling))
+            && mixed.filePreviews.keySet().equals(Collections.singleton(sibling))
+            && mixed.filePreviews.get(sibling).skipped == 1 && mixedCoverage.fileErrors(Category.GAME).get(shared) == Status.PARSE,
+            "A whole-file parse failure removes only that path; a sibling with changes and skipped keys remains selectable");
+        MigrationPlan selectedOnly = new MigrationPlan(Collections.singletonList(mixed), false);
+        check(selectedOnly.selection().get(0).selectedFiles().equals(Collections.singletonList(sibling))
+            && !selectedOnly.selection().get(0).includesFile(shared),
+            "An actual plan and file iterator cannot revive the rejected settings path");
 
         ScanCoverage empty = new ScanCoverage();
         empty.record(cat, Status.BASELINE);
@@ -132,8 +158,10 @@ public final class VerifyScanCoverage {
                 && result.coverage.matching(cat).get(food) == Status.SAME
                 && result.coverage.status(cat) == Status.AVAILABLE,
                 "Real target/source parse errors and matching rules retain their distinct meanings");
+            long machinesBytes = Files.size(source.resolve(machines));
             check(result.items.stream().filter(i -> i.category == cat).count() == 1
-                && result.items.stream().anyMatch(i -> i.category == cat && i.sourceRelDir.equals(machines)),
+                && result.items.stream().anyMatch(i -> i.category == cat && i.sourceRelDir.equals(machines)
+                    && i.files.equals(Collections.singletonList(machines)) && i.bytes == machinesBytes),
                 "Only valid, changed gameplay rules are selectable");
             MigrationPlan.apply(result.items, MigrationPlan.Preset.ALL);
             result.importInto(target, "", "", new MigrationPlan(result.items, false), message -> {});

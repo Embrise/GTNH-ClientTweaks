@@ -124,6 +124,11 @@ final class SourceScanner {
             if (item.category == Category.CUSTOM_CFG) {
                 item.importSummary = CustomConfigs.preview(src, item, targetGameDir, targetVersion, exporting, snapshot, coverage);
             }
+        }
+        // Finalize observation conflicts before measuring files or assessing execution risks.
+        coverage.summarize(items, exporting);
+        for (MigrationItem item : items) {
+            MigrationProgress.checkCancelled();
             for (String path : item.files) {
                 MigrationProgress.checkCancelled();
                 long size = src.size(path);
@@ -137,7 +142,6 @@ final class SourceScanner {
         MigrationProgress.checkCancelled();
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanConflicts"));
         ConflictPolicy.prepare(src, items, targetGameDir, currentPlayerUuid);
-        coverage.summarize(items, exporting);
         MigrationProgress.checkCancelled();
         items.sort(SourceScanner::compare);
         return items;

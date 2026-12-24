@@ -54,11 +54,26 @@ public final class ScanCoverage {
 
     public Map<String, Status> matching(Category category) { return observed(category, false); }
 
+    private static boolean settings(Category category) {
+        return category.personal() || category == Category.CUSTOM_CFG;
+    }
+
+    private boolean failedPath(Category category, String path) {
+        return failure(observations.getOrDefault(category, Collections.emptyMap()).get(path));
+    }
+
     public boolean selectable(MigrationItem item) {
         if (item.empty) return false;
-        if (item.category == Category.CUSTOM_CFG) return !item.ruleChanges().isEmpty();
-        // Category diagnostics do not invalidate successfully previewed sibling files.
-        return !item.category.personal() || item.filePreviews.values().stream().anyMatch(p -> !p.changes.isEmpty());
+        if (!settings(item.category)) return true;
+        // A failed file is never a selectable preview, even if it still has a stale change record.
+        // Diagnostics from another file or category don't invalidate valid siblings.
+        for (String path : item.files) {
+            if (failedPath(item.category, path)) continue;
+            if (item.category == Category.CUSTOM_CFG && !item.sourceRelDir.equals(path)) continue;
+            MigrationItem.FilePreview preview = item.filePreviews.get(path);
+            if (preview != null && !preview.changes.isEmpty()) return true;
+        }
+        return false;
     }
 
     public void record(Category category, Status status) {
@@ -77,10 +92,14 @@ public final class ScanCoverage {
         for (MigrationItem item : items) {
             if (item.empty) continue;
             Category category = item.category;
-            if (!category.personal() && category != Category.CUSTOM_CFG) {
+            if (!settings(category)) {
                 record(category, Status.AVAILABLE);
                 continue;
             }
+            // Reconcile previous whole-file errors before any payload or file metrics are finalized.
+            // Per-key skips in a successful preview do not record a whole-file failure.
+            item.files.removeIf(path -> failedPath(category, path));
+            item.filePreviews.keySet().removeIf(path -> failedPath(category, path));
             for (String path : item.files) {
                 MigrationItem.FilePreview preview = item.filePreviews.get(path);
                 if (preview == null) fileError(category, path, Status.SKIPPED);

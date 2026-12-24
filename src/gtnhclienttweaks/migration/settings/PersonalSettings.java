@@ -134,9 +134,9 @@ public final class PersonalSettings {
                     continue;
                 }
                 Map<String,String> from = sourceValues(path, source, chosen, src.modpackVersion());
-                MigrationItem.FilePreview preview = new MigrationItem.FilePreview();
                 if (exporting) {
                     // There is no target on export. Show the actual whitelisted payload.
+                    MigrationItem.FilePreview preview = new MigrationItem.FilePreview();
                     from.forEach((key, value) -> preview.changes.put(key, change(null, value)));
                     item.filePreviews.put(path, preview);
                     continue;
@@ -157,13 +157,8 @@ public final class PersonalSettings {
                 // Run the same native-file transformation as import, entirely in memory.
                 byte[] merged = apply(path, target, chosen, new LinkedHashMap<>(from), new ArrayList<>());
                 Map<String,String> planned = merged == null ? Collections.emptyMap() : read(path, merged, chosen);
-                for (Map.Entry<String,String> e : from.entrySet()) {
-                    String key = e.getKey(), before = current.get(key);
-                    if (e.getValue().equals(before)) preview.same++;
-                    else if (e.getValue().equals(planned.get(key))) {
-                        preview.changes.put(key, change(before, e.getValue()));
-                    } else preview.skipped++;
-                }
+                MigrationItem.FilePreview preview = classifyChanges(from, current, planned,
+                    (key, actual, requested) -> requested.equals(actual));
                 item.filePreviews.put(path, preview);
                 changed += preview.changes.size();
                 same += preview.same;
@@ -183,6 +178,26 @@ public final class PersonalSettings {
     private static boolean compatible(String path, String before, String after) {
         return !MAP_FILES.contains(path) || (before.startsWith("\"") == after.startsWith("\"")
             && before.matches("true|false") == after.matches("true|false"));
+    }
+
+    @FunctionalInterface
+    interface ValueEquality {
+        boolean same(String key, String actual, String requested);
+    }
+
+    /** Classify the intended values against the real in-memory native merge, not a second merge policy. */
+    static MigrationItem.FilePreview classifyChanges(Map<String,String> from, Map<String,String> current,
+            Map<String,String> planned, ValueEquality equality) {
+        MigrationItem.FilePreview preview = new MigrationItem.FilePreview();
+        for (Map.Entry<String,String> entry : from.entrySet()) {
+            String key = entry.getKey(), value = entry.getValue();
+            String before = current.get(key), after = planned.get(key);
+            if (before != null && equality.same(key, before, value)) preview.same++;
+            else if (after != null && equality.same(key, after, value))
+                preview.changes.put(key, change(before, value));
+            else preview.skipped++;
+        }
+        return preview;
     }
 
     static MigrationItem.SettingChange change(String before, String value) {

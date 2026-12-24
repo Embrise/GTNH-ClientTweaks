@@ -6,6 +6,7 @@ import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationSelection;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
+import gtnhclienttweaks.migration.model.MigrationItem.Category.SummaryGroup;
 import gtnhclienttweaks.migration.source.SourceInfo;
 import gtnhclienttweaks.migration.transfer.BackupTransaction;
 import gtnhclienttweaks.ui.UiChrome;
@@ -186,16 +187,12 @@ final class DetailContent {
     }
 
     static String buildExportSummary(List<MigrationItem> items) {
-        int personal = 0, multiplayer = 0, worlds = 0, extras = 0, customCfg = 0;
-        for (MigrationItem it : items) {
-            if (!it.selected()) continue;
-            if (it.category == Category.WORLD) worlds++;
-            else if (it.category.preference()) personal++;
-            else if (it.category.online()) multiplayer++;
-            else if (it.category == Category.CUSTOM_CFG) customCfg++;
-            else extras++;
-        }
-        return formatCategoryCounts(personal, multiplayer, worlds, extras, customCfg, 0);
+        Map<SummaryGroup, Integer> counts = new EnumMap<>(SummaryGroup.class);
+        for (MigrationItem it : items)
+            if (it.selected()) counts.merge(it.category.summaryGroup(), 1, Integer::sum);
+        return formatCategoryCounts(counts.getOrDefault(SummaryGroup.PERSONAL, 0),
+            counts.getOrDefault(SummaryGroup.MULTIPLAYER, 0), counts.getOrDefault(SummaryGroup.WORLD, 0),
+            counts.getOrDefault(SummaryGroup.EXTRAS, 0), counts.getOrDefault(SummaryGroup.CUSTOM_CFG, 0), 0);
     }
 
     static String formatCategoryCounts(int personal, int multiplayer, int worlds, int extras, int customCfg, int fileCount) {

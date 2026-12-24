@@ -2,6 +2,7 @@ package gtnhclienttweaks.migration.model;
 
 import gtnhclienttweaks.L10n;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -49,6 +50,17 @@ public final class MigrationItem {
 
         public boolean extra() {
             return this == PLANS || this == PACKS || this == SHADERS || this == SHOTS;
+        }
+
+        /** Presentation buckets shared by the archive summary and the export result. */
+        public enum SummaryGroup { PERSONAL, MULTIPLAYER, WORLD, EXTRAS, CUSTOM_CFG }
+
+        public SummaryGroup summaryGroup() {
+            if (this == WORLD) return SummaryGroup.WORLD;
+            if (preference()) return SummaryGroup.PERSONAL;
+            if (online()) return SummaryGroup.MULTIPLAYER;
+            if (this == CUSTOM_CFG) return SummaryGroup.CUSTOM_CFG;
+            return SummaryGroup.EXTRAS;
         }
 
         private final String tagKey;
@@ -125,9 +137,18 @@ public final class MigrationItem {
         return selection.includes(path, key);
     }
 
-    /** File-level scope shared by verification, archive metadata and native writes. */
+    /** Membership query for an arbitrary path (e.g. settings shared by more than one category). */
     public boolean includesFile(String path) {
         return selected() && files.contains(path) && (!partial() || selectedCount(path) > 0);
+    }
+
+    /** Enumerate this item's selected paths once, without rechecking list membership on each path. */
+    public List<String> selectedFiles() {
+        if (!selected()) return Collections.emptyList();
+        if (!partial()) return Collections.unmodifiableList(files);
+        List<String> result = new ArrayList<>();
+        for (String path : files) if (selectedCount(path) > 0) result.add(path);
+        return Collections.unmodifiableList(result);
     }
 
     public void toggleFile(String path) {

@@ -40,8 +40,7 @@ public final class MigrationPreview {
             if ((verify && !item.selected()) || item.category == MigrationItem.Category.WORLD) continue;
             boolean settings = item.category.personal() || item.category == MigrationItem.Category.CUSTOM_CFG
                 || item.category == MigrationItem.Category.PACK_ORDER || item.category == MigrationItem.Category.SERVERS_DAT;
-            for (String path : item.files) {
-                if (verify && !item.includesFile(path)) continue;
+            for (String path : verify ? item.selectedFiles() : item.files) {
                 if (!seen.add(path)) continue;
                 MigrationProgress.checkCancelled();
                 if (settings) {

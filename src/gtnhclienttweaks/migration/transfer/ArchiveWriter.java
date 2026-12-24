@@ -80,10 +80,9 @@ final class ArchiveWriter {
                 itemsProcessed++;
                 Map<String, Object> m = new LinkedHashMap<>();
                 m.put("category", item.category.name());
-                String key = item.sourceKey;
-                if (item.category.personal() && item.partial()) {
-                    key = item.files.stream().filter(item::includesFile).findFirst().get();
-                }
+                boolean settings = item.category.personal() || item.category == MigrationItem.Category.PACK_ORDER;
+                List<String> paths = settings ? item.selectedFiles() : item.files;
+                String key = item.category.personal() && item.partial() ? paths.get(0) : item.sourceKey;
                 m.put("key", key);
                 m.put("summary", item.category == MigrationItem.Category.CUSTOM_CFG
                     ? L10n.tr("gtnhclienttweaks.migration.customCfg.summary", item.selectedRuleCount())
@@ -94,12 +93,9 @@ final class ArchiveWriter {
                 if (item.world() != null) {
                     WorldSave.verify(src, item.world());
                     relFiles.addAll(item.world().payload());
-                } else if (item.category.personal() || item.category == MigrationItem.Category.PACK_ORDER) {
-                    for (String path : item.files) {
-                        if (!item.includesFile(path)) continue;
-                        relFiles.add(path);
-                        personal.add(path);
-                    }
+                } else if (settings) {
+                    relFiles.addAll(paths);
+                    personal.addAll(paths);
                 } else {
                     relFiles.addAll(item.files);
                     if (item.category == MigrationItem.Category.CUSTOM_CFG) customCfg.put(item.sourceRelDir, item);
