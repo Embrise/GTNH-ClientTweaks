@@ -268,26 +268,26 @@ public final class VerifyMigrationScreen {
                 List<ItemList.Row> r = screen.list.rows;
                 String[] expected = {
                     L10n.tr("gtnhclienttweaks.migration.group.personal"),
-                    L10n.tr("gtnhclienttweaks.migration.group.multiplayer"),
-                    L10n.tr("gtnhclienttweaks.migration.group.singleplayer"),
+                    L10n.tr("gtnhclienttweaks.migration.group.modPrefs"),
                     L10n.tr("gtnhclienttweaks.migration.group.customCfg"),
+                    L10n.tr("gtnhclienttweaks.migration.group.singleplayer"),
+                    L10n.tr("gtnhclienttweaks.migration.group.multiplayer"),
                     L10n.tr("gtnhclienttweaks.migration.group.extras"),
-                    L10n.tr("gtnhclienttweaks.mods.unavailable"),
-                    L10n.tr("gtnhclienttweaks.migration.group.modPrefs")
+                    L10n.tr("gtnhclienttweaks.mods.unavailable")
                 };
                 if (r.size() != expected.length) throw new AssertionError("No separate manual group");
-                int last = r.size() - 1;
+                int last = 1;
                 int y = screen.list.rowY(last);
                 if (!r.get(last).inactive || screen.list.rowY(last + 1) - y != 17
                         || y - screen.list.rowY(last - 1) != 28)
-                    throw new AssertionError("Inactive rows should use one line after warnings");
+                    throw new AssertionError("Inactive root keeps its fixed position and compact height");
                 int x = screen.list.left + 8;
                 screen.func_73864_a(x, y, 0);
                 if (screen.list.inspectedRow != r.get(last) || screen.list.handleRowClick(x, y + 15, 0))
                     throw new AssertionError("Hit testing must stop at the bottom of the compact row");
                 screen.func_73864_a(x, y - 3, 0);
                 if (screen.list.inspectedRow != r.get(last - 1))
-                    throw new AssertionError("Last pixel before the gap belongs to the preceding notice");
+                    throw new AssertionError("Last pixel before the gap belongs to the preceding row");
                 int prev = -1;
                 for (String needle : expected) {
                     int found = -1;
@@ -2651,8 +2651,9 @@ public final class VerifyMigrationScreen {
         ItemList list = screen.list;
         String group = L10n.tr("gtnhclienttweaks.migration.group.modPrefs");
         pick(screen, group, 0, true);
-        if (!list.rows.get(0).name.equals(group) || !list.rows.get(1).name.equals(nei.category.tag())
-                || !list.rows.get(2).inactive || list.rows.get(2).depth != 1)
+        int groupIndex = list.rows.indexOf(row(screen, "branch:modPrefs"));
+        if (groupIndex < 0 || !list.rows.get(groupIndex + 1).name.equals(nei.category.tag())
+                || !list.rows.get(groupIndex + 2).inactive || list.rows.get(groupIndex + 2).depth != 1)
             throw new AssertionError("Inactive siblings must follow the editable file inside its group");
         if (list.rows.stream().filter(VerifyMigrationScreen::editable).count() != 1 || list.rows.stream()
                 .noneMatch(r -> r.children == null && r.name.equals(nei.category.tag()) && hasFilePath(r, path)
@@ -3103,6 +3104,7 @@ public final class VerifyMigrationScreen {
         VerifyTreeState.run();
         VerifySettingPresentation.run();
         VerifyFileSettingView.run();
+        VerifyMigrationDetailAdjustments.run();
         String previousLang = I18n.getLanguage();
         try {
             for (String lang : new String[]{"en_US", "zh_CN"}) {

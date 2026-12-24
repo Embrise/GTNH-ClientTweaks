@@ -10,6 +10,7 @@ import java.util.Deque;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.BiPredicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -68,6 +69,11 @@ final class ForgeConfig {
 
     static Result parse(byte[] data, BiPredicate<String, String> accept,
                         Map<String, String> found, Map<String, String> replacements) {
+        return parse(data, accept, found, replacements, null);
+    }
+
+    static Result parse(byte[] data, BiPredicate<String, String> accept,
+                        Map<String, String> found, Map<String, String> replacements, Set<String> observed) {
         if (data == null || data.length == 0) return null;
         Map<String,String> parsed = found == null ? null : new LinkedHashMap<>();
         String rawText;
@@ -117,8 +123,9 @@ final class ForgeConfig {
             if (!m.matches()) continue;
             String rawKey = m.group(1);
             String rawVal = m.group(2).trim();
-            if (!validScalar(rawKey.charAt(0), rawVal)) continue;
             String fullKey = String.join(".", sections) + "." + rawKey;
+            if (observed != null) observed.add(fullKey);
+            if (!validScalar(rawKey.charAt(0), rawVal)) continue;
             if (accept != null && !accept.test(fullKey, rawVal)) continue;
             if (parsed != null) parsed.put(fullKey, rawVal);
             if (replacements != null && replacements.containsKey(fullKey)) {

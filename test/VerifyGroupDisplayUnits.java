@@ -19,7 +19,7 @@ public final class VerifyGroupDisplayUnits {
         item.files.add(path);
         MigrationItem.FilePreview preview = new MigrationItem.FilePreview();
         preview.same = same;
-        preview.skipped = skipped;
+        for (int i = 0; i < skipped; i++) preview.skippedSettings.put("skipped" + i, MigrationItem.SkipReason.NO_COMPATIBLE_VALUE);
         for (String key : keys) preview.changes.put(key, new MigrationItem.SettingChange("1", "2"));
         item.filePreviews.put(path, preview);
     }

@@ -3,20 +3,29 @@ package gtnhclienttweaks.ui.migration;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.model.MigrationPlan;
 import gtnhclienttweaks.migration.pack.ModCheck;
+import gtnhclienttweaks.migration.pack.JarMetadata;
+import gtnhclienttweaks.ui.DesktopActions;
 import gtnhclienttweaks.ui.UiChrome;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.function.Consumer;
 
 /** Informational rows are never MigrationItems, even when selecting everything. */
 final class ModCheckRows {
     private final ModCheck check;
+    private final Consumer<String> openUrl;
     boolean include;
 
     ModCheckRows(ModCheck result) {
+        this(result, DesktopActions::openUrl);
+    }
+
+    ModCheckRows(ModCheck result, Consumer<String> openUrl) {
         check = result;
+        this.openUrl = openUrl;
     }
 
     boolean requiresWorldConfirmation() {
@@ -99,6 +108,7 @@ final class ModCheckRows {
         if (unchanged > 0) {
             Row rest = new Row(tr("others", unchanged), tr("same"), UiChrome.TEXT_MUTED, null);
             rest.inspectKey = "mods:unchanged";
+            rest.inactive = true;
             rest.detailCard = new DetailRenderer.DetailCard(rest.name, UiChrome.TEXT_PRIMARY).addText(rest.description, UiChrome.TEXT_SUB);
             rest.children = children -> {
                 for (ModCheck.Difference d : check.differences)
@@ -115,7 +125,7 @@ final class ModCheckRows {
         return tr("summary", changed, missing);
     }
 
-    private static void difference(List<Row> rows, ModCheck.Difference d) {
+    private void difference(List<Row> rows, ModCheck.Difference d) {
         String state = tr(d.state.name().toLowerCase(Locale.ROOT));
         String versions = d.before + " → " + d.after;
         int color = d.state == ModCheck.State.SAME ? UiChrome.ACCENT_GREEN
@@ -134,7 +144,63 @@ final class ModCheckRows {
         if (d.replacement) row.detailCard.addText(tr("replacement"), UiChrome.ACCENT_GOLD);
         if (!d.sourceFile.isEmpty()) row.detailCard.addPath(tr("source"), d.sourceFile, UiChrome.TEXT_SUB);
         if (!d.targetFile.isEmpty()) row.detailCard.addPath(tr("target"), d.targetFile, UiChrome.TEXT_SUB);
+        addMetadata(row.detailCard, "source", d.sourceMetadata);
+        addMetadata(row.detailCard, "target", d.targetMetadata);
         rows.add(row);
+    }
+
+    private void addMetadata(DetailRenderer.DetailCard card, String side, List<JarMetadata.Declaration> declarations) {
+        boolean heading = false;
+        for (JarMetadata.Declaration mod : declarations) {
+            if (!mod.hasFields()) continue;
+            if (!heading) {
+                card.divide().addText(tr(side), UiChrome.TEXT_PRIMARY);
+                heading = true;
+            } else card.divide();
+            card.add(tr("modId"), mod.id, UiChrome.TEXT_SUB);
+            addTextField(card, "metaName", mod.name, 512);
+            addTextField(card, "metaVersion", mod.version, 512);
+            addTextField(card, "metaAuthors", mod.authors, 2048);
+            addTextField(card, "metaCredits", mod.credits, 2048);
+            addTextField(card, "metaDescription", mod.description, 4096);
+            String url = displayText(mod.url, 2048);
+            if (url.isEmpty()) continue;
+            if (url.equals(mod.url) && DesktopActions.safeHttpUri(url) != null)
+                card.addLink("URL", url, UiChrome.ACCENT_BLUE, () -> openUrl.accept(mod.url));
+            else card.add("URL", url, UiChrome.TEXT_SUB);
+        }
+    }
+
+    private static void addTextField(DetailRenderer.DetailCard card, String key, String raw, int limit) {
+        String text = displayText(raw, limit);
+        if (!text.isEmpty()) card.add(tr(key), text, UiChrome.TEXT_SUB);
+    }
+
+    // Declarations are untrusted data, never Minecraft formatting or an inferred link.
+    private static String displayText(String raw, int limit) {
+        StringBuilder result = new StringBuilder();
+        for (int i = 0; i < raw.length();) {
+            int c = raw.codePointAt(i);
+            i += Character.charCount(c);
+            if (c == 0xA7) {
+                if (i < raw.length()) i += Character.charCount(raw.codePointAt(i));
+                continue;
+            }
+            if (c == '\r') {
+                if (i < raw.length() && raw.charAt(i) == '\n') continue;
+                c = '\n';
+            }
+            if (c == '\t') c = ' ';
+            int type = Character.getType(c);
+            if (c != '\n' && (type == Character.CONTROL || type == Character.FORMAT
+                    || type == Character.SURROGATE || type == Character.PRIVATE_USE || type == Character.UNASSIGNED)) continue;
+            if (result.length() + Character.charCount(c) > limit) {
+                result.append("...");
+                break;
+            }
+            result.appendCodePoint(c);
+        }
+        return result.toString().trim();
     }
 
     private DetailRenderer.DetailCard manifestCard(Row row, boolean selected) {

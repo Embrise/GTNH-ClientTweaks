@@ -58,6 +58,7 @@ public class VerifyMigration {
         VerifySelectedPaths.run();
         VerifyExportClassification.run();
         VerifySettingDiff.run();
+        VerifyModMetadata.run();
         VerifyPackOrderCalculation.run();
         testIncompletePacks();
         testExtraFileOwnership();
@@ -2353,7 +2354,9 @@ public class VerifyMigration {
                     item.choose(true);
                     if (item.files.contains(map)) {
                         MigrationItem.FilePreview preview = item.filePreviews.get(map);
-                        check(preview.skipped == 1 && preview.changes.isEmpty(), "Type mismatch preview");
+                        check(preview.skipped() == 1 && preview.changes.isEmpty()
+                            && preview.skippedSettings.get("enabled") == MigrationItem.SkipReason.INCOMPATIBLE_TYPE,
+                            "Type mismatch preview");
                     }
                 }
                 MigrationReport report = MigrationEngine.executeImport(src, items, target, "", null);

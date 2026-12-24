@@ -22,7 +22,7 @@ public final class MigrationPlan {
             if (item.category == Category.WORLD) saves++;
             changed += item.selectedSettingCount();
             if (!item.partial()) for (MigrationItem.FilePreview preview : item.filePreviews.values())
-                ignored += preview.skipped;
+                ignored += preview.skipped();
         }
         origin = items;
         selected = Collections.unmodifiableList(chosen);

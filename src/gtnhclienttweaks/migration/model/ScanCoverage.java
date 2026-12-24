@@ -5,11 +5,26 @@ import java.util.*;
 
 /** Observations are separate from selectable items. Absence alone never proves a successful check. */
 public final class ScanCoverage {
-    public enum Status { NONE, NO_KEYS, DEFAULTS, BASELINE, READ, PARSE, INVALID, WORLD_READ, AVAILABLE, SAME, SKIPPED }
+    public enum Status { NONE, NO_KEYS, DEFAULTS, BASELINE, READ, PARSE, INVALID, WORLD_READ, AVAILABLE, SAME, SKIPPED, SKIPPED_FIELDS }
 
     // Category-only facts (e.g. missing official baseline) and actual per-path observations are independent.
     private final Map<Category, Status> states = new EnumMap<>(Category.class);
     private final Map<Category, Map<String, Status>> observations = new EnumMap<>(Category.class);
+
+    private final Map<Category, Map<String, MigrationItem.FilePreview>> readOnlySettings = new EnumMap<>(Category.class);
+
+    /** Keep details for fully skipped objects removed from the selectable migration plan. */
+    public void retainReadOnly(MigrationItem item) {
+        if (!settings(item.category)) return;
+        item.filePreviews.forEach((path, preview) -> {
+            if (!failedPath(item.category, path) && preview.skipped() > 0 && preview.changes.isEmpty())
+                readOnlySettings.computeIfAbsent(item.category, ignored -> new LinkedHashMap<>()).put(path, preview.snapshot());
+        });
+    }
+
+    public Map<String, MigrationItem.FilePreview> readOnlySettings(Category category) {
+        return Collections.unmodifiableMap(readOnlySettings.getOrDefault(category, Collections.emptyMap()));
+    }
 
     private static boolean failure(Status status) {
         return status == Status.READ || status == Status.PARSE || status == Status.INVALID
@@ -17,8 +32,9 @@ public final class ScanCoverage {
     }
 
     private static int pathPriority(Status status) {
-        if (failure(status)) return status == Status.SKIPPED ? 5 : 6;
-        if (status == Status.AVAILABLE) return 4;
+        if (failure(status)) return status == Status.SKIPPED ? 6 : 7;
+        if (status == Status.AVAILABLE) return 5;
+        if (status == Status.SKIPPED_FIELDS) return 4;
         if (status == Status.SAME) return 3;
         if (status == Status.DEFAULTS) return 2;
         if (status == Status.NO_KEYS) return 1;
@@ -27,7 +43,7 @@ public final class ScanCoverage {
 
     // One successful sibling keeps its category available, without discarding its other observations.
     private static int categoryPriority(Status status) {
-        return status == Status.AVAILABLE ? 7 : pathPriority(status);
+        return status == Status.AVAILABLE ? 8 : pathPriority(status);
     }
 
     private void observe(Category category, String path, Status status) {
@@ -88,6 +104,15 @@ public final class ScanCoverage {
         return strongest;
     }
 
+    public Status status(Category... categories) {
+        Status strongest = Status.NONE;
+        for (Category cat : categories) {
+            Status state = status(cat);
+            if (categoryPriority(state) > categoryPriority(strongest)) strongest = state;
+        }
+        return strongest;
+    }
+
     public void summarize(List<MigrationItem> items, boolean exporting) {
         for (MigrationItem item : items) {
             if (item.empty) continue;
@@ -107,7 +132,7 @@ public final class ScanCoverage {
                     fileError(category, path, Status.SKIPPED);
                     paths.remove();
                 } else if (!preview.changes.isEmpty()) observe(category, path, Status.AVAILABLE);
-                else if (preview.skipped > 0) fileError(category, path, Status.SKIPPED);
+                else if (preview.skipped() > 0) observe(category, path, Status.SKIPPED_FIELDS);
                 else if (!exporting && preview.same > 0) observe(category, path, Status.SAME);
                 else observe(category, path, Status.NO_KEYS);
             }

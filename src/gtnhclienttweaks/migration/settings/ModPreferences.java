@@ -88,7 +88,7 @@ final class ModPreferences {
     }
 
     static String processJson(String path, String text, Set<Category> chosen,
-                              Map<String,String> found, Map<String,String> replacements) {
+                              Map<String,String> found, Map<String,String> replacements, Set<String> observed) {
         if (!chosen.contains(BOGO.equals(path) ? Category.KEYS : Category.GAME)) return text;
         Map<String,Object> root;
         try {
@@ -102,6 +102,7 @@ final class ModPreferences {
         boolean changed = false;
         for (Map.Entry<String,Object> entry : fields.entrySet()) {
             String key = entry.getKey(), value = jsonValue(path, key, entry.getValue());
+            if (observed != null) observed.add(key);
             if (value == null) continue;
             found.put(key, value);
             String next = replacements == null ? null : replacements.get(key);

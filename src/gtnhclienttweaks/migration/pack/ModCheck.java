@@ -17,6 +17,7 @@ public final class ModCheck {
         public final State state;
         public final String id, name, before, after, sourceFile, targetFile;
         public final boolean replacement;
+        public final List<JarMetadata.Declaration> sourceMetadata, targetMetadata;
 
         Difference(State state, Entry src, Entry dst) {
             this.state = state;
@@ -30,6 +31,8 @@ public final class ModCheck {
             replacement = ref.replacement || dst != null && dst.replacement;
             sourceFile = src == null ? "" : src.name;
             targetFile = dst == null ? "" : dst.name;
+            sourceMetadata = declarations(src);
+            targetMetadata = declarations(dst);
         }
 
         public boolean needsReview() {
@@ -39,6 +42,11 @@ public final class ModCheck {
 
         public String label() {
             return name.isEmpty() ? id : name;
+        }
+
+        private static List<JarMetadata.Declaration> declarations(Entry entry) {
+            if (entry == null || entry.declarations.isEmpty()) return Collections.emptyList();
+            return Collections.unmodifiableList(new ArrayList<>(entry.declarations.values()));
         }
 
         private static String version(Entry entry) {

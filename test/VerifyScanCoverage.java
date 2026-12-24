@@ -25,7 +25,7 @@ public final class VerifyScanCoverage {
         item.files.add(path);
         MigrationItem.FilePreview file = new MigrationItem.FilePreview();
         file.same = same;
-        file.skipped = skipped;
+        for (int i = 0; i < skipped; i++) file.skippedSettings.put("skipped" + i, MigrationItem.SkipReason.NO_COMPATIBLE_VALUE);
         if (changed) file.changes.put("setting", new MigrationItem.SettingChange("1", "2"));
         item.filePreviews.put(path, file);
         return item;
@@ -84,7 +84,7 @@ public final class VerifyScanCoverage {
         String sibling = "config/lwjgl3ify.cfg";
         MigrationItem.FilePreview usable = new MigrationItem.FilePreview();
         usable.changes.put("setting", new MigrationItem.SettingChange("1", "2"));
-        usable.skipped = 1;
+        usable.skippedSettings.put("skipped", MigrationItem.SkipReason.NO_COMPATIBLE_VALUE);
         mixed.files.add(sibling);
         String missing = "config/angelica-options.json";
         mixed.files.add(missing); // a path with no FilePreview at all, not a legitimate read-only preview
@@ -100,7 +100,7 @@ public final class VerifyScanCoverage {
         check(mixedCoverage.status(Category.GAME) == Status.AVAILABLE && mixedCoverage.selectable(mixed)
             && mixed.files.equals(Arrays.asList(sibling, unchanged))
             && mixed.filePreviews.keySet().equals(new java.util.HashSet<>(Arrays.asList(sibling, unchanged)))
-            && mixed.filePreviews.get(sibling).skipped == 1 && mixedCoverage.fileErrors(Category.GAME).get(shared) == Status.PARSE
+            && mixed.filePreviews.get(sibling).skipped() == 1 && mixedCoverage.fileErrors(Category.GAME).get(shared) == Status.PARSE
             && mixedCoverage.fileErrors(Category.GAME).get(missing) == Status.SKIPPED
             && mixedCoverage.matching(Category.GAME).get(unchanged) == Status.SAME,
             "A whole-file parse failure removes only that path; a sibling with changes and skipped keys remains selectable");
@@ -115,7 +115,7 @@ public final class VerifyScanCoverage {
         check(empty.status(cat) == Status.BASELINE && empty.matching(cat).isEmpty(),
             "An unknown baseline and empty preview do not establish equality");
         empty.summarize(Collections.singletonList(preview(cat, matched, 3, 1, false)), false);
-        check(empty.fileErrors(cat).get(matched) == Status.SKIPPED && empty.matching(cat).isEmpty(),
+        check(empty.fileErrors(cat).get(matched) == null && empty.matching(cat).isEmpty(),
             "Some matching keys plus skipped keys are not a matching file");
         ScanCoverage exporting = new ScanCoverage();
         exporting.summarize(Collections.singletonList(preview(cat, matched, 2, 0, false)), true);

@@ -80,7 +80,7 @@ public final class VerifyFileSettingView {
         MigrationItem game = MigrationItem.simple(Category.GAME, OPTIONS, "Example");
         FilePreview sharedGame = file(game, OPTIONS, "gamma", "mouseSensitivity");
         sharedGame.same = 3;
-        sharedGame.skipped = 1;
+        sharedGame.skippedSettings.put("skipped", MigrationItem.SkipReason.NO_COMPATIBLE_VALUE);
         file(game, OTHER, "window.B:borderless", "window.B:maximized", "openalcontext.B:enableHRTF");
         game.bytes = 4096;
         game.optionsBytes = 1024;

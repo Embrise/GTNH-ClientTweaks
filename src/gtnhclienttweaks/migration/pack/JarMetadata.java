@@ -29,6 +29,44 @@ public final class JarMetadata {
 
     private JarMetadata() {}
 
+    /** Optional display data from one actual mcmod.info record, never used to identify a JAR. */
+    public static final class Declaration {
+        public final String id, name, version, authors, credits, description, url;
+
+        Declaration(String id, Map<String, Object> mod) {
+            this.id = id;
+            name = field(mod, "name");
+            version = field(mod, "version");
+            String listedAuthors = authors(mod.get("authorList"));
+            authors = listedAuthors.isEmpty() ? authors(mod.get("authors")) : listedAuthors;
+            credits = field(mod, "credits");
+            description = field(mod, "description");
+            url = field(mod, "url");
+        }
+
+        public boolean hasFields() {
+            return !name.isEmpty() || !version.isEmpty() || !authors.isEmpty() || !credits.isEmpty()
+                || !description.isEmpty() || !url.isEmpty();
+        }
+
+        private static String field(Map<String, Object> mod, String key) {
+            return MiniJson.asString(mod.get(key), "");
+        }
+
+        private static String authors(Object raw) {
+            if (raw instanceof String) return (String) raw;
+            List<Object> values = MiniJson.asArray(raw);
+            if (values == null) return "";
+            StringBuilder result = new StringBuilder();
+            for (Object value : values) {
+                if (!(value instanceof String) || ((String) value).isEmpty()) continue;
+                if (result.length() > 0) result.append(", ");
+                result.append((String) value);
+            }
+            return result.toString();
+        }
+    }
+
     public static List<Object> read(Path file) throws IOException {
         MigrationProgress.checkCancelled();
         BasicFileAttributes attrs =

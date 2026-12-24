@@ -2,6 +2,8 @@ import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.MigrationItem.FilePreview;
+import gtnhclienttweaks.migration.model.MigrationItem.SkipReason;
+import gtnhclienttweaks.migration.transfer.MigrationPreview;
 import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.migration.pack.PackCatalog;
 import gtnhclienttweaks.migration.settings.CustomConfigs;
@@ -52,6 +54,7 @@ public final class VerifySettingDiff {
         try {
             personal(root);
             custom(root);
+            skipReasons(root);
         } finally {
             try (java.util.stream.Stream<Path> tree = Files.walk(root)) {
                 for (Path path : (Iterable<Path>) tree.sorted(Comparator.reverseOrder())::iterator)
@@ -74,10 +77,10 @@ public final class VerifySettingDiff {
             MigrationItem settings = item(Category.GAME, OPTIONS);
             String summary = PersonalSettings.preview(source, settings, dst, new SettingsSnapshot(), false, new ScanCoverage());
             FilePreview preview = settings.filePreviews.get(OPTIONS);
-            check(preview.same == 1 && preview.skipped == 1 && preview.changes.size() == 1
+            check(preview.same == 1 && preview.skipped() == 1 && preview.changes.size() == 1
                 && "0.5".equals(preview.changes.get("mouseSensitivity").before)
                 && "0.50".equals(preview.changes.get("mouseSensitivity").value)
-                && preview.notes.isEmpty()
+                && preview.notes.isEmpty() && preview.skippedSettings.get("clouds") == SkipReason.TARGET_KEY_MISSING
                 && summary.equals(L10n.tr("gtnhclienttweaks.migration.personal.previewSkip", 1, 1, 1)),
                 "Raw personal equality must distinguish 0.5 from 0.50, and a missing existing key is skipped");
             List<String> warnings = new ArrayList<>();
@@ -89,7 +92,7 @@ public final class VerifySettingDiff {
             MigrationItem first = item(Category.GAME, OPTIONS);
             PersonalSettings.preview(source, first, fresh, new SettingsSnapshot(), false, new ScanCoverage());
             FilePreview firstView = first.filePreviews.get(OPTIONS);
-            check(firstView.same == 0 && firstView.skipped == 0 && firstView.changes.size() == 3
+            check(firstView.same == 0 && firstView.skipped() == 0 && firstView.changes.size() == 3
                 && firstView.changes.values().stream().allMatch(change -> change.before == null),
                 "First-time writable personal settings show no prior value");
             warnings.clear();
@@ -99,11 +102,29 @@ public final class VerifySettingDiff {
             MigrationItem export = item(Category.GAME, OPTIONS);
             PersonalSettings.preview(source, export, src, new SettingsSnapshot(), true, new ScanCoverage());
             FilePreview exported = export.filePreviews.get(OPTIONS);
-            check(exported.same == 0 && exported.skipped == 0 && exported.changes.size() == 3
+            check(exported.same == 0 && exported.skipped() == 0 && exported.changes.size() == 3
                 && exported.changes.values().stream().allMatch(change -> change.before == null)
                 && text(PersonalSettings.filter(OPTIONS, bytes(original), chosen, "", Collections.singletonList(export)))
                     .equals(filtered), "Personal export shows the actual whitelisted native payload, not target values");
         }
+    }
+
+    private static void skipReasons(Path root) throws Exception {
+        Path src = Files.createDirectory(root.resolve("skip-source"));
+        Path dst = Files.createDirectory(root.resolve("skip-target"));
+        put(src, OPTIONS, "key_key.jump:1\nkey_key.forward:2\nkey_key.back:3\ngamma:0.5\n");
+        put(dst, OPTIONS, "key_key.jump:INVALID\nkey_key.back:3\ngamma:0.2\n");
+        MigrationPreview result = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, src, dst, "", "", m -> {});
+        FilePreview readOnly = result.coverage.readOnlySettings(Category.KEYS).get(OPTIONS);
+        check(readOnly != null && readOnly.same == 1 && readOnly.skipped() == 2
+            && readOnly.skippedSettings.get("key_key.forward") == SkipReason.TARGET_KEY_MISSING
+            && readOnly.skippedSettings.get("key_key.jump") == SkipReason.TARGET_VALUE_UNSUPPORTED
+            && result.items.stream().noneMatch(item -> item.category == Category.KEYS)
+            && result.items.stream().anyMatch(item -> item.category == Category.GAME && item.settingCount() == 1)
+            && result.coverage.status(Category.KEYS) == ScanCoverage.Status.SKIPPED_FIELDS
+            && result.coverage.fileErrors(Category.KEYS).isEmpty(),
+            "Read-only field skips survive the actual scan without entering the plan, and share options.txt safely");
+        gtnhclienttweaks.ui.migration.VerifyMigrationDetailAdjustments.checkReadOnlyScan(result);
     }
 
     @SuppressWarnings("unchecked")
@@ -134,7 +155,7 @@ public final class VerifySettingDiff {
             String summary = CustomConfigs.preview(source, settings, dst, "2.9.3", false,
                 new SettingsSnapshot(), new ScanCoverage());
             FilePreview preview = settings.filePreviews.get(RULES);
-            check(preview.same == 1 && preview.skipped == 1 && preview.changes.size() == 1
+            check(preview.same == 1 && preview.skipped() == 1 && preview.changes.size() == 1
                 && "15".equals(preview.changes.get(ULTRA).before) && "25".equals(preview.changes.get(ULTRA).value)
                 && !preview.changes.containsKey(ELITE) && !preview.changes.containsKey(INFERNO)
                 && summary.equals(L10n.tr("gtnhclienttweaks.migration.personal.previewSkip", 1, 1, 1)),
@@ -149,7 +170,8 @@ public final class VerifySettingDiff {
             MigrationItem absent = item(Category.CUSTOM_CFG, RULES);
             CustomConfigs.preview(source, absent, fresh, "2.9.3", false, new SettingsSnapshot(), new ScanCoverage());
             FilePreview absentView = absent.filePreviews.get(RULES);
-            check(absentView.same == 0 && absentView.skipped == 3 && absentView.changes.isEmpty() && absentView.notes.isEmpty(),
+            check(absentView.same == 0 && absentView.skipped() == 3 && absentView.changes.isEmpty() && absentView.notes.isEmpty()
+                && absentView.skippedSettings.values().stream().allMatch(reason -> reason == SkipReason.TARGET_FILE_MISSING),
                 "Missing custom target is not a first-time writable native file");
             warnings.clear();
             check(CustomConfigs.merge(absent, bytes(original), null, warnings, version) == null && warnings.size() == 1,
@@ -158,7 +180,7 @@ public final class VerifySettingDiff {
             MigrationItem export = item(Category.CUSTOM_CFG, RULES);
             CustomConfigs.preview(source, export, src, "2.9.0", true, new SettingsSnapshot(), new ScanCoverage());
             FilePreview exported = export.filePreviews.get(RULES);
-            check(exported.same == 0 && exported.skipped == 0 && exported.notes.isEmpty()
+            check(exported.same == 0 && exported.skipped() == 0 && exported.notes.isEmpty()
                 && new ArrayList<>(exported.changes.keySet()).equals(Arrays.asList(ELITE, ULTRA, INFERNO))
                 && exported.changes.get(ELITE).before.equals(PackCatalog.defaultValue(RULES, version, ELITE))
                 && exported.changes.get(ULTRA).before.equals(sourceDefault),

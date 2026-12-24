@@ -5,6 +5,7 @@ import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.config.ConfigStore;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
+import gtnhclienttweaks.migration.model.MigrationItem.SkipReason;
 import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.migration.model.ScanCoverage.Status;
 import gtnhclienttweaks.migration.source.DataSource;
@@ -153,16 +154,18 @@ public final class PersonalSettings {
                     files.remove();
                     continue;
                 }
-                Map<String,String> current = absent ? Collections.emptyMap() : read(path, target, chosen);
+                Set<String> observed = new HashSet<>();
+                Map<String,String> current = absent ? Collections.emptyMap() : read(path, target, chosen, observed);
                 // Run the same native-file transformation as import, entirely in memory.
                 byte[] merged = apply(path, target, chosen, new LinkedHashMap<>(from), new ArrayList<>());
                 Map<String,String> planned = merged == null ? Collections.emptyMap() : read(path, merged, chosen);
                 MigrationItem.FilePreview preview = classifyChanges(from, current, planned,
-                    (key, actual, requested) -> requested.equals(actual));
+                    (key, actual, requested) -> requested.equals(actual),
+                    key -> skipReason(absent, observed, current, key, from.get(key), path));
                 item.filePreviews.put(path, preview);
                 changed += preview.changes.size();
                 same += preview.same;
-                skipped += preview.skipped;
+                skipped += preview.skipped();
             } catch (IOException failure) {
                 // A failed file is an observation, not part of the selectable or executable payload.
                 coverage.fileError(item.category, path, Status.READ);
@@ -185,9 +188,23 @@ public final class PersonalSettings {
         boolean same(String key, String actual, String requested);
     }
 
+    /** A valid source may still lack an eligible target. Use only keys seen by the native parser. */
+    static SkipReason skipReason(boolean absent, Set<String> observed, Map<String,String> current,
+                                 String key, String value, String path) {
+        if (absent) return SkipReason.TARGET_FILE_MISSING;
+        String before = current.get(key);
+        if (before != null) return path != null && !compatible(path, before, value)
+            ? SkipReason.INCOMPATIBLE_TYPE : SkipReason.NO_COMPATIBLE_VALUE;
+        if (observed.contains(key)) return SkipReason.TARGET_VALUE_UNSUPPORTED;
+        // The line-oriented map and Forge scalar parsers intentionally ignore unsupported forms.
+        // Don't claim literal absence when the parser cannot prove that.
+        return OPTIONS.equals(path) || ModPreferences.json(path) || TWEAKS.equals(path)
+            ? SkipReason.TARGET_KEY_MISSING : SkipReason.NO_COMPATIBLE_VALUE;
+    }
+
     /** Classify the intended values against the real in-memory native merge, not a second merge policy. */
     static MigrationItem.FilePreview classifyChanges(Map<String,String> from, Map<String,String> current,
-            Map<String,String> planned, ValueEquality equality) {
+            Map<String,String> planned, ValueEquality equality, java.util.function.Function<String,SkipReason> reason) {
         MigrationItem.FilePreview preview = new MigrationItem.FilePreview();
         for (Map.Entry<String,String> entry : from.entrySet()) {
             String key = entry.getKey(), value = entry.getValue();
@@ -195,7 +212,7 @@ public final class PersonalSettings {
             if (before != null && equality.same(key, before, value)) preview.same++;
             else if (after != null && equality.same(key, after, value))
                 preview.changes.put(key, change(before, value));
-            else preview.skipped++;
+            else preview.skippedSettings.put(key, reason.apply(key));
         }
         return preview;
     }
@@ -239,10 +256,12 @@ public final class PersonalSettings {
     public static final class PackOrderResult {
         public final List<String> kept;
         public final int missing;
+        public final List<String> missingNames;
 
-        private PackOrderResult(List<String> kept, int missing) {
+        private PackOrderResult(List<String> kept, List<String> missingNames) {
             this.kept = Collections.unmodifiableList(kept);
-            this.missing = missing;
+            this.missingNames = Collections.unmodifiableList(missingNames);
+            this.missing = missingNames.size();
         }
 
         public int requested() { return kept.size() + missing; }
@@ -251,9 +270,12 @@ public final class PersonalSettings {
     }
 
     public static PackOrderResult resolvePackOrder(List<String> sourceOrder, Set<String> available) {
-        List<String> kept = new ArrayList<>();
-        for (String name : sourceOrder) if (available != null && available.contains(name)) kept.add(name);
-        return new PackOrderResult(kept, sourceOrder.size() - kept.size());
+        List<String> kept = new ArrayList<>(), missing = new ArrayList<>();
+        for (String name : sourceOrder) {
+            if (available != null && available.contains(name)) kept.add(name);
+            else missing.add(name);
+        }
+        return new PackOrderResult(kept, missing);
     }
 
     static String formatResourcePacks(List<String> packs) {
@@ -325,29 +347,39 @@ public final class PersonalSettings {
     }
 
     private static Map<String,String> read(String path, byte[] data, Set<Category> chosen) {
+        return read(path, data, chosen, null);
+    }
+
+    private static Map<String,String> read(String path, byte[] data, Set<Category> chosen, Set<String> observed) {
         if (TWEAKS.equals(path) && chosen.contains(Category.TWEAKS)) {
             Properties p = new Properties();
             try {
                 p.load(new java.io.StringReader(new String(data, StandardCharsets.UTF_8)));
+                if (observed != null) observed.addAll(p.stringPropertyNames());
                 return ConfigStore.preferences(p);
             } catch (IOException | IllegalArgumentException e) {
                 return Collections.emptyMap();
             }
         }
         Map<String,String> values = new LinkedHashMap<>();
-        process(path, data, chosen, values, null);
+        process(path, data, chosen, values, null, observed);
         return values;
     }
 
     /** Preserve destination comments, order, unsupported options and nested NEI sections. */
     private static String process(String path, byte[] data, Set<Category> chosen,
                                   Map<String,String> found, Map<String,String> replacements) {
+        return process(path, data, chosen, found, replacements, null);
+    }
+
+    private static String process(String path, byte[] data, Set<Category> chosen,
+                                  Map<String,String> found, Map<String,String> replacements, Set<String> observed) {
         String text = new String(data, StandardCharsets.UTF_8);
-        if (ModPreferences.json(path)) return ModPreferences.processJson(path, text, chosen, found, replacements);
+        if (ModPreferences.json(path)) return ModPreferences.processJson(path, text, chosen, found, replacements, observed);
         if (ModPreferences.supports(path)) {
             ForgeConfig.Result res = ForgeConfig.parse(data,
                 (k, v) -> chosen.contains(Category.GAME) && ModPreferences.allowed(path, k, v),
-                found, replacements);
+                found, replacements, observed);
             return res != null && res.changed ? res.text : text;
         }
         // JourneyMap writes CRLF in its header and LF in the JSON body.
@@ -382,6 +414,7 @@ public final class PersonalSettings {
                 from = sep+1;
                 to = line.length();
             }
+            if (observed != null) observed.add(key);
             if (!allowed(path, key, value, chosen)) continue;
             if (found != null) found.put(key, value);
             if (replacements != null && replacements.containsKey(key)) {

@@ -125,7 +125,7 @@ final class ItemList {
     }
 
     private void appendTree(List<Row> siblings, Row parent, boolean sortInactive) {
-        if (sortInactive) siblings.sort(Comparator.comparing((Row row) -> row.inactive)
+        if (sortInactive && parent != null) siblings.sort(Comparator.comparing((Row row) -> row.inactive)
             .thenComparing(row -> !row.disclosable()));
         for (int i = 0; i < siblings.size(); i++) {
             Row row = siblings.get(i);
