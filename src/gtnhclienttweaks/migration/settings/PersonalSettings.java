@@ -447,9 +447,11 @@ public final class PersonalSettings {
                                                       String version, List<MigrationItem> items) {
         Map<String,String> values = sourceValues(path, source, chosen, version);
         // options.txt is written once for game settings, bindings and resource pack order.
-        // Restrict only the keys belonging to a partially selected category.
+        // Full and partial reviewed choices both restrict the actual keys to their own preview.
+        // In particular, do not reapply equal/unsupported values when another key in this file is selected.
         for (MigrationItem item : items) {
-            if (!item.partial() || !item.category.personal() || !item.files.contains(path)) continue;
+            if (!item.category.personal() || !chosen.contains(item.category) || !item.includesFile(path)
+                    || !item.partial() && item.filePreviews.isEmpty()) continue;
             values.keySet().removeIf(key -> {
                 if (OPTIONS.equals(path)) {
                     if (RESOURCE_PACKS.equals(key)) return false;

@@ -55,6 +55,7 @@ public final class VerifySettingDiff {
             personal(root);
             custom(root);
             skipReasons(root);
+            reviewedScope(root);
         } finally {
             try (java.util.stream.Stream<Path> tree = Files.walk(root)) {
                 for (Path path : (Iterable<Path>) tree.sorted(Comparator.reverseOrder())::iterator)
@@ -86,8 +87,10 @@ public final class VerifySettingDiff {
             List<String> warnings = new ArrayList<>();
             byte[] merged = PersonalSettings.merge(OPTIONS, bytes(original), bytes(existing), chosen, null, warnings,
                 "", Collections.singletonList(settings));
-            check(text(merged).equals(existing.replace("0.5", "0.50")) && warnings.size() == 1,
-                "The actual personal merge changes exactly the previewed raw value, retaining unrelated settings");
+            check(text(merged).equals(existing.replace("0.5", "0.50")) && warnings.isEmpty(),
+                "Reviewed merge changes only previewed raw value; known skips are not reapplied");
+            check(text(PersonalSettings.merge(OPTIONS, bytes(original), bytes(existing), chosen, null, warnings, ""))
+                .equals(text(merged)) && warnings.size() == 1, "Unreviewed low-level merge still reports native skips");
 
             MigrationItem first = item(Category.GAME, OPTIONS);
             PersonalSettings.preview(source, first, fresh, new SettingsSnapshot(), false, new ScanCoverage());
@@ -127,6 +130,62 @@ public final class VerifySettingDiff {
         gtnhclienttweaks.ui.migration.VerifyMigrationDetailAdjustments.checkReadOnlyScan(result);
     }
 
+    private static void reviewedScope(Path root) throws Exception {
+        Path src = Files.createDirectories(root.resolve("review-source/GTNH_2.9.0"));
+        Path dst = Files.createDirectories(root.resolve("review-target/GTNH_2.9.3"));
+        String video = "config/angelica-options.json";
+        String source = "gamma:0.5\nclouds:true\n";
+        String target = "gamma:0.1\ngamma:0.5\n";
+        put(src, OPTIONS, source);
+        put(dst, OPTIONS, target);
+        put(src, video, "{\"quality\":{\"biome_blend_radius\":7}}\n");
+        put(dst, video, "{\"quality\":{\"biome_blend_radius\":1}}\n");
+        MigrationPreview result = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, src, dst, "", "", m -> {});
+        gtnhclienttweaks.migration.model.MigrationPlan.apply(result.items, gtnhclienttweaks.migration.model.MigrationPlan.Preset.ALL);
+        MigrationItem game = result.items.stream().filter(i -> i.category == Category.GAME).findFirst().get();
+        check(game.filePreviews.get(OPTIONS).same == 1 && game.filePreviews.get(OPTIONS).skipped() == 1
+            && game.filePreviews.get(OPTIONS).changes.isEmpty() && game.selectedFiles().equals(Collections.singletonList(video))
+            && !game.includesFile(OPTIONS) && !game.includesSetting(OPTIONS, "gamma"),
+            "Select-all cannot make a read-only sibling a selected file");
+        gtnhclienttweaks.migration.model.MigrationReport report = result.importInto(dst, "", "",
+            new gtnhclienttweaks.migration.model.MigrationPlan(result.items, false), m -> {});
+        check(Arrays.equals(bytes(target), Files.readAllBytes(dst.resolve(OPTIONS))) && report.settingsFiles == 1
+            && text(Files.readAllBytes(dst.resolve(video))).contains("7") && !report.warnings.isEmpty(),
+            "Real select-all imports valid sibling, retains observation warning and preserves duplicate-key file byte-for-byte");
+        put(src, OPTIONS, source + "mouseSensitivity:0.7\n");
+        put(dst, OPTIONS, target + "mouseSensitivity:0.1\n");
+        result = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, src, dst, "", "", m -> {});
+        gtnhclienttweaks.migration.model.MigrationPlan.apply(result.items, gtnhclienttweaks.migration.model.MigrationPlan.Preset.ALL);
+        result.importInto(dst, "", "", new gtnhclienttweaks.migration.model.MigrationPlan(result.items, false), m -> {});
+        check(Arrays.equals(bytes(target + "mouseSensitivity:0.7\n"), Files.readAllBytes(dst.resolve(OPTIONS))),
+            "Real select-all in one file changes only selected difference, not equal duplicate or missing key");
+
+        // Exercise the actual ZIP writer with a supplied reviewed item whose first candidate has no payload.
+        MigrationItem archived = item(Category.GAME, OPTIONS);
+        archived.files.add(video);
+        archived.filePreviews.put(OPTIONS, new FilePreview());
+        FilePreview selected = new FilePreview();
+        selected.changes.put("biome_blend_radius", new MigrationItem.SettingChange(null, "7"));
+        archived.filePreviews.put(video, selected);
+        Path zip = root.resolve("review-export.zip");
+        gtnhclienttweaks.migration.transfer.MigrationEngine.executeExport(src, Collections.singletonList(archived), zip, "Fixture", m -> {});
+        try (DataSource exported = DataSource.open(zip)) {
+            check(!exported.exists(OPTIONS) && exported.exists(video), "ZIP contains only actual selected payload");
+        }
+        try (java.util.zip.ZipFile z = new java.util.zip.ZipFile(zip.toFile())) {
+            java.util.zip.ZipEntry manifest = z.getEntry(gtnhclienttweaks.migration.source.SourceInfo.MANIFEST_ENTRY);
+            try (java.io.InputStream in = z.getInputStream(manifest)) {
+                java.io.ByteArrayOutputStream out = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[1024]; int n;
+                while ((n = in.read(buf)) != -1) out.write(buf, 0, n);
+                Map<String,Object> m = gtnhclienttweaks.codec.MiniJson.asObject(gtnhclienttweaks.codec.MiniJson.parse(text(out.toByteArray())));
+                List<Object> entries = gtnhclienttweaks.codec.MiniJson.asArray(m.get("items"));
+                check(entries.size() == 1 && video.equals(gtnhclienttweaks.codec.MiniJson.asObject(entries.get(0)).get("key")),
+                    "ZIP manifest representative is an actual exported path");
+            }
+        }
+    }
+
     @SuppressWarnings("unchecked")
     private static void custom(Path root) throws Exception {
         Path src = root.resolve("custom-source/GTNH_2.9.0");
@@ -164,8 +223,10 @@ public final class VerifySettingDiff {
                 .equals(preview.notes.get(ULTRA)), "A changed default annotates only the actual changed key, using both baselines");
             List<String> warnings = new ArrayList<>();
             check(text(CustomConfigs.merge(settings, bytes(original), bytes(existing), warnings, version))
-                .equals(existing.replace("=15", "=25")) && warnings.size() == 1,
-                "Native custom merge preserves numeric formatting, ignores missing keys and agrees with the preview");
+                .equals(existing.replace("=15", "=25")) && warnings.isEmpty(),
+                "Reviewed custom merge preserves numeric formatting and applies just the previewed change");
+            check(text(CustomConfigs.merge(item(Category.CUSTOM_CFG, RULES), bytes(original), bytes(existing), warnings, version))
+                .equals(existing.replace("=15", "=25")) && warnings.size() == 1, "Unreviewed custom merge still reports skips");
 
             MigrationItem absent = item(Category.CUSTOM_CFG, RULES);
             CustomConfigs.preview(source, absent, fresh, "2.9.3", false, new SettingsSnapshot(), new ScanCoverage());
@@ -174,8 +235,10 @@ public final class VerifySettingDiff {
                 && absentView.skippedSettings.values().stream().allMatch(reason -> reason == SkipReason.TARGET_FILE_MISSING),
                 "Missing custom target is not a first-time writable native file");
             warnings.clear();
-            check(CustomConfigs.merge(absent, bytes(original), null, warnings, version) == null && warnings.size() == 1,
-                "Actual merge never creates absent gameplay config files");
+            check(CustomConfigs.merge(absent, bytes(original), null, warnings, version) == null && warnings.isEmpty(),
+                "Reviewed merge never tries to write absent gameplay config files");
+            check(CustomConfigs.merge(item(Category.CUSTOM_CFG, RULES), bytes(original), null, warnings, version) == null
+                && warnings.size() == 1, "Unreviewed merge still reports missing gameplay config");
 
             MigrationItem export = item(Category.CUSTOM_CFG, RULES);
             CustomConfigs.preview(source, export, src, "2.9.0", true, new SettingsSnapshot(), new ScanCoverage());

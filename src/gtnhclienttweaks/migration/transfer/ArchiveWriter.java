@@ -77,12 +77,14 @@ final class ArchiveWriter {
         try (DataSource.DirDataSource src = new DataSource.DirDataSource(srcRoot, instanceLabel, srcRoot.toString())) {
             for (MigrationItem item : items) {
                 if (!item.selected()) continue;
+                boolean settings = item.category.personal() || item.category == MigrationItem.Category.PACK_ORDER;
+                boolean rules = item.category == MigrationItem.Category.CUSTOM_CFG;
+                List<String> paths = settings || rules ? item.selectedFiles() : item.files;
+                if ((settings || rules) && paths.isEmpty()) continue;
                 itemsProcessed++;
                 Map<String, Object> m = new LinkedHashMap<>();
                 m.put("category", item.category.name());
-                boolean settings = item.category.personal() || item.category == MigrationItem.Category.PACK_ORDER;
-                List<String> paths = settings ? item.selectedFiles() : item.files;
-                String key = item.category.personal() && item.partial() ? paths.get(0) : item.sourceKey;
+                String key = item.category.personal() && !paths.contains(item.sourceKey) ? paths.get(0) : item.sourceKey;
                 m.put("key", key);
                 m.put("summary", item.category == MigrationItem.Category.CUSTOM_CFG
                     ? L10n.tr("gtnhclienttweaks.migration.customCfg.summary", item.selectedRuleCount())
@@ -97,8 +99,8 @@ final class ArchiveWriter {
                     relFiles.addAll(paths);
                     personal.addAll(paths);
                 } else {
-                    relFiles.addAll(item.files);
-                    if (item.category == MigrationItem.Category.CUSTOM_CFG) customCfg.put(item.sourceRelDir, item);
+                    relFiles.addAll(paths);
+                    if (rules) customCfg.put(item.sourceRelDir, item);
                 }
             }
 

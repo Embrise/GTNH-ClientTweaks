@@ -67,6 +67,7 @@ final class ImportSession {
         for (MigrationItem item : items) {
             if (!item.selected()) continue;
             itemsProcessed++;
+            reportKnownSkipped(item);
             if (item.category.personal() || item.category == MigrationItem.Category.PACK_ORDER) {
                 preferences(item, chosen, availablePacks);
                 continue;
@@ -100,6 +101,18 @@ final class ImportSession {
         );
     }
 
+    /** Preserve the known warnings even though read-only observations are never applied. */
+    private void reportKnownSkipped(MigrationItem item) {
+        if (item.partial()) return;
+        item.filePreviews.forEach((path, preview) -> {
+            if (preview.skipped() == 0) return;
+            boolean absent = preview.skippedSettings.values().stream().allMatch(
+                reason -> reason == MigrationItem.SkipReason.TARGET_FILE_MISSING);
+            warnings.add(L10n.tr(absent ? "gtnhclienttweaks.migration.personal.warnNoFile"
+                : "gtnhclienttweaks.migration.personal.warnSkippedKeys", path, preview.skipped()));
+        });
+    }
+
     private void preferences(MigrationItem item, Set<MigrationItem.Category> chosen,
                              Set<String> availablePacks) throws IOException {
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.importItem", item.category.tag()));
@@ -119,7 +132,7 @@ final class ImportSession {
 
     private void customConfig(MigrationItem item) throws IOException {
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.importItem", item.sourceKey));
-        for (String path : item.files) {
+        for (String path : item.selectedFiles()) {
             if (!processed.add(path)) continue;
             Path file = targetRoot.resolve(path);
             byte[] before = snapshot.target(targetRoot, path);

@@ -139,18 +139,26 @@ public final class MigrationItem {
     public boolean partial() { return selection.partial(); }
 
     public boolean includesSetting(String path, String key) {
+        if (!filePreviews.isEmpty()) {
+            FilePreview preview = filePreviews.get(path);
+            if (preview == null || !preview.changes.containsKey(key)) return false;
+        }
         return selection.includes(path, key);
     }
 
+    // For a reviewed setting, even a complete selection only contains actual changes.
+    // Low-level callers without previews and independent data (including PACK_ORDER) retain native scope.
+    private boolean limitedFiles() { return partial() || !filePreviews.isEmpty(); }
+
     /** Membership query for an arbitrary path (e.g. settings shared by more than one category). */
     public boolean includesFile(String path) {
-        return selected() && files.contains(path) && (!partial() || selectedCount(path) > 0);
+        return selected() && files.contains(path) && (!limitedFiles() || selectedCount(path) > 0);
     }
 
     /** Enumerate this item's selected paths once, without rechecking list membership on each path. */
     public List<String> selectedFiles() {
         if (!selected()) return Collections.emptyList();
-        if (!partial()) return Collections.unmodifiableList(files);
+        if (!limitedFiles()) return Collections.unmodifiableList(files);
         List<String> result = new ArrayList<>();
         for (String path : files) if (selectedCount(path) > 0) result.add(path);
         return Collections.unmodifiableList(result);

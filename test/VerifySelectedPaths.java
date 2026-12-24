@@ -62,6 +62,9 @@ public final class VerifySelectedPaths {
             personal.filePreviews.put(path, preview);
         }
         personal.choose(true);
+        check(personal.selectedFiles().equals(java.util.Arrays.asList(first, last)) && many.containsCalls == 0
+            && !personal.includesSetting(first, "not-previewed"),
+            "Full reviewed selection filters observations in one pass and never includes an unpreviewed key");
         personal.toggleSetting(first, "setting");
         check(personal.partial(), "Fixture must have partial selected settings");
         many.containsCalls = 0;
