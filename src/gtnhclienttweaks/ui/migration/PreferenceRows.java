@@ -46,7 +46,9 @@ final class PreferenceRows {
         DetailCard card = new DetailCard(title, parent.rightMetaColor);
         card.selection = selectionLabel(item.selected(), item.partial());
         card.comparison = comparison(item, exporting);
-        card.addText(summary, skipped > 0 ? ACCENT_GOLD : TEXT_PRIMARY);
+        card.addText(SettingRows.summary(item), parent.rightMetaColor);
+        if (!exporting && (same > 0 || skipped > 0))
+            card.addText(summary, skipped > 0 ? ACCENT_GOLD : TEXT_SUB);
         card.divide().addText(L10n.tr("gtnhclienttweaks.migration.detail.label.files")
             + " (" + paths.size() + ")", TEXT_PRIMARY);
         for (String path : paths) preview(card, path);
@@ -71,7 +73,8 @@ final class PreferenceRows {
         if (preview.same > 0) counts.add(L10n.tr("gtnhclienttweaks.migration.diff.same", preview.same));
         if (preview.skipped > 0) counts.add(L10n.tr("gtnhclienttweaks.migration.diff.skipped", preview.skipped));
         int color = preview.skipped > 0 ? ACCENT_GOLD : selected > 0 ? ACCENT_BLUE : TEXT_MUTED;
-        card.addFile(path, String.join(" | ", counts), color);
+        int statusColor = total > 0 ? selectionColor(selected > 0, selected > 0 && selected < total) : color;
+        card.addFile(path, String.join(" | ", counts), color, statusColor);
         // Use the available changes, not the selection, so choices never disappear on toggle.
         if (total > 0 && total <= 2) addSettingChoices(card, item, path, refresh);
     }

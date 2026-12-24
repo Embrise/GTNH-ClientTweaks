@@ -130,6 +130,9 @@ public final class VerifyMigrationScreen {
             MigrationPreview partial = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, srcDir, dstDir, "", "", m -> {});
             rows.clear();
             tree.render(partial.items, rows, false, partial.coverage, () -> {}, i -> {});
+            if (rows.get(0).detailCard.entries.stream()
+                    .filter(e -> e.value.equals("config/angelica-options.json")).count() != 1)
+                throw new AssertionError("A parent must display each scan error exactly once");
             games = rows.get(0).children;
             rows.clear();
             games.accept(rows);
@@ -389,6 +392,16 @@ public final class VerifyMigrationScreen {
                 if (!sawUnknown || !sawIncomplete) {
                     throw new AssertionError("Both unknownPack and incomplete notices must appear in " + lang);
                 }
+                rows.clear();
+                view.review(rows, false, true, () -> {});
+                ItemList.Row risk = rows.stream().filter(r -> r.mark != null).findFirst().get();
+                if (rows.stream().filter(r -> r.mark != null).count() != 1 || !view.needsConfirmation(true)
+                        || !risk.description.contains(L10n.tr("gtnhclienttweaks.mods.incomplete"))
+                        || !risk.name.equals(L10n.tr("gtnhclienttweaks.mods.acceptMixed", result.missing, result.unconfirmed))
+                        || risk.detailCard.entries.stream().noneMatch(e -> e.value.equals(L10n.tr("gtnhclienttweaks.mods.incomplete"))))
+                    throw new AssertionError("Mixed inventory risks must be explained together, without weakening the one confirmation gate");
+                risk.click.run();
+                if (view.needsConfirmation(true)) throw new AssertionError("Explicit risk confirmation must unlock review");
             }
         } finally {
             I18n.setLanguage(previous);
@@ -737,10 +750,13 @@ public final class VerifyMigrationScreen {
                 Mouse.event = Mouse.accumulated = 0;
             }
             boolean tree = screen.list.rowView != null;
-            int x = title ? screen.list.rowLeft(row) + (row.mark == null ? 8 : SelectionView.CHECK_WIDTH)
-                : expand ? tree && row.children != null ? SelectionView.disclosureStart(screen.list, row)
-                    : screen.frame.right - 10
-                : screen.list.rowLeft(row) + (tree && row.mark != null ? SelectionView.CHECK_WIDTH - 1 : 8);
+            int x;
+            if (tree) {
+                if (title || expand && row.children == null) x = screen.list.rowLeft(row) + 7;
+                else if (expand) x = SelectionView.disclosureStart(screen.list);
+                else if (row.mark != null) x = SelectionView.checkboxStart(screen.list);
+                else x = screen.list.rowLeft(row) + 7;
+            } else x = expand ? screen.frame.right - 10 : screen.list.rowLeft(row) + 8;
             int y = screen.list.rowY(i) + 8;
             screen.func_73863_a(x, y, 0);
             screen.func_73864_a(x, y, 0);
@@ -917,7 +933,7 @@ public final class VerifyMigrationScreen {
                     String rowTitle = selRows.get(r).name;
                     if (rowTitle.contains(L10n.tr("gtnhclienttweaks.migration.group.multiplayer"))) {
                         screen.field_146289_q.lines.clear();
-                        screen.func_73864_a(leftVal + SelectionView.CHECK_WIDTH, screen.list.rowY(r) + 8, 0);
+                        screen.func_73864_a(leftVal + 7, screen.list.rowY(r) + 8, 0);
                         screen.func_73863_a(0, 0, 0);
                         String mpDrawn = String.join("\n", screen.field_146289_q.drawn);
                         if (!mpDrawn.contains(L10n.tr("gtnhclienttweaks.migration.detail.label.items"))
@@ -962,10 +978,19 @@ public final class VerifyMigrationScreen {
             pick(screen, "Test World", 1, true);
             if (screen.list.rows.stream().anyMatch(r -> r.inspectKey.startsWith("comp:") && r.mark != null))
                 throw new AssertionError("Companions require a selected world");
-            pick(screen, "Test World", 1, false);
             MigrationItem world = items.stream().filter(i -> i.category == MigrationItem.Category.WORLD).findFirst().get();
-            if (!world.selected() || !world.includes(MigrationItem.Companion.MAP)) throw new AssertionError("World toggle");
             String map = L10n.tr("gtnhclienttweaks.migration.world.map");
+            ItemList.Row worldRow = screen.list.rows.stream().filter(r -> r.inspectKey.startsWith("world:")).findFirst().get();
+            if (world.selected() || !world.includes(MigrationItem.Companion.MAP)
+                    || worldRow.detailCard.entries.stream().noneMatch(e -> e.value.equals(map)
+                        && DetailContent.selectionLabel(false, false).equals(e.fileCounts)))
+                throw new AssertionError("Unselected world must not claim its remembered companions will migrate");
+            pick(screen, "Test World", 1, false);
+            if (!world.selected() || !world.includes(MigrationItem.Companion.MAP)) throw new AssertionError("World toggle");
+            worldRow = screen.list.rows.stream().filter(r -> r.inspectKey.startsWith("world:")).findFirst().get();
+            if (worldRow.detailCard.entries.stream().noneMatch(e -> e.value.equals(map)
+                        && DetailContent.selectionLabel(true, false).equals(e.fileCounts)))
+                throw new AssertionError("World parent must reflect the enabled companion");
             pick(screen, map, 2, false);
             if (world.includes(MigrationItem.Companion.MAP)) throw new AssertionError("Map exclusion");
             pick(screen, map, 2, false);
@@ -1230,6 +1255,11 @@ public final class VerifyMigrationScreen {
         if (screen.list.fullDetail) press(screen, 0);
         pick(screen, label, 1, false);
         if (!"WARNING".equals(field("page").get(screen).toString())) throw new AssertionError("Bookmark warning");
+        DetailRenderer.DetailCard warning = screen.frame.pageCards.get(0);
+        if (bookmark.selected() || warning.entries.stream().noneMatch(e -> bookmark.risk().equals(e.value))
+                || warning.entries.stream().noneMatch(e -> bookmark.sourceRelDir.equals(e.value))
+                || warning.entries.stream().noneMatch(e -> L10n.tr("gtnhclienttweaks.migration.warning.tipDesc").equals(e.value)))
+            throw new AssertionError("Risk detail must identify the object and explain confirmation before selecting");
         press(screen, 0);
         if (bookmark.selected()) throw new AssertionError("Cancelling the warning must not select it");
         pick(screen, label, 1, false);
@@ -2111,62 +2141,70 @@ public final class VerifyMigrationScreen {
                     && rect[1] >= list.listY && rect[3] <= list.detailBottom;
                 boolean right = rect[0] >= list.detailLeft && rect[2] <= list.detailRight
                     && rect[1] >= list.detailTop && rect[3] <= list.detailBottom;
-                if (left && rect[4] == UiChrome.FOCUS_BG && rect[0] == list.rowLeft(list.inspectedRow) + 1) focus = true;
-                if (left && rect[4] == UiChrome.FOCUS_EDGE) outline = true;
+                if (left && rect[4] == UiChrome.FOCUS_BG && rect[0] == list.rowLeft(list.inspectedRow)
+                        && rect[2] == list.right) focus = true;
+                if (left && (rect[4] == UiChrome.FOCUS_EDGE || rect[4] == UiChrome.LIST_EDGE)) outline = true;
                 if (left && rect[4] == UiChrome.TREE_LINE && rect[2] == list.rowLeft(list.inspectedRow)) branch = true;
                 if (right && rect[2] - rect[0] == 11 && rect[3] - rect[1] == 1) editorSurface = true;
             }
-            if (!editorSurface || list.useSidePanel && !(focus && outline && branch))
+            if (!editorSurface || list.useSidePanel && !(focus && !outline && branch))
                 throw new AssertionError("Missing tree connector, focused row or editor choices");
         } finally {
             GuiScreen.rectangles = null;
         }
     }
 
-    private static void checkDisclosureSplit(int width) throws Exception {
+    private static void checkRightActions(int width) throws Exception {
         MigrationItem game = MigrationItem.simple(Category.GAME, "options.txt", "Game");
         game.choose(true);
         MigrationScreen screen = selectionScreen(width, game);
         ItemList list = screen.list;
         ItemList.Row group = list.rows.stream().filter(r -> "branch:personal".equals(r.inspectKey)).findFirst().get();
         int index = list.rows.indexOf(group), rowY = list.rowY(index) + 8;
-        int start = SelectionView.disclosureStart(list, group);
-        int body = SelectionView.bodyRight(list, group);
-        if (list.right - start < 48 || list.right - start > 100
-                || start - body != SelectionView.DISCLOSURE_GAP || body <= list.rowLeft(group) + SelectionView.CHECK_WIDTH + 80)
-            throw new AssertionError("Expanded control must be wide and leave space for the body");
+        int start = SelectionView.disclosureStart(list), check = SelectionView.checkboxStart(list);
+        if (check - start < 44 || check - start > 56 || list.right - check != SelectionView.CHECK_WIDTH
+                || SelectionView.bodyRight(list, group) != start || start <= list.rowLeft(group) + 120)
+            throw new AssertionError("Adjacent right-side actions must have usable targets and leave the text clear");
         int initialSize = list.rows.size();
         String focus = list.inspectedKey;
-        screen.func_73864_a(start - 1, rowY, 0);
-        if (list.rows.size() != initialSize || list.fullDetail || !game.selected() || !focus.equals(list.inspectedKey))
-            throw new AssertionError("The visible split gap must not activate either side");
+        // The checkbox at the right edge acts on data only, even on a collapsed row.
+        screen.func_73864_a(check, rowY, 0);
+        if (game.selected() || list.rows.size() != initialSize || !focus.equals(list.inspectedKey) || list.fullDetail)
+            throw new AssertionError("Right checkbox must not inspect or expand");
+        screen.func_73864_a(list.right - 1, rowY, 0);
+        if (!game.selected() || list.rows.size() != initialSize || !focus.equals(list.inspectedKey))
+            throw new AssertionError("The full checkbox column should be clickable");
+        // Both controls share the same row surface. Hover only the action, without a second frame.
         try {
             GuiScreen.rectangles = new java.util.ArrayList<>();
             screen.func_73863_a(start, rowY, 0);
-            boolean hoveredControl = GuiScreen.rectangles.stream().anyMatch(r -> r[0] == start + 1
-                && r[2] == list.right - 1 && r[4] == 0xc0303030);
+            boolean hoveredControl = GuiScreen.rectangles.stream().anyMatch(r -> r[0] == start
+                && r[2] == check && r[4] == UiChrome.CARD_HOVER);
             int groupLeft = list.rowLeft(group);
-            boolean focusedBody = GuiScreen.rectangles.stream().anyMatch(r -> r[0] == groupLeft + 1
-                && r[2] == body - 1 && r[4] == UiChrome.FOCUS_BG);
-            if (!hoveredControl || list.useSidePanel && !focusedBody)
-                throw new AssertionError("Expansion hover and blue details focus must be separate visual surfaces");
+            boolean fullRowFocus = GuiScreen.rectangles.stream().anyMatch(r -> r[0] == groupLeft
+                && r[2] == list.right && r[4] == UiChrome.FOCUS_BG);
+            if (!hoveredControl || list.useSidePanel && !fullRowFocus)
+                throw new AssertionError("Tree actions must share a single continuous focus surface");
         } finally {
             GuiScreen.rectangles = null;
         }
-        // The far left of the new control is itself a valid expansion target.
         screen.func_73864_a(start, rowY, 0);
         if (list.rows.size() <= initialSize || !game.selected() || !focus.equals(list.inspectedKey) || list.fullDetail)
-            throw new AssertionError("A wide disclosure target must expand without checking or inspecting");
+            throw new AssertionError("The left boundary of the expansion column must expand only");
         group = list.rows.get(index);
         ItemList.Row leaf = list.rows.stream().filter(r -> r.depth == 1 && r.children == null && r.mark != null).findFirst().get();
-        if (SelectionView.bodyRight(list, leaf) != list.right)
-            throw new AssertionError("A leaf should retain its full body width");
+        if (SelectionView.bodyRight(list, leaf) != check)
+            throw new AssertionError("A leaf has no expansion control and keeps its checkbox aligned");
         int expandedSize = list.rows.size();
         screen.func_73864_a(SelectionView.bodyRight(list, group) - 1, list.rowY(index) + 8, 0);
         if (!"branch:personal".equals(list.inspectedKey) || list.rows.size() != expandedSize
                 || !game.selected() || list.fullDetail == list.useSidePanel)
-            throw new AssertionError("Body edge must inspect, never toggle the adjacent expansion");
+            throw new AssertionError("Body edge must inspect, never toggle the adjacent action");
         if (list.fullDetail) press(screen, 0);
+        // Clicking the other end of the expansion column collapses, still without touching the checkbox.
+        screen.func_73864_a(check - 1, list.rowY(index) + 8, 0);
+        if (list.rows.size() != initialSize || !game.selected() || !"branch:personal".equals(list.inspectedKey))
+            throw new AssertionError("Expansion right boundary must not be interpreted as the checkbox");
     }
 
     private static void checkMixedSelection(int width) throws Exception {
@@ -2193,14 +2231,22 @@ public final class VerifyMigrationScreen {
         if (root.mark != ItemList.Mark.ALL || !"22/25".equals(root.rightMeta)
                 || !root.description.equals(L10n.tr("gtnhclienttweaks.migration.group.pending", 3)))
             throw new AssertionError("Only ordinary items determine the checkbox, all items determine the total");
-        String summary = root.detailCard.entries.stream()
-            .filter(e -> e.label.equals(L10n.tr("gtnhclienttweaks.migration.detail.label.items")))
-            .findFirst().get().value;
-        if (!summary.equals(Category.SERVERS_DAT.tag() + " (6/6)\n" + Category.JM_MP.tag() + " (16/18)\n"
-                + Category.VP_CLIENT.tag() + " (0/1)") || root.detailCard.entries.stream()
-                .noneMatch(e -> e.value.equals(ore.risk())) || root.detailCard.entries.stream()
-                .noneMatch(e -> e.value.equals("Map_1")))
-            throw new AssertionError("Show risks and categories in tree order even when scanned in reverse");
+        List<DetailRenderer.DetailEntry> summary = new java.util.ArrayList<>();
+        for (DetailRenderer.DetailEntry entry : root.detailCard.entries)
+            if (entry.fileCounts != null) summary.add(entry);
+        if (!summary.get(0).value.equals(Category.SERVERS_DAT.tag())
+                || !summary.get(0).fileCounts.equals(DetailContent.itemsSelected(6, 6))
+                || summary.get(0).trailingColor != UiChrome.ACCENT_GREEN
+                || !summary.get(1).value.equals(Category.JM_MP.tag())
+                || !summary.get(1).fileCounts.contains(DetailContent.itemsSelected(16, 18))
+                || !summary.get(1).fileCounts.contains(DetailContent.selectionLabel(true, true))
+                || summary.get(1).trailingColor != UiChrome.ACCENT_GOLD
+                || !summary.get(2).value.equals(Category.VP_CLIENT.tag())
+                || !summary.get(2).fileCounts.equals(DetailContent.itemsSelected(0, 1))
+                || summary.get(2).trailingColor != UiChrome.TEXT_MUTED
+                || root.detailCard.entries.stream().noneMatch(e -> e.value.equals(ore.risk()))
+                || root.detailCard.entries.stream().noneMatch(e -> e.value.equals("Map_1")))
+            throw new AssertionError("Show actual selection state, risks and categories in tree order");
 
         FontRenderer font = new FontRenderer();
         for (int i = index; i <= index + Category.ONLINE.size(); i++) {
@@ -2210,8 +2256,8 @@ public final class VerifyMigrationScreen {
             String name = font.drawn.stream().filter(t -> !t.isEmpty() && row.name.startsWith(t.replace("...", "")))
                 .findFirst().orElseThrow(() -> new AssertionError("Missing row title " + row.name));
             int x = font.positions.get(name)[0];
-            if (x != list.rowLeft(row) + (row.mark == null ? 7 : SelectionView.CHECK_WIDTH))
-                throw new AssertionError("Only checkable rows should reserve a checkbox column");
+            if (x != list.rowLeft(row) + 7)
+                throw new AssertionError("Names must share the same left inset, with checkboxes aligned on the right");
             if (row == root && !font.drawn.contains(root.description))
                 throw new AssertionError("Individual review notice must fit without the detail panel");
             if (row.rightMeta.isEmpty()) continue;
@@ -2350,7 +2396,7 @@ public final class VerifyMigrationScreen {
         clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.keep", "0.5"));
         if (list.fullDetail) press(screen, 0);
         pick(screen, "angelica-options.json", 2, true);
-        if (!video.equals(list.inspectedRow.detailCard.heading) || list.inspectedRow.detailCard.entries.size() != 2)
+        if (!video.equals(list.inspectedRow.detailCard.heading) || list.inspectedRow.detailCard.entries.stream().filter(e -> e.toggle != null).count() != 2)
             throw new AssertionError("Switching files must replace the editor");
         clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.keep", "3"));
         clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.use", "FAST"));
@@ -2358,7 +2404,8 @@ public final class VerifyMigrationScreen {
             throw new AssertionError("Actions leaked to another setting or file");
         if (list.fullDetail) press(screen, 0);
         pick(screen, options, 2, true);
-        if (list.inspectedRow.detailCard.entries.get(0).checked)
+        if (list.inspectedRow.detailCard.entries.stream()
+                .noneMatch(e -> "mouseSensitivity".equals(e.rawKey) && e.toggle != null && !e.checked))
             throw new AssertionError("Switching back must retain the previous choice");
         if (list.fullDetail) press(screen, 0);
         press(screen, 3);
@@ -2511,14 +2558,16 @@ public final class VerifyMigrationScreen {
         screen.func_73866_w_();
         pick(screen, L10n.tr("gtnhclienttweaks.migration.group.customCfg"), 0, true);
         ItemList.Row partial = rows.stream().filter(r -> r.name.contains("test.cfg")).findFirst().get();
-        if (partial.mark != ItemList.Mark.SOME || !"1 / 2".equals(partial.detailCard.selection)
+        if (partial.mark != ItemList.Mark.SOME || !DetailContent.selectionLabel(true, true).equals(partial.detailCard.selection)
+                || partial.detailCard.headingColor != UiChrome.ACCENT_GOLD
+                || partial.detailCard.entries.stream().noneMatch(e -> SettingRows.summary(rules).equals(e.value))
                 || partial.detailCard.entries.stream().noneMatch(e -> "showGrid".equals(e.rawKey) && !e.checked)
                 || partial.detailCard.entries.stream().noneMatch(e -> "zoomLevel".equals(e.rawKey) && e.checked))
             throw new AssertionError("Partial rules must remain editable");
         int index = rows.indexOf(partial);
         screen.list.scroll(index);
         screen.list.handleRowClick(
-            screen.list.rowLeft(partial) + SelectionView.CHECK_WIDTH,
+            screen.list.rowLeft(partial) + 7,
             screen.list.rowY(index) + 5, 0);
         if (rules.selectedRuleCount() != 1 || rows.stream().anyMatch(r -> r.depth == 2))
             throw new AssertionError("Clicking the first letter must inspect without selecting more rules");
@@ -2541,6 +2590,83 @@ public final class VerifyMigrationScreen {
                 || !selected.description.contains(L10n.tr("gtnhclienttweaks.migration.diff.ruleDefault", "0"))
                 || selected.click != null || selected.detailCard.comparison != DetailRenderer.Comparison.DEFAULTS)
             throw new AssertionError("Export review must distinguish the exported rule from its default");
+    }
+
+    private static void checkConfirmationContents(int width) {
+        MigrationItem first = MigrationItem.server(0, "one.example.org", "Same label");
+        MigrationItem second = MigrationItem.server(1, "two.example.org", "Same label");
+        MigrationItem map = MigrationItem.simple(Category.JM_MP, "journeymap/data/mp/Test_A", "Map");
+        MigrationItem shot = MigrationItem.simple(Category.SHOTS, "screenshots/test.png", "Screenshot");
+        MigrationItem keys = MigrationItem.simple(Category.KEYS, "options.txt", "Keys");
+        keys.files.add(keys.sourceRelDir);
+        MigrationItem.FilePreview preview = new MigrationItem.FilePreview();
+        preview.changes.put("key_key.jump", new SettingChange("1", "2"));
+        preview.changes.put("key_key.sneak", new SettingChange("29", "42"));
+        keys.filePreviews.put(keys.sourceRelDir, preview);
+        keys.choose(true);
+        keys.toggleSetting(keys.sourceRelDir, "key_key.sneak");
+        first.choose(true);
+        second.choose(false);
+        map.choose(true);
+        shot.choose(true);
+        List<MigrationItem> items = java.util.Arrays.asList(first, second, map, shot, keys);
+        List<ItemList.Row> rows = new java.util.ArrayList<>();
+        SettingRows settings = new SettingRows(rows, new java.util.HashSet<>(), () -> {}, i -> {}, false);
+        ReviewRows review = new ReviewRows(rows, new FontRenderer(), width);
+        review.render(items, new MigrationPlan(items, false), false, settings);
+        if (rows.stream().noneMatch(r -> r.description.equals(first.sourceKey))
+                || rows.stream().anyMatch(r -> r.description.equals(second.sourceKey))
+                || rows.stream().noneMatch(r -> r.description.equals(map.sourceRelDir))
+                || rows.stream().noneMatch(r -> r.description.equals(shot.sourceRelDir)))
+            throw new AssertionError("Confirmation must distinguish the exact selected objects");
+        ItemList.Row keyReview = rows.stream().filter(r -> r.name.equals(keys.category.tag())).findFirst().get();
+        if (keyReview.detailCard == null || keyReview.detailCard.entries.stream()
+                .filter(e -> e.change != null).count() != 1 || editable(keyReview))
+            throw new AssertionError("Confirmation summary must contain only selected read-only key changes");
+        first.choose(false);
+        second.choose(true);
+        rows.clear();
+        review.render(items, new MigrationPlan(items, false), false, settings);
+        if (rows.stream().anyMatch(r -> r.description.equals(first.sourceKey))
+                || rows.stream().noneMatch(r -> r.description.equals(second.sourceKey)))
+            throw new AssertionError("Equal selection counts must not hide a changed choice");
+        rows.clear();
+        ModCheckRows modView = new ModCheckRows();
+        modView.select(rows, true, () -> {});
+        ItemList.Row manifest = rows.get(0);
+        if (!DetailContent.selectionLabel(false, false).equals(manifest.detailCard.selection))
+            throw new AssertionError("Manifest must indicate opt-out by default");
+        manifest.click.run();
+        rows.clear();
+        modView.select(rows, true, () -> {});
+        if (!DetailContent.selectionLabel(true, false).equals(rows.get(0).detailCard.selection))
+            throw new AssertionError("Manifest preview must reflect opt-in");
+        rows.clear();
+        modView.review(rows, true, false, () -> {});
+        if (rows.size() != 1 || rows.get(0).click != null || rows.get(0).detailCard == null)
+            throw new AssertionError("Manifest confirmation must be read-only and informative");
+
+        // A configuration with one selected setting is not a fully selected file.
+        rows.clear();
+        MigrationItem rule = MigrationItem.customCfg("config/rules.cfg", "rules.cfg", "Rule");
+        rule.files.add(rule.sourceRelDir);
+        MigrationItem.FilePreview rulePreview = new MigrationItem.FilePreview();
+        rulePreview.changes.put("showGrid", new SettingChange("On", "Off"));
+        rulePreview.changes.put("zoomLevel", new SettingChange("0", "3"));
+        rule.filePreviews.put(rule.sourceRelDir, rulePreview);
+        rule.choose(true);
+        rule.toggleRule("showGrid");
+        gtnhclienttweaks.migration.model.ScanCoverage coverage = new gtnhclienttweaks.migration.model.ScanCoverage();
+        coverage.problem("config/unreadable.cfg", gtnhclienttweaks.migration.model.ScanCoverage.Status.READ);
+        SelectionTree tree = new SelectionTree();
+        tree.render(java.util.Arrays.asList(keys, rule), rows, false, coverage, () -> {}, i -> {});
+        ItemList.Row rulesGroup = rows.stream().filter(r -> "branch:customCfg".equals(r.inspectKey)).findFirst().get();
+        if (rulesGroup.mark != ItemList.Mark.SOME
+                || rulesGroup.detailCard.entries.stream().noneMatch(e -> e.value.equals("rules.cfg")
+                    && SettingRows.summary(rule).equals(e.fileCounts) && e.trailingColor == UiChrome.ACCENT_GOLD)
+                || rulesGroup.detailCard.entries.stream().filter(e -> e.value.equals("config/unreadable.cfg")).count() != 1
+                || rulesGroup.descColor != UiChrome.ACCENT_GOLD)
+            throw new AssertionError("Partial rule count and incomplete scan must both be visible in the parent");
     }
 
     private static void checkPresetPolicies() {
@@ -2577,7 +2703,8 @@ public final class VerifyMigrationScreen {
             for (String lang : new String[]{"en_US", "zh_CN"}) {
                 I18n.setLanguage(lang);
                 for (int width : new int[]{320, 732, 1280}) {
-                    checkDisclosureSplit(width);
+                    checkRightActions(width);
+                    checkConfirmationContents(width);
                     checkMixedSelection(width);
                     checkSingleFile(width);
                     checkBindingNames(width);
@@ -2635,8 +2762,8 @@ public final class VerifyMigrationScreen {
                     if (customCard == null || customCard.entries.stream().noneMatch(e -> e.color == 0x999999)) {
                         throw new AssertionError("Unselected customCfg branch detail must show muted 0/N color in " + lang);
                     }
-                    String itemsLabel = L10n.tr("gtnhclienttweaks.migration.detail.label.items");
-                    if (customCard.entries.stream().noneMatch(e -> itemsLabel.equals(e.label) && e.value.contains("Pollution.cfg"))) {
+                    if (customCard.entries.stream().noneMatch(e -> e.value.contains("Pollution.cfg")
+                            && e.fileCounts != null && e.trailingColor == UiChrome.TEXT_MUTED)) {
                         throw new AssertionError("customCfg branch detail must list contained rule files in " + lang);
                     }
                     pick(screen, L10n.tr("gtnhclienttweaks.migration.group.customCfg"), 0, true);

@@ -46,8 +46,7 @@ final class ModCheckRows {
                 () -> { include = !include; refresh.run(); });
             share.mark(include, false);
             share.inspectKey = "mods:include";
-            share.detailCard = new DetailRenderer.DetailCard(share.name, share.color)
-                .addText(share.description, UiChrome.TEXT_SUB);
+            share.detailCard = manifestCard(share);
             rows.add(share);
             return;
         }
@@ -142,9 +141,21 @@ final class ModCheckRows {
         rows.add(row);
     }
 
+    private DetailRenderer.DetailCard manifestCard(Row row) {
+        DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(row.name,
+            DetailContent.selectionColor(include, false));
+        card.selection = DetailContent.selectionLabel(include, false);
+        card.addText(row.description, UiChrome.TEXT_SUB);
+        return card;
+    }
+
     void review(List<Row> rows, boolean export, boolean hasWorld, Runnable refresh) {
         if (export) {
-            if (include) rows.add(new Row(tr("include"), tr("privacy"), UiChrome.TEXT_PRIMARY, null));
+            if (include) {
+                Row share = new Row(tr("include"), tr("privacy"), UiChrome.TEXT_PRIMARY, null);
+                share.detailCard = manifestCard(share);
+                rows.add(share);
+            }
             return;
         }
         if (check == null) return;
@@ -155,9 +166,18 @@ final class ModCheckRows {
             else if (check.unconfirmed == 0) label = tr("accept", check.missing);
             else if (check.missing == 0) label = tr("acceptUnconfirmed", check.unconfirmed);
             else label = tr("acceptMixed", check.missing, check.unconfirmed);
-            rows.add(new Row(label, tr("loss"),
-                accepted ? UiChrome.ACCENT_GREEN : UiChrome.ACCENT_GOLD,
-                () -> { accepted = !accepted; refresh.run(); }).mark(accepted, false));
+            boolean combined = check.incomplete && (check.missing > 0 || check.unconfirmed > 0);
+            String description = combined ? tr("incomplete") + " | " + tr("loss") : tr("loss");
+            Row risk = new Row(label, description, accepted ? UiChrome.ACCENT_GREEN : UiChrome.ACCENT_GOLD,
+                () -> { accepted = !accepted; refresh.run(); }).mark(accepted, false);
+            DetailRenderer.DetailCard detail = new DetailRenderer.DetailCard(label,
+                DetailContent.selectionColor(accepted, false));
+            detail.selection = DetailContent.selectionLabel(accepted, false);
+            detail.addText(label, UiChrome.TEXT_PRIMARY);
+            if (combined) detail.addText(tr("incomplete"), UiChrome.ACCENT_GOLD);
+            detail.addText(tr("loss"), UiChrome.TEXT_SUB);
+            risk.detailCard = detail;
+            rows.add(risk);
         } else if (hasWorld && check.needsReview()) {
             rows.add(new Row(tr("review"), tr("manual"), UiChrome.ACCENT_GOLD, null));
         }

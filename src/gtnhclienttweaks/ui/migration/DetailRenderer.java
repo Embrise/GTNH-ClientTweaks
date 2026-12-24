@@ -98,9 +98,14 @@ final class DetailRenderer {
                 cell.entry.toggle.run();
         }
 
-        void addFile(String path, String counts, int color) {
-            DetailEntry entry = new DetailEntry("", path, color, true, 7);
-            entry.fileCounts = counts;
+        void addFile(String path, String counts, int color, int countColor) {
+            addSelection(path, counts, color, countColor, true);
+        }
+
+        void addSelection(String name, String status, int color, int statusColor, boolean isPath) {
+            DetailEntry entry = new DetailEntry("", name, color, isPath, 7);
+            entry.fileCounts = status;
+            entry.trailingColor = statusColor;
             entries.add(entry);
             layoutWidth = -1;
         }
@@ -162,18 +167,20 @@ final class DetailRenderer {
         }
 
         private void fileRow(FontRenderer fr, DetailEntry entry, int width) {
-            for (String part : wrapPath(fr, entry.value, width)) line(part, entry.color, PITCH);
+            List<String> parts = entry.isPath ? wrapPath(fr, entry.value, width) : wrapText(fr, entry.value, width);
+            for (String part : parts) line(part, entry.color, PITCH);
             if (entry.fileCounts.isEmpty()) return;
+            if (parts.isEmpty()) line("", entry.color, PITCH);
             int countWidth = fr.func_78256_a(entry.fileCounts);
             if (countWidth > width) {
-                for (String part : wrapText(fr, entry.fileCounts, width)) line(part, entry.color, PITCH);
+                for (String part : wrapText(fr, entry.fileCounts, width)) line(part, entry.trailingColor, PITCH);
                 return;
             }
             DetailLine last = lines.get(lines.size() - 1);
             if (fr.func_78256_a(last.text) + 8 + countWidth > width) line("", 0, PITCH);
             DetailLine counts = lines.get(lines.size() - 1);
             counts.fileCounts = entry.fileCounts;
-            counts.trailingColor = entry.color == ACCENT_BLUE ? TEXT_SUB : entry.color;
+            counts.trailingColor = entry.trailingColor;
         }
 
         private void changeRow(FontRenderer fr, DetailEntry e, int width, int column) {

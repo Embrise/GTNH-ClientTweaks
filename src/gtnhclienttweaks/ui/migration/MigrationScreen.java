@@ -290,8 +290,8 @@ public final class MigrationScreen extends SingleClickScreen {
 
     private void warningPage() {
         title = L10n.tr("gtnhclienttweaks.migration.warning.title");
-        hint = name(detail);
-        DetailRenderer.DetailCard warnCard = PageCards.warning(detail);
+        hint = detail.category.tag();
+        DetailRenderer.DetailCard warnCard = PageCards.warning(detail, exporting());
         frame.pageCards.add(warnCard);
         int warnFooterY = frame.compact(field_146289_q, list);
         button(0, frame.left, warnFooterY, 76, L10n.tr("gtnhclienttweaks.migration.btn.cancel"), !activity.busy());

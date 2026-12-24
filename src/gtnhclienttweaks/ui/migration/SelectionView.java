@@ -11,8 +11,8 @@ import static gtnhclienttweaks.ui.UiChrome.*;
 
 /** Keep the whole selection visible. Only disclosure keys, never old rows, survive a refresh. */
 final class SelectionView implements ItemList.RowView {
-    private static final int INSET = 7, CHECK_SIZE = 15, DISCLOSURE_DEPTH = 6, DETAIL_ICON_WIDTH = 26;
-    static final int CHECK_WIDTH = 32, DISCLOSURE_GAP = 2;
+    private static final int INSET = 7, CHECK_SIZE = 15, DISCLOSURE_DEPTH = 6;
+    static final int CHECK_WIDTH = 36;
     private final Set<String> expanded = new HashSet<>();
     private final Runnable refresh;
     private String resumeKey;
@@ -77,31 +77,28 @@ final class SelectionView implements ItemList.RowView {
         }
     }
 
-    /** Align expanded controls along the right edge; keep a readable body even for nested rows. */
-    static int disclosureStart(ItemList list, Row row) {
-        if (row.children == null) return list.right;
-        int desired = Math.min(100, Math.max(48, (list.right - list.left) / 4));
-        int textStart = list.rowLeft(row) + (row.mark == null ? INSET : CHECK_WIDTH);
-        int available = list.right - textStart - DISCLOSURE_GAP - INSET - 120;
-        return list.right - Math.min(desired, Math.max(24, available));
+    /** Keep both action positions aligned across nesting levels; names never share their click targets. */
+    static int checkboxStart(ItemList list) { return list.right - CHECK_WIDTH; }
+
+    static int disclosureStart(ItemList list) {
+        int width = Math.min(56, Math.max(44, (list.right - list.left) / 7));
+        return checkboxStart(list) - width;
     }
 
     static int bodyRight(ItemList list, Row row) {
-        return row.children == null ? list.right : disclosureStart(list, row) - DISCLOSURE_GAP;
+        if (row.children != null) return disclosureStart(list);
+        return row.mark != null ? checkboxStart(list) : list.right;
     }
 
-    static int textRight(ItemList list, Row row) {
-        boolean detailIcon = row.children == null && !list.useSidePanel && row.detailCard != null;
-        return bodyRight(list, row) - (detailIcon ? DETAIL_ICON_WIDTH : INSET);
-    }
+    static int textRight(ItemList list, Row row) { return bodyRight(list, row) - INSET; }
 
     @Override
     public void click(ItemList list, int index, int x) {
         Row row = list.rows.get(index);
-        if (row.mark != null && x < list.rowLeft(row) + CHECK_WIDTH) {
+        if (row.mark != null && x >= checkboxStart(list)) {
             // A checkbox changes the selection, never what the player is inspecting.
             row.click.run();
-        } else if (row.children != null && x >= disclosureStart(list, row)) {
+        } else if (row.children != null && x >= disclosureStart(list) && x < checkboxStart(list)) {
             if (expanded.remove(row.inspectKey)) {
                 for (int i = index + 1; i < list.rows.size(); i++) {
                     Row child = list.rows.get(i);
@@ -122,26 +119,22 @@ final class SelectionView implements ItemList.RowView {
 
     @Override
     public void draw(ItemList list, FontRenderer fr, Row row, int y, int bottom, boolean hover, int mx) {
-        int left = list.rowLeft(row);
-        int contentX = left + INSET;
-        int x = row.mark == null ? contentX : left + CHECK_WIDTH;
+        int left = list.rowLeft(row), x = left + INSET;
         int bodyEnd = bodyRight(list, row), right = textRight(list, row);
-        int disclosure = disclosureStart(list, row);
+        int check = checkboxStart(list), disclosure = disclosureStart(list);
         boolean bodyHover = hover && mx < bodyEnd;
-        boolean disclosureHover = hover && mx >= disclosure && row.children != null;
-        if (list.useSidePanel && row == list.inspectedRow) {
-            int edge = row.frameBorder == WARNING_EDGE ? WARNING_EDGE : FOCUS_EDGE;
-            drawFrame(left, y, bodyEnd, bottom, edge, FOCUS_BG);
-        } else if (row.children != null || row.framed) {
-            drawFrame(left, y, bodyEnd, bottom, row.framed ? row.frameBorder : LIST_EDGE,
-                bodyHover ? 0xc0303030 : CARD_BG);
-        } else {
-            GuiScreen.func_73734_a(left, y, bodyEnd, bottom, bodyHover ? 0xc0303030 : CARD_BG);
-        }
+        boolean checkHover = hover && row.mark != null && mx >= check;
+        boolean disclosureHover = hover && row.children != null && mx >= disclosure && mx < check;
+        // One continuous row surface; controls only acquire a subtle hover background when targeted.
+        int background = list.useSidePanel && row == list.inspectedRow ? FOCUS_BG
+            : bodyHover ? 0xc0303030 : CARD_BG;
+        GuiScreen.func_73734_a(left, y, list.right, bottom, background);
+        if (checkHover) GuiScreen.func_73734_a(check, y + 1, list.right - 1, bottom - 1, CARD_HOVER);
+        if (disclosureHover) GuiScreen.func_73734_a(disclosure, y + 1, check, bottom - 1, CARD_HOVER);
         int titleY = row.inactive || row.description.isEmpty() ? (y + bottom - 8) / 2 : y + 3;
         if (row.mark != null) {
-            drawChoiceMark(left + (CHECK_WIDTH - CHECK_SIZE) / 2, y + (bottom - y - CHECK_SIZE) / 2 + 1,
-                CHECK_SIZE, row.mark == ItemList.Mark.ALL, row.mark == ItemList.Mark.SOME, bodyHover && mx < x);
+            drawChoiceMark(check + (CHECK_WIDTH - CHECK_SIZE) / 2, y + (bottom - y - CHECK_SIZE) / 2 + 1,
+                CHECK_SIZE, row.mark == ItemList.Mark.ALL, row.mark == ItemList.Mark.SOME, checkHover);
         }
         int space = Math.max(0, right - x);
         String count = row.rightMeta.isEmpty() ? "" : " (" + row.rightMeta + ")";
@@ -163,13 +156,8 @@ final class SelectionView implements ItemList.RowView {
             drawTrimmed(fr, ellipsis(fr, row.description, right - x), x, y + 15, right - x, row.descColor);
         }
         if (row.children != null) {
-            drawFrame(disclosure, y, list.right, bottom,
-                disclosureHover ? 0xffb8b8b8 : LIST_EDGE, disclosureHover ? 0xc0303030 : CARD_BG);
-            ItemList.drawDisclosure((disclosure + list.right) / 2, (y + bottom) / 2, DISCLOSURE_DEPTH,
+            ItemList.drawDisclosure((disclosure + check) / 2, (y + bottom) / 2, DISCLOSURE_DEPTH,
                 expanded.contains(row.inspectKey), disclosureHover ? 0xff000000 | ACCENT_GOLD : 0xffb8b8b8);
-        } else if (!list.useSidePanel && row.detailCard != null) {
-            ItemList.drawDisclosure(list.right - DETAIL_ICON_WIDTH / 2, (y + bottom) / 2, DISCLOSURE_DEPTH,
-                false, bodyHover && mx >= right ? 0xff000000 | ACCENT_GOLD : 0xffb8b8b8);
         }
     }
 }

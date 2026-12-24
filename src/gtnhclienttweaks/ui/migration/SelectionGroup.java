@@ -44,7 +44,8 @@ final class SelectionGroup {
             if (item.risk() == null) item.choose(mark != Mark.ALL);
     }
 
-    Row row(String label, String desc, Runnable toggle, int failures) {
+    Row row(String label, String desc, Runnable toggle, int failures, boolean categorySummary,
+            Map<Category, String> unavailable) {
         List<String> notes = new ArrayList<>();
         if (pending > 0) notes.add(L10n.tr("gtnhclienttweaks.migration.group.pending", pending));
         else if (manual > 0) notes.add(L10n.tr("gtnhclienttweaks.migration.group.confirmed", manual));
@@ -60,9 +61,11 @@ final class SelectionGroup {
         DetailCard card = new DetailCard(label, row.rightMetaColor);
         card.selection = selectionLabel(selected > 0, partial);
         if (!status.isEmpty()) card.addText(status, row.descColor);
-        card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.selection"), selectionText(row.rightMeta),
-            selected > 0 ? TEXT_SUB : TEXT_MUTED);
-        addContents(card, desc);
+        card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.selection"), itemsSelected(selected, items.size()),
+            row.rightMetaColor);
+        long totalBytes = selectedBytes(items, false);
+        if (totalBytes > 0) card.addText(L10n.tr("gtnhclienttweaks.migration.detail.groupTotalSize", size(totalBytes)), TEXT_MUTED);
+        addContents(card, desc, categorySummary, unavailable);
         String hint = mark == null ? "riskBranchHint" : manual > 0 ? "mixedBranchHint" : "branchHint";
         card.divide().addText(L10n.tr("gtnhclienttweaks.migration.detail." + hint), TEXT_MUTED);
         if (pending > 0) addPending(card);
@@ -70,38 +73,39 @@ final class SelectionGroup {
         return row;
     }
 
-    private String selectionText(String count) {
-        long bytes = selectedBytes(items, true);
-        if (bytes > 0)
-            return L10n.tr("gtnhclienttweaks.migration.detail.selectedWithSize", selected, items.size(), size(bytes));
-        long total = selectedBytes(items, false);
-        return total == 0 ? count : count + " ("
-            + L10n.tr("gtnhclienttweaks.migration.detail.groupTotalSize", size(total)) + ")";
-    }
-
-    private void addContents(DetailCard card, String desc) {
-        Map<Category, List<MigrationItem>> categories = new LinkedHashMap<>();
-        for (MigrationItem item : items) {
-            Category category = item.category == Category.PACK_ORDER ? Category.PACKS : item.category;
-            categories.computeIfAbsent(category, c -> new ArrayList<>()).add(item);
-        }
-        List<String> lines = new ArrayList<>();
-        if (categories.size() > 1) {
-            categories.forEach((cat, group) -> lines.add(cat.tag() + " (" + count(group) + "/" + group.size() + ")"));
-        } else {
-            card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.summary"), desc, TEXT_SUB);
-            if (categories.containsKey(Category.CUSTOM_CFG) || categories.containsKey(Category.WORLD)) {
-                for (MigrationItem item : items) {
-                    if (lines.size() == 8) {
-                        lines.add("...");
-                        break;
-                    }
-                    lines.add(item.category == Category.WORLD ? worldName(item) : name(item));
-                }
+    private void addContents(DetailCard card, String desc, boolean categorySummary,
+            Map<Category, String> unavailable) {
+        card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.summary"), desc, TEXT_SUB);
+        card.divide().addText(L10n.tr(categorySummary ? "gtnhclienttweaks.migration.detail.label.items"
+            : "gtnhclienttweaks.migration.detail.label.contents"), TEXT_PRIMARY);
+        if (categorySummary) {
+            Map<Category, List<MigrationItem>> categories = new LinkedHashMap<>();
+            for (MigrationItem item : items) {
+                Category category = item.category == Category.PACK_ORDER ? Category.PACKS : item.category;
+                categories.computeIfAbsent(category, c -> new ArrayList<>()).add(item);
             }
+            categories.forEach((category, group) -> {
+                int chosen = count(group), total = group.size();
+                boolean partial = chosen > 0 && (chosen < total || group.stream().anyMatch(MigrationItem::partial));
+                String status = itemsSelected(chosen, total);
+                if (partial) status += " | " + selectionLabel(true, true);
+                card.addSelection(category.tag(), status, TEXT_PRIMARY, selectionColor(chosen > 0, partial), false);
+            });
+        } else {
+            for (int i = 0; i < Math.min(8, items.size()); i++) {
+                MigrationItem item = items.get(i);
+                String label = item.category == Category.WORLD ? worldName(item) : name(item);
+                boolean isPath = item.category == Category.CUSTOM_CFG
+                    || item.category.extra() && item.category != Category.PACK_ORDER
+                    || item.category == Category.JM_MP || item.category == Category.VP_CLIENT || item.category == Category.TC_NODES;
+                card.addSelection(label, itemSelection(item), TEXT_PRIMARY,
+                    selectionColor(item.selected(), item.partial()), isPath);
+            }
+            if (items.size() > 8)
+                card.addText(L10n.tr("gtnhclienttweaks.migration.group.moreItems", items.size() - 8), TEXT_MUTED);
         }
-        if (!lines.isEmpty()) card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.items"),
-            String.join("\n", lines), TEXT_SUB);
+        unavailable.forEach((category, reason) ->
+            card.addSelection(category.tag(), reason, TEXT_MUTED, TEXT_MUTED, false));
     }
 
     private void addPending(DetailCard card) {

@@ -286,6 +286,14 @@ final class DetailContent {
         return partial ? UiChrome.ACCENT_GOLD : selected ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_MUTED;
     }
 
+    static String itemsSelected(int selected, int total) {
+        return L10n.tr("gtnhclienttweaks.migration.detail.itemsSelected", selected, total);
+    }
+
+    static String itemSelection(MigrationItem item) {
+        return SettingRows.available(item) ? SettingRows.summary(item) : selectionLabel(item.selected(), item.partial());
+    }
+
     static DetailRenderer.Comparison comparison(MigrationItem item, boolean exporting) {
         if (!exporting) return DetailRenderer.Comparison.IMPORT;
         return item.category == Category.CUSTOM_CFG
@@ -295,7 +303,12 @@ final class DetailContent {
     static void addSettings(DetailRenderer.DetailCard card, MigrationItem item, String path,
                             boolean exporting, Runnable refresh) {
         MigrationItem.FilePreview preview = item.filePreviews.get(path);
-        card.selection = item.selectedCount(path) + " / " + preview.changes.size();
+        int selected = item.selectedCount(path), total = preview.changes.size();
+        boolean partial = selected > 0 && selected < total;
+        card.selection = selectionLabel(selected > 0, partial);
+        String counts = L10n.tr(item.category == Category.CUSTOM_CFG ? "gtnhclienttweaks.migration.rules.chosen"
+            : "gtnhclienttweaks.migration.diff.chosen", selected, total);
+        card.addText(counts, selectionColor(selected > 0, partial));
         card.comparison = comparison(item, exporting);
         addSettingChoices(card, item, path, refresh);
     }

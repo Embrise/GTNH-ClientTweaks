@@ -41,9 +41,8 @@ final class ReviewRows {
             if (records.isEmpty()) continue;
             List<MigrationItem> chosen = records(selection, cat);
             int number = chosen.size();
-            info(L10n.tr("gtnhclienttweaks.migration.review.groupCount", cat.tag(), number, records.size()),
+            selectedGroup(cat, chosen, records.size(),
                 number == 0 ? L10n.tr("gtnhclienttweaks.migration.review.skipped") : onlinePolicy(cat, exporting));
-            for (MigrationItem item : chosen) if (item.risk() != null) confirmed(item);
         }
         for (MigrationItem it : records(selection, Category.WORLD)) {
             String summary = size(it.bytes);
@@ -76,12 +75,43 @@ final class ReviewRows {
             List<MigrationItem> group = records(items, cat);
             List<MigrationItem> chosen = records(selection, cat);
             int selected = chosen.size();
-            if (selected > 0) info(
-                L10n.tr("gtnhclienttweaks.migration.review.groupCount", cat.tag(), selected, group.size()),
+            if (selected > 0) selectedGroup(cat, chosen, group.size(),
                 L10n.tr(exporting
                     ? "gtnhclienttweaks.migration.review.extraExport"
                     : "gtnhclienttweaks.migration.review.extraImport"));
-            for (MigrationItem item : chosen) if (item.risk() != null) confirmed(item);
+        }
+    }
+
+    private void selectedGroup(Category category, List<MigrationItem> chosen, int total, String description) {
+        Row group = new Row(L10n.tr("gtnhclienttweaks.migration.review.groupCount", category.tag(), chosen.size(), total),
+            description, UiChrome.TEXT_PRIMARY, null);
+        int selected = chosen.size();
+        DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(category.tag(),
+            selectionColor(selected > 0, selected > 0 && selected < total));
+        card.selection = selected + " / " + total;
+        card.addText(description, UiChrome.TEXT_SUB);
+        group.detailCard = card;
+        rows.add(group);
+        for (MigrationItem item : chosen) {
+            String location = item.category == Category.SERVERS_DAT ? item.sourceKey : item.sourceRelDir;
+            String locationLabel = L10n.tr(item.category == Category.SERVERS_DAT
+                ? "gtnhclienttweaks.migration.detail.label.serverAddr"
+                : "gtnhclienttweaks.migration.detail.label.relPath");
+            card.addPath(name(item), location, UiChrome.TEXT_PRIMARY);
+            DetailRenderer.DetailCard detail = new DetailRenderer.DetailCard(name(item), UiChrome.TEXT_PRIMARY)
+                .addPath(locationLabel, location, UiChrome.TEXT_SUB);
+            if (item.risk() != null) {
+                // Keep the original, separate risk notice in the same group, but expose its full location too.
+                int first = rows.size();
+                confirmed(item);
+                for (int i = first; i < rows.size(); i++) rows.get(i).depth = 1;
+                if (first < rows.size()) rows.get(first).detailCard = detail.addText(item.risk(), UiChrome.ACCENT_GOLD);
+            } else {
+                Row row = new Row(name(item), location, UiChrome.TEXT_PRIMARY, null);
+                row.depth = 1;
+                row.detailCard = detail;
+                rows.add(row);
+            }
         }
     }
 
