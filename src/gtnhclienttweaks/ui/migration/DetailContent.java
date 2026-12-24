@@ -5,6 +5,7 @@ import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationSelection;
+import gtnhclienttweaks.migration.model.MigrationPlan;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.MigrationItem.Category.SummaryGroup;
 import gtnhclienttweaks.migration.source.SourceInfo;
@@ -301,12 +302,61 @@ final class DetailContent {
     }
 
     static String settingSummary(MigrationItem item) {
-        return settingSummary(item, item.selectedSettingCount(), item.settingCount());
+        return withLegacy(settingSummary(item, item.selectedOrdinarySettingCount(), item.ordinarySettingCount()),
+            item.selectedLegacyDefaultCount(), item.legacyDefaultCount());
     }
 
     static String settingSummary(MigrationItem item, int selected, int total) {
         return L10n.tr(item.category == Category.CUSTOM_CFG ? "gtnhclienttweaks.migration.rules.chosen"
             : "gtnhclienttweaks.migration.diff.chosen", selected, total);
+    }
+
+    static String legacyCounts(int selected, int total) {
+        return total == 0 ? "" : L10n.tr("gtnhclienttweaks.migration.legacy.count", selected, total);
+    }
+
+    static String withLegacy(String standard, int selected, int total) {
+        String legacy = legacyCounts(selected, total);
+        return legacy.isEmpty() ? standard : standard.isEmpty() ? legacy : standard + " | " + legacy;
+    }
+
+    static String legacyStatus(int selected, int total) {
+        return L10n.tr("gtnhclienttweaks.migration.legacy.status", selected, total - selected);
+    }
+
+    private static String displayDefault(String path, String key, String value) {
+        if ("true".equals(value)) return L10n.tr("gtnhclienttweaks.migration.diff.on");
+        if ("false".equals(value)) return L10n.tr("gtnhclienttweaks.migration.diff.off");
+        return PreferenceNames.displayChange(path, key, new MigrationItem.SettingChange(null, value)).value;
+    }
+
+    static String legacyNote(String path, String key, String source, String target) {
+        return L10n.tr("gtnhclienttweaks.migration.legacy.changed",
+            displayDefault(path, key, source), displayDefault(path, key, target));
+    }
+
+    /** An explicit, read-only list, including both carried and retained values. */
+    static DetailRenderer.DetailCard legacyDetails(List<MigrationPlan.DefaultChoice> choices) {
+        DetailRenderer.DetailCard card = new DetailRenderer.DetailCard("", UiChrome.TEXT_PRIMARY);
+        int selected = (int) choices.stream().filter(choice -> choice.selected).count();
+        card.addText(legacyStatus(selected, choices.size()), UiChrome.TEXT_PRIMARY);
+        String lastPath = "";
+        for (MigrationPlan.DefaultChoice choice : choices) {
+            String identity = choice.category + ":" + choice.path;
+            if (!identity.equals(lastPath)) {
+                lastPath = identity;
+                card.divide().addPath(choice.category.tag(), choice.path, UiChrome.TEXT_SUB);
+            }
+            String label = PreferenceNames.resolve(choice.key);
+            MigrationItem.SettingChange values = PreferenceNames.displayChange(choice.path, choice.key, choice.change);
+            card.add(label.isEmpty() ? choice.key : label,
+                L10n.tr(choice.selected ? "gtnhclienttweaks.migration.legacy.applied"
+                    : "gtnhclienttweaks.migration.legacy.retained", choice.selected ? values.value : values.before),
+                choice.selected ? UiChrome.TEXT_PRIMARY : UiChrome.TEXT_SUB);
+            card.addText(legacyNote(choice.path, choice.key, choice.sourceDefault, choice.targetDefault),
+                UiChrome.TEXT_SUB);
+        }
+        return card;
     }
 
     static String itemSelection(MigrationItem item) {
@@ -335,7 +385,7 @@ final class DetailContent {
 
         DetailRenderer.DetailEntry addTo(DetailRenderer.DetailCard card) {
             DetailRenderer.DetailEntry entry = card.addChange(label, rawKey, displayed);
-            card.addText(note, UiChrome.ACCENT_GOLD);
+            entry.note = note;
             return entry;
         }
     }
@@ -344,8 +394,16 @@ final class DetailContent {
         MigrationItem.FilePreview preview = item.filePreviews.get(path);
         List<SettingPresentation> settings = new ArrayList<>();
         preview.changes.forEach((key, values) -> {
-            if (!selectedOnly || item.includesSetting(path, key))
-                settings.add(new SettingPresentation(path, key, values, preview.notes.get(key)));
+            if (!selectedOnly || item.includesSetting(path, key)) {
+                String note = preview.notes.get(key);
+                MigrationItem.DefaultChange legacy = preview.legacyDefaults.get(key);
+                if (legacy != null) {
+                    String defaults = legacyNote(path, key, legacy.sourceDefault, legacy.targetDefault);
+                    if (!selectedOnly) defaults += " | " + L10n.tr("gtnhclienttweaks.migration.legacy.choose");
+                    note = note == null || note.isEmpty() ? defaults : note + "\n" + defaults;
+                }
+                settings.add(new SettingPresentation(path, key, values, note));
+            }
         });
         return Collections.unmodifiableList(settings);
     }
@@ -359,11 +417,12 @@ final class DetailContent {
                             MigrationItem item, String path, boolean exporting, Runnable refresh,
                             List<SettingPresentation> settings) {
         MigrationItem.FilePreview preview = item.filePreviews.get(path);
-        int selected = item.selectedCount(path), total = preview.changes.size();
+        int selected = item.selectedOrdinaryCount(path), total = item.ordinaryCount(path);
         boolean partial = selected > 0 && selected < total;
-        card.selection = selectionLabel(selected > 0, partial);
-        String counts = settingSummary(item, selected, total);
-        card.addText(counts, selectionColor(selected > 0, partial));
+        card.selection = total == 0 ? null : selectionLabel(selected > 0, partial);
+        String counts = withLegacy(total == 0 ? "" : settingSummary(item, selected, total),
+            item.selectedLegacyCount(path), item.legacyCount(path));
+        card.addText(counts, selectionColor(selected > 0 || item.selectedLegacyCount(path) > 0, partial));
         card.comparison = comparison(item, exporting);
         addSettingChoices(card, choices, item, path, refresh, settings);
     }

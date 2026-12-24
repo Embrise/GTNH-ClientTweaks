@@ -31,6 +31,10 @@ final class ReviewRows {
             rows.add(row("review:summary", title, summary, new DetailRenderer.DetailCard(title, UiChrome.TEXT_PRIMARY)
                 .addText(summary, UiChrome.TEXT_SUB)));
         }
+        if (!plan.legacyDefaults.isEmpty()) {
+            String title = tr("legacy.title"), status = legacyStatus(plan.legacySelected, plan.legacyTotal);
+            rows.add(row("review:legacy", title, status, legacyDetails(plan.legacyDefaults)));
+        }
         group("personal", Arrays.asList(Category.GAME, Category.KEYS), items, selection, exporting);
         group("modPrefs", Arrays.asList(Category.TWEAKS, Category.MAP_PREFS, Category.NEI_PREFS, Category.NEI_GLOBAL), items, selection, exporting);
         group("rules", Arrays.asList(Category.CUSTOM_CFG), items, selection, exporting);
@@ -51,10 +55,13 @@ final class ReviewRows {
         GroupSummary available = MigrationSelection.summarizeGroup(candidates);
         int total = available.displayTotal;
         int selected = frozenCount(chosen, available.countUnit);
-        String counts = tr(available.countUnit == CountUnit.SETTINGS ? "diff.chosen"
-            : available.countUnit == CountUnit.RULES ? "rules.chosen" : "detail.itemsSelected", selected, total);
+        int legacySelected = chosen.stream().mapToInt(MigrationItem::selectedLegacyDefaultCount).sum();
+        String counts = withLegacy(total == 0 && available.legacyTotal > 0 ? "" :
+            tr(available.countUnit == CountUnit.SETTINGS ? "diff.chosen"
+                : available.countUnit == CountUnit.RULES ? "rules.chosen" : "detail.itemsSelected", selected, total),
+            legacySelected, available.legacyTotal);
         DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(title, UiChrome.TEXT_PRIMARY);
-        card.selection = selected + "/" + total;
+        card.selection = total == 0 && available.legacyTotal > 0 ? null : selected + "/" + total;
         long accepted = chosen.stream().filter(MigrationItem::hasRisk).count();
         String riskCount = accepted == 0 ? "" : tr("group.confirmed", accepted);
         Row group = row("review:group:" + id, title, counts + (riskCount.isEmpty() ? "" : " | " + riskCount), card);
@@ -66,8 +73,9 @@ final class ReviewRows {
             int catSelected = frozenCount(records, category.countUnit);
             int catTotal = category.displayTotal;
             if (categories.size() > 1)
-                card.addFile(cat.tag(), catSelected + "/" + catTotal, UiChrome.TEXT_PRIMARY,
-                    selectionColor(true, catSelected < catTotal));
+                card.addFile(cat.tag(), withLegacy(catTotal == 0 && category.legacyTotal > 0 ? "" : catSelected + "/" + catTotal,
+                    records.stream().mapToInt(MigrationItem::selectedLegacyDefaultCount).sum(), category.legacyTotal),
+                    UiChrome.TEXT_PRIMARY, selectionColor(true, catSelected < catTotal));
         }
         if (!exporting && id.equals("rules")) card.addText(tr("customCfg.spNotice"), UiChrome.ACCENT_GOLD);
         if (!exporting && id.equals("singleplayer")) card.addText(tr("world.copyHint"), UiChrome.TEXT_SUB);
@@ -84,7 +92,7 @@ final class ReviewRows {
     /** Unit and denominator are shared with SELECT. Only the numerator comes from the frozen plan. */
     private static int frozenCount(List<MigrationItem> chosen, CountUnit unit) {
         return unit == CountUnit.ITEMS ? chosen.size()
-            : chosen.stream().mapToInt(MigrationItem::selectedSettingCount).sum();
+            : chosen.stream().mapToInt(MigrationItem::selectedOrdinarySettingCount).sum();
     }
 
     private static Row object(MigrationItem it, List<MigrationItem> selection, boolean exporting) {

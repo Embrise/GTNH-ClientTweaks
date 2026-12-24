@@ -50,18 +50,23 @@ final class PreferenceRows {
             same += file.preview.same;
             skipped += file.preview.skipped();
         }
-        int selected = item.selectedSettingCount(), total = item.settingCount();
-        String summary = summary(item, selected, total, same, skipped);
-        Row parent = new Row(title, summary, TEXT_PRIMARY, choose).mark(item.selected(), item.partial());
-        if (total > 0) parent.rightMeta = selected + "/" + total;
-        parent.rightMetaColor = selectionColor(item.selected(), item.partial());
+        int selected = item.selectedOrdinarySettingCount(), total = item.ordinarySettingCount();
+        String summary = withLegacy(summary(item, selected, total, same, skipped),
+            item.selectedLegacyDefaultCount(), item.legacyDefaultCount());
+        boolean partial = selected > 0 && selected < total;
+        Row parent = new Row(title, summary, TEXT_PRIMARY, total > 0 ? choose : null);
+        if (total > 0) {
+            parent.mark(selected > 0, partial);
+            parent.rightMeta = selected + "/" + total;
+        }
+        parent.rightMetaColor = selectionColor(item.selected(), partial);
         if (skipped > 0) parent.descColor = ACCENT_GOLD;
         parent.inspectKey = "files:" + item.category.name();
         parent.children = children -> {
             for (FileView file : files) children.add(file.row(null));
         };
         DetailCard card = new DetailCard(title, parent.rightMetaColor);
-        card.selection = selectionLabel(item.selected(), item.partial());
+        card.selection = total == 0 ? null : selectionLabel(selected > 0, partial);
         card.comparison = comparison(item, exporting);
         card.addText(settingSummary(item), parent.rightMetaColor);
         if (item.category == Category.CUSTOM_CFG) ruleNotice(card);
@@ -139,9 +144,12 @@ final class PreferenceRows {
         }
 
         int total() { return preview.changes.size(); }
-        int selected() { return item.selectedCount(path); }
-        boolean partial() { return selected() > 0 && selected() < total(); }
-        int statusColor() { return selectionColor(selected() > 0, partial()); }
+        int selected() { return item.selectedOrdinaryCount(path); }
+        int ordinary() { return item.ordinaryCount(path); }
+        int legacy() { return item.legacyCount(path); }
+        int legacySelected() { return item.selectedLegacyCount(path); }
+        boolean partial() { return selected() > 0 && selected() < ordinary(); }
+        int statusColor() { return selectionColor(selected() > 0 || legacySelected() > 0, partial()); }
 
         private List<SettingPresentation> settings() {
             if (presentation == null) presentation = settingPresentations(item, path, false);
@@ -157,7 +165,8 @@ final class PreferenceRows {
 
         void append(DetailCard card) {
             List<String> counts = new ArrayList<>();
-            if (total() > 0) counts.add(selected() + "/" + total());
+            if (ordinary() > 0) counts.add(selected() + "/" + ordinary());
+            if (legacy() > 0) counts.add(legacyCounts(legacySelected(), legacy()));
             counts.addAll(observations());
             int nameColor = total() > 0 ? TEXT_PRIMARY : TEXT_MUTED;
             int countColor = total() > 0 ? statusColor() : preview.skipped() > 0 ? ACCENT_GOLD : TEXT_MUTED;
@@ -168,9 +177,12 @@ final class PreferenceRows {
             int total = total(), selected = selected();
             String filename = path.substring(path.lastIndexOf('/') + 1);
             String rowTitle = title == null || item.category == Category.CUSTOM_CFG ? filename : title;
-            Row row = new Row(rowTitle, PreferenceNames.filePurpose(path, item.category),
+            String purpose = PreferenceNames.filePurpose(path, item.category);
+            // Prioritize the visible legacy count over a redundant file-purpose label when narrow.
+            if (legacy() > 0) purpose = withLegacy("", legacySelected(), legacy()) + " | " + purpose;
+            Row row = new Row(rowTitle, purpose,
                 total == 0 ? TEXT_MUTED : TEXT_PRIMARY,
-                total == 0 ? null : () -> { if (choices.toggleFile(item, path)) refresh.run(); });
+                ordinary() == 0 ? null : () -> { if (choices.toggleFile(item, path)) refresh.run(); });
             row.inspectKey = "file:" + item.category.name() + ":" + path;
             row.inactive = total == 0 && preview.skipped() == 0;
             row.rightMetaColor = statusColor();
@@ -182,8 +194,10 @@ final class PreferenceRows {
             if (!observations.isEmpty()) row.detailCard.addText(String.join(" | ", observations),
                 preview.skipped() > 0 ? ACCENT_GOLD : TEXT_SUB);
             if (total > 0) {
-                row.mark(selected > 0, partial());
-                row.rightMeta = selected + "/" + total;
+                if (ordinary() > 0) {
+                    row.mark(selected > 0, partial());
+                    row.rightMeta = selected + "/" + ordinary();
+                }
                 addSettings(row.detailCard, choices, item, path, exporting, refresh, settings());
             }
             appendSkipped(row.detailCard, preview);

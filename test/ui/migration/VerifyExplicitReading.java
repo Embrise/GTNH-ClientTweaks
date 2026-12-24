@@ -19,7 +19,7 @@ public final class VerifyExplicitReading {
 
     // A synthetic proportional font. Unlike the minimal fixed-width stub, long Latin values
     // produce continuation rows with distinct actual pixel positions.
-    private static final class ProportionalFont extends FontRenderer {
+    static final class ProportionalFont extends FontRenderer {
         @Override public int func_78256_a(String text) {
             int width = 0;
             for (int i = 0; i < text.length(); i++) {
@@ -127,24 +127,34 @@ public final class VerifyExplicitReading {
             .selectable(false, () -> clicks[0]++);
         for (int i = 0; i < 30; i++) card.addText("tail " + i, UiChrome.TEXT_PRIMARY);
         font.lines.clear();
-        DetailRenderer.drawDetailPanel(font, card, 0, 0, 210, 190, "Details", "");
-        List<int[]> valueRows = new ArrayList<>();
-        font.positions.forEach((text, pos) -> {
-            if (text.contains("ZZ")) valueRows.add(pos);
-        });
-        valueRows.sort(Comparator.comparingInt(pos -> pos[1]));
-        check(valueRows.size() >= 2, "Fixture must draw wrapped action");
-        int[] first = valueRows.get(0), next = valueRows.get(1);
-        card.scrollY = first[1] - 24 + 1;
-        font.lines.clear();
-        DetailRenderer.drawDetailPanel(font, card, 0, 0, 210, 100, "Details", "");
-        card.click(first[0], first[1] - card.scrollY);
-        check(clicks[0] == 0, "Clipped first action row cannot toggle");
-        int continuationY = next[1] - card.scrollY;
-        check(font.positions.values().stream().anyMatch(pos -> pos[0] == next[0] && pos[1] == continuationY),
-            "Continuation must actually be drawn in the viewport");
-        card.click(next[0], continuationY);
-        check(clicks[0] == 1, "Visible continuation toggles even when its first row is outside viewport");
+        net.minecraft.client.gui.GuiScreen.rectangles = new ArrayList<>();
+        try {
+            DetailRenderer.drawDetailPanel(font, card, 0, 0, 210, 190, "Details", "");
+            List<int[]> valueRows = new ArrayList<>();
+            font.positions.forEach((text, pos) -> {
+                if (text.contains("ZZ")) valueRows.add(pos);
+            });
+            valueRows.sort(Comparator.comparingInt(pos -> pos[1]));
+            check(valueRows.size() >= 2, "Fixture must draw wrapped read-only value");
+            int[] mark = net.minecraft.client.gui.GuiScreen.rectangles.stream()
+                .filter(rect -> rect[2] - rect[0] == 11 && rect[3] - rect[1] == 1)
+                .min(Comparator.comparingInt(rect -> rect[1]))
+                .orElseThrow(() -> new AssertionError("One visible checkbox is required"));
+            card.click(valueRows.get(1)[0], valueRows.get(1)[1]);
+            check(clicks[0] == 0, "Value continuations are read-only, not another action");
+            card.scrollY = mark[1] - 24 + 1;
+            font.lines.clear();
+            net.minecraft.client.gui.GuiScreen.rectangles.clear();
+            DetailRenderer.drawDetailPanel(font, card, 0, 0, 210, 100, "Details", "");
+            card.click(mark[0] + 2, mark[1] - card.scrollY + 3);
+            check(clicks[0] == 0, "Partially clipped checkbox cannot toggle");
+            card.scrollY = 0;
+            DetailRenderer.drawDetailPanel(font, card, 0, 0, 210, 190, "Details", "");
+            card.click(mark[0] + 2, mark[1] + 3);
+            check(clicks[0] == 1, "Actually drawn checkbox invokes the only selection action");
+        } finally {
+            net.minecraft.client.gui.GuiScreen.rectangles = null;
+        }
     }
 
     private static void layout(FontRenderer font) {

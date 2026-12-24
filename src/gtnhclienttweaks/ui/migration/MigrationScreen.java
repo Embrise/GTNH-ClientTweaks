@@ -71,7 +71,8 @@ public final class MigrationScreen extends SingleClickScreen {
     final TaskActivity activity = new TaskActivity();
     private int fieldX, fieldY, fieldW;
     private String error = "";
-    private boolean readingError;
+    private boolean readingError, readingLegacy;
+    private int legacyDetailScroll;
     private int errorOffset, readingOffset;
 
     private ModCheckRows modRows;
@@ -93,12 +94,14 @@ public final class MigrationScreen extends SingleClickScreen {
     private boolean exporting() { return task == Task.EXPORT; }
 
     private static final class FooterStats {
-        final int count;
+        final int count, legacySelected, legacyTotal;
         final long bytes;
 
         FooterStats(List<MigrationItem> items) {
             count = DetailContent.count(items);
             bytes = selectedBytes(items, true);
+            legacySelected = items.stream().mapToInt(MigrationItem::selectedLegacyDefaultCount).sum();
+            legacyTotal = items.stream().mapToInt(MigrationItem::legacyDefaultCount).sum();
         }
     }
 
@@ -122,9 +125,9 @@ public final class MigrationScreen extends SingleClickScreen {
         list.clearInspected();
         statsRevision = -1;
         selectionStats = null;
-        recommendAvailable = preview.items.stream().anyMatch(MigrationItem::recommended);
+        recommendAvailable = preview.items.stream().anyMatch(i -> i.recommended() && i.ordinaryAvailable());
         worldsAvailable = preview.items.stream().anyMatch(i -> i.category == Category.WORLD && !i.empty && !i.hasRisk());
-        ordinaryAvailable = preview.items.stream().anyMatch(i -> !i.empty && !i.hasRisk());
+        ordinaryAvailable = preview.items.stream().anyMatch(MigrationItem::ordinaryAvailable);
         if (exporting()) {
             input = "";
             exportForm.reset();
@@ -241,11 +244,14 @@ public final class MigrationScreen extends SingleClickScreen {
             return;
         }
 
-        if (readingError) {
-            title = L10n.tr("gtnhclienttweaks.migration.err.details");
+        if (readingError || readingLegacy) {
+            title = L10n.tr(readingError ? "gtnhclienttweaks.migration.err.details"
+                : "gtnhclienttweaks.migration.legacy.title");
             hint = "";
-            frame.pageCards.add(new DetailRenderer.DetailCard("", UiChrome.ACCENT_RED)
+            if (readingError) frame.pageCards.add(new DetailRenderer.DetailCard("", UiChrome.ACCENT_RED)
                 .addText(currentError(), UiChrome.ACCENT_RED));
+            else frame.pageCards.add(legacyDetails(page == Page.REVIEW ? plan.legacyDefaults
+                : MigrationPlan.defaultChoices(reviewed.items)));
             int footer = frame.compact(field_146289_q, list);
             button(0, frame.left, footer, 76, frame.backLabel, true);
             return;
@@ -373,6 +379,7 @@ public final class MigrationScreen extends SingleClickScreen {
             : importHint();
         boolean editing = list.fullDetail && !frame.useSidePanel;
         refreshSelectionStats();
+        if (legacyTotal() > 0) frame.listEnd -= 13;
         List<Row> roots = new ArrayList<>();
         MigrationSelection session = choices;
         Runnable refreshSelection = () -> { if (currentSelection(session)) refresh(); };
@@ -411,6 +418,7 @@ public final class MigrationScreen extends SingleClickScreen {
             ? "gtnhclienttweaks.migration.review.exportHint"
             : "gtnhclienttweaks.migration.review.importHint");
         list.interaction = ItemList.Interaction.REVIEW;
+        if (legacyTotal() > 0) frame.listEnd -= 13;
         boolean reading = list.fullDetail && !frame.useSidePanel;
         if (exporting()) {
             if (!reading) {
@@ -585,10 +593,13 @@ public final class MigrationScreen extends SingleClickScreen {
 
     private void back() {
         if (activity.busy()) return;
-        if (readingError) {
-            readingError = false;
+        if (readingError || readingLegacy) {
+            boolean wasLegacy = readingLegacy;
+            readingError = readingLegacy = false;
             list.offset = errorOffset;
             func_73866_w_();
+            if (wasLegacy && list.inspectedRow != null && list.inspectedRow.detailCard != null)
+                list.inspectedRow.detailCard.scrollY = legacyDetailScroll;
             return;
         }
         if (list.fullDetail && !frame.useSidePanel) {
@@ -750,7 +761,7 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private void confirm() {
-        if (readingError || list.fullDetail) return;
+        if (readingError || readingLegacy || list.fullDetail) return;
         if (page == Page.REVIEW && pendingConfirmation() != null) return;
         final MigrationPlan execution = plan;
         Path game = gameDir();
@@ -824,7 +835,7 @@ public final class MigrationScreen extends SingleClickScreen {
             return;
         }
         int id = b.field_146127_k;
-        if (readingError && id != 0) return;
+        if ((readingError || readingLegacy) && id != 0) return;
         switch (id) {
             case 0: back(); break;
             case 3:
@@ -915,6 +926,14 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     protected void func_73864_a(int x, int y, int button) {
+        if (!activity.busy() && button == 0 && legacyActionHit(x, y)) {
+            readingLegacy = true;
+            errorOffset = list.offset;
+            legacyDetailScroll = list.inspectedRow == null || list.inspectedRow.detailCard == null
+                ? 0 : list.inspectedRow.detailCard.scrollY;
+            func_73866_w_();
+            return;
+        }
         if (!activity.busy() && button == 0 && errorActionHit(x, y)) {
             readingError = true;
             errorOffset = list.offset;
@@ -938,11 +957,11 @@ public final class MigrationScreen extends SingleClickScreen {
             return;
         }
         if (field != null) field.func_146192_a(x, y, button);
-        if (page == Page.REVIEW && exporting() && !list.fullDetail && !readingError
+        if (page == Page.REVIEW && exporting() && !list.fullDetail && !readingError && !readingLegacy
                 && exportForm.mouseClicked(x, y, button, frame.left, frame.actionRight, frame.cardTop, this::pickExportDestination)) {
             return;
         }
-        if (readingError) { super.func_73864_a(x, y, button); return; }
+        if (readingError || readingLegacy) { super.func_73864_a(x, y, button); return; }
         boolean editing = list.fullDetail;
         int priorOffset = list.offset;
         if (list.handleRowClick(x, y, button)) {
@@ -965,7 +984,7 @@ public final class MigrationScreen extends SingleClickScreen {
             return;
         }
         if (code == 1) { back(); return; }
-        if (readingError) {
+        if (readingError || readingLegacy) {
             if (code == 200 || code == 201) frame.pageCards.get(0).scroll(1);
             if (code == 208 || code == 209) frame.pageCards.get(0).scroll(-1);
             return;
@@ -1013,7 +1032,7 @@ public final class MigrationScreen extends SingleClickScreen {
             int statusY = Math.min(field_146295_m - 10, frame.panelBottom + 4);
             if (activity.busy()) {
                 drawBusyStatus(frame.left, statusY, frame.right - frame.left);
-            } else if (!readingError && !currentError().isEmpty()) {
+            } else if (!readingError && !readingLegacy && !currentError().isEmpty()) {
                 drawErrorStatus(frame.left, statusY, frame.right);
             }
             super.func_73863_a(mx, my, dt);
@@ -1055,6 +1074,7 @@ public final class MigrationScreen extends SingleClickScreen {
         int statusRight = list.useSidePanel ? list.detailRight : frame.right;
         boolean oldClientSources = page == Page.SOURCE && task == Task.INSTANCE && !list.fullDetail;
         int statusY = statusY();
+        if (!activity.busy() && legacyTotal() > 0) drawLegacyStatus(statusY - 12, statusRight);
         if (!activity.busy() && !currentError().isEmpty()) {
             drawErrorStatus(frame.left, statusY, statusRight);
             return;
@@ -1095,6 +1115,35 @@ public final class MigrationScreen extends SingleClickScreen {
         }
     }
 
+    private int legacyTotal() {
+        if (page == Page.SELECT && selectionStats != null) return selectionStats.legacyTotal;
+        if (page == Page.REVIEW && plan != null) return plan.legacyTotal;
+        return 0;
+    }
+
+    private int legacySelected() {
+        if (page == Page.SELECT && selectionStats != null) return selectionStats.legacySelected;
+        return page == Page.REVIEW && plan != null ? plan.legacySelected : 0;
+    }
+
+    private int legacyActionX(int right) {
+        return right - field_146289_q.func_78256_a(L10n.tr("gtnhclienttweaks.migration.legacy.view"));
+    }
+
+    private boolean legacyActionHit(int x, int y) {
+        if (readingError || readingLegacy || legacyTotal() == 0 || frame.compactLayout) return false;
+        int right = frame.actionRight;
+        int top = statusY() - 12;
+        return x >= legacyActionX(right) && x < right && y >= top && y < top + 10;
+    }
+
+    private void drawLegacyStatus(int y, int right) {
+        int action = legacyActionX(right);
+        UiChrome.drawTrimmed(field_146289_q, legacyStatus(legacySelected(), legacyTotal()), frame.left,
+            y, Math.max(0, action - frame.left - 5), UiChrome.TEXT_PRIMARY);
+        field_146289_q.func_78261_a(L10n.tr("gtnhclienttweaks.migration.legacy.view"), action, y, UiChrome.ACCENT_BLUE);
+    }
+
     private String currentError() {
         if (!error.isEmpty()) return error;
         if (page == Page.REVIEW && exporting()) return exportForm.exportNameError;
@@ -1114,7 +1163,7 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private boolean errorActionHit(int x, int y) {
-        return !readingError && !currentError().isEmpty() && x >= errorActionX(errorRight()) && x < errorRight()
+        return !readingError && !readingLegacy && !currentError().isEmpty() && x >= errorActionX(errorRight()) && x < errorRight()
             && y >= statusY() && y < statusY() + 10;
     }
 

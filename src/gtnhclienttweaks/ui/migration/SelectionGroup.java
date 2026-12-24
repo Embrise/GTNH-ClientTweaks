@@ -38,19 +38,23 @@ final class SelectionGroup {
             Map<Category, String> unavailable, Consumer<DetailCard> fileContents) {
         int selected = summary.selected(), manual = summary.riskCount(), pending = summary.pendingRisk;
         List<String> notes = new ArrayList<>();
+        if (summary.legacyTotal > 0) notes.add(legacyCounts(summary.legacySelected, summary.legacyTotal));
         if (pending > 0) notes.add(L10n.tr("gtnhclienttweaks.migration.group.pending", pending));
         else if (manual > 0) notes.add(L10n.tr("gtnhclienttweaks.migration.group.confirmed", manual));
         if (failures > 0) notes.add(L10n.tr("gtnhclienttweaks.migration.scope.failures", failures));
         String status = String.join(" | ", notes);
         Row row = new Row(label, status.isEmpty() ? desc : status, TEXT_PRIMARY, mark == null ? null : toggle);
         row.mark = mark;
-        row.rightMeta = summary.displaySelected + "/" + summary.displayTotal;
+        if (summary.displayTotal > 0 || summary.legacyTotal == 0)
+            row.rightMeta = summary.displaySelected + "/" + summary.displayTotal;
         if (pending > 0 || failures > 0) row.descColor = ACCENT_GOLD;
 
-        boolean partial = summary.partial();
-        row.rightMetaColor = selectionColor(selected > 0, partial);
+        boolean fieldLegacy = summary.legacyTotal > 0 && summary.countUnit != CountUnit.ITEMS;
+        boolean partial = fieldLegacy ? summary.displaySelected > 0 && summary.displaySelected < summary.displayTotal : summary.partial();
+        boolean chosen = fieldLegacy ? summary.displaySelected > 0 : selected > 0;
+        row.rightMetaColor = selectionColor(chosen, partial);
         DetailCard card = new DetailCard(label, row.rightMetaColor);
-        card.selection = selectionLabel(selected > 0, partial);
+        card.selection = fieldLegacy && summary.displayTotal == 0 ? null : selectionLabel(chosen, partial);
         if (!status.isEmpty()) card.addText(status, row.descColor);
         if (!items.isEmpty() && items.stream().allMatch(item -> item.category == Category.CUSTOM_CFG))
             card.addText(L10n.tr("gtnhclienttweaks.migration.customCfg.spNotice"), ACCENT_GOLD);
@@ -72,11 +76,13 @@ final class SelectionGroup {
     }
 
     private static String countText(GroupSummary group) {
+        String counts;
         if (group.countUnit == CountUnit.SETTINGS)
-            return L10n.tr("gtnhclienttweaks.migration.diff.chosen", group.displaySelected, group.displayTotal);
-        if (group.countUnit == CountUnit.RULES)
-            return L10n.tr("gtnhclienttweaks.migration.rules.chosen", group.displaySelected, group.displayTotal);
-        return itemsSelected(group.displaySelected, group.displayTotal);
+            counts = L10n.tr("gtnhclienttweaks.migration.diff.chosen", group.displaySelected, group.displayTotal);
+        else if (group.countUnit == CountUnit.RULES)
+            counts = L10n.tr("gtnhclienttweaks.migration.rules.chosen", group.displaySelected, group.displayTotal);
+        else counts = itemsSelected(group.displaySelected, group.displayTotal);
+        return group.displayTotal == 0 && group.legacyTotal > 0 ? "" : counts;
     }
 
     private void addContents(DetailCard card, String desc, boolean categorySummary,
@@ -101,7 +107,7 @@ final class SelectionGroup {
                 GroupSummary categoryCounts = MigrationSelection.summarizeGroup(group);
                 int chosen = categoryCounts.selected();
                 boolean partial = categoryCounts.partial();
-                String status = countText(categoryCounts);
+                String status = withLegacy(countText(categoryCounts), categoryCounts.legacySelected, categoryCounts.legacyTotal);
                 if (partial) status += " | " + selectionLabel(true, true);
                 card.addSelection(category.tag(), status, TEXT_PRIMARY, selectionColor(chosen > 0, partial), false);
             });

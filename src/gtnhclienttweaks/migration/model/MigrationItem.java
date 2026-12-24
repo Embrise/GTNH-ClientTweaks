@@ -112,12 +112,21 @@ public final class MigrationItem {
     /** Reasons describe an actual failed native comparison, never an inferred mod removal. */
     public enum SkipReason { TARGET_FILE_MISSING, TARGET_KEY_MISSING, TARGET_VALUE_UNSUPPORTED, INCOMPATIBLE_TYPE, NO_COMPATIBLE_VALUE }
 
+    public static final class DefaultChange {
+        public final String sourceDefault, targetDefault;
+        public DefaultChange(String sourceDefault, String targetDefault) {
+            this.sourceDefault = sourceDefault;
+            this.targetDefault = targetDefault;
+        }
+    }
+
     public static final class FilePreview {
         public int same;
         public final Map<String,SkipReason> skippedSettings = new LinkedHashMap<>();
         public int skipped() { return skippedSettings.size(); }
         public final Map<String,SettingChange> changes = new LinkedHashMap<>();
         public final Map<String,String> notes = new LinkedHashMap<>();
+        public final Map<String,DefaultChange> legacyDefaults = new LinkedHashMap<>();
 
         FilePreview snapshot() {
             FilePreview copy = new FilePreview();
@@ -125,6 +134,7 @@ public final class MigrationItem {
             copy.skippedSettings.putAll(skippedSettings);
             copy.changes.putAll(changes);
             copy.notes.putAll(notes);
+            copy.legacyDefaults.putAll(legacyDefaults);
             return copy;
         }
     }
@@ -185,6 +195,47 @@ public final class MigrationItem {
 
     public int selectedSettingCount() {
         return filePreviews.keySet().stream().mapToInt(this::selectedCount).sum();
+    }
+
+    public int legacyCount(String path) {
+        FilePreview p = filePreviews.get(path);
+        return p == null ? 0 : p.legacyDefaults.size();
+    }
+
+    public int selectedLegacyCount(String path) {
+        FilePreview p = filePreviews.get(path);
+        return p == null ? 0 : (int) p.legacyDefaults.keySet().stream().filter(key -> includesSetting(path, key)).count();
+    }
+
+    public int ordinaryCount(String path) {
+        FilePreview p = filePreviews.get(path);
+        return p == null ? 0 : p.changes.size() - legacyCount(path);
+    }
+
+    public int selectedOrdinaryCount(String path) { return selectedCount(path) - selectedLegacyCount(path); }
+    public int legacyDefaultCount() { return filePreviews.keySet().stream().mapToInt(this::legacyCount).sum(); }
+    public int selectedLegacyDefaultCount() { return filePreviews.keySet().stream().mapToInt(this::selectedLegacyCount).sum(); }
+    public int ordinarySettingCount() { return settingCount() - legacyDefaultCount(); }
+    public int selectedOrdinarySettingCount() { return selectedSettingCount() - selectedLegacyDefaultCount(); }
+
+    public boolean ordinaryAvailable() { return !empty && !hasRisk() && (legacyDefaultCount() == 0 || ordinarySettingCount() > 0); }
+    public boolean ordinarySelected() { return ordinaryAvailable() && (legacyDefaultCount() == 0 ? selected() : selectedOrdinarySettingCount() > 0); }
+    /** Whether known skipped fields belong to an ordinary whole-category selection. */
+    public boolean allOrdinarySelected() {
+        return legacyDefaultCount() == 0 ? selected() && !partial()
+            : ordinarySettingCount() > 0 && selectedOrdinarySettingCount() == ordinarySettingCount();
+    }
+
+    public boolean ordinaryPartial() {
+        return legacyDefaultCount() == 0 ? partial()
+            : selectedOrdinarySettingCount() > 0 && selectedOrdinarySettingCount() < ordinarySettingCount();
+    }
+
+    /** Bulk selection never changes the manually chosen old defaults. */
+    public void chooseOrdinary(boolean value) {
+        if (!ordinaryAvailable()) return;
+        if (legacyDefaultCount() == 0) choose(value);
+        else selection.chooseOrdinary(value, filePreviews, false);
     }
 
     public boolean includesRule(String key) { return includesSetting(sourceRelDir, key); }
@@ -282,7 +333,7 @@ public final class MigrationItem {
     private Risk riskKind;
 
     public boolean recommended() {
-        return !empty && !hasRisk()
+        return ordinaryAvailable()
             && (category.preference() || category.online() && category != Category.TC_NODES);
     }
 
@@ -297,6 +348,8 @@ public final class MigrationItem {
 
     public void choose(boolean value) {
         selection.choose(value && !empty && !hasRisk());
+        if (value && !empty && !hasRisk() && legacyDefaultCount() > 0)
+            selection.chooseOrdinary(true, filePreviews, true);
     }
 
     public void acceptRisk() {

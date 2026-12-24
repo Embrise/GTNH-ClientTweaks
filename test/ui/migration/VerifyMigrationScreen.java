@@ -489,18 +489,20 @@ public final class VerifyMigrationScreen {
         if (!scale.equals(L10n.tr("gtnhclienttweaks.settings.scalePatch"))) throw new AssertionError(scale);
         compact.addChange(scale, "fractionalGuiScale", new SettingChange("Off", "On")).selectable(true, () -> {});
         screen.field_146289_q.lines.clear();
-        DetailRenderer.drawDetailPanel(screen.field_146289_q, compact, 0, 0, 278, 260, "Details", "");
-        if (!screen.field_146289_q.drawn.contains(scale) || font.drawn.contains("fractionalGuiScale")
-                || !font.drawn.contains(L10n.tr("gtnhclienttweaks.migration.diff.keep", "Off"))
-                || !font.drawn.contains(L10n.tr("gtnhclienttweaks.migration.diff.use", "On"))
-                || compact.maxScroll != 0)
-            throw new AssertionError("Actions should include their values: " + font.drawn);
+        GuiScreen.rectangles = new java.util.ArrayList<>();
+        try {
+            DetailRenderer.drawDetailPanel(screen.field_146289_q, compact, 0, 0, 278, 260, "Details", "");
+            if (!String.join("", font.drawn).contains(scale) || font.drawn.contains("fractionalGuiScale")
+                    || !font.drawn.contains("Off") || !font.drawn.contains("On")
+                    || compact.maxScroll != 0 || VerifyCompareTable.marks().size() != 2)
+                throw new AssertionError("One checkbox and both complete read-only values expected: " + font.drawn);
+        } finally {
+            GuiScreen.rectangles = null;
+        }
         try {
             for (String lang : new String[]{"zh_CN", "en_US"}) {
                 I18n.setLanguage(lang);
                 checkChangeTable();
-                checkCompactChoices();
-                checkMixedChoices();
                 checkPreferenceOverview();
             }
         } finally {
@@ -509,85 +511,6 @@ public final class VerifyMigrationScreen {
         for (int i = 0; i < 20; i++) card.addText("Extra " + i, 0xffffff);
         DetailRenderer.drawDetailPanel(font, card, 10, 30, 310, 200, "Details", "");
         if (card.maxScroll == 0 || !card.scroll(120)) throw new AssertionError("Narrow detail overflow");
-    }
-
-    private static void checkCompactChoices() {
-        FontRenderer fr = new FontRenderer();
-        DetailRenderer.DetailCard card = new DetailRenderer.DetailCard("options.txt", 0xffffff);
-        card.selection = "0 / 31";
-        int[] chosen = {-1};
-        for (int i = 0; i < 31; i++) {
-            int index = i;
-            card.addChange("FOV " + i, "test.fov." + i, new SettingChange("0", String.valueOf(i + 1)))
-                .selectable(false, () -> chosen[0] = index);
-        }
-        // Full-size selection panel, including the fixed file header and bottom padding.
-        DetailRenderer.drawDetailPanel(fr, card, 0, 0, 339, 261, "Details", "");
-        String use = L10n.tr("gtnhclienttweaks.migration.diff.use", 1);
-        int[] at = fr.positions.get(use);
-        if (at == null || at[1] != fr.positions.get("FOV 0")[1] || !fr.drawn.contains("FOV 10")
-                || !fr.drawn.contains(L10n.tr("gtnhclienttweaks.migration.diff.use", 11))
-                || fr.drawn.contains("FOV 11") || fr.drawn.contains("test.fov.0"))
-            throw new AssertionError("Expected eleven compact rows with actions aligned to names");
-        card.scrollY = 9;
-        fr.lines.clear();
-        DetailRenderer.drawDetailPanel(fr, card, 0, 0, 339, 261, "Details", "");
-        card.click(at[0], 27);
-        if (chosen[0] >= 0 || fr.drawn.contains(use)) throw new AssertionError("Clipped action accepted a click");
-        card.scrollY = 0;
-        card.scroll(-1);
-        DetailRenderer.drawDetailPanel(fr, card, 0, 0, 339, 261, "Details", "");
-        card.click(at[0], at[1]);
-        if (chosen[0] != 1) throw new AssertionError("Wheel and hit target disagree");
-
-        DetailRenderer.DetailCard wide = new DetailRenderer.DetailCard("test.cfg", 0xffffff);
-        wide.selection = "0 / 1";
-        String value = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
-        wide.addChange("Long setting name", "example", new SettingChange("0", value))
-            .selectable(false, () -> chosen[0] = 2);
-        fr.lines.clear();
-        DetailRenderer.drawDetailPanel(fr, wide, 0, 0, 276, 154, "Details", "");
-        if (!String.join("", fr.drawn).contains(value) || wide.maxScroll > 0)
-            throw new AssertionError("Long action must wrap intact below its name");
-        int[] end = fr.positions.get(fr.drawn.get(fr.drawn.size() - 1));
-        wide.click(end[0], end[1]);
-        if (chosen[0] != 2) throw new AssertionError("Wrapped text must share the same target");
-    }
-
-    private static void checkMixedChoices() {
-        String name = I18n.getLanguage().equals("zh_CN") ? "物品面板缩放比例（百分比）" : "Item panel scale (percent)";
-        DetailRenderer.DetailCard card = new DetailRenderer.DetailCard("config/NEI/client.cfg", UiChrome.ACCENT_GREEN);
-        card.selection = "2 / 3";
-        int[] changed = {-1};
-        card.addChange("ID", "id", new SettingChange("0", "1")).selectable(true, () -> changed[0] = 0);
-        card.addChange(name, "scale", new SettingChange("80", "90")).selectable(false, () -> changed[0] = 1);
-        card.addChange("NEI", "nei", new SettingChange("2", "3")).selectable(true, () -> changed[0] = 2);
-        FontRenderer fr = new FontRenderer();
-        for (int width : new int[]{339, 276, 287, 339}) {
-            fr.lines.clear();
-            DetailRenderer.drawDetailPanel(fr, card, 0, 0, width, 180, "Details", "");
-            if (!String.join("", fr.drawn).contains(name)) throw new AssertionError("Truncated name " + fr.drawn);
-            int[] keepX = new int[3], useX = new int[3];
-            String[] before = {"0", "80", "2"}, after = {"1", "90", "3"};
-            for (int i = 0; i < 3; i++) {
-                String keep = L10n.tr("gtnhclienttweaks.migration.diff.keep", before[i]);
-                String use = L10n.tr("gtnhclienttweaks.migration.diff.use", after[i]);
-                int[] left = fr.positions.get(keep), right = fr.positions.get(use);
-                if (left == null || right == null || left[1] != right[1] || left[0] + fr.func_78256_a(keep) >= right[0] - 14
-                        || right[0] + fr.func_78256_a(use) > width - 12)
-                    throw new AssertionError("Overlapping choices at " + width + " " + fr.drawn);
-                keepX[i] = left[0];
-                useX[i] = right[0];
-                if (keepX[i] != keepX[0] || useX[i] != useX[0])
-                    throw new AssertionError("Choices must stay in their columns when names wrap");
-                if (fr.colors.get(i == 1 ? keep : use) != UiChrome.ACCENT_GREEN
-                        || fr.colors.get(i == 1 ? use : keep) != UiChrome.TEXT_SECONDARY)
-                    throw new AssertionError("Only the chosen value should be green");
-                changed[0] = -1;
-                card.click(i == 1 ? right[0] : left[0], left[1]);
-                if (changed[0] != i) throw new AssertionError("Wrong row after wrapping");
-            }
-        }
     }
 
     private static ItemList.Row row(MigrationScreen screen, String key) {
@@ -2369,6 +2292,38 @@ public final class VerifyMigrationScreen {
         ItemList list = screen.list;
         FontRenderer font = screen.field_146289_q;
         DetailRenderer.DetailCard card = list.inspectedRow.detailCard;
+        if (card.comparison == DetailRenderer.Comparison.IMPORT) {
+            DetailRenderer.DetailEntry target = card.entries.stream().filter(e -> e.change != null && e.toggle != null
+                && (card.comparison.skip(e.change).equals(text) || card.comparison.apply(e.change).equals(text)))
+                .findFirst().orElseThrow(() -> new AssertionError("Missing setting for desired choice " + text));
+            boolean desired = card.comparison.apply(target.change).equals(text);
+            GuiScreen.rectangles = new java.util.ArrayList<>();
+            try {
+                for (int attempt = 0; attempt < 80; attempt++) {
+                    font.lines.clear();
+                    GuiScreen.rectangles.clear();
+                    screen.func_73863_a(list.detailLeft + 10, list.detailTop + 40, 0);
+                    int[] title = font.positions.entrySet().stream().filter(e -> !e.getKey().isEmpty()
+                            && target.value.startsWith(e.getKey()) && e.getValue()[0] == list.detailLeft + 14)
+                        .map(java.util.Map.Entry::getValue).min(java.util.Comparator.comparingInt(at -> at[1])).orElse(null);
+                    int[] mark = title == null ? null : VerifyCompareTable.marks().stream()
+                        .filter(r -> r[0] > list.detailLeft && r[2] < list.detailRight && r[1] == title[1])
+                        .findFirst().orElse(null);
+                    if (mark != null) {
+                        int scroll = card.scrollY;
+                        if (target.checked != desired) screen.func_73864_a(mark[0] + 2, mark[1] + 3, 0);
+                        else screen.func_73864_a(title[0], title[1], 0); // already-selected desired state: name is read-only
+                        if (list.inspectedRow.detailCard.scrollY != scroll)
+                            throw new AssertionError("Checkbox/read-only value reset detail scroll");
+                        return;
+                    }
+                    if (!card.scroll(-1)) break;
+                }
+                throw new AssertionError("Unreachable actual checkbox: " + text + " " + font.drawn);
+            } finally {
+                GuiScreen.rectangles = null;
+            }
+        }
         for (int attempt = 0; attempt < 30; attempt++) {
             font.lines.clear();
             screen.func_73863_a(list.detailLeft + 10, list.detailTop + 40, 0);
@@ -3199,6 +3154,8 @@ public final class VerifyMigrationScreen {
         checkPresetPolicies();
         VerifyTreeState.run();
         VerifyExplicitReading.run();
+        VerifyCompareTable.run();
+        VerifyLegacyDefaultsUi.run();
         VerifyExportFallback.run();
         VerifySettingPresentation.run();
         VerifyFileSettingView.run();

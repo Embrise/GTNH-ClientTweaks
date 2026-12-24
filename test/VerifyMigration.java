@@ -54,6 +54,7 @@ public class VerifyMigration {
         VerifyMigrationSelection.run();
         VerifyGroupSummary.run();
         VerifyGroupDisplayUnits.run();
+        VerifyLegacyDefaults.run();
         VerifyScanCoverage.run();
         VerifySelectedPaths.run();
         VerifyExportClassification.run();

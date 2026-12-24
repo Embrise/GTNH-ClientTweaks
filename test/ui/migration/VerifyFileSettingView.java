@@ -56,7 +56,7 @@ public final class VerifyFileSettingView {
     }
 
     private static boolean shows(DetailCard card, String text) {
-        return card.entries.stream().anyMatch(entry -> text.equals(entry.value));
+        return card.entries.stream().anyMatch(entry -> text.equals(entry.value) || text.equals(entry.note));
     }
 
     private static void readOnlyOverview(DetailCard card) {

@@ -12,6 +12,26 @@ public final class MigrationPlan {
     private final List<MigrationItem> origin, selected;
     public final int worlds, changes, skipped;
     public final boolean shareMods, sourceClosed, modRiskAccepted;
+    public final List<DefaultChoice> legacyDefaults;
+    public final int legacySelected, legacyTotal;
+
+    public static final class DefaultChoice {
+        public final Category category;
+        public final String path, key, sourceDefault, targetDefault;
+        public final MigrationItem.SettingChange change;
+        public final boolean selected;
+
+        DefaultChoice(Category category, String path, String key, MigrationItem.SettingChange change,
+                MigrationItem.DefaultChange defaults, boolean selected) {
+            this.category = category;
+            this.path = path;
+            this.key = key;
+            this.change = change;
+            this.sourceDefault = defaults.sourceDefault;
+            this.targetDefault = defaults.targetDefault;
+            this.selected = selected;
+        }
+    }
 
     public MigrationPlan(List<MigrationItem> items, boolean shareMods) {
         List<MigrationItem> chosen = new ArrayList<>();
@@ -21,10 +41,14 @@ public final class MigrationPlan {
             chosen.add(item.snapshot());
             if (item.category == Category.WORLD) saves++;
             changed += item.selectedSettingCount();
-            if (!item.partial()) for (MigrationItem.FilePreview preview : item.filePreviews.values())
+            if (item.allOrdinarySelected())
+                for (MigrationItem.FilePreview preview : item.filePreviews.values())
                 ignored += preview.skipped();
         }
         origin = items;
+        legacyDefaults = defaultChoices(items);
+        legacyTotal = legacyDefaults.size();
+        legacySelected = (int) legacyDefaults.stream().filter(choice -> choice.selected).count();
         selected = Collections.unmodifiableList(chosen);
         this.shareMods = shareMods;
         sourceClosed = false;
@@ -34,8 +58,20 @@ public final class MigrationPlan {
         skipped = ignored;
     }
 
+    public static List<DefaultChoice> defaultChoices(List<MigrationItem> items) {
+        List<DefaultChoice> defaults = new ArrayList<>();
+        for (MigrationItem item : items)
+            item.filePreviews.forEach((path, preview) -> preview.legacyDefaults.forEach((key, d) ->
+                defaults.add(new DefaultChoice(item.category, path, key, preview.changes.get(key), d,
+                    item.includesSetting(path, key)))));
+        return Collections.unmodifiableList(defaults);
+    }
+
     private MigrationPlan(MigrationPlan base, boolean sourceClosed, boolean modRiskAccepted) {
         origin = base.origin;
+        legacyDefaults = base.legacyDefaults;
+        legacySelected = base.legacySelected;
+        legacyTotal = base.legacyTotal;
         selected = base.selected;
         worlds = base.worlds;
         changes = base.changes;
