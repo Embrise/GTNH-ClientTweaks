@@ -322,7 +322,8 @@ public final class VerifyMigrationScreen {
                 FontRenderer font = new FontRenderer();
                 list.right = 400;
                 new SelectionView(() -> {}).draw(list, font, row, 0, 26, false, 0);
-                if (font.positions.get(row.name)[0] != 7 || font.positions.get(row.description)[0] != 7)
+                if (font.positions.get(row.name)[0] != SelectionView.TITLE_INSET
+                        || font.positions.get(row.description)[0] != SelectionView.TITLE_INSET)
                     throw new AssertionError("Read-only description should align with its title");
                 DetailRenderer.drawDetailPanel(font, card, 0, 0, 278, 160, "Details", "");
                 if (!font.drawn.contains(card.heading) || !font.drawn.contains(card.selection) || card.maxScroll != 0)
@@ -752,10 +753,10 @@ public final class VerifyMigrationScreen {
             boolean tree = screen.list.rowView != null;
             int x;
             if (tree) {
-                if (title || expand && row.children == null) x = screen.list.rowLeft(row) + 7;
+                if (title || expand && row.children == null) x = screen.list.rowLeft(row) + SelectionView.TITLE_INSET;
                 else if (expand) x = SelectionView.disclosureStart(screen.list);
                 else if (row.mark != null) x = SelectionView.checkboxStart(screen.list);
-                else x = screen.list.rowLeft(row) + 7;
+                else x = screen.list.rowLeft(row) + SelectionView.TITLE_INSET;
             } else x = expand ? screen.frame.right - 10 : screen.list.rowLeft(row) + 8;
             int y = screen.list.rowY(i) + 8;
             screen.func_73863_a(x, y, 0);
@@ -933,7 +934,7 @@ public final class VerifyMigrationScreen {
                     String rowTitle = selRows.get(r).name;
                     if (rowTitle.contains(L10n.tr("gtnhclienttweaks.migration.group.multiplayer"))) {
                         screen.field_146289_q.lines.clear();
-                        screen.func_73864_a(leftVal + 7, screen.list.rowY(r) + 8, 0);
+                        screen.func_73864_a(leftVal + SelectionView.TITLE_INSET, screen.list.rowY(r) + 8, 0);
                         screen.func_73863_a(0, 0, 0);
                         String mpDrawn = String.join("\n", screen.field_146289_q.drawn);
                         if (!mpDrawn.contains(L10n.tr("gtnhclienttweaks.migration.detail.label.items"))
@@ -2162,29 +2163,37 @@ public final class VerifyMigrationScreen {
         ItemList.Row group = list.rows.stream().filter(r -> "branch:personal".equals(r.inspectKey)).findFirst().get();
         int index = list.rows.indexOf(group), rowY = list.rowY(index) + 8;
         int start = SelectionView.disclosureStart(list), check = SelectionView.checkboxStart(list);
-        if (check - start < 44 || check - start > 56 || list.right - check != SelectionView.CHECK_WIDTH
-                || SelectionView.bodyRight(list, group) != start || start <= list.rowLeft(group) + 120)
-            throw new AssertionError("Adjacent right-side actions must have usable targets and leave the text clear");
+        if (start - check != SelectionView.CHECK_WIDTH || list.right - start != SelectionView.DISCLOSURE_WIDTH
+                || start - check > 30 || list.right - start > 30
+                || SelectionView.bodyRight(list, group) != check || check <= list.rowLeft(group) + 120)
+            throw new AssertionError("Aligned checkbox and rightmost disclosure must use adjacent compact targets");
         int initialSize = list.rows.size();
         String focus = list.inspectedKey;
-        // The checkbox at the right edge acts on data only, even on a collapsed row.
+        // The aligned checkbox acts on data only, even on a collapsed row.
         screen.func_73864_a(check, rowY, 0);
         if (game.selected() || list.rows.size() != initialSize || !focus.equals(list.inspectedKey) || list.fullDetail)
             throw new AssertionError("Right checkbox must not inspect or expand");
-        screen.func_73864_a(list.right - 1, rowY, 0);
+        screen.func_73864_a(start - 1, rowY, 0);
         if (!game.selected() || list.rows.size() != initialSize || !focus.equals(list.inspectedKey))
-            throw new AssertionError("The full checkbox column should be clickable");
-        // Both controls share the same row surface. Hover only the action, without a second frame.
+            throw new AssertionError("The checkbox's rightmost pixel must not trigger expansion");
+        // No colored hit-area blocks: only icon hover feedback on the continuous row.
         try {
             GuiScreen.rectangles = new java.util.ArrayList<>();
             screen.func_73863_a(start, rowY, 0);
-            boolean hoveredControl = GuiScreen.rectangles.stream().anyMatch(r -> r[0] == start
-                && r[2] == check && r[4] == UiChrome.CARD_HOVER);
-            int groupLeft = list.rowLeft(group);
+            int groupLeft = list.rowLeft(group), nodeX = groupLeft + ItemList.TREE_NODE_INSET;
             boolean fullRowFocus = GuiScreen.rectangles.stream().anyMatch(r -> r[0] == groupLeft
                 && r[2] == list.right && r[4] == UiChrome.FOCUS_BG);
-            if (!hoveredControl || list.useSidePanel && !fullRowFocus)
-                throw new AssertionError("Tree actions must share a single continuous focus surface");
+            boolean node = GuiScreen.rectangles.stream().anyMatch(r -> r[0] == nodeX
+                && r[2] == nodeX + 2 && r[3] - r[1] == 8 && r[4] == UiChrome.TREE_LINE);
+            boolean hoveredBlock = GuiScreen.rectangles.stream().anyMatch(r -> r[0] >= check
+                && r[2] <= list.right && r[2] - r[0] > 10 && r[4] == UiChrome.CARD_HOVER);
+            if (!node || hoveredBlock || list.useSidePanel && !fullRowFocus)
+                throw new AssertionError("The continuous row needs a leading node but no action hover rectangle");
+            GuiScreen.rectangles.clear();
+            screen.func_73863_a(check, rowY, 0);
+            if (GuiScreen.rectangles.stream().anyMatch(r -> r[0] >= check && r[2] <= list.right
+                    && r[2] - r[0] > 10 && r[4] == UiChrome.CARD_HOVER))
+                throw new AssertionError("Checkbox hover must not paint a separate rectangular background");
         } finally {
             GuiScreen.rectangles = null;
         }
@@ -2195,14 +2204,20 @@ public final class VerifyMigrationScreen {
         ItemList.Row leaf = list.rows.stream().filter(r -> r.depth == 1 && r.children == null && r.mark != null).findFirst().get();
         if (SelectionView.bodyRight(list, leaf) != check)
             throw new AssertionError("A leaf has no expansion control and keeps its checkbox aligned");
-        int expandedSize = list.rows.size();
+        int expandedSize = list.rows.size(), leafIndex = list.rows.indexOf(leaf);
+        list.scroll(index);
+        if (leafIndex >= list.offset && leafIndex < list.offset + list.capacity) {
+            screen.func_73864_a(list.right - 1, list.rowY(leafIndex) + 8, 0);
+            if (!game.selected() || list.rows.size() != expandedSize || list.fullDetail)
+                throw new AssertionError("The empty arrow slot on leaf rows must not toggle any state");
+        }
         screen.func_73864_a(SelectionView.bodyRight(list, group) - 1, list.rowY(index) + 8, 0);
         if (!"branch:personal".equals(list.inspectedKey) || list.rows.size() != expandedSize
                 || !game.selected() || list.fullDetail == list.useSidePanel)
             throw new AssertionError("Body edge must inspect, never toggle the adjacent action");
         if (list.fullDetail) press(screen, 0);
-        // Clicking the other end of the expansion column collapses, still without touching the checkbox.
-        screen.func_73864_a(check - 1, list.rowY(index) + 8, 0);
+        // Clicking the rightmost arrow edge collapses, never touching the neighboring checkbox.
+        screen.func_73864_a(list.right - 1, list.rowY(index) + 8, 0);
         if (list.rows.size() != initialSize || !game.selected() || !"branch:personal".equals(list.inspectedKey))
             throw new AssertionError("Expansion right boundary must not be interpreted as the checkbox");
     }
@@ -2256,8 +2271,8 @@ public final class VerifyMigrationScreen {
             String name = font.drawn.stream().filter(t -> !t.isEmpty() && row.name.startsWith(t.replace("...", "")))
                 .findFirst().orElseThrow(() -> new AssertionError("Missing row title " + row.name));
             int x = font.positions.get(name)[0];
-            if (x != list.rowLeft(row) + 7)
-                throw new AssertionError("Names must share the same left inset, with checkboxes aligned on the right");
+            if (x != list.rowLeft(row) + SelectionView.TITLE_INSET)
+                throw new AssertionError("Names must share the same leading-node inset, with checkboxes aligned on the right");
             if (row == root && !font.drawn.contains(root.description))
                 throw new AssertionError("Individual review notice must fit without the detail panel");
             if (row.rightMeta.isEmpty()) continue;
@@ -2567,7 +2582,7 @@ public final class VerifyMigrationScreen {
         int index = rows.indexOf(partial);
         screen.list.scroll(index);
         screen.list.handleRowClick(
-            screen.list.rowLeft(partial) + 7,
+            screen.list.rowLeft(partial) + SelectionView.TITLE_INSET,
             screen.list.rowY(index) + 5, 0);
         if (rules.selectedRuleCount() != 1 || rows.stream().anyMatch(r -> r.depth == 2))
             throw new AssertionError("Clicking the first letter must inspect without selecting more rules");

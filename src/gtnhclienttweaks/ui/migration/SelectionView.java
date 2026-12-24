@@ -11,8 +11,9 @@ import static gtnhclienttweaks.ui.UiChrome.*;
 
 /** Keep the whole selection visible. Only disclosure keys, never old rows, survive a refresh. */
 final class SelectionView implements ItemList.RowView {
-    private static final int INSET = 7, CHECK_SIZE = 15, DISCLOSURE_DEPTH = 6;
-    static final int CHECK_WIDTH = 36;
+    private static final int END_INSET = 7, CHECK_SIZE = 15, DISCLOSURE_DEPTH = 5;
+    static final int TITLE_INSET = ItemList.TREE_NODE_INSET + 8;
+    static final int CHECK_WIDTH = 26, DISCLOSURE_WIDTH = 24;
     private final Set<String> expanded = new HashSet<>();
     private final Runnable refresh;
     private String resumeKey;
@@ -78,27 +79,24 @@ final class SelectionView implements ItemList.RowView {
     }
 
     /** Keep both action positions aligned across nesting levels; names never share their click targets. */
-    static int checkboxStart(ItemList list) { return list.right - CHECK_WIDTH; }
+    static int disclosureStart(ItemList list) { return list.right - DISCLOSURE_WIDTH; }
 
-    static int disclosureStart(ItemList list) {
-        int width = Math.min(56, Math.max(44, (list.right - list.left) / 7));
-        return checkboxStart(list) - width;
-    }
+    static int checkboxStart(ItemList list) { return disclosureStart(list) - CHECK_WIDTH; }
 
     static int bodyRight(ItemList list, Row row) {
-        if (row.children != null) return disclosureStart(list);
-        return row.mark != null ? checkboxStart(list) : list.right;
+        if (row.mark != null) return checkboxStart(list);
+        return row.children != null ? disclosureStart(list) : list.right;
     }
 
-    static int textRight(ItemList list, Row row) { return bodyRight(list, row) - INSET; }
+    static int textRight(ItemList list, Row row) { return bodyRight(list, row) - END_INSET; }
 
     @Override
     public void click(ItemList list, int index, int x) {
         Row row = list.rows.get(index);
-        if (row.mark != null && x >= checkboxStart(list)) {
+        if (row.mark != null && x >= checkboxStart(list) && x < disclosureStart(list)) {
             // A checkbox changes the selection, never what the player is inspecting.
             row.click.run();
-        } else if (row.children != null && x >= disclosureStart(list) && x < checkboxStart(list)) {
+        } else if (row.children != null && x >= disclosureStart(list)) {
             if (expanded.remove(row.inspectKey)) {
                 for (int i = index + 1; i < list.rows.size(); i++) {
                     Row child = list.rows.get(i);
@@ -119,18 +117,23 @@ final class SelectionView implements ItemList.RowView {
 
     @Override
     public void draw(ItemList list, FontRenderer fr, Row row, int y, int bottom, boolean hover, int mx) {
-        int left = list.rowLeft(row), x = left + INSET;
+        int left = list.rowLeft(row), x = left + TITLE_INSET;
         int bodyEnd = bodyRight(list, row), right = textRight(list, row);
         int check = checkboxStart(list), disclosure = disclosureStart(list);
         boolean bodyHover = hover && mx < bodyEnd;
-        boolean checkHover = hover && row.mark != null && mx >= check;
-        boolean disclosureHover = hover && row.children != null && mx >= disclosure && mx < check;
-        // One continuous row surface; controls only acquire a subtle hover background when targeted.
+        boolean checkHover = hover && row.mark != null && mx >= check && mx < disclosure;
+        boolean disclosureHover = hover && row.children != null && mx >= disclosure;
+        // One continuous row surface; only the icon responds to action hover.
         int background = list.useSidePanel && row == list.inspectedRow ? FOCUS_BG
             : bodyHover ? 0xc0303030 : CARD_BG;
         GuiScreen.func_73734_a(left, y, list.right, bottom, background);
-        if (checkHover) GuiScreen.func_73734_a(check, y + 1, list.right - 1, bottom - 1, CARD_HOVER);
-        if (disclosureHover) GuiScreen.func_73734_a(disclosure, y + 1, check, bottom - 1, CARD_HOVER);
+        int middle = (y + bottom) / 2, nodeX = left + ItemList.TREE_NODE_INSET;
+        // Continue the incoming tree connector to a small, consistent leading node marker.
+        if (row.depth > 0)
+            GuiScreen.func_73734_a(left, middle, nodeX, middle + 1, TREE_LINE);
+        if (row.children != null && expanded.contains(row.inspectKey))
+            GuiScreen.func_73734_a(nodeX, middle, nodeX + 1, bottom, TREE_LINE);
+        GuiScreen.func_73734_a(nodeX, middle - 4, nodeX + 2, middle + 4, TREE_LINE);
         int titleY = row.inactive || row.description.isEmpty() ? (y + bottom - 8) / 2 : y + 3;
         if (row.mark != null) {
             drawChoiceMark(check + (CHECK_WIDTH - CHECK_SIZE) / 2, y + (bottom - y - CHECK_SIZE) / 2 + 1,
@@ -156,7 +159,7 @@ final class SelectionView implements ItemList.RowView {
             drawTrimmed(fr, ellipsis(fr, row.description, right - x), x, y + 15, right - x, row.descColor);
         }
         if (row.children != null) {
-            ItemList.drawDisclosure((disclosure + check) / 2, (y + bottom) / 2, DISCLOSURE_DEPTH,
+            ItemList.drawDisclosure((disclosure + list.right) / 2, (y + bottom) / 2, DISCLOSURE_DEPTH,
                 expanded.contains(row.inspectKey), disclosureHover ? 0xff000000 | ACCENT_GOLD : 0xffb8b8b8);
         }
     }

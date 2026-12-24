@@ -157,12 +157,14 @@ final class ItemList {
 
     int listRight() { return right; }
 
+    static final int TREE_NODE_INSET = 7;
+
     int rowLeft(Row row) { return left + 16 * row.depth; }
 
     private void drawBranches(Row row, int y, int bottom) {
         int start = Math.max(listY, y - 2), middle = (y + bottom) / 2;
         for (Row branch = row; branch.parent != null; branch = branch.parent) {
-            int x = rowLeft(branch.parent) + 7;
+            int x = rowLeft(branch.parent) + TREE_NODE_INSET;
             if (branch == row)
                 GuiScreen.func_73734_a(x, middle, rowLeft(row), middle + 1, UiChrome.TREE_LINE);
             if (branch.hasNextSibling || branch == row)
