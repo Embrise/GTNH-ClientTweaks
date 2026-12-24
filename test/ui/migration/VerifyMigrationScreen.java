@@ -268,19 +268,19 @@ public final class VerifyMigrationScreen {
                 List<ItemList.Row> r = screen.list.rows;
                 String[] expected = {
                     L10n.tr("gtnhclienttweaks.migration.group.personal"),
-                    L10n.tr("gtnhclienttweaks.migration.group.modPrefs"),
                     L10n.tr("gtnhclienttweaks.migration.group.customCfg"),
                     L10n.tr("gtnhclienttweaks.migration.group.singleplayer"),
                     L10n.tr("gtnhclienttweaks.migration.group.multiplayer"),
                     L10n.tr("gtnhclienttweaks.migration.group.extras"),
-                    L10n.tr("gtnhclienttweaks.mods.unavailable")
+                    L10n.tr("gtnhclienttweaks.mods.unavailable"),
+                    L10n.tr("gtnhclienttweaks.migration.group.modPrefs")
                 };
                 if (r.size() != expected.length) throw new AssertionError("No separate manual group");
-                int last = 1;
+                int last = r.size() - 1;
                 int y = screen.list.rowY(last);
                 if (!r.get(last).inactive || screen.list.rowY(last + 1) - y != 17
                         || y - screen.list.rowY(last - 1) != 28)
-                    throw new AssertionError("Inactive root keeps its fixed position and compact height");
+                    throw new AssertionError("Inactive root sinks below mod information and keeps compact height");
                 int x = screen.list.left + 8;
                 screen.func_73864_a(x, y, 0);
                 if (screen.list.inspectedRow != r.get(last) || screen.list.handleRowClick(x, y + 15, 0))

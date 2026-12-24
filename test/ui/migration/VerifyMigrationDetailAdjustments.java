@@ -181,10 +181,29 @@ public final class VerifyMigrationDetailAdjustments {
         Row emptyRoot = new Row("empty", "", UiChrome.TEXT_MUTED, null); emptyRoot.inactive = true;
         ItemList list = new ItemList();
         ItemList.TreeState state = new ItemList.TreeState(); state.toggle(root);
-        list.bindTree(Arrays.asList(emptyRoot, root), state, true, () -> {});
-        check(list.rows.get(0) == emptyRoot && list.rows.get(2).name.equals("branch")
-            && list.rows.get(3).name.equals("leaf") && list.rows.get(4).name.equals("gray"),
-            "Fixed root order; inside group branches first and gray last");
+        Row unselected = new Row("available", "", UiChrome.TEXT_PRIMARY, () -> {}).mark(false, false);
+        Row modInfo = new Row("mod info", "", UiChrome.ACCENT_GOLD, null);
+        list.bindTree(Arrays.asList(emptyRoot, root, unselected, modInfo), state, true, () -> {});
+        check(list.rows.get(0) == root && list.rows.get(1).name.equals("branch")
+            && list.rows.get(2).name.equals("leaf") && list.rows.get(3).name.equals("gray")
+            && list.rows.get(4) == unselected && list.rows.get(5) == modInfo && list.rows.get(6) == emptyRoot,
+            "No-data roots sink below available unchecked data and mod information; nested branches precede leaves");
+        // Repeat the actual screenshot shape: a default-only rules group must follow usable extras.
+        ScanCoverage defaults = new ScanCoverage();
+        defaults.record(Category.CUSTOM_CFG, ScanCoverage.Status.DEFAULTS);
+        roots.clear();
+        SelectionTree.render(new MigrationSelection(data), roots, false, defaults, () -> {}, item -> {});
+        Row extras = roots.get(5), rules = roots.get(2);
+        check(rules.inactive && !extras.inactive && extras.mark == ItemList.Mark.NONE, "Distinguish unavailable rules from unchecked usable data");
+        roots.add(modInfo);
+        list.bindTree(roots, new ItemList.TreeState(), true, () -> {});
+        check(list.rows.get(0) == extras && list.rows.get(1) == modInfo && list.rows.indexOf(rules) > 1
+            && list.rows.subList(2, list.rows.size()).stream().allMatch(row -> row.inactive),
+            "Default-only gameplay rules sink with other no-data groups, even if usable data is unchecked");
+        extras.mark(true, false);
+        list.bindTree(roots, new ItemList.TreeState(), true, () -> {});
+        check(list.rows.get(0) == extras && list.rows.indexOf(rules) > 1,
+            "Toggling selection never reorders the roots");
     }
 
     static void run() {

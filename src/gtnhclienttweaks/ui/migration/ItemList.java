@@ -125,8 +125,10 @@ final class ItemList {
     }
 
     private void appendTree(List<Row> siblings, Row parent, boolean sortInactive) {
-        if (sortInactive && parent != null) siblings.sort(Comparator.comparing((Row row) -> row.inactive)
-            .thenComparing(row -> !row.disclosable()));
+        if (sortInactive) siblings.sort(Comparator.comparing((Row row) -> row.inactive)
+            // Top-level groups already have a semantic order, with mod information after data groups.
+            // No-data rows sink at every depth; nested available branches additionally come before leaves.
+            .thenComparing(row -> parent != null && !row.disclosable()));
         for (int i = 0; i < siblings.size(); i++) {
             Row row = siblings.get(i);
             row.parent = parent;
