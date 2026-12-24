@@ -24,11 +24,11 @@ import static gtnhclienttweaks.ui.VerifyClientUi.*;
 
 public final class VerifyMigrationScreen {
     public static void checkScanErrors(MigrationPreview preview, boolean mixed) {
-        SelectionTree tree = new SelectionTree();
+
         List<ItemList.Row> rows = new java.util.ArrayList<>();
         Runnable render = () -> {
             rows.clear();
-            tree.render(new MigrationSelection(preview.items), rows, false, preview.coverage, () -> {}, i -> {});
+            SelectionTree.render(new MigrationSelection(preview.items), rows, false, preview.coverage, () -> {}, i -> {});
         };
         render.run();
         for (String group : new String[]{"singleplayer", "multiplayer"}) {
@@ -109,9 +109,9 @@ public final class VerifyMigrationScreen {
             if (mixed.items.stream().anyMatch(i -> i.category == MigrationItem.Category.GAME)
                     || mixed.items.stream().noneMatch(i -> i.category == MigrationItem.Category.KEYS && i.selected()))
                 throw new AssertionError("Select All must exclude unchanged settings sharing options.txt");
-            SelectionTree tree = new SelectionTree();
+
             List<ItemList.Row> rows = new java.util.ArrayList<>();
-            tree.render(new MigrationSelection(mixed.items), rows, false, mixed.coverage, () -> {}, i -> {});
+            SelectionTree.render(new MigrationSelection(mixed.items), rows, false, mixed.coverage, () -> {}, i -> {});
             if (!"1/1".equals(rows.get(0).rightMeta)) throw new AssertionError("Count only applicable settings");
             java.util.function.Consumer<List<ItemList.Row>> games = rows.get(0).children;
             rows.clear();
@@ -130,7 +130,7 @@ public final class VerifyMigrationScreen {
             java.nio.file.Files.write(broken, "{".getBytes("UTF-8"));
             MigrationPreview partial = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, srcDir, dstDir, "", "", m -> {});
             rows.clear();
-            tree.render(new MigrationSelection(partial.items), rows, false, partial.coverage, () -> {}, i -> {});
+            SelectionTree.render(new MigrationSelection(partial.items), rows, false, partial.coverage, () -> {}, i -> {});
             if (rows.get(0).detailCard.entries.stream()
                     .filter(e -> e.value.equals("config/angelica-options.json")).count() != 1)
                 throw new AssertionError("A parent must display each scan error exactly once");
@@ -212,9 +212,8 @@ public final class VerifyMigrationScreen {
     }
 
     public static void checkIncomplete(gtnhclienttweaks.migration.pack.ModCheck result) {
-        ModCheckRows rows = new ModCheckRows();
-        rows.reset(result);
-        if (!result.incomplete || !rows.needsConfirmation(true) || rows.needsConfirmation(false))
+        ModCheckRows rows = new ModCheckRows(result);
+        if (!result.incomplete || !modPending(worldPlan(true), rows) || modPending(worldPlan(false), rows))
             throw new AssertionError("Incomplete inventory must gate world import");
     }
 
@@ -237,14 +236,7 @@ public final class VerifyMigrationScreen {
                 screen.field_146294_l = 1280;
                 screen.field_146295_m = 720;
                 field("instance").set(screen, "test");
-                field("source").set(screen, new DiscoveredSource(Paths.get("fixture"), false, "fixture", ""));
-                field("items").set(screen, all);
-                for (Object page : field("page").getType().getEnumConstants()) {
-                    if ("SELECT".equals(page.toString())) field("page").set(screen, page);
-                }
-                for (Object task : field("task").getType().getEnumConstants()) {
-                    if ("INSTANCE".equals(task.toString())) field("task").set(screen, task);
-                }
+                ModCheck comparison;
                 // Attach an unavailable ModCheck so modRows emits a visible notice row at the bottom.
                 gtnhclienttweaks.migration.source.DataSource zipMissing = null;
                 java.nio.file.Path tmpZip = java.nio.file.Files.createTempFile("order-mods", ".zip");
@@ -254,16 +246,15 @@ public final class VerifyMigrationScreen {
                         zos.write("{\"formatVersion\":1,\"items\":[]}".getBytes("UTF-8"));
                     }
                     zipMissing = gtnhclienttweaks.migration.source.DataSource.openResolved(tmpZip);
-                    ((ModCheckRows) field("modRows").get(screen)).reset(
-                        ModCheck.compare(zipMissing, tmpZip, tmpZip.getParent(), ""));
-                    ModCheckRows view = (ModCheckRows) field("modRows").get(screen);
-                    if (!view.needsConfirmation(true) || view.needsConfirmation(false))
+                    comparison = ModCheck.compare(zipMissing, tmpZip, tmpZip.getParent(), "");
+                    ModCheckRows view = new ModCheckRows(comparison);
+                    if (!modPending(worldPlan(true), view) || modPending(worldPlan(false), view))
                         throw new AssertionError("Missing manifest must gate only world imports");
                 } finally {
                     if (zipMissing != null) zipMissing.close();
                     java.nio.file.Files.deleteIfExists(tmpZip);
                 }
-                screen.func_73866_w_();
+                bindFixture(screen, HomePage.Task.INSTANCE, all, fixtureSource(), comparison);
                 List<ItemList.Row> r = screen.list.rows;
                 String[] expected = {
                     L10n.tr("gtnhclienttweaks.migration.group.personal"),
@@ -309,8 +300,7 @@ public final class VerifyMigrationScreen {
         try {
             for (String lang : new String[]{"zh_CN", "en_US"}) {
                 I18n.setLanguage(lang);
-                ModCheckRows view = new ModCheckRows();
-                view.reset(result);
+                ModCheckRows view = new ModCheckRows(result);
                 ItemList list = new ItemList();
                 view.select(list.rows, false, () -> {});
                 ItemList.Row row = list.rows.get(0);
@@ -336,19 +326,19 @@ public final class VerifyMigrationScreen {
     }
 
     public static void checkMods(gtnhclienttweaks.migration.pack.ModCheck result) {
-        ModCheckRows view = new ModCheckRows();
+        ModCheckRows view = new ModCheckRows(result);
         List<ItemList.Row> rows = new java.util.ArrayList<>();
-        view.reset(result);
-        view.review(rows, false, true, () -> {});
-        if (!view.needsConfirmation(true)) throw new AssertionError("Missing mod warning");
-        if (view.needsConfirmation(false)) throw new AssertionError("Non-world import must not block");
+        MigrationPlan[] plan = {worldPlan(true)};
+        view.review(rows, false, plan[0], () -> plan[0] = plan[0].withConfirmations(false, !plan[0].modRiskAccepted));
+        if (!modPending(plan[0], view)) throw new AssertionError("Missing mod warning");
+        if (modPending(worldPlan(false), view)) throw new AssertionError("Non-world import must not block");
         if (rows.get(0).color != UiChrome.ACCENT_GOLD) throw new AssertionError("Unconfirmed risk must be gold");
         rows.get(0).click.run();
-        if (view.needsConfirmation(true)) throw new AssertionError("World confirmation");
+        if (modPending(plan[0], view)) throw new AssertionError("World confirmation");
         rows.clear();
-        view.review(rows, false, true, () -> {});
+        view.review(rows, false, plan[0], () -> plan[0] = plan[0].withConfirmations(false, !plan[0].modRiskAccepted));
         if (rows.get(0).color != UiChrome.ACCENT_GREEN) throw new AssertionError("Confirmed risk must be green");
-        view.reset(result);
+        plan[0] = worldPlan(true);
         rows.clear();
         view.select(rows, false, () -> {});
         ItemList.Row summary = rows.get(0);
@@ -358,7 +348,7 @@ public final class VerifyMigrationScreen {
         summary.children.accept(rows);
         if (rows.size() != result.differences.stream().filter(d -> d.state != ModCheck.State.SAME).count()
                 + (result.differences.stream().anyMatch(d -> d.state == ModCheck.State.SAME) ? 1 : 0)
-                || !view.needsConfirmation(true) || rows.stream().anyMatch(r -> r.mark != null || r.depth != 0))
+                || !modPending(plan[0], view) || rows.stream().anyMatch(r -> r.mark != null || r.depth != 0))
             throw new AssertionError("Read-only flat mod list");
         rows.clear();
         view.select(rows, true, () -> {});
@@ -372,8 +362,7 @@ public final class VerifyMigrationScreen {
         try {
             for (String lang : new String[]{"zh_CN", "en_US"}) {
                 I18n.setLanguage(lang);
-                ModCheckRows view = new ModCheckRows();
-                view.reset(result);
+                ModCheckRows view = new ModCheckRows(result);
                 List<ItemList.Row> rows = new java.util.ArrayList<>();
                 view.select(rows, false, () -> {});
                 boolean sawUnknown = false, sawIncomplete = false;
@@ -395,15 +384,16 @@ public final class VerifyMigrationScreen {
                     throw new AssertionError("Both unknownPack and incomplete notices must appear in " + lang);
                 }
                 rows.clear();
-                view.review(rows, false, true, () -> {});
+                MigrationPlan[] plan = {worldPlan(true)};
+                view.review(rows, false, plan[0], () -> plan[0] = plan[0].withConfirmations(false, !plan[0].modRiskAccepted));
                 ItemList.Row risk = rows.stream().filter(r -> r.mark != null).findFirst().get();
-                if (rows.stream().filter(r -> r.mark != null).count() != 1 || !view.needsConfirmation(true)
+                if (rows.stream().filter(r -> r.mark != null).count() != 1 || !modPending(plan[0], view)
                         || !risk.description.contains(L10n.tr("gtnhclienttweaks.mods.incomplete"))
                         || !risk.name.equals(L10n.tr("gtnhclienttweaks.mods.acceptMixed", result.missing, result.unconfirmed))
                         || risk.detailCard.entries.stream().noneMatch(e -> e.value.equals(L10n.tr("gtnhclienttweaks.mods.incomplete"))))
                     throw new AssertionError("Mixed inventory risks must be explained together, without weakening the one confirmation gate");
                 risk.click.run();
-                if (view.needsConfirmation(true)) throw new AssertionError("Explicit risk confirmation must unlock review");
+                if (modPending(plan[0], view)) throw new AssertionError("Explicit risk confirmation must unlock review");
             }
         } finally {
             I18n.setLanguage(previous);
@@ -415,9 +405,8 @@ public final class VerifyMigrationScreen {
         try {
             for (String lang : new String[]{"zh_CN", "en_US"}) {
                 I18n.setLanguage(lang);
-                ModCheckRows view = new ModCheckRows();
-                view.reset(result);
-                if (!view.needsConfirmation(true)) {
+                ModCheckRows view = new ModCheckRows(result);
+                if (!modPending(worldPlan(true), view)) {
                     throw new AssertionError("Unconfirmed-only mod scan must still gate world import");
                 }
                 List<ItemList.Row> rows = new java.util.ArrayList<>();
@@ -426,13 +415,14 @@ public final class VerifyMigrationScreen {
                 if (rows.stream().noneMatch(r -> r.name.equals(L10n.tr("gtnhclienttweaks.mods.uncertainOnly", unknown))))
                     throw new AssertionError("An uncertain scan is neither a mismatch nor a clean result");
                 rows.clear();
-                view.review(rows, false, true, () -> {});
+                MigrationPlan[] plan = {worldPlan(true)};
+                view.review(rows, false, plan[0], () -> plan[0] = plan[0].withConfirmations(false, !plan[0].modRiskAccepted));
                 if (rows.size() != 1 || !rows.get(0).name.contains(L10n.tr("gtnhclienttweaks.mods.acceptUnconfirmed", 1))
                         || rows.get(0).color != UiChrome.ACCENT_GOLD) {
                     throw new AssertionError("Expected unconfirmed world risk prompt in " + lang);
                 }
                 rows.get(0).click.run();
-                if (view.needsConfirmation(true)) {
+                if (modPending(plan[0], view)) {
                     throw new AssertionError("Accepting unconfirmed risk must unblock world import");
                 }
             }
@@ -910,11 +900,7 @@ public final class VerifyMigrationScreen {
             checkHomeScan(width, screen.field_146295_m);
             screen.field_146289_q.lines.clear();
             checkShortcuts(width, screen.field_146295_m);
-            field("source").set(screen, new DiscoveredSource(Paths.get("fixture"), false, "fixture", ""));
-            field("items").set(screen, longList);
-            for (Object page : field("page").getType().getEnumConstants()) {
-                if ("SELECT".equals(page.toString())) field("page").set(screen, page);
-            }
+            bindFixture(screen, HomePage.Task.INSTANCE, longList, fixtureSource(), mods);
             screen.func_73866_w_();
             if (width >= 640) {
                 if (screen.list.inspectedRow == null) {
@@ -973,8 +959,6 @@ public final class VerifyMigrationScreen {
                 throw new AssertionError("Importing nodes must not show export guidance");
             checkBookmarksInPlace(screen, items);
             press(screen, 20);
-            for (Object task : field("task").getType().getEnumConstants())
-                if ("INSTANCE".equals(task.toString())) field("task").set(screen, task);
             String worlds = L10n.tr("gtnhclienttweaks.migration.group.singleplayer");
             pick(screen, worlds, 0, true);
             pick(screen, "Test World", 1, true);
@@ -996,16 +980,19 @@ public final class VerifyMigrationScreen {
             pick(screen, map, 2, false);
             if (world.includes(MigrationItem.Companion.MAP)) throw new AssertionError("Map exclusion");
             pick(screen, map, 2, false);
-            ModCheckRows modView = (ModCheckRows) field("modRows").get(screen);
-            modView.reset(mods);
             press(screen, 3);
             if (screen.field_146292_n.stream().anyMatch(b -> b.field_146127_k == 3 && b.field_146124_l))
                 throw new AssertionError("Must confirm closed source");
             pick(screen, L10n.tr("gtnhclienttweaks.migration.world.closed"), 0, false);
+            MigrationPlan sourceAccepted = (MigrationPlan) field("plan").get(screen);
+            if (!sourceAccepted.sourceClosed || sourceAccepted.modRiskAccepted)
+                throw new AssertionError("Source confirmation is represented by the frozen plan only");
             if (screen.field_146292_n.stream().anyMatch(b -> b.field_146127_k == 3 && b.field_146124_l))
                 throw new AssertionError("World missing mods must be confirmed independently");
             pick(screen, L10n.tr("gtnhclienttweaks.mods.accept", 1), 0, false);
-            modView.reset(null);
+            MigrationPlan bothAccepted = (MigrationPlan) field("plan").get(screen);
+            if (!bothAccepted.sourceClosed || !bothAccepted.modRiskAccepted || bothAccepted == sourceAccepted)
+                throw new AssertionError("Mod risk updates the permission wrapper without losing source approval");
             if (screen.field_146292_n.stream().noneMatch(b -> b.field_146127_k == 3 && b.field_146124_l))
                 throw new AssertionError("Closed source confirmation");
             press(screen, 0);
@@ -1143,10 +1130,7 @@ public final class VerifyMigrationScreen {
             }
 
             // Enter export review with a usable default, keeping manual fallback available.
-            for (Object t : field("task").getType().getEnumConstants()) {
-                if ("EXPORT".equals(t.toString())) field("task").set(screen, t);
-            }
-            press(screen, 0);
+            bindFixture(screen, HomePage.Task.EXPORT, longList, fixtureSource(), null);
             press(screen, 3);
             java.nio.file.Path defaultZip = screen.exportForm.destination;
             if (!defaultZip.getParent().endsWith("clienttweaks/packages") || screen.exportForm.approvedOverwrite != null)
@@ -1848,16 +1832,13 @@ public final class VerifyMigrationScreen {
         checkDiskBusyStatus(screen);
         checkDiskExternalClose(screen);
 
-        for (Object t : field("task").getType().getEnumConstants()) {
-            if ("ZIP".equals(t.toString())) field("task").set(screen, t);
-        }
-        field("source").set(screen, new DiscoveredSource(Paths.get("/opt/imports/custom.zip"),
+        MigrationItem selected = MigrationItem.simple(Category.SHOTS, "screenshots/example.png", "Fixture");
+        selected.choose(true);
+        List<MigrationItem> example = java.util.Collections.singletonList(selected);
+        bindFixture(screen, HomePage.Task.ZIP, example, new DiscoveredSource(Paths.get("/opt/imports/custom.zip"),
             true, "custom.zip", "", "GTNH290", "GTNH 2.9.0", "2026-12-15 10:55:04", "my test note",
-            "2.9-9.9.9", 2048L, 0L));
-        for (Object p : field("page").getType().getEnumConstants()) {
-            if ("REVIEW".equals(p.toString())) field("page").set(screen, p);
-        }
-        screen.func_73866_w_();
+            "2.9-9.9.9", 2048L, 0L), null);
+        press(screen, 3);
         if (screen.frame.importReviewCard == null
                 || screen.list.listY <= screen.frame.cardTop + 20) {
             throw new AssertionError("Import REVIEW must render top framed summary card above listY");
@@ -1884,12 +1865,9 @@ public final class VerifyMigrationScreen {
         }
 
         // Verify Task.INSTANCE import REVIEW shows paired source and target paths openly.
-        for (Object t : field("task").getType().getEnumConstants()) {
-            if ("INSTANCE".equals(t.toString())) field("task").set(screen, t);
-        }
-        field("source").set(screen, new DiscoveredSource(Paths.get("/opt/instances/GTNH284/.minecraft"),
-            false, "GTNH284", "", "GTNH284", "GTNH 2.8.4", "", "", 0L, 0L));
-        screen.func_73866_w_();
+        bindFixture(screen, HomePage.Task.INSTANCE, example, new DiscoveredSource(Paths.get("/opt/instances/GTNH284/.minecraft"),
+            false, "GTNH284", "", "GTNH284", "GTNH 2.8.4", "", "", 0L, 0L), null);
+        press(screen, 3);
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
         String instReviewDrawn = String.join("\n", screen.field_146289_q.drawn);
@@ -2017,14 +1995,7 @@ public final class VerifyMigrationScreen {
                     screen.field_146294_l = width;
                     screen.field_146295_m = width == 320 ? 240 : width == 732 ? 386 : 720;
                     field("instance").set(screen, "test");
-                    field("source").set(screen, new DiscoveredSource(Paths.get("fixture"), false, "fixture", ""));
-                    field("items").set(screen, items);
-                    for (Object page : field("page").getType().getEnumConstants()) {
-                        if ("SELECT".equals(page.toString())) field("page").set(screen, page);
-                    }
-                    for (Object task : field("task").getType().getEnumConstants()) {
-                        if ("INSTANCE".equals(task.toString())) field("task").set(screen, task);
-                    }
+                    bindFixture(screen, HomePage.Task.INSTANCE, items, fixtureSource(), null);
                     screen.func_73866_w_();
                     press(screen, 20);
 
@@ -2338,10 +2309,10 @@ public final class VerifyMigrationScreen {
         coverage.fileError(Category.PACKS, path, read);
         MigrationItem complete = MigrationItem.simple(Category.PACKS, "resourcepacks/complete.zip", "Pack");
         List<ItemList.Row> roots = new java.util.ArrayList<>();
-        SelectionTree tree = new SelectionTree();
+
         for (boolean mixed : new boolean[]{false, true}) {
             roots.clear();
-            tree.render(new MigrationSelection(mixed ? java.util.Collections.singletonList(complete) : java.util.Collections.emptyList()),
+            SelectionTree.render(new MigrationSelection(mixed ? java.util.Collections.singletonList(complete) : java.util.Collections.emptyList()),
                 roots, false, coverage, () -> {}, item -> {});
             ItemList.Row extra = roots.stream().filter(r -> r.name.equals(L10n.tr("gtnhclienttweaks.migration.group.extras")))
                 .findFirst().orElseThrow(() -> new AssertionError("Missing resources scan status"));
@@ -2370,19 +2341,39 @@ public final class VerifyMigrationScreen {
         MigrationItem world = MigrationItem.simple(Category.WORLD, "saves/Example", "Example world");
         world.choose(true);
         MigrationScreen screen = selectionScreen(width, java.util.Arrays.asList(keys, world));
+        Object stats = field("selectionStats").get(screen);
+        if (stats == null) throw new AssertionError("Selection totals must be computed when binding the preview");
+        String personal = L10n.tr("gtnhclienttweaks.migration.group.personal");
+        pick(screen, personal, 0, true);
+        screen.func_73863_a(0, 0, 0);
+        if (field("selectionStats").get(screen) != stats)
+            throw new AssertionError("Showing details and drawing must not recompute totals");
+        pick(screen, personal, 0, false);
+        Object changedStats = field("selectionStats").get(screen);
+        if (changedStats == stats || keys.selected())
+            throw new AssertionError("A selection command must invalidate the totals");
+        pick(screen, personal, 0, false);
+        if (field("selectionStats").get(screen) == changedStats || !keys.selected())
+            throw new AssertionError("Reselection must refresh totals");
         press(screen, 3);
         MigrationPlan frozen = (MigrationPlan) field("plan").get(screen);
         if (frozen == null || frozen.worlds != 1 || frozen.changes != 1 || frozen.sourceClosed || frozen.modRiskAccepted)
             throw new AssertionError("First review must freeze the selected records with no implicit permissions");
+        Object reviewItems = field("reviewItems").get(screen), reviewStats = field("reviewStats").get(screen);
+        keys.choose(false); // A stale selection object must not change the review snapshot.
         pick(screen, keys.category.tag(), 0, true);
-        if (field("plan").get(screen) != frozen || screen.list.rows.stream().anyMatch(r -> r.depth > 0 && r.name.equals(PreferenceNames.resolve("key_key.jump"))))
+        if (field("plan").get(screen) != frozen || screen.list.rows.stream().anyMatch(r -> r.depth > 0 && r.inspectKey.endsWith(":key_key.jump")))
             throw new AssertionError("Closing the review group must not regenerate the confirmed data");
         pick(screen, keys.category.tag(), 0, true);
-        if (field("plan").get(screen) != frozen)
-            throw new AssertionError("Reopening the review group must keep the same plan object");
+        if (field("plan").get(screen) != frozen || field("reviewItems").get(screen) != reviewItems
+                || field("reviewStats").get(screen) != reviewStats
+                || screen.list.rows.stream().noneMatch(r -> r.depth > 0 && r.inspectKey.endsWith(":key_key.jump")))
+            throw new AssertionError("Reopening must keep the frozen plan, presentation and totals despite stale original choices");
+        keys.choose(true);
         pick(screen, L10n.tr("gtnhclienttweaks.migration.world.closed"), 0, false);
         MigrationPlan permitted = (MigrationPlan) field("plan").get(screen);
-        if (permitted == frozen || !permitted.sourceClosed || permitted.modRiskAccepted || permitted.changes != frozen.changes)
+        if (permitted == frozen || !permitted.sourceClosed || permitted.modRiskAccepted || permitted.changes != frozen.changes
+                || field("reviewItems").get(screen) != reviewItems || field("reviewStats").get(screen) != reviewStats)
             throw new AssertionError("Explicit source confirmation changes only the permission wrapper");
         press(screen, 0);
         if (field("plan").get(screen) != null) throw new AssertionError("Returning to selection must invalidate the plan");
@@ -2390,6 +2381,38 @@ public final class VerifyMigrationScreen {
         MigrationPlan revised = (MigrationPlan) field("plan").get(screen);
         if (revised == permitted || revised.sourceClosed || revised.modRiskAccepted)
             throw new AssertionError("Review permissions do not survive returning to the selection page");
+        pick(screen, L10n.tr("gtnhclienttweaks.migration.world.closed"), 0, false);
+
+        // Rebinding a preview must discard the former plan and all presentation state.
+        MigrationItem risky = MigrationItem.simple(Category.TC_NODES, "nodes", "Risk");
+        risky.assessRisk(MigrationItem.Risk.TC_NODES);
+        bindFixture(screen, HomePage.Task.INSTANCE, java.util.Collections.singletonList(risky), fixtureSource(), null);
+        if (field("plan").get(screen) != null || field("reviewStats").get(screen) != null)
+            throw new AssertionError("Changing sources must discard review permissions and totals");
+        MigrationSelection oldSession = (MigrationSelection) field("choices").get(screen);
+        Object oldStats = field("selectionStats").get(screen);
+        String multiplayer = L10n.tr("gtnhclienttweaks.migration.group.multiplayer");
+        pick(screen, multiplayer, 0, true);
+        pick(screen, risky.category.tag(), 1, true);
+        ItemList.Row stale = screen.list.rows.stream().filter(r -> r.mark != null && r.depth == 2).findFirst().get();
+        stale.click.run();
+        if (field("page").get(screen) != MigrationScreen.Page.WARNING || oldSession.pendingRisk() != risky)
+            throw new AssertionError("A risk row must be bound to its real pending selection");
+        MigrationItem fresh = MigrationItem.simple(Category.TC_NODES, "new-nodes", "Fresh");
+        fresh.assessRisk(MigrationItem.Risk.TC_NODES);
+        bindFixture(screen, HomePage.Task.INSTANCE, java.util.Collections.singletonList(fresh), fixtureSource(), null);
+        MigrationSelection session = (MigrationSelection) field("choices").get(screen);
+        if (session == oldSession || session.pendingRisk() != null || oldSession.pendingRisk() != null
+                || field("selectionStats").get(screen) == oldStats || screen.list.rows.stream().anyMatch(r -> r.depth > 0))
+            throw new AssertionError("The new source must clear old pending risks, tree state and totals");
+        stale.click.run();
+        if (field("page").get(screen) != MigrationScreen.Page.SELECT || session.pendingRisk() != null || fresh.selected())
+            throw new AssertionError("An old risk callback must never navigate to the new source's warning page");
+        MigrationPreview preview = (MigrationPreview) field("reviewed").get(screen);
+        try {
+            preview.items.clear();
+            throw new AssertionError("Preview item membership must remain fixed for the whole selection session");
+        } catch (UnsupportedOperationException expected) {}
     }
 
     private static void checkSingleFile(int width) throws Exception {
@@ -2534,16 +2557,40 @@ public final class VerifyMigrationScreen {
         return selectionScreen(width, java.util.Collections.singletonList(item));
     }
 
+    private static DiscoveredSource fixtureSource() {
+        return new DiscoveredSource(Paths.get("fixture"), false, "fixture", "");
+    }
+
+    private static void bindFixture(MigrationScreen screen, HomePage.Task task, List<MigrationItem> items,
+            DiscoveredSource source, ModCheck mods) throws Exception {
+        java.lang.reflect.Constructor<MigrationPreview> ctor = MigrationPreview.class.getDeclaredConstructor(
+            MigrationPreview.Mode.class, java.nio.file.Path.class, DiscoveredSource.class, List.class,
+            ModCheck.class, gtnhclienttweaks.migration.model.ScanCoverage.class,
+            gtnhclienttweaks.migration.settings.SettingsSnapshot.class, String.class);
+        ctor.setAccessible(true);
+        MigrationPreview preview = ctor.newInstance(task.mode(), screen.field_146297_k.field_71412_D.toPath(),
+            source, items, mods, new gtnhclienttweaks.migration.model.ScanCoverage(),
+            new gtnhclienttweaks.migration.settings.SettingsSnapshot(), "");
+        field("task").set(screen, task);
+        screen.bindPreview(preview);
+    }
+
+    private static MigrationPlan worldPlan(boolean world) {
+        MigrationItem item = MigrationItem.simple(Category.WORLD, "saves/Fixture", "Fixture");
+        item.choose(world);
+        return new MigrationPlan(java.util.Collections.singletonList(item), false);
+    }
+
+    private static boolean modPending(MigrationPlan plan, ModCheckRows view) {
+        return plan.pendingConfirmation(false, view.requiresWorldConfirmation()) == MigrationPlan.PendingConfirmation.MOD_RISK;
+    }
+
     private static MigrationScreen selectionScreen(int width, List<MigrationItem> items) throws Exception {
         MigrationScreen screen = new MigrationScreen(null);
         screen.field_146294_l = width;
         screen.field_146295_m = width == 320 ? 240 : width == 732 ? 386 : 720;
         field("instance").set(screen, "test");
-        field("source").set(screen, new DiscoveredSource(Paths.get("fixture"), false, "fixture", ""));
-        field("items").set(screen, items);
-        field("page").set(screen, MigrationScreen.Page.SELECT);
-        field("task").set(screen, HomePage.Task.INSTANCE);
-        screen.func_73866_w_();
+        bindFixture(screen, HomePage.Task.INSTANCE, items, fixtureSource(), null);
         return screen;
     }
 
@@ -2670,8 +2717,7 @@ public final class VerifyMigrationScreen {
         rules.filePreviews.put(rules.sourceRelDir, preview);
         rules.choose(true);
         rules.toggleRule("showGrid");
-        field("items").set(screen, java.util.Collections.singletonList(rules));
-        screen.func_73866_w_();
+        bindFixture(screen, HomePage.Task.INSTANCE, java.util.Collections.singletonList(rules), fixtureSource(), null);
         pick(screen, L10n.tr("gtnhclienttweaks.migration.group.customCfg"), 0, true);
         ItemList.Row partial = rows.stream().filter(r -> r.name.contains("test.cfg")).findFirst().get();
         if (partial.mark != ItemList.Mark.SOME || !DetailContent.selectionLabel(true, true).equals(partial.detailCard.selection)
@@ -2734,7 +2780,8 @@ public final class VerifyMigrationScreen {
         ItemList.TreeState state = new ItemList.TreeState();
         SettingRows settings = new SettingRows(roots, false);
         ReviewRows review = new ReviewRows(roots, new FontRenderer(), width);
-        review.render(items, new MigrationPlan(items, false), false, settings);
+        MigrationPlan plan = new MigrationPlan(items, false);
+        review.render(items, plan.selection(), plan, false, settings);
         reviewList.bindTree(roots, state, false, () -> {});
         if (rows.stream().noneMatch(r -> r.description.equals(first.sourceKey))
                 || rows.stream().anyMatch(r -> r.description.equals(second.sourceKey))
@@ -2748,13 +2795,14 @@ public final class VerifyMigrationScreen {
         first.choose(false);
         second.choose(true);
         roots.clear();
-        review.render(items, new MigrationPlan(items, false), false, settings);
+        plan = new MigrationPlan(items, false);
+        review.render(items, plan.selection(), plan, false, settings);
         reviewList.bindTree(roots, state, false, () -> {});
         if (rows.stream().anyMatch(r -> r.description.equals(first.sourceKey))
                 || rows.stream().noneMatch(r -> r.description.equals(second.sourceKey)))
             throw new AssertionError("Equal selection counts must not hide a changed choice");
         rows.clear();
-        ModCheckRows modView = new ModCheckRows();
+        ModCheckRows modView = new ModCheckRows(null);
         modView.select(rows, true, () -> {});
         ItemList.Row manifest = rows.get(0);
         if (!DetailContent.selectionLabel(false, false).equals(manifest.detailCard.selection))
@@ -2765,7 +2813,7 @@ public final class VerifyMigrationScreen {
         if (!DetailContent.selectionLabel(true, false).equals(rows.get(0).detailCard.selection))
             throw new AssertionError("Manifest preview must reflect opt-in");
         rows.clear();
-        modView.review(rows, true, false, () -> {});
+        modView.review(rows, true, new MigrationPlan(java.util.Collections.emptyList(), true), () -> {});
         if (rows.size() != 1 || rows.get(0).click != null || rows.get(0).detailCard == null)
             throw new AssertionError("Manifest confirmation must be read-only and informative");
 
@@ -2781,8 +2829,8 @@ public final class VerifyMigrationScreen {
         rule.toggleRule("showGrid");
         gtnhclienttweaks.migration.model.ScanCoverage coverage = new gtnhclienttweaks.migration.model.ScanCoverage();
         coverage.fileError(Category.CUSTOM_CFG, "config/unreadable.cfg", gtnhclienttweaks.migration.model.ScanCoverage.Status.READ);
-        SelectionTree tree = new SelectionTree();
-        tree.render(new MigrationSelection(java.util.Arrays.asList(keys, rule)), rows, false, coverage, () -> {}, i -> {});
+
+        SelectionTree.render(new MigrationSelection(java.util.Arrays.asList(keys, rule)), rows, false, coverage, () -> {}, i -> {});
         ItemList.Row rulesGroup = rows.stream().filter(r -> "branch:customCfg".equals(r.inspectKey)).findFirst().get();
         if (rulesGroup.mark != ItemList.Mark.SOME
                 || rulesGroup.detailCard.entries.stream().noneMatch(e -> e.value.equals("rules.cfg")
@@ -2822,6 +2870,7 @@ public final class VerifyMigrationScreen {
     public static void checkCustomConfigs(List<MigrationItem> items) throws Exception {
         checkPresetPolicies();
         VerifyTreeState.run();
+        VerifySettingPresentation.run();
         String previousLang = I18n.getLanguage();
         try {
             for (String lang : new String[]{"en_US", "zh_CN"}) {
@@ -2846,14 +2895,7 @@ public final class VerifyMigrationScreen {
                     screen.field_146294_l = width;
                     screen.field_146295_m = width == 320 ? 240 : width == 732 ? 386 : 720;
                     field("instance").set(screen, "test");
-                    field("source").set(screen, new DiscoveredSource(Paths.get("fixture"), false, "fixture", ""));
-                    field("items").set(screen, items);
-                    for (Object page : field("page").getType().getEnumConstants()) {
-                        if ("SELECT".equals(page.toString())) field("page").set(screen, page);
-                    }
-                    for (Object task : field("task").getType().getEnumConstants()) {
-                        if ("INSTANCE".equals(task.toString())) field("task").set(screen, task);
-                    }
+                    bindFixture(screen, HomePage.Task.INSTANCE, items, fixtureSource(), null);
                     screen.func_73866_w_();
                     ModCheckRows inventory = (ModCheckRows) field("modRows").get(screen);
                     inventory.include = true;

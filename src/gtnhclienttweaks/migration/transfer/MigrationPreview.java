@@ -14,6 +14,8 @@ import gtnhclienttweaks.migration.MigrationProgress;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -74,6 +76,8 @@ public final class MigrationPreview {
         if (mods != null) ExtraFiles.verifyPackOrder(records, game);
     }
 
+    public Mode mode() { return mode; }
+
     public boolean requiresClosedSource(MigrationPlan plan) {
         return mode == Mode.INSTANCE && plan.worlds > 0;
     }
@@ -123,7 +127,8 @@ public final class MigrationPreview {
         this.snapshot = snapshot;
         this.coverage = coverage;
         this.source = source;
-        this.items = items;
+        // The scanned set of records is fixed for this preview; only each record's selection may change.
+        this.items = Collections.unmodifiableList(new ArrayList<>(items));
         this.mods = mods;
     }
 

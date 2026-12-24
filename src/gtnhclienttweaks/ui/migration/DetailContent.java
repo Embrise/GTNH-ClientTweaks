@@ -312,8 +312,45 @@ final class DetailContent {
             ? DetailRenderer.Comparison.DEFAULTS : DetailRenderer.Comparison.EXPORT;
     }
 
+    /** One interpreted setting per file view; its identity is never replaced by a translated label. */
+    static final class SettingPresentation {
+        final String key, label, rawKey, note;
+        final MigrationItem.SettingChange displayed;
+
+        private SettingPresentation(String path, String key, MigrationItem.SettingChange change, String note) {
+            this.key = key;
+            String name = PreferenceNames.resolve(key);
+            label = name.isEmpty() ? key : name;
+            rawKey = label.equals(key) ? "" : key;
+            displayed = PreferenceNames.displayChange(path, key, change);
+            this.note = note;
+        }
+
+        DetailRenderer.DetailEntry addTo(DetailRenderer.DetailCard card) {
+            DetailRenderer.DetailEntry entry = card.addChange(label, rawKey, displayed);
+            card.addText(note, UiChrome.ACCENT_GOLD);
+            return entry;
+        }
+    }
+
+    static List<SettingPresentation> settingPresentations(MigrationItem item, String path, boolean selectedOnly) {
+        MigrationItem.FilePreview preview = item.filePreviews.get(path);
+        List<SettingPresentation> settings = new ArrayList<>();
+        preview.changes.forEach((key, values) -> {
+            if (!selectedOnly || item.includesSetting(path, key))
+                settings.add(new SettingPresentation(path, key, values, preview.notes.get(key)));
+        });
+        return Collections.unmodifiableList(settings);
+    }
+
     static void addSettings(DetailRenderer.DetailCard card, MigrationSelection choices,
                             MigrationItem item, String path, boolean exporting, Runnable refresh) {
+        addSettings(card, choices, item, path, exporting, refresh, settingPresentations(item, path, false));
+    }
+
+    static void addSettings(DetailRenderer.DetailCard card, MigrationSelection choices,
+                            MigrationItem item, String path, boolean exporting, Runnable refresh,
+                            List<SettingPresentation> settings) {
         MigrationItem.FilePreview preview = item.filePreviews.get(path);
         int selected = item.selectedCount(path), total = preview.changes.size();
         boolean partial = selected > 0 && selected < total;
@@ -321,26 +358,18 @@ final class DetailContent {
         String counts = settingSummary(item, selected, total);
         card.addText(counts, selectionColor(selected > 0, partial));
         card.comparison = comparison(item, exporting);
-        addSettingChoices(card, choices, item, path, refresh);
+        addSettingChoices(card, choices, item, path, refresh, settings);
     }
 
     static void addSettingChoices(DetailRenderer.DetailCard card, MigrationSelection choices,
-                                  MigrationItem item, String path, Runnable refresh) {
-        MigrationItem.FilePreview preview = item.filePreviews.get(path);
-        preview.changes.forEach((key, values) -> {
-            DetailRenderer.DetailEntry entry = addSettingChange(card, PreferenceNames.resolve(key), key,
-                PreferenceNames.displayChange(path, key, values), preview.notes.get(key));
-            entry.selectable(item.includesSetting(path, key), () -> {
-                if (choices.toggleSetting(item, path, key)) refresh.run();
+                                  MigrationItem item, String path, Runnable refresh,
+                                  List<SettingPresentation> settings) {
+        for (SettingPresentation setting : settings) {
+            DetailRenderer.DetailEntry entry = setting.addTo(card);
+            entry.selectable(item.includesSetting(path, setting.key), () -> {
+                if (choices.toggleSetting(item, path, setting.key)) refresh.run();
             });
-        });
-    }
-
-    static DetailRenderer.DetailEntry addSettingChange(DetailRenderer.DetailCard card, String label, String key,
-            MigrationItem.SettingChange displayed, String note) {
-        DetailRenderer.DetailEntry entry = card.addChange(label, label.equals(key) ? "" : key, displayed);
-        card.addText(note, UiChrome.ACCENT_GOLD);
-        return entry;
+        }
     }
 
     static String onlinePolicy(Category cat, boolean exporting) {

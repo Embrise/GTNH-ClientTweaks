@@ -100,10 +100,13 @@ public final class ScanCoverage {
             // Per-key skips in a successful preview do not record a whole-file failure.
             item.files.removeIf(path -> failedPath(category, path));
             item.filePreviews.keySet().removeIf(path -> failedPath(category, path));
-            for (String path : item.files) {
+            for (Iterator<String> paths = item.files.iterator(); paths.hasNext();) {
+                String path = paths.next();
                 MigrationItem.FilePreview preview = item.filePreviews.get(path);
-                if (preview == null) fileError(category, path, Status.SKIPPED);
-                else if (!preview.changes.isEmpty()) observe(category, path, Status.AVAILABLE);
+                if (preview == null) {
+                    fileError(category, path, Status.SKIPPED);
+                    paths.remove();
+                } else if (!preview.changes.isEmpty()) observe(category, path, Status.AVAILABLE);
                 else if (preview.skipped > 0) fileError(category, path, Status.SKIPPED);
                 else if (!exporting && preview.same > 0) observe(category, path, Status.SAME);
                 else observe(category, path, Status.NO_KEYS);

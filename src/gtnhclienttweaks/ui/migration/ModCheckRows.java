@@ -1,6 +1,7 @@
 package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.migration.model.MigrationPlan;
 import gtnhclienttweaks.migration.pack.ModCheck;
 import gtnhclienttweaks.ui.UiChrome;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
@@ -11,20 +12,15 @@ import java.util.Map;
 
 /** Informational rows are never MigrationItems, even when selecting everything. */
 final class ModCheckRows {
-    private ModCheck check;
-    boolean include, accepted;
+    private final ModCheck check;
+    boolean include;
 
-    void reset(ModCheck result) {
+    ModCheckRows(ModCheck result) {
         check = result;
-        include = accepted = false;
     }
 
     boolean requiresWorldConfirmation() {
         return check != null && check.requiresWorldConfirmation();
-    }
-
-    boolean needsConfirmation(boolean hasWorld) {
-        return hasWorld && check != null && requiresWorldConfirmation() && !accepted;
     }
 
     private static String tr(String key, Object... args) {
@@ -46,7 +42,7 @@ final class ModCheckRows {
                 () -> { include = !include; refresh.run(); });
             share.mark(include, false);
             share.inspectKey = "mods:include";
-            share.detailCard = manifestCard(share);
+            share.detailCard = manifestCard(share, include);
             rows.add(share);
             return;
         }
@@ -141,24 +137,26 @@ final class ModCheckRows {
         rows.add(row);
     }
 
-    private DetailRenderer.DetailCard manifestCard(Row row) {
+    private DetailRenderer.DetailCard manifestCard(Row row, boolean selected) {
         DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(row.name,
-            DetailContent.selectionColor(include, false));
-        card.selection = DetailContent.selectionLabel(include, false);
+            DetailContent.selectionColor(selected, false));
+        card.selection = DetailContent.selectionLabel(selected, false);
         card.addText(row.description, UiChrome.TEXT_SUB);
         return card;
     }
 
-    void review(List<Row> rows, boolean export, boolean hasWorld, Runnable refresh) {
+    void review(List<Row> rows, boolean export, MigrationPlan plan, Runnable toggleModRisk) {
         if (export) {
-            if (include) {
+            if (plan.shareMods) {
                 Row share = new Row(tr("include"), tr("privacy"), UiChrome.TEXT_PRIMARY, null);
-                share.detailCard = manifestCard(share);
+                share.detailCard = manifestCard(share, plan.shareMods);
                 rows.add(share);
             }
             return;
         }
         if (check == null) return;
+        boolean hasWorld = plan.worlds > 0;
+        boolean accepted = plan.modRiskAccepted;
         if (hasWorld && requiresWorldConfirmation()) {
             String label;
             if (check.unavailable) label = tr("acceptUnavailable");
@@ -169,7 +167,7 @@ final class ModCheckRows {
             boolean combined = check.incomplete && (check.missing > 0 || check.unconfirmed > 0);
             String description = combined ? tr("incomplete") + " | " + tr("loss") : tr("loss");
             Row risk = new Row(label, description, accepted ? UiChrome.ACCENT_GREEN : UiChrome.ACCENT_GOLD,
-                () -> { accepted = !accepted; refresh.run(); }).mark(accepted, false);
+                toggleModRisk).mark(accepted, false);
             DetailRenderer.DetailCard detail = new DetailRenderer.DetailCard(label,
                 DetailContent.selectionColor(accepted, false));
             detail.selection = DetailContent.selectionLabel(accepted, false);

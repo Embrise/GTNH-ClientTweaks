@@ -24,8 +24,8 @@ final class ReviewRows {
         this.wrapW = Math.max(100, width - 36);
     }
 
-    void render(List<MigrationItem> items, MigrationPlan plan, boolean exporting, SettingRows comparisons) {
-        List<MigrationItem> selection = plan.selection();
+    void render(List<MigrationItem> items, List<MigrationItem> selection, MigrationPlan plan,
+                boolean exporting, SettingRows comparisons) {
         if (!exporting && (plan.changes > 0 || plan.skipped > 0)) {
             info(L10n.tr("gtnhclienttweaks.migration.plan.title"),
                 L10n.tr("gtnhclienttweaks.migration.plan.summary", plan.changes, plan.skipped, plan.worlds));

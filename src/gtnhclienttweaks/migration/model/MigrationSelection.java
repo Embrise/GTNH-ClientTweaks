@@ -20,6 +20,7 @@ public final class MigrationSelection {
     private boolean packOrderManualOff;
     private MigrationItem pending;
     private MigrationItem.Risk pendingKind;
+    private long revision;
 
     public MigrationSelection(List<MigrationItem> items) {
         source = Objects.requireNonNull(items);
@@ -30,6 +31,9 @@ public final class MigrationSelection {
     /** Do not accept commands belonging to rows of a previous source. */
     public boolean owns(List<MigrationItem> items) { return source == items; }
     public List<MigrationItem> items() { return Collections.unmodifiableList(source); }
+
+    /** Changes only for selection commands, not disclosure, inspection, or pending consent. */
+    public long revision() { return revision; }
 
     public ToggleResult toggle(MigrationItem item) {
         if (!members.contains(item) || item.empty) return ToggleResult.UNCHANGED;
@@ -43,23 +47,54 @@ public final class MigrationSelection {
         if (item.category == Category.PACK_ORDER) packOrderManualOff = !item.selected();
         else if (item.category == Category.PACKS && item.selected() && item.packOrder > 0
                 && !packOrderManualOff && packOrder != null) packOrder.choose(true);
+        revision++;
         return ToggleResult.CHANGED;
     }
 
     private static boolean ordinary(MigrationItem item) { return !item.empty && !item.hasRisk(); }
 
-    public static GroupChoice groupChoice(List<MigrationItem> group) {
-        int ordinary = 0, selected = 0;
+    /** One group's ordinary checkbox and its separate, all-items selection totals. */
+    public static final class GroupSummary {
+        public final int total, ordinary, ordinarySelected, confirmedRisk, pendingRisk;
+        public final GroupChoice choice;
+
+        private GroupSummary(int total, int ordinary, int ordinarySelected,
+                int confirmedRisk, int pendingRisk, boolean ordinaryPartial) {
+            this.total = total;
+            this.ordinary = ordinary;
+            this.ordinarySelected = ordinarySelected;
+            this.confirmedRisk = confirmedRisk;
+            this.pendingRisk = pendingRisk;
+            choice = ordinary == 0 ? GroupChoice.UNAVAILABLE : ordinarySelected == 0 ? GroupChoice.NONE
+                : ordinarySelected == ordinary && !ordinaryPartial ? GroupChoice.ALL : GroupChoice.SOME;
+        }
+
+        public int selected() { return ordinarySelected + confirmedRisk; }
+        public int riskCount() { return confirmedRisk + pendingRisk; }
+        public int unavailable() { return total - ordinary - riskCount(); }
+        public boolean partial() { return selected() > 0 && (selected() < total || choice == GroupChoice.SOME); }
+    }
+
+    public static GroupSummary summarizeGroup(List<MigrationItem> group) {
+        int ordinary = 0, selected = 0, confirmedRisk = 0, pendingRisk = 0;
         boolean partial = false;
         for (MigrationItem item : group) {
-            if (!ordinary(item)) continue;
-            ordinary++;
-            if (item.selected()) selected++;
-            partial |= item.partial();
+            // Unavailable rows may count in a total, but cannot be toggled or require manual approval.
+            if (item.empty) continue;
+            if (item.hasRisk()) {
+                if (item.selected()) confirmedRisk++;
+                else pendingRisk++;
+            } else {
+                ordinary++;
+                if (item.selected()) selected++;
+                partial |= item.partial();
+            }
         }
-        if (ordinary == 0) return GroupChoice.UNAVAILABLE;
-        if (selected == 0) return GroupChoice.NONE;
-        return selected == ordinary && !partial ? GroupChoice.ALL : GroupChoice.SOME;
+        return new GroupSummary(group.size(), ordinary, selected, confirmedRisk, pendingRisk, partial);
+    }
+
+    public static GroupChoice groupChoice(List<MigrationItem> group) {
+        return summarizeGroup(group).choice;
     }
 
     public boolean toggleGroup(List<MigrationItem> group) {
@@ -69,6 +104,7 @@ public final class MigrationSelection {
         cancelPendingRisk();
         if (packOrder != null && group.contains(packOrder)) packOrderManualOff = false;
         for (MigrationItem item : group) if (ordinary(item)) item.choose(choice != GroupChoice.ALL);
+        revision++;
         return true;
     }
 
@@ -81,6 +117,7 @@ public final class MigrationSelection {
         if (file == null || file.changes.isEmpty() || (key != null && !file.changes.containsKey(key))) return false;
         cancelPendingRisk();
         item.toggleSetting(path, key);
+        revision++;
         return true;
     }
 
@@ -88,6 +125,7 @@ public final class MigrationSelection {
         if (!members.contains(item) || !item.selected() || !item.available(part)) return false;
         cancelPendingRisk();
         item.include(part, !item.includes(part));
+        revision++;
         return true;
     }
 
@@ -95,6 +133,7 @@ public final class MigrationSelection {
         cancelPendingRisk();
         packOrderManualOff = false;
         applyPreset(source, preset);
+        revision++;
     }
 
     static void applyPreset(List<MigrationItem> items, Preset preset) {
@@ -119,7 +158,9 @@ public final class MigrationSelection {
         if (item == null || !members.contains(item) || item.selected() || item.empty
                 || !item.hasRisk() || kind != item.riskKind()) return false;
         item.acceptRisk();
-        return item.selected();
+        if (!item.selected()) return false;
+        revision++;
+        return true;
     }
 
     public void cancelPendingRisk() {

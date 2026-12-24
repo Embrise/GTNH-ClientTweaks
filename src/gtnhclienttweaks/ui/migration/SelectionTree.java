@@ -14,14 +14,14 @@ import static gtnhclienttweaks.ui.migration.DetailContent.*;
 
 /** Builds one level at a time. Child factories always read the live selection. */
 final class SelectionTree {
-    private MigrationSelection choices;
-    private ScanCoverage coverage;
-    private List<MigrationItem> items;
+    private final MigrationSelection choices;
+    private final ScanCoverage coverage;
+    private final List<MigrationItem> items;
     private final Map<Category, List<MigrationItem>> byCategory = new EnumMap<>(Category.class);
-    private MigrationItem packOrder;
-    private boolean exporting;
-    private Runnable refresh;
-    private Consumer<MigrationItem> warn;
+    private final MigrationItem packOrder;
+    private final boolean exporting;
+    private final Runnable refresh;
+    private final Consumer<MigrationItem> warn;
 
     private static String reason(ScanCoverage.Status state) {
         return L10n.tr("gtnhclienttweaks.migration.scope." + state.name());
@@ -39,22 +39,27 @@ final class SelectionTree {
         rows.add(row);
     }
 
-    void render(MigrationSelection choices, List<Row> rows, boolean exporting, ScanCoverage coverage,
-                Runnable refresh, Consumer<MigrationItem> warn) {
+    static void render(MigrationSelection choices, List<Row> rows, boolean exporting, ScanCoverage coverage,
+                       Runnable refresh, Consumer<MigrationItem> warn) {
+        // Each row factory and callback belongs to this render's fixed scan/session context.
+        new SelectionTree(choices, exporting, coverage, refresh, warn).selectionRows(rows);
+    }
+
+    private SelectionTree(MigrationSelection choices, boolean exporting, ScanCoverage coverage,
+                          Runnable refresh, Consumer<MigrationItem> warn) {
         this.coverage = coverage;
         this.choices = choices;
         this.items = choices.items();
         this.exporting = exporting;
         this.refresh = refresh;
         this.warn = warn;
-        byCategory.clear();
-        packOrder = null;
+        MigrationItem order = null;
         for (MigrationItem item : items) {
-            if (item.category == Category.PACK_ORDER) packOrder = item;
+            if (item.category == Category.PACK_ORDER) order = item;
             else byCategory.computeIfAbsent(item.category, c -> new ArrayList<>()).add(item);
         }
+        packOrder = order;
         if (packOrder != null) byCategory.computeIfAbsent(Category.PACKS, c -> new ArrayList<>()).add(0, packOrder);
-        selectionRows(rows);
     }
 
     private List<MigrationItem> category(Category cat) {

@@ -8,7 +8,9 @@ import gtnhclienttweaks.ui.migration.DetailRenderer.DetailCard;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import static gtnhclienttweaks.ui.UiChrome.*;
 import static gtnhclienttweaks.ui.migration.DetailContent.*;
 
@@ -28,7 +30,9 @@ final class PreferenceRows {
 
     Row root(String title, Runnable choose) {
         List<String> paths = new ArrayList<>(item.filePreviews.keySet());
-        if (paths.size() == 1) return file(paths.get(0), title);
+        // A rebuild uses the current language. Lazily share each file's display records between its two views.
+        Map<String,List<SettingPresentation>> presentations = new HashMap<>();
+        if (paths.size() == 1) return file(paths.get(0), title, presentations);
         // Sort by available changes, never by choice. Toggling a file must not move it.
         paths.sort(Comparator.comparing(path -> item.filePreviews.get(path).changes.isEmpty()));
         int same = 0, skipped = 0;
@@ -44,7 +48,7 @@ final class PreferenceRows {
         if (skipped > 0) parent.descColor = ACCENT_GOLD;
         parent.inspectKey = "files:" + item.category.name();
         parent.children = children -> {
-            for (String path : paths) children.add(file(path, null));
+            for (String path : paths) children.add(file(path, null, presentations));
         };
         DetailCard card = new DetailCard(title, parent.rightMetaColor);
         card.selection = selectionLabel(item.selected(), item.partial());
@@ -54,7 +58,7 @@ final class PreferenceRows {
             card.addText(summary, skipped > 0 ? ACCENT_GOLD : TEXT_SUB);
         card.divide().addText(L10n.tr("gtnhclienttweaks.migration.detail.label.files")
             + " (" + paths.size() + ")", TEXT_PRIMARY);
-        for (String path : paths) preview(card, path);
+        for (String path : paths) preview(card, path, presentations);
         card.divide().addText(L10n.tr("gtnhclienttweaks.migration.select.filesHint"), TEXT_SUB);
         if (item.bytes > 0) card.addText(size(item.bytes), TEXT_MUTED);
         parent.detailCard = card;
@@ -68,7 +72,11 @@ final class PreferenceRows {
             : L10n.tr("gtnhclienttweaks.migration.personal.previewSkip", selected, same, skipped);
     }
 
-    private void preview(DetailCard card, String path) {
+    private List<SettingPresentation> presented(String path, Map<String,List<SettingPresentation>> presentations) {
+        return presentations.computeIfAbsent(path, key -> settingPresentations(item, key, false));
+    }
+
+    private void preview(DetailCard card, String path, Map<String,List<SettingPresentation>> presentations) {
         FilePreview preview = item.filePreviews.get(path);
         int selected = item.selectedCount(path), total = preview.changes.size();
         List<String> counts = new ArrayList<>();
@@ -79,10 +87,11 @@ final class PreferenceRows {
         int statusColor = total > 0 ? selectionColor(selected > 0, selected > 0 && selected < total) : color;
         card.addFile(path, String.join(" | ", counts), color, statusColor);
         // Use the available changes, not the selection, so choices never disappear on toggle.
-        if (total > 0 && total <= 2) addSettingChoices(card, choices, item, path, refresh);
+        if (total > 0 && total <= 2)
+            addSettingChoices(card, choices, item, path, refresh, presented(path, presentations));
     }
 
-    private Row file(String path, String title) {
+    private Row file(String path, String title, Map<String,List<SettingPresentation>> presentations) {
         FilePreview preview = item.filePreviews.get(path);
         int total = preview.changes.size(), selected = item.selectedCount(path);
         String filename = path.substring(path.lastIndexOf('/') + 1);
@@ -101,7 +110,7 @@ final class PreferenceRows {
         if (total > 0) {
             row.mark(selected > 0, partial);
             if (!exporting && selected < total) row.rightMeta = selected + "/" + total;
-            addSettings(row.detailCard, choices, item, path, exporting, refresh);
+            addSettings(row.detailCard, choices, item, path, exporting, refresh, presented(path, presentations));
         } else row.detailCard.addText(description, row.descColor);
         return row;
     }

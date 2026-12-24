@@ -3,6 +3,7 @@ package gtnhclienttweaks.ui.migration;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationSelection;
+import gtnhclienttweaks.migration.model.MigrationSelection.GroupSummary;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.ui.migration.DetailRenderer.DetailCard;
 import gtnhclienttweaks.ui.migration.ItemList.Mark;
@@ -17,29 +18,18 @@ import static gtnhclienttweaks.ui.migration.DetailContent.*;
 /** One refresh's totals for the row, its ordinary-item checkbox and its detail card. */
 final class SelectionGroup {
     private final List<MigrationItem> items;
-    private final int selected, manual, pending;
+    private final GroupSummary summary;
     private final Mark mark;
 
     SelectionGroup(List<MigrationItem> items) {
         this.items = items;
-        int ordinary = 0, chosen = 0, confirmed = 0;
-        for (MigrationItem item : items) {
-            if (item.hasRisk()) {
-                if (item.selected()) confirmed++;
-            } else {
-                ordinary++;
-                if (item.selected()) chosen++;
-            }
-        }
-        selected = chosen + confirmed;
-        manual = items.size() - ordinary;
-        pending = manual - confirmed;
-        MigrationSelection.GroupChoice choice = MigrationSelection.groupChoice(items);
-        mark = choice == MigrationSelection.GroupChoice.UNAVAILABLE ? null : Mark.valueOf(choice.name());
+        summary = MigrationSelection.summarizeGroup(items);
+        mark = summary.choice == MigrationSelection.GroupChoice.UNAVAILABLE ? null : Mark.valueOf(summary.choice.name());
     }
 
     Row row(String label, String desc, Runnable toggle, int failures, boolean categorySummary,
             Map<Category, String> unavailable) {
+        int selected = summary.selected(), manual = summary.riskCount(), pending = summary.pendingRisk;
         List<String> notes = new ArrayList<>();
         if (pending > 0) notes.add(L10n.tr("gtnhclienttweaks.migration.group.pending", pending));
         else if (manual > 0) notes.add(L10n.tr("gtnhclienttweaks.migration.group.confirmed", manual));
@@ -47,21 +37,23 @@ final class SelectionGroup {
         String status = String.join(" | ", notes);
         Row row = new Row(label, status.isEmpty() ? desc : status, TEXT_PRIMARY, mark == null ? null : toggle);
         row.mark = mark;
-        row.rightMeta = selected + "/" + items.size();
+        row.rightMeta = selected + "/" + summary.total;
         if (pending > 0 || failures > 0) row.descColor = ACCENT_GOLD;
 
-        boolean partial = selected > 0 && (selected < items.size() || mark == Mark.SOME);
+        boolean partial = summary.partial();
         row.rightMetaColor = selectionColor(selected > 0, partial);
         DetailCard card = new DetailCard(label, row.rightMetaColor);
         card.selection = selectionLabel(selected > 0, partial);
         if (!status.isEmpty()) card.addText(status, row.descColor);
         long totalBytes = selectedBytes(items, false);
-        String totals = itemsSelected(selected, items.size());
+        String totals = itemsSelected(selected, summary.total);
         if (totalBytes > 0) totals += " | " + L10n.tr("gtnhclienttweaks.migration.detail.groupTotalSize", size(totalBytes));
         card.addText(totals, TEXT_SUB);
         addContents(card, desc, categorySummary, unavailable);
-        String hint = mark == null ? "riskBranchHint" : manual > 0 ? "mixedBranchHint" : "branchHint";
-        card.divide().addText(L10n.tr("gtnhclienttweaks.migration.detail." + hint), TEXT_MUTED);
+        if (mark != null || manual > 0) {
+            String hint = mark == null ? "riskBranchHint" : manual > 0 ? "mixedBranchHint" : "branchHint";
+            card.divide().addText(L10n.tr("gtnhclienttweaks.migration.detail." + hint), TEXT_MUTED);
+        }
         if (pending > 0) addPending(card);
         row.detailCard = card;
         return row;
@@ -79,9 +71,10 @@ final class SelectionGroup {
                 categories.computeIfAbsent(category, c -> new ArrayList<>()).add(item);
             }
             categories.forEach((category, group) -> {
-                int chosen = count(group), total = group.size();
-                boolean partial = chosen > 0 && (chosen < total || group.stream().anyMatch(MigrationItem::partial));
-                String status = itemsSelected(chosen, total);
+                GroupSummary categoryCounts = MigrationSelection.summarizeGroup(group);
+                int chosen = categoryCounts.selected();
+                boolean partial = categoryCounts.partial();
+                String status = itemsSelected(chosen, categoryCounts.total);
                 if (partial) status += " | " + selectionLabel(true, true);
                 card.addSelection(category.tag(), status, TEXT_PRIMARY, selectionColor(chosen > 0, partial), false);
             });
@@ -106,9 +99,9 @@ final class SelectionGroup {
         card.divide();
         int shown = 0;
         for (MigrationItem item : items) {
-            if (!item.hasRisk() || item.selected()) continue;
+            if (item.empty || !item.hasRisk() || item.selected()) continue;
             if (shown == 3) {
-                card.addText(L10n.tr("gtnhclienttweaks.migration.group.morePending", pending - shown), TEXT_MUTED);
+                card.addText(L10n.tr("gtnhclienttweaks.migration.group.morePending", summary.pendingRisk - shown), TEXT_MUTED);
                 break;
             }
             card.add(item.category.tag(), name(item), TEXT_PRIMARY);

@@ -86,18 +86,27 @@ public final class VerifyScanCoverage {
         usable.changes.put("setting", new MigrationItem.SettingChange("1", "2"));
         usable.skipped = 1;
         mixed.files.add(sibling);
+        String missing = "config/angelica-options.json";
+        mixed.files.add(missing); // a path with no FilePreview at all, not a legitimate read-only preview
+        String unchanged = "config/game-identical.cfg";
+        MigrationItem.FilePreview onlySame = new MigrationItem.FilePreview();
+        onlySame.same = 1;
+        mixed.files.add(unchanged);
+        mixed.filePreviews.put(unchanged, onlySame);
         mixed.filePreviews.put(sibling, usable);
         mixedCoverage.fileError(Category.GAME, shared, Status.PARSE);
         mixedCoverage.summarize(Collections.singletonList(mixed), false);
         mixed.choose(true);
         check(mixedCoverage.status(Category.GAME) == Status.AVAILABLE && mixedCoverage.selectable(mixed)
-            && mixed.files.equals(Collections.singletonList(sibling))
-            && mixed.filePreviews.keySet().equals(Collections.singleton(sibling))
-            && mixed.filePreviews.get(sibling).skipped == 1 && mixedCoverage.fileErrors(Category.GAME).get(shared) == Status.PARSE,
+            && mixed.files.equals(Arrays.asList(sibling, unchanged))
+            && mixed.filePreviews.keySet().equals(new java.util.HashSet<>(Arrays.asList(sibling, unchanged)))
+            && mixed.filePreviews.get(sibling).skipped == 1 && mixedCoverage.fileErrors(Category.GAME).get(shared) == Status.PARSE
+            && mixedCoverage.fileErrors(Category.GAME).get(missing) == Status.SKIPPED
+            && mixedCoverage.matching(Category.GAME).get(unchanged) == Status.SAME,
             "A whole-file parse failure removes only that path; a sibling with changes and skipped keys remains selectable");
         MigrationPlan selectedOnly = new MigrationPlan(Collections.singletonList(mixed), false);
-        check(selectedOnly.selection().get(0).selectedFiles().equals(Collections.singletonList(sibling))
-            && !selectedOnly.selection().get(0).includesFile(shared),
+        check(selectedOnly.selection().get(0).selectedFiles().equals(Arrays.asList(sibling, unchanged))
+            && !selectedOnly.selection().get(0).includesFile(shared) && !selectedOnly.selection().get(0).includesFile(missing),
             "An actual plan and file iterator cannot revive the rejected settings path");
 
         ScanCoverage empty = new ScanCoverage();
