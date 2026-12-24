@@ -40,8 +40,6 @@ final class ItemList {
     /** A custom row view owns its surfaces and click targets, and keeps inspection pinned until a click. */
     interface RowView {
         void click(ItemList list, int index, int x);
-        void drawBackground(ItemList list, Row row, int y, int bottom, boolean hover, int mx);
-        int treeAnchor(Row row, int y, int bottom);
         void draw(ItemList list, FontRenderer fr, Row row, int y, int bottom, boolean hover, int mx);
     }
     RowView rowView;
@@ -259,23 +257,14 @@ final class ItemList {
 
     int rowLeft(Row row) { return left + 16 * row.depth; }
 
-    private void drawBranches(Row row, int y, int bottom, boolean hasVisibleChildren) {
-        boolean selection = rowView != null;
-        int start = Math.max(listY, y - 2);
-        int middle = selection ? rowView.treeAnchor(row, y, bottom) : (y + bottom) / 2;
-        int color = selection ? UiChrome.TREE_GUIDE : UiChrome.TREE_LINE;
-        int node = rowLeft(row) + TREE_NODE_INSET;
+    private void drawBranches(Row row, int y, int bottom) {
+        int start = Math.max(listY, y - 2), middle = (y + bottom) / 2;
         for (Row branch = row; branch.parent != null; branch = branch.parent) {
             int x = rowLeft(branch.parent) + TREE_NODE_INSET;
             if (branch == row)
-                GuiScreen.func_73734_a(x, middle, selection ? node + 1 : rowLeft(row), middle + 1, color);
+                GuiScreen.func_73734_a(x, middle, rowLeft(row), middle + 1, UiChrome.TREE_LINE);
             if (branch.hasNextSibling || branch == row)
-                GuiScreen.func_73734_a(x, start, x + 1, branch.hasNextSibling ? bottom : middle, color);
-        }
-        if (selection) {
-            if (hasVisibleChildren) GuiScreen.func_73734_a(node, middle, node + 1, bottom, color);
-            // An anchor for each top-level category; child elbows are already their own markers.
-            if (row.depth == 0) GuiScreen.func_73734_a(node - 1, middle - 1, node + 2, middle + 2, color);
+                GuiScreen.func_73734_a(x, start, x + 1, branch.hasNextSibling ? bottom : middle, UiChrome.TREE_LINE);
         }
     }
 
@@ -443,8 +432,7 @@ final class ItemList {
             inspectedRow = hoveredRow;
             inspectedKey = hoveredRow.inspectKey;
         }
-        if (rowView != null) GuiScreen.func_73734_a(left, listY, right, listY + viewport, UiChrome.TREE_PANEL_BG);
-        else if (!rows.isEmpty() && !rows.get(0).framed)
+        if (rowView == null && !rows.isEmpty() && !rows.get(0).framed)
             UiChrome.drawFrame(left, listY, right, listY + viewport, UiChrome.LIST_EDGE, UiChrome.LIST_BG);
         for (int i = 0; i < capacity && i + offset < rows.size(); i++) {
             int idx = i + offset;
@@ -454,20 +442,20 @@ final class ItemList {
             int cardBottom = rowY(idx + 1) - (row.framed ? 5 : 2);
             boolean overRow = (row == hoveredRow);
             boolean hover = overRow && (row.click != null || tree != null && row.disclosable());
-            if (rowView != null) {
-                rowView.drawBackground(this, row, y, cardBottom, overRow, mx);
-                drawBranches(row, y, cardBottom, idx + 1 < rows.size() && rows.get(idx + 1).depth > row.depth);
-                rowView.draw(this, fr, row, y, cardBottom, overRow, mx);
-                continue;
-            }
-            drawBranches(row, y, cardBottom, false);
+            drawBranches(row, y, cardBottom);
             if (useSidePanel && row == inspectedRow) {
                 int edge = row.frameBorder == UiChrome.WARNING_EDGE ? UiChrome.WARNING_EDGE : UiChrome.FOCUS_EDGE;
                 UiChrome.drawFrame(startX, y, end, cardBottom, edge, UiChrome.FOCUS_BG);
             } else if (row.framed) {
                 UiChrome.drawFrame(startX, y, end, cardBottom, row.frameBorder, hover ? 0xcc222222 : UiChrome.LIST_BG);
+            } else if (rowView != null) {
+                GuiScreen.func_73734_a(startX, y, end, cardBottom, overRow ? 0xc0303030 : UiChrome.CARD_BG);
             } else if (hover) {
                 GuiScreen.func_73734_a(startX, y, end, cardBottom, UiChrome.CARD_HOVER);
+            }
+            if (rowView != null) {
+                rowView.draw(this, fr, row, y, cardBottom, overRow, mx);
+                continue;
             }
             int padX = row.framed || reviewPage ? 10 : 8;
             boolean multiLine = !row.detail.isEmpty() || !row.extra.isEmpty();
@@ -536,7 +524,7 @@ final class ItemList {
         DetailRenderer.drawDetailPanel(fr, inspectedRow == null ? null : inspectedRow.detailCard,
             detailLeft, detailTop, detailRight, detailBottom,
             L10n.tr("gtnhclienttweaks.migration.detail.title"),
-            L10n.tr("gtnhclienttweaks.migration.detail.emptyHint"), mx, my, rowView != null);
+            L10n.tr("gtnhclienttweaks.migration.detail.emptyHint"), mx, my);
     }
 
     void drawNarrowTooltip(FontRenderer fr, Row row, int mx, int my, int screenW, int screenH) {

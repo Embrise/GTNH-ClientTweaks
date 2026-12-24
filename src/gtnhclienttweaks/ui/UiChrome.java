@@ -16,12 +16,6 @@ public final class UiChrome {
     public static final int FOCUS_EDGE = 0xff76acca;
     public static final int WARNING_EDGE = 0xffb8862b;
     public static final int TREE_LINE = 0xff817d78;
-    // A calm, continuous surface for the migration selection tree and its details.
-    public static final int TREE_PANEL_BG = 0xb2000000;
-    public static final int TREE_FOCUS_BG = 0x803e5362;
-    public static final int TREE_GUIDE = 0xff62686a;
-    public static final int TREE_CHECKED = 0x9dd49d;
-    public static final int TREE_PARTIAL = 0xe1be79;
     public static final int CHOICE_HEIGHT = 20;
     public static final int CARD_HOVER = 0x28ffffff;
     public static final int TEXT_HOVER = 0xffffa0;
@@ -208,23 +202,12 @@ public final class UiChrome {
 
     /** A recessed checkbox, including a dash for partial selections, independent of font coverage. */
     public static void drawChoiceMark(int x, int y, boolean checked, boolean partial, boolean hover) {
-        drawChoiceMark(x, y, 11, checked, partial, hover);
-    }
-
-    public static void drawChoiceMark(int x, int y, int size, boolean checked, boolean partial, boolean hover) {
         int edge = partial ? ACCENT_GOLD : checked ? ACCENT_GREEN : TEXT_SECONDARY;
-        drawChoiceMark(x, y, size, checked, partial, hover, edge, edge);
-    }
-
-    /** Allow a quieter frame and mark while keeping the same recessed native-style checkbox. */
-    public static void drawChoiceMark(int x, int y, int size, boolean checked, boolean partial,
-                                      boolean hover, int edge, int mark) {
-        drawFrame(x, y - 1, x + size, y + size - 1, hover ? 0xffffffff : 0xff000000 | edge, 0xff000000);
-        int middle = y + (size - 3) / 2;
-        if (partial) GuiScreen.func_73734_a(x + 3, middle, x + size - 3, middle + 1, 0xff000000 | mark);
-        else if (checked) for (int i = 0; i < size - 4; i++) {
-            int dy = y + (size + 1) / 2 - Math.abs(size / 4 - i);
-            GuiScreen.func_73734_a(x + 2 + i, dy, x + 3 + i, dy + 2, 0xff000000 | mark);
+        drawFrame(x, y - 1, x + 11, y + 10, hover ? 0xffffffff : 0xff000000 | edge, 0xff000000);
+        if (partial) GuiScreen.func_73734_a(x + 3, y + 4, x + 8, y + 5, 0xff000000 | ACCENT_GOLD);
+        else if (checked) for (int i = 0; i < 7; i++) {
+            int dy = y + 6 - Math.abs(2 - i);
+            GuiScreen.func_73734_a(x + 2 + i, dy, x + 3 + i, dy + 2, 0xff000000 | ACCENT_GREEN);
         }
     }
 

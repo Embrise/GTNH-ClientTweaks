@@ -2143,14 +2143,15 @@ public final class VerifyMigrationScreen {
                     && rect[1] >= list.listY && rect[3] <= list.detailBottom;
                 boolean right = rect[0] >= list.detailLeft && rect[2] <= list.detailRight
                     && rect[1] >= list.detailTop && rect[3] <= list.detailBottom;
-                if (left && rect[4] == UiChrome.TREE_FOCUS_BG && rect[0] == list.left
-                        && rect[2] == list.right) focus = true;
-                if (left && (rect[4] == UiChrome.FOCUS_EDGE || rect[4] == UiChrome.LIST_EDGE)) outline = true;
-                if (left && rect[4] == UiChrome.TREE_GUIDE && rect[2] == list.rowLeft(list.inspectedRow)
-                        + ItemList.TREE_NODE_INSET + 1 && rect[3] - rect[1] == 1) branch = true;
+                if (left && rect[4] == UiChrome.FOCUS_BG && rect[0] == list.rowLeft(list.inspectedRow) + 1
+                        && rect[2] == list.right - 1) focus = true;
+                if (left && rect[4] == UiChrome.FOCUS_EDGE && rect[0] == list.rowLeft(list.inspectedRow)
+                        && rect[2] == list.right) outline = true;
+                if (left && rect[4] == UiChrome.TREE_LINE && rect[2] == list.rowLeft(list.inspectedRow)
+                        && rect[3] - rect[1] == 1) branch = true;
                 if (right && rect[2] - rect[0] == 11 && rect[3] - rect[1] == 1) editorSurface = true;
             }
-            if (!editorSurface || list.useSidePanel && !(focus && !outline && branch))
+            if (!editorSurface || list.useSidePanel && !(focus && outline && branch))
                 throw new AssertionError("Missing tree connector, focused row or editor choices");
         } finally {
             GuiScreen.rectangles = null;
@@ -2178,23 +2179,28 @@ public final class VerifyMigrationScreen {
         screen.func_73864_a(start - 1, rowY, 0);
         if (!game.selected() || list.rows.size() != initialSize || !focus.equals(list.inspectedKey))
             throw new AssertionError("The checkbox's rightmost pixel must not trigger expansion");
-        // No colored hit-area blocks: only icon hover feedback on the continuous row.
+        // The 0.4.0 row surfaces, focus outline and solid control marks return; hit targets stay on the right.
         try {
             GuiScreen.rectangles = new java.util.ArrayList<>();
             screen.func_73863_a(start, rowY, 0);
-            int groupLeft = list.rowLeft(group), nodeX = groupLeft + ItemList.TREE_NODE_INSET;
-            boolean fullRowFocus = GuiScreen.rectangles.stream().anyMatch(r -> r[0] == list.left
-                && r[2] == list.right && r[4] == UiChrome.TREE_FOCUS_BG);
-            boolean node = GuiScreen.rectangles.stream().anyMatch(r -> r[0] == nodeX - 1
-                && r[2] == nodeX + 2 && r[3] - r[1] == 3 && r[4] == UiChrome.TREE_GUIDE);
-            long surfaces = GuiScreen.rectangles.stream().filter(r -> r[0] == list.left && r[2] == list.right
-                && r[1] == list.listY && r[4] == UiChrome.TREE_PANEL_BG).count();
+            int groupLeft = list.rowLeft(group);
+            boolean fullRowFocus = GuiScreen.rectangles.stream().anyMatch(r -> r[0] == groupLeft + 1
+                && r[2] == list.right - 1 && r[4] == UiChrome.FOCUS_BG);
+            boolean focusEdge = GuiScreen.rectangles.stream().anyMatch(r -> r[0] == groupLeft
+                && r[2] == list.right && r[4] == UiChrome.FOCUS_EDGE);
+            boolean node = GuiScreen.rectangles.stream().anyMatch(r -> r[0] >= list.left && r[2] < check
+                && r[2] - r[0] == 3 && r[3] - r[1] == 3 && r[4] == UiChrome.TREE_LINE);
             boolean individualCards = GuiScreen.rectangles.stream().anyMatch(r -> r[0] >= list.left
                 && r[2] <= list.right && r[1] >= list.listY && r[2] - r[0] > 50 && r[4] == UiChrome.CARD_BG);
+            boolean greenSquare = GuiScreen.rectangles.stream().anyMatch(r -> r[0] >= check && r[2] <= start
+                && r[2] - r[0] == 11 && r[3] - r[1] == 1 && r[4] == (0xff000000 | UiChrome.ACCENT_GREEN));
+            boolean solidArrow = GuiScreen.rectangles.stream().anyMatch(r -> r[0] >= start && r[2] <= list.right
+                && r[2] - r[0] == 1 && r[3] - r[1] == 7 && r[4] == (0xff000000 | UiChrome.ACCENT_GOLD));
             boolean hoveredBlock = GuiScreen.rectangles.stream().anyMatch(r -> r[0] >= check
                 && r[2] <= list.right && r[2] - r[0] > 10 && r[4] == UiChrome.CARD_HOVER);
-            if (!node || surfaces != 1 || individualCards || hoveredBlock || list.useSidePanel && !fullRowFocus)
-                throw new AssertionError("Use one tree surface and small root anchors, without row cards or action hover blocks");
+            if (node || !individualCards || !greenSquare || !solidArrow || hoveredBlock
+                    || list.useSidePanel && !(fullRowFocus && focusEdge))
+                throw new AssertionError("Restore the original translucent rows, focus outline and compact filled controls without leading markers");
             GuiScreen.rectangles.clear();
             screen.func_73863_a(check, rowY, 0);
             if (GuiScreen.rectangles.stream().anyMatch(r -> r[0] >= check && r[2] <= list.right
@@ -2278,7 +2284,7 @@ public final class VerifyMigrationScreen {
                 .findFirst().orElseThrow(() -> new AssertionError("Missing row title " + row.name));
             int x = font.positions.get(name)[0];
             if (x != list.rowLeft(row) + SelectionView.TITLE_INSET)
-                throw new AssertionError("Names must share the same leading-node inset, with checkboxes aligned on the right");
+                throw new AssertionError("Names must share the original text inset, with checkboxes aligned on the right");
             if (row == root && !font.drawn.contains(root.description))
                 throw new AssertionError("Individual review notice must fit without the detail panel");
             if (row.rightMeta.isEmpty()) continue;
@@ -2286,8 +2292,8 @@ public final class VerifyMigrationScreen {
             int metaX = font.positions.get(count)[0];
             if (metaX != x + font.func_78256_a(name) || metaX + font.func_78256_a(count) > SelectionView.textRight(list, row))
                 throw new AssertionError("Counts belong beside the title, clear of the disclosure arrow");
-            if (row == root && (font.colors.get(name) != UiChrome.TEXT_PRIMARY || font.colors.get(count) != UiChrome.TREE_PARTIAL))
-                throw new AssertionError("Titles stay neutral and pending confirmations retain their warning color");
+            if (row == root && (font.colors.get(name) != UiChrome.ACCENT_GREEN || font.colors.get(count) != UiChrome.ACCENT_GOLD))
+                throw new AssertionError("Original green selections and yellow pending confirmations remain distinct");
         }
         pick(screen, title, 0, false);
         if (list.rows.get(index).mark != ItemList.Mark.NONE || !"0/25".equals(list.rows.get(index).rightMeta))
