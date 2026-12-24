@@ -21,6 +21,7 @@ final class SelectionTree {
     private final MigrationItem packOrder;
     private final boolean exporting;
     private final Runnable refresh;
+    private final PreferenceRows settingsRows;
     private final Consumer<MigrationItem> warn;
 
     private static String reason(ScanCoverage.Status state) {
@@ -53,6 +54,7 @@ final class SelectionTree {
         this.exporting = exporting;
         this.refresh = refresh;
         this.warn = warn;
+        settingsRows = new PreferenceRows(choices, exporting, refresh);
         MigrationItem order = null;
         for (MigrationItem item : items) {
             if (item.category == Category.PACK_ORDER) order = item;
@@ -242,7 +244,8 @@ final class SelectionTree {
         Map<Category, String> unavailable = new LinkedHashMap<>();
         for (Category cat : observed)
             if (category(cat).isEmpty()) unavailable.put(cat, reason(coverage.status(cat)));
-        Row row = group.row(label, desc, toggle, errors.size(), categorySummary, unavailable);
+        Row row = group.row(label, desc, toggle, errors.size(), categorySummary, unavailable,
+            "customCfg".equals(key) ? card -> settingsRows.appendFiles(card, list) : null);
         row.inspectKey = "branch:" + key;
         row.children = entries -> {
             // Each individual category displays its own observations; parent summaries do not repeat child rows.
@@ -268,8 +271,8 @@ final class SelectionTree {
             String label = name(it);
             boolean editable = hasSettingChanges(it);
             Runnable choose = () -> toggle(it);
-            if (editable && it.category.personal()) {
-                rows.add(new PreferenceRows(choices, it, exporting, refresh).root(label, choose));
+            if (editable) {
+                rows.add(settingsRows.root(it, label, choose));
                 continue;
             }
             String desc = !exporting && it.importSummary != null ? it.importSummary : it.detailSummary;
@@ -288,7 +291,6 @@ final class SelectionTree {
             }
             int color = it.selected() ? UiChrome.ACCENT_GREEN : risk ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY;
             boolean partial = it.partial();
-            if (editable) desc = settingSummary(it);
             if (risk) desc = L10n.tr(it.selected() ? "gtnhclienttweaks.migration.detail.confirmed"
                 : "gtnhclienttweaks.migration.detail.pending") + " | " + it.risk();
             Row row = new Row(label, desc, color, choose);
@@ -330,7 +332,6 @@ final class SelectionTree {
             } else if (it.category.personal() || it.category == Category.CUSTOM_CFG) {
                 if (it.category == Category.CUSTOM_CFG)
                     card.addText(L10n.tr("gtnhclienttweaks.migration.customCfg.spNotice"), 0xe6c87a);
-                if (editable) addSettings(card, choices, it, it.sourceRelDir, exporting, refresh);
                 if (it.bytes > 0 || it.lastModified > 0)
                     card.divide().addText(size(it.bytes) + (it.lastModified > 0 ? "  |  " + formatFullDate(it.lastModified) : ""), 0x98a6af);
             } else if (it.category == Category.JM_MP || it.category == Category.VP_CLIENT || it.category == Category.TC_NODES) {

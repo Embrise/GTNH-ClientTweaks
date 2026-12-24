@@ -2,6 +2,7 @@ package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.ui.migration.ItemList.Row;
 import java.util.List;
+import java.util.function.LongSupplier;
 import net.minecraft.client.gui.FontRenderer;
 import static gtnhclienttweaks.ui.UiChrome.*;
 
@@ -12,21 +13,59 @@ final class SelectionView implements ItemList.RowView {
     static final int CHECK_WIDTH = 22, DISCLOSURE_WIDTH = 20;
     private final ItemList.TreeState tree = new ItemList.TreeState();
     private final Runnable refresh;
+    static final long DOUBLE_CLICK_NANOS = 300_000_000L;
+    private final LongSupplier clock;
+    private String clickKey;
+    private long clickAt;
+    private boolean pendingDetail;
     private String resumeKey;
     private int resumeOffset, resumeScroll;
 
     SelectionView(Runnable refresh) {
+        this(refresh, System::nanoTime);
+    }
+
+    SelectionView(Runnable refresh, LongSupplier clock) {
         this.refresh = refresh;
+        this.clock = clock;
+    }
+
+    void cancelClick() {
+        clickKey = null;
+        pendingDetail = false;
+    }
+
+    /** A narrow view waits on row clicks so the second click cannot hit a newly opened editor. */
+    void tick(ItemList list) {
+        if (clickKey == null || clock.getAsLong() - clickAt < DOUBLE_CLICK_NANOS) return;
+        String key = clickKey;
+        boolean open = pendingDetail;
+        cancelClick();
+        if (!open || list.rowView != this || list.useSidePanel || list.fullDetail) return;
+        for (Row row : list.rows) {
+            if (key.equals(row.inspectKey) && inspect(list, row)) {
+                refresh.run();
+                return;
+            }
+        }
+    }
+
+    private boolean inspect(ItemList list, Row row) {
+        if (row.detailCard == null || row.detailCard.isEmpty()) return false;
+        list.inspect(row);
+        list.fullDetail = !list.useSidePanel;
+        return true;
     }
 
     void reset() {
         tree.clear();
         resumeKey = null;
+        cancelClick();
     }
 
     boolean hasExpanded() { return tree.hasExpanded(); }
 
-    void collapseAll(ItemList list) { list.collapseAll(); }
+    void collapseAll(ItemList list) { cancelClick(); list.collapseAll(); }
 
     void remember(ItemList list) {
         Row row = list.inspectedRow;
@@ -58,17 +97,37 @@ final class SelectionView implements ItemList.RowView {
     static int textRight(ItemList list, Row row) { return bodyRight(list, row) - END_INSET; }
 
     @Override
-    public void click(ItemList list, int index, int x) {
+    public void click(ItemList list, int index, int x, int button) {
         Row row = list.rows.get(index);
-        if (row.mark != null && x >= checkboxStart(list) && x < disclosureStart(list)) {
-            // A checkbox changes the selection, never what the player is inspecting.
-            row.click.run();
-        } else if (row.disclosable() && x >= disclosureStart(list)) {
-            list.toggleBranch(index);
-        } else if (x < bodyRight(list, row) && row.detailCard != null && !row.detailCard.isEmpty()) {
-            list.inspect(row);
-            list.fullDetail = !list.useSidePanel;
+        if (button == 1 || row.mark != null && x >= checkboxStart(list) && x < disclosureStart(list)) {
+            // Right-click anywhere or directly click the checkbox. Neither changes the inspected detail.
+            cancelClick();
+            if (row.mark != null && row.click != null) row.click.run();
+            return;
         }
+        if (row.disclosable() && x >= disclosureStart(list)) {
+            cancelClick();
+            list.toggleBranch(index);
+            return;
+        }
+        // Only actual controls reserve click targets. Empty arrow/checkbox columns are ordinary row body.
+        long now = clock.getAsLong();
+        if ((row.disclosable() || !list.useSidePanel) && !row.inspectKey.isEmpty()) {
+            boolean twice = row.inspectKey.equals(clickKey) && now - clickAt < DOUBLE_CLICK_NANOS;
+            cancelClick();
+            if (twice) {
+                if (row.disclosable()) list.toggleBranch(index);
+                else inspect(list, row);
+                return;
+            }
+            clickKey = row.inspectKey;
+            clickAt = now;
+            if (!list.useSidePanel) {
+                pendingDetail = true;
+                return;
+            }
+        } else cancelClick();
+        inspect(list, row);
     }
 
     private static int titleY(Row row, int y, int bottom) {
@@ -97,7 +156,7 @@ final class SelectionView implements ItemList.RowView {
         }
         int color = row.mark == ItemList.Mark.ALL ? ACCENT_GREEN
             : row.mark == ItemList.Mark.SOME ? ACCENT_GOLD : row.color;
-        if (hover && mx >= x && mx < bodyRight(list, row) && color == TEXT_PRIMARY) color = TEXT_HOVER;
+        if (hover && !checkHover && !disclosureHover && color == TEXT_PRIMARY) color = TEXT_HOVER;
         String name = shortenFileName(fr, row.name, space - fr.func_78256_a(count));
         fr.func_78261_a(name, x, titleY, color);
         if (!count.isEmpty()) fr.func_78261_a(count, x + fr.func_78256_a(name), titleY, row.rightMetaColor);

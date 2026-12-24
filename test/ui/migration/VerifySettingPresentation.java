@@ -98,24 +98,22 @@ public final class VerifySettingPresentation {
             + L10n.tr("gtnhclienttweaks.migration.key.leftCtrl");
         check(!readable.isEmpty() && PreferenceNames.resolve(UNKNOWN).isEmpty(), "Translated and raw-key fixtures");
         int[] refreshes = {0};
-        PreferenceRows selection = new PreferenceRows(choices, item, false, () -> refreshes[0]++);
-        Row selectedOverview = selection.root(item.category.tag(), () -> choices.toggle(item));
+        PreferenceRows selection = new PreferenceRows(choices, false, () -> refreshes[0]++);
+        Row selectedOverview = selection.root(item, item.category.tag(), () -> choices.toggle(item));
         List<Row> selectedFiles = children(selectedOverview);
-        DetailEntry overviewMove = matching(selectedOverview.detailCard, readable);
         DetailEntry fileMove = matching(selectedFiles.get(0).detailCard, readable);
-        sameDisplay(overviewMove, fileMove);
-        check(overviewMove.change == fileMove.change && overviewMove.change.before == null
-            && combo.equals(overviewMove.change.value) && MOVE.equals(overviewMove.rawKey),
-            "One interpreted combo serves both editable views while preserving the missing prior value and raw key");
-        check(changes(selectedOverview.detailCard).size() == 4
-            && changes(selectedOverview.detailCard).stream().allMatch(entry -> entry.toggle != null)
-            && changes(selectedOverview.detailCard).stream().filter(entry -> entry.checked).count() == 2,
-            "Editable overview retains all choices in file order");
-        check(changes(selectedOverview.detailCard).get(0) == overviewMove
-            && changes(selectedOverview.detailCard).get(3).value.equals(UNKNOWN), "Order is stable across grouped and raw settings");
+        DetailEntry secondView = matching(children(selectedOverview).get(0).detailCard, readable);
+        sameDisplay(fileMove, secondView);
+        check(fileMove.change == secondView.change && fileMove.change.before == null
+            && combo.equals(fileMove.change.value) && MOVE.equals(fileMove.rawKey),
+            "One interpreted combo serves repeated file views while preserving prior value and raw key");
+        check(changes(selectedOverview.detailCard).isEmpty()
+            && selectedOverview.detailCard.entries.stream().noneMatch(entry -> entry.toggle != null)
+            && selectedOverview.rightMeta.equals("2/4"), "Overview only shows synchronized counts");
+        check(changes(selectedFiles.get(0).detailCard).size() == 2
+            && changes(selectedFiles.get(1).detailCard).get(1).value.equals(UNKNOWN), "Order is stable across grouped and raw settings");
         DetailEntry unknown = matching(selectedFiles.get(1).detailCard, UNKNOWN);
         check(unknown.rawKey.isEmpty() && unknown.checked, "Untranslated keys show the raw identity without a redundant tooltip");
-        note(selectedOverview.detailCard, overviewMove);
         note(selectedFiles.get(0).detailCard, fileMove);
 
         FontRenderer font = new FontRenderer();
@@ -158,15 +156,17 @@ public final class VerifySettingPresentation {
         fileMove.toggle.run();
         check(!item.includesSetting(BOGO, MOVE) && refreshes[0] == 1 && sorter.changes.get(MOVE) == original
             && original.before == null && original.value.equals("[-100,29]"), "Only the native choice changes, not its display data");
-        Row updated = selection.root(item.category.tag(), () -> choices.toggle(item));
-        DetailEntry updatedMove = matching(updated.detailCard, readable);
-        check(!updatedMove.checked && changes(updated.detailCard).size() == 4,
-            "A rebuilt overview preserves the excluded choice in the same position");
+        Row updated = new PreferenceRows(choices, false, () -> refreshes[0]++)
+            .root(item, item.category.tag(), () -> choices.toggle(item));
+        DetailCard updatedFile = children(updated).get(0).detailCard;
+        DetailEntry updatedMove = matching(updatedFile, readable);
+        check(!updatedMove.checked && changes(updatedFile).size() == 2 && changes(updated.detailCard).isEmpty(),
+            "A rebuilt file preserves the excluded choice and the overview remains read-only");
         updatedMove.toggle.run();
-        Row export = new PreferenceRows(choices, item, true, () -> {}).root(item.category.tag(), () -> choices.toggle(item));
+        Row export = new PreferenceRows(choices, true, () -> {}).root(item, item.category.tag(), () -> choices.toggle(item));
         roots.clear();
         new SettingRows(roots, true).add(item);
-        check(export.detailCard.comparison == Comparison.EXPORT && roots.get(0).detailCard.comparison == Comparison.EXPORT,
+        check(children(export).get(0).detailCard.comparison == Comparison.EXPORT && roots.get(0).detailCard.comparison == Comparison.EXPORT,
             "Ordinary export comparison mode remains export, not import or defaults");
     }
 
