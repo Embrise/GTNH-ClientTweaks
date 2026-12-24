@@ -86,7 +86,7 @@ final class DetailRenderer {
             for (ValueCell cell : choices) {
                 if (cell.top > localY) break;
                 if (localY < cell.bottom && x >= viewX + cell.left && x < viewX + cell.right) {
-                    return cell.visible(viewTop + cell.top - scrollY, viewTop, viewBottom) ? cell : null;
+                    return cell.hit(y, viewTop, viewBottom, scrollY) ? cell : null;
                 }
             }
             return null;
@@ -138,6 +138,11 @@ final class DetailRenderer {
         int scrollY, maxScroll;
         private int trackTop, travel, thumbHeight, layoutWidth = -1, bodyHeight, scrollStep = 33;
         private final List<DetailLine> lines = new ArrayList<>();
+
+        private void clearViewport() {
+            viewX = viewRight = viewTop = viewBottom = maxScroll = 0;
+            hoveredKey = "";
+        }
 
         boolean scroll(int delta) {
             int before = scrollY;
@@ -414,28 +419,6 @@ final class DetailRenderer {
         }
     }
 
-    static void drawDetailTooltip(FontRenderer fr, DetailCard card, int mx, int my, int screenW, int screenH) {
-        if (card == null || card.isEmpty()) return;
-        int width = Math.min(300, screenW - 16);
-        card.layout(fr, width - 20);
-        int header = card.selection == null ? 0 : 17;
-        int height = Math.min(screenH - 16, card.bodyHeight + 16 + header);
-        int x = Math.max(8, Math.min(mx + 10, screenW - width - 8));
-        int y = my + 14 + height <= screenH - 8 ? my + 14 : Math.max(8, my - height - 10);
-        int border = card.accentBorder != 0 ? card.accentBorder : 0xff5a5a5a;
-        drawFrame(x, y, x + width, y + height, border, 0xf2141414);
-        int top = y + 8;
-        if (header > 0) {
-            preferenceHeader(fr, card, x + 8, top, width - 20);
-            top += header;
-        }
-        if (card.bodyHeight > height - 16 - header) {
-            drawTrimmed(fr, L10n.tr("gtnhclienttweaks.migration.diff.scroll"), x + 8, top, width - 20, ACCENT_GOLD);
-            top += 14;
-        }
-        drawViewport(fr, card, x + 8, top, x + width, y + height - 7);
-    }
-
     private static void preferenceHeader(FontRenderer fr, DetailCard card, int x, int y, int width) {
         int statusWidth = fr.func_78256_a(card.selection);
         int available = Math.max(20, width - statusWidth - 12);
@@ -451,7 +434,10 @@ final class DetailRenderer {
 
     static void drawDetailPanel(FontRenderer fr, DetailCard card, int x1, int y1, int x2, int y2,
             String panelTitle, String emptyHint, int mx, int my) {
-        if (x2 - x1 < 40 || y2 - y1 < 30) return;
+        if (x2 - x1 < 40 || y2 - y1 < 30) {
+            if (card != null) card.clearViewport();
+            return;
+        }
         int border = (card != null && card.accentBorder != 0) ? card.accentBorder : LIST_EDGE;
         drawFrame(x1, y1, x2, y2, border, LIST_BG);
         int x = x1 + 8, top = y1 + 24, bottom = y2 - 7, width = x2 - x1 - 20;
@@ -491,7 +477,10 @@ final class DetailRenderer {
         card.viewRight = x + width;
         card.viewBottom = bottom;
         card.hoveredKey = "";
-        if (height < 10) return;
+        if (height < 10 || width < 1) {
+            card.maxScroll = 0;
+            return;
+        }
         card.layout(fr, width);
         card.scrollStep = Math.min(card.choices.isEmpty() ? 33 : CHOICE_HEIGHT, Math.max(1, height - 10));
         card.maxScroll = Math.max(0, card.bodyHeight - height);
@@ -570,6 +559,14 @@ final class DetailRenderer {
             return y + 3 >= start && y + 14 <= end;
         }
 
+        boolean hit(int mouseY, int start, int end, int scroll) {
+            int y = start + top - scroll;
+            for (int i = 0; i < text.size(); i++, y += PITCH) {
+                if (mouseY >= y + 3 && mouseY < y + 14 && visible(y, start, end)) return true;
+            }
+            return false;
+        }
+
         void draw(FontRenderer fr, int x, int start, int end, int scroll, boolean hover) {
             boolean chosen = entry.checked == source;
             int y = start + top - scroll;
@@ -607,7 +604,11 @@ final class DetailRenderer {
 
     // Use the same wrapped lines for measurement, painting and scrollbar hit testing.
     static void drawStaticDetailCard(FontRenderer fr, DetailCard card, int x1, int y1, int x2, int y2) {
-        if (card == null || x2 - x1 < 40 || y2 - y1 < 24) return;
+        if (card == null) return;
+        if (x2 - x1 < 40 || y2 - y1 < 24) {
+            card.clearViewport();
+            return;
+        }
         drawFrame(x1, y1, x2, y2, card.accentBorder != 0 ? card.accentBorder : LIST_EDGE, LIST_BG);
         drawViewport(fr, card, x1 + 8, y1 + 7, x2, y2 - 7);
     }

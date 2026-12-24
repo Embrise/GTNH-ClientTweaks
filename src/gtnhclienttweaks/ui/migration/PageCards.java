@@ -46,10 +46,6 @@ final class PageCards {
 
     static void restore(List<DetailRenderer.DetailCard> cards, Path backup, BackupTransaction.BackupInfo restoreInfo) {
         DetailRenderer.DetailCard restoreDetailCard = backupDetail(backup, restoreInfo);
-        if (!restoreInfo.readable && restoreInfo.totalFiles() == 0) {
-            restoreDetailCard.add(L10n.tr("gtnhclienttweaks.migration.restore.summaryTitle"),
-                backupCardDesc(restoreInfo), UiChrome.TEXT_SUB);
-        }
         DetailRenderer.DetailCard noticeCard = new DetailRenderer.DetailCard(
             L10n.tr("gtnhclienttweaks.migration.restore.noticeTitle"), UiChrome.ACCENT_GOLD);
         noticeCard.accentBorder = UiChrome.WARNING_EDGE;
@@ -94,12 +90,13 @@ final class PageCards {
             ? L10n.tr("gtnhclienttweaks.migration.backup.pending", stamp(p)) : stamp(p);
         String opLabel = backupOpLabel(info);
         Row r = new Row(cardTitle, backupCardDesc(info),
-            info.interrupted ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY,
-            open);
+            info.interrupted || info.invalid || !info.readable ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY,
+            info.invalid ? null : open);
         r.inspectKey = p.toString();
         r.framed = true;
-        r.frameBorder = info.interrupted ? UiChrome.WARNING_EDGE : UiChrome.LIST_EDGE;
-        r.rightMeta = info.backupBytes > 0L ? opLabel + " | " + size(info.backupBytes) : opLabel;
+        r.frameBorder = info.interrupted || info.invalid || !info.readable ? UiChrome.WARNING_EDGE : UiChrome.LIST_EDGE;
+        r.rightMeta = info.readable && !info.invalid && info.backupBytes > 0L
+            ? opLabel + " | " + size(info.backupBytes) : opLabel;
         r.rightMetaColor = info.interrupted ? 0xffd060 : UiChrome.ACCENT_BLUE;
         r.descColor = 0xb8b8b8;
         r.detailCard = backupDetail(p, info);

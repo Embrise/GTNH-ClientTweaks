@@ -14,6 +14,9 @@ import net.minecraft.client.gui.GuiScreen;
 /** Scrollable row list, scrollbar, and detail-panel inspection state. */
 final class ItemList {
     enum Mark { NONE, SOME, ALL }
+    enum Interaction { DEFAULT, ENTRY, REVIEW }
+    Interaction interaction = Interaction.DEFAULT;
+    private static final int DETAIL_CONTROL_WIDTH = 60;
     /** Fixed groups expose their children without adding a disclosure action. */
     enum Disclosure { CLOSED, OPEN, FIXED }
 
@@ -87,12 +90,11 @@ final class ItemList {
     }
 
     final List<Row> rows = new ArrayList<>();
-    Row hovered, inspectedRow;
-    long hoverStart;
+    Row inspectedRow;
     String inspectedKey = "";
     boolean fullDetail;
     private int savedDetailScroll;
-    boolean overDetail, draggingDetail, dragging, useSidePanel;
+    boolean draggingDetail, dragging, useSidePanel;
     int left, right, listY, rowH, capacity, offset;
     int detailLeft, detailRight, detailTop, detailBottom;
     private int viewport, contentHeight, lastOffset;
@@ -104,8 +106,7 @@ final class ItemList {
     void clearForInit() {
         draggingDetail = false;
         dragging = false;
-        hovered = null;
-        overDetail = false;
+        interaction = Interaction.DEFAULT;
         rowView = null;
         tree = null;
         treeRefresh = null;
@@ -157,7 +158,7 @@ final class ItemList {
         tree.toggle(row);
         if (closing) {
             // A pinned selection detail must not refer to a now-hidden descendant.
-            if (rowView != null) {
+            if (rowView != null || interaction == Interaction.REVIEW) {
                 Row focus = findRow(inspectedKey);
                 for (Row parent = focus == null ? null : focus.parent; parent != null; parent = parent.parent) {
                     if (parent == row) {
@@ -184,6 +185,7 @@ final class ItemList {
     }
 
     void inspect(Row row) {
+        if (!row.inspectKey.equals(inspectedKey) && row.detailCard != null) row.detailCard.scrollY = 0;
         inspectedKey = row.inspectKey;
         inspectedRow = row;
     }
@@ -236,13 +238,13 @@ final class ItemList {
                 }
             }
         }
-        viewport = Math.max(rowH, listEnd - listY);
+        viewport = Math.max(0, listEnd - listY);
         contentHeight = 0;
         for (Row row : rows) {
             row.top = contentHeight;
             contentHeight += height(row);
         }
-        lastOffset = firstVisible(rows.size());
+        lastOffset = Math.min(Math.max(0, rows.size() - 1), firstVisible(rows.size()));
         // The visible index may have moved during a rebuild; find the actual branch by stable key.
         Row reveal = findRow(revealKey);
         if (reveal != null) {
@@ -313,6 +315,7 @@ final class ItemList {
 
     void scrollKey(int code) {
         if (fullDetail) {
+            if (inspectedRow == null || inspectedRow.detailCard == null) return;
             if (code == 200 || code == 201) inspectedRow.detailCard.scroll(1);
             if (code == 208 || code == 209) inspectedRow.detailCard.scroll(-1);
             return;
@@ -324,15 +327,15 @@ final class ItemList {
         else if (code == 209) scroll(offset + capacity);
     }
 
-    void wheel(int delta, boolean canBrowse) {
+    void wheel(int delta, int x, int y, boolean canBrowse) {
         if (!canBrowse || delta == 0) return;
-        if (fullDetail || (useSidePanel && overDetail)) {
+        if ((fullDetail || useSidePanel) && x >= detailLeft && x < detailRight
+                && y >= detailTop && y < detailBottom) {
             if (inspectedRow != null) inspectedRow.detailCard.scroll(delta);
             return;
         }
-        if (!useSidePanel && hovered != null && System.nanoTime() - hoverStart >= 300000000L
-                && hovered.detailCard.scroll(delta)) return;
-        if (lastOffset > 0) scroll(offset - Integer.signum(delta));
+        if (!fullDetail && x >= left && x <= right + 12 && y >= listY
+                && y < listY + viewport && lastOffset > 0) scroll(offset - Integer.signum(delta));
     }
 
     private int listBottomGap() { return !rows.isEmpty() && rows.get(0).framed ? 5 : 2; }
@@ -390,7 +393,7 @@ final class ItemList {
     }
 
     private int rowAt(int x, int y) {
-        if (rows.isEmpty() || x < left || x >= listRight() || y < listY) return -1;
+        if (rows.isEmpty() || x < left || x >= listRight() || y < listY || y >= listY + viewport) return -1;
         for (int i = offset; i < offset + capacity; i++) {
             Row row = rows.get(i);
             int bottom = rowY(i + 1);
@@ -399,12 +402,34 @@ final class ItemList {
         return -1;
     }
 
+    private boolean hasDetail(Row row) {
+        return row.detailCard != null && !row.detailCard.isEmpty();
+    }
+
+    private void openDetail(Row row) {
+        inspect(row);
+        if (!useSidePanel) fullDetail = true;
+    }
+
+    private int textY(Row row, int y, int bottom) {
+        if (!row.detail.isEmpty() || !row.extra.isEmpty()) return y + 4;
+        if (row.description.isEmpty()) return (y + bottom - 8) / 2;
+        if (row.framed) return rowH >= 42 ? y + 7 : Math.max(y + 4, y + (rowH - 26) / 2);
+        return y + (rowH - 20) / 2;
+    }
+
+    private int entryControlLeft() { return right - DETAIL_CONTROL_WIDTH + 2; }
+
     boolean handleRowClick(int x, int y, int button) {
-        if (button != 0 && (button != 1 || rowView == null)) return false;
+        return handleRowClick(x, y, button, true);
+    }
+
+    boolean handleRowClick(int x, int y, int button, boolean allowActions) {
+        if (button != 0 && button != 1) return false;
         if ((useSidePanel || fullDetail) && inspectedRow != null && x >= detailLeft && x < detailRight
                 && y >= detailTop && y < detailBottom) {
             if (button != 0) return false;
-            inspectedRow.detailCard.click(x, y);
+            if (allowActions) inspectedRow.detailCard.click(x, y);
             return true;
         }
         if (fullDetail) return false;
@@ -412,10 +437,44 @@ final class ItemList {
         if (index < 0) return false;
         Row r = rows.get(index);
         if (rowView != null) {
+            if (!allowActions) return false;
             rowView.click(this, index, x, button);
             return true;
         }
-        if (r.detailCard != null && !r.detailCard.isEmpty()) inspect(r);
+        int top = rowY(index), bottom = rowY(index + 1) - (r.framed ? 5 : 2);
+        if (interaction == Interaction.ENTRY) {
+            int cy = (top + bottom) / 2;
+            boolean control = x >= entryControlLeft() && x < right - 4 && y >= cy - 7 && y < cy + 7;
+            if (hasDetail(r) && (button == 1 || control || r.click == null)) {
+                openDetail(r);
+                return true;
+            }
+            if (button == 0 && allowActions && r.click != null) {
+                if (hasDetail(r)) inspect(r);
+                r.click.run();
+                return true;
+            }
+            return false;
+        }
+        if (interaction == Interaction.REVIEW) {
+            if (button != 0) return false;
+            int mx = rowLeft(r) + 10, my = textY(r, top, bottom);
+            if (r.mark != null && x >= mx && x < mx + 11 && y >= my - 1 && y < my + 10) {
+                if (allowActions && r.click != null) r.click.run();
+                return true;
+            }
+            if (tree != null && r.disclosable() && x >= right - 24) {
+                toggleBranch(index);
+                return true;
+            }
+            if (hasDetail(r)) {
+                openDetail(r);
+                return true;
+            }
+            return false;
+        }
+        if (button != 0 || !allowActions) return false;
+        if (hasDetail(r)) inspect(r);
         if (r.disclosable() && tree != null) toggleBranch(index);
         else if (r.click != null) r.click.run();
         return true;
@@ -429,14 +488,7 @@ final class ItemList {
         int end = listRight();
         int hoveredIndex = canBrowse ? rowAt(mx, my) : -1;
         Row hoveredRow = hoveredIndex < 0 ? null : rows.get(hoveredIndex);
-        overDetail = mx >= detailLeft && mx < detailRight && my >= detailTop && my < detailBottom;
-        if (!draggingDetail && rowView == null && hoveredRow != null
-                && hoveredRow.detailCard != null && !hoveredRow.detailCard.isEmpty()) {
-            if (inspectedRow != hoveredRow) hoveredRow.detailCard.scrollY = 0;
-            inspectedRow = hoveredRow;
-            inspectedKey = hoveredRow.inspectKey;
-        }
-        if (rowView == null && !rows.isEmpty() && !rows.get(0).framed)
+        if (viewport > 0 && rowView == null && !rows.isEmpty() && !rows.get(0).framed)
             UiChrome.drawFrame(left, listY, right, listY + viewport, UiChrome.LIST_EDGE, UiChrome.LIST_BG);
         for (int i = 0; i < capacity && i + offset < rows.size(); i++) {
             int idx = i + offset;
@@ -445,7 +497,7 @@ final class ItemList {
             int startX = rowLeft(row);
             int cardBottom = rowY(idx + 1) - (row.framed ? 5 : 2);
             boolean overRow = (row == hoveredRow);
-            boolean hover = overRow && (row.click != null || tree != null && row.disclosable());
+            boolean hover = overRow && (row.click != null || hasDetail(row) || tree != null && row.disclosable());
             drawBranches(row, y, cardBottom);
             if (useSidePanel && row == inspectedRow) {
                 int edge = row.frameBorder == UiChrome.WARNING_EDGE ? UiChrome.WARNING_EDGE : UiChrome.FOCUS_EDGE;
@@ -461,26 +513,23 @@ final class ItemList {
                 rowView.draw(this, fr, row, y, cardBottom, overRow, mx);
                 continue;
             }
-            int padX = row.framed || reviewPage ? 10 : 8;
+            int padX = row.framed || reviewPage || interaction == Interaction.REVIEW ? 10 : 8;
             boolean multiLine = !row.detail.isEmpty() || !row.extra.isEmpty();
             int pitch = row.framed ? 12 : 11;
-            int ty = y + 4;
-            if (!multiLine) {
-                if (row.description.isEmpty()) ty = (y + cardBottom - 8) / 2;
-                else if (row.framed) ty = rowH >= 42 ? y + 7 : Math.max(y + 4, y + (rowH - 26) / 2);
-                else ty = y + (rowH - 20) / 2;
-            }
+            int ty = textY(row, y, cardBottom);
             if (row.mark != null) {
                 UiChrome.drawChoiceMark(startX + padX, ty, row.mark == Mark.ALL, row.mark == Mark.SOME, hover);
                 startX += 16;
             }
-            int tw = end - startX - padX - (row.disclosable() ? 24 : 10);
+            boolean entryControl = interaction == Interaction.ENTRY && hasDetail(row);
+            int controls = entryControl ? DETAIL_CONTROL_WIDTH : row.disclosable() ? 24 : 10;
+            int tw = end - startX - padX - controls;
             int titleWidth = tw;
             if (!row.rightMeta.isEmpty()) {
                 int metaW = fr.func_78256_a(row.rightMeta);
                 if (tw - metaW - 10 >= Math.min(120, fr.func_78256_a(row.name))) {
                     titleWidth -= metaW + 10;
-                    UiChrome.drawTrimmed(fr, row.rightMeta, end - padX - metaW, ty, metaW, row.rightMetaColor);
+                    UiChrome.drawTrimmed(fr, row.rightMeta, end - controls - metaW, ty, metaW, row.rightMetaColor);
                 }
             }
             String description = row.description;
@@ -491,20 +540,31 @@ final class ItemList {
                 String shownName = row.framed ? UiChrome.shortenFileName(fr, row.name, titleWidth) : row.name;
                 UiChrome.drawTrimmed(fr, shownName, startX + padX, ty, titleWidth, row.color);
             }
-            UiChrome.drawTrimmed(fr, description, startX + padX, ty + pitch, tw, row.descColor);
+            if (ty + pitch + 9 <= cardBottom)
+                UiChrome.drawTrimmed(fr, description, startX + padX, ty + pitch, tw, row.descColor);
             if (multiLine) {
                 int nextY = ty + pitch * 2;
-                if (!row.detail.isEmpty()) {
+                if (!row.detail.isEmpty() && nextY + 9 <= cardBottom) {
                     UiChrome.drawTrimmed(fr, row.detail, startX + padX, nextY, tw, row.detailColor);
                     nextY += pitch;
                 }
-                if (!row.extra.isEmpty()) {
+                if (!row.extra.isEmpty() && nextY + 9 <= cardBottom) {
                     String shownExtra = row.framed ? UiChrome.ellipsis(fr, row.extra, tw) : row.extra;
                     UiChrome.drawTrimmed(fr, shownExtra, startX + padX, nextY, tw, row.extraColor);
                 }
             }
 
-            if (row.disclosable())
+            if (entryControl) {
+                int cy = (y + cardBottom) / 2;
+                int cx = entryControlLeft(), cr = end - 4;
+                boolean controlHover = mx >= cx && mx < cr && my >= cy - 7 && my < cy + 7;
+                UiChrome.drawFrame(cx, cy - 7, cr, cy + 7,
+                    controlHover ? UiChrome.FOCUS_EDGE : UiChrome.LIST_EDGE, UiChrome.LIST_BG);
+                String label = L10n.tr("gtnhclienttweaks.migration.btn.detail");
+                int labelWidth = fr.func_78256_a(label);
+                UiChrome.drawTrimmed(fr, label, cx + Math.max(3, (cr - cx - labelWidth) / 2),
+                    cy - 4, cr - cx - 6, controlHover ? UiChrome.TEXT_HOVER : UiChrome.TEXT_SECONDARY);
+            } else if (row.disclosable())
                 drawDisclosure(end - 12, (y + cardBottom) / 2, isExpanded(row), hover ? 0xffffffff : 0xffb8b8b8);
         }
 
@@ -531,18 +591,7 @@ final class ItemList {
             L10n.tr("gtnhclienttweaks.migration.detail.emptyHint"), mx, my);
     }
 
-    void drawNarrowTooltip(FontRenderer fr, Row row, int mx, int my, int screenW, int screenH) {
-        Row eligible = (row != null && row.detailCard != null && !row.detailCard.isEmpty()) ? row : null;
-        if (eligible != hovered) {
-            hovered = eligible;
-            if (hovered != null) hovered.detailCard.scrollY = 0;
-            hoverStart = System.nanoTime();
-        }
-        if (hovered == null || System.nanoTime() - hoverStart < 300000000L) return;
-        DetailRenderer.drawDetailTooltip(fr, hovered.detailCard, mx, my, screenW, screenH);
-    }
-
     String rangeText() {
-        return !fullDetail && lastOffset > 0 ? (offset + 1) + "-" + (offset + capacity) + " / " + rows.size() : "";
+        return !fullDetail && lastOffset > 0 && capacity > 0 ? (offset + 1) + "-" + (offset + capacity) + " / " + rows.size() : "";
     }
 }

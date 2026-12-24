@@ -20,7 +20,7 @@ final class PageLayout {
     DetailRenderer.DetailCard importReviewCard;
     private int[] pageCardHeights;
     private int compactTop;
-    private DetailRenderer.DetailCard hovered, dragging;
+    private DetailRenderer.DetailCard dragging;
 
     PageLayout(Page page, int width, int height, boolean exporting, boolean inWorld) {
         this.width = width;
@@ -28,9 +28,9 @@ final class PageLayout {
         // Keep the frame and navigation fixed across all three import steps.
         boolean importReview = page == Page.REVIEW && !exporting;
         boolean widePanel = width >= 640
-            && (page == Page.SOURCE || page == Page.SELECT || page == Page.BACKUPS || importReview)
+            && (page == Page.SOURCE || page == Page.SELECT || page == Page.BACKUPS || page == Page.REVIEW)
             && !inWorld;
-        useSidePanel = widePanel && !importReview;
+        useSidePanel = widePanel;
         int maxW = widePanel ? 720 : (page == Page.DISKS ? 360 : page == Page.REVIEW && exporting ? 640 : 500);
         int panelW = Math.min(maxW, width - (widePanel ? 24 : 20));
         int panelH = Math.min(360, height - 20);
@@ -43,7 +43,7 @@ final class PageLayout {
         if (useSidePanel) {
             // Give the tree about 60%, retaining room for both values on smaller screens.
             int available = panelW - 42;
-            int listInnerW = page == Page.SELECT ? Math.min(400, available - 276)
+            int listInnerW = (page == Page.SELECT || page == Page.REVIEW) ? Math.min(400, available - 276)
                 : Math.min(440, available - 210);
             right = left + listInnerW;
             detailLeft = right + 18;
@@ -72,12 +72,19 @@ final class PageLayout {
             rawSum += heights[i];
         }
         int gaps = Math.max(0, (count - 1) * GAP);
-        int maxCardsH = Math.max(48, height - 20 - headerH - footerH - gaps);
+        int maxCardsH = Math.max(0, height - 20 - headerH - footerH - gaps);
         int fittedSum = rawSum;
         if (rawSum > maxCardsH && count > 0) {
+            int floor = Math.min(24, maxCardsH / count);
+            int budget = maxCardsH - floor * count;
+            int weight = rawSum - floor * count;
+            int cumulative = 0, allocated = 0;
             fittedSum = 0;
             for (int i = 0; i < count; i++) {
-                heights[i] = Math.max(42, Math.min(maxCardsH - 42 * (count - 1), heights[i] * maxCardsH / rawSum));
+                cumulative += heights[i] - floor;
+                int share = (int) ((long) budget * cumulative / weight);
+                heights[i] = floor + share - allocated;
+                allocated = share;
                 fittedSum += heights[i];
             }
         }
@@ -98,44 +105,49 @@ final class PageLayout {
     }
 
     void drawCards(FontRenderer font, int mx, int my) {
-        hovered = null;
         boolean overflow = false;
         if (compactLayout) {
             int y = compactTop;
             for (int i = 0; i < pageCards.size(); i++) {
-                drawCard(font, pageCards.get(i), y, pageCardHeights[i], mx, my);
+                drawCard(font, pageCards.get(i), y, pageCardHeights[i], right);
                 overflow |= pageCards.get(i).maxScroll > 0;
                 y += pageCardHeights[i] + GAP;
             }
         } else if (importReviewCard != null) {
-            drawCard(font, importReviewCard, cardTop, importCardHeight, mx, my);
+            drawCard(font, importReviewCard, cardTop, importCardHeight, actionRight);
             overflow = importReviewCard.maxScroll > 0;
         }
         if (overflow) UiChrome.drawTrimmed(font, L10n.tr("gtnhclienttweaks.migration.diff.scroll"),
-            left, (compactLayout ? compactTop : cardTop) - 11, right - left, 0x9ebacc);
+            left, (compactLayout ? compactTop : cardTop) - 11, (compactLayout ? right : actionRight) - left, 0x9ebacc);
     }
 
-    private void drawCard(FontRenderer font, DetailRenderer.DetailCard card, int y, int h, int mx, int my) {
-        DetailRenderer.drawStaticDetailCard(font, card, left, y, right, y + h);
-        if (card.maxScroll <= 0) return;
-        if (mx >= left && mx < right && my >= y && my < y + h) hovered = card;
+    private void drawCard(FontRenderer font, DetailRenderer.DetailCard card, int y, int h, int end) {
+        DetailRenderer.drawStaticDetailCard(font, card, left, y, end, y + h);
     }
 
-    boolean wheel(int delta) {
-        if (hovered == null) return false;
-        hovered.scroll(delta);
+    private DetailRenderer.DetailCard cardAt(int x, int y, boolean scrollbar) {
+        int end = compactLayout ? right : actionRight;
+        if (x < (scrollbar ? end - 10 : left) || x >= end) return null;
+        if (compactLayout && pageCardHeights != null) {
+            int top = compactTop;
+            for (int i = 0; i < pageCards.size(); i++) {
+                if (y >= top && y < top + pageCardHeights[i]) return pageCards.get(i);
+                top += pageCardHeights[i] + GAP;
+            }
+        } else if (y >= cardTop && y < cardTop + importCardHeight) return importReviewCard;
+        return null;
+    }
+
+    boolean wheel(int delta, int x, int y) {
+        DetailRenderer.DetailCard card = cardAt(x, y, false);
+        if (card == null) return false;
+        card.scroll(delta);
         return true;
     }
 
     boolean press(int x, int y, int button) {
-        if (button != 0 || x < right - 10 || x >= right) return false;
-        if (compactLayout) {
-            int top = compactTop;
-            for (int i = 0; i < pageCards.size(); i++) {
-                if (y >= top && y < top + pageCardHeights[i]) dragging = pageCards.get(i);
-                top += pageCardHeights[i] + GAP;
-            }
-        } else if (y >= cardTop && y < cardTop + importCardHeight) dragging = importReviewCard;
+        if (button != 0) return false;
+        dragging = cardAt(x, y, true);
         if (dragging != null && dragging.maxScroll <= 0) dragging = null;
         return drag(y, button);
     }

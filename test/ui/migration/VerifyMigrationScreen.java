@@ -68,10 +68,10 @@ public final class VerifyMigrationScreen {
         java.nio.file.Path existing = java.nio.file.Files.createFile(game.resolve("keep.zip"));
         java.nio.file.Path picked = game.resolve("keep.zip.zip");
         form.applyPicked(picked);
-        if (!picked.equals(form.resolveDestination(() -> null, msg -> { throw new AssertionError(msg); }))
+        if (!picked.equals(form.resolveDestination(msg -> { throw new AssertionError(msg); }))
                 || form.approvedOverwrite != null) throw new AssertionError("Dialog target changed");
         form.applyPicked(game.resolve("keep"));
-        if (form.approvedOverwrite != null || form.resolveDestination(() -> null, msg -> {}) != null)
+        if (form.approvedOverwrite != null || form.resolveDestination(msg -> {}) != null)
             throw new AssertionError("Appending zip cannot grant overwrite");
         form.applyPicked(existing);
         if (!existing.equals(form.approvedOverwrite)) throw new AssertionError("Exact overwrite target lost");
@@ -507,7 +507,7 @@ public final class VerifyMigrationScreen {
             I18n.setLanguage(previous);
         }
         for (int i = 0; i < 20; i++) card.addText("Extra " + i, 0xffffff);
-        DetailRenderer.drawDetailTooltip(font, card, 300, 220, 320, 240);
+        DetailRenderer.drawDetailPanel(font, card, 10, 30, 310, 200, "Details", "");
         if (card.maxScroll == 0 || !card.scroll(120)) throw new AssertionError("Narrow detail overflow");
     }
 
@@ -947,21 +947,32 @@ public final class VerifyMigrationScreen {
         pick(screen, label, depth, false, true);
     }
 
+    private static void mouseAt(MigrationScreen screen, int x, int y) {
+        Mouse.eventX = Mouse.x = (x * screen.field_146297_k.field_71443_c + screen.field_146294_l - 1) / screen.field_146294_l;
+        Mouse.eventY = Mouse.y = ((screen.field_146295_m - y - 1) * screen.field_146297_k.field_71440_d
+            + screen.field_146295_m - 1) / screen.field_146295_m;
+    }
+
     private static void pick(MigrationScreen screen, String label, int depth, boolean expand, boolean title) throws Exception {
         List<ItemList.Row> rows = screen.list.rows;
         for (int i = 0; i < rows.size(); i++) {
             ItemList.Row row = rows.get(i);
             if (!row.name.contains(label) || screen.list.rowView != null && row.depth != depth) continue;
             screen.func_73863_a(screen.list.left, screen.list.listY, 0);
+            mouseAt(screen, screen.list.left + 3, screen.list.listY + 3);
             while (i < screen.list.offset) {
+                int previous = screen.list.offset;
                 Mouse.event = Mouse.accumulated = 120;
                 screen.func_146269_k();
                 Mouse.event = Mouse.accumulated = 0;
+                if (screen.list.offset == previous) throw new AssertionError("Unable to scroll to " + label);
             }
             while (i >= screen.list.offset + screen.list.capacity) {
+                int previous = screen.list.offset;
                 Mouse.event = Mouse.accumulated = -120;
                 screen.func_146269_k();
                 Mouse.event = Mouse.accumulated = 0;
+                if (screen.list.offset == previous) throw new AssertionError("Unable to scroll to " + label);
             }
             boolean tree = screen.list.rowView != null;
             int x;
@@ -970,8 +981,14 @@ public final class VerifyMigrationScreen {
                 else if (expand) x = SelectionView.disclosureStart(screen.list);
                 else if (row.mark != null) x = SelectionView.checkboxStart(screen.list);
                 else x = screen.list.rowLeft(row) + SelectionView.TITLE_INSET;
+            } else if (screen.list.interaction == ItemList.Interaction.REVIEW) {
+                if (expand && row.disclosable()) x = screen.list.right - 12;
+                else if (!title && row.mark != null) x = screen.list.rowLeft(row) + 12;
+                else x = screen.list.rowLeft(row) + 30;
             } else x = expand ? screen.frame.right - 10 : screen.list.rowLeft(row) + 8;
             int y = screen.list.rowY(i) + 8;
+            if (screen.list.interaction == ItemList.Interaction.REVIEW && !title && row.mark != null)
+                y = screen.list.rowY(i) + (row.description.isEmpty() ? 9 : 5);
             screen.func_73863_a(x, y, 0);
             singleClick(screen, x, y);
             return;
@@ -1001,14 +1018,14 @@ public final class VerifyMigrationScreen {
         int footer = frame.compact(screen.field_146289_q, new ItemList());
         int x = frame.right - 5, y = footer - 20;
         frame.drawCards(screen.field_146289_q, x, y);
-        if (!frame.wheel(-1) || first.scrollY != 0 || last.scrollY == 0)
+        if (!frame.wheel(-1, x, y) || first.scrollY != 0 || last.scrollY == 0)
             throw new AssertionError("Wheel should scroll only the hovered card");
         if (!frame.press(x, y, 0) || last.scrollY != last.maxScroll)
             throw new AssertionError("Scrollbar should reach the end of the warning");
         frame.release();
         screen.field_146289_q.drawn.clear();
         frame.drawCards(screen.field_146289_q, x, footer);
-        if (!screen.field_146289_q.drawn.contains("Review 64") || frame.wheel(1) || frame.press(x, footer, 0))
+        if (!screen.field_146289_q.drawn.contains("Review 64") || frame.wheel(1, x, footer) || frame.press(x, footer, 0))
             throw new AssertionError("Last message must be readable without capturing navigation");
         screen.field_146289_q.drawn.clear();
         screen.field_146289_q.lines.clear();
@@ -1248,6 +1265,7 @@ public final class VerifyMigrationScreen {
                 throw new AssertionError("Expanded groups must coexist in the overview");
             checkPresetBar(screen);
             int initial = screen.list.offset;
+            mouseAt(screen, screen.list.left + 3, screen.list.listY + 3);
             Mouse.event = Mouse.accumulated = -120;
             screen.func_146269_k();
             if (screen.list.offset != initial + 1) throw new AssertionError("Multiplayer wheel");
@@ -1315,14 +1333,12 @@ public final class VerifyMigrationScreen {
             MigrationItem vp = items.stream().filter(i -> i.category == MigrationItem.Category.VP_CLIENT).findFirst().get();
             if (!vp.selected() || !vp.approvedRisk(vp.riskKind())) throw new AssertionError("Confirm");
             press(screen, 3);
-            String vpCount = L10n.tr("gtnhclienttweaks.migration.review.groupCount", vp.category.tag(), 1, 1);
-            String vpRisk = L10n.tr("gtnhclienttweaks.migration.review.riskItem", DetailContent.name(vp));
+            String multiplayerGroup = L10n.tr("gtnhclienttweaks.migration.group.multiplayer");
+            pick(screen, multiplayerGroup, 0, true);
             List<ItemList.Row> review = screen.list.rows;
-            int groupIndex = -1;
-            for (int i = 0; i < review.size(); i++) if (review.get(i).name.equals(vpCount)) groupIndex = i;
-            if (groupIndex < 0 || !review.get(groupIndex + 1).name.equals(vpRisk)
-                    || review.stream().filter(row -> row.name.equals(vpRisk)).count() != 1)
-                throw new AssertionError("Count confirmed records once and show them below their original category");
+            if (review.stream().filter(row -> row.inspectKey.startsWith("review:object:VP_CLIENT:")
+                    && row.detailCard.entries.stream().anyMatch(e -> vp.risk().equals(e.value))).count() != 1)
+                throw new AssertionError("Count confirmed records once and preserve their explicit risk in detail");
             press(screen, 0);
             for (int step = 0; step < 2; step++) {
                 pick(screen, L10n.tr("gtnhclienttweaks.migration.group.multiplayer"), 0, false);
@@ -1388,60 +1404,91 @@ public final class VerifyMigrationScreen {
 
             checkLongCards(screen);
             // Exercise the backup selection and confirmation screens in both languages and all sizes.
-            java.nio.file.Path old = java.nio.file.Paths.get("gtnh-migration-backups/20260101-010101");
-            java.nio.file.Path pending = java.nio.file.Paths.get("clienttweaks/backups/20260101-010102-001-123-v1");
-            for (Object t : field("task").getType().getEnumConstants()) {
-                if ("RESTORE".equals(t.toString())) field("task").set(screen, t);
-            }
-            field("backups").set(screen, java.util.Arrays.asList(pending, old));
-            for (Object page : field("page").getType().getEnumConstants()) {
-                if ("BACKUPS".equals(page.toString())) field("page").set(screen, page);
-            }
-            screen.func_73866_w_();
-            if (width >= 640 && screen.list.inspectedRow == null) {
-                throw new AssertionError("Wide BACKUPS must default-preview first backup");
-            }
-            List<ItemList.Row> history = screen.list.rows;
-            if (!history.get(0).name.equals(L10n.tr("gtnhclienttweaks.migration.backup.pending", "2026-01-01  01:01:02")))
-                throw new AssertionError("Missing interruption label");
-            if (history.get(0).description.contains("20260101-010102-001-123-v1")) {
-                throw new AssertionError("Backup card must not expose opaque folder ID");
-            }
-            for (int i = 0; i < 2; i++) {
-                click(screen, i, false);
-                if (!"RESTORE".equals(field("page").get(screen).toString())) throw new AssertionError("Restore confirmation");
-                if (!screen.frame.compactLayout
-                        || screen.frame.pageCards.size() != 2) {
-                    throw new AssertionError("RESTORE must use compact 2-card layout");
+            java.nio.file.Path backupRoot = java.nio.file.Files.createTempDirectory("fixture-review-backups");
+            try {
+                java.nio.file.Path old = backupRoot.resolve("20260101-010101");
+                java.nio.file.Path pending = backupRoot.resolve("20260101-010102-001-123-v1");
+                java.nio.file.Files.createDirectories(old);
+                java.nio.file.Files.write(old.resolve("options.txt"), new byte[64]);
+                writeUiBackup(pending, false);
+                java.nio.file.Path invalid = backupRoot.resolve("20260101-010103-001-123-v1");
+                java.nio.file.Files.createDirectories(invalid);
+                java.nio.file.Files.write(invalid.resolve("manifest.json"), "{}".getBytes("UTF-8"));
+                for (Object t : field("task").getType().getEnumConstants()) {
+                    if ("RESTORE".equals(t.toString())) field("task").set(screen, t);
                 }
-                screen.field_146289_q.lines.clear();
-                screen.func_73863_a(0, 0, 0);
-                String restoreRendered = String.join("\n", screen.field_146289_q.drawn);
-                if (!restoreRendered.contains(L10n.tr("gtnhclienttweaks.migration.restore.noticeTitle"))) {
-                    throw new AssertionError("RESTORE card missing notice heading: " + restoreRendered);
+                field("backups").set(screen, java.util.Arrays.asList(pending, old, invalid));
+                for (Object page : field("page").getType().getEnumConstants()) {
+                    if ("BACKUPS".equals(page.toString())) field("page").set(screen, page);
                 }
-                String message = L10n.tr(i == 0 ? "gtnhclienttweaks.migration.restore.overwriteDesc"
-                    : "gtnhclienttweaks.migration.restore.legacy");
-                String prefix = message.substring(0, Math.min(20, message.length()));
-                if (!restoreRendered.contains(prefix)) {
-                    throw new AssertionError("Wrong restore policy rendered: " + restoreRendered);
+                screen.func_73866_w_();
+                if (width >= 640 && screen.list.inspectedRow == null) {
+                    throw new AssertionError("Wide BACKUPS must default-preview first backup");
                 }
-                for (GuiButton b : screen.field_146292_n) {
-                    if (b.field_146129_i < 0 || b.field_146129_i + 20 > screen.field_146295_m
-                            || b.field_146128_h < 0 || b.field_146128_h + b.field_146120_f > screen.field_146294_l) {
-                        throw new AssertionError("RESTORE button out of viewport");
+                List<ItemList.Row> history = screen.list.rows;
+                if (!history.get(0).name.equals(L10n.tr("gtnhclienttweaks.migration.backup.pending", "2026-01-01  01:01:02")))
+                    throw new AssertionError("Missing interruption label");
+                if (history.get(0).description.contains("20260101-010102-001-123-v1")) {
+                    throw new AssertionError("Backup card must not expose opaque folder ID");
+                }
+                if (history.get(2).click != null || !BackupTransaction.inspect(invalid).invalid)
+                    throw new AssertionError("A provably invalid modern backup cannot open restore");
+                for (int i = 0; i < 2; i++) {
+                    click(screen, i, false);
+                    if (!"RESTORE".equals(field("page").get(screen).toString())) throw new AssertionError("Restore confirmation");
+                    if (!screen.frame.compactLayout
+                            || screen.frame.pageCards.size() != 2) {
+                        throw new AssertionError("RESTORE must use compact 2-card layout");
                     }
+                    screen.field_146289_q.lines.clear();
+                    screen.func_73863_a(0, 0, 0);
+                    String restoreRendered = String.join("\n", screen.field_146289_q.drawn);
+                    if (!restoreRendered.contains(L10n.tr("gtnhclienttweaks.migration.restore.noticeTitle"))) {
+                        throw new AssertionError("RESTORE card missing notice heading: " + restoreRendered);
+                    }
+                    String message = L10n.tr(i == 0 ? "gtnhclienttweaks.migration.restore.overwriteDesc"
+                        : "gtnhclienttweaks.migration.restore.legacy");
+                    DetailRenderer.DetailCard notice = screen.frame.pageCards.get(1);
+                    if (notice.entries.stream().noneMatch(e -> message.equals(e.value)))
+                        throw new AssertionError("Wrong complete restore policy");
+                    String prefix = message.substring(0, Math.min(20, message.length()));
+                    boolean visible = restoreRendered.contains(prefix);
+                    int wheelX = screen.frame.left + 12;
+                    int wheelY = screen.frame.panelBottom - 33;
+                    mouseAt(screen, wheelX, wheelY);
+                    for (int steps = 0; !visible && notice.scrollY < notice.maxScroll && steps < 30; steps++) {
+                        int before = notice.scrollY;
+                        Mouse.event = Mouse.accumulated = -120;
+                        screen.func_146269_k();
+                        Mouse.event = Mouse.accumulated = 0;
+                        if (notice.scrollY == before) break;
+                        screen.field_146289_q.lines.clear();
+                        screen.func_73863_a(wheelX, wheelY, 0);
+                        visible = String.join("\n", screen.field_146289_q.drawn).contains(prefix);
+                    }
+                    if (!visible) throw new AssertionError("Restore policy must be actually readable by scrolling its card");
+                    for (GuiButton b : screen.field_146292_n) {
+                        if (b.field_146129_i < 0 || b.field_146129_i + 20 > screen.field_146295_m
+                                || b.field_146128_h < 0 || b.field_146128_h + b.field_146120_f > screen.field_146294_l) {
+                            throw new AssertionError("RESTORE button out of viewport");
+                        }
+                    }
+                    press(screen, 0);
                 }
+                field("backups").set(screen, java.util.Collections.nCopies(16, pending));
+                screen.list.offset = 4;
+                screen.func_73866_w_();
+                click(screen, 0, false);
+                if (!"RESTORE".equals(field("page").get(screen).toString())) throw new AssertionError("Scrolled backup");
                 press(screen, 0);
+                if (screen.list.offset != 4) throw new AssertionError("Lost backup scroll position");
+                checkBackupInspectionAndCard(screen, width);
+            } finally {
+                try (java.util.stream.Stream<java.nio.file.Path> walk = java.nio.file.Files.walk(backupRoot)) {
+                    for (java.nio.file.Path entry : walk.sorted(java.util.Comparator.reverseOrder())
+                            .collect(java.util.stream.Collectors.toList())) java.nio.file.Files.deleteIfExists(entry);
+                }
             }
-            field("backups").set(screen, java.util.Collections.nCopies(16, pending));
-            screen.list.offset = 4;
-            screen.func_73866_w_();
-            click(screen, 0, false);
-            if (!"RESTORE".equals(field("page").get(screen).toString())) throw new AssertionError("Scrolled backup");
-            press(screen, 0);
-            if (screen.list.offset != 4) throw new AssertionError("Lost backup scroll position");
-            checkBackupInspectionAndCard(screen, width);
         }
     }
 
@@ -1526,11 +1573,10 @@ public final class VerifyMigrationScreen {
         }
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
-        String exportReviewDrawn = String.join("\n", screen.field_146289_q.drawn);
-        if (!exportReviewDrawn.replace("\n", "").replace('\\', '/')
-                .contains("/opt/ExampleLauncher/instances/ExamplePack/.minecraft/exports")) {
-            throw new AssertionError("Export review card must display full save directory openly: " + exportReviewDrawn);
-        }
+        ItemList.Row destinationRow = screen.list.rows.stream().filter(r -> "review:destination".equals(r.inspectKey)).findFirst().get();
+        if (destinationRow.detailCard.entries.stream().noneMatch(e -> e.value.replace('\\', '/')
+                .contains("/opt/ExampleLauncher/instances/ExamplePack/.minecraft/exports")))
+            throw new AssertionError("Export destination detail must retain the full save directory");
         if (nameField.xPos + nameField.width >= btnPick.field_146128_h) {
             throw new AssertionError("Name field overlaps pick button");
         }
@@ -1595,7 +1641,8 @@ public final class VerifyMigrationScreen {
         ExportForm manual = new ExportForm();
         manual.enterManualFallback();
         String[] manualErr = {""};
-        java.nio.file.Path bad = manual.resolveDestination(() -> Paths.get("not-a-zip.txt"), msg -> manualErr[0] = msg);
+        manual.manualPath = "not-a-zip.txt";
+        java.nio.file.Path bad = manual.resolveDestination(msg -> manualErr[0] = msg);
         if (bad != null || manual.destination != null || !manual.editPath
                 || !L10n.tr("gtnhclienttweaks.migration.err.needZipExt").equals(manualErr[0])) {
             throw new AssertionError("Manual fallback must keep destination null and stay in editPath on invalid input");
@@ -1676,6 +1723,7 @@ public final class VerifyMigrationScreen {
         int listX = screen.frame.left + 5;
         int listY = screen.list.listY + 8;
         hoverDiskRow(screen, listX, listY, offset);
+        mouseAt(screen, listX, listY);
         Mouse.event = Mouse.accumulated = -120;
         try {
             screen.func_146269_k();
@@ -1767,21 +1815,19 @@ public final class VerifyMigrationScreen {
 
     private static void hoverDiskRow(MigrationScreen screen, int x, int y, int index) throws Exception {
         ItemList.Row row = screen.list.rows.get(index);
+        String key = row.inspectKey;
+        ItemList.Row original = screen.list.inspectedRow;
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(x, y, 0);
-        if (screen.list.inspectedRow != row) {
-            throw new AssertionError("Hover should select the inspected row while scanning");
-        }
-        if (screen.list.useSidePanel) return;
-        if (screen.list.hovered != row) {
-            throw new AssertionError("Narrow layout must allow a source tooltip while scanning");
-        }
-        int withoutTooltip = screen.field_146289_q.drawn.size();
-        screen.list.hoverStart = System.nanoTime() - 1_000_000_000L;
-        screen.field_146289_q.lines.clear();
-        screen.func_73863_a(x, y, 0);
-        if (screen.field_146289_q.drawn.size() <= withoutTooltip) {
-            throw new AssertionError("Delayed narrow source tooltip must render while scanning");
+        if (screen.list.inspectedRow != original || screen.list.fullDetail)
+            throw new AssertionError("Hover must not open or change source details");
+        screen.func_73864_a(screen.list.right - 20, (screen.list.rowY(index) + screen.list.rowY(index + 1) - 5) / 2, 0);
+        if (!key.equals(screen.list.inspectedKey))
+            throw new AssertionError("Explicit details must remain available during scan");
+        if (!screen.list.useSidePanel) {
+            if (!screen.list.fullDetail) throw new AssertionError("Narrow source details must open explicitly");
+            screen.func_73869_a((char) 0, 1);
+            if (screen.list.fullDetail) throw new AssertionError("Return from details during scan");
         }
     }
 
@@ -1915,11 +1961,12 @@ public final class VerifyMigrationScreen {
             throw new AssertionError("SOURCE Load button must start disabled while Browse stays enabled");
         }
         GuiTextField srcField = (GuiTextField) field("field").get(screen);
-        if (srcField.yPos < zipBack.field_146129_i || srcField.yPos > zipBack.field_146129_i + 4
-                || srcField.xPos < zipBack.field_146128_h + zipBack.field_146120_f
-                || srcField.xPos + srcField.width > zipBrowse.field_146128_h
-                || zipRefresh.field_146129_i != zipBack.field_146129_i) {
-            throw new AssertionError("SOURCE bottom bar controls must sit cleanly on the full-width footer row");
+        boolean separatePath = srcField.yPos + srcField.height <= zipBack.field_146129_i;
+        if (srcField.xPos < screen.frame.left || srcField.xPos + srcField.width > screen.frame.actionRight
+                || (!separatePath && (srcField.xPos < zipBack.field_146128_h + zipBack.field_146120_f
+                    || srcField.xPos + srcField.width > zipBrowse.field_146128_h))
+                || (separatePath && screen.frame.listEnd > srcField.yPos)) {
+            throw new AssertionError("SOURCE path controls must fit without overlapping list or footer navigation");
         }
         screen.func_73864_a(srcField.xPos + 2, srcField.yPos + 2, 0);
         screen.func_73869_a('a', 0);
@@ -1970,9 +2017,15 @@ public final class VerifyMigrationScreen {
             }
         }
         String rendered = String.join("\n", screen.field_146289_q.drawn);
-        String packList = expectSide ? rendered.substring(0, rendered.lastIndexOf("custom.zip")) : rendered;
-        if (!packList.replace('\\', '/').contains("clienttweaks/packages") || packList.contains("2026-12-15"))
-            throw new AssertionError("Package rows must show the directory instead of a timestamp: " + packList);
+        ItemList.Row zipRow = screen.list.rows.get(0);
+        if (!zipRow.description.replace('\\', '/').contains("clienttweaks/packages")
+                || zipRow.description.contains("2026-12-15"))
+            throw new AssertionError("Package row metadata must use the directory, not export time: " + zipRow.description);
+        if (!rendered.replace('\\', '/').contains("packages"))
+            throw new AssertionError("Package row should retain directory tail");
+        if (!zipRow.detailCard.entries.stream().anyMatch(e -> e.value.replace('\\', '/')
+                .contains("clienttweaks/packages/custom.zip")))
+            throw new AssertionError("Package detail must retain the actual complete source ZIP path");
         if (!rendered.contains("custom")
                 || !rendered.contains("my test note")
                 || rendered.contains("来自 ") || rendered.contains("From ")
@@ -2068,38 +2121,32 @@ public final class VerifyMigrationScreen {
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
         String reviewDrawn = String.join("\n", screen.field_146289_q.drawn);
-        String reviewFlat = reviewDrawn.replace("\n", "").replace('\\', '/');
         String expectedGameDir = screen.field_146297_k.field_71412_D.toPath()
             .toAbsolutePath().normalize().toString().replace('\\', '/');
-        if (!reviewDrawn.contains(L10n.tr("gtnhclienttweaks.migration.source.notePrefix", "my test note"))
-                || !reviewDrawn.contains(L10n.tr("gtnhclienttweaks.migration.review.newerModTitle"))
-                || (screen.field_146295_m >= 386 && (!reviewDrawn.contains("GTNH290 (GTNH 2.9.0)")
-                    || !reviewDrawn.contains("test (GTNH 2.9.3)")
-                    || !reviewFlat.contains("/opt/imports/custom.zip")
-                    || !reviewFlat.contains(expectedGameDir)))) {
-            throw new AssertionError("Import review must display paired origin/target with both full paths: " + reviewDrawn);
-        }
-        int revHoverX = screen.frame.left + 12;
-        int revHoverY = screen.frame.cardTop + 12;
-        screen.func_73863_a(revHoverX, revHoverY, 0);
-        if (screen.list.hovered != null) {
-            throw new AssertionError("Top import summary card must not trigger a hover tooltip");
-        }
+        if (!reviewDrawn.contains(L10n.tr("gtnhclienttweaks.migration.review.newerModTitle")))
+            throw new AssertionError("Important newer-version warning must be visible");
+        String originalInspect = screen.list.inspectedKey;
+        screen.func_73863_a(screen.frame.left + 12, screen.frame.cardTop + 12, 0);
+        if (!originalInspect.equals(screen.list.inspectedKey) || screen.list.fullDetail)
+            throw new AssertionError("Top identity summary does not open hover details");
+        inspect(screen, L10n.tr("gtnhclienttweaks.migration.review.identity"), 0);
+        DetailRenderer.DetailCard identity = screen.list.inspectedRow.detailCard;
+        if (identity.entries.stream().noneMatch(e -> e.value.replace('\\', '/').contains("/opt/imports/custom.zip"))
+                || identity.entries.stream().noneMatch(e -> e.value.replace('\\', '/').contains(expectedGameDir))
+                || identity.entries.stream().noneMatch(e -> e.value.contains("my test note")))
+            throw new AssertionError("Explicit identity detail must preserve full source and target paths and note");
+        if (screen.list.fullDetail) press(screen, 0);
 
-        // Verify Task.INSTANCE import REVIEW shows paired source and target paths openly.
+        // Instance review also exposes complete identity via explicit detail.
         bindFixture(screen, HomePage.Task.INSTANCE, example, new DiscoveredSource(Paths.get("/opt/instances/GTNH284/.minecraft"),
             false, "GTNH284", "", "GTNH284", "GTNH 2.8.4", "", "", 0L, 0L), null);
         press(screen, 3);
-        screen.field_146289_q.lines.clear();
-        screen.func_73863_a(0, 0, 0);
-        String instReviewDrawn = String.join("\n", screen.field_146289_q.drawn);
-        String instReviewFlat = instReviewDrawn.replace("\n", "").replace('\\', '/');
-        if (screen.field_146295_m >= 386 && (!instReviewDrawn.contains("GTNH284 (GTNH 2.8.4)")
-                || !instReviewFlat.contains("/opt/instances/GTNH284/.minecraft")
-                || !instReviewDrawn.contains("test (GTNH 2.9.3)")
-                || !instReviewFlat.contains(expectedGameDir))) {
-            throw new AssertionError("Instance import review must display both source and target full paths: " + instReviewDrawn);
-        }
+        inspect(screen, L10n.tr("gtnhclienttweaks.migration.review.identity"), 0);
+        identity = screen.list.inspectedRow.detailCard;
+        if (identity.entries.stream().noneMatch(e -> e.value.replace('\\', '/').contains("/opt/instances/GTNH284/.minecraft"))
+                || identity.entries.stream().noneMatch(e -> e.value.replace('\\', '/').contains(expectedGameDir)))
+            throw new AssertionError("Instance review must retain both complete paths in explicit detail");
+        if (screen.list.fullDetail) press(screen, 0);
 
         // Verify compact centered DONE summary card (renders full path directly without hover).
         for (Object t : field("task").getType().getEnumConstants()) {
@@ -2143,18 +2190,31 @@ public final class VerifyMigrationScreen {
         sources.clear();
     }
 
+    private static String fixtureDigest(byte[] data) throws Exception {
+        return java.util.Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-256").digest(data));
+    }
+
+    private static void writeUiBackup(java.nio.file.Path backup, boolean complete) throws Exception {
+        java.nio.file.Path files = backup.resolve("files");
+        java.nio.file.Files.createDirectories(files);
+        byte[] original = new byte[64];
+        java.nio.file.Files.write(files.resolve("options.txt"), original);
+        if (complete) java.nio.file.Files.write(backup.resolve("complete"), new byte[0]);
+        String before = fixtureDigest(original), after = fixtureDigest(new byte[]{1});
+        String manifest = "{\"formatVersion\":1,\"modVersion\":\"2.9-0.3.0-dev13\","
+            + "\"operation\":\"import\",\"source\":\"GTNH290 (GTNH 2.9.0)\","
+            + "\"changes\":[[\"options.txt\",\"" + before + "\",\"" + after
+            + "\"],[\"servers.dat\",\"-\",\"" + after + "\"]]}";
+        byte[] encoded = manifest.getBytes(java.nio.charset.StandardCharsets.UTF_8);
+        java.nio.file.Files.write(backup.resolve("manifest.json"), encoded);
+        java.nio.file.Files.write(backup.resolve("manifest.sha256"), fixtureDigest(encoded).getBytes("US-ASCII"));
+    }
+
     private static void checkBackupInspectionAndCard(MigrationScreen screen, int width) throws Exception {
         java.nio.file.Path tmpRoot = java.nio.file.Files.createTempDirectory("backup-ui-test");
         try {
             java.nio.file.Path backupDir = tmpRoot.resolve("20261215-093527-105-4255635523699204764-v1");
-            java.nio.file.Path filesDir = backupDir.resolve("files");
-            java.nio.file.Files.createDirectories(filesDir);
-            java.nio.file.Files.write(filesDir.resolve("options.txt"), new byte[64]);
-            java.nio.file.Files.write(backupDir.resolve("complete"), new byte[0]);
-            String manifest = "{\"formatVersion\":1,\"modVersion\":\"2.9-0.3.0-dev13\","
-                + "\"operation\":\"import\",\"source\":\"GTNH290 (GTNH 2.9.0)\","
-                + "\"changes\":[[\"options.txt\",\"aaa\",\"bbb\"],[\"servers.dat\",\"-\",\"ccc\"]]}";
-            java.nio.file.Files.write(backupDir.resolve("manifest.json"), manifest.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            writeUiBackup(backupDir, true);
 
             BackupTransaction.BackupInfo info = BackupTransaction.inspect(backupDir);
             if (!info.readable || !"import".equals(info.operation)
@@ -2585,14 +2645,22 @@ public final class VerifyMigrationScreen {
             throw new AssertionError("First review must freeze the selected records with no implicit permissions");
         Object reviewItems = field("reviewItems").get(screen), reviewStats = field("reviewStats").get(screen);
         keys.choose(false); // A stale selection object must not change the review snapshot.
-        pick(screen, keys.category.tag(), 0, true);
-        if (field("plan").get(screen) != frozen || screen.list.rows.stream().anyMatch(r -> r.depth > 0 && r.inspectKey.endsWith(":key_key.jump")))
-            throw new AssertionError("Closing the review group must not regenerate the confirmed data");
-        pick(screen, keys.category.tag(), 0, true);
+        if (screen.list.rows.stream().anyMatch(r -> r.depth > 0))
+            throw new AssertionError("Review summary must start collapsed");
+        pick(screen, personal, 0, true);
+        ItemList.Row selectedFile = screen.list.rows.stream().filter(r -> r.name.equals("options.txt")).findFirst().get();
+        SettingChange expectedDisplay = PreferenceNames.displayChange("options.txt", "key_key.jump", new SettingChange("1", "2"));
+        if (field("plan").get(screen) != frozen || selectedFile.detailCard.entries.stream()
+                .noneMatch(e -> e.change != null && expectedDisplay.before.equals(e.change.before)
+                    && expectedDisplay.value.equals(e.change.value)) || editable(selectedFile)
+                || frozen.selection().stream().filter(it -> it.category == Category.KEYS).noneMatch(it ->
+                    "2".equals(it.filePreviews.get("options.txt").changes.get("key_key.jump").value)))
+            throw new AssertionError("Opening a summary exposes only frozen, read-only file details");
+        pick(screen, personal, 0, true);
         if (field("plan").get(screen) != frozen || field("reviewItems").get(screen) != reviewItems
                 || field("reviewStats").get(screen) != reviewStats
-                || screen.list.rows.stream().noneMatch(r -> r.depth > 0 && r.inspectKey.endsWith(":key_key.jump")))
-            throw new AssertionError("Reopening must keep the frozen plan, presentation and totals despite stale original choices");
+                || screen.list.rows.stream().anyMatch(r -> r.depth > 0))
+            throw new AssertionError("Closing must keep the frozen plan, presentation and totals despite stale original choices");
         keys.choose(true);
         pick(screen, L10n.tr("gtnhclienttweaks.migration.world.closed"), 0, false);
         MigrationPlan permitted = (MigrationPlan) field("plan").get(screen);
@@ -2725,8 +2793,10 @@ public final class VerifyMigrationScreen {
             throw new AssertionError("Formatting changed migration data");
         if (screen.list.fullDetail) press(screen, 0);
         press(screen, 3);
-        if (screen.list.rows.stream().noneMatch(r -> r.description.equals(expected[0] + " → " + expected[3])))
-            throw new AssertionError("Confirmation must also show the readable shortcut");
+        ItemList.Row reviewed = reviewFile(screen, L10n.tr("gtnhclienttweaks.migration.group.personal"), "keybinds.json");
+        if (reviewed.detailCard.entries.stream().noneMatch(e -> e.change != null
+                && expected[0].equals(e.change.before) && expected[3].equals(e.change.value)) || editable(reviewed))
+            throw new AssertionError("Confirmation file detail must also show the readable shortcut");
     }
 
     private static void checkGameFiles(int width) throws Exception {
@@ -2774,9 +2844,23 @@ public final class VerifyMigrationScreen {
             throw new AssertionError("Switching back must retain the previous choice");
         if (list.fullDetail) press(screen, 0);
         press(screen, 3);
-        if (list.rows.stream().noneMatch(r -> "DEFAULT → FAST".equals(r.description) && r.click == null)
-                || list.rows.stream().anyMatch(r -> "3 → 2".equals(r.description) || r.name.equals(options)))
+        ItemList.Row reviewed = reviewFile(screen, L10n.tr("gtnhclienttweaks.migration.group.personal"), "angelica-options.json");
+        if (reviewed.detailCard.entries.stream().filter(e -> e.change != null).count() != 1
+                || reviewed.detailCard.entries.stream().noneMatch(e -> e.change != null
+                    && "DEFAULT".equals(e.change.before) && "FAST".equals(e.change.value))
+                || editable(reviewed) || list.rows.stream().anyMatch(r -> r.name.equals(options)))
             throw new AssertionError("Review must show only the selected graphics change");
+    }
+
+    private static ItemList.Row reviewFile(MigrationScreen screen, String group, String filename) throws Exception {
+        pick(screen, group, 0, true);
+        ItemList.Row row = screen.list.rows.stream().filter(r -> r.depth > 0 && r.name.equals(filename)).findFirst()
+            .orElseThrow(() -> new AssertionError("Missing selected review file " + filename + " in "
+                + screen.list.rows.stream().map(r -> r.name).collect(java.util.stream.Collectors.joining(", "))));
+        inspect(screen, filename, row.depth);
+        if (!row.inspectKey.equals(screen.list.inspectedKey) || screen.list.fullDetail == screen.list.useSidePanel)
+            throw new AssertionError("File detail must be explicitly inspectable in every width");
+        return screen.list.inspectedRow;
     }
 
     private static MigrationScreen selectionScreen(int width, MigrationItem item) throws Exception {
@@ -2905,9 +2989,12 @@ public final class VerifyMigrationScreen {
         if (list.fullDetail) screen.func_73869_a((char) 0, 1);
         if (list.offset != offset || list.fullDetail) throw new AssertionError("Back must restore the list");
         press(screen, 3);
-        if (rows.stream().noneMatch(r -> r.depth == 2 && r.name.equals(zoom) && r.click == null)
-                || rows.stream().anyMatch(r -> r.name.equals(PreferenceNames.resolve("showGrid"))))
+        ItemList.Row reviewedMap = reviewFile(screen, L10n.tr("gtnhclienttweaks.migration.group.modPrefs"), "journeymap.fullmap.config");
+        if (reviewedMap.detailCard.entries.stream().filter(e -> e.change != null).count() != 1
+                || reviewedMap.detailCard.entries.stream().noneMatch(e -> e.change != null && "3".equals(e.change.value))
+                || editable(reviewedMap))
             throw new AssertionError("Confirmation must include only selected settings");
+        if (list.fullDetail) press(screen, 0);
         press(screen, 0);
         if (list.offset != offset || !map.partial()) throw new AssertionError("Review changed selection or scroll");
         pick(screen, title, 1, false);
@@ -2966,8 +3053,10 @@ public final class VerifyMigrationScreen {
             throw new AssertionError("Clicking the first letter must inspect without selecting more rules");
         if (list.fullDetail) press(screen, 0);
         press(screen, 3);
-        if (rows.stream().noneMatch(r -> r.name.equals(zoom) && r.click == null)
-                || rows.stream().anyMatch(r -> r.name.equals(PreferenceNames.resolve("showGrid"))))
+        ItemList.Row reviewedRule = reviewFile(screen, L10n.tr("gtnhclienttweaks.migration.group.customCfg"), "test.cfg");
+        if (reviewedRule.detailCard.entries.stream().filter(e -> e.change != null).count() != 1
+                || reviewedRule.detailCard.entries.stream().noneMatch(e -> e.change != null && "3".equals(e.change.value))
+                || editable(reviewedRule))
             throw new AssertionError("Review must only include selected rules");
         DetailRenderer.DetailCard export = new DetailRenderer.DetailCard("test.cfg", 0xffffff);
         DetailContent.addSettings(export, new MigrationSelection(java.util.Collections.singletonList(rules)), rules, rules.sourceRelDir, true, () -> {});
@@ -2980,11 +3069,18 @@ public final class VerifyMigrationScreen {
         new SettingRows(review, true).add(rules);
         ItemList reviewList = new ItemList();
         reviewList.bindTree(review, new ItemList.TreeState(), false, () -> {});
-        ItemList.Row selected = reviewList.rows.stream().filter(r -> zoom.equals(r.name)).findFirst().get();
-        if (!selected.description.contains(L10n.tr("gtnhclienttweaks.migration.diff.include", "3"))
-                || !selected.description.contains(L10n.tr("gtnhclienttweaks.migration.diff.ruleDefault", "0"))
-                || selected.click != null || selected.detailCard.comparison != DetailRenderer.Comparison.DEFAULTS)
+        ItemList.Row selected = reviewList.rows.stream().filter(r -> r.name.equals("test.cfg")).findFirst().get();
+        if (selected.detailCard.entries.stream().noneMatch(e -> e.change != null && "3".equals(e.change.value)
+                && "0".equals(e.change.before))
+                || selected.click != null || selected.detailCard.comparison != DetailRenderer.Comparison.DEFAULTS
+                || editable(selected))
             throw new AssertionError("Export review must distinguish the exported rule from its default");
+
+    }
+
+    private static boolean reviewContains(List<ItemList.Row> rows, String value) {
+        return rows.stream().anyMatch(r -> r.detailCard != null && r.detailCard.entries.stream()
+            .anyMatch(e -> value.equals(e.value)));
     }
 
     private static void checkConfirmationContents(int width) {
@@ -3009,28 +3105,28 @@ public final class VerifyMigrationScreen {
         ItemList reviewList = new ItemList();
         List<ItemList.Row> rows = reviewList.rows;
         ItemList.TreeState state = new ItemList.TreeState();
-        SettingRows settings = new SettingRows(roots, false);
-        ReviewRows review = new ReviewRows(roots, new FontRenderer(), width);
+        ReviewRows review = new ReviewRows(roots);
         MigrationPlan plan = new MigrationPlan(items, false);
-        review.render(items, plan.selection(), plan, false, settings);
+        review.render(items, plan.selection(), plan, false);
         reviewList.bindTree(roots, state, false, () -> {});
-        if (rows.stream().noneMatch(r -> r.description.equals(first.sourceKey))
-                || rows.stream().anyMatch(r -> r.description.equals(second.sourceKey))
-                || rows.stream().noneMatch(r -> r.description.equals(map.sourceRelDir))
-                || rows.stream().noneMatch(r -> r.description.equals(shot.sourceRelDir)))
-            throw new AssertionError("Confirmation must distinguish the exact selected objects");
-        ItemList.Row keyReview = rows.stream().filter(r -> r.name.equals(keys.category.tag())).findFirst().get();
+        if (rows.stream().anyMatch(r -> r.depth > 0))
+            throw new AssertionError("Confirmation groups must begin collapsed");
+        for (ItemList.Row root : roots) state.toggle(root);
+        reviewList.bindTree(roots, state, false, () -> {});
+        if (!reviewContains(rows, first.sourceKey) || reviewContains(rows, second.sourceKey)
+                || !reviewContains(rows, map.sourceRelDir) || !reviewContains(rows, shot.sourceRelDir))
+            throw new AssertionError("Confirmation must distinguish the exact selected objects in explicit detail");
+        ItemList.Row keyReview = rows.stream().filter(r -> r.name.equals("options.txt")).findFirst().get();
         if (keyReview.detailCard == null || keyReview.detailCard.entries.stream()
                 .filter(e -> e.change != null).count() != 1 || editable(keyReview))
-            throw new AssertionError("Confirmation summary must contain only selected read-only key changes");
+            throw new AssertionError("Confirmation file must contain only selected read-only key changes");
         first.choose(false);
         second.choose(true);
         roots.clear();
         plan = new MigrationPlan(items, false);
-        review.render(items, plan.selection(), plan, false, settings);
+        review.render(items, plan.selection(), plan, false);
         reviewList.bindTree(roots, state, false, () -> {});
-        if (rows.stream().anyMatch(r -> r.description.equals(first.sourceKey))
-                || rows.stream().noneMatch(r -> r.description.equals(second.sourceKey)))
+        if (reviewContains(rows, first.sourceKey) || !reviewContains(rows, second.sourceKey))
             throw new AssertionError("Equal selection counts must not hide a changed choice");
         rows.clear();
         ModCheckRows modView = new ModCheckRows(null);
@@ -3102,6 +3198,8 @@ public final class VerifyMigrationScreen {
     public static void checkCustomConfigs(List<MigrationItem> items) throws Exception {
         checkPresetPolicies();
         VerifyTreeState.run();
+        VerifyExplicitReading.run();
+        VerifyExportFallback.run();
         VerifySettingPresentation.run();
         VerifyFileSettingView.run();
         VerifyMigrationDetailAdjustments.run();

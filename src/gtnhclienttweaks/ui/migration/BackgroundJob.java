@@ -25,7 +25,7 @@ final class BackgroundJob implements MigrationItem.ProgressListener {
     private volatile Runnable completed;
     private volatile boolean cancelled;
 
-    BackgroundJob(String initial, Work work, Consumer<String> failure) {
+    BackgroundJob(String initial, Work work, Consumer<Exception> failure) {
         onProgress(initial);
         thread = new Thread(() -> {
             try {
@@ -33,9 +33,7 @@ final class BackgroundJob implements MigrationItem.ProgressListener {
             } catch (Exception e) {
                 if (cancelled) return;
                 System.err.println("[GTNH-ClientTweaks] Migration: " + e);
-                String message = e.getMessage();
-                String detail = (message == null || message.trim().isEmpty()) ? e.getClass().getSimpleName() : message;
-                completed = () -> failure.accept(detail);
+                completed = () -> failure.accept(e);
             }
         }, "GTNH-Migration");
         thread.setDaemon(true);

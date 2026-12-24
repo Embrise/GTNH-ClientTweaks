@@ -257,6 +257,7 @@ final class ModCheckRows {
         if (export) {
             if (plan.shareMods) {
                 Row share = new Row(tr("include"), tr("privacy"), UiChrome.TEXT_PRIMARY, null);
+                share.inspectKey = "review:shareMods";
                 share.detailCard = manifestCard(share, plan.shareMods);
                 rows.add(share);
             }
@@ -279,13 +280,28 @@ final class ModCheckRows {
             DetailRenderer.DetailCard detail = new DetailRenderer.DetailCard(label,
                 DetailContent.selectionColor(accepted, false));
             detail.selection = DetailContent.selectionLabel(accepted, false);
-            detail.addText(label, UiChrome.TEXT_PRIMARY);
+            risk.inspectKey = "review:modRisk";
             if (combined) detail.addText(tr("incomplete"), UiChrome.ACCENT_GOLD);
             detail.addText(tr("loss"), UiChrome.TEXT_SUB);
+            for (ModCheck.Difference difference : check.differences) {
+                if (difference.state == ModCheck.State.MISSING || difference.state == ModCheck.State.DISABLED
+                        || difference.state == ModCheck.State.UNKNOWN) {
+                    detail.addText(difference.label() + " | " + tr(difference.state.name().toLowerCase(java.util.Locale.ROOT)),
+                        UiChrome.ACCENT_GOLD);
+                }
+            }
             risk.detailCard = detail;
             rows.add(risk);
         } else if (hasWorld && check.needsReview()) {
-            rows.add(new Row(tr("review"), tr("manual"), UiChrome.ACCENT_GOLD, null));
+            Row notice = new Row(tr("review"), tr("manual"), UiChrome.ACCENT_GOLD, null);
+            notice.inspectKey = "review:modNotice";
+            notice.detailCard = new DetailRenderer.DetailCard(notice.name, UiChrome.ACCENT_GOLD)
+                .addText(notice.description, UiChrome.TEXT_SUB);
+            for (ModCheck.Difference difference : check.differences)
+                if (difference.needsReview()) notice.detailCard.addText(
+                    difference.label() + " | " + tr(difference.state.name().toLowerCase(java.util.Locale.ROOT)),
+                    UiChrome.TEXT_SUB);
+            rows.add(notice);
         }
     }
 }
