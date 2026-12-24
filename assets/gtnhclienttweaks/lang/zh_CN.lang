@@ -439,6 +439,7 @@ gtnhclienttweaks.migration.personal.label.waypoint=路标显示
 gtnhclienttweaks.migration.personal.label.fullmap=大地图
 gtnhclienttweaks.migration.personal.label.tweaks=客户端设置
 gtnhclienttweaks.migration.personal.warnNewer=当前客户端的增强配置版本较新或无法读取，已跳过
+gtnhclienttweaks.migration.personal.warnInvalidFile=%s 配置格式无效，已跳过，原文件未改动
 gtnhclienttweaks.migration.personal.warnNoFile=%s尚未生成配置文件，已跳过 %d 项（进入游戏生成后再导入即可）
 gtnhclienttweaks.migration.personal.warnSkippedKeys=%s已跳过 %d 个新版中不存在的选项
 
@@ -503,6 +504,7 @@ gtnhclienttweaks.migration.ds.invalidPack=迁移包损坏或缺少有效清单�
 gtnhclienttweaks.migration.ds.version=不支持该迁移包格式，请检查模组版本
 gtnhclienttweaks.migration.ds.checking=正在校验迁移包…
 gtnhclienttweaks.migration.backup.invalid=备份不完整、已损坏或格式不受支持
+gtnhclienttweaks.migration.backup.addLink=当前文件系统无法安全新增文件，未覆盖目标文件。
 gtnhclienttweaks.migration.backup.changed=目标文件已变化，请重新检查后再试
 gtnhclienttweaks.migration.restore.legacy=旧备份无法识别后续修改，恢复前会另存当前文件
 gtnhclienttweaks.migration.backup.pending=上次操作中断（%s）

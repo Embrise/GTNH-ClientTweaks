@@ -290,8 +290,22 @@ final class DetailContent {
         return L10n.tr("gtnhclienttweaks.migration.detail.itemsSelected", selected, total);
     }
 
+    static boolean hasSettingChanges(MigrationItem item) {
+        return item.risk() == null && (item.category.personal() || item.category == Category.CUSTOM_CFG)
+            && item.settingCount() > 0;
+    }
+
+    static String settingSummary(MigrationItem item) {
+        return settingSummary(item, item.selectedSettingCount(), item.settingCount());
+    }
+
+    static String settingSummary(MigrationItem item, int selected, int total) {
+        return L10n.tr(item.category == Category.CUSTOM_CFG ? "gtnhclienttweaks.migration.rules.chosen"
+            : "gtnhclienttweaks.migration.diff.chosen", selected, total);
+    }
+
     static String itemSelection(MigrationItem item) {
-        return SettingRows.available(item) ? SettingRows.summary(item) : selectionLabel(item.selected(), item.partial());
+        return hasSettingChanges(item) ? settingSummary(item) : selectionLabel(item.selected(), item.partial());
     }
 
     static DetailRenderer.Comparison comparison(MigrationItem item, boolean exporting) {
@@ -306,8 +320,7 @@ final class DetailContent {
         int selected = item.selectedCount(path), total = preview.changes.size();
         boolean partial = selected > 0 && selected < total;
         card.selection = selectionLabel(selected > 0, partial);
-        String counts = L10n.tr(item.category == Category.CUSTOM_CFG ? "gtnhclienttweaks.migration.rules.chosen"
-            : "gtnhclienttweaks.migration.diff.chosen", selected, total);
+        String counts = settingSummary(item, selected, total);
         card.addText(counts, selectionColor(selected > 0, partial));
         card.comparison = comparison(item, exporting);
         addSettingChoices(card, item, path, refresh);
@@ -316,13 +329,20 @@ final class DetailContent {
     static void addSettingChoices(DetailRenderer.DetailCard card, MigrationItem item, String path, Runnable refresh) {
         MigrationItem.FilePreview preview = item.filePreviews.get(path);
         preview.changes.forEach((key, values) -> {
-            DetailRenderer.DetailEntry entry = card.addChange(PreferenceNames.resolve(key), key, PreferenceNames.displayChange(path, key, values));
+            DetailRenderer.DetailEntry entry = addSettingChange(card, PreferenceNames.resolve(key), key,
+                PreferenceNames.displayChange(path, key, values), preview.notes.get(key));
             entry.selectable(item.includesSetting(path, key), () -> {
                 item.toggleSetting(path, key);
                 refresh.run();
             });
-            card.addText(preview.notes.get(key), UiChrome.ACCENT_GOLD);
         });
+    }
+
+    static DetailRenderer.DetailEntry addSettingChange(DetailRenderer.DetailCard card, String label, String key,
+            MigrationItem.SettingChange displayed, String note) {
+        DetailRenderer.DetailEntry entry = card.addChange(label, label.equals(key) ? "" : key, displayed);
+        card.addText(note, UiChrome.ACCENT_GOLD);
+        return entry;
     }
 
     static String onlinePolicy(Category cat, boolean exporting) {

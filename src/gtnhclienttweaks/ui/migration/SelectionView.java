@@ -11,9 +11,9 @@ import static gtnhclienttweaks.ui.UiChrome.*;
 
 /** Keep the whole selection visible. Only disclosure keys, never old rows, survive a refresh. */
 final class SelectionView implements ItemList.RowView {
-    private static final int END_INSET = 7, CHECK_SIZE = 15, DISCLOSURE_DEPTH = 5;
-    static final int TITLE_INSET = ItemList.TREE_NODE_INSET + 8;
-    static final int CHECK_WIDTH = 26, DISCLOSURE_WIDTH = 24;
+    private static final int END_INSET = 6, CHECK_SIZE = 12, CONTROL_COLOR = 0x9ea5aa;
+    static final int TITLE_INSET = ItemList.TREE_NODE_INSET + 6;
+    static final int CHECK_WIDTH = 22, DISCLOSURE_WIDTH = 20;
     private final Set<String> expanded = new HashSet<>();
     private final Runnable refresh;
     private String resumeKey;
@@ -115,29 +115,50 @@ final class SelectionView implements ItemList.RowView {
         }
     }
 
+    private static int titleY(Row row, int y, int bottom) {
+        return row.inactive || row.description.isEmpty() ? (y + bottom - 8) / 2 : y + 3;
+    }
+
+    @Override
+    public int treeAnchor(Row row, int y, int bottom) {
+        return titleY(row, y, bottom) + 4;
+    }
+
+    @Override
+    public void drawBackground(ItemList list, Row row, int y, int bottom, boolean hover, int mx) {
+        if (list.useSidePanel && row == list.inspectedRow) {
+            GuiScreen.func_73734_a(list.left, y, list.right, bottom, TREE_FOCUS_BG);
+            GuiScreen.func_73734_a(list.left, y + 2, list.left + 1, bottom - 2, 0xff86adc1);
+        } else if (hover && mx < bodyRight(list, row) && row.detailCard != null && !row.detailCard.isEmpty()) {
+            GuiScreen.func_73734_a(list.left, y, list.right, bottom, CARD_HOVER);
+        }
+    }
+
+    /** A thin pixel chevron matches the scale and neutral weight of the neighboring checkbox. */
+    private static void drawChevron(int x, int y, boolean open, int color) {
+        int argb = 0xff000000 | color;
+        for (int i = 0; i <= 4; i++) {
+            if (open) {
+                GuiScreen.func_73734_a(x - 4 + i, y - 2 + i, x - 3 + i, y - 1 + i, argb);
+                GuiScreen.func_73734_a(x + 4 - i, y - 2 + i, x + 5 - i, y - 1 + i, argb);
+            } else {
+                GuiScreen.func_73734_a(x - 2 + i, y - 4 + i, x - 1 + i, y - 3 + i, argb);
+                GuiScreen.func_73734_a(x - 2 + i, y + 4 - i, x - 1 + i, y + 5 - i, argb);
+            }
+        }
+    }
+
     @Override
     public void draw(ItemList list, FontRenderer fr, Row row, int y, int bottom, boolean hover, int mx) {
-        int left = list.rowLeft(row), x = left + TITLE_INSET;
-        int bodyEnd = bodyRight(list, row), right = textRight(list, row);
+        int x = list.rowLeft(row) + TITLE_INSET, right = textRight(list, row);
         int check = checkboxStart(list), disclosure = disclosureStart(list);
-        boolean bodyHover = hover && mx < bodyEnd;
         boolean checkHover = hover && row.mark != null && mx >= check && mx < disclosure;
         boolean disclosureHover = hover && row.children != null && mx >= disclosure;
-        // One continuous row surface; only the icon responds to action hover.
-        int background = list.useSidePanel && row == list.inspectedRow ? FOCUS_BG
-            : bodyHover ? 0xc0303030 : CARD_BG;
-        GuiScreen.func_73734_a(left, y, list.right, bottom, background);
-        int middle = (y + bottom) / 2, nodeX = left + ItemList.TREE_NODE_INSET;
-        // Continue the incoming tree connector to a small, consistent leading node marker.
-        if (row.depth > 0)
-            GuiScreen.func_73734_a(left, middle, nodeX, middle + 1, TREE_LINE);
-        if (row.children != null && expanded.contains(row.inspectKey))
-            GuiScreen.func_73734_a(nodeX, middle, nodeX + 1, bottom, TREE_LINE);
-        GuiScreen.func_73734_a(nodeX, middle - 4, nodeX + 2, middle + 4, TREE_LINE);
-        int titleY = row.inactive || row.description.isEmpty() ? (y + bottom - 8) / 2 : y + 3;
+        int titleY = titleY(row, y, bottom), middle = (y + bottom) / 2;
         if (row.mark != null) {
-            drawChoiceMark(check + (CHECK_WIDTH - CHECK_SIZE) / 2, y + (bottom - y - CHECK_SIZE) / 2 + 1,
-                CHECK_SIZE, row.mark == ItemList.Mark.ALL, row.mark == ItemList.Mark.SOME, checkHover);
+            drawChoiceMark(check + (CHECK_WIDTH - CHECK_SIZE) / 2, middle - CHECK_SIZE / 2 + 1,
+                CHECK_SIZE, row.mark == ItemList.Mark.ALL, row.mark == ItemList.Mark.SOME, checkHover,
+                CONTROL_COLOR, row.mark == ItemList.Mark.SOME ? TREE_PARTIAL : TREE_CHECKED);
         }
         int space = Math.max(0, right - x);
         String count = row.rightMeta.isEmpty() ? "" : " (" + row.rightMeta + ")";
@@ -148,19 +169,21 @@ final class SelectionView implements ItemList.RowView {
             drawTrimmed(fr, shown, right - width, titleY, width, TEXT_MUTED);
             space = Math.max(0, space - width - 8);
         }
-        int color = row.mark == ItemList.Mark.ALL ? ACCENT_GREEN
-            : row.mark == ItemList.Mark.SOME ? ACCENT_GOLD : row.color;
-        if (bodyHover && mx >= x && color == TEXT_PRIMARY)
-            color = TEXT_HOVER;
+        // Selection belongs to the check mark and counts, never the entire title.
+        int color = row.mark != null ? TEXT_PRIMARY : row.color;
+        if (color == ACCENT_GREEN || color == ACCENT_GOLD && row.descColor == ACCENT_GOLD) color = TEXT_PRIMARY;
+        int countColor = row.descColor == ACCENT_GOLD && row.rightMetaColor == ACCENT_GOLD
+            ? TREE_PARTIAL : TEXT_SECONDARY;
         String name = shortenFileName(fr, row.name, space - fr.func_78256_a(count));
         fr.func_78261_a(name, x, titleY, color);
-        if (!count.isEmpty()) fr.func_78261_a(count, x + fr.func_78256_a(name), titleY, row.rightMetaColor);
+        if (!count.isEmpty()) fr.func_78261_a(count, x + fr.func_78256_a(name), titleY, countColor);
         if (!row.inactive && !row.description.isEmpty()) {
-            drawTrimmed(fr, ellipsis(fr, row.description, right - x), x, y + 15, right - x, row.descColor);
+            int descColor = row.descColor == ACCENT_GOLD ? TREE_PARTIAL : row.descColor;
+            drawTrimmed(fr, ellipsis(fr, row.description, right - x), x, titleY + 11, right - x, descColor);
         }
         if (row.children != null) {
-            ItemList.drawDisclosure((disclosure + list.right) / 2, (y + bottom) / 2, DISCLOSURE_DEPTH,
-                expanded.contains(row.inspectKey), disclosureHover ? 0xff000000 | ACCENT_GOLD : 0xffb8b8b8);
+            drawChevron((disclosure + list.right) / 2, middle, expanded.contains(row.inspectKey),
+                disclosureHover ? TEXT_PRIMARY : CONTROL_COLOR);
         }
     }
 }

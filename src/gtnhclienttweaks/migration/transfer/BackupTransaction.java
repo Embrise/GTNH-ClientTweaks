@@ -27,6 +27,7 @@ public final class BackupTransaction implements AutoCloseable {
     private final String operation;
     private final String sourceLabel;
     private final Map<Path, Change> changes = new LinkedHashMap<>();
+    private final Map<Path, Path> removalOwners = new HashMap<>();
     // A copied world is a new, independent save. File-level restore must never prune it.
     private final Map<Path, Path> trees = new LinkedHashMap<>();
     private StagingArea session;
@@ -36,11 +37,17 @@ public final class BackupTransaction implements AutoCloseable {
     private static final class Change {
         final Path rel;
         final String before, after;
+        final boolean ownedAdd;
 
         Change(Path rel, String before, String after) {
+            this(rel, before, after, false);
+        }
+
+        Change(Path rel, String before, String after, boolean ownedAdd) {
             this.rel = rel;
             this.before = before;
             this.after = after;
+            this.ownedAdd = ownedAdd;
         }
     }
 
@@ -193,8 +200,58 @@ public final class BackupTransaction implements AutoCloseable {
         record(rel, digest(next));
     }
 
+    // Extra files are additions only. Never capture a file that appeared during staging as an original.
+    void writeNew(Path file, InputStream in) throws IOException {
+        Path rel = prepare(file);
+        if (!Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) throw changed();
+        Path next = staged(file);
+        Files.createDirectories(next.getParent());
+        Files.copy(in, next);
+        if (!Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) throw changed();
+        // Keep an ownership anchor in the published backup, without a second copy of the bytes.
+        // Recovery cannot delete a different file merely because its content matches the staged file.
+        Path anchor = work.resolve("backup/added").resolve(rel);
+        Files.createDirectories(anchor.getParent());
+        linkNew(anchor, next);
+        changes.put(rel, new Change(rel, ABSENT, digest(next), true));
+    }
+
     private void remove(Path file) throws IOException {
-        record(prepare(file), ABSENT);
+        remove(file, null);
+    }
+
+    private void remove(Path file, Path owner) throws IOException {
+        Path rel = prepare(file);
+        if (owner != null && !sameOwner(owner, file)) throw changed();
+        record(rel, ABSENT);
+        if (owner != null) removalOwners.put(rel, owner);
+    }
+
+    private static IOException changed() {
+        return new IOException(L10n.tr("gtnhclienttweaks.migration.backup.changed"));
+    }
+
+    private static void linkNew(Path link, Path existing) throws IOException {
+        // createLink is an indivisible create-if-absent. ATOMIC_MOVE has provider-dependent overwrite semantics.
+        try {
+            Files.createLink(link, existing);
+        } catch (FileAlreadyExistsException conflict) {
+            throw changed();
+        } catch (IOException | UnsupportedOperationException failure) {
+            throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.addLink"), failure);
+        }
+    }
+
+    private boolean sameOwner(Path anchor, Path file) {
+        anchor = anchor.toAbsolutePath().normalize();
+        file = file.toAbsolutePath().normalize();
+        if (!anchor.startsWith(root) || !file.startsWith(root)) return false;
+        for (Path p = anchor; !p.equals(root); p = p.getParent())
+            if (Files.isSymbolicLink(p)) return false;
+        try {
+            return Files.isRegularFile(anchor, LinkOption.NOFOLLOW_LINKS)
+                && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && Files.isSameFile(anchor, file);
+        } catch (IOException failure) { return false; }
     }
 
     private void record(Path rel, String after) throws IOException {
@@ -220,6 +277,10 @@ public final class BackupTransaction implements AutoCloseable {
         for (Change c : changes.values())
             rows.add(Arrays.asList(c.rel.toString().replace('\\','/'), c.before, c.after));
         meta.put("changes", rows);
+        List<String> ownedAdds = new ArrayList<>();
+        for (Change c : changes.values()) if (c.ownedAdd)
+            ownedAdds.add(c.rel.toString().replace('\\', '/'));
+        if (!ownedAdds.isEmpty()) meta.put("ownedAdds", ownedAdds);
         if (!trees.isEmpty()) {
             List<String> planned = new ArrayList<>();
             for (Path target : trees.keySet()) planned.add(relative(target).toString().replace((char) 92, (char) 47));
@@ -248,12 +309,17 @@ public final class BackupTransaction implements AutoCloseable {
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
                 Path file = root.resolve(c.rel);
                 relative(file);
-                if (!state(file).equals(c.before))
-                    throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.changed"));
+                if (!state(file).equals(c.before)) throw changed();
+                Path owner = removalOwners.get(c.rel);
+                if (owner != null && !sameOwner(owner, file)) throw changed();
                 if (ABSENT.equals(c.after)) Files.delete(file);
                 else {
                     Files.createDirectories(file.getParent());
-                    replace(staged(file), file);
+                    if (c.ownedAdd) {
+                        Path anchor = dir.resolve("added").resolve(c.rel);
+                        if (!sameOwner(anchor, staged(file)) || !state(anchor).equals(c.after)) throw changed();
+                        linkNew(file, anchor);
+                    } else replace(staged(file), file);
                 }
                 applied.add(c);
             }
@@ -289,7 +355,11 @@ public final class BackupTransaction implements AutoCloseable {
         for (Change c : applied) {
             Path file = root.resolve(c.rel);
             relative(file);
-            if (!state(file).equals(c.after)) { conflict = true; continue; }
+            if (!state(file).equals(c.after)
+                    || (c.ownedAdd && !sameOwner(dir.resolve("added").resolve(c.rel), file))) {
+                conflict = true;
+                continue;
+            }
             if (ABSENT.equals(c.before)) Files.delete(file);
             else {
                 Path copy = work.resolve("rollback");
@@ -383,6 +453,13 @@ public final class BackupTransaction implements AutoCloseable {
             List<Object> rows = MiniJson.asArray(meta.get("changes"));
             List<Object> planned = MiniJson.asArray(meta.get("worldTrees"));
             if (rows == null || (rows.isEmpty() && (planned == null || planned.isEmpty()))) throw invalid();
+            Set<String> ownedAdds = new HashSet<>();
+            if (meta.containsKey("ownedAdds")) {
+                List<Object> owned = MiniJson.asArray(meta.get("ownedAdds"));
+                if (owned == null) throw invalid();
+                for (Object path : owned)
+                    if (!(path instanceof String) || !ownedAdds.add((String) path)) throw invalid();
+            }
             for (Object row : rows) {
                 List<Object> fields = MiniJson.asArray(row);
                 if (fields == null || fields.size() != 3) throw invalid();
@@ -399,8 +476,11 @@ public final class BackupTransaction implements AutoCloseable {
                         if (Files.isSymbolicLink(p)) throw invalid();
                     if (!state(copy).equals(before)) throw invalid();
                 }
-                result.add(new Change(rel, before, after));
+                boolean ownedAdd = ownedAdds.remove(path);
+                if (ownedAdd && (!ABSENT.equals(before) || ABSENT.equals(after))) throw invalid();
+                result.add(new Change(rel, before, after, ownedAdd));
             }
+            if (!ownedAdds.isEmpty()) throw invalid();
         } catch (IllegalArgumentException e) { throw invalid(); }
         return result;
     }
@@ -428,7 +508,12 @@ public final class BackupTransaction implements AutoCloseable {
                     continue;
                 }
                 if (ABSENT.equals(c.before)) {
-                    undo.remove(file);
+                    Path owner = c.ownedAdd ? backup.resolve("added").resolve(c.rel) : null;
+                    if (owner != null && !undo.sameOwner(owner, file)) {
+                        kept++;
+                        continue;
+                    }
+                    undo.remove(file, owner);
                     removed++;
                 } else {
                     try (InputStream in = Files.newInputStream(backup.resolve("files").resolve(c.rel))) {

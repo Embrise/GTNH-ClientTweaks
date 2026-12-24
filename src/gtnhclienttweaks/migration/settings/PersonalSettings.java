@@ -9,6 +9,7 @@ import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.migration.model.ScanCoverage.Status;
 import gtnhclienttweaks.migration.source.DataSource;
 import java.io.IOException;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.*;
@@ -53,8 +54,11 @@ public final class PersonalSettings {
             try {
                 if (coverage.status(cat) == Status.NONE) coverage.record(cat, Status.NO_KEYS);
                 byte[] data = snapshot.source(src, path);
+                if (invalidConfig(path, data)) {
+                    coverage.fileError(cat, path, Status.PARSE);
+                    continue;
+                }
                 int n = sourceValues(path, data, EnumSet.of(cat), src.modpackVersion()).size();
-                if (n == 0 && invalidConfig(path, data)) coverage.fileError(cat, path, Status.PARSE);
                 if (n > 0) {
                     files.add(path);
                     count += n;
@@ -69,14 +73,34 @@ public final class PersonalSettings {
     }
 
     private static boolean invalidConfig(String path, byte[] data) {
+        // A missing / empty target is handled by the native-file merger; corrupt bytes are not.
+        if (data == null || data.length == 0) return false;
         try {
+            String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(data)).toString();
+            if (text.indexOf('\u0000') >= 0) return true;
             if (TWEAKS.equals(path)) {
-                new Properties().load(new java.io.StringReader(new String(data, StandardCharsets.UTF_8)));
+                new Properties().load(new java.io.StringReader(text));
             } else if (ModPreferences.json(path)) {
-                return gtnhclienttweaks.codec.MiniJson.asObject(gtnhclienttweaks.codec.MiniJson.parseMetadata(
-                    new String(data, StandardCharsets.UTF_8))) == null;
+                return MiniJson.asObject(MiniJson.parseMetadata(text)) == null;
             } else if (ModPreferences.supports(path)) {
                 return ForgeConfig.parse(data, null, null, null) == null;
+            } else if (MAP_FILES.contains(path)) {
+                // JourneyMap writes a comment header before its JSON object.
+                String body = text.startsWith("\ufeff") ? text.substring(1).trim() : text.trim();
+                while (body.startsWith("//")) {
+                    int end = body.indexOf('\n');
+                    if (end < 0) return true;
+                    body = body.substring(end + 1).trim();
+                }
+                return MiniJson.asObject(MiniJson.parseMetadata(body)) == null;
+            } else if (NEI.equals(path)) {
+                // Accept both native nested cfg and the flat, dotted keys in archived settings.
+                int depth = 0;
+                for (String line : text.split("\\r?\\n")) {
+                    if (line.trim().equals("{")) depth++;
+                    else if (line.trim().equals("}") && --depth < 0) return true;
+                }
+                return depth != 0;
             }
             return false;
         } catch (IllegalArgumentException | IOException invalid) {
@@ -84,13 +108,32 @@ public final class PersonalSettings {
         }
     }
 
-    public static String preview(DataSource src, MigrationItem item, Path game, SettingsSnapshot snapshot, boolean exporting) {
+    /** Pack order shares options.txt with preferences and must obey the same target check. */
+    public static boolean previewPackOrder(Path game, SettingsSnapshot snapshot, ScanCoverage coverage) {
+        try {
+            if (!invalidConfig(OPTIONS, snapshot.target(game, OPTIONS))) return true;
+            coverage.fileError(Category.PACKS, OPTIONS, Status.PARSE);
+        } catch (IOException failure) {
+            coverage.fileError(Category.PACKS, OPTIONS, Status.READ);
+        }
+        return false;
+    }
+
+    public static String preview(DataSource src, MigrationItem item, Path game, SettingsSnapshot snapshot,
+            boolean exporting, ScanCoverage coverage) {
         item.filePreviews.clear();
         int changed = 0, same = 0, skipped = 0;
         Set<Category> chosen = EnumSet.of(item.category);
-        for (String path : item.files) {
+        for (Iterator<String> files = item.files.iterator(); files.hasNext();) {
+            String path = files.next();
             try {
-                Map<String,String> from = sourceValues(path, snapshot.source(src, path), chosen, src.modpackVersion());
+                byte[] source = snapshot.source(src, path);
+                if (invalidConfig(path, source)) {
+                    coverage.fileError(item.category, path, Status.PARSE);
+                    files.remove();
+                    continue;
+                }
+                Map<String,String> from = sourceValues(path, source, chosen, src.modpackVersion());
                 MigrationItem.FilePreview preview = new MigrationItem.FilePreview();
                 if (exporting) {
                     // There is no target on export. Show the actual whitelisted payload.
@@ -100,7 +143,16 @@ public final class PersonalSettings {
                 }
                 byte[] target = snapshot.target(game, path);
                 boolean absent = target == null || target.length == 0;
-                if (protectedConfig(path, target)) return L10n.tr("gtnhclienttweaks.migration.personal.previewNewer");
+                if (invalidConfig(path, target)) {
+                    coverage.fileError(item.category, path, Status.PARSE);
+                    files.remove();
+                    continue;
+                }
+                if (protectedConfig(path, target)) {
+                    coverage.fileError(item.category, path, Status.SKIPPED);
+                    files.remove();
+                    continue;
+                }
                 Map<String,String> current = absent ? Collections.emptyMap() : read(path, target, chosen);
                 // Run the same native-file transformation as import, entirely in memory.
                 byte[] merged = apply(path, target, chosen, new LinkedHashMap<>(from), new ArrayList<>());
@@ -116,8 +168,10 @@ public final class PersonalSettings {
                 changed += preview.changes.size();
                 same += preview.same;
                 skipped += preview.skipped;
-            } catch (IOException e) {
-                return L10n.tr("gtnhclienttweaks.migration.personal.previewError", path);
+            } catch (IOException failure) {
+                // A failed file is an observation, not part of the selectable or executable payload.
+                coverage.fileError(item.category, path, Status.READ);
+                files.remove();
             }
         }
         if (exporting) return item.detailSummary;
@@ -171,7 +225,7 @@ public final class PersonalSettings {
     }
 
     static List<String> readResourcePacks(byte[] data) {
-        if (data == null || data.length == 0) return Collections.emptyList();
+        if (data == null || data.length == 0 || invalidConfig(OPTIONS, data)) return Collections.emptyList();
         String text = new String(data, StandardCharsets.UTF_8);
         for (String raw : text.split("\n", -1)) {
             String line = raw.endsWith("\r") ? raw.substring(0, raw.length() - 1) : raw;
@@ -228,6 +282,7 @@ public final class PersonalSettings {
     }
 
     private static Map<String,String> sourceValues(String path, byte[] data, Set<Category> chosen, String version) {
+        if (data == null || data.length == 0 || invalidConfig(path, data)) return new LinkedHashMap<>();
         Map<String,String> values = read(path, data, chosen);
         ModPreferences.removeDefaults(path, version, values);
         return values;
@@ -310,6 +365,15 @@ public final class PersonalSettings {
         return String.join("\n", lines);
     }
 
+    /** A file shared by categories only receives choices that actually include that file. */
+    private static Set<Category> pathCategories(String path, Set<Category> chosen, List<MigrationItem> items) {
+        if (items.isEmpty()) return chosen;
+        Set<Category> result = EnumSet.noneOf(Category.class);
+        for (MigrationItem item : items)
+            if (chosen.contains(item.category) && item.includesFile(path)) result.add(item.category);
+        return result;
+    }
+
     private static Map<String,String> selectedValues(String path, byte[] source, Set<Category> chosen,
                                                       String version, List<MigrationItem> items) {
         Map<String,String> values = sourceValues(path, source, chosen, version);
@@ -335,7 +399,8 @@ public final class PersonalSettings {
 
     public static byte[] filter(String path, byte[] source, Set<Category> chosen, String version,
                                 List<MigrationItem> items) {
-        Map<String,String> values = selectedValues(path, source, chosen, version, items);
+        Set<Category> included = pathCategories(path, chosen, items);
+        Map<String,String> values = selectedValues(path, source, included, version, items);
         if (OPTIONS.equals(path) && values.containsKey(RESOURCE_PACKS)) {
             List<String> parsed = parseResourcePacks(values.get(RESOURCE_PACKS));
             if (parsed == null || parsed.isEmpty()) values.remove(RESOURCE_PACKS);
@@ -386,12 +451,17 @@ public final class PersonalSettings {
 
     public static byte[] merge(String path, byte[] source, byte[] target, Set<Category> chosen,
                         Set<String> availablePacks, List<String> warnings, String version, List<MigrationItem> items) {
-        Map<String,String> values = selectedValues(path, source, chosen, version, items);
+        Set<Category> included = pathCategories(path, chosen, items);
+        if (invalidConfig(path, source) || invalidConfig(path, target)) {
+            warnings.add(L10n.tr("gtnhclienttweaks.migration.personal.warnInvalidFile", label(path)));
+            return target;
+        }
+        Map<String,String> values = selectedValues(path, source, included, version, items);
         if (protectedConfig(path, target)) {
             warnings.add(L10n.tr("gtnhclienttweaks.migration.personal.warnNewer"));
             return target;
         }
-        if (OPTIONS.equals(path) && chosen.contains(Category.PACK_ORDER)) {
+        if (OPTIONS.equals(path) && included.contains(Category.PACK_ORDER)) {
             values.remove(RESOURCE_PACKS);
             List<String> srcPacks = readResourcePacks(source);
             if (!srcPacks.isEmpty()) {
@@ -411,7 +481,7 @@ public final class PersonalSettings {
                 }
             }
         }
-        return apply(path, target, chosen, values, warnings);
+        return apply(path, target, included, values, warnings);
     }
 
     private static byte[] apply(String path, byte[] target, Set<Category> chosen,

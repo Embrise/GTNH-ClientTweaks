@@ -25,7 +25,8 @@ public final class ScanCoverage {
     public boolean selectable(MigrationItem item) {
         if (item.empty) return false;
         if (item.category == Category.CUSTOM_CFG) return !item.ruleChanges().isEmpty();
-        return !item.category.personal() || status(item.category) == Status.AVAILABLE;
+        // Category diagnostics do not invalidate successfully previewed sibling files.
+        return !item.category.personal() || item.filePreviews.values().stream().anyMatch(p -> !p.changes.isEmpty());
     }
 
     public void record(Category category, Status status) {

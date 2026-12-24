@@ -61,10 +61,10 @@ final class SelectionGroup {
         DetailCard card = new DetailCard(label, row.rightMetaColor);
         card.selection = selectionLabel(selected > 0, partial);
         if (!status.isEmpty()) card.addText(status, row.descColor);
-        card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.selection"), itemsSelected(selected, items.size()),
-            row.rightMetaColor);
         long totalBytes = selectedBytes(items, false);
-        if (totalBytes > 0) card.addText(L10n.tr("gtnhclienttweaks.migration.detail.groupTotalSize", size(totalBytes)), TEXT_MUTED);
+        String totals = itemsSelected(selected, items.size());
+        if (totalBytes > 0) totals += " | " + L10n.tr("gtnhclienttweaks.migration.detail.groupTotalSize", size(totalBytes));
+        card.addText(totals, TEXT_SUB);
         addContents(card, desc, categorySummary, unavailable);
         String hint = mark == null ? "riskBranchHint" : manual > 0 ? "mixedBranchHint" : "branchHint";
         card.divide().addText(L10n.tr("gtnhclienttweaks.migration.detail." + hint), TEXT_MUTED);

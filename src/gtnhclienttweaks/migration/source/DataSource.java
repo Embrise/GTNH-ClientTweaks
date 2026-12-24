@@ -166,6 +166,10 @@ public interface DataSource extends Closeable {
 
         @Override public List<String> listFilesRecursive(String relDir, Consumer<String> unreadable) {
             Path dir = resolveSafe(relDir);
+            if (Files.isSymbolicLink(dir)) {
+                unreadable.accept(relDir);
+                return Collections.emptyList();
+            }
             if (Files.notExists(dir) || Files.isRegularFile(dir)) return Collections.emptyList();
             final List<String> out = new ArrayList<>();
             try {
@@ -174,7 +178,10 @@ public interface DataSource extends Closeable {
                     public java.nio.file.FileVisitResult preVisitDirectory(
                             Path d, java.nio.file.attribute.BasicFileAttributes attrs) {
                         MigrationProgress.checkCancelled();
-                        if (attrs.isSymbolicLink()) return java.nio.file.FileVisitResult.SKIP_SUBTREE;
+                        if (attrs.isSymbolicLink()) {
+                            unreadable.accept(root.relativize(d).toString().replace('\\', '/'));
+                            return java.nio.file.FileVisitResult.SKIP_SUBTREE;
+                        }
                         return java.nio.file.FileVisitResult.CONTINUE;
                     }
 
@@ -186,6 +193,9 @@ public interface DataSource extends Closeable {
                             String rel = root.relativize(p).toString().replace('\\', '/');
                             out.add(rel);
                             statCache.put(rel, new long[]{attrs.size(), attrs.lastModifiedTime().toMillis()});
+                        } else {
+                            // Do not silently present a partially traversed unpacked pack.
+                            unreadable.accept(root.relativize(p).toString().replace('\\', '/'));
                         }
                         return java.nio.file.FileVisitResult.CONTINUE;
                     }
@@ -193,6 +203,12 @@ public interface DataSource extends Closeable {
                     @Override
                     public java.nio.file.FileVisitResult visitFileFailed(Path file, IOException exc) {
                         unreadable.accept(root.relativize(file).toString().replace('\\', '/'));
+                        return java.nio.file.FileVisitResult.CONTINUE;
+                    }
+
+                    @Override
+                    public java.nio.file.FileVisitResult postVisitDirectory(Path d, IOException exc) {
+                        if (exc != null) unreadable.accept(root.relativize(d).toString().replace('\\', '/'));
                         return java.nio.file.FileVisitResult.CONTINUE;
                     }
                 });

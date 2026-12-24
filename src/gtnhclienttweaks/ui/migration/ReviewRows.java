@@ -32,7 +32,7 @@ final class ReviewRows {
         }
         for (MigrationItem item : selection) if (item.category.preference()) {
             if (item.risk() != null) confirmed(item);
-            else if (SettingRows.available(item)) {
+            else if (hasSettingChanges(item)) {
                 comparisons.add(item);
             } else pathRows(name(item), exporting ? item.detailSummary : policy(item, selection));
         }
@@ -63,9 +63,9 @@ final class ReviewRows {
         }
         for (MigrationItem item : selectedCustomCfg) {
             if (item.risk() != null) confirmed(item);
-            else if (SettingRows.available(item)) {
+            else if (hasSettingChanges(item)) {
                 comparisons.add(item);
-            } else pathRows(name(item), SettingRows.summary(item));
+            } else pathRows(name(item), settingSummary(item));
         }
         for (MigrationItem item : selection) if (item.category == Category.PACK_ORDER) {
             if (item.risk() != null) confirmed(item);

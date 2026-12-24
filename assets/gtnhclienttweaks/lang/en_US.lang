@@ -439,6 +439,7 @@ gtnhclienttweaks.migration.personal.label.waypoint=Waypoints Display
 gtnhclienttweaks.migration.personal.label.fullmap=Fullmap
 gtnhclienttweaks.migration.personal.label.tweaks=Client Tweaks Config
 gtnhclienttweaks.migration.personal.warnNewer=Current ClientTweaks config is newer or unreadable; skipped
+gtnhclienttweaks.migration.personal.warnInvalidFile=%s is invalid; skipped without changing the file
 gtnhclienttweaks.migration.personal.warnNoFile=%s has no config file yet; skipped %d entries (launch and save once first)
 gtnhclienttweaks.migration.personal.warnSkippedKeys=%s skipped %d keys absent in target config
 
@@ -503,6 +504,7 @@ gtnhclienttweaks.migration.ds.invalidPack=Invalid pack or missing manifest. Expo
 gtnhclienttweaks.migration.ds.version=Unsupported pack format. Check your mod version.
 gtnhclienttweaks.migration.ds.checking=Verifying migration pack...
 gtnhclienttweaks.migration.backup.invalid=Incomplete, damaged or unsupported backup
+gtnhclienttweaks.migration.backup.addLink=The filesystem could not add the file safely. The destination was not overwritten.
 gtnhclienttweaks.migration.backup.changed=A target file changed. Review and retry.
 gtnhclienttweaks.migration.restore.legacy=Legacy backups replace later edits after saving current files
 gtnhclienttweaks.migration.backup.pending=Interrupted operation (%s)

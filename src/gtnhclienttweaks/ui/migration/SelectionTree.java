@@ -158,12 +158,15 @@ final class SelectionTree {
             inactive(rows, L10n.tr(prefix), state);
         } else {
             branch(rows, key, L10n.tr(prefix), L10n.tr(prefix + "Desc"), group, children -> {
+                Map<String, ScanCoverage.Status> errors = new LinkedHashMap<>();
                 for (Category cat : categories) {
                     List<MigrationItem> data = category(cat);
                     if (data.isEmpty()) inactive(children, cat.tag(), coverage.status(cat));
                     else leaves(children, data);
-                    coverage.fileErrors(cat).forEach((path, status) -> inactive(children, path, status));
+                    errors.putAll(coverage.fileErrors(cat));
                 }
+                // GAME and KEYS share options.txt; a failed file is one notice, not two competing identities.
+                errors.forEach((path, status) -> inactive(children, path, status));
             }, categories);
         }
         if (group.isEmpty()) {
@@ -209,9 +212,9 @@ final class SelectionTree {
                     String folderDesc = order != null
                         ? L10n.tr("gtnhclienttweaks.migration.group.packsDesc", order.activePacks.size())
                         : L10n.tr("gtnhclienttweaks.migration.group.extrasFolder");
-                    branch(children, "extra:" + cat.name(), cat.tag(), folderDesc, list, entries -> leaves(entries, list));
+                    branch(children, "extra:" + cat.name(), cat.tag(), folderDesc, list, entries -> leaves(entries, list), cat);
                 }
-            });
+            }, Arrays.stream(Category.values()).filter(Category::extra).toArray(Category[]::new));
     }
 
     private void branch(List<Row> rows, String key, String label, String desc, List<MigrationItem> list,
@@ -243,9 +246,6 @@ final class SelectionTree {
         Map<Category, String> unavailable = new LinkedHashMap<>();
         for (Category cat : observed)
             if (category(cat).isEmpty()) unavailable.put(cat, reason(coverage.status(cat)));
-        if ("extras".equals(key))
-            for (Category cat : Category.values())
-                if (cat.extra() && category(cat).isEmpty()) unavailable.put(cat, reason(coverage.status(cat)));
         Row row = group.row(label, desc, toggle, errors.size(), categorySummary, unavailable);
         row.inspectKey = "branch:" + key;
         row.children = entries -> {
@@ -276,7 +276,7 @@ final class SelectionTree {
         for (MigrationItem it : list) {
             boolean risk = it.risk() != null;
             String label = name(it);
-            boolean editable = SettingRows.available(it);
+            boolean editable = hasSettingChanges(it);
             Runnable choose = () -> toggle(it);
             if (editable && it.category.personal()) {
                 rows.add(new PreferenceRows(it, exporting, refresh).root(label, choose));
@@ -298,13 +298,15 @@ final class SelectionTree {
             }
             int color = it.selected() ? UiChrome.ACCENT_GREEN : risk ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY;
             boolean partial = it.partial();
-            if (editable) desc = SettingRows.summary(it);
+            if (editable) desc = settingSummary(it);
             if (risk) desc = L10n.tr(it.selected() ? "gtnhclienttweaks.migration.detail.confirmed"
                 : "gtnhclienttweaks.migration.detail.pending") + " | " + it.risk();
             Row row = new Row(label, desc, color, choose);
             row.mark(it.selected(), partial);
             rows.add(row);
             row.inspectKey = "leaf:" + it.category.name() + ":" + it.sourceKey + ":" + it.sourceRelDir;
+            // The server list may contain two labels at exactly the same address.
+            if (it.category == Category.SERVERS_DAT) row.inspectKey += ":" + it.serverIndex();
             DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(label, selectionColor(it.selected(), partial));
             card.selection = selectionLabel(it.selected(), partial);
             if (risk) {

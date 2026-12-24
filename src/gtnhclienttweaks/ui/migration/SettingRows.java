@@ -1,6 +1,5 @@
 package gtnhclienttweaks.ui.migration;
 
-import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.ui.UiChrome;
@@ -26,16 +25,6 @@ final class SettingRows {
         this.exporting = exporting;
     }
 
-    static boolean available(MigrationItem item) {
-        return item.risk() == null && (item.category.personal() || item.category == Category.CUSTOM_CFG)
-            && item.settingCount() > 0;
-    }
-
-    static String summary(MigrationItem item) {
-        return L10n.tr(item.category == Category.CUSTOM_CFG ? "gtnhclienttweaks.migration.rules.chosen"
-            : "gtnhclienttweaks.migration.diff.chosen", item.selectedSettingCount(), item.settingCount());
-    }
-
     private Runnable disclosure(String id, boolean open) {
         int index = rows.size();
         return () -> {
@@ -47,7 +36,7 @@ final class SettingRows {
 
     void add(MigrationItem item) {
         String title = name(item);
-        String summary = summary(item);
+        String summary = settingSummary(item);
         String id = "settings:" + item.category + ":" + item.sourceRelDir;
         // Imports show the actual changes immediately. Exports can contain hundreds of bindings.
         boolean initiallyOpen = !exporting || item.category == Category.CUSTOM_CFG;
@@ -68,7 +57,7 @@ final class SettingRows {
             boolean group = item.files.size() > 1;
             // A single changed file should expose its changes on the first click.
             boolean show = open && (!group || ((initiallyOpen || changedFiles == 1) != toggled.contains(fileId)));
-            String counts = L10n.tr("gtnhclienttweaks.migration.diff.chosen", selected, total);
+            String counts = settingSummary(item, selected, total);
             overview.addFile(path, selected + "/" + total, UiChrome.ACCENT_BLUE,
                 selectionColor(selected > 0, selected > 0 && selected < total));
             DetailRenderer.DetailCard fileCard = open && group ? comparisonCard(path, counts, mode, selected, total) : null;
@@ -87,14 +76,14 @@ final class SettingRows {
                 if (label.isEmpty()) label = key;
                 MigrationItem.SettingChange displayed = PreferenceNames.displayChange(path, key, values);
                 String note = preview.notes.get(key);
-                addChange(overview, label, key, displayed, note);
-                if (fileCard != null) addChange(fileCard, label, key, displayed, note);
+                addSettingChange(overview, label, key, displayed, note);
+                if (fileCard != null) addSettingChange(fileCard, label, key, displayed, note);
                 if (!show) return;
                 Row change = new Row(label, mode.summary(displayed), UiChrome.TEXT_PRIMARY, null);
                 change.depth = group ? 2 : 1;
                 DetailRenderer.DetailCard card = new DetailRenderer.DetailCard("", change.color);
                 card.comparison = mode;
-                addChange(card, label, key, displayed, note);
+                addSettingChange(card, label, key, displayed, note);
                 card.addPath("", path, 0x9caebc);
                 change.detailCard = card;
                 rows.add(change);
@@ -112,9 +101,4 @@ final class SettingRows {
         return card;
     }
 
-    private static void addChange(DetailRenderer.DetailCard card, String label, String key,
-            MigrationItem.SettingChange displayed, String note) {
-        card.addChange(label, label.equals(key) ? "" : key, displayed);
-        card.addText(note, UiChrome.ACCENT_GOLD);
-    }
 }

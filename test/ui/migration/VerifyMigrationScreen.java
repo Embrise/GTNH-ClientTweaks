@@ -2142,10 +2142,11 @@ public final class VerifyMigrationScreen {
                     && rect[1] >= list.listY && rect[3] <= list.detailBottom;
                 boolean right = rect[0] >= list.detailLeft && rect[2] <= list.detailRight
                     && rect[1] >= list.detailTop && rect[3] <= list.detailBottom;
-                if (left && rect[4] == UiChrome.FOCUS_BG && rect[0] == list.rowLeft(list.inspectedRow)
+                if (left && rect[4] == UiChrome.TREE_FOCUS_BG && rect[0] == list.left
                         && rect[2] == list.right) focus = true;
                 if (left && (rect[4] == UiChrome.FOCUS_EDGE || rect[4] == UiChrome.LIST_EDGE)) outline = true;
-                if (left && rect[4] == UiChrome.TREE_LINE && rect[2] == list.rowLeft(list.inspectedRow)) branch = true;
+                if (left && rect[4] == UiChrome.TREE_GUIDE && rect[2] == list.rowLeft(list.inspectedRow)
+                        + ItemList.TREE_NODE_INSET + 1 && rect[3] - rect[1] == 1) branch = true;
                 if (right && rect[2] - rect[0] == 11 && rect[3] - rect[1] == 1) editorSurface = true;
             }
             if (!editorSurface || list.useSidePanel && !(focus && !outline && branch))
@@ -2181,14 +2182,18 @@ public final class VerifyMigrationScreen {
             GuiScreen.rectangles = new java.util.ArrayList<>();
             screen.func_73863_a(start, rowY, 0);
             int groupLeft = list.rowLeft(group), nodeX = groupLeft + ItemList.TREE_NODE_INSET;
-            boolean fullRowFocus = GuiScreen.rectangles.stream().anyMatch(r -> r[0] == groupLeft
-                && r[2] == list.right && r[4] == UiChrome.FOCUS_BG);
-            boolean node = GuiScreen.rectangles.stream().anyMatch(r -> r[0] == nodeX
-                && r[2] == nodeX + 2 && r[3] - r[1] == 8 && r[4] == UiChrome.TREE_LINE);
+            boolean fullRowFocus = GuiScreen.rectangles.stream().anyMatch(r -> r[0] == list.left
+                && r[2] == list.right && r[4] == UiChrome.TREE_FOCUS_BG);
+            boolean node = GuiScreen.rectangles.stream().anyMatch(r -> r[0] == nodeX - 1
+                && r[2] == nodeX + 2 && r[3] - r[1] == 3 && r[4] == UiChrome.TREE_GUIDE);
+            long surfaces = GuiScreen.rectangles.stream().filter(r -> r[0] == list.left && r[2] == list.right
+                && r[1] == list.listY && r[4] == UiChrome.TREE_PANEL_BG).count();
+            boolean individualCards = GuiScreen.rectangles.stream().anyMatch(r -> r[0] >= list.left
+                && r[2] <= list.right && r[1] >= list.listY && r[2] - r[0] > 50 && r[4] == UiChrome.CARD_BG);
             boolean hoveredBlock = GuiScreen.rectangles.stream().anyMatch(r -> r[0] >= check
                 && r[2] <= list.right && r[2] - r[0] > 10 && r[4] == UiChrome.CARD_HOVER);
-            if (!node || hoveredBlock || list.useSidePanel && !fullRowFocus)
-                throw new AssertionError("The continuous row needs a leading node but no action hover rectangle");
+            if (!node || surfaces != 1 || individualCards || hoveredBlock || list.useSidePanel && !fullRowFocus)
+                throw new AssertionError("Use one tree surface and small root anchors, without row cards or action hover blocks");
             GuiScreen.rectangles.clear();
             screen.func_73863_a(check, rowY, 0);
             if (GuiScreen.rectangles.stream().anyMatch(r -> r[0] >= check && r[2] <= list.right
@@ -2280,8 +2285,8 @@ public final class VerifyMigrationScreen {
             int metaX = font.positions.get(count)[0];
             if (metaX != x + font.func_78256_a(name) || metaX + font.func_78256_a(count) > SelectionView.textRight(list, row))
                 throw new AssertionError("Counts belong beside the title, clear of the disclosure arrow");
-            if (row == root && (font.colors.get(name) != UiChrome.ACCENT_GREEN || font.colors.get(count) != UiChrome.ACCENT_GOLD))
-                throw new AssertionError("Distinguish checked ordinary items from pending confirmations");
+            if (row == root && (font.colors.get(name) != UiChrome.TEXT_PRIMARY || font.colors.get(count) != UiChrome.TREE_PARTIAL))
+                throw new AssertionError("Titles stay neutral and pending confirmations retain their warning color");
         }
         pick(screen, title, 0, false);
         if (list.rows.get(index).mark != ItemList.Mark.NONE || !"0/25".equals(list.rows.get(index).rightMeta))
@@ -2289,6 +2294,63 @@ public final class VerifyMigrationScreen {
         pick(screen, title, 0, false);
         if (list.rows.get(index).mark != ItemList.Mark.ALL || items.stream().anyMatch(i -> i.selected() != (i.risk() == null)))
             throw new AssertionError("Reselecting ordinary items must leave risks pending");
+    }
+
+    private static void checkServerRowIdentity(int width) throws Exception {
+        MigrationItem first = MigrationItem.server(0, "shared.example.org", "First fixture");
+        MigrationItem second = MigrationItem.server(1, "shared.example.org", "Second fixture");
+        first.choose(true);
+        second.choose(true);
+        MigrationScreen screen = selectionScreen(width, java.util.Arrays.asList(first, second));
+        String online = L10n.tr("gtnhclienttweaks.migration.group.multiplayer");
+        pick(screen, online, 0, true);
+        pick(screen, Category.SERVERS_DAT.tag(), 1, true);
+        ItemList list = screen.list;
+        List<ItemList.Row> leaves = new java.util.ArrayList<>();
+        for (ItemList.Row row : list.rows) if (row.inspectKey.startsWith("leaf:SERVERS_DAT:")) leaves.add(row);
+        if (leaves.size() != 2 || leaves.get(0).inspectKey.equals(leaves.get(1).inspectKey))
+            throw new AssertionError("Separate server records at the same address need separate inspection identities");
+        inspect(screen, second.serverLabel, 2);
+        String key = list.inspectedKey;
+        if (!second.serverLabel.equals(list.inspectedRow.detailCard.heading))
+            throw new AssertionError("Inspect the exact duplicate-address server");
+        if (list.fullDetail) press(screen, 0);
+        pick(screen, first.serverLabel, 2, false);
+        if (first.selected() || !second.selected() || !key.equals(list.inspectedKey))
+            throw new AssertionError("Selecting a sibling must not change duplicate-address inspection identity");
+        if (!list.useSidePanel) inspect(screen, second.serverLabel, 2);
+        if (!second.serverLabel.equals(list.inspectedRow.detailCard.heading))
+            throw new AssertionError("Refreshing must retain the second server's own details");
+    }
+
+    private static void checkExtraScanNotice() {
+        gtnhclienttweaks.migration.model.ScanCoverage coverage = new gtnhclienttweaks.migration.model.ScanCoverage();
+        gtnhclienttweaks.migration.model.ScanCoverage.Status read =
+            gtnhclienttweaks.migration.model.ScanCoverage.Status.READ;
+        String path = "resourcepacks/incomplete/assets";
+        coverage.fileError(Category.PACKS, path, read);
+        MigrationItem complete = MigrationItem.simple(Category.PACKS, "resourcepacks/complete.zip", "Pack");
+        List<ItemList.Row> roots = new java.util.ArrayList<>();
+        SelectionTree tree = new SelectionTree();
+        for (boolean mixed : new boolean[]{false, true}) {
+            roots.clear();
+            tree.render(mixed ? java.util.Collections.singletonList(complete) : java.util.Collections.emptyList(),
+                roots, false, coverage, () -> {}, item -> {});
+            ItemList.Row extra = roots.stream().filter(r -> r.name.equals(L10n.tr("gtnhclienttweaks.migration.group.extras")))
+                .findFirst().orElseThrow(() -> new AssertionError("Missing resources scan status"));
+            if (extra.descColor != UiChrome.ACCENT_GOLD || (extra.children != null) != mixed
+                    || extra.detailCard.entries.stream().noneMatch(e -> path.equals(e.value)))
+                throw new AssertionError("Incomplete resource scans must expose the failed path at the parent");
+            if (!mixed) continue;
+            List<ItemList.Row> groups = new java.util.ArrayList<>(), children = new java.util.ArrayList<>();
+            extra.children.accept(groups);
+            ItemList.Row packs = groups.stream().filter(r -> "branch:extra:PACKS".equals(r.inspectKey))
+                .findFirst().orElseThrow(() -> new AssertionError("Missing resource pack branch"));
+            packs.children.accept(children);
+            if (children.stream().filter(r -> path.equals(r.name) && r.mark == null).count() != 1
+                    || packs.detailCard.entries.stream().noneMatch(e -> path.equals(e.value)))
+                throw new AssertionError("Expose the read failure beside intact packs, not as a selectable item");
+        }
     }
 
     private static void checkSingleFile(int width) throws Exception {
@@ -2559,7 +2621,7 @@ public final class VerifyMigrationScreen {
             throw new AssertionError("Collapse all must clear remembered nested disclosures");
         pick(screen, L10n.tr("gtnhclienttweaks.migration.group.modPrefs"), 0, true);
         changed.changes.clear();
-        if (SettingRows.available(map)) throw new AssertionError("No editor for unchanged settings");
+        if (DetailContent.hasSettingChanges(map)) throw new AssertionError("No editor for unchanged settings");
 
         MigrationItem rules = MigrationItem.customCfg("config/test.cfg", "test.cfg", "2");
         rules.files.add(rules.sourceRelDir);
@@ -2575,7 +2637,7 @@ public final class VerifyMigrationScreen {
         ItemList.Row partial = rows.stream().filter(r -> r.name.contains("test.cfg")).findFirst().get();
         if (partial.mark != ItemList.Mark.SOME || !DetailContent.selectionLabel(true, true).equals(partial.detailCard.selection)
                 || partial.detailCard.headingColor != UiChrome.ACCENT_GOLD
-                || partial.detailCard.entries.stream().noneMatch(e -> SettingRows.summary(rules).equals(e.value))
+                || partial.detailCard.entries.stream().noneMatch(e -> DetailContent.settingSummary(rules).equals(e.value))
                 || partial.detailCard.entries.stream().noneMatch(e -> "showGrid".equals(e.rawKey) && !e.checked)
                 || partial.detailCard.entries.stream().noneMatch(e -> "zoomLevel".equals(e.rawKey) && e.checked))
             throw new AssertionError("Partial rules must remain editable");
@@ -2678,7 +2740,7 @@ public final class VerifyMigrationScreen {
         ItemList.Row rulesGroup = rows.stream().filter(r -> "branch:customCfg".equals(r.inspectKey)).findFirst().get();
         if (rulesGroup.mark != ItemList.Mark.SOME
                 || rulesGroup.detailCard.entries.stream().noneMatch(e -> e.value.equals("rules.cfg")
-                    && SettingRows.summary(rule).equals(e.fileCounts) && e.trailingColor == UiChrome.ACCENT_GOLD)
+                    && DetailContent.settingSummary(rule).equals(e.fileCounts) && e.trailingColor == UiChrome.ACCENT_GOLD)
                 || rulesGroup.detailCard.entries.stream().filter(e -> e.value.equals("config/unreadable.cfg")).count() != 1
                 || rulesGroup.descColor != UiChrome.ACCENT_GOLD)
             throw new AssertionError("Partial rule count and incomplete scan must both be visible in the parent");
@@ -2717,8 +2779,10 @@ public final class VerifyMigrationScreen {
         try {
             for (String lang : new String[]{"en_US", "zh_CN"}) {
                 I18n.setLanguage(lang);
+                checkExtraScanNotice();
                 for (int width : new int[]{320, 732, 1280}) {
                     checkRightActions(width);
+                    checkServerRowIdentity(width);
                     checkConfirmationContents(width);
                     checkMixedSelection(width);
                     checkSingleFile(width);

@@ -50,6 +50,9 @@ public class VerifyMigration {
         testExtraMods();
         for (int i = 0; i < args.length; i += 2) testFreshPack(args[i], java.nio.file.Paths.get(args[i + 1]));
         testScanDiagnostics();
+        VerifyPersonalPreview.run();
+        testIncompletePacks();
+        testExtraFileOwnership();
         testVanillaOptions();
         testSelectedSettings();
         testPreviewConsistency();
@@ -154,6 +157,158 @@ public class VerifyMigration {
             check(valid.coverage.fileErrors(MigrationItem.Category.TC_NODES).isEmpty()
                 && valid.coverage.fileErrors(MigrationItem.Category.SERVERS_DAT).isEmpty(),
                 "Empty node list and valid servers are not errors");
+        } finally { deleteTree(root); }
+    }
+
+    /** Inject deterministic traversal failures and a competing writer without touching real player instances. */
+    private static DataSource extraSource(Path source, Map<String,String> walkErrors, String racingPath,
+            Path competingFile) {
+        DataSource.DirDataSource delegate = new DataSource.DirDataSource(source, "Test", "Test");
+        return new DataSource() {
+            public String displayName() { return delegate.displayName(); }
+            public String subtitle() { return delegate.subtitle(); }
+            public boolean exists(String path) { return delegate.exists(path); }
+            public List<String> listChildren(String dir) { return delegate.listChildren(dir); }
+            public List<String> listChildren(String dir, java.util.function.Consumer<String> errors) {
+                return delegate.listChildren(dir, errors);
+            }
+            public List<String> listFilesRecursive(String dir) { return listFilesRecursive(dir, path -> {}); }
+            public List<String> listFilesRecursive(String dir, java.util.function.Consumer<String> errors) {
+                List<String> files = delegate.listFilesRecursive(dir, errors);
+                if (walkErrors.containsKey(dir)) errors.accept(walkErrors.get(dir));
+                return files;
+            }
+            public byte[] readFile(String path) throws IOException { return delegate.readFile(path); }
+            public java.io.InputStream stream(String path) throws IOException {
+                java.io.InputStream in = delegate.stream(path);
+                if (!path.equals(racingPath)) return in;
+                return new java.io.InputStream() {
+                    private boolean started;
+                    private void race() throws IOException {
+                        if (started) return;
+                        started = true;
+                        Files.createDirectories(competingFile.getParent());
+                        Files.write(competingFile, "foreign".getBytes(StandardCharsets.UTF_8),
+                            java.nio.file.StandardOpenOption.CREATE_NEW);
+                    }
+                    @Override public int read() throws IOException { race(); return in.read(); }
+                    @Override public int read(byte[] b, int off, int len) throws IOException {
+                        race(); return in.read(b, off, len);
+                    }
+                    @Override public void close() throws IOException { in.close(); }
+                };
+            }
+            public long size(String path) { return delegate.size(path); }
+            public long lastModified(String path) { return delegate.lastModified(path); }
+            public void close() throws IOException { delegate.close(); }
+        };
+    }
+
+    private static void testIncompletePacks() throws Exception {
+        Path root = Files.createTempDirectory("incomplete-packs");
+        try {
+            Path source = root.resolve("source"), target = Files.createDirectory(root.resolve("target"));
+            put(source, "resourcepacks/Good/pack.mcmeta", "{}");
+            put(source, "resourcepacks/Bad/pack.mcmeta", "{}");
+            put(source, "resourcepacks/Bad/assets/example/texture.png", "texture");
+            put(source, "shaderpacks/Uncertain/shaders/example.fsh", "shader");
+            put(source, "screenshots/good.png", "image");
+            Map<String,String> errors = new java.util.LinkedHashMap<>();
+            errors.put("resourcepacks", "resourcepacks/Bad/assets/unreadable");
+            errors.put("shaderpacks", "shaderpacks");
+            errors.put("screenshots", "screenshots/unreadable.png");
+            gtnhclienttweaks.migration.model.ScanCoverage coverage = new gtnhclienttweaks.migration.model.ScanCoverage();
+            try (DataSource src = extraSource(source, errors, null, null)) {
+                List<MigrationItem> items = MigrationEngine.scanSource(src, target, "", null, coverage);
+                check(items.stream().anyMatch(i -> i.sourceKey.equals("resourcepacks/Good"))
+                    && items.stream().noneMatch(i -> i.sourceKey.startsWith("resourcepacks/Bad")
+                        || i.category == MigrationItem.Category.SHADERS)
+                    && items.stream().anyMatch(i -> i.sourceKey.equals("screenshots/good.png")),
+                    "Keep complete sibling packs and independently read files, never offer a partial pack");
+                check(coverage.fileErrors(MigrationItem.Category.PACKS).containsKey(errors.get("resourcepacks"))
+                    && coverage.fileErrors(MigrationItem.Category.SHADERS).containsKey(errors.get("shaderpacks"))
+                    && coverage.fileErrors(MigrationItem.Category.SHOTS).containsKey(errors.get("screenshots")),
+                    "Report actual extra traversal failures rather than treating them as absent");
+            }
+        } finally { deleteTree(root); }
+    }
+
+    private static void testExtraFileOwnership() throws Exception {
+        Path root = Files.createTempDirectory("extra-ownership");
+        try {
+            Path source = root.resolve("source"), target = Files.createDirectory(root.resolve("target"));
+            String racing = "screenshots/race.png", later = "screenshots/later.png", owned = "screenshots/owned.png",
+                missingAnchor = "screenshots/no-anchor.png";
+            put(source, racing, "source");
+            try (DataSource src = extraSource(source, Collections.emptyMap(), racing, target.resolve(racing))) {
+                List<MigrationItem> items = MigrationEngine.scanSource(src, target, "");
+                items.forEach(i -> i.choose(true));
+                try {
+                    MigrationEngine.executeImport(src, items, target, "", null);
+                    throw new AssertionError("A competing writer during staging cannot be treated as an original");
+                } catch (IOException expected) { }
+            }
+            check(get(target, racing).equals("foreign") && BackupTransaction.list(target).isEmpty(),
+                "A failed extra addition must leave the competing file untouched");
+
+            // Exercise the exact atomic publication primitive with a destination that appeared
+            // after the caller's absence check, without relying on thread timing or filesystem speed.
+            put(source, "screenshots/link.png", "payload");
+            Path occupied = target.resolve(racing);
+            java.lang.reflect.Method linkNew = BackupTransaction.class.getDeclaredMethod("linkNew", Path.class, Path.class);
+            linkNew.setAccessible(true);
+            try {
+                linkNew.invoke(null, occupied, source.resolve("screenshots/link.png"));
+                throw new AssertionError("Atomic addition must not replace an unexpectedly occupied name");
+            } catch (java.lang.reflect.InvocationTargetException expected) {
+                check(expected.getCause() instanceof IOException, "Unexpected publication failure");
+            }
+            check(get(target, racing).equals("foreign"), "No-replace primitive must preserve an existing name");
+
+            // The backup is published before file application. A pending world tree keeps this
+            // failed transaction inspectable, so manually recovering it exercises an unapplied owned add.
+            Path failedTarget = Files.createDirectory(root.resolve("failed-target"));
+            makeWorld(source, "RecoveryTest", "");
+            try (DataSource src = DataSource.open(source)) {
+                List<MigrationItem> items = MigrationEngine.scanSource(src, failedTarget, "");
+                items.forEach(i -> i.choose(i.sourceKey.equals(racing) || i.category == MigrationItem.Category.WORLD));
+                String applying = L10n.tr("gtnhclienttweaks.migration.backup.applying", 1, 1);
+                try {
+                    MigrationEngine.executeImport(src, items, failedTarget, "", message -> {
+                        if (!applying.equals(message) || Files.exists(failedTarget.resolve(racing))) return;
+                        try { put(failedTarget, racing, "source"); }
+                        catch (IOException failure) { throw new AssertionError(failure); }
+                    });
+                    throw new AssertionError("A file that appears after staging cannot be overwritten");
+                } catch (IOException expected) { }
+            }
+            List<Path> interrupted = BackupTransaction.list(failedTarget);
+            check(interrupted.size() == 1 && BackupTransaction.interrupted(interrupted.get(0))
+                && get(failedTarget, racing).equals("source"), "Published but unapplied addition remains recoverable");
+            BackupTransaction.restore(failedTarget, interrupted.get(0));
+            check(get(failedTarget, racing).equals("source"), "Recovery cannot delete a competing same-content file");
+
+            put(source, later, "identical");
+            put(source, owned, "source-owned");
+            put(source, missingAnchor, "no-anchor");
+            Path backup;
+            try (DataSource src = DataSource.open(source)) {
+                List<MigrationItem> items = MigrationEngine.scanSource(src, target, "");
+                items.forEach(i -> i.choose(i.sourceKey.equals(later) || i.sourceKey.equals(owned)
+                    || i.sourceKey.equals(missingAnchor)));
+                backup = MigrationEngine.executeImport(src, items, target, "", null).backupDir;
+            }
+            check(get(backup, "manifest.json").contains("ownedAdds")
+                && Files.isSameFile(target.resolve(later), backup.resolve("added").resolve(later)),
+                "Publish durable ownership evidence alongside the v1 manifest");
+            Files.delete(target.resolve(later));
+            put(target, later, "identical");
+            Files.delete(backup.resolve("added").resolve(missingAnchor));
+            Files.delete(backup.resolve("complete"));
+            BackupTransaction.restore(target, backup);
+            check(get(target, later).equals("identical") && get(target, missingAnchor).equals("no-anchor")
+                && !Files.exists(target.resolve(owned)) && get(target, racing).equals("foreign"),
+                "Interrupted recovery must preserve same-content replacements or unprovable ownership but remove our own additions");
         } finally { deleteTree(root); }
     }
 

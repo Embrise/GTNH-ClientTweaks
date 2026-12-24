@@ -46,7 +46,7 @@ final class PreferenceRows {
         DetailCard card = new DetailCard(title, parent.rightMetaColor);
         card.selection = selectionLabel(item.selected(), item.partial());
         card.comparison = comparison(item, exporting);
-        card.addText(SettingRows.summary(item), parent.rightMetaColor);
+        card.addText(settingSummary(item), parent.rightMetaColor);
         if (!exporting && (same > 0 || skipped > 0))
             card.addText(summary, skipped > 0 ? ACCENT_GOLD : TEXT_SUB);
         card.divide().addText(L10n.tr("gtnhclienttweaks.migration.detail.label.files")

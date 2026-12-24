@@ -393,10 +393,20 @@ final class DetailRenderer {
     }
 
     private static void preferenceHeader(FontRenderer fr, DetailCard card, int x, int y, int width) {
+        preferenceHeader(fr, card, x, y, width, false);
+    }
+
+    private static int summaryColor(int color, boolean selectionSurface) {
+        if (!selectionSurface) return color;
+        return color == ACCENT_GREEN ? TREE_CHECKED : color == ACCENT_GOLD ? TREE_PARTIAL : color;
+    }
+
+    private static void preferenceHeader(FontRenderer fr, DetailCard card, int x, int y, int width,
+                                         boolean selectionSurface) {
         int statusWidth = fr.func_78256_a(card.selection);
         int available = Math.max(20, width - statusWidth - 12);
         drawTrimmed(fr, shortenPath(fr, card.heading, available), x, y, available, TEXT_PRIMARY);
-        fr.func_78261_a(card.selection, x + width - statusWidth, y, card.headingColor);
+        fr.func_78261_a(card.selection, x + width - statusWidth, y, summaryColor(card.headingColor, selectionSurface));
         GuiScreen.func_73734_a(x, y + 12, x + width, y + 13, 0x40ffffff);
     }
 
@@ -407,13 +417,20 @@ final class DetailRenderer {
 
     static void drawDetailPanel(FontRenderer fr, DetailCard card, int x1, int y1, int x2, int y2,
             String panelTitle, String emptyHint, int mx, int my) {
+        drawDetailPanel(fr, card, x1, y1, x2, y2, panelTitle, emptyHint, mx, my, false);
+    }
+
+    static void drawDetailPanel(FontRenderer fr, DetailCard card, int x1, int y1, int x2, int y2,
+            String panelTitle, String emptyHint, int mx, int my, boolean selectionSurface) {
         if (x2 - x1 < 40 || y2 - y1 < 30) return;
         int border = (card != null && card.accentBorder != 0) ? card.accentBorder : LIST_EDGE;
-        drawFrame(x1, y1, x2, y2, border, LIST_BG);
+        if (selectionSurface && border == LIST_EDGE)
+            GuiScreen.func_73734_a(x1, y1, x2, y2, TREE_PANEL_BG);
+        else drawFrame(x1, y1, x2, y2, border, selectionSurface ? TREE_PANEL_BG : LIST_BG);
         int x = x1 + 8, top = y1 + 24, bottom = y2 - 7, width = x2 - x1 - 20;
         if (card != null && card.selection != null) {
-            preferenceHeader(fr, card, x, y1 + 8, width);
-            drawViewport(fr, card, x, top + 2, x2, bottom, mx, my);
+            preferenceHeader(fr, card, x, y1 + 8, width, selectionSurface);
+            drawViewport(fr, card, x, top + 2, x2, bottom, mx, my, selectionSurface);
             return;
         }
         drawTrimmed(fr, panelTitle, x, y1 + 8, width, 0x999999);
@@ -426,7 +443,7 @@ final class DetailRenderer {
             }
             return;
         }
-        drawViewport(fr, card, x, top, x2, bottom);
+        drawViewport(fr, card, x, top, x2, bottom, mx, my, selectionSurface);
         if (card.maxScroll > 0) {
             String hint = L10n.tr("gtnhclienttweaks.migration.diff.scroll");
             int start = x2 - 9 - fr.func_78256_a(hint);
@@ -441,6 +458,11 @@ final class DetailRenderer {
 
     private static void drawViewport(FontRenderer fr, DetailCard card, int x, int top, int right, int bottom,
                                      int mx, int my) {
+        drawViewport(fr, card, x, top, right, bottom, mx, my, false);
+    }
+
+    private static void drawViewport(FontRenderer fr, DetailCard card, int x, int top, int right, int bottom,
+                                     int mx, int my, boolean selectionSurface) {
         int width = right - x - 12, height = bottom - top;
         card.viewX = x;
         card.viewTop = top;
@@ -471,8 +493,10 @@ final class DetailRenderer {
                     card.hoveredKey = line.key;
                 if (line.column > 0) drawValues(fr, line, x, y, width);
                 if (line.fileCounts != null)
-                    fr.func_78261_a(line.fileCounts, x + width - fr.func_78256_a(line.fileCounts), y, line.trailingColor);
-                drawTrimmed(fr, line.text, x + line.inset, y, width - line.inset - (line.inset == 0 ? 0 : INSET), line.color);
+                    fr.func_78261_a(line.fileCounts, x + width - fr.func_78256_a(line.fileCounts), y,
+                        summaryColor(line.trailingColor, selectionSurface));
+                drawTrimmed(fr, line.text, x + line.inset, y, width - line.inset - (line.inset == 0 ? 0 : INSET),
+                    summaryColor(line.color, selectionSurface));
             }
         }
         for (ValueCell cell : card.choices) {
