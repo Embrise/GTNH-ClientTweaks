@@ -1,6 +1,11 @@
 package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.codec.MiniJson;
+import gtnhclienttweaks.migration.model.MigrationItem.SettingChange;
+import java.util.ArrayList;
+import java.util.List;
+import org.lwjgl.input.Keyboard;
 
 /** Resolve labels at preview time so resource packs can override the mod's own wording. */
 final class PreferenceNames {
@@ -25,6 +30,92 @@ final class PreferenceNames {
         if (label.isEmpty() || label.equals(nativeKey) || label.equals(key) || label.contains("%")
                 || (hasHan(fallback) && !hasHan(label))) return fallback;
         return label;
+    }
+
+    /** Format only the supported native keybinding sources; writes still use the original SettingChange. */
+    static SettingChange displayChange(String path, String key, SettingChange change) {
+        if ("config/bogosorter/keybinds.json".equals(path))
+            return new SettingChange(combo(change.before), combo(change.value));
+        if ("options.txt".equals(path) && key.startsWith("key_"))
+            return new SettingChange(binding(change.before), binding(change.value));
+        return change;
+    }
+
+    private static String combo(String value) {
+        if (value == null) return null;
+        try {
+            List<Object> codes = MiniJson.asArray(MiniJson.parseMetadata(value));
+            if (codes == null || codes.size() > 8) return value;
+            if (codes.isEmpty()) return keyText("none");
+            List<String> names = new ArrayList<>();
+            for (Object code : codes) {
+                if (!(code instanceof Number) || !code.toString().matches("-?\\d{1,3}")) return value;
+                names.add(keyName(((Number) code).intValue()));
+            }
+            return String.join(" + ", names);
+        } catch (IllegalArgumentException invalid) {
+            return value;
+        }
+    }
+
+    private static String binding(String value) {
+        if (value == null) return null;
+        String[] parts = value.split(":", -1);
+        try {
+            int code = Integer.parseInt(parts[0]);
+            if (code == 0) return keyText("none");
+            List<String> names = new ArrayList<>();
+            for (int i = 1; i < parts.length; i++) {
+                switch (parts[i]) {
+                    case "NONE": break;
+                    case "CONTROL": names.add("Ctrl"); break;
+                    case "ALT": names.add("Alt"); break;
+                    case "SHIFT": names.add("Shift"); break;
+                    default: names.add(parts[i]); break;
+                }
+            }
+            // Vanilla options also support character events stored as character + 256.
+            int character = code - 256;
+            names.add(code >= 256 && character <= Character.MAX_VALUE
+                && !Character.isISOControl(character) && !Character.isSurrogate((char) character)
+                ? String.valueOf((char) character) : keyName(code));
+            return String.join(" + ", names);
+        } catch (NumberFormatException invalid) {
+            return value;
+        }
+    }
+
+    private static String keyText(String key, Object... args) {
+        return L10n.tr("gtnhclienttweaks.migration.key." + key, args);
+    }
+
+    private static String keyName(int code) {
+        // Minecraft 1.7.10 and BogoSorter share LWJGL's codes, including mouse button -100 + index.
+        switch (code) {
+            case -100: return keyText("leftMouse");
+            case -99: return keyText("rightMouse");
+            case -98: return keyText("middleMouse");
+            case 29: return keyText("leftCtrl");
+            case 157: return keyText("rightCtrl");
+            case 56: return keyText("leftAlt");
+            case 184: return keyText("rightAlt");
+            case 42: return keyText("leftShift");
+            case 54: return keyText("rightShift");
+            case 57: return keyText("space");
+            default:
+                if (code >= -97 && code < 0) return keyText("mouseButton", code + 101);
+                if (code > 0 && code < 256) {
+                    try {
+                        String name = Keyboard.getKeyName(code);
+                        if (name != null && !name.trim().isEmpty() && !"NONE".equalsIgnoreCase(name)
+                            && !"UNKNOWN".equalsIgnoreCase(name) && !name.matches("(?i)Key \\d+"))
+                            return name;
+                    } catch (RuntimeException ignored) {
+                        // Some keyboard layouts cannot name an unrecognized code.
+                    }
+                }
+                return keyText("unknown", code);
+        }
     }
 
     private static boolean hasHan(String text) {

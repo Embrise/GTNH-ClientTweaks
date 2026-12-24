@@ -44,7 +44,7 @@ public final class MigrationPlan {
         return chosen;
     }
 
-    public enum Preset { RECOMMENDED, SETTINGS, CLEAR, ALL, WORLDS }
+    public enum Preset { RECOMMENDED, CLEAR, ALL, WORLDS }
 
     public static void apply(List<MigrationItem> items, Preset preset) {
         boolean keepWorlds = preset == Preset.WORLDS
@@ -52,7 +52,6 @@ public final class MigrationPlan {
         for (MigrationItem it : items) {
             switch (preset) {
                 case RECOMMENDED: it.choose(it.recommended()); break;
-                case SETTINGS: it.choose(it.category.preference()); break;
                 case WORLDS: it.choose(it.category == Category.WORLD && (!keepWorlds || it.selected())); break;
                 case CLEAR: it.choose(false); break;
                 case ALL: it.choose(true); break;

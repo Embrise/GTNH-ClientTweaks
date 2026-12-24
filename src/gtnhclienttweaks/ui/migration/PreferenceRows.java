@@ -67,18 +67,13 @@ final class PreferenceRows {
         FilePreview preview = item.filePreviews.get(path);
         int selected = item.selectedCount(path), total = preview.changes.size();
         List<String> counts = new ArrayList<>();
-        if (total > 0) counts.add(exporting || selected < total ? selected + "/" + total
-            : L10n.tr("gtnhclienttweaks.migration.diff.update", selected));
+        if (total > 0) counts.add(selected + "/" + total);
         if (preview.same > 0) counts.add(L10n.tr("gtnhclienttweaks.migration.diff.same", preview.same));
         if (preview.skipped > 0) counts.add(L10n.tr("gtnhclienttweaks.migration.diff.skipped", preview.skipped));
         int color = preview.skipped > 0 ? ACCENT_GOLD : selected > 0 ? ACCENT_BLUE : TEXT_MUTED;
         card.addFile(path, String.join(" | ", counts), color);
-        // Keep large files as one summary line. Small diffs fit directly under the file.
-        if (selected == 0 || selected > 2) return;
-        preview.changes.forEach((key, change) -> {
-            if (item.includesSetting(path, key))
-                card.addChange(PreferenceNames.resolve(key), key, change).preview = true;
-        });
+        // Use the available changes, not the selection, so choices never disappear on toggle.
+        if (total > 0 && total <= 2) addSettingChoices(card, item, path, refresh);
     }
 
     private Row file(String path, String title) {

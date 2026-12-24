@@ -405,13 +405,12 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private void presetBar(int y, int width) {
-        int[] ids = {20, 21, 24, 23, 22};
-        String[] keys = {"recommended", "settingsOnly", "worlds", "all", "none"};
-        boolean settings = items.stream().anyMatch(i -> i.risk() == null && i.category.preference());
-        boolean worlds = items.stream().anyMatch(i -> i.category == Category.WORLD);
-        boolean any = items.stream().anyMatch(i -> i.risk() == null);
-        boolean[] enabled = {items.stream().anyMatch(MigrationItem::recommended), settings, worlds,
-            any, count(items) > 0 || modRows.include};
+        int[] ids = {20, 24, 23, 22, 21};
+        String[] keys = {"recommended", "worlds", "all", "none", "collapseAll"};
+        boolean worlds = items.stream().anyMatch(i -> i.category == Category.WORLD && !i.empty && i.risk() == null);
+        boolean any = items.stream().anyMatch(i -> !i.empty && i.risk() == null);
+        boolean[] enabled = {items.stream().anyMatch(MigrationItem::recommended), worlds, any,
+            count(items) > 0 || modRows.include, selection.hasExpanded()};
         int gap = 4;
         int available = width - (keys.length - 1) * gap;
         int[] widths = new int[keys.length];
@@ -716,7 +715,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 }
                 break;
             case 20: preset(MigrationPlan.Preset.RECOMMENDED); break;
-            case 21: preset(MigrationPlan.Preset.SETTINGS); break;
+            case 21: selection.collapseAll(list); break;
             case 22: preset(MigrationPlan.Preset.CLEAR); break;
             case 24: preset(MigrationPlan.Preset.WORLDS); break;
             case 23: preset(MigrationPlan.Preset.ALL); break;

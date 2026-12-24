@@ -48,7 +48,7 @@ final class DetailRenderer {
         int trailingColor;
         String rawKey, keep, use, fileCounts;
         Runnable toggle;
-        boolean checked, preview;
+        boolean checked;
 
         void selectable(boolean checked, Runnable toggle) {
             this.checked = checked;
@@ -204,7 +204,6 @@ final class DetailRenderer {
             }
             if (!e.rawKey.isEmpty()) identifier(fr, e.rawKey, space, TEXT_MUTED);
             finishRow(start);
-            lines.get(start).preview = e.preview;
         }
 
         // Measure the whole file once. Never move either choice because one label wraps.
@@ -295,7 +294,7 @@ final class DetailRenderer {
                     int inset = INSET;
                     boolean table = (exportValues || e.change.before != null)
                         && width - reserve - inset - INSET >= fr.func_78256_a(setting) + 6;
-                    if (!e.preview && !headerShown && table) {
+                    if (!headerShown && table) {
                         headerShown = true;
                         DetailLine header = new DetailLine(setting, TEXT_SUB, bodyHeight + 5);
                         header.inset = inset;
@@ -356,7 +355,7 @@ final class DetailRenderer {
         int trailingColor;
         int inset, column, rowHeight;
         String before, after, key, fileCounts;
-        boolean arrow, preview;
+        boolean arrow;
         DetailLine(String text, int color, int y) {
             this.text = text;
             this.color = color;
@@ -454,12 +453,8 @@ final class DetailRenderer {
                 int rowTop = y - ROW_PAD;
                 int rowEnd = rowTop + line.rowHeight;
                 if (rowEnd <= top) continue;
-                if (line.preview) {
-                    GuiScreen.func_73734_a(x, Math.max(top, rowTop), x + 1, Math.min(bottom, rowEnd), 0xff609860);
-                } else {
-                    GuiScreen.func_73734_a(x, Math.max(top, rowTop), x + width, Math.min(bottom, rowEnd), CARD_BG);
-                    if (rowTop > top) GuiScreen.func_73734_a(x, rowTop, x + width, rowTop + 1, 0x30ffffff);
-                }
+                GuiScreen.func_73734_a(x, Math.max(top, rowTop), x + width, Math.min(bottom, rowEnd), CARD_BG);
+                if (rowTop > top) GuiScreen.func_73734_a(x, rowTop, x + width, rowTop + 1, 0x30ffffff);
             }
             if (y < top || y + 9 > bottom) continue;
             if (line.text == null) GuiScreen.func_73734_a(x, y + 1, x + width, y + 2, 0x30ffffff);

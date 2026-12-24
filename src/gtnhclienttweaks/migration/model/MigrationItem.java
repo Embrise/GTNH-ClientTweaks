@@ -35,7 +35,7 @@ public final class MigrationItem {
             return this == GAME || this == KEYS || this == TWEAKS || this == NEI_PREFS || this == MAP_PREFS;
         }
 
-        /** Bookmarks belong to the preferences preset but use their own native merger. */
+        /** Bookmarks belong to the settings and bookmarks group but use their own native merger. */
         public boolean preference() {
             return personal() || this == NEI_GLOBAL;
         }
@@ -237,8 +237,8 @@ public final class MigrationItem {
     private String risk;
 
     public boolean recommended() {
-        return !empty && category != Category.WORLD && !category.extra() && category != Category.PACK_ORDER
-            && category != Category.TC_NODES && category != Category.CUSTOM_CFG && risk() == null;
+        return !empty && risk() == null
+            && (category.preference() || category.online() && category != Category.TC_NODES);
     }
 
     public String risk() { return risk; }

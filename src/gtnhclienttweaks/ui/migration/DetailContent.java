@@ -297,8 +297,13 @@ final class DetailContent {
         MigrationItem.FilePreview preview = item.filePreviews.get(path);
         card.selection = item.selectedCount(path) + " / " + preview.changes.size();
         card.comparison = comparison(item, exporting);
+        addSettingChoices(card, item, path, refresh);
+    }
+
+    static void addSettingChoices(DetailRenderer.DetailCard card, MigrationItem item, String path, Runnable refresh) {
+        MigrationItem.FilePreview preview = item.filePreviews.get(path);
         preview.changes.forEach((key, values) -> {
-            DetailRenderer.DetailEntry entry = card.addChange(PreferenceNames.resolve(key), key, values);
+            DetailRenderer.DetailEntry entry = card.addChange(PreferenceNames.resolve(key), key, PreferenceNames.displayChange(path, key, values));
             entry.selectable(item.includesSetting(path, key), () -> {
                 item.toggleSetting(path, key);
                 refresh.run();

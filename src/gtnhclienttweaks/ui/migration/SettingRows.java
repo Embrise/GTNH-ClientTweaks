@@ -80,11 +80,12 @@ final class SettingRows {
                 String label = PreferenceNames.resolve(key);
                 if (label.isEmpty()) label = key;
                 DetailRenderer.Comparison mode = comparison(item, exporting);
-                Row change = new Row(label, mode.summary(values), UiChrome.TEXT_PRIMARY, null);
+                MigrationItem.SettingChange displayed = PreferenceNames.displayChange(path, key, values);
+                Row change = new Row(label, mode.summary(displayed), UiChrome.TEXT_PRIMARY, null);
                 change.depth = group ? 2 : 1;
                 DetailRenderer.DetailCard card = new DetailRenderer.DetailCard("", change.color);
                 card.comparison = mode;
-                card.addChange(label, label.equals(key) ? "" : key, values);
+                card.addChange(label, label.equals(key) ? "" : key, displayed);
                 card.addText(preview.notes.get(key), UiChrome.ACCENT_GOLD);
                 card.addPath("", path, 0x9caebc);
                 change.detailCard = card;

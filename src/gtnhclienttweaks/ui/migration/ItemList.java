@@ -11,7 +11,7 @@ import net.minecraft.client.gui.GuiScreen;
 /** Scrollable row list, scrollbar, and detail-panel inspection state. */
 final class ItemList {
     enum Mark { NONE, SOME, ALL }
-    /** A custom row view owns its click targets and keeps inspection pinned until a click. */
+    /** A custom row view owns its surfaces and click targets, and keeps inspection pinned until a click. */
     interface RowView {
         void click(ItemList list, int index, int x);
         void draw(ItemList list, FontRenderer fr, Row row, int y, int bottom, boolean hover, int mx);
@@ -172,10 +172,14 @@ final class ItemList {
 
     // Render disclosure triangles independently of the active resource pack's glyph coverage.
     static void drawDisclosure(int x, int y, boolean open, int color) {
-        for (int i = 0; i < 4; i++) {
-            int span = 3 - i;
-            if (open) GuiScreen.func_73734_a(x - span, y - 2 + i, x + span + 1, y - 1 + i, color);
-            else GuiScreen.func_73734_a(x - 2 + i, y - span, x - 1 + i, y + span + 1, color);
+        drawDisclosure(x, y, 4, open, color);
+    }
+
+    static void drawDisclosure(int x, int y, int depth, boolean open, int color) {
+        for (int i = 0; i < depth; i++) {
+            int span = depth - 1 - i, step = i - depth / 2;
+            if (open) GuiScreen.func_73734_a(x - span, y + step, x + span + 1, y + step + 1, color);
+            else GuiScreen.func_73734_a(x + step, y - span, x + step + 1, y + span + 1, color);
         }
     }
 
@@ -337,21 +341,18 @@ final class ItemList {
             boolean overRow = (row == hoveredRow);
             boolean hover = overRow && row.click != null;
             drawBranches(row, y, cardBottom);
+            if (rowView != null) {
+                rowView.draw(this, fr, row, y, cardBottom, overRow, mx);
+                continue;
+            }
             if (useSidePanel && row == inspectedRow) {
                 int edge = row.frameBorder == UiChrome.WARNING_EDGE ? UiChrome.WARNING_EDGE : UiChrome.FOCUS_EDGE;
                 UiChrome.drawFrame(startX, y, end, cardBottom, edge, UiChrome.FOCUS_BG);
             } else if (row.framed) {
                 UiChrome.drawFrame(startX, y, end, cardBottom, row.frameBorder, hover ? 0xcc222222 : UiChrome.LIST_BG);
-            } else if (rowView != null) {
-                GuiScreen.func_73734_a(startX, y, end, cardBottom, overRow ? 0xc0303030 : UiChrome.CARD_BG);
             } else if (hover) {
                 GuiScreen.func_73734_a(startX, y, end, cardBottom, UiChrome.CARD_HOVER);
             }
-            if (rowView != null) {
-                rowView.draw(this, fr, row, y, cardBottom, overRow, mx);
-                continue;
-            }
-
             int padX = row.framed || reviewPage ? 10 : 8;
             boolean multiLine = !row.detail.isEmpty() || !row.extra.isEmpty();
             int pitch = row.framed ? 12 : 11;
