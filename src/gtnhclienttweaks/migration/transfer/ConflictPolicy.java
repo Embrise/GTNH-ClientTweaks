@@ -7,6 +7,7 @@ import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
+import gtnhclienttweaks.migration.model.MigrationItem.Risk;
 import gtnhclienttweaks.migration.source.DataSource;
 import gtnhclienttweaks.migration.source.SourceInfo;
 import java.io.IOException;
@@ -70,9 +71,9 @@ final class ConflictPolicy {
         boolean export = src.isSameRoot(target);
         for (MigrationItem it : items) {
             try {
-                it.assess(export ? null : risk(src, it, target, player));
+                it.assessRisk(export ? null : risk(src, it, target, player));
             } catch (IOException ex) {
-                it.assess(L10n.tr("gtnhclienttweaks.migration.policy.readError"));
+                it.assessRisk(Risk.READ_ERROR);
             }
         }
     }
@@ -82,19 +83,19 @@ final class ConflictPolicy {
         for (MigrationItem it : items) {
             if (!it.selected()) continue;
             if (it.category == Category.SERVERS_DAT) hasServers = true;
-            if (!it.approved(risk(src, it, target, player)))
+            if (!it.approvedRisk(risk(src, it, target, player)))
                 throw new IOException(L10n.tr("gtnhclienttweaks.migration.policy.needsConfirm", it.category.tag()));
         }
         if (hasServers) servers(src.readFile("servers.dat"), items);
     }
 
-    private static String risk(DataSource src, MigrationItem it, Path target, String player) throws IOException {
+    private static Risk risk(DataSource src, MigrationItem it, Path target, String player) throws IOException {
         switch (it.category) {
             case TC_NODES:
-                return L10n.tr("gtnhclienttweaks.migration.risk.tcNodes");
+                return Risk.TC_NODES;
             case VP_CLIENT:
                 if (!SourceInfo.normalizeUuid(it.playerUuid).equals(SourceInfo.normalizeUuid(player)))
-                    return L10n.tr("gtnhclienttweaks.migration.risk.vpPlayer");
+                    return Risk.VP_PLAYER;
                 break;
             case NEI_GLOBAL:
             case JM_MP:
@@ -112,12 +113,12 @@ final class ConflictPolicy {
             if (!unknownWorld && (!Files.exists(file) || Files.size(file) == 0)) continue;
             if (Files.isRegularFile(file) && Files.size(file) == src.size(path)
                     && streamsEqual(file, src, path, bufA, bufB)) continue;
-            if (unknownWorld) return L10n.tr("gtnhclienttweaks.migration.risk.jmUnknownWorld");
+            if (unknownWorld) return Risk.JM_UNKNOWN_WORLD;
             if (it.category == Category.NEI_GLOBAL)
-                return L10n.tr("gtnhclienttweaks.migration.risk.neiConflict");
+                return Risk.NEI_CONFLICT;
             if (it.category == Category.VP_CLIENT)
-                return L10n.tr("gtnhclienttweaks.migration.risk.vpConflict");
-            return L10n.tr("gtnhclienttweaks.migration.risk.jmConflict");
+                return Risk.VP_CONFLICT;
+            return Risk.JM_CONFLICT;
         }
         return null;
     }

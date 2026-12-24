@@ -9,9 +9,9 @@ import java.util.Set;
 
 /** Review and execution share the same selected records. Only the selection page edits them. */
 public final class MigrationPlan {
-    private final List<MigrationItem> selected;
+    private final List<MigrationItem> origin, selected;
     public final int worlds, changes, skipped;
-    public final boolean shareMods;
+    public final boolean shareMods, sourceClosed, modRiskAccepted;
 
     public MigrationPlan(List<MigrationItem> items, boolean shareMods) {
         List<MigrationItem> chosen = new ArrayList<>();
@@ -24,11 +24,42 @@ public final class MigrationPlan {
             if (!item.partial()) for (MigrationItem.FilePreview preview : item.filePreviews.values())
                 ignored += preview.skipped;
         }
+        origin = items;
         selected = Collections.unmodifiableList(chosen);
         this.shareMods = shareMods;
+        sourceClosed = false;
+        modRiskAccepted = false;
         worlds = saves;
         changes = changed;
         skipped = ignored;
+    }
+
+    private MigrationPlan(MigrationPlan base, boolean sourceClosed, boolean modRiskAccepted) {
+        origin = base.origin;
+        selected = base.selected;
+        worlds = base.worlds;
+        changes = base.changes;
+        skipped = base.skipped;
+        shareMods = base.shareMods;
+        this.sourceClosed = sourceClosed;
+        this.modRiskAccepted = modRiskAccepted;
+    }
+
+    /** Changing a review confirmation never rescans, recalculates or changes the frozen selection. */
+    public MigrationPlan withConfirmations(boolean sourceClosed, boolean modRiskAccepted) {
+        return this.sourceClosed == sourceClosed && this.modRiskAccepted == modRiskAccepted
+            ? this : new MigrationPlan(this, sourceClosed, modRiskAccepted);
+    }
+
+    public boolean belongsTo(List<MigrationItem> items) { return origin == items; }
+
+    public enum PendingConfirmation { SOURCE_CLOSED, MOD_RISK }
+
+    public PendingConfirmation pendingConfirmation(boolean requiresClosedSource, boolean requiresModRisk) {
+        if (worlds == 0) return null;
+        if (requiresClosedSource && !sourceClosed) return PendingConfirmation.SOURCE_CLOSED;
+        if (requiresModRisk && !modRiskAccepted) return PendingConfirmation.MOD_RISK;
+        return null;
     }
 
     /** Review and execution each receive their own view of the confirmed choices. */
@@ -47,15 +78,6 @@ public final class MigrationPlan {
     public enum Preset { RECOMMENDED, CLEAR, ALL, WORLDS }
 
     public static void apply(List<MigrationItem> items, Preset preset) {
-        boolean keepWorlds = preset == Preset.WORLDS
-            && items.stream().anyMatch(it -> it.category == Category.WORLD && it.selected());
-        for (MigrationItem it : items) {
-            switch (preset) {
-                case RECOMMENDED: it.choose(it.recommended()); break;
-                case WORLDS: it.choose(it.category == Category.WORLD && (!keepWorlds || it.selected())); break;
-                case CLEAR: it.choose(false); break;
-                case ALL: it.choose(true); break;
-            }
-        }
+        MigrationSelection.applyPreset(items, preset);
     }
 }

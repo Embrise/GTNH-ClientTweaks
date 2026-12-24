@@ -19,12 +19,12 @@ final class ModCheckRows {
         include = accepted = false;
     }
 
-    private boolean hasRisk() {
-        return check.requiresWorldConfirmation();
+    boolean requiresWorldConfirmation() {
+        return check != null && check.requiresWorldConfirmation();
     }
 
     boolean needsConfirmation(boolean hasWorld) {
-        return hasWorld && check != null && hasRisk() && !accepted;
+        return hasWorld && check != null && requiresWorldConfirmation() && !accepted;
     }
 
     private static String tr(String key, Object... args) {
@@ -67,11 +67,11 @@ final class ModCheckRows {
         int changed = check.differences.size() - unchanged - unknown;
         String summaryTitle = changed == 0 && unknown > 0 ? tr("uncertainOnly", unknown)
             : summary(changed, counts.getOrDefault(ModCheck.State.MISSING, 0), check.incomplete);
-        int summaryColor = hasRisk() || unknown > 0
+        int summaryColor = requiresWorldConfirmation() || unknown > 0
             ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY;
         boolean mixed = unknown > 0 && changed > 0;
         boolean clear = changed == 0 && unknown == 0 && !check.needsReview();
-        String hint = tr(hasRisk() || unknown > 0 ? "manual" : "readOnly");
+        String hint = tr(requiresWorldConfirmation() || unknown > 0 ? "manual" : "readOnly");
         Row summary = new Row(summaryTitle, mixed ? tr("uncertainCount", unknown) : hint,
             summaryColor, null);
         if (mixed) summary.descColor = UiChrome.ACCENT_GOLD;
@@ -81,7 +81,7 @@ final class ModCheckRows {
             ? new DetailRenderer.DetailCard(tr("title"), UiChrome.ACCENT_GREEN)
             : new DetailRenderer.DetailCard(summaryTitle, summaryColor);
         if (clear) summaryCard.selection = tr("noDifferences");
-        if (hasRisk()) summaryCard.accentBorder = UiChrome.WARNING_EDGE;
+        if (requiresWorldConfirmation()) summaryCard.accentBorder = UiChrome.WARNING_EDGE;
         for (Map.Entry<ModCheck.State, Integer> entry : counts.entrySet()) {
             ModCheck.State st = entry.getKey();
             int c = st == ModCheck.State.SAME ? UiChrome.ACCENT_GREEN
@@ -89,7 +89,7 @@ final class ModCheckRows {
             summaryCard.add(tr(st.name().toLowerCase(Locale.ROOT)), String.valueOf(entry.getValue()), c);
         }
         summaryCard.divide().addText(clear ? tr("scope") : hint,
-            hasRisk() || unknown > 0 ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_SUB);
+            requiresWorldConfirmation() || unknown > 0 ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_SUB);
         summary.detailCard = summaryCard;
         rows.add(summary);
     }
@@ -159,7 +159,7 @@ final class ModCheckRows {
             return;
         }
         if (check == null) return;
-        if (hasWorld && hasRisk()) {
+        if (hasWorld && requiresWorldConfirmation()) {
             String label;
             if (check.unavailable) label = tr("acceptUnavailable");
             else if (check.incomplete && check.missing == 0 && check.unconfirmed == 0) label = tr("acceptIncomplete");

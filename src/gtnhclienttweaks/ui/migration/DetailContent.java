@@ -4,6 +4,7 @@ import gtnhclienttweaks.BuildVersion;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.model.MigrationSelection;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.source.SourceInfo;
 import gtnhclienttweaks.migration.transfer.BackupTransaction;
@@ -291,7 +292,7 @@ final class DetailContent {
     }
 
     static boolean hasSettingChanges(MigrationItem item) {
-        return item.risk() == null && (item.category.personal() || item.category == Category.CUSTOM_CFG)
+        return !item.hasRisk() && (item.category.personal() || item.category == Category.CUSTOM_CFG)
             && item.settingCount() > 0;
     }
 
@@ -314,8 +315,8 @@ final class DetailContent {
             ? DetailRenderer.Comparison.DEFAULTS : DetailRenderer.Comparison.EXPORT;
     }
 
-    static void addSettings(DetailRenderer.DetailCard card, MigrationItem item, String path,
-                            boolean exporting, Runnable refresh) {
+    static void addSettings(DetailRenderer.DetailCard card, MigrationSelection choices,
+                            MigrationItem item, String path, boolean exporting, Runnable refresh) {
         MigrationItem.FilePreview preview = item.filePreviews.get(path);
         int selected = item.selectedCount(path), total = preview.changes.size();
         boolean partial = selected > 0 && selected < total;
@@ -323,17 +324,17 @@ final class DetailContent {
         String counts = settingSummary(item, selected, total);
         card.addText(counts, selectionColor(selected > 0, partial));
         card.comparison = comparison(item, exporting);
-        addSettingChoices(card, item, path, refresh);
+        addSettingChoices(card, choices, item, path, refresh);
     }
 
-    static void addSettingChoices(DetailRenderer.DetailCard card, MigrationItem item, String path, Runnable refresh) {
+    static void addSettingChoices(DetailRenderer.DetailCard card, MigrationSelection choices,
+                                  MigrationItem item, String path, Runnable refresh) {
         MigrationItem.FilePreview preview = item.filePreviews.get(path);
         preview.changes.forEach((key, values) -> {
             DetailRenderer.DetailEntry entry = addSettingChange(card, PreferenceNames.resolve(key), key,
                 PreferenceNames.displayChange(path, key, values), preview.notes.get(key));
             entry.selectable(item.includesSetting(path, key), () -> {
-                item.toggleSetting(path, key);
-                refresh.run();
+                if (choices.toggleSetting(item, path, key)) refresh.run();
             });
         });
     }

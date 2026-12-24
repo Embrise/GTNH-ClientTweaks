@@ -51,6 +51,7 @@ public class VerifyMigration {
         for (int i = 0; i < args.length; i += 2) testFreshPack(args[i], java.nio.file.Paths.get(args[i + 1]));
         testScanDiagnostics();
         VerifyPersonalPreview.run();
+        VerifyMigrationSelection.run();
         testIncompletePacks();
         testExtraFileOwnership();
         testVanillaOptions();
@@ -2729,17 +2730,17 @@ public class VerifyMigration {
                 bookmarks.choose(true);
                 check(!bookmarks.selected(), "Bulk select must not consent");
                 // Simulate an earlier assessment that did not see the current conflict.
-                String warning = bookmarks.risk();
-                bookmarks.assess(null);
+                MigrationItem.Risk warning = bookmarks.riskKind();
+                bookmarks.assessRisk(null);
                 bookmarks.choose(true);
-                check(bookmarks.selected() && !bookmarks.approved(warning), "No implicit risk consent");
+                check(bookmarks.selected() && !bookmarks.approvedRisk(warning), "No implicit risk consent");
                 try {
                     MigrationEngine.executeImport(src, items, target, "", null);
                     throw new AssertionError("Must reject missing risk consent");
                 } catch (IOException expected) {
                     check(!Files.exists(target.resolve("options.txt")), "Preflight before first write");
                 }
-                bookmarks.assess(warning);
+                bookmarks.assessRisk(warning);
                 bookmarks.acceptRisk();
                 put(target, "journeymap/data/mp/Server/waypoints/a.json", "{\"x\":1}");
                 try {

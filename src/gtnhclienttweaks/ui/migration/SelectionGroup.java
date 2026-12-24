@@ -2,6 +2,7 @@ package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.model.MigrationSelection;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.ui.migration.DetailRenderer.DetailCard;
 import gtnhclienttweaks.ui.migration.ItemList.Mark;
@@ -22,26 +23,19 @@ final class SelectionGroup {
     SelectionGroup(List<MigrationItem> items) {
         this.items = items;
         int ordinary = 0, chosen = 0, confirmed = 0;
-        boolean partial = false;
         for (MigrationItem item : items) {
-            if (item.risk() != null) {
+            if (item.hasRisk()) {
                 if (item.selected()) confirmed++;
             } else {
                 ordinary++;
                 if (item.selected()) chosen++;
-                if (item.partial()) partial = true;
             }
         }
         selected = chosen + confirmed;
         manual = items.size() - ordinary;
         pending = manual - confirmed;
-        mark = ordinary == 0 ? null : chosen == 0 ? Mark.NONE
-            : chosen == ordinary && !partial ? Mark.ALL : Mark.SOME;
-    }
-
-    void toggle() {
-        for (MigrationItem item : items)
-            if (item.risk() == null) item.choose(mark != Mark.ALL);
+        MigrationSelection.GroupChoice choice = MigrationSelection.groupChoice(items);
+        mark = choice == MigrationSelection.GroupChoice.UNAVAILABLE ? null : Mark.valueOf(choice.name());
     }
 
     Row row(String label, String desc, Runnable toggle, int failures, boolean categorySummary,
@@ -112,7 +106,7 @@ final class SelectionGroup {
         card.divide();
         int shown = 0;
         for (MigrationItem item : items) {
-            if (item.risk() == null || item.selected()) continue;
+            if (!item.hasRisk() || item.selected()) continue;
             if (shown == 3) {
                 card.addText(L10n.tr("gtnhclienttweaks.migration.group.morePending", pending - shown), TEXT_MUTED);
                 break;

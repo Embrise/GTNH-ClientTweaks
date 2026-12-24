@@ -362,8 +362,8 @@ update code
 | [settings/](src/gtnhclienttweaks/migration/settings/) | VanillaOptions 校验原版设置和按键，SettingsSnapshot 保存设置原件。个人偏好与常用单人玩法规则在这里预览和合并 |
 | [pack/](src/gtnhclienttweaks/migration/pack/) | 读取官方基准（`packs.json`）、只读扫描 JAR、对比实例及可选 ZIP 清单 |
 | [merge/](src/gtnhclienttweaks/migration/merge/) | 独立处理矿脉、地图、灵气节点、NEI 和服务器列表 |
-| [model/](src/gtnhclienttweaks/migration/model/) | ItemSelection 管理单项勾选、局部规则与风险确认，MigrationPlan 保存确认时的选择副本，ScanCoverage 单独记录扫描状态和失败文件 |
-| [ui/migration/](src/gtnhclienttweaks/ui/migration/) | MigrationScreen 负责页面切换和输入，TaskActivity 管理任务生命周期和进度，PageLayout 管理页面布局和卡片滚动，PageCards 生成风险、备份和完成卡片，ItemList 管理滚动列表与详情检视，ExportForm 处理导出路径校验与完成摘要，SelectionTree 组织选择树，ReviewRows 按 MigrationPlan 生成确认列表，DetailContent 生成摘要和详情，DetailRenderer 负责详情排版和绘制，ModCheckRows 显示检查及风险确认 |
+| [model/](src/gtnhclienttweaks/migration/model/) | MigrationSelection 统一单项、分组、预设、文件字段与附属数据的选择命令；ItemSelection 管理单项状态与稳定风险类型；MigrationPlan 冻结所选数据并携带独立确认许可，MigrationPreview 在执行入口核对来源、目标、模式与权限；ScanCoverage 单独记录扫描状态和失败文件 |
+| [ui/migration/](src/gtnhclienttweaks/ui/migration/) | MigrationScreen 负责页面切换和输入，TaskActivity 管理任务生命周期和进度，PageLayout 管理页面布局和卡片滚动，PageCards 生成风险、备份和完成卡片，ItemList 统一选择页和确认页的树展开、可见节点、滚动列表与详情检视，ExportForm 处理导出路径校验与完成摘要，SelectionTree 组织选择树，ReviewRows 按 MigrationPlan 生成确认列表，DetailContent 生成摘要和详情，DetailRenderer 负责详情排版和绘制，ModCheckRows 显示检查及风险确认 |
 
 [migration/](src/gtnhclienttweaks/migration/) 根目录仅保留路径约定和进度控制。业务包不能依赖界面包，包之间保持单向依赖。界面负责玩家交互，导入导出统一通过已复核的预览执行。构建时由 [test_migration_packages.py](test/test_migration_packages.py) 检查依赖方向和界面写入入口。
 

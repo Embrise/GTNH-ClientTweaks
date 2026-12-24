@@ -2,6 +2,7 @@ package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.model.MigrationSelection;
 import gtnhclienttweaks.migration.model.MigrationItem.FilePreview;
 import gtnhclienttweaks.ui.migration.DetailRenderer.DetailCard;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
@@ -13,11 +14,13 @@ import static gtnhclienttweaks.ui.migration.DetailContent.*;
 
 /** One preference category, with the same file order in the tree and its read-only preview. */
 final class PreferenceRows {
+    private final MigrationSelection choices;
     private final MigrationItem item;
     private final boolean exporting;
     private final Runnable refresh;
 
-    PreferenceRows(MigrationItem item, boolean exporting, Runnable refresh) {
+    PreferenceRows(MigrationSelection choices, MigrationItem item, boolean exporting, Runnable refresh) {
+        this.choices = choices;
         this.item = item;
         this.exporting = exporting;
         this.refresh = refresh;
@@ -76,7 +79,7 @@ final class PreferenceRows {
         int statusColor = total > 0 ? selectionColor(selected > 0, selected > 0 && selected < total) : color;
         card.addFile(path, String.join(" | ", counts), color, statusColor);
         // Use the available changes, not the selection, so choices never disappear on toggle.
-        if (total > 0 && total <= 2) addSettingChoices(card, item, path, refresh);
+        if (total > 0 && total <= 2) addSettingChoices(card, choices, item, path, refresh);
     }
 
     private Row file(String path, String title) {
@@ -88,7 +91,7 @@ final class PreferenceRows {
         else if (total == 0 && preview.skipped == 0)
             description = L10n.tr("gtnhclienttweaks.migration.diff.same", preview.same);
         Row row = new Row(title != null ? title : filename, description, total == 0 ? TEXT_MUTED : TEXT_PRIMARY,
-            total == 0 ? null : () -> { item.toggleFile(path); refresh.run(); });
+            total == 0 ? null : () -> { if (choices.toggleFile(item, path)) refresh.run(); });
         row.inspectKey = "file:" + item.category.name() + ":" + path;
         row.inactive = total == 0 && preview.skipped == 0;
         if (preview.skipped > 0) row.descColor = ACCENT_GOLD;
@@ -98,7 +101,7 @@ final class PreferenceRows {
         if (total > 0) {
             row.mark(selected > 0, partial);
             if (!exporting && selected < total) row.rightMeta = selected + "/" + total;
-            addSettings(row.detailCard, item, path, exporting, refresh);
+            addSettings(row.detailCard, choices, item, path, exporting, refresh);
         } else row.detailCard.addText(description, row.descColor);
         return row;
     }

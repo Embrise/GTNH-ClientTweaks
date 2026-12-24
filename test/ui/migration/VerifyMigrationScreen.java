@@ -5,6 +5,7 @@ import gtnhclienttweaks.migration.transfer.MigrationPreview;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationPlan;
+import gtnhclienttweaks.migration.model.MigrationSelection;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.MigrationItem.SettingChange;
 import gtnhclienttweaks.migration.pack.ModCheck;
@@ -27,7 +28,7 @@ public final class VerifyMigrationScreen {
         List<ItemList.Row> rows = new java.util.ArrayList<>();
         Runnable render = () -> {
             rows.clear();
-            tree.render(preview.items, rows, false, preview.coverage, () -> {}, i -> {});
+            tree.render(new MigrationSelection(preview.items), rows, false, preview.coverage, () -> {}, i -> {});
         };
         render.run();
         for (String group : new String[]{"singleplayer", "multiplayer"}) {
@@ -110,7 +111,7 @@ public final class VerifyMigrationScreen {
                 throw new AssertionError("Select All must exclude unchanged settings sharing options.txt");
             SelectionTree tree = new SelectionTree();
             List<ItemList.Row> rows = new java.util.ArrayList<>();
-            tree.render(mixed.items, rows, false, mixed.coverage, () -> {}, i -> {});
+            tree.render(new MigrationSelection(mixed.items), rows, false, mixed.coverage, () -> {}, i -> {});
             if (!"1/1".equals(rows.get(0).rightMeta)) throw new AssertionError("Count only applicable settings");
             java.util.function.Consumer<List<ItemList.Row>> games = rows.get(0).children;
             rows.clear();
@@ -129,7 +130,7 @@ public final class VerifyMigrationScreen {
             java.nio.file.Files.write(broken, "{".getBytes("UTF-8"));
             MigrationPreview partial = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, srcDir, dstDir, "", "", m -> {});
             rows.clear();
-            tree.render(partial.items, rows, false, partial.coverage, () -> {}, i -> {});
+            tree.render(new MigrationSelection(partial.items), rows, false, partial.coverage, () -> {}, i -> {});
             if (rows.get(0).detailCard.entries.stream()
                     .filter(e -> e.value.equals("config/angelica-options.json")).count() != 1)
                 throw new AssertionError("A parent must display each scan error exactly once");
@@ -225,7 +226,7 @@ public final class VerifyMigrationScreen {
         all.add(MigrationItem.customCfg("config/GregTech/Pollution.cfg", "GregTech/Pollution.cfg", "1 modified"));
         all.add(MigrationItem.simple(MigrationItem.Category.SHOTS, "screenshots/a.png", "shot"));
         MigrationItem risky = MigrationItem.simple(MigrationItem.Category.TC_NODES, "nodes", "risk");
-        risky.assess("Risk warning");
+        risky.assessRisk(MigrationItem.Risk.NEI_CONFLICT);
         all.add(risky);
 
         String previousLang = I18n.getLanguage();
@@ -449,7 +450,7 @@ public final class VerifyMigrationScreen {
         MigrationScreen screen = new MigrationScreen(null);
         String path = "config/lwjgl3ify.cfg";
         DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(path, 0xffffff);
-        DetailContent.addSettings(card, game, path, false, () -> {});
+        DetailContent.addSettings(card, new MigrationSelection(java.util.Collections.singletonList(game)), game, path, false, () -> {});
         FontRenderer font = screen.field_146289_q;
         DetailRenderer.drawDetailPanel(font, card, 0, 0, 260, 74, "Details", "");
         String first = String.join("", font.drawn);
@@ -600,7 +601,7 @@ public final class VerifyMigrationScreen {
         game.filePreviews.put(options, unchanged);
         game.filePreviews.put(path, window);
         game.choose(true);
-        PreferenceRows rows = new PreferenceRows(game, false, () -> {});
+        PreferenceRows rows = new PreferenceRows(new MigrationSelection(java.util.Collections.singletonList(game)), game, false, () -> {});
         ItemList.Row root = rows.root("Game", () -> {});
         FontRenderer font = new FontRenderer();
         DetailRenderer.drawDetailPanel(font, root.detailCard, 0, 0, 278, 261, "Details", "");
@@ -1103,7 +1104,7 @@ public final class VerifyMigrationScreen {
             press(screen, 3);
             if (!"SELECT".equals(field("page").get(screen).toString())) throw new AssertionError("Confirm skipped selection");
             MigrationItem vp = items.stream().filter(i -> i.category == MigrationItem.Category.VP_CLIENT).findFirst().get();
-            if (!vp.selected() || !vp.approved(vp.risk())) throw new AssertionError("Confirm");
+            if (!vp.selected() || !vp.approvedRisk(vp.riskKind())) throw new AssertionError("Confirm");
             press(screen, 3);
             String vpCount = L10n.tr("gtnhclienttweaks.migration.review.groupCount", vp.category.tag(), 1, 1);
             String vpRisk = L10n.tr("gtnhclienttweaks.migration.review.riskItem", DetailContent.name(vp));
@@ -1116,7 +1117,7 @@ public final class VerifyMigrationScreen {
             press(screen, 0);
             for (int step = 0; step < 2; step++) {
                 pick(screen, L10n.tr("gtnhclienttweaks.migration.group.multiplayer"), 0, false);
-                if (!vp.selected() || !vp.approved(vp.risk())
+                if (!vp.selected() || !vp.approvedRisk(vp.riskKind())
                         || items.stream().anyMatch(i -> i.risk() != null && i != vp && i.selected()))
                     throw new AssertionError("Mixed group must leave all manual decisions untouched");
                 if (address.selected() != (step == 0)) throw new AssertionError("Toggle ordinary items in mixed group");
@@ -2230,11 +2231,11 @@ public final class VerifyMigrationScreen {
     private static void checkMixedSelection(int width) throws Exception {
         List<MigrationItem> items = new java.util.ArrayList<>();
         MigrationItem ore = MigrationItem.simple(Category.VP_CLIENT, "World_1", "Ore");
-        ore.assess("Review ore data");
+        ore.assessRisk(MigrationItem.Risk.VP_PLAYER);
         items.add(ore);
         for (int i = 0; i < 18; i++) {
             MigrationItem map = MigrationItem.simple(Category.JM_MP, "Map_" + i, "Map");
-            map.assess(i < 2 ? "Review map " + i : null);
+            map.assessRisk(i < 2 ? MigrationItem.Risk.JM_CONFLICT : null);
             items.add(map);
         }
         for (int i = 0; i < 6; i++) {
@@ -2334,7 +2335,7 @@ public final class VerifyMigrationScreen {
         SelectionTree tree = new SelectionTree();
         for (boolean mixed : new boolean[]{false, true}) {
             roots.clear();
-            tree.render(mixed ? java.util.Collections.singletonList(complete) : java.util.Collections.emptyList(),
+            tree.render(new MigrationSelection(mixed ? java.util.Collections.singletonList(complete) : java.util.Collections.emptyList()),
                 roots, false, coverage, () -> {}, item -> {});
             ItemList.Row extra = roots.stream().filter(r -> r.name.equals(L10n.tr("gtnhclienttweaks.migration.group.extras")))
                 .findFirst().orElseThrow(() -> new AssertionError("Missing resources scan status"));
@@ -2351,6 +2352,38 @@ public final class VerifyMigrationScreen {
                     || packs.detailCard.entries.stream().noneMatch(e -> path.equals(e.value)))
                 throw new AssertionError("Expose the read failure beside intact packs, not as a selectable item");
         }
+    }
+
+    private static void checkReviewPlanFreeze(int width) throws Exception {
+        MigrationItem keys = MigrationItem.simple(Category.KEYS, "options.txt", "Keys fixture");
+        keys.files.add(keys.sourceRelDir);
+        MigrationItem.FilePreview changed = new MigrationItem.FilePreview();
+        changed.changes.put("key_key.jump", new SettingChange("1", "2"));
+        keys.filePreviews.put(keys.sourceRelDir, changed);
+        keys.choose(true);
+        MigrationItem world = MigrationItem.simple(Category.WORLD, "saves/Example", "Example world");
+        world.choose(true);
+        MigrationScreen screen = selectionScreen(width, java.util.Arrays.asList(keys, world));
+        press(screen, 3);
+        MigrationPlan frozen = (MigrationPlan) field("plan").get(screen);
+        if (frozen == null || frozen.worlds != 1 || frozen.changes != 1 || frozen.sourceClosed || frozen.modRiskAccepted)
+            throw new AssertionError("First review must freeze the selected records with no implicit permissions");
+        pick(screen, keys.category.tag(), 0, true);
+        if (field("plan").get(screen) != frozen || screen.list.rows.stream().anyMatch(r -> r.depth > 0 && r.name.equals(PreferenceNames.resolve("key_key.jump"))))
+            throw new AssertionError("Closing the review group must not regenerate the confirmed data");
+        pick(screen, keys.category.tag(), 0, true);
+        if (field("plan").get(screen) != frozen)
+            throw new AssertionError("Reopening the review group must keep the same plan object");
+        pick(screen, L10n.tr("gtnhclienttweaks.migration.world.closed"), 0, false);
+        MigrationPlan permitted = (MigrationPlan) field("plan").get(screen);
+        if (permitted == frozen || !permitted.sourceClosed || permitted.modRiskAccepted || permitted.changes != frozen.changes)
+            throw new AssertionError("Explicit source confirmation changes only the permission wrapper");
+        press(screen, 0);
+        if (field("plan").get(screen) != null) throw new AssertionError("Returning to selection must invalidate the plan");
+        press(screen, 3);
+        MigrationPlan revised = (MigrationPlan) field("plan").get(screen);
+        if (revised == permitted || revised.sourceClosed || revised.modRiskAccepted)
+            throw new AssertionError("Review permissions do not survive returning to the selection page");
     }
 
     private static void checkSingleFile(int width) throws Exception {
@@ -2654,15 +2687,17 @@ public final class VerifyMigrationScreen {
                 || rows.stream().anyMatch(r -> r.name.equals(PreferenceNames.resolve("showGrid"))))
             throw new AssertionError("Review must only include selected rules");
         DetailRenderer.DetailCard export = new DetailRenderer.DetailCard("test.cfg", 0xffffff);
-        DetailContent.addSettings(export, rules, rules.sourceRelDir, true, () -> {});
+        DetailContent.addSettings(export, new MigrationSelection(java.util.Collections.singletonList(rules)), rules, rules.sourceRelDir, true, () -> {});
         FontRenderer font = new FontRenderer();
         DetailRenderer.drawDetailPanel(font, export, 0, 0, 420, 240, "Details", "");
         if (!font.drawn.contains(L10n.tr("gtnhclienttweaks.migration.diff.ruleDefault", "On"))
                 || !font.drawn.contains(L10n.tr("gtnhclienttweaks.migration.diff.include", "Off")))
             throw new AssertionError("Rule defaults must remain reference values on export");
         List<ItemList.Row> review = new java.util.ArrayList<>();
-        new SettingRows(review, new java.util.HashSet<>(), () -> {}, i -> {}, true).add(rules);
-        ItemList.Row selected = review.stream().filter(r -> zoom.equals(r.name)).findFirst().get();
+        new SettingRows(review, true).add(rules);
+        ItemList reviewList = new ItemList();
+        reviewList.bindTree(review, new ItemList.TreeState(), false, () -> {});
+        ItemList.Row selected = reviewList.rows.stream().filter(r -> zoom.equals(r.name)).findFirst().get();
         if (!selected.description.contains(L10n.tr("gtnhclienttweaks.migration.diff.include", "3"))
                 || !selected.description.contains(L10n.tr("gtnhclienttweaks.migration.diff.ruleDefault", "0"))
                 || selected.click != null || selected.detailCard.comparison != DetailRenderer.Comparison.DEFAULTS)
@@ -2687,10 +2722,14 @@ public final class VerifyMigrationScreen {
         map.choose(true);
         shot.choose(true);
         List<MigrationItem> items = java.util.Arrays.asList(first, second, map, shot, keys);
-        List<ItemList.Row> rows = new java.util.ArrayList<>();
-        SettingRows settings = new SettingRows(rows, new java.util.HashSet<>(), () -> {}, i -> {}, false);
-        ReviewRows review = new ReviewRows(rows, new FontRenderer(), width);
+        List<ItemList.Row> roots = new java.util.ArrayList<>();
+        ItemList reviewList = new ItemList();
+        List<ItemList.Row> rows = reviewList.rows;
+        ItemList.TreeState state = new ItemList.TreeState();
+        SettingRows settings = new SettingRows(roots, false);
+        ReviewRows review = new ReviewRows(roots, new FontRenderer(), width);
         review.render(items, new MigrationPlan(items, false), false, settings);
+        reviewList.bindTree(roots, state, false, () -> {});
         if (rows.stream().noneMatch(r -> r.description.equals(first.sourceKey))
                 || rows.stream().anyMatch(r -> r.description.equals(second.sourceKey))
                 || rows.stream().noneMatch(r -> r.description.equals(map.sourceRelDir))
@@ -2702,8 +2741,9 @@ public final class VerifyMigrationScreen {
             throw new AssertionError("Confirmation summary must contain only selected read-only key changes");
         first.choose(false);
         second.choose(true);
-        rows.clear();
+        roots.clear();
         review.render(items, new MigrationPlan(items, false), false, settings);
+        reviewList.bindTree(roots, state, false, () -> {});
         if (rows.stream().anyMatch(r -> r.description.equals(first.sourceKey))
                 || rows.stream().noneMatch(r -> r.description.equals(second.sourceKey)))
             throw new AssertionError("Equal selection counts must not hide a changed choice");
@@ -2736,7 +2776,7 @@ public final class VerifyMigrationScreen {
         gtnhclienttweaks.migration.model.ScanCoverage coverage = new gtnhclienttweaks.migration.model.ScanCoverage();
         coverage.problem("config/unreadable.cfg", gtnhclienttweaks.migration.model.ScanCoverage.Status.READ);
         SelectionTree tree = new SelectionTree();
-        tree.render(java.util.Arrays.asList(keys, rule), rows, false, coverage, () -> {}, i -> {});
+        tree.render(new MigrationSelection(java.util.Arrays.asList(keys, rule)), rows, false, coverage, () -> {}, i -> {});
         ItemList.Row rulesGroup = rows.stream().filter(r -> "branch:customCfg".equals(r.inspectKey)).findFirst().get();
         if (rulesGroup.mark != ItemList.Mark.SOME
                 || rulesGroup.detailCard.entries.stream().noneMatch(e -> e.value.equals("rules.cfg")
@@ -2751,7 +2791,7 @@ public final class VerifyMigrationScreen {
         for (Category category : Category.values())
             candidates.add(MigrationItem.simple(category, category.name(), "Example"));
         MigrationItem conflicted = MigrationItem.simple(Category.NEI_GLOBAL, "conflict", "Conflict");
-        conflicted.assess("Needs manual review");
+        conflicted.assessRisk(MigrationItem.Risk.NEI_CONFLICT);
         conflicted.acceptRisk();
         candidates.add(conflicted);
         MigrationItem empty = new MigrationItem(Category.GAME, "empty", "empty", null, "", true);
@@ -2775,6 +2815,7 @@ public final class VerifyMigrationScreen {
 
     public static void checkCustomConfigs(List<MigrationItem> items) throws Exception {
         checkPresetPolicies();
+        VerifyTreeState.run();
         String previousLang = I18n.getLanguage();
         try {
             for (String lang : new String[]{"en_US", "zh_CN"}) {
@@ -2783,6 +2824,7 @@ public final class VerifyMigrationScreen {
                 for (int width : new int[]{320, 732, 1280}) {
                     checkRightActions(width);
                     checkServerRowIdentity(width);
+                    checkReviewPlanFreeze(width);
                     checkConfirmationContents(width);
                     checkMixedSelection(width);
                     checkSingleFile(width);

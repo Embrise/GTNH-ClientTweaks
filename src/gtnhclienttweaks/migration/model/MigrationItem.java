@@ -135,7 +135,7 @@ public final class MigrationItem {
     }
 
     public void toggleSetting(String path, String key) {
-        if ((category.personal() || category == Category.CUSTOM_CFG) && risk == null && !empty) {
+        if ((category.personal() || category == Category.CUSTOM_CFG) && !hasRisk() && !empty) {
             selection.toggle(path, key, filePreviews);
         }
     }
@@ -174,7 +174,7 @@ public final class MigrationItem {
         copy.activePacks.addAll(activePacks);
         copy.targetExistingPacks.addAll(targetExistingPacks);
         copy.targetActivePacks.addAll(targetActivePacks);
-        copy.risk = risk;
+        copy.riskKind = riskKind;
         return copy;
     }
 
@@ -234,29 +234,42 @@ public final class MigrationItem {
         return row;
     }
 
-    private String risk;
+    /** Stable business reasons. Translation belongs only to the display of a warning. */
+    public enum Risk {
+        TC_NODES("risk.tcNodes"), VP_PLAYER("risk.vpPlayer"), JM_UNKNOWN_WORLD("risk.jmUnknownWorld"),
+        NEI_CONFLICT("risk.neiConflict"), VP_CONFLICT("risk.vpConflict"), JM_CONFLICT("risk.jmConflict"),
+        READ_ERROR("policy.readError");
+
+        private final String key;
+        Risk(String key) { this.key = key; }
+        private String message() { return L10n.tr("gtnhclienttweaks.migration." + key); }
+    }
+
+    private Risk riskKind;
 
     public boolean recommended() {
-        return !empty && risk() == null
+        return !empty && !hasRisk()
             && (category.preference() || category.online() && category != Category.TC_NODES);
     }
 
-    public String risk() { return risk; }
+    public Risk riskKind() { return riskKind; }
+    public boolean hasRisk() { return riskKind != null; }
+    public String risk() { return riskKind == null ? null : riskKind.message(); }
 
-    public void assess(String warning) {
-        risk = warning;
+    public void assessRisk(Risk warning) {
+        riskKind = warning;
         choose(recommended());
     }
 
     public void choose(boolean value) {
-        selection.choose(value && !empty && risk == null);
+        selection.choose(value && !empty && !hasRisk());
     }
 
     public void acceptRisk() {
-        if (!empty) selection.accept(risk);
+        if (!empty && hasRisk()) selection.accept(riskKind);
     }
 
-    public boolean approved(String warning) {
+    public boolean approvedRisk(Risk warning) {
         return selection.approved(warning);
     }
 

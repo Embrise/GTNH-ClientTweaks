@@ -91,7 +91,8 @@ final class ReviewRows {
         card.selection = selected + " / " + total;
         card.addText(description, UiChrome.TEXT_SUB);
         group.detailCard = card;
-        rows.add(group);
+        group.inspectKey = "review:category:" + category.name();
+        List<Row> children = new ArrayList<>();
         for (MigrationItem item : chosen) {
             String location = item.category == Category.SERVERS_DAT ? item.sourceKey : item.sourceRelDir;
             String locationLabel = L10n.tr(item.category == Category.SERVERS_DAT
@@ -102,17 +103,21 @@ final class ReviewRows {
                 .addPath(locationLabel, location, UiChrome.TEXT_SUB);
             if (item.risk() != null) {
                 // Keep the original, separate risk notice in the same group, but expose its full location too.
-                int first = rows.size();
-                confirmed(item);
-                for (int i = first; i < rows.size(); i++) rows.get(i).depth = 1;
-                if (first < rows.size()) rows.get(first).detailCard = detail.addText(item.risk(), UiChrome.ACCENT_GOLD);
+                int first = children.size();
+                pathRows(children, L10n.tr("gtnhclienttweaks.migration.review.riskItem", name(item)), item.risk());
+                if (first < children.size()) children.get(first).detailCard = detail.addText(item.risk(), UiChrome.ACCENT_GOLD);
             } else {
                 Row row = new Row(name(item), location, UiChrome.TEXT_PRIMARY, null);
-                row.depth = 1;
                 row.detailCard = detail;
-                rows.add(row);
+                children.add(row);
             }
         }
+        if (!children.isEmpty()) {
+            // The confirmation groups were always open, with no collapse control.
+            group.disclosure = ItemList.Disclosure.FIXED;
+            group.children = entries -> entries.addAll(children);
+        }
+        rows.add(group);
     }
 
     private void confirmed(MigrationItem item) {
@@ -123,18 +128,20 @@ final class ReviewRows {
         rows.add(new Row(name, description, UiChrome.TEXT_PRIMARY, null));
     }
 
+    private void pathRows(String name, String text) { pathRows(rows, name, text); }
+
     @SuppressWarnings("unchecked")
-    private void pathRows(String name, String text) {
+    private void pathRows(List<Row> destination, String name, String text) {
         List<String> lines = new ArrayList<>();
         for (Object line : font.func_78271_c(text, wrapW)) {
             lines.add(String.valueOf(line));
         }
         if (lines.isEmpty()) return;
-        rows.add(new Row(name, lines.get(0), UiChrome.TEXT_PRIMARY, null));
+        destination.add(new Row(name, lines.get(0), UiChrome.TEXT_PRIMARY, null));
         for (int i = 1; i < lines.size(); i += 2) {
             String first = lines.get(i);
             String second = (i + 1 < lines.size()) ? lines.get(i + 1) : "";
-            rows.add(new Row(first, second, UiChrome.TEXT_SUB, null));
+            destination.add(new Row(first, second, UiChrome.TEXT_SUB, null));
         }
     }
 

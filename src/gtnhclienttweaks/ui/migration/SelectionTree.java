@@ -2,6 +2,7 @@ package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.model.MigrationSelection;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.migration.transfer.MigrationEngine;
@@ -13,7 +14,7 @@ import static gtnhclienttweaks.ui.migration.DetailContent.*;
 
 /** Builds one level at a time. Child factories always read the live selection. */
 final class SelectionTree {
-    boolean packOrderManualOff;
+    private MigrationSelection choices;
     private ScanCoverage coverage;
     private List<MigrationItem> items;
     private final Map<Category, List<MigrationItem>> byCategory = new EnumMap<>(Category.class);
@@ -38,14 +39,11 @@ final class SelectionTree {
         rows.add(row);
     }
 
-    void reset() {
-        packOrderManualOff = false;
-    }
-
-    void render(List<MigrationItem> items, List<Row> rows, boolean exporting, ScanCoverage coverage,
+    void render(MigrationSelection choices, List<Row> rows, boolean exporting, ScanCoverage coverage,
                 Runnable refresh, Consumer<MigrationItem> warn) {
         this.coverage = coverage;
-        this.items = items;
+        this.choices = choices;
+        this.items = choices.items();
         this.exporting = exporting;
         this.refresh = refresh;
         this.warn = warn;
@@ -76,7 +74,7 @@ final class SelectionTree {
             if (it.lastModified > 0) desc += " | " + formatFullDate(it.lastModified);
             String label = worldName(it);
             Row row = new Row(label, desc, it.selected() ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY,
-                () -> { it.choose(!it.selected()); refresh.run(); });
+                () -> toggle(it));
             row.mark(it.selected(), false);
             row.inspectKey = "world:" + it.sourceKey;
             DetailRenderer.DetailCard worldCard = new DetailRenderer.DetailCard(worldName(it), selectionColor(it.selected(), false));
@@ -131,7 +129,7 @@ final class SelectionTree {
             Row child = new Row(companionName(part),
                 partDesc,
                 on ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY,
-                () -> { it.include(part, !on); refresh.run(); });
+                () -> { if (choices.toggleCompanion(it, part)) refresh.run(); });
             child.mark(on, false);
             child.inspectKey = "comp:" + it.sourceKey + ":" + part.name();
             child.detailCard = new DetailRenderer.DetailCard(companionName(part), selectionColor(on, false))
@@ -237,11 +235,7 @@ final class SelectionTree {
             return;
         }
         SelectionGroup group = new SelectionGroup(list);
-        Runnable toggle = () -> {
-            if ("extras".equals(key) || "extra:PACKS".equals(key)) packOrderManualOff = false;
-            group.toggle();
-            refresh.run();
-        };
+        Runnable toggle = () -> { if (choices.toggleGroup(list)) refresh.run(); };
         boolean categorySummary = "multiplayer".equals(key) || "extras".equals(key);
         Map<Category, String> unavailable = new LinkedHashMap<>();
         for (Category cat : observed)
@@ -258,18 +252,9 @@ final class SelectionTree {
     }
 
     private void toggle(MigrationItem item) {
-        if (!item.selected() && item.risk() != null) {
-            warn.accept(item);
-            return;
-        }
-        item.choose(!item.selected() || item.partial());
-        if (item.category == Category.PACK_ORDER) {
-            packOrderManualOff = !item.selected();
-        } else if (item.category == Category.PACKS && item.selected() && item.packOrder > 0
-                && !packOrderManualOff && packOrder != null) {
-            packOrder.choose(true);
-        }
-        refresh.run();
+        MigrationSelection.ToggleResult result = choices.toggle(item);
+        if (result == MigrationSelection.ToggleResult.NEEDS_CONFIRMATION) warn.accept(item);
+        else if (result == MigrationSelection.ToggleResult.CHANGED) refresh.run();
     }
 
     private void leaves(List<Row> rows, List<MigrationItem> list) {
@@ -279,7 +264,7 @@ final class SelectionTree {
             boolean editable = hasSettingChanges(it);
             Runnable choose = () -> toggle(it);
             if (editable && it.category.personal()) {
-                rows.add(new PreferenceRows(it, exporting, refresh).root(label, choose));
+                rows.add(new PreferenceRows(choices, it, exporting, refresh).root(label, choose));
                 continue;
             }
             String desc = !exporting && it.importSummary != null ? it.importSummary : it.detailSummary;
@@ -340,7 +325,7 @@ final class SelectionTree {
             } else if (it.category.personal() || it.category == Category.CUSTOM_CFG) {
                 if (it.category == Category.CUSTOM_CFG)
                     card.addText(L10n.tr("gtnhclienttweaks.migration.customCfg.spNotice"), 0xe6c87a);
-                if (editable) addSettings(card, it, it.sourceRelDir, exporting, refresh);
+                if (editable) addSettings(card, choices, it, it.sourceRelDir, exporting, refresh);
                 if (it.bytes > 0 || it.lastModified > 0)
                     card.divide().addText(size(it.bytes) + (it.lastModified > 0 ? "  |  " + formatFullDate(it.lastModified) : ""), 0x98a6af);
             } else if (it.category == Category.JM_MP || it.category == Category.VP_CLIENT || it.category == Category.TC_NODES) {

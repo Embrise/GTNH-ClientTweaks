@@ -9,6 +9,7 @@ import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.MigrationPlan;
+import gtnhclienttweaks.migration.model.MigrationSelection;
 import gtnhclienttweaks.migration.model.MigrationReport;
 import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.migration.source.SourceInfo;
@@ -42,6 +43,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private MigrationPreview reviewed;
     private MigrationPlan plan;
     private List<MigrationItem> items = Collections.emptyList();
+    private MigrationSelection choices = new MigrationSelection(items);
     final ItemList list = new ItemList();
     final ExportForm exportForm = new ExportForm();
     private final SourceBrowser browser = new SourceBrowser();
@@ -54,7 +56,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private List<Path> backups = Collections.emptyList();
     private Map<Path, BackupTransaction.BackupInfo> backupInfos = Collections.emptyMap();
     private final SelectionTree selectionTree = new SelectionTree();
-    private final Set<String> reviewDisclosures = new HashSet<>();
+    private final ItemList.TreeState reviewDisclosures = new ItemList.TreeState();
 
     private MigrationItem detail;
     PageLayout frame;
@@ -83,12 +85,17 @@ public final class MigrationScreen extends SingleClickScreen {
 
     private boolean exporting() { return task == Task.EXPORT; }
 
-    private boolean hasWorld() { return count(records(items, Category.WORLD)) > 0; }
+    private MigrationSelection choices() {
+        // A new scan replaces the source records, including any pending risk confirmation.
+        if (!choices.owns(items)) choices = new MigrationSelection(items);
+        return choices;
+    }
 
     private void go(Page next) { go(next, 0); }
 
     private void go(Page next, int scroll) {
         if (page == Page.SELECT && (next == Page.WARNING || next == Page.REVIEW)) selection.remember(list);
+        if (page == Page.REVIEW && next != page) plan = null;
         if (next != page) list.clearInspected();
         page = next;
         list.offset = scroll;
@@ -275,7 +282,7 @@ public final class MigrationScreen extends SingleClickScreen {
             : importHint();
         boolean editing = list.fullDetail && !frame.useSidePanel;
         List<Row> roots = new ArrayList<>();
-        selectionTree.render(items, roots, exporting(), reviewed == null ? new ScanCoverage() : reviewed.coverage,
+        selectionTree.render(choices(), roots, exporting(), reviewed == null ? new ScanCoverage() : reviewed.coverage,
             this::refresh, it -> { detail = it; go(Page.WARNING); });
         modRows.select(roots, exporting(), this::refresh);
         selection.bind(list, roots);
@@ -324,7 +331,10 @@ public final class MigrationScreen extends SingleClickScreen {
                 DetailRenderer.measureDetailCard(field_146289_q, frame.importReviewCard, frame.innerW));
             frame.listY = frame.cardTop + frame.importCardHeight + 6;
         }
-        plan = new MigrationPlan(items, exporting() && modRows.include);
+        // Freeze selected records on transition to REVIEW. Only the two explicit consent bits may change here.
+        if (plan == null || !plan.belongsTo(items)) plan = new MigrationPlan(items, exporting() && modRows.include);
+        if (plan.sourceClosed != sourceClosed || plan.modRiskAccepted != modRows.accepted)
+            plan = plan.withConfirmations(sourceClosed, modRows.accepted);
         boolean worldSelected = plan.worlds > 0;
         modRows.review(list.rows, exporting(), worldSelected, this::refresh);
         if (needsClosedSource()) {
@@ -333,8 +343,11 @@ public final class MigrationScreen extends SingleClickScreen {
                 sourceClosed ? UiChrome.ACCENT_GREEN : UiChrome.ACCENT_GOLD,
                 () -> { sourceClosed = !sourceClosed; refresh(); }).mark(sourceClosed, false));
         }
-        SettingRows comparisons = new SettingRows(list.rows, reviewDisclosures, this::refresh, list::reveal, exporting());
-        new ReviewRows(list.rows, field_146289_q, frame.innerW).render(items, plan, exporting(), comparisons);
+        List<Row> roots = new ArrayList<>(list.rows);
+        list.rows.clear();
+        SettingRows comparisons = new SettingRows(roots, exporting());
+        new ReviewRows(roots, field_146289_q, frame.innerW).render(items, plan, exporting(), comparisons);
+        list.bindTree(roots, reviewDisclosures, false, this::refresh);
         frame.next = L10n.tr(exporting()
             ? "gtnhclienttweaks.migration.btn.confirmExport"
             : "gtnhclienttweaks.migration.btn.confirmImport");
@@ -395,13 +408,16 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private String pendingConfirmation() {
-        if (needsClosedSource() && !sourceClosed) return "gtnhclienttweaks.migration.status.closeSource";
-        if (!exporting() && modRows.needsConfirmation(hasWorld())) return "gtnhclienttweaks.migration.status.modRisk";
+        if (plan == null) return null;
+        MigrationPlan.PendingConfirmation pending = plan.pendingConfirmation(task == Task.INSTANCE,
+            !exporting() && modRows.requiresWorldConfirmation());
+        if (pending == MigrationPlan.PendingConfirmation.SOURCE_CLOSED) return "gtnhclienttweaks.migration.status.closeSource";
+        if (pending == MigrationPlan.PendingConfirmation.MOD_RISK) return "gtnhclienttweaks.migration.status.modRisk";
         return null;
     }
 
     private boolean needsClosedSource() {
-        return task == Task.INSTANCE && hasWorld();
+        return task == Task.INSTANCE && plan != null && plan.worlds > 0;
     }
 
     private void presetBar(int y, int width) {
@@ -434,13 +450,16 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private void preset(MigrationPlan.Preset preset) {
-        selectionTree.packOrderManualOff = false;
         if (preset != MigrationPlan.Preset.ALL) modRows.include = false;
-        MigrationPlan.apply(items, preset);
+        choices().apply(preset);
         refresh();
     }
 
-    private void refresh() { go(page, list.offset); }
+    private void refresh() {
+        // Repaint the current page without triggering a navigation transition or replacing its business state.
+        error = "";
+        func_73866_w_();
+    }
 
     private void back() {
         if (activity.busy()) return;
@@ -462,6 +481,9 @@ public final class MigrationScreen extends SingleClickScreen {
                 returnToSources();
                 break;
             case WARNING:
+                choices().cancelPendingRisk();
+                go(Page.SELECT);
+                break;
             case REVIEW:
                 go(Page.SELECT);
                 break;
@@ -585,11 +607,12 @@ public final class MigrationScreen extends SingleClickScreen {
             MigrationPreview preview = MigrationPreview.read(scanTask.mode(), path, game, uuid, targetVersion, listener);
             return () -> {
                 selection.reset();
-                selectionTree.reset();
                 reviewDisclosures.clear();
+                plan = null;
                 modRows.reset(preview.mods);
                 reviewed = preview;
                 items = preview.items;
+                choices = new MigrationSelection(items);
                 source = preview.source;
                 sourceOffset = list.offset;
                 if (scanTask == Task.EXPORT) {
@@ -687,10 +710,11 @@ public final class MigrationScreen extends SingleClickScreen {
                 } else if (page == Page.SELECT) {
                     sourceClosed = false;
                     modRows.accepted = false;
+                    plan = new MigrationPlan(items, exporting() && modRows.include);
                     if (exporting()) exportForm.ensureDefault(gameDir());
                     go(Page.REVIEW);
                 } else if (page == Page.WARNING) {
-                    detail.acceptRisk();
+                    choices().acceptPendingRisk();
                     back();
                 } else {
                     confirm();
