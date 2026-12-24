@@ -146,7 +146,9 @@ final class PreferenceRows {
             row.inspectKey = "file:" + item.category.name() + ":" + path;
             row.inactive = total == 0 && preview.skipped == 0;
             row.rightMetaColor = statusColor();
-            row.detailCard = new DetailCard(path, row.rightMetaColor);
+            // The fixed heading can be shortened by the viewport; the body always retains the complete native path.
+            row.detailCard = new DetailCard(filename, row.rightMetaColor)
+                .addPath(L10n.tr("gtnhclienttweaks.migration.detail.label.relPath"), path, TEXT_SUB);
             if (item.category == Category.CUSTOM_CFG) ruleNotice(row.detailCard);
             List<String> observations = observations();
             if (!observations.isEmpty()) row.detailCard.addText(String.join(" | ", observations),

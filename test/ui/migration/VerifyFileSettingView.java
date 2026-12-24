@@ -169,7 +169,8 @@ public final class VerifyFileSettingView {
             && !shows(overview, NOTE), "Rules use the same read-only file overview, without hidden controls or notes");
         Row row = rows.root(rule, rule.sourceKey, () -> choices.toggle(rule));
         check(row.name.equals("InfernalMobs.cfg") && row.inspectKey.equals("file:CUSTOM_CFG:" + RULE)
-            && row.detailCard.heading.equals(RULE) && row.rightMeta.equals("1/2")
+            && row.detailCard.heading.equals("InfernalMobs.cfg") && row.rightMeta.equals("1/2")
+            && row.detailCard.entries.stream().anyMatch(entry -> entry.isPath && RULE.equals(entry.value))
             && row.description.equals(PreferenceNames.filePurpose(RULE, Category.CUSTOM_CFG)) && row.children == null,
             "Rule file is a directly inspectable, named file with the same fixed counter");
         DetailEntry elite = changes(row.detailCard).get(0);

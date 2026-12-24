@@ -621,6 +621,63 @@ public final class VerifyMigrationScreen {
         item.filePreviews.put(path, preview);
     }
 
+    private static boolean hasFilePath(ItemList.Row row, String path) {
+        return row.detailCard.heading.equals(path.substring(path.lastIndexOf('/') + 1))
+            && row.detailCard.entries.stream().anyMatch(e -> e.isPath && path.equals(e.value));
+    }
+
+    private static void checkWrappedFilePaths(int width) throws Exception {
+        String mapPath = "journeymap/config/5.2/journeymap.minimap.config";
+        String rulePath = "config/AppliedEnergistics2/AppliedEnergistics2.cfg";
+        MigrationItem map = MigrationItem.simple(Category.MAP_PREFS, mapPath, "Map");
+        fillFile(map, mapPath, 3, "map.");
+        MigrationItem rule = MigrationItem.customCfg(rulePath, "AppliedEnergistics2/AppliedEnergistics2.cfg", "AE2");
+        fillFile(rule, rulePath, 2, "rule.");
+        map.choose(true); rule.choose(true);
+        MigrationScreen screen = selectionScreen(width, java.util.Arrays.asList(map, rule));
+        pick(screen, L10n.tr("gtnhclienttweaks.migration.group.modPrefs"), 0, true);
+        inspect(screen, map.category.tag(), 1);
+        verifyRenderedFilePath(screen, mapPath);
+        clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.keep", "0"));
+        if (map.selectedSettingCount() != 2 || rule.selectedSettingCount() != 2)
+            throw new AssertionError("Wrapped paths must not offset file choice hit targets");
+        if (screen.list.fullDetail) press(screen, 0);
+        pick(screen, L10n.tr("gtnhclienttweaks.migration.group.customCfg"), 0, true);
+        inspect(screen, "AppliedEnergistics2.cfg", 1);
+        verifyRenderedFilePath(screen, rulePath);
+        clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.keep", "0"));
+        if (rule.selectedSettingCount() != 1 || map.selectedSettingCount() != 2)
+            throw new AssertionError("Wrapped rule path and warning must preserve the exact choice target");
+    }
+
+    private static void verifyRenderedFilePath(MigrationScreen screen, String path) {
+        ItemList list = screen.list;
+        FontRenderer font = screen.field_146289_q;
+        DetailRenderer.DetailCard card = list.inspectedRow.detailCard;
+        if (!hasFilePath(list.inspectedRow, path))
+            throw new AssertionError("A real file card must keep its short title and full body path");
+        List<String> parts = UiChrome.wrapPath(font, path, list.detailRight - list.detailLeft - 20);
+        if (!String.join("", parts).equals(path)) throw new AssertionError("Path wrapping cannot remove characters");
+        java.util.Set<String> missing = new java.util.HashSet<>(parts);
+        card.scrollY = 0;
+        boolean scrolled = false;
+        for (int attempt = 0; attempt < 30; attempt++) {
+            font.lines.clear();
+            screen.func_73863_a(list.detailLeft + 10, list.detailTop + 40, 0);
+            // Only the scrolling body is evidence; the shortened fixed heading is not.
+            missing.removeIf(part -> {
+                int[] at = font.positions.get(part);
+                return at != null && at[0] >= list.detailLeft && at[1] >= list.detailTop + 26
+                    && at[1] < list.detailBottom;
+            });
+            if (!card.scroll(-1)) break;
+            scrolled = true;
+        }
+        if (!missing.isEmpty() || screen.field_146294_l == 320 && (!scrolled || parts.size() < 2))
+            throw new AssertionError("Complete relative path must render in the scrollable detail: " + missing);
+        card.scrollY = 0;
+    }
+
     private static void checkUnifiedInputAndCounts(int width) throws Exception {
         MigrationItem game = MigrationItem.simple(Category.GAME, "options.txt", "Game");
         fillFile(game, "options.txt", 32, "game.");
@@ -684,7 +741,14 @@ public final class VerifyMigrationScreen {
                 || !PreferenceNames.filePurpose("unknown.cfg", Category.GAME).equals(
                     L10n.tr("gtnhclienttweaks.migration.filePurpose.settings")))
             throw new AssertionError("Use short, owner-aware purposes with a safe unknown-file fallback");
-        // Double-clicking a leaf in the unused arrow column opens its editor, never a setting or checkbox.
+        // The unused arrow column is the ordinary row body for both a single click and a double-click.
+        clickClock += SelectionView.DOUBLE_CLICK_NANOS + 1;
+        rowInput(screen, optionsKey, 0, true);
+        finishSingleClick(screen);
+        if (list.fullDetail != narrow || !optionsKey.equals(list.inspectedKey) || !editable(list.inspectedRow)
+                || game.selectedCount("options.txt") != 0)
+            throw new AssertionError("Single click in the empty arrow slot must inspect, not select");
+        if (narrow) press(screen, 0);
         doubleInput(screen, optionsKey, true);
         if (list.fullDetail != narrow || !optionsKey.equals(list.inspectedKey) || !editable(list.inspectedRow)
                 || game.selectedCount("options.txt") != 0)
@@ -2591,12 +2655,12 @@ public final class VerifyMigrationScreen {
                 || !list.rows.get(2).inactive || list.rows.get(2).depth != 1)
             throw new AssertionError("Inactive siblings must follow the editable file inside its group");
         if (list.rows.stream().filter(VerifyMigrationScreen::editable).count() != 1 || list.rows.stream()
-                .noneMatch(r -> r.children == null && r.name.equals(nei.category.tag()) && r.detailCard.heading.equals(path)
+                .noneMatch(r -> r.children == null && r.name.equals(nei.category.tag()) && hasFilePath(r, path)
                     && r.description.equals(PreferenceNames.filePurpose(path, nei.category))))
             throw new AssertionError("Single file must not add another folder");
         pick(screen, nei.category.tag(), 1, true);
         screen.func_73863_a(0, 0, 0);
-        if (!path.equals(list.inspectedRow.detailCard.heading) || !list.inspectedRow.detailCard.scroll(-120))
+        if (!hasFilePath(list.inspectedRow, path) || !list.inspectedRow.detailCard.scroll(-120))
             throw new AssertionError("Open the only file directly");
         checkSelectionSurfaces(screen);
         int scroll = list.inspectedRow.detailCard.scrollY;
@@ -2696,7 +2760,7 @@ public final class VerifyMigrationScreen {
         clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.keep", "0.5"));
         if (list.fullDetail) press(screen, 0);
         pick(screen, "angelica-options.json", 2, true);
-        if (!video.equals(list.inspectedRow.detailCard.heading) || list.inspectedRow.detailCard.entries.stream().filter(e -> e.toggle != null).count() != 2)
+        if (!hasFilePath(list.inspectedRow, video) || list.inspectedRow.detailCard.entries.stream().filter(e -> e.toggle != null).count() != 2)
             throw new AssertionError("Switching files must replace the editor");
         clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.keep", "3"));
         clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.use", "FAST"));
@@ -2820,7 +2884,7 @@ public final class VerifyMigrationScreen {
         pick(screen, "fullmap.config", 2, true);
         int offset = list.offset;
         if (list.fullDetail != (width == 320) || !editable(list.inspectedRow) || map.selected()
-                || !full.equals(list.inspectedRow.detailCard.heading))
+                || !hasFilePath(list.inspectedRow, full))
             throw new AssertionError("Clicking a filename opens only its options");
         screen.func_73863_a(list.left + 10, list.listY + 4, 0);
         if (!list.inspectedRow.name.contains("fullmap.config")) throw new AssertionError("Hover switched files");
@@ -3049,6 +3113,7 @@ public final class VerifyMigrationScreen {
                     checkServerRowIdentity(width);
                     checkReviewPlanFreeze(width);
                     checkUnifiedInputAndCounts(width);
+                    checkWrappedFilePaths(width);
                     checkConfirmationContents(width);
                     checkMixedSelection(width);
                     checkSingleFile(width);
