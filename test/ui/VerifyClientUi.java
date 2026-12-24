@@ -46,8 +46,11 @@ public final class VerifyClientUi {
             throw new AssertionError("Compact update page");
         Field state = UpdateManager.class.getDeclaredField("state");
         Field latest = UpdateManager.class.getDeclaredField("latestManifest");
+        Field detail = UpdateManager.class.getDeclaredField("statusDetail");
         state.setAccessible(true);
         latest.setAccessible(true);
+        detail.setAccessible(true);
+        Object previousDetail = detail.get(null);
         try {
             String title = L10n.tr("gtnhclienttweaks.update.title");
             String current = L10n.tr("gtnhclienttweaks.update.current",
@@ -63,8 +66,21 @@ public final class VerifyClientUi {
                     UpdateManager.State.CHECKING, UpdateManager.State.ERROR}) {
                 state.set(null, next);
                 latest.set(null, next == UpdateManager.State.UP_TO_DATE ? stable : null);
+                detail.set(null, next == UpdateManager.State.ERROR ? "Synthetic check failed" : "");
                 updates.field_146289_q.lines.clear();
                 updates.func_73863_a(0, 0, 0);
+                if (next == UpdateManager.State.ERROR) {
+                    GuiButton recheck = updates.field_146292_n.stream().filter(b -> b.field_146127_k == 2).findFirst().get();
+                    GuiButton reason = updates.field_146292_n.stream().filter(b -> b.field_146127_k == 6).findFirst().get();
+                    if (!reason.field_146124_l || !recheck.field_146124_l
+                            || !recheck.field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.recheck"))
+                            || !updates.field_146289_q.lines.containsValue("Synthetic check failed")
+                            || updates.field_146292_n.stream().anyMatch(b -> b.field_146127_k == 1 || b.field_146127_k == 5))
+                        throw new AssertionError("Check failure must offer an explicit reason and recheck, not a download");
+                    textY(updates, title);
+                    textY(updates, current);
+                    continue;
+                }
                 if (!compact.equals(buttonBounds(updates)) || titleY != textY(updates, title)
                         || currentY != textY(updates, current) || currentX != updates.field_146289_q.lineX.get(currentY)
                         || !updates.field_146289_q.lines.containsKey(statusY))
@@ -84,6 +100,9 @@ public final class VerifyClientUi {
             if (!updates.field_146289_q.lines.containsValue("first")) throw new AssertionError("Missing notes");
             if (textY(updates, L10n.tr("gtnhclienttweaks.update.latest", "1.0.0")) >= textY(updates, current))
                 throw new AssertionError("Latest stable version must appear above the current version");
+            int y = textY(updates, "first");
+            Mouse.x = updates.field_146297_k.field_71443_c / 2;
+            Mouse.y = ((height - y - 1) * updates.field_146297_k.field_71440_d + height - 1) / height;
             Mouse.accumulated = -120;
             updates.func_146269_k();
             updates.field_146289_q.lines.clear();
@@ -110,6 +129,7 @@ public final class VerifyClientUi {
                 throw new AssertionError("Version headings must precede notes in descending order");
         } finally {
             latest.set(null, null);
+            detail.set(null, previousDetail);
             state.set(null, UpdateManager.State.IDLE);
         }
     }
@@ -172,56 +192,153 @@ public final class VerifyClientUi {
         }
     }
 
+    private static GuiButton settingsButton(SettingsScreen screen, int id) {
+        return screen.field_146292_n.stream().filter(b -> b.field_146127_k == id).findFirst()
+            .orElseThrow(() -> new AssertionError("Missing settings button " + id));
+    }
+
+    private static void settingsClick(SettingsScreen screen, int id) {
+        GuiButton button = settingsButton(screen, id);
+        if (!button.field_146124_l) throw new AssertionError("Disabled settings button " + id);
+        screen.clickCenter(button);
+    }
+
+    private static void checkStation(SettingsScreen screen, String header, boolean editable) {
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(0, 0, 0);
+        checkEntry(screen, 10);
+        if (!screen.field_146289_q.lines.containsValue(L10n.tr("gtnhclienttweaks.settings.section." + header)))
+            throw new AssertionError("Wrong layout state heading " + header);
+        for (int id = 10; id < 14; id++) {
+            if (settingsButton(screen, id).field_146124_l != editable)
+                throw new AssertionError("Wrong layout availability in " + header);
+        }
+    }
+
     public static void checkSettings(int width, int height) throws Exception {
         checkClientHub(width, height);
-        new Plugin().getASMTransformerClass();
-        SettingsScreen settings = new SettingsScreen(null);
-        settings.field_146294_l = width;
-        settings.field_146295_m = height;
-        settings.func_73866_w_();
-        settings.func_73863_a(0, 0, 0);
-        checkEntry(settings, 10);
-        int checkedCount = 0;
-        for (int i = 0; i < 4; i++) {
-            GuiButton b = settings.field_146292_n.get(i + 2);
-            if (!b.field_146124_l) throw new AssertionError("Active layout button must stay enabled");
-            boolean isCurrent = i == gtnhclienttweaks.station.Layout.current.ordinal();
-            if (isCurrent != b.field_146126_j.contains("✓")) throw new AssertionError("Active layout marker mismatch");
-            if (b.field_146126_j.contains("✓")) checkedCount++;
-        }
-        if (checkedCount != 1) throw new AssertionError("Expected exactly one checked layout button");
-        settings.func_146284_a(settings.field_146292_n.get(1));
-        if (settings.field_146292_n.get(2).field_146124_l || !Plugin.stationLoaded
-                || ConfigStore.enabled(ConfigStore.load(), ConfigStore.STATION_PATCH))
-            throw new AssertionError("Station toggle should disable choices without unloading");
-        settings.field_146289_q.lines.clear();
-        settings.func_73863_a(0, 0, 0);
-        if (!settings.field_146289_q.lines.containsValue(L10n.tr("gtnhclienttweaks.settings.section.patches.restart")))
-            throw new AssertionError("Restart hint");
-        settings.func_146284_a(settings.field_146292_n.get(0));
-        if (Plugin.scaleLoaded || !ConfigStore.enabled(ConfigStore.load(), ConfigStore.SCALE_PATCH))
-            throw new AssertionError("Scale patch must wait for restart");
-        settings.func_146284_a(settings.field_146292_n.get(6));
-        if (ConfigStore.checkUpdatesEnabled(ConfigStore.load())) throw new AssertionError("Startup check toggle");
-        settings.func_146284_a(settings.field_146292_n.get(8));
-        if (ConfigStore.checkUpdatesEnabled(ConfigStore.load())
-                || !L10n.tr("gtnhclienttweaks.settings.resetConfirm").equals(settings.field_146292_n.get(8).field_146126_j))
-            throw new AssertionError("First reset click must require confirmation");
-        settings.func_146284_a(settings.field_146292_n.get(8));
-        settings.field_146289_q.lines.clear();
-        settings.func_73863_a(0, 0, 0);
-        if (settings.field_146289_q.lines.containsValue(L10n.tr("gtnhclienttweaks.settings.section.patches.restart"))
-                || !settings.field_146292_n.get(2).field_146124_l
-                || !ConfigStore.checkUpdatesEnabled(ConfigStore.load())
-                || !L10n.tr("gtnhclienttweaks.settings.reset").equals(settings.field_146292_n.get(8).field_146126_j))
-            throw new AssertionError("Reset toggles");
-        GuiButton scaleBtn = settings.field_146292_n.get(0);
-        settings.field_146289_q.lines.clear();
-        settings.func_73863_a(scaleBtn.field_146128_h + 10, scaleBtn.field_146129_i + 10, 0);
-        checkEntry(settings, 10);
-        String tipScale = L10n.tr("gtnhclienttweaks.settings.tip.scale");
-        if (!settings.field_146289_q.drawn.contains(tipScale)) {
-            throw new AssertionError("Missing or truncated scale hint at width " + width + ": " + tipScale);
+        java.util.Properties before = ConfigStore.load();
+        boolean oldStation = Plugin.stationLoaded, oldScale = Plugin.scaleLoaded;
+        gtnhclienttweaks.config.StorageLayout oldLayout = gtnhclienttweaks.station.Layout.current;
+        try {
+            ConfigStore.write(ConfigStore.defaults());
+            ConfigStore.saveScale("3.5");
+            new Plugin().getASMTransformerClass();
+            SettingsScreen settings = new SettingsScreen(null);
+            settings.field_146294_l = width;
+            settings.field_146295_m = height;
+            settings.func_73866_w_();
+            checkStation(settings, "layout", true);
+            int checkedCount = 0;
+            for (int i = 0; i < 4; i++) {
+                GuiButton b = settingsButton(settings, 10 + i);
+                boolean isCurrent = i == gtnhclienttweaks.station.Layout.current.ordinal();
+                if (isCurrent != b.field_146126_j.contains("✓")) throw new AssertionError("Active layout marker mismatch");
+                if (b.field_146126_j.contains("✓")) checkedCount++;
+            }
+            if (checkedCount != 1) throw new AssertionError("Expected exactly one checked layout button");
+
+            settingsClick(settings, 2);
+            checkStation(settings, "layoutStopping", true);
+            if (!Plugin.stationLoaded || ConfigStore.enabled(ConfigStore.load(), ConfigStore.STATION_PATCH))
+                throw new AssertionError("Pending stop cannot unload actual patch");
+            settingsClick(settings, 11);
+            if (gtnhclienttweaks.station.Layout.current != gtnhclienttweaks.config.StorageLayout.SYMMETRIC
+                    || gtnhclienttweaks.config.StorageLayout.read(ConfigStore.load()) != gtnhclienttweaks.config.StorageLayout.SYMMETRIC)
+                throw new AssertionError("Pending stop still permits live/saved layout choice");
+            if (!settings.field_146289_q.lines.containsValue(L10n.tr("gtnhclienttweaks.settings.section.patches.restart")))
+                throw new AssertionError("Restart hint");
+
+            // Model a new client start with the saved disabled setting, without invoking a game.
+            new Plugin().getASMTransformerClass();
+            settings.func_73866_w_();
+            checkStation(settings, "layoutOff", false);
+            settingsClick(settings, 2);
+            checkStation(settings, "layoutStarting", true);
+            settingsClick(settings, 12);
+            if (Plugin.stationLoaded || gtnhclienttweaks.config.StorageLayout.read(ConfigStore.load())
+                    != gtnhclienttweaks.config.StorageLayout.MIRROR)
+                throw new AssertionError("Pending start saves layout but does not load patch");
+            settingsClick(settings, 1);
+            if (Plugin.scaleLoaded || !ConfigStore.enabled(ConfigStore.load(), ConfigStore.SCALE_PATCH))
+                throw new AssertionError("Scale patch must wait for restart");
+            settingsClick(settings, 3);
+            if (ConfigStore.checkUpdatesEnabled(ConfigStore.load())) throw new AssertionError("Startup check toggle");
+
+            settingsClick(settings, 4);
+            GuiButton cancel = settingsButton(settings, 5), confirm = settingsButton(settings, 7);
+            if (cancel.field_146128_h == confirm.field_146128_h)
+                throw new AssertionError("Reset confirmation must occupy different position");
+            settings.field_146289_q.lines.clear();
+            settings.func_73863_a(0, 0, 0);
+            checkEntry(settings, 10);
+            if (!settings.field_146289_q.drawn.contains(L10n.tr("gtnhclienttweaks.settings.tip.resetConfirm")))
+                throw new AssertionError("Reset scope must remain visible without hover");
+            // A physical double click at the old reset position reaches cancel, not confirm.
+            settings.clickCenter(cancel);
+            if (ConfigStore.checkUpdatesEnabled(ConfigStore.load()))
+                throw new AssertionError("Repeated left click performed reset");
+            settingsClick(settings, 4);
+            settingsClick(settings, 12); // Already-chosen layout still cancels confirmation.
+            settingsButton(settings, 4);
+            settingsClick(settings, 4);
+            settings.func_73869_a((char) 0, 1);
+            settings.func_73866_w_();
+            settingsButton(settings, 4);
+            settingsClick(settings, 4);
+            settingsClick(settings, 7);
+            if (!ConfigStore.checkUpdatesEnabled(ConfigStore.load())
+                    || !ConfigStore.enabled(ConfigStore.load(), ConfigStore.STATION_PATCH)
+                    || ConfigStore.enabled(ConfigStore.load(), ConfigStore.SCALE_PATCH)
+                    || !"3.5".equals(ConfigStore.scale(ConfigStore.load()))
+                    || gtnhclienttweaks.config.StorageLayout.read(ConfigStore.load()) != gtnhclienttweaks.config.StorageLayout.ADAPTIVE)
+                throw new AssertionError("Explicit reset restores page preferences and retains video scale");
+            checkStation(settings, "layoutStarting", true);
+            new Plugin().getASMTransformerClass();
+            settings.func_73866_w_();
+            checkStation(settings, "layout", true);
+            GuiButton scaleBtn = settingsButton(settings, 1);
+            settings.field_146289_q.lines.clear();
+            settings.func_73863_a(scaleBtn.field_146128_h + 10, scaleBtn.field_146129_i + 10, 0);
+            checkEntry(settings, 10);
+            String tipScale = L10n.tr("gtnhclienttweaks.settings.tip.scale");
+            if (!settings.field_146289_q.drawn.contains(tipScale))
+                throw new AssertionError("Missing or truncated scale hint at width " + width + ": " + tipScale);
+
+            // Test live file replacement only in the build's isolated config fixture.
+            byte[] newer = "configVersion=999\nstorageLayoutEnabled=false\nstorageLayout=ORIGINAL\nunknown=preserved\n"
+                .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            java.nio.file.Files.write(ConfigStore.PATH, newer);
+            settingsClick(settings, 2); // Save from existing screen must discover newer config and refuse.
+            if (!java.util.Arrays.equals(newer, java.nio.file.Files.readAllBytes(ConfigStore.PATH))
+                    || settingsButton(settings, 2).field_146124_l || settingsButton(settings, 4).field_146124_l)
+                throw new AssertionError("Newer config must stay byte-identical and read-only");
+            settings.func_73866_w_();
+            checkStation(settings, "layoutStopping", false);
+            java.nio.file.Files.delete(ConfigStore.PATH);
+            ConfigStore.write(ConfigStore.defaults());
+            settings.func_73866_w_();
+            gtnhclienttweaks.config.StorageLayout liveLayout = gtnhclienttweaks.station.Layout.current;
+            java.nio.file.Files.delete(ConfigStore.PATH);
+            java.nio.file.Files.createDirectory(ConfigStore.PATH);
+            try {
+                settingsClick(settings, 11);
+                if (gtnhclienttweaks.station.Layout.current != liveLayout
+                        || settingsButton(settings, 11).field_146124_l
+                        || !java.nio.file.Files.isDirectory(ConfigStore.PATH))
+                    throw new AssertionError("Failed save cannot change live layout or claim writable settings");
+            } finally {
+                java.nio.file.Files.delete(ConfigStore.PATH);
+            }
+        } finally {
+            // The fixture's original state is restored for existing UI and settings tests.
+            if (java.nio.file.Files.isRegularFile(ConfigStore.PATH)) {
+                java.nio.file.Files.delete(ConfigStore.PATH);
+            }
+            ConfigStore.write(before);
+            Plugin.stationLoaded = oldStation;
+            Plugin.scaleLoaded = oldScale;
+            gtnhclienttweaks.station.Layout.current = oldLayout;
         }
         checkUpdates(width, height);
     }

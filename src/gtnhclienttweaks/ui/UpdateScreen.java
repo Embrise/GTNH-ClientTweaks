@@ -25,11 +25,14 @@ public final class UpdateScreen extends SingleClickScreen {
     private static final int BTN_RELEASE = 3;
     private static final int BTN_BACK = 4;
     private static final int BTN_PREVIEW = 5;
+    private static final int BTN_FAILURE_DETAIL = 6;
 
     private enum Action { NONE, DOWNLOAD_STABLE, REVIEW_PREVIEW, CONFIRM_PREVIEW, APPLY }
 
     private Action primary = Action.NONE;
     private final GuiScreen parent;
+    private final Runnable recheck;
+    private boolean readingFailure;
     private State shown;
     private UpdateManifest shownStable;
     private UpdateManifest shownPreview;
@@ -57,8 +60,14 @@ public final class UpdateScreen extends SingleClickScreen {
     }
 
     UpdateScreen(GuiScreen parent, boolean restart) {
+        this(parent, restart, () -> UpdateManager.checkAsync(true));
+    }
+
+    // Rechecking always goes through the manager (the synthetic UI tests use its loopback endpoint).
+    UpdateScreen(GuiScreen parent, boolean restart, Runnable recheck) {
         this.restart = restart;
         this.parent = parent;
+        this.recheck = recheck;
     }
 
     @SuppressWarnings("unchecked")
@@ -79,7 +88,7 @@ public final class UpdateScreen extends SingleClickScreen {
         State state = UpdateManager.getState();
         // A recheck clears the manager's manifests. Keep the last layout and scroll position
         // until the result arrives, but never let a stale action use the previous manifest.
-        if (state == State.CHECKING && shown != null && confirmation == null
+        if (state == State.CHECKING && shown != null && shown != State.ERROR && !readingFailure && confirmation == null
                 && field_146294_l == lastWidth && field_146295_m == lastHeight) {
             if (shown != State.CHECKING) {
                 shown = state;
@@ -105,6 +114,7 @@ public final class UpdateScreen extends SingleClickScreen {
             return;
         }
         if (state != shown || stable != shownStable || preview != shownPreview || active != shownActive) {
+            readingFailure = false;
             localFeedback = "";
             offset = 0;
         }
@@ -123,6 +133,10 @@ public final class UpdateScreen extends SingleClickScreen {
     private void rebuild() {
         center = field_146294_l / 2;
         notesWidth = Math.min(310, field_146294_l - 10);
+        if (readingFailure && shown == State.ERROR) {
+            rebuildFailureReader();
+            return;
+        }
         UpdateManifest stable = shownStable;
         UpdateManifest preview = shownPreview;
         UpdateManifest active = shownActive;
@@ -131,8 +145,8 @@ public final class UpdateScreen extends SingleClickScreen {
         boolean upToDateMain = confirmation == null && shown == State.UP_TO_DATE && !trackedOk && !trackedBad;
         boolean showStableLine = confirmation == null && !upToDateMain && stable != null
             && shown != State.CHECKING && shown != State.NO_MANIFEST && shown != State.IDLE
-            && !(shown == State.ERROR && !UpdateManager.isDownloadError());
-        hasHeader2 = confirmation != null || showStableLine;
+            && shown != State.ERROR;
+        hasHeader2 = confirmation != null || showStableLine || failedTarget() != null;
 
         resolveStatusAndDetail(stable, preview, trackedOk, trackedBad, upToDateMain);
 
@@ -143,9 +157,8 @@ public final class UpdateScreen extends SingleClickScreen {
 
         primary = primaryAction(trackedOk);
         boolean showPreviewEntry = confirmation == null && UpdateManager.canOfferPreview() && !trackedOk && !trackedBad;
-        boolean hasActionRow = primary != Action.NONE || showPreviewEntry;
-        boolean checkError = shown == State.ERROR && !UpdateManager.isDownloadError();
-        boolean hasDetailSlot = !checkError && !detailText.isEmpty();
+        boolean hasActionRow = primary != Action.NONE || showPreviewEntry || shown == State.ERROR;
+        boolean hasDetailSlot = !detailText.isEmpty();
         boolean downloading = confirmation == null && shown == State.DOWNLOADING;
 
         // Every compact state owns exactly one status line, including the latest stable release.
@@ -179,11 +192,44 @@ public final class UpdateScreen extends SingleClickScreen {
         int actionY = top + actionOffset;
         int footerY = top + footerOffset;
         feedbackY = footerY + 24;
-        detailY = checkError ? feedbackY : top + detailOffset;
+        detailY = top + detailOffset;
 
         field_146292_n.clear();
         buildActions(actionY, showPreviewEntry);
         buildFooter(footerY);
+    }
+
+    /** A failed download's active manifest is display-only, never a new download action. */
+    private UpdateManifest failedTarget() {
+        return shown == State.ERROR && UpdateManager.isDownloadError() ? shownActive : null;
+    }
+
+    private String failedTargetLabel() {
+        UpdateManifest target = failedTarget();
+        return target == null ? "" : L10n.tr("gtnhclienttweaks.update.failure.target",
+            ModVersion.stageName(target.version), ModVersion.displayVersion(target.version));
+    }
+
+    private void rebuildFailureReader() {
+        primary = Action.NONE;
+        hasHeader2 = failedTarget() != null;
+        top = 10;
+        notesTop = top + (hasHeader2 ? 60 : 46);
+        int footerY = field_146295_m - 30;
+        itemStarts.clear();
+        versionRows.clear();
+        notes = new ArrayList<>();
+        int maxWidth = notesWidth - NOTE_INSET - 12;
+        // Keep even unbroken paths/error tokens readable. Do not interpret the error as release notes.
+        for (String line : UiChrome.wrapText(field_146289_q, detailText, maxWidth)) {
+            if (field_146289_q.func_78256_a(line) > maxWidth)
+                notes.addAll(UiChrome.wrapPath(field_146289_q, line, maxWidth));
+            else notes.add(line);
+        }
+        capacity = Math.min(notes.size(), Math.max(0, (footerY - notesTop - 13) / NOTE_STEP));
+        offset = Math.max(0, Math.min(offset, Math.max(0, notes.size() - capacity)));
+        field_146292_n.clear();
+        addBtn(BTN_BACK, center - 50, footerY, 100, L10n.tr("gtnhclienttweaks.update.btn.back"));
     }
 
     private void resolveStatusAndDetail(
@@ -316,12 +362,18 @@ public final class UpdateScreen extends SingleClickScreen {
 
     private void buildFooter(int y) {
         addBtn(BTN_RELEASE, center - 155, y, 100, L10n.tr("gtnhclienttweaks.update.btn.openRelease"));
-        addBtn(BTN_CHECK, center - 50, y, 100, L10n.tr("gtnhclienttweaks.update.btn.checkNow"))
+        addBtn(BTN_CHECK, center - 50, y, 100, L10n.tr(shown == State.ERROR
+            ? "gtnhclienttweaks.update.btn.recheck" : "gtnhclienttweaks.update.btn.checkNow"))
             .field_146124_l = canCheck();
         addBtn(BTN_BACK, center + 55, y, 100, L10n.tr("gtnhclienttweaks.update.btn.back"));
     }
 
     private void buildActions(int y, boolean offerPreview) {
+        if (shown == State.ERROR) {
+            addBtn(BTN_FAILURE_DETAIL, center - 100, y, 200,
+                L10n.tr("gtnhclienttweaks.update.btn.failureDetail")).field_146124_l = !detailText.isEmpty();
+            return;
+        }
         boolean pair = primary != Action.NONE && offerPreview;
         int width = pair ? 150 : 200;
         if (primary != Action.NONE) {
@@ -360,7 +412,11 @@ public final class UpdateScreen extends SingleClickScreen {
     }
 
     private void back() {
-        if (confirmation != null) {
+        if (readingFailure) {
+            readingFailure = false;
+            offset = 0;
+            rebuild();
+        } else if (confirmation != null) {
             confirmation = null;
             confirmDelay = 0;
             offset = 0;
@@ -384,9 +440,15 @@ public final class UpdateScreen extends SingleClickScreen {
         }
         // Dispatch only the action the player saw, even if a background check just finished.
         if (shown != UpdateManager.getState() || !field_146292_n.contains(b)) return;
+        if (id == BTN_FAILURE_DETAIL && shown == State.ERROR && !detailText.isEmpty()) {
+            readingFailure = true;
+            offset = 0;
+            rebuild();
+            return;
+        }
         if (id == BTN_CHECK && canCheck()) {
             localFeedback = "";
-            UpdateManager.checkAsync(true);
+            recheck.run();
             refresh();
             return;
         }
@@ -429,11 +491,22 @@ public final class UpdateScreen extends SingleClickScreen {
 
     protected void func_73869_a(char key, int code) {
         if (code == 1) back();
+        else if (readingFailure) {
+            if (code == 200 || code == 201) moveNotes(code == 201 ? -capacity : -1);
+            else if (code == 208 || code == 209) moveNotes(code == 209 ? capacity : 1);
+        }
     }
 
     public void func_73863_a(int mx, int my, float dt) {
         func_146276_q_();
         refresh();
+        if (readingFailure) {
+            line(L10n.tr("gtnhclienttweaks.update.failure.details"), 0, UiChrome.TEXT_PRIMARY);
+            drawHeader();
+            drawNotes();
+            super.func_73863_a(mx, my, dt);
+            return;
+        }
         line(L10n.tr("gtnhclienttweaks.update.title"), 0, UiChrome.TEXT_PRIMARY);
         drawHeader();
 
@@ -451,11 +524,24 @@ public final class UpdateScreen extends SingleClickScreen {
             UiChrome.centered(field_146289_q, progressText, center, progressY + 10, field_146294_l - 12, UiChrome.TEXT_SUB);
         }
 
+        drawNotes();
+
+        if (!detailText.isEmpty() && (detailY != feedbackY || localFeedback.isEmpty())) {
+            UiChrome.centered(field_146289_q, detailText, center, detailY, field_146294_l - 12, detailColor);
+        }
+        if (!localFeedback.isEmpty()) {
+            UiChrome.centered(field_146289_q, localFeedback, center, feedbackY, field_146294_l - 12, UiChrome.ACCENT_GOLD);
+        }
+        super.func_73863_a(mx, my, dt);
+    }
+
+    private void drawNotes() {
         if (capacity > 0) {
             int left = center - notesWidth / 2;
             String notesTitle = notes.size() > capacity
-                ? L10n.tr("gtnhclienttweaks.update.notesRange", offset + 1, offset + capacity, notes.size())
-                : L10n.tr("gtnhclienttweaks.update.notes");
+                ? L10n.tr(readingFailure ? "gtnhclienttweaks.update.failure.range" : "gtnhclienttweaks.update.notesRange",
+                    offset + 1, offset + capacity, notes.size())
+                : L10n.tr(readingFailure ? "gtnhclienttweaks.update.failure.reason" : "gtnhclienttweaks.update.notes");
             UiChrome.centered(field_146289_q, notesTitle, center, notesTop - 12, field_146294_l - 12, UiChrome.TEXT_PRIMARY);
             func_73734_a(left, notesTop, left + notesWidth, notesTop + capacity * NOTE_STEP + 7, UiChrome.CARD_BG);
             for (int i = 0; i < capacity; i++) {
@@ -480,18 +566,12 @@ public final class UpdateScreen extends SingleClickScreen {
             }
         }
 
-        if (!detailText.isEmpty() && (detailY != feedbackY || localFeedback.isEmpty())) {
-            UiChrome.centered(field_146289_q, detailText, center, detailY, field_146294_l - 12, detailColor);
-        }
-        if (!localFeedback.isEmpty()) {
-            UiChrome.centered(field_146289_q, localFeedback, center, feedbackY, field_146294_l - 12, UiChrome.ACCENT_GOLD);
-        }
-        super.func_73863_a(mx, my, dt);
     }
 
     private void drawHeader() {
         String current = ModVersion.displayVersion(UpdateManager.getCurrentVersion());
-        boolean showStable = hasHeader2 && confirmation == null && shownStable != null;
+        boolean showStable = hasHeader2 && confirmation == null && shownStable != null && failedTarget() == null
+            && shown != State.ERROR;
         if (showStable) {
             line(L10n.tr("gtnhclienttweaks.update.latest", ModVersion.displayVersion(shownStable.version)),
                 16, UiChrome.TEXT_SUB);
@@ -501,6 +581,8 @@ public final class UpdateScreen extends SingleClickScreen {
             line(L10n.tr("gtnhclienttweaks.update.previewTarget",
                 ModVersion.stageName(confirmation.version), ModVersion.displayVersion(confirmation.version)),
                 28, UiChrome.TEXT_SUB);
+        } else if (failedTarget() != null) {
+            line(failedTargetLabel(), 28, UiChrome.ACCENT_GOLD);
         }
     }
 
@@ -512,7 +594,7 @@ public final class UpdateScreen extends SingleClickScreen {
         int accumulated = Mouse.getDWheel();
         wheelHandled = false;
         super.func_146269_k();
-        if (!wheelHandled) wheel(accumulated);
+        if (!wheelHandled) wheel(accumulated, Mouse.getX(), Mouse.getY());
     }
 
     public void func_146274_d() {
@@ -520,12 +602,23 @@ public final class UpdateScreen extends SingleClickScreen {
         super.func_146274_d();
         if (delta != 0) {
             wheelHandled = true;
-            wheel(delta);
+            wheel(delta, Mouse.getEventX(), Mouse.getEventY());
         }
     }
 
-    private void wheel(int delta) {
-        offset = Math.max(0, Math.min(Math.max(0, notes.size() - capacity), offset - Integer.signum(delta)));
+    private void wheel(int delta, int nativeX, int nativeY) {
+        int dw = field_146297_k.field_71443_c, dh = field_146297_k.field_71440_d;
+        if (delta == 0 || capacity == 0 || dw <= 0 || dh <= 0
+                || nativeX < 0 || nativeY < 0 || nativeX >= dw || nativeY >= dh) return;
+        int x = nativeX * field_146294_l / dw;
+        int y = field_146295_m - nativeY * field_146295_m / dh - 1;
+        int left = center - notesWidth / 2;
+        if (x >= left && x < left + notesWidth && y >= notesTop && y < notesTop + capacity * NOTE_STEP + 7)
+            moveNotes(-Integer.signum(delta));
+    }
+
+    private void moveNotes(int rows) {
+        offset = Math.max(0, Math.min(Math.max(0, notes.size() - capacity), offset + rows));
     }
 
     private List<String> wrapNotes(UpdateManifest source, int maxWidth) {

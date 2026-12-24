@@ -34,6 +34,18 @@ public final class ClientSettings {
         return StorageLayout.read(values);
     }
 
+    public enum StationState {
+        ACTIVE, STOP_PENDING, START_PENDING, OFF;
+
+        public boolean allowsLayoutPreference() { return this != OFF; }
+    }
+
+    public StationState stationState() {
+        boolean desired = enabled(ConfigStore.STATION_PATCH);
+        if (Plugin.stationLoaded) return desired ? StationState.ACTIVE : StationState.STOP_PENDING;
+        return desired ? StationState.START_PENDING : StationState.OFF;
+    }
+
     public boolean needsRestart() {
         return enabled(ConfigStore.STATION_PATCH) != Plugin.stationLoaded
             || enabled(ConfigStore.SCALE_PATCH) != Plugin.scaleLoaded;
