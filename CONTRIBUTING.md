@@ -283,7 +283,7 @@ update code
 - 打包结束后重新打开临时 ZIP 验证，确认导入时在写入前校验全部载荷。自选路径的临时 ZIP 与目标同目录，默认路径使用实例内的暂存目录。禁止扫描外部目录清除自选导出残留。
 - 新备份目录名以 `-v1` 结尾。`manifest.json` 记录操作、时间、版本和变更列表，每项依次为相对路径、变更前和变更后 SHA-256（Base64，缺失用 `-`）。`manifest.sha256` 校验清单，`files/` 保存原文件。恢复前验证全部原件。旧备份沿用原文件与 `added.tsv`，恢复确认页须说明限制。
 - 导入与恢复先暂存，再发布备份，逐文件复核并原子替换。成功写入 `complete`。失败时倒序撤销已落盘且内容未变的文件，回滚成功的记录保留 `rolled-back` 并从列表隐藏。没有完成标记的记录可由玩家在恢复页处理。恢复操作本身也创建备份。
-- 额外资源只补缺失文件；暂存期间出现同名目标必须拒绝覆盖。v1 清单的可选 `ownedAdds` 记录此类新增路径，`added/` 保存用于证明本次发布归属的硬链接锚，而不是再复制一份内容。文件系统不能安全创建硬链接时终止并撤销当次操作；恢复时锚、身份或摘要不符则保留目标。删除目标后锚对应的历史内容仍随备份保留。旧清单原样兼容，不追溯添加此字段。
+- 额外资源只补缺失文件；暂存期间出现同名目标必须拒绝覆盖。含此类新增路径的备份清单使用 `formatVersion=2`（目录仍沿用受管理的 `-v1` 后缀），`ownedAdds` 是必需的所有权信息，旧客户端会拒绝恢复而非忽略保护字段；其余备份仍为格式 1。当前读取器同时支持历史格式 1，包括开发版曾使用可选 `ownedAdds` 的清单。不要降级后用旧客户端恢复含所有权锚的备份。 `added/` 保存用于证明本次发布归属的硬链接锚，而不是再复制一份内容。文件系统不能安全创建硬链接时终止并撤销当次操作；恢复时锚、身份或摘要不符则保留目标。删除目标后锚对应的历史内容仍随备份保留。旧清单原样兼容，不追溯添加此字段。
 - 同一实例的导入、恢复和默认导出共用 `clienttweaks/temp/writer.lock`。持锁后仅清理带专用标记的暂存目录，跳过非本工具目录。不得为清理临时文件删除历史迁移包或备份。
 
 ### 3.3 数据迁移设计底线
@@ -362,7 +362,7 @@ update code
 | [settings/](src/gtnhclienttweaks/migration/settings/) | VanillaOptions 校验原版设置和按键，SettingsSnapshot 保存设置原件。个人偏好与常用单人玩法规则在这里预览和合并 |
 | [pack/](src/gtnhclienttweaks/migration/pack/) | 读取官方基准（`packs.json`）、只读扫描 JAR、对比实例及可选 ZIP 清单 |
 | [merge/](src/gtnhclienttweaks/migration/merge/) | 独立处理矿脉、地图、灵气节点、NEI 和服务器列表 |
-| [model/](src/gtnhclienttweaks/migration/model/) | MigrationSelection 统一单项、分组、预设、文件字段与附属数据的选择命令；ItemSelection 管理单项状态与稳定风险类型；MigrationPlan 冻结所选数据并携带独立确认许可，MigrationPreview 在执行入口核对来源、目标、模式与权限；ScanCoverage 单独记录扫描状态和失败文件 |
+| [model/](src/gtnhclienttweaks/migration/model/) | MigrationSelection 统一单项、分组、预设、文件字段与附属数据的选择命令；ItemSelection 管理单项状态与稳定风险类型；MigrationPlan 冻结所选数据并携带独立确认许可，MigrationPreview 在执行入口核对来源、目标、模式与权限；ScanCoverage 分开记录分类状态与每分类、相对路径的扫描观测（失败、相同），成功项仍可选但不能隐藏同组失败 |
 | [ui/migration/](src/gtnhclienttweaks/ui/migration/) | MigrationScreen 负责页面切换和输入，TaskActivity 管理任务生命周期和进度，PageLayout 管理页面布局和卡片滚动，PageCards 生成风险、备份和完成卡片，ItemList 统一选择页和确认页的树展开、可见节点、滚动列表与详情检视，ExportForm 处理导出路径校验与完成摘要，SelectionTree 组织选择树，ReviewRows 按 MigrationPlan 生成确认列表，DetailContent 生成摘要和详情，DetailRenderer 负责详情排版和绘制，ModCheckRows 显示检查及风险确认 |
 
 [migration/](src/gtnhclienttweaks/migration/) 根目录仅保留路径约定和进度控制。业务包不能依赖界面包，包之间保持单向依赖。界面负责玩家交互，导入导出统一通过已复核的预览执行。构建时由 [test_migration_packages.py](test/test_migration_packages.py) 检查依赖方向和界面写入入口。

@@ -2103,7 +2103,7 @@ public final class VerifyMigrationScreen {
 
     public static void checkMatchingRules(java.nio.file.Path source, java.nio.file.Path target) throws Exception {
         MigrationPreview preview = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, source, target, "", "2.9.3", m -> {});
-        if (preview.coverage.matching().isEmpty() || preview.coverage.problems().isEmpty()
+        if (preview.coverage.matching(Category.CUSTOM_CFG).isEmpty() || preview.coverage.fileErrors(Category.CUSTOM_CFG).isEmpty()
                 || preview.items.stream().anyMatch(i -> i.category == MigrationItem.Category.CUSTOM_CFG))
             throw new AssertionError("Matching and unreadable rules belong in inspection only");
     }
@@ -2774,7 +2774,7 @@ public final class VerifyMigrationScreen {
         rule.choose(true);
         rule.toggleRule("showGrid");
         gtnhclienttweaks.migration.model.ScanCoverage coverage = new gtnhclienttweaks.migration.model.ScanCoverage();
-        coverage.problem("config/unreadable.cfg", gtnhclienttweaks.migration.model.ScanCoverage.Status.READ);
+        coverage.fileError(Category.CUSTOM_CFG, "config/unreadable.cfg", gtnhclienttweaks.migration.model.ScanCoverage.Status.READ);
         SelectionTree tree = new SelectionTree();
         tree.render(new MigrationSelection(java.util.Arrays.asList(keys, rule)), rows, false, coverage, () -> {}, i -> {});
         ItemList.Row rulesGroup = rows.stream().filter(r -> "branch:customCfg".equals(r.inspectKey)).findFirst().get();

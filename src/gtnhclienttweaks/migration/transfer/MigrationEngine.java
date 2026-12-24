@@ -2,6 +2,8 @@ package gtnhclienttweaks.migration.transfer;
 
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.settings.SettingsSnapshot;
+import gtnhclienttweaks.migration.settings.PersonalSettings;
+import gtnhclienttweaks.migration.settings.PersonalSettings.PackOrderResult;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.discovery.InstanceDiscovery;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
@@ -64,19 +66,14 @@ public final class MigrationEngine {
     }
 
     public static String previewPackOrder(MigrationItem order, List<MigrationItem> items) {
-        Set<String> available = ExtraFiles.availablePacks(order.targetExistingPacks, items);
-        List<String> kept = new ArrayList<>();
-        int missing = 0;
-        for (String p : order.activePacks) {
-            if (available.contains(p)) kept.add(p);
-            else missing++;
+        PackOrderResult result = PersonalSettings.resolvePackOrder(order.activePacks,
+            ExtraFiles.availablePacks(order.targetExistingPacks, items));
+        if (!result.canApply()) return L10n.tr("gtnhclienttweaks.migration.packOrder.previewNone", result.missing);
+        if (result.missing == 0 && result.matchesTarget(order.targetActivePacks)) {
+            return L10n.tr("gtnhclienttweaks.migration.packOrder.previewSame", result.kept.size());
         }
-        if (kept.isEmpty()) return L10n.tr("gtnhclienttweaks.migration.packOrder.previewNone", missing);
-        if (missing == 0 && kept.equals(order.targetActivePacks)) {
-            return L10n.tr("gtnhclienttweaks.migration.packOrder.previewSame", kept.size());
-        }
-        if (missing == 0) return L10n.tr("gtnhclienttweaks.migration.packOrder.previewAll", kept.size());
-        return L10n.tr("gtnhclienttweaks.migration.packOrder.previewPartial", kept.size(), order.activePacks.size(), missing);
+        if (result.missing == 0) return L10n.tr("gtnhclienttweaks.migration.packOrder.previewAll", result.kept.size());
+        return L10n.tr("gtnhclienttweaks.migration.packOrder.previewPartial", result.kept.size(), result.requested(), result.missing);
     }
 
     public static MigrationReport executeImport(

@@ -122,7 +122,7 @@ final class SourceScanner {
             if (item.category == Category.TC_NODES) item.files.add(item.sourceRelDir + "/nodes.json");
             if (item.category.personal()) item.importSummary = PersonalSettings.preview(src, item, targetGameDir, snapshot, exporting, coverage);
             if (item.category == Category.CUSTOM_CFG) {
-                item.importSummary = CustomConfigs.preview(src, item, targetGameDir, targetVersion, exporting, snapshot);
+                item.importSummary = CustomConfigs.preview(src, item, targetGameDir, targetVersion, exporting, snapshot, coverage);
             }
             for (String path : item.files) {
                 MigrationProgress.checkCancelled();

@@ -220,6 +220,27 @@ public final class PersonalSettings {
         }
     }
 
+    /** Filter a parsed native order by packs actually available after the selected import. */
+    public static final class PackOrderResult {
+        public final List<String> kept;
+        public final int missing;
+
+        private PackOrderResult(List<String> kept, int missing) {
+            this.kept = Collections.unmodifiableList(kept);
+            this.missing = missing;
+        }
+
+        public int requested() { return kept.size() + missing; }
+        public boolean canApply() { return !kept.isEmpty(); }
+        public boolean matchesTarget(List<String> current) { return canApply() && kept.equals(current); }
+    }
+
+    public static PackOrderResult resolvePackOrder(List<String> sourceOrder, Set<String> available) {
+        List<String> kept = new ArrayList<>();
+        for (String name : sourceOrder) if (available != null && available.contains(name)) kept.add(name);
+        return new PackOrderResult(kept, sourceOrder.size() - kept.size());
+    }
+
     static String formatResourcePacks(List<String> packs) {
         return MiniJson.toJson(packs, false);
     }
@@ -463,20 +484,15 @@ public final class PersonalSettings {
         }
         if (OPTIONS.equals(path) && included.contains(Category.PACK_ORDER)) {
             values.remove(RESOURCE_PACKS);
-            List<String> srcPacks = readResourcePacks(source);
-            if (!srcPacks.isEmpty()) {
-                List<String> kept = new ArrayList<>();
-                int missing = 0;
-                for (String p : srcPacks) {
-                    if (availablePacks != null && availablePacks.contains(p)) kept.add(p);
-                    else missing++;
-                }
-                if (kept.isEmpty()) {
-                    warnings.add(L10n.tr("gtnhclienttweaks.migration.packOrder.warnNone", missing));
+            PackOrderResult order = resolvePackOrder(readResourcePacks(source), availablePacks);
+            if (order.requested() > 0) {
+                if (!order.canApply()) {
+                    // Do not clear the target order when none of the requested packs can be enabled.
+                    warnings.add(L10n.tr("gtnhclienttweaks.migration.packOrder.warnNone", order.missing));
                 } else {
-                    values.put(RESOURCE_PACKS, formatResourcePacks(kept));
-                    if (missing > 0) {
-                        warnings.add(L10n.tr("gtnhclienttweaks.migration.packOrder.warnPartial", kept.size(), missing));
+                    values.put(RESOURCE_PACKS, formatResourcePacks(order.kept));
+                    if (order.missing > 0) {
+                        warnings.add(L10n.tr("gtnhclienttweaks.migration.packOrder.warnPartial", order.kept.size(), order.missing));
                     }
                 }
             }

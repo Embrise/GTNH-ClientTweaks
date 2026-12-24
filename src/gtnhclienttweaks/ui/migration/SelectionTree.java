@@ -161,7 +161,12 @@ final class SelectionTree {
                     List<MigrationItem> data = category(cat);
                     if (data.isEmpty()) inactive(children, cat.tag(), coverage.status(cat));
                     else leaves(children, data);
-                    errors.putAll(coverage.fileErrors(cat));
+                    coverage.fileErrors(cat).forEach((path, status) -> {
+                        // A retained file preview already shows its skipped keys. Do not add a duplicate tree row.
+                        if (status != ScanCoverage.Status.SKIPPED
+                                || data.stream().noneMatch(item -> item.filePreviews.containsKey(path)))
+                            errors.put(path, status);
+                    });
                 }
                 // GAME and KEYS share options.txt; a failed file is one notice, not two competing identities.
                 errors.forEach((path, status) -> inactive(children, path, status));
@@ -197,11 +202,8 @@ final class SelectionTree {
             }, Category.ONLINE.toArray(new Category[0]));
         worlds(rows);
         branch(rows, "customCfg", L10n.tr("gtnhclienttweaks.migration.group.customCfg"),
-            L10n.tr("gtnhclienttweaks.migration.group.customCfgDesc"), customCfgs, children -> {
-                leaves(children, customCfgs);
-                coverage.problems().forEach((path, state) -> inactive(children, path, state));
-                coverage.matching().forEach((path, state) -> inactive(children, path, state));
-            });
+            L10n.tr("gtnhclienttweaks.migration.group.customCfgDesc"), customCfgs,
+            children -> leaves(children, customCfgs), Category.CUSTOM_CFG);
         branch(rows, "extras", L10n.tr("gtnhclienttweaks.migration.group.extras"),
             L10n.tr("gtnhclienttweaks.migration.group.extrasDesc"), extras, children -> {
                 for (Category cat : Category.values()) if (cat.extra()) {
@@ -219,19 +221,14 @@ final class SelectionTree {
                         Consumer<List<Row>> children, Category... observed) {
         Map<String, ScanCoverage.Status> errors = new LinkedHashMap<>();
         for (Category cat : observed) errors.putAll(coverage.fileErrors(cat));
-        if ("customCfg".equals(key)) errors.putAll(coverage.problems());
         if (list.isEmpty()) {
-            ScanCoverage.Status state = ScanCoverage.Status.NONE;
-            if ("customCfg".equals(key)) {
-                state = coverage.problems().isEmpty() ? coverage.status(Category.CUSTOM_CFG)
-                    : coverage.problems().values().iterator().next();
-            }
+            ScanCoverage.Status state = observed.length == 1 ? coverage.status(observed[0]) : ScanCoverage.Status.NONE;
             if (!errors.isEmpty()) state = errors.values().iterator().next();
             inactive(rows, label, state);
             Row row = rows.get(rows.size() - 1);
             errors.forEach((path, status) -> row.detailCard.addPath(reason(status), path, UiChrome.ACCENT_GOLD));
-            if ("customCfg".equals(key))
-                coverage.matching().forEach((path, status) -> row.detailCard.addPath(reason(status), path, UiChrome.TEXT_SUB));
+            for (Category cat : observed)
+                coverage.matching(cat).forEach((path, status) -> row.detailCard.addPath(reason(status), path, UiChrome.TEXT_SUB));
             return;
         }
         SelectionGroup group = new SelectionGroup(list);
@@ -243,8 +240,11 @@ final class SelectionTree {
         Row row = group.row(label, desc, toggle, errors.size(), categorySummary, unavailable);
         row.inspectKey = "branch:" + key;
         row.children = entries -> {
-            // Multiplayer lists its failed paths in the corresponding subcategory.
-            if (observed.length == 1) errors.forEach((path, failure) -> inactive(entries, path, failure));
+            // Each individual category displays its own observations; parent summaries do not repeat child rows.
+            if (observed.length == 1) {
+                errors.forEach((path, failure) -> inactive(entries, path, failure));
+                coverage.matching(observed[0]).forEach((path, state) -> inactive(entries, path, state));
+            }
             children.accept(entries);
         };
         errors.forEach((path, failure) -> row.detailCard.addPath(reason(failure), path, UiChrome.ACCENT_GOLD));

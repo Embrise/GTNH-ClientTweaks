@@ -409,15 +409,16 @@ public final class MigrationScreen extends SingleClickScreen {
 
     private String pendingConfirmation() {
         if (plan == null) return null;
-        MigrationPlan.PendingConfirmation pending = plan.pendingConfirmation(task == Task.INSTANCE,
-            !exporting() && modRows.requiresWorldConfirmation());
+        MigrationPlan.PendingConfirmation pending = reviewed != null ? reviewed.pendingConfirmation(plan)
+            : plan.pendingConfirmation(task == Task.INSTANCE, !exporting() && modRows.requiresWorldConfirmation());
         if (pending == MigrationPlan.PendingConfirmation.SOURCE_CLOSED) return "gtnhclienttweaks.migration.status.closeSource";
         if (pending == MigrationPlan.PendingConfirmation.MOD_RISK) return "gtnhclienttweaks.migration.status.modRisk";
         return null;
     }
 
     private boolean needsClosedSource() {
-        return task == Task.INSTANCE && plan != null && plan.worlds > 0;
+        return plan != null && (reviewed != null ? reviewed.requiresClosedSource(plan)
+            : task == Task.INSTANCE && plan.worlds > 0);
     }
 
     private void presetBar(int y, int width) {

@@ -127,7 +127,7 @@ public final class MigrationItem {
 
     /** File-level scope shared by verification, archive metadata and native writes. */
     public boolean includesFile(String path) {
-        return selected() && (!partial() || selectedCount(path) > 0);
+        return selected() && files.contains(path) && (!partial() || selectedCount(path) > 0);
     }
 
     public void toggleFile(String path) {

@@ -268,7 +268,9 @@ public final class BackupTransaction implements AutoCloseable {
 
     private void saveManifest(Path folder) throws IOException {
         Map<String,Object> meta = new LinkedHashMap<>();
-        meta.put("formatVersion", 1);
+        // A reader that ignores ownership evidence could delete a different file with identical bytes.
+        // Mark new owned additions as a format it must reject; the directory suffix still names the managed layout.
+        meta.put("formatVersion", changes.values().stream().anyMatch(c -> c.ownedAdd) ? 2 : 1);
         meta.put("modVersion", BuildVersion.VALUE);
         meta.put("operation", operation);
         if (!sourceLabel.isEmpty()) meta.put("source", sourceLabel);
@@ -448,8 +450,9 @@ public final class BackupTransaction implements AutoCloseable {
         try {
             Map<String,Object> meta = MiniJson.asObject(MiniJson.parseMetadata(
                 new String(Files.readAllBytes(manifest), StandardCharsets.UTF_8)));
-            if (meta == null || !(meta.get("formatVersion") instanceof Number)
-                    || !"1".equals(meta.get("formatVersion").toString())) throw invalid();
+            if (meta == null || !(meta.get("formatVersion") instanceof Number)) throw invalid();
+            String version = meta.get("formatVersion").toString();
+            if (!"1".equals(version) && !"2".equals(version)) throw invalid();
             List<Object> rows = MiniJson.asArray(meta.get("changes"));
             List<Object> planned = MiniJson.asArray(meta.get("worldTrees"));
             if (rows == null || (rows.isEmpty() && (planned == null || planned.isEmpty()))) throw invalid();
@@ -460,6 +463,7 @@ public final class BackupTransaction implements AutoCloseable {
                 for (Object path : owned)
                     if (!(path instanceof String) || !ownedAdds.add((String) path)) throw invalid();
             }
+            if ("2".equals(version) && ownedAdds.isEmpty()) throw invalid();
             for (Object row : rows) {
                 List<Object> fields = MiniJson.asArray(row);
                 if (fields == null || fields.size() != 3) throw invalid();

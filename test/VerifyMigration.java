@@ -52,6 +52,8 @@ public class VerifyMigration {
         testScanDiagnostics();
         VerifyPersonalPreview.run();
         VerifyMigrationSelection.run();
+        VerifyScanCoverage.run();
+        VerifyPackOrderCalculation.run();
         testIncompletePacks();
         testExtraFileOwnership();
         testVanillaOptions();
@@ -299,7 +301,8 @@ public class VerifyMigration {
                     || i.sourceKey.equals(missingAnchor)));
                 backup = MigrationEngine.executeImport(src, items, target, "", null).backupDir;
             }
-            check(get(backup, "manifest.json").contains("ownedAdds")
+            check("2".equals(String.valueOf(MiniJson.asObject(MiniJson.parseMetadata(get(backup, "manifest.json"))).get("formatVersion")))
+                && get(backup, "manifest.json").contains("ownedAdds")
                 && Files.isSameFile(target.resolve(later), backup.resolve("added").resolve(later)),
                 "Publish durable ownership evidence alongside the v1 manifest");
             Files.delete(target.resolve(later));
@@ -2642,7 +2645,7 @@ public class VerifyMigration {
             try (DataSource src = DataSource.open(partial)) {
                 gtnhclienttweaks.migration.model.ScanCoverage coverage = new gtnhclienttweaks.migration.model.ScanCoverage();
                 List<MigrationItem> choices = MigrationEngine.scanSource(src, destination, "", null, coverage);
-                check(coverage.problems().containsKey(pollutionPath), "Broken config must not look unchanged");
+                check(coverage.fileErrors(MigrationItem.Category.CUSTOM_CFG).containsKey(pollutionPath), "Broken config must not look unchanged");
                 MigrationItem rules = choices.stream().filter(it -> it.category == MigrationItem.Category.CUSTOM_CFG)
                     .findFirst().get();
                 check(rules.ruleChanges().size() == 2, "Both changed rules must be offered");
