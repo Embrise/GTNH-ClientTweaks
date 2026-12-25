@@ -57,7 +57,7 @@ public final class VerifyUpdateSettingsLanguage {
 
     private static void updates(int width, int height) throws Exception {
         Map<Field, Object> original = new LinkedHashMap<>();
-        String[] fields = {"state", "latestManifest", "preview", "activeManifest", "activeRunningJar",
+        String[] fields = {"state", "latestManifest", "preview", "activeManifest", "activeRunningJar", "activeModsDir", "runningSha",
             "currentVersion", "previewConflict", "downloadError", "statusDetail", "pendingVersion"};
         for (String name : fields) {
             Field f = field(UpdateManager.class, name);
@@ -70,7 +70,9 @@ public final class VerifyUpdateSettingsLanguage {
             field(UpdateManager.class, "latestManifest").set(null, stable);
             field(UpdateManager.class, "preview").set(null, preview);
             field(UpdateManager.class, "activeManifest").set(null, null);
-            field(UpdateManager.class, "activeRunningJar").set(null, Paths.get("fixture-running.jar"));
+            field(UpdateManager.class, "activeRunningJar").set(null, Paths.get("fixture", "fixture-running.jar").toAbsolutePath());
+            field(UpdateManager.class, "activeModsDir").set(null, Paths.get("fixture").toAbsolutePath());
+            field(UpdateManager.class, "runningSha").set(null, "verified-fixture");
             field(UpdateManager.class, "previewConflict").set(null, null);
             field(UpdateManager.class, "downloadError").set(null, false);
             field(UpdateManager.class, "statusDetail").set(null, "");

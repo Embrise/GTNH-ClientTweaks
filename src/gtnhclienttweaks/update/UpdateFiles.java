@@ -54,7 +54,7 @@ public final class UpdateFiles {
                 if (entry == null) return null;
                 try (InputStream in = zf.getInputStream(entry)) {
                     String text = new String(readStream(in, 64 * 1024L), StandardCharsets.UTF_8);
-                    List<Object> arr = MiniJson.asArray(MiniJson.parse(text));
+                    List<Object> arr = MiniJson.asArray(MiniJson.parseForgeMetadata(text));
                     if (arr == null || arr.isEmpty()) return null;
                     Map<String, Object> info = MiniJson.asObject(arr.get(0));
                     if (info == null || !"gtnhclienttweaks".equals(MiniJson.asString(info.get("modid"), ""))) return null;

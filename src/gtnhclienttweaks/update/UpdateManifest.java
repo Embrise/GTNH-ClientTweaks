@@ -25,7 +25,7 @@ public final class UpdateManifest {
     public final String gtnhRange;
     public final String summary;
     private final Map<String, String> history = new LinkedHashMap<>();
-    public final Map<String, String[]> requiredMods;
+    private final Map<String, String[]> requiredMods;
 
     public UpdateManifest(
         String version,
@@ -46,7 +46,9 @@ public final class UpdateManifest {
         this.size = size;
         this.gtnhRange = gtnhRange;
         this.summary = summary;
-        this.requiredMods = requiredMods;
+        this.requiredMods = new LinkedHashMap<>();
+        if (requiredMods != null) requiredMods.forEach((id, bounds) ->
+            this.requiredMods.put(id, bounds == null ? new String[0] : bounds.clone()));
     }
 
     public static UpdateManifest parse(String jsonText) throws IOException {
@@ -56,7 +58,7 @@ public final class UpdateManifest {
     static Map<String, Object> parseRoot(String jsonText) throws IOException {
         Object parsed;
         try {
-            parsed = MiniJson.parse(jsonText);
+            parsed = MiniJson.parseMetadata(jsonText);
         } catch (RuntimeException e) {
             throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"), e);
         }
@@ -78,18 +80,11 @@ public final class UpdateManifest {
             throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.missingFields"));
         }
 
-        Map<String, String[]> reqMods = new LinkedHashMap<>();
-        Map<String, Object> rawMods = MiniJson.asObject(root.get("requiredMods"));
-        if (rawMods != null) {
-            for (Map.Entry<String, Object> e : rawMods.entrySet()) {
-                Map<String, Object> bounds = MiniJson.asObject(e.getValue());
-                if (bounds == null) continue;
-                reqMods.put(e.getKey(), new String[]{
-                    MiniJson.asString(bounds.get("min"), "").trim(),
-                    MiniJson.asString(bounds.get("max"), "").trim()
-                });
-            }
-        }
+        // An absent declaration in a published v1 manifest means no extra dependencies.
+        Map<String, String[]> reqMods = root.containsKey("requiredMods")
+            ? parseRequiredMods(root.get("requiredMods")) : new LinkedHashMap<>();
+        if (!validReleaseVersion(version))
+            throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"));
         UpdateManifest manifest = new UpdateManifest(version, releaseUrl, downloadUrl, fileName, sha256, size, gtnhRange, summary, reqMods);
         Map<String, Object> entries = MiniJson.asObject(root.get("history"));
         if (entries != null) {
@@ -131,15 +126,6 @@ public final class UpdateManifest {
         Map<String, Object> entry = MiniJson.asObject(root.get("prerelease"));
         if (entry == null) return null;
         try {
-            if (entry.containsKey("requiredMods")) {
-                Map<String, Object> mods = MiniJson.asObject(entry.get("requiredMods"));
-                if (mods == null) return null;
-                for (Object value : mods.values()) {
-                    Map<String, Object> bounds = MiniJson.asObject(value);
-                    if (bounds == null || (bounds.containsKey("min") && !(bounds.get("min") instanceof String))
-                        || (bounds.containsKey("max") && !(bounds.get("max") instanceof String))) return null;
-                }
-            }
             UpdateManifest p = parseEntry(entry);
             if (!ModVersion.isPrerelease(p.version)
                 || !ModVersion.extractTrack(current).equals(ModVersion.extractTrack(p.version))
@@ -151,6 +137,60 @@ public final class UpdateManifest {
             return p;
         } catch (IOException | NumberFormatException invalid) {
             return null;
+        }
+    }
+
+    static Map<String, String[]> parseRequiredMods(Object value) throws IOException {
+        Map<String, Object> raw = MiniJson.asObject(value);
+        if (raw == null) throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"));
+        Map<String, String[]> result = new LinkedHashMap<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (Map.Entry<String, Object> entry : raw.entrySet()) {
+            String id = entry.getKey();
+            Map<String, Object> bounds = MiniJson.asObject(entry.getValue());
+            if (id.trim().isEmpty() || !seen.add(id.toLowerCase(Locale.ROOT)) || bounds == null
+                || (bounds.containsKey("min") && !(bounds.get("min") instanceof String))
+                || (bounds.containsKey("max") && !(bounds.get("max") instanceof String)))
+                throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"));
+            String min = MiniJson.asString(bounds.get("min"), "").trim();
+            String max = MiniJson.asString(bounds.get("max"), "").trim();
+            if (!validBound(min) || !validBound(max))
+                throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"));
+            result.put(id, new String[]{min, max});
+        }
+        return result;
+    }
+
+    private static boolean validBound(String bound) {
+        if (bound.isEmpty()) return true;
+        if (bound.length() > 128 || !bound.matches("[0-9]+(?:\\.[0-9]+)*")) return false;
+        try {
+            for (String part : bound.split("\\.")) Integer.parseInt(part);
+            return true;
+        } catch (NumberFormatException invalid) {
+            return false;
+        }
+    }
+
+    String requiredModsJson() {
+        Map<String, Object> raw = new LinkedHashMap<>();
+        requiredMods.forEach((id, bounds) -> {
+            Map<String, Object> entry = new LinkedHashMap<>();
+            if (bounds.length > 0 && bounds[0] != null) entry.put("min", bounds[0]);
+            if (bounds.length > 1 && bounds[1] != null) entry.put("max", bounds[1]);
+            raw.put(id, entry);
+        });
+        return MiniJson.toJson(raw, false);
+    }
+
+    static boolean validReleaseVersion(String version) {
+        if (version == null || version.length() > 100 || ModVersion.extractTrack(version).isEmpty()
+                || (!ModVersion.isStable(version) && !ModVersion.isPrerelease(version))) return false;
+        try {
+            ModVersion.compareVersion(version, version);
+            return true;
+        } catch (NumberFormatException invalid) {
+            return false;
         }
     }
 

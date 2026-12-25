@@ -339,6 +339,15 @@ public final class VerifyPreview {
             screen.clickCenter(quit);
             assertTrue(mc.shutdowns == before && mc.field_71441_e.disconnects == 0, "Failed launch must keep world open");
             java.nio.file.Files.write(oldJar, original);
+            java.lang.reflect.Field pendingField = UpdateManager.class.getDeclaredField("pendingJarPath");
+            pendingField.setAccessible(true);
+            java.nio.file.Path pending = (java.nio.file.Path) pendingField.get(null);
+            byte[] pendingBytes = java.nio.file.Files.readAllBytes(pending);
+            java.nio.file.Files.write(pending, new byte[]{1, 2, 3});
+            screen.clickCenter(quit);
+            assertTrue(mc.shutdowns == before && mc.field_71441_e.disconnects == 0,
+                "Changed pending artifact must keep world open even after helper launch");
+            java.nio.file.Files.write(pending, pendingBytes);
             screen.clickCenter(quit);
             screen.clickCenter(quit);
             assertTrue(mc.shutdowns == before + 1 && mc.field_71441_e.disconnects == 1, "Quit once from world");
