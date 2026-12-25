@@ -214,36 +214,36 @@ final class SourceBrowser {
     }
 
     int instanceRows(List<Row> rows, FontRenderer font, int innerW, BiConsumer<Path, String> scan) {
-        boolean anyTwoLine = false;
-        int pathW = Math.max(80, innerW - 20);
+        int pathW = Math.max(24, innerW - 20);
         for (DiscoveredSource s : sources) {
             String instLabel = SourceInfo.formatPackOrigin(s.modpackVersion, s.displayName);
             if (instLabel.isEmpty()) instLabel = s.displayName;
-            List<String> wrapped = UiChrome.wrapPath(font, s.subtitle, pathW);
-            String line1 = wrapped.isEmpty() ? s.subtitle : wrapped.get(0);
-            String line2 = "";
-            if (wrapped.size() == 2) {
-                line2 = wrapped.get(1);
-            } else if (wrapped.size() > 2) {
-                StringBuilder rest = new StringBuilder();
-                for (int wi = 1; wi < wrapped.size(); wi++) rest.append(wrapped.get(wi));
-                line2 = UiChrome.ellipsis(font, rest.toString(), pathW);
-            }
-            if (!line2.isEmpty()) anyTwoLine = true;
             final String scanLabel = instLabel;
-            Row r = new Row(instLabel, line1, UiChrome.TEXT_PRIMARY, () -> scan.accept(s.path, scanLabel));
-            r.inspectKey = s.path.toString();
+            String path = s.path.toString();
+            Row r = new Row(instLabel, path, UiChrome.TEXT_PRIMARY, () -> scan.accept(s.path, scanLabel));
+            r.inspectKey = path;
             r.framed = true;
             r.descColor = 0x8c8c8c;
-            r.detail = line2;
-            r.detailColor = 0x8c8c8c;
-            if (confirmedThisRun.contains(s.path.toAbsolutePath().normalize())) {
-                r.rightMeta = L10n.tr("gtnhclienttweaks.migration.source.diskScanHit");
-                r.rightMetaColor = 0x9cc56b;
+            r.rightMeta = s.lastModified > 0L ? formatFullDate(s.lastModified) : "";
+            // Use the full width; a long title/time wraps rather than hiding either field.
+            if (font.func_78256_a(instLabel) + (r.rightMeta.isEmpty() ? 0 : font.func_78256_a(r.rightMeta) + 10) <= pathW) {
+                r.instanceLines.add(new ItemList.SourceLine(instLabel, r.color, r.rightMeta, UiChrome.TEXT_SECONDARY));
+            } else {
+                for (String line : UiChrome.wrapPath(font, instLabel, pathW))
+                    r.instanceLines.add(new ItemList.SourceLine(line, r.color, "", 0));
+                for (String line : UiChrome.wrapPath(font, r.rightMeta, pathW))
+                    r.instanceLines.add(new ItemList.SourceLine("", 0, line, UiChrome.TEXT_SECONDARY));
             }
-            r.detailCard = instanceDetail(s);
+            for (String line : UiChrome.wrapPath(font, path, pathW))
+                r.instanceLines.add(new ItemList.SourceLine(line, r.descColor, "", 0));
+            if (confirmedThisRun.contains(s.path.toAbsolutePath().normalize())) {
+                for (String line : UiChrome.wrapPath(font, L10n.tr("gtnhclienttweaks.migration.source.diskScanHit"), pathW))
+                    r.instanceLines.add(new ItemList.SourceLine(line, 0x9cc56b, "", 0));
+            }
             rows.add(r);
         }
-        return anyTwoLine ? 48 : 36;
+        // Variable card heights are derived from the same complete lines used by the renderer.
+        return 40;
     }
+
 }

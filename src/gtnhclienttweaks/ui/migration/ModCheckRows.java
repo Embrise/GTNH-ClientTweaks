@@ -253,7 +253,7 @@ final class ModCheckRows {
         return card;
     }
 
-    void review(List<Row> rows, boolean export, MigrationPlan plan, Runnable toggleModRisk) {
+    void review(List<Row> rows, boolean export, MigrationPlan plan) {
         if (export) {
             if (plan.shareMods) {
                 Row share = new Row(tr("include"), tr("privacy"), UiChrome.TEXT_PRIMARY, null);
@@ -265,23 +265,18 @@ final class ModCheckRows {
         }
         if (check == null) return;
         boolean hasWorld = plan.worlds > 0;
-        boolean accepted = plan.modRiskAccepted;
         if (hasWorld && requiresWorldConfirmation()) {
-            String label;
-            if (check.unavailable) label = tr("acceptUnavailable");
-            else if (check.incomplete && check.missing == 0 && check.unconfirmed == 0) label = tr("acceptIncomplete");
-            else if (check.unconfirmed == 0) label = tr("accept", check.missing);
-            else if (check.missing == 0) label = tr("acceptUnconfirmed", check.unconfirmed);
-            else label = tr("acceptMixed", check.missing, check.unconfirmed);
-            boolean combined = check.incomplete && (check.missing > 0 || check.unconfirmed > 0);
-            String description = combined ? tr("incomplete") + " | " + tr("loss") : tr("loss");
-            Row risk = new Row(label, description, accepted ? UiChrome.ACCENT_GREEN : UiChrome.ACCENT_GOLD,
-                toggleModRisk).mark(accepted, false);
-            DetailRenderer.DetailCard detail = new DetailRenderer.DetailCard(label,
-                DetailContent.selectionColor(accepted, false));
-            detail.selection = DetailContent.selectionLabel(accepted, false);
+            String label = tr("riskReview");
+            String description = check.unavailable ? tr("unavailable") : check.incomplete
+                && check.missing == 0 && check.unconfirmed == 0 ? tr("incomplete")
+                : tr("riskCounts", check.missing, check.unconfirmed);
+            Row risk = new Row(label, description, UiChrome.ACCENT_GOLD, null);
+            DetailRenderer.DetailCard detail = new DetailRenderer.DetailCard(label, UiChrome.ACCENT_GOLD);
             risk.inspectKey = "review:modRisk";
-            if (combined) detail.addText(tr("incomplete"), UiChrome.ACCENT_GOLD);
+            if (check.unavailable) detail.addText(tr("unavailable"), UiChrome.ACCENT_GOLD);
+            if (check.incomplete) detail.addText(tr("incomplete"), UiChrome.ACCENT_GOLD);
+            if (check.missing > 0 || check.unconfirmed > 0)
+                detail.addText(tr("riskCounts", check.missing, check.unconfirmed), UiChrome.TEXT_SUB);
             detail.addText(tr("loss"), UiChrome.TEXT_SUB);
             for (ModCheck.Difference difference : check.differences) {
                 if (difference.state == ModCheck.State.MISSING || difference.state == ModCheck.State.DISABLED

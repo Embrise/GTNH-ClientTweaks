@@ -15,6 +15,7 @@ final class SelectionView implements ItemList.RowView {
     private final Runnable refresh;
     static final long DOUBLE_CLICK_NANOS = 300_000_000L;
     private final LongSupplier clock;
+    private final boolean readOnly;
     private String clickKey;
     private long clickAt;
     private boolean pendingDetail;
@@ -26,8 +27,13 @@ final class SelectionView implements ItemList.RowView {
     }
 
     SelectionView(Runnable refresh, LongSupplier clock) {
+        this(refresh, clock, false);
+    }
+
+    SelectionView(Runnable refresh, LongSupplier clock, boolean readOnly) {
         this.refresh = refresh;
         this.clock = clock;
+        this.readOnly = readOnly;
     }
 
     void cancelClick() {
@@ -76,7 +82,7 @@ final class SelectionView implements ItemList.RowView {
 
     void bind(ItemList list, List<Row> roots) {
         list.rowView = this;
-        list.bindTree(roots, tree, true, refresh);
+        list.bindTree(roots, tree, !readOnly, refresh);
         if (resumeKey != null) {
             list.restoreInspection(resumeKey, resumeScroll);
             list.offset = resumeOffset;
@@ -99,6 +105,7 @@ final class SelectionView implements ItemList.RowView {
     @Override
     public void click(ItemList list, int index, int x, int button) {
         Row row = list.rows.get(index);
+        if (readOnly && button == 1) { cancelClick(); return; }
         if (button == 1 || row.mark != null && x >= checkboxStart(list) && x < disclosureStart(list)) {
             // Right-click anywhere or directly click the checkbox. Neither changes the inspected detail.
             cancelClick();

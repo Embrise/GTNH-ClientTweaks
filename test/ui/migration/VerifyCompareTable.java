@@ -25,10 +25,33 @@ public final class VerifyCompareTable {
             .sorted(Comparator.comparingInt(r -> r[1])).collect(Collectors.toList());
     }
 
+    private static List<java.util.Map.Entry<Integer, String>> buttonLines(FontRenderer font, int[] bounds) {
+        // The action is drawn after the name and result. The per-Y draw records also retain repeated text
+        // fragments which the stub's text-keyed positions map would otherwise collapse.
+        return font.lines.entrySet().stream().filter(line -> {
+            Integer x = font.lineX.get(line.getKey());
+            return x != null && x > bounds[0] && x < bounds[2]
+                && line.getKey() >= bounds[1] && line.getKey() < bounds[3];
+        }).sorted(Comparator.comparingInt(java.util.Map.Entry::getKey)).collect(Collectors.toList());
+    }
+
     static String buttonText(FontRenderer font, int[] bounds) {
-        return font.positions.entrySet().stream().filter(e -> e.getValue()[0] > bounds[0]
-                && e.getValue()[0] < bounds[2] && e.getValue()[1] >= bounds[1] && e.getValue()[1] < bounds[3])
-            .sorted(Comparator.comparingInt(e -> e.getValue()[1])).map(e -> e.getKey()).collect(Collectors.joining());
+        return buttonLines(font, bounds).stream().map(java.util.Map.Entry::getValue).collect(Collectors.joining());
+    }
+
+    private static void centered(FontRenderer font, int[] bounds) {
+        List<java.util.Map.Entry<Integer, String>> lines = buttonLines(font, bounds);
+        check(!lines.isEmpty(), "Actual button text must be visible");
+        int first = lines.get(0).getKey(), last = lines.get(lines.size() - 1).getKey();
+        check(Math.abs((first - bounds[1]) - (bounds[3] - last - 9)) <= 1,
+            "Visible text block must be vertically centered");
+    }
+
+    private static void aligned(List<int[]> rows) {
+        check(!rows.isEmpty(), "Buttons must be actually drawn");
+        int[] first = rows.get(0);
+        for (int[] row : rows) check(row[0] == first[0] && row[2] == first[2],
+            "Every action has the same left and right edges");
     }
 
     private static String compact(String value) { return value.replace(" ", ""); }
@@ -55,7 +78,12 @@ public final class VerifyCompareTable {
         second.note = "Second note";
         draw(font, card, width, 270);
         List<int[]> rows = buttons();
-        check(rows.size() == 2 && rows.get(0)[2] == rows.get(1)[2], "One right-aligned button per setting");
+        check(rows.size() == 2, "One button per setting");
+        aligned(rows);
+        for (int[] row : rows) {
+            check(row[3] - row[1] >= 20, "All actions use a common minimum height");
+            centered(font, row);
+        }
         int[] one = font.positions.get("BBB"), two = font.positions.get("CCC");
         check(one != null && two != null && one[0] == two[0], "Projected result column is stable");
         check(compact(buttonText(font, rows.get(0))).contains(compact(L10n.tr("gtnhclienttweaks.migration.compare.cancel", "AAA")))
@@ -83,6 +111,62 @@ public final class VerifyCompareTable {
         int[] button = buttons().get(1);
         card.click(button[2], button[1] + 6);
         check(count[1] == 2, "Space immediately outside button is not clickable");
+    }
+
+    private static void sharedWidthAndCenter(FontRenderer font, int width) {
+        DetailCard card = new DetailCard("Options", UiChrome.TEXT_PRIMARY);
+        card.selection = "1 / 3";
+        DetailEntry shortEntry = card.addChange("Small", "small.key", new SettingChange("Off", "On"));
+        shortEntry.selectable(false, () -> shortEntry.checked = !shortEntry.checked);
+        DetailEntry medium = card.addChange("Medium", "medium.key", new SettingChange("100%", "57%"));
+        medium.selectable(false, () -> medium.checked = !medium.checked);
+        String longValue = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789abcdefghijklmnopqrstuvwxyz";
+        DetailEntry longEntry = card.addChange("Long", "long.key", new SettingChange("Keep", longValue));
+        longEntry.selectable(true, () -> longEntry.checked = !longEntry.checked);
+        // Keep enough subsequent content to reach the exact clipping offset without maxScroll clamping
+        // it back into the fully visible button. These are ordinary non-clickable notes, not more actions.
+        for (int i = 0; i < 12; i++) card.addText("Subsequent detail " + i, UiChrome.TEXT_MUTED);
+        // Use a tall synthetic panel to measure all complete rows at the real detail width first.
+        draw(font, card, width, 550);
+        List<int[]> original = buttons();
+        check(original.size() == 3, "Mixed-length fixture must draw three controls");
+        aligned(original);
+        check(original.get(0)[2] - original.get(0)[0] <= 160,
+            "One long value cannot inflate all action buttons");
+        check(buttonLines(font, original.get(2)).size() < (original.get(2)[3] - original.get(2)[1]) / 11,
+            "Short current action has vertical room reserved for its longer alternative");
+        for (int[] button : original) centered(font, button);
+        click(card, original.get(2));
+        check(!longEntry.checked, "Short centered action reverses the selection");
+        draw(font, card, width, 550);
+        List<int[]> changed = buttons();
+        aligned(changed);
+        for (int i = 0; i < original.size(); i++) {
+            check(java.util.Arrays.equals(original.get(i), changed.get(i)), "Changing actions cannot move or resize any row");
+            centered(font, changed.get(i));
+        }
+        check(buttonLines(font, changed.get(2)).size() > 1
+            && compact(buttonText(font, changed.get(2))).contains(longValue), "Wrapped action remains complete and centered");
+        // Scroll until its first line is covered by the pinned header; a visible continuation is still clickable.
+        int[] longButton = changed.get(2);
+        int firstLine = buttonLines(font, longButton).get(0).getKey();
+        int headerHeight = GuiScreen.rectangles.stream().filter(r -> r[4] == 0xff252525)
+            .mapToInt(r -> r[3] - r[1]).max().orElseThrow(AssertionError::new);
+        int requestedScroll = Math.max(0, firstLine - 26 - headerHeight + 1);
+        card.scrollY = requestedScroll;
+        draw(font, card, width, 130);
+        int clippedY = firstLine - card.scrollY;
+        check(card.scrollY == requestedScroll
+                && GuiScreen.rectangles.stream().anyMatch(r -> r[4] == 0xff252525
+                    && clippedY >= r[1] && clippedY < r[3]),
+            "Fixture must actually cover its first action line with the painted pinned heading");
+        card.click(longButton[0] + 3, clippedY);
+        check(!longEntry.checked, "A covered button line cannot change selection");
+        int[] clipped = buttons().get(buttons().size() - 1);
+        List<java.util.Map.Entry<Integer, String>> visible = buttonLines(font, clipped);
+        check(!visible.isEmpty(), "Visible wrapped continuation must remain readable");
+        card.click(clipped[0] + 3, visible.get(0).getKey() + 2);
+        check(longEntry.checked, "Visible continuation performs the same reversible action");
     }
 
     private static void scroll(FontRenderer font, int width) {
@@ -141,6 +225,7 @@ public final class VerifyCompareTable {
                     int width = frame.useSidePanel ? frame.detailRight - frame.detailLeft : frame.right - frame.left;
                     FontRenderer font = new VerifyExplicitReading.ProportionalFont();
                     mixed(width, font);
+                    sharedWidthAndCenter(font, width);
                     scroll(font, width);
                     missingAndLong(font, width);
                 }

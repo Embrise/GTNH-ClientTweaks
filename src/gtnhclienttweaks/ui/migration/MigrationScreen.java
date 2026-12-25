@@ -66,7 +66,9 @@ public final class MigrationScreen extends SingleClickScreen {
     private Path backup, resultDir;
     private String instance, currentPackVersion, title, hint, input = "", result;
     private List<String> notes;
-    private final SelectionView selection;
+    private final SelectionView selection, reviewView;
+    final List<ReviewConsent> reviewConsents = new ArrayList<>();
+    private int reviewStatusY = -1, importPathScroll;
     private GuiTextField field;
     final TaskActivity activity = new TaskActivity();
     private int fieldX, fieldY, fieldW;
@@ -82,6 +84,7 @@ public final class MigrationScreen extends SingleClickScreen {
     MigrationScreen(GuiScreen parent, java.util.function.LongSupplier clock) {
         this.parent = parent;
         this.selection = new SelectionView(this::refresh, clock);
+        this.reviewView = new SelectionView(this::refresh, clock, true);
     }
 
     private Path gameDir() { return field_146297_k.field_71412_D.toPath().toAbsolutePath().normalize(); }
@@ -109,6 +112,7 @@ public final class MigrationScreen extends SingleClickScreen {
         plan = null;
         reviewItems = Collections.emptyList();
         reviewStats = null;
+        importPathScroll = 0;
     }
 
     /** One successful scan is the only entry point into a new selection session. */
@@ -121,6 +125,7 @@ public final class MigrationScreen extends SingleClickScreen {
         choices = new MigrationSelection(preview.items);
         modRows = new ModCheckRows(preview.mods);
         selection.reset();
+        reviewView.reset();
         reviewDisclosures.clear();
         list.clearInspected();
         statsRevision = -1;
@@ -147,6 +152,7 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private void beginReview() {
+        importPathScroll = 0;
         plan = new MigrationPlan(reviewed.items, exporting() && modRows.include);
         reviewItems = Collections.unmodifiableList(plan.selection());
         reviewStats = new FooterStats(reviewItems);
@@ -162,6 +168,11 @@ public final class MigrationScreen extends SingleClickScreen {
             plan = plan.withConfirmations(plan.sourceClosed, !plan.modRiskAccepted);
         else return;
         refresh();
+    }
+
+    private void cancelTreeClick() {
+        selection.cancelClick();
+        reviewView.cancelClick();
     }
 
     private void go(Page next) { go(next, 0); }
@@ -211,7 +222,11 @@ public final class MigrationScreen extends SingleClickScreen {
 
     @SuppressWarnings("unchecked")
     public void func_73866_w_() {
-        selection.cancelClick();
+        cancelTreeClick();
+        if (page == Page.REVIEW && frame != null && frame.importReviewCard != null)
+            importPathScroll = frame.importReviewCard.scrollY;
+        reviewConsents.clear();
+        reviewStatusY = -1;
         screenClosed = false;
         if (!mouseReady) {
             Mouse.getDWheel();
@@ -306,7 +321,12 @@ public final class MigrationScreen extends SingleClickScreen {
             ? "gtnhclienttweaks.migration.source.zipTitle"
             : "gtnhclienttweaks.migration.source.dirTitle");
         hint = browser.hint(task == Task.ZIP);
-        list.interaction = ItemList.Interaction.ENTRY;
+        if (task == Task.INSTANCE) {
+            frame.instanceSourceList();
+            list.fullDetail = false;
+        }
+        list.interaction = task == Task.INSTANCE && !browser.sources.isEmpty()
+            ? ItemList.Interaction.INSTANCE : ItemList.Interaction.ENTRY;
         if (!browser.sources.isEmpty()) {
             frame.rowH = task == Task.ZIP ? browser.zipRows(list.rows, frame.useSidePanel, this::scan)
                 : browser.instanceRows(list.rows, field_146289_q, frame.innerW, this::scan);
@@ -420,6 +440,8 @@ public final class MigrationScreen extends SingleClickScreen {
         list.interaction = ItemList.Interaction.REVIEW;
         if (legacyTotal() > 0) frame.listEnd -= 13;
         boolean reading = list.fullDetail && !frame.useSidePanel;
+        MigrationPlan current = Objects.requireNonNull(plan, "Review must begin with a frozen plan");
+        if (!exporting() && !reading) layoutReviewConsents(current);
         if (exporting()) {
             if (!reading) {
                 button(31, frame.actionRight - 8 - ExportForm.PICK_WIDTH, frame.cardTop + 7, ExportForm.PICK_WIDTH,
@@ -433,54 +455,95 @@ public final class MigrationScreen extends SingleClickScreen {
             destination.inspectKey = "review:destination";
             destination.detailCard = exportForm.destinationDetail();
             list.rows.add(destination);
-        } else {
-            DetailRenderer.DetailCard identity = importReview(reviewed.source, selectSourceLabel(), currentClientLabel(), gameDir());
-            Row fromTo = new Row(L10n.tr("gtnhclienttweaks.migration.review.identity"),
-                L10n.tr("gtnhclienttweaks.migration.review.identityHint"), UiChrome.TEXT_PRIMARY, null);
-            fromTo.inspectKey = "review:identity";
-            fromTo.detailCard = identity;
-            list.rows.add(fromTo);
-            frame.importReviewCard = new DetailRenderer.DetailCard("", UiChrome.TEXT_PRIMARY);
-            int width = frame.actionRight - frame.left - 28;
-            boolean newer = gtnhclienttweaks.migration.source.SourceInfo.isNewerModVersion(reviewed.source.modVersion,
-                gtnhclienttweaks.BuildVersion.VALUE);
-            frame.importReviewCard.addText(compactLine(L10n.tr("gtnhclienttweaks.migration.review.fromToTitle", selectSourceLabel()), width),
-                UiChrome.TEXT_PRIMARY);
-            frame.importReviewCard.addText(compactLine(L10n.tr("gtnhclienttweaks.migration.review.fromToDesc", currentClientLabel()), width),
-                UiChrome.ACCENT_BLUE);
-            if (newer) {
-                frame.importReviewCard.accentBorder = UiChrome.WARNING_EDGE;
-                frame.importReviewCard.addText(compactLine(L10n.tr("gtnhclienttweaks.migration.review.newerModTitle"), width), UiChrome.ACCENT_GOLD);
-            }
-            frame.importCardHeight = DetailRenderer.measureDetailCard(field_146289_q, frame.importReviewCard,
-                frame.actionRight - frame.left);
-            frame.listY = frame.cardTop + frame.importCardHeight + 6;
+        } else if (!reading) {
+            DetailRenderer.DetailCard paths = importPaths(reviewed.source, gameDir());
+            paths.scrollY = importPathScroll;
+            boolean newer = SourceInfo.isNewerModVersion(reviewed.source.modVersion, gtnhclienttweaks.BuildVersion.VALUE);
+            frame.layoutImportPaths(field_146289_q, paths,
+                L10n.tr("gtnhclienttweaks.migration.review.fromToTitle", selectSourceLabel()),
+                L10n.tr("gtnhclienttweaks.migration.review.fromToDesc", currentClientLabel()),
+                newer ? L10n.tr("gtnhclienttweaks.migration.review.newerModTitle") : "");
         }
         // The review plan and its display copy exist only within the review lifecycle.
-        MigrationPlan current = Objects.requireNonNull(plan, "Review must begin with a frozen plan");
-        modRows.review(list.rows, exporting(), current, () -> toggleConfirmation(current, false));
-        if (reviewed.requiresClosedSource(current)) {
-            Row closed = new Row(L10n.tr("gtnhclienttweaks.migration.world.closed"),
-                L10n.tr("gtnhclienttweaks.migration.world.closeHint"),
-                current.sourceClosed ? UiChrome.ACCENT_GREEN : UiChrome.ACCENT_GOLD,
-                () -> toggleConfirmation(current, true)).mark(current.sourceClosed, false);
-            closed.inspectKey = "review:sourceClosed";
-            closed.detailCard = new DetailRenderer.DetailCard(closed.name, closed.color)
-                .addText(closed.description, UiChrome.TEXT_SUB);
-            closed.detailCard.selection = selectionLabel(current.sourceClosed, false);
-            list.rows.add(closed);
-        }
         List<Row> roots = new ArrayList<>(list.rows);
+        List<Row> modNotices = new ArrayList<>();
+        modRows.review(modNotices, exporting(), current);
         list.rows.clear();
+        if (exporting()) roots.addAll(modNotices);
         new ReviewRows(roots).render(reviewed.items, reviewItems, current, exporting());
-        list.bindTree(roots, reviewDisclosures, false, this::func_73866_w_);
+        if (exporting()) list.bindTree(roots, reviewDisclosures, false, this::func_73866_w_);
+        else {
+            roots.addAll(Math.min(1, roots.size()), modNotices);
+            reviewView.bind(list, roots);
+        }
         frame.next = L10n.tr(exporting()
             ? "gtnhclienttweaks.migration.btn.confirmExport"
             : "gtnhclienttweaks.migration.btn.confirmImport");
     }
 
-    private String compactLine(String value, int width) {
-        return UiChrome.ellipsis(field_146289_q, value, Math.max(1, width));
+    /** Transient footer geometry only; the frozen plan is the sole authority for permission state. */
+    static final class ReviewConsent {
+        final boolean source;
+        final List<String> lines;
+        int x, y, width;
+        final int height;
+        ReviewConsent(boolean source, List<String> lines, int width) {
+            this.source = source;
+            this.lines = lines;
+            this.width = width;
+            height = Math.max(14, lines.size() * 10 + 2);
+        }
+
+        boolean hit(int mx, int my) { return mx >= x && mx < x + 11 && my >= y && my < y + 11; }
+    }
+
+    private void layoutReviewConsents(MigrationPlan current) {
+        boolean source = reviewed.requiresClosedSource(current), risk = reviewed.requiresModRisk(current);
+        if (!source && !risk) return;
+        String sourceLabel = L10n.tr("gtnhclienttweaks.migration.world.closed");
+        String riskLabel = L10n.tr("gtnhclienttweaks.mods.confirmRisk");
+        int room = frame.actionRight - frame.left;
+        int sourceW = field_146289_q.func_78256_a(sourceLabel) + 18;
+        int riskW = field_146289_q.func_78256_a(riskLabel) + 18;
+        boolean sideBySide = source && risk && sourceW + riskW + 10 <= room;
+        int stackedWidth = Math.min(room, Math.max(source ? sourceW : 0, risk ? riskW : 0));
+        if (source) reviewConsents.add(new ReviewConsent(true,
+            UiChrome.wrapText(field_146289_q, sourceLabel, (sideBySide ? sourceW : stackedWidth) - 16),
+            sideBySide ? sourceW : stackedWidth));
+        if (risk) reviewConsents.add(new ReviewConsent(false,
+            UiChrome.wrapText(field_146289_q, riskLabel, (sideBySide ? riskW : stackedWidth) - 16),
+            sideBySide ? riskW : stackedWidth));
+        int height = sideBySide ? reviewConsents.stream().mapToInt(c -> c.height).max().orElse(0)
+            : reviewConsents.stream().mapToInt(c -> c.height).sum();
+        int x = sideBySide ? frame.actionRight - sourceW - riskW - 10 : frame.actionRight - stackedWidth;
+        int y = frame.footerY - height - 3;
+        for (ReviewConsent c : reviewConsents) {
+            c.x = x; c.y = y;
+            if (sideBySide) x += c.width + 10;
+            else y += c.height;
+        }
+        reviewStatusY = Math.min(frame.panelBottom - 49, frame.footerY - height - 15);
+        int available = reviewStatusY - 4 - (legacyTotal() > 0 ? 13 : 0);
+        frame.listEnd = Math.min(frame.listEnd, available);
+    }
+
+    private void drawReviewConsents(int mx, int my) {
+        for (ReviewConsent c : reviewConsents) {
+            boolean checked = c.source ? plan.sourceClosed : plan.modRiskAccepted;
+            UiChrome.drawChoiceMark(c.x, c.y, checked, false, !activity.busy() && c.hit(mx, my));
+            for (int i = 0; i < c.lines.size(); i++)
+                UiChrome.drawTrimmed(field_146289_q, c.lines.get(i), c.x + 16, c.y + 1 + i * 10,
+                    c.width - 16, checked ? UiChrome.TEXT_PRIMARY : UiChrome.ACCENT_GOLD);
+        }
+    }
+
+    private boolean clickReviewConsent(int x, int y, int button) {
+        if (button != 0 || page != Page.REVIEW || exporting() || activity.busy() || list.fullDetail) return false;
+        for (ReviewConsent c : reviewConsents) if (c.hit(x, y)) {
+            toggleConfirmation(plan, c.source);
+            return true;
+        }
+        return false;
     }
 
     private void backupsPage() {
@@ -684,6 +747,12 @@ public final class MigrationScreen extends SingleClickScreen {
     public void func_73876_c() {
         if (screenClosed) return;
         if (page == Page.SELECT && !activity.busy()) selection.tick(list);
+        if (page == Page.REVIEW && !exporting() && !activity.busy()) {
+            int previous = list.offset;
+            boolean wasDetail = list.fullDetail;
+            reviewView.tick(list);
+            if (!wasDetail && list.fullDetail) readingOffset = previous;
+        }
         if (browser.tick() && page == Page.SOURCE) refresh();
         activity.tick();
     }
@@ -905,7 +974,7 @@ public final class MigrationScreen extends SingleClickScreen {
 
     private void wheel(int delta, int nativeX, int nativeY) {
         if (delta == 0) return;
-        selection.cancelClick();
+        cancelTreeClick();
         int dw = field_146297_k.field_71443_c, dh = field_146297_k.field_71440_d;
         if (dw <= 0 || dh <= 0 || nativeX < 0 || nativeY < 0 || nativeX >= dw || nativeY >= dh) return;
         int x = nativeX * field_146294_l / dw;
@@ -940,10 +1009,10 @@ public final class MigrationScreen extends SingleClickScreen {
             func_73866_w_();
             return;
         }
-        if (canBrowseRows() && frame.press(x, y, button)) { selection.cancelClick(); return; }
-        if (list.handleScrollbarClick(x, y, button, canBrowseRows())) { selection.cancelClick(); return; }
+        if (canBrowseRows() && frame.press(x, y, button)) { cancelTreeClick(); return; }
+        if (list.handleScrollbarClick(x, y, button, canBrowseRows())) { cancelTreeClick(); return; }
         if (activity.busy()) {
-            selection.cancelClick();
+            cancelTreeClick();
             boolean reading = list.fullDetail;
             int priorOffset = list.offset;
             if (browser.scanning() && list.handleRowClick(x, y, button, false)) {
@@ -962,6 +1031,7 @@ public final class MigrationScreen extends SingleClickScreen {
             return;
         }
         if (readingError || readingLegacy) { super.func_73864_a(x, y, button); return; }
+        if (clickReviewConsent(x, y, button)) { cancelTreeClick(); return; }
         boolean editing = list.fullDetail;
         int priorOffset = list.offset;
         if (list.handleRowClick(x, y, button)) {
@@ -971,12 +1041,12 @@ public final class MigrationScreen extends SingleClickScreen {
             }
             return;
         }
-        selection.cancelClick();
+        cancelTreeClick();
         super.func_73864_a(x, y, button);
     }
 
     protected void func_73869_a(char key, int code) {
-        selection.cancelClick();
+        cancelTreeClick();
         if (activity.busy()) {
             if (code == 1 && browser.scanning() && list.fullDetail) closeListDetail();
             else if (code == 1 && activity.cancellable()) cancelBusy();
@@ -1062,6 +1132,7 @@ public final class MigrationScreen extends SingleClickScreen {
             }
         }
 
+        drawReviewConsents(mx, my);
         drawListFooter();
         super.func_73863_a(mx, my, dt);
         if (page == Page.SELECT && (list.useSidePanel || list.fullDetail) && list.inspectedRow != null) {
@@ -1153,6 +1224,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private int statusY() {
         if (home != null) return home.statusY;
         if (frame.compactLayout) return Math.min(field_146295_m - 10, frame.panelBottom + 4);
+        if (reviewStatusY >= 0) return reviewStatusY;
         return frame.panelBottom - (page == Page.SOURCE && !list.fullDetail ? 73 : 49);
     }
 

@@ -25,11 +25,13 @@ final class ReviewRows {
 
     void render(List<MigrationItem> items, List<MigrationItem> selection, MigrationPlan plan,
                 boolean exporting) {
-        if (!exporting && (plan.changes > 0 || plan.skipped > 0 || plan.worlds > 0)) {
+        if (!exporting) {
             String title = tr("plan.title");
             String summary = tr("plan.summary", plan.changes, plan.skipped, plan.worlds);
-            rows.add(row("review:summary", title, summary, new DetailRenderer.DetailCard(title, UiChrome.TEXT_PRIMARY)
-                .addText(summary, UiChrome.TEXT_SUB)));
+            String selected = tr("status.selected", count(selection), size(selectedBytes(selection, true)));
+            rows.add(row("review:summary", title, plan.changes == 0 && plan.skipped == 0 && plan.worlds == 0 ? selected : summary,
+                new DetailRenderer.DetailCard(title, UiChrome.TEXT_PRIMARY)
+                    .addText(selected, UiChrome.TEXT_SUB).addText(summary, UiChrome.TEXT_SUB)));
         }
         group("personal", Arrays.asList(Category.GAME, Category.KEYS), items, selection, exporting);
         group("modPrefs", Arrays.asList(Category.TWEAKS, Category.MAP_PREFS, Category.NEI_PREFS, Category.NEI_GLOBAL), items, selection, exporting);

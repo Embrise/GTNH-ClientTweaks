@@ -18,7 +18,7 @@ import java.util.*;
 final class DetailContent {
     private DetailContent() {}
 
-    static DetailRenderer.DetailCard importReview(DiscoveredSource source, String originLabel, String targetLabel, Path game) {
+    static DetailRenderer.DetailCard importPaths(DiscoveredSource source, Path game) {
         boolean newerMod = SourceInfo.isNewerModVersion(source.modVersion, BuildVersion.VALUE);
         DetailRenderer.DetailCard card = new DetailRenderer.DetailCard("", UiChrome.TEXT_PRIMARY);
         card.accentBorder = newerMod ? UiChrome.WARNING_EDGE : 0xff465a6a;
@@ -28,30 +28,18 @@ final class DetailContent {
                     source.modVersion, BuildVersion.VALUE), UiChrome.ACCENT_GOLD, false, 0);
             card.divide();
         }
-        String sourceHeader = L10n.tr("gtnhclienttweaks.migration.review.fromToTitle", originLabel);
+        card.addPath(L10n.tr("gtnhclienttweaks.migration.review.sourcePath"), source.path.toString(), UiChrome.TEXT_SUB);
+        if (game != null)
+            card.addPath(L10n.tr("gtnhclienttweaks.migration.review.targetPath"), game.toString(), UiChrome.TEXT_SUB);
         if (source.isZip) {
-            StringBuilder sb = new StringBuilder(sourceHeader);
-            if (source.fileSize > 0L) sb.append(" | ").append(size(source.fileSize));
-            if (!source.exportedAt.isEmpty()) {
-                String shortAt = source.exportedAt.length() >= 16
-                    ? source.exportedAt.substring(0, 16) : source.exportedAt;
-                sb.append(" | ").append(shortAt);
+            if (!source.exportedAt.isEmpty() || source.fileSize > 0) {
+                String info = source.exportedAt.isEmpty() ? "" :
+                    L10n.tr("gtnhclienttweaks.migration.detail.label.packExported") + ": " + formatSourceTime(source);
+                if (source.fileSize > 0) info += (info.isEmpty() ? "" : " | ") + size(source.fileSize);
+                card.addText(info, UiChrome.TEXT_MUTED);
             }
-            sourceHeader = sb.toString();
-        }
-        card.addSpaced("", sourceHeader, UiChrome.TEXT_PRIMARY, false, 0);
-        card.addSpaced("", source.path.toString(), 0x9a9a9a, true, 1);
-        if (!source.note.isEmpty()) {
-            card.addSpaced("",
-                L10n.tr("gtnhclienttweaks.migration.source.notePrefix", source.note),
-                0xe6c87a, false, 2);
-        }
-        card.divide();
-        card.addSpaced("",
-            L10n.tr("gtnhclienttweaks.migration.review.fromToDesc", targetLabel),
-            UiChrome.ACCENT_BLUE, false, 0);
-        if (game != null) {
-            card.addSpaced("", game.toString(), 0x9a9a9a, true, 1);
+            if (!source.note.isEmpty()) card.addText(
+                L10n.tr("gtnhclienttweaks.migration.source.notePrefix", source.note), 0xe6c87a);
         }
         return card;
     }

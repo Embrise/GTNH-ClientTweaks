@@ -168,15 +168,16 @@ public final class VerifyExplicitReading {
                 check(frame.useSidePanel == (width >= 640), "Review has side panel only at sufficient width");
                 check(!frame.useSidePanel || (frame.right < frame.detailLeft && frame.detailRight == frame.actionRight),
                     "Review panes do not overlap, header spans both");
-                frame.importReviewCard = longCard("Identity");
-                frame.importCardHeight = 60;
-                frame.drawCards(font, -1, -1);
-                check(frame.wheel(-1, frame.actionRight - 15, frame.cardTop + 20)
-                        && frame.importReviewCard.scrollY > 0,
-                    "Static card wheel uses current coordinates, including its right edge");
-                int scroll = frame.importReviewCard.scrollY;
-                check(!frame.wheel(-1, frame.left, frame.footerY) && frame.importReviewCard.scrollY == scroll,
-                    "Footer does not scroll summary");
+                if (!exporting) {
+                    frame.layoutImportPaths(font, longCard("Identity"), "From: fixture", "To: fixture", "");
+                    frame.drawCards(font, -1, -1);
+                    check(frame.importCardHeight >= 24 && frame.wheel(-1, frame.actionRight - 15, frame.importPathTop + 9)
+                            && frame.importReviewCard.scrollY > 0,
+                        "Static path card wheel uses actual path coordinates, including its right edge");
+                    int scroll = frame.importReviewCard.scrollY;
+                    check(!frame.wheel(-1, frame.left, frame.footerY) && frame.importReviewCard.scrollY == scroll,
+                        "Footer does not scroll summary");
+                }
             }
         }
     }

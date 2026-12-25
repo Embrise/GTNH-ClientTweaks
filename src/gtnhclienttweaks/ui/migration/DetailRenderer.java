@@ -572,7 +572,7 @@ final class DetailRenderer {
 
     /** One projected result and one reversible action for each import setting. */
     private static final class CompareTable {
-        private static final int CELL_GAP = 6, BUTTON_PAD = 5;
+        private static final int CELL_GAP = 6, BUTTON_PAD = 5, MIN_BUTTON_HEIGHT = 20;
         private static final int BUTTON_EDGE = 0xff686868, BUTTON_FILL = 0xff242424;
         private final int width, nameWidth, resultX, resultWidth, actionX, actionWidth;
         private final int headerTop, headerBottom;
@@ -583,11 +583,13 @@ final class DetailRenderer {
         CompareTable(FontRenderer fr, int width, int y) {
             this.width = width;
             int available = Math.max(3, width - 2 * INSET - 2 * CELL_GAP);
-            nameWidth = Math.max(1, available * 32 / 100);
-            resultWidth = Math.max(1, available * 25 / 100);
+            // A single bounded action column for the entire file, never sized by an outlier value.
+            actionWidth = Math.max(1, Math.min(160, available * 48 / 100));
+            int textSpace = Math.max(2, available - actionWidth);
+            nameWidth = Math.max(1, textSpace * 56 / 100);
+            resultWidth = Math.max(1, textSpace - nameWidth);
             resultX = INSET + nameWidth + CELL_GAP;
-            actionX = resultX + resultWidth + CELL_GAP;
-            actionWidth = Math.max(1, width - INSET - actionX);
+            actionX = width - INSET - actionWidth;
             nameHeader = wrapCell(fr, L10n.tr("gtnhclienttweaks.migration.diff.tableSetting"), nameWidth);
             resultHeader = wrapCell(fr, L10n.tr("gtnhclienttweaks.migration.compare.after"), width - INSET - resultX);
             headerTop = y;
@@ -660,7 +662,7 @@ final class DetailRenderer {
 
         private final class CompareRow {
             final DetailEntry entry;
-            final int top, bottom, resultSpace, actionLeft, actionRight, actionTop, actionBottom, noteTop;
+            final int top, bottom, resultSpace, textTop, textHeight, actionLeft, actionRight, actionTop, actionBottom, noteTop;
             final List<String> name, before, after, bring, cancel, notes;
 
             CompareRow(FontRenderer fr, DetailEntry entry, int y) {
@@ -673,37 +675,46 @@ final class DetailRenderer {
                 String cancelLabel = entry.change.before == null
                     ? L10n.tr("gtnhclienttweaks.migration.compare.cancelMissing")
                     : L10n.tr("gtnhclienttweaks.migration.compare.cancel", current);
-                int buttonNatural = Math.max(fr.func_78256_a(bringLabel), fr.func_78256_a(cancelLabel)) + 2 * BUTTON_PAD;
-                boolean stacked = buttonNatural > actionWidth
-                    || Math.max(fr.func_78256_a(current), fr.func_78256_a(old)) > resultWidth;
+                // Keep the usual columns, but let a genuinely long result use the rest of the upper row.
+                boolean stacked = Math.max(fr.func_78256_a(current), fr.func_78256_a(old)) > resultWidth;
                 resultSpace = stacked ? width - INSET - resultX : resultWidth;
                 name = entry.rawKey.isEmpty() ? identifierParts(fr, entry.value, nameWidth)
                     : wrapCell(fr, entry.value, nameWidth);
                 before = wrapCell(fr, current, resultSpace);
                 after = wrapCell(fr, old, resultSpace);
-                int textHeight = PITCH * Math.max(1, Math.max(name.size(), Math.max(before.size(), after.size())));
-                int maxButton = stacked ? width - 2 * INSET : actionWidth;
-                int buttonWidth = Math.max(1, Math.min(maxButton, buttonNatural));
+                int textBlock = Math.max(blockHeight(name), Math.max(blockHeight(before), blockHeight(after)));
                 actionRight = width - INSET;
-                actionLeft = actionRight - buttonWidth;
-                int buttonTextW = Math.max(1, buttonWidth - 2 * BUTTON_PAD);
+                actionLeft = actionX;
+                int buttonTextW = Math.max(1, actionWidth - 2 * BUTTON_PAD);
                 bring = wrapCell(fr, bringLabel, buttonTextW);
                 cancel = wrapCell(fr, cancelLabel, buttonTextW);
-                actionTop = stacked ? y + ROW_PAD + textHeight + 3 : y + 2;
-                actionBottom = actionTop + Math.max(bring.size(), cancel.size()) * PITCH + 2 * BUTTON_PAD;
-                int contentBottom = Math.max(y + ROW_PAD + textHeight, actionBottom);
+                int buttonHeight = Math.max(MIN_BUTTON_HEIGHT,
+                    Math.max(blockHeight(bring), blockHeight(cancel)) + 2 * BUTTON_PAD);
+                textTop = y + ROW_PAD;
+                textHeight = stacked ? textBlock : Math.max(textBlock, buttonHeight);
+                actionTop = stacked ? textTop + textHeight + 3 : textTop + (textHeight - buttonHeight) / 2;
+                actionBottom = actionTop + buttonHeight;
+                int contentBottom = Math.max(textTop + textHeight, actionBottom);
                 notes = wrapCell(fr, entry.note, width - 2 * INSET);
                 noteTop = contentBottom + 4;
                 bottom = (notes.isEmpty() ? contentBottom : noteTop + notes.size() * PITCH) + ROW_PAD;
             }
 
+            private int blockHeight(List<String> parts) {
+                return Math.max(9, (parts.size() - 1) * PITCH + 9);
+            }
+
             private List<String> actionText() { return entry.checked ? cancel : bring; }
+
+            private int actionTextTop() {
+                return actionTop + (actionBottom - actionTop - blockHeight(actionText())) / 2;
+            }
 
             boolean buttonHit(int x, int y, int clip, int bottom) {
                 if (x < actionLeft || x >= actionRight || y < actionTop || y >= actionBottom) return false;
                 if (actionTop >= clip && actionBottom <= bottom) return true;
                 // A continuation line can be used, but clipped lines and invisible padding cannot.
-                int line = actionTop + BUTTON_PAD;
+                int line = actionTextTop();
                 for (String ignored : actionText()) {
                     if (line >= clip && line + 9 <= bottom && y >= line && y < line + 9) return true;
                     line += PITCH;
@@ -712,9 +723,11 @@ final class DetailRenderer {
             }
 
             String draw(FontRenderer fr, int x, int origin, int clip, int bottom, int mx, int my) {
-                int textY = origin + top + ROW_PAD;
+                int textY = origin + textTop + (textHeight - blockHeight(name)) / 2;
+                List<String> result = entry.checked ? after : before;
+                int resultY = origin + textTop + (textHeight - blockHeight(result)) / 2;
                 drawLines(fr, name, x + INSET, textY, nameWidth, clip, bottom, TEXT_PRIMARY);
-                drawLines(fr, entry.checked ? after : before, x + resultX, textY, resultSpace, clip, bottom, TEXT_PRIMARY);
+                drawLines(fr, result, x + resultX, resultY, resultSpace, clip, bottom, TEXT_PRIMARY);
                 String key = "";
                 for (String part : name) {
                     if (!entry.rawKey.isEmpty() && textY >= clip && textY + 9 <= bottom
@@ -733,7 +746,7 @@ final class DetailRenderer {
                     GuiScreen.func_73734_a(right - 1, visibleTop, right, visibleBottom, edge);
                     if (y1 >= clip) GuiScreen.func_73734_a(left, y1, right, y1 + 1, edge);
                     if (y2 <= bottom) GuiScreen.func_73734_a(left, y2 - 1, right, y2, edge);
-                    int lineY = y1 + BUTTON_PAD;
+                    int lineY = origin + actionTextTop();
                     for (String part : actionText()) {
                         int textWidth = fr.func_78256_a(part);
                         int available = Math.max(1, right - left - 2 * BUTTON_PAD);
