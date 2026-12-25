@@ -1,6 +1,6 @@
 # GTNH-ClientTweaks
 
-[打开交互预览](https://embrise.github.io/GTNH-ClientTweaks/) · [正式版下载](https://github.com/Embrise/GTNH-ClientTweaks/releases/latest) · [更新日志](CHANGELOG.md) · [开发与提交规范](CONTRIBUTING.md) · [发布手册](RELEASE.md)
+[打开交互预览](https://embrise.github.io/GTNH-ClientTweaks/) · [正式版下载](https://github.com/Embrise/GTNH-ClientTweaks/releases/latest) · [更新日志](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md) · [发布手册](docs/release.md)
 
 当前正式版 **2.9-0.4.0**。面向 GT New Horizons 的非官方客户端辅助模组，提供 3.5× 界面缩放与渲染修正、合成站储物布局重构、零绑定数据迁移与备份恢复，以及游戏内检查更新。
 
@@ -12,7 +12,7 @@
 - **目标模组基线**：Angelica `>= 2.2.43`（实测至 `2.2.53`）、TConstruct `>= 1.14.123`（实测至 `1.14.126`）、BetterQuesting `>= 3.8.92`（实测至 `3.8.96`）、BogoSorter `>= 1.3.55`（实测至 `1.3.57`）
 - **安装方式**：退出游戏后，将新版 JAR 放入客户端 `mods/` 目录并移走旧版，确保只保留一个 `GTNH-ClientTweaks` JAR。无需修改服务端或存档。
 - **升级与验证**　`0.2.x`、`0.3.x` 和 `0.4.0` 测试版可直接更新至 `2.9-0.4.0`，原配置可继续使用。重启后在模组列表中搜索 `GTNH-ClientTweaks` 核对版本号。
-- **从更早版本升级**　`0.1.0` 及更早版本的旧开关 `balancedStorage` 不再自动转换。请在「选项 → 客户端增强」核对「合成站布局增强」。需要找回旧设置、迁移包或备份时，请查阅[历史升级路径表](CONTRIBUTING.md#历史升级路径表)。
+- **从更早版本升级**　`0.1.0` 及更早版本的旧开关 `balancedStorage` 不再自动转换。请在「选项 → 客户端增强」核对「合成站布局增强」。需要找回旧设置、迁移包或备份时，请查阅[历史升级路径表](docs/development.md#历史升级路径表)。
 
 ---
 
@@ -47,6 +47,8 @@
 
 ![合成站连接 200 格箱子，顶部 4 排储物格，左右各 6 列，中间是合成区和玩家背包](docs/images/crafting-station.png)
 
+图为 GTNH 2.9.0 中的倒 U 形储物布局示例。
+
 <details>
 <summary>展开查看自适应判定与倒 U 形排布细节</summary>
 
@@ -75,7 +77,7 @@
 >
 > **保留旧数据**　如需使用 `0.2.x` 的旧备份，请先复制实例，在副本中用 `0.4.x` 恢复并核对文件。可信的旧 ZIP 可在独立测试实例中用 `0.4.x` 手动导入，再选中所需内容重新导出。核对跳过项和新包内容，保留原件。
 >
-> **开发版备份安全**　`0.4.1` 开发版对仅补缺失的额外资源和合并、恢复所需的新增文件还校验发布归属；含新归属记录的备份须用支持该格式的版本恢复，不要降级恢复。文件系统无法安全创建硬链接时，本次操作会失败并尝试撤销变更。详见[迁移包与恢复规则](CONTRIBUTING.md#迁移包与恢复规则)。
+> **开发版备份安全**　`0.4.1` 开发版对仅补缺失的额外资源和合并、恢复所需的新增文件还校验发布归属；含新归属记录的备份须用支持该格式的版本恢复，不要降级恢复。文件系统无法安全创建硬链接时，本次操作会失败并尝试撤销变更。详见[迁移包与恢复规则](docs/development.md#迁移包与恢复规则)。
 
 #### 额外模组检查
 
@@ -174,17 +176,17 @@ Windows 可在列表底部点「扫描磁盘」，勾选本机固定盘并确认
 
 ### 源码模块概览
 
-[核心源码](src/gtnhclienttweaks/)按功能分为界面缩放（`scale/`）、合成站布局（`station/`）、数据迁移（`migration/`）和在线更新（`update/`）。设置页由 [ClientSettings](src/gtnhclienttweaks/ClientSettings.java) 处理保存和重启判断。修改具体功能时，可查阅[源码入口与对应测试](CONTRIBUTING.md#41-代码目录结构)。
+[核心源码](src/gtnhclienttweaks/)按功能分为界面缩放（`scale/`）、合成站布局（`station/`）、数据迁移（`migration/`）和在线更新（`update/`）。设置页由 [ClientSettings](src/gtnhclienttweaks/ClientSettings.java) 处理保存和重启判断。修改具体功能时，可查阅[源码入口与对应测试](docs/development.md#41-代码目录结构)。
 
 ### 快速构建与测试
 
-需要 Python `3.9+` 与 JDK `17+`。将 [`build.example.json`](build.example.json) 复制为本地忽略文件 `build.local.json`，按[构建依赖与命令](CONTRIBUTING.md#42-构建依赖与命令)配置路径，再运行 `python build.py` 构建并执行全套自动化测试。产物保存在 `build/`。
+需要 Python `3.9+` 与 JDK `17+`。将 [`build.example.json`](build.example.json) 复制为本地忽略文件 `build.local.json`，按[构建依赖与命令](docs/development.md#42-构建依赖与命令)配置路径，再运行 `python build.py` 构建并执行全套自动化测试。产物保存在 `build/`。
 
 - 本地预览和发布模拟：`python release.py`（额外需要 Node.js），不会推送或发布。
-- 本地实例安装：仅在明确指定实例时使用 `python install.py <实例标识>`，校验实例已关闭、JAR 唯一且摘要一致。安装要求详见[本地实例安装策略](CONTRIBUTING.md#43-实机验收与本地实例安装策略)，安装备份的保留和历史副本保护见[玩家实例文件管理](CONTRIBUTING.md#玩家实例文件管理)。
-- 发布：获得明确授权后按[发布手册](RELEASE.md)操作，先发布并核验 JAR，再更新独立的 `gh-pages` 分支。
+- 本地实例安装：仅在明确指定实例时使用 `python install.py <实例标识>`，校验实例已关闭、JAR 唯一且摘要一致。安装要求详见[本地实例安装策略](docs/development.md#43-实机验收与本地实例安装策略)，安装备份的保留和历史副本保护见[玩家实例文件管理](docs/development.md#玩家实例文件管理)。
+- 发布：获得明确授权后按[发布手册](docs/release.md)操作，先发布并核验 JAR，再更新独立的 `gh-pages` 分支。
 
-> 版本、及时提交、隐私、设计和实机验收遵循 [CONTRIBUTING.md](CONTRIBUTING.md) 与 [AGENTS.md](AGENTS.md)。本地构建或提交不自动授权安装、推送或发布。
+> 开发、提交及验收遵循 [贡献指南](CONTRIBUTING.md) 链接的完整维护规范；AI 助手另读 [AGENTS.md](AGENTS.md)。首次贡献请先配置[提交前的隐私检查](docs/development.md#提交身份与隐私)。本地构建或提交不自动授权安装、推送或发布。
 
 ---
 
@@ -193,12 +195,3 @@ Windows 可在列表底部点「扫描磁盘」，勾选本机固定盘并确认
 本项目的原创代码与文档采用 [MIT + NO CLAUDE（MITNC-1.0）](LICENSE)。第 2 条排除 Anthropic 及该条所列的其他主体。再分发时请保留版权声明和许可全文，衍生作品也须遵守第 2 条。
 
 构建生成的 JAR 内含 `META-INF/LICENSE`。此前按 MIT 发布的版本仍适用原许可。Minecraft、GTNH 整合包及第三方模组适用各自的许可协议。
-
-## 贡献前的隐私检查
-
-首次克隆后，检查已有 Git 钩子与仓库中的脚本。没有自定义钩子时运行 `git config --local core.hooksPath .githooks` 启用提交前检查。已有钩子请将 `python tools/privacy_check.py index` 合入原流程，失败时终止提交。
-
-- 提交钩子读取 Git 暂存区，构建前自动检查工作区。可运行 `python -m unittest discover -s test -p "test_*.py"` 验证规则。
-- 推送和 PR 会触发 [CI](.github/workflows/ci.yml)，分别检查隐私、源码和 Python 工具。Privacy 使用 `python tools/privacy_check.py history` 扫描当前提交可达的全部历史文件。推送后的告警无法撤回已公开的数据。
-- 测试请使用虚构编号、example.com 和文档专用地址。检查涵盖常见凭据、私有文件、IPv4、UUID、个人路径、邮箱及部分服务器网址。公开链接误报时请审查并精确调整规则。
-- 提交前仍须人工检查截图、二进制文件、提交说明和暂存区差异。禁止用真实凭据测试。

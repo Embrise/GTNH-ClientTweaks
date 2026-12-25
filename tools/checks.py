@@ -15,7 +15,7 @@ def check_reviews(root, mod_version, channel, file, declaration, label):
         if not marker:
             raise SystemExit(f"{method[1]} needs // {label} X.Y.Z immediately above its declaration")
         if release >= tuple(map(int, marker[1].split("."))):
-            message = (f"Review {file}:{method[1]} before {marker[1]} (CONTRIBUTING.md 3.2): "
+            message = (f"Review {file}:{method[1]} before {marker[1]} (docs/development.md 3.2): "
                        "retire it or document and reschedule it")
             if channel == "stable":
                 raise SystemExit(message)

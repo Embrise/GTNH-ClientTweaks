@@ -30,5 +30,6 @@ class ReviewTests(unittest.TestCase):
                 with redirect_stderr(io.StringIO()) as log:
                     checks.check_sources(root, "0.5.0", channel)
                 self.assertIn("isLegacy", log.getvalue())
+                self.assertIn("docs/development.md 3.2", log.getvalue())
             with self.assertRaisesRegex(SystemExit, "isLegacy"):
                 checks.check_sources(root, "0.5.0", "stable")
