@@ -135,28 +135,29 @@ final class ReviewFooter {
             // Range is always anchored to the actual tree viewport, not the detail panel.
             font.func_78261_a(range, rangeRight - font.func_78256_a(range), rangeY, UiChrome.TEXT_MUTED);
         }
-        boolean busy = activity.busy();
+        // Keep the measured geometry and frozen plan, but replace the idle controls
+        // with the single activity feedback while the transaction is running.
+        if (activity.busy()) {
+            activity.drawImportProgress(font, left, feedbackY, barY, right - left);
+            return;
+        }
         for (int i = 0; i < headingLines.size(); i++)
             UiChrome.drawTrimmed(font, headingLines.get(i), headingX, headingY + i * ROW,
                 headingWidth, UiChrome.TEXT_PRIMARY);
         for (Consent mark : consents) {
             boolean checked = mark.source ? plan.sourceClosed : plan.modRiskAccepted;
-            UiChrome.drawChoiceMark(mark.x, mark.y, checked, false, !busy && mark.hit(mx, my));
+            UiChrome.drawChoiceMark(mark.x, mark.y, checked, false, mark.hit(mx, my));
             for (int i = 0; i < mark.lines.size(); i++)
                 UiChrome.drawTrimmed(font, mark.lines.get(i), mark.x + 16, mark.y + 1 + i * ROW,
                     mark.width - 16, checked ? UiChrome.TEXT_PRIMARY : UiChrome.ACCENT_GOLD);
         }
-        if (busy) {
-            activity.drawImportProgress(font, left, feedbackY, barY, right - left);
-        } else {
-            if (legacyY >= 0 && !legacy.isEmpty()) {
-                UiChrome.drawTrimmed(font, legacy, left, legacyY, Math.max(0, legacyActionX - left - 5), UiChrome.TEXT_PRIMARY);
-                font.func_78261_a(L10n.tr("gtnhclienttweaks.migration.legacy.view"), legacyActionX, legacyY, UiChrome.ACCENT_BLUE);
-            }
-            if (!error.isEmpty()) {
-                UiChrome.drawTrimmed(font, error, left, feedbackY, Math.max(0, errorActionX - left - 5), UiChrome.ACCENT_RED);
-                font.func_78261_a(L10n.tr("gtnhclienttweaks.migration.err.details"), errorActionX, feedbackY, UiChrome.ACCENT_BLUE);
-            }
+        if (legacyY >= 0 && !legacy.isEmpty()) {
+            UiChrome.drawTrimmed(font, legacy, left, legacyY, Math.max(0, legacyActionX - left - 5), UiChrome.TEXT_PRIMARY);
+            font.func_78261_a(L10n.tr("gtnhclienttweaks.migration.legacy.view"), legacyActionX, legacyY, UiChrome.ACCENT_BLUE);
+        }
+        if (!error.isEmpty()) {
+            UiChrome.drawTrimmed(font, error, left, feedbackY, Math.max(0, errorActionX - left - 5), UiChrome.ACCENT_RED);
+            font.func_78261_a(L10n.tr("gtnhclienttweaks.migration.err.details"), errorActionX, feedbackY, UiChrome.ACCENT_BLUE);
         }
     }
 }

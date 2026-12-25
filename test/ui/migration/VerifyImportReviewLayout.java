@@ -293,6 +293,51 @@ public final class VerifyImportReviewLayout {
         check(screen.frame.reviewFooter.summaryLines.isEmpty() && drawnHeading(screen)
                 && !drawnStatus(screen, "closeSource") && !drawnStatus(screen, "modRisk"),
             "Confirmed import has no duplicate totals or stale permission hint");
+        // Drive only a synthetic worker: the real permission plan remains frozen and
+        // no real target is read or written. Both marks must disappear through rollback.
+        List<int[]> oldRects = GuiScreen.rectangles;
+        BackgroundJob job = new BackgroundJob("Preparing", listener -> () -> {}, failure -> {});
+        try {
+            GuiScreen.rectangles = new java.util.ArrayList<>();
+            screen.activity.attach(job, "Import", false, true);
+            screen.func_73866_w_();
+            check(before.equals(geometryStamp(screen)) && plan(screen) == both,
+                "Busy layout retains the same frozen permissions and geometry");
+            for (boolean rollingBack : new boolean[]{false, true}) {
+                if (rollingBack) job.onCommitProgress(L10n.tr("gtnhclienttweaks.migration.worker.rollingBack"), -1, 0);
+                screen.field_146289_q.lines.clear();
+                GuiScreen.rectangles.clear();
+                screen.func_73863_a(-1, -1, 0);
+                check(!drawnHeading(screen), "While working or rolling back the consent heading is hidden");
+                for (ReviewFooter.Consent c : screen.frame.reviewFooter.consents) {
+                    check(GuiScreen.rectangles.stream().noneMatch(r -> r[0] == c.x && r[1] == c.y - 1
+                        && r[2] == c.x + 11 && r[3] == c.y),
+                        "Busy presentation does not draw either checkbox frame");
+                    check(c.lines.stream().noneMatch(line -> {
+                        int[] pos = screen.field_146289_q.positions.get(line);
+                        return pos != null && pos[0] == c.x + 16 && pos[1] >= c.y && pos[1] < c.y + c.height;
+                    }), "Busy presentation does not draw checkbox labels");
+                    screen.func_73864_a(c.x + 3, c.y + 3, 0);
+                }
+                check(plan(screen) == both && !confirm(screen).field_146124_l,
+                    "Busy hidden marks cannot mutate the plan or restart import");
+                ReviewFooter active = screen.frame.reviewFooter;
+                check(GuiScreen.rectangles.stream().filter(r -> r[0] == active.left && r[1] == active.barY
+                    && r[2] == active.right && r[3] == active.barY + 1).count() == 1,
+                    "The actual progress bar replaces confirmation content");
+            }
+        } finally {
+            screen.activity.detach();
+            GuiScreen.rectangles = oldRects;
+        }
+        field("error").set(screen, "Fixture rollback failure");
+        screen.func_73866_w_();
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(-1, -1, 0);
+        check(before.equals(geometryStamp(screen)) && plan(screen) == both && drawnHeading(screen)
+            && screen.field_146289_q.drawn.contains(L10n.tr("gtnhclienttweaks.migration.err.details")),
+            "On failure the same two permissions return with independent error feedback");
+        field("error").set(screen, "");
         // Do not press the final import button. Revocation must work before any actual write.
         source = consent(screen, true);
         screen.func_73864_a(source.x + 3, source.y + 3, 0);

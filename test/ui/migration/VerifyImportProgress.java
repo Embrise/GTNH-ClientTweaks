@@ -81,10 +81,12 @@ public final class VerifyImportProgress {
         check(java.util.Arrays.equals(initial,geometry(screen)), "Starting a write does not shift the geometry");
         check(!button(screen,0).field_146124_l && !button(screen,3).field_146124_l,
             "Writing cannot cancel, navigate or start a second job");
-        job.onProgress("Reading files", 5, 10);
+        String copying = L10n.tr("gtnhclienttweaks.migration.world.copy", "Map", 1, 10);
+        job.onProgress(copying, 0, 10);
         paint(screen, -1,0,false);
-        check(screen.field_146289_q.lines.get(screen.frame.reviewFooter.feedbackY).contains("5/10"),
-            "Preparation preserves actual phase counts without treating them as overall progress");
+        String shown = screen.field_146289_q.lines.get(screen.frame.reviewFooter.feedbackY);
+        check(shown.equals(copying) && shown.contains("1/10") && !shown.contains("0/10"),
+            "Preparation renders the actual producer text once, without a duplicate counter");
         job.onCommitProgress(L10n.tr(COMMIT),0,6);
         paint(screen,0,6,true);
         job.onCommitProgress(L10n.tr(COMMIT),2,6);

@@ -105,10 +105,9 @@ final class TaskActivity {
             String percent = " " + Math.min(100, 100L * current / total) + "%";
             String count = " " + current + "/" + total;
             suffix = font.func_78256_a(label + count + percent) <= width ? count + percent : percent;
-        } else if (!commit && status.total > 0 && status.current >= 0) {
-            // These are real counts for the currently named preparation phase, not the transaction.
-            suffix = " " + status.current + "/" + status.total;
         }
+        // Preparation producers already supply their actual stage text, including any
+        // relevant per-phase counts. Never append another potentially different count.
         if (font.func_78256_a(suffix) >= width) suffix = "";
         int labelWidth = width - font.func_78256_a(suffix);
         UiChrome.drawTrimmed(font, UiChrome.ellipsis(font, label, labelWidth) + suffix,
