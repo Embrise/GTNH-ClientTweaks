@@ -265,6 +265,11 @@ public final class VerifyImportReviewLayout {
         MigrationPlan both = plan(screen);
         check(both.sourceClosed && both.modRiskAccepted && confirm(screen).field_146124_l,
             "Only both explicit marks unlock the final import button");
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(-1, -1, 0);
+        check(((List<?>) field("countFooterLines").get(screen)).isEmpty()
+                && !drawnStatus(screen, "closeSource") && !drawnStatus(screen, "modRisk"),
+            "Confirmed import has no duplicate totals or stale permission hint");
         // Do not press the final import button. Revocation must work before any actual write.
         source = consent(screen, true);
         screen.func_73864_a(source.x + 3, source.y + 3, 0);
@@ -348,6 +353,13 @@ public final class VerifyImportReviewLayout {
         try {
             for (String lang : new String[]{"en_US", "zh_CN"}) {
                 I18n.setLanguage(lang);
+                String close = L10n.tr("gtnhclienttweaks.migration.status.closeSource");
+                String risk = L10n.tr("gtnhclienttweaks.migration.status.modRisk");
+                check(close.contains(L10n.tr("gtnhclienttweaks.migration.world.closed"))
+                        && risk.contains(L10n.tr("gtnhclienttweaks.mods.confirmRisk"))
+                        && !close.contains("上方") && !risk.contains("上方")
+                        && !close.contains("above") && !risk.contains("above"),
+                    "Both pending instructions name the actual controls without a directional assumption");
                 for (int width : new int[]{320, 732, 1280}) {
                     framedPaths(width);
                     long[] time = {1_000_000_000L};

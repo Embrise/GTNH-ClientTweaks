@@ -448,7 +448,9 @@ public final class MigrationScreen extends SingleClickScreen {
         boolean reading = list.fullDetail && !frame.useSidePanel;
         MigrationPlan current = Objects.requireNonNull(plan, "Review must begin with a frozen plan");
         if (!exporting() && !reading) layoutReviewConsents(current);
-        if (reading || pendingConfirmation() == null) layoutCountFooter(reviewStats);
+        // The import review already has a frozen summary row. Keep the footer totals only
+        // for export and full-page reading where that import summary is not visible.
+        if (reading || (exporting() && pendingConfirmation() == null)) layoutCountFooter(reviewStats);
         if (exporting()) {
             if (!reading) {
                 button(31, frame.actionRight - 8 - ExportForm.PICK_WIDTH, frame.cardTop + 7, ExportForm.PICK_WIDTH,
@@ -1193,7 +1195,7 @@ public final class MigrationScreen extends SingleClickScreen {
         } else {
             String status = oldClientSources ? browser.diskSearchNotice : "";
             int selected = 0;
-            if (page == Page.SELECT || page == Page.REVIEW) {
+            if (page == Page.SELECT || (page == Page.REVIEW && !countFooterLines.isEmpty())) {
                 FooterStats totals = page == Page.SELECT ? selectionStats : reviewStats;
                 selected = totals.count;
                 status = totals.counts.label(false);

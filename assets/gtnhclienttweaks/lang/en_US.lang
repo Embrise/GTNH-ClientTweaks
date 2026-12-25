@@ -361,8 +361,8 @@ gtnhclienttweaks.migration.group.confirmed=Confirmed individually (%d)
 gtnhclienttweaks.migration.emptyList=No migratable data found
 gtnhclienttweaks.migration.emptyListDesc=Check whether the chosen path is a valid client
 
-gtnhclienttweaks.migration.status.closeSource=Close source and tick the box
-gtnhclienttweaks.migration.status.modRisk=Confirm the mod risk above
+gtnhclienttweaks.migration.status.closeSource=Close source, then tick "Source game is closed"
+gtnhclienttweaks.migration.status.modRisk=Review risks, then tick "I understand mod risks"
 gtnhclienttweaks.migration.status.noChanges=No changes to migrate
 gtnhclienttweaks.migration.status.choose=Select an item to continue
 gtnhclienttweaks.migration.status.selected=%d selected, ~%s

@@ -230,9 +230,15 @@ public final class VerifyMigrationPresentationDetails {
         MigrationScreen.ReviewConsent consent = screen.reviewConsents.stream().filter(c -> c.source)
             .findFirst().orElseThrow(AssertionError::new);
         screen.func_73864_a(consent.x + 4, consent.y + 4, 0);
-        // Review count is still the frozen selection.
+        // The import review uses the frozen summary row, not a repeated footer.
         game.choose(false);
-        assertFooter(screen, totals.label(false));
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(0, 0, 0);
+        check(((List<?>) field("countFooterLines").get(screen)).isEmpty(),
+            "Confirmed import does not repeat the frozen counts at the bottom");
+        check(screen.list.rows.stream().anyMatch(row -> row.inspectKey.equals("review:summary")
+                && totals.label(true).equals(row.description)),
+            "Review summary still describes the frozen selection rather than mutable choices");
     }
 
     private static void assertFooter(MigrationScreen screen, String expected) throws Exception {
