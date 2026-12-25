@@ -78,8 +78,18 @@ public final class MigrationScreen extends SingleClickScreen {
     private int errorOffset, readingOffset;
 
     private ModCheckRows modRows;
+    private boolean pendingRecoveryOpen;
 
     public MigrationScreen(GuiScreen parent) { this(parent, System::nanoTime); }
+
+    /** Explicit notice action; the ordinary RESTORE worker starts once on the first screen tick. */
+    public static MigrationScreen forRecovery(GuiScreen parent) {
+        MigrationScreen screen = new MigrationScreen(parent);
+        screen.pendingRecoveryOpen = true;
+        return screen;
+    }
+
+    public boolean recoveryRequested() { return pendingRecoveryOpen || task == Task.RESTORE; }
 
     MigrationScreen(GuiScreen parent, java.util.function.LongSupplier clock) {
         this.parent = parent;
@@ -698,6 +708,10 @@ public final class MigrationScreen extends SingleClickScreen {
     @Override
     public void func_73876_c() {
         if (screenClosed) return;
+        if (pendingRecoveryOpen) {
+            pendingRecoveryOpen = false;
+            if (field_146297_k.field_71441_e == null) start(Task.RESTORE);
+        }
         if (page == Page.SELECT && !activity.busy()) selection.tick(list);
         if (page == Page.REVIEW && !activity.busy()) {
             int previous = list.offset;
