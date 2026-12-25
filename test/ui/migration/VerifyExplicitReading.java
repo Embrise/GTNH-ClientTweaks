@@ -67,7 +67,7 @@ public final class VerifyExplicitReading {
         Row second = row("Second", () -> actions[0]++);
         list.rows.addAll(Arrays.asList(first, second, row("Third", null), row("Fourth", null)));
         list.setBounds(10, 220, 30, 28, true, 238, 440, 30, 86);
-        list.finishInit(86);
+        list.finishInit(86, font);
         list.draw(font, 40, 63, true, false);
         check(list.inspectedRow == first, "Pointer movement must not change the pinned card");
         check(!list.handleRowClick(40, 63, 0, false) && actions[0] == 0, "Busy entry body must not select");
@@ -95,7 +95,7 @@ public final class VerifyExplicitReading {
         ItemList.TreeState state = new ItemList.TreeState();
         list.bindTree(Arrays.asList(consent, branch), state, false, () -> {});
         list.setBounds(10, 220, 30, 28, true, 238, 440, 30, 114);
-        list.finishInit(114);
+        list.finishInit(114, font);
         check(list.handleRowClick(62, 40, 0) && actions[1] == 0 && list.inspectedRow == consent,
             "Authorization label only inspects");
         int checkboxY = (30 + 56 - 8) / 2;
@@ -111,11 +111,11 @@ public final class VerifyExplicitReading {
         list.interaction = ItemList.Interaction.ENTRY;
         list.rows.add(first);
         list.setBounds(10, 220, 30, 28, false, 0, 0, 30, 86);
-        list.finishInit(86);
+        list.finishInit(86, font);
         check(list.handleRowClick(200, 42, 0) && list.fullDetail && actions[0] == 1,
             "Narrow details require deliberate opening");
         list.clearInspected();
-        list.finishInit(30);
+        list.finishInit(30, font);
         check(list.capacity == 0 && !list.handleRowClick(40, 32, 0), "Zero viewport has no row hot zone");
     }
 

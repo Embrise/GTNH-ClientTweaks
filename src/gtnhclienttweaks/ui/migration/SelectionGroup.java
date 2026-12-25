@@ -9,6 +9,7 @@ import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.ui.migration.DetailRenderer.DetailCard;
 import gtnhclienttweaks.ui.migration.ItemList.Mark;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
+import gtnhclienttweaks.ui.migration.PreferenceRows.Observations;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -22,9 +23,14 @@ final class SelectionGroup {
     private final List<MigrationItem> items;
     private final GroupSummary summary;
     private final Mark mark;
+    private final Map<Category, Observations> retained;
+    private final Observations observations = new Observations();
 
-    SelectionGroup(List<MigrationItem> items) {
+    SelectionGroup(List<MigrationItem> items, Map<Category, Observations> retained) {
         this.items = items;
+        this.retained = retained;
+        items.forEach(item -> observations.add(Observations.of(item)));
+        retained.values().forEach(observations::add);
         summary = MigrationSelection.summarizeGroup(items);
         mark = summary.choice == MigrationSelection.GroupChoice.UNAVAILABLE ? null : Mark.valueOf(summary.choice.name());
     }
@@ -44,6 +50,7 @@ final class SelectionGroup {
         String status = String.join(" | ", notes);
         Row row = new Row(label, status.isEmpty() ? desc : status, TEXT_PRIMARY, mark == null ? null : toggle);
         row.mark = mark;
+        observations.mark(row);
         if (summary.displayTotal > 0 || summary.bothDefaultTotal == 0)
             row.rightMeta = summary.displaySelected + "/" + summary.displayTotal;
         if (pending > 0 || failures > 0) row.descColor = ACCENT_GOLD;
@@ -64,6 +71,7 @@ final class SelectionGroup {
             totals += (totals.isEmpty() ? "" : " | ") + L10n.tr("gtnhclienttweaks.migration.detail." + sizeLabel, size(totalBytes));
         }
         if (!totals.isEmpty()) card.addText(totals, TEXT_SUB);
+        observations.addTo(card);
         addContents(card, desc, categorySummary, unavailable, fileContents);
         if (manual > 0) {
             String hint = mark == null ? "riskBranchHint" : "mixedBranchHint";
@@ -90,8 +98,10 @@ final class SelectionGroup {
         card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.summary"), desc, TEXT_SUB);
         if (fileContents != null && summary.countUnit == CountUnit.RULES) fileContents.accept(card);
         else addDefaultContents(card, categorySummary);
-        unavailable.forEach((category, reason) ->
-            card.addSelection(category.tag(), reason, TEXT_MUTED, TEXT_MUTED, false));
+        unavailable.forEach((category, reason) -> {
+            Observations stats = retained.getOrDefault(category, new Observations());
+            stats.annotate(card.addSelection(category.tag(), reason, TEXT_MUTED, TEXT_MUTED, false));
+        });
     }
 
     private void addDefaultContents(DetailCard card, boolean categorySummary) {
@@ -110,8 +120,10 @@ final class SelectionGroup {
                     : categoryCounts.displaySelected > 0 && categoryCounts.displaySelected < categoryCounts.displayTotal;
                 String status = countText(categoryCounts);
                 if (partial) status += " | " + selectionLabel(true, true);
-                status = PreferenceRows.withDefaultChanges(status, categoryCounts.bothDefaultTotal);
-                card.addSelection(category.tag(), status, TEXT_PRIMARY, selectionColor(chosen > 0, partial), false);
+                Observations stats = new Observations();
+                group.forEach(item -> stats.add(Observations.of(item)));
+                stats.add(retained.getOrDefault(category, new Observations()));
+                stats.annotate(card.addSelection(category.tag(), status, TEXT_PRIMARY, selectionColor(chosen > 0, partial), false));
             });
         } else {
             for (int i = 0; i < Math.min(8, items.size()); i++) {
@@ -123,10 +135,11 @@ final class SelectionGroup {
                 boolean settings = hasSettingChanges(item);
                 boolean partial = settings ? item.selectedSettingCount() > 0
                     && item.selectedSettingCount() < item.offeredSettingCount() : item.partial();
-                String status = PreferenceRows.withDefaultChanges(itemSelection(item), item.bothDefaultSettingCount());
+                String status = itemSelection(item);
                 if (summary.countUnit == CountUnit.ITEMS && settings && partial)
                     status += " | " + selectionLabel(true, true);
-                card.addSelection(label, status, TEXT_PRIMARY, selectionColor(item.selected(), partial), isPath);
+                Observations.of(item).annotate(card.addSelection(label, status, TEXT_PRIMARY,
+                    selectionColor(item.selected(), partial), isPath));
             }
             if (items.size() > 8)
                 card.addText(L10n.tr("gtnhclienttweaks.migration.group.moreItems", items.size() - 8), TEXT_MUTED);

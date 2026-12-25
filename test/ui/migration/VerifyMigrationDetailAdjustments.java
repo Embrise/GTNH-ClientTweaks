@@ -67,7 +67,7 @@ public final class VerifyMigrationDetailAdjustments {
         DetailCard overview = new DetailCard("Overview", UiChrome.TEXT_PRIMARY);
         views.appendFiles(overview, Collections.singletonList(item));
         check(overview.entries.stream().noneMatch(e -> key.equals(e.rawKey) || key.equals(e.value) || e.toggle != null)
-            && overview.entries.stream().anyMatch(e -> e.fileCounts != null && e.fileCounts.contains(L10n.tr("gtnhclienttweaks.migration.diff.skipped", 1))),
+            && overview.entries.stream().anyMatch(e -> e.fileCounts != null && e.fileAttention.equals(L10n.tr("gtnhclienttweaks.migration.diff.skipped", 1))),
             "Overview carries counts only");
         FontRenderer font = new FontRenderer();
         DetailRenderer.drawDetailPanel(font, row.detailCard, 0, 0, 430, 300, "Details", "");

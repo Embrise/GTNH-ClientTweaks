@@ -742,7 +742,7 @@ public final class VerifyMigrationScreen {
                 || root.detailCard.entries.stream().noneMatch(e -> e.value.equals(path)
                     && e.fileCounts.startsWith("1/1") && e.trailingColor == UiChrome.ACCENT_GREEN)
                 || root.detailCard.entries.stream().noneMatch(e -> e.value.equals(options)
-                    && e.fileCounts.contains(L10n.tr("gtnhclienttweaks.migration.diff.same", 46))))
+                    && e.fileObservations.equals(L10n.tr("gtnhclienttweaks.migration.diff.same", 46))))
             throw new AssertionError("A category overview shows file counts and never setting controls");
         List<ItemList.Row> files = new java.util.ArrayList<>();
         root.children.accept(files);

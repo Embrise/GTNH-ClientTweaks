@@ -938,4 +938,6 @@ gtnhclienttweaks.mods.confirmRisk=我已知晓模组风险
 gtnhclienttweaks.mods.riskReview=模组风险
 gtnhclienttweaks.mods.riskCounts=缺失或禁用 %d 项，待确认 %d 项
 gtnhclienttweaks.migration.diff.defaultChanges=默认值有变化 %d 项
-gtnhclienttweaks.migration.compare.useOldDefault=使用旧默认值：%s
+gtnhclienttweaks.migration.compare.useOldDefault=迁移旧默认值：%s
+gtnhclienttweaks.migration.diff.attention=%d 项需留意
+gtnhclienttweaks.migration.diff.skipDetails=跳过原因

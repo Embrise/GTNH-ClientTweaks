@@ -32,7 +32,7 @@ public final class VerifyTreeState {
 
     private static void bounds(ItemList list, boolean sidePanel) {
         list.setBounds(0, 200, 0, 28, sidePanel, 218, 500, 0, 112);
-        list.finishInit(112);
+        list.finishInit(112, new net.minecraft.client.gui.FontRenderer());
     }
 
     private static void click(ItemList list, String key, int x) {

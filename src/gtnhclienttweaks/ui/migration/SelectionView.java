@@ -137,8 +137,21 @@ final class SelectionView implements ItemList.RowView {
         inspect(list, row);
     }
 
+    private static boolean hasSecondary(Row row) { return !row.description.isEmpty() || !row.extra.isEmpty(); }
+
+    private static boolean wrapExtra(ItemList list, FontRenderer font, Row row) {
+        return !row.extra.isEmpty() && !row.description.isEmpty()
+            && font.func_78256_a(row.description + " | " + row.extra) > textRight(list, row) - list.rowLeft(row) - TITLE_INSET;
+    }
+
+    @Override
+    public int height(ItemList list, FontRenderer font, Row row) {
+        if (!hasSecondary(row)) return CHOICE_HEIGHT;
+        return list.rowH + (wrapExtra(list, font, row) ? 12 : 0);
+    }
+
     private static int titleY(Row row, int y, int bottom) {
-        return row.inactive || row.description.isEmpty() ? (y + bottom - 8) / 2 : y + 3;
+        return row.inactive || !hasSecondary(row) ? (y + bottom - 8) / 2 : y + 3;
     }
 
     @Override
@@ -167,8 +180,17 @@ final class SelectionView implements ItemList.RowView {
         String name = shortenFileName(fr, row.name, space - fr.func_78256_a(count));
         fr.func_78261_a(name, x, titleY, color);
         if (!count.isEmpty()) fr.func_78261_a(count, x + fr.func_78256_a(name), titleY, row.rightMetaColor);
-        if (!row.inactive && !row.description.isEmpty()) {
-            drawTrimmed(fr, ellipsis(fr, row.description, right - x), x, y + 15, right - x, row.descColor);
+        if (!row.inactive && hasSecondary(row)) {
+            boolean wrap = wrapExtra(list, fr, row);
+            if (!row.description.isEmpty()) {
+                String desc = !wrap && !row.extra.isEmpty() ? row.description + " | " : row.description;
+                drawTrimmed(fr, ellipsis(fr, desc, right - x), x, y + 15, right - x, row.descColor);
+            }
+            if (!row.extra.isEmpty()) {
+                int extraX = wrap || row.description.isEmpty() ? x : x + fr.func_78256_a(row.description + " | ");
+                drawTrimmed(fr, ellipsis(fr, row.extra, right - extraX), extraX, y + (wrap ? 27 : 15),
+                    right - extraX, row.extraColor);
+            }
         }
         if (row.disclosable()) {
             ItemList.drawDisclosure((disclosure + list.right) / 2, middle, list.isExpanded(row),

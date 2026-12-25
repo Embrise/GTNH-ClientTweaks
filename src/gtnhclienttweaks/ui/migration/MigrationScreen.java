@@ -289,7 +289,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private void finishListPage() {
         int detailTop = page == Page.SELECT ? frame.panelTop + (exporting() ? 46 : 42) : frame.listY;
         list.setBounds(frame.left, frame.right, frame.listY, frame.rowH, frame.useSidePanel, frame.detailLeft, frame.detailRight, detailTop, frame.listEnd);
-        list.finishInit(frame.listEnd);
+        list.finishInit(frame.listEnd, field_146289_q);
         boolean scanningDetail = page == Page.SOURCE && list.fullDetail && browser.scanning();
         button(0, frame.left, frame.footerY, frame.backWidth, frame.backLabel, !activity.busy() || scanningDetail);
         if (scanningDetail && activity.cancellable())

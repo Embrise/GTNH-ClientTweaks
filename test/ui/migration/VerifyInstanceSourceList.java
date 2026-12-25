@@ -79,7 +79,7 @@ public final class VerifyInstanceSourceList {
         List<Path> scans = new ArrayList<>();
         int rowHeight = browser.instanceRows(list.rows, font, right - left, (p, n) -> scans.add(p));
         list.setBounds(left, right, top, rowHeight, false, 0, 0, top, bottom);
-        list.finishInit(bottom);
+        list.finishInit(bottom, font);
         check(list.rows.size() == 3 && list.rows.stream().noneMatch(r -> r.detailCard != null),
             "Instance list must expose exactly one source row each, with no detail button/card");
         check(list.rows.get(1).description.equals(path.toString()) && list.rows.get(1).instanceLines.stream()
