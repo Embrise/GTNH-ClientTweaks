@@ -1083,7 +1083,7 @@ public final class VerifyMigrationScreen {
                 if (screen.list.inspectedRow == null) {
                     throw new AssertionError("Wide SELECT must default-preview first item");
                 }
-                if (screen.list.detailTop != screen.frame.panelTop + 46) {
+                if (screen.list.detailTop != screen.frame.panelTop + 42) {
                     throw new AssertionError("Wide SELECT right detail panel must align with preset bar top");
                 }
                 screen.field_146289_q.lines.clear();
@@ -1998,6 +1998,8 @@ public final class VerifyMigrationScreen {
         screen.func_73863_a(0, 0, 0);
         String oldClientHint = L10n.tr("gtnhclienttweaks.migration.source.dirHint");
         int subtitleY = screen.frame.panelTop + 23;
+        if (screen.list.listY != subtitleY + 9 + 10)
+            throw new AssertionError("Source content follows the shared ten-pixel subtitle gap");
         if (!oldClientHint.equals(screen.field_146289_q.lines.get(subtitleY))) {
             throw new AssertionError("Old client subtitle must be rendered in full at width "
                 + screen.field_146294_l + ": " + screen.field_146289_q.lines.get(subtitleY));
@@ -2014,6 +2016,10 @@ public final class VerifyMigrationScreen {
                 || fullScan.field_146128_h + fullScan.field_146120_f > refresh.field_146128_h
                 || field("fieldY").getInt(screen) != browse.field_146129_i + 2
                 || load.field_146129_i != browse.field_146129_i
+                || browse.field_146128_h != fullScan.field_146128_h
+                || browse.field_146120_f != fullScan.field_146120_f
+                || load.field_146128_h != refresh.field_146128_h
+                || load.field_146120_f != refresh.field_146120_f
                 || browse.field_146129_i + browse.field_146121_g >= fullScan.field_146129_i
                 || field("fieldX").getInt(screen) + field("fieldW").getInt(screen) > browse.field_146128_h
                 || (browse.field_146128_h + browse.field_146120_f > load.field_146128_h)) {
@@ -2049,6 +2055,7 @@ public final class VerifyMigrationScreen {
             "2.9-9.9.9", 2048L, 0L), null);
         press(screen, 3);
         if (screen.frame.importReviewCard == null
+                || screen.frame.cardTop != screen.frame.panelTop + 42
                 || screen.list.listY <= screen.frame.cardTop + 20) {
             throw new AssertionError("Import REVIEW must render top framed summary card above listY");
         }

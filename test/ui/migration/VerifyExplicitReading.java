@@ -169,7 +169,7 @@ public final class VerifyExplicitReading {
                 check(!frame.useSidePanel || (frame.right < frame.detailLeft && frame.detailRight == frame.actionRight),
                     "Review panes do not overlap, header spans both");
                 if (!exporting) {
-                    frame.layoutImportPaths(font, longCard("Identity"), "From: fixture", "To: fixture", "");
+                    frame.layoutImportPaths(font, longCard("Identity"));
                     frame.drawCards(font, -1, -1);
                     check(frame.importCardHeight >= 24 && frame.wheel(-1, frame.actionRight - 15, frame.importPathTop + 9)
                             && frame.importReviewCard.scrollY > 0,

@@ -18,19 +18,19 @@ import java.util.*;
 final class DetailContent {
     private DetailContent() {}
 
-    static DetailRenderer.DetailCard importPaths(DiscoveredSource source, Path game) {
+    static DetailRenderer.DetailCard importPaths(DiscoveredSource source, Path game,
+                                                String sourceLabel, String targetLabel) {
         boolean newerMod = SourceInfo.isNewerModVersion(source.modVersion, BuildVersion.VALUE);
         DetailRenderer.DetailCard card = new DetailRenderer.DetailCard("", UiChrome.TEXT_PRIMARY);
         card.accentBorder = newerMod ? UiChrome.WARNING_EDGE : 0xff465a6a;
-        if (newerMod) {
-            card.addSpaced(L10n.tr("gtnhclienttweaks.migration.review.newerModTitle"),
-                L10n.tr("gtnhclienttweaks.migration.review.newerModDesc",
-                    source.modVersion, BuildVersion.VALUE), UiChrome.ACCENT_GOLD, false, 0);
-            card.divide();
-        }
-        card.addPath(L10n.tr("gtnhclienttweaks.migration.review.sourcePath"), source.path.toString(), UiChrome.TEXT_SUB);
-        if (game != null)
-            card.addPath(L10n.tr("gtnhclienttweaks.migration.review.targetPath"), game.toString(), UiChrome.TEXT_SUB);
+        if (newerMod) card.addText(L10n.tr("gtnhclienttweaks.migration.review.newerModTitle"), UiChrome.ACCENT_GOLD);
+        // Each label and its actual path are adjacent, inside the same measured/scrollable frame.
+        card.addSpaced("", L10n.tr("gtnhclienttweaks.migration.review.fromToTitle", sourceLabel),
+            UiChrome.TEXT_PRIMARY, false, newerMod ? 4 : 0);
+        card.addSpaced("", source.path.toString(), UiChrome.TEXT_SUB, true, 0);
+        card.addSpaced("", L10n.tr("gtnhclienttweaks.migration.review.fromToDesc", targetLabel),
+            UiChrome.ACCENT_BLUE, false, 5);
+        if (game != null) card.addSpaced("", game.toString(), UiChrome.TEXT_SUB, true, 0);
         if (source.isZip) {
             if (!source.exportedAt.isEmpty() || source.fileSize > 0) {
                 String info = source.exportedAt.isEmpty() ? "" :
@@ -41,6 +41,8 @@ final class DetailContent {
             if (!source.note.isEmpty()) card.addText(
                 L10n.tr("gtnhclienttweaks.migration.source.notePrefix", source.note), 0xe6c87a);
         }
+        if (newerMod) card.addText(L10n.tr("gtnhclienttweaks.migration.review.newerModDesc",
+            source.modVersion, BuildVersion.VALUE), UiChrome.ACCENT_GOLD);
         return card;
     }
 

@@ -19,8 +19,6 @@ final class PageLayout {
     final List<DetailRenderer.DetailCard> pageCards = new ArrayList<>();
     DetailRenderer.DetailCard importReviewCard;
     int importPathTop;
-    private String importFrom = "", importTo = "", importWarning = "";
-    private boolean importOnOneLine;
     private int[] pageCardHeights;
     private int compactTop;
     private DetailRenderer.DetailCard dragging;
@@ -55,7 +53,9 @@ final class PageLayout {
             right = panelRight - 12;
         }
         actionRight = useSidePanel ? detailRight : right;
-        listY = panelTop + 46;
+        // Import steps share a ten-pixel gap below the subtitle's actual glyphs.
+        boolean importStep = !exporting && (page == Page.SOURCE || page == Page.SELECT || page == Page.REVIEW);
+        listY = panelTop + (importStep ? 42 : 46);
         cardTop = importReview ? listY : panelTop + 42;
         rowH = 28;
         innerW = right - left;
@@ -72,20 +72,12 @@ final class PageLayout {
         detailLeft = detailRight = 0;
     }
 
-    /** Names remain pinned above the scrollable, complete paths even in a short window. */
-    void layoutImportPaths(FontRenderer fr, DetailRenderer.DetailCard paths, String from, String to, String warning) {
+    /** One measured full-width card contains identities, complete paths, and source metadata. */
+    void layoutImportPaths(FontRenderer fr, DetailRenderer.DetailCard paths) {
         importReviewCard = paths;
-        importFrom = from;
-        importTo = to;
-        importWarning = warning;
-        int room = actionRight - left;
-        int warningH = warning.isEmpty() ? 0 : 11;
-        importOnOneLine = fr.func_78256_a(from) + fr.func_78256_a(to) + 12 <= room
-            || listEnd - cardTop - warningH < 22 + 24 + 6 + rowH;
-        int namesH = importOnOneLine ? 11 : 22;
-        importPathTop = cardTop + namesH + warningH + 3;
+        importPathTop = cardTop;
         int available = Math.max(0, listEnd - importPathTop - 6 - rowH);
-        importCardHeight = Math.min(DetailRenderer.measureDetailCard(fr, paths, room), available);
+        importCardHeight = Math.min(DetailRenderer.measureDetailCard(fr, paths, actionRight - left), available);
         listY = importPathTop + importCardHeight + 6;
     }
 
@@ -142,24 +134,9 @@ final class PageLayout {
                 overflow |= pageCards.get(i).maxScroll > 0;
                 y += pageCardHeights[i] + GAP;
             }
-        } else if (importReviewCard != null) {
-            int room = actionRight - left, y = cardTop;
-            if (importOnOneLine) {
-                int fromW = Math.min(font.func_78256_a(importFrom), Math.max(room / 2 - 6,
-                    room - font.func_78256_a(importTo) - 12));
-                UiChrome.drawTrimmed(font, UiChrome.shortenFileName(font, importFrom, fromW),
-                    left, y, fromW, UiChrome.TEXT_PRIMARY);
-                int toX = left + fromW + 12;
-                UiChrome.drawTrimmed(font, UiChrome.shortenFileName(font, importTo, actionRight - toX),
-                    toX, y, actionRight - toX, UiChrome.ACCENT_BLUE);
-                y += 11;
-            } else {
-                UiChrome.drawTrimmed(font, UiChrome.shortenFileName(font, importFrom, room), left, y, room, UiChrome.TEXT_PRIMARY);
-                UiChrome.drawTrimmed(font, UiChrome.shortenFileName(font, importTo, room), left, y + 11, room, UiChrome.ACCENT_BLUE);
-                y += 22;
-            }
-            if (!importWarning.isEmpty()) UiChrome.drawTrimmed(font, importWarning, left, y, room, UiChrome.ACCENT_GOLD);
-            if (importCardHeight > 0) drawCard(font, importReviewCard, importPathTop, importCardHeight, actionRight);
+        } else if (importReviewCard != null && importCardHeight > 0) {
+            DetailRenderer.drawStaticDetailCard(font, importReviewCard, left, importPathTop,
+                actionRight, importPathTop + importCardHeight, true);
         }
         if (overflow && compactLayout) UiChrome.drawTrimmed(font, L10n.tr("gtnhclienttweaks.migration.diff.scroll"),
             left, compactTop - 11, right - left, 0x9ebacc);

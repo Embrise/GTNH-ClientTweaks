@@ -838,12 +838,19 @@ final class DetailRenderer {
 
     // Use the same wrapped lines for measurement, painting and scrollbar hit testing.
     static void drawStaticDetailCard(FontRenderer fr, DetailCard card, int x1, int y1, int x2, int y2) {
+        drawStaticDetailCard(fr, card, x1, y1, x2, y2, false);
+    }
+
+    static void drawStaticDetailCard(FontRenderer fr, DetailCard card, int x1, int y1, int x2, int y2,
+                                     boolean balancedPadding) {
         if (card == null) return;
         if (x2 - x1 < 40 || y2 - y1 < 24) {
             card.clearViewport();
             return;
         }
         drawFrame(x1, y1, x2, y2, card.accentBorder != 0 ? card.accentBorder : LIST_EDGE, LIST_BG);
-        drawViewport(fr, card, x1 + 8, y1 + 7, x2, y2 - 7);
+        // Import paths have 9px glyphs on an 11px pitch. Shift by one pixel to balance the visual
+        // top and bottom padding; the viewport height and every scroll/hit calculation stay the same.
+        drawViewport(fr, card, x1 + 8, y1 + (balancedPadding ? 8 : 7), x2, y2 - (balancedPadding ? 6 : 7));
     }
 }

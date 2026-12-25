@@ -287,7 +287,7 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private void finishListPage() {
-        int detailTop = (page == Page.SELECT) ? frame.panelTop + 46 : frame.listY;
+        int detailTop = page == Page.SELECT ? frame.panelTop + (exporting() ? 46 : 42) : frame.listY;
         list.setBounds(frame.left, frame.right, frame.listY, frame.rowH, frame.useSidePanel, frame.detailLeft, frame.detailRight, detailTop, frame.listEnd);
         list.finishInit(frame.listEnd);
         boolean scanningDetail = page == Page.SOURCE && list.fullDetail && browser.scanning();
@@ -343,16 +343,18 @@ public final class MigrationScreen extends SingleClickScreen {
         boolean oldClient = task == Task.INSTANCE;
         int pathY = frame.footerY - 24;
         int srcFieldX = frame.left;
-        int srcBrowseX = frame.actionRight - 110;
+        // Both rows share their actual column edges; the instance scan label needs the wider first column.
+        int primaryWidth = oldClient ? 96 : 56, secondaryWidth = 48;
+        int refreshX = frame.actionRight - secondaryWidth;
+        int srcBrowseX = refreshX - 6 - primaryWidth;
         frame.listEnd -= 24;
         textField(srcFieldX, pathY, srcBrowseX - 6 - srcFieldX);
-        button(12, srcBrowseX, pathY, 56, L10n.tr("gtnhclienttweaks.migration.btn.browse"), !activity.busy());
-        loadBtn = button(10, frame.actionRight - 48, pathY, 48,
+        button(12, srcBrowseX, pathY, primaryWidth, L10n.tr("gtnhclienttweaks.migration.btn.browse"), !activity.busy());
+        loadBtn = button(10, refreshX, pathY, secondaryWidth,
             L10n.tr("gtnhclienttweaks.migration.btn.load"), !activity.busy() && !input.trim().isEmpty());
-        int refreshX = frame.actionRight - 48;
-        button(11, refreshX, frame.footerY, 48, L10n.tr("gtnhclienttweaks.migration.btn.refresh"), !activity.busy());
+        button(11, refreshX, frame.footerY, secondaryWidth, L10n.tr("gtnhclienttweaks.migration.btn.refresh"), !activity.busy());
         if (oldClient) {
-            button(13, refreshX - 102, frame.footerY, 96,
+            button(13, srcBrowseX, frame.footerY, primaryWidth,
                 L10n.tr("gtnhclienttweaks.migration.btn.scanDisks"), !activity.busy());
             diskFooterLines = browser.wrapDiskNotes(field_146289_q, frame.actionRight - frame.left);
             frame.listEnd -= 10 * (browser.scanning() ? 1 : diskFooterLines.size());
@@ -456,13 +458,10 @@ public final class MigrationScreen extends SingleClickScreen {
             destination.detailCard = exportForm.destinationDetail();
             list.rows.add(destination);
         } else if (!reading) {
-            DetailRenderer.DetailCard paths = importPaths(reviewed.source, gameDir());
+            DetailRenderer.DetailCard paths = importPaths(reviewed.source, gameDir(),
+                selectSourceLabel(), currentClientLabel());
             paths.scrollY = importPathScroll;
-            boolean newer = SourceInfo.isNewerModVersion(reviewed.source.modVersion, gtnhclienttweaks.BuildVersion.VALUE);
-            frame.layoutImportPaths(field_146289_q, paths,
-                L10n.tr("gtnhclienttweaks.migration.review.fromToTitle", selectSourceLabel()),
-                L10n.tr("gtnhclienttweaks.migration.review.fromToDesc", currentClientLabel()),
-                newer ? L10n.tr("gtnhclienttweaks.migration.review.newerModTitle") : "");
+            frame.layoutImportPaths(field_146289_q, paths);
         }
         // The review plan and its display copy exist only within the review lifecycle.
         List<Row> roots = new ArrayList<>(list.rows);

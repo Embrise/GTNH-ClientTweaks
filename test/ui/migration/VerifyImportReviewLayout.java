@@ -1,5 +1,7 @@
 package gtnhclienttweaks.ui.migration;
 
+import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.ui.UiChrome;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
@@ -15,6 +17,8 @@ import java.nio.file.Paths;
 import java.util.Collections;
 import java.util.List;
 import net.minecraft.client.gui.GuiButton;
+import net.minecraft.client.gui.GuiScreen;
+import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.resources.I18n;
 import org.lwjgl.input.Mouse;
 
@@ -92,7 +96,7 @@ public final class VerifyImportReviewLayout {
         check(screen.reviewConsents.size() == expected, "Only needed permissions use fixed controls");
         check(frame.importReviewCard != null && frame.importCardHeight >= 24,
             "Complete top paths retain a real readable viewport at every size");
-        check(frame.importPathTop >= frame.cardTop && frame.importPathTop + frame.importCardHeight < frame.listY,
+        check(frame.importPathTop == frame.cardTop && frame.importPathTop + frame.importCardHeight < frame.listY,
             "Path card does not overlap the review tree");
         check(screen.list.capacity >= 1 && frame.listY + frame.rowH <= frame.listEnd,
             "At least one review row remains visible");
@@ -116,13 +120,22 @@ public final class VerifyImportReviewLayout {
             && paths.entries.stream().anyMatch(e -> e.value.equals(screen.field_146297_k.field_71412_D.toPath()
                 .toAbsolutePath().normalize().toString())),
             "Both actual complete paths are kept in the same top card");
+        List<DetailRenderer.DetailEntry> groups = paths.entries.stream().filter(e -> e.isPath)
+            .collect(java.util.stream.Collectors.toList());
+        int from = paths.entries.indexOf(groups.get(0)), to = paths.entries.indexOf(groups.get(1));
+        check(from > 0 && to == from + 2
+                && paths.entries.get(from - 1).value.contains("Previous Client")
+                && paths.entries.get(to - 1).value.contains("Current Client")
+                && groups.get(0).label.isEmpty() && groups.get(1).label.isEmpty()
+                && groups.get(0).gapBefore == groups.get(1).gapBefore,
+            "Source and target names are immediately followed by their own path, never duplicate path labels");
         check(paths.entries.stream().anyMatch(e -> e.value.contains("Fixture archive note")) == archive,
             "Archive note is present only for the archive which actually supplied it");
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
         check(screen.field_146289_q.positions.values().stream().anyMatch(pos -> pos[0] >= frame.left
-            && pos[0] < frame.actionRight && pos[1] >= frame.importPathTop + 7
-            && pos[1] + 9 <= frame.importPathTop + frame.importCardHeight - 7), "At least one actual path line is painted");
+            && pos[0] < frame.actionRight && pos[1] >= frame.importPathTop + 8
+            && pos[1] + 9 <= frame.importPathTop + frame.importCardHeight - 6), "At least one actual path line is painted");
         MigrationPlan original = plan(screen);
         if (paths.maxScroll > 0) {
             int x = frame.actionRight - 15, y = frame.importPathTop + 9;
@@ -133,6 +146,97 @@ public final class VerifyImportReviewLayout {
                 wheel(screen, x, y, -120);
                 check(paths.scrollY > old, "Complete path card must scroll to its actual end");
             }
+        }
+    }
+
+    /** Proportional-font draw capture proves the one actual frame contains all four lines. */
+    private static void framedPaths(int width) {
+        int height = width == 320 ? 240 : width == 732 ? 386 : 720;
+        PageLayout frame = new PageLayout(MigrationScreen.Page.REVIEW, width, height, false, false);
+        // Reserve a narrow-window footer comparable to two fixed permission marks.
+        frame.listEnd -= 28;
+        FontRenderer font = new VerifyExplicitReading.ProportionalFont();
+        Path from = Paths.get("/opt/source/fixture-source-directory/another-segment/third-segment/fixture-package.zip");
+        Path to = Paths.get("/opt/target/fixture-target-directory/another-folder/final-folder/.minecraft");
+        DiscoveredSource source = new DiscoveredSource(from, true, "Fixture", "", "Fixture", "GTNH 2.9.1",
+            "2026-01-02 03:04:05", "Actual fixture note", "2.9-9.9.9", 2048L, 0L);
+        DetailRenderer.DetailCard paths = DetailContent.importPaths(source, to, "Fixture Source", "Fixture Target");
+        frame.layoutImportPaths(font, paths);
+        int cardBottom = frame.importPathTop + frame.importCardHeight;
+        check(frame.importPathTop == frame.cardTop && frame.importCardHeight >= 24
+                && cardBottom < frame.listY && frame.listY + frame.rowH <= frame.listEnd,
+            "One full-width card with readable body and reserved review row");
+        String fromLabel = L10n.tr("gtnhclienttweaks.migration.review.fromToTitle", "Fixture Source");
+        String toLabel = L10n.tr("gtnhclienttweaks.migration.review.fromToDesc", "Fixture Target");
+        String warning = L10n.tr("gtnhclienttweaks.migration.review.newerModTitle");
+        check(paths.entries.get(0).value.equals(warning), "Only a genuine newer version gets a first-line warning");
+        GuiScreen.rectangles = new java.util.ArrayList<>();
+        try {
+            java.util.LinkedHashSet<String> rendered = new java.util.LinkedHashSet<>();
+            for (int attempt = 0; attempt < 1000; attempt++) {
+                font.lines.clear();
+                GuiScreen.rectangles.clear();
+                frame.drawCards(font, -1, -1);
+                check(GuiScreen.rectangles.stream().anyMatch(r -> r[0] == frame.left && r[1] == frame.importPathTop
+                    && r[2] == frame.actionRight && r[3] == frame.importPathTop + 1),
+                    "A single full-width frame is actually painted around all identity content");
+                for (java.util.Map.Entry<String, int[]> entry : font.positions.entrySet()) {
+                    int[] pos = entry.getValue();
+                    check(pos[0] >= frame.left + 8 && pos[0] + font.func_78256_a(entry.getKey()) <= frame.actionRight - 12
+                        && pos[1] >= frame.importPathTop + 8 && pos[1] + 9 <= cardBottom - 6,
+                        "No names or path labels leak outside their framed viewport: " + entry.getKey());
+                }
+                rendered.addAll(font.drawn);
+                if (attempt == 0) {
+                    List<String> warningParts = UiChrome.wrapText(font, warning, frame.actionRight - frame.left - 20);
+                    check(!warningParts.isEmpty() && rendered.contains(warningParts.get(0)),
+                        "Newer version warning is visible at the start of the card");
+                }
+                if (paths.scrollY >= paths.maxScroll) break;
+                int before = paths.scrollY;
+                check(frame.wheel(-1, frame.left + 12, frame.importPathTop + 9) && paths.scrollY > before,
+                    "Scroll reads through the actual card, not a hover overlay");
+            }
+            int space = frame.actionRight - frame.left - 20;
+            List<String> all = new java.util.ArrayList<>(rendered);
+            List<String> fromParts = UiChrome.wrapPath(font, from.toString(), space);
+            List<String> toParts = UiChrome.wrapPath(font, to.toString(), space);
+            check(rendered.contains(fromLabel) && rendered.contains(toLabel)
+                && rendered.containsAll(fromParts) && rendered.containsAll(toParts),
+                "Names and all path segments are actually accessible by scrolling");
+            check(all.indexOf(fromLabel) < all.indexOf(fromParts.get(0))
+                && all.indexOf(fromParts.get(fromParts.size() - 1)) < all.indexOf(toLabel)
+                && all.indexOf(toLabel) < all.indexOf(toParts.get(0)),
+                "Actual paint order keeps each name adjacent to its corresponding path");
+            String allText = String.join(" ", all);
+            check(allText.contains("Actual fixture note") && allText.contains("2026-01-02 03:04")
+                && allText.contains(DetailContent.size(source.fileSize)),
+                "Actual archive note, date and size remain readable");
+            check(paths.entries.stream().filter(e -> e.isPath).allMatch(e -> e.label.isEmpty())
+                && !rendered.contains("Source path") && !rendered.contains("Target path")
+                && !rendered.contains("来源路径") && !rendered.contains("目标路径"),
+                "No redundant source-path or target-path headings are drawn");
+
+            // A short ordinary card fits without scrolling: check actual glyph margins, not just box geometry.
+            PageLayout simple = new PageLayout(MigrationScreen.Page.REVIEW, width, height, false, false);
+            Path shortFrom = Paths.get("/opt/old"), shortTo = Paths.get("/opt/new");
+            DiscoveredSource ordinary = new DiscoveredSource(shortFrom, false, "Old", "", "Old",
+                "GTNH 2.9.1", "", "", "", 0L, 0L);
+            DetailRenderer.DetailCard small = DetailContent.importPaths(ordinary, shortTo, "Old", "New");
+            simple.layoutImportPaths(font, small);
+            font.lines.clear();
+            GuiScreen.rectangles.clear();
+            simple.drawCards(font, -1, -1);
+            check(small.maxScroll == 0 && font.positions.size() == 4,
+                "Ordinary complete card paints both names and both paths without clipping");
+            int firstY = font.positions.values().stream().mapToInt(pos -> pos[1]).min().getAsInt();
+            int lastY = font.positions.values().stream().mapToInt(pos -> pos[1] + 9).max().getAsInt();
+            check(firstY - simple.importPathTop == 8
+                && simple.importPathTop + simple.importCardHeight - lastY == 8
+                && font.positions.values().stream().allMatch(pos -> pos[0] == simple.left + 8),
+                "Actual first and last glyphs have balanced 8px margins and all four lines share a left inset");
+        } finally {
+            GuiScreen.rectangles = null;
         }
     }
 
@@ -196,6 +300,7 @@ public final class VerifyImportReviewLayout {
             for (String lang : new String[]{"en_US", "zh_CN"}) {
                 I18n.setLanguage(lang);
                 for (int width : new int[]{320, 732, 1280}) {
+                    framedPaths(width);
                     long[] time = {1_000_000_000L};
                     MigrationScreen none = fixture(width, false, false, true, time);
                     geometry(none, false, 0);

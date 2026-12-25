@@ -17,6 +17,8 @@ final class ItemList {
     enum Interaction { DEFAULT, ENTRY, REVIEW, INSTANCE }
     Interaction interaction = Interaction.DEFAULT;
     private static final int DETAIL_CONTROL_WIDTH = 60;
+    // Match the actual source-card text metrics. The five-pixel gap is outside the visible card.
+    private static final int INSTANCE_PADDING = 6, INSTANCE_LINE = 12, INSTANCE_GLYPH = 9, INSTANCE_GAP = 5;
     /** Fixed groups expose their children without adding a disclosure action. */
     enum Disclosure { CLOSED, OPEN, FIXED }
 
@@ -308,7 +310,8 @@ final class ItemList {
 
     private int height(Row row) {
         if (interaction == Interaction.INSTANCE && !row.instanceLines.isEmpty())
-            return 16 + 12 * row.instanceLines.size();
+            return 2 * INSTANCE_PADDING + INSTANCE_GLYPH + INSTANCE_GAP
+                + INSTANCE_LINE * (row.instanceLines.size() - 1);
         if (row.inactive) return 17;
         return rowView != null && row.description.isEmpty() ? UiChrome.CHOICE_HEIGHT : rowH;
     }
@@ -652,7 +655,7 @@ final class ItemList {
         int viewportBottom = listY + viewport;
         for (int i = first; i < first + capacity; i++) {
             Row row = rows.get(i);
-            int y = rowY(i), bottom = rowY(i + 1) - 5;
+            int y = rowY(i), bottom = rowY(i + 1) - INSTANCE_GAP;
             int clippedTop = Math.max(listY, y), clippedBottom = Math.min(viewportBottom, bottom);
             if (clippedTop >= clippedBottom) continue;
             int bg = i == hovered && row.click != null ? 0xcc222222 : UiChrome.LIST_BG;
@@ -662,8 +665,8 @@ final class ItemList {
             if (y >= listY) GuiScreen.func_73734_a(left, y, right, y + 1, row.frameBorder);
             if (bottom <= viewportBottom) GuiScreen.func_73734_a(left, bottom - 1, right, bottom, row.frameBorder);
             for (int j = 0; j < row.instanceLines.size(); j++) {
-                int ty = y + 5 + 12 * j;
-                if (ty < listY || ty + 9 > viewportBottom) continue;
+                int ty = y + INSTANCE_PADDING + INSTANCE_LINE * j;
+                if (ty < listY || ty + INSTANCE_GLYPH > viewportBottom) continue;
                 SourceLine line = row.instanceLines.get(j);
                 if (!line.left.isEmpty()) fr.func_78261_a(line.left, left + 10, ty, line.leftColor);
                 if (!line.right.isEmpty()) fr.func_78261_a(line.right,

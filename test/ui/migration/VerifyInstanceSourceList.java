@@ -8,6 +8,7 @@ import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
 import net.minecraft.client.gui.FontRenderer;
+import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.resources.I18n;
 
 /** Full instance cards with measured proportional text, including a path taller than the viewport. */
@@ -90,6 +91,28 @@ public final class VerifyInstanceSourceList {
         check(list.rows.get(1).rightMeta.equals(DetailContent.formatFullDate(date))
                 && list.rows.get(2).rightMeta.isEmpty(),
             "Long title retains actual date; unavailable time stays absent");
+        // Inspect actual rendered geometry, not merely the stored nominal card height.
+        List<int[]> previousRects = GuiScreen.rectangles;
+        GuiScreen.rectangles = new ArrayList<>();
+        try {
+            list.draw(font, 0, 0, true, false);
+            Text title = font.calls.stream().filter(t -> t.text.equals("Short")).findFirst().orElseThrow(AssertionError::new);
+            Text timestamp = font.calls.stream().filter(t -> t.text.equals(DetailContent.formatFullDate(date)))
+                .findFirst().orElseThrow(AssertionError::new);
+            Text shortPathText = font.calls.stream().filter(t -> t.text.equals(shortPath.toString()))
+                .findFirst().orElseThrow(AssertionError::new);
+            int cardBottom = list.rowY(1) - 5;
+            check(GuiScreen.rectangles.stream().anyMatch(r -> r[0] == left && r[1] == top
+                    && r[2] == right && r[3] == cardBottom), "Actual first card background bounds");
+            check(title.y == timestamp.y && shortPathText.y - title.y == 12
+                    && title.y - top == 6 && cardBottom - shortPathText.y - 9 == 6,
+                "Two-line card must have equal real top/bottom padding, matched title/date and 12px pitch");
+            int longCardHeight = list.rowY(2) - list.rowY(1) - 5;
+            check(longCardHeight == 12 + 9 + 12 * (list.rows.get(1).instanceLines.size() - 1),
+                "Oversized card uses the same balanced padding and text pitch");
+        } finally {
+            GuiScreen.rectangles = previousRects;
+        }
         Set<String> allDrawn = new HashSet<>();
         int steps = 0;
         while (true) {
