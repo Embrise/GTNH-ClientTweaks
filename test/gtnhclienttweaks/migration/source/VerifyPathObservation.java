@@ -31,7 +31,11 @@ public final class VerifyPathObservation {
                     List<String> files = src.listFilesRecursive(MAP);
                     check(files.size() == n, "All files observed");
                     long enumerated = src.metadataChecks;
-                    check(enumerated <= n + n / 40 + 4, "One real-path verification per visited file/dir: " + enumerated);
+                    boolean trusted = src.trustedPlainFiles();
+                    long leafChecks = src.previewLeafChecks;
+                    long directoryBudget = 2L * (n / 40 + 2);
+                    check(leafChecks == (trusted ? 0 : n), "Only verified providers may elide regular leaf real-path checks");
+                    check(enumerated <= directoryBudget + leafChecks, "Bounded pre/post directory verification: " + enumerated);
                     for (String path : files) {
                         check(src.observedFileStamp(path).get(0) == 1, "Observed size");
                         src.observedCurrentStamp(path);
@@ -50,11 +54,18 @@ public final class VerifyPathObservation {
                     check(fresh.size() == n && freshChecks <= n + n / 40 + 12, "Fresh sweep checks each leaf and ancestor once");
                     long freshNanos = System.nanoTime() - begin;
                     Files.write(source.resolve(first), new byte[]{1});
-                    System.out.printf(Locale.ROOT, "Path observations %,d files: preview %,d checks %.3fs; fresh %,d checks %.3fs%n",
-                        n, enumerated, previewNanos / 1e9, freshChecks, freshNanos / 1e9);
+                    System.out.printf(Locale.ROOT, "Path observations %,d files: preview %,d checks (leaf %,d) %.3fs; fresh %,d checks %.3fs%n",
+                        n, enumerated, leafChecks, previewNanos / 1e9, freshChecks, freshNanos / 1e9);
                     if (n == 2800) {
+                        long beforeTree = src.metadataChecks;
+                        Map<String,List<Long>> previewTree = src.previewTreeStamps(MAP);
+                        check(previewTree.size() == n && previewTree.get(first).get(0) == 1
+                            && src.metadataChecks - beforeTree <= directoryBudget + leafChecks,
+                            "Complete world preview takes the same bounded metadata-only path");
+                        beforeTree = src.metadataChecks;
                         Map<String,List<Long>> tree = src.completeTreeStamps(MAP);
-                        check(tree.size() == n && tree.get(first).get(0) == 1, "Complete tree fresh despite previous observations");
+                        check(tree.equals(previewTree) && src.metadataChecks - beforeTree >= n,
+                            "Actual complete-tree verification independently checks every leaf");
                         MigrationPreview preview = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, source, target,
                             "", "2.9.3", message -> {});
                         check(preview.items.stream().anyMatch(item -> item.category == MigrationItem.Category.JM_MP

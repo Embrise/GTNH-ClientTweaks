@@ -13,6 +13,9 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.FileSystems;
+import java.nio.file.FileVisitResult;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.Path;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
@@ -133,6 +136,11 @@ public interface DataSource extends Closeable {
         Map<String, List<Long>> result = new LinkedHashMap<>();
         for (String file : completeTree(dir)) result.put(file, fileStamp(file));
         return result;
+    }
+
+    /** Read-only world preview. Directory sources may use trusted enumeration attributes. */
+    default Map<String, List<Long>> previewTreeStamps(String dir) throws IOException {
+        return completeTreeStamps(dir);
     }
 
     /** A fresh metadata sweep, not a read/write permission or a reusable preview cache. */
@@ -260,7 +268,7 @@ public interface DataSource extends Closeable {
         private final String modpackVersion;
         private final Map<String, List<Long>> observed = new java.util.HashMap<>();
         // Count actual path-observation boundaries in package-local deterministic regressions.
-        long metadataChecks;
+        long metadataChecks, previewLeafChecks;
 
         public DirDataSource(Path mcDir, String displayName, String subtitle) {
             this.root = mcDir.toAbsolutePath().normalize();
@@ -403,7 +411,7 @@ public interface DataSource extends Closeable {
 
         @Override public List<String> listFilesRecursive(String relDir, Consumer<String> unreadable) {
             Map<String,List<Long>> files = new LinkedHashMap<>();
-            try { walk(relDir, false, unreadable, files); }
+            try { previewWalk(relDir, false, unreadable, files); }
             catch (IOException | SecurityException failure) { unreadable.accept(relDir); }
             observed.putAll(files);
             List<String> out = new ArrayList<>(files.keySet());
@@ -424,6 +432,161 @@ public interface DataSource extends Closeable {
             walk(dir, true, path -> {}, walked);
             observed.putAll(walked);
             return walked;
+        }
+
+        @Override public Map<String,List<Long>> previewTreeStamps(String dir) throws IOException {
+            Map<String,List<Long>> walked = new java.util.TreeMap<>();
+            previewWalk(dir, true, path -> {}, walked);
+            observed.putAll(walked);
+            return walked;
+        }
+
+        /**
+         * The standard Windows NOFOLLOW file attributes distinguish regular leaves from
+         * symbolic links, devices and other reparse points. Unverified providers keep
+         * the strict leaf real-path check. No private provider API is called.
+         */
+        boolean trustedPlainFiles() {
+            return root.getFileSystem() == FileSystems.getDefault()
+                && root.getFileSystem().provider().getClass().getName().equals("sun.nio.fs.WindowsFileSystemProvider");
+        }
+
+        private void previewWalk(String relDir, boolean strict, Consumer<String> unreadable,
+                                 Map<String,List<Long>> result) throws IOException {
+            Path dir = checkedPath(root, resolveSafe(relDir));
+            if (Files.notExists(dir) || Files.isRegularFile(dir)) {
+                if (strict) throw ZipDataSource.invalid();
+                return;
+            }
+            Path base = root.toRealPath();
+            Path walkRoot = dir.equals(root) ? base : root;
+            Path start = dir.equals(root) ? base : dir;
+            if (!Files.isDirectory(start)) throw ZipDataSource.invalid();
+            PreviewWalk walk = new PreviewWalk(walkRoot, base, strict, trustedPlainFiles());
+            Files.walkFileTree(start, walk);
+            // The selected root itself may be an alias, but it must not change during this observation.
+            if (!root.toRealPath().equals(base)) throw ZipDataSource.invalid();
+            walk.finish(unreadable, result);
+        }
+
+        /** A pending directory keeps its observations private until its exit guard passes. */
+        private static final class PreviewDirectory {
+            final Path path;
+            final BasicFileAttributes attrs;
+            final int entryStart, errorStart;
+
+            PreviewDirectory(Path path, BasicFileAttributes attrs, int entryStart, int errorStart) {
+                this.path = path;
+                this.attrs = attrs;
+                this.entryStart = entryStart;
+                this.errorStart = errorStart;
+            }
+        }
+
+        /**
+         * Buffer only metadata, not contents. Each trusted directory is checked on entry and exit;
+         * if a persistent replacement or traversal failure is detected, discard its entire pending
+         * subtree including nested errors. This is not an open-directory security capability or a
+         * proof against same-account transient replacement. All real content IO and execution
+         * still use independent fresh strict checks.
+         */
+        final class PreviewWalk extends SimpleFileVisitor<Path> {
+            private final Path walkRoot, base;
+            private final boolean strict, trusted;
+            private final java.util.Deque<PreviewDirectory> parents = new java.util.ArrayDeque<>();
+            private final List<Map.Entry<String,List<Long>>> entries = new ArrayList<>();
+            private final List<String> errors = new ArrayList<>();
+
+            PreviewWalk(Path walkRoot, Path base, boolean strict, boolean trusted) {
+                this.walkRoot = walkRoot;
+                this.base = base;
+                this.strict = strict;
+                this.trusted = trusted;
+            }
+
+            private String relative(Path path) { return walkRoot.relativize(path).toString().replace('\\', '/'); }
+
+            private BasicFileAttributes directory(Path path) throws IOException {
+                metadataChecks++;
+                BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                if (!attrs.isDirectory() || attrs.isOther() || attrs.isSymbolicLink()) throw ZipDataSource.invalid();
+                checkWalkEntry(walkRoot, base, path, attrs);
+                return attrs;
+            }
+
+            private boolean sameDirectory(BasicFileAttributes before, BasicFileAttributes after) {
+                // Windows currently supplies no fileKey. Creation time is only an additional
+                // signal; the real path/type are always checked independently on both boundaries.
+                Object key = before.fileKey(), afterKey = after.fileKey();
+                return key != null || afterKey != null ? java.util.Objects.equals(key, afterKey)
+                    : before.creationTime().equals(after.creationTime());
+            }
+
+            private void failed(Path path, IOException failure) throws IOException {
+                if (strict) throw failure;
+                errors.add(relative(path));
+            }
+
+            @Override public FileVisitResult preVisitDirectory(Path path, BasicFileAttributes attrs) throws IOException {
+                MigrationProgress.checkCancelled();
+                try {
+                    if (!attrs.isDirectory() || attrs.isOther() || attrs.isSymbolicLink()
+                            || (!parents.isEmpty() && !parents.peek().path.equals(path.getParent()))) throw ZipDataSource.invalid();
+                    BasicFileAttributes before = directory(path);
+                    if (!sameDirectory(attrs, before)) throw ZipDataSource.invalid();
+                    parents.push(new PreviewDirectory(path, before, entries.size(), errors.size()));
+                } catch (IOException failure) {
+                    failed(path, failure);
+                    return FileVisitResult.SKIP_SUBTREE;
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override public FileVisitResult visitFile(Path path, BasicFileAttributes attrs) throws IOException {
+                MigrationProgress.checkCancelled();
+                try {
+                    if (parents.isEmpty() || !parents.peek().path.equals(path.getParent())) throw ZipDataSource.invalid();
+                    if (!attrs.isRegularFile() || attrs.isSymbolicLink() || attrs.isOther() || attrs.isDirectory())
+                        throw ZipDataSource.invalid();
+                    if (!trusted) {
+                        metadataChecks++;
+                        previewLeafChecks++;
+                        checkWalkEntry(walkRoot, base, path, attrs);
+                    }
+                    String rel = relative(path);
+                    if (strict && !validateZipPath(rel).equals(rel)) throw ZipDataSource.invalid();
+                    entries.add(new java.util.AbstractMap.SimpleImmutableEntry<>(rel, stamp(attrs)));
+                } catch (IOException failure) { failed(path, failure); }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override public FileVisitResult visitFileFailed(Path path, IOException failure) throws IOException {
+                MigrationProgress.checkCancelled();
+                failed(path, failure);
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override public FileVisitResult postVisitDirectory(Path path, IOException failure) throws IOException {
+                MigrationProgress.checkCancelled();
+                if (parents.isEmpty() || !parents.peek().path.equals(path)) throw ZipDataSource.invalid();
+                PreviewDirectory pending = parents.pop();
+                try {
+                    if (failure != null) throw failure;
+                    if (!sameDirectory(pending.attrs, directory(path))) throw ZipDataSource.invalid();
+                } catch (IOException invalid) {
+                    entries.subList(pending.entryStart, entries.size()).clear();
+                    errors.subList(pending.errorStart, errors.size()).clear();
+                    failed(path, invalid);
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            void finish(Consumer<String> unreadable, Map<String,List<Long>> result) throws IOException {
+                if (!parents.isEmpty()) throw ZipDataSource.invalid();
+                MigrationProgress.checkCancelled();
+                for (String error : errors) unreadable.accept(error);
+                for (Map.Entry<String,List<Long>> entry : entries) result.put(entry.getKey(), entry.getValue());
+            }
         }
 
         /** One path observation per enumerated entry. The walk itself is always fresh. */

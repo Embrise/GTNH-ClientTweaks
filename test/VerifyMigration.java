@@ -57,6 +57,7 @@ public class VerifyMigration {
         VerifyLegacyDefaults.run();
         VerifyTransferGuards.run();
         gtnhclienttweaks.migration.source.VerifyPathObservation.run();
+        gtnhclienttweaks.migration.source.VerifyPreviewWalkSafety.run();
         VerifyBackupPathPerformance.run();
         VerifyTransferMetadataPerformance.run();
         VerifyInputBudgets.run();
