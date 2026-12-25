@@ -1,6 +1,7 @@
 package gtnhclienttweaks.ui;
 
 import gtnhclienttweaks.ClientSettings;
+import gtnhclienttweaks.ClientSettings.StationState;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.config.ConfigStore;
 import gtnhclienttweaks.config.StorageLayout;
@@ -87,7 +88,7 @@ public final class SettingsScreen extends SingleClickScreen {
         addBtn(1, left, patchRow, column, toggle("gtnhclienttweaks.settings.scalePatch", ConfigStore.SCALE_PATCH)).field_146124_l = editable;
         addBtn(2, right, patchRow, column, toggle("gtnhclienttweaks.settings.stationPatch", ConfigStore.STATION_PATCH)).field_146124_l = editable;
 
-        boolean station = on(ConfigStore.STATION_PATCH);
+        boolean station = settings.stationState().allowsLayoutPreference();
         for (StorageLayout mode : StorageLayout.values()) {
             int i = mode.ordinal();
             String marker = mode == settings.layout() ? (station ? "§a✓ §f" : "✓ ") : "";
@@ -99,9 +100,15 @@ public final class SettingsScreen extends SingleClickScreen {
         addBtn(3, left, updateRow, column, toggle("gtnhclienttweaks.settings.autoCheck", ConfigStore.UPDATES)).field_146124_l = editable;
         btnUpdate = addBtn(6, right, updateRow, column, updateButtonLabel());
 
-        addBtn(4, left, actionRow, column, L10n.tr(confirmReset ? "gtnhclienttweaks.settings.resetConfirm" : "gtnhclienttweaks.settings.reset"))
-            .field_146124_l = editable;
-        addBtn(0, right, actionRow, column, L10n.tr("gtnhclienttweaks.settings.done"));
+        if (confirmReset) {
+            addBtn(5, left, actionRow, column, L10n.tr("gtnhclienttweaks.settings.resetCancel"));
+            addBtn(7, right, actionRow, column, L10n.tr("gtnhclienttweaks.settings.resetConfirm"))
+                .field_146124_l = editable;
+        } else {
+            addBtn(4, left, actionRow, column, L10n.tr("gtnhclienttweaks.settings.reset"))
+                .field_146124_l = editable;
+            addBtn(0, right, actionRow, column, L10n.tr("gtnhclienttweaks.settings.done"));
+        }
     }
 
     private static String updateButtonLabel() {
@@ -131,24 +138,27 @@ public final class SettingsScreen extends SingleClickScreen {
         if (!editable || !b.field_146124_l) return;
 
         if (id == 4) {
-            if (!confirmReset) {
-                confirmReset = true;
-                rebuild();
-                return;
-            }
+            confirmReset = true;
+            rebuild();
+            return;
+        }
+        if (id == 5) {
             confirmReset = false;
-        } else {
-            boolean wasConfirming = confirmReset;
-            confirmReset = false;
-            if (id >= 10 && id < 10 + StorageLayout.values().length && StorageLayout.values()[id - 10] == settings.layout()) {
-                if (wasConfirming) rebuild();
-                return;
-            }
+            rebuild();
+            return;
+        }
+        if (id == 7 && !confirmReset) return;
+        boolean wasConfirming = confirmReset;
+        confirmReset = false;
+        if (id >= 10 && id < 10 + StorageLayout.values().length
+                && StorageLayout.values()[id - 10] == settings.layout()) {
+            if (wasConfirming) rebuild();
+            return;
         }
 
         try {
             if (id >= 10 && id < 10 + StorageLayout.values().length) settings.selectLayout(StorageLayout.values()[id - 10]);
-            else if (id == 4) settings.reset();
+            else if (id == 7) settings.reset();
             else if (id == 1) settings.toggle(ConfigStore.SCALE_PATCH);
             else if (id == 2) settings.toggle(ConfigStore.STATION_PATCH);
             else if (id == 3) settings.toggle(ConfigStore.UPDATES);
@@ -157,6 +167,16 @@ public final class SettingsScreen extends SingleClickScreen {
             rebuild();
         } catch (IOException | IllegalArgumentException ex) {
             error = L10n.tr("gtnhclienttweaks.settings.saveError");
+            // A newer configuration may have appeared since opening the screen.
+            // Do not pretend to save it or leave editable controls for a now read-only file.
+            try {
+                settings = ClientSettings.load();
+                editable = settings.editable();
+                if (!editable) error = L10n.tr("gtnhclienttweaks.settings.readonly");
+            } catch (IOException | IllegalArgumentException unreadable) {
+                // Keep the last known display preferences, but disable editing until reopened.
+                editable = false;
+            }
             rebuild();
         }
     }
@@ -165,16 +185,33 @@ public final class SettingsScreen extends SingleClickScreen {
         func_146276_q_();
         UiChrome.entryTitle(field_146289_q, field_146294_l, UiChrome.settingsTitle());
 
-        boolean station = on(ConfigStore.STATION_PATCH);
+        StationState station = settings.stationState();
         boolean needRestart = settings.needsRestart();
         lineAt(L10n.tr(needRestart ? "gtnhclienttweaks.settings.section.patches.restart"
             : "gtnhclienttweaks.settings.section.patches"), first, UiChrome.TEXT_PRIMARY);
 
-        String stationHeader = L10n.tr(station ? "gtnhclienttweaks.settings.section.layout"
-            : "gtnhclienttweaks.settings.section.layoutOff");
-        lineAt(stationHeader, header2, station ? UiChrome.TEXT_PRIMARY : UiChrome.TEXT_MUTED);
-        lineAt(station ? settings.layout().hint() : L10n.tr("gtnhclienttweaks.settings.layoutOffHint"),
-            hintY, UiChrome.TEXT_SUB);
+        String headerKey, layoutHint;
+        switch (station) {
+            case ACTIVE:
+                headerKey = "layout";
+                layoutHint = settings.layout().hint();
+                break;
+            case STOP_PENDING:
+                headerKey = "layoutStopping";
+                layoutHint = L10n.tr("gtnhclienttweaks.settings.layoutStoppingHint");
+                break;
+            case START_PENDING:
+                headerKey = "layoutStarting";
+                layoutHint = L10n.tr("gtnhclienttweaks.settings.layoutStartingHint");
+                break;
+            default:
+                headerKey = "layoutOff";
+                layoutHint = L10n.tr("gtnhclienttweaks.settings.layoutOffHint");
+                break;
+        }
+        lineAt(L10n.tr("gtnhclienttweaks.settings.section." + headerKey), header2,
+            station == StationState.OFF ? UiChrome.TEXT_MUTED : UiChrome.TEXT_PRIMARY);
+        lineAt(layoutHint, hintY, UiChrome.TEXT_SUB);
 
         lineAt(L10n.tr("gtnhclienttweaks.settings.section.updates"), header3, UiChrome.TEXT_PRIMARY);
         if (!error.isEmpty()) lineAt(error, errorY, UiChrome.ACCENT_RED);
@@ -182,13 +219,13 @@ public final class SettingsScreen extends SingleClickScreen {
         super.func_73863_a(mx, my, dt);
 
         int hoverId = hoveredButton(mx, my);
-        String hoverTip = hoverHint(hoverId);
+        String hoverTip = confirmReset ? L10n.tr("gtnhclienttweaks.settings.tip.resetConfirm") : hoverHint(hoverId);
         int barLeft = Math.max(4, center - UiChrome.ENTRY_WIDTH / 2);
         int barRight = Math.min(field_146294_l - 4, center + UiChrome.ENTRY_WIDTH / 2);
         int tipW = Math.max(40, barRight - barLeft - 8);
         if (hoverTip != null) {
             func_73734_a(barLeft, tipY - 3, barRight, tipY + 12, 0x55000000);
-            int tipColor = (confirmReset && hoverId == 4) ? UiChrome.ACCENT_GOLD : 0xd8d8d8;
+            int tipColor = confirmReset ? UiChrome.ACCENT_GOLD : 0xd8d8d8;
             UiChrome.centered(field_146289_q, hoverTip, center, tipY, tipW, tipColor);
         } else {
             UiChrome.centered(field_146289_q, L10n.tr("gtnhclienttweaks.settings.tip.idle"),
@@ -216,8 +253,7 @@ public final class SettingsScreen extends SingleClickScreen {
             case 1: return L10n.tr("gtnhclienttweaks.settings.tip.scale");
             case 2: return L10n.tr("gtnhclienttweaks.settings.tip.station");
             case 3: return L10n.tr("gtnhclienttweaks.settings.tip.autoCheck");
-            case 4: return L10n.tr(confirmReset ? "gtnhclienttweaks.settings.tip.resetConfirm"
-                : "gtnhclienttweaks.settings.tip.reset");
+            case 4: return L10n.tr("gtnhclienttweaks.settings.tip.reset");
             case 6: return L10n.tr("gtnhclienttweaks.settings.tip.updates");
             default: return null;
         }
@@ -225,6 +261,12 @@ public final class SettingsScreen extends SingleClickScreen {
 
     private void lineAt(String text, int y, int color) {
         UiChrome.centered(field_146289_q, text, center, y, field_146294_l - 12, color);
+    }
+
+    @Override
+    public void func_146281_b() {
+        confirmReset = false;
+        super.func_146281_b();
     }
 
     protected void func_73869_a(char key, int code) {

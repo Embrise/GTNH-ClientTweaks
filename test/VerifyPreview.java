@@ -4,6 +4,11 @@ import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.common.ModVersion;
 import gtnhclienttweaks.update.UpdateManager;
 import net.minecraft.client.gui.GuiButton;
+import net.minecraft.client.gui.FontRenderer;
+import net.minecraft.client.resources.I18n;
+import org.lwjgl.input.Mouse;
+import java.util.ArrayList;
+import java.util.List;
 
 public final class VerifyPreview {
     public static void checkStableMain(String stableVer, String previewVer, boolean accept) {
@@ -157,6 +162,147 @@ public final class VerifyPreview {
             ModVersion.displayVersion(stableVer))), "Missing latest stable and check result: " + joined);
         assertTrue(!hasButton(screen, 1) && hasButton(screen, 2) && hasButton(screen, 3)
             && hasButton(screen, 4) && !hasButton(screen, 5), "Unexpected action buttons when up-to-date");
+    }
+
+    private static final class ProportionalFont extends FontRenderer {
+        @Override public int func_78256_a(String text) {
+            int width = 0;
+            for (int i = 0; i < text.length(); i++) {
+                char c = text.charAt(i);
+                width += c > 127 ? 9 : "il .:!".indexOf(c) >= 0 ? 3 : "MW".indexOf(c) >= 0 ? 8 : 6;
+            }
+            return width;
+        }
+
+        @Override public String func_78269_a(String text, int width) {
+            int end = 0;
+            while (end < text.length() && func_78256_a(text.substring(0, end + 1)) <= width) end++;
+            return text.substring(0, end);
+        }
+
+        @Override public List<String> func_78271_c(String text, int width) {
+            List<String> rows = new ArrayList<>();
+            while (!text.isEmpty()) {
+                int end = Math.max(1, func_78269_a(text, width).length());
+                int space = text.lastIndexOf(' ', end - 1);
+                if (end < text.length() && space > 0) end = space;
+                rows.add(text.substring(0, end));
+                text = text.substring(end).trim();
+            }
+            return rows;
+        }
+    }
+
+    private static Object screenField(UpdateScreen screen, String name) throws Exception {
+        java.lang.reflect.Field field = UpdateScreen.class.getDeclaredField(name);
+        field.setAccessible(true);
+        return field.get(screen);
+    }
+
+    private static String render(UpdateScreen screen) {
+        screen.field_146289_q.lines.clear();
+        screen.field_146289_q.drawn.clear();
+        screen.func_73863_a(0, 0, 0);
+        checkInvariants(screen);
+        return String.join("\n", screen.field_146289_q.drawn);
+    }
+
+    private static void wheelAt(UpdateScreen screen, int x, int y, int delta) {
+        Mouse.eventX = Mouse.x = (x * screen.field_146297_k.field_71443_c + screen.field_146294_l - 1) / screen.field_146294_l;
+        Mouse.eventY = Mouse.y = ((screen.field_146295_m - y - 1) * screen.field_146297_k.field_71440_d
+                + screen.field_146295_m - 1) / screen.field_146295_m;
+        Mouse.event = Mouse.accumulated = delta;
+        try { screen.func_146269_k(); }
+        finally { Mouse.event = Mouse.accumulated = 0; }
+    }
+
+    /** Real manager failure first; then make its reason long enough to exercise the bounded reader. */
+    public static void checkFailedDownload(String target) throws Exception {
+        assertTrue(UpdateManager.getState() == UpdateManager.State.ERROR && UpdateManager.isDownloadError()
+            && target.equals(UpdateManager.getActiveManifest().version), "Real failed target required");
+        String original = UpdateManager.getStatusDetail();
+        assertTrue(!original.isEmpty(), "Actual failure has no reason");
+        java.lang.reflect.Field detail = UpdateManager.class.getDeclaredField("statusDetail");
+        detail.setAccessible(true);
+        StringBuilder longReason = new StringBuilder(original);
+        for (int i = 0; i < 100; i++) longReason.append("\nSynthetic failure diagnostic line ").append(i);
+        longReason.append("\nFINAL-FAILURE-DETAIL");
+        String previous = I18n.getLanguage();
+        try {
+            for (String lang : new String[]{"zh_CN", "en_US"}) {
+                I18n.setLanguage(lang);
+                for (int width : new int[]{320, 732, 1280}) {
+                    detail.set(null, longReason.toString());
+                    UpdateScreen screen = new UpdateScreen(null, false, () -> { throw new AssertionError("Read must not recheck"); });
+                    screen.field_146289_q = new ProportionalFont();
+                    screen.field_146294_l = width;
+                    screen.field_146295_m = width == 320 ? 240 : width == 732 ? 386 : 720;
+                    screen.func_73866_w_();
+                    String displayed = render(screen);
+                    String failed = L10n.tr("gtnhclienttweaks.update.failure.target",
+                        ModVersion.stageName(target), ModVersion.displayVersion(target));
+                    assertTrue(displayed.contains(failed) && displayed.contains(L10n.tr("gtnhclienttweaks.update.state.downloadError"))
+                        && !hasButton(screen, 1) && !hasButton(screen, 5) && hasButton(screen, 6)
+                        && button(screen, 2).field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.recheck")),
+                        "Failed target/stage must remain explicit and only recheck can retry: " + displayed);
+                    screen.clickCenter(button(screen, 6));
+                    displayed = render(screen);
+                    assertTrue(displayed.contains(failed) && hasButton(screen, 4) && screen.field_146292_n.size() == 1
+                        && ((Integer)screenField(screen, "capacity")) > 0,
+                        "Failure details open an explicit reader without any update actions");
+                    int before = (Integer) screenField(screen, "offset");
+                    int bodyY = (Integer) screenField(screen, "notesTop") + 5;
+                    wheelAt(screen, 1, 1, -120);
+                    assertTrue(((Integer)screenField(screen, "offset")) == before, "Outside wheel must not scroll failure text");
+                    wheelAt(screen, width / 2, bodyY, -120);
+                    assertTrue(((Integer)screenField(screen, "offset")) > before, "Failure text must actually scroll");
+                    for (int i = 0; i < 120; i++) wheelAt(screen, width / 2, bodyY, -120);
+                    displayed = render(screen);
+                    assertTrue(displayed.contains("FINAL-FAILURE-DETAIL"), "Final untruncated reason must be reachable");
+                    screen.clickCenter(button(screen, 4));
+                    displayed = render(screen);
+                    assertTrue(displayed.contains(failed) && hasButton(screen, 6) && !hasButton(screen, 1)
+                        && UpdateManager.getState() == UpdateManager.State.ERROR, "Returning must not grant a download");
+                }
+            }
+        } finally {
+            I18n.setLanguage(previous);
+            detail.set(null, original);
+        }
+    }
+
+    /** Click the actual recheck action, but route the test to the local manifest fixture. */
+    public static UpdateScreen recheckFailure(String manifestUrl) {
+        UpdateScreen screen = new UpdateScreen(null, false, () -> UpdateManager.checkAsync(manifestUrl, true));
+        screen.field_146294_l = 320;
+        screen.field_146295_m = 240;
+        screen.func_73866_w_();
+        render(screen);
+        screen.clickCenter(button(screen, 2));
+        assertTrue(UpdateManager.getState() != UpdateManager.State.DOWNLOADING
+            && UpdateManager.getState() != UpdateManager.State.READY_TO_APPLY, "Recheck cannot download the failed manifest");
+        return screen;
+    }
+
+    public static void checkRecheckedTarget(UpdateScreen screen, String newTarget, boolean preview) {
+        String displayed = render(screen);
+        assertTrue(!hasButton(screen, 6) && !displayed.contains(L10n.tr("gtnhclienttweaks.update.state.downloadError")),
+            "The previous failure must not become an actionable stale target");
+        if (newTarget == null) {
+            assertTrue(!hasButton(screen, 1) && !hasButton(screen, 5), "Removed preview must not retain a download action");
+        } else if (preview) {
+            screen.clickCenter(button(screen, 5));
+            displayed = render(screen);
+            assertTrue(displayed.contains(L10n.tr("gtnhclienttweaks.update.previewTarget",
+                ModVersion.stageName(newTarget), ModVersion.displayVersion(newTarget))),
+                "The new prerelease still requires its own confirmation");
+            checkClickGuard(screen);
+            screen.clickCenter(button(screen, 4));
+            render(screen);
+        } else {
+            assertTrue(button(screen, 1).field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.downloadVersion",
+                ModVersion.displayVersion(newTarget))), "Stable retry must use the newly verified version");
+        }
     }
 
     public static void checkQuit(UpdateScreen screen, java.nio.file.Path oldJar) throws Exception {

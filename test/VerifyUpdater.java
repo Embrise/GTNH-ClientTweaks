@@ -153,6 +153,15 @@ public class VerifyUpdater {
             }
             check(UpdateManager.isDownloadError() && (url + "/preview-release").equals(UpdateManager.getEffectiveReleaseUrl())
                 && target.equals(UpdateManager.getEffectiveTargetVersion()), "Retain failed preview release and version");
+            gtnhclienttweaks.ui.VerifyPreview.checkFailedDownload(target);
+            gtnhclienttweaks.ui.UpdateScreen retried = gtnhclienttweaks.ui.VerifyPreview.recheckFailure(url + "/v5");
+            waitForState(UpdateManager.State.UP_TO_DATE, 5000);
+            check(UpdateManager.getActiveManifest() == null && "2.9-0.3.0-rc1".equals(UpdateManager.getPreview().version),
+                "Real recheck must replace failed beta with the newly verified RC");
+            gtnhclienttweaks.ui.VerifyPreview.checkRecheckedTarget(retried, "2.9-0.3.0-rc1", true);
+            UpdateManager.checkSync(url + "/v0", "2.9-0.2.0", null, false);
+            check(UpdateManager.getPreview() == null, "Removed preview must be absent");
+            gtnhclienttweaks.ui.VerifyPreview.checkRecheckedTarget(retried, null, false);
             UpdateManager.checkSync(url + "/v6", "2.9-0.2.0", null, false);
             check(UpdateManager.getEffectiveReleaseUrl().equals(UpdateManager.getLatestManifest().releaseUrl),
                 "Rechecking must clear the failed target");
@@ -382,6 +391,14 @@ public class VerifyUpdater {
             }
             check(rejectedSha, "Wrong SHA-256 must fail");
             check(!Files.exists(modsDir.resolve(UpdateManager.TMP_NAME)), "Tmp file must be deleted on SHA failure");
+            gtnhclienttweaks.ui.VerifyPreview.checkFailedDownload("2.9-0.2.0");
+            server.createContext("/stable-recheck", sendBytesHandler(200,
+                badShaJson.replace("2.9-0.2.0", "2.9-0.2.1").getBytes(StandardCharsets.UTF_8)));
+            gtnhclienttweaks.ui.UpdateScreen stableRetry = gtnhclienttweaks.ui.VerifyPreview.recheckFailure("http://127.0.0.1:" + port + "/stable-recheck");
+            waitForState(UpdateManager.State.UPDATE_AVAILABLE, 5000L);
+            check(UpdateManager.getActiveManifest() == null && "2.9-0.2.1".equals(UpdateManager.getLatestManifest().version),
+                "Recheck after stable failure must verify a fresh stable version");
+            gtnhclienttweaks.ui.VerifyPreview.checkRecheckedTarget(stableRetry, "2.9-0.2.1", false);
 
             String wrongModJson = "{\"version\":\"2.9-0.2.0\",\"downloadUrl\":\"http://127.0.0.1:" + port + "/evil.jar\",\"fileName\":\"GTNH-ClientTweaks-2.9-0.2.0.jar\",\"sha256\":\"" + evilSha + "\"}";
             boolean rejectedModid = false;

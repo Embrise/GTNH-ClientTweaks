@@ -478,7 +478,7 @@ final class DetailRenderer {
         card.viewBottom = bottom;
         card.hoveredKey = "";
         if (height < 10 || width < 1) {
-            card.maxScroll = 0;
+            card.clearViewport();
             return;
         }
         card.layout(fr, width);

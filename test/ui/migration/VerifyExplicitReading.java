@@ -168,10 +168,30 @@ public final class VerifyExplicitReading {
         }
     }
 
+    private static void tinyViewport(FontRenderer font) {
+        String url = "https://example.com/details";
+        int[] clicks = {0};
+        DetailCard card = new DetailCard("", UiChrome.TEXT_PRIMARY);
+        card.addLink("", url, UiChrome.TEXT_PRIMARY, () -> clicks[0]++);
+        font.lines.clear();
+        DetailRenderer.drawDetailPanel(font, card, 0, 0, 260, 120, "Details", "");
+        int[] link = font.positions.get(url);
+        check(link != null, "Link must be actually drawn in the first viewport");
+        card.click(link[0], link[1]);
+        check(clicks[0] == 1, "Visible link invokes the explicit opener");
+        font.lines.clear();
+        // Header and border fit, but the body is below the 10px minimum.
+        DetailRenderer.drawDetailPanel(font, card, 0, 0, 260, 40, "Details", "");
+        check(!font.drawn.contains(url), "Tiny body must not draw the link");
+        card.click(link[0], link[1]);
+        check(clicks[0] == 1, "A link from the previous body cannot remain clickable after resize");
+    }
+
     public static void run() {
         FontRenderer font = new ProportionalFont();
         entryAndReview(font);
         continuation(font);
         layout(font);
+        tinyViewport(font);
     }
 }
