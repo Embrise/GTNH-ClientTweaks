@@ -2,6 +2,7 @@ package gtnhclienttweaks.migration.model;
 
 import gtnhclienttweaks.L10n;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -35,7 +36,7 @@ public final class MigrationItem {
             return this == GAME || this == KEYS || this == TWEAKS || this == NEI_PREFS || this == MAP_PREFS;
         }
 
-        /** Bookmarks belong to the preferences preset but use their own native merger. */
+        /** Bookmarks belong to the settings and bookmarks group but use their own native merger. */
         public boolean preference() {
             return personal() || this == NEI_GLOBAL;
         }
@@ -49,6 +50,17 @@ public final class MigrationItem {
 
         public boolean extra() {
             return this == PLANS || this == PACKS || this == SHADERS || this == SHOTS;
+        }
+
+        /** Presentation buckets shared by the archive summary and the export result. */
+        public enum SummaryGroup { PERSONAL, MULTIPLAYER, WORLD, EXTRAS, CUSTOM_CFG }
+
+        public SummaryGroup summaryGroup() {
+            if (this == WORLD) return SummaryGroup.WORLD;
+            if (preference()) return SummaryGroup.PERSONAL;
+            if (online()) return SummaryGroup.MULTIPLAYER;
+            if (this == CUSTOM_CFG) return SummaryGroup.CUSTOM_CFG;
+            return SummaryGroup.EXTRAS;
         }
 
         private final String tagKey;
@@ -125,9 +137,18 @@ public final class MigrationItem {
         return selection.includes(path, key);
     }
 
-    /** File-level scope shared by verification, archive metadata and native writes. */
+    /** Membership query for an arbitrary path (e.g. settings shared by more than one category). */
     public boolean includesFile(String path) {
-        return selected() && (!partial() || selectedCount(path) > 0);
+        return selected() && files.contains(path) && (!partial() || selectedCount(path) > 0);
+    }
+
+    /** Enumerate this item's selected paths once, without rechecking list membership on each path. */
+    public List<String> selectedFiles() {
+        if (!selected()) return Collections.emptyList();
+        if (!partial()) return Collections.unmodifiableList(files);
+        List<String> result = new ArrayList<>();
+        for (String path : files) if (selectedCount(path) > 0) result.add(path);
+        return Collections.unmodifiableList(result);
     }
 
     public void toggleFile(String path) {
@@ -135,7 +156,7 @@ public final class MigrationItem {
     }
 
     public void toggleSetting(String path, String key) {
-        if ((category.personal() || category == Category.CUSTOM_CFG) && risk == null && !empty) {
+        if ((category.personal() || category == Category.CUSTOM_CFG) && !hasRisk() && !empty) {
             selection.toggle(path, key, filePreviews);
         }
     }
@@ -174,7 +195,7 @@ public final class MigrationItem {
         copy.activePacks.addAll(activePacks);
         copy.targetExistingPacks.addAll(targetExistingPacks);
         copy.targetActivePacks.addAll(targetActivePacks);
-        copy.risk = risk;
+        copy.riskKind = riskKind;
         return copy;
     }
 
@@ -234,29 +255,42 @@ public final class MigrationItem {
         return row;
     }
 
-    private String risk;
+    /** Stable business reasons. Translation belongs only to the display of a warning. */
+    public enum Risk {
+        TC_NODES("risk.tcNodes"), VP_PLAYER("risk.vpPlayer"), JM_UNKNOWN_WORLD("risk.jmUnknownWorld"),
+        NEI_CONFLICT("risk.neiConflict"), VP_CONFLICT("risk.vpConflict"), JM_CONFLICT("risk.jmConflict"),
+        READ_ERROR("policy.readError");
 
-    public boolean recommended() {
-        return !empty && category != Category.WORLD && !category.extra() && category != Category.PACK_ORDER
-            && category != Category.TC_NODES && category != Category.CUSTOM_CFG && risk() == null;
+        private final String key;
+        Risk(String key) { this.key = key; }
+        private String message() { return L10n.tr("gtnhclienttweaks.migration." + key); }
     }
 
-    public String risk() { return risk; }
+    private Risk riskKind;
 
-    public void assess(String warning) {
-        risk = warning;
+    public boolean recommended() {
+        return !empty && !hasRisk()
+            && (category.preference() || category.online() && category != Category.TC_NODES);
+    }
+
+    public Risk riskKind() { return riskKind; }
+    public boolean hasRisk() { return riskKind != null; }
+    public String risk() { return riskKind == null ? null : riskKind.message(); }
+
+    public void assessRisk(Risk warning) {
+        riskKind = warning;
         choose(recommended());
     }
 
     public void choose(boolean value) {
-        selection.choose(value && !empty && risk == null);
+        selection.choose(value && !empty && !hasRisk());
     }
 
     public void acceptRisk() {
-        if (!empty) selection.accept(risk);
+        if (!empty && hasRisk()) selection.accept(riskKind);
     }
 
-    public boolean approved(String warning) {
+    public boolean approvedRisk(Risk warning) {
         return selection.approved(warning);
     }
 

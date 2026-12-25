@@ -9,8 +9,8 @@ import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.MigrationPlan;
+import gtnhclienttweaks.migration.model.MigrationSelection;
 import gtnhclienttweaks.migration.model.MigrationReport;
-import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.migration.source.SourceInfo;
 import gtnhclienttweaks.migration.transfer.BackupTransaction;
 import gtnhclienttweaks.migration.transfer.MigrationEngine;
@@ -40,8 +40,13 @@ public final class MigrationScreen extends SingleClickScreen {
     private Task task;
     private HomePage home;
     private MigrationPreview reviewed;
+    private MigrationSelection choices;
     private MigrationPlan plan;
-    private List<MigrationItem> items = Collections.emptyList();
+    // A separate, read-only-for-display copy of the frozen selection; execution never uses this list.
+    private List<MigrationItem> reviewItems = Collections.emptyList();
+    private long statsRevision = -1;
+    private FooterStats selectionStats, reviewStats;
+    private boolean recommendAvailable, worldsAvailable, ordinaryAvailable;
     final ItemList list = new ItemList();
     final ExportForm exportForm = new ExportForm();
     private final SourceBrowser browser = new SourceBrowser();
@@ -53,14 +58,11 @@ public final class MigrationScreen extends SingleClickScreen {
     private int diskSourceOffset;
     private List<Path> backups = Collections.emptyList();
     private Map<Path, BackupTransaction.BackupInfo> backupInfos = Collections.emptyMap();
-    private final SelectionTree selectionTree = new SelectionTree();
-    private final Set<String> reviewDisclosures = new HashSet<>();
+    private final ItemList.TreeState reviewDisclosures = new ItemList.TreeState();
 
-    private MigrationItem detail;
     PageLayout frame;
-    private boolean sourceClosed, importHadWarnings;
+    private boolean importHadWarnings;
     private GuiButton confirmBtn, loadBtn;
-    private DiscoveredSource source;
     private Path backup, resultDir;
     private String instance, currentPackVersion, title, hint, input = "", result;
     private List<String> notes;
@@ -70,7 +72,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private int fieldX, fieldY, fieldW;
     private String error = "";
 
-    private final ModCheckRows modRows = new ModCheckRows();
+    private ModCheckRows modRows;
 
     public MigrationScreen(GuiScreen parent) { this.parent = parent; }
 
@@ -83,12 +85,80 @@ public final class MigrationScreen extends SingleClickScreen {
 
     private boolean exporting() { return task == Task.EXPORT; }
 
-    private boolean hasWorld() { return count(records(items, Category.WORLD)) > 0; }
+    private static final class FooterStats {
+        final int count;
+        final long bytes;
+
+        FooterStats(List<MigrationItem> items) {
+            count = DetailContent.count(items);
+            bytes = selectedBytes(items, true);
+        }
+    }
+
+    private void clearReview() {
+        plan = null;
+        reviewItems = Collections.emptyList();
+        reviewStats = null;
+    }
+
+    /** One successful scan is the only entry point into a new selection session. */
+    void bindPreview(MigrationPreview preview) {
+        if (task == null || task == Task.RESTORE || task.mode() != preview.mode())
+            throw new IllegalArgumentException("Preview mode differs from the current task");
+        if (choices != null) choices.cancelPendingRisk();
+        clearReview();
+        reviewed = preview;
+        choices = new MigrationSelection(preview.items);
+        modRows = new ModCheckRows(preview.mods);
+        selection.reset();
+        reviewDisclosures.clear();
+        list.clearInspected();
+        statsRevision = -1;
+        selectionStats = null;
+        recommendAvailable = preview.items.stream().anyMatch(MigrationItem::recommended);
+        worldsAvailable = preview.items.stream().anyMatch(i -> i.category == Category.WORLD && !i.empty && !i.hasRisk());
+        ordinaryAvailable = preview.items.stream().anyMatch(i -> !i.empty && !i.hasRisk());
+        if (exporting()) {
+            input = "";
+            exportForm.reset();
+        }
+        go(Page.SELECT);
+    }
+
+    private boolean currentSelection(MigrationSelection session) {
+        return page == Page.SELECT && choices == session;
+    }
+
+    private void refreshSelectionStats() {
+        if (selectionStats == null || statsRevision != choices.revision()) {
+            selectionStats = new FooterStats(reviewed.items);
+            statsRevision = choices.revision();
+        }
+    }
+
+    private void beginReview() {
+        plan = new MigrationPlan(reviewed.items, exporting() && modRows.include);
+        reviewItems = Collections.unmodifiableList(plan.selection());
+        reviewStats = new FooterStats(reviewItems);
+        if (exporting()) exportForm.ensureDefault(gameDir());
+        go(Page.REVIEW);
+    }
+
+    private void toggleConfirmation(MigrationPlan expected, boolean source) {
+        if (page != Page.REVIEW || plan != expected) return;
+        if (source && reviewed.requiresClosedSource(plan))
+            plan = plan.withConfirmations(!plan.sourceClosed, plan.modRiskAccepted);
+        else if (!source && reviewed.requiresModRisk(plan))
+            plan = plan.withConfirmations(plan.sourceClosed, !plan.modRiskAccepted);
+        else return;
+        refresh();
+    }
 
     private void go(Page next) { go(next, 0); }
 
     private void go(Page next, int scroll) {
         if (page == Page.SELECT && (next == Page.WARNING || next == Page.REVIEW)) selection.remember(list);
+        if (page == Page.REVIEW && next != page) clearReview();
         if (next != page) list.clearInspected();
         page = next;
         list.offset = scroll;
@@ -124,6 +194,7 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private String selectSourceLabel() {
+        DiscoveredSource source = reviewed.source;
         String label = SourceInfo.formatPackOrigin(source.modpackVersion, source.sourceInstance);
         return label.isEmpty() ? source.displayName : label;
     }
@@ -183,7 +254,7 @@ public final class MigrationScreen extends SingleClickScreen {
         list.finishInit(frame.listEnd);
         button(0, frame.left, frame.footerY, frame.backWidth, frame.backLabel, !activity.busy());
         if (!frame.next.isEmpty()) {
-            boolean nextEnabled = !activity.busy() && (page != Page.SELECT || count(items) > 0)
+            boolean nextEnabled = !activity.busy() && (page != Page.SELECT || selectionStats.count > 0)
                 && (page != Page.DISKS || !selectedDisks.isEmpty());
             if (page == Page.REVIEW && exporting()) {
                 nextEnabled = exportForm.canConfirm(activity.busy(), input);
@@ -274,10 +345,15 @@ public final class MigrationScreen extends SingleClickScreen {
             ? L10n.tr("gtnhclienttweaks.migration.select.exportHint", currentClientLabel())
             : importHint();
         boolean editing = list.fullDetail && !frame.useSidePanel;
+        refreshSelectionStats();
         List<Row> roots = new ArrayList<>();
-        selectionTree.render(items, roots, exporting(), reviewed == null ? new ScanCoverage() : reviewed.coverage,
-            this::refresh, it -> { detail = it; go(Page.WARNING); });
-        modRows.select(roots, exporting(), this::refresh);
+        MigrationSelection session = choices;
+        Runnable refreshSelection = () -> { if (currentSelection(session)) refresh(); };
+        SelectionTree.render(session, roots, exporting(), reviewed.coverage,
+            refreshSelection, it -> {
+                if (currentSelection(session) && session.pendingRisk() == it) go(Page.WARNING);
+            });
+        modRows.select(roots, exporting(), refreshSelection);
         selection.bind(list, roots);
         if (!editing) {
             String guided = hint + "  |  " + L10n.tr("gtnhclienttweaks.migration.select.controls");
@@ -290,8 +366,9 @@ public final class MigrationScreen extends SingleClickScreen {
 
     private void warningPage() {
         title = L10n.tr("gtnhclienttweaks.migration.warning.title");
-        hint = name(detail);
-        DetailRenderer.DetailCard warnCard = PageCards.warning(detail);
+        MigrationItem detail = Objects.requireNonNull(choices.pendingRisk(), "No pending selection risk");
+        hint = detail.category.tag();
+        DetailRenderer.DetailCard warnCard = PageCards.warning(detail, exporting());
         frame.pageCards.add(warnCard);
         int warnFooterY = frame.compact(field_146289_q, list);
         button(0, frame.left, warnFooterY, 76, L10n.tr("gtnhclienttweaks.migration.btn.cancel"), !activity.busy());
@@ -316,7 +393,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 frame.listEnd = frame.panelBottom - 76;
             }
         } else {
-            frame.importReviewCard = importReview(source, selectSourceLabel(), currentClientLabel(),
+            frame.importReviewCard = importReview(reviewed.source, selectSourceLabel(), currentClientLabel(),
                 field_146297_k != null && field_146297_k.field_71412_D != null ? gameDir() : null);
             int minListSpace = (frame.listEnd - frame.cardTop >= 150) ? 62 : 34;
             int maxReviewCardH = Math.max(56, frame.listEnd - frame.cardTop - minListSpace);
@@ -324,17 +401,20 @@ public final class MigrationScreen extends SingleClickScreen {
                 DetailRenderer.measureDetailCard(field_146289_q, frame.importReviewCard, frame.innerW));
             frame.listY = frame.cardTop + frame.importCardHeight + 6;
         }
-        plan = new MigrationPlan(items, exporting() && modRows.include);
-        boolean worldSelected = plan.worlds > 0;
-        modRows.review(list.rows, exporting(), worldSelected, this::refresh);
-        if (needsClosedSource()) {
+        // The review plan and its display copy exist only within the review lifecycle.
+        MigrationPlan current = Objects.requireNonNull(plan, "Review must begin with a frozen plan");
+        modRows.review(list.rows, exporting(), current, () -> toggleConfirmation(current, false));
+        if (reviewed.requiresClosedSource(current)) {
             list.rows.add(new Row(L10n.tr("gtnhclienttweaks.migration.world.closed"),
                 L10n.tr("gtnhclienttweaks.migration.world.closeHint"),
-                sourceClosed ? UiChrome.ACCENT_GREEN : UiChrome.ACCENT_GOLD,
-                () -> { sourceClosed = !sourceClosed; refresh(); }).mark(sourceClosed, false));
+                current.sourceClosed ? UiChrome.ACCENT_GREEN : UiChrome.ACCENT_GOLD,
+                () -> toggleConfirmation(current, true)).mark(current.sourceClosed, false));
         }
-        SettingRows comparisons = new SettingRows(list.rows, reviewDisclosures, this::refresh, list::reveal, exporting());
-        new ReviewRows(list.rows, field_146289_q, frame.innerW).render(items, plan, exporting(), comparisons);
+        List<Row> roots = new ArrayList<>(list.rows);
+        list.rows.clear();
+        SettingRows comparisons = new SettingRows(roots, exporting());
+        new ReviewRows(roots, field_146289_q, frame.innerW).render(reviewed.items, reviewItems, current, exporting(), comparisons);
+        list.bindTree(roots, reviewDisclosures, false, this::refresh);
         frame.next = L10n.tr(exporting()
             ? "gtnhclienttweaks.migration.btn.confirmExport"
             : "gtnhclienttweaks.migration.btn.confirmImport");
@@ -395,23 +475,17 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private String pendingConfirmation() {
-        if (needsClosedSource() && !sourceClosed) return "gtnhclienttweaks.migration.status.closeSource";
-        if (!exporting() && modRows.needsConfirmation(hasWorld())) return "gtnhclienttweaks.migration.status.modRisk";
+        MigrationPlan.PendingConfirmation pending = reviewed.pendingConfirmation(plan);
+        if (pending == MigrationPlan.PendingConfirmation.SOURCE_CLOSED) return "gtnhclienttweaks.migration.status.closeSource";
+        if (pending == MigrationPlan.PendingConfirmation.MOD_RISK) return "gtnhclienttweaks.migration.status.modRisk";
         return null;
     }
 
-    private boolean needsClosedSource() {
-        return task == Task.INSTANCE && hasWorld();
-    }
-
     private void presetBar(int y, int width) {
-        int[] ids = {20, 21, 24, 23, 22};
-        String[] keys = {"recommended", "settingsOnly", "worlds", "all", "none"};
-        boolean settings = items.stream().anyMatch(i -> i.risk() == null && i.category.preference());
-        boolean worlds = items.stream().anyMatch(i -> i.category == Category.WORLD);
-        boolean any = items.stream().anyMatch(i -> i.risk() == null);
-        boolean[] enabled = {items.stream().anyMatch(MigrationItem::recommended), settings, worlds,
-            any, count(items) > 0 || modRows.include};
+        int[] ids = {20, 24, 23, 22, 21};
+        String[] keys = {"recommended", "worlds", "all", "none", "collapseAll"};
+        boolean[] enabled = {recommendAvailable, worldsAvailable, ordinaryAvailable,
+            selectionStats.count > 0 || modRows.include, selection.hasExpanded()};
         int gap = 4;
         int available = width - (keys.length - 1) * gap;
         int[] widths = new int[keys.length];
@@ -435,13 +509,16 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private void preset(MigrationPlan.Preset preset) {
-        selectionTree.packOrderManualOff = false;
         if (preset != MigrationPlan.Preset.ALL) modRows.include = false;
-        MigrationPlan.apply(items, preset);
+        choices.apply(preset);
         refresh();
     }
 
-    private void refresh() { go(page, list.offset); }
+    private void refresh() {
+        // Repaint the current page without triggering a navigation transition or replacing its business state.
+        error = "";
+        func_73866_w_();
+    }
 
     private void back() {
         if (activity.busy()) return;
@@ -463,6 +540,9 @@ public final class MigrationScreen extends SingleClickScreen {
                 returnToSources();
                 break;
             case WARNING:
+                choices.cancelPendingRisk();
+                go(Page.SELECT);
+                break;
             case REVIEW:
                 go(Page.SELECT);
                 break;
@@ -585,19 +665,8 @@ public final class MigrationScreen extends SingleClickScreen {
         worker(scanTitle, L10n.tr("gtnhclienttweaks.migration.worker.scanning"), true, false, listener -> {
             MigrationPreview preview = MigrationPreview.read(scanTask.mode(), path, game, uuid, targetVersion, listener);
             return () -> {
-                selection.reset();
-                selectionTree.reset();
-                reviewDisclosures.clear();
-                modRows.reset(preview.mods);
-                reviewed = preview;
-                items = preview.items;
-                source = preview.source;
                 sourceOffset = list.offset;
-                if (scanTask == Task.EXPORT) {
-                    input = "";
-                    exportForm.reset();
-                }
-                go(Page.SELECT);
+                bindPreview(preview);
             };
         });
     }
@@ -686,12 +755,9 @@ public final class MigrationScreen extends SingleClickScreen {
                 if (page == Page.DISKS) {
                     startSelectedDisks();
                 } else if (page == Page.SELECT) {
-                    sourceClosed = false;
-                    modRows.accepted = false;
-                    if (exporting()) exportForm.ensureDefault(gameDir());
-                    go(Page.REVIEW);
+                    beginReview();
                 } else if (page == Page.WARNING) {
-                    detail.acceptRisk();
+                    choices.acceptPendingRisk();
                     back();
                 } else {
                     confirm();
@@ -716,7 +782,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 }
                 break;
             case 20: preset(MigrationPlan.Preset.RECOMMENDED); break;
-            case 21: preset(MigrationPlan.Preset.SETTINGS); break;
+            case 21: selection.collapseAll(list); break;
             case 22: preset(MigrationPlan.Preset.CLEAR); break;
             case 24: preset(MigrationPlan.Preset.WORLDS); break;
             case 23: preset(MigrationPlan.Preset.ALL); break;
@@ -888,14 +954,14 @@ public final class MigrationScreen extends SingleClickScreen {
             String status = oldClientSources ? browser.diskSearchNotice : "";
             int selected = 0;
             if (page == Page.SELECT || page == Page.REVIEW) {
-                selected = count(items);
-                long bytes = selectedBytes(items, true);
-                status = L10n.tr("gtnhclienttweaks.migration.status.selected", selected, size(bytes));
+                FooterStats totals = page == Page.SELECT ? selectionStats : reviewStats;
+                selected = totals.count;
+                status = L10n.tr("gtnhclienttweaks.migration.status.selected", selected, size(totals.bytes));
             }
             String pending = page == Page.REVIEW ? pendingConfirmation() : null;
             if (pending != null) status = L10n.tr(pending);
             if (page == Page.SELECT && selected == 0)
-                status = L10n.tr(items.isEmpty() ? "gtnhclienttweaks.migration.status.noChanges"
+                status = L10n.tr(reviewed.items.isEmpty() ? "gtnhclienttweaks.migration.status.noChanges"
                     : "gtnhclienttweaks.migration.status.choose");
             String range = page == Page.SELECT ? "" : list.rangeText();
             boolean onlyRange = status.isEmpty();

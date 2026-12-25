@@ -93,7 +93,7 @@ public final class CustomConfigs {
     private static Map<String, String> readScalars(byte[] data) {
         if (data == null || data.length == 0) return Collections.emptyMap();
         Map<String, String> found = new LinkedHashMap<>();
-        return ForgeConfig.parse(data, null, found, null) != null ? found : Collections.<String, String>emptyMap();
+        return ForgeConfig.parse(data, null, found, null) != null ? found : null;
     }
 
     private static Map<String, String> sourceModified(String path, byte[] data, String version) {
@@ -138,12 +138,12 @@ public final class CustomConfigs {
             try {
                 data = snapshot.source(src, path);
             } catch (IOException e) {
-                coverage.problem(path, Status.READ);
+                coverage.fileError(cat, path, Status.READ);
                 continue;
             }
             Map<String, String> found = new LinkedHashMap<>();
             if (ForgeConfig.parse(data, (k, v) -> allowed(path, k, v), found, null) == null) {
-                coverage.problem(path, Status.PARSE);
+                coverage.fileError(cat, path, Status.PARSE);
                 continue;
             }
             if (found.isEmpty()) {
@@ -161,14 +161,20 @@ public final class CustomConfigs {
         }
     }
 
-    public static String preview(DataSource src, MigrationItem item, Path game, String targetVersion, boolean exporting, SettingsSnapshot snapshot) {
+    public static String preview(DataSource src, MigrationItem item, Path game, String targetVersion,
+            boolean exporting, SettingsSnapshot snapshot, ScanCoverage coverage) {
         item.filePreviews.clear();
         if (item.files.isEmpty()) return item.detailSummary;
         String path = item.files.get(0);
         try {
-            Map<String, String> modified = sourceModified(path, snapshot.source(src, path), src.modpackVersion());
-            MigrationItem.FilePreview preview = new MigrationItem.FilePreview();
+            byte[] source = snapshot.source(src, path);
+            if (ForgeConfig.parse(source, null, null, null) == null) {
+                coverage.fileError(item.category, path, Status.PARSE);
+                return L10n.tr("gtnhclienttweaks.migration.personal.previewError", path);
+            }
+            Map<String, String> modified = sourceModified(path, source, src.modpackVersion());
             if (exporting) {
+                MigrationItem.FilePreview preview = new MigrationItem.FilePreview();
                 for (Map.Entry<String, String> e : modified.entrySet()) {
                     String key = e.getKey();
                     String def = PackCatalog.defaultValue(path, src.modpackVersion(), key);
@@ -180,33 +186,31 @@ public final class CustomConfigs {
             byte[] target = snapshot.target(game, path);
             boolean absent = target == null || target.length == 0;
             Map<String, String> current = absent ? Collections.<String, String>emptyMap() : readScalars(target);
+            if (current == null) {
+                coverage.fileError(item.category, path, Status.PARSE);
+                return L10n.tr("gtnhclienttweaks.migration.personal.previewError", path);
+            }
             byte[] merged = apply(path, target, new LinkedHashMap<>(modified), new ArrayList<String>());
             Map<String, String> planned = merged == null ? Collections.<String, String>emptyMap() : readScalars(merged);
-            boolean hasTargetVer = PackCatalog.hasVersion(targetVersion);
-            for (Map.Entry<String, String> e : modified.entrySet()) {
-                String key = e.getKey();
-                String val = e.getValue();
-                String before = current.get(key);
-                String after = planned.get(key);
-                if (before != null && PackCatalog.sameValue(key, before, val)) {
-                    preview.same++;
-                } else if (after != null && PackCatalog.sameValue(key, after, val)) {
-                    preview.changes.put(key, PersonalSettings.change(before, val));
-                    if (hasTargetVer && PackCatalog.defaultChanged(path, src.modpackVersion(), targetVersion, key)) {
-                        String srcDef = PackCatalog.defaultValue(path, src.modpackVersion(), key);
-                        String dstDef = PackCatalog.defaultValue(path, targetVersion, key);
-                        preview.notes.put(key, L10n.tr("gtnhclienttweaks.migration.customCfg.defaultChanged",
-                            PersonalSettings.displayValue(srcDef), PersonalSettings.displayValue(dstDef)));
-                    }
-                } else {
-                    preview.skipped++;
-                }
+            if (planned == null) {
+                coverage.fileError(item.category, path, Status.PARSE);
+                return L10n.tr("gtnhclienttweaks.migration.personal.previewError", path);
+            }
+            MigrationItem.FilePreview preview = PersonalSettings.classifyChanges(modified, current, planned,
+                PackCatalog::sameValue);
+            if (PackCatalog.hasVersion(targetVersion)) for (String key : preview.changes.keySet()) {
+                if (!PackCatalog.defaultChanged(path, src.modpackVersion(), targetVersion, key)) continue;
+                String srcDef = PackCatalog.defaultValue(path, src.modpackVersion(), key);
+                String dstDef = PackCatalog.defaultValue(path, targetVersion, key);
+                preview.notes.put(key, L10n.tr("gtnhclienttweaks.migration.customCfg.defaultChanged",
+                    PersonalSettings.displayValue(srcDef), PersonalSettings.displayValue(dstDef)));
             }
             item.filePreviews.put(path, preview);
             return preview.skipped == 0
                 ? L10n.tr("gtnhclienttweaks.migration.personal.preview", preview.changes.size(), preview.same)
                 : L10n.tr("gtnhclienttweaks.migration.personal.previewSkip", preview.changes.size(), preview.same, preview.skipped);
         } catch (IOException e) {
+            coverage.fileError(item.category, path, Status.READ);
             return L10n.tr("gtnhclienttweaks.migration.personal.previewError", path);
         }
     }
@@ -222,6 +226,10 @@ public final class CustomConfigs {
     }
 
     public static byte[] merge(MigrationItem item, byte[] source, byte[] target, List<String> warnings, String version) {
+        if (ForgeConfig.parse(source, null, null, null) == null) {
+            warnings.add(L10n.tr("gtnhclienttweaks.migration.personal.warnInvalidFile", shortLabel(item.sourceRelDir)));
+            return target;
+        }
         return apply(item.sourceRelDir, target, selected(item, source, version), warnings);
     }
 
@@ -235,7 +243,7 @@ public final class CustomConfigs {
         Map<String, String> existing = new LinkedHashMap<>();
         ForgeConfig.Result res = ForgeConfig.parse(target, null, existing, values);
         if (res == null) {
-            warnings.add(L10n.tr("gtnhclienttweaks.migration.personal.warnSkippedKeys", label, values.size()));
+            warnings.add(L10n.tr("gtnhclienttweaks.migration.personal.warnInvalidFile", label));
             return target;
         }
         values.keySet().removeAll(existing.keySet());

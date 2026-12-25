@@ -21,15 +21,26 @@ final class PageCards {
         return card;
     }
 
-    static DetailRenderer.DetailCard warning(MigrationItem detail) {
+    static DetailRenderer.DetailCard warning(MigrationItem detail, boolean exporting) {
         DetailRenderer.DetailCard warnCard = new DetailRenderer.DetailCard(name(detail), UiChrome.ACCENT_GOLD);
         warnCard.accentBorder = UiChrome.WARNING_EDGE;
-        warnCard.addPath(L10n.tr("gtnhclienttweaks.migration.warning.locLabel"),
-            detail.sourceRelDir, 0xa8a8a8);
         warnCard.add(L10n.tr("gtnhclienttweaks.migration.warning.riskLabel"),
-            detail.risk(), UiChrome.TEXT_PRIMARY);
-        warnCard.add(L10n.tr("gtnhclienttweaks.migration.warning.tipTitle"),
-            L10n.tr("gtnhclienttweaks.migration.warning.tipDesc"), 0x999999);
+            detail.risk(), UiChrome.ACCENT_GOLD);
+        String action = detail.category.online() ? onlinePolicy(detail.category, exporting)
+            : detail.category == MigrationItem.Category.NEI_GLOBAL
+                ? L10n.tr(exporting ? "gtnhclienttweaks.migration.detail.exportAction"
+                    : "gtnhclienttweaks.migration.policy.neiGlobal") : "";
+        warnCard.add(L10n.tr("gtnhclienttweaks.migration.detail.label.action"), action, UiChrome.TEXT_PRIMARY);
+        warnCard.addPath(L10n.tr("gtnhclienttweaks.migration.detail.label.relPath"),
+            detail.sourceRelDir, UiChrome.TEXT_SUB);
+        if (detail.category == MigrationItem.Category.VP_CLIENT && detail.playerUuid != null)
+            warnCard.add(L10n.tr("gtnhclienttweaks.migration.detail.label.playerUuid"),
+                detail.playerUuid, UiChrome.TEXT_SUB);
+        if (detail.detailSummary != null && !detail.detailSummary.equals(name(detail)))
+            warnCard.add(L10n.tr("gtnhclienttweaks.migration.detail.label.summary"),
+                detail.detailSummary, UiChrome.TEXT_SUB);
+        warnCard.divide().add(L10n.tr("gtnhclienttweaks.migration.warning.tipTitle"),
+            L10n.tr("gtnhclienttweaks.migration.warning.tipDesc"), UiChrome.TEXT_SUB);
         return warnCard;
     }
 

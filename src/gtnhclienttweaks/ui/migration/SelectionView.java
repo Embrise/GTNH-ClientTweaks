@@ -1,17 +1,16 @@
 package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.ui.migration.ItemList.Row;
-import java.util.ArrayList;
-import java.util.HashSet;
 import java.util.List;
-import java.util.Set;
 import net.minecraft.client.gui.FontRenderer;
 import static gtnhclienttweaks.ui.UiChrome.*;
 
 /** Keep the whole selection visible. Only disclosure keys, never old rows, survive a refresh. */
 final class SelectionView implements ItemList.RowView {
-    private static final int INSET = 7, CHECK_WIDTH = 24;
-    private final Set<String> expanded = new HashSet<>();
+    private static final int END_INSET = 7, CHECK_SIZE = 11;
+    static final int TITLE_INSET = ItemList.TREE_NODE_INSET;
+    static final int CHECK_WIDTH = 22, DISCLOSURE_WIDTH = 20;
+    private final ItemList.TreeState tree = new ItemList.TreeState();
     private final Runnable refresh;
     private String resumeKey;
     private int resumeOffset, resumeScroll;
@@ -21,9 +20,13 @@ final class SelectionView implements ItemList.RowView {
     }
 
     void reset() {
-        expanded.clear();
+        tree.clear();
         resumeKey = null;
     }
+
+    boolean hasExpanded() { return tree.hasExpanded(); }
+
+    void collapseAll(ItemList list) { list.collapseAll(); }
 
     void remember(ItemList list) {
         Row row = list.inspectedRow;
@@ -34,7 +37,7 @@ final class SelectionView implements ItemList.RowView {
 
     void bind(ItemList list, List<Row> roots) {
         list.rowView = this;
-        append(list.rows, roots, 0);
+        list.bindTree(roots, tree, true, refresh);
         if (resumeKey != null) {
             list.restoreInspection(resumeKey, resumeScroll);
             list.offset = resumeOffset;
@@ -42,51 +45,47 @@ final class SelectionView implements ItemList.RowView {
         }
     }
 
-    private void append(List<Row> visible, List<Row> siblings, int depth) {
-        // Stable within each branch, including notices added after the migration groups.
-        siblings.sort(java.util.Comparator.comparing(row -> row.inactive));
-        for (Row row : siblings) {
-            row.depth = depth;
-            visible.add(row);
-            if (row.children == null || !expanded.contains(row.inspectKey)) continue;
-            List<Row> children = new ArrayList<>();
-            row.children.accept(children);
-            append(visible, children, depth + 1);
-        }
+    /** Keep both action positions aligned across nesting levels; names never share their click targets. */
+    static int disclosureStart(ItemList list) { return list.right - DISCLOSURE_WIDTH; }
+
+    static int checkboxStart(ItemList list) { return disclosureStart(list) - CHECK_WIDTH; }
+
+    static int bodyRight(ItemList list, Row row) {
+        if (row.mark != null) return checkboxStart(list);
+        return row.disclosable() ? disclosureStart(list) : list.right;
     }
+
+    static int textRight(ItemList list, Row row) { return bodyRight(list, row) - END_INSET; }
 
     @Override
     public void click(ItemList list, int index, int x) {
         Row row = list.rows.get(index);
-        list.inspect(row);
-        if (row.mark != null && x < list.rowLeft(row) + CHECK_WIDTH) {
+        if (row.mark != null && x >= checkboxStart(list) && x < disclosureStart(list)) {
+            // A checkbox changes the selection, never what the player is inspecting.
             row.click.run();
-        } else if (row.children != null) {
-            if (expanded.remove(row.inspectKey)) {
-                for (int i = index + 1; i < list.rows.size(); i++) {
-                    Row child = list.rows.get(i);
-                    if (child.depth <= row.depth) break;
-                    expanded.remove(child.inspectKey);
-                }
-            } else {
-                expanded.add(row.inspectKey);
-                list.reveal(index);
-            }
-            refresh.run();
-        } else if (row.detailCard != null) {
+        } else if (row.disclosable() && x >= disclosureStart(list)) {
+            list.toggleBranch(index);
+        } else if (x < bodyRight(list, row) && row.detailCard != null && !row.detailCard.isEmpty()) {
+            list.inspect(row);
             list.fullDetail = !list.useSidePanel;
         }
     }
 
+    private static int titleY(Row row, int y, int bottom) {
+        return row.inactive || row.description.isEmpty() ? (y + bottom - 8) / 2 : y + 3;
+    }
+
     @Override
     public void draw(ItemList list, FontRenderer fr, Row row, int y, int bottom, boolean hover, int mx) {
-        int left = list.rowLeft(row);
-        int contentX = left + INSET;
-        int x = row.mark == null ? contentX : left + CHECK_WIDTH;
-        int right = list.right - 22;
-        int titleY = row.inactive || row.description.isEmpty() ? (y + bottom - 8) / 2 : y + 3;
-        if (row.mark != null)
-            drawChoiceMark(contentX, titleY, row.mark == ItemList.Mark.ALL, row.mark == ItemList.Mark.SOME, hover && mx < x);
+        int x = list.rowLeft(row) + TITLE_INSET, right = textRight(list, row);
+        int check = checkboxStart(list), disclosure = disclosureStart(list);
+        boolean checkHover = hover && row.mark != null && mx >= check && mx < disclosure;
+        boolean disclosureHover = hover && row.disclosable() && mx >= disclosure;
+        int titleY = titleY(row, y, bottom), middle = (y + bottom) / 2;
+        if (row.mark != null) {
+            drawChoiceMark(check + (CHECK_WIDTH - CHECK_SIZE) / 2, middle - CHECK_SIZE / 2 + 1,
+                row.mark == ItemList.Mark.ALL, row.mark == ItemList.Mark.SOME, checkHover);
+        }
         int space = Math.max(0, right - x);
         String count = row.rightMeta.isEmpty() ? "" : " (" + row.rightMeta + ")";
         if (row.inactive) {
@@ -98,15 +97,16 @@ final class SelectionView implements ItemList.RowView {
         }
         int color = row.mark == ItemList.Mark.ALL ? ACCENT_GREEN
             : row.mark == ItemList.Mark.SOME ? ACCENT_GOLD : row.color;
-        if (hover && mx >= x && color == TEXT_PRIMARY) color = TEXT_HOVER;
+        if (hover && mx >= x && mx < bodyRight(list, row) && color == TEXT_PRIMARY) color = TEXT_HOVER;
         String name = shortenFileName(fr, row.name, space - fr.func_78256_a(count));
         fr.func_78261_a(name, x, titleY, color);
         if (!count.isEmpty()) fr.func_78261_a(count, x + fr.func_78256_a(name), titleY, row.rightMetaColor);
         if (!row.inactive && !row.description.isEmpty()) {
-            drawTrimmed(fr, ellipsis(fr, row.description, right - contentX), contentX, y + 15, right - contentX, row.descColor);
+            drawTrimmed(fr, ellipsis(fr, row.description, right - x), x, y + 15, right - x, row.descColor);
         }
-        if (row.children != null || !list.useSidePanel && row.detailCard != null)
-            ItemList.drawDisclosure(list.right - 12, (y + bottom) / 2,
-                row.children != null && expanded.contains(row.inspectKey), hover ? 0xff000000 | ACCENT_GOLD : 0xffb8b8b8);
+        if (row.disclosable()) {
+            ItemList.drawDisclosure((disclosure + list.right) / 2, middle, list.isExpanded(row),
+                disclosureHover ? 0xff000000 | ACCENT_GOLD : 0xffb8b8b8);
+        }
     }
 }

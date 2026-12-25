@@ -1,6 +1,7 @@
 package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.migration.model.MigrationPlan;
 import gtnhclienttweaks.migration.pack.ModCheck;
 import gtnhclienttweaks.ui.UiChrome;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
@@ -11,20 +12,15 @@ import java.util.Map;
 
 /** Informational rows are never MigrationItems, even when selecting everything. */
 final class ModCheckRows {
-    private ModCheck check;
-    boolean include, accepted;
+    private final ModCheck check;
+    boolean include;
 
-    void reset(ModCheck result) {
+    ModCheckRows(ModCheck result) {
         check = result;
-        include = accepted = false;
     }
 
-    private boolean hasRisk() {
-        return check.requiresWorldConfirmation();
-    }
-
-    boolean needsConfirmation(boolean hasWorld) {
-        return hasWorld && check != null && hasRisk() && !accepted;
+    boolean requiresWorldConfirmation() {
+        return check != null && check.requiresWorldConfirmation();
     }
 
     private static String tr(String key, Object... args) {
@@ -46,8 +42,7 @@ final class ModCheckRows {
                 () -> { include = !include; refresh.run(); });
             share.mark(include, false);
             share.inspectKey = "mods:include";
-            share.detailCard = new DetailRenderer.DetailCard(share.name, share.color)
-                .addText(share.description, UiChrome.TEXT_SUB);
+            share.detailCard = manifestCard(share, include);
             rows.add(share);
             return;
         }
@@ -68,11 +63,11 @@ final class ModCheckRows {
         int changed = check.differences.size() - unchanged - unknown;
         String summaryTitle = changed == 0 && unknown > 0 ? tr("uncertainOnly", unknown)
             : summary(changed, counts.getOrDefault(ModCheck.State.MISSING, 0), check.incomplete);
-        int summaryColor = hasRisk() || unknown > 0
+        int summaryColor = requiresWorldConfirmation() || unknown > 0
             ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY;
         boolean mixed = unknown > 0 && changed > 0;
         boolean clear = changed == 0 && unknown == 0 && !check.needsReview();
-        String hint = tr(hasRisk() || unknown > 0 ? "manual" : "readOnly");
+        String hint = tr(requiresWorldConfirmation() || unknown > 0 ? "manual" : "readOnly");
         Row summary = new Row(summaryTitle, mixed ? tr("uncertainCount", unknown) : hint,
             summaryColor, null);
         if (mixed) summary.descColor = UiChrome.ACCENT_GOLD;
@@ -82,7 +77,7 @@ final class ModCheckRows {
             ? new DetailRenderer.DetailCard(tr("title"), UiChrome.ACCENT_GREEN)
             : new DetailRenderer.DetailCard(summaryTitle, summaryColor);
         if (clear) summaryCard.selection = tr("noDifferences");
-        if (hasRisk()) summaryCard.accentBorder = UiChrome.WARNING_EDGE;
+        if (requiresWorldConfirmation()) summaryCard.accentBorder = UiChrome.WARNING_EDGE;
         for (Map.Entry<ModCheck.State, Integer> entry : counts.entrySet()) {
             ModCheck.State st = entry.getKey();
             int c = st == ModCheck.State.SAME ? UiChrome.ACCENT_GREEN
@@ -90,7 +85,7 @@ final class ModCheckRows {
             summaryCard.add(tr(st.name().toLowerCase(Locale.ROOT)), String.valueOf(entry.getValue()), c);
         }
         summaryCard.divide().addText(clear ? tr("scope") : hint,
-            hasRisk() || unknown > 0 ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_SUB);
+            requiresWorldConfirmation() || unknown > 0 ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_SUB);
         summary.detailCard = summaryCard;
         rows.add(summary);
     }
@@ -142,22 +137,45 @@ final class ModCheckRows {
         rows.add(row);
     }
 
-    void review(List<Row> rows, boolean export, boolean hasWorld, Runnable refresh) {
+    private DetailRenderer.DetailCard manifestCard(Row row, boolean selected) {
+        DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(row.name,
+            DetailContent.selectionColor(selected, false));
+        card.selection = DetailContent.selectionLabel(selected, false);
+        card.addText(row.description, UiChrome.TEXT_SUB);
+        return card;
+    }
+
+    void review(List<Row> rows, boolean export, MigrationPlan plan, Runnable toggleModRisk) {
         if (export) {
-            if (include) rows.add(new Row(tr("include"), tr("privacy"), UiChrome.TEXT_PRIMARY, null));
+            if (plan.shareMods) {
+                Row share = new Row(tr("include"), tr("privacy"), UiChrome.TEXT_PRIMARY, null);
+                share.detailCard = manifestCard(share, plan.shareMods);
+                rows.add(share);
+            }
             return;
         }
         if (check == null) return;
-        if (hasWorld && hasRisk()) {
+        boolean hasWorld = plan.worlds > 0;
+        boolean accepted = plan.modRiskAccepted;
+        if (hasWorld && requiresWorldConfirmation()) {
             String label;
             if (check.unavailable) label = tr("acceptUnavailable");
             else if (check.incomplete && check.missing == 0 && check.unconfirmed == 0) label = tr("acceptIncomplete");
             else if (check.unconfirmed == 0) label = tr("accept", check.missing);
             else if (check.missing == 0) label = tr("acceptUnconfirmed", check.unconfirmed);
             else label = tr("acceptMixed", check.missing, check.unconfirmed);
-            rows.add(new Row(label, tr("loss"),
-                accepted ? UiChrome.ACCENT_GREEN : UiChrome.ACCENT_GOLD,
-                () -> { accepted = !accepted; refresh.run(); }).mark(accepted, false));
+            boolean combined = check.incomplete && (check.missing > 0 || check.unconfirmed > 0);
+            String description = combined ? tr("incomplete") + " | " + tr("loss") : tr("loss");
+            Row risk = new Row(label, description, accepted ? UiChrome.ACCENT_GREEN : UiChrome.ACCENT_GOLD,
+                toggleModRisk).mark(accepted, false);
+            DetailRenderer.DetailCard detail = new DetailRenderer.DetailCard(label,
+                DetailContent.selectionColor(accepted, false));
+            detail.selection = DetailContent.selectionLabel(accepted, false);
+            detail.addText(label, UiChrome.TEXT_PRIMARY);
+            if (combined) detail.addText(tr("incomplete"), UiChrome.ACCENT_GOLD);
+            detail.addText(tr("loss"), UiChrome.TEXT_SUB);
+            risk.detailCard = detail;
+            rows.add(risk);
         } else if (hasWorld && check.needsReview()) {
             rows.add(new Row(tr("review"), tr("manual"), UiChrome.ACCENT_GOLD, null));
         }

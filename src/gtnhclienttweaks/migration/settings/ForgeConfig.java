@@ -1,6 +1,8 @@
 package gtnhclienttweaks.migration.settings;
 
 import gtnhclienttweaks.migration.pack.PackCatalog;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
@@ -68,7 +70,13 @@ final class ForgeConfig {
                         Map<String, String> found, Map<String, String> replacements) {
         if (data == null || data.length == 0) return null;
         Map<String,String> parsed = found == null ? null : new LinkedHashMap<>();
-        String rawText = new String(data, StandardCharsets.UTF_8);
+        String rawText;
+        try {
+            rawText = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(data)).toString();
+        } catch (CharacterCodingException invalid) {
+            return null;
+        }
+        if (rawText.indexOf(0) >= 0) return null;
         boolean bom = rawText.startsWith("\ufeff");
         String body = bom ? rawText.substring(1) : rawText;
         String[] lines = body.split("\n", -1);

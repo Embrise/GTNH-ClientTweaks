@@ -3,7 +3,10 @@ package gtnhclienttweaks.ui.migration;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.ui.UiChrome;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Consumer;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiScreen;
@@ -11,7 +14,30 @@ import net.minecraft.client.gui.GuiScreen;
 /** Scrollable row list, scrollbar, and detail-panel inspection state. */
 final class ItemList {
     enum Mark { NONE, SOME, ALL }
-    /** A custom row view owns its click targets and keeps inspection pinned until a click. */
+    /** Fixed groups expose their children without adding a disclosure action. */
+    enum Disclosure { CLOSED, OPEN, FIXED }
+
+    /** Transient rows are rebuilt from current data; only explicit choices survive a refresh. */
+    static final class TreeState {
+        private final Map<String, Boolean> overrides = new HashMap<>();
+
+        boolean isOpen(Row row) {
+            if (row.children == null) return false;
+            if (row.disclosure == Disclosure.FIXED) return true;
+            return overrides.getOrDefault(row.inspectKey, row.disclosure == Disclosure.OPEN);
+        }
+
+        void toggle(Row row) {
+            if (row.disclosable()) overrides.put(row.inspectKey, !isOpen(row));
+        }
+
+        // Selection's branches default closed; this includes nested opens hidden by a closed ancestor.
+        boolean hasExpanded() { return overrides.containsValue(Boolean.TRUE); }
+
+        void clear() { overrides.clear(); }
+    }
+
+    /** A custom row view owns its surfaces and click targets, and keeps inspection pinned until a click. */
     interface RowView {
         void click(ItemList list, int index, int x);
         void draw(ItemList list, FontRenderer fr, Row row, int y, int bottom, boolean hover, int mx);
@@ -20,7 +46,12 @@ final class ItemList {
 
     static final class Row {
         Consumer<List<Row>> children;
+        Disclosure disclosure = Disclosure.CLOSED;
         Mark mark;
+
+        boolean disclosable() {
+            return children != null && disclosure != Disclosure.FIXED;
+        }
 
         Row mark(boolean selected, boolean partial) {
             mark = partial ? Mark.SOME : selected ? Mark.ALL : Mark.NONE;
@@ -45,7 +76,6 @@ final class ItemList {
         private int top;
         int frameBorder = UiChrome.LIST_EDGE;
         DetailRenderer.DetailCard detailCard;
-        Boolean expanded;
         String inspectKey = "";
 
         Row(String name, String description, int color, Runnable click) {
@@ -65,7 +95,11 @@ final class ItemList {
     boolean overDetail, draggingDetail, dragging, useSidePanel;
     int left, right, listY, rowH, capacity, offset;
     int detailLeft, detailRight, detailTop, detailBottom;
-    private int viewport, contentHeight, lastOffset, revealIndex = -1;
+    private int viewport, contentHeight, lastOffset;
+    private String revealKey;
+    private boolean revealChild;
+    private TreeState tree;
+    private Runnable treeRefresh;
 
     void clearForInit() {
         draggingDetail = false;
@@ -73,10 +107,77 @@ final class ItemList {
         hovered = null;
         overDetail = false;
         rowView = null;
+        tree = null;
+        treeRefresh = null;
         savedDetailScroll = inspectedRow != null && inspectedRow.detailCard != null ? inspectedRow.detailCard.scrollY : 0;
         inspectedRow = null;
         lastOffset = capacity = contentHeight = 0;
         rows.clear();
+    }
+
+    /** Flatten only visible branches, assigning their actual relationship and ordering in one pass. */
+    void bindTree(List<Row> roots, TreeState state, boolean sortInactive, Runnable refresh) {
+        List<Row> rootRows = new ArrayList<>(roots);
+        rows.clear();
+        tree = state;
+        treeRefresh = refresh;
+        appendTree(rootRows, null, sortInactive);
+    }
+
+    private void appendTree(List<Row> siblings, Row parent, boolean sortInactive) {
+        if (sortInactive) siblings.sort(Comparator.comparing(row -> row.inactive));
+        for (int i = 0; i < siblings.size(); i++) {
+            Row row = siblings.get(i);
+            row.parent = parent;
+            row.depth = parent == null ? 0 : parent.depth + 1;
+            row.hasNextSibling = i + 1 < siblings.size();
+            rows.add(row);
+            if (!isExpanded(row)) continue;
+            List<Row> children = new ArrayList<>();
+            row.children.accept(children);
+            appendTree(children, row, sortInactive);
+        }
+    }
+
+    boolean isExpanded(Row row) { return tree != null && tree.isOpen(row); }
+
+    private Row findRow(String key) {
+        if (key == null || key.isEmpty()) return null;
+        for (Row row : rows) if (key.equals(row.inspectKey)) return row;
+        return null;
+    }
+
+    void toggleBranch(int index) {
+        Row row = rows.get(index);
+        if (tree == null || !row.disclosable()) return;
+        boolean closing = isExpanded(row);
+        tree.toggle(row);
+        if (closing) {
+            // A pinned selection detail must not refer to a now-hidden descendant.
+            if (rowView != null) {
+                Row focus = findRow(inspectedKey);
+                for (Row parent = focus == null ? null : focus.parent; parent != null; parent = parent.parent) {
+                    if (parent == row) {
+                        inspect(row);
+                        break;
+                    }
+                }
+            }
+        } else reveal(row, true);
+        treeRefresh.run();
+    }
+
+    void collapseAll() {
+        if (tree == null || !tree.hasExpanded()) return;
+        Row focus = findRow(inspectedKey);
+        if (focus != null) {
+            while (focus.parent != null) focus = focus.parent;
+            if (!focus.inspectKey.equals(inspectedKey)) inspect(focus);
+            reveal(focus, false);
+        }
+        tree.clear();
+        offset = 0;
+        treeRefresh.run();
     }
 
     void inspect(Row row) {
@@ -93,6 +194,7 @@ final class ItemList {
         inspectedRow = null;
         inspectedKey = "";
         fullDetail = false;
+        revealKey = null;
     }
 
     void setBounds(int left, int right, int listY, int rowH, boolean useSidePanel,
@@ -133,36 +235,32 @@ final class ItemList {
         }
         viewport = Math.max(rowH, listEnd - listY);
         contentHeight = 0;
-        Row previous = null;
         for (Row row : rows) {
-            // Walk back up the open branches once, so off-screen siblings still guide the lines.
-            while (previous != null && previous.depth > row.depth) previous = previous.parent;
-            if (previous != null && previous.depth == row.depth) {
-                previous.hasNextSibling = true;
-                row.parent = previous.parent;
-            } else row.parent = previous;
-            row.hasNextSibling = false;
-            previous = row;
             row.top = contentHeight;
             contentHeight += height(row);
         }
         lastOffset = firstVisible(rows.size());
-        // Expansion inserts children during this rebuild. Use their actual heights.
-        if (revealIndex >= 0) {
-            offset = Math.max(offset, firstVisible(Math.min(rows.size(), revealIndex + 2)));
-            revealIndex = -1;
+        // The visible index may have moved during a rebuild; find the actual branch by stable key.
+        Row reveal = findRow(revealKey);
+        if (reveal != null) {
+            int index = rows.indexOf(reveal), end = index + 1;
+            if (revealChild && end < rows.size() && rows.get(end).parent == reveal) end++;
+            offset = Math.max(Math.min(offset, index), firstVisible(end));
         }
+        revealKey = null;
         scroll(offset);
     }
 
     int listRight() { return right; }
+
+    static final int TREE_NODE_INSET = 7;
 
     int rowLeft(Row row) { return left + 16 * row.depth; }
 
     private void drawBranches(Row row, int y, int bottom) {
         int start = Math.max(listY, y - 2), middle = (y + bottom) / 2;
         for (Row branch = row; branch.parent != null; branch = branch.parent) {
-            int x = rowLeft(branch.parent) + 7;
+            int x = rowLeft(branch.parent) + TREE_NODE_INSET;
             if (branch == row)
                 GuiScreen.func_73734_a(x, middle, rowLeft(row), middle + 1, UiChrome.TREE_LINE);
             if (branch.hasNextSibling || branch == row)
@@ -172,10 +270,14 @@ final class ItemList {
 
     // Render disclosure triangles independently of the active resource pack's glyph coverage.
     static void drawDisclosure(int x, int y, boolean open, int color) {
-        for (int i = 0; i < 4; i++) {
-            int span = 3 - i;
-            if (open) GuiScreen.func_73734_a(x - span, y - 2 + i, x + span + 1, y - 1 + i, color);
-            else GuiScreen.func_73734_a(x - 2 + i, y - span, x - 1 + i, y + span + 1, color);
+        drawDisclosure(x, y, 4, open, color);
+    }
+
+    static void drawDisclosure(int x, int y, int depth, boolean open, int color) {
+        for (int i = 0; i < depth; i++) {
+            int span = depth - 1 - i, step = i - depth / 2;
+            if (open) GuiScreen.func_73734_a(x - span, y + step, x + span + 1, y + step + 1, color);
+            else GuiScreen.func_73734_a(x + step, y - span, x + step + 1, y + span + 1, color);
         }
     }
 
@@ -194,7 +296,10 @@ final class ItemList {
         return start;
     }
 
-    void reveal(int index) { revealIndex = index; }
+    private void reveal(Row row, boolean child) {
+        revealKey = row.inspectKey;
+        revealChild = child;
+    }
 
     void scroll(int position) {
         offset = Math.max(0, Math.min(lastOffset, position));
@@ -307,7 +412,8 @@ final class ItemList {
             return true;
         }
         if (r.detailCard != null && !r.detailCard.isEmpty()) inspect(r);
-        if (r.click != null) r.click.run();
+        if (r.disclosable() && tree != null) toggleBranch(index);
+        else if (r.click != null) r.click.run();
         return true;
     }
 
@@ -335,7 +441,7 @@ final class ItemList {
             int startX = rowLeft(row);
             int cardBottom = rowY(idx + 1) - (row.framed ? 5 : 2);
             boolean overRow = (row == hoveredRow);
-            boolean hover = overRow && row.click != null;
+            boolean hover = overRow && (row.click != null || tree != null && row.disclosable());
             drawBranches(row, y, cardBottom);
             if (useSidePanel && row == inspectedRow) {
                 int edge = row.frameBorder == UiChrome.WARNING_EDGE ? UiChrome.WARNING_EDGE : UiChrome.FOCUS_EDGE;
@@ -351,7 +457,6 @@ final class ItemList {
                 rowView.draw(this, fr, row, y, cardBottom, overRow, mx);
                 continue;
             }
-
             int padX = row.framed || reviewPage ? 10 : 8;
             boolean multiLine = !row.detail.isEmpty() || !row.extra.isEmpty();
             int pitch = row.framed ? 12 : 11;
@@ -365,7 +470,7 @@ final class ItemList {
                 UiChrome.drawChoiceMark(startX + padX, ty, row.mark == Mark.ALL, row.mark == Mark.SOME, hover);
                 startX += 16;
             }
-            int tw = end - startX - padX - (row.expanded == null ? 10 : 24);
+            int tw = end - startX - padX - (row.disclosable() ? 24 : 10);
             int titleWidth = tw;
             if (!row.rightMeta.isEmpty()) {
                 int metaW = fr.func_78256_a(row.rightMeta);
@@ -395,8 +500,8 @@ final class ItemList {
                 }
             }
 
-            if (row.expanded != null)
-                drawDisclosure(end - 12, (y + cardBottom) / 2, row.expanded, hover ? 0xffffffff : 0xffb8b8b8);
+            if (row.disclosable())
+                drawDisclosure(end - 12, (y + cardBottom) / 2, isExpanded(row), hover ? 0xffffffff : 0xffb8b8b8);
         }
 
         if (useSidePanel) drawPanel(fr, mx, my);

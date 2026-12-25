@@ -6,6 +6,7 @@ import gtnhclienttweaks.migration.ClientTweaksPaths;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.model.MigrationItem.Category.SummaryGroup;
 import gtnhclienttweaks.migration.source.DataSource.ZipDataSource;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -16,6 +17,7 @@ import java.text.ParseException;
 import java.text.SimpleDateFormat;
 import java.util.ArrayList;
 import java.util.Comparator;
+import java.util.EnumMap;
 import java.util.Enumeration;
 import java.util.HashSet;
 import java.util.IdentityHashMap;
@@ -127,7 +129,7 @@ public final class ArchiveDiscovery {
             String at = MiniJson.asString(obj.get("exportedAt"), "").trim();
             String note = SourceInfo.normalizeNote(MiniJson.asString(obj.get("note"), ""));
             String modVer = MiniJson.asString(obj.get("modVersion"), "").trim();
-            int personalCount = 0, multiplayerCount = 0, worldCount = 0, extraCount = 0, customCfgCount = 0;
+            Map<SummaryGroup, Integer> counts = new EnumMap<>(SummaryGroup.class);
             Set<String> worldSet = new LinkedHashSet<>();
             for (Object entry : items) {
                 Map<String, Object> row = MiniJson.asObject(entry);
@@ -135,20 +137,12 @@ public final class ArchiveDiscovery {
                 String catName = MiniJson.asString(row.get("category"), "").trim();
                 if (catName.isEmpty()) continue;
                 try {
-                    MigrationItem.Category cat = MigrationItem.Category.valueOf(catName);
-                    if (cat == MigrationItem.Category.WORLD) {
-                        worldCount++;
+                    SummaryGroup group = MigrationItem.Category.valueOf(catName).summaryGroup();
+                    counts.merge(group, 1, Integer::sum);
+                    if (group == SummaryGroup.WORLD) {
                         String worldTitle = MiniJson.asString(row.get("summary"), "").trim();
                         if (worldTitle.isEmpty()) worldTitle = MiniJson.asString(row.get("key"), "").trim();
                         if (!worldTitle.isEmpty()) worldSet.add(worldTitle);
-                    } else if (cat.preference()) {
-                        personalCount++;
-                    } else if (cat.online()) {
-                        multiplayerCount++;
-                    } else if (cat == MigrationItem.Category.CUSTOM_CFG) {
-                        customCfgCount++;
-                    } else {
-                        extraCount++;
                     }
                 } catch (IllegalArgumentException ignored) {
                 }
@@ -169,8 +163,9 @@ public final class ArchiveDiscovery {
             }
             return new DiscoveredSource(zipPath, true, zipPath.getFileName().toString(), zipPath.getParent().toString(),
                 src, packVer, at, note, modVer, sizeSafe(zipPath), lastModifiedSafe(zipPath),
-                personalCount, multiplayerCount, worldCount, extraCount, customCfgCount, fileCount,
-                new ArrayList<>(worldSet));
+                counts.getOrDefault(SummaryGroup.PERSONAL, 0), counts.getOrDefault(SummaryGroup.MULTIPLAYER, 0),
+                counts.getOrDefault(SummaryGroup.WORLD, 0), counts.getOrDefault(SummaryGroup.EXTRAS, 0),
+                counts.getOrDefault(SummaryGroup.CUSTOM_CFG, 0), fileCount, new ArrayList<>(worldSet));
         } catch (IOException | RuntimeException ignored) {
             return null;
         }

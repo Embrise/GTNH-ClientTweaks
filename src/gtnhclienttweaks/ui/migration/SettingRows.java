@@ -1,95 +1,90 @@
 package gtnhclienttweaks.ui.migration;
 
-import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.ui.UiChrome;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
+import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Set;
-import java.util.function.IntConsumer;
+import java.util.Map;
 import static gtnhclienttweaks.ui.migration.DetailContent.*;
 
-/** Read-only confirmation list. Selection lives exclusively in the detail panel. */
+/** Read-only confirmation tree. Its branches describe data, not expansion actions or list positions. */
 final class SettingRows {
-    private final List<Row> rows;
-    private final Set<String> toggled;
-    private final Runnable refresh;
-    private final IntConsumer reveal;
+    private final List<Row> roots;
     private final boolean exporting;
 
-    SettingRows(List<Row> rows, Set<String> toggled, Runnable refresh, IntConsumer reveal, boolean exporting) {
-        this.rows = rows;
-        this.toggled = toggled;
-        this.refresh = refresh;
-        this.reveal = reveal;
+    SettingRows(List<Row> roots, boolean exporting) {
+        this.roots = roots;
         this.exporting = exporting;
-    }
-
-    static boolean available(MigrationItem item) {
-        return item.risk() == null && (item.category.personal() || item.category == Category.CUSTOM_CFG)
-            && item.settingCount() > 0;
-    }
-
-    static String summary(MigrationItem item) {
-        return L10n.tr(item.category == Category.CUSTOM_CFG ? "gtnhclienttweaks.migration.rules.chosen"
-            : "gtnhclienttweaks.migration.diff.chosen", item.selectedSettingCount(), item.settingCount());
-    }
-
-    private Runnable disclosure(String id, boolean open) {
-        int index = rows.size();
-        return () -> {
-            if (!toggled.remove(id)) toggled.add(id);
-            if (!open) reveal.accept(index);
-            refresh.run();
-        };
     }
 
     void add(MigrationItem item) {
         String title = name(item);
-        String summary = summary(item);
+        String summary = settingSummary(item);
         String id = "settings:" + item.category + ":" + item.sourceRelDir;
         // Imports show the actual changes immediately. Exports can contain hundreds of bindings.
         boolean initiallyOpen = !exporting || item.category == Category.CUSTOM_CFG;
-        boolean open = initiallyOpen != toggled.contains(id);
-        Row parent = new Row(title, summary, UiChrome.TEXT_PRIMARY, disclosure(id, open));
-        parent.expanded = open;
-        rows.add(parent);
-        if (!open) return;
-        long changedFiles = item.filePreviews.keySet().stream().filter(path -> item.selectedCount(path) > 0).count();
-        item.filePreviews.forEach((path, preview) -> {
-            int selected = item.selectedCount(path);
-            int total = preview.changes.size();
-            if (selected == 0) return;
-            String fileId = id + ":" + path;
-            boolean group = item.files.size() > 1;
-            if (group) {
-                // A single changed file should expose its changes on the first click.
-                boolean show = (initiallyOpen || changedFiles == 1) != toggled.contains(fileId);
-                String counts = L10n.tr("gtnhclienttweaks.migration.diff.chosen", selected, total);
-                String fileName = path.substring(path.lastIndexOf('/') + 1);
-                Row file = new Row(fileName, counts, UiChrome.TEXT_PRIMARY, disclosure(fileId, show));
-                file.expanded = show;
-                file.depth = 1;
-                file.detailCard = new DetailRenderer.DetailCard(path, file.color);
-                rows.add(file);
-                if (!show) return;
+        Row parent = new Row(title, summary, UiChrome.TEXT_PRIMARY, null);
+        parent.inspectKey = id;
+        parent.disclosure = initiallyOpen ? ItemList.Disclosure.OPEN : ItemList.Disclosure.CLOSED;
+        DetailRenderer.Comparison mode = comparison(item, exporting);
+        DetailRenderer.DetailCard overview = comparisonCard(title, summary, mode,
+            item.selectedSettingCount(), item.settingCount());
+        parent.detailCard = overview;
+        // The confirmation is a frozen selection. Reuse each selected file's display records in all three views.
+        Map<String,List<SettingPresentation>> presentations = new LinkedHashMap<>();
+        for (String path : item.filePreviews.keySet()) {
+            int selected = item.selectedCount(path), total = item.filePreviews.get(path).changes.size();
+            if (selected == 0) continue;
+            List<SettingPresentation> settings = settingPresentations(item, path, true);
+            presentations.put(path, settings);
+            overview.addFile(path, selected + "/" + total, UiChrome.ACCENT_BLUE,
+                selectionColor(selected > 0, selected < total));
+            for (SettingPresentation setting : settings) setting.addTo(overview);
+        }
+        parent.children = children -> presentations.forEach((path, settings) -> {
+            int selected = settings.size(), total = item.filePreviews.get(path).changes.size();
+            if (item.files.size() <= 1) {
+                changeRows(children, path, id, mode, settings);
+                return;
             }
-            preview.changes.forEach((key, values) -> {
-                if (!item.includesSetting(path, key)) return;
-                String label = PreferenceNames.resolve(key);
-                if (label.isEmpty()) label = key;
-                DetailRenderer.Comparison mode = comparison(item, exporting);
-                Row change = new Row(label, mode.summary(values), UiChrome.TEXT_PRIMARY, null);
-                change.depth = group ? 2 : 1;
-                DetailRenderer.DetailCard card = new DetailRenderer.DetailCard("", change.color);
-                card.comparison = mode;
-                card.addChange(label, label.equals(key) ? "" : key, values);
-                card.addText(preview.notes.get(key), UiChrome.ACCENT_GOLD);
-                card.addPath("", path, 0x9caebc);
-                change.detailCard = card;
-                rows.add(change);
-            });
+            String fileId = id + ":" + path;
+            String counts = settingSummary(item, selected, total);
+            Row file = new Row(path.substring(path.lastIndexOf('/') + 1), counts, UiChrome.TEXT_PRIMARY, null);
+            file.inspectKey = fileId;
+            // A single changed file should expose its changes on the first click.
+            file.disclosure = initiallyOpen || presentations.size() == 1 ? ItemList.Disclosure.OPEN : ItemList.Disclosure.CLOSED;
+            file.detailCard = comparisonCard(path, counts, mode, selected, total);
+            file.detailCard.addPath("", path, UiChrome.TEXT_SUB);
+            for (SettingPresentation setting : settings) setting.addTo(file.detailCard);
+            file.children = entries -> changeRows(entries, path, fileId, mode, settings);
+            children.add(file);
         });
+        roots.add(parent);
+    }
+
+    private static void changeRows(List<Row> rows, String path, String id,
+            DetailRenderer.Comparison mode, List<SettingPresentation> settings) {
+        for (SettingPresentation setting : settings) {
+            Row change = new Row(setting.label, mode.summary(setting.displayed), UiChrome.TEXT_PRIMARY, null);
+            change.inspectKey = id + ":" + setting.key;
+            DetailRenderer.DetailCard card = new DetailRenderer.DetailCard("", change.color);
+            card.comparison = mode;
+            setting.addTo(card);
+            card.addPath("", path, 0x9caebc);
+            change.detailCard = card;
+            rows.add(change);
+        }
+    }
+
+    private static DetailRenderer.DetailCard comparisonCard(String title, String summary,
+            DetailRenderer.Comparison mode, int selected, int total) {
+        DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(title,
+            selectionColor(selected > 0, selected > 0 && selected < total));
+        card.selection = selected + " / " + total;
+        card.comparison = mode;
+        card.addText(summary, UiChrome.TEXT_SUB);
+        return card;
     }
 }

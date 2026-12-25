@@ -106,10 +106,13 @@ final class SourceScanner {
         CustomConfigs.scan(src, items, coverage, snapshot);
         MigrationProgress.checkCancelled();
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanExtras"));
-        ExtraFiles.scan(src, items);
+        ExtraFiles.scan(src, items, coverage);
         ExtraFiles.scanPackOrder(src, items, targetGameDir, snapshot);
         boolean hasCustomCfg = items.stream().anyMatch(item -> item.category == Category.CUSTOM_CFG);
         boolean exporting = src.isSameRoot(targetGameDir);
+        if (!exporting && items.stream().anyMatch(item -> item.category == Category.PACK_ORDER)
+                && !PersonalSettings.previewPackOrder(targetGameDir, snapshot, coverage))
+            items.removeIf(item -> item.category == Category.PACK_ORDER);
         if (hasCustomCfg && targetVersion == null)
             targetVersion = exporting ? src.modpackVersion() : SourceInfo.detectModpackVersion(targetGameDir, null);
         MigrationProgress.checkCancelled();
@@ -117,10 +120,15 @@ final class SourceScanner {
         for (MigrationItem item : items) {
             MigrationProgress.checkCancelled();
             if (item.category == Category.TC_NODES) item.files.add(item.sourceRelDir + "/nodes.json");
-            if (item.category.personal()) item.importSummary = PersonalSettings.preview(src, item, targetGameDir, snapshot, exporting);
+            if (item.category.personal()) item.importSummary = PersonalSettings.preview(src, item, targetGameDir, snapshot, exporting, coverage);
             if (item.category == Category.CUSTOM_CFG) {
-                item.importSummary = CustomConfigs.preview(src, item, targetGameDir, targetVersion, exporting, snapshot);
+                item.importSummary = CustomConfigs.preview(src, item, targetGameDir, targetVersion, exporting, snapshot, coverage);
             }
+        }
+        // Finalize observation conflicts before measuring files or assessing execution risks.
+        coverage.summarize(items, exporting);
+        for (MigrationItem item : items) {
+            MigrationProgress.checkCancelled();
             for (String path : item.files) {
                 MigrationProgress.checkCancelled();
                 long size = src.size(path);
@@ -134,7 +142,6 @@ final class SourceScanner {
         MigrationProgress.checkCancelled();
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanConflicts"));
         ConflictPolicy.prepare(src, items, targetGameDir, currentPlayerUuid);
-        coverage.summarize(items, exporting);
         MigrationProgress.checkCancelled();
         items.sort(SourceScanner::compare);
         return items;

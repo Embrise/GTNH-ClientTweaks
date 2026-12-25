@@ -24,15 +24,15 @@ final class ReviewRows {
         this.wrapW = Math.max(100, width - 36);
     }
 
-    void render(List<MigrationItem> items, MigrationPlan plan, boolean exporting, SettingRows comparisons) {
-        List<MigrationItem> selection = plan.selection();
+    void render(List<MigrationItem> items, List<MigrationItem> selection, MigrationPlan plan,
+                boolean exporting, SettingRows comparisons) {
         if (!exporting && (plan.changes > 0 || plan.skipped > 0)) {
             info(L10n.tr("gtnhclienttweaks.migration.plan.title"),
                 L10n.tr("gtnhclienttweaks.migration.plan.summary", plan.changes, plan.skipped, plan.worlds));
         }
         for (MigrationItem item : selection) if (item.category.preference()) {
             if (item.risk() != null) confirmed(item);
-            else if (SettingRows.available(item)) {
+            else if (hasSettingChanges(item)) {
                 comparisons.add(item);
             } else pathRows(name(item), exporting ? item.detailSummary : policy(item, selection));
         }
@@ -41,9 +41,8 @@ final class ReviewRows {
             if (records.isEmpty()) continue;
             List<MigrationItem> chosen = records(selection, cat);
             int number = chosen.size();
-            info(L10n.tr("gtnhclienttweaks.migration.review.groupCount", cat.tag(), number, records.size()),
+            selectedGroup(cat, chosen, records.size(),
                 number == 0 ? L10n.tr("gtnhclienttweaks.migration.review.skipped") : onlinePolicy(cat, exporting));
-            for (MigrationItem item : chosen) if (item.risk() != null) confirmed(item);
         }
         for (MigrationItem it : records(selection, Category.WORLD)) {
             String summary = size(it.bytes);
@@ -64,9 +63,9 @@ final class ReviewRows {
         }
         for (MigrationItem item : selectedCustomCfg) {
             if (item.risk() != null) confirmed(item);
-            else if (SettingRows.available(item)) {
+            else if (hasSettingChanges(item)) {
                 comparisons.add(item);
-            } else pathRows(name(item), SettingRows.summary(item));
+            } else pathRows(name(item), settingSummary(item));
         }
         for (MigrationItem item : selection) if (item.category == Category.PACK_ORDER) {
             if (item.risk() != null) confirmed(item);
@@ -76,13 +75,49 @@ final class ReviewRows {
             List<MigrationItem> group = records(items, cat);
             List<MigrationItem> chosen = records(selection, cat);
             int selected = chosen.size();
-            if (selected > 0) info(
-                L10n.tr("gtnhclienttweaks.migration.review.groupCount", cat.tag(), selected, group.size()),
+            if (selected > 0) selectedGroup(cat, chosen, group.size(),
                 L10n.tr(exporting
                     ? "gtnhclienttweaks.migration.review.extraExport"
                     : "gtnhclienttweaks.migration.review.extraImport"));
-            for (MigrationItem item : chosen) if (item.risk() != null) confirmed(item);
         }
+    }
+
+    private void selectedGroup(Category category, List<MigrationItem> chosen, int total, String description) {
+        Row group = new Row(L10n.tr("gtnhclienttweaks.migration.review.groupCount", category.tag(), chosen.size(), total),
+            description, UiChrome.TEXT_PRIMARY, null);
+        int selected = chosen.size();
+        DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(category.tag(),
+            selectionColor(selected > 0, selected > 0 && selected < total));
+        card.selection = selected + " / " + total;
+        card.addText(description, UiChrome.TEXT_SUB);
+        group.detailCard = card;
+        group.inspectKey = "review:category:" + category.name();
+        List<Row> children = new ArrayList<>();
+        for (MigrationItem item : chosen) {
+            String location = item.category == Category.SERVERS_DAT ? item.sourceKey : item.sourceRelDir;
+            String locationLabel = L10n.tr(item.category == Category.SERVERS_DAT
+                ? "gtnhclienttweaks.migration.detail.label.serverAddr"
+                : "gtnhclienttweaks.migration.detail.label.relPath");
+            card.addPath(name(item), location, UiChrome.TEXT_PRIMARY);
+            DetailRenderer.DetailCard detail = new DetailRenderer.DetailCard(name(item), UiChrome.TEXT_PRIMARY)
+                .addPath(locationLabel, location, UiChrome.TEXT_SUB);
+            if (item.risk() != null) {
+                // Keep the original, separate risk notice in the same group, but expose its full location too.
+                int first = children.size();
+                pathRows(children, L10n.tr("gtnhclienttweaks.migration.review.riskItem", name(item)), item.risk());
+                if (first < children.size()) children.get(first).detailCard = detail.addText(item.risk(), UiChrome.ACCENT_GOLD);
+            } else {
+                Row row = new Row(name(item), location, UiChrome.TEXT_PRIMARY, null);
+                row.detailCard = detail;
+                children.add(row);
+            }
+        }
+        if (!children.isEmpty()) {
+            // The confirmation groups were always open, with no collapse control.
+            group.disclosure = ItemList.Disclosure.FIXED;
+            group.children = entries -> entries.addAll(children);
+        }
+        rows.add(group);
     }
 
     private void confirmed(MigrationItem item) {
@@ -93,18 +128,20 @@ final class ReviewRows {
         rows.add(new Row(name, description, UiChrome.TEXT_PRIMARY, null));
     }
 
+    private void pathRows(String name, String text) { pathRows(rows, name, text); }
+
     @SuppressWarnings("unchecked")
-    private void pathRows(String name, String text) {
+    private void pathRows(List<Row> destination, String name, String text) {
         List<String> lines = new ArrayList<>();
         for (Object line : font.func_78271_c(text, wrapW)) {
             lines.add(String.valueOf(line));
         }
         if (lines.isEmpty()) return;
-        rows.add(new Row(name, lines.get(0), UiChrome.TEXT_PRIMARY, null));
+        destination.add(new Row(name, lines.get(0), UiChrome.TEXT_PRIMARY, null));
         for (int i = 1; i < lines.size(); i += 2) {
             String first = lines.get(i);
             String second = (i + 1 < lines.size()) ? lines.get(i + 1) : "";
-            rows.add(new Row(first, second, UiChrome.TEXT_SUB, null));
+            destination.add(new Row(first, second, UiChrome.TEXT_SUB, null));
         }
     }
 

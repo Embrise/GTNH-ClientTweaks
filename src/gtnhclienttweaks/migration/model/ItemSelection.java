@@ -8,7 +8,7 @@ import java.util.Set;
 /** A choice belongs to one item. Bulk actions always clear explicit risk consent. */
 final class ItemSelection {
     private boolean selected;
-    private String acceptedRisk;
+    private MigrationItem.Risk acceptedRisk;
     // Null means the entire category. Identical keys in different files are independent.
     private Map<String, Set<String>> keys;
 
@@ -20,13 +20,13 @@ final class ItemSelection {
         selected = enabled;
     }
 
-    void accept(String warning) {
+    void accept(MigrationItem.Risk risk) {
         choose(true);
-        acceptedRisk = warning;
+        acceptedRisk = risk;
     }
 
-    boolean approved(String warning) {
-        return warning == null || warning.equals(acceptedRisk);
+    boolean approved(MigrationItem.Risk risk) {
+        return risk == null || risk == acceptedRisk;
     }
 
     boolean includes(String path, String key) {
