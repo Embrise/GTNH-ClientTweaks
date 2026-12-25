@@ -55,6 +55,7 @@ public class VerifyMigration {
         VerifyGroupSummary.run();
         VerifyGroupDisplayUnits.run();
         VerifyLegacyDefaults.run();
+        gtnhclienttweaks.ui.migration.VerifyBusyProgress.run();
         VerifyTransferGuards.run();
         gtnhclienttweaks.migration.source.VerifyPathObservation.run();
         gtnhclienttweaks.migration.source.VerifyPreviewWalkSafety.run();

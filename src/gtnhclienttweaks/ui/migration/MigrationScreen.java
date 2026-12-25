@@ -742,7 +742,7 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private void drawBusyStatus(int x, int y, int width) {
-        activity.draw(field_146289_q, x, y, width, browser.scanning(), home != null);
+        activity.draw(field_146289_q, x, y, width, browser.scanning());
     }
 
     @Override
