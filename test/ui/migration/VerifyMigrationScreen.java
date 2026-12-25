@@ -23,6 +23,16 @@ import org.lwjgl.input.Mouse;
 import static gtnhclienttweaks.ui.VerifyClientUi.*;
 
 public final class VerifyMigrationScreen {
+    private static long clickClock;
+    private static void finishSingleClick(MigrationScreen screen) {
+        clickClock += SelectionView.DOUBLE_CLICK_NANOS + 1;
+        screen.func_73876_c();
+    }
+    private static void singleClick(MigrationScreen screen, int x, int y) {
+        clickClock += SelectionView.DOUBLE_CLICK_NANOS + 1;
+        screen.func_73864_a(x, y, 0);
+        finishSingleClick(screen);
+    }
     public static void checkScanErrors(MigrationPreview preview, boolean mixed) {
 
         List<ItemList.Row> rows = new java.util.ArrayList<>();
@@ -232,7 +242,7 @@ public final class VerifyMigrationScreen {
         try {
             for (String lang : new String[]{"en_US", "zh_CN"}) {
                 I18n.setLanguage(lang);
-                MigrationScreen screen = new MigrationScreen(null);
+                MigrationScreen screen = new MigrationScreen(null, () -> clickClock);
                 screen.field_146294_l = 1280;
                 screen.field_146295_m = 720;
                 field("instance").set(screen, "test");
@@ -258,26 +268,26 @@ public final class VerifyMigrationScreen {
                 List<ItemList.Row> r = screen.list.rows;
                 String[] expected = {
                     L10n.tr("gtnhclienttweaks.migration.group.personal"),
-                    L10n.tr("gtnhclienttweaks.migration.group.multiplayer"),
-                    L10n.tr("gtnhclienttweaks.migration.group.singleplayer"),
+                    L10n.tr("gtnhclienttweaks.migration.group.modPrefs"),
                     L10n.tr("gtnhclienttweaks.migration.group.customCfg"),
+                    L10n.tr("gtnhclienttweaks.migration.group.singleplayer"),
+                    L10n.tr("gtnhclienttweaks.migration.group.multiplayer"),
                     L10n.tr("gtnhclienttweaks.migration.group.extras"),
-                    L10n.tr("gtnhclienttweaks.mods.unavailable"),
-                    L10n.tr("gtnhclienttweaks.migration.group.modPrefs")
+                    L10n.tr("gtnhclienttweaks.mods.unavailable")
                 };
                 if (r.size() != expected.length) throw new AssertionError("No separate manual group");
-                int last = r.size() - 1;
+                int last = 1;
                 int y = screen.list.rowY(last);
                 if (!r.get(last).inactive || screen.list.rowY(last + 1) - y != 17
                         || y - screen.list.rowY(last - 1) != 28)
-                    throw new AssertionError("Inactive rows should use one line after warnings");
+                    throw new AssertionError("Inactive root keeps its fixed position and compact height");
                 int x = screen.list.left + 8;
                 screen.func_73864_a(x, y, 0);
                 if (screen.list.inspectedRow != r.get(last) || screen.list.handleRowClick(x, y + 15, 0))
                     throw new AssertionError("Hit testing must stop at the bottom of the compact row");
                 screen.func_73864_a(x, y - 3, 0);
                 if (screen.list.inspectedRow != r.get(last - 1))
-                    throw new AssertionError("Last pixel before the gap belongs to the preceding notice");
+                    throw new AssertionError("Last pixel before the gap belongs to the preceding row");
                 int prev = -1;
                 for (String needle : expected) {
                     int found = -1;
@@ -437,7 +447,7 @@ public final class VerifyMigrationScreen {
         keys.bytes = keys.optionsBytes + 20;
         if (DetailContent.selectedBytes(java.util.Arrays.asList(game, keys), false) != game.bytes + 20)
             throw new AssertionError("Only options.txt is shared across categories");
-        MigrationScreen screen = new MigrationScreen(null);
+        MigrationScreen screen = new MigrationScreen(null, () -> clickClock);
         String path = "config/lwjgl3ify.cfg";
         DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(path, 0xffffff);
         DetailContent.addSettings(card, new MigrationSelection(java.util.Collections.singletonList(game)), game, path, false, () -> {});
@@ -580,6 +590,213 @@ public final class VerifyMigrationScreen {
         }
     }
 
+    private static ItemList.Row row(MigrationScreen screen, String key) {
+        return screen.list.rows.stream().filter(r -> key.equals(r.inspectKey)).findFirst()
+            .orElseThrow(() -> new AssertionError("Missing row key " + key));
+    }
+
+    private static void rowInput(MigrationScreen screen, String key, int button, boolean blankArrow) {
+        ItemList list = screen.list;
+        ItemList.Row row = row(screen, key);
+        int index = list.rows.indexOf(row);
+        if (index < list.offset || index >= list.offset + list.capacity) list.scroll(index);
+        if (index < list.offset || index >= list.offset + list.capacity)
+            throw new AssertionError("Input target is not visible: " + key);
+        screen.func_73864_a(blankArrow ? list.right - 1 : list.rowLeft(row) + SelectionView.TITLE_INSET,
+            list.rowY(index) + 5, button);
+    }
+
+    private static void doubleInput(MigrationScreen screen, String key, boolean emptyArrow) {
+        clickClock += SelectionView.DOUBLE_CLICK_NANOS + 1;
+        rowInput(screen, key, 0, emptyArrow);
+        clickClock += 40_000_000L;
+        rowInput(screen, key, 0, emptyArrow);
+        finishSingleClick(screen);
+    }
+
+    private static void fillFile(MigrationItem item, String path, int count, String keyPrefix) {
+        item.files.add(path);
+        MigrationItem.FilePreview preview = new MigrationItem.FilePreview();
+        for (int i = 0; i < count; i++) preview.changes.put(keyPrefix + i, new SettingChange("0", "1"));
+        item.filePreviews.put(path, preview);
+    }
+
+    private static boolean hasFilePath(ItemList.Row row, String path) {
+        return row.detailCard.heading.equals(path.substring(path.lastIndexOf('/') + 1))
+            && row.detailCard.entries.stream().anyMatch(e -> e.isPath && path.equals(e.value));
+    }
+
+    private static void checkWrappedFilePaths(int width) throws Exception {
+        String mapPath = "journeymap/config/5.2/journeymap.minimap.config";
+        String rulePath = "config/AppliedEnergistics2/AppliedEnergistics2.cfg";
+        MigrationItem map = MigrationItem.simple(Category.MAP_PREFS, mapPath, "Map");
+        fillFile(map, mapPath, 3, "map.");
+        MigrationItem rule = MigrationItem.customCfg(rulePath, "AppliedEnergistics2/AppliedEnergistics2.cfg", "AE2");
+        fillFile(rule, rulePath, 2, "rule.");
+        map.choose(true); rule.choose(true);
+        MigrationScreen screen = selectionScreen(width, java.util.Arrays.asList(map, rule));
+        pick(screen, L10n.tr("gtnhclienttweaks.migration.group.modPrefs"), 0, true);
+        inspect(screen, map.category.tag(), 1);
+        verifyRenderedFilePath(screen, mapPath);
+        clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.keep", "0"));
+        if (map.selectedSettingCount() != 2 || rule.selectedSettingCount() != 2)
+            throw new AssertionError("Wrapped paths must not offset file choice hit targets");
+        if (screen.list.fullDetail) press(screen, 0);
+        pick(screen, L10n.tr("gtnhclienttweaks.migration.group.customCfg"), 0, true);
+        inspect(screen, "AppliedEnergistics2.cfg", 1);
+        verifyRenderedFilePath(screen, rulePath);
+        clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.keep", "0"));
+        if (rule.selectedSettingCount() != 1 || map.selectedSettingCount() != 2)
+            throw new AssertionError("Wrapped rule path and warning must preserve the exact choice target");
+    }
+
+    private static void verifyRenderedFilePath(MigrationScreen screen, String path) {
+        ItemList list = screen.list;
+        FontRenderer font = screen.field_146289_q;
+        DetailRenderer.DetailCard card = list.inspectedRow.detailCard;
+        if (!hasFilePath(list.inspectedRow, path))
+            throw new AssertionError("A real file card must keep its short title and full body path");
+        List<String> parts = UiChrome.wrapPath(font, path, list.detailRight - list.detailLeft - 20);
+        if (!String.join("", parts).equals(path)) throw new AssertionError("Path wrapping cannot remove characters");
+        java.util.Set<String> missing = new java.util.HashSet<>(parts);
+        card.scrollY = 0;
+        boolean scrolled = false;
+        for (int attempt = 0; attempt < 30; attempt++) {
+            font.lines.clear();
+            screen.func_73863_a(list.detailLeft + 10, list.detailTop + 40, 0);
+            // Only the scrolling body is evidence; the shortened fixed heading is not.
+            missing.removeIf(part -> {
+                int[] at = font.positions.get(part);
+                return at != null && at[0] >= list.detailLeft && at[1] >= list.detailTop + 26
+                    && at[1] < list.detailBottom;
+            });
+            if (!card.scroll(-1)) break;
+            scrolled = true;
+        }
+        if (!missing.isEmpty() || screen.field_146294_l == 320 && (!scrolled || parts.size() < 2))
+            throw new AssertionError("Complete relative path must render in the scrollable detail: " + missing);
+        card.scrollY = 0;
+    }
+
+    private static void checkUnifiedInputAndCounts(int width) throws Exception {
+        MigrationItem game = MigrationItem.simple(Category.GAME, "options.txt", "Game");
+        fillFile(game, "options.txt", 32, "game.");
+        fillFile(game, "config/lwjgl3ify.cfg", 35, "window.");
+        game.bytes = 200L; game.optionsBytes = 100L;
+        MigrationItem keys = MigrationItem.simple(Category.KEYS, "options.txt", "Keys");
+        fillFile(keys, "options.txt", 3, "key_");
+        keys.bytes = 100L; keys.optionsBytes = 100L;
+        game.choose(true); keys.choose(true);
+        // Mixed preferences deliberately have a normal one-file leaf before a multi-file branch.
+        MigrationItem tweaks = MigrationItem.simple(Category.TWEAKS, "config/GTNH-ClientTweaks.properties", "Tweaks");
+        fillFile(tweaks, tweaks.sourceRelDir, 1, "tweaks.");
+        MigrationItem map = MigrationItem.simple(Category.MAP_PREFS, "journeymap/config/5.2/journeymap.minimap.config", "Map");
+        fillFile(map, map.sourceRelDir, 1, "map.");
+        fillFile(map, "journeymap/config/5.2/journeymap.fullmap.config", 1, "full.");
+        MigrationItem bookmark = MigrationItem.simple(Category.NEI_GLOBAL, "bookmarks", "Bookmarks");
+        bookmark.assessRisk(MigrationItem.Risk.NEI_CONFLICT);
+        List<MigrationItem> items = new java.util.ArrayList<>(java.util.Arrays.asList(game, keys, tweaks, map, bookmark));
+        String[] rulePaths = {"config/AppliedEnergistics2/AppliedEnergistics2.cfg", "config/GregTech/GregTech.cfg",
+            "config/GregTech/Pollution.cfg", "config/Thaumcraft.cfg", "config/WarpTheory.cfg",
+            "config/SpiceOfLife.cfg", "config/RandomThings.cfg", "config/InfernalMobs.cfg"};
+        for (int i = 0; i < rulePaths.length; i++) {
+            MigrationItem rule = MigrationItem.customCfg(rulePaths[i], rulePaths[i].substring(7), "Rule");
+            fillFile(rule, rulePaths[i], i == 0 ? 2 : 1, "rule.");
+            rule.choose(true);
+            items.add(rule);
+        }
+        MigrationScreen screen = selectionScreen(width, items);
+        ItemList list = screen.list;
+        boolean narrow = !list.useSidePanel;
+        String personal = "branch:personal", gameKey = "files:GAME", optionsKey = "file:GAME:options.txt";
+        String ruleGroup = "branch:customCfg", ae = "file:CUSTOM_CFG:" + rulePaths[0];
+        if (!row(screen, personal).rightMeta.equals("70/70") || !row(screen, ruleGroup).rightMeta.equals("9/9"))
+            throw new AssertionError("Aggregate pure groups must count fields, not files or categories");
+        clickClock += SelectionView.DOUBLE_CLICK_NANOS + 1;
+        rowInput(screen, personal, 0, false);
+        if (list.fullDetail || list.isExpanded(row(screen, personal)) || !game.selected()
+                || !narrow && !personal.equals(list.inspectedKey))
+            throw new AssertionError("Single body click may inspect but never expand or select");
+        finishSingleClick(screen);
+        if (list.fullDetail != narrow || !personal.equals(list.inspectedKey))
+            throw new AssertionError("A single click must open details also on narrow screens");
+        if (narrow) press(screen, 0);
+        doubleInput(screen, personal, false);
+        if (!list.isExpanded(row(screen, personal)) || list.fullDetail || !game.selected())
+            throw new AssertionError("Double body click expands exactly once without changing selection");
+        if (!row(screen, gameKey).rightMeta.equals("67/67") || editable(row(screen, gameKey)))
+            throw new AssertionError("Game overview counts every changed key and is read-only");
+        doubleInput(screen, gameKey, false);
+        if (!list.isExpanded(row(screen, gameKey)) || list.fullDetail)
+            throw new AssertionError("Nested group also expands with double-click");
+        String fixedPurpose = row(screen, optionsKey).description;
+        clickClock += SelectionView.DOUBLE_CLICK_NANOS + 1;
+        rowInput(screen, optionsKey, 1, false);
+        if (!row(screen, gameKey).rightMeta.equals("35/67") || !row(screen, personal).rightMeta.equals("38/70")
+                || !row(screen, optionsKey).rightMeta.equals("0/32") || keys.selectedSettingCount() != 3
+                || !fixedPurpose.equals(row(screen, optionsKey).description))
+            throw new AssertionError("Right-click selects real file fields without touching its second options.txt owner");
+        if (!PreferenceNames.filePurpose("options.txt", Category.GAME).equals(fixedPurpose)
+                || fixedPurpose.equals(PreferenceNames.filePurpose("options.txt", Category.KEYS))
+                || !PreferenceNames.filePurpose("unknown.cfg", Category.GAME).equals(
+                    L10n.tr("gtnhclienttweaks.migration.filePurpose.settings")))
+            throw new AssertionError("Use short, owner-aware purposes with a safe unknown-file fallback");
+        // The unused arrow column is the ordinary row body for both a single click and a double-click.
+        clickClock += SelectionView.DOUBLE_CLICK_NANOS + 1;
+        rowInput(screen, optionsKey, 0, true);
+        finishSingleClick(screen);
+        if (list.fullDetail != narrow || !optionsKey.equals(list.inspectedKey) || !editable(list.inspectedRow)
+                || game.selectedCount("options.txt") != 0)
+            throw new AssertionError("Single click in the empty arrow slot must inspect, not select");
+        if (narrow) press(screen, 0);
+        doubleInput(screen, optionsKey, true);
+        if (list.fullDetail != narrow || !optionsKey.equals(list.inspectedKey) || !editable(list.inspectedRow)
+                || game.selectedCount("options.txt") != 0)
+            throw new AssertionError("Leaf double-click in the empty arrow slot is a safe inspection");
+        if (narrow) press(screen, 0);
+        rowInput(screen, optionsKey, 1, true);
+        if (!row(screen, personal).rightMeta.equals("70/70") || game.selectedSettingCount() != 67)
+            throw new AssertionError("Right-click on the empty arrow slot still selects fields");
+        doubleInput(screen, gameKey, false);
+        if (list.isExpanded(row(screen, gameKey)) || list.fullDetail)
+            throw new AssertionError("Double-click also collapses exactly once");
+        doubleInput(screen, ruleGroup, false);
+        if (!row(screen, ruleGroup).rightMeta.equals("9/9") || editable(row(screen, ruleGroup)))
+            throw new AssertionError("Rules use the same read-only overview, counting multiple rules per file");
+        rowInput(screen, ae, 1, false);
+        if (!row(screen, ruleGroup).rightMeta.equals("7/9") || !row(screen, ae).rightMeta.equals("0/2")
+                || row(screen, ruleGroup).detailCard.entries.stream().noneMatch(e -> rulePaths[0].equals(e.value)
+                    && e.fileCounts.equals("0/2") && e.trailingColor == UiChrome.TEXT_MUTED))
+            throw new AssertionError("Rule counts update together with the same file view");
+        rowInput(screen, ae, 1, false);
+        if (!row(screen, ruleGroup).rightMeta.equals("9/9"))
+            throw new AssertionError("Rule selections are reversible");
+        String mod = "branch:modPrefs", mapKey = "files:MAP_PREFS";
+        doubleInput(screen, mod, false);
+        List<ItemList.Row> siblings = new java.util.ArrayList<>();
+        int rootIndex = list.rows.indexOf(row(screen, mod));
+        for (int i = rootIndex + 1; i < list.rows.size() && list.rows.get(i).depth > 0; i++)
+            if (list.rows.get(i).depth == 1) siblings.add(list.rows.get(i));
+        if (!siblings.get(0).inspectKey.equals(mapKey))
+            throw new AssertionError("An expandable active sibling precedes leaf rows");
+        rowInput(screen, mapKey, 1, false);
+        if (!list.rows.get(rootIndex + 1).inspectKey.equals(mapKey))
+            throw new AssertionError("Selection changes must not reorder sibling rows");
+        ItemList.Row risk = list.rows.stream().filter(r -> r.inspectKey.startsWith("leaf:NEI_GLOBAL:")).findFirst().get();
+        rowInput(screen, risk.inspectKey, 1, false);
+        if (field("page").get(screen) != MigrationScreen.Page.WARNING || bookmark.selected())
+            throw new AssertionError("Right-click on a risky row requires independent confirmation");
+        press(screen, 0);
+        if (bookmark.selected()) throw new AssertionError("Cancelling risk must leave the item unselected");
+        // A pending narrow click must be discarded by a new scan; no late navigation.
+        clickClock += SelectionView.DOUBLE_CLICK_NANOS + 1;
+        rowInput(screen, mod, 0, false);
+        bindFixture(screen, HomePage.Task.INSTANCE, java.util.Collections.singletonList(keys), fixtureSource(), null);
+        finishSingleClick(screen);
+        if (list.fullDetail || field("page").get(screen) != MigrationScreen.Page.SELECT)
+            throw new AssertionError("A deferred click cannot survive rebinding to another preview");
+    }
+
     private static void checkPreferenceOverview() {
         String path = "config/lwjgl3ify.cfg", options = "options.txt";
         MigrationItem game = MigrationItem.simple(Category.GAME, options, "Game");
@@ -588,40 +805,45 @@ public final class VerifyMigrationScreen {
         window.changes.put("window.B:borderless", new SettingChange("Off", "On"));
         MigrationItem.FilePreview unchanged = new MigrationItem.FilePreview();
         unchanged.same = 46;
+        game.files.add(options);
+        game.files.add(path);
         game.filePreviews.put(options, unchanged);
         game.filePreviews.put(path, window);
         game.choose(true);
-        PreferenceRows rows = new PreferenceRows(new MigrationSelection(java.util.Collections.singletonList(game)), game, false, () -> {});
-        ItemList.Row root = rows.root("Game", () -> {});
-        FontRenderer font = new FontRenderer();
-        DetailRenderer.drawDetailPanel(font, root.detailCard, 0, 0, 278, 261, "Details", "");
-        String keep = L10n.tr("gtnhclienttweaks.migration.diff.keep", "Off");
-        String use = L10n.tr("gtnhclienttweaks.migration.diff.use", "On");
-        if (!root.description.equals(L10n.tr("gtnhclienttweaks.migration.personal.preview", 1, 52))
-                || font.colors.get(path) != UiChrome.ACCENT_BLUE || font.colors.get(options) != UiChrome.TEXT_MUTED
-                || font.positions.get(keep)[1] != font.positions.get(use)[1]
-                || font.positions.get(use)[1] >= font.positions.get(options)[1]
-                || font.colors.get(use) != UiChrome.ACCENT_GREEN || !editable(root))
-            throw new AssertionError("Expected editable change above unchanged files: " + font.drawn);
-        int[] position = font.positions.get(keep);
-        root.detailCard.click(position[0], position[1]);
-        root = rows.root("Game", () -> {});
-        font.lines.clear();
-        DetailRenderer.drawDetailPanel(font, root.detailCard, 0, 0, 278, 261, "Details", "");
-        if (game.selected() || !editable(root) || font.colors.get(keep) != UiChrome.ACCENT_GREEN
-                || !java.util.Arrays.equals(position, font.positions.get(keep)))
-            throw new AssertionError("Excluded changes must remain in place with the kept value selected");
+        MigrationSelection choices = new MigrationSelection(java.util.Collections.singletonList(game));
+        PreferenceRows rows = new PreferenceRows(choices, false, () -> {});
+        ItemList.Row root = rows.root(game, "Game", () -> {});
+        if (!root.rightMeta.equals("1/1") || editable(root)
+                || root.detailCard.entries.stream().anyMatch(e -> e.change != null)
+                || root.detailCard.entries.stream().noneMatch(e -> e.value.equals(path)
+                    && e.fileCounts.startsWith("1/1") && e.trailingColor == UiChrome.ACCENT_GREEN)
+                || root.detailCard.entries.stream().noneMatch(e -> e.value.equals(options)
+                    && e.fileCounts.contains(L10n.tr("gtnhclienttweaks.migration.diff.same", 46))))
+            throw new AssertionError("A category overview shows file counts and never setting controls");
+        List<ItemList.Row> files = new java.util.ArrayList<>();
+        root.children.accept(files);
+        ItemList.Row changed = files.get(0);
+        if (!changed.name.equals("lwjgl3ify.cfg") || !editable(changed))
+            throw new AssertionError("Changed files precede unchanged read-only records");
+        changed.detailCard.entries.stream().filter(e -> e.toggle != null).findFirst().get().toggle.run();
+        rows = new PreferenceRows(choices, false, () -> {});
+        root = rows.root(game, "Game", () -> {});
+        if (game.selected() || editable(root) || !root.rightMeta.equals("0/1")
+                || root.detailCard.entries.stream().noneMatch(e -> e.value.equals(path)
+                    && e.fileCounts.startsWith("0/1") && e.trailingColor == UiChrome.TEXT_MUTED))
+            throw new AssertionError("Excluded changes stay in the read-only overview with synchronized counts");
+        files.clear();
+        root.children.accept(files);
+        if (files.get(0).detailCard.entries.stream().noneMatch(e -> e.toggle != null && !e.checked))
+            throw new AssertionError("Excluded setting remains editable in the file only");
         window.changes.put("exampleA", new SettingChange("2", "4"));
         window.changes.put("exampleB", new SettingChange("1", "5"));
-        root = rows.root("Game", () -> {});
-        if (root.detailCard.entries.stream().anyMatch(e -> e.change != null))
-            throw new AssertionError("The overview should summarize large diffs");
         game.choose(true);
         game.toggleSetting(path, "exampleA");
-        root = rows.root("Game", () -> {});
-        if (root.detailCard.entries.stream().anyMatch(e -> e.change != null))
-            throw new AssertionError("Toggling a large diff must not change the overview layout");
-        List<ItemList.Row> files = new java.util.ArrayList<>();
+        root = new PreferenceRows(choices, false, () -> {}).root(game, "Game", () -> {});
+        if (root.detailCard.entries.stream().anyMatch(e -> e.change != null) || !root.rightMeta.equals("2/3"))
+            throw new AssertionError("Small and large diffs use the same overview");
+        files.clear();
         root.children.accept(files);
         if (files.get(0).detailCard.entries.stream().filter(e -> e.toggle != null).count() != 3)
             throw new AssertionError("All changes must remain editable in the file");
@@ -751,7 +973,7 @@ public final class VerifyMigrationScreen {
             } else x = expand ? screen.frame.right - 10 : screen.list.rowLeft(row) + 8;
             int y = screen.list.rowY(i) + 8;
             screen.func_73863_a(x, y, 0);
-            screen.func_73864_a(x, y, 0);
+            singleClick(screen, x, y);
             return;
         }
         throw new AssertionError("Missing row " + label);
@@ -793,7 +1015,7 @@ public final class VerifyMigrationScreen {
     }
 
     private static void checkHomeScan(int width, int height) throws Exception {
-        MigrationScreen screen = new MigrationScreen(null);
+        MigrationScreen screen = new MigrationScreen(null, () -> clickClock);
         screen.field_146294_l = width;
         screen.field_146295_m = height;
         field("instance").set(screen, "test");
@@ -878,7 +1100,7 @@ public final class VerifyMigrationScreen {
 
     private static void checkInLanguage(List<MigrationItem> items, ModCheck mods) throws Exception {
         for (int width : new int[]{320, 732, 1280}) {
-            MigrationScreen screen = new MigrationScreen(null);
+            MigrationScreen screen = new MigrationScreen(null, () -> clickClock);
             screen.field_146294_l = width;
             screen.field_146295_m = width == 320 ? 240 : width == 732 ? 386 : 720;
             List<MigrationItem> longList = new java.util.ArrayList<>(items);
@@ -1991,7 +2213,7 @@ public final class VerifyMigrationScreen {
             for (String lang : new String[]{"en_US", "zh_CN"}) {
                 I18n.setLanguage(lang);
                 for (int width : new int[]{320, 732, 1280}) {
-                    MigrationScreen screen = new MigrationScreen(null);
+                    MigrationScreen screen = new MigrationScreen(null, () -> clickClock);
                     screen.field_146294_l = width;
                     screen.field_146295_m = width == 320 ? 240 : width == 732 ? 386 : 720;
                     field("instance").set(screen, "test");
@@ -2190,11 +2412,13 @@ public final class VerifyMigrationScreen {
         int expandedSize = list.rows.size(), leafIndex = list.rows.indexOf(leaf);
         list.scroll(index);
         if (leafIndex >= list.offset && leafIndex < list.offset + list.capacity) {
-            screen.func_73864_a(list.right - 1, list.rowY(leafIndex) + 8, 0);
-            if (!game.selected() || list.rows.size() != expandedSize || list.fullDetail)
-                throw new AssertionError("The empty arrow slot on leaf rows must not toggle any state");
+            singleClick(screen, list.right - 1, list.rowY(leafIndex) + 8);
+            if (!game.selected() || list.rows.size() != expandedSize || list.fullDetail == list.useSidePanel
+                    || !leaf.inspectKey.equals(list.inspectedKey))
+                throw new AssertionError("The empty arrow slot on leaf rows must inspect without changing selection");
+            if (list.fullDetail) press(screen, 0);
         }
-        screen.func_73864_a(SelectionView.bodyRight(list, group) - 1, list.rowY(index) + 8, 0);
+        singleClick(screen, SelectionView.bodyRight(list, group) - 1, list.rowY(index) + 8);
         if (!"branch:personal".equals(list.inspectedKey) || list.rows.size() != expandedSize
                 || !game.selected() || list.fullDetail == list.useSidePanel)
             throw new AssertionError("Body edge must inspect, never toggle the adjacent action");
@@ -2427,15 +2651,17 @@ public final class VerifyMigrationScreen {
         ItemList list = screen.list;
         String group = L10n.tr("gtnhclienttweaks.migration.group.modPrefs");
         pick(screen, group, 0, true);
-        if (!list.rows.get(0).name.equals(group) || !list.rows.get(1).name.equals(nei.category.tag())
-                || !list.rows.get(2).inactive || list.rows.get(2).depth != 1)
+        int groupIndex = list.rows.indexOf(row(screen, "branch:modPrefs"));
+        if (groupIndex < 0 || !list.rows.get(groupIndex + 1).name.equals(nei.category.tag())
+                || !list.rows.get(groupIndex + 2).inactive || list.rows.get(groupIndex + 2).depth != 1)
             throw new AssertionError("Inactive siblings must follow the editable file inside its group");
         if (list.rows.stream().filter(VerifyMigrationScreen::editable).count() != 1 || list.rows.stream()
-                .noneMatch(r -> r.children == null && r.name.equals(nei.category.tag()) && r.description.contains("client.cfg")))
+                .noneMatch(r -> r.children == null && r.name.equals(nei.category.tag()) && hasFilePath(r, path)
+                    && r.description.equals(PreferenceNames.filePurpose(path, nei.category))))
             throw new AssertionError("Single file must not add another folder");
         pick(screen, nei.category.tag(), 1, true);
         screen.func_73863_a(0, 0, 0);
-        if (!path.equals(list.inspectedRow.detailCard.heading) || !list.inspectedRow.detailCard.scroll(-120))
+        if (!hasFilePath(list.inspectedRow, path) || !list.inspectedRow.detailCard.scroll(-120))
             throw new AssertionError("Open the only file directly");
         checkSelectionSurfaces(screen);
         int scroll = list.inspectedRow.detailCard.scrollY;
@@ -2535,7 +2761,7 @@ public final class VerifyMigrationScreen {
         clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.keep", "0.5"));
         if (list.fullDetail) press(screen, 0);
         pick(screen, "angelica-options.json", 2, true);
-        if (!video.equals(list.inspectedRow.detailCard.heading) || list.inspectedRow.detailCard.entries.stream().filter(e -> e.toggle != null).count() != 2)
+        if (!hasFilePath(list.inspectedRow, video) || list.inspectedRow.detailCard.entries.stream().filter(e -> e.toggle != null).count() != 2)
             throw new AssertionError("Switching files must replace the editor");
         clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.keep", "3"));
         clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.use", "FAST"));
@@ -2586,7 +2812,7 @@ public final class VerifyMigrationScreen {
     }
 
     private static MigrationScreen selectionScreen(int width, List<MigrationItem> items) throws Exception {
-        MigrationScreen screen = new MigrationScreen(null);
+        MigrationScreen screen = new MigrationScreen(null, () -> clickClock);
         screen.field_146294_l = width;
         screen.field_146295_m = width == 320 ? 240 : width == 732 ? 386 : 720;
         field("instance").set(screen, "test");
@@ -2630,16 +2856,22 @@ public final class VerifyMigrationScreen {
             font.lines.clear();
             screen.func_73863_a(0, 0, 0);
             String rendered = String.join("", font.drawn);
-            if (!rendered.contains(full) || !font.drawn.contains(map.importSummary) || !editable(list.inspectedRow))
-                throw new AssertionError("Changed files must have editable diffs in the overview: " + font.drawn);
+            if (!rendered.contains(full) || !rendered.contains(L10n.tr("gtnhclienttweaks.migration.diff.same", 38))
+                    || editable(list.inspectedRow))
+                throw new AssertionError("Changed files must be summarized without duplicated editors: " + font.drawn);
         }
         String focus = list.inspectedKey;
+        if (list.fullDetail) press(screen, 0);
+        inspect(screen, "fullmap.config", 2);
+        String fileFocus = list.inspectedKey;
         clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.keep", "0"));
-        if (!focus.equals(list.inspectedKey) || list.inspectedRow.detailCard.entries.stream()
+        if (!fileFocus.equals(list.inspectedKey) || list.inspectedRow.detailCard.entries.stream()
                 .filter(e -> e.toggle != null).count() != 2 || !map.partial()
                 || map.includesSetting(full, "zoomLevel") || !map.includesSetting(full, "showGrid"))
-            throw new AssertionError("Changing one setting in the overview must retain the other and the overview");
+            throw new AssertionError("Changing one setting in the full file must retain the other and the file");
         clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.use", "3"));
+        if (list.fullDetail) press(screen, 0);
+        inspect(screen, title, 1);
         if (list.fullDetail) press(screen, 0);
         if (!focus.equals(list.inspectedKey) || rows.stream().noneMatch(r -> r.depth == 2 && r.name.endsWith("fullmap.config")))
             throw new AssertionError("Returning from the overview must preserve focus and expansion");
@@ -2647,13 +2879,13 @@ public final class VerifyMigrationScreen {
         if (map.selected() || !focus.equals(list.inspectedKey) || list.fullDetail)
             throw new AssertionError("File checkbox must clear the item without switching the inspected group");
         ItemList.Row folder = list.rows.stream().filter(r -> r.name.equals(title)).findFirst().get();
-        if (!folder.description.equals(L10n.tr("gtnhclienttweaks.migration.personal.preview", 0, 38))
-                || folder.detailCard.entries.stream().filter(e -> e.toggle != null && !e.checked).count() != 2)
-            throw new AssertionError("Excluded settings must remain available while totals update");
+        if (!folder.rightMeta.equals("0/2") || editable(folder)
+                || folder.detailCard.entries.stream().noneMatch(e -> full.equals(e.value) && e.fileCounts.startsWith("0/2")))
+            throw new AssertionError("Excluded settings must retain their file location while totals update");
         pick(screen, "fullmap.config", 2, true);
         int offset = list.offset;
         if (list.fullDetail != (width == 320) || !editable(list.inspectedRow) || map.selected()
-                || !full.equals(list.inspectedRow.detailCard.heading))
+                || !hasFilePath(list.inspectedRow, full))
             throw new AssertionError("Clicking a filename opens only its options");
         screen.func_73863_a(list.left + 10, list.listY + 4, 0);
         if (!list.inspectedRow.name.contains("fullmap.config")) throw new AssertionError("Hover switched files");
@@ -2689,7 +2921,7 @@ public final class VerifyMigrationScreen {
         if (rows.stream().noneMatch(r -> r.depth == 2 && r.name.endsWith("fullmap.config")))
             throw new AssertionError("Reopening a group must remember its expanded subgroups");
         pick(screen, title, 1, false);
-        inspect(screen, title, 1);
+        inspect(screen, "fullmap.config", 2);
         clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.keep", "0"));
         if (list.fullDetail) press(screen, 0);
         inspect(screen, "fullmap.config", 2);
@@ -2728,9 +2960,8 @@ public final class VerifyMigrationScreen {
             throw new AssertionError("Partial rules must remain editable");
         int index = rows.indexOf(partial);
         screen.list.scroll(index);
-        screen.list.handleRowClick(
-            screen.list.rowLeft(partial) + SelectionView.TITLE_INSET,
-            screen.list.rowY(index) + 5, 0);
+        singleClick(screen, screen.list.rowLeft(partial) + SelectionView.TITLE_INSET,
+            screen.list.rowY(index) + 5);
         if (rules.selectedRuleCount() != 1 || rows.stream().anyMatch(r -> r.depth == 2))
             throw new AssertionError("Clicking the first letter must inspect without selecting more rules");
         if (list.fullDetail) press(screen, 0);
@@ -2833,8 +3064,9 @@ public final class VerifyMigrationScreen {
         SelectionTree.render(new MigrationSelection(java.util.Arrays.asList(keys, rule)), rows, false, coverage, () -> {}, i -> {});
         ItemList.Row rulesGroup = rows.stream().filter(r -> "branch:customCfg".equals(r.inspectKey)).findFirst().get();
         if (rulesGroup.mark != ItemList.Mark.SOME
-                || rulesGroup.detailCard.entries.stream().noneMatch(e -> e.value.equals("rules.cfg")
-                    && DetailContent.settingSummary(rule).equals(e.fileCounts) && e.trailingColor == UiChrome.ACCENT_GOLD)
+                || !rulesGroup.rightMeta.equals("1/2") || editable(rulesGroup)
+                || rulesGroup.detailCard.entries.stream().noneMatch(e -> e.value.equals(rule.sourceRelDir)
+                    && e.fileCounts.equals("1/2") && e.trailingColor == UiChrome.ACCENT_GOLD)
                 || rulesGroup.detailCard.entries.stream().filter(e -> e.value.equals("config/unreadable.cfg")).count() != 1
                 || rulesGroup.descColor != UiChrome.ACCENT_GOLD)
             throw new AssertionError("Partial rule count and incomplete scan must both be visible in the parent");
@@ -2871,6 +3103,8 @@ public final class VerifyMigrationScreen {
         checkPresetPolicies();
         VerifyTreeState.run();
         VerifySettingPresentation.run();
+        VerifyFileSettingView.run();
+        VerifyMigrationDetailAdjustments.run();
         String previousLang = I18n.getLanguage();
         try {
             for (String lang : new String[]{"en_US", "zh_CN"}) {
@@ -2880,6 +3114,8 @@ public final class VerifyMigrationScreen {
                     checkRightActions(width);
                     checkServerRowIdentity(width);
                     checkReviewPlanFreeze(width);
+                    checkUnifiedInputAndCounts(width);
+                    checkWrappedFilePaths(width);
                     checkConfirmationContents(width);
                     checkMixedSelection(width);
                     checkSingleFile(width);
@@ -2891,7 +3127,7 @@ public final class VerifyMigrationScreen {
                         I18n.override("options.sensitivity", null);
                     }
                     checkSettingRows(width);
-                    MigrationScreen screen = new MigrationScreen(null);
+                    MigrationScreen screen = new MigrationScreen(null, () -> clickClock);
                     screen.field_146294_l = width;
                     screen.field_146295_m = width == 320 ? 240 : width == 732 ? 386 : 720;
                     field("instance").set(screen, "test");
@@ -2928,7 +3164,7 @@ public final class VerifyMigrationScreen {
                     }
                     // Verify muted 0/N color and contained file preview in customCfg branch detail card
                     DetailRenderer.DetailCard customCard = topRows.get(customIdx).detailCard;
-                    if (customCard == null || customCard.entries.stream().noneMatch(e -> e.color == 0x999999)) {
+                    if (customCard == null || customCard.headingColor != UiChrome.TEXT_MUTED) {
                         throw new AssertionError("Unselected customCfg branch detail must show muted 0/N color in " + lang);
                     }
                     if (customCard.entries.stream().noneMatch(e -> e.value.contains("Pollution.cfg")
@@ -2943,7 +3179,7 @@ public final class VerifyMigrationScreen {
                     MigrationItem ruleFile = items.stream().filter(i -> i.category == MigrationItem.Category.CUSTOM_CFG
                         && !i.ruleChanges().isEmpty()).findFirst().get();
                     String key = ruleFile.ruleChanges().keySet().iterator().next();
-                    pick(screen, ruleFile.sourceKey, 1, true);
+                    pick(screen, ruleFile.sourceRelDir.substring(ruleFile.sourceRelDir.lastIndexOf('/') + 1), 1, true);
                     SettingChange pair = ruleFile.ruleChanges().get(key);
                     clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.keep", pair.before));
                     if (ruleFile.includesRule(key)) throw new AssertionError("Rule must toggle off");

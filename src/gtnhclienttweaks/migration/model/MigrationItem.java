@@ -109,15 +109,20 @@ public final class MigrationItem {
         }
     }
 
+    /** Reasons describe an actual failed native comparison, never an inferred mod removal. */
+    public enum SkipReason { TARGET_FILE_MISSING, TARGET_KEY_MISSING, TARGET_VALUE_UNSUPPORTED, INCOMPATIBLE_TYPE, NO_COMPATIBLE_VALUE }
+
     public static final class FilePreview {
-        public int same, skipped;
+        public int same;
+        public final Map<String,SkipReason> skippedSettings = new LinkedHashMap<>();
+        public int skipped() { return skippedSettings.size(); }
         public final Map<String,SettingChange> changes = new LinkedHashMap<>();
         public final Map<String,String> notes = new LinkedHashMap<>();
 
-        private FilePreview snapshot() {
+        FilePreview snapshot() {
             FilePreview copy = new FilePreview();
             copy.same = same;
-            copy.skipped = skipped;
+            copy.skippedSettings.putAll(skippedSettings);
             copy.changes.putAll(changes);
             copy.notes.putAll(notes);
             return copy;

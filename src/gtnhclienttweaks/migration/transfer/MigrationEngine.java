@@ -65,9 +65,12 @@ public final class MigrationEngine {
         return SourceScanner.scan(src, targetGameDir, currentPlayerUuid, progress, coverage, new SettingsSnapshot());
     }
 
+    public static PackOrderResult packOrderResult(MigrationItem order, List<MigrationItem> items) {
+        return PersonalSettings.resolvePackOrder(order.activePacks, ExtraFiles.availablePacks(order.targetExistingPacks, items));
+    }
+
     public static String previewPackOrder(MigrationItem order, List<MigrationItem> items) {
-        PackOrderResult result = PersonalSettings.resolvePackOrder(order.activePacks,
-            ExtraFiles.availablePacks(order.targetExistingPacks, items));
+        PackOrderResult result = packOrderResult(order, items);
         if (!result.canApply()) return L10n.tr("gtnhclienttweaks.migration.packOrder.previewNone", result.missing);
         if (result.missing == 0 && result.matchesTarget(order.targetActivePacks)) {
             return L10n.tr("gtnhclienttweaks.migration.packOrder.previewSame", result.kept.size());

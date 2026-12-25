@@ -150,7 +150,11 @@ public final class MigrationPreview {
             String baseline = diskVersion.isEmpty() ? targetVersion : diskVersion;
             List<MigrationItem> list = SourceScanner.scan(src, game, uuid, listener, coverage, snapshot, baseline);
             // Keep read-only observations out of presets, totals and the execution plan.
-            list.removeIf(item -> !coverage.selectable(item));
+            list.removeIf(item -> {
+                if (coverage.selectable(item)) return false;
+                coverage.retainReadOnly(item);
+                return true;
+            });
             ModCheck check = null;
             if (task != Mode.EXPORT) {
                 MigrationProgress.report(listener, L10n.tr("gtnhclienttweaks.mods.scanning"));

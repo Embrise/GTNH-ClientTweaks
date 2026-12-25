@@ -53,13 +53,18 @@ public final class MigrationSelection {
 
     private static boolean ordinary(MigrationItem item) { return !item.empty && !item.hasRisk(); }
 
-    /** One group's ordinary checkbox and its separate, all-items selection totals. */
+    /** Units displayed in the overview, separate from the ordinary checkbox's item-level policy. */
+    public enum CountUnit { ITEMS, SETTINGS, RULES }
+
+    /** One group's ordinary checkbox, all-item totals, and its homogeneous field count when applicable. */
     public static final class GroupSummary {
         public final int total, ordinary, ordinarySelected, confirmedRisk, pendingRisk;
         public final GroupChoice choice;
+        public final CountUnit countUnit;
+        public final int displaySelected, displayTotal;
 
-        private GroupSummary(int total, int ordinary, int ordinarySelected,
-                int confirmedRisk, int pendingRisk, boolean ordinaryPartial) {
+        private GroupSummary(int total, int ordinary, int ordinarySelected, int confirmedRisk,
+                int pendingRisk, boolean ordinaryPartial, CountUnit countUnit, int fieldsSelected, int fieldsTotal) {
             this.total = total;
             this.ordinary = ordinary;
             this.ordinarySelected = ordinarySelected;
@@ -67,6 +72,9 @@ public final class MigrationSelection {
             this.pendingRisk = pendingRisk;
             choice = ordinary == 0 ? GroupChoice.UNAVAILABLE : ordinarySelected == 0 ? GroupChoice.NONE
                 : ordinarySelected == ordinary && !ordinaryPartial ? GroupChoice.ALL : GroupChoice.SOME;
+            this.countUnit = countUnit;
+            displaySelected = countUnit == CountUnit.ITEMS ? selected() : fieldsSelected;
+            displayTotal = countUnit == CountUnit.ITEMS ? total : fieldsTotal;
         }
 
         public int selected() { return ordinarySelected + confirmedRisk; }
@@ -77,8 +85,23 @@ public final class MigrationSelection {
 
     public static GroupSummary summarizeGroup(List<MigrationItem> group) {
         int ordinary = 0, selected = 0, confirmedRisk = 0, pendingRisk = 0;
+        int fieldsSelected = 0, fieldsTotal = 0;
+        CountUnit unit = null;
         boolean partial = false;
         for (MigrationItem item : group) {
+            // Only a homogeneous group of available, genuinely previewed changes has a field denominator.
+            if (unit != CountUnit.ITEMS) {
+                CountUnit itemUnit = !ordinary(item) ? CountUnit.ITEMS
+                    : item.category.personal() ? CountUnit.SETTINGS
+                    : item.category == Category.CUSTOM_CFG ? CountUnit.RULES : CountUnit.ITEMS;
+                int available = itemUnit == CountUnit.ITEMS ? 0 : item.settingCount();
+                if (available == 0 || unit != null && itemUnit != unit) unit = CountUnit.ITEMS;
+                else {
+                    unit = itemUnit;
+                    fieldsTotal += available;
+                    fieldsSelected += item.selectedSettingCount();
+                }
+            }
             // Unavailable rows may count in a total, but cannot be toggled or require manual approval.
             if (item.empty) continue;
             if (item.hasRisk()) {
@@ -90,7 +113,8 @@ public final class MigrationSelection {
                 partial |= item.partial();
             }
         }
-        return new GroupSummary(group.size(), ordinary, selected, confirmedRisk, pendingRisk, partial);
+        return new GroupSummary(group.size(), ordinary, selected, confirmedRisk, pendingRisk, partial,
+            unit == null ? CountUnit.ITEMS : unit, fieldsSelected, fieldsTotal);
     }
 
     public static GroupChoice groupChoice(List<MigrationItem> group) {

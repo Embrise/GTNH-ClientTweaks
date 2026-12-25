@@ -47,7 +47,7 @@ final class DetailRenderer {
         SettingChange change;
         int trailingColor;
         String rawKey, keep, use, fileCounts;
-        Runnable toggle;
+        Runnable toggle, open;
         boolean checked;
 
         void selectable(boolean checked, Runnable toggle) {
@@ -94,8 +94,21 @@ final class DetailRenderer {
 
         void click(int x, int y) {
             ValueCell cell = hit(x, y);
-            if (cell != null && cell.source != cell.entry.checked)
-                cell.entry.toggle.run();
+            if (cell != null) {
+                if (cell.source != cell.entry.checked) cell.entry.toggle.run();
+                return;
+            }
+            if (x < viewX || x >= viewRight || y < viewTop || y >= viewBottom) return;
+            for (DetailLine line : lines) {
+                int lineY = viewTop + line.y - scrollY;
+                if (lineY > y) break;
+                if (line.open != null && lineY >= viewTop && lineY + 9 <= viewBottom
+                        && y >= lineY && y < lineY + 9 && x >= viewX + line.inset
+                        && x < viewX + line.inset + line.textWidth) {
+                    line.open.run();
+                    return;
+                }
+            }
         }
 
         void addFile(String path, String counts, int color, int countColor) {
@@ -213,26 +226,32 @@ final class DetailRenderer {
             finishRow(start);
         }
 
-        // Measure the whole file once. Never move either choice because one label wraps.
+        // Choose one layout for the whole file. If stacking makes more complete actions fit,
+        // prioritize their readable values over keeping the setting name in the same row.
         private int choiceWidth(FontRenderer fr, int width) {
-            int space = width - 2 * (INSET + GAP);
-            int longestName = 0, longestAction = 0;
-            int count = 0, tooWide = 0;
-            int limit = space * 3 / 8;
+            int space = Math.max(1, width - 2 * INSET);
+            int stackColumn = Math.max(1, (space - GAP) / 2);
+            int name = space / 3;
+            int inlineColumn = Math.max(1, (space - name - 2 * GAP) / 2);
+            int longestAction = 0;
+            int inlineFit = 0, stackFit = 0, inlineRows = 0, count = 0;
             for (DetailEntry entry : entries) {
                 if (entry.toggle == null) continue;
                 entry.keep = comparison.skip(entry.change);
                 entry.use = comparison.apply(entry.change);
-                longestName = Math.max(longestName, fr.func_78256_a(entry.value));
-                int action = Math.max(fr.func_78256_a(entry.keep), fr.func_78256_a(entry.use)) + MARK + 6;
+                int keep = fr.func_78256_a(entry.keep) + MARK + 6;
+                int use = fr.func_78256_a(entry.use) + MARK + 6;
+                int action = Math.max(keep, use);
+                longestAction = Math.max(longestAction, action);
+                if (keep <= inlineColumn) inlineFit++;
+                if (use <= inlineColumn) inlineFit++;
+                if (keep <= stackColumn) stackFit++;
+                if (use <= stackColumn) stackFit++;
+                if (action <= inlineColumn) inlineRows++;
                 count++;
-                if (action > limit) tooWide++;
-                else longestAction = Math.max(longestAction, action);
             }
-            // When most values would wrap, put the name above both choices for the entire file.
-            if (tooWide * 2 >= count) return 0;
-            int name = Math.min(space / 2, Math.max(space / 3, longestName));
-            return Math.max(longestAction, (space - name) / 2);
+            if (count == 0 || stackFit > inlineFit || inlineRows * 2 <= count) return 0;
+            return Math.min(inlineColumn, Math.max(longestAction, space / 4));
         }
 
         private void choiceRow(FontRenderer fr, DetailEntry entry, int width, int col) {
@@ -315,8 +334,18 @@ final class DetailRenderer {
                     changeRow(fr, e, width, table ? column : 0);
                     continue;
                 }
-                List<String> wrapped = e.isPath ? wrapPath(fr, e.value, width) : wrapText(fr, e.value, width);
-                for (String text : wrapped) line(text, e.color, 11);
+                int first = lines.size();
+                if (e.open != null) identifier(fr, e.value, width, e.color);
+                else {
+                    List<String> wrapped = e.isPath ? wrapPath(fr, e.value, width) : wrapText(fr, e.value, width);
+                    for (String text : wrapped) line(text, e.color, 11);
+                }
+                for (int i = first; i < lines.size(); i++) {
+                    DetailLine value = lines.get(i);
+                    value.key = e.rawKey;
+                    value.open = e.open;
+                    value.textWidth = Math.min(width, fr.func_78256_a(value.text));
+                }
             }
         }
 
@@ -343,6 +372,20 @@ final class DetailRenderer {
             return addSpaced("", text, color, false, entries.isEmpty() ? 0 : 4);
         }
 
+        DetailCard addLink(String label, String value, int color, Runnable open) {
+            if (value == null || value.isEmpty()) return this;
+            addSpaced(label, value, color, false, entries.isEmpty() ? 0 : 4);
+            entries.get(entries.size() - 1).open = open;
+            return this;
+        }
+
+        void addReadOnlySetting(String name, String rawKey, int color) {
+            if (name == null || name.isEmpty()) name = rawKey;
+            if (name == null || name.isEmpty()) return;
+            addSpaced("", name, color, false, 0);
+            entries.get(entries.size() - 1).rawKey = name.equals(rawKey) ? "" : rawKey;
+        }
+
         DetailCard addSpaced(String label, String value, int color, boolean isPath, int gapBefore) {
             if (value == null || value.isEmpty()) return this;
             layoutWidth = -1;
@@ -360,7 +403,8 @@ final class DetailRenderer {
         final String text;
         final int color, y;
         int trailingColor;
-        int inset, column, rowHeight;
+        int inset, column, rowHeight, textWidth;
+        Runnable open;
         String before, after, key, fileCounts;
         boolean arrow;
         DetailLine(String text, int color, int y) {
@@ -473,8 +517,12 @@ final class DetailRenderer {
                 if (line.fileCounts != null)
                     fr.func_78261_a(line.fileCounts, x + width - fr.func_78256_a(line.fileCounts), y,
                         line.trailingColor);
+                boolean linkHover = line.open != null && my >= y && my < y + 9
+                    && mx >= x + line.inset && mx < x + line.inset + line.textWidth;
                 drawTrimmed(fr, line.text, x + line.inset, y, width - line.inset - (line.inset == 0 ? 0 : INSET),
-                    line.color);
+                    linkHover ? TEXT_HOVER : line.color);
+                if (linkHover) GuiScreen.func_73734_a(x + line.inset, y + 8,
+                    x + line.inset + Math.min(line.textWidth, width - line.inset), y + 9, TEXT_HOVER);
             }
         }
         for (ValueCell cell : card.choices) {
@@ -506,7 +554,7 @@ final class DetailRenderer {
             this.right = left + width;
             this.top = y - 4;
             int space = width - MARK - 6;
-            for (String line : wrapText(fr, action, space)) {
+            for (String line : fr.func_78256_a(action) <= space ? java.util.Collections.singletonList(action) : wrapText(fr, action, space)) {
                 while (fr.func_78256_a(line) > space && line.length() > 1) {
                     int split = Math.max(1, fr.func_78269_a(line, space).length());
                     text.add(line.substring(0, split));

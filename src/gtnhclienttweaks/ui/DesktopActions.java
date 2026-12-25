@@ -46,13 +46,34 @@ public final class DesktopActions {
         }
     }
 
-    static boolean openUrl(String url) {
-        if (url == null || (!url.startsWith("https://") && !url.startsWith("http://"))) {
-            return false;
+    /** Validate a declared URL without resolving it, guessing its host, or launching anything. */
+    public static URI safeHttpUri(String url) {
+        if (url == null || url.length() > 2048 || url.codePoints().anyMatch(c -> c == 0xA7 || c == '\\'
+                || Character.isISOControl(c) || Character.isWhitespace(c) || Character.isSpaceChar(c)
+                || Character.getType(c) == Character.FORMAT || Character.getType(c) == Character.SURROGATE)) return null;
+        try {
+            URI uri = URI.create(url).parseServerAuthority();
+            String scheme = uri.getScheme(), host = uri.getHost(), authority = uri.getRawAuthority();
+            int port = uri.getPort();
+            if (uri.isOpaque() || !("http".equalsIgnoreCase(scheme) || "https".equalsIgnoreCase(scheme))
+                    || host == null || authority == null || uri.getRawUserInfo() != null
+                    || port < -1 || port == 0 || port > 65535 || authority.indexOf('%') >= 0
+                    || !authority.equalsIgnoreCase(host + (port == -1 ? "" : ":" + port))) return null;
+            // Do not pass encoded controls or backslashes to platform protocol handlers.
+            if (url.toLowerCase(Locale.ROOT).matches(".*%(?:[01][0-9a-f]|7f|5c).*")) return null;
+            return uri;
+        } catch (IllegalArgumentException | java.net.URISyntaxException invalid) {
+            return null;
         }
+    }
+
+    public static boolean openUrl(String url) {
+        URI uri = safeHttpUri(url);
+        if (uri == null) return false;
+        String address = uri.toASCIIString();
         try {
             if (Desktop.isDesktopSupported() && Desktop.getDesktop().isSupported(Desktop.Action.BROWSE)) {
-                Desktop.getDesktop().browse(URI.create(url));
+                Desktop.getDesktop().browse(uri);
                 return true;
             }
         } catch (Exception ignored) {
@@ -60,9 +81,9 @@ public final class DesktopActions {
         try {
             String os = System.getProperty("os.name", "").toLowerCase(Locale.ROOT);
             if (os.contains("win")) {
-                new ProcessBuilder("rundll32", "url.dll,FileProtocolHandler", url).start();
+                new ProcessBuilder("rundll32", "url.dll,FileProtocolHandler", address).start();
             } else {
-                new ProcessBuilder(os.contains("mac") ? "open" : "xdg-open", url).start();
+                new ProcessBuilder(os.contains("mac") ? "open" : "xdg-open", address).start();
             }
             return true;
         } catch (IOException e) {

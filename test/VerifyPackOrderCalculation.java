@@ -38,7 +38,7 @@ public final class VerifyPackOrderCalculation {
         List<String> kept = Arrays.asList("existing.zip", "selected.zip");
         Set<String> available = new HashSet<>(Arrays.asList("selected.zip", "existing.zip", "old.zip"));
         PackOrderResult result = PersonalSettings.resolvePackOrder(sourceOrder, available);
-        check(result.canApply() && result.kept.equals(kept) && result.missing == 2 && result.requested() == 4
+        check(result.canApply() && result.kept.equals(kept) && result.missing == 2 && result.missingNames.equals(Arrays.asList("unselected.zip", "missing.zip")) && result.requested() == 4
             && result.matchesTarget(kept) && !result.matchesTarget(Arrays.asList("selected.zip", "existing.zip")),
             "Keep source order, not set order, and count unavailable packs");
         try {
@@ -62,7 +62,8 @@ public final class VerifyPackOrderCalculation {
         excludedPack.choose(false);
         List<MigrationItem> items = Arrays.asList(order, chosenPack, excludedPack);
         String prefix = "gtnhclienttweaks.migration.packOrder.";
-        check(MigrationEngine.previewPackOrder(order, items).equals(L10n.tr(prefix + "previewPartial", 2, 4, 2)),
+        check(MigrationEngine.previewPackOrder(order, items).equals(L10n.tr(prefix + "previewPartial", 2, 4, 2))
+            && MigrationEngine.packOrderResult(order, items).missingNames.equals(result.missingNames),
             "Preview accounts for existing and selected resources only");
         // Native parsing removes duplicate/unsafe names before applying the shared calculation.
         byte[] src = bytes("resourcePacks:[\"existing.zip\",\"selected.zip\",\"unselected.zip\",\"missing.zip\",\"selected.zip\",\"../bad.zip\"]\n");

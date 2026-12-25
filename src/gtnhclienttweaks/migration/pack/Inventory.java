@@ -25,11 +25,13 @@ final class Inventory {
     private static final class CachedFile {
         final String hash, displayName;
         final Map<String,String> metaIds;
+        final Map<String,JarMetadata.Declaration> declarations;
 
         CachedFile(Entry entry, boolean official) {
             hash = entry.hash;
             displayName = entry.displayName;
             metaIds = official ? null : Collections.unmodifiableMap(new TreeMap<>(entry.ids));
+            declarations = Collections.unmodifiableMap(new TreeMap<>(entry.declarations));
         }
     }
 
@@ -56,6 +58,7 @@ final class Inventory {
 
     static final class Entry {
         final Map<String,String> ids = new TreeMap<>();
+        final Map<String,JarMetadata.Declaration> declarations = new TreeMap<>();
         String hash = "", name = "", displayName = "";
         boolean enabled, bundled, replacement;
     }
@@ -167,6 +170,7 @@ final class Inventory {
                     for (Object id : MiniJson.asArray(known.get("ids"))) entry.ids.put((String) id, "");
                 } else if (cached != null) {
                     entry.ids.putAll(cached.metaIds);
+                    entry.declarations.putAll(cached.declarations);
                     entry.displayName = cached.displayName;
                 } else readMeta(file, entry);
                 if (cached == null) {
@@ -182,6 +186,7 @@ final class Inventory {
                 }
                 result.complete = false;
                 entry.ids.clear();
+                entry.declarations.clear();
                 entry.displayName = "";
             }
             result.entries.add(entry);
@@ -199,6 +204,7 @@ final class Inventory {
             String v = clean(MiniJson.asString(mod.get("version"), ""));
             if (!validId(id) || entry.ids.put(id, v.contains("$") ? "" : v) != null)
                 throw new IOException();
+            entry.declarations.put(id, new JarMetadata.Declaration(id, mod));
             if (meta.size() == 1) entry.displayName = clean(MiniJson.asString(mod.get("name"), ""));
         }
     }

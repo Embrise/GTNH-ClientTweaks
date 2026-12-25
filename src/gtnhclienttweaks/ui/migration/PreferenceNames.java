@@ -3,6 +3,7 @@ package gtnhclienttweaks.ui.migration;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.migration.model.MigrationItem.SettingChange;
+import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import java.util.ArrayList;
 import java.util.List;
 import org.lwjgl.input.Keyboard;
@@ -30,6 +31,37 @@ final class PreferenceNames {
         if (label.isEmpty() || label.equals(nativeKey) || label.equals(key) || label.contains("%")
                 || (hasHan(fallback) && !hasHan(label))) return fallback;
         return label;
+    }
+
+    /** Short descriptions of the actual supported settings, not guessed translations of filenames. */
+    static String filePurpose(String path, Category category) {
+        String purpose;
+        switch (path) {
+            case "options.txt": purpose = category == Category.KEYS ? "vanillaKeys" : "vanillaOptions"; break;
+            case "config/lwjgl3ify.cfg": purpose = "lwjgl"; break;
+            case "config/GregTech/Client.cfg": purpose = "gtClient"; break;
+            case "config/gtnhlib-number-formatting.cfg": purpose = "numberFormatting"; break;
+            case "config/Waila.cfg": purpose = "waila"; break;
+            case "config/Schematica.cfg": purpose = "schematica"; break;
+            case "config/angelica-options.json": purpose = "angelica"; break;
+            case "config/bogosorter/keybinds.json": purpose = "bogoKeys"; break;
+            case "config/GTNH-ClientTweaks.properties": purpose = "clientTweaks"; break;
+            case "config/NEI/client.cfg": purpose = "nei"; break;
+            case "journeymap/config/5.2/journeymap.minimap.config": purpose = "minimap"; break;
+            case "journeymap/config/5.2/journeymap.minimap2.config": purpose = "minimap2"; break;
+            case "journeymap/config/5.2/journeymap.fullmap.config": purpose = "fullmap"; break;
+            case "journeymap/config/5.2/journeymap.waypoint.config": purpose = "waypoint"; break;
+            case "config/GregTech/Pollution.cfg": purpose = "pollution"; break;
+            case "config/GregTech/GregTech.cfg": purpose = "gtRules"; break;
+            case "config/AppliedEnergistics2/AppliedEnergistics2.cfg": purpose = "aeChannels"; break;
+            case "config/Thaumcraft.cfg": purpose = "thaumcraft"; break;
+            case "config/WarpTheory.cfg": purpose = "warp"; break;
+            case "config/SpiceOfLife.cfg": purpose = "food"; break;
+            case "config/RandomThings.cfg": purpose = "bloodMoon"; break;
+            case "config/InfernalMobs.cfg": purpose = "infernal"; break;
+            default: purpose = category == Category.CUSTOM_CFG ? "rules" : "settings";
+        }
+        return L10n.tr("gtnhclienttweaks.migration.filePurpose." + purpose);
     }
 
     /** Format only the supported native keybinding sources; writes still use the original SettingChange. */

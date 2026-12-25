@@ -14,6 +14,7 @@ import static gtnhclienttweaks.ui.migration.DetailContent.*;
 
 /** Builds one level at a time. Child factories always read the live selection. */
 final class SelectionTree {
+    private static final List<Category> EXTRA_ORDER = Arrays.asList(Category.PACKS, Category.SHADERS, Category.SHOTS, Category.PLANS);
     private final MigrationSelection choices;
     private final ScanCoverage coverage;
     private final List<MigrationItem> items;
@@ -21,6 +22,7 @@ final class SelectionTree {
     private final MigrationItem packOrder;
     private final boolean exporting;
     private final Runnable refresh;
+    private final PreferenceRows settingsRows;
     private final Consumer<MigrationItem> warn;
 
     private static String reason(ScanCoverage.Status state) {
@@ -29,7 +31,7 @@ final class SelectionTree {
 
     private void inactive(List<Row> rows, String label, ScanCoverage.Status state) {
         boolean warning = state == ScanCoverage.Status.BASELINE || state == ScanCoverage.Status.READ
-            || state == ScanCoverage.Status.PARSE || state == ScanCoverage.Status.SKIPPED
+            || state == ScanCoverage.Status.PARSE || state == ScanCoverage.Status.SKIPPED_FIELDS || state == ScanCoverage.Status.SKIPPED
             || state == ScanCoverage.Status.INVALID || state == ScanCoverage.Status.WORLD_READ;
         Row row = new Row(label, reason(state), UiChrome.TEXT_MUTED, null);
         row.inactive = !warning;
@@ -37,6 +39,24 @@ final class SelectionTree {
         row.inspectKey = "inactive:" + label;
         row.detailCard = new DetailRenderer.DetailCard(label, row.color).addText(row.description, row.descColor);
         rows.add(row);
+    }
+
+    private void readOnlyFiles(List<Row> rows, Category... categories) {
+        for (Category cat : categories)
+            coverage.readOnlySettings(cat).forEach((path, preview) -> rows.add(PreferenceRows.readOnlyFile(cat, path, preview)));
+    }
+
+    private void skippedSummaries(DetailRenderer.DetailCard card, Category... categories) {
+        for (Category cat : categories) coverage.readOnlySettings(cat).forEach((path, preview) ->
+            card.addFile(path, L10n.tr("gtnhclienttweaks.migration.diff.skipped", preview.skipped()),
+                UiChrome.TEXT_MUTED, UiChrome.ACCENT_GOLD));
+    }
+
+    private void skippedChildren(Row row, Category... categories) {
+        if (Arrays.stream(categories).anyMatch(cat -> !coverage.readOnlySettings(cat).isEmpty())) {
+            row.children = entries -> readOnlyFiles(entries, categories);
+            skippedSummaries(row.detailCard, categories);
+        }
     }
 
     static void render(MigrationSelection choices, List<Row> rows, boolean exporting, ScanCoverage coverage,
@@ -53,6 +73,7 @@ final class SelectionTree {
         this.exporting = exporting;
         this.refresh = refresh;
         this.warn = warn;
+        settingsRows = new PreferenceRows(choices, exporting, refresh);
         MigrationItem order = null;
         for (MigrationItem item : items) {
             if (item.category == Category.PACK_ORDER) order = item;
@@ -150,28 +171,19 @@ final class SelectionTree {
         for (Category cat : categories) group.addAll(category(cat));
         String prefix = "gtnhclienttweaks.migration.group." + key;
         if (group.isEmpty()) {
-            ScanCoverage.Status state = ScanCoverage.Status.NONE;
-            for (Category cat : categories) {
-                ScanCoverage.Status value = coverage.status(cat);
-                if (value == ScanCoverage.Status.AVAILABLE) continue;
-                if (value != ScanCoverage.Status.NONE) state = value;
-                if (value == ScanCoverage.Status.READ || value == ScanCoverage.Status.PARSE
-                        || value == ScanCoverage.Status.SKIPPED) break;
-            }
+            ScanCoverage.Status state = coverage.status(categories);
             inactive(rows, L10n.tr(prefix), state);
+            skippedChildren(rows.get(rows.size() - 1), categories);
         } else {
             branch(rows, key, L10n.tr(prefix), L10n.tr(prefix + "Desc"), group, children -> {
                 Map<String, ScanCoverage.Status> errors = new LinkedHashMap<>();
                 for (Category cat : categories) {
                     List<MigrationItem> data = category(cat);
-                    if (data.isEmpty()) inactive(children, cat.tag(), coverage.status(cat));
-                    else leaves(children, data);
-                    coverage.fileErrors(cat).forEach((path, status) -> {
-                        // A retained file preview already shows its skipped keys. Do not add a duplicate tree row.
-                        if (status != ScanCoverage.Status.SKIPPED
-                                || data.stream().noneMatch(item -> item.filePreviews.containsKey(path)))
-                            errors.put(path, status);
-                    });
+                    if (data.isEmpty()) {
+                        inactive(children, cat.tag(), coverage.status(cat));
+                        skippedChildren(children.get(children.size() - 1), cat);
+                    } else leaves(children, data);
+                    errors.putAll(coverage.fileErrors(cat));
                 }
                 // GAME and KEYS share options.txt; a failed file is one notice, not two competing identities.
                 errors.forEach((path, status) -> inactive(children, path, status));
@@ -192,11 +204,15 @@ final class SelectionTree {
         List<MigrationItem> multiplayer = new ArrayList<>(), extras = new ArrayList<>();
         // The detail summary and the expanded rows follow the same category order.
         for (Category cat : Category.ONLINE) multiplayer.addAll(category(cat));
-        for (Category cat : Category.values()) if (cat.extra()) extras.addAll(category(cat));
+        for (Category cat : EXTRA_ORDER) extras.addAll(category(cat));
         List<MigrationItem> customCfgs = category(Category.CUSTOM_CFG);
 
         preferences(rows, "personal", Category.GAME, Category.KEYS);
-        preferences(rows, "modPrefs", Category.TWEAKS, Category.NEI_PREFS, Category.MAP_PREFS, Category.NEI_GLOBAL);
+        preferences(rows, "modPrefs", Category.TWEAKS, Category.MAP_PREFS, Category.NEI_PREFS, Category.NEI_GLOBAL);
+        branch(rows, "customCfg", L10n.tr("gtnhclienttweaks.migration.group.customCfg"),
+            L10n.tr("gtnhclienttweaks.migration.group.customCfgDesc"), customCfgs,
+            children -> leaves(children, customCfgs), Category.CUSTOM_CFG);
+        worlds(rows);
         branch(rows, "multiplayer", L10n.tr("gtnhclienttweaks.migration.group.multiplayer"),
             L10n.tr("gtnhclienttweaks.migration.group.multiplayerDesc"), multiplayer, children -> {
                 for (Category cat : Category.ONLINE) {
@@ -205,13 +221,9 @@ final class SelectionTree {
                         list, entries -> leaves(entries, list), cat);
                 }
             }, Category.ONLINE.toArray(new Category[0]));
-        worlds(rows);
-        branch(rows, "customCfg", L10n.tr("gtnhclienttweaks.migration.group.customCfg"),
-            L10n.tr("gtnhclienttweaks.migration.group.customCfgDesc"), customCfgs,
-            children -> leaves(children, customCfgs), Category.CUSTOM_CFG);
         branch(rows, "extras", L10n.tr("gtnhclienttweaks.migration.group.extras"),
             L10n.tr("gtnhclienttweaks.migration.group.extrasDesc"), extras, children -> {
-                for (Category cat : Category.values()) if (cat.extra()) {
+                for (Category cat : EXTRA_ORDER) {
                     List<MigrationItem> list = category(cat);
                     MigrationItem order = cat == Category.PACKS ? packOrder : null;
                     String folderDesc = order != null
@@ -219,7 +231,7 @@ final class SelectionTree {
                         : L10n.tr("gtnhclienttweaks.migration.group.extrasFolder");
                     branch(children, "extra:" + cat.name(), cat.tag(), folderDesc, list, entries -> leaves(entries, list), cat);
                 }
-            }, Arrays.stream(Category.values()).filter(Category::extra).toArray(Category[]::new));
+            }, EXTRA_ORDER.toArray(new Category[0]));
     }
 
     private void branch(List<Row> rows, String key, String label, String desc, List<MigrationItem> list,
@@ -231,6 +243,7 @@ final class SelectionTree {
             if (!errors.isEmpty()) state = errors.values().iterator().next();
             inactive(rows, label, state);
             Row row = rows.get(rows.size() - 1);
+            skippedChildren(row, observed);
             errors.forEach((path, status) -> row.detailCard.addPath(reason(status), path, UiChrome.ACCENT_GOLD));
             for (Category cat : observed)
                 coverage.matching(cat).forEach((path, status) -> row.detailCard.addPath(reason(status), path, UiChrome.TEXT_SUB));
@@ -242,7 +255,8 @@ final class SelectionTree {
         Map<Category, String> unavailable = new LinkedHashMap<>();
         for (Category cat : observed)
             if (category(cat).isEmpty()) unavailable.put(cat, reason(coverage.status(cat)));
-        Row row = group.row(label, desc, toggle, errors.size(), categorySummary, unavailable);
+        Row row = group.row(label, desc, toggle, errors.size(), categorySummary, unavailable,
+            "customCfg".equals(key) ? card -> settingsRows.appendFiles(card, list) : null);
         row.inspectKey = "branch:" + key;
         row.children = entries -> {
             // Each individual category displays its own observations; parent summaries do not repeat child rows.
@@ -251,8 +265,10 @@ final class SelectionTree {
                 coverage.matching(observed[0]).forEach((path, state) -> inactive(entries, path, state));
             }
             children.accept(entries);
+            if (observed.length == 1) readOnlyFiles(entries, observed);
         };
         errors.forEach((path, failure) -> row.detailCard.addPath(reason(failure), path, UiChrome.ACCENT_GOLD));
+        skippedSummaries(row.detailCard, observed);
         rows.add(row);
     }
 
@@ -268,8 +284,8 @@ final class SelectionTree {
             String label = name(it);
             boolean editable = hasSettingChanges(it);
             Runnable choose = () -> toggle(it);
-            if (editable && it.category.personal()) {
-                rows.add(new PreferenceRows(choices, it, exporting, refresh).root(label, choose));
+            if (editable) {
+                rows.add(settingsRows.root(it, label, choose));
                 continue;
             }
             String desc = !exporting && it.importSummary != null ? it.importSummary : it.detailSummary;
@@ -288,7 +304,6 @@ final class SelectionTree {
             }
             int color = it.selected() ? UiChrome.ACCENT_GREEN : risk ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY;
             boolean partial = it.partial();
-            if (editable) desc = settingSummary(it);
             if (risk) desc = L10n.tr(it.selected() ? "gtnhclienttweaks.migration.detail.confirmed"
                 : "gtnhclienttweaks.migration.detail.pending") + " | " + it.risk();
             Row row = new Row(label, desc, color, choose);
@@ -327,10 +342,15 @@ final class SelectionTree {
                     }
                     card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.packOrder"), orderList.toString(), 0xd0d0d0);
                 }
+                if (!exporting && !risk) {
+                    List<String> missing = MigrationEngine.packOrderResult(it, items).missingNames;
+                    if (!missing.isEmpty()) card.divide().add(
+                        L10n.tr("gtnhclienttweaks.migration.packOrder.missingNames", missing.size()),
+                        String.join("\n", missing), UiChrome.ACCENT_GOLD);
+                }
             } else if (it.category.personal() || it.category == Category.CUSTOM_CFG) {
                 if (it.category == Category.CUSTOM_CFG)
                     card.addText(L10n.tr("gtnhclienttweaks.migration.customCfg.spNotice"), 0xe6c87a);
-                if (editable) addSettings(card, choices, it, it.sourceRelDir, exporting, refresh);
                 if (it.bytes > 0 || it.lastModified > 0)
                     card.divide().addText(size(it.bytes) + (it.lastModified > 0 ? "  |  " + formatFullDate(it.lastModified) : ""), 0x98a6af);
             } else if (it.category == Category.JM_MP || it.category == Category.VP_CLIENT || it.category == Category.TC_NODES) {

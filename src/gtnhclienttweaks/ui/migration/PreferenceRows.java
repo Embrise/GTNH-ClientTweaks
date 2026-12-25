@@ -2,116 +2,194 @@ package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.model.MigrationItem;
-import gtnhclienttweaks.migration.model.MigrationSelection;
+import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.MigrationItem.FilePreview;
+import gtnhclienttweaks.migration.model.MigrationItem.SkipReason;
+import gtnhclienttweaks.migration.model.MigrationSelection;
 import gtnhclienttweaks.ui.migration.DetailRenderer.DetailCard;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Comparator;
-import java.util.HashMap;
+import java.util.IdentityHashMap;
+import java.util.EnumMap;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import static gtnhclienttweaks.ui.UiChrome.*;
 import static gtnhclienttweaks.ui.migration.DetailContent.*;
 
-/** One preference category, with the same file order in the tree and its read-only preview. */
+/** One file view per owner and native path in the current selection rebuild. */
 final class PreferenceRows {
     private final MigrationSelection choices;
-    private final MigrationItem item;
     private final boolean exporting;
     private final Runnable refresh;
+    private final Map<MigrationItem, Map<String, FileView>> views = new IdentityHashMap<>();
 
-    PreferenceRows(MigrationSelection choices, MigrationItem item, boolean exporting, Runnable refresh) {
+    PreferenceRows(MigrationSelection choices, boolean exporting, Runnable refresh) {
         this.choices = choices;
-        this.item = item;
         this.exporting = exporting;
         this.refresh = refresh;
     }
 
-    Row root(String title, Runnable choose) {
-        List<String> paths = new ArrayList<>(item.filePreviews.keySet());
-        // A rebuild uses the current language. Lazily share each file's display records between its two views.
-        Map<String,List<SettingPresentation>> presentations = new HashMap<>();
-        if (paths.size() == 1) return file(paths.get(0), title, presentations);
+    private List<FileView> files(MigrationItem item) {
+        Map<String, FileView> owned = views.computeIfAbsent(item, ignored -> new LinkedHashMap<>());
+        List<FileView> result = new ArrayList<>();
+        item.filePreviews.forEach((path, preview) ->
+            result.add(owned.computeIfAbsent(path, key -> new FileView(item, key, preview))));
         // Sort by available changes, never by choice. Toggling a file must not move it.
-        paths.sort(Comparator.comparing(path -> item.filePreviews.get(path).changes.isEmpty()));
+        result.sort(Comparator.comparing(file -> file.total() == 0));
+        return result;
+    }
+
+    Row root(MigrationItem item, String title, Runnable choose) {
+        List<FileView> files = files(item);
+        if (files.size() == 1) return files.get(0).row(title);
         int same = 0, skipped = 0;
-        for (FilePreview preview : item.filePreviews.values()) {
-            same += preview.same;
-            skipped += preview.skipped;
+        for (FileView file : files) {
+            same += file.preview.same;
+            skipped += file.preview.skipped();
         }
         int selected = item.selectedSettingCount(), total = item.settingCount();
-        String summary = summary(selected, total, same, skipped);
+        String summary = summary(item, selected, total, same, skipped);
         Row parent = new Row(title, summary, TEXT_PRIMARY, choose).mark(item.selected(), item.partial());
-        if (!exporting && selected < total) parent.rightMeta = selected + "/" + total;
+        if (total > 0) parent.rightMeta = selected + "/" + total;
         parent.rightMetaColor = selectionColor(item.selected(), item.partial());
         if (skipped > 0) parent.descColor = ACCENT_GOLD;
         parent.inspectKey = "files:" + item.category.name();
         parent.children = children -> {
-            for (String path : paths) children.add(file(path, null, presentations));
+            for (FileView file : files) children.add(file.row(null));
         };
         DetailCard card = new DetailCard(title, parent.rightMetaColor);
         card.selection = selectionLabel(item.selected(), item.partial());
         card.comparison = comparison(item, exporting);
         card.addText(settingSummary(item), parent.rightMetaColor);
-        if (!exporting && (same > 0 || skipped > 0))
-            card.addText(summary, skipped > 0 ? ACCENT_GOLD : TEXT_SUB);
-        card.divide().addText(L10n.tr("gtnhclienttweaks.migration.detail.label.files")
-            + " (" + paths.size() + ")", TEXT_PRIMARY);
-        for (String path : paths) preview(card, path, presentations);
-        card.divide().addText(L10n.tr("gtnhclienttweaks.migration.select.filesHint"), TEXT_SUB);
-        if (item.bytes > 0) card.addText(size(item.bytes), TEXT_MUTED);
+        if (item.category == Category.CUSTOM_CFG) ruleNotice(card);
+        appendFiles(card, Collections.singletonList(item));
+        sourceSize(card, item);
         parent.detailCard = card;
         return parent;
     }
 
-    private String summary(int selected, int total, int same, int skipped) {
-        if (exporting) return L10n.tr("gtnhclienttweaks.migration.diff.chosen", selected, total);
+    /** A summary never presents file paths as clickable entries or individual setting editors. */
+    void appendFiles(DetailCard card, List<MigrationItem> items) {
+        List<FileView> files = new ArrayList<>();
+        for (MigrationItem item : items) {
+            if (!item.hasRisk() && (item.category.personal() || item.category == Category.CUSTOM_CFG))
+                files.addAll(files(item));
+        }
+        if (files.isEmpty()) return;
+        card.divide().addText(L10n.tr("gtnhclienttweaks.migration.detail.label.files")
+            + " (" + files.size() + ")", TEXT_PRIMARY);
+        for (FileView file : files) file.append(card);
+    }
+
+    private String summary(MigrationItem item, int selected, int total, int same, int skipped) {
+        if (exporting) return settingSummary(item, selected, total);
         if (same == 0 && skipped == 0) return L10n.tr("gtnhclienttweaks.migration.diff.update", selected);
         return skipped == 0 ? L10n.tr("gtnhclienttweaks.migration.personal.preview", selected, same)
             : L10n.tr("gtnhclienttweaks.migration.personal.previewSkip", selected, same, skipped);
     }
 
-    private List<SettingPresentation> presented(String path, Map<String,List<SettingPresentation>> presentations) {
-        return presentations.computeIfAbsent(path, key -> settingPresentations(item, key, false));
+    private static void ruleNotice(DetailCard card) {
+        card.addText(L10n.tr("gtnhclienttweaks.migration.customCfg.spNotice"), 0xe6c87a);
     }
 
-    private void preview(DetailCard card, String path, Map<String,List<SettingPresentation>> presentations) {
-        FilePreview preview = item.filePreviews.get(path);
-        int selected = item.selectedCount(path), total = preview.changes.size();
-        List<String> counts = new ArrayList<>();
-        if (total > 0) counts.add(selected + "/" + total);
-        if (preview.same > 0) counts.add(L10n.tr("gtnhclienttweaks.migration.diff.same", preview.same));
-        if (preview.skipped > 0) counts.add(L10n.tr("gtnhclienttweaks.migration.diff.skipped", preview.skipped));
-        int color = preview.skipped > 0 ? ACCENT_GOLD : selected > 0 ? ACCENT_BLUE : TEXT_MUTED;
-        int statusColor = total > 0 ? selectionColor(selected > 0, selected > 0 && selected < total) : color;
-        card.addFile(path, String.join(" | ", counts), color, statusColor);
-        // Use the available changes, not the selection, so choices never disappear on toggle.
-        if (total > 0 && total <= 2)
-            addSettingChoices(card, choices, item, path, refresh, presented(path, presentations));
+    private static void sourceSize(DetailCard card, MigrationItem item) {
+        long bytes = selectedBytes(Collections.singletonList(item), false);
+        if (bytes > 0) card.divide().addText(L10n.tr("gtnhclienttweaks.migration.detail.sourceFilesSize", size(bytes)), TEXT_MUTED);
     }
 
-    private Row file(String path, String title, Map<String,List<SettingPresentation>> presentations) {
-        FilePreview preview = item.filePreviews.get(path);
-        int total = preview.changes.size(), selected = item.selectedCount(path);
+    /** Skip details remain observations; never create a setting choice or a second migration item. */
+    private static void appendSkipped(DetailCard card, FilePreview preview) {
+        if (preview.skipped() == 0) return;
+        card.divide().addText(L10n.tr("gtnhclienttweaks.migration.diff.skipped", preview.skipped()), ACCENT_GOLD);
+        Map<SkipReason, List<String>> groups = new EnumMap<>(SkipReason.class);
+        preview.skippedSettings.forEach((key, reason) -> groups.computeIfAbsent(reason, ignored -> new ArrayList<>()).add(key));
+        groups.forEach((reason, keys) -> {
+            card.addText(L10n.tr("gtnhclienttweaks.migration.diff.skipReason." + reason.name()), TEXT_SUB);
+            for (String key : keys) card.addReadOnlySetting(PreferenceNames.resolve(key), key, TEXT_MUTED);
+        });
+    }
+
+    static Row readOnlyFile(Category category, String path, FilePreview preview) {
         String filename = path.substring(path.lastIndexOf('/') + 1);
-        String description = summary(selected, total, preview.same, preview.skipped);
-        if (title != null) description = filename + " | " + description;
-        else if (total == 0 && preview.skipped == 0)
-            description = L10n.tr("gtnhclienttweaks.migration.diff.same", preview.same);
-        Row row = new Row(title != null ? title : filename, description, total == 0 ? TEXT_MUTED : TEXT_PRIMARY,
-            total == 0 ? null : () -> { if (choices.toggleFile(item, path)) refresh.run(); });
-        row.inspectKey = "file:" + item.category.name() + ":" + path;
-        row.inactive = total == 0 && preview.skipped == 0;
-        if (preview.skipped > 0) row.descColor = ACCENT_GOLD;
-        boolean partial = selected > 0 && selected < total;
-        row.rightMetaColor = selectionColor(selected > 0, partial);
-        row.detailCard = new DetailCard(path, row.rightMetaColor);
-        if (total > 0) {
-            row.mark(selected > 0, partial);
-            if (!exporting && selected < total) row.rightMeta = selected + "/" + total;
-            addSettings(row.detailCard, choices, item, path, exporting, refresh, presented(path, presentations));
-        } else row.detailCard.addText(description, row.descColor);
+        String skipped = L10n.tr("gtnhclienttweaks.migration.diff.skipped", preview.skipped());
+        Row row = new Row(filename, category.tag() + " | " + skipped, TEXT_MUTED, null);
+        row.inspectKey = "file:" + category.name() + ":" + path;
+        row.descColor = ACCENT_GOLD;
+        row.detailCard = new DetailCard(filename, TEXT_MUTED)
+            .addPath(L10n.tr("gtnhclienttweaks.migration.detail.label.relPath"), path, TEXT_SUB);
+        if (category == Category.CUSTOM_CFG) ruleNotice(row.detailCard);
+        if (preview.same > 0) row.detailCard.addText(L10n.tr("gtnhclienttweaks.migration.diff.same", preview.same), TEXT_SUB);
+        appendSkipped(row.detailCard, preview);
         return row;
+    }
+
+    private final class FileView {
+        final MigrationItem item;
+        final String path;
+        final FilePreview preview;
+        private List<SettingPresentation> presentation;
+
+        FileView(MigrationItem item, String path, FilePreview preview) {
+            this.item = item;
+            this.path = path;
+            this.preview = preview;
+        }
+
+        int total() { return preview.changes.size(); }
+        int selected() { return item.selectedCount(path); }
+        boolean partial() { return selected() > 0 && selected() < total(); }
+        int statusColor() { return selectionColor(selected() > 0, partial()); }
+
+        private List<SettingPresentation> settings() {
+            if (presentation == null) presentation = settingPresentations(item, path, false);
+            return presentation;
+        }
+
+        private List<String> observations() {
+            List<String> counts = new ArrayList<>();
+            if (preview.same > 0) counts.add(L10n.tr("gtnhclienttweaks.migration.diff.same", preview.same));
+            if (preview.skipped() > 0) counts.add(L10n.tr("gtnhclienttweaks.migration.diff.skipped", preview.skipped()));
+            return counts;
+        }
+
+        void append(DetailCard card) {
+            List<String> counts = new ArrayList<>();
+            if (total() > 0) counts.add(selected() + "/" + total());
+            counts.addAll(observations());
+            int nameColor = total() > 0 ? TEXT_PRIMARY : TEXT_MUTED;
+            int countColor = total() > 0 ? statusColor() : preview.skipped() > 0 ? ACCENT_GOLD : TEXT_MUTED;
+            card.addFile(path, String.join(" | ", counts), nameColor, countColor);
+        }
+
+        Row row(String title) {
+            int total = total(), selected = selected();
+            String filename = path.substring(path.lastIndexOf('/') + 1);
+            String rowTitle = title == null || item.category == Category.CUSTOM_CFG ? filename : title;
+            Row row = new Row(rowTitle, PreferenceNames.filePurpose(path, item.category),
+                total == 0 ? TEXT_MUTED : TEXT_PRIMARY,
+                total == 0 ? null : () -> { if (choices.toggleFile(item, path)) refresh.run(); });
+            row.inspectKey = "file:" + item.category.name() + ":" + path;
+            row.inactive = total == 0 && preview.skipped() == 0;
+            row.rightMetaColor = statusColor();
+            // The fixed heading can be shortened by the viewport; the body always retains the complete native path.
+            row.detailCard = new DetailCard(filename, row.rightMetaColor)
+                .addPath(L10n.tr("gtnhclienttweaks.migration.detail.label.relPath"), path, TEXT_SUB);
+            if (item.category == Category.CUSTOM_CFG) ruleNotice(row.detailCard);
+            List<String> observations = observations();
+            if (!observations.isEmpty()) row.detailCard.addText(String.join(" | ", observations),
+                preview.skipped() > 0 ? ACCENT_GOLD : TEXT_SUB);
+            if (total > 0) {
+                row.mark(selected > 0, partial());
+                row.rightMeta = selected + "/" + total;
+                addSettings(row.detailCard, choices, item, path, exporting, refresh, settings());
+            }
+            appendSkipped(row.detailCard, preview);
+            // Only this single-file root represents the entire source-file payload of its owner.
+            if (item.filePreviews.size() == 1) sourceSize(row.detailCard, item);
+            return row;
+        }
     }
 }

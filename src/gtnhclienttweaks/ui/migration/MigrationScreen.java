@@ -66,7 +66,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private Path backup, resultDir;
     private String instance, currentPackVersion, title, hint, input = "", result;
     private List<String> notes;
-    private final SelectionView selection = new SelectionView(this::refresh);
+    private final SelectionView selection;
     private GuiTextField field;
     final TaskActivity activity = new TaskActivity();
     private int fieldX, fieldY, fieldW;
@@ -74,7 +74,12 @@ public final class MigrationScreen extends SingleClickScreen {
 
     private ModCheckRows modRows;
 
-    public MigrationScreen(GuiScreen parent) { this.parent = parent; }
+    public MigrationScreen(GuiScreen parent) { this(parent, System::nanoTime); }
+
+    MigrationScreen(GuiScreen parent, java.util.function.LongSupplier clock) {
+        this.parent = parent;
+        this.selection = new SelectionView(this::refresh, clock);
+    }
 
     private Path gameDir() { return field_146297_k.field_71412_D.toPath().toAbsolutePath().normalize(); }
 
@@ -201,6 +206,7 @@ public final class MigrationScreen extends SingleClickScreen {
 
     @SuppressWarnings("unchecked")
     public void func_73866_w_() {
+        selection.cancelClick();
         screenClosed = false;
         if (!mouseReady) {
             Mouse.getDWheel();
@@ -602,6 +608,7 @@ public final class MigrationScreen extends SingleClickScreen {
     @Override
     public void func_73876_c() {
         if (screenClosed) return;
+        if (page == Page.SELECT && !activity.busy()) selection.tick(list);
         if (browser.tick() && page == Page.SOURCE) refresh();
         activity.tick();
     }
@@ -817,6 +824,7 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private void wheel(int delta) {
+        if (delta != 0) selection.cancelClick();
         if (delta != 0 && canBrowseRows() && !frame.wheel(delta)) list.wheel(delta, true);
     }
 
@@ -833,9 +841,10 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     protected void func_73864_a(int x, int y, int button) {
-        if (canBrowseRows() && frame.press(x, y, button)) return;
-        if (list.handleScrollbarClick(x, y, button, canBrowseRows())) return;
+        if (canBrowseRows() && frame.press(x, y, button)) { selection.cancelClick(); return; }
+        if (list.handleScrollbarClick(x, y, button, canBrowseRows())) { selection.cancelClick(); return; }
         if (activity.busy()) {
+            selection.cancelClick();
             if (activity.cancellable()) super.func_73864_a(x, y, button); // onButton allows only the existing Stop/Cancel control.
             return;
         }
@@ -849,10 +858,12 @@ public final class MigrationScreen extends SingleClickScreen {
             if (!editing && list.fullDetail) refresh();
             return;
         }
+        selection.cancelClick();
         super.func_73864_a(x, y, button);
     }
 
     protected void func_73869_a(char key, int code) {
+        selection.cancelClick();
         if (activity.busy()) {
             if (code == 1 && activity.cancellable()) cancelBusy(); // Existing keyboard equivalent of Stop.
             else if (browser.scanning()) list.scrollKey(code);

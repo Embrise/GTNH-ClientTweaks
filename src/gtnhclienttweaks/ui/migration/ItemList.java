@@ -39,7 +39,7 @@ final class ItemList {
 
     /** A custom row view owns its surfaces and click targets, and keeps inspection pinned until a click. */
     interface RowView {
-        void click(ItemList list, int index, int x);
+        void click(ItemList list, int index, int x, int button);
         void draw(ItemList list, FontRenderer fr, Row row, int y, int bottom, boolean hover, int mx);
     }
     RowView rowView;
@@ -125,7 +125,8 @@ final class ItemList {
     }
 
     private void appendTree(List<Row> siblings, Row parent, boolean sortInactive) {
-        if (sortInactive) siblings.sort(Comparator.comparing(row -> row.inactive));
+        if (sortInactive && parent != null) siblings.sort(Comparator.comparing((Row row) -> row.inactive)
+            .thenComparing(row -> !row.disclosable()));
         for (int i = 0; i < siblings.size(); i++) {
             Row row = siblings.get(i);
             row.parent = parent;
@@ -397,9 +398,10 @@ final class ItemList {
     }
 
     boolean handleRowClick(int x, int y, int button) {
-        if (button != 0) return false;
+        if (button != 0 && (button != 1 || rowView == null)) return false;
         if ((useSidePanel || fullDetail) && inspectedRow != null && x >= detailLeft && x < detailRight
                 && y >= detailTop && y < detailBottom) {
+            if (button != 0) return false;
             inspectedRow.detailCard.click(x, y);
             return true;
         }
@@ -408,7 +410,7 @@ final class ItemList {
         if (index < 0) return false;
         Row r = rows.get(index);
         if (rowView != null) {
-            rowView.click(this, index, x);
+            rowView.click(this, index, x, button);
             return true;
         }
         if (r.detailCard != null && !r.detailCard.isEmpty()) inspect(r);

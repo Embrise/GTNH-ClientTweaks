@@ -16,6 +16,8 @@ import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.HashSet;
 
 /**
  * Opt-in migration of a curated allowlist of common singleplayer gameplay rules modified away
@@ -90,10 +92,12 @@ public final class CustomConfigs {
         }
     }
 
-    private static Map<String, String> readScalars(byte[] data) {
+    private static Map<String, String> readScalars(byte[] data) { return readScalars(data, null); }
+
+    private static Map<String, String> readScalars(byte[] data, Set<String> observed) {
         if (data == null || data.length == 0) return Collections.emptyMap();
         Map<String, String> found = new LinkedHashMap<>();
-        return ForgeConfig.parse(data, null, found, null) != null ? found : null;
+        return ForgeConfig.parse(data, null, found, null, observed) != null ? found : null;
     }
 
     private static Map<String, String> sourceModified(String path, byte[] data, String version) {
@@ -185,7 +189,8 @@ public final class CustomConfigs {
             }
             byte[] target = snapshot.target(game, path);
             boolean absent = target == null || target.length == 0;
-            Map<String, String> current = absent ? Collections.<String, String>emptyMap() : readScalars(target);
+            Set<String> observed = new HashSet<>();
+            Map<String, String> current = absent ? Collections.<String, String>emptyMap() : readScalars(target, observed);
             if (current == null) {
                 coverage.fileError(item.category, path, Status.PARSE);
                 return L10n.tr("gtnhclienttweaks.migration.personal.previewError", path);
@@ -197,7 +202,7 @@ public final class CustomConfigs {
                 return L10n.tr("gtnhclienttweaks.migration.personal.previewError", path);
             }
             MigrationItem.FilePreview preview = PersonalSettings.classifyChanges(modified, current, planned,
-                PackCatalog::sameValue);
+                PackCatalog::sameValue, key -> PersonalSettings.skipReason(absent, observed, current, key, modified.get(key), null));
             if (PackCatalog.hasVersion(targetVersion)) for (String key : preview.changes.keySet()) {
                 if (!PackCatalog.defaultChanged(path, src.modpackVersion(), targetVersion, key)) continue;
                 String srcDef = PackCatalog.defaultValue(path, src.modpackVersion(), key);
@@ -206,9 +211,9 @@ public final class CustomConfigs {
                     PersonalSettings.displayValue(srcDef), PersonalSettings.displayValue(dstDef)));
             }
             item.filePreviews.put(path, preview);
-            return preview.skipped == 0
+            return preview.skipped() == 0
                 ? L10n.tr("gtnhclienttweaks.migration.personal.preview", preview.changes.size(), preview.same)
-                : L10n.tr("gtnhclienttweaks.migration.personal.previewSkip", preview.changes.size(), preview.same, preview.skipped);
+                : L10n.tr("gtnhclienttweaks.migration.personal.previewSkip", preview.changes.size(), preview.same, preview.skipped());
         } catch (IOException e) {
             coverage.fileError(item.category, path, Status.READ);
             return L10n.tr("gtnhclienttweaks.migration.personal.previewError", path);
