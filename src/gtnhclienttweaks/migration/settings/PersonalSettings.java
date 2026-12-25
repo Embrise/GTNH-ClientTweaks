@@ -58,7 +58,7 @@ public final class PersonalSettings {
         List<String> files = new ArrayList<>();
         int count = 0;
         for (String path : paths) {
-            if (!src.exists(path)) continue;
+            if (!src.exists(path, p -> coverage.fileError(cat, p, Status.READ))) continue;
             try {
                 if (coverage.status(cat) == Status.NONE) coverage.record(cat, Status.NO_KEYS);
                 byte[] data = snapshot.source(src, path);

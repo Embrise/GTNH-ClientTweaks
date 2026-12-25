@@ -141,8 +141,16 @@ public final class ScalePatch implements IClassTransformer {
         InsnList l = m.instructions;
         for (AbstractInsnNode n : l.toArray()) {
             if (n instanceof FieldInsnNode && FIELD.equals(((FieldInsnNode)n).name)) {
-                if (n.getOpcode() == PUTFIELD) l.insertBefore(n, hook("select", "(I)I"));
-                else l.insert(n, hook("position", "(I)I"));
+                if (n.getOpcode() == PUTFIELD) {
+                    FieldInsnNode field = (FieldInsnNode)n;
+                    // Stack starts owner, requested position. Read the current integer before the write.
+                    InsnList save = new InsnList();
+                    save.add(new InsnNode(SWAP));
+                    save.add(new InsnNode(DUP_X1));
+                    save.add(new FieldInsnNode(GETFIELD, field.owner, field.name, field.desc));
+                    save.add(hook("select", "(II)I"));
+                    l.insertBefore(n, save);
+                } else l.insert(n, hook("position", "(I)I"));
                 return 1;
             }
             if (n instanceof MethodInsnNode && "guiScale".equals(((MethodInsnNode)n).name)) {

@@ -38,6 +38,49 @@ public final class UpdateApplier {
         }
     }
 
+    // Bounded identity record, independent of the client and untouched JAR/rollback bytes.
+    static Path failurePath(Path sidecar) {
+        return sidecar.resolveSibling(sidecar.getFileName() + ".attempt");
+    }
+
+    private static String attemptIdentity(Path active, String runningSha, Path pending, String sha) {
+        if (active == null || pending == null || runningSha == null || sha == null
+            || !runningSha.matches("[0-9a-fA-F]{64}") || !sha.matches("[0-9a-fA-F]{64}")) return null;
+        if (!active.toAbsolutePath().normalize().getParent().equals(pending.toAbsolutePath().normalize().getParent()))
+            return null;
+        return active.getFileName() + "\n" + runningSha.toLowerCase(Locale.ROOT)
+            + "\n" + pending.getFileName() + "\n" + sha.toLowerCase(Locale.ROOT);
+    }
+
+    static void recordAttempt(Path sidecar, Path active, String runningSha, Path pending, String sha)
+            throws IOException {
+        String identity = attemptIdentity(active, runningSha, pending, sha);
+        if (identity == null || identity.length() > 1024 || sidecar == null
+            || !sidecar.toAbsolutePath().normalize().getParent().equals(active.toAbsolutePath().normalize().getParent()))
+            throw new IOException("Invalid update attempt identity");
+        Path record = failurePath(sidecar);
+        Path staged = Files.createTempFile(record.getParent(), "gtnh-attempt-", ".tmp");
+        try {
+            Files.write(staged, identity.getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            Files.move(staged, record, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } finally {
+            Files.deleteIfExists(staged);
+        }
+    }
+
+    static boolean previousFailure(Path sidecar, Path active, String runningSha, Path pending, String sha) {
+        String identity = attemptIdentity(active, runningSha, pending, sha);
+        if (identity == null) return false;
+        Path record = failurePath(sidecar);
+        try {
+            return Files.isRegularFile(record, LinkOption.NOFOLLOW_LINKS) && Files.size(record) <= 4096
+                && identity.equals(new String(Files.readAllBytes(record), java.nio.charset.StandardCharsets.UTF_8));
+        } catch (IOException | SecurityException ignored) {
+            // An unreadable existing attempt cannot authorize another automatic install.
+            return !Files.notExists(record, LinkOption.NOFOLLOW_LINKS);
+        }
+    }
+
     private static ProcessBuilder applyAndPlanRestart(String[] args) {
         Path oldJar = Paths.get(args[1]);
         if (args[2].isEmpty()) {
@@ -49,6 +92,13 @@ public final class UpdateApplier {
         Path newJar = Paths.get(args[3]);
         String expectedSha256 = args[4];
         Path sidecar = args[5].isEmpty() ? null : Paths.get(args[5]);
+        if (sidecar != null) {
+            try {
+                recordAttempt(sidecar, oldJar, args[7], pendingJar, expectedSha256);
+            } catch (IOException | SecurityException invalid) {
+                return null;
+            }
+        }
         if (!install(oldJar, pendingJar, newJar, expectedSha256, sidecar, 60_000L, () -> {}, args[7], args[8])) return null;
         return args.length == 10 ? prismCommand(oldJar.getParent(), args[9]) : null;
     }
@@ -216,7 +266,10 @@ public final class UpdateApplier {
 
         syncName(active, advertised, expectedSha256.trim());
         if (sidecar != null) {
-            try { Files.deleteIfExists(sidecar); } catch (IOException | SecurityException ignored) {}
+            try {
+                Files.deleteIfExists(sidecar);
+                Files.deleteIfExists(failurePath(sidecar));
+            } catch (IOException | SecurityException ignored) {}
         }
         return true;
     }

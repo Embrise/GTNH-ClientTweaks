@@ -74,9 +74,9 @@ final class BackupInspection {
                 invalid = true;
                 return;
             }
-            byte[] bytes = Files.readAllBytes(manifest);
+            byte[] bytes = gtnhclienttweaks.codec.BoundedInput.read(manifest);
             String actual = Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(bytes));
-            if (!actual.equals(new String(Files.readAllBytes(hash), StandardCharsets.US_ASCII))) {
+            if (!actual.equals(new String(gtnhclienttweaks.codec.BoundedInput.read(hash), StandardCharsets.US_ASCII))) {
                 invalid = true;
                 return;
             }

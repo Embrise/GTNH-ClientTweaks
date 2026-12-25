@@ -91,7 +91,7 @@ final class WorldTargets {
         }
 
         private void patch(Path path, String group, String field, String value) throws IOException {
-            byte[] raw = Files.readAllBytes(path);
+            byte[] raw = gtnhclienttweaks.codec.BoundedInput.read(path);
             NbtIo.Compound root = NbtIo.readAuto(raw);
             root.getCompound(group).putString(field, value);
             Files.write(path, NbtIo.isGzipped(raw) ? NbtIo.writeCompressed(root) : NbtIo.writeUncompressed(root));

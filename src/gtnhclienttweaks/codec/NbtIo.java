@@ -8,6 +8,8 @@ import java.io.DataInputStream;
 import java.io.DataOutput;
 import java.io.DataOutputStream;
 import java.io.IOException;
+import java.io.FilterInputStream;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.LinkedHashMap;
@@ -261,18 +263,51 @@ public final class NbtIo {
         return data != null && data.length >= 2 && (data[0] & 0xff) == 0x1f && (data[1] & 0xff) == 0x8b;
     }
 
+    private static final long NBT_LIMIT = 128L * 1024 * 1024;
+
+    /** Bound decompressed bytes independently from the comparatively small compressed input. */
+    private static final class DecodedInput extends FilterInputStream {
+        private long remaining = NBT_LIMIT;
+        DecodedInput(InputStream in) { super(in); }
+        @Override public int read() throws IOException {
+            if (remaining == 0) throw limit();
+            int n = in.read();
+            if (n >= 0) remaining--;
+            return n;
+        }
+        @Override public int read(byte[] b, int off, int len) throws IOException {
+            if (len == 0) return 0;
+            if (remaining == 0) throw limit();
+            int n = in.read(b, off, (int)Math.min(len, remaining));
+            if (n > 0) remaining -= n;
+            return n;
+        }
+    }
+
+    /** An additional conservative aggregate budget for decoded objects, arrays and list slots. */
+    private static final class AllocationBudget {
+        private long remaining = NBT_LIMIT;
+        void reserve(long bytes) throws IOException {
+            if (bytes < 0 || bytes > remaining) throw limit();
+            remaining -= bytes;
+        }
+    }
+
+    private static IOException limit() { return new IOException("NBT decoding exceeds 128 MiB budget"); }
+
     public static Compound readAuto(byte[] data) throws IOException {
         if (data == null || data.length == 0) {
             throw new IOException("Empty NBT payload");
         }
+        if (data.length > BoundedInput.MAX_BYTES) throw limit();
         if (isGzipped(data)) {
             try (GZIPInputStream gz = new GZIPInputStream(new ByteArrayInputStream(data));
-                 DataInputStream in = new DataInputStream(new BufferedInputStream(gz))) {
-                return readRoot(in);
+                 DataInputStream in = new DataInputStream(new BufferedInputStream(new DecodedInput(gz)))) {
+                return readRoot(in, new AllocationBudget());
             }
         }
         try (DataInputStream in = new DataInputStream(new ByteArrayInputStream(data))) {
-            return readRoot(in);
+            return readRoot(in, new AllocationBudget());
         }
     }
 
@@ -293,14 +328,14 @@ public final class NbtIo {
         return baos.toByteArray();
     }
 
-    private static Compound readRoot(DataInput in) throws IOException {
+    private static Compound readRoot(DataInput in, AllocationBudget budget) throws IOException {
         int type = in.readUnsignedByte();
         if (type == TAG_END) return new Compound();
         if (type != TAG_COMPOUND) {
             throw new IOException("Root NBT tag must be TAG_Compound, got " + type);
         }
-        in.readUTF(); // Root tag name (typically empty)
-        return (Compound) readPayload(TAG_COMPOUND, in, 0);
+        budget.reserve(2L * in.readUTF().length());
+        return (Compound) readPayload(TAG_COMPOUND, in, 0, budget);
     }
 
     private static void writeRoot(Compound root, DataOutput out) throws IOException {
@@ -309,8 +344,9 @@ public final class NbtIo {
         writePayload(root, out);
     }
 
-    private static Tag readPayload(int type, DataInput in, int depth) throws IOException {
+    private static Tag readPayload(int type, DataInput in, int depth, AllocationBudget budget) throws IOException {
         if (depth > 512) throw new IOException("NBT nesting depth exceeded 512");
+        budget.reserve(32);
         switch (type) {
             case TAG_BYTE: return new ByteTag(in.readByte());
             case TAG_SHORT: return new ShortTag(in.readShort());
@@ -321,19 +357,26 @@ public final class NbtIo {
             case TAG_BYTE_ARRAY: {
                 int len = in.readInt();
                 if (len < 0 || len > 67108864) throw new IOException("Invalid byte array length: " + len);
+                budget.reserve(len);
                 byte[] arr = new byte[len];
                 in.readFully(arr);
                 return new ByteArrayTag(arr);
             }
-            case TAG_STRING: return new StringTag(in.readUTF());
+            case TAG_STRING: {
+                String text = in.readUTF();
+                budget.reserve(2L * text.length());
+                return new StringTag(text);
+            }
             case TAG_LIST: {
                 byte elemType = in.readByte();
                 int len = in.readInt();
-                if (len < 0) throw new IOException("Negative list length: " + len);
+                if (len < 0 || (len > 0 && (elemType <= TAG_END || elemType > TAG_INT_ARRAY)))
+                    throw new IOException("Invalid NBT list: " + len);
+                budget.reserve(8L * len);
                 ListTag list = new ListTag(elemType);
                 for (int i = 0; i < len; i++) {
                     if (elemType == TAG_END) break;
-                    list.items.add(readPayload(elemType & 0xff, in, depth + 1));
+                    list.items.add(readPayload(elemType & 0xff, in, depth + 1, budget));
                 }
                 return list;
             }
@@ -343,13 +386,15 @@ public final class NbtIo {
                     int childType = in.readUnsignedByte();
                     if (childType == TAG_END) break;
                     String name = in.readUTF();
-                    c.entries.put(name, readPayload(childType, in, depth + 1));
+                    budget.reserve(64L + 2L * name.length());
+                    c.entries.put(name, readPayload(childType, in, depth + 1, budget));
                 }
                 return c;
             }
             case TAG_INT_ARRAY: {
                 int len = in.readInt();
                 if (len < 0 || len > 16777216) throw new IOException("Invalid int array length: " + len);
+                budget.reserve(4L * len);
                 int[] arr = new int[len];
                 for (int i = 0; i < len; i++) arr[i] = in.readInt();
                 return new IntArrayTag(arr);

@@ -44,10 +44,25 @@ public final class PackCatalog {
         // HEE CompendiumEventsClient.<init>, GT ArmorActionManager.init, DE KeyInputHandler.<init>
         // (DE's dreamcraft branch, confirmed by the corresponding GTNewHorizonsCoreMod metadata).
         if ("options.txt".equals(path)) {
-            switch (key) {
-                case "key_key.openCompendium": return "2.9.0".equals(version) ? "25" : "0";
-                case "key_key.gt.open_radial_menu": return "2.9.3".equals(version) ? "0" : "24";
-                case "key_key.placeItem": return "2.9.0".equals(version) ? "47" : "0";
+            switch (version) {
+                case "2.9.0":
+                    switch (key) {
+                        case "key_key.openCompendium": return "25";
+                        case "key_key.gt.open_radial_menu": return "24";
+                        case "key_key.placeItem": return "47";
+                        default: return null;
+                    }
+                case "2.9.1": case "2.9.2":
+                    switch (key) {
+                        case "key_key.openCompendium": case "key_key.placeItem": return "0";
+                        case "key_key.gt.open_radial_menu": return "24";
+                        default: return null;
+                    }
+                case "2.9.3":
+                    switch (key) {
+                        case "key_key.openCompendium": case "key_key.placeItem": case "key_key.gt.open_radial_menu": return "0";
+                        default: return null;
+                    }
                 default: return null;
             }
         }

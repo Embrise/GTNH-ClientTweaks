@@ -44,6 +44,7 @@ public class VerifyUpdater {
         testCheck404AndEndToEndDownload();
         testRejectedTamperedDownloads();
         testCrashRecoveryAndCleanup();
+        testStrictRecovery();
         testApplyNowAndRollback();
         testSubprocessApplier();
         testExitRepair();
@@ -432,7 +433,7 @@ public class VerifyUpdater {
             Files.write(staleTmp, new byte[]{1, 2, 3});
             Files.write(staleOld, new byte[]{4, 5, 6});
             Files.write(pending, validNew);
-            Files.write(sidecar, ("version=2.9-0.2.0\nfileName=GTNH-ClientTweaks-2.9-0.2.0.jar\nsha256=" + newSha + "\n").getBytes(StandardCharsets.UTF_8));
+            Files.write(sidecar, ("requiredMods={}\nversion=2.9-0.2.0\nfileName=GTNH-ClientTweaks-2.9-0.2.0.jar\nsha256=" + newSha + "\n").getBytes(StandardCharsets.UTF_8));
 
             UpdateManager.initializeOnStartup(modsDir, oldJar, "2.9-0.2.0-dev3", null);
             check(!Files.exists(staleTmp), "Stale .tmp must be cleaned on startup");
@@ -452,6 +453,121 @@ public class VerifyUpdater {
             check(!Files.exists(pending) && !Files.exists(sidecar), "Obsolete pending files must be cleaned");
         } finally {
             deleteTree(tmp);
+        }
+    }
+
+    private static void testStrictRecovery() throws Exception {
+        Path dir = Files.createTempDirectory("strict-update");
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try {
+            String current = "2.9-0.2.0", version = "2.9-0.3.0", preview = "2.9-0.3.1-beta1";
+            byte[] oldBytes = buildDummyModJar("gtnhclienttweaks", current);
+            byte[] update = buildDummyModJar("gtnhclienttweaks", version);
+            String sha = sha256(update);
+            String name = "GTNH-ClientTweaks-" + version + ".jar";
+            String url = "http://127.0.0.1:" + server.getAddress().getPort();
+            String base = "{\"version\":\"" + version + "\",\"fileName\":\"" + name
+                + "\",\"downloadUrl\":\"" + url + "/jar\",\"size\":" + update.length
+                + ",\"sha256\":\"" + sha + "\"";
+            String previewBase = base.replace(version, preview);
+            String required = ",\"requiredMods\":{\"dependency\":{\"min\":\"2.0\",\"max\":\"3.0\"}}";
+            server.createContext("/valid", sendBytesHandler(200, (base + required + "}").getBytes(StandardCharsets.UTF_8)));
+            server.createContext("/jar", sendBytesHandler(200, update));
+            String[] malformed = {"null", "[]", "true", "{\"dependency\":[]}", "{\"dependency\":{\"min\":1}}",
+                "{\"dependency\":{\"max\":null}}", "{\"dependency\":{},\"Dependency\":{}}",
+                "{\"dependency\":{\"min\":\"9.0\",\"min\":\"0.0\"}}"};
+            for (int i = 0; i < malformed.length; i++) {
+                String suffix = ",\"requiredMods\":" + malformed[i] + "}";
+                server.createContext("/invalid" + i, sendBytesHandler(200, (base + suffix).getBytes(StandardCharsets.UTF_8)));
+                // Structurally duplicate JSON keys invalidate the entire document; other optional entry errors only hide preview.
+                if (i < malformed.length - 1)
+                    server.createContext("/optional" + i, sendBytesHandler(200,
+                        (base + ",\"prerelease\":" + previewBase + suffix + "}").getBytes(StandardCharsets.UTF_8)));
+            }
+            String deep = repeatChar('[', 300) + "0" + repeatChar(']', 300);
+            server.createContext("/deep", sendBytesHandler(200, (base + ",\"ignored\":" + deep + "}").getBytes(StandardCharsets.UTF_8)));
+            server.start();
+
+            Path old = Files.write(dir.resolve("GTNH-ClientTweaks-" + current + ".jar"), oldBytes);
+            Path pending = dir.resolve(name + ".pending"), target = dir.resolve(name);
+            Path sidecar = dir.resolve(UpdateManager.SIDECAR_NAME);
+            Path attempt = sidecar.resolveSibling(sidecar.getFileName() + ".attempt");
+            Map<String, String> compatible = java.util.Collections.singletonMap("dependency", "2.5");
+            UpdateManager.initializeOnStartup(dir, old, current, compatible);
+            for (int i = 0; i < malformed.length; i++) {
+                UpdateManager.checkSync(url + "/invalid" + i, current, compatible, true);
+                check(UpdateManager.view().state == UpdateManager.State.ERROR && UpdateManager.view().stable == null,
+                    "Malformed stable declaration must not authorize update " + i);
+                if (i < malformed.length - 1) {
+                    UpdateManager.checkSync(url + "/optional" + i, current, compatible, true);
+                    UpdateManager.View available = UpdateManager.view();
+                    check(available.state == UpdateManager.State.UPDATE_AVAILABLE && available.stable != null
+                        && available.preview == null, "Bad optional compatibility hides only preview " + i);
+                }
+            }
+            UpdateManager.checkSync(url + "/deep", current, compatible, true);
+            check(UpdateManager.getState() == UpdateManager.State.ERROR, "Deep manifest rejected without stack overflow");
+            UpdateManager.checkSync(url + "/valid", current, compatible, true);
+            UpdateManager.View available = UpdateManager.view();
+            UpdateManager.downloadSync(available.stable, dir, old);
+            check(available.state == UpdateManager.State.UPDATE_AVAILABLE && available.active == null
+                && UpdateManager.view().state == UpdateManager.State.READY_TO_APPLY, "Display snapshots retain one coherent result");
+            byte[] verifiedRecord = Files.readAllBytes(sidecar);
+
+            UpdateManager.initializeOnStartup(dir, old, current, java.util.Collections.emptyMap());
+            check(UpdateManager.view().recoveryError && UpdateManager.getState() == UpdateManager.State.ERROR
+                && !UpdateManager.launchApplierOnce(), "Missing dependency blocks recovered update");
+            check(java.util.Arrays.equals(update, Files.readAllBytes(pending))
+                && java.util.Arrays.equals(oldBytes, Files.readAllBytes(old)), "Recovery refusal retains both JARs");
+            UpdateManager.initializeOnStartup(dir, old, current, compatible);
+            check(UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY, "Valid declaration resumes");
+
+            java.util.Properties record = new java.util.Properties();
+            try (java.io.Reader reader = Files.newBufferedReader(sidecar, StandardCharsets.UTF_8)) { record.load(reader); }
+            record.remove("requiredMods");
+            try (java.io.Writer writer = Files.newBufferedWriter(sidecar, StandardCharsets.UTF_8)) { record.store(writer, "legacy"); }
+            UpdateManager.initializeOnStartup(dir, old, current, compatible);
+            check(UpdateManager.view().recoveryError && !UpdateManager.launchApplierOnce() && Files.exists(pending)
+                && Files.exists(sidecar), "Legacy sidecar cannot automatically authorize pending file");
+            record.setProperty("version", "2.9-999999999999999999999999.0.0");
+            try (java.io.Writer writer = Files.newBufferedWriter(sidecar, StandardCharsets.UTF_8)) { record.store(writer, "invalid"); }
+            UpdateManager.initializeOnStartup(dir, old, current, compatible);
+            check(UpdateManager.view().recoveryError && Files.exists(pending), "Oversized recovery version cannot crash startup");
+            Files.write(sidecar, verifiedRecord);
+
+            Path malicious = dir.resolve("probe.pending");
+            for (String info : new String[]{"[{\"modid\":\"other\",\"modid\":\"gtnhclienttweaks\",\"version\":\"" + version + "\"}]",
+                    "[{\"modid\":\"gtnhclienttweaks\",\"version\":\"" + version + "\",\"other\":" + deep + "}]"} ) {
+                try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(malicious), StandardCharsets.UTF_8)) {
+                    zip.putNextEntry(new ZipEntry("mcmod.info"));
+                    zip.write(info.getBytes(StandardCharsets.UTF_8));
+                    zip.closeEntry();
+                }
+                check(!gtnhclienttweaks.update.UpdateFiles.verifyJar(malicious, version, null), "Ambiguous or deep JAR metadata rejected");
+            }
+
+            // A real standalone helper conflict must preserve the existing active and advertised files.
+            try { Class.forName("java.lang.ProcessHandle"); }
+            catch (ClassNotFoundException unsupported) { return; }
+            byte[] blocker = {1, 3, 5};
+            Files.write(target, blocker);
+            Path helper = UpdateManager.extractApplierToTemp();
+            UpdateApplier.main(new String[]{"2147483647", old.toString(), pending.toString(), target.toString(), sha,
+                sidecar.toString(), helper.toString(), sha256(oldBytes), old.getFileName().toString()});
+            check(Files.isRegularFile(attempt) && java.util.Arrays.equals(blocker, Files.readAllBytes(target))
+                && java.util.Arrays.equals(oldBytes, Files.readAllBytes(old)) && java.util.Arrays.equals(update, Files.readAllBytes(pending)),
+                "Failed helper retains originals and records exact attempt");
+            UpdateManager.initializeOnStartup(dir, old, current, compatible);
+            check(UpdateManager.view().recoveryError && UpdateManager.getState() == UpdateManager.State.ERROR
+                && !UpdateManager.launchApplierOnce(), "Same failed attempt cannot be auto-launched again");
+            Files.delete(target);
+            UpdateManager.checkSync(url + "/valid", current, compatible, true);
+            UpdateManager.downloadSync(UpdateManager.getLatestManifest(), dir, old);
+            check(!Files.exists(attempt) && UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY,
+                "Explicit verified redownload starts a fresh attempt");
+        } finally {
+            server.stop(0);
+            deleteTree(dir);
         }
     }
 
@@ -665,7 +781,7 @@ public class VerifyUpdater {
             Path latest = mods.resolve("GTNH-ClientTweaks-" + next + ".jar");
             byte[] update = buildDummyModJar("gtnhclienttweaks", next);
             Path pending = Files.write(mods.resolve(latest.getFileName() + ".pending"), update);
-            Path record = Files.write(mods.resolve(UpdateManager.SIDECAR_NAME), ("version=" + next + "\nfileName="
+            Path record = Files.write(mods.resolve(UpdateManager.SIDECAR_NAME), ("requiredMods={}\nversion=" + next + "\nfileName="
                 + latest.getFileName() + "\nsha256=" + sha256(update) + "\n").getBytes(StandardCharsets.UTF_8));
             simulateExit(old, current, latest);
             check(Files.exists(rollbackPath(target, installed)), "Rollback uses actual version even for a stale name");

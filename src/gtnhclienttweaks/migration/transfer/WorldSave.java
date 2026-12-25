@@ -17,6 +17,10 @@ final class WorldSave {
 
     private static void link(DataSource src, Map<String, List<Long>> stamps, Map<String, Companion> parts,
                              String dir, Companion part) throws IOException {
+        if (src instanceof DataSource.DirDataSource) {
+            Path base = ((DataSource.DirDataSource) src).root;
+            DataSource.checkedPath(base, base.resolve(dir));
+        }
         if (!src.exists(dir)) return;
         if (!DataSource.validateZipPath(dir).equals(dir)) throw DataSource.ZipDataSource.invalid();
         List<String> files = src.completeTree(dir);
@@ -60,7 +64,10 @@ final class WorldSave {
         if (!id.isEmpty()) {
             String server = "visualprospecting/server/" + id;
             link(src, stamps, parts, server, Companion.PROSPECTING);
-            for (String player : src.listChildren("visualprospecting/client")) {
+            List<String> errors = new ArrayList<>();
+            List<String> players = src.listChildren("visualprospecting/client", errors::add);
+            if (!errors.isEmpty()) throw DataSource.ZipDataSource.invalid();
+            for (String player : players) {
                 String client = "visualprospecting/client/" + player + "/" + id;
                 link(src, stamps, parts, client, Companion.PROSPECTING);
             }
@@ -75,7 +82,7 @@ final class WorldSave {
         if (Files.size(file) > 4096) throw DataSource.ZipDataSource.invalid();
         try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(file, StandardOpenOption.READ);
              java.nio.channels.FileLock lock = channel.tryLock(0, Long.MAX_VALUE, true)) {
-            if (lock != null) return Files.readAllBytes(file);
+            if (lock != null) return gtnhclienttweaks.codec.BoundedInput.read(file);
         } catch (java.nio.channels.OverlappingFileLockException busy) {
             // Another integrated server holds the lock.
         }

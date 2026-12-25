@@ -35,6 +35,7 @@ public interface DataSource extends Closeable {
     String displayName();
     String subtitle();
     boolean exists(String relPath);
+    default boolean exists(String path, Consumer<String> unreadable) { return exists(path); }
     List<String> listChildren(String relDir);
     List<String> listFilesRecursive(String relDir);
     default List<String> listChildren(String dir, Consumer<String> unreadable) {
@@ -72,6 +73,33 @@ public interface DataSource extends Closeable {
             }
         }
         if (count != expected) throw ZipDataSource.invalid();
+    }
+
+    default String currentStamp(String path) throws IOException {
+        return exists(path) + ":" + size(path) + ":" + lastModified(path);
+    }
+
+    /** Follow the explicitly selected root itself, never an internal link or junction. */
+    static Path checkedPath(Path root, Path path) throws IOException {
+        root = root.toAbsolutePath().normalize();
+        path = path.toAbsolutePath().normalize();
+        if (!path.startsWith(root)) throw ZipDataSource.invalid();
+        // Low-level imports can create a new target directory; validate its existing
+        // ancestors without creating it during preview or treating absence as a link.
+        Path ancestor = root;
+        while (Files.notExists(ancestor, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
+            ancestor = ancestor.getParent();
+            if (ancestor == null) throw ZipDataSource.invalid();
+        }
+        Path base = ancestor.toRealPath().resolve(ancestor.relativize(root)), current = root;
+        for (Path part : root.relativize(path)) {
+            current = current.resolve(part);
+            if (Files.notExists(current, java.nio.file.LinkOption.NOFOLLOW_LINKS)) continue;
+            if (Files.isSymbolicLink(current)
+                    || !current.toRealPath().equals(base.resolve(root.relativize(current))))
+                throw ZipDataSource.invalid();
+        }
+        return path;
     }
 
     byte[] readFile(String relPath) throws IOException;
@@ -115,13 +143,15 @@ public interface DataSource extends Closeable {
         @Override public String sourceInstance() { return name == null ? "" : name; }
         @Override public String modpackVersion() { return modpackVersion; }
 
-        public InputStream stream(String path) throws IOException { return Files.newInputStream(resolveSafe(path)); }
+        public InputStream stream(String path) throws IOException { return Files.newInputStream(checkedPath(root, resolveSafe(path))); }
         public long size(String path) {
+            try { checkedPath(root, resolveSafe(path)); } catch (IOException e) { return 0; }
             long[] cached = statCache.get(normalizeRel(path));
             if (cached != null) return cached[0];
             try { return Files.size(resolveSafe(path)); } catch (IOException e) { return 0; }
         }
         public long lastModified(String path) {
+            try { checkedPath(root, resolveSafe(path)); } catch (IOException e) { return 0; }
             long[] cached = statCache.get(normalizeRel(path));
             if (cached != null) return cached[1];
             try { return Files.getLastModifiedTime(resolveSafe(path)).toMillis(); } catch (IOException e) { return 0L; }
@@ -136,8 +166,26 @@ public interface DataSource extends Closeable {
             return resolved;
         }
 
-        public boolean exists(String relPath) {
-            return Files.exists(resolveSafe(relPath));
+        @Override public String currentStamp(String path) throws IOException {
+            Path file = checkedPath(root, resolveSafe(path));
+            java.nio.file.attribute.BasicFileAttributes attrs = Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes.class);
+            if (!attrs.isRegularFile()) throw ZipDataSource.invalid();
+            return "true:" + attrs.size() + ":" + attrs.lastModifiedTime().toMillis();
+        }
+
+        public boolean exists(String relPath) { return exists(relPath, path -> {}); }
+
+        @Override public boolean exists(String relPath, Consumer<String> unreadable) {
+            try {
+                Path file = checkedPath(root, resolveSafe(relPath));
+                if (Files.notExists(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return false;
+                if (Files.exists(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return true;
+                unreadable.accept(relPath);
+                return false;
+            } catch (IOException | SecurityException e) {
+                unreadable.accept(relPath);
+                return false;
+            }
         }
 
         public List<String> listChildren(String relDir) {
@@ -146,11 +194,14 @@ public interface DataSource extends Closeable {
 
         @Override public List<String> listChildren(String relDir, Consumer<String> unreadable) {
             Path dir = resolveSafe(relDir);
+            try { checkedPath(root, dir); } catch (IOException e) { unreadable.accept(relDir); return Collections.emptyList(); }
             if (Files.notExists(dir) || Files.isRegularFile(dir)) return Collections.emptyList();
             List<String> out = new ArrayList<>();
             try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir)) {
                 for (Path p : ds) {
                     MigrationProgress.checkCancelled();
+                    try { checkedPath(root, p); }
+                    catch (IOException e) { unreadable.accept(root.relativize(p).toString().replace('\\', '/')); continue; }
                     out.add(p.getFileName().toString());
                 }
             } catch (IOException | java.nio.file.DirectoryIteratorException failure) {
@@ -166,6 +217,7 @@ public interface DataSource extends Closeable {
 
         @Override public List<String> listFilesRecursive(String relDir, Consumer<String> unreadable) {
             Path dir = resolveSafe(relDir);
+            try { checkedPath(root, dir); } catch (IOException e) { unreadable.accept(relDir); return Collections.emptyList(); }
             if (Files.isSymbolicLink(dir)) {
                 unreadable.accept(relDir);
                 return Collections.emptyList();
@@ -178,6 +230,7 @@ public interface DataSource extends Closeable {
                     public java.nio.file.FileVisitResult preVisitDirectory(
                             Path d, java.nio.file.attribute.BasicFileAttributes attrs) {
                         MigrationProgress.checkCancelled();
+                        try { checkedPath(root, d); } catch (IOException e) { unreadable.accept(root.relativize(d).toString().replace('\\', '/')); return java.nio.file.FileVisitResult.SKIP_SUBTREE; }
                         if (attrs.isSymbolicLink()) {
                             unreadable.accept(root.relativize(d).toString().replace('\\', '/'));
                             return java.nio.file.FileVisitResult.SKIP_SUBTREE;
@@ -189,6 +242,7 @@ public interface DataSource extends Closeable {
                     public java.nio.file.FileVisitResult visitFile(
                             Path p, java.nio.file.attribute.BasicFileAttributes attrs) {
                         MigrationProgress.checkCancelled();
+                        try { checkedPath(root, p); } catch (IOException e) { unreadable.accept(root.relativize(p).toString().replace('\\', '/')); return java.nio.file.FileVisitResult.CONTINUE; }
                         if (attrs.isRegularFile() && !attrs.isSymbolicLink()) {
                             String rel = root.relativize(p).toString().replace('\\', '/');
                             out.add(rel);
@@ -220,13 +274,13 @@ public interface DataSource extends Closeable {
         }
 
         public byte[] readFile(String relPath) throws IOException {
-            return Files.readAllBytes(resolveSafe(relPath));
+            return gtnhclienttweaks.codec.BoundedInput.read(checkedPath(root, resolveSafe(relPath)));
         }
 
         @Override public List<String> completeTree(String dir) throws IOException {
             final Path base = root.toRealPath();
             final List<String> result = new ArrayList<>();
-            Path start = resolveSafe(dir);
+            Path start = checkedPath(root, resolveSafe(dir));
             if (!Files.isDirectory(start)) throw ZipDataSource.invalid();
             Files.walkFileTree(start, new java.nio.file.SimpleFileVisitor<Path>() {
                 @Override
@@ -479,15 +533,7 @@ public interface DataSource extends Closeable {
 
         static byte[] readEntry(ZipFile zipFile, ZipEntry e) throws IOException {
             try (InputStream in = zipFile.getInputStream(e)) {
-                ByteArrayOutputStream out = new ByteArrayOutputStream();
-                byte[] buf = new byte[8192];
-                int n;
-                while ((n = in.read(buf)) >= 0) {
-                    if ((long) out.size() + n > e.getSize()) throw invalid();
-                    out.write(buf, 0, n);
-                }
-                if (out.size() != e.getSize()) throw invalid();
-                return out.toByteArray();
+                return gtnhclienttweaks.codec.BoundedInput.read(in, e.getSize());
             }
         }
 

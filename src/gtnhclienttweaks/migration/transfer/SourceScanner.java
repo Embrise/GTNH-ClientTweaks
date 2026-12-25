@@ -41,7 +41,10 @@ final class SourceScanner {
         Set<String> saveNames = new HashSet<>();
         for (String name : children(src, "saves", Category.WORLD, coverage)) {
             MigrationProgress.checkCancelled();
-            if (!name.equalsIgnoreCase("NEI") && src.exists("saves/" + name + "/level.dat")) {
+            if (!name.equalsIgnoreCase("NEI") && src.exists("saves/" + name + "/level.dat", p -> {
+                saveNames.add(name);
+                coverage.fileError(Category.WORLD, p, Status.WORLD_READ);
+            })) {
                 saveNames.add(name);
                 WorldSave.scan(src, name, items, vpServerDirs, coverage);
             }
@@ -73,7 +76,7 @@ final class SourceScanner {
             MigrationProgress.checkCancelled();
             if (saveNames.contains(folder) || folder.equals("sp_world")) continue;
             String jsonRel = "TCNodeTracker/" + folder + "/nodes.json";
-            if (!src.exists(jsonRel)) continue;
+            if (!src.exists(jsonRel, p -> coverage.fileError(Category.TC_NODES, p, Status.READ))) continue;
             byte[] bytes = read(src, jsonRel, Category.TC_NODES, coverage);
             if (bytes == null) continue;
             int count = ThaumcraftNodes.countTcNodes(bytes);
@@ -91,7 +94,7 @@ final class SourceScanner {
         for (String name : new String[]{"bookmarks.ini", "favorites.ini"}) {
             MigrationProgress.checkCancelled();
             String file = "saves/NEI/global/" + name;
-            if (!src.exists(file)) continue;
+            if (!src.exists(file, p -> coverage.fileError(Category.NEI_GLOBAL, p, Status.READ))) continue;
             int count = countNonCommentLines(src, file, coverage);
             if (count == 0) continue;
             MigrationItem item = MigrationItem.simple(Category.NEI_GLOBAL, file,
@@ -109,7 +112,8 @@ final class SourceScanner {
         MigrationProgress.checkCancelled();
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanExtras"));
         ExtraFiles.scan(src, items, coverage);
-        ExtraFiles.scanPackOrder(src, items, targetGameDir, snapshot);
+        if (src.exists(PersonalSettings.OPTIONS, p -> coverage.fileError(Category.PACKS, p, Status.READ)))
+            ExtraFiles.scanPackOrder(src, items, targetGameDir, snapshot);
         if (!exporting && items.stream().anyMatch(item -> item.category == Category.PACK_ORDER)
                 && !PersonalSettings.previewPackOrder(targetGameDir, snapshot, coverage))
             items.removeIf(item -> item.category == Category.PACK_ORDER);

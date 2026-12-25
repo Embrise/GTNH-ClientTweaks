@@ -71,6 +71,7 @@ public final class BackupTransaction implements AutoCloseable {
         for (Path p = path; !p.equals(root); p = p.getParent()) {
             if (Files.isSymbolicLink(p)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.symlink", p));
         }
+        DataSource.checkedPath(root, path);
         Path rel = root.relativize(path);
         String name = rel.toString().replace('\\','/');
         if (!(name.equals("servers.dat") || PersonalSettings.supports(name) || CustomConfigs.supports(name)
@@ -181,6 +182,7 @@ public final class BackupTransaction implements AutoCloseable {
     }
 
     void writeMerged(Path file, byte[] input, byte[] output) throws IOException {
+        if (input == null) { writeNew(file, new ByteArrayInputStream(output)); return; }
         write(file, output);
         String expected = input == null ? ABSENT : Base64.getEncoder().encodeToString(
             gtnhclienttweaks.common.Sha256.sha256Digest().digest(input));
@@ -445,11 +447,11 @@ public final class BackupTransaction implements AutoCloseable {
         Path hash = backup.resolve("manifest.sha256");
         if (!Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS)
                 || !Files.isRegularFile(hash, LinkOption.NOFOLLOW_LINKS) || Files.size(hash) != 44
-                || !digest(manifest).equals(new String(Files.readAllBytes(hash), StandardCharsets.US_ASCII))) throw invalid();
+                || !digest(manifest).equals(new String(gtnhclienttweaks.codec.BoundedInput.read(hash), StandardCharsets.US_ASCII))) throw invalid();
         List<Change> changes;
         try {
             Map<String,Object> meta = MiniJson.asObject(MiniJson.parseMetadata(
-                new String(Files.readAllBytes(manifest), StandardCharsets.UTF_8)));
+                new String(gtnhclienttweaks.codec.BoundedInput.read(manifest), StandardCharsets.UTF_8)));
             changes = parseManifestChanges(meta);
         } catch (IllegalArgumentException e) { throw invalid(); }
         for (Change c : changes) {
@@ -459,6 +461,7 @@ public final class BackupTransaction implements AutoCloseable {
                 Path copy = backup.resolve("files").resolve(rel);
                 for (Path p = copy; !p.equals(backup); p = p.getParent())
                     if (Files.isSymbolicLink(p)) throw invalid();
+                DataSource.checkedPath(backup, copy);
                 if (!state(copy).equals(c.before)) throw invalid();
             }
         }
@@ -537,6 +540,7 @@ public final class BackupTransaction implements AutoCloseable {
                 if (progress != null && done % 32 == 0)
                     progress.onProgress(L10n.tr("gtnhclienttweaks.migration.worker.restoring"), done, original.size());
                 Path file = undo.root.resolve(c.rel);
+                undo.relative(file);
                 if (!state(file).equals(c.after) || (c.rel.startsWith("saves")
                         && !c.rel.startsWith(Paths.get("saves/NEI/global")))) {
                     kept++;
@@ -552,7 +556,8 @@ public final class BackupTransaction implements AutoCloseable {
                     removed++;
                 } else {
                     try (InputStream in = Files.newInputStream(backup.resolve("files").resolve(c.rel))) {
-                        undo.write(file, in);
+                        if (ABSENT.equals(c.after)) undo.writeNew(file, in);
+                        else undo.write(file, in);
                     }
                     restored++;
                 }
