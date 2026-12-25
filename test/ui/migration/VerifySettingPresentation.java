@@ -58,9 +58,8 @@ public final class VerifySettingPresentation {
     }
 
     private static void note(DetailCard card, DetailEntry setting) {
-        int at = card.entries.indexOf(setting);
-        check(at >= 0 && at + 1 < card.entries.size() && NOTE.equals(card.entries.get(at + 1).value)
-            && card.entries.get(at + 1).color == UiChrome.ACCENT_GOLD, "A note must remain beside the correct setting");
+        check(card.entries.contains(setting) && NOTE.equals(setting.note),
+            "A note must remain associated with the correct setting");
     }
 
     public static void run() {
@@ -70,6 +69,13 @@ public final class VerifySettingPresentation {
                 I18n.setLanguage(language);
                 compareViews();
                 customExportComparison();
+                SettingChange sound = PreferenceNames.displayChange(OPTIONS, "soundCategory_music", new SettingChange("1.0", "0.57"));
+                check("100%".equals(sound.before) && "57%".equals(sound.value), "Known native volumes use percentage");
+                SettingChange fov = PreferenceNames.displayChange(OPTIONS, "fov", new SettingChange("0.0", "0.5"));
+                check("70°".equals(fov.before) && "90°".equals(fov.value), "Native FOV uses degrees");
+                SettingChange precise = new SettingChange("0.571", "0.572");
+                check(PreferenceNames.displayChange(OPTIONS, "soundCategory_music", precise) == precise,
+                    "Distinct slider settings must not round to identical display values");
             }
         } finally { I18n.setLanguage(previous); }
     }
@@ -135,7 +141,7 @@ public final class VerifySettingPresentation {
             && reviewedFiles.get(0).children == null,
             "Confirmation overview contains only file summaries; the selected value has one read-only detail");
         note(reviewedFiles.get(0).detailCard, reviewedFileMove);
-        check(reviewedFiles.get(0).detailCard.entries.stream().noneMatch(entry -> EXCLUDED_NOTE.equals(entry.value))
+        check(reviewedFiles.get(0).detailCard.entries.stream().noneMatch(entry -> EXCLUDED_NOTE.equals(entry.note) || EXCLUDED_NOTE.equals(entry.value))
             && reviewedFiles.get(0).detailCard.comparison == Comparison.IMPORT,
             "Unselected notes and editor semantics do not leak into review");
         font.lines.clear();

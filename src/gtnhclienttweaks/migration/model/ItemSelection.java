@@ -36,18 +36,41 @@ final class ItemSelection {
     void toggle(String path, String key, Map<String, MigrationItem.FilePreview> previews) {
         MigrationItem.FilePreview file = previews.get(path);
         if (file == null || file.changes.isEmpty() || (key != null && !file.changes.containsKey(key))) return;
-        if (keys == null) {
-            keys = new HashMap<>();
-            if (selected) previews.forEach((name, preview) -> {
-                if (!preview.changes.isEmpty()) keys.put(name, new HashSet<>(preview.changes.keySet()));
-            });
-        }
+        expand(previews);
         Set<String> chosen = keys.computeIfAbsent(path, ignored -> new HashSet<>());
         if (key == null) {
-            if (chosen.size() == file.changes.size()) chosen.clear();
-            else chosen.addAll(file.changes.keySet());
+            Set<String> ordinary = new HashSet<>(file.changes.keySet());
+            ordinary.removeAll(file.legacyDefaults.keySet());
+            if (chosen.containsAll(ordinary)) chosen.removeAll(ordinary);
+            else chosen.addAll(ordinary);
         } else if (!chosen.remove(key)) chosen.add(key);
-        if (chosen.isEmpty()) keys.remove(path);
+        normalize(previews);
+    }
+
+    private void expand(Map<String, MigrationItem.FilePreview> previews) {
+        if (keys != null) return;
+        keys = new HashMap<>();
+        if (selected) previews.forEach((name, preview) -> {
+            if (!preview.changes.isEmpty()) keys.put(name, new HashSet<>(preview.changes.keySet()));
+        });
+    }
+
+    void chooseOrdinary(boolean enabled, Map<String, MigrationItem.FilePreview> previews, boolean resetLegacy) {
+        expand(previews);
+        for (Map.Entry<String, MigrationItem.FilePreview> entry : previews.entrySet()) {
+            MigrationItem.FilePreview file = entry.getValue();
+            Set<String> chosen = keys.computeIfAbsent(entry.getKey(), ignored -> new HashSet<>());
+            if (resetLegacy) chosen.clear();
+            Set<String> ordinary = new HashSet<>(file.changes.keySet());
+            ordinary.removeAll(file.legacyDefaults.keySet());
+            if (enabled) chosen.addAll(ordinary);
+            else chosen.removeAll(ordinary);
+        }
+        normalize(previews);
+    }
+
+    private void normalize(Map<String, MigrationItem.FilePreview> previews) {
+        keys.values().removeIf(Set::isEmpty);
         selected = !keys.isEmpty();
         if (!selected || previews.entrySet().stream().allMatch(e ->
                 count(e.getKey(), 0) == e.getValue().changes.size())) keys = null;

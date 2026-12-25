@@ -102,25 +102,23 @@ final class SourceScanner {
             items.add(item);
         }
         ConflictPolicy.addServers(src, items, snapshot, coverage);
-        PersonalSettings.scan(src, items, coverage, snapshot);
+        boolean exporting = src.isSameRoot(targetGameDir);
+        if (targetVersion == null) targetVersion = exporting ? src.modpackVersion() : SourceInfo.detectModpackVersion(targetGameDir, null);
+        PersonalSettings.scan(src, items, coverage, snapshot, exporting ? null : targetVersion);
         CustomConfigs.scan(src, items, coverage, snapshot);
         MigrationProgress.checkCancelled();
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanExtras"));
         ExtraFiles.scan(src, items, coverage);
         ExtraFiles.scanPackOrder(src, items, targetGameDir, snapshot);
-        boolean hasCustomCfg = items.stream().anyMatch(item -> item.category == Category.CUSTOM_CFG);
-        boolean exporting = src.isSameRoot(targetGameDir);
         if (!exporting && items.stream().anyMatch(item -> item.category == Category.PACK_ORDER)
                 && !PersonalSettings.previewPackOrder(targetGameDir, snapshot, coverage))
             items.removeIf(item -> item.category == Category.PACK_ORDER);
-        if (hasCustomCfg && targetVersion == null)
-            targetVersion = exporting ? src.modpackVersion() : SourceInfo.detectModpackVersion(targetGameDir, null);
         MigrationProgress.checkCancelled();
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanStats"));
         for (MigrationItem item : items) {
             MigrationProgress.checkCancelled();
             if (item.category == Category.TC_NODES) item.files.add(item.sourceRelDir + "/nodes.json");
-            if (item.category.personal()) item.importSummary = PersonalSettings.preview(src, item, targetGameDir, snapshot, exporting, coverage);
+            if (item.category.personal()) item.importSummary = PersonalSettings.preview(src, item, targetGameDir, snapshot, exporting, coverage, targetVersion);
             if (item.category == Category.CUSTOM_CFG) {
                 item.importSummary = CustomConfigs.preview(src, item, targetGameDir, targetVersion, exporting, snapshot, coverage);
             }

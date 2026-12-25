@@ -37,9 +37,21 @@ public final class PackCatalog {
     }
 
     public static String defaultValue(String path, String label, String key) {
-        if (DEFAULTS == null || path == null || key == null) return null;
+        if (path == null || key == null) return null;
         String version = version(label);
         if (version.isEmpty()) return null;
+        // These three registrations were checked in the four official 2.9.0–2.9.3 JAR sets:
+        // HEE CompendiumEventsClient.<init>, GT ArmorActionManager.init, DE KeyInputHandler.<init>
+        // (DE's dreamcraft branch, confirmed by the corresponding GTNewHorizonsCoreMod metadata).
+        if ("options.txt".equals(path)) {
+            switch (key) {
+                case "key_key.openCompendium": return "2.9.0".equals(version) ? "25" : "0";
+                case "key_key.gt.open_radial_menu": return "2.9.3".equals(version) ? "0" : "24";
+                case "key_key.placeItem": return "2.9.0".equals(version) ? "47" : "0";
+                default: return null;
+            }
+        }
+        if (DEFAULTS == null) return null;
         Map<String,Object> fields = MiniJson.asObject(DEFAULTS.get(path));
         if (fields == null) return null;
         Object rule = fields.get(key);

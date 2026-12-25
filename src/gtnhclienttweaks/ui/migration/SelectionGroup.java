@@ -44,13 +44,16 @@ final class SelectionGroup {
         String status = String.join(" | ", notes);
         Row row = new Row(label, status.isEmpty() ? desc : status, TEXT_PRIMARY, mark == null ? null : toggle);
         row.mark = mark;
-        row.rightMeta = summary.displaySelected + "/" + summary.displayTotal;
+        if (summary.displayTotal > 0 || summary.bothDefaultTotal == 0)
+            row.rightMeta = summary.displaySelected + "/" + summary.displayTotal;
         if (pending > 0 || failures > 0) row.descColor = ACCENT_GOLD;
 
-        boolean partial = summary.partial();
-        row.rightMetaColor = selectionColor(selected > 0, partial);
+        boolean fieldCounts = summary.countUnit != CountUnit.ITEMS;
+        boolean partial = fieldCounts ? summary.displaySelected > 0 && summary.displaySelected < summary.displayTotal : summary.partial();
+        boolean chosen = fieldCounts ? summary.displaySelected > 0 : selected > 0;
+        row.rightMetaColor = selectionColor(chosen, partial);
         DetailCard card = new DetailCard(label, row.rightMetaColor);
-        card.selection = selectionLabel(selected > 0, partial);
+        card.selection = summary.displayTotal == 0 && summary.bothDefaultTotal > 0 ? null : selectionLabel(chosen, partial);
         if (!status.isEmpty()) card.addText(status, row.descColor);
         if (!items.isEmpty() && items.stream().allMatch(item -> item.category == Category.CUSTOM_CFG))
             card.addText(L10n.tr("gtnhclienttweaks.migration.customCfg.spNotice"), ACCENT_GOLD);
@@ -58,9 +61,9 @@ final class SelectionGroup {
         String totals = countText(summary);
         if (totalBytes > 0) {
             String sizeLabel = summary.countUnit == CountUnit.ITEMS ? "groupTotalSize" : "sourceFilesSize";
-            totals += " | " + L10n.tr("gtnhclienttweaks.migration.detail." + sizeLabel, size(totalBytes));
+            totals += (totals.isEmpty() ? "" : " | ") + L10n.tr("gtnhclienttweaks.migration.detail." + sizeLabel, size(totalBytes));
         }
-        card.addText(totals, TEXT_SUB);
+        if (!totals.isEmpty()) card.addText(totals, TEXT_SUB);
         addContents(card, desc, categorySummary, unavailable, fileContents);
         if (manual > 0) {
             String hint = mark == null ? "riskBranchHint" : "mixedBranchHint";
@@ -72,11 +75,14 @@ final class SelectionGroup {
     }
 
     private static String countText(GroupSummary group) {
+        if (group.displayTotal == 0 && group.bothDefaultTotal > 0) return "";
+        String counts;
         if (group.countUnit == CountUnit.SETTINGS)
-            return L10n.tr("gtnhclienttweaks.migration.diff.chosen", group.displaySelected, group.displayTotal);
-        if (group.countUnit == CountUnit.RULES)
-            return L10n.tr("gtnhclienttweaks.migration.rules.chosen", group.displaySelected, group.displayTotal);
-        return itemsSelected(group.displaySelected, group.displayTotal);
+            counts = L10n.tr("gtnhclienttweaks.migration.diff.chosen", group.displaySelected, group.displayTotal);
+        else if (group.countUnit == CountUnit.RULES)
+            counts = L10n.tr("gtnhclienttweaks.migration.rules.chosen", group.displaySelected, group.displayTotal);
+        else counts = itemsSelected(group.displaySelected, group.displayTotal);
+        return counts;
     }
 
     private void addContents(DetailCard card, String desc, boolean categorySummary,
@@ -100,9 +106,11 @@ final class SelectionGroup {
             categories.forEach((category, group) -> {
                 GroupSummary categoryCounts = MigrationSelection.summarizeGroup(group);
                 int chosen = categoryCounts.selected();
-                boolean partial = categoryCounts.partial();
+                boolean partial = categoryCounts.countUnit == CountUnit.ITEMS ? categoryCounts.partial()
+                    : categoryCounts.displaySelected > 0 && categoryCounts.displaySelected < categoryCounts.displayTotal;
                 String status = countText(categoryCounts);
                 if (partial) status += " | " + selectionLabel(true, true);
+                status = PreferenceRows.withDefaultChanges(status, categoryCounts.bothDefaultTotal);
                 card.addSelection(category.tag(), status, TEXT_PRIMARY, selectionColor(chosen > 0, partial), false);
             });
         } else {
@@ -112,10 +120,13 @@ final class SelectionGroup {
                 boolean isPath = item.category == Category.CUSTOM_CFG
                     || item.category.extra() && item.category != Category.PACK_ORDER
                     || item.category == Category.JM_MP || item.category == Category.VP_CLIENT || item.category == Category.TC_NODES;
-                String status = itemSelection(item);
-                if (summary.countUnit == CountUnit.ITEMS && hasSettingChanges(item) && item.partial())
+                boolean settings = hasSettingChanges(item);
+                boolean partial = settings ? item.selectedSettingCount() > 0
+                    && item.selectedSettingCount() < item.offeredSettingCount() : item.partial();
+                String status = PreferenceRows.withDefaultChanges(itemSelection(item), item.bothDefaultSettingCount());
+                if (summary.countUnit == CountUnit.ITEMS && settings && partial)
                     status += " | " + selectionLabel(true, true);
-                card.addSelection(label, status, TEXT_PRIMARY, selectionColor(item.selected(), item.partial()), isPath);
+                card.addSelection(label, status, TEXT_PRIMARY, selectionColor(item.selected(), partial), isPath);
             }
             if (items.size() > 8)
                 card.addText(L10n.tr("gtnhclienttweaks.migration.group.moreItems", items.size() - 8), TEXT_MUTED);

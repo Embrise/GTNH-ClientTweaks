@@ -14,9 +14,11 @@ import net.minecraft.client.gui.GuiScreen;
 /** Scrollable row list, scrollbar, and detail-panel inspection state. */
 final class ItemList {
     enum Mark { NONE, SOME, ALL }
-    enum Interaction { DEFAULT, ENTRY, REVIEW }
+    enum Interaction { DEFAULT, ENTRY, REVIEW, INSTANCE }
     Interaction interaction = Interaction.DEFAULT;
     private static final int DETAIL_CONTROL_WIDTH = 60;
+    // Match the actual source-card text metrics. The five-pixel gap is outside the visible card.
+    private static final int INSTANCE_PADDING = 6, INSTANCE_LINE = 12, INSTANCE_GLYPH = 9, INSTANCE_GAP = 5;
     /** Fixed groups expose their children without adding a disclosure action. */
     enum Disclosure { CLOSED, OPEN, FIXED }
 
@@ -46,6 +48,17 @@ final class ItemList {
         void draw(ItemList list, FontRenderer fr, Row row, int y, int bottom, boolean hover, int mx);
     }
     RowView rowView;
+
+    static final class SourceLine {
+        final String left, right;
+        final int leftColor, rightColor;
+        SourceLine(String left, int leftColor, String right, int rightColor) {
+            this.left = left;
+            this.leftColor = leftColor;
+            this.right = right;
+            this.rightColor = rightColor;
+        }
+    }
 
     static final class Row {
         Consumer<List<Row>> children;
@@ -80,6 +93,7 @@ final class ItemList {
         int frameBorder = UiChrome.LIST_EDGE;
         DetailRenderer.DetailCard detailCard;
         String inspectKey = "";
+        final List<SourceLine> instanceLines = new ArrayList<>();
 
         Row(String name, String description, int color, Runnable click) {
             this.name = name;
@@ -244,6 +258,14 @@ final class ItemList {
             row.top = contentHeight;
             contentHeight += height(row);
         }
+        if (interaction == Interaction.INSTANCE) {
+            // Instance cards may be taller than the entire list. Only this page stores
+            // scroll positions in pixels, keeping every part of a long path reachable.
+            lastOffset = Math.max(0, contentHeight - viewport);
+            revealKey = null;
+            scroll(offset);
+            return;
+        }
         lastOffset = Math.min(Math.max(0, rows.size() - 1), firstVisible(rows.size()));
         // The visible index may have moved during a rebuild; find the actual branch by stable key.
         Row reveal = findRow(revealKey);
@@ -287,13 +309,27 @@ final class ItemList {
     }
 
     private int height(Row row) {
+        if (interaction == Interaction.INSTANCE && !row.instanceLines.isEmpty())
+            return 2 * INSTANCE_PADDING + INSTANCE_GLYPH + INSTANCE_GAP
+                + INSTANCE_LINE * (row.instanceLines.size() - 1);
         if (row.inactive) return 17;
         return rowView != null && row.description.isEmpty() ? UiChrome.CHOICE_HEIGHT : rowH;
     }
 
     private int top(int index) { return index == rows.size() ? contentHeight : rows.get(index).top; }
 
-    int rowY(int index) { return listY + top(index) - top(offset); }
+    int rowY(int index) { return listY + top(index) - (interaction == Interaction.INSTANCE ? offset : top(offset)); }
+
+    int firstVisibleIndex() {
+        if (interaction != Interaction.INSTANCE) return offset;
+        int lo = 0, hi = rows.size();
+        while (lo < hi) {
+            int mid = (lo + hi) >>> 1;
+            if (top(mid + 1) <= offset) lo = mid + 1;
+            else hi = mid;
+        }
+        return lo;
+    }
 
     private int firstVisible(int end) {
         int start = end;
@@ -308,9 +344,13 @@ final class ItemList {
 
     void scroll(int position) {
         offset = Math.max(0, Math.min(lastOffset, position));
-        int end = offset;
-        while (end < rows.size() && top(end + 1) - top(offset) <= viewport) end++;
-        capacity = end - offset;
+        int first = firstVisibleIndex(), end = first;
+        if (interaction == Interaction.INSTANCE) {
+            while (end < rows.size() && top(end) < offset + viewport && viewport > 0) end++;
+        } else {
+            while (end < rows.size() && top(end + 1) - top(offset) <= viewport) end++;
+        }
+        capacity = end - first;
     }
 
     void scrollKey(int code) {
@@ -321,6 +361,14 @@ final class ItemList {
             return;
         }
         if (lastOffset == 0) return;
+        if (interaction == Interaction.INSTANCE) {
+            int pageStep = Math.max(12, viewport - 12);
+            if (code == 200) scroll(offset - 12);
+            else if (code == 208) scroll(offset + 12);
+            else if (code == 201) scroll(offset - pageStep);
+            else if (code == 209) scroll(offset + pageStep);
+            return;
+        }
         if (code == 200) scroll(offset - 1);
         else if (code == 208) scroll(offset + 1);
         else if (code == 201) scroll(firstVisible(offset));
@@ -335,7 +383,8 @@ final class ItemList {
             return;
         }
         if (!fullDetail && x >= left && x <= right + 12 && y >= listY
-                && y < listY + viewport && lastOffset > 0) scroll(offset - Integer.signum(delta));
+                && y < listY + viewport && lastOffset > 0)
+            scroll(offset - Integer.signum(delta) * (interaction == Interaction.INSTANCE ? 12 : 1));
     }
 
     private int listBottomGap() { return !rows.isEmpty() && rows.get(0).framed ? 5 : 2; }
@@ -344,6 +393,10 @@ final class ItemList {
 
     private void drag(int y) {
         int span = Math.max(1, track() - thumb());
+        if (interaction == Interaction.INSTANCE) {
+            scroll(Math.round((y - listY - thumb() / 2.0f) * lastOffset / span));
+            return;
+        }
         int target = Math.round((y - listY - thumb() / 2.0f) * top(lastOffset) / span);
         int lo = 0, hi = lastOffset;
         while (lo < hi) {
@@ -394,7 +447,8 @@ final class ItemList {
 
     private int rowAt(int x, int y) {
         if (rows.isEmpty() || x < left || x >= listRight() || y < listY || y >= listY + viewport) return -1;
-        for (int i = offset; i < offset + capacity; i++) {
+        int first = firstVisibleIndex();
+        for (int i = first; i < first + capacity; i++) {
             Row row = rows.get(i);
             int bottom = rowY(i + 1);
             if (y < bottom) return x >= rowLeft(row) && y < bottom - (row.framed ? 5 : 2) ? i : -1;
@@ -442,6 +496,11 @@ final class ItemList {
             return true;
         }
         int top = rowY(index), bottom = rowY(index + 1) - (r.framed ? 5 : 2);
+        if (interaction == Interaction.INSTANCE) {
+            if (button != 0 || !allowActions || r.click == null) return false;
+            r.click.run();
+            return true;
+        }
         if (interaction == Interaction.ENTRY) {
             int cy = (top + bottom) / 2;
             boolean control = x >= entryControlLeft() && x < right - 4 && y >= cy - 7 && y < cy + 7;
@@ -481,6 +540,7 @@ final class ItemList {
     }
 
     Row draw(FontRenderer fr, int mx, int my, boolean canBrowse, boolean reviewPage) {
+        if (interaction == Interaction.INSTANCE) return drawInstances(fr, mx, my, canBrowse);
         if (fullDetail) {
             drawPanel(fr, mx, my);
             return null;
@@ -570,18 +630,51 @@ final class ItemList {
 
         if (useSidePanel) drawPanel(fr, mx, my);
 
+        drawScrollbar(mx, my, canBrowse);
+        return hoveredRow;
+    }
+
+    private void drawScrollbar(int mx, int my, boolean canBrowse) {
         if (lastOffset > 0 && track() > 8) {
             int sx = right + 4;
             int sh = track();
             int th = thumb();
-            int tyBar = listY + (int) ((long) top(offset) * (sh - th) / top(lastOffset));
+            int pos = interaction == Interaction.INSTANCE ? offset : top(offset);
+            int limit = interaction == Interaction.INSTANCE ? lastOffset : top(lastOffset);
+            int tyBar = listY + (int) ((long) pos * (sh - th) / Math.max(1, limit));
             boolean barHover = canBrowse && mx >= right + 2 && mx <= right + 12
                 && my >= listY && my < listY + sh;
             GuiScreen.func_73734_a(sx, listY, sx + 6, listY + sh, 0x66000000);
             int thumbColor = dragging ? 0xffffffff : barHover ? 0xffd8d8d8 : 0xff9a9a9a;
             GuiScreen.func_73734_a(sx + 1, tyBar, sx + 5, tyBar + th, thumbColor);
         }
-        return hoveredRow;
+    }
+
+    private Row drawInstances(FontRenderer fr, int mx, int my, boolean canBrowse) {
+        int first = firstVisibleIndex(), hovered = canBrowse ? rowAt(mx, my) : -1;
+        int viewportBottom = listY + viewport;
+        for (int i = first; i < first + capacity; i++) {
+            Row row = rows.get(i);
+            int y = rowY(i), bottom = rowY(i + 1) - INSTANCE_GAP;
+            int clippedTop = Math.max(listY, y), clippedBottom = Math.min(viewportBottom, bottom);
+            if (clippedTop >= clippedBottom) continue;
+            int bg = i == hovered && row.click != null ? 0xcc222222 : UiChrome.LIST_BG;
+            GuiScreen.func_73734_a(left, clippedTop, right, clippedBottom, bg);
+            GuiScreen.func_73734_a(left, clippedTop, left + 1, clippedBottom, row.frameBorder);
+            GuiScreen.func_73734_a(right - 1, clippedTop, right, clippedBottom, row.frameBorder);
+            if (y >= listY) GuiScreen.func_73734_a(left, y, right, y + 1, row.frameBorder);
+            if (bottom <= viewportBottom) GuiScreen.func_73734_a(left, bottom - 1, right, bottom, row.frameBorder);
+            for (int j = 0; j < row.instanceLines.size(); j++) {
+                int ty = y + INSTANCE_PADDING + INSTANCE_LINE * j;
+                if (ty < listY || ty + INSTANCE_GLYPH > viewportBottom) continue;
+                SourceLine line = row.instanceLines.get(j);
+                if (!line.left.isEmpty()) fr.func_78261_a(line.left, left + 10, ty, line.leftColor);
+                if (!line.right.isEmpty()) fr.func_78261_a(line.right,
+                    right - 10 - fr.func_78256_a(line.right), ty, line.rightColor);
+            }
+        }
+        drawScrollbar(mx, my, canBrowse);
+        return hovered < 0 ? null : rows.get(hovered);
     }
 
     private void drawPanel(FontRenderer fr, int mx, int my) {
@@ -592,6 +685,7 @@ final class ItemList {
     }
 
     String rangeText() {
-        return !fullDetail && lastOffset > 0 && capacity > 0 ? (offset + 1) + "-" + (offset + capacity) + " / " + rows.size() : "";
+        int first = firstVisibleIndex();
+        return !fullDetail && lastOffset > 0 && capacity > 0 ? (first + 1) + "-" + (first + capacity) + " / " + rows.size() : "";
     }
 }

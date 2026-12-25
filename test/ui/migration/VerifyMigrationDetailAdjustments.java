@@ -96,24 +96,35 @@ public final class VerifyMigrationDetailAdjustments {
         for (int i = 0; i < changes.length; i++) {
             int index = i;
             card.addChange("Combination " + i, "combo" + i, changes[i]).selectable(false, () -> picked[0] = index);
-            before[i] = L10n.tr("gtnhclienttweaks.migration.diff.keep", changes[i].before);
-            after[i] = L10n.tr("gtnhclienttweaks.migration.diff.use", changes[i].value);
+            before[i] = changes[i].before;
+            after[i] = changes[i].value;
             longest = Math.max(longest, Math.max(font.func_78256_a(before[i]), font.func_78256_a(after[i])));
         }
-        int width = 2 * (longest + 18) + 45;
-        DetailRenderer.drawDetailPanel(font, card, 0, 0, width, 280, "Details", "");
-        int[] left = font.positions.get(before[0]), right = font.positions.get(after[0]);
-        int[] nextLeft = font.positions.get(before[1]), nextRight = font.positions.get(after[1]);
-        check(left != null && right != null && nextLeft != null && nextRight != null
-            && left[0] == nextLeft[0] && right[0] == nextRight[0] && left[1] == right[1] && nextLeft[1] == nextRight[1],
-            "Stack names above aligned complete combinations: " + font.drawn);
-        card.click(nextRight[0], nextRight[1]);
-        check(picked[0] == 1, "Aligned stacked selection retains exact target");
-        font.lines.clear();
-        DetailRenderer.drawDetailPanel(font, card, 0, 0, 192, 320, "Details", "");
-        String all = String.join("", font.drawn);
-        for (int i = 0; i < changes.length; i++)
-            check(all.contains(before[i]) && all.contains(after[i]), "Narrow comparison retains complete values: " + all);
+        int width = 4 * longest + 120;
+        net.minecraft.client.gui.GuiScreen.rectangles = new ArrayList<>();
+        try {
+            DetailRenderer.drawDetailPanel(font, card, 0, 0, width, 280, "Details", "");
+            int[] left = font.positions.get(before[0]), nextLeft = font.positions.get(before[1]);
+            List<int[]> buttons = VerifyCompareTable.buttons();
+            check(left != null && nextLeft != null && left[0] == nextLeft[0] && buttons.size() == 2,
+                "Aligned projected keyboard combinations: " + font.drawn);
+            check(VerifyCompareTable.buttonText(font, buttons.get(0)).contains(after[0])
+                && VerifyCompareTable.buttonText(font, buttons.get(1)).contains(after[1]),
+                "Alternative binding values belong in their corresponding actions");
+            card.click(nextLeft[0], nextLeft[1]);
+            check(picked[0] == -1, "Projected value is not a button");
+            int[] action = buttons.get(1);
+            card.click(action[0] + 5, action[1] + 6);
+            check(picked[0] == 1, "Aligned button retains exact target");
+            font.lines.clear();
+            net.minecraft.client.gui.GuiScreen.rectangles.clear();
+            DetailRenderer.drawDetailPanel(font, card, 0, 0, 192, 420, "Details", "");
+            String all = String.join("", font.drawn);
+            for (int i = 0; i < changes.length; i++)
+                check(all.contains(before[i]) && all.contains(after[i]), "Narrow result and alternative action retain complete values: " + all);
+        } finally {
+            net.minecraft.client.gui.GuiScreen.rectangles = null;
+        }
     }
 
     private static void links() {

@@ -18,6 +18,7 @@ final class PageLayout {
     boolean useSidePanel, compactLayout;
     final List<DetailRenderer.DetailCard> pageCards = new ArrayList<>();
     DetailRenderer.DetailCard importReviewCard;
+    int importPathTop;
     private int[] pageCardHeights;
     private int compactTop;
     private DetailRenderer.DetailCard dragging;
@@ -52,12 +53,32 @@ final class PageLayout {
             right = panelRight - 12;
         }
         actionRight = useSidePanel ? detailRight : right;
-        listY = panelTop + 46;
+        // Import steps share a ten-pixel gap below the subtitle's actual glyphs.
+        boolean importStep = !exporting && (page == Page.SOURCE || page == Page.SELECT || page == Page.REVIEW);
+        listY = panelTop + (importStep ? 42 : 46);
         cardTop = importReview ? listY : panelTop + 42;
         rowH = 28;
         innerW = right - left;
         footerY = panelBottom - 29;
         listEnd = panelBottom - 53;
+    }
+
+    /** Instance sources have no second detail surface; keep the full original panel width. */
+    void instanceSourceList() {
+        useSidePanel = false;
+        right = panelRight - 12;
+        actionRight = right;
+        innerW = right - left;
+        detailLeft = detailRight = 0;
+    }
+
+    /** One measured full-width card contains identities, complete paths, and source metadata. */
+    void layoutImportPaths(FontRenderer fr, DetailRenderer.DetailCard paths) {
+        importReviewCard = paths;
+        importPathTop = cardTop;
+        int available = Math.max(0, listEnd - importPathTop - 6 - rowH);
+        importCardHeight = Math.min(DetailRenderer.measureDetailCard(fr, paths, actionRight - left), available);
+        listY = importPathTop + importCardHeight + 6;
     }
 
     int compact(FontRenderer font, ItemList list) {
@@ -113,12 +134,12 @@ final class PageLayout {
                 overflow |= pageCards.get(i).maxScroll > 0;
                 y += pageCardHeights[i] + GAP;
             }
-        } else if (importReviewCard != null) {
-            drawCard(font, importReviewCard, cardTop, importCardHeight, actionRight);
-            overflow = importReviewCard.maxScroll > 0;
+        } else if (importReviewCard != null && importCardHeight > 0) {
+            DetailRenderer.drawStaticDetailCard(font, importReviewCard, left, importPathTop,
+                actionRight, importPathTop + importCardHeight, true);
         }
-        if (overflow) UiChrome.drawTrimmed(font, L10n.tr("gtnhclienttweaks.migration.diff.scroll"),
-            left, (compactLayout ? compactTop : cardTop) - 11, (compactLayout ? right : actionRight) - left, 0x9ebacc);
+        if (overflow && compactLayout) UiChrome.drawTrimmed(font, L10n.tr("gtnhclienttweaks.migration.diff.scroll"),
+            left, compactTop - 11, right - left, 0x9ebacc);
     }
 
     private void drawCard(FontRenderer font, DetailRenderer.DetailCard card, int y, int h, int end) {
@@ -134,7 +155,7 @@ final class PageLayout {
                 if (y >= top && y < top + pageCardHeights[i]) return pageCards.get(i);
                 top += pageCardHeights[i] + GAP;
             }
-        } else if (y >= cardTop && y < cardTop + importCardHeight) return importReviewCard;
+        } else if (importReviewCard != null && y >= importPathTop && y < importPathTop + importCardHeight) return importReviewCard;
         return null;
     }
 

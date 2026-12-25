@@ -64,13 +64,34 @@ final class PreferenceNames {
         return L10n.tr("gtnhclienttweaks.migration.filePurpose." + purpose);
     }
 
-    /** Format only the supported native keybinding sources; writes still use the original SettingChange. */
+    /** Use native-value semantics for known settings; writes still use the original SettingChange. */
     static SettingChange displayChange(String path, String key, SettingChange change) {
         if ("config/bogosorter/keybinds.json".equals(path))
             return new SettingChange(combo(change.before), combo(change.value));
-        if ("options.txt".equals(path) && key.startsWith("key_"))
-            return new SettingChange(binding(change.before), binding(change.value));
+        if ("options.txt".equals(path)) {
+            if (key.startsWith("key_")) return new SettingChange(binding(change.before), binding(change.value));
+            boolean volume = key.startsWith("soundCategory_");
+            if (volume || "fov".equals(key)) {
+                // Sound is a 0..1 fraction; native FOV is (degrees - 70) / 40.
+                String before = sliderValue(change.before, volume);
+                String after = sliderValue(change.value, volume);
+                // Do not round two distinct settings to the same apparent value.
+                if (before != null && before.equals(after) && !change.before.equals(change.value)) return change;
+                return new SettingChange(before, after);
+            }
+        }
         return change;
+    }
+
+    private static String sliderValue(String value, boolean volume) {
+        if (value == null) return null;
+        try {
+            double fraction = Double.parseDouble(value);
+            if (!Double.isFinite(fraction) || fraction < (volume ? 0 : -1) || fraction > 1) return value;
+            return volume ? Math.round(fraction * 100) + "%" : Math.round(70 + fraction * 40) + "°";
+        } catch (NumberFormatException invalid) {
+            return value;
+        }
     }
 
     private static String combo(String value) {

@@ -5,6 +5,8 @@ import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.config.ConfigStore;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
+import gtnhclienttweaks.migration.model.MigrationItem.DefaultChange;
+import gtnhclienttweaks.migration.pack.PackCatalog;
 import gtnhclienttweaks.migration.model.MigrationItem.SkipReason;
 import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.migration.model.ScanCoverage.Status;
@@ -40,14 +42,19 @@ public final class PersonalSettings {
     }
 
     public static void scan(DataSource src, List<MigrationItem> items, ScanCoverage coverage, SettingsSnapshot snapshot) {
-        add(src, items, coverage, snapshot, Category.GAME, "gtnhclienttweaks.migration.personal.gameDesc", ModPreferences.GAME);
-        add(src, items, coverage, snapshot, Category.KEYS, "gtnhclienttweaks.migration.personal.keysDesc", ModPreferences.KEYS);
-        add(src, items, coverage, snapshot, Category.TWEAKS, "gtnhclienttweaks.migration.personal.tweaksDesc", Collections.singletonList(TWEAKS));
-        add(src, items, coverage, snapshot, Category.NEI_PREFS, "gtnhclienttweaks.migration.personal.neiDesc", Collections.singletonList(NEI));
-        add(src, items, coverage, snapshot, Category.MAP_PREFS, "gtnhclienttweaks.migration.personal.mapDesc", MAP_FILES);
+        scan(src, items, coverage, snapshot, null);
     }
 
-    private static void add(DataSource src, List<MigrationItem> items, ScanCoverage coverage, SettingsSnapshot snapshot, Category cat, String descKey, List<String> paths) {
+    public static void scan(DataSource src, List<MigrationItem> items, ScanCoverage coverage, SettingsSnapshot snapshot,
+                            String targetVersion) {
+        add(src, items, coverage, snapshot, targetVersion, Category.GAME, "gtnhclienttweaks.migration.personal.gameDesc", ModPreferences.GAME);
+        add(src, items, coverage, snapshot, targetVersion, Category.KEYS, "gtnhclienttweaks.migration.personal.keysDesc", ModPreferences.KEYS);
+        add(src, items, coverage, snapshot, targetVersion, Category.TWEAKS, "gtnhclienttweaks.migration.personal.tweaksDesc", Collections.singletonList(TWEAKS));
+        add(src, items, coverage, snapshot, targetVersion, Category.NEI_PREFS, "gtnhclienttweaks.migration.personal.neiDesc", Collections.singletonList(NEI));
+        add(src, items, coverage, snapshot, targetVersion, Category.MAP_PREFS, "gtnhclienttweaks.migration.personal.mapDesc", MAP_FILES);
+    }
+
+    private static void add(DataSource src, List<MigrationItem> items, ScanCoverage coverage, SettingsSnapshot snapshot, String targetVersion, Category cat, String descKey, List<String> paths) {
         List<String> files = new ArrayList<>();
         int count = 0;
         for (String path : paths) {
@@ -59,7 +66,7 @@ public final class PersonalSettings {
                     coverage.fileError(cat, path, Status.PARSE);
                     continue;
                 }
-                int n = sourceValues(path, data, EnumSet.of(cat), src.modpackVersion()).size();
+                int n = previewValues(src, path, data, EnumSet.of(cat), targetVersion).size();
                 if (n > 0) {
                     files.add(path);
                     count += n;
@@ -122,6 +129,11 @@ public final class PersonalSettings {
 
     public static String preview(DataSource src, MigrationItem item, Path game, SettingsSnapshot snapshot,
             boolean exporting, ScanCoverage coverage) {
+        return preview(src, item, game, snapshot, exporting, coverage, null);
+    }
+
+    public static String preview(DataSource src, MigrationItem item, Path game, SettingsSnapshot snapshot,
+            boolean exporting, ScanCoverage coverage, String targetVersion) {
         item.filePreviews.clear();
         int changed = 0, same = 0, skipped = 0;
         Set<Category> chosen = EnumSet.of(item.category);
@@ -134,7 +146,7 @@ public final class PersonalSettings {
                     files.remove();
                     continue;
                 }
-                Map<String,String> from = sourceValues(path, source, chosen, src.modpackVersion());
+                Map<String,String> from = previewValues(src, path, source, chosen, exporting ? null : targetVersion);
                 if (exporting) {
                     // There is no target on export. Show the actual whitelisted payload.
                     MigrationItem.FilePreview preview = new MigrationItem.FilePreview();
@@ -156,14 +168,41 @@ public final class PersonalSettings {
                 }
                 Set<String> observed = new HashSet<>();
                 Map<String,String> current = absent ? Collections.emptyMap() : read(path, target, chosen, observed);
+                // Matching unchanged official baselines remain uninteresting. When the pack
+                // deliberately changed a default, offer it only as a manual choice; ZIP payloads
+                // retain the original explicit-export comparison policy.
+                if (!(src instanceof DataSource.ZipDataSource)) {
+                    boolean suppressed = from.entrySet().removeIf(entry -> defaultPair(path, entry.getKey(),
+                        entry.getValue(), current.get(entry.getKey()), src.modpackVersion(), targetVersion)
+                        && legacyDefault(path, entry.getKey(), entry.getValue(), src.modpackVersion(), targetVersion) == null);
+                    if (suppressed && from.isEmpty()) {
+                        files.remove();
+                        continue;
+                    }
+                }
                 // Run the same native-file transformation as import, entirely in memory.
                 byte[] merged = apply(path, target, chosen, new LinkedHashMap<>(from), new ArrayList<>());
                 Map<String,String> planned = merged == null ? Collections.emptyMap() : read(path, merged, chosen);
+                Map<String,DefaultChange> oldDefaults = new LinkedHashMap<>();
+                from.forEach((key, value) -> {
+                    DefaultChange defaults = legacyDefault(path, key, value, src.modpackVersion(), targetVersion);
+                    if (defaults != null) {
+                        boolean both = !(src instanceof DataSource.ZipDataSource)
+                            && defaultValueEquals(path, key, defaults.targetDefault, current.get(key));
+                        oldDefaults.put(key, both
+                            ? new DefaultChange(defaults.sourceDefault, defaults.targetDefault, true) : defaults);
+                    }
+                });
                 MigrationItem.FilePreview preview = classifyChanges(from, current, planned,
-                    (key, actual, requested) -> requested.equals(actual),
+                    (key, actual, requested) -> requested.equals(actual)
+                        || oldDefaults.containsKey(key) && defaultValueEquals(path, key, actual, requested),
                     key -> skipReason(absent, observed, current, key, from.get(key), path));
+                for (String key : preview.changes.keySet()) {
+                    DefaultChange defaults = oldDefaults.get(key);
+                    if (defaults != null) preview.legacyDefaults.put(key, defaults);
+                }
                 item.filePreviews.put(path, preview);
-                changed += preview.changes.size();
+                changed += preview.changes.size() - preview.bothDefaultCount();
                 same += preview.same;
                 skipped += preview.skipped();
             } catch (IOException failure) {
@@ -339,6 +378,47 @@ public final class PersonalSettings {
         return chosen.contains(Category.MAP_PREFS) && MAP_FILES.contains(path) && DISPLAY.matcher(key).matches();
     }
 
+    // Controlling's MixinGameSettings normally omits NONE when saving. The explicit
+    // single :NONE suffix is also unmodified; real/unknown modifiers must stay distinct.
+    private static boolean defaultValueEquals(String path, String key, String a, String b) {
+        if (OPTIONS.equals(path) && ("key_key.openCompendium".equals(key)
+                || "key_key.gt.open_radial_menu".equals(key) || "key_key.placeItem".equals(key))) {
+            if (a != null && a.matches("-?\\d+:NONE")) a = a.substring(0, a.length() - 5);
+            if (b != null && b.matches("-?\\d+:NONE")) b = b.substring(0, b.length() - 5);
+        }
+        return PackCatalog.sameValue(key, a, b);
+    }
+
+    private static boolean defaultPair(String path, String key, String source, String target,
+            String sourceVersion, String targetVersion) {
+        String sourceDefault = PackCatalog.defaultValue(path, sourceVersion, key);
+        String targetDefault = PackCatalog.defaultValue(path, targetVersion, key);
+        return sourceDefault != null && targetDefault != null && target != null
+            && defaultValueEquals(path, key, sourceDefault, source)
+            && defaultValueEquals(path, key, targetDefault, target);
+    }
+
+    private static DefaultChange legacyDefault(String path, String key, String value, String sourceVersion, String targetVersion) {
+        String sourceDefault = PackCatalog.defaultValue(path, sourceVersion, key);
+        String targetDefault = PackCatalog.defaultValue(path, targetVersion, key);
+        return sourceDefault != null && targetDefault != null
+            && defaultValueEquals(path, key, sourceDefault, value) && !defaultValueEquals(path, key, sourceDefault, targetDefault)
+            ? new DefaultChange(sourceDefault, targetDefault) : null;
+    }
+
+    private static Map<String,String> previewValues(DataSource src, String path, byte[] data,
+            Set<Category> chosen, String targetVersion) {
+        Map<String,String> values = sourceValues(path, data, chosen, src.modpackVersion());
+        if (data == null || data.length == 0 || invalidConfig(path, data)) return values;
+        Map<String,String> raw = read(path, data, chosen);
+        for (Map.Entry<String,String> entry : raw.entrySet()) {
+            if (legacyDefault(path, entry.getKey(), entry.getValue(), src.modpackVersion(), targetVersion) != null
+                    || src instanceof DataSource.ZipDataSource)
+                values.putIfAbsent(entry.getKey(), entry.getValue());
+        }
+        return values;
+    }
+
     private static Map<String,String> sourceValues(String path, byte[] data, Set<Category> chosen, String version) {
         if (data == null || data.length == 0 || invalidConfig(path, data)) return new LinkedHashMap<>();
         Map<String,String> values = read(path, data, chosen);
@@ -446,6 +526,15 @@ public final class PersonalSettings {
     private static Map<String,String> selectedValues(String path, byte[] source, Set<Category> chosen,
                                                       String version, List<MigrationItem> items) {
         Map<String,String> values = sourceValues(path, source, chosen, version);
+        if (source != null && !invalidConfig(path, source)) {
+            Map<String,String> raw = read(path, source, chosen);
+            for (MigrationItem item : items) {
+                if (!item.category.personal() || !chosen.contains(item.category) || !item.includesFile(path)
+                        || item.filePreviews.isEmpty()) continue;
+                for (String key : item.filePreviews.get(path).changes.keySet())
+                    if (item.includesSetting(path, key) && raw.containsKey(key)) values.putIfAbsent(key, raw.get(key));
+            }
+        }
         // options.txt is written once for game settings, bindings and resource pack order.
         // Full and partial reviewed choices both restrict the actual keys to their own preview.
         // In particular, do not reapply equal/unsupported values when another key in this file is selected.

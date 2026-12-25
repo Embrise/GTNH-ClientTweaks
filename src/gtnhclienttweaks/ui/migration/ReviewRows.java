@@ -25,11 +25,13 @@ final class ReviewRows {
 
     void render(List<MigrationItem> items, List<MigrationItem> selection, MigrationPlan plan,
                 boolean exporting) {
-        if (!exporting && (plan.changes > 0 || plan.skipped > 0 || plan.worlds > 0)) {
+        if (!exporting) {
             String title = tr("plan.title");
             String summary = tr("plan.summary", plan.changes, plan.skipped, plan.worlds);
-            rows.add(row("review:summary", title, summary, new DetailRenderer.DetailCard(title, UiChrome.TEXT_PRIMARY)
-                .addText(summary, UiChrome.TEXT_SUB)));
+            String selected = tr("status.selected", count(selection), size(selectedBytes(selection, true)));
+            rows.add(row("review:summary", title, plan.changes == 0 && plan.skipped == 0 && plan.worlds == 0 ? selected : summary,
+                new DetailRenderer.DetailCard(title, UiChrome.TEXT_PRIMARY)
+                    .addText(selected, UiChrome.TEXT_SUB).addText(summary, UiChrome.TEXT_SUB)));
         }
         group("personal", Arrays.asList(Category.GAME, Category.KEYS), items, selection, exporting);
         group("modPrefs", Arrays.asList(Category.TWEAKS, Category.MAP_PREFS, Category.NEI_PREFS, Category.NEI_GLOBAL), items, selection, exporting);
@@ -49,7 +51,7 @@ final class ReviewRows {
         if (chosen.isEmpty()) return;
         String title = id.equals("rules") ? tr("group.customCfg") : tr("group." + id);
         GroupSummary available = MigrationSelection.summarizeGroup(candidates);
-        int total = available.displayTotal;
+        int total = frozenTotal(available, chosen);
         int selected = frozenCount(chosen, available.countUnit);
         String counts = tr(available.countUnit == CountUnit.SETTINGS ? "diff.chosen"
             : available.countUnit == CountUnit.RULES ? "rules.chosen" : "detail.itemsSelected", selected, total);
@@ -64,10 +66,10 @@ final class ReviewRows {
             if (records.isEmpty()) continue;
             GroupSummary category = MigrationSelection.summarizeGroup(records(candidates, cat));
             int catSelected = frozenCount(records, category.countUnit);
-            int catTotal = category.displayTotal;
+            int catTotal = frozenTotal(category, records);
             if (categories.size() > 1)
-                card.addFile(cat.tag(), catSelected + "/" + catTotal, UiChrome.TEXT_PRIMARY,
-                    selectionColor(true, catSelected < catTotal));
+                card.addFile(cat.tag(), PreferenceRows.withDefaultChanges(catSelected + "/" + catTotal, category.bothDefaultTotal),
+                    UiChrome.TEXT_PRIMARY, selectionColor(true, catSelected < catTotal));
         }
         if (!exporting && id.equals("rules")) card.addText(tr("customCfg.spNotice"), UiChrome.ACCENT_GOLD);
         if (!exporting && id.equals("singleplayer")) card.addText(tr("world.copyHint"), UiChrome.TEXT_SUB);
@@ -81,7 +83,17 @@ final class ReviewRows {
         rows.add(group);
     }
 
-    /** Unit and denominator are shared with SELECT. Only the numerator comes from the frozen plan. */
+    /** The base denominator is independent of live choices; optional dual defaults enter it only from
+     * the frozen choices, including whole settings-only items in a mixed data group. */
+    private static int frozenTotal(GroupSummary available, List<MigrationItem> chosen) {
+        if (available.bothDefaultTotal == 0) return available.displayTotal;
+        GroupSummary frozen = MigrationSelection.summarizeGroup(chosen);
+        return available.countUnit == CountUnit.ITEMS
+            ? available.displayTotal - available.bothDefaultOnlySelected + frozen.bothDefaultOnlySelected
+            : available.displayTotal - available.bothDefaultSelected + frozen.bothDefaultSelected;
+    }
+
+    /** The numerator always comes from the frozen plan. */
     private static int frozenCount(List<MigrationItem> chosen, CountUnit unit) {
         return unit == CountUnit.ITEMS ? chosen.size()
             : chosen.stream().mapToInt(MigrationItem::selectedSettingCount).sum();

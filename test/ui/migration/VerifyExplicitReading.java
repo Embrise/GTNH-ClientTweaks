@@ -19,7 +19,7 @@ public final class VerifyExplicitReading {
 
     // A synthetic proportional font. Unlike the minimal fixed-width stub, long Latin values
     // produce continuation rows with distinct actual pixel positions.
-    private static final class ProportionalFont extends FontRenderer {
+    static final class ProportionalFont extends FontRenderer {
         @Override public int func_78256_a(String text) {
             int width = 0;
             for (int i = 0; i < text.length(); i++) {
@@ -123,28 +123,41 @@ public final class VerifyExplicitReading {
         int[] clicks = {0};
         DetailCard card = new DetailCard("Settings", UiChrome.TEXT_PRIMARY);
         card.addChange("Example", "example", new SettingChange("OLD",
-            "ZZ11 ZZ22 ZZ33 ZZ44 ZZ55 ZZ66 ZZ77 ZZ88 ZZ99 ZZAA ZZBB ZZCC"))
+            "ZZ11 ZZ22 ZZ33 ZZ44 ZZ55 ZZ66 ZZ77 ZZ88 ZZ99 ZZAA ZZBB ZZCC ZZD1 ZZD2 ZZD3 ZZD4 ZZE1 ZZE2 ZZE3 ZZF1"))
             .selectable(false, () -> clicks[0]++);
         for (int i = 0; i < 30; i++) card.addText("tail " + i, UiChrome.TEXT_PRIMARY);
         font.lines.clear();
-        DetailRenderer.drawDetailPanel(font, card, 0, 0, 210, 190, "Details", "");
-        List<int[]> valueRows = new ArrayList<>();
-        font.positions.forEach((text, pos) -> {
-            if (text.contains("ZZ")) valueRows.add(pos);
-        });
-        valueRows.sort(Comparator.comparingInt(pos -> pos[1]));
-        check(valueRows.size() >= 2, "Fixture must draw wrapped action");
-        int[] first = valueRows.get(0), next = valueRows.get(1);
-        card.scrollY = first[1] - 24 + 1;
-        font.lines.clear();
-        DetailRenderer.drawDetailPanel(font, card, 0, 0, 210, 100, "Details", "");
-        card.click(first[0], first[1] - card.scrollY);
-        check(clicks[0] == 0, "Clipped first action row cannot toggle");
-        int continuationY = next[1] - card.scrollY;
-        check(font.positions.values().stream().anyMatch(pos -> pos[0] == next[0] && pos[1] == continuationY),
-            "Continuation must actually be drawn in the viewport");
-        card.click(next[0], continuationY);
-        check(clicks[0] == 1, "Visible continuation toggles even when its first row is outside viewport");
+        net.minecraft.client.gui.GuiScreen.rectangles = new ArrayList<>();
+        try {
+            DetailRenderer.drawDetailPanel(font, card, 0, 0, 210, 260, "Details", "");
+            int[] box = VerifyCompareTable.buttons().get(0);
+            int[] readOnly = font.positions.get("OLD");
+            card.click(readOnly[0], readOnly[1]);
+            check(clicks[0] == 0, "Projected result is not an action");
+            List<int[]> lines = new ArrayList<>();
+            font.positions.forEach((text, pos) -> {
+                if (text.contains("ZZ") && pos[0] > box[0] && pos[0] < box[2]
+                        && pos[1] >= box[1] && pos[1] < box[3]) lines.add(pos);
+            });
+            lines.sort(Comparator.comparingInt(pos -> pos[1]));
+            check(lines.size() >= 3, "Fixture must draw wrapped button content");
+            int headerHeight = net.minecraft.client.gui.GuiScreen.rectangles.stream()
+                .filter(r -> r[4] == 0xff252525).mapToInt(r -> r[3] - r[1]).max().orElseThrow(AssertionError::new);
+            int[] first = lines.get(0);
+            card.scrollY = first[1] - 24 - headerHeight + 1;
+            font.lines.clear();
+            net.minecraft.client.gui.GuiScreen.rectangles.clear();
+            DetailRenderer.drawDetailPanel(font, card, 0, 0, 210, 140, "Details", "");
+            card.click(first[0], first[1] - card.scrollY);
+            check(clicks[0] == 0, "Button text clipped under the header is not clickable");
+            int[] continuation = font.positions.entrySet().stream().filter(e -> e.getKey().contains("ZZ"))
+                .map(java.util.Map.Entry::getValue).filter(pos -> pos[1] >= 24 + headerHeight)
+                .min(Comparator.comparingInt(pos -> pos[1])).orElseThrow(() -> new AssertionError("Visible continuation required"));
+            card.click(continuation[0], continuation[1] + 2);
+            check(clicks[0] == 1, "Visible action continuation invokes the same button");
+        } finally {
+            net.minecraft.client.gui.GuiScreen.rectangles = null;
+        }
     }
 
     private static void layout(FontRenderer font) {
@@ -155,15 +168,16 @@ public final class VerifyExplicitReading {
                 check(frame.useSidePanel == (width >= 640), "Review has side panel only at sufficient width");
                 check(!frame.useSidePanel || (frame.right < frame.detailLeft && frame.detailRight == frame.actionRight),
                     "Review panes do not overlap, header spans both");
-                frame.importReviewCard = longCard("Identity");
-                frame.importCardHeight = 60;
-                frame.drawCards(font, -1, -1);
-                check(frame.wheel(-1, frame.actionRight - 15, frame.cardTop + 20)
-                        && frame.importReviewCard.scrollY > 0,
-                    "Static card wheel uses current coordinates, including its right edge");
-                int scroll = frame.importReviewCard.scrollY;
-                check(!frame.wheel(-1, frame.left, frame.footerY) && frame.importReviewCard.scrollY == scroll,
-                    "Footer does not scroll summary");
+                if (!exporting) {
+                    frame.layoutImportPaths(font, longCard("Identity"));
+                    frame.drawCards(font, -1, -1);
+                    check(frame.importCardHeight >= 24 && frame.wheel(-1, frame.actionRight - 15, frame.importPathTop + 9)
+                            && frame.importReviewCard.scrollY > 0,
+                        "Static path card wheel uses actual path coordinates, including its right edge");
+                    int scroll = frame.importReviewCard.scrollY;
+                    check(!frame.wheel(-1, frame.left, frame.footerY) && frame.importReviewCard.scrollY == scroll,
+                        "Footer does not scroll summary");
+                }
             }
         }
     }

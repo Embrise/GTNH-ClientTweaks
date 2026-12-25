@@ -103,7 +103,7 @@ final class ImportSession {
 
     /** Preserve the known warnings even though read-only observations are never applied. */
     private void reportKnownSkipped(MigrationItem item) {
-        if (item.partial()) return;
+        if (!item.allOrdinarySelected()) return;
         item.filePreviews.forEach((path, preview) -> {
             if (preview.skipped() == 0) return;
             boolean absent = preview.skippedSettings.values().stream().allMatch(
