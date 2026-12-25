@@ -186,7 +186,8 @@ public final class BackupTransaction implements AutoCloseable {
                 int index = moved++;
                 treePublicationStarted = true;
                 treeMarker("starting", index);
-                Files.move(entry.getValue(), entry.getKey(), StandardCopyOption.ATOMIC_MOVE);
+                Files.move(DataSource.checkedPath(root, entry.getValue()),
+                    DataSource.checkedPath(root, entry.getKey()), StandardCopyOption.ATOMIC_MOVE);
                 publishedTrees = true;
                 treeMarker("moved", index);
                 if (progress != null) progress.onProgress(
@@ -253,7 +254,7 @@ public final class BackupTransaction implements AutoCloseable {
 
     private void remove(Path file, Path owner) throws IOException {
         Path rel = prepare(file);
-        if (owner != null && !sameOwnerWithCheckedFile(owner, file)) throw changed();
+        if (owner != null && !sameOwner(owner, file)) throw changed();
         record(rel, ABSENT);
         if (owner != null) removalOwners.put(rel, owner);
     }
@@ -273,13 +274,14 @@ public final class BackupTransaction implements AutoCloseable {
         }
     }
 
-    /** Caller has just verified the file's actual path in this operation, without callbacks. */
-    private boolean sameOwnerWithCheckedFile(Path anchor, Path file) {
+    /** Ownership is a live observation of both paths, not permission cached before a digest/read. */
+    private boolean sameOwner(Path anchor, Path file) {
         anchor = anchor.toAbsolutePath().normalize();
         file = file.toAbsolutePath().normalize();
         if (!anchor.startsWith(root) || !file.startsWith(root)) return false;
         try {
             DataSource.checkedPath(root, anchor);
+            DataSource.checkedPath(root, file);
             return Files.isRegularFile(anchor, LinkOption.NOFOLLOW_LINKS)
                 && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && Files.isSameFile(anchor, file);
         } catch (IOException failure) { return false; }
@@ -344,16 +346,19 @@ public final class BackupTransaction implements AutoCloseable {
                 relative(file);
                 if (!state(file).equals(c.before)) throw changed();
                 Path owner = removalOwners.get(c.rel);
-                if (owner != null && !sameOwnerWithCheckedFile(owner, file)) throw changed();
-                if (ABSENT.equals(c.after)) Files.delete(file);
-                else {
+                if (owner != null && !sameOwner(owner, file)) throw changed();
+                if (ABSENT.equals(c.after)) {
+                    Files.delete(DataSource.checkedPath(root, file));
+                } else {
                     Files.createDirectories(file.getParent());
                     Path next = DataSource.checkedPath(root, stagedRelative(c.rel));
                     if (c.ownedAdd) {
-                        Path anchor = dir.resolve("added").resolve(c.rel);
-                        if (!sameOwnerWithCheckedFile(anchor, next) || !state(anchor).equals(c.after)) throw changed();
-                        linkNew(file, anchor);
-                    } else replace(next, file);
+                        Path anchor = DataSource.checkedPath(root, dir.resolve("added").resolve(c.rel));
+                        // The digest may take time. Check ownership and the target again afterwards,
+                        // even when there is no progress callback between these operations.
+                        if (!state(anchor).equals(c.after) || !sameOwner(anchor, next)) throw changed();
+                        linkNew(DataSource.checkedPath(root, file), anchor);
+                    } else replace(next, DataSource.checkedPath(root, file));
                 }
                 applied.add(c);
             }
@@ -390,17 +395,17 @@ public final class BackupTransaction implements AutoCloseable {
             Path file = root.resolve(c.rel);
             relative(file);
             if (!state(file).equals(c.after)
-                    || (c.ownedAdd && !sameOwnerWithCheckedFile(dir.resolve("added").resolve(c.rel), file))) {
+                    || (c.ownedAdd && !sameOwner(dir.resolve("added").resolve(c.rel), file))) {
                 conflict = true;
                 continue;
             }
-            if (ABSENT.equals(c.before)) Files.delete(file);
+            if (ABSENT.equals(c.before)) Files.delete(DataSource.checkedPath(root, file));
             else {
                 Path copy = work.resolve("rollback");
                 Path original = DataSource.checkedPath(root, dir.resolve("files").resolve(c.rel));
                 Files.copy(original, copy);
                 if (!digest(copy).equals(c.before)) throw invalid();
-                replace(copy, file);
+                replace(DataSource.checkedPath(root, copy), DataSource.checkedPath(root, file));
             }
         }
         if (conflict) throw invalid();
@@ -590,7 +595,7 @@ public final class BackupTransaction implements AutoCloseable {
                 }
                 if (ABSENT.equals(c.before)) {
                     Path owner = c.ownedAdd ? backup.resolve("added").resolve(c.rel) : null;
-                    if (owner != null && !undo.sameOwnerWithCheckedFile(owner, file)) {
+                    if (owner != null && !undo.sameOwner(owner, file)) {
                         kept++;
                         continue;
                     }

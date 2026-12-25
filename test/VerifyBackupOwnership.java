@@ -64,6 +64,8 @@ public final class VerifyBackupOwnership {
             nativeNames(game.resolve("native"));
             publication(game.resolve("pre-move"), false);
             publication(game.resolve("uncertain"), true);
+            liveDestination(game.resolve("commit-link"), false);
+            liveDestination(game.resolve("rollback-link"), true);
         } finally {
             try (java.util.stream.Stream<Path> paths = Files.walk(game)) {
                 for (Path path : (Iterable<Path>) paths.sorted(Comparator.reverseOrder())::iterator) Files.deleteIfExists(path);
@@ -155,6 +157,55 @@ public final class VerifyBackupOwnership {
             } else if (!backups.isEmpty()) throw new AssertionError("Fully rolled-back operation still listed");
         }
     }
+    private static void liveDestination(Path base, boolean rollback) throws Exception {
+        Path game = Files.createDirectories(base.resolve("game"));
+        Path outside = Files.createDirectories(base.resolve("outside"));
+        Path folder = Files.createDirectories(game.resolve("screenshots"));
+        Path original = folder.resolve("tile.png");
+        Path foreign = outside.resolve("tile.png");
+        Path moved = base.resolve("saved-original");
+        put(original, "original");
+        put(foreign, rollback ? "changed" : "original");
+        Path probe = base.resolve("probe");
+        if (!linkDirectory(probe, outside)) return;
+        Files.delete(probe);
+        Constructor<BackupTransaction> ctor = BackupTransaction.class.getDeclaredConstructor(Path.class, String.class);
+        ctor.setAccessible(true);
+        Method write = method("write", Path.class, byte[].class),
+            commit = method("commit", MigrationItem.ProgressListener.class),
+            sameOwner = method("sameOwner", Path.class, Path.class);
+        try (BackupTransaction tx = ctor.newInstance(game, "live-boundary")) {
+            write.invoke(tx, original, "changed".getBytes(StandardCharsets.UTF_8));
+            Path anchor = game.resolve("anchor.png");
+            Files.createLink(anchor, foreign);
+            int[] calls = {0};
+            final boolean[] replaced = {false};
+            MigrationItem.ProgressListener listener = message -> {
+                if (++calls[0] != (rollback ? 2 : 1)) return;
+                try {
+                    Files.move(folder, moved);
+                    if (!linkDirectory(folder, outside)) throw new IOException("Previously supported junction failed");
+                    replaced[0] = true;
+                    // Same inode, but an internal junction invalidates ownership.
+                    if ((Boolean) sameOwner.invoke(tx, anchor, original))
+                        throw new AssertionError("Ownership accepted a target through an internal junction");
+                    if (rollback) throw new IllegalStateException("Force rollback after directory replacement");
+                } catch (Exception e) { throw new RuntimeException(e); }
+            };
+            try {
+                commit.invoke(tx, listener);
+                throw new AssertionError("Expected transaction to reject the substituted destination");
+            } catch (InvocationTargetException expected) {
+                if (!(expected.getCause() instanceof IOException)) throw expected;
+            } finally {
+                if (replaced[0]) Files.delete(folder);
+            }
+            if (!replaced[0] || !read(foreign).equals(rollback ? "changed" : "original")
+                    || !read(moved.resolve("tile.png")).equals(rollback ? "changed" : "original"))
+                throw new AssertionError("External or original file changed by commit/rollback through the junction");
+        }
+    }
+
     private static Method method(String name, Class<?>... args) throws Exception {
         Method result = BackupTransaction.class.getDeclaredMethod(name, args);
         result.setAccessible(true);
