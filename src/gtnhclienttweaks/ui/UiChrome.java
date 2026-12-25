@@ -291,22 +291,43 @@ public final class UiChrome {
         }
     }
 
+    /** Same frame for measured and unmeasured work; an unknown phase never implies a fraction completed. */
+    public static void drawActivityBar(int left, int top, int right, int bottom, int current, int total,
+                                       long elapsedMs) {
+        if (total > 0 && current >= 0) {
+            drawProgressBar(left, top, right, bottom, current, total);
+            return;
+        }
+        if (right - left < 8 || bottom - top < 4) return;
+        drawFrame(left, top, right, bottom, 0xff171717, 0xff555555);
+        int span = right - left - 2;
+        int marker = Math.min(span, Math.max(3, Math.min(12, span / 4)));
+        int travel = span - marker;
+        int step = travel == 0 ? 0 : (int) ((Math.max(0L, elapsedMs) / 70L) % (2L * travel));
+        int offset = Math.min(step, 2 * travel - step);
+        GuiScreen.func_73734_a(left + 1 + offset, top + 1, left + 1 + offset + marker,
+            bottom - 1, 0xff80b438);
+    }
+
     public static void drawBusyStatus(FontRenderer fr, int x, int y, int width, String title, String message,
-            int current, int total, boolean centered) {
-        int barWidth = total > 0 && current >= 0 ? Math.min(56, width / 5) : 0;
+            int current, int total, long elapsedMs) {
+        if (width <= 0) return;
+        // x/width already describe the fixed page or centered home container. Stage changes never move it.
+        int barWidth = Math.min(56, width / 5);
+        if (barWidth < 8) barWidth = 0;
         int textOffset = barWidth > 0 ? barWidth + 6 : 0;
         int available = width - textOffset;
         String percent = total > 0 && current >= 0 ? "  " + Math.min(100, 100L * current / total) + "%" : "";
+        // Only an exceptionally narrow row where even the percentage itself cannot fit omits it.
+        if (fr.func_78256_a(percent) >= available) percent = "";
         int labelWidth = available - fr.func_78256_a(percent);
         String label = message == null || message.isEmpty() ? title : message;
-        if (!title.isEmpty() && !title.equals(label)) {
+        if (title != null && !title.isEmpty() && !title.equals(label)) {
             String combined = title + " | " + label;
             if (fr.func_78256_a(combined) <= labelWidth) label = combined;
         }
         String text = ellipsis(fr, label, labelWidth) + percent;
-        // Center the bar and its final, possibly shortened label as one unit.
-        if (centered) x += Math.max(0, available - fr.func_78256_a(text)) / 2;
-        if (barWidth > 0) drawProgressBar(x, y + 2, x + barWidth, y + 7, current, total);
+        if (barWidth > 0) drawActivityBar(x, y + 2, x + barWidth, y + 7, current, total, elapsedMs);
         drawTrimmed(fr, text, x + textOffset, y, available, TEXT_PRIMARY);
     }
 }

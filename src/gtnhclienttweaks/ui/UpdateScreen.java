@@ -528,8 +528,8 @@ public final class UpdateScreen extends SingleClickScreen {
         if (confirmation == null && shown == State.DOWNLOADING) {
             long dl = view.downloaded, total = view.total;
             int cur = total > 0 ? (int) Math.min(1000L, 1000L * dl / total) : -1;
-            UiChrome.drawProgressBar(center - 150, progressY, center + 150, progressY + 6,
-                cur, 1000);
+            UiChrome.drawActivityBar(center - 150, progressY, center + 150, progressY + 6,
+                cur, 1000, System.currentTimeMillis());
             String progressText = total > 0
                 ? String.format(Locale.ROOT, "%d%% (%.1f / %.1f KB)",
                     (int) Math.min(100L, 100L * dl / total), dl / 1024.0, total / 1024.0)

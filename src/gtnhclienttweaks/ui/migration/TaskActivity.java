@@ -46,7 +46,7 @@ final class TaskActivity {
         done.run();
     }
 
-    void draw(FontRenderer font, int x, int y, int width, boolean scanning, boolean home) {
+    void draw(FontRenderer font, int x, int y, int width, boolean scanning, boolean quickClientSearch) {
         long now = System.currentTimeMillis();
         if (!busy() || (!busyImmediate && now - busySinceMs < BUSY_STATUS_DELAY_MS)) return;
         // Reuse Back (Done on the home page) so the footer never shifts during a scan.
@@ -55,29 +55,37 @@ final class TaskActivity {
                 ? "gtnhclienttweaks.migration.btn.stopDiskScan" : "gtnhclienttweaks.migration.btn.cancel");
             cancelBusyBtn.field_146124_l = true;
         }
+        // Quick client search already gives feedback on the home action button.
+        if (quickClientSearch && !scanning) return;
         BackgroundJob.Progress status = activeJob.progress();
+        long elapsedMs = Math.max(0L, now - busySinceMs);
         if (scanning) {
-            int barWidth = status.total > 0 ? Math.min(48, width / 5) : 0;
-            if (barWidth > 0) {
+            int barWidth = Math.min(48, width / 5);
+            if (barWidth >= 8) {
                 int gaugeY = y - 10;
-                UiChrome.drawProgressBar(x, gaugeY + 2, x + barWidth, gaugeY + 7, status.current, status.total);
-                int remainingStart = x + 1 + (int) ((long) (barWidth - 2) * status.current / status.total);
-                int remaining = x + barWidth - 1 - remainingStart;
-                if (remaining > 0) {
-                    int marker = Math.min(5, remaining);
-                    int markerOffset = (int) ((now / 60L) % (remaining - marker + 1));
-                    GuiScreen.func_73734_a(remainingStart + markerOffset, gaugeY + 4,
-                        remainingStart + markerOffset + marker, gaugeY + 5, 0xffa6c86a);
+                UiChrome.drawActivityBar(x, gaugeY + 2, x + barWidth, gaugeY + 7,
+                    status.current, status.total, elapsedMs);
+                if (status.total > 0 && status.current >= 0) {
+                    // Completed disks are real counts, not an estimate of overall visited directories.
+                    int remainingStart = x + 1 + (int) ((long) (barWidth - 2) * Math.min(status.current, status.total) / status.total);
+                    int remaining = x + barWidth - 1 - remainingStart;
+                    if (remaining > 0) {
+                        int marker = Math.min(5, remaining);
+                        int markerOffset = (int) ((elapsedMs / 60L) % (remaining - marker + 1));
+                        GuiScreen.func_73734_a(remainingStart + markerOffset, gaugeY + 4,
+                            remainingStart + markerOffset + marker, gaugeY + 5, 0xffa6c86a);
+                    }
+                    int labelWidth = width - barWidth - 5;
+                    String label = L10n.tr("gtnhclienttweaks.migration.worker.diskStage", status.current, status.total);
+                    if (font.func_78256_a(label) > labelWidth) label = status.current + "/" + status.total;
+                    UiChrome.drawTrimmed(font, label, x + barWidth + 5, gaugeY, labelWidth, UiChrome.TEXT_PRIMARY);
                 }
-                UiChrome.drawTrimmed(font,
-                    L10n.tr("gtnhclienttweaks.migration.worker.diskStage", status.current, status.total),
-                    x + barWidth + 5, gaugeY, width - barWidth - 5, UiChrome.TEXT_PRIMARY);
             }
             // Give the real directory and match counts the full width even in a narrow GUI.
             UiChrome.drawTrimmed(font, status.message, x, y, width, UiChrome.TEXT_PRIMARY);
         } else {
             UiChrome.drawBusyStatus(font, x, y, width, busyTitle, status.message,
-                status.current, status.total, home);
+                status.current, status.total, elapsedMs);
         }
     }
 }

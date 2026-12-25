@@ -51,12 +51,17 @@ final class HomePage {
         statusY = footerY - 14;
     }
 
-    void addActions(List<GuiButton> buttons, boolean busy) {
+    void addActions(List<GuiButton> buttons, FontRenderer font, boolean busy, Task activeTask) {
         for (Task task : Task.values()) {
             boolean pair = task == Task.EXPORT || task == Task.ZIP;
             int x = task == Task.ZIP ? right : left;
             int y = firstY + rowStep * task.row;
-            buttons.add(new Action(task, x, y, pair ? UiChrome.COLUMN_WIDTH : UiChrome.ENTRY_WIDTH, busy));
+            int width = pair ? UiChrome.COLUMN_WIDTH : UiChrome.ENTRY_WIDTH;
+            String label = L10n.tr(task.key);
+            if (busy && task == Task.INSTANCE && task == activeTask) {
+                label = UiChrome.ellipsis(font, L10n.tr("gtnhclienttweaks.migration.worker.recheckingClients"), width - 10);
+            }
+            buttons.add(new Action(task, x, y, width, label, busy));
         }
     }
 
@@ -77,8 +82,8 @@ final class HomePage {
     static final class Action extends GuiButton {
         final Task task;
 
-        Action(Task task, int x, int y, int width, boolean busy) {
-            super(task.id, x, y, width, BUTTON_HEIGHT, L10n.tr(task.key));
+        Action(Task task, int x, int y, int width, String label, boolean busy) {
+            super(task.id, x, y, width, BUTTON_HEIGHT, label);
             this.task = task;
             field_146124_l = !busy;
         }
