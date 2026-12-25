@@ -105,7 +105,8 @@ public final class VerifyScanCoverage {
             && mixedCoverage.matching(Category.GAME).get(unchanged) == Status.SAME,
             "A whole-file parse failure removes only that path; a sibling with changes and skipped keys remains selectable");
         MigrationPlan selectedOnly = new MigrationPlan(Collections.singletonList(mixed), false);
-        check(selectedOnly.selection().get(0).selectedFiles().equals(Arrays.asList(sibling, unchanged))
+        check(selectedOnly.selection().get(0).selectedFiles().equals(Collections.singletonList(sibling))
+            && !selectedOnly.selection().get(0).includesFile(unchanged)
             && !selectedOnly.selection().get(0).includesFile(shared) && !selectedOnly.selection().get(0).includesFile(missing),
             "An actual plan and file iterator cannot revive the rejected settings path");
 

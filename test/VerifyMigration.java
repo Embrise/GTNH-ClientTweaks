@@ -2402,8 +2402,10 @@ public class VerifyMigration {
                     for (MigrationItem item : items) item.choose(item.category == MigrationItem.Category.GAME
                         || item.category == MigrationItem.Category.KEYS);
                     MigrationItem game = items.stream().filter(it -> it.category == MigrationItem.Category.GAME).findFirst().get();
-                    check(game.filePreviews.size() == 7 && game.filePreviews.get(lwjgl).changes.size() == 2,
-                        "Preview all game files and omit unchanged defaults");
+                    check(game.filePreviews.size() == (source.equals(old) ? 7 : 6)
+                        && game.filePreviews.get(lwjgl).changes.size() == 2
+                        && (source.equals(old) ? game.filePreviews.get("options.txt").changes.isEmpty() : !src.exists("options.txt")),
+                        "The original preview retains matching files; a ZIP of that reviewed selection excludes observations and defaults");
                     gtnhclienttweaks.ui.migration.VerifyMigrationScreen.checkPreferenceDetails(game);
                     if (source.equals(old)) MigrationEngine.executeExport(old, items, zip, "prefs", null);
                     else {
@@ -2950,6 +2952,10 @@ public class VerifyMigration {
                         && selected.exists("resourcepacks/demo/assets/demo/a.png"), "Only selected extras exported");
                 }
                 for (MigrationItem it : items) it.choose(it.category == MigrationItem.Category.KEYS);
+                MigrationItem keyItem = items.stream().filter(it -> it.category == MigrationItem.Category.KEYS).findFirst().get();
+                check(keyItem.importSummary.equals(L10n.tr("gtnhclienttweaks.migration.personal.previewSkip", 1, 0, 1))
+                    && keyItem.filePreviews.get("options.txt").skippedSettings.containsKey("key_old"),
+                    "Original import preview reports the unsupported key before selection is exported");
                 MigrationEngine.executeExport(old, items, keys, "keys", null);
                 for (MigrationItem it : items) it.choose(true);
                 MigrationEngine.executeExport(old, items, all, "all", null);
@@ -2960,8 +2966,8 @@ public class VerifyMigration {
                     "keys-only archive leaked personal settings");
                 List<MigrationItem> items = MigrationEngine.scanSource(src, current, "");
                 check(items.size() == 1, "keys-only category count");
-                check(items.get(0).importSummary.equals(L10n.tr("gtnhclienttweaks.migration.personal.previewSkip", 1, 0, 1)),
-                    "preview changed and unsupported keys");
+                check(items.get(0).importSummary.equals(L10n.tr("gtnhclienttweaks.migration.personal.preview", 1, 0))
+                    && !text.contains("key_old"), "Exported reviewed scope contains the changed key, not skipped source data");
                 MigrationReport report = MigrationEngine.executeImport(src, items, current, "", null);
                 check(get(current, "options.txt").equals(options.replace("jump:1", "jump:-98:CONTROL")), "key merge");
                 BackupTransaction.restore(current, report.backupDir);
