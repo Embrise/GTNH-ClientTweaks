@@ -94,10 +94,49 @@ public final class VerifyMigrationExplanations {
         try {
             for (String locale : new String[]{"en_US", "zh_CN"}) {
                 I18n.setLanguage(locale);
-                for (int[] dims : new int[][]{{320,240},{732,386},{1280,720}}) verify(dims[0], dims[1]);
+                for (int[] dims : new int[][]{{320,240},{732,386},{1280,720}}) {
+                    verify(dims[0], dims[1]);
+                    regularAllTip(dims[0], dims[1]);
+                }
             }
         } finally { I18n.setLanguage(old); }
     }
+    private static void regularAllTip(int width, int height) throws Exception {
+        MigrationScreen screen = new MigrationScreen(null);
+        screen.field_146294_l = width;
+        screen.field_146295_m = height;
+        MigrationItem setting = MigrationItem.simple(Category.GAME, "options.txt", "Fixture");
+        setting.files.add("options.txt");
+        MigrationItem.FilePreview preview = new MigrationItem.FilePreview();
+        preview.changes.put("dual", new MigrationItem.SettingChange("new", "old"));
+        preview.legacyDefaults.put("dual", new MigrationItem.DefaultChange("old", "new", true));
+        setting.filePreviews.put("options.txt", preview);
+        bind(screen, Arrays.asList(setting), null);
+        GuiButton all = button(screen, 23);
+        check(!all.field_146124_l && screen.frame.listNoteLines.isEmpty(),
+            "Pure optional settings still disable regular all, with no reserved note space");
+        screen.tooltip = null;
+        screen.func_73863_a(all.field_146128_h, all.field_146129_i, 0);
+        check(screen.tooltip != null && simplify(String.join("", screen.tooltip)).equals(
+            simplify(L10n.tr(PREFIX + "select.allRegularHint")))
+            && screen.tooltip.stream().allMatch(t -> screen.field_146289_q.func_78256_a(t) <= Math.min(196, width - 32)),
+            "Disabled visible button has a complete narrow-safe native tooltip");
+        screen.tooltip = null;
+        screen.func_73863_a(all.field_146128_h, all.field_146129_i + all.field_146121_g, 0);
+        check(screen.tooltip == null && !setting.selected(), "Immediately outside the actual button does not show a tooltip or change choices");
+        // Mixed ordinary and optional selection uses the very same tooltip and action contract.
+        preview.changes.put("ordinary", new MigrationItem.SettingChange("now", "before"));
+        bind(screen, Arrays.asList(setting), null);
+        all = button(screen, 23);
+        check(all.field_146124_l, "Regular all remains enabled when ordinary choices exist");
+        screen.tooltip = null;
+        screen.func_73863_a(all.field_146128_h + 1, all.field_146129_i + 1, 0);
+        check(screen.tooltip != null, "Enabled regular-all uses the same help");
+        screen.clickCenter(all);
+        check(setting.includesSetting("options.txt", "ordinary") && !setting.includesSetting("options.txt", "dual"),
+            "Hover and regular all never authorize optional defaults");
+    }
+
     private static void verify(int width, int height) throws Exception {
         long[] time = {0};
         MigrationScreen screen = new MigrationScreen(null, () -> time[0]);
@@ -115,7 +154,12 @@ public final class VerifyMigrationExplanations {
         MigrationItem world = MigrationItem.simple(Category.WORLD, "Fixture", "Fixture");
         world.choose(false);
         bind(screen, Arrays.asList(settings, world), mods());
-        note(screen, "select.allRegularHint", 23);
+        GuiButton all = button(screen, 23);
+        check(screen.frame.listNoteLines.isEmpty() && screen.frame.listY == all.field_146129_i + 24,
+            "Regular select list regains its original space; no constant note");
+        screen.tooltip = null;
+        screen.func_73863_a(all.field_146128_h + 1, all.field_146129_i + 1, 0);
+        check(screen.tooltip == null, "No exclusions means no unnecessary help even on the regular-all button");
         ItemList.Row comparison = row(screen, "mods:summary");
         check(comparison != null && comparison.click == null
             && comparison.detailCard.entries.stream().filter(e -> L10n.tr("gtnhclienttweaks.mods.scope").equals(e.value)).count() == 1

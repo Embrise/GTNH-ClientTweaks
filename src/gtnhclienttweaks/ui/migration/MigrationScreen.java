@@ -46,7 +46,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private List<MigrationItem> reviewItems = Collections.emptyList();
     private long statsRevision = -1;
     private FooterStats selectionStats, reviewStats;
-    private boolean recommendAvailable, worldsAvailable, ordinaryAvailable;
+    private boolean recommendAvailable, worldsAvailable, ordinaryAvailable, ordinaryExclusions;
     final ItemList list = new ItemList();
     final ExportForm exportForm = new ExportForm();
     private final SourceBrowser browser = new SourceBrowser();
@@ -134,6 +134,7 @@ public final class MigrationScreen extends SingleClickScreen {
         recommendAvailable = preview.items.stream().anyMatch(i -> i.recommended() && i.ordinaryAvailable());
         worldsAvailable = preview.items.stream().anyMatch(i -> i.category == Category.WORLD && !i.empty && !i.hasRisk());
         ordinaryAvailable = preview.items.stream().anyMatch(MigrationItem::ordinaryAvailable);
+        ordinaryExclusions = preview.items.stream().anyMatch(i -> !i.empty && (i.legacyDefaultCount() > 0 || i.hasRisk()));
         if (exporting()) {
             input = "";
             exportForm.reset();
@@ -421,9 +422,8 @@ public final class MigrationScreen extends SingleClickScreen {
             if (field_146289_q.func_78256_a(guided) <= frame.panelRight - frame.panelLeft - 16) hint = guided;
             presetBar(frame.listY, frame.innerW);
             frame.next = L10n.tr("gtnhclienttweaks.migration.btn.next");
-            frame.listY = frame.layoutListNote(field_146289_q,
-                L10n.tr("gtnhclienttweaks.migration.select.allRegularHint"), frame.listY + 24, frame.innerW);
-        } else frame.listY += 24;
+        }
+        frame.listY += 24;
     }
 
     private void warningPage() {
@@ -1145,6 +1145,23 @@ public final class MigrationScreen extends SingleClickScreen {
         drawReviewConsents(mx, my);
         drawListFooter();
         super.func_73863_a(mx, my, dt);
+        if (page == Page.SELECT && ordinaryExclusions && !activity.busy()) {
+            // A disabled regular-all button can still explain why optional choices are not automatic.
+            for (Object obj : field_146292_n) {
+                GuiButton b = (GuiButton) obj;
+                if (b.field_146127_k != 23 || !b.field_146125_m || mx < b.field_146128_h
+                        || mx >= b.field_146128_h + b.field_146120_f || my < b.field_146129_i
+                        || my >= b.field_146129_i + b.field_146121_g) continue;
+                int width = Math.min(196, field_146294_l - 32);
+                String hint = L10n.tr("gtnhclienttweaks.migration.select.allRegularHint");
+                List<String> lines = new ArrayList<>();
+                for (String line : UiChrome.wrapText(field_146289_q, hint, width))
+                    if (field_146289_q.func_78256_a(line) <= width) lines.add(line);
+                    else lines.addAll(UiChrome.wrapPath(field_146289_q, line, width));
+                func_146283_a(lines, mx, my);
+                return;
+            }
+        }
         if (page == Page.SELECT && (list.useSidePanel || list.fullDetail) && list.inspectedRow != null) {
             String key = list.inspectedRow.detailCard.hoveredKey;
             if (!key.isEmpty()) func_146283_a(UiChrome.wrapText(field_146289_q, key, field_146294_l / 2 - 24), mx, my);
