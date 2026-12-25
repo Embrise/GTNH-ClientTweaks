@@ -448,7 +448,7 @@ public final class MigrationScreen extends SingleClickScreen {
         boolean reading = list.fullDetail && !frame.useSidePanel;
         MigrationPlan current = Objects.requireNonNull(plan, "Review must begin with a frozen plan");
         if (!exporting() && !reading) layoutReviewConsents(current);
-        if (pendingConfirmation() == null) layoutCountFooter(reviewStats);
+        if (reading || pendingConfirmation() == null) layoutCountFooter(reviewStats);
         if (exporting()) {
             if (!reading) {
                 button(31, frame.actionRight - 8 - ExportForm.PICK_WIDTH, frame.cardTop + 7, ExportForm.PICK_WIDTH,
@@ -1197,7 +1197,10 @@ public final class MigrationScreen extends SingleClickScreen {
                 selected = totals.count;
                 status = totals.counts.label(false);
             }
-            String pending = page == Page.REVIEW ? pendingConfirmation() : null;
+            // Narrow full-page reading hides the consent controls. Show the frozen totals
+            // until the player returns to the actual confirmation screen, not a hidden-box instruction.
+            String pending = page == Page.REVIEW && !(list.fullDetail && !frame.useSidePanel)
+                ? pendingConfirmation() : null;
             if (pending != null) status = L10n.tr(pending);
             if (page == Page.SELECT && selected == 0)
                 status = L10n.tr(reviewed.items.isEmpty() ? "gtnhclienttweaks.migration.status.noChanges"

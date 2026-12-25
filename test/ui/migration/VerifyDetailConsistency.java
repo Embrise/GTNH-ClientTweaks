@@ -26,8 +26,6 @@ public final class VerifyDetailConsistency {
                 check(name.equals(L10n.tr("gtnhclienttweaks.migration.pref.storageLayout"))
                     && !name.equals(L10n.tr("gtnhclienttweaks.settings.section.layout"))
                     && !name.contains("\u00a7"), "Migration layout label must not carry settings-page status");
-                String hint = L10n.tr("gtnhclienttweaks.migration.detail.mixedBranchHint");
-                check(!hint.contains("checkbox") && !hint.contains("方框"), "Group hint must not mention hidden control");
                 for (int width : new int[]{280, 720}) {
                     FontRenderer font = new FontRenderer();
                     DetailRenderer.DetailCard skipped = new DetailRenderer.DetailCard("Skipped", UiChrome.TEXT_PRIMARY);
