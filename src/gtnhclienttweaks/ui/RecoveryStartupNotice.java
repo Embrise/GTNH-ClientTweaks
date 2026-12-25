@@ -3,10 +3,12 @@ package gtnhclienttweaks.ui;
 import cpw.mods.fml.common.gameevent.TickEvent;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.transfer.BackupTransaction;
+import gtnhclienttweaks.migration.transfer.BackupTransaction.InterruptedRecord;
 import gtnhclienttweaks.ui.migration.MigrationScreen;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
@@ -18,15 +20,19 @@ import net.minecraft.client.gui.GuiScreen;
 /** One optional startup check. The client tick alone may display its read-only finding. */
 final class RecoveryStartupNotice {
     private static final String CMM = "lumien.custommainmenu.gui.GuiCustom";
-    private FutureTask<Boolean> check;
+    private FutureTask<EnumSet<InterruptedRecord>> check;
     private boolean consumed;
 
-    static boolean hasInterrupted(Path game) throws IOException {
-        // The existing list is bounded to the directly owned backup roots. Do not
-        // inspect manifests, payloads, temporary transactions or any player data.
-        for (Path backup : BackupTransaction.list(game))
-            if (!BackupTransaction.isLegacy(backup) && BackupTransaction.interrupted(backup)) return true;
-        return false;
+    static EnumSet<InterruptedRecord> records(Path game) throws IOException {
+        // Only plausible published records in the existing directly owned backup roots.
+        // Classification reads candidate metadata, never original files or data payloads.
+        EnumSet<InterruptedRecord> found = EnumSet.noneOf(InterruptedRecord.class);
+        for (Path backup : BackupTransaction.list(game)) {
+            InterruptedRecord record = BackupTransaction.interruptedRecord(backup);
+            if (record != InterruptedRecord.NONE) found.add(record);
+            if (found.contains(InterruptedRecord.INCOMPLETE) && found.contains(InterruptedRecord.DAMAGED)) break;
+        }
+        return found;
     }
 
     static boolean isMainMenu(GuiScreen screen) {
@@ -59,7 +65,7 @@ final class RecoveryStartupNotice {
             if (mc.field_71412_D == null) return;
             try {
                 Path game = mc.field_71412_D.toPath().toAbsolutePath().normalize();
-                check = new FutureTask<>(() -> hasInterrupted(game));
+                check = new FutureTask<>(() -> records(game));
                 Thread worker = new Thread(check, "GTNH-Recovery-Startup");
                 worker.setDaemon(true);
                 worker.start();
@@ -72,7 +78,8 @@ final class RecoveryStartupNotice {
         if (!check.isDone()) return;
         consumed = true;
         try {
-            if (Boolean.TRUE.equals(check.get())) mc.func_147108_a(new Prompt(screen));
+            EnumSet<InterruptedRecord> found = check.get();
+            if (!found.isEmpty()) mc.func_147108_a(new Prompt(screen, found));
         } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
         } catch (ExecutionException failed) {
@@ -84,11 +91,16 @@ final class RecoveryStartupNotice {
 
     static final class Prompt extends SingleClickScreen {
         private final GuiScreen parent;
+        private final boolean incomplete, damaged;
         private List<String> heading, message;
         private int left, width, top;
         private boolean responded;
 
-        Prompt(GuiScreen parent) { this.parent = parent; }
+        Prompt(GuiScreen parent, EnumSet<InterruptedRecord> found) {
+            this.parent = parent;
+            incomplete = found.contains(InterruptedRecord.INCOMPLETE);
+            damaged = found.contains(InterruptedRecord.DAMAGED);
+        }
 
         private List<String> lines(String key) {
             List<String> result = new ArrayList<>();
@@ -111,7 +123,9 @@ final class RecoveryStartupNotice {
             width = Math.min(340, Math.max(1, field_146294_l - 24));
             left = (field_146294_l - width) / 2;
             heading = lines("gtnhclienttweaks.migration.recoveryNotice.title");
-            message = lines("gtnhclienttweaks.migration.recoveryNotice.message");
+            message = lines(incomplete ? "gtnhclienttweaks.migration.recoveryNotice.message"
+                : "gtnhclienttweaks.migration.recoveryNotice.damagedMessage");
+            if (incomplete && damaged) message.addAll(lines("gtnhclienttweaks.migration.recoveryNotice.mixedHint"));
             String later = L10n.tr("gtnhclienttweaks.migration.recoveryNotice.later");
             String view = L10n.tr("gtnhclienttweaks.migration.recoveryNotice.view");
             int laterWidth = Math.min(width, Math.max(90, field_146289_q.func_78256_a(later) + 12));
