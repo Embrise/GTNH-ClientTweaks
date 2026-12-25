@@ -58,7 +58,7 @@ public final class PersonalSettings {
         List<String> files = new ArrayList<>();
         int count = 0;
         for (String path : paths) {
-            if (!src.exists(path)) continue;
+            if (!src.exists(path, p -> coverage.fileError(cat, p, Status.READ))) continue;
             try {
                 if (coverage.status(cat) == Status.NONE) coverage.record(cat, Status.NO_KEYS);
                 byte[] data = snapshot.source(src, path);
@@ -195,6 +195,8 @@ public final class PersonalSettings {
                 });
                 MigrationItem.FilePreview preview = classifyChanges(from, current, planned,
                     (key, actual, requested) -> requested.equals(actual)
+                        || ModPreferences.supports(path) && !ModPreferences.json(path)
+                            && PackCatalog.sameValue(key, actual, requested)
                         || oldDefaults.containsKey(key) && defaultValueEquals(path, key, actual, requested),
                     key -> skipReason(absent, observed, current, key, from.get(key), path));
                 for (String key : preview.changes.keySet()) {

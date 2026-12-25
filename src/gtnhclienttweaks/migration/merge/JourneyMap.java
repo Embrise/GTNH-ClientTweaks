@@ -15,6 +15,8 @@ import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import javax.imageio.ImageIO;
+import javax.imageio.ImageReader;
+import javax.imageio.stream.MemoryCacheImageInputStream;
 
 public final class JourneyMap {
     private JourneyMap() {}
@@ -62,8 +64,8 @@ public final class JourneyMap {
      */
     public static byte[] mergeJmTilePng(byte[] srcPng, byte[] dstPng) throws IOException {
         if (dstPng == null) return srcPng;
-        BufferedImage srcImg = ImageIO.read(new ByteArrayInputStream(srcPng));
-        BufferedImage dstImg = ImageIO.read(new ByteArrayInputStream(dstPng));
+        BufferedImage srcImg = readTile(srcPng);
+        BufferedImage dstImg = readTile(dstPng);
         if (srcImg == null || dstImg == null) return null;
         int w = dstImg.getWidth();
         int h = dstImg.getHeight();
@@ -93,6 +95,21 @@ public final class JourneyMap {
             return null;
         }
         return baos.toByteArray();
+    }
+
+    private static BufferedImage readTile(byte[] bytes) throws IOException {
+        try (MemoryCacheImageInputStream in = new MemoryCacheImageInputStream(new ByteArrayInputStream(bytes))) {
+            java.util.Iterator<ImageReader> readers = ImageIO.getImageReaders(in);
+            if (!readers.hasNext()) return null;
+            ImageReader reader = readers.next();
+            try {
+                reader.setInput(in, true, true);
+                int width = reader.getWidth(0), height = reader.getHeight(0);
+                if (width <= 0 || height <= 0 || width > 4096 || height > 4096 || (long) width * height > 4_194_304L)
+                    throw new IOException("JourneyMap tile exceeds safe decode dimensions");
+                return reader.read(0);
+            } finally { reader.dispose(); }
+        }
     }
 
     private static BufferedImage toArgb(BufferedImage img) {

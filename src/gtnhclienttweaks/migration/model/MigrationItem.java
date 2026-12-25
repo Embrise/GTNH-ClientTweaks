@@ -201,6 +201,10 @@ public final class MigrationItem {
         return filePreviews.values().stream().mapToInt(p -> p.changes.size()).sum();
     }
 
+    public boolean reportsSkipped(String path) {
+        return selected() && filePreviews.containsKey(path) && (selectedCount(path) > 0 || allOrdinarySelected());
+    }
+
     public int selectedSettingCount() {
         return filePreviews.keySet().stream().mapToInt(this::selectedCount).sum();
     }

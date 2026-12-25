@@ -137,7 +137,7 @@ public final class CustomConfigs {
         }
         for (String path : FILES) {
             MigrationProgress.checkCancelled();
-            if (!src.exists(path)) continue;
+            if (!src.exists(path, p -> coverage.fileError(cat, p, Status.READ))) continue;
             byte[] data;
             try {
                 data = snapshot.source(src, path);

@@ -67,6 +67,8 @@ public final class MiniJson {
     }
 
     private static Object parse(String text, boolean strict, boolean allowMultilineStrings) {
+        if (text == null || text.length() > 32 * 1024 * 1024)
+            throw new IllegalArgumentException("JSON text exceeds the in-memory limit");
         Parser p = new Parser(text, strict, allowMultilineStrings);
         p.skipWhitespace();
         Object value = p.readValue();
@@ -182,7 +184,7 @@ public final class MiniJson {
 
         final boolean strict;
         final boolean allowMultilineStrings;
-        int depth;
+        int depth, values;
 
         Parser(String s, boolean strict, boolean allowMultilineStrings) {
             this.strict = strict;
@@ -215,8 +217,8 @@ public final class MiniJson {
         }
 
         Object readValue() {
-            if (!strict) return value();
-            if (++depth > 32) throw new IllegalArgumentException("Metadata nesting limit");
+            if (++values > 1_000_000) throw new IllegalArgumentException("JSON value limit");
+            if (++depth > (strict ? 32 : 128)) throw new IllegalArgumentException("JSON nesting limit");
             try { return value(); } finally { depth--; }
         }
 

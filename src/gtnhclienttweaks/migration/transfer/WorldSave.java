@@ -17,20 +17,25 @@ final class WorldSave {
 
     private static void link(DataSource src, Map<String, List<Long>> stamps, Map<String, Companion> parts,
                              String dir, Companion part) throws IOException {
-        if (!src.exists(dir)) return;
+        if (!exists(src, dir)) return;
         if (!DataSource.validateZipPath(dir).equals(dir)) throw DataSource.ZipDataSource.invalid();
         List<String> files = src.completeTree(dir);
         if (part == Companion.NODES) files.removeIf(file -> !file.equals(dir + "/nodes.json"));
         if (files.isEmpty()) return;
         parts.put(dir, part);
-        for (String file : files) stamps.put(file, Arrays.asList(src.size(file), src.lastModified(file)));
+        for (String file : files) stamps.put(file, src.fileStamp(file));
+    }
+
+    private static boolean exists(DataSource src, String path) throws IOException {
+        List<String> errors = new ArrayList<>();
+        boolean present = src.exists(path, errors::add);
+        if (!errors.isEmpty()) throw DataSource.ZipDataSource.invalid();
+        return present;
     }
 
     static NbtIo.Compound metadata(DataSource src, String path) throws IOException {
         if (src.size(path) > 16777216) throw DataSource.ZipDataSource.invalid();
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        src.transfer(path, bytes, new byte[8192]);
-        return NbtIo.readAuto(bytes.toByteArray());
+        return NbtIo.readAuto(src.readFile(path));
     }
 
     private static WorldSnapshot read(DataSource src, String folder) throws IOException {
@@ -38,7 +43,7 @@ final class WorldSave {
         String root = "saves/" + folder;
         if (!DataSource.validateZipPath(root).equals(root)) throw DataSource.ZipDataSource.invalid();
         for (String path : src.completeTree(root)) {
-            stamps.put(path, Arrays.asList(src.size(path), src.lastModified(path)));
+            stamps.put(path, src.fileStamp(path));
         }
         byte[] session = readSession(src, root, folder);
         String level = root + "/level.dat";
@@ -56,11 +61,14 @@ final class WorldSave {
         String map = "journeymap/data/sp/" + folder;
         link(src, stamps, parts, map, Companion.MAP);
         String nodes = "TCNodeTracker/" + folder;
-        if (!folder.equalsIgnoreCase("sp_world") && src.exists(nodes + "/nodes.json")) link(src, stamps, parts, nodes, Companion.NODES);
+        if (!folder.equalsIgnoreCase("sp_world") && exists(src, nodes + "/nodes.json")) link(src, stamps, parts, nodes, Companion.NODES);
         if (!id.isEmpty()) {
             String server = "visualprospecting/server/" + id;
             link(src, stamps, parts, server, Companion.PROSPECTING);
-            for (String player : src.listChildren("visualprospecting/client")) {
+            List<String> errors = new ArrayList<>();
+            List<String> players = src.listDirectories("visualprospecting/client", errors::add);
+            if (!errors.isEmpty()) throw DataSource.ZipDataSource.invalid();
+            for (String player : players) {
                 String client = "visualprospecting/client/" + player + "/" + id;
                 link(src, stamps, parts, client, Companion.PROSPECTING);
             }
@@ -70,12 +78,12 @@ final class WorldSave {
 
     private static byte[] readSession(DataSource src, String root, String folder) throws IOException {
         String path = root + "/session.lock";
-        if (!(src instanceof DataSource.DirDataSource) || !src.exists(path)) return null;
+        if (!(src instanceof DataSource.DirDataSource) || !exists(src, path)) return null;
         Path file = ((DataSource.DirDataSource) src).root.resolve(path);
         if (Files.size(file) > 4096) throw DataSource.ZipDataSource.invalid();
         try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(file, StandardOpenOption.READ);
              java.nio.channels.FileLock lock = channel.tryLock(0, Long.MAX_VALUE, true)) {
-            if (lock != null) return Files.readAllBytes(file);
+            if (lock != null) return gtnhclienttweaks.codec.BoundedInput.read(file);
         } catch (java.nio.channels.OverlappingFileLockException busy) {
             // Another integrated server holds the lock.
         }
@@ -95,6 +103,8 @@ final class WorldSave {
             if (!save.id.isEmpty()) vpIds.add(save.id);
             items.add(MigrationItem.world(save));
         } catch (IOException | IllegalArgumentException invalid) {
+            if (invalid instanceof InterruptedIOException) Thread.currentThread().interrupt();
+            gtnhclienttweaks.migration.MigrationProgress.checkCancelled();
             coverage.fileError(MigrationItem.Category.WORLD, "saves/" + folder, ScanCoverage.Status.WORLD_READ);
         }
     }

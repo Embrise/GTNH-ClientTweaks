@@ -53,7 +53,7 @@ final class ImportSession {
         this.backup = backup;
     }
 
-    MigrationReport run(Set<MigrationItem.Category> chosen) throws IOException {
+    MigrationReport run(Set<MigrationItem.Category> chosen, String player, MigrationPreview.SourceCheck sourceCheck) throws IOException {
         Set<String> availablePacks = Collections.emptySet();
         for (MigrationItem order : items) {
             if (!order.selected() || order.category != MigrationItem.Category.PACK_ORDER) continue;
@@ -93,6 +93,8 @@ final class ImportSession {
         for (MigrationItem item : items) if (item.selected() && item.world() != null) WorldSave.verify(src, item.world());
         for (String path : processed) snapshot.verify(src, targetRoot, path, true);
         if (snapshot.reviewed()) ExtraFiles.verifyPackOrder(items, targetRoot);
+        sourceCheck.verify(src);
+        ConflictPolicy.verify(src, items, targetRoot, player);
         backup.commit(progress);
         return new MigrationReport(
             itemsProcessed, filesWritten + extraFiles, settingsFiles, extraFiles, addedVeins, addedFluids,
@@ -103,9 +105,8 @@ final class ImportSession {
 
     /** Preserve the known warnings even though read-only observations are never applied. */
     private void reportKnownSkipped(MigrationItem item) {
-        if (!item.allOrdinarySelected()) return;
         item.filePreviews.forEach((path, preview) -> {
-            if (preview.skipped() == 0) return;
+            if (!item.reportsSkipped(path) || preview.skipped() == 0) return;
             boolean absent = preview.skippedSettings.values().stream().allMatch(
                 reason -> reason == MigrationItem.SkipReason.TARGET_FILE_MISSING);
             warnings.add(L10n.tr(absent ? "gtnhclienttweaks.migration.personal.warnNoFile"
@@ -158,14 +159,14 @@ final class ImportSession {
             String fn = file.substring(item.sourceRelDir.length()+1);
             if (!fn.startsWith("DIM") || !fn.endsWith(".dat")) continue;
             MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeVp", item.category.tag(), fn));
-            Path dstFile = dstDir.resolve(fn);
-            byte[] dstBytes = Files.isRegularFile(dstFile) ? Files.readAllBytes(dstFile) : null;
+            Path dstFile = DataSource.checkedPath(targetRoot, dstDir.resolve(fn));
+            byte[] dstBytes = Files.isRegularFile(dstFile) ? gtnhclienttweaks.codec.BoundedInput.read(dstFile) : null;
             byte[] input = src.readFile(item.sourceRelDir + "/" + fn);
             if (java.util.Arrays.equals(input, dstBytes)) continue;
             MergeResult res = Prospecting.mergeVpDim(input, dstBytes);
             if (res.warning != null) warnings.add(item.displayName + "/" + fn + ": " + res.warning);
             if (res.changed) {
-                backup.write(dstFile, res.data);
+                backup.writeMerged(dstFile, dstBytes, res.data);
                 if (dstBytes == null) preserveDate(src, file, backup.staged(dstFile), warnings);
                 filesWritten++;
             }
@@ -193,24 +194,24 @@ final class ImportSession {
                 String wpFileName = sub.substring("waypoints/".length());
                 if (existingWaypointKeys.add(JourneyMap.waypointDedupKey(srcBytes, wpFileName))) {
                     Path dst = uniqueSibling(backup, dstDir.resolve("waypoints"), wpFileName);
-                    backup.write(dst, srcBytes);
+                    backup.writeNew(dst, new java.io.ByteArrayInputStream(srcBytes));
                     preserveDate(src, f, backup.staged(dst), warnings);
                     filesWritten++;
                     addedWaypoints++;
                 }
             } else if (sub.endsWith(".png")) {
-                Path dstFile = dstDir.resolve(sub);
+                Path dstFile = DataSource.checkedPath(targetRoot, dstDir.resolve(sub));
                 if (!Files.exists(dstFile)) {
-                    backup.write(dstFile, srcBytes);
+                    backup.writeNew(dstFile, new java.io.ByteArrayInputStream(srcBytes));
                     preserveDate(src, f, backup.staged(dstFile), warnings);
                     filesWritten++;
                     mergedTiles++;
                 } else {
-                    byte[] current = Files.readAllBytes(dstFile);
+                    byte[] current = gtnhclienttweaks.codec.BoundedInput.read(dstFile);
                     if (java.util.Arrays.equals(srcBytes, current)) continue;
                     byte[] merged = JourneyMap.mergeJmTilePng(srcBytes, current);
                     if (merged != null) {
-                        backup.write(dstFile, merged);
+                        backup.writeMerged(dstFile, current, merged);
                         filesWritten++;
                         mergedTiles++;
                     }
@@ -221,12 +222,12 @@ final class ImportSession {
 
     private void nodes(MigrationItem item) throws IOException {
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeTc", item.displayName));
-        Path dstFile = targetRoot.resolve(item.sourceRelDir).resolve("nodes.json");
-        byte[] dstBytes = Files.isRegularFile(dstFile) ? Files.readAllBytes(dstFile) : null;
+        Path dstFile = DataSource.checkedPath(targetRoot, targetRoot.resolve(item.sourceRelDir).resolve("nodes.json"));
+        byte[] dstBytes = Files.isRegularFile(dstFile) ? gtnhclienttweaks.codec.BoundedInput.read(dstFile) : null;
         MergeResult res = ThaumcraftNodes.mergeTcNodes(src.readFile(item.sourceRelDir + "/nodes.json"), dstBytes);
         if (res.warning != null) warnings.add(item.displayName + ": " + res.warning);
         if (res.changed) {
-            backup.write(dstFile, res.data);
+            backup.writeMerged(dstFile, dstBytes, res.data);
             filesWritten++;
         }
         addedNodes += res.addedCount;
@@ -236,15 +237,15 @@ final class ImportSession {
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeNei"));
         for (String rel : item.files) {
             boolean isBookmarks = rel.endsWith("bookmarks.ini");
-            Path dst = targetRoot.resolve(rel);
-            byte[] dstBytes = Files.isRegularFile(dst) ? Files.readAllBytes(dst) : null;
+            Path dst = DataSource.checkedPath(targetRoot, targetRoot.resolve(rel));
+            byte[] dstBytes = Files.isRegularFile(dst) ? gtnhclienttweaks.codec.BoundedInput.read(dst) : null;
             byte[] original = src.readFile(rel);
             if (java.util.Arrays.equals(original, dstBytes)) continue;
             MergeResult res = isBookmarks
                 ? NeiBookmarks.mergeNeiBookmarks(original, dstBytes)
                 : NeiBookmarks.mergeNeiFavorites(original, dstBytes);
             if (res.changed) {
-                backup.write(dst, res.data);
+                backup.writeMerged(dst, dstBytes, res.data);
                 filesWritten++;
             }
             addedNeiLines += res.addedCount;
@@ -276,17 +277,17 @@ final class ImportSession {
         }
     }
 
-    private static Set<String> collectTargetWaypointKeys(Path waypointsDir) {
+    private Set<String> collectTargetWaypointKeys(Path waypointsDir) throws IOException {
         Set<String> keys = new HashSet<>();
-        if (!Files.isDirectory(waypointsDir)) return keys;
+        DataSource.checkedPath(targetRoot, waypointsDir);
+        if (Files.notExists(waypointsDir)) return keys;
         try (DirectoryStream<Path> ds = Files.newDirectoryStream(waypointsDir, "*.json")) {
             for (Path p : ds) {
-                try {
-                    keys.add(JourneyMap.waypointDedupKey(Files.readAllBytes(p), p.getFileName().toString()));
-                } catch (IOException ignored) {
-                }
+                DataSource.checkedPath(targetRoot, p);
+                keys.add(JourneyMap.waypointDedupKey(gtnhclienttweaks.codec.BoundedInput.read(p), p.getFileName().toString()));
             }
-        } catch (IOException ignored) {
+        } catch (java.nio.file.DirectoryIteratorException failure) {
+            throw failure.getCause();
         }
         return keys;
     }

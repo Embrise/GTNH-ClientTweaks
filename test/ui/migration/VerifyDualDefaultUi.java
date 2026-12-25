@@ -330,6 +330,42 @@ public final class VerifyDualDefaultUi {
         check(!keys.selected() && !game.selected(), "Clearing all does not remove the factual observation");
     }
 
+    private static void skippedPlanScope() {
+        MigrationItem owner = item(true, false, false);
+        FilePreview a = owner.filePreviews.get(PATH);
+        a.skippedSettings.put("skipA", MigrationItem.SkipReason.TARGET_KEY_MISSING);
+        String bPath = "config/lwjgl3ify.cfg", cPath = "config/Waila.cfg";
+        owner.files.add(bPath);
+        owner.files.add(cPath);
+        FilePreview b = new FilePreview(), c = new FilePreview();
+        b.changes.put("ordinaryB", new SettingChange("old", "new"));
+        b.skippedSettings.put("skipB", MigrationItem.SkipReason.NO_COMPATIBLE_VALUE);
+        c.skippedSettings.put("skipC", MigrationItem.SkipReason.TARGET_KEY_MISSING);
+        owner.filePreviews.put(bPath, b);
+        owner.filePreviews.put(cPath, c);
+        List<MigrationItem> items = Collections.singletonList(owner);
+        MigrationSelection selection = new MigrationSelection(items);
+        selection.apply(MigrationPlan.Preset.CLEAR);
+        selection.toggleSetting(owner, PATH, NORMAL);
+        MigrationPlan partial = new MigrationPlan(items, false);
+        check(partial.skipped == 1 && partial.skippedUnwritten == 0 && partial.changes == 1
+            && owner.reportsSkipped(PATH) && !owner.reportsSkipped(bPath) && !owner.reportsSkipped(cPath),
+            "A selected partial file reports its own pre-existing skipped keys, never unselected valid keys or siblings");
+        List<ItemList.Row> rows = new ArrayList<>();
+        new ReviewRows(rows).render(items, partial.selection(), partial, false, DetailContent.SelectionCounts.of(partial.selection()));
+        check(rows.get(0).detailCard.entries.stream().anyMatch(e -> e.value.equals(stat("skipped", 1))),
+            "Frozen partial summary agrees with its selected file's observation");
+        selection.apply(MigrationPlan.Preset.ALL);
+        MigrationPlan full = new MigrationPlan(items, false);
+        check(full.skipped == 3 && full.skippedUnwritten == 1 && full.changes == 2 && partial.skipped == 1,
+            "Whole-owner selection preserves the known read-only sibling warning separately; old plan remains frozen");
+        rows.clear();
+        new ReviewRows(rows).render(items, full.selection(), full, false, DetailContent.SelectionCounts.of(full.selection()));
+        check(rows.get(0).detailCard.entries.stream().anyMatch(e -> e.value.equals(
+            L10n.tr("gtnhclienttweaks.migration.plan.skippedUnwritten", 1))), "Final summary explains the one no-payload sibling observation");
+        check(full.withConfirmations(true, true).skippedUnwritten == 1, "Review permission changes do not alter the frozen observation scope");
+    }
+
     private static void legacyStillNotDual() {
         MigrationItem legacy = item(false, false, true);
         DetailEntry entry = entry(file(new MigrationSelection(Collections.singletonList(legacy)), legacy).detailCard, LEGACY);
@@ -344,6 +380,7 @@ public final class VerifyDualDefaultUi {
         try {
             for (String lang : new String[]{"en_US", "zh_CN"}) {
                 I18n.setLanguage(lang);
+                skippedPlanScope();
                 for (int screenWidth : new int[]{320, 732, 1280}) {
                     pureOptional(screenWidth);
                     hierarchy(screenWidth);

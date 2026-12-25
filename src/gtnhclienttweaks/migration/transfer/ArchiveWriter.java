@@ -41,14 +41,21 @@ final class ArchiveWriter {
     static MigrationReport write(Path sourceGameDir, List<MigrationItem> items,
             Path outputZip, String instanceLabel, String modpackVersion, String note, boolean overwrite,
             MigrationItem.ProgressListener progress, boolean includeMods, SettingsSnapshot snapshot) throws IOException {
+        return write(sourceGameDir, items, outputZip, instanceLabel, modpackVersion, note, overwrite, progress, includeMods, snapshot, s -> {});
+    }
+
+    static MigrationReport write(Path sourceGameDir, List<MigrationItem> items,
+            Path outputZip, String instanceLabel, String modpackVersion, String note, boolean overwrite,
+            MigrationItem.ProgressListener progress, boolean includeMods, SettingsSnapshot snapshot,
+            MigrationPreview.SourceCheck sourceCheck) throws IOException {
         Path srcRoot = sourceGameDir.toAbsolutePath().normalize();
         Path zipTarget = outputZip.toAbsolutePath().normalize();
-        if (zipTarget.startsWith(srcRoot.resolve("saves"))) throw DataSource.ZipDataSource.invalid();
+        ExportDestination.checkWrite(srcRoot, zipTarget, overwrite);
         WorldTargets.space(items, zipTarget.getParent());
         boolean managed = zipTarget.getParent().equals(ClientTweaksPaths.packages(srcRoot));
         if (managed) StagingArea.managed(srcRoot, zipTarget.getParent());
         else Files.createDirectories(zipTarget.getParent());
-        if (!overwrite && Files.exists(zipTarget)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.exportExists"));
+        ExportDestination.checkWrite(srcRoot, zipTarget, overwrite);
         String resolvedPackVersion = (modpackVersion == null || modpackVersion.trim().isEmpty())
             ? SourceInfo.detectModpackVersion(srcRoot, null) : modpackVersion.trim();
         String cleanedNote = SourceInfo.normalizeNote(note);
@@ -56,7 +63,7 @@ final class ArchiveWriter {
             Path parent = managed ? work.dir : zipTarget.getParent();
             Path tmpZip = Files.createTempFile(parent, "gtnh-mig-", ".tmp");
             try {
-                return pack(srcRoot, items, zipTarget, instanceLabel, resolvedPackVersion, cleanedNote, overwrite, progress, tmpZip, includeMods, snapshot);
+                return pack(srcRoot, items, zipTarget, instanceLabel, resolvedPackVersion, cleanedNote, overwrite, progress, tmpZip, includeMods, snapshot, sourceCheck);
             } finally {
                 Files.deleteIfExists(tmpZip);
             }
@@ -65,7 +72,7 @@ final class ArchiveWriter {
 
     private static MigrationReport pack(Path srcRoot, List<MigrationItem> items, Path zipTarget,
             String instanceLabel, String modpackVersion, String note, boolean overwrite,
-            MigrationItem.ProgressListener progress, Path tmpZip, boolean includeMods, SettingsSnapshot snapshot) throws IOException {
+            MigrationItem.ProgressListener progress, Path tmpZip, boolean includeMods, SettingsSnapshot snapshot, MigrationPreview.SourceCheck sourceCheck) throws IOException {
         Set<MigrationItem.Category> chosen = MigrationPlan.categories(items);
         Set<String> personal = new HashSet<>();
         Map<String, MigrationItem> customCfg = new LinkedHashMap<>();
@@ -156,6 +163,8 @@ final class ArchiveWriter {
             }
             for (MigrationItem item : items) if (item.selected() && item.world() != null) WorldSave.verify(src, item.world());
             for (String rel : relFiles) if (snapshot.contains(rel)) snapshot.verify(src, srcRoot, rel, false);
+            sourceCheck.verify(src);
+            ExportDestination.checkWrite(srcRoot, zipTarget, overwrite);
             if (overwrite) Files.move(tmpZip, zipTarget, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             else Files.move(tmpZip, zipTarget);
             return new MigrationReport(

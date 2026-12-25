@@ -21,7 +21,7 @@ final class ConflictPolicy {
 
     static void addServers(DataSource src, List<MigrationItem> items, SettingsSnapshot snapshot, ScanCoverage coverage) {
         String file = "servers.dat";
-        if (!src.exists(file)) return;
+        if (!src.exists(file, p -> coverage.fileError(Category.SERVERS_DAT, p, ScanCoverage.Status.READ))) return;
         byte[] bytes;
         try {
             bytes = snapshot.source(src, file);
@@ -109,7 +109,7 @@ final class ConflictPolicy {
         byte[] bufB = new byte[8192];
         for (String path : it.files) {
             MigrationProgress.checkCancelled();
-            Path file = target.resolve(path);
+            Path file = DataSource.checkedPath(target, target.resolve(path));
             if (!unknownWorld && (!Files.exists(file) || Files.size(file) == 0)) continue;
             if (Files.isRegularFile(file) && Files.size(file) == src.size(path)
                     && streamsEqual(file, src, path, bufA, bufB)) continue;

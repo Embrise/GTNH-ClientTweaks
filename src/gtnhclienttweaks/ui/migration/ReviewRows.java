@@ -33,6 +33,8 @@ final class ReviewRows {
             PreferenceRows.Observations stats = new PreferenceRows.Observations();
             stats.skipped = plan.skipped;
             stats.addTo(summaryCard);
+            if (plan.skippedUnwritten > 0)
+                summaryCard.addText(tr("plan.skippedUnwritten", plan.skippedUnwritten), UiChrome.TEXT_SUB);
             rows.add(row("review:summary", title, summary, summaryCard));
             if (plan.worlds > 0) {
                 String worldTitle = tr("world.copyTitle");

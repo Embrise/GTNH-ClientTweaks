@@ -10,7 +10,7 @@ import java.util.Set;
 /** Review and execution share the same selected records. Only the selection page edits them. */
 public final class MigrationPlan {
     private final List<MigrationItem> origin, selected;
-    public final int worlds, changes, skipped;
+    public final int worlds, changes, skipped, skippedUnwritten;
     public final boolean shareMods, sourceClosed, modRiskAccepted;
     public final List<DefaultChoice> legacyDefaults;
     public final int legacySelected, legacyTotal;
@@ -35,15 +35,18 @@ public final class MigrationPlan {
 
     public MigrationPlan(List<MigrationItem> items, boolean shareMods) {
         List<MigrationItem> chosen = new ArrayList<>();
-        int saves = 0, changed = 0, ignored = 0;
+        int saves = 0, changed = 0, ignored = 0, unwritten = 0;
         for (MigrationItem item : items) {
             if (!item.selected()) continue;
             chosen.add(item.snapshot());
             if (item.category == Category.WORLD) saves++;
             changed += item.selectedSettingCount();
-            if (item.allOrdinarySelected())
-                for (MigrationItem.FilePreview preview : item.filePreviews.values())
-                ignored += preview.skipped();
+            for (java.util.Map.Entry<String, MigrationItem.FilePreview> file : item.filePreviews.entrySet()) {
+                if (!item.reportsSkipped(file.getKey())) continue;
+                int skipped = file.getValue().skipped();
+                ignored += skipped;
+                if (item.selectedCount(file.getKey()) == 0) unwritten += skipped;
+            }
         }
         origin = items;
         legacyDefaults = defaultChoices(items);
@@ -56,6 +59,7 @@ public final class MigrationPlan {
         worlds = saves;
         changes = changed;
         skipped = ignored;
+        skippedUnwritten = unwritten;
     }
 
     public static List<DefaultChoice> defaultChoices(List<MigrationItem> items) {
@@ -78,6 +82,7 @@ public final class MigrationPlan {
         worlds = base.worlds;
         changes = base.changes;
         skipped = base.skipped;
+        skippedUnwritten = base.skippedUnwritten;
         shareMods = base.shareMods;
         this.sourceClosed = sourceClosed;
         this.modRiskAccepted = modRiskAccepted;

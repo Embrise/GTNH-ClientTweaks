@@ -91,6 +91,12 @@ public final class MigrationEngine {
 
     static MigrationReport executeImport(DataSource src, List<MigrationItem> items, Path targetGameDir,
             String currentPlayerUuid, MigrationItem.ProgressListener progress, SettingsSnapshot snapshot) throws IOException {
+        return executeImport(src, items, targetGameDir, currentPlayerUuid, progress, snapshot, s -> {});
+    }
+
+    static MigrationReport executeImport(DataSource src, List<MigrationItem> items, Path targetGameDir,
+            String currentPlayerUuid, MigrationItem.ProgressListener progress, SettingsSnapshot snapshot,
+            MigrationPreview.SourceCheck sourceCheck) throws IOException {
         Path targetRoot = targetGameDir.toAbsolutePath().normalize();
         if (src instanceof DataSource.ZipDataSource) {
             MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.ds.checking"));
@@ -101,7 +107,7 @@ public final class MigrationEngine {
         String backupSource = SourceInfo.formatPackOrigin(src.modpackVersion(), src.sourceInstance());
         if (backupSource.isEmpty()) backupSource = src.displayName();
         try (BackupTransaction backup = new BackupTransaction(targetRoot, "import", backupSource)) {
-            return new ImportSession(src, items, targetRoot, progress, backup, snapshot).run(MigrationPlan.categories(items));
+            return new ImportSession(src, items, targetRoot, progress, backup, snapshot).run(MigrationPlan.categories(items), currentPlayerUuid, sourceCheck);
         }
     }
 

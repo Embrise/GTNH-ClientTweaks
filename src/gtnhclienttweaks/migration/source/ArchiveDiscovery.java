@@ -26,7 +26,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
-import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 
@@ -104,6 +103,7 @@ public final class ArchiveDiscovery {
     }
 
     static DiscoveredSource peek(Path zipPath) {
+        MigrationProgress.checkCancelled();
         if (zipPath == null || !Files.isRegularFile(zipPath)) return null;
         zipPath = zipPath.toAbsolutePath().normalize();
         try (ZipFile zip = new ZipFile(zipPath.toFile(), StandardCharsets.UTF_8)) {
@@ -113,9 +113,6 @@ public final class ArchiveDiscovery {
                 return null;
             }
             byte[] raw = ZipDataSource.readEntry(zip, manifest);
-            CRC32 crc = new CRC32();
-            crc.update(raw);
-            if (crc.getValue() != manifest.getCrc()) return null;
             String text = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(raw)).toString();
             Map<String, Object> obj = MiniJson.asObject(MiniJson.parseMetadata(text));
             List<Object> items = obj == null ? null : MiniJson.asArray(obj.get("items"));
@@ -166,6 +163,11 @@ public final class ArchiveDiscovery {
                 counts.getOrDefault(SummaryGroup.PERSONAL, 0), counts.getOrDefault(SummaryGroup.MULTIPLAYER, 0),
                 counts.getOrDefault(SummaryGroup.WORLD, 0), counts.getOrDefault(SummaryGroup.EXTRAS, 0),
                 counts.getOrDefault(SummaryGroup.CUSTOM_CFG, 0), fileCount, new ArrayList<>(worldSet));
+        } catch (MigrationProgress.CancelledException cancelled) {
+            throw cancelled;
+        } catch (java.io.InterruptedIOException cancelled) {
+            Thread.currentThread().interrupt();
+            throw new MigrationProgress.CancelledException();
         } catch (IOException | RuntimeException ignored) {
             return null;
         }

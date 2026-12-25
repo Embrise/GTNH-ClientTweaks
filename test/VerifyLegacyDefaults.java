@@ -45,6 +45,16 @@ public final class VerifyLegacyDefaults {
             && "24".equals(PackCatalog.defaultValue(OPTIONS, "GTNH 2.9.2", O))
             && "0".equals(PackCatalog.defaultValue(OPTIONS, "GTNH 2.9.2", V))
             && PackCatalog.defaultValue(OPTIONS, "unknown", P) == null, "Verified version-specific key defaults");
+        java.lang.reflect.Field field = PackCatalog.class.getDeclaredField("ROOT");
+        field.setAccessible(true);
+        java.util.Map<?,?> catalog = (java.util.Map<?,?>)field.get(null);
+        java.util.List<Object> versions = gtnhclienttweaks.codec.MiniJson.asArray(catalog.get("versions"));
+        versions.add("2.9.999");
+        try {
+            check(PackCatalog.hasVersion("GTNH 2.9.999") && PackCatalog.defaultValue(OPTIONS, "2.9.999", P) == null
+                && PackCatalog.defaultValue(OPTIONS, "2.9.999", O) == null && PackCatalog.defaultValue(OPTIONS, "2.9.999", V) == null,
+                "Even a recognized new catalog version does not inherit unverified registration defaults");
+        } finally { versions.remove("2.9.999"); }
         Path root = Files.createTempDirectory("ct-defaults");
         try {
             Path src = Files.createDirectories(root.resolve("source/GTNH_2.9.0"));

@@ -55,11 +55,17 @@ public class VerifyMigration {
         VerifyGroupSummary.run();
         VerifyGroupDisplayUnits.run();
         VerifyLegacyDefaults.run();
+        VerifyTransferGuards.run();
+        VerifyInputBudgets.run();
         VerifyScanCoverage.run();
         VerifySelectedPaths.run();
         VerifyExportClassification.run();
         VerifySettingDiff.run();
         VerifyModMetadata.run();
+        VerifyModRiskCoverage.run();
+        VerifyBackupOwnership.run();
+        VerifyArchiveBoundaries.run();
+        VerifyNativeBoundaries.run();
         VerifyPackOrderCalculation.run();
         testIncompletePacks();
         testExtraFileOwnership();
@@ -292,11 +298,9 @@ public class VerifyMigration {
                     throw new AssertionError("A file that appears after staging cannot be overwritten");
                 } catch (IOException expected) { }
             }
-            List<Path> interrupted = BackupTransaction.list(failedTarget);
-            check(interrupted.size() == 1 && BackupTransaction.interrupted(interrupted.get(0))
-                && get(failedTarget, racing).equals("source"), "Published but unapplied addition remains recoverable");
-            BackupTransaction.restore(failedTarget, interrupted.get(0));
-            check(get(failedTarget, racing).equals("source"), "Recovery cannot delete a competing same-content file");
+            check(BackupTransaction.list(failedTarget).isEmpty()
+                && get(failedTarget, racing).equals("source"),
+                "Completed rollback before starting world publication preserves the competing file without an interrupted entry");
 
             put(source, later, "identical");
             put(source, owned, "source-owned");

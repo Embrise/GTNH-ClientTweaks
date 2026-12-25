@@ -2,6 +2,7 @@ package gtnhclienttweaks.migration.discovery;
 
 import gtnhclienttweaks.migration.ClientTweaksPaths;
 import gtnhclienttweaks.migration.MigrationProgress;
+import gtnhclienttweaks.migration.source.DataSource;
 import gtnhclienttweaks.codec.MiniJson;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -64,7 +65,7 @@ final class KnownClients {
 
     static Snapshot load(Path game) {
         try {
-            return loadChecked(game);
+            return loadChecked(canonicalGame(game));
         } catch (MigrationProgress.CancelledException e) {
             throw e;
         } catch (IOException | RuntimeException e) {
@@ -75,7 +76,7 @@ final class KnownClients {
 
     /** Merge explicit scan results; a readable invalid cache may be rebuilt atomically. */
     static synchronized void merge(Path game, Collection<Path> confirmed, Collection<Path> invalid) throws IOException {
-        game = game.toAbsolutePath().normalize();
+        game = canonicalGame(game);
         Snapshot existing = loadChecked(game);
         Set<Path> paths = new LinkedHashSet<>(existing.paths);
         paths.removeAll(invalid);
@@ -86,7 +87,7 @@ final class KnownClients {
 
     /** Automatic quick checks only prune an already valid cache; they never rebuild one. */
     static synchronized void prune(Path game, Collection<Path> invalid) throws IOException {
-        game = game.toAbsolutePath().normalize();
+        game = canonicalGame(game);
         if (invalid.isEmpty()) return;
         Snapshot existing = loadChecked(game);
         if (existing.absent || !existing.writable) return;
@@ -95,9 +96,10 @@ final class KnownClients {
     }
 
     private static Snapshot loadChecked(Path game) throws IOException {
-        game = game.toAbsolutePath().normalize();
         MigrationProgress.checkCancelled();
-        return cacheDirectory(game, false) ? read(ClientTweaksPaths.knownClients(game)) : absent();
+        if (!cacheDirectory(game, false)) return absent();
+        Path file = ClientTweaksPaths.knownClients(game);
+        return read(DataSource.checkedPath(game, file));
     }
 
     private static void write(Path game, Snapshot before, List<Path> paths) throws IOException {
@@ -114,7 +116,7 @@ final class KnownClients {
         if (bytes.length > MAX_BYTES) throw new IOException("Known clients cache is too large");
 
         cacheDirectory(game, true);
-        Path file = ClientTweaksPaths.knownClients(game);
+        Path file = DataSource.checkedPath(game, ClientTweaksPaths.knownClients(game));
         Path temporary = Files.createTempFile(file.getParent(), "known-clients-", ".tmp");
         try {
             Files.write(temporary, bytes, LinkOption.NOFOLLOW_LINKS);
@@ -216,11 +218,18 @@ final class KnownClients {
                 return false;
             }
         }
-        return checkDirectory(ClientTweaksPaths.data(local), create);
+        Path data = DataSource.checkedPath(local, ClientTweaksPaths.data(local));
+        boolean present = checkDirectory(data, create);
+        if (present) DataSource.checkedPath(local, data);
+        return present;
     }
 
     private static boolean cacheDirectory(Path game, boolean create) throws IOException {
-        return dataDirectory(game, create) && checkDirectory(ClientTweaksPaths.cache(game), create);
+        if (!dataDirectory(game, create)) return false;
+        Path cache = DataSource.checkedPath(game, ClientTweaksPaths.cache(game));
+        boolean present = checkDirectory(cache, create);
+        if (present) DataSource.checkedPath(game, cache);
+        return present;
     }
 
     private static boolean checkDirectory(Path dir, boolean create) throws IOException {
@@ -244,6 +253,12 @@ final class KnownClients {
 
     private static BasicFileAttributes attrs(Path path) throws IOException {
         return Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    private static Path canonicalGame(Path game) throws IOException {
+        Path path = normalizedLocal(game.toAbsolutePath());
+        // The caller has already identified the game directory. Follow this selected root only.
+        return Files.notExists(path, LinkOption.NOFOLLOW_LINKS) ? path : normalizedLocal(path.toRealPath());
     }
 
     private static Path normalizedLocal(Path path) throws IOException {

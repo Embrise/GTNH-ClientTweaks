@@ -50,11 +50,21 @@ public final class MigrationPreview {
                     else if (mods != null) snapshot.target(game, path);
                     continue;
                 }
-                String stamp = src.exists(path) + ":" + src.size(path) + ":" + src.lastModified(path);
+                String stamp = src.currentStamp(path);
                 if (!verify) stamps.put(path, stamp);
                 else if (!stamp.equals(stamps.get(path))) throw stale();
             }
         }
+    }
+
+    interface SourceCheck { void verify(DataSource src) throws IOException; }
+    private void verifyStamps(DataSource src, List<MigrationItem> records) throws IOException {
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        for (MigrationItem item : records) if (item.selected() && item.world() == null)
+            for (String path : item.selectedFiles()) if (seen.add(path) && stamps.containsKey(path)) {
+                MigrationProgress.checkCancelled();
+                if (!stamps.get(path).equals(src.currentStamp(path))) throw stale();
+            }
     }
 
     private static IOException stale() {
@@ -121,7 +131,7 @@ public final class MigrationPreview {
         try (DataSource src = executionSource(game, plan, false, source.path)) {
             List<MigrationItem> records = plan.selection();
             verifyBeforeExecution(src, game, version, listener, records);
-            return MigrationEngine.executeImport(src, records, game, uuid, listener, snapshot);
+            return MigrationEngine.executeImport(src, records, game, uuid, listener, snapshot, s -> verifyStamps(s, records));
         }
     }
 
@@ -133,7 +143,7 @@ public final class MigrationPreview {
             verifyBeforeExecution(src, game, version, listener, records);
         }
         return ArchiveWriter.write(game, records, zip, instance, version, note,
-            overwrite, listener, plan.shareMods, snapshot);
+            overwrite, listener, plan.shareMods, snapshot, s -> verifyStamps(s, records));
     }
 
     private MigrationPreview(Mode mode, Path game, DiscoveredSource source, List<MigrationItem> items, ModCheck mods,

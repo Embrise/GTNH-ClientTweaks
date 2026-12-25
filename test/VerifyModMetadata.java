@@ -79,8 +79,58 @@ public final class VerifyModMetadata {
             check(DesktopActions.safeHttpUri(value) == null, "Unsafe or ambiguous URL accepted: " + value);
     }
 
+    private static boolean directoryLink(Path link, Path target) throws Exception {
+        try { Files.createSymbolicLink(link, target); return true; }
+        catch (IOException | UnsupportedOperationException | SecurityException unavailable) {
+            if (!System.getProperty("os.name").startsWith("Windows")) return false;
+            // Windows junctions do not require the symlink privilege. Only synthetic directories.
+            Process child = new ProcessBuilder("cmd.exe", "/d", "/c", "mklink", "/J",
+                link.toString(), target.toString()).redirectErrorStream(true).start();
+            try (java.io.InputStream in = child.getInputStream()) {
+                byte[] buffer = new byte[1024];
+                while (in.read(buffer) >= 0) { }
+            }
+            return child.waitFor() == 0;
+        }
+    }
+
+    private static void inventoryLinks() throws Exception {
+        Path root = Files.createTempDirectory("mod-link-guard");
+        Path source = root.resolve("source"), outside = root.resolve("outside");
+        Path nested = source.resolve("mods/1.7.10"), alias = root.resolve("selected-root");
+        try {
+            jar(source.resolve("mods/healthy.jar"), Collections.singletonList(fields("modid", "healthy", "version", "1")));
+            jar(outside.resolve("mods/external.jar"), Collections.singletonList(fields("modid", "external", "version", "1")));
+            if (!directoryLink(nested, outside.resolve("mods"))) {
+                System.out.println("VerifyModMetadata: directory link unavailable; skipped link fixture");
+                return;
+            }
+            Map<String,Object> snapshot = ModCheck.snapshot(source, "");
+            List<Object> entries = MiniJson.asArray(snapshot.get("entries"));
+            check(Boolean.FALSE.equals(snapshot.get("complete")) && entries.size() == 1
+                && MiniJson.asObject(MiniJson.asObject(entries.get(0)).get("ids")).containsKey("healthy"),
+                "Nested link cannot read external JAR; healthy sibling remains");
+            Files.delete(nested);
+            check(directoryLink(alias, outside), "Selected root link fixture");
+            snapshot = ModCheck.snapshot(alias, "");
+            entries = MiniJson.asArray(snapshot.get("entries"));
+            check(Boolean.TRUE.equals(snapshot.get("complete")) && entries.size() == 1
+                && MiniJson.asObject(MiniJson.asObject(entries.get(0)).get("ids")).containsKey("external"),
+                "Explicitly selected linked root remains valid");
+            System.out.println("VerifyModMetadata: linked mods directory rejected; explicit linked root accepted");
+        } finally {
+            // Unlink the test aliases before walking the temporary fixture.
+            Files.deleteIfExists(nested);
+            Files.deleteIfExists(alias);
+            try (Stream<Path> files = Files.walk(root)) {
+                for (Path path : (Iterable<Path>) files.sorted(Comparator.reverseOrder())::iterator) Files.delete(path);
+            }
+        }
+    }
+
     public static void run() throws Exception {
         urls();
+        inventoryLinks();
         Path root = Files.createTempDirectory("mod-declarations");
         try {
             Path source = root.resolve("source"), target = root.resolve("target");
