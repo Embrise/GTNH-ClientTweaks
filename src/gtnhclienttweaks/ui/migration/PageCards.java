@@ -54,7 +54,10 @@ final class PageCards {
                 ? "gtnhclienttweaks.migration.restore.legacy"
                 : "gtnhclienttweaks.migration.restore.overwriteDesc"), UiChrome.TEXT_SUB);
         noticeCard.add(L10n.tr("gtnhclienttweaks.migration.restore.cleanupTitle"),
-            L10n.tr("gtnhclienttweaks.migration.restore.cleanupDesc"), UiChrome.TEXT_SUB);
+            L10n.tr(restoreInfo.legacy
+                ? "gtnhclienttweaks.migration.restore.legacyCleanup" : "gtnhclienttweaks.migration.restore.cleanupDesc"), UiChrome.TEXT_SUB);
+        noticeCard.add(L10n.tr("gtnhclienttweaks.migration.restore.undoTitle"),
+            L10n.tr("gtnhclienttweaks.migration.restore.undoDesc"), UiChrome.TEXT_SUB);
         noticeCard.add(L10n.tr("gtnhclienttweaks.migration.restore.restartTitle"),
             L10n.tr("gtnhclienttweaks.migration.restore.restartDesc"), 0xe6c87a);
         cards.add(restoreDetailCard);
@@ -63,6 +66,11 @@ final class PageCards {
 
     static DetailRenderer.DetailCard done(boolean exporting, ExportForm exportForm, boolean importHadWarnings,
                                     List<String> notes, Path resultDir) {
+        return done(exporting, exportForm, importHadWarnings, notes, resultDir, null, null);
+    }
+
+    static DetailRenderer.DetailCard done(boolean exporting, ExportForm exportForm, boolean importHadWarnings,
+                                    List<String> notes, Path resultDir, Path restoreSource, Path restoreUndo) {
         DetailRenderer.DetailCard doneCard = new DetailRenderer.DetailCard("", UiChrome.TEXT_PRIMARY);
         doneCard.accentBorder = (!exporting && importHadWarnings) ? UiChrome.WARNING_EDGE : 0xff4f9a4f;
         if (exporting && exportForm.destination != null) {
@@ -77,7 +85,13 @@ final class PageCards {
                     doneCard.addSpaced("", noteLine, importHadWarnings ? 0xe6c87a : UiChrome.TEXT_SUB, false, 3);
                 }
             }
-            if (resultDir != null) {
+            if (restoreSource != null) {
+                doneCard.addPath(L10n.tr("gtnhclienttweaks.migration.done.restoreSourceDir"),
+                    restoreSource.toString(), 0xa8a8a8);
+                if (restoreUndo != null) doneCard.addPath(L10n.tr("gtnhclienttweaks.migration.done.restoreUndoDir"),
+                    restoreUndo.toString(), 0xa8a8a8);
+                else doneCard.addText(L10n.tr("gtnhclienttweaks.migration.done.restoreNoUndo"), UiChrome.TEXT_SUB);
+            } else if (resultDir != null) {
                 doneCard.addPath(L10n.tr("gtnhclienttweaks.migration.done.backupDir"),
                     resultDir.toString(), 0xa8a8a8);
             }

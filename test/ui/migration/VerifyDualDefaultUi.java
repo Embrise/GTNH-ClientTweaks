@@ -9,6 +9,9 @@ import gtnhclienttweaks.migration.model.MigrationItem.FilePreview;
 import gtnhclienttweaks.migration.model.MigrationItem.SettingChange;
 import gtnhclienttweaks.migration.model.MigrationPlan;
 import gtnhclienttweaks.migration.model.MigrationSelection;
+import gtnhclienttweaks.migration.model.ScanCoverage;
+import gtnhclienttweaks.ui.UiChrome;
+import java.util.Arrays;
 import gtnhclienttweaks.migration.pack.ModCheck;
 import gtnhclienttweaks.ui.migration.DetailRenderer.DetailCard;
 import gtnhclienttweaks.ui.migration.DetailRenderer.DetailEntry;
@@ -115,6 +118,7 @@ public final class VerifyDualDefaultUi {
         draw(font, card, width);
         String bring = L10n.tr("gtnhclienttweaks.migration.compare.useOldDefault", "OldDefault");
         int[] useDefault = findButton(font, bring);
+        VerifyCompareTable.rowColor(font, useDefault, DUAL, "NewDefault", false);
         check(VerifyCompareTable.buttons().size() == 2 && font.drawn.contains("NewDefault"),
             "Current official target result and explicit old-default action are actually drawn");
         int[] name = font.positions.get(DUAL), result = font.positions.get("NewDefault");
@@ -128,6 +132,7 @@ public final class VerifyDualDefaultUi {
         card = file(session, item).detailCard;
         draw(font, card, width);
         int[] cancel = findButton(font, L10n.tr("gtnhclienttweaks.migration.compare.cancel", "NewDefault"));
+        VerifyCompareTable.rowColor(font, cancel, DUAL, "OldDefault", true);
         check(font.drawn.contains("OldDefault"), "Selected result is the true old official value");
         click(card, cancel);
         check(!item.includesSetting(PATH, DUAL) && item.includesSetting(PATH, NORMAL)
@@ -135,6 +140,7 @@ public final class VerifyDualDefaultUi {
             && item.bothDefaultCount(PATH) == 1, "Cancel keeps target default and fixed difference observation");
         card = file(session, item).detailCard;
         draw(font, card, width);
+        VerifyCompareTable.rowColor(font, findButton(font, bring), DUAL, "NewDefault", false);
         click(card, findButton(font, L10n.tr("gtnhclienttweaks.migration.compare.cancel", "NormalNow")));
         check(!item.selected(), "Ordinary current-value cancellation retains original semantics");
     }
@@ -207,6 +213,123 @@ public final class VerifyDualDefaultUi {
             "Cancel returns to observations-only state without losing either available default");
     }
 
+    private static String stat(String key, int count) {
+        return L10n.tr("gtnhclienttweaks.migration.diff." + key, count);
+    }
+
+    private static void attention(ItemList.Row row, int count) {
+        check(row.extra.equals(stat("attention", count)) && row.extraColor == UiChrome.ACCENT_GOLD,
+            "Fixed attention count belongs to each tree level: " + row.name + " " + row.extra);
+    }
+
+    private static void cardStats(DetailCard card, int same, int skipped, int defaults) {
+        check(card.entries.stream().anyMatch(e -> e.value.equals(stat("same", same)) && e.color == UiChrome.TEXT_SUB),
+            "Normal observations remain normal text: " + card.heading);
+        String text = PreferenceRows.withDefaultChanges(skipped == 0 ? "" : stat("skipped", skipped), defaults);
+        check(card.entries.stream().filter(e -> e.value.equals(text) && e.color == UiChrome.ACCENT_GOLD).count() == 1,
+            "One exact warning summary, with no normal values coloured yellow: " + card.heading);
+    }
+
+    private static void hierarchy(int width) {
+        MigrationItem game = item(true, true, false);
+        FilePreview gameFile = game.filePreviews.get(PATH);
+        gameFile.same = 41;
+        MigrationItem keys = MigrationItem.simple(Category.KEYS, PATH, "synthetic");
+        keys.files.add(PATH);
+        FilePreview keyFile = new FilePreview();
+        keys.filePreviews.put(PATH, keyFile);
+        for (int i = 0; i < 3; i++) {
+            String key = DUAL + i;
+            keyFile.changes.put(key, new SettingChange("NewDefault", "OldDefault"));
+            keyFile.legacyDefaults.put(key, new DefaultChange("OldDefault", "NewDefault", true));
+        }
+        keyFile.same = 269;
+        for (int i = 0; i < 7; i++) keyFile.skippedSettings.put("skip" + i, MigrationItem.SkipReason.TARGET_KEY_MISSING);
+        String bogo = "config/bogosorter/keybinds.json";
+        keys.files.add(bogo);
+        FilePreview sameFile = new FilePreview();
+        sameFile.same = 7;
+        keys.filePreviews.put(bogo, sameFile);
+        ScanCoverage coverage = new ScanCoverage();
+        MigrationItem readOnly = MigrationItem.simple(Category.MAP_PREFS, "config/map.cfg", "synthetic");
+        readOnly.files.add("config/map.cfg");
+        FilePreview readOnlyFile = new FilePreview();
+        readOnlyFile.same = 2;
+        readOnly.filePreviews.put("config/map.cfg", readOnlyFile);
+        coverage.retainReadOnly(readOnly);
+        coverage.record(Category.MAP_PREFS, ScanCoverage.Status.SAME);
+        MigrationSelection session = new MigrationSelection(Arrays.asList(game, keys));
+        session.apply(MigrationPlan.Preset.ALL);
+        FontRenderer font = new VerifyExplicitReading.ProportionalFont();
+        PageLayout frame = new PageLayout(MigrationScreen.Page.SELECT, width, width == 320 ? 240 : 386, false, false);
+        ItemList list = new ItemList();
+        Runnable[] refresh = new Runnable[1];
+        SelectionView view = new SelectionView(() -> refresh[0].run());
+        refresh[0] = () -> {
+            list.clearForInit();
+            List<ItemList.Row> roots = new ArrayList<>();
+            SelectionTree.render(session, roots, false, coverage, refresh[0], item -> {});
+            view.bind(list, roots);
+            list.setBounds(frame.left, frame.right, frame.listY, frame.rowH, frame.useSidePanel,
+                frame.detailLeft, frame.detailRight, frame.listY, frame.listEnd);
+            list.finishInit(frame.listEnd, font);
+        };
+        refresh[0].run();
+        ItemList.Row parent = list.rows.get(0);
+        check(parent.inspectKey.equals("branch:personal") && parent.rightMeta.equals("1/1")
+            && parent.description.equals(L10n.tr("gtnhclienttweaks.migration.group.personalDesc")), "Collapsed parent retains actual numerator and purpose");
+        attention(parent, 11);
+        cardStats(parent.detailCard, 317, 7, 4);
+        check(parent.detailCard.entries.stream().anyMatch(e -> e.value.equals(Category.KEYS.tag())
+                && e.fileCounts.equals(stat("attention", 10)) && e.skippedStat.isEmpty() && e.defaultsStat.isEmpty()),
+            "A purely optional category keeps its short attention status, not all repeated child statistics");
+        ItemList.Row empty = list.rows.stream().filter(r -> r.name.equals(L10n.tr("gtnhclienttweaks.migration.group.modPrefs"))).findFirst().get();
+        check(empty.inactive && empty.extra.isEmpty() && empty.detailCard.entries.stream().anyMatch(e -> e.value.equals(stat("same", 2))),
+            "Retained same-only observations are counted but do not create a choice or a warning");
+        list.toggleBranch(0);
+        parent = list.rows.get(0);
+        attention(parent, 11);
+        ItemList.Row category = list.rows.stream().filter(r -> r.inspectKey.equals("files:KEYS")).findFirst().get();
+        attention(category, 10);
+        cardStats(category.detailCard, 276, 7, 3);
+        check(category.description.equals(PreferenceNames.categoryPurpose(Category.KEYS))
+                && category.descColor == UiChrome.TEXT_SUB && category.mark == null,
+            "Ordinary summary stays grey, and dual defaults alone do not acquire a bulk mark");
+        list.toggleBranch(list.rows.indexOf(category));
+        for (ItemList.Row row : list.rows) {
+            if (row.extra.isEmpty()) continue;
+            int index = list.rows.indexOf(row);
+            list.scroll(index);
+            check(index >= list.offset && index < list.offset + list.capacity, "Attention row is visible in the supported viewport");
+            font.lines.clear();
+            int top = list.rowY(index), bottom = list.rowY(index + 1) - 2;
+            view.draw(list, font, row, top, bottom, false, 0);
+            int[] pos = font.positions.get(row.extra);
+            check(pos != null && font.colors.get(row.extra) == UiChrome.ACCENT_GOLD
+                    && pos[0] + font.func_78256_a(row.extra) <= SelectionView.textRight(list, row)
+                    && pos[1] + 9 <= bottom && pos[1] >= top + 15,
+                "Complete yellow attention fits actual text bounds at " + width + " for " + row.name);
+            check(font.drawn.stream().anyMatch(t -> t.startsWith(row.description.substring(0, Math.min(4, row.description.length())))
+                && font.colors.get(t) == row.descColor), "Normal purpose/summary remains separately visible");
+        }
+        ItemList.Row option = list.rows.stream().filter(r -> r.inspectKey.equals("file:KEYS:" + PATH)).findFirst().get();
+        attention(option, 10);
+        cardStats(option.detailCard, 269, 7, 3);
+        check(option.description.equals(PreferenceNames.filePurpose(PATH, Category.KEYS)), "File purpose is preserved");
+        session.toggleSetting(keys, PATH, DUAL + "0");
+        refresh[0].run();
+        parent = list.rows.get(0);
+        attention(parent, 11);
+        check(parent.rightMeta.equals("2/2"), "Explicit default updates actual selection without changing observation total");
+        session.apply(MigrationPlan.Preset.ALL);
+        check(keys.selectedCount(PATH) == 1 && game.selectedCount(PATH) == 1,
+            "Bulk all does not select any further defaults or skipped keys");
+        session.apply(MigrationPlan.Preset.CLEAR);
+        refresh[0].run();
+        attention(list.rows.get(0), 11);
+        check(!keys.selected() && !game.selected(), "Clearing all does not remove the factual observation");
+    }
+
     private static void legacyStillNotDual() {
         MigrationItem legacy = item(false, false, true);
         DetailEntry entry = entry(file(new MigrationSelection(Collections.singletonList(legacy)), legacy).detailCard, LEGACY);
@@ -223,6 +346,7 @@ public final class VerifyDualDefaultUi {
                 I18n.setLanguage(lang);
                 for (int screenWidth : new int[]{320, 732, 1280}) {
                     pureOptional(screenWidth);
+                    hierarchy(screenWidth);
                     PageLayout frame = new PageLayout(MigrationScreen.Page.SELECT, screenWidth,
                         screenWidth == 320 ? 240 : 386, false, false);
                     int cardWidth = frame.useSidePanel ? frame.detailRight - frame.detailLeft : frame.right - frame.left;

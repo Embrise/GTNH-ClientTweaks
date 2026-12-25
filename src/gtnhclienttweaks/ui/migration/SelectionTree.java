@@ -8,6 +8,7 @@ import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.migration.transfer.MigrationEngine;
 import gtnhclienttweaks.ui.UiChrome;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
+import gtnhclienttweaks.ui.migration.PreferenceRows.Observations;
 import java.util.*;
 import java.util.function.Consumer;
 import static gtnhclienttweaks.ui.migration.DetailContent.*;
@@ -41,19 +42,37 @@ final class SelectionTree {
         rows.add(row);
     }
 
+    private Map<Category, Observations> retainedObservations(Category... categories) {
+        Map<Category, Observations> result = new EnumMap<>(Category.class);
+        for (Category cat : categories) {
+            Observations stats = new Observations();
+            coverage.readOnlySettings(cat).values().forEach(stats::add);
+            result.put(cat, stats);
+        }
+        return result;
+    }
+
     private void readOnlyFiles(List<Row> rows, Category... categories) {
         for (Category cat : categories)
-            coverage.readOnlySettings(cat).forEach((path, preview) -> rows.add(PreferenceRows.readOnlyFile(cat, path, preview)));
+            coverage.readOnlySettings(cat).forEach((path, preview) -> {
+                if (preview.skipped() > 0) rows.add(PreferenceRows.readOnlyFile(cat, path, preview));
+            });
     }
 
     private void skippedSummaries(DetailRenderer.DetailCard card, Category... categories) {
-        for (Category cat : categories) coverage.readOnlySettings(cat).forEach((path, preview) ->
-            card.addFile(path, L10n.tr("gtnhclienttweaks.migration.diff.skipped", preview.skipped()),
-                UiChrome.TEXT_MUTED, UiChrome.ACCENT_GOLD));
+        for (Category cat : categories) coverage.readOnlySettings(cat).forEach((path, preview) -> {
+            if (preview.skipped() > 0) card.addFile(path, new Observations(preview).shortAttention(),
+                UiChrome.TEXT_MUTED, UiChrome.ACCENT_GOLD);
+        });
     }
 
     private void skippedChildren(Row row, Category... categories) {
-        if (Arrays.stream(categories).anyMatch(cat -> !coverage.readOnlySettings(cat).isEmpty())) {
+        Observations stats = new Observations();
+        retainedObservations(categories).values().forEach(stats::add);
+        stats.mark(row);
+        stats.addTo(row.detailCard);
+        if (stats.skipped > 0) {
+            row.inactive = false;
             row.children = entries -> readOnlyFiles(entries, categories);
             skippedSummaries(row.detailCard, categories);
         }
@@ -194,7 +213,8 @@ final class SelectionTree {
             Map<String, ScanCoverage.Status> errors = new LinkedHashMap<>();
             for (Category cat : categories) {
                 errors.putAll(coverage.fileErrors(cat));
-                parent.detailCard.add(cat.tag(), reason(coverage.status(cat)), UiChrome.TEXT_SUB);
+                parent.detailCard.addSelection(cat.tag(), reason(coverage.status(cat)), UiChrome.TEXT_MUTED,
+                    UiChrome.TEXT_MUTED, false);
             }
             errors.forEach((path, status) -> parent.detailCard.addPath(reason(status), path, UiChrome.ACCENT_GOLD));
         }
@@ -249,7 +269,7 @@ final class SelectionTree {
                 coverage.matching(cat).forEach((path, status) -> row.detailCard.addPath(reason(status), path, UiChrome.TEXT_SUB));
             return;
         }
-        SelectionGroup group = new SelectionGroup(list);
+        SelectionGroup group = new SelectionGroup(list, retainedObservations(observed));
         Runnable toggle = () -> { if (choices.toggleGroup(list)) refresh.run(); };
         boolean categorySummary = "multiplayer".equals(key) || "extras".equals(key);
         Map<Category, String> unavailable = new LinkedHashMap<>();
@@ -268,7 +288,7 @@ final class SelectionTree {
             if (observed.length == 1) readOnlyFiles(entries, observed);
         };
         errors.forEach((path, failure) -> row.detailCard.addPath(reason(failure), path, UiChrome.ACCENT_GOLD));
-        skippedSummaries(row.detailCard, observed);
+        if (observed.length == 1) skippedSummaries(row.detailCard, observed);
         rows.add(row);
     }
 

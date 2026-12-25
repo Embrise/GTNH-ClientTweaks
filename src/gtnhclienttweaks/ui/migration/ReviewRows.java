@@ -24,14 +24,22 @@ final class ReviewRows {
     }
 
     void render(List<MigrationItem> items, List<MigrationItem> selection, MigrationPlan plan,
-                boolean exporting) {
+                boolean exporting, SelectionCounts counts) {
         if (!exporting) {
             String title = tr("plan.title");
-            String summary = tr("plan.summary", plan.changes, plan.skipped, plan.worlds);
-            String selected = tr("status.selected", count(selection), size(selectedBytes(selection, true)));
-            rows.add(row("review:summary", title, plan.changes == 0 && plan.skipped == 0 && plan.worlds == 0 ? selected : summary,
-                new DetailRenderer.DetailCard(title, UiChrome.TEXT_PRIMARY)
-                    .addText(selected, UiChrome.TEXT_SUB).addText(summary, UiChrome.TEXT_SUB)));
+            String summary = counts.label(true);
+            DetailRenderer.DetailCard summaryCard = new DetailRenderer.DetailCard(title, UiChrome.TEXT_PRIMARY)
+                .addText(summary, UiChrome.TEXT_SUB);
+            PreferenceRows.Observations stats = new PreferenceRows.Observations();
+            stats.skipped = plan.skipped;
+            stats.addTo(summaryCard);
+            rows.add(row("review:summary", title, summary, summaryCard));
+            if (plan.worlds > 0) {
+                String worldTitle = tr("world.copyTitle");
+                rows.add(row("review:worldPolicy", worldTitle, tr("world.copyCompact"),
+                    new DetailRenderer.DetailCard(worldTitle, UiChrome.TEXT_PRIMARY)
+                        .addText(tr("world.copyHint"), UiChrome.TEXT_SUB)));
+            }
         }
         group("personal", Arrays.asList(Category.GAME, Category.KEYS), items, selection, exporting);
         group("modPrefs", Arrays.asList(Category.TWEAKS, Category.MAP_PREFS, Category.NEI_PREFS, Category.NEI_GLOBAL), items, selection, exporting);
@@ -67,12 +75,10 @@ final class ReviewRows {
             GroupSummary category = MigrationSelection.summarizeGroup(records(candidates, cat));
             int catSelected = frozenCount(records, category.countUnit);
             int catTotal = frozenTotal(category, records);
-            if (categories.size() > 1)
-                card.addFile(cat.tag(), PreferenceRows.withDefaultChanges(catSelected + "/" + catTotal, category.bothDefaultTotal),
-                    UiChrome.TEXT_PRIMARY, selectionColor(true, catSelected < catTotal));
+            if (categories.size() > 1) card.addFile(cat.tag(), catSelected + "/" + catTotal,
+                UiChrome.TEXT_PRIMARY, selectionColor(true, catSelected < catTotal));
         }
         if (!exporting && id.equals("rules")) card.addText(tr("customCfg.spNotice"), UiChrome.ACCENT_GOLD);
-        if (!exporting && id.equals("singleplayer")) card.addText(tr("world.copyHint"), UiChrome.TEXT_SUB);
         group.children = entries -> {
             SettingRows settings = new SettingRows(entries, exporting);
             for (MigrationItem it : chosen) {
@@ -112,7 +118,6 @@ final class ReviewRows {
             description = size(it.bytes);
             for (MigrationItem.Companion part : MigrationItem.Companion.values())
                 if (it.includes(part)) detail.addText(companionName(part), UiChrome.TEXT_SUB);
-            if (!exporting) detail.addText(tr("world.copyHint"), UiChrome.TEXT_SUB);
         } else if (it.category.online()) description = onlinePolicy(it.category, exporting);
         else if (it.category.extra()) description = tr(exporting ? "review.extraExport" : "review.extraImport");
         else description = exporting ? it.detailSummary : policy(it, selection);

@@ -93,8 +93,9 @@ final class ModCheckRows {
                 : st == ModCheck.State.MISSING ? UiChrome.ACCENT_RED : UiChrome.TEXT_SUB;
             summaryCard.add(tr(st.name().toLowerCase(Locale.ROOT)), String.valueOf(entry.getValue()), c);
         }
-        summaryCard.divide().addText(clear ? tr("scope") : hint,
-            requiresWorldConfirmation() || unknown > 0 ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_SUB);
+        summaryCard.divide().addText(tr("scope"), UiChrome.TEXT_SUB);
+        if (requiresWorldConfirmation() || unknown > 0)
+            summaryCard.addText(tr("manual"), UiChrome.ACCENT_GOLD);
         summary.detailCard = summaryCard;
         rows.add(summary);
     }

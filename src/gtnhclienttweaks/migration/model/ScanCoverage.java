@@ -17,7 +17,7 @@ public final class ScanCoverage {
     public void retainReadOnly(MigrationItem item) {
         if (!settings(item.category)) return;
         item.filePreviews.forEach((path, preview) -> {
-            if (!failedPath(item.category, path) && preview.skipped() > 0 && preview.changes.isEmpty())
+            if (!failedPath(item.category, path) && (preview.same > 0 || preview.skipped() > 0) && preview.changes.isEmpty())
                 readOnlySettings.computeIfAbsent(item.category, ignored -> new LinkedHashMap<>()).put(path, preview.snapshot());
         });
     }

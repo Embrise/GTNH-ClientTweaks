@@ -45,19 +45,15 @@ final class PreferenceRows {
     Row root(MigrationItem item, String title, Runnable choose) {
         List<FileView> files = files(item);
         if (files.size() == 1) return files.get(0).row(title);
-        int same = 0, skipped = 0;
-        for (FileView file : files) {
-            same += file.preview.same;
-            skipped += file.preview.skipped();
-        }
+        Observations observations = Observations.of(item);
         int selected = item.selectedSettingCount(), total = item.offeredSettingCount();
-        String summary = summary(item, selected, total, same, skipped);
+        String summary = PreferenceNames.categoryPurpose(item.category);
         boolean partial = selected > 0 && selected < total;
         Row parent = new Row(title, summary, TEXT_PRIMARY, item.ordinaryAvailable() ? choose : null);
         if (item.ordinaryAvailable()) parent.mark(item.ordinarySelected(), item.ordinaryPartial());
         if (total > 0) parent.rightMeta = selected + "/" + total;
         parent.rightMetaColor = selectionColor(selected > 0, partial);
-        if (skipped > 0) parent.descColor = ACCENT_GOLD;
+        observations.mark(parent);
         parent.inspectKey = "files:" + item.category.name();
         parent.children = children -> {
             for (FileView file : files) children.add(file.row(null));
@@ -65,10 +61,10 @@ final class PreferenceRows {
         DetailCard card = new DetailCard(title, parent.rightMetaColor);
         card.selection = total == 0 ? null : selectionLabel(selected > 0, partial);
         card.comparison = comparison(item, exporting);
-        if (total > 0) card.addText(settingSummary(item), parent.rightMetaColor);
+        if (total > 0) card.addText(settingSummary(item), TEXT_SUB);
+        observations.addTo(card);
         if (item.category == Category.CUSTOM_CFG) ruleNotice(card);
         appendFiles(card, Collections.singletonList(item));
-        sourceSize(card, item);
         parent.detailCard = card;
         return parent;
     }
@@ -84,13 +80,6 @@ final class PreferenceRows {
         card.divide().addText(L10n.tr("gtnhclienttweaks.migration.detail.label.files")
             + " (" + files.size() + ")", TEXT_PRIMARY);
         for (FileView file : files) file.append(card);
-    }
-
-    private String summary(MigrationItem item, int selected, int total, int same, int skipped) {
-        if (exporting) return settingSummary(item, selected, total);
-        if (same == 0 && skipped == 0) return L10n.tr("gtnhclienttweaks.migration.diff.update", selected);
-        return skipped == 0 ? L10n.tr("gtnhclienttweaks.migration.personal.preview", selected, same)
-            : L10n.tr("gtnhclienttweaks.migration.personal.previewSkip", selected, same, skipped);
     }
 
     private static void ruleNotice(DetailCard card) {
@@ -112,10 +101,64 @@ final class PreferenceRows {
         return defaults.isEmpty() ? text : text.isEmpty() ? defaults : text + " | " + defaults;
     }
 
+    /** Counts describe scanned keys, not choices. The same owner/path can be rolled up exactly once. */
+    static final class Observations {
+        int same, skipped, defaults;
+
+        Observations() {}
+        Observations(FilePreview preview) { add(preview); }
+
+        static Observations of(MigrationItem item) {
+            Observations result = new Observations();
+            item.filePreviews.values().forEach(result::add);
+            return result;
+        }
+
+        void add(FilePreview preview) {
+            same += preview.same;
+            skipped += preview.skipped();
+            defaults += preview.bothDefaultCount();
+        }
+
+        void add(Observations other) {
+            same += other.same;
+            skipped += other.skipped;
+            defaults += other.defaults;
+        }
+
+        String sameText() {
+            return same > 0 ? L10n.tr("gtnhclienttweaks.migration.diff.same", same) : "";
+        }
+
+        private String skippedText() {
+            return skipped == 0 ? "" : L10n.tr("gtnhclienttweaks.migration.diff.skipped", skipped);
+        }
+
+        String attentionText() { return withDefaultChanges(skippedText(), defaults); }
+
+        String shortAttention() {
+            return skipped + defaults > 0 ? L10n.tr("gtnhclienttweaks.migration.diff.attention", skipped + defaults) : "";
+        }
+
+        void mark(Row row) {
+            if (skipped + defaults > 0) {
+                row.extra = shortAttention();
+                row.extraColor = ACCENT_GOLD;
+            }
+        }
+
+        void addTo(DetailCard card) {
+            if (same > 0) card.addText(sameText(), TEXT_SUB);
+            String attention = attentionText();
+            if (!attention.isEmpty()) card.addAttention(attention, skippedText(), defaultChanges(defaults));
+        }
+
+    }
+
     /** Skip details remain observations; never create a setting choice or a second migration item. */
     static void appendSkipped(DetailCard card, FilePreview preview) {
         if (preview.skipped() == 0) return;
-        card.divide().addText(L10n.tr("gtnhclienttweaks.migration.diff.skipped", preview.skipped()), ACCENT_GOLD);
+        card.divide().addText(L10n.tr("gtnhclienttweaks.migration.diff.skipDetails"), ACCENT_GOLD);
         Map<SkipReason, List<String>> groups = new EnumMap<>(SkipReason.class);
         preview.skippedSettings.forEach((key, reason) -> groups.computeIfAbsent(reason, ignored -> new ArrayList<>()).add(key));
         groups.forEach((reason, keys) -> {
@@ -126,14 +169,14 @@ final class PreferenceRows {
 
     static Row readOnlyFile(Category category, String path, FilePreview preview) {
         String filename = path.substring(path.lastIndexOf('/') + 1);
-        String skipped = L10n.tr("gtnhclienttweaks.migration.diff.skipped", preview.skipped());
-        Row row = new Row(filename, category.tag() + " | " + skipped, TEXT_MUTED, null);
+        Observations observations = new Observations(preview);
+        Row row = new Row(filename, PreferenceNames.filePurpose(path, category), TEXT_MUTED, null);
         row.inspectKey = "file:" + category.name() + ":" + path;
-        row.descColor = ACCENT_GOLD;
+        observations.mark(row);
         row.detailCard = new DetailCard(filename, TEXT_MUTED)
             .addPath(L10n.tr("gtnhclienttweaks.migration.detail.label.relPath"), path, TEXT_SUB);
         if (category == Category.CUSTOM_CFG) ruleNotice(row.detailCard);
-        if (preview.same > 0) row.detailCard.addText(L10n.tr("gtnhclienttweaks.migration.diff.same", preview.same), TEXT_SUB);
+        observations.addTo(row.detailCard);
         appendSkipped(row.detailCard, preview);
         return row;
     }
@@ -163,21 +206,13 @@ final class PreferenceRows {
             return presentation;
         }
 
-        private List<String> observations() {
-            List<String> counts = new ArrayList<>();
-            if (preview.same > 0) counts.add(L10n.tr("gtnhclienttweaks.migration.diff.same", preview.same));
-            if (preview.skipped() > 0) counts.add(L10n.tr("gtnhclienttweaks.migration.diff.skipped", preview.skipped()));
-            if (preview.bothDefaultCount() > 0) counts.add(defaultChanges(preview.bothDefaultCount()));
-            return counts;
-        }
-
         void append(DetailCard card) {
-            List<String> counts = new ArrayList<>();
-            if (offered() > 0) counts.add(selected() + "/" + offered());
-            counts.addAll(observations());
+            Observations observations = new Observations(preview);
+            String counts = offered() > 0 ? selected() + "/" + offered() : observations.shortAttention();
+            if (counts.isEmpty() && preview.same > 0) counts = L10n.tr("gtnhclienttweaks.migration.scope.SAME");
             int nameColor = total() > 0 ? TEXT_PRIMARY : TEXT_MUTED;
-            int countColor = total() > 0 ? statusColor() : preview.skipped() > 0 ? ACCENT_GOLD : TEXT_MUTED;
-            card.addFile(path, String.join(" | ", counts), nameColor, countColor);
+            int countColor = offered() == 0 && !observations.shortAttention().isEmpty() ? ACCENT_GOLD : statusColor();
+            card.addFile(path, counts, nameColor, countColor);
         }
 
         Row row(String title) {
@@ -195,9 +230,9 @@ final class PreferenceRows {
             row.detailCard = new DetailCard(filename, row.rightMetaColor)
                 .addPath(L10n.tr("gtnhclienttweaks.migration.detail.label.relPath"), path, TEXT_SUB);
             if (item.category == Category.CUSTOM_CFG) ruleNotice(row.detailCard);
-            List<String> observations = observations();
-            if (!observations.isEmpty()) row.detailCard.addText(String.join(" | ", observations),
-                preview.skipped() > 0 ? ACCENT_GOLD : TEXT_SUB);
+            Observations observations = new Observations(preview);
+            observations.mark(row);
+            observations.addTo(row.detailCard);
             if (total > 0) {
                 if (ordinary() > 0) row.mark(selectedOrdinary() > 0, selectedOrdinary() > 0 && selectedOrdinary() < ordinary());
                 if (offered() > 0) row.rightMeta = selected + "/" + offered();

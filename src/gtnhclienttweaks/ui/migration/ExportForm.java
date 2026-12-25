@@ -30,11 +30,13 @@ final class ExportForm {
     GuiTextField nameField, pathField, noteField;
     int nameFieldX, nameFieldW, noteFieldX, noteFieldW;
     int cardHeight = EXPORT_CARD_HEIGHT;
+    Path doneDestination;
     long doneBytes;
     String doneTime = "", doneOrigin = "", doneNote = "", doneSummary = "";
 
     void reset() {
         destination = null;
+        doneDestination = null;
         approvedOverwrite = null;
         editPath = false;
         exportName = "";
@@ -113,8 +115,7 @@ final class ExportForm {
         boolean validName = !exportNameEdited || ExportDestination.exportFileNameError(exportName) == null;
         String value = destination != null && (editPath || validName) ? destination.toString()
             : editPath ? manualPath : destination != null ? destination.getParent() + java.io.File.separator + exportName : "";
-        if (!value.isEmpty()) card.addPath(L10n.tr("gtnhclienttweaks.migration.review.locLabel"), value, UiChrome.TEXT_SUB);
-        if (!exportNote.isEmpty()) card.add(L10n.tr("gtnhclienttweaks.migration.review.noteLabel"), exportNote, UiChrome.TEXT_SUB);
+        if (!value.isEmpty()) card.addPath("", value, UiChrome.TEXT_SUB);
         if (!exportNameError.isEmpty()) card.addText(exportNameError, UiChrome.ACCENT_GOLD);
         return card;
     }
@@ -267,6 +268,7 @@ final class ExportForm {
     }
 
     void recordDone(Path target, String packVer, String instance, String noteText, List<MigrationItem> items) {
+        doneDestination = target;
         doneBytes = ExportDestination.size(target);
         doneTime = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(new Date());
         doneOrigin = SourceInfo.formatPackOrigin(packVer, instance);
@@ -275,12 +277,13 @@ final class ExportForm {
     }
 
     void fillDoneCard(DetailRenderer.DetailCard card) {
-        String fileLine = destination.getFileName().toString()
+        Path saved = doneDestination != null ? doneDestination : destination;
+        String fileLine = saved.getFileName().toString()
             + (doneBytes > 0L ? " (" + DetailContent.size(doneBytes) + ")" : "");
         card.add(L10n.tr("gtnhclienttweaks.migration.done.exportFile"), fileLine, UiChrome.TEXT_PRIMARY);
-        if (destination.getParent() != null) {
+        if (saved.getParent() != null) {
             card.addPath(L10n.tr("gtnhclienttweaks.migration.done.saveDir"),
-                destination.getParent().toString(), 0xb8b8b8);
+                saved.getParent().toString(), 0xb8b8b8);
         }
         String originTime;
         if (!doneTime.isEmpty() && !doneOrigin.isEmpty()) {

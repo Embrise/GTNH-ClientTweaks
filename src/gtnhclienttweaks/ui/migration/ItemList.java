@@ -44,6 +44,7 @@ final class ItemList {
 
     /** A custom row view owns its surfaces and click targets, and keeps inspection pinned until a click. */
     interface RowView {
+        int height(ItemList list, FontRenderer font, Row row);
         void click(ItemList list, int index, int x, int button);
         void draw(ItemList list, FontRenderer fr, Row row, int y, int bottom, boolean hover, int mx);
     }
@@ -230,7 +231,7 @@ final class ItemList {
         this.detailBottom = detailBottom;
     }
 
-    void finishInit(int listEnd) {
+    void finishInit(int listEnd, FontRenderer font) {
         detailBottom = listEnd;
         if (useSidePanel || fullDetail) {
             if (!inspectedKey.isEmpty()) {
@@ -256,7 +257,7 @@ final class ItemList {
         contentHeight = 0;
         for (Row row : rows) {
             row.top = contentHeight;
-            contentHeight += height(row);
+            contentHeight += height(row, font);
         }
         if (interaction == Interaction.INSTANCE) {
             // Instance cards may be taller than the entire list. Only this page stores
@@ -308,12 +309,12 @@ final class ItemList {
         }
     }
 
-    private int height(Row row) {
+    private int height(Row row, FontRenderer font) {
         if (interaction == Interaction.INSTANCE && !row.instanceLines.isEmpty())
             return 2 * INSTANCE_PADDING + INSTANCE_GLYPH + INSTANCE_GAP
                 + INSTANCE_LINE * (row.instanceLines.size() - 1);
         if (row.inactive) return 17;
-        return rowView != null && row.description.isEmpty() ? UiChrome.CHOICE_HEIGHT : rowH;
+        return rowView == null ? rowH : rowView.height(this, font, row);
     }
 
     private int top(int index) { return index == rows.size() ? contentHeight : rows.get(index).top; }

@@ -507,11 +507,29 @@ public final class BackupTransaction implements AutoCloseable {
     }
 
     public static String restore(Path game, Path backup, MigrationItem.ProgressListener progress) throws IOException {
+        return restoreResult(game, backup, progress).summary;
+    }
+
+    /** A completion describes the actual transaction, not the historic selected backup. */
+    public static final class RestoreResult {
+        public final String summary;
+        public final Path undoBackup;
+
+        private RestoreResult(String summary, Path undoBackup) {
+            this.summary = summary;
+            this.undoBackup = undoBackup;
+        }
+    }
+
+    public static RestoreResult restoreResult(Path game, Path backup, MigrationItem.ProgressListener progress) throws IOException {
         if (!list(game).contains(backup)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.missing"));
         try (BackupTransaction undo = new BackupTransaction(game, "restore")) {
             undo.begin();
             if (!list(game).contains(backup)) throw invalid();
-            if (isLegacy(backup)) return restoreLegacy(game, backup, undo, progress);
+            if (isLegacy(backup)) {
+                String summary = restoreLegacy(game, backup, undo, progress);
+                return new RestoreResult(summary, undo.dir);
+            }
             int restored = 0, removed = 0, kept = 0;
             List<Change> original = undo.readChanges(backup);
             for (Change c : original) {
@@ -546,7 +564,7 @@ public final class BackupTransaction implements AutoCloseable {
             if (recovery) Files.createFile(backup.resolve("complete"));
             String result = L10n.tr("gtnhclienttweaks.migration.backup.restored", restored, removed, kept);
             List<String> treeNotes = inspect(backup).treeNotes;
-            return treeNotes.isEmpty() ? result : result + " " + String.join(" ", treeNotes);
+            return new RestoreResult(treeNotes.isEmpty() ? result : result + " " + String.join(" ", treeNotes), undo.dir);
         }
     }
 

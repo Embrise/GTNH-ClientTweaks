@@ -167,6 +167,8 @@ final class SourceBrowser {
             ? L10n.tr(key + "diskScanSummary", counts.confirmed, counts.added) : L10n.tr(key + "diskScanEmpty");
         String formatted = java.text.NumberFormat.getIntegerInstance(Locale.ROOT).format(checked);
         diskReportNotes.add(L10n.tr(key + "diskScanChecked", formatted));
+        // A scan may confirm zero new clients while prior quick/cache results remain visible.
+        if (counts.confirmed == 0 && !sources.isEmpty()) diskReportNotes.add(L10n.tr(key + "diskScanCached"));
     }
 
     List<String> wrapDiskNotes(FontRenderer font, int width) {

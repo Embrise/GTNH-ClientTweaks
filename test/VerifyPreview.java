@@ -80,7 +80,7 @@ public final class VerifyPreview {
             && text.contains(L10n.tr("gtnhclienttweaks.update.previewTarget", stage, prevDisp)),
             "Expected warning and target on confirmation page");
         checkClickGuard(screen);
-        assertTrue(button(screen, 1).field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.confirmPreview", stage)),
+        assertTrue(button(screen, 1).field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.confirmPreview")),
             "Confirmation should be enabled after delay");
 
         screen.func_73869_a('\0', 1);
@@ -88,7 +88,7 @@ public final class VerifyPreview {
         screen.func_73863_a(0, 0, 0);
         checkInvariants(screen);
         assertTrue(UpdateManager.getState() == UpdateManager.State.UP_TO_DATE, "Esc must cancel armed state");
-        assertTrue(button(screen, 1).field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.downloadVersion", prevDisp)),
+        assertTrue(button(screen, 1).field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.viewVersion", prevDisp)),
             "Esc must restore download label");
 
         int changes = screen.field_146297_k.screenChanges;
