@@ -229,6 +229,8 @@ public final class VerifyCompareTable {
     }
 
     public static void run() {
+        check(DetailRenderer.IMPORT_RETAINED_TEXT == UiChrome.TEXT_SECONDARY,
+            "Unselected rows use the original readable medium gray rather than near-white");
         String previous = I18n.getLanguage();
         GuiScreen.rectangles = new ArrayList<>();
         try {

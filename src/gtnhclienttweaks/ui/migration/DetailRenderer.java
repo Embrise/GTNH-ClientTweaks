@@ -15,7 +15,7 @@ final class DetailRenderer {
     private static final int INSET = 6, MARK = 12, GAP = 4, ARROW_WIDTH = 16;
     private static final int GLYPH = 8, PITCH = 11, ROW_PAD = 5;
     // A plan's two states use one colour throughout the result row, not per value or action.
-    static final int IMPORT_SELECTED_TEXT = 0x9be69b, IMPORT_RETAINED_TEXT = 0xe0e0e0;
+    static final int IMPORT_SELECTED_TEXT = 0x9be69b, IMPORT_RETAINED_TEXT = TEXT_SECONDARY;
 
     enum Comparison {
         IMPORT, DEFAULTS, EXPORT;
