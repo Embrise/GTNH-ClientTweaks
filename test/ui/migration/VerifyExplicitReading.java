@@ -123,35 +123,38 @@ public final class VerifyExplicitReading {
         int[] clicks = {0};
         DetailCard card = new DetailCard("Settings", UiChrome.TEXT_PRIMARY);
         card.addChange("Example", "example", new SettingChange("OLD",
-            "ZZ11 ZZ22 ZZ33 ZZ44 ZZ55 ZZ66 ZZ77 ZZ88 ZZ99 ZZAA ZZBB ZZCC"))
+            "ZZ11 ZZ22 ZZ33 ZZ44 ZZ55 ZZ66 ZZ77 ZZ88 ZZ99 ZZAA ZZBB ZZCC ZZD1 ZZD2 ZZD3 ZZD4 ZZE1 ZZE2 ZZE3 ZZF1"))
             .selectable(false, () -> clicks[0]++);
         for (int i = 0; i < 30; i++) card.addText("tail " + i, UiChrome.TEXT_PRIMARY);
         font.lines.clear();
         net.minecraft.client.gui.GuiScreen.rectangles = new ArrayList<>();
         try {
-            DetailRenderer.drawDetailPanel(font, card, 0, 0, 210, 190, "Details", "");
-            List<int[]> valueRows = new ArrayList<>();
+            DetailRenderer.drawDetailPanel(font, card, 0, 0, 210, 260, "Details", "");
+            int[] box = VerifyCompareTable.buttons().get(0);
+            int[] readOnly = font.positions.get("OLD");
+            card.click(readOnly[0], readOnly[1]);
+            check(clicks[0] == 0, "Projected result is not an action");
+            List<int[]> lines = new ArrayList<>();
             font.positions.forEach((text, pos) -> {
-                if (text.contains("ZZ")) valueRows.add(pos);
+                if (text.contains("ZZ") && pos[0] > box[0] && pos[0] < box[2]
+                        && pos[1] >= box[1] && pos[1] < box[3]) lines.add(pos);
             });
-            valueRows.sort(Comparator.comparingInt(pos -> pos[1]));
-            check(valueRows.size() >= 2, "Fixture must draw wrapped read-only value");
-            int[] mark = net.minecraft.client.gui.GuiScreen.rectangles.stream()
-                .filter(rect -> rect[2] - rect[0] == 11 && rect[3] - rect[1] == 1)
-                .min(Comparator.comparingInt(rect -> rect[1]))
-                .orElseThrow(() -> new AssertionError("One visible checkbox is required"));
-            card.click(valueRows.get(1)[0], valueRows.get(1)[1]);
-            check(clicks[0] == 0, "Value continuations are read-only, not another action");
-            card.scrollY = mark[1] - 24 + 1;
+            lines.sort(Comparator.comparingInt(pos -> pos[1]));
+            check(lines.size() >= 3, "Fixture must draw wrapped button content");
+            int headerHeight = net.minecraft.client.gui.GuiScreen.rectangles.stream()
+                .filter(r -> r[4] == 0xff252525).mapToInt(r -> r[3] - r[1]).max().orElseThrow(AssertionError::new);
+            int[] first = lines.get(0);
+            card.scrollY = first[1] - 24 - headerHeight + 1;
             font.lines.clear();
             net.minecraft.client.gui.GuiScreen.rectangles.clear();
-            DetailRenderer.drawDetailPanel(font, card, 0, 0, 210, 100, "Details", "");
-            card.click(mark[0] + 2, mark[1] - card.scrollY + 3);
-            check(clicks[0] == 0, "Partially clipped checkbox cannot toggle");
-            card.scrollY = 0;
-            DetailRenderer.drawDetailPanel(font, card, 0, 0, 210, 190, "Details", "");
-            card.click(mark[0] + 2, mark[1] + 3);
-            check(clicks[0] == 1, "Actually drawn checkbox invokes the only selection action");
+            DetailRenderer.drawDetailPanel(font, card, 0, 0, 210, 140, "Details", "");
+            card.click(first[0], first[1] - card.scrollY);
+            check(clicks[0] == 0, "Button text clipped under the header is not clickable");
+            int[] continuation = font.positions.entrySet().stream().filter(e -> e.getKey().contains("ZZ"))
+                .map(java.util.Map.Entry::getValue).filter(pos -> pos[1] >= 24 + headerHeight)
+                .min(Comparator.comparingInt(pos -> pos[1])).orElseThrow(() -> new AssertionError("Visible continuation required"));
+            card.click(continuation[0], continuation[1] + 2);
+            check(clicks[0] == 1, "Visible action continuation invokes the same button");
         } finally {
             net.minecraft.client.gui.GuiScreen.rectangles = null;
         }

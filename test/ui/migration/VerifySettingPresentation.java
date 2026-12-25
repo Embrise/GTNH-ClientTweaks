@@ -69,6 +69,13 @@ public final class VerifySettingPresentation {
                 I18n.setLanguage(language);
                 compareViews();
                 customExportComparison();
+                SettingChange sound = PreferenceNames.displayChange(OPTIONS, "soundCategory_music", new SettingChange("1.0", "0.57"));
+                check("100%".equals(sound.before) && "57%".equals(sound.value), "Known native volumes use percentage");
+                SettingChange fov = PreferenceNames.displayChange(OPTIONS, "fov", new SettingChange("0.0", "0.5"));
+                check("70°".equals(fov.before) && "90°".equals(fov.value), "Native FOV uses degrees");
+                SettingChange precise = new SettingChange("0.571", "0.572");
+                check(PreferenceNames.displayChange(OPTIONS, "soundCategory_music", precise) == precise,
+                    "Distinct slider settings must not round to identical display values");
             }
         } finally { I18n.setLanguage(previous); }
     }

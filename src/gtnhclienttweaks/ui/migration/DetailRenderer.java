@@ -178,19 +178,7 @@ final class DetailRenderer {
 
         // Raw keys are identifiers, not sentences. Prefer a section boundary and avoid a one-letter tail.
         private void identifier(FontRenderer fr, String key, int width, int color) {
-            while (fr.func_78256_a(key) > width && key.length() > 1) {
-                int limit = Math.max(1, fr.func_78269_a(key, width).length());
-                int split = Math.min(limit, Math.max(1, key.length() - 4));
-                for (int i = split; i > limit / 2; i--) {
-                    if (".:_/".indexOf(key.charAt(i - 1)) >= 0) {
-                        split = i;
-                        break;
-                    }
-                }
-                line(key.substring(0, split), color, PITCH);
-                key = key.substring(split);
-            }
-            line(key, color, PITCH);
+            for (String part : identifierParts(fr, key, width)) line(part, color, PITCH);
         }
 
         private void fileRow(FontRenderer fr, DetailEntry entry, int width) {
@@ -338,7 +326,7 @@ final class DetailRenderer {
                         if (comparison == Comparison.IMPORT) {
                             if (compareTable == null) {
                                 compareTable = new CompareTable(fr, width, bodyHeight);
-                                bodyHeight = compareTable.header.bottom;
+                                bodyHeight = compareTable.headerBottom;
                             }
                             bodyHeight = compareTable.add(fr, e, bodyHeight);
                         } else {
@@ -514,7 +502,7 @@ final class DetailRenderer {
         card.scrollY = Math.min(card.scrollY, card.maxScroll);
         int clip = top;
         if (card.compareTable != null && card.compareTable.pinHeader(card.scrollY, height))
-            clip += card.compareTable.header.height();
+            clip += card.compareTable.headerHeight();
         card.viewClipTop = clip;
         ValueCell hover = card.hit(mx, my);
         for (DetailLine line : card.lines) {
@@ -563,53 +551,66 @@ final class DetailRenderer {
         }
     }
 
-    /** One column layout per import file, with a single action per setting. */
+    /** Preserve every raw identifier character, preferring section boundaries and avoiding orphan tails. */
+    private static List<String> identifierParts(FontRenderer fr, String key, int width) {
+        List<String> parts = new ArrayList<>();
+        while (fr.func_78256_a(key) > width && key.length() > 1) {
+            int limit = Math.max(1, fr.func_78269_a(key, width).length());
+            int split = Math.min(limit, Math.max(1, key.length() - 4));
+            for (int i = split; i > limit / 2; i--) {
+                if (".:_/".indexOf(key.charAt(i - 1)) >= 0) {
+                    split = i;
+                    break;
+                }
+            }
+            parts.add(key.substring(0, split));
+            key = key.substring(split);
+        }
+        parts.add(key);
+        return parts;
+    }
+
+    /** One projected result and one reversible action for each import setting. */
     private static final class CompareTable {
-        private static final int BOX = 11, CELL_GAP = 4;
-        private final int width;
-        private final int[] starts = new int[4], widths = new int[4];
-        private final CompareRow header;
+        private static final int CELL_GAP = 6, BUTTON_PAD = 5;
+        private static final int BUTTON_EDGE = 0xff686868, BUTTON_FILL = 0xff242424;
+        private final int width, nameWidth, resultX, resultWidth, actionX, actionWidth;
+        private final int headerTop, headerBottom;
+        private final List<String> nameHeader, resultHeader;
         private final List<CompareRow> rows = new ArrayList<>();
         private int end;
 
         CompareTable(FontRenderer fr, int width, int y) {
             this.width = width;
-            String migrate = L10n.tr("gtnhclienttweaks.migration.diff.migrate");
-            int markColumn = Math.max(BOX + 4, Math.min(46, fr.func_78256_a(migrate) + 2));
-            int available = Math.max(3, width - 2 * INSET - 3 * CELL_GAP - markColumn);
-            widths[0] = Math.max(1, available * 36 / 100);
-            widths[1] = Math.max(1, (available - widths[0]) / 2);
-            widths[2] = Math.max(1, available - widths[0] - widths[1]);
-            widths[3] = markColumn;
-            starts[0] = INSET;
-            for (int i = 1; i < starts.length; i++) starts[i] = starts[i - 1] + widths[i - 1] + CELL_GAP;
-            header = new CompareRow(fr, null, y, new String[]{
-                L10n.tr("gtnhclienttweaks.migration.diff.tableSetting"),
-                L10n.tr("gtnhclienttweaks.migration.diff.targetCurrent"),
-                L10n.tr("gtnhclienttweaks.migration.diff.sourcePrevious"), migrate});
-            end = header.bottom;
+            int available = Math.max(3, width - 2 * INSET - 2 * CELL_GAP);
+            nameWidth = Math.max(1, available * 32 / 100);
+            resultWidth = Math.max(1, available * 25 / 100);
+            resultX = INSET + nameWidth + CELL_GAP;
+            actionX = resultX + resultWidth + CELL_GAP;
+            actionWidth = Math.max(1, width - INSET - actionX);
+            nameHeader = wrapCell(fr, L10n.tr("gtnhclienttweaks.migration.diff.tableSetting"), nameWidth);
+            resultHeader = wrapCell(fr, L10n.tr("gtnhclienttweaks.migration.compare.after"), width - INSET - resultX);
+            headerTop = y;
+            headerBottom = y + 2 * ROW_PAD + PITCH * Math.max(nameHeader.size(), resultHeader.size());
+            end = headerBottom;
         }
 
         int add(FontRenderer fr, DetailEntry entry, int y) {
-            String before = entry.change.before == null
-                ? L10n.tr("gtnhclienttweaks.migration.diff.noCurrentValue") : entry.change.before;
-            CompareRow row = new CompareRow(fr, entry, y, new String[]{entry.value, before, entry.change.value, ""});
+            CompareRow row = new CompareRow(fr, entry, y);
             rows.add(row);
             return end = row.bottom;
         }
 
+        int headerHeight() { return headerBottom - headerTop; }
+
         boolean pinHeader(int scroll, int height) {
-            return scroll > header.top && end - scroll > header.height() && height >= header.height() + 16;
+            return scroll > headerTop && end - scroll > headerHeight() && height >= headerHeight() + 16;
         }
 
-        private int markX() { return starts[3] + (widths[3] - BOX) / 2; }
-
         DetailEntry hit(int x, int y, int clip, int bottom) {
-            if (x < markX() || x >= markX() + BOX) return null;
             for (CompareRow row : rows) {
-                int mark = row.markY();
-                if (y < mark) break;
-                if (y < mark + BOX && mark >= clip && mark + BOX <= bottom) return row.entry;
+                if (y < row.top) break;
+                if (y < row.bottom && row.buttonHit(x, y, clip, bottom)) return row.entry;
             }
             return null;
         }
@@ -621,91 +622,129 @@ final class DetailRenderer {
                 if (y >= bottom) break;
                 int rowBottom = top + row.bottom - scroll;
                 if (rowBottom <= clip) continue;
-                GuiScreen.func_73734_a(x, Math.max(clip, y), x + width, Math.min(bottom, rowBottom), CARD_BG);
-                if (y >= clip) GuiScreen.func_73734_a(x, y, x + width, y + 1, 0x30ffffff);
-                String hovered = row.drawText(fr, x, y, clip, bottom, mx, my);
+                if (y >= clip) GuiScreen.func_73734_a(x, y, x + width, y + 1, 0x28ffffff);
+                String hovered = row.draw(fr, x, top - scroll, clip, bottom, mx, my);
                 if (!hovered.isEmpty()) key = hovered;
-                int markY = top + row.markY() - scroll, markX = x + markX();
-                if (markY >= clip && markY + BOX <= bottom) {
-                    boolean hover = mx >= markX && mx < markX + BOX && my >= markY && my < markY + BOX;
-                    int color = 0xff000000 | (hover || row.entry.checked ? TEXT_PRIMARY : TEXT_SECONDARY);
-                    drawFrame(markX, markY, markX + BOX, markY + BOX, color, 0x88000000);
-                    if (row.entry.checked) for (int i = 0; i < 7; i++) {
-                        int dy = markY + 7 - Math.abs(2 - i);
-                        GuiScreen.func_73734_a(markX + 2 + i, dy, markX + 3 + i, dy + 2, color);
-                    }
-                }
             }
-            int headerY = clip > top ? top : top + header.top - scroll;
-            if (headerY < bottom && headerY + header.height() > top) {
+            int headerY = clip > top ? top : top + headerTop - scroll;
+            if (headerY < bottom && headerY + headerHeight() > top) {
                 GuiScreen.func_73734_a(x, Math.max(top, headerY), x + width,
-                    Math.min(bottom, headerY + header.height()), 0xff252525);
-                header.drawText(fr, x, headerY, top, bottom, -1, -1);
+                    Math.min(bottom, headerY + headerHeight()), 0xff252525);
+                drawLines(fr, nameHeader, x + INSET, headerY + ROW_PAD, nameWidth, top, bottom, TEXT_SUB);
+                drawLines(fr, resultHeader, x + resultX, headerY + ROW_PAD, width - INSET - resultX,
+                    top, bottom, TEXT_SUB);
             }
             return key;
         }
 
+        private static List<String> wrapCell(FontRenderer fr, String text, int width) {
+            List<String> parts = new ArrayList<>();
+            for (String value : wrapText(fr, text, width)) {
+                while (fr.func_78256_a(value) > width && value.length() > 1) {
+                    int split = Math.max(1, fr.func_78269_a(value, width).length());
+                    parts.add(value.substring(0, split));
+                    value = value.substring(split);
+                }
+                parts.add(value);
+            }
+            return parts;
+        }
+
+        private static void drawLines(FontRenderer fr, List<String> parts, int x, int y, int width,
+                                      int clip, int bottom, int color) {
+            for (String part : parts) {
+                if (y >= clip && y + 9 <= bottom) drawTrimmed(fr, part, x, y, width, color);
+                y += PITCH;
+            }
+        }
+
         private final class CompareRow {
             final DetailEntry entry;
-            final int top, bottom;
-            final List<List<String>> cells = new ArrayList<>();
-            final List<String> notes = new ArrayList<>();
-            final int notesY;
+            final int top, bottom, resultSpace, actionLeft, actionRight, actionTop, actionBottom, noteTop;
+            final List<String> name, before, after, bring, cancel, notes;
 
-            CompareRow(FontRenderer fr, DetailEntry entry, int y, String[] values) {
+            CompareRow(FontRenderer fr, DetailEntry entry, int y) {
                 this.entry = entry;
                 this.top = y;
-                int count = 1;
-                for (int i = 0; i < values.length; i++) {
-                    List<String> parts = wrapCell(fr, values[i], widths[i]);
-                    cells.add(parts);
-                    count = Math.max(count, parts.size());
-                }
-                notesY = y + ROW_PAD + count * PITCH + 3;
-                if (entry != null && entry.note != null && !entry.note.isEmpty())
-                    notes.addAll(wrapCell(fr, entry.note, starts[3] - starts[0] - CELL_GAP));
-                bottom = y + 2 * ROW_PAD + count * PITCH + (notes.isEmpty() ? 0 : 3 + notes.size() * PITCH);
+                String current = entry.change.before == null
+                    ? L10n.tr("gtnhclienttweaks.migration.diff.noCurrentValue") : entry.change.before;
+                String old = entry.change.value;
+                String bringLabel = L10n.tr("gtnhclienttweaks.migration.compare.bring", old);
+                String cancelLabel = entry.change.before == null
+                    ? L10n.tr("gtnhclienttweaks.migration.compare.cancelMissing")
+                    : L10n.tr("gtnhclienttweaks.migration.compare.cancel", current);
+                int buttonNatural = Math.max(fr.func_78256_a(bringLabel), fr.func_78256_a(cancelLabel)) + 2 * BUTTON_PAD;
+                boolean stacked = buttonNatural > actionWidth
+                    || Math.max(fr.func_78256_a(current), fr.func_78256_a(old)) > resultWidth;
+                resultSpace = stacked ? width - INSET - resultX : resultWidth;
+                name = entry.rawKey.isEmpty() ? identifierParts(fr, entry.value, nameWidth)
+                    : wrapCell(fr, entry.value, nameWidth);
+                before = wrapCell(fr, current, resultSpace);
+                after = wrapCell(fr, old, resultSpace);
+                int textHeight = PITCH * Math.max(1, Math.max(name.size(), Math.max(before.size(), after.size())));
+                int maxButton = stacked ? width - 2 * INSET : actionWidth;
+                int buttonWidth = Math.max(1, Math.min(maxButton, buttonNatural));
+                actionRight = width - INSET;
+                actionLeft = actionRight - buttonWidth;
+                int buttonTextW = Math.max(1, buttonWidth - 2 * BUTTON_PAD);
+                bring = wrapCell(fr, bringLabel, buttonTextW);
+                cancel = wrapCell(fr, cancelLabel, buttonTextW);
+                actionTop = stacked ? y + ROW_PAD + textHeight + 3 : y + 2;
+                actionBottom = actionTop + Math.max(bring.size(), cancel.size()) * PITCH + 2 * BUTTON_PAD;
+                int contentBottom = Math.max(y + ROW_PAD + textHeight, actionBottom);
+                notes = wrapCell(fr, entry.note, width - 2 * INSET);
+                noteTop = contentBottom + 4;
+                bottom = (notes.isEmpty() ? contentBottom : noteTop + notes.size() * PITCH) + ROW_PAD;
             }
 
-            private List<String> wrapCell(FontRenderer fr, String text, int width) {
-                List<String> parts = new ArrayList<>();
-                for (String value : wrapText(fr, text, width)) {
-                    while (fr.func_78256_a(value) > width && value.length() > 1) {
-                        int split = Math.max(1, fr.func_78269_a(value, width).length());
-                        parts.add(value.substring(0, split));
-                        value = value.substring(split);
-                    }
-                    parts.add(value);
+            private List<String> actionText() { return entry.checked ? cancel : bring; }
+
+            boolean buttonHit(int x, int y, int clip, int bottom) {
+                if (x < actionLeft || x >= actionRight || y < actionTop || y >= actionBottom) return false;
+                if (actionTop >= clip && actionBottom <= bottom) return true;
+                // A continuation line can be used, but clipped lines and invisible padding cannot.
+                int line = actionTop + BUTTON_PAD;
+                for (String ignored : actionText()) {
+                    if (line >= clip && line + 9 <= bottom && y >= line && y < line + 9) return true;
+                    line += PITCH;
                 }
-                return parts;
+                return false;
             }
 
-            int height() { return bottom - top; }
-
-            int markY() { return top + ROW_PAD; }
-
-            String drawText(FontRenderer fr, int x, int y, int clip, int bottom, int mx, int my) {
-                String hovered = "";
-                int color = entry == null ? TEXT_SUB : entry.checked ? TEXT_PRIMARY : TEXT_SECONDARY;
-                for (int i = 0; i < cells.size(); i++) {
-                    int line = y + ROW_PAD;
-                    for (String part : cells.get(i)) {
-                        if (line >= clip && line + 9 <= bottom) {
-                            drawTrimmed(fr, part, x + starts[i], line, widths[i], color);
-                            if (i == 0 && entry != null && !entry.rawKey.isEmpty()
-                                    && mx >= x + starts[i] && mx < x + starts[i] + fr.func_78256_a(part)
-                                    && my >= line && my < line + 9) hovered = entry.rawKey;
-                        }
-                        line += PITCH;
+            String draw(FontRenderer fr, int x, int origin, int clip, int bottom, int mx, int my) {
+                int textY = origin + top + ROW_PAD;
+                drawLines(fr, name, x + INSET, textY, nameWidth, clip, bottom, TEXT_PRIMARY);
+                drawLines(fr, entry.checked ? after : before, x + resultX, textY, resultSpace, clip, bottom, TEXT_PRIMARY);
+                String key = "";
+                for (String part : name) {
+                    if (!entry.rawKey.isEmpty() && textY >= clip && textY + 9 <= bottom
+                            && mx >= x + INSET && mx < x + INSET + fr.func_78256_a(part)
+                            && my >= textY && my < textY + 9) key = entry.rawKey;
+                    textY += PITCH;
+                }
+                int y1 = origin + actionTop, y2 = origin + actionBottom;
+                if (y1 < bottom && y2 > clip) {
+                    boolean hover = buttonHit(mx - x, my - origin, clip - origin, bottom - origin);
+                    int left = x + actionLeft, right = x + actionRight;
+                    int visibleTop = Math.max(clip, y1), visibleBottom = Math.min(bottom, y2);
+                    int edge = hover ? 0xffaaaaaa : BUTTON_EDGE;
+                    GuiScreen.func_73734_a(left, visibleTop, right, visibleBottom, hover ? 0xff343434 : BUTTON_FILL);
+                    GuiScreen.func_73734_a(left, visibleTop, left + 1, visibleBottom, edge);
+                    GuiScreen.func_73734_a(right - 1, visibleTop, right, visibleBottom, edge);
+                    if (y1 >= clip) GuiScreen.func_73734_a(left, y1, right, y1 + 1, edge);
+                    if (y2 <= bottom) GuiScreen.func_73734_a(left, y2 - 1, right, y2, edge);
+                    int lineY = y1 + BUTTON_PAD;
+                    for (String part : actionText()) {
+                        int textWidth = fr.func_78256_a(part);
+                        int available = Math.max(1, right - left - 2 * BUTTON_PAD);
+                        int textX = left + BUTTON_PAD + Math.max(0, (available - textWidth) / 2);
+                        if (lineY >= clip && lineY + 9 <= bottom)
+                            drawTrimmed(fr, part, textX, lineY, available, TEXT_PRIMARY);
+                        lineY += PITCH;
                     }
                 }
-                int noteY = y + notesY - top;
-                for (String note : notes) {
-                    if (noteY >= clip && noteY + 9 <= bottom)
-                        drawTrimmed(fr, note, x + starts[0], noteY, starts[3] - starts[0] - CELL_GAP, color);
-                    noteY += PITCH;
-                }
-                return hovered;
+                drawLines(fr, notes, x + INSET, origin + noteTop, width - 2 * INSET, clip, bottom, TEXT_MUTED);
+                return key;
             }
         }
     }

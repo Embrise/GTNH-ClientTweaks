@@ -302,22 +302,12 @@ final class DetailContent {
     }
 
     static String settingSummary(MigrationItem item) {
-        return withLegacy(settingSummary(item, item.selectedOrdinarySettingCount(), item.ordinarySettingCount()),
-            item.selectedLegacyDefaultCount(), item.legacyDefaultCount());
+        return settingSummary(item, item.selectedSettingCount(), item.settingCount());
     }
 
     static String settingSummary(MigrationItem item, int selected, int total) {
         return L10n.tr(item.category == Category.CUSTOM_CFG ? "gtnhclienttweaks.migration.rules.chosen"
             : "gtnhclienttweaks.migration.diff.chosen", selected, total);
-    }
-
-    static String legacyCounts(int selected, int total) {
-        return total == 0 ? "" : L10n.tr("gtnhclienttweaks.migration.legacy.count", selected, total);
-    }
-
-    static String withLegacy(String standard, int selected, int total) {
-        String legacy = legacyCounts(selected, total);
-        return legacy.isEmpty() ? standard : standard.isEmpty() ? legacy : standard + " | " + legacy;
     }
 
     static String legacyStatus(int selected, int total) {
@@ -349,9 +339,11 @@ final class DetailContent {
             }
             String label = PreferenceNames.resolve(choice.key);
             MigrationItem.SettingChange values = PreferenceNames.displayChange(choice.path, choice.key, choice.change);
+            String result = choice.selected ? values.value : values.before == null
+                ? L10n.tr("gtnhclienttweaks.migration.diff.noCurrentValue") : values.before;
             card.add(label.isEmpty() ? choice.key : label,
                 L10n.tr(choice.selected ? "gtnhclienttweaks.migration.legacy.applied"
-                    : "gtnhclienttweaks.migration.legacy.retained", choice.selected ? values.value : values.before),
+                    : "gtnhclienttweaks.migration.legacy.retained", result),
                 choice.selected ? UiChrome.TEXT_PRIMARY : UiChrome.TEXT_SUB);
             card.addText(legacyNote(choice.path, choice.key, choice.sourceDefault, choice.targetDefault),
                 UiChrome.TEXT_SUB);
@@ -398,8 +390,7 @@ final class DetailContent {
                 String note = preview.notes.get(key);
                 MigrationItem.DefaultChange legacy = preview.legacyDefaults.get(key);
                 if (legacy != null) {
-                    String defaults = legacyNote(path, key, legacy.sourceDefault, legacy.targetDefault);
-                    if (!selectedOnly) defaults += " | " + L10n.tr("gtnhclienttweaks.migration.legacy.choose");
+                    String defaults = L10n.tr("gtnhclienttweaks.migration.legacy.notice");
                     note = note == null || note.isEmpty() ? defaults : note + "\n" + defaults;
                 }
                 settings.add(new SettingPresentation(path, key, values, note));
@@ -416,13 +407,10 @@ final class DetailContent {
     static void addSettings(DetailRenderer.DetailCard card, MigrationSelection choices,
                             MigrationItem item, String path, boolean exporting, Runnable refresh,
                             List<SettingPresentation> settings) {
-        MigrationItem.FilePreview preview = item.filePreviews.get(path);
-        int selected = item.selectedOrdinaryCount(path), total = item.ordinaryCount(path);
+        int selected = item.selectedCount(path), total = item.filePreviews.get(path).changes.size();
         boolean partial = selected > 0 && selected < total;
         card.selection = total == 0 ? null : selectionLabel(selected > 0, partial);
-        String counts = withLegacy(total == 0 ? "" : settingSummary(item, selected, total),
-            item.selectedLegacyCount(path), item.legacyCount(path));
-        card.addText(counts, selectionColor(selected > 0 || item.selectedLegacyCount(path) > 0, partial));
+        if (total > 0) card.addText(settingSummary(item, selected, total), selectionColor(selected > 0, partial));
         card.comparison = comparison(item, exporting);
         addSettingChoices(card, choices, item, path, refresh, settings);
     }

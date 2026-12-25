@@ -27,12 +27,8 @@ final class SettingRows {
             int selected = item.selectedCount(path), total = item.filePreviews.get(path).changes.size();
             if (selected == 0) continue;
             String filename = path.substring(path.lastIndexOf('/') + 1);
-            int ordinary = item.ordinaryCount(path), selectedOrdinary = item.selectedOrdinaryCount(path);
-            String counts = withLegacy(ordinary == 0 ? "" : selectedOrdinary + "/" + ordinary,
-                item.selectedLegacyCount(path), item.legacyCount(path));
-            String description = item.category.tag() + " | " + withLegacy(
-                ordinary == 0 ? "" : settingSummary(item, selectedOrdinary, ordinary),
-                item.selectedLegacyCount(path), item.legacyCount(path));
+            String counts = selected + "/" + total;
+            String description = item.category.tag() + " | " + settingSummary(item, selected, total);
             Row file = new Row(filename, description, UiChrome.TEXT_PRIMARY, null);
             file.inspectKey = id + ":" + path;
             file.detailCard = new DetailRenderer.DetailCard(filename, UiChrome.TEXT_PRIMARY);
@@ -53,9 +49,7 @@ final class SettingRows {
             Row parent = new Row(title, settingSummary(item), UiChrome.TEXT_PRIMARY, null);
             parent.inspectKey = id;
             parent.detailCard = overview;
-            overview.selection = withLegacy(item.ordinarySettingCount() == 0 ? "" :
-                item.selectedOrdinarySettingCount() + "/" + item.ordinarySettingCount(),
-                item.selectedLegacyDefaultCount(), item.legacyDefaultCount());
+            overview.selection = item.selectedSettingCount() + "/" + item.settingCount();
             parent.children = entries -> entries.addAll(files);
             roots.add(parent);
         }

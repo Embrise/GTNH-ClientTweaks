@@ -168,6 +168,16 @@ public final class PersonalSettings {
                 }
                 Set<String> observed = new HashSet<>();
                 Map<String,String> current = absent ? Collections.emptyMap() : read(path, target, chosen, observed);
+                // An untouched instance baseline is not a preference, including when the pack
+                // intentionally changed a default. ZIP contents are an explicit export payload.
+                if (!(src instanceof DataSource.ZipDataSource)) {
+                    boolean suppressed = from.entrySet().removeIf(entry -> defaultPair(path, entry.getKey(),
+                        entry.getValue(), current.get(entry.getKey()), src.modpackVersion(), targetVersion));
+                    if (suppressed && from.isEmpty()) {
+                        files.remove();
+                        continue;
+                    }
+                }
                 // Run the same native-file transformation as import, entirely in memory.
                 byte[] merged = apply(path, target, chosen, new LinkedHashMap<>(from), new ArrayList<>());
                 Map<String,String> planned = merged == null ? Collections.emptyMap() : read(path, merged, chosen);
@@ -370,6 +380,15 @@ public final class PersonalSettings {
             if (b != null && b.matches("-?\\d+:NONE")) b = b.substring(0, b.length() - 5);
         }
         return PackCatalog.sameValue(key, a, b);
+    }
+
+    private static boolean defaultPair(String path, String key, String source, String target,
+            String sourceVersion, String targetVersion) {
+        String sourceDefault = PackCatalog.defaultValue(path, sourceVersion, key);
+        String targetDefault = PackCatalog.defaultValue(path, targetVersion, key);
+        return sourceDefault != null && targetDefault != null && target != null
+            && defaultValueEquals(path, key, sourceDefault, source)
+            && defaultValueEquals(path, key, targetDefault, target);
     }
 
     private static DefaultChange legacyDefault(String path, String key, String value, String sourceVersion, String targetVersion) {

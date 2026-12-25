@@ -111,8 +111,8 @@ public final class MigrationSelection {
                 if (available == 0 || unit != null && itemUnit != unit) unit = CountUnit.ITEMS;
                 else {
                     unit = itemUnit;
-                    fieldsTotal += item.ordinarySettingCount();
-                    fieldsSelected += item.selectedOrdinarySettingCount();
+                    fieldsTotal += item.settingCount();
+                    fieldsSelected += item.selectedSettingCount();
                 }
             }
             // Unavailable rows may count in a total, but cannot be toggled or require manual approval.

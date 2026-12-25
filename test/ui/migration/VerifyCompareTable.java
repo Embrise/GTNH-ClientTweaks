@@ -14,17 +14,24 @@ import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiScreen;
 import net.minecraft.client.resources.I18n;
 
-/** Real painted comparison columns, one checkbox, stable header and clipping. */
+/** Real projected result, one reversible button, stable columns and scrolling. */
 public final class VerifyCompareTable {
     private static void check(boolean condition, String message) {
         if (!condition) throw new AssertionError(message);
     }
 
-    static List<int[]> marks() {
-        return GuiScreen.rectangles.stream().filter(r -> r[2] - r[0] == 11 && r[3] - r[1] == 1)
-            .sorted(Comparator.comparingInt(r -> r[1]))
-            .collect(Collectors.toList());
+    static List<int[]> buttons() {
+        return GuiScreen.rectangles.stream().filter(r -> r[4] == 0xff242424 || r[4] == 0xff343434)
+            .sorted(Comparator.comparingInt(r -> r[1])).collect(Collectors.toList());
     }
+
+    static String buttonText(FontRenderer font, int[] bounds) {
+        return font.positions.entrySet().stream().filter(e -> e.getValue()[0] > bounds[0]
+                && e.getValue()[0] < bounds[2] && e.getValue()[1] >= bounds[1] && e.getValue()[1] < bounds[3])
+            .sorted(Comparator.comparingInt(e -> e.getValue()[1])).map(e -> e.getKey()).collect(Collectors.joining());
+    }
+
+    private static String compact(String value) { return value.replace(" ", ""); }
 
     private static void draw(FontRenderer font, DetailCard card, int width, int height) {
         GuiScreen.rectangles.clear();
@@ -32,11 +39,8 @@ public final class VerifyCompareTable {
         DetailRenderer.drawDetailPanel(font, card, 0, 0, width, height, "Details", "");
     }
 
-    private static int[] firstMark(FontRenderer font, String name) {
-        int[] at = font.positions.get(name);
-        check(at != null, "Missing setting title " + name);
-        return marks().stream().filter(r -> r[1] == at[1]).findFirst()
-            .orElseThrow(() -> new AssertionError("No painted checkbox for " + name));
+    private static void click(DetailCard card, int[] bounds) {
+        card.click((bounds[0] + bounds[2]) / 2, bounds[1] + 6);
     }
 
     private static void mixed(int width, FontRenderer font) {
@@ -49,32 +53,36 @@ public final class VerifyCompareTable {
         second.selectable(false, () -> { count[1]++; second.checked = !second.checked; });
         first.note = "First note";
         second.note = "Second note";
-        draw(font, card, width, 230);
-        List<int[]> boxes = marks();
-        check(boxes.size() == 4 && boxes.get(0)[0] == boxes.get(2)[0],
-            "Exactly one visible aligned checkbox per row");
-        check(font.positions.get("AAA")[0] == font.positions.get("CCC")[0]
-            && font.positions.get("BBB")[0] == font.positions.get("DDD")[0]
-            && font.positions.get("AAA")[0] < font.positions.get("BBB")[0],
-            "Current and old values use stable, separate columns");
-        check(font.colors.get("First") == UiChrome.TEXT_PRIMARY && font.colors.get("AAA") == UiChrome.TEXT_PRIMARY
-            && font.colors.get("BBB") == UiChrome.TEXT_PRIMARY && font.colors.get("First note") == UiChrome.TEXT_PRIMARY
-            && font.colors.get("Second") == UiChrome.TEXT_SECONDARY && font.colors.get("CCC") == UiChrome.TEXT_SECONDARY
-            && font.colors.get("DDD") == UiChrome.TEXT_SECONDARY && font.colors.get("Second note") == UiChrome.TEXT_SECONDARY,
-            "Whole rows, including notes, use neutral selected/unselected contrast");
-        int[] label = font.positions.get("Second"), value = font.positions.get("DDD");
+        draw(font, card, width, 270);
+        List<int[]> rows = buttons();
+        check(rows.size() == 2 && rows.get(0)[2] == rows.get(1)[2], "One right-aligned button per setting");
+        int[] one = font.positions.get("BBB"), two = font.positions.get("CCC");
+        check(one != null && two != null && one[0] == two[0], "Projected result column is stable");
+        check(compact(buttonText(font, rows.get(0))).contains(compact(L10n.tr("gtnhclienttweaks.migration.compare.cancel", "AAA")))
+                && compact(buttonText(font, rows.get(1))).contains(compact(L10n.tr("gtnhclienttweaks.migration.compare.bring", "DDD"))),
+            "Every action explicitly states the alternative result: " + font.drawn);
+        check(font.colors.get("First") == UiChrome.TEXT_PRIMARY && font.colors.get("BBB") == UiChrome.TEXT_PRIMARY
+            && font.colors.get("Second") == UiChrome.TEXT_PRIMARY && font.colors.get("CCC") == UiChrome.TEXT_PRIMARY
+            && font.colors.get("First note") == UiChrome.TEXT_MUTED && font.colors.get("Second note") == UiChrome.TEXT_MUTED,
+            "Both results are legible; notes are subordinate and no selection color is added");
+        int[] label = font.positions.get("Second");
         card.click(label[0], label[1]);
-        card.click(value[0], value[1]);
-        check(count[0] == 0 && count[1] == 0, "Titles and values are read-only");
-        DetailRenderer.drawDetailPanel(font, card, 0, 0, width, 230, "Details", "", label[0], label[1]);
-        check("raw.second".equals(card.hoveredKey), "Readable original key on name hover");
-        int[] mark = boxes.get(2);
-        card.click(mark[0] + 3, mark[1] + 3);
-        check(count[1] == 1 && second.checked, "Checkbox toggles its own row exactly once");
-        card.click(mark[0] + 3, mark[1] + 3);
-        check(count[1] == 2 && !second.checked && count[0] == 0, "Second click toggles back, not another row");
-        card.click(mark[2], mark[1] + 3);
-        check(count[1] == 2, "Adjacent space is not a checkbox");
+        card.click(two[0], two[1]);
+        check(count[0] == 0 && count[1] == 0, "Titles and projected values are read-only");
+        DetailRenderer.drawDetailPanel(font, card, 0, 0, width, 270, "Details", "", label[0], label[1]);
+        check("raw.second".equals(card.hoveredKey), "Original setting key remains on hover");
+        click(card, rows.get(1));
+        check(count[1] == 1 && second.checked, "Only the clicked button changes its own setting");
+        draw(font, card, width, 270);
+        check(font.positions.get("DDD") != null && font.positions.get("DDD")[0] == two[0]
+            && compact(buttonText(font, buttons().get(1))).contains(compact(L10n.tr("gtnhclienttweaks.migration.compare.cancel", "CCC"))),
+            "Result and reverse action change immediately after selecting");
+        click(card, buttons().get(1));
+        check(count[1] == 2 && !second.checked && count[0] == 0, "Reverse action restores exactly that setting");
+        draw(font, card, width, 270);
+        int[] button = buttons().get(1);
+        card.click(button[2], button[1] + 6);
+        check(count[1] == 2, "Space immediately outside button is not clickable");
     }
 
     private static void scroll(FontRenderer font, int width) {
@@ -87,35 +95,39 @@ public final class VerifyCompareTable {
                 .selectable(false, () -> selected[0] = index);
         }
         draw(font, card, width, 180);
-        int[] mark = firstMark(font, "Row0");
-        check(card.maxScroll > 0 && !font.drawn.contains("Row30"), "Long table scrolls");
-        card.scrollY = mark[1] - 26 + 1;
+        int[] first = buttons().get(0);
+        check(card.maxScroll > 0 && !font.drawn.contains("Row30"), "Long list scrolls");
+        card.scrollY = first[1] - 26 + 2;
         draw(font, card, width, 180);
-        card.click(mark[0] + 3, mark[1] - card.scrollY + 3);
-        check(selected[0] == -1, "Clipped/covered first checkbox cannot be hit");
-        check(font.drawn.contains(L10n.tr("gtnhclienttweaks.migration.diff.tableSetting")),
-            "Header remains visible during table scroll");
+        card.click(first[0] + 3, first[1] - card.scrollY + 2);
+        check(selected[0] == -1, "Clipped/covered initial action cannot be hit");
+        check(compact(String.join("", font.drawn)).contains(compact(L10n.tr("gtnhclienttweaks.migration.compare.after"))),
+            "Result header stays visible during scrolling");
         card.drag(180);
         draw(font, card, width, 180);
-        int[] last = firstMark(font, "Row30");
-        card.click(last[0] + 2, last[1] + 3);
+        List<int[]> last = buttons();
+        click(card, last.get(last.size() - 1));
         check(selected[0] == 30, "Scrolling to the end still has the correct row target");
     }
 
-    private static void longValues(FontRenderer font, int width) {
-        String value = "ABCDEFGHIJKLMNOPQRSTUVWXYZ";
+    private static void missingAndLong(FontRenderer font, int width) {
+        String value = "ABCDEFGHIJKLMNOPQRSTUVWXYZABCDEFGHIJKLMNOPQRSTUVWXYZ";
         DetailCard card = new DetailCard("Options", UiChrome.TEXT_PRIMARY);
         card.selection = "0 / 1";
-        card.addChange("Long setting name", "long.key", new SettingChange(null, value)).selectable(false, () -> {});
-        draw(font, card, width, 250);
-        // The value may split across lines/columns; collect the actual text drawn only in its column.
-        int[] first = font.positions.entrySet().stream().filter(e -> value.startsWith(e.getKey()) && !e.getKey().isEmpty())
-            .filter(e -> e.getValue()[1] > 45)
-            .max(Comparator.comparingInt(e -> e.getKey().length())).get().getValue();
-        String complete = font.positions.entrySet().stream().filter(e -> e.getValue()[0] == first[0]
-                && e.getValue()[1] >= first[1]).sorted(Comparator.comparingInt(e -> e.getValue()[1]))
-            .map(e -> e.getKey()).collect(Collectors.joining());
-        check(complete.contains(value), "Long values remain completely readable in a single aligned column");
+        DetailEntry entry = card.addChange("Long setting name", "long.key", new SettingChange(null, value));
+        entry.selectable(false, () -> entry.checked = !entry.checked);
+        draw(font, card, width, 270);
+        int[] button = buttons().get(0);
+        check(compact(buttonText(font, button)).contains(value), "Complete old value in the bring action");
+        check(font.drawn.contains(L10n.tr("gtnhclienttweaks.migration.diff.noCurrentValue")), "Truly absent target is shown as such");
+        click(card, button);
+        draw(font, card, width, 270);
+        String actual = compact(String.join("", font.drawn));
+        check(actual.contains(value)
+            && compact(buttonText(font, buttons().get(0))).contains(compact(L10n.tr("gtnhclienttweaks.migration.compare.cancelMissing"))),
+            "Selected result is complete and cancellation explicitly leaves the target absent");
+        click(card, buttons().get(0));
+        check(!entry.checked, "Absent target selection can be reverted");
     }
 
     public static void run() {
@@ -130,7 +142,7 @@ public final class VerifyCompareTable {
                     FontRenderer font = new VerifyExplicitReading.ProportionalFont();
                     mixed(width, font);
                     scroll(font, width);
-                    longValues(font, width);
+                    missingAndLong(font, width);
                 }
             }
         } finally {

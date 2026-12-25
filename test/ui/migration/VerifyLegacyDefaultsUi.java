@@ -36,7 +36,7 @@ final class VerifyLegacyDefaultsUi {
     }
 
     private static void legacy(FilePreview preview, String key, String code) {
-        preview.changes.put(key, new SettingChange("0", code));
+        preview.changes.put(key, new SettingChange("31", code));
         preview.legacyDefaults.put(key, new DefaultChange(code, "0"));
     }
 
@@ -63,8 +63,18 @@ final class VerifyLegacyDefaultsUi {
         check(screen.list.rows.stream().allMatch(row -> row.depth == 0), "All ordinary keeps the tree folded");
         check(keys.selectedOrdinaryCount(OPTIONS) == 1 && keys.selectedLegacyCount(OPTIONS) == 0,
             "All ordinary must not acquire legacy choices");
-        check(screen.list.rows.stream().anyMatch(row -> row.description.contains(DetailContent.legacyCounts(0, 3))),
-            "Collapsed group must advertise the separate old-default total");
+        check(screen.list.rows.stream().anyMatch(row -> "1/4".equals(row.rightMeta)
+                && row.description.equals(L10n.tr("gtnhclienttweaks.migration.group.personalDesc")))
+                && screen.list.rows.stream().noneMatch(row -> row.description.contains(DetailContent.legacyStatus(0, 3))),
+            "Collapsed group keeps its real purpose and normal selected/available count, with old-default details at the footer");
+        ItemList.Row nativeFile = new PreferenceRows((MigrationSelection) read(screen, "choices"), false, () -> {})
+            .root(keys, keys.category.tag(), () -> {});
+        check(nativeFile.description.equals(PreferenceNames.filePurpose(OPTIONS, Category.KEYS))
+                && "1/4".equals(nativeFile.rightMeta) && nativeFile.mark == ItemList.Mark.ALL,
+            "File keeps its purpose and actual count; ordinary bulk mark never claims it selected the exceptional keys");
+        check(nativeFile.detailCard.entries.stream().anyMatch(entry ->
+                L10n.tr("gtnhclienttweaks.migration.legacy.notice").equals(entry.note)),
+            "Only the actual exceptional setting has the short visible note");
         visibleStatus(screen, 0, 3);
         openSummary(screen);
         check(screen.frame.pageCards.stream().flatMap(card -> card.entries.stream())
@@ -76,8 +86,8 @@ final class VerifyLegacyDefaultsUi {
         check(frozen.legacyTotal == 3 && frozen.legacySelected == 0 && frozen.changes == 1,
             "Unexpanded All -> next retains all three actual current values");
         visibleStatus(screen, 0, 3);
-        check(screen.list.rows.stream().anyMatch(row -> "review:legacy".equals(row.inspectKey)),
-            "Review must include a deliberate old-default summary even when none are selected");
+        check(screen.list.rows.stream().noneMatch(row -> "review:legacy".equals(row.inspectKey)),
+            "Review uses the one explicit footer action, without duplicating old defaults as a tree group");
         openSummary(screen);
         press(screen, 0);
         check(read(screen, "plan") == frozen, "Reading details does not refreeze");

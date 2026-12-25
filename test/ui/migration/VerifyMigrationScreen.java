@@ -493,9 +493,9 @@ public final class VerifyMigrationScreen {
         try {
             DetailRenderer.drawDetailPanel(screen.field_146289_q, compact, 0, 0, 278, 260, "Details", "");
             if (!String.join("", font.drawn).contains(scale) || font.drawn.contains("fractionalGuiScale")
-                    || !font.drawn.contains("Off") || !font.drawn.contains("On")
-                    || compact.maxScroll != 0 || VerifyCompareTable.marks().size() != 2)
-                throw new AssertionError("One checkbox and both complete read-only values expected: " + font.drawn);
+                    || !String.join("", font.drawn).contains("Off") || !font.drawn.contains("On")
+                    || compact.maxScroll != 0 || VerifyCompareTable.buttons().size() != 1)
+                throw new AssertionError("One reversible button and complete projected value expected: " + font.drawn);
         } finally {
             GuiScreen.rectangles = null;
         }
@@ -2306,20 +2306,36 @@ public final class VerifyMigrationScreen {
                     int[] title = font.positions.entrySet().stream().filter(e -> !e.getKey().isEmpty()
                             && target.value.startsWith(e.getKey()) && e.getValue()[0] == list.detailLeft + 14)
                         .map(java.util.Map.Entry::getValue).min(java.util.Comparator.comparingInt(at -> at[1])).orElse(null);
-                    int[] mark = title == null ? null : VerifyCompareTable.marks().stream()
-                        .filter(r -> r[0] > list.detailLeft && r[2] < list.detailRight && r[1] == title[1])
+                    int[] button = title == null ? null : VerifyCompareTable.buttons().stream()
+                        .filter(r -> r[0] > list.detailLeft && r[2] < list.detailRight && r[1] >= title[1] - 3)
                         .findFirst().orElse(null);
-                    if (mark != null) {
-                        int scroll = card.scrollY;
-                        if (target.checked != desired) screen.func_73864_a(mark[0] + 2, mark[1] + 3, 0);
-                        else screen.func_73864_a(title[0], title[1], 0); // already-selected desired state: name is read-only
-                        if (list.inspectedRow.detailCard.scrollY != scroll)
-                            throw new AssertionError("Checkbox/read-only value reset detail scroll");
-                        return;
+                    if (button != null) {
+                        String expectedAction = target.checked
+                            ? target.change.before == null ? L10n.tr("gtnhclienttweaks.migration.compare.cancelMissing")
+                                : L10n.tr("gtnhclienttweaks.migration.compare.cancel", target.change.before)
+                            : L10n.tr("gtnhclienttweaks.migration.compare.bring", target.change.value);
+                        // Duplicate labels ("Cancel, keep 0", etc.) still have separate painted lines.
+                        int[] action = font.lines.entrySet().stream().filter(e -> !e.getValue().isEmpty()
+                                && expectedAction.startsWith(e.getValue()) && font.lineX.get(e.getKey()) > button[0]
+                                && font.lineX.get(e.getKey()) < button[2] && e.getKey() >= button[1]
+                                && e.getKey() + 9 <= button[3])
+                            .map(e -> new int[]{font.lineX.get(e.getKey()), e.getKey()})
+                            .min(java.util.Comparator.comparingInt(at -> at[1])).orElse(null);
+                        if (action != null) {
+                            int scroll = card.scrollY;
+                            if (target.checked != desired) screen.func_73864_a(action[0], action[1] + 2, 0);
+                            else screen.func_73864_a(title[0], title[1], 0);
+                            if (list.inspectedRow.detailCard.scrollY != scroll)
+                                throw new AssertionError("Action/read-only value reset detail scroll");
+                            if (list.inspectedRow.detailCard.entries.stream().noneMatch(e -> e.change != null
+                                    && e.value.equals(target.value) && e.rawKey.equals(target.rawKey) && e.checked == desired))
+                                throw new AssertionError("Migration action must affect the exact named setting");
+                            return;
+                        }
                     }
                     if (!card.scroll(-1)) break;
                 }
-                throw new AssertionError("Unreachable actual checkbox: " + text + " " + font.drawn);
+                throw new AssertionError("Unreachable actual migration action: " + text + " " + font.drawn);
             } finally {
                 GuiScreen.rectangles = null;
             }
@@ -2357,7 +2373,8 @@ public final class VerifyMigrationScreen {
                         && rect[2] == list.right) outline = true;
                 if (left && rect[4] == UiChrome.TREE_LINE && rect[2] == list.rowLeft(list.inspectedRow)
                         && rect[3] - rect[1] == 1) branch = true;
-                if (right && rect[2] - rect[0] == 11 && rect[3] - rect[1] == 1) editorSurface = true;
+                if (right && rect[2] - rect[0] > 30 && rect[3] - rect[1] >= 9
+                        && (rect[4] == 0xff242424 || rect[4] == 0xff343434)) editorSurface = true;
             }
             if (!editorSurface || list.useSidePanel && !(focus && outline && branch))
                 throw new AssertionError("Missing tree connector, focused row or editor choices");

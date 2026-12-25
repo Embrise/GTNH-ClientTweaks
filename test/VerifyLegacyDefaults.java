@@ -57,10 +57,41 @@ public final class VerifyLegacyDefaults {
             MigrationPreview preview = readPreview(MigrationPreview.Mode.INSTANCE, src, dst);
             MigrationItem keys = item(preview, Category.KEYS), game = item(preview, Category.GAME);
             MigrationSelection selection = new MigrationSelection(preview.items);
+            check(keys.ordinarySettingCount() == 1 && keys.legacyDefaultCount() == 0
+                && game.ordinarySettingCount() == 1 && game.legacyDefaultCount() == 0
+                && !game.files.contains(HRTF) && !game.filePreviews.containsKey(HRTF)
+                && keys.filePreviews.get(OPTIONS).changes.size() == 1
+                && keys.filePreviews.get(OPTIONS).same == 0 && keys.filePreviews.get(OPTIONS).skipped() == 0,
+                "Matching official defaults on both ends disappear from every preview count and file row");
+            selection.apply(MigrationPlan.Preset.ALL);
+            MigrationPlan baseline = new MigrationPlan(preview.items, false);
+            check(baseline.legacyTotal == 0 && baseline.legacySelected == 0,
+                "Untouched official defaults must not be included in review or execution");
+            preview.importInto(dst, "", "GTNH 2.9.3", baseline, m -> {});
+            check(read(dst, OPTIONS).contains(P + ":0") && read(dst, OPTIONS).contains(O + ":0")
+                && read(dst, OPTIONS).contains(V + ":0") && read(dst, OPTIONS).contains(JUMP + ":57")
+                && read(dst, HRTF).equals("openalcontext {\n B:enableHRTF=true\n}\n"),
+                "Ordinary bulk migration cannot rewrite either official default pair");
+            // Suppression of default pairs must not swallow genuine neighboring diagnostics.
+            put(src, OPTIONS, P + ":25:NONE\n" + O + ":24\n" + V + ":47\nkey_key_inventory:18\nkey_fixture_missing:19\n");
+            put(dst, OPTIONS, P + ":0\n" + O + ":0\n" + V + ":0\nkey_key_inventory:18\n");
+            MigrationPreview diagnostic = readPreview(MigrationPreview.Mode.INSTANCE, src, dst);
+            MigrationItem.FilePreview observed = diagnostic.coverage.readOnlySettings(Category.KEYS).get(OPTIONS);
+            check(diagnostic.items.stream().noneMatch(i -> i.category == Category.KEYS)
+                    && observed != null && observed.changes.isEmpty() && observed.legacyDefaults.isEmpty()
+                    && observed.same == 1 && observed.skippedSettings.size() == 1
+                    && observed.skippedSettings.containsKey("key_fixture_missing"),
+                "Genuine same and skipped siblings remain visible, without including suppressed default pairs");
+            put(src, OPTIONS, P + ":25:NONE\n" + O + ":24\n" + V + ":47\n" + JUMP + ":57\nmouseSensitivity:0.7\n");
+            // A target with customized values is not an untouched pack baseline.
+            put(dst, OPTIONS, P + ":31\n" + O + ":32\n" + V + ":33\n" + JUMP + ":1\nmouseSensitivity:0.5\n");
+            preview = readPreview(MigrationPreview.Mode.INSTANCE, src, dst);
+            keys = item(preview, Category.KEYS); game = item(preview, Category.GAME);
+            selection = new MigrationSelection(preview.items);
             check(keys.ordinarySettingCount() == 1 && keys.legacyDefaultCount() == 3
-                && game.ordinarySettingCount() == 1 && game.legacyDefaultCount() == 1
-                && keys.selectedLegacyDefaultCount() == 0 && game.selectedLegacyDefaultCount() == 0,
-                "Initial selection isolates four previous official defaults from actual ordinary changes");
+                && game.ordinarySettingCount() == 1 && game.legacyDefaultCount() == 0
+                && keys.selectedLegacyDefaultCount() == 0,
+                "Customized target values retain the explicit old-default alternatives");
             selection.apply(MigrationPlan.Preset.ALL);
             check(keys.selectedOrdinarySettingCount() == 1 && keys.selectedLegacyDefaultCount() == 0,
                 "Select all never adds old defaults");
@@ -75,26 +106,37 @@ public final class VerifyLegacyDefaults {
             check(!keys.selected() && !game.selected(), "Clear explicitly removes all choices");
             selection.apply(MigrationPlan.Preset.RECOMMENDED);
             MigrationPlan ordinary = new MigrationPlan(preview.items, false);
-            check(ordinary.legacyTotal == 4 && ordinary.legacySelected == 0, "Review accounts for unselected defaults");
+            check(ordinary.legacyTotal == 3 && ordinary.legacySelected == 0, "Review accounts for unselected defaults");
             preview.importInto(dst, "", "GTNH 2.9.3", ordinary, m -> {});
-            check(read(dst, OPTIONS).contains(P + ":0") && read(dst, OPTIONS).contains(JUMP + ":57")
+            check(read(dst, OPTIONS).contains(P + ":31") && read(dst, OPTIONS).contains(JUMP + ":57")
                 && read(dst, OPTIONS).contains("mouseSensitivity:0.7") && read(dst, HRTF).contains("enableHRTF=true"),
                 "Real default import applies ordinary fields and leaves old-default fields alone");
             target(dst);
+            put(dst, OPTIONS, P + ":31\n" + O + ":32\n" + V + ":33\n" + JUMP + ":1\nmouseSensitivity:0.5\n");
             preview = readPreview(MigrationPreview.Mode.INSTANCE, src, dst);
             keys = item(preview, Category.KEYS); game = item(preview, Category.GAME);
             selection = new MigrationSelection(preview.items);
             selection.apply(MigrationPlan.Preset.CLEAR);
             selection.toggleSetting(keys, OPTIONS, O);
-            selection.toggleSetting(game, HRTF, SOUND);
             MigrationPlan manual = new MigrationPlan(preview.items, false);
-            check(manual.legacySelected == 2 && manual.withConfirmations(true, false).legacyDefaults == manual.legacyDefaults,
+            check(manual.legacySelected == 1 && manual.withConfirmations(true, false).legacyDefaults == manual.legacyDefaults,
                 "Plan freezes selected defaults and shares immutable review entries");
             selection.apply(MigrationPlan.Preset.CLEAR);
-            check(manual.legacySelected == 2 && manual.selection().stream().anyMatch(i -> i.includesSetting(HRTF, SOUND)),
+            check(manual.legacySelected == 1 && manual.selection().stream().anyMatch(i -> i.includesSetting(OPTIONS, O)),
                 "Frozen plan ignores subsequent live selection");
             Path zip = root.resolve("explicit-legacy.zip");
-            MigrationEngine.executeExport(src, manual.selection(), zip, "Fixture", "GTNH 2.9.0", "", false, m -> {});
+            // Construct a historical explicit HRTF selection, as existed before this
+            // instance-only suppression rule. Actual archive writer still uses reviewed key scope.
+            List<MigrationItem> exportItems = manual.selection();
+            MigrationItem sound = MigrationItem.simple(Category.GAME, HRTF, "Explicit old sound preference");
+            sound.files.add(HRTF);
+            MigrationItem.FilePreview soundPreview = new MigrationItem.FilePreview();
+            soundPreview.changes.put(SOUND, new MigrationItem.SettingChange("true", "false"));
+            soundPreview.legacyDefaults.put(SOUND, new MigrationItem.DefaultChange("false", "true"));
+            sound.filePreviews.put(HRTF, soundPreview);
+            sound.toggleSetting(HRTF, SOUND);
+            exportItems.add(sound);
+            MigrationEngine.executeExport(src, exportItems, zip, "Fixture", "GTNH 2.9.0", "", false, m -> {});
             try (DataSource archive = DataSource.openResolved(zip)) {
                 check(new String(archive.readFile(HRTF), StandardCharsets.UTF_8).contains("enableHRTF=false"),
                     "Export must not refilter explicit old default from payload");
@@ -102,8 +144,8 @@ public final class VerifyLegacyDefaults {
                     "Export preserves selected old key only");
             }
             preview.importInto(dst, "", "GTNH 2.9.3", manual, m -> {});
-            check(read(dst, OPTIONS).contains(O + ":24") && read(dst, OPTIONS).contains(P + ":0")
-                && read(dst, HRTF).contains("enableHRTF=false"), "Explicit old defaults really migrate");
+            check(read(dst, OPTIONS).contains(O + ":24") && read(dst, OPTIONS).contains(P + ":31")
+                && read(dst, HRTF).contains("enableHRTF=true"), "Explicit old defaults really migrate without touching untaken defaults");
             target(dst);
             MigrationPreview archived = readPreview(MigrationPreview.Mode.ZIP, zip, dst);
             keys = item(archived, Category.KEYS); game = item(archived, Category.GAME);
@@ -120,7 +162,7 @@ public final class VerifyLegacyDefaults {
             // Controlling explicitly serializes NONE in some historical options. Real
             // modifiers are custom preferences, and equivalent NONE target values are not changes.
             put(src, OPTIONS, P + ":25:NONE\n" + O + ":24:SHIFT\n" + V + ":47\n");
-            put(dst, OPTIONS, P + ":0\n" + O + ":0\n" + V + ":47:NONE\n");
+            put(dst, OPTIONS, P + ":31\n" + O + ":0\n" + V + ":47:NONE\n");
             preview = readPreview(MigrationPreview.Mode.INSTANCE, src, dst);
             keys = item(preview, Category.KEYS);
             check(keys.legacyDefaultCount() == 1 && keys.filePreviews.get(OPTIONS).legacyDefaults.containsKey(P)
@@ -129,7 +171,7 @@ public final class VerifyLegacyDefaults {
                     && keys.filePreviews.get(OPTIONS).same == 1,
                 "NONE is equivalent only for reliable legacy defaults, genuine SHIFT stays ordinary");
             preview.importInto(dst, "", "GTNH 2.9.3", new MigrationPlan(preview.items, false), m -> {});
-            check(read(dst, OPTIONS).contains(O + ":24:SHIFT") && read(dst, OPTIONS).contains(P + ":0")
+            check(read(dst, OPTIONS).contains(O + ":24:SHIFT") && read(dst, OPTIONS).contains(P + ":31")
                     && read(dst, OPTIONS).contains(V + ":47:NONE"),
                 "Native import preserves raw modifiers and semantically identical target fields");
 
