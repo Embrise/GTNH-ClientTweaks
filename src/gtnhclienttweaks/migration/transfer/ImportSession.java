@@ -177,7 +177,7 @@ final class ImportSession {
 
     private void journeyMap(MigrationItem item) throws IOException {
         Path dstDir = targetRoot.resolve(item.sourceRelDir);
-        Set<String> existingWaypointKeys = collectTargetWaypointKeys(DataSource.checkedPath(targetRoot, dstDir.resolve("waypoints")));
+        Set<String> existingWaypointKeys = collectTargetWaypointKeys(dstDir.resolve("waypoints"));
         List<String> srcFiles = item.files;
         String prefix = item.sourceRelDir + "/";
         int idx = 0;
@@ -277,17 +277,17 @@ final class ImportSession {
         }
     }
 
-    private static Set<String> collectTargetWaypointKeys(Path waypointsDir) {
+    private Set<String> collectTargetWaypointKeys(Path waypointsDir) throws IOException {
         Set<String> keys = new HashSet<>();
-        if (!Files.isDirectory(waypointsDir)) return keys;
+        DataSource.checkedPath(targetRoot, waypointsDir);
+        if (Files.notExists(waypointsDir)) return keys;
         try (DirectoryStream<Path> ds = Files.newDirectoryStream(waypointsDir, "*.json")) {
             for (Path p : ds) {
-                try {
-                    keys.add(JourneyMap.waypointDedupKey(gtnhclienttweaks.codec.BoundedInput.read(p), p.getFileName().toString()));
-                } catch (IOException ignored) {
-                }
+                DataSource.checkedPath(targetRoot, p);
+                keys.add(JourneyMap.waypointDedupKey(gtnhclienttweaks.codec.BoundedInput.read(p), p.getFileName().toString()));
             }
-        } catch (IOException ignored) {
+        } catch (java.nio.file.DirectoryIteratorException failure) {
+            throw failure.getCause();
         }
         return keys;
     }

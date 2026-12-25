@@ -17,17 +17,20 @@ final class WorldSave {
 
     private static void link(DataSource src, Map<String, List<Long>> stamps, Map<String, Companion> parts,
                              String dir, Companion part) throws IOException {
-        if (src instanceof DataSource.DirDataSource) {
-            Path base = ((DataSource.DirDataSource) src).root;
-            DataSource.checkedPath(base, base.resolve(dir));
-        }
-        if (!src.exists(dir)) return;
+        if (!exists(src, dir)) return;
         if (!DataSource.validateZipPath(dir).equals(dir)) throw DataSource.ZipDataSource.invalid();
         List<String> files = src.completeTree(dir);
         if (part == Companion.NODES) files.removeIf(file -> !file.equals(dir + "/nodes.json"));
         if (files.isEmpty()) return;
         parts.put(dir, part);
         for (String file : files) stamps.put(file, Arrays.asList(src.size(file), src.lastModified(file)));
+    }
+
+    private static boolean exists(DataSource src, String path) throws IOException {
+        List<String> errors = new ArrayList<>();
+        boolean present = src.exists(path, errors::add);
+        if (!errors.isEmpty()) throw DataSource.ZipDataSource.invalid();
+        return present;
     }
 
     static NbtIo.Compound metadata(DataSource src, String path) throws IOException {
@@ -60,7 +63,7 @@ final class WorldSave {
         String map = "journeymap/data/sp/" + folder;
         link(src, stamps, parts, map, Companion.MAP);
         String nodes = "TCNodeTracker/" + folder;
-        if (!folder.equalsIgnoreCase("sp_world") && src.exists(nodes + "/nodes.json")) link(src, stamps, parts, nodes, Companion.NODES);
+        if (!folder.equalsIgnoreCase("sp_world") && exists(src, nodes + "/nodes.json")) link(src, stamps, parts, nodes, Companion.NODES);
         if (!id.isEmpty()) {
             String server = "visualprospecting/server/" + id;
             link(src, stamps, parts, server, Companion.PROSPECTING);
@@ -77,7 +80,7 @@ final class WorldSave {
 
     private static byte[] readSession(DataSource src, String root, String folder) throws IOException {
         String path = root + "/session.lock";
-        if (!(src instanceof DataSource.DirDataSource) || !src.exists(path)) return null;
+        if (!(src instanceof DataSource.DirDataSource) || !exists(src, path)) return null;
         Path file = ((DataSource.DirDataSource) src).root.resolve(path);
         if (Files.size(file) > 4096) throw DataSource.ZipDataSource.invalid();
         try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(file, StandardOpenOption.READ);

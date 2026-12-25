@@ -152,10 +152,24 @@ public final class UpdateManifest {
                 || (bounds.containsKey("min") && !(bounds.get("min") instanceof String))
                 || (bounds.containsKey("max") && !(bounds.get("max") instanceof String)))
                 throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"));
-            result.put(id, new String[]{MiniJson.asString(bounds.get("min"), "").trim(),
-                MiniJson.asString(bounds.get("max"), "").trim()});
+            String min = MiniJson.asString(bounds.get("min"), "").trim();
+            String max = MiniJson.asString(bounds.get("max"), "").trim();
+            if (!validBound(min) || !validBound(max))
+                throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"));
+            result.put(id, new String[]{min, max});
         }
         return result;
+    }
+
+    private static boolean validBound(String bound) {
+        if (bound.isEmpty()) return true;
+        if (bound.length() > 128 || !bound.matches("[0-9]+(?:\\.[0-9]+)*")) return false;
+        try {
+            for (String part : bound.split("\\.")) Integer.parseInt(part);
+            return true;
+        } catch (NumberFormatException invalid) {
+            return false;
+        }
     }
 
     String requiredModsJson() {

@@ -5,6 +5,7 @@ import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.common.Sha256;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.source.DataSource;
 import java.io.*;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -86,18 +87,23 @@ final class Inventory {
     static Listing listFiles(Path root) {
         Listing listing = new Listing();
         Path mods = root.resolve("mods");
-        if (!Files.isDirectory(mods, LinkOption.NOFOLLOW_LINKS)) {
+        try {
+            DataSource.checkedPath(root, mods);
+            if (!Files.isDirectory(mods, LinkOption.NOFOLLOW_LINKS)) throw new IOException();
+            collect(root, mods, listing);
+            Path nested = mods.resolve("1.7.10");
+            if (!Files.notExists(nested, LinkOption.NOFOLLOW_LINKS)) collect(root, nested, listing);
+        } catch (IOException | SecurityException unreadable) {
             listing.complete = false;
-            return listing;
         }
-        collect(mods, listing);
-        Path nested = mods.resolve("1.7.10");
-        if (!Files.notExists(nested, LinkOption.NOFOLLOW_LINKS)) collect(nested, listing);
         return listing;
     }
 
-    private static void collect(Path dir, Listing listing) {
-        if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) {
+    private static void collect(Path root, Path dir, Listing listing) {
+        try {
+            DataSource.checkedPath(root, dir);
+            if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) throw new IOException();
+        } catch (IOException | SecurityException unreadable) {
             listing.complete = false;
             return;
         }
@@ -140,6 +146,7 @@ final class Inventory {
             entry.enabled = lower.endsWith(".jar");
             Path key = null;
             try {
+                DataSource.checkedPath(root, file);
                 BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
                 if (!attrs.isRegularFile() || attrs.isSymbolicLink() || attrs.isOther()
                         || attrs.size() > JarMetadata.MAX_ARCHIVE_BYTES) throw new IOException();
@@ -172,7 +179,7 @@ final class Inventory {
                     entry.ids.putAll(cached.metaIds);
                     entry.declarations.putAll(cached.declarations);
                     entry.displayName = cached.displayName;
-                } else readMeta(file, entry);
+                } else readMeta(DataSource.checkedPath(root, file), entry);
                 if (cached == null) {
                     synchronized (CACHE) { CACHE.put(key, new CachedFile(entry, official)); }
                 }

@@ -113,7 +113,7 @@ final class SourceScanner {
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanExtras"));
         ExtraFiles.scan(src, items, coverage);
         if (src.exists(PersonalSettings.OPTIONS, p -> coverage.fileError(Category.PACKS, p, Status.READ)))
-            ExtraFiles.scanPackOrder(src, items, targetGameDir, snapshot);
+            ExtraFiles.scanPackOrder(src, items, targetGameDir, snapshot, coverage);
         if (!exporting && items.stream().anyMatch(item -> item.category == Category.PACK_ORDER)
                 && !PersonalSettings.previewPackOrder(targetGameDir, snapshot, coverage))
             items.removeIf(item -> item.category == Category.PACK_ORDER);

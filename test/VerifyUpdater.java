@@ -238,6 +238,9 @@ public class VerifyUpdater {
             + "  \"angelica\":{\"min\":\"2.2.43\"}"
             + "}}";
         UpdateManifest openManifest = UpdateManifest.parse(minOnlyJson);
+        check(UpdateManifest.parse(minOnlyJson.replace("1.14.123", "").replace("2.2.43", ""))
+            .checkCompatibility(java.util.Collections.singletonMap("TConstruct", "1.14.123-GTNH")) != null,
+            "Empty version bounds still require declared mod presence");
 
         Map<String, String> ok290 = new LinkedHashMap<>();
         ok290.put("TConstruct", "1.14.123-GTNH");
@@ -475,6 +478,12 @@ public class VerifyUpdater {
             server.createContext("/jar", sendBytesHandler(200, update));
             String[] malformed = {"null", "[]", "true", "{\"dependency\":[]}", "{\"dependency\":{\"min\":1}}",
                 "{\"dependency\":{\"max\":null}}", "{\"dependency\":{},\"Dependency\":{}}",
+                "{\"dependency\":{\"min\":\"abc\"}}",
+                "{\"dependency\":{\"min\":\"1.2-GTNH\"}}",
+                "{\"dependency\":{\"min\":\"1..2\"}}",
+                "{\"dependency\":{\"max\":\"1.2.\"}}",
+                "{\"dependency\":{\"max\":\"2147483648.0\"}}",
+                "{\"dependency\":{\"min\":\"-1.2\"}}",
                 "{\"dependency\":{\"min\":\"9.0\",\"min\":\"0.0\"}}"};
             for (int i = 0; i < malformed.length; i++) {
                 String suffix = ",\"requiredMods\":" + malformed[i] + "}";
@@ -492,7 +501,7 @@ public class VerifyUpdater {
             Path pending = dir.resolve(name + ".pending"), target = dir.resolve(name);
             Path sidecar = dir.resolve(UpdateManager.SIDECAR_NAME);
             Path attempt = sidecar.resolveSibling(sidecar.getFileName() + ".attempt");
-            Map<String, String> compatible = java.util.Collections.singletonMap("dependency", "2.5");
+            Map<String, String> compatible = java.util.Collections.singletonMap("dependency", "2.5-GTNH");
             UpdateManager.initializeOnStartup(dir, old, current, compatible);
             for (int i = 0; i < malformed.length; i++) {
                 UpdateManager.checkSync(url + "/invalid" + i, current, compatible, true);
@@ -561,6 +570,37 @@ public class VerifyUpdater {
             check(UpdateManager.view().recoveryError && UpdateManager.getState() == UpdateManager.State.ERROR
                 && !UpdateManager.launchApplierOnce(), "Same failed attempt cannot be auto-launched again");
             Files.delete(target);
+
+            // Name synchronization changes the path, not the installed content identity.
+            Path renamed = dir.resolve("GTNH-ClientTweaks-" + current + "-dev1.jar");
+            java.lang.reflect.Method sync = UpdateApplier.class.getDeclaredMethod("syncName", Path.class, Path.class, String.class);
+            sync.setAccessible(true);
+            sync.invoke(null, old, renamed, sha256(oldBytes));
+            check(!Files.exists(old) && java.util.Arrays.equals(oldBytes, Files.readAllBytes(renamed)), "Name sync changes only path");
+            UpdateManager.initializeOnStartup(dir, renamed, current, compatible);
+            check(UpdateManager.view().recoveryError && !UpdateManager.launchApplierOnce(), "Same bytes under another standard name retain failed attempt");
+            sync.invoke(null, renamed, old, sha256(oldBytes));
+
+            // Timeout before file replacement must leave a durable record even if only the helper started.
+            Files.delete(attempt);
+            java.lang.reflect.Method run = UpdateApplier.class.getDeclaredMethod("run", String[].class, Long.TYPE);
+            run.setAccessible(true);
+            String self = java.lang.management.ManagementFactory.getRuntimeMXBean().getName().split("@", 2)[0];
+            helper = UpdateManager.extractApplierToTemp();
+            run.invoke(null, new Object[]{new String[]{self, old.toString(), pending.toString(), target.toString(), sha,
+                sidecar.toString(), helper.toString(), sha256(oldBytes), old.getFileName().toString()}, 0L});
+            check(Files.isRegularFile(attempt) && !Files.exists(target) && !Files.exists(helper)
+                && java.util.Arrays.equals(oldBytes, Files.readAllBytes(old))
+                && java.util.Arrays.equals(update, Files.readAllBytes(pending)), "Parent wait timeout records attempt without replacing files");
+            UpdateManager.initializeOnStartup(dir, old, current, compatible);
+            check(UpdateManager.view().recoveryError && !UpdateManager.launchApplierOnce(), "Timeout cannot automatically retry");
+            Files.write(attempt, new byte[4097]);
+            UpdateManager.initializeOnStartup(dir, old, current, compatible);
+            check(UpdateManager.view().recoveryError && !UpdateManager.launchApplierOnce(), "Oversized attempt cannot authorize recovery");
+            Files.write(attempt, "unknown".getBytes(StandardCharsets.UTF_8));
+            UpdateManager.initializeOnStartup(dir, old, current, compatible);
+            check(UpdateManager.view().recoveryError && !UpdateManager.launchApplierOnce(), "Malformed attempt cannot authorize recovery");
+
             UpdateManager.checkSync(url + "/valid", current, compatible, true);
             UpdateManager.downloadSync(UpdateManager.getLatestManifest(), dir, old);
             check(!Files.exists(attempt) && UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY,

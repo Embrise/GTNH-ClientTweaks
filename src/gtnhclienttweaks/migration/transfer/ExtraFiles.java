@@ -22,23 +22,37 @@ final class ExtraFiles {
     }
 
     static Set<String> listPackNames(Path gameDir) {
+        return listPackNames(gameDir, path -> {});
+    }
+
+    private static Set<String> listPackNames(Path gameDir, java.util.function.Consumer<String> unreadable) {
         if (gameDir == null) return Collections.emptySet();
         Path dir = gameDir.resolve("resourcepacks");
-        if (!Files.isDirectory(dir)) return Collections.emptySet();
         Set<String> names = new HashSet<>();
-        try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir)) {
-            for (Path child : ds) {
-                if (Files.isDirectory(child)) {
-                    try (DirectoryStream<Path> sub = Files.newDirectoryStream(child)) {
-                        if (!sub.iterator().hasNext()) continue;
+        try {
+            DataSource.checkedPath(gameDir, dir);
+            if (Files.notExists(dir)) return names;
+            try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir)) {
+                for (Path child : ds) {
+                    try {
+                        DataSource.checkedPath(gameDir, child);
+                        if (Files.isDirectory(child)) {
+                            try (DirectoryStream<Path> sub = Files.newDirectoryStream(child)) {
+                                if (!sub.iterator().hasNext()) continue;
+                            }
+                        } else if (!Files.isRegularFile(child)) {
+                            continue;
+                        }
+                        String name = child.getFileName().toString();
+                        if (PersonalSettings.isValidPackName(name)) names.add(name);
+                    } catch (IOException | java.nio.file.DirectoryIteratorException | SecurityException failure) {
+                        unreadable.accept("resourcepacks/" + child.getFileName());
                     }
-                } else if (!Files.isRegularFile(child)) {
-                    continue;
                 }
-                String name = child.getFileName().toString();
-                if (PersonalSettings.isValidPackName(name)) names.add(name);
             }
-        } catch (IOException ignored) { }
+        } catch (IOException | java.nio.file.DirectoryIteratorException | SecurityException failure) {
+            unreadable.accept("resourcepacks");
+        }
         return names;
     }
 
@@ -61,6 +75,11 @@ final class ExtraFiles {
     }
 
     static void scanPackOrder(DataSource src, List<MigrationItem> items, Path targetGameDir, SettingsSnapshot snapshot) {
+        scanPackOrder(src, items, targetGameDir, snapshot, new ScanCoverage());
+    }
+
+    static void scanPackOrder(DataSource src, List<MigrationItem> items, Path targetGameDir, SettingsSnapshot snapshot,
+            ScanCoverage coverage) {
         List<String> active = PersonalSettings.readResourcePacks(src, snapshot);
         if (active.isEmpty()) return;
         Map<String, Integer> priority = new HashMap<>();
@@ -76,7 +95,7 @@ final class ExtraFiles {
             L10n.tr("gtnhclienttweaks.migration.packOrder.detail", active.size()));
         order.files.add(PersonalSettings.OPTIONS);
         order.activePacks.addAll(active);
-        order.targetExistingPacks.addAll(listPackNames(targetGameDir));
+        order.targetExistingPacks.addAll(listPackNames(targetGameDir, path -> coverage.fileError(Category.PACKS, path, Status.READ)));
         order.targetActivePacks.addAll(PersonalSettings.readResourcePacks(targetGameDir, snapshot));
         items.add(order);
     }
@@ -120,7 +139,7 @@ final class ExtraFiles {
                     List<String> warnings, MigrationItem.ProgressListener progress) throws IOException {
         int count = 0, skipped = 0;
         for (String path : files) {
-            Path dest = root.resolve(path);
+            Path dest = DataSource.checkedPath(root, root.resolve(path));
             if (!Files.notExists(dest, LinkOption.NOFOLLOW_LINKS)) { skipped++; continue; }
             if (progress != null && (count + skipped) % 32 == 0)
                 progress.onProgress(L10n.tr("gtnhclienttweaks.migration.progress.copyExtra",
