@@ -3193,6 +3193,8 @@ public final class VerifyMigrationScreen {
         VerifyCompareTable.run();
         VerifyInstanceSourceList.run();
         VerifyImportReviewLayout.run();
+        VerifyExportReviewTree.run();
+        VerifyDetailConsistency.run();
         VerifyLegacyDefaultsUi.run();
         VerifyDualDefaultUi.run();
         VerifyObservationHelp.run();

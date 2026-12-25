@@ -272,6 +272,55 @@ public final class VerifyImportReviewLayout {
             "Explicit revocation affects only the matching permission");
     }
 
+    private static boolean drawnStatus(MigrationScreen screen, String key) {
+        String status = L10n.tr("gtnhclienttweaks.migration.status." + key);
+        // A proportional layout may trim a long status; a distinctive visible prefix suffices.
+        String prefix = status.substring(0, Math.min(12, status.length()));
+        return screen.field_146289_q.drawn.stream().anyMatch(text -> text.startsWith(prefix));
+    }
+
+    private static void permissionReading(MigrationScreen screen, long[] time, String pendingKey) throws Exception {
+        MigrationPlan frozen = plan(screen);
+        int consentCount = screen.reviewConsents.size();
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(-1, -1, 0);
+        check(drawnStatus(screen, pendingKey) && !confirm(screen).field_146124_l,
+            "Visible confirmation controls have their actual pending status");
+        ItemList.Row group = screen.list.rows.stream().filter(r -> r.inspectKey.equals("review:group:singleplayer"))
+            .findFirst().orElseThrow(() -> new AssertionError("World group for reading"));
+        screen.list.scroll(screen.list.rows.indexOf(group));
+        int x = screen.list.rowLeft(group) + SelectionView.TITLE_INSET + 2;
+        int y = screen.list.rowY(screen.list.rows.indexOf(group)) + 5;
+        screen.func_73864_a(x, y, 0);
+        time[0] += SelectionView.DOUBLE_CLICK_NANOS;
+        screen.func_73876_c();
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(-1, -1, 0);
+        if (!screen.list.useSidePanel) {
+            check(screen.list.fullDetail && screen.reviewConsents.isEmpty()
+                && screen.field_146292_n.stream().noneMatch(b -> b.field_146127_k == 3),
+                "Full-page reading hides actual permission controls and confirm button");
+            check(!drawnStatus(screen, "closeSource") && !drawnStatus(screen, "modRisk"),
+                "Reading must never point to hidden permission controls");
+            @SuppressWarnings("unchecked") List<String> totals = (List<String>) field("countFooterLines").get(screen);
+            check(!totals.isEmpty() && screen.field_146289_q.drawn.contains(totals.get(0)),
+                "Reading draws the ordinary frozen totals instead");
+            screen.clickCenter(screen.field_146292_n.stream().filter(b -> b.field_146127_k == 0).findFirst().get());
+            screen.field_146289_q.lines.clear();
+            screen.func_73863_a(-1, -1, 0);
+            check(!screen.list.fullDetail && screen.reviewConsents.size() == consentCount && drawnStatus(screen, pendingKey),
+                "Returning restores actual consent controls and pending status");
+        } else {
+            check(!screen.list.fullDetail && screen.reviewConsents.size() == consentCount && drawnStatus(screen, pendingKey),
+                "Wide review keeps the real controls and pending status visible while inspecting");
+        }
+        check(plan(screen) == frozen && !confirm(screen).field_146124_l,
+            "Reading, returning or waiting cannot change the required frozen permissions");
+        screen.clickCenter(confirm(screen));
+        check(plan(screen) == frozen && field("page").get(screen) == MigrationScreen.Page.REVIEW && !screen.activity.busy(),
+            "Clicking the unpermitted import action cannot begin any write");
+    }
+
     private static void disclosure(MigrationScreen screen, long[] time) throws Exception {
         MigrationPlan frozen = plan(screen);
         ItemList.Row group = screen.list.rows.stream().filter(r -> r.inspectKey.equals("review:group:singleplayer"))
@@ -313,8 +362,10 @@ public final class VerifyImportReviewLayout {
                     geometry(zip, true, 1);
                     check(!consent(zip, false).source && !confirm(zip).field_146124_l,
                         "Archive has no open-client gate, but its mod risk remains explicit");
+                    permissionReading(zip, time, "modRisk");
                     MigrationScreen both = fixture(width, false, true, true, time);
                     geometry(both, false, 2);
+                    permissionReading(both, time, "closeSource");
                     disclosure(both, time);
                     permissions(both);
                 }

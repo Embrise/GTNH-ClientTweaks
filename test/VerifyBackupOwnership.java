@@ -61,6 +61,7 @@ public final class VerifyBackupOwnership {
             if (!BackupTransaction.inspect(malformed).invalid) throw new AssertionError("Absent-to-absent record accepted");
             try { BackupTransaction.restore(game, malformed); throw new AssertionError("Invalid record restored"); }
             catch (IOException expected) { }
+            nativeNames(game.resolve("native"));
             publication(game.resolve("pre-move"), false);
             publication(game.resolve("uncertain"), true);
         } finally {
@@ -68,6 +69,58 @@ public final class VerifyBackupOwnership {
                 for (Path path : (Iterable<Path>) paths.sorted(Comparator.reverseOrder())::iterator) Files.deleteIfExists(path);
             }
         }
+    }
+
+    private static void nativeNames(Path game) throws Exception {
+        Method valid = method("validNativeName", String.class, boolean.class);
+        for (String name : Arrays.asList("screenshots/a?.png", "screenshots/CON.png", "screenshots/trailing.")) {
+            if (!(Boolean) valid.invoke(null, name, false) || (Boolean) valid.invoke(null, name, true))
+                throw new AssertionError("Portable and native backup name policies were conflated");
+            try {
+                gtnhclienttweaks.migration.source.DataSource.validateZipPath(name);
+                throw new AssertionError("Nonportable ZIP name accepted");
+            } catch (IOException expected) { }
+        }
+        for (String name : Arrays.asList("/screenshots/a.png", "screenshots/../a.png", "screenshots//a.png",
+                "screenshots/a" + (char) 92 + "b.png", "screenshots/a:b.png", "mods/a.jar")) {
+            if ((Boolean) valid.invoke(null, name, false) || (Boolean) valid.invoke(null, name, true))
+                throw new AssertionError("Unsafe local manifest name accepted");
+        }
+
+        Files.createDirectories(game);
+        boolean windows = java.io.File.separatorChar == (char) 92;
+        List<String> names = windows ? Collections.singletonList("screenshots/plain.png")
+            : Arrays.asList("screenshots/a?.png", "screenshots/CON.png", "screenshots/trailing.");
+        Constructor<BackupTransaction> ctor = BackupTransaction.class.getDeclaredConstructor(Path.class, String.class);
+        ctor.setAccessible(true);
+        Method write = method("write", Path.class, byte[].class),
+            commit = method("commit", MigrationItem.ProgressListener.class);
+        try (BackupTransaction tx = ctor.newInstance(game, "native-names")) {
+            for (String name : names) {
+                Path file = game.resolve(name);
+                put(file, "original");
+                write.invoke(tx, file, "changed".getBytes(StandardCharsets.UTF_8));
+            }
+            commit.invoke(tx, (Object) null);
+        }
+        List<Path> backups = BackupTransaction.list(game);
+        if (backups.size() != 1 || !BackupTransaction.inspect(backups.get(0)).readable)
+            throw new AssertionError("Native writer created an unreadable backup");
+        BackupTransaction.restore(game, backups.get(0));
+        for (String name : names) if (!read(game.resolve(name)).equals("original"))
+            throw new AssertionError("Native backup round trip failed");
+
+        // Historical added.tsv used either slash direction as a separator.
+        Path legacy = Files.createDirectories(game.resolve("clienttweaks/backups/20250101-000006"));
+        put(game.resolve("screenshots/old-one.png"), "added");
+        put(game.resolve("screenshots/old-two.png"), "added");
+        String hash = digest("added");
+        put(legacy.resolve("added.tsv"), hash + "\tscreenshots/old-one.png\n"
+            + hash + "\tscreenshots" + (char) 92 + "old-two.png\n");
+        BackupTransaction.restore(game, legacy);
+        if (Files.exists(game.resolve("screenshots/old-one.png")) || Files.exists(game.resolve("screenshots/old-two.png")))
+            throw new AssertionError("Historical journal separators no longer accepted");
+        if (windows) System.out.println("Native POSIX names verified by policy only; Windows round trip used an ordinary path.");
     }
 
     private static void publication(Path game, boolean uncertain) throws Exception {

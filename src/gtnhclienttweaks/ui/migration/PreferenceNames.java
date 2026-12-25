@@ -19,7 +19,7 @@ final class PreferenceNames {
             case "fractionalGuiScale": return L10n.tr("gtnhclienttweaks.settings.scalePatch");
             case "storageLayoutEnabled": return L10n.tr("gtnhclienttweaks.settings.stationPatch");
             case "checkUpdates": return L10n.tr("gtnhclienttweaks.settings.autoCheck");
-            case "storageLayout": return L10n.tr("gtnhclienttweaks.settings.section.layout");
+            case "storageLayout": return L10n.tr("gtnhclienttweaks.migration.pref.storageLayout");
         }
         String id = key.substring(key.indexOf(':') + 1);
         String lookup = "gtnhclienttweaks.migration.pref." + id;

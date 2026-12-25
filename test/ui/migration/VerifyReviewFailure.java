@@ -66,7 +66,8 @@ public final class VerifyReviewFailure {
         File oldGame = mc.field_71412_D;
         try {
             mc.field_71412_D = game.toFile();
-            MigrationScreen screen = new MigrationScreen(null);
+            long[] now = {1_000_000_000L};
+            MigrationScreen screen = new MigrationScreen(null, () -> now[0]);
             screen.field_146294_l = 320;
             screen.field_146295_m = 240;
             field("task").set(screen, HomePage.Task.EXPORT);
@@ -106,6 +107,12 @@ public final class VerifyReviewFailure {
             check(destination >= 0 && screen.list.capacity > 0, "Destination row is present at 320x240");
             screen.list.scroll(destination);
             screen.func_73864_a(screen.list.left + 12, screen.list.rowY(destination) + 5, 0);
+            check(!screen.list.fullDetail, "Narrow review defers single-click detail for double-click detection");
+            now[0] += SelectionView.DOUBLE_CLICK_NANOS - 1;
+            screen.func_73876_c();
+            check(!screen.list.fullDetail, "Detail remains closed until double-click interval expires");
+            now[0]++;
+            screen.func_73876_c();
             check(screen.list.fullDetail && screen.list.inspectedRow.detailCard.entries.stream()
                 .anyMatch(entry -> entry.isPath && failing.toString().equals(entry.value)), "Narrow explicit reading opens full destination");
             press(screen, 0);
