@@ -53,7 +53,7 @@ public final class UpdateApplier {
 
     // Bounded identity record, independent of the client and untouched JAR/rollback bytes.
     static Path failurePath(Path sidecar) {
-        return sidecar.resolveSibling(sidecar.getFileName() + ".attempt");
+        return sidecar.toAbsolutePath().normalize().resolveSibling(sidecar.getFileName() + ".attempt");
     }
 
     private static String attemptIdentity(Path active, String runningSha, Path pending, String sha) {
@@ -90,24 +90,40 @@ public final class UpdateApplier {
             if (Files.notExists(record, LinkOption.NOFOLLOW_LINKS)) return false;
             if (identity == null || !Files.isRegularFile(record, LinkOption.NOFOLLOW_LINKS)
                 || Files.size(record) > 4096) return true;
-            String saved;
-            try (InputStream in = Files.newInputStream(record)) {
-                byte[] bytes = new byte[4097];
-                int count = 0, n;
-                while (count < bytes.length && (n = in.read(bytes, count, bytes.length - count)) > 0) count += n;
-                if (count > 4096) return true;
-                saved = new String(bytes, 0, count, java.nio.charset.StandardCharsets.UTF_8);
-            }
-            // Recognize the earlier four-line record without depending on its obsolete active filename.
-            String[] lines = saved.split("\n", -1);
-            if (lines.length == 4) saved = lines[1] + "\n" + lines[2] + "\n" + lines[3];
-            if (!saved.matches("[0-9a-f]{64}\nGTNH-ClientTweaks-[A-Za-z0-9._-]+[.]jar[.]pending\n[0-9a-f]{64}")
-                    || saved.contains("..")) return true;
+            String saved = readAttempt(record);
+            if (saved == null) return true;
             return identity.equals(saved);
         } catch (IOException | SecurityException ignored) {
             // An unreadable existing attempt cannot authorize another automatic install.
             return true;
         }
+    }
+
+    static void clearMatchingAttempt(Path sidecar, Path pending, String sha) {
+        Path record = failurePath(sidecar);
+        try {
+            String saved = readAttempt(record);
+            if (saved != null && saved.endsWith("\n" + pending.getFileName() + "\n" + sha.toLowerCase(Locale.ROOT)))
+                Files.deleteIfExists(record);
+        } catch (IOException | RuntimeException ignored) {}
+    }
+
+    private static String readAttempt(Path record) throws IOException {
+        if (!Files.isRegularFile(record, LinkOption.NOFOLLOW_LINKS) || Files.size(record) > 4096) return null;
+        String saved;
+        try (InputStream in = Files.newInputStream(record)) {
+            byte[] bytes = new byte[4097];
+            int count = 0, n;
+            while (count < bytes.length && (n = in.read(bytes, count, bytes.length - count)) > 0) count += n;
+            if (count > 4096) return null;
+            saved = new String(bytes, 0, count, java.nio.charset.StandardCharsets.UTF_8);
+        }
+        // Recognize the earlier four-line record without depending on its obsolete active filename.
+        String[] lines = saved.split("\n", -1);
+        if (lines.length == 4) saved = lines[1] + "\n" + lines[2] + "\n" + lines[3];
+        if (!saved.matches("[0-9a-f]{64}\nGTNH-ClientTweaks-[A-Za-z0-9._-]+[.]jar[.]pending\n[0-9a-f]{64}")
+                || saved.contains("..")) return null;
+        return saved;
     }
 
     private static ProcessBuilder applyAndPlanRestart(String[] args) {

@@ -23,7 +23,7 @@ final class WorldSave {
         if (part == Companion.NODES) files.removeIf(file -> !file.equals(dir + "/nodes.json"));
         if (files.isEmpty()) return;
         parts.put(dir, part);
-        for (String file : files) stamps.put(file, Arrays.asList(src.size(file), src.lastModified(file)));
+        for (String file : files) stamps.put(file, src.fileStamp(file));
     }
 
     private static boolean exists(DataSource src, String path) throws IOException {
@@ -35,9 +35,7 @@ final class WorldSave {
 
     static NbtIo.Compound metadata(DataSource src, String path) throws IOException {
         if (src.size(path) > 16777216) throw DataSource.ZipDataSource.invalid();
-        ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-        src.transfer(path, bytes, new byte[8192]);
-        return NbtIo.readAuto(bytes.toByteArray());
+        return NbtIo.readAuto(src.readFile(path));
     }
 
     private static WorldSnapshot read(DataSource src, String folder) throws IOException {
@@ -45,7 +43,7 @@ final class WorldSave {
         String root = "saves/" + folder;
         if (!DataSource.validateZipPath(root).equals(root)) throw DataSource.ZipDataSource.invalid();
         for (String path : src.completeTree(root)) {
-            stamps.put(path, Arrays.asList(src.size(path), src.lastModified(path)));
+            stamps.put(path, src.fileStamp(path));
         }
         byte[] session = readSession(src, root, folder);
         String level = root + "/level.dat";
@@ -68,7 +66,7 @@ final class WorldSave {
             String server = "visualprospecting/server/" + id;
             link(src, stamps, parts, server, Companion.PROSPECTING);
             List<String> errors = new ArrayList<>();
-            List<String> players = src.listChildren("visualprospecting/client", errors::add);
+            List<String> players = src.listDirectories("visualprospecting/client", errors::add);
             if (!errors.isEmpty()) throw DataSource.ZipDataSource.invalid();
             for (String player : players) {
                 String client = "visualprospecting/client/" + player + "/" + id;
@@ -105,6 +103,8 @@ final class WorldSave {
             if (!save.id.isEmpty()) vpIds.add(save.id);
             items.add(MigrationItem.world(save));
         } catch (IOException | IllegalArgumentException invalid) {
+            if (invalid instanceof InterruptedIOException) Thread.currentThread().interrupt();
+            gtnhclienttweaks.migration.MigrationProgress.checkCancelled();
             coverage.fileError(MigrationItem.Category.WORLD, "saves/" + folder, ScanCoverage.Status.WORLD_READ);
         }
     }

@@ -150,7 +150,7 @@ final class SourceScanner {
     }
 
     private static List<String> children(DataSource src, String dir, Category cat, ScanCoverage coverage) {
-        return src.listChildren(dir, path -> coverage.fileError(cat, path, Status.READ));
+        return src.listDirectories(dir, path -> coverage.fileError(cat, path, Status.READ));
     }
 
     private static byte[] read(DataSource src, String path, Category cat, ScanCoverage coverage) {
@@ -183,7 +183,7 @@ final class SourceScanner {
     ) {
         int dimCount = 0, veins = 0, fluids = 0;
         List<String> files = new ArrayList<>();
-        for (String fn : children(src, relDir, cat, coverage)) {
+        for (String fn : src.listChildren(relDir, path -> coverage.fileError(cat, path, Status.READ))) {
             if (fn.matches("DIM-?[0-9]+[.]dat")) {
                 String path = relDir + "/" + fn;
                 byte[] bytes = read(src, path, cat, coverage);

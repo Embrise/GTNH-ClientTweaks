@@ -44,6 +44,10 @@ public interface DataSource extends Closeable {
     default List<String> listFilesRecursive(String dir, Consumer<String> unreadable) {
         return listFilesRecursive(dir);
     }
+    /** Enumerate directory children only; regular files are not malformed directories. */
+    default List<String> listDirectories(String dir, Consumer<String> unreadable) {
+        return listChildren(dir, unreadable);
+    }
     // Whole-world copies must fail on unreadable subtrees instead of silently losing chunks.
     default List<String> completeTree(String dir) throws IOException {
         return listFilesRecursive(dir);
@@ -75,8 +79,13 @@ public interface DataSource extends Closeable {
         if (count != expected) throw ZipDataSource.invalid();
     }
 
+    /** Stamp the observed file; archive entries additionally carry their CRC. */
+    default List<Long> fileStamp(String path) throws IOException {
+        return java.util.Arrays.asList(size(path), lastModified(path));
+    }
+
     default String currentStamp(String path) throws IOException {
-        return exists(path) + ":" + size(path) + ":" + lastModified(path);
+        return exists(path) + ":" + fileStamp(path);
     }
 
     /** Follow the explicitly selected root itself, never an internal link or junction. */
@@ -92,6 +101,7 @@ public interface DataSource extends Closeable {
             if (ancestor == null) throw ZipDataSource.invalid();
         }
         Path base = ancestor.toRealPath().resolve(ancestor.relativize(root)), current = root;
+        if (path.equals(root)) return path;
         for (Path part : root.relativize(path)) {
             current = current.resolve(part);
             if (Files.notExists(current, java.nio.file.LinkOption.NOFOLLOW_LINKS)) continue;
@@ -166,11 +176,11 @@ public interface DataSource extends Closeable {
             return resolved;
         }
 
-        @Override public String currentStamp(String path) throws IOException {
+        @Override public List<Long> fileStamp(String path) throws IOException {
             Path file = checkedPath(root, resolveSafe(path));
             java.nio.file.attribute.BasicFileAttributes attrs = Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes.class);
             if (!attrs.isRegularFile()) throw ZipDataSource.invalid();
-            return "true:" + attrs.size() + ":" + attrs.lastModifiedTime().toMillis();
+            return java.util.Arrays.asList(attrs.size(), attrs.lastModifiedTime().toMillis());
         }
 
         public boolean exists(String relPath) { return exists(relPath, path -> {}); }
@@ -193,6 +203,14 @@ public interface DataSource extends Closeable {
         }
 
         @Override public List<String> listChildren(String relDir, Consumer<String> unreadable) {
+            return listChildren(relDir, unreadable, false);
+        }
+
+        @Override public List<String> listDirectories(String relDir, Consumer<String> unreadable) {
+            return listChildren(relDir, unreadable, true);
+        }
+
+        private List<String> listChildren(String relDir, Consumer<String> unreadable, boolean directoriesOnly) {
             Path dir = resolveSafe(relDir);
             try { checkedPath(root, dir); } catch (IOException e) { unreadable.accept(relDir); return Collections.emptyList(); }
             if (Files.notExists(dir) || Files.isRegularFile(dir)) return Collections.emptyList();
@@ -200,11 +218,18 @@ public interface DataSource extends Closeable {
             try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir)) {
                 for (Path p : ds) {
                     MigrationProgress.checkCancelled();
-                    try { checkedPath(root, p); }
-                    catch (IOException e) { unreadable.accept(root.relativize(p).toString().replace('\\', '/')); continue; }
+                    try {
+                        checkedPath(root, p);
+                        if (directoriesOnly) {
+                            java.nio.file.attribute.BasicFileAttributes attrs = Files.readAttributes(p,
+                                java.nio.file.attribute.BasicFileAttributes.class, java.nio.file.LinkOption.NOFOLLOW_LINKS);
+                            if (attrs.isRegularFile()) continue;
+                            if (!attrs.isDirectory()) throw ZipDataSource.invalid();
+                        }
+                    } catch (IOException | SecurityException e) { unreadable.accept(root.relativize(p).toString().replace('\\', '/')); continue; }
                     out.add(p.getFileName().toString());
                 }
-            } catch (IOException | java.nio.file.DirectoryIteratorException failure) {
+            } catch (IOException | java.nio.file.DirectoryIteratorException | SecurityException failure) {
                 unreadable.accept(relDir);
             }
             Collections.sort(out);
@@ -383,9 +408,6 @@ public interface DataSource extends Closeable {
             ZipEntry manifest = entries.get(SourceInfo.MANIFEST_ENTRY);
             if (manifest == null || manifest.getSize() > MAX_MANIFEST) throw invalid();
             byte[] raw = readEntry(manifest);
-            CRC32 crc = new CRC32();
-            crc.update(raw);
-            if (crc.getValue() != manifest.getCrc()) throw invalid();
             try {
                 String text = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(raw)).toString();
                 Map<String, Object> obj = MiniJson.asObject(MiniJson.parseMetadata(text));
@@ -495,6 +517,23 @@ public interface DataSource extends Closeable {
             return out;
         }
 
+        @Override public List<String> listDirectories(String relDir, Consumer<String> unreadable) {
+            String prefix = normalizeRel(relDir);
+            if (!prefix.isEmpty()) prefix += "/";
+            Set<String> children = new LinkedHashSet<>();
+            for (String k : entries.keySet()) {
+                MigrationProgress.checkCancelled();
+                if (k.startsWith(prefix)) {
+                    String rest = k.substring(prefix.length());
+                    int slash = rest.indexOf('/');
+                    if (slash >= 0) children.add(rest.substring(0, slash));
+                }
+            }
+            List<String> out = new ArrayList<>(children);
+            Collections.sort(out);
+            return out;
+        }
+
         public List<String> listFilesRecursive(String relDir) {
             String prefix = normalizeRel(relDir);
             if (!prefix.isEmpty()) prefix += "/";
@@ -527,19 +566,42 @@ public interface DataSource extends Closeable {
             return entry == null ? 0L : Math.max(0L, entry.getTime());
         }
 
+        @Override public List<Long> fileStamp(String path) throws IOException {
+            ZipEntry entry = entries.get(normalizeRel(path));
+            if (entry == null || entry.getCrc() < 0) throw invalid();
+            return java.util.Arrays.asList(size(path), lastModified(path), entry.getCrc());
+        }
+
         private byte[] readEntry(ZipEntry e) throws IOException {
             return readEntry(zip, e);
         }
 
         static byte[] readEntry(ZipFile zipFile, ZipEntry e) throws IOException {
             try (InputStream in = zipFile.getInputStream(e)) {
-                return gtnhclienttweaks.codec.BoundedInput.read(in, e.getSize());
+                byte[] bytes = gtnhclienttweaks.codec.BoundedInput.read(in, e.getSize());
+                CRC32 crc = new CRC32();
+                crc.update(bytes);
+                if (crc.getValue() != e.getCrc()) throw invalid();
+                return bytes;
             }
         }
 
         public void close() throws IOException {
             zip.close();
         }
+    }
+
+    /** Portable native path names, shared with export naming. */
+    static boolean portablePathSegment(String part) {
+        if (part == null || part.isEmpty() || ".".equals(part) || "..".equals(part)
+                || part.endsWith(" ") || part.endsWith(".")) return false;
+        for (int i = 0; i < part.length(); i++) {
+            char c = part.charAt(i);
+            if (c < 32 || "\\/:*?\"<>|".indexOf(c) >= 0) return false;
+        }
+        int dot = part.indexOf('.');
+        String device = (dot < 0 ? part : part.substring(0, dot)).trim();
+        return !device.matches("(?i)CON|PRN|AUX|NUL|CONIN\\$|CONOUT\\$|COM[1-9¹²³]|LPT[1-9¹²³]");
     }
 
     static String validateZipPath(String rawName) throws IOException {
@@ -552,9 +614,7 @@ public interface DataSource extends Closeable {
         List<String> clean = new ArrayList<>();
         for (String part : parts) {
             if (part.isEmpty() || ".".equals(part)) continue;
-            if (part.indexOf(':') >= 0 || part.endsWith(" ") || part.endsWith(".")
-                    || part.chars().anyMatch(c -> c < 32)) throw ZipDataSource.invalid();
-            if ("..".equals(part)) throw new IOException("Unsafe zip path traversal: " + rawName);
+            if (!portablePathSegment(part)) throw ZipDataSource.invalid();
             clean.add(part);
         }
         return String.join("/", clean);

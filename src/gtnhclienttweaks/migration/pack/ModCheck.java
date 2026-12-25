@@ -133,35 +133,50 @@ public final class ModCheck {
     private void compareTargetOnly(Inventory source, Inventory target) {
         for (Entry e : target.entries) {
             MigrationProgress.checkCancelled();
-            if (e.bundled) continue;
+            boolean singleTarget = unique(target, e);
+            // Normal official upgrades remain hidden, but duplicate official IDs aren't normal.
+            if (e.bundled && singleTarget) continue;
             List<Entry> from = matching(source, e);
             if (!from.isEmpty()) {
-                // A target-side override must remain visible even if the source was pristine.
-                if (from.size() == 1 && from.get(0).bundled) {
-                    Entry bundled = from.get(0);
-                    State state;
-                    if (bundled.enabled && !e.enabled) state = State.DISABLED;
-                    else if (e.enabled && e.replacement) state = State.DIFFERENT;
-                    else if (!bundled.enabled && e.enabled) state = State.TARGET_ONLY;
-                    else state = State.UNKNOWN;
-                    if (state == State.DISABLED) missing++;
-                    differences.add(new Difference(state, bundled, e));
+                // The source loop already handled non-original or ambiguous source entries.
+                // It skipped only unique bundled entries, so check their target overrides here.
+                List<Entry> untouched = new ArrayList<>();
+                for (Entry candidate : from)
+                    if (candidate.bundled && unique(source, candidate)) untouched.add(candidate);
+                if (!untouched.isEmpty()) {
+                    boolean sourceEnabled = untouched.stream().anyMatch(candidate -> candidate.enabled);
+                    Entry bundled = from.size() == 1 ? from.get(0) : null;
+                    boolean oneIdentity = singleTarget && bundled != null;
+                    boolean exact = oneIdentity && bundled.ids.keySet().equals(e.ids.keySet());
+                    recordOfficialOverride(e, bundled, sourceEnabled, oneIdentity, exact);
                 }
                 continue;
             }
-            // ZIPs deliberately omit unmodified official entries.
+            // ZIPs deliberately omit unmodified official entries. The catalog supplies
+            // enabled identity sets, not proof that a target replacement is compatible.
             if (!Collections.disjoint(source.officialIds, e.ids.keySet())) {
-                State state;
-                if (!e.enabled) state = State.DISABLED;
-                else if (e.replacement) state = State.DIFFERENT;
-                else state = State.UNKNOWN;
-                if (state == State.DISABLED) missing++;
-                differences.add(new Difference(state, null, e));
+                boolean sourceEnabled = !Collections.disjoint(source.enabledOfficialIds, e.ids.keySet());
+                boolean exact = source.enabledOfficialIdentities.contains(e.ids.keySet());
+                recordOfficialOverride(e, null, sourceEnabled, singleTarget, exact);
                 continue;
             }
-            boolean certain = source.complete && unique(target, e) && !e.ids.isEmpty() && e.enabled;
+            // A genuinely unrelated target-only file remains informational.
+            boolean certain = source.complete && singleTarget && !e.ids.isEmpty() && e.enabled;
             differences.add(new Difference(certain ? State.TARGET_ONLY : State.UNKNOWN, null, e));
         }
+    }
+
+    private void recordOfficialOverride(Entry target, Entry source, boolean sourceEnabled,
+                                        boolean singleIdentity, boolean exactIdentity) {
+        State state;
+        if (!sourceEnabled) state = target.enabled ? State.TARGET_ONLY : State.SOURCE_DISABLED;
+        else if (!singleIdentity) state = State.UNKNOWN;
+        else if (!target.enabled) state = State.DISABLED;
+        else if (target.replacement && exactIdentity) state = State.DIFFERENT;
+        else state = State.UNKNOWN;
+        if (state == State.DISABLED) missing++;
+        else if (state == State.UNKNOWN) unconfirmed++;
+        differences.add(new Difference(state, source, target));
     }
 
     private static boolean unique(Inventory inventory, Entry e) {

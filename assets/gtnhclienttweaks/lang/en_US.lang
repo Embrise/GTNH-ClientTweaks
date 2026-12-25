@@ -975,3 +975,5 @@ gtnhclienttweaks.migration.plan.skippedUnwritten=%d of these belong to files whi
 gtnhclienttweaks.update.mgr.pendingUnverified=Pending update compatibility is unverified; check for updates again.
 gtnhclienttweaks.update.mgr.applyFailed=The previous installation did not complete; check for updates again.
 gtnhclienttweaks.update.state.recoveryError=Pending update blocked
+gtnhclienttweaks.migration.warn.vpInvalid=Invalid VisualProspecting dimension data; skipped
+gtnhclienttweaks.update.mgr.stageUnavailable=Cannot stage the update safely (file conflict or filesystem lacks hard-link support). Please open the release page to install manually.

@@ -72,40 +72,63 @@ public final class Prospecting {
         }
     }
 
+    private static boolean supported(int version) {
+        return version == 2 || version == 3;
+    }
+
+    private static IOException invalid() {
+        return new IOException(L10n.tr("gtnhclienttweaks.migration.warn.vpInvalid"));
+    }
+
+    private static int intField(NbtIo.Compound tag, String key, int fallback) throws IOException {
+        NbtIo.Tag value = tag.get(key);
+        if (value == null) return fallback;
+        if (value instanceof NbtIo.IntTag || value instanceof NbtIo.ShortTag || value instanceof NbtIo.ByteTag)
+            return tag.getInt(key, fallback);
+        if (value instanceof NbtIo.LongTag) {
+            long number = ((NbtIo.LongTag) value).value;
+            if (number >= Integer.MIN_VALUE && number <= Integer.MAX_VALUE) return (int) number;
+        }
+        throw invalid();
+    }
+
     public static VpDimStats inspectVpDim(byte[] raw) throws IOException {
         NbtIo.Compound root = NbtIo.readAuto(raw);
-        int version = root.getInt("version", 2);
-        int dimId = root.getInt("dim", 0);
-        int ores = 0;
-        if (root.hasKey("ores")) {
-            NbtIo.Compound oresTag = root.getCompound("ores");
-            int[] cx = oresTag.getIntArray("chunkX");
-            ores = cx.length;
-        }
-        int fluids = 0;
-        if (root.hasKey("fluids")) {
-            NbtIo.Compound fluidsTag = root.getCompound("fluids");
-            int[] cx = fluidsTag.getIntArray("chunkX");
-            fluids = cx.length;
-        }
-        return new VpDimStats(version, dimId, ores, fluids);
+        int version = intField(root, "version", 2);
+        int dimId = intField(root, "dim", 0);
+        // Unsupported versions are identified without interpreting their potentially new shape.
+        if (!supported(version)) return new VpDimStats(version, dimId, 0, 0);
+        return new VpDimStats(version, dimId, parseVpOres(root, version, null), parseVpFluids(root, null));
     }
 
     public static MergeResult mergeVpDim(byte[] srcRaw, byte[] dstRaw) throws IOException {
-        if (dstRaw == null) {
-            VpDimStats stats = inspectVpDim(srcRaw);
-            return new MergeResult(srcRaw, true, stats.oreVeins, stats.undergroundFluids, null);
+        try {
+            return mergeValidated(srcRaw, dstRaw);
+        } catch (java.io.InterruptedIOException interrupted) {
+            throw interrupted;
+        } catch (IOException malformed) {
+            // Never rebuild a partially parsed dimension, including a corrupt destination.
+            // A skipped DIM is reported by the caller; healthy sibling dimensions may still merge.
+            return new MergeResult(dstRaw, false, 0, 0, L10n.tr("gtnhclienttweaks.migration.warn.vpInvalid"));
         }
-        NbtIo.Compound srcRoot = NbtIo.readAuto(srcRaw);
-        NbtIo.Compound dstRoot = NbtIo.readAuto(dstRaw);
-        int srcVer = srcRoot.getInt("version", 2);
-        int dstVer = dstRoot.getInt("version", 2);
-        if (srcVer > 3 || dstVer > 3) {
-            return new MergeResult(dstRaw, false, 0, 0,
-                L10n.tr("gtnhclienttweaks.migration.warn.vpVersion", Math.max(srcVer, dstVer)));
-        }
+    }
 
-        int dimId = dstRoot.hasKey("dim") ? dstRoot.getInt("dim", 0) : srcRoot.getInt("dim", 0);
+    private static MergeResult mergeValidated(byte[] srcRaw, byte[] dstRaw) throws IOException {
+        NbtIo.Compound srcRoot = NbtIo.readAuto(srcRaw);
+        int srcVer = intField(srcRoot, "version", 2);
+        if (!supported(srcVer)) return unsupportedVersion(dstRaw, srcVer);
+        if (dstRaw == null) {
+            int ores = parseVpOres(srcRoot, srcVer, null), fluids = parseVpFluids(srcRoot, null);
+            intField(srcRoot, "dim", 0);
+            return new MergeResult(srcRaw, true, ores, fluids, null);
+        }
+        NbtIo.Compound dstRoot = NbtIo.readAuto(dstRaw);
+        int dstVer = intField(dstRoot, "version", 2);
+        if (!supported(dstVer)) return unsupportedVersion(dstRaw, dstVer);
+        int srcDim = intField(srcRoot, "dim", 0), dstDim = intField(dstRoot, "dim", srcDim);
+        if (srcRoot.hasKey("dim") && dstRoot.hasKey("dim") && srcDim != dstDim) throw invalid();
+
+        int dimId = dstDim;
         Map<Long, OreRecord> ores = new HashMap<>();
         parseVpOres(dstRoot, dstVer, ores);
         Map<Long, OreRecord> srcOres = new HashMap<>();
@@ -154,6 +177,7 @@ public final class Prospecting {
             return new MergeResult(dstRaw, false, 0, 0, null);
         }
 
+        if ((long) fluids.size() * 64 * Integer.BYTES > gtnhclienttweaks.codec.BoundedInput.MAX_BYTES) throw invalid();
         NbtIo.Compound out = new NbtIo.Compound();
         out.putInt("version", 3);
         out.putInt("dim", dimId);
@@ -162,41 +186,60 @@ public final class Prospecting {
         return new MergeResult(NbtIo.writeCompressed(out), true, addedOres, addedFluids, null);
     }
 
-    private static void parseVpOres(NbtIo.Compound root, int version, Map<Long, OreRecord> out) {
-        if (!root.hasKey("ores")) return;
-        NbtIo.Compound oresTag = root.getCompound("ores");
-        if (oresTag.isEmpty()) return;
+    private static MergeResult unsupportedVersion(byte[] target, int version) {
+        return new MergeResult(target, false, 0, 0,
+            L10n.tr("gtnhclienttweaks.migration.warn.vpVersion", version));
+    }
 
-        int[] chunkX = oresTag.getIntArray("chunkX");
-        int[] chunkZ = oresTag.getIntArray("chunkZ");
-        byte[] depleted = oresTag.getByteArray("depleted");
-        int count = Math.min(chunkX.length, chunkZ.length);
-        if (count == 0) return;
+    private static NbtIo.Compound compound(NbtIo.Compound root, String key) throws IOException {
+        NbtIo.Tag tag = root.get(key);
+        if (tag == null) return new NbtIo.Compound();
+        if (!(tag instanceof NbtIo.Compound)) throw invalid();
+        return (NbtIo.Compound) tag;
+    }
 
-        if (version >= 3 && oresTag.hasKey("palette")) {
-            NbtIo.ListTag palette = oresTag.getList("palette");
-            int[] veinTypeIndex = oresTag.getIntArray("veinTypeIndex");
-            byte[] source = oresTag.getByteArray("source");
-            count = Math.min(count, veinTypeIndex.length);
-            for (int i = 0; i < count; i++) {
-                int idx = veinTypeIndex[i];
-                if (idx < 0 || idx >= palette.size()) continue;
-                String veinName = palette.getString(idx);
-                if (veinName.isEmpty()) continue;
-                boolean dep = i < depleted.length && depleted[i] == 1;
-                byte src = i < source.length ? source[i] : 0;
-                putOreMerged(out, new OreRecord(chunkX[i], chunkZ[i], veinName, dep, src));
-            }
-        } else if (oresTag.hasKey("veinTypeNames")) {
-            NbtIo.ListTag names = oresTag.getList("veinTypeNames");
-            count = Math.min(count, names.size());
-            for (int i = 0; i < count; i++) {
-                String veinName = names.getString(i);
-                if (veinName.isEmpty()) continue;
-                boolean dep = i < depleted.length && depleted[i] == 1;
-                putOreMerged(out, new OreRecord(chunkX[i], chunkZ[i], veinName, dep, (byte) 0));
-            }
+    private static int[] integers(NbtIo.Compound tag, String key) throws IOException {
+        if (tag.hasKey(key) && !(tag.get(key) instanceof NbtIo.IntArrayTag)) throw invalid();
+        return tag.getIntArray(key);
+    }
+
+    private static byte[] flags(NbtIo.Compound tag, String key, int count) throws IOException {
+        if (!tag.hasKey(key)) return new byte[0]; // Historical data may omit optional flags.
+        if (!(tag.get(key) instanceof NbtIo.ByteArrayTag)) throw invalid();
+        byte[] values = tag.getByteArray(key);
+        if (values.length != count) throw invalid();
+        return values;
+    }
+
+    private static NbtIo.ListTag strings(NbtIo.Compound tag, String key) throws IOException {
+        if (tag.hasKey(key) && !(tag.get(key) instanceof NbtIo.ListTag)) throw invalid();
+        NbtIo.ListTag values = tag.getList(key);
+        if (values.size() != 0 && values.elementType != NbtIo.TAG_STRING) throw invalid();
+        return values;
+    }
+
+    /** Validate the complete native record arrays even when only counting for preview. */
+    private static int parseVpOres(NbtIo.Compound root, int version, Map<Long, OreRecord> out) throws IOException {
+        NbtIo.Compound oresTag = compound(root, "ores");
+        if (oresTag.isEmpty()) return 0;
+        int[] chunkX = integers(oresTag, "chunkX"), chunkZ = integers(oresTag, "chunkZ");
+        int count = chunkX.length;
+        if (chunkZ.length != count) throw invalid();
+        byte[] depleted = flags(oresTag, "depleted", count);
+        boolean paletteFormat = version >= 3 && oresTag.hasKey("palette");
+        NbtIo.ListTag names = strings(oresTag, paletteFormat ? "palette" : "veinTypeNames");
+        int[] indexes = paletteFormat ? integers(oresTag, "veinTypeIndex") : null;
+        byte[] source = paletteFormat ? flags(oresTag, "source", count) : new byte[0];
+        if (paletteFormat ? indexes.length != count : names.size() != count) throw invalid();
+        for (int i = 0; i < count; i++) {
+            int index = paletteFormat ? indexes[i] : i;
+            if (index < 0 || index >= names.size()) throw invalid();
+            String veinName = names.getString(index);
+            if (veinName.isEmpty() || i < depleted.length && depleted[i] != 0 && depleted[i] != 1) throw invalid();
+            if (out != null) putOreMerged(out, new OreRecord(chunkX[i], chunkZ[i], veinName,
+                i < depleted.length && depleted[i] == 1, i < source.length ? source[i] : 0));
         }
+        return count;
     }
 
     private static void putOreMerged(Map<Long, OreRecord> map, OreRecord rec) {
@@ -213,32 +256,36 @@ public final class Prospecting {
         }
     }
 
-    private static void parseVpFluids(NbtIo.Compound root, Map<Long, FluidRecord> out) {
-        if (!root.hasKey("fluids")) return;
-        NbtIo.Compound fluidsTag = root.getCompound("fluids");
-        if (fluidsTag.isEmpty() || !fluidsTag.hasKey("palette")) return;
-
-        NbtIo.ListTag palette = fluidsTag.getList("palette");
-        int[] chunkX = fluidsTag.getIntArray("chunkX");
-        int[] chunkZ = fluidsTag.getIntArray("chunkZ");
-        int[] fluidTypeIndex = fluidsTag.getIntArray("fluidTypeIndex");
-        int[] chunkData = fluidsTag.getIntArray("chunkData");
-        int stride = fluidsTag.getInt("chunkDataSize", 64);
-        if (stride <= 0) stride = 64;
-
-        int count = Math.min(Math.min(chunkX.length, chunkZ.length), fluidTypeIndex.length);
+    private static int parseVpFluids(NbtIo.Compound root, Map<Long, FluidRecord> out) throws IOException {
+        NbtIo.Compound fluidsTag = compound(root, "fluids");
+        if (fluidsTag.isEmpty()) return 0;
+        NbtIo.ListTag palette = strings(fluidsTag, "palette");
+        int[] chunkX = integers(fluidsTag, "chunkX"), chunkZ = integers(fluidsTag, "chunkZ");
+        int[] fluidTypeIndex = integers(fluidsTag, "fluidTypeIndex");
+        int[] chunkData = integers(fluidsTag, "chunkData");
+        int stride = intField(fluidsTag, "chunkDataSize", 64);
+        int count = chunkX.length;
+        // Retain the historical shorter-record padding policy, but reject extra values
+        // that cannot be represented in the native 64-value output, truncated arrays
+        // and overflow before reading any records.
+        if (chunkZ.length != count || fluidTypeIndex.length != count || stride <= 0 || stride > 64
+                || (long) count * stride != chunkData.length
+                || (long) count * 64 * Integer.BYTES > gtnhclienttweaks.codec.BoundedInput.MAX_BYTES) throw invalid();
         for (int i = 0; i < count; i++) {
             int fIdx = fluidTypeIndex[i];
-            if (fIdx < 0 || fIdx >= palette.size()) continue;
+            if (fIdx < 0 || fIdx >= palette.size()) throw invalid();
             String fluidName = palette.getString(fIdx);
-            if (fluidName.isEmpty()) continue;
-            int offset = i * stride;
-            if (offset + Math.min(64, stride) > chunkData.length) continue;
-            int[] data64 = new int[64];
-            System.arraycopy(chunkData, offset, data64, 0, Math.min(64, stride));
-            long key = chunkKey(chunkX[i], chunkZ[i]);
-            out.put(key, new FluidRecord(chunkX[i], chunkZ[i], fluidName, data64));
+            if (fluidName.isEmpty()) throw invalid();
+            long offset = (long) i * stride;
+            if (offset < 0 || offset + stride > chunkData.length) throw invalid();
+            if (out != null) {
+                int[] data64 = new int[64];
+                System.arraycopy(chunkData, (int) offset, data64, 0, stride);
+                long key = chunkKey(chunkX[i], chunkZ[i]);
+                out.put(key, new FluidRecord(chunkX[i], chunkZ[i], fluidName, data64));
+            }
         }
+        return count;
     }
 
     private static NbtIo.Compound encodeVpOres(Map<Long, OreRecord> ores) {

@@ -2,6 +2,7 @@ package gtnhclienttweaks.migration.transfer;
 
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.codec.MiniJson;
+import gtnhclienttweaks.migration.source.DataSource;
 import gtnhclienttweaks.migration.settings.CustomConfigs;
 import gtnhclienttweaks.migration.settings.PersonalSettings;
 import gtnhclienttweaks.migration.transfer.BackupTransaction.BackupInfo;
@@ -12,7 +13,6 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.util.*;
-import java.util.stream.Stream;
 import static gtnhclienttweaks.migration.transfer.BackupTransaction.ABSENT;
 import static gtnhclienttweaks.migration.transfer.BackupTransaction.JOURNAL;
 import static gtnhclienttweaks.migration.transfer.BackupTransaction.MANIFEST;
@@ -44,18 +44,21 @@ final class BackupInspection {
     private long bytes;
 
     BackupInspection(Path backup) {
-        this.backup = backup;
+        this.backup = backup.toAbsolutePath().normalize();
     }
 
     BackupInfo inspect() {
         boolean legacy = BackupTransaction.isLegacy(backup);
-        if (legacy) {
-            if (Files.isDirectory(backup, LinkOption.NOFOLLOW_LINKS)) readLegacy();
-        } else {
-            readManifest();
-            Path files = backup.resolve("files");
-            if (Files.isDirectory(files, LinkOption.NOFOLLOW_LINKS)) bytes = directoryBytes(files);
-        }
+        try {
+            DataSource.checkedPath(backup.getParent(), backup);
+            if (legacy) {
+                if (Files.isDirectory(backup, LinkOption.NOFOLLOW_LINKS)) readLegacy();
+            } else {
+                readManifest();
+                Path files = DataSource.checkedPath(backup.getParent(), backup.resolve("files"));
+                if (Files.isDirectory(files, LinkOption.NOFOLLOW_LINKS)) bytes = directoryBytes(files);
+            }
+        } catch (IOException | SecurityException unavailable) { readable = false; }
         List<String> tags = new ArrayList<>();
         for (ScopeBucket bucket : buckets) tags.add(L10n.tr(bucket.key));
         return new BackupInfo(backup, legacy, BackupTransaction.interrupted(backup), readable, invalid, operation,
@@ -68,6 +71,8 @@ final class BackupInspection {
         Map<String, Object> meta;
         try {
             // Only classify facts the summary can prove; the original restore path still checks the payload.
+            DataSource.checkedPath(backup.getParent(), manifest);
+            DataSource.checkedPath(backup.getParent(), hash);
             BasicFileAttributes manifestAttrs = Files.readAttributes(manifest, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             BasicFileAttributes hashAttrs = Files.readAttributes(hash, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             if (!manifestAttrs.isRegularFile() || !hashAttrs.isRegularFile() || hashAttrs.size() != 44) {
@@ -124,19 +129,17 @@ final class BackupInspection {
     private void readLegacy() {
         readable = true;
         Path journal = backup.resolve(JOURNAL);
-        try (Stream<Path> files = Files.walk(backup, 16)) {
-            Iterator<Path> it = files.iterator();
-            while (it.hasNext()) {
-                Path p = it.next();
-                if (Files.isSymbolicLink(p) || !Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS) || p.equals(journal)) {
-                    continue;
-                }
+        try {
+            for (Path p : BackupTransaction.ownedFiles(backup.getParent(), backup, 16)) {
+                if (p.equals(journal)) continue;
                 overwritten++;
                 bytes += Files.size(p);
-                classifyScope(backup.relativize(p).toString().replace('\\', '/'), buckets);
+                classifyScope(backup.relativize(p).toString().replace((char) 92, '/'), buckets);
             }
+            DataSource.checkedPath(backup.getParent(), journal);
         } catch (IOException | UncheckedIOException incomplete) {
             readable = false;
+            return;
         }
         if (Files.isRegularFile(journal, LinkOption.NOFOLLOW_LINKS)) {
             try (BufferedReader reader = Files.newBufferedReader(journal, StandardCharsets.UTF_8)) {
@@ -155,14 +158,9 @@ final class BackupInspection {
 
     private static long directoryBytes(Path dir) {
         long total = 0L;
-        try (Stream<Path> files = Files.walk(dir, 16)) {
-            Iterator<Path> it = files.iterator();
-            while (it.hasNext()) {
-                Path p = it.next();
-                if (!Files.isSymbolicLink(p) && Files.isRegularFile(p, LinkOption.NOFOLLOW_LINKS)) {
-                    total += Files.size(p);
-                }
-            }
+        try {
+            for (Path p : BackupTransaction.ownedFiles(dir.getParent().getParent(), dir, 16))
+                total += Files.size(p);
         } catch (IOException | UncheckedIOException ignored) {
             // Partial directory totals must never be advertised as the complete backup size.
             return 0L;

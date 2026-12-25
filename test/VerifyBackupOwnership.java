@@ -1,0 +1,146 @@
+import gtnhclienttweaks.migration.transfer.BackupTransaction;
+import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.codec.MiniJson;
+import java.io.IOException;
+import java.nio.file.*;
+import java.nio.charset.StandardCharsets;
+import java.util.*;
+import java.lang.reflect.*;
+
+/** Synthetic backup ownership and publication-boundary regressions. */
+public final class VerifyBackupOwnership {
+    public static void run() throws Exception {
+        Path game = Files.createTempDirectory("backup-ownership");
+        try {
+            Path parent = Files.createDirectories(game.resolve("clienttweaks/backups"));
+            Path screenshots = Files.createDirectory(game.resolve("screenshots"));
+            Path foreign = screenshots.resolve("foreign.png"), owned = game.resolve("blueprints/owned.dat");
+            put(foreign, "same");
+            put(owned, "ours");
+            Path backup = Files.createDirectory(parent.resolve("20250101-000001-v1"));
+            Path anchor = Files.createDirectories(backup.resolve("added/blueprints")).resolve("owned.dat");
+            Files.createLink(anchor, owned);
+            manifest(backup, 2, Arrays.asList(row("screenshots/foreign.png", "-", digest("same")),
+                row("blueprints/owned.dat", "-", digest("ours"))),
+                Arrays.asList("screenshots/foreign.png", "blueprints/owned.dat"));
+            Path alias = backup.resolve("added/screenshots");
+            if (linkDirectory(alias, screenshots)) try {
+                BackupTransaction.restore(game, backup);
+                if (!Files.exists(foreign) || Files.exists(owned))
+                    throw new AssertionError("Foreign anchor accepted or healthy owned sibling retained");
+            } finally { Files.delete(alias); }
+
+            Path other = Files.createDirectory(game.resolve("outside-backup"));
+            Path dateAlias = parent.resolve("20250101-000002-v1");
+            if (linkDirectory(dateAlias, other)) try {
+                if (BackupTransaction.list(game).contains(dateAlias))
+                    throw new AssertionError("Linked date directory listed");
+                try { BackupTransaction.restore(game, dateAlias); throw new AssertionError("Linked backup restored"); }
+                catch (IOException expected) { }
+            } finally { Files.delete(dateAlias); }
+
+            Path normal = Files.createDirectory(parent.resolve("20250101-000003-v1"));
+            put(game.resolve("options.txt"), "gamma:0.1");
+            put(normal.resolve("files/options.txt"), "gamma:0.2");
+            manifest(normal, 1, Collections.singletonList(row("options.txt", digest("gamma:0.2"), digest("gamma:0.1"))),
+                Collections.emptyList());
+            BackupTransaction.restore(game, normal);
+            if (!read(game.resolve("options.txt")).equals("gamma:0.2")) throw new AssertionError("Format 1 restore broken");
+
+            Path legacy = Files.createDirectory(parent.resolve("20250101-000004"));
+            put(legacy.resolve("screenshots/legacy.png"), "legacy");
+            BackupTransaction.RestoreResult result = BackupTransaction.restoreResult(game.resolve("."), legacy, null);
+            if (!read(game.resolve("screenshots/legacy.png")).equals("legacy") || result.undoBackup == null
+                    || !Files.isSameFile(game.resolve("screenshots/legacy.png"),
+                        result.undoBackup.resolve("added/screenshots/legacy.png")))
+                throw new AssertionError("Legacy absent path not restored as an owned addition");
+
+            Path malformed = Files.createDirectory(parent.resolve("20250101-000005-v1"));
+            manifest(malformed, 1, Collections.singletonList(row("screenshots/noop.png", "-", "-")),
+                Collections.emptyList());
+            if (!BackupTransaction.inspect(malformed).invalid) throw new AssertionError("Absent-to-absent record accepted");
+            try { BackupTransaction.restore(game, malformed); throw new AssertionError("Invalid record restored"); }
+            catch (IOException expected) { }
+            publication(game.resolve("pre-move"), false);
+            publication(game.resolve("uncertain"), true);
+        } finally {
+            try (java.util.stream.Stream<Path> paths = Files.walk(game)) {
+                for (Path path : (Iterable<Path>) paths.sorted(Comparator.reverseOrder())::iterator) Files.deleteIfExists(path);
+            }
+        }
+    }
+
+    private static void publication(Path game, boolean uncertain) throws Exception {
+        Files.createDirectories(game);
+        Path file = game.resolve("options.txt");
+        put(file, "gamma:0.1");
+        Constructor<BackupTransaction> ctor = BackupTransaction.class.getDeclaredConstructor(Path.class, String.class);
+        ctor.setAccessible(true);
+        Method write = method("write", Path.class, byte[].class), tree = method("newTree", String.class),
+            commit = method("commit", MigrationItem.ProgressListener.class);
+        try (BackupTransaction tx = ctor.newInstance(game, "import")) {
+            write.invoke(tx, file, "gamma:0.2".getBytes(StandardCharsets.UTF_8));
+            Path staging = (Path) tree.invoke(tx, "saves/Test");
+            int[] calls = {0};
+            MigrationItem.ProgressListener listener = message -> {
+                if (++calls[0] != 2) return; // File has been applied, before the tree publication.
+                try {
+                    if (uncertain) Files.delete(staging);
+                    else Files.createDirectories(game.resolve("saves/Test"));
+                } catch (IOException failure) { throw new RuntimeException(failure); }
+            };
+            try { commit.invoke(tx, listener); throw new AssertionError("Expected publication failure"); }
+            catch (InvocationTargetException expected) {
+                if (!(expected.getCause() instanceof IOException)) throw expected;
+            }
+            if (!read(file).equals("gamma:0.1")) throw new AssertionError("Original did not roll back");
+            List<Path> backups = BackupTransaction.list(game);
+            if (uncertain) {
+                if (backups.size() != 1 || !Files.exists(backups.get(0).resolve("tree-0.starting"))
+                        || !BackupTransaction.interrupted(backups.get(0)))
+                    throw new AssertionError("Uncertain tree publication hidden");
+            } else if (!backups.isEmpty()) throw new AssertionError("Fully rolled-back operation still listed");
+        }
+    }
+    private static Method method(String name, Class<?>... args) throws Exception {
+        Method result = BackupTransaction.class.getDeclaredMethod(name, args);
+        result.setAccessible(true);
+        return result;
+    }
+    private static List<String> row(String path, String before, String after) { return Arrays.asList(path, before, after); }
+    private static void manifest(Path backup, int version, List<List<String>> rows, List<String> owned) throws Exception {
+        Map<String,Object> meta = new LinkedHashMap<>();
+        meta.put("formatVersion", version);
+        meta.put("changes", rows);
+        if (!owned.isEmpty()) meta.put("ownedAdds", owned);
+        String raw = MiniJson.toJson(meta, false);
+        put(backup.resolve("manifest.json"), raw);
+        put(backup.resolve("manifest.sha256"), digest(raw));
+        put(backup.resolve("complete"), "");
+    }
+    private static String digest(String value) throws Exception {
+        return Base64.getEncoder().encodeToString(java.security.MessageDigest.getInstance("SHA-256")
+            .digest(value.getBytes(StandardCharsets.UTF_8)));
+    }
+    private static String read(Path file) throws IOException { return new String(Files.readAllBytes(file), StandardCharsets.UTF_8); }
+    private static void put(Path file, String value) throws IOException {
+        Files.createDirectories(file.getParent());
+        Files.write(file, value.getBytes(StandardCharsets.UTF_8));
+    }
+    private static boolean linkDirectory(Path link, Path destination) throws Exception {
+        try { Files.createSymbolicLink(link, destination); return true; }
+        catch (IOException | UnsupportedOperationException | SecurityException unavailable) {
+            if (System.getProperty("os.name", "").startsWith("Windows")) {
+                Process process = new ProcessBuilder("cmd.exe", "/d", "/c", "mklink", "/J",
+                    link.toString(), destination.toString()).redirectErrorStream(true).start();
+                try (java.io.InputStream in = process.getInputStream()) {
+                    byte[] buffer = new byte[1024];
+                    while (in.read(buffer) != -1) { }
+                }
+                if (process.waitFor() == 0) return true;
+            }
+            System.out.println("Backup ownership directory-link fixture skipped: unavailable");
+            return false;
+        }
+    }
+}

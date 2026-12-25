@@ -195,6 +195,8 @@ public final class PersonalSettings {
                 });
                 MigrationItem.FilePreview preview = classifyChanges(from, current, planned,
                     (key, actual, requested) -> requested.equals(actual)
+                        || ModPreferences.supports(path) && !ModPreferences.json(path)
+                            && PackCatalog.sameValue(key, actual, requested)
                         || oldDefaults.containsKey(key) && defaultValueEquals(path, key, actual, requested),
                     key -> skipReason(absent, observed, current, key, from.get(key), path));
                 for (String key : preview.changes.keySet()) {

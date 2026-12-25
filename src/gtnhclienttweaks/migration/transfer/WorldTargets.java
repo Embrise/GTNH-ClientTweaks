@@ -21,7 +21,7 @@ final class WorldTargets {
         DataSource src = new DataSource.DirDataSource(root, "", "");
         for (String dir : Arrays.asList("saves", "journeymap/data/sp", "TCNodeTracker"))
             folders.addAll(src.listChildren(dir));
-        for (String name : src.listChildren("saves")) {
+        for (String name : directories(src, "saves")) {
             String base = "saves/" + name + "/";
             if (src.exists(base + "level.dat")) {
                 try {
@@ -32,8 +32,15 @@ final class WorldTargets {
             if (src.exists(vp)) ids.add(WorldSave.metadata(src, vp).getCompound("data").getString("wId", ""));
         }
         ids.addAll(src.listChildren("visualprospecting/server"));
-        for (String player : src.listChildren("visualprospecting/client"))
+        for (String player : directories(src, "visualprospecting/client"))
             ids.addAll(src.listChildren("visualprospecting/client/" + player));
+    }
+
+    private static List<String> directories(DataSource src, String path) throws IOException {
+        List<String> errors = new ArrayList<>();
+        List<String> result = src.listDirectories(path, errors::add);
+        if (!errors.isEmpty()) throw DataSource.ZipDataSource.invalid();
+        return result;
     }
 
     final class Copy {

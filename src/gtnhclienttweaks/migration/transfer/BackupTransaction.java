@@ -16,7 +16,6 @@ import java.security.*;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
-import java.util.stream.Stream;
 
 /** Stage a whole operation, then publish its recovery data before touching the game. */
 public final class BackupTransaction implements AutoCloseable {
@@ -129,7 +128,7 @@ public final class BackupTransaction implements AutoCloseable {
         return staging;
     }
 
-    private boolean publishedTrees;
+    private boolean publishedTrees, treePublicationStarted;
 
     private void treeMarker(String phase, int index) throws IOException {
         try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(
@@ -161,6 +160,7 @@ public final class BackupTransaction implements AutoCloseable {
             for (Map.Entry<Path, Path> entry : trees.entrySet()) {
                 if (!Files.notExists(entry.getKey(), LinkOption.NOFOLLOW_LINKS)) throw invalid();
                 int index = moved++;
+                treePublicationStarted = true;
                 treeMarker("starting", index);
                 Files.move(entry.getValue(), entry.getKey(), StandardCopyOption.ATOMIC_MOVE);
                 publishedTrees = true;
@@ -248,9 +248,9 @@ public final class BackupTransaction implements AutoCloseable {
         anchor = anchor.toAbsolutePath().normalize();
         file = file.toAbsolutePath().normalize();
         if (!anchor.startsWith(root) || !file.startsWith(root)) return false;
-        for (Path p = anchor; !p.equals(root); p = p.getParent())
-            if (Files.isSymbolicLink(p)) return false;
         try {
+            DataSource.checkedPath(root, anchor);
+            DataSource.checkedPath(root, file);
             return Files.isRegularFile(anchor, LinkOption.NOFOLLOW_LINKS)
                 && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS) && Files.isSameFile(anchor, file);
         } catch (IOException failure) { return false; }
@@ -367,13 +367,14 @@ public final class BackupTransaction implements AutoCloseable {
             if (ABSENT.equals(c.before)) Files.delete(file);
             else {
                 Path copy = work.resolve("rollback");
-                Files.copy(dir.resolve("files").resolve(c.rel), copy);
+                Path original = DataSource.checkedPath(root, dir.resolve("files").resolve(c.rel));
+                Files.copy(original, copy);
                 if (!digest(copy).equals(c.before)) throw invalid();
                 replace(copy, file);
             }
         }
         if (conflict) throw invalid();
-        if (trees.isEmpty()) Files.createFile(dir.resolve("rolled-back"));
+        if (!treePublicationStarted) Files.createFile(dir.resolve("rolled-back"));
     }
 
     @Override public void close() throws IOException {
@@ -381,18 +382,29 @@ public final class BackupTransaction implements AutoCloseable {
     }
 
     public static boolean interrupted(Path backup) {
-        return !isLegacy(backup) && !Files.isRegularFile(backup.resolve("complete"), LinkOption.NOFOLLOW_LINKS);
+        if (isLegacy(backup)) return false;
+        try {
+            Path absolute = backup.toAbsolutePath().normalize();
+            Path marker = DataSource.checkedPath(absolute.getParent(), absolute.resolve("complete"));
+            return !Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS);
+        } catch (IOException failure) { return true; }
     }
 
     public static List<Path> list(Path game) throws IOException {
+        game = game.toAbsolutePath().normalize();
         List<Path> result = new ArrayList<>();
         for (Path parent : ClientTweaksPaths.backupRoots(game)) {
             if (!Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)
                     || !parent.toRealPath().equals(game.toRealPath().resolve(game.relativize(parent)))) continue;
             try (DirectoryStream<Path> ds = Files.newDirectoryStream(parent)) {
-                for (Path p : ds) if (Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)
-                    && !Files.exists(p.resolve("rolled-back"), LinkOption.NOFOLLOW_LINKS)
-                    && p.getFileName().toString().matches("\\d{8}-\\d{6}(-\\d+-\\d+)?(-v1)?")) result.add(p);
+                for (Path p : ds) {
+                    try {
+                        DataSource.checkedPath(game, p);
+                        if (Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)
+                            && !Files.exists(DataSource.checkedPath(game, p.resolve("rolled-back")), LinkOption.NOFOLLOW_LINKS)
+                            && p.getFileName().toString().matches("\\d{8}-\\d{6}(-\\d+-\\d+)?(-v1)?")) result.add(p);
+                    } catch (IOException unsafe) { /* Not a managed, directly owned backup directory. */ }
+                }
             }
         }
         result.sort(Comparator.comparing(Path::getFileName).reversed());
@@ -443,15 +455,16 @@ public final class BackupTransaction implements AutoCloseable {
     }
 
     private List<Change> readChanges(Path backup) throws IOException {
-        Path manifest = backup.resolve(MANIFEST);
-        Path hash = backup.resolve("manifest.sha256");
+        Path manifest = DataSource.checkedPath(root, backup.resolve(MANIFEST));
+        Path hash = DataSource.checkedPath(root, backup.resolve("manifest.sha256"));
         if (!Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS)
-                || !Files.isRegularFile(hash, LinkOption.NOFOLLOW_LINKS) || Files.size(hash) != 44
-                || !digest(manifest).equals(new String(gtnhclienttweaks.codec.BoundedInput.read(hash), StandardCharsets.US_ASCII))) throw invalid();
+                || !Files.isRegularFile(hash, LinkOption.NOFOLLOW_LINKS) || Files.size(hash) != 44) throw invalid();
+        byte[] bytes = gtnhclienttweaks.codec.BoundedInput.read(manifest);
+        String actual = Base64.getEncoder().encodeToString(gtnhclienttweaks.common.Sha256.sha256Digest().digest(bytes));
+        if (!actual.equals(new String(gtnhclienttweaks.codec.BoundedInput.read(hash), StandardCharsets.US_ASCII))) throw invalid();
         List<Change> changes;
         try {
-            Map<String,Object> meta = MiniJson.asObject(MiniJson.parseMetadata(
-                new String(gtnhclienttweaks.codec.BoundedInput.read(manifest), StandardCharsets.UTF_8)));
+            Map<String,Object> meta = MiniJson.asObject(MiniJson.parseMetadata(new String(bytes, StandardCharsets.UTF_8)));
             changes = parseManifestChanges(meta);
         } catch (IllegalArgumentException e) { throw invalid(); }
         for (Change c : changes) {
@@ -461,7 +474,7 @@ public final class BackupTransaction implements AutoCloseable {
                 Path copy = backup.resolve("files").resolve(rel);
                 for (Path p = copy; !p.equals(backup); p = p.getParent())
                     if (Files.isSymbolicLink(p)) throw invalid();
-                DataSource.checkedPath(backup, copy);
+                DataSource.checkedPath(root, copy);
                 if (!state(copy).equals(c.before)) throw invalid();
             }
         }
@@ -496,7 +509,7 @@ public final class BackupTransaction implements AutoCloseable {
             if (path.isEmpty() || !path.equals(DataSource.validateZipPath(path))
                     || !before.matches("-|[A-Za-z0-9+/]{43}=") || !after.matches("-|[A-Za-z0-9+/]{43}=")) throw invalid();
             Path rel = Paths.get(path).normalize();
-            if (!seen.add(rel)) throw invalid();
+            if (!seen.add(rel) || (ABSENT.equals(before) && ABSENT.equals(after))) throw invalid();
             boolean ownedAdd = ownedAdds.remove(path);
             if (ownedAdd && (!ABSENT.equals(before) || ABSENT.equals(after))) throw invalid();
             changes.add(new Change(rel, before, after, ownedAdd));
@@ -525,6 +538,8 @@ public final class BackupTransaction implements AutoCloseable {
     }
 
     public static RestoreResult restoreResult(Path game, Path backup, MigrationItem.ProgressListener progress) throws IOException {
+        game = game.toAbsolutePath().normalize();
+        backup = backup.toAbsolutePath().normalize();
         if (!list(game).contains(backup)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.missing"));
         try (BackupTransaction undo = new BackupTransaction(game, "restore")) {
             undo.begin();
@@ -555,7 +570,8 @@ public final class BackupTransaction implements AutoCloseable {
                     undo.remove(file, owner);
                     removed++;
                 } else {
-                    try (InputStream in = Files.newInputStream(backup.resolve("files").resolve(c.rel))) {
+                    Path originalFile = DataSource.checkedPath(undo.root, backup.resolve("files").resolve(c.rel));
+                    try (InputStream in = Files.newInputStream(originalFile)) {
                         if (ABSENT.equals(c.after)) undo.writeNew(file, in);
                         else undo.write(file, in);
                     }
@@ -566,35 +582,57 @@ public final class BackupTransaction implements AutoCloseable {
             }
             boolean recovery = interrupted(backup);
             undo.commit(progress);
-            if (recovery) Files.createFile(backup.resolve("complete"));
+            if (recovery) Files.createFile(DataSource.checkedPath(undo.root, backup.resolve("complete")));
             String result = L10n.tr("gtnhclienttweaks.migration.backup.restored", restored, removed, kept);
             List<String> treeNotes = inspect(backup).treeNotes;
             return new RestoreResult(treeNotes.isEmpty() ? result : result + " " + String.join(" ", treeNotes), undo.dir);
         }
     }
 
+    static List<Path> ownedFiles(Path root, Path directory, int depth) throws IOException {
+        List<Path> result = new ArrayList<>();
+        DataSource.checkedPath(root, directory);
+        Files.walkFileTree(directory, EnumSet.noneOf(FileVisitOption.class), depth, new SimpleFileVisitor<Path>() {
+            @Override public FileVisitResult preVisitDirectory(Path path, java.nio.file.attribute.BasicFileAttributes attrs)
+                    throws IOException {
+                DataSource.checkedPath(root, path);
+                return FileVisitResult.CONTINUE;
+            }
+            @Override public FileVisitResult visitFile(Path path, java.nio.file.attribute.BasicFileAttributes attrs)
+                    throws IOException {
+                DataSource.checkedPath(root, path);
+                if (attrs.isRegularFile()) result.add(path);
+                else if (!attrs.isDirectory()) throw invalid();
+                return FileVisitResult.CONTINUE;
+            }
+        });
+        return result;
+    }
+
     private static String restoreLegacy(Path game, Path backup, BackupTransaction undo,
             MigrationItem.ProgressListener progress) throws IOException {
         int restored = 0, removed = 0, kept = 0;
         Path journal = backup.resolve(JOURNAL);
-        try (Stream<Path> files = Files.walk(backup)) {
-            Iterator<Path> it = files.iterator();
-            while (it.hasNext()) {
-                Path from = it.next();
-                if (!Files.isRegularFile(from, LinkOption.NOFOLLOW_LINKS) || from.equals(journal)) continue;
-                try (InputStream in = Files.newInputStream(from)) {
-                    undo.write(game.resolve(backup.relativize(from)), in);
-                }
-                restored++;
+        for (Path from : ownedFiles(undo.root, backup, Integer.MAX_VALUE)) {
+            if (from.equals(journal)) continue;
+            Path dest = game.resolve(backup.relativize(from));
+            undo.relative(dest);
+            try (InputStream in = Files.newInputStream(DataSource.checkedPath(undo.root, from))) {
+                if (Files.notExists(dest, LinkOption.NOFOLLOW_LINKS)) undo.writeNew(dest, in);
+                else undo.write(dest, in);
             }
+            restored++;
         }
+        DataSource.checkedPath(undo.root, journal);
         if (Files.isRegularFile(journal, LinkOption.NOFOLLOW_LINKS)) {
             try (BufferedReader reader = Files.newBufferedReader(journal, StandardCharsets.UTF_8)) {
                 String line;
                 while ((line = reader.readLine()) != null) {
                     int sep = line.indexOf('\t');
                     if (sep < 1) continue;
-                    Path path = game.resolve(line.substring(sep+1)).normalize();
+                    String name = line.substring(sep+1).replace((char) 92, '/');
+                    if (name.isEmpty() || !name.equals(DataSource.validateZipPath(name))) throw invalid();
+                    Path path = game.resolve(name).normalize();
                     undo.relative(path);
                     if (!Files.isRegularFile(path)) continue;
                     // A played save can have both changed and unchanged regions. Never split it on undo.

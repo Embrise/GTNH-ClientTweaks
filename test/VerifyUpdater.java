@@ -45,6 +45,7 @@ public class VerifyUpdater {
         testRejectedTamperedDownloads();
         testCrashRecoveryAndCleanup();
         testStrictRecovery();
+        testPendingOwnership();
         testApplyNowAndRollback();
         testSubprocessApplier();
         testExitRepair();
@@ -113,6 +114,7 @@ public class VerifyUpdater {
             server.start();
             Path old = dir.resolve("old.jar");
             Files.write(old, buildDummyModJar("gtnhclienttweaks", "2.9-0.2.1-beta2"));
+            Files.write(old, buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0"));
             UpdateManager.initializeOnStartup(dir, old, "2.9-0.2.0", null);
             for (int i = 0; i < 4; i++) {
                 UpdateManager.checkSync(url + "/v" + i, "2.9-0.1.0", null, true);
@@ -124,10 +126,14 @@ public class VerifyUpdater {
             UpdateManager.downloadAsync(UpdateManager.getPreview());
             check(UpdateManager.getState() == UpdateManager.State.UP_TO_DATE, "Block incompatible preview");
 
+            Files.write(old, buildDummyModJar("gtnhclienttweaks", "2.9-0.2.1-beta2"));
+
             UpdateManager.initializeOnStartup(dir, old, "2.9-0.2.1-beta2", null);
             UpdateManager.checkSync(url + "/v4", "2.9-0.2.1-beta2", null, true);
             check(UpdateManager.hasTrackedIncompatiblePrerelease() && !UpdateManager.hasTrackedPrereleaseUpdate()
                 && !UpdateManager.hasBadgeUpdate(), "Incompatible preview must not set badge");
+
+            Files.write(old, buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-rc1"));
 
             UpdateManager.initializeOnStartup(dir, old, "2.9-0.2.0-rc1", null);
             UpdateManager.checkSync(url + "/v5", "2.9-0.2.0-rc1", null, false);
@@ -135,6 +141,8 @@ public class VerifyUpdater {
                 && UpdateManager.hasBadgeUpdate()
                 && "2.9-0.2.0".equals(UpdateManager.getEffectiveTargetVersion()), "Stable takes priority over RC");
             gtnhclienttweaks.ui.VerifyPreview.checkStableAndPreviewAvailable();
+
+            Files.write(old, buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0"));
 
             UpdateManager.initializeOnStartup(dir, old, "2.9-0.2.0", null);
             UpdateManager.checkSync(url + "/failed-preview", "2.9-0.2.0", null, false);
@@ -173,6 +181,7 @@ public class VerifyUpdater {
             Files.deleteIfExists(dir.resolve("GTNH-ClientTweaks-" + target + ".jar.pending"));
 
             for (String current : new String[]{"2.9-0.2.0", "2.9-0.2.1-rc1", "2.9-0.2.1-beta2"}) {
+                Files.write(old, buildDummyModJar("gtnhclienttweaks", current));
                 UpdateManager.initializeOnStartup(dir, old, current, null);
                 UpdateManager.checkSync(url + "/v6", current, null, false);
                 UpdateManager.downloadAsync();
@@ -192,8 +201,10 @@ public class VerifyUpdater {
             check(UpdateManager.getLatestManifest() != null
                 && "2.9-0.2.0".equals(UpdateManager.getLatestManifest().version),
                 "Latest stable manifest must remain preserved");
+            Files.write(old, buildDummyModJar("gtnhclienttweaks", "2.9-0.2.1-beta2"));
             UpdateManager.initializeOnStartup(dir, old, "2.9-0.2.1-beta2", null);
             check(target.equals(UpdateManager.getPendingVersion()), "Recover pending preview");
+            Files.write(old, buildDummyModJar("gtnhclienttweaks", target));
             UpdateManager.initializeOnStartup(dir, old, target, null);
             UpdateManager.checkSync(url + "/v6", target, null, true);
             check(!UpdateManager.canOfferPreview() && !UpdateManager.hasBadgeUpdate(), "Hide installed preview");
@@ -605,6 +616,70 @@ public class VerifyUpdater {
             UpdateManager.downloadSync(UpdateManager.getLatestManifest(), dir, old);
             check(!Files.exists(attempt) && UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY,
                 "Explicit verified redownload starts a fresh attempt");
+        } finally {
+            server.stop(0);
+            deleteTree(dir);
+        }
+    }
+
+    private static void testPendingOwnership() throws Exception {
+        Path dir = Files.createTempDirectory("update-ownership");
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try {
+            String current = "2.9-0.2.0", a = "2.9-0.3.0", b = "2.9-0.4.0";
+            byte[] original = buildDummyModJar("gtnhclienttweaks", current);
+            byte[] first = buildDummyModJar("gtnhclienttweaks", a), second = buildDummyModJar("gtnhclienttweaks", b);
+            String url = "http://127.0.0.1:" + server.getAddress().getPort();
+            String prefix = "GTNH-ClientTweaks-";
+            Path running = Files.write(dir.resolve(prefix + current + ".jar"), original);
+            Path pa = dir.resolve(prefix + a + ".jar.pending"), pb = dir.resolve(prefix + b + ".jar.pending");
+            Path sidecar = dir.resolve(UpdateManager.SIDECAR_NAME);
+            Path marker = sidecar.resolveSibling(sidecar.getFileName() + ".attempt");
+            UpdateManifest ma = new UpdateManifest(a, url, url + "/a", prefix + a + ".jar", sha256(first), first.length, "", "", null);
+            UpdateManifest mb = new UpdateManifest(b, url, url + "/b", prefix + b + ".jar", sha256(second), second.length, "", "", null);
+            server.createContext("/a", sendBytesHandler(200, first));
+            server.createContext("/b", sendBytesHandler(200, second));
+            server.start();
+            Files.write(running, new byte[]{7});
+            UpdateManager.initializeOnStartup(dir, running, current, null);
+            check(!UpdateManager.view().canReplace, "Unverified loaded file cannot authorize replacement");
+            try {
+                UpdateManager.downloadSync(ma, dir, running);
+                throw new AssertionError("Invalid loaded file must refuse download");
+            } catch (IOException expected) {}
+            check(!Files.exists(pa) && !Files.exists(sidecar), "Invalid running file created no pending payload");
+            Files.write(running, original);
+            UpdateManager.initializeOnStartup(dir, running, current, null);
+            check(UpdateManager.view().canReplace, "Verified ordinary JAR can auto replace");
+            UpdateManager.downloadSync(ma, dir, running);
+            byte[] recordA = Files.readAllBytes(sidecar);
+            Files.write(marker, "unknown".getBytes(StandardCharsets.UTF_8));
+            Files.delete(pa);
+            UpdateManager.initializeOnStartup(dir, running, current, null);
+            check(UpdateManager.getState() == UpdateManager.State.IDLE && !Files.exists(sidecar),
+                "Known missing payload clears only its recovery record, regardless of stale attempt");
+            UpdateManager.downloadSync(ma, dir, running);
+            recordA = Files.readAllBytes(sidecar);
+            Files.write(pa, new byte[]{5,6});
+            UpdateManager.initializeOnStartup(dir, running, current, null);
+            check(UpdateManager.view().recoveryError && Files.exists(sidecar) && Files.size(pa) == 2,
+                "Unknown payload with bad digest must not be removed");
+            Files.write(pa, first);
+            Files.write(marker, "unknown".getBytes(StandardCharsets.UTF_8));
+            UpdateManager.initializeOnStartup(dir, running, current, null);
+            byte[] competitor = {9,8,7};
+            Files.write(pb, competitor);
+            try {
+                UpdateManager.downloadSync(mb, dir, running);
+                throw new AssertionError("Competing B payload must not be overwritten");
+            } catch (IOException expected) {}
+            check(java.util.Arrays.equals(competitor, Files.readAllBytes(pb))
+                && java.util.Arrays.equals(first, Files.readAllBytes(pa))
+                && java.util.Arrays.equals(recordA, Files.readAllBytes(sidecar)), "Failed B preserves A and competing file");
+            Files.delete(pb);
+            UpdateManager.downloadSync(mb, dir, running);
+            check(!Files.exists(pa) && java.util.Arrays.equals(second, Files.readAllBytes(pb))
+                && UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY, "Verified B retires only owned A");
         } finally {
             server.stop(0);
             deleteTree(dir);

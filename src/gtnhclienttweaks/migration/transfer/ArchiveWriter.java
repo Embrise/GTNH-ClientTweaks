@@ -50,12 +50,12 @@ final class ArchiveWriter {
             MigrationPreview.SourceCheck sourceCheck) throws IOException {
         Path srcRoot = sourceGameDir.toAbsolutePath().normalize();
         Path zipTarget = outputZip.toAbsolutePath().normalize();
-        if (zipTarget.startsWith(srcRoot.resolve("saves"))) throw DataSource.ZipDataSource.invalid();
+        ExportDestination.checkWrite(srcRoot, zipTarget, overwrite);
         WorldTargets.space(items, zipTarget.getParent());
         boolean managed = zipTarget.getParent().equals(ClientTweaksPaths.packages(srcRoot));
         if (managed) StagingArea.managed(srcRoot, zipTarget.getParent());
         else Files.createDirectories(zipTarget.getParent());
-        if (!overwrite && Files.exists(zipTarget)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.exportExists"));
+        ExportDestination.checkWrite(srcRoot, zipTarget, overwrite);
         String resolvedPackVersion = (modpackVersion == null || modpackVersion.trim().isEmpty())
             ? SourceInfo.detectModpackVersion(srcRoot, null) : modpackVersion.trim();
         String cleanedNote = SourceInfo.normalizeNote(note);
@@ -164,6 +164,7 @@ final class ArchiveWriter {
             for (MigrationItem item : items) if (item.selected() && item.world() != null) WorldSave.verify(src, item.world());
             for (String rel : relFiles) if (snapshot.contains(rel)) snapshot.verify(src, srcRoot, rel, false);
             sourceCheck.verify(src);
+            ExportDestination.checkWrite(srcRoot, zipTarget, overwrite);
             if (overwrite) Files.move(tmpZip, zipTarget, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             else Files.move(tmpZip, zipTarget);
             return new MigrationReport(

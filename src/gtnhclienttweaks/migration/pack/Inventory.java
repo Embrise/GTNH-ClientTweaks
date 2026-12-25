@@ -54,6 +54,8 @@ final class Inventory {
 
     final List<Entry> entries = new ArrayList<>();
     final Set<String> officialIds = new HashSet<>();
+    final Set<String> enabledOfficialIds = new HashSet<>();
+    final Set<Set<String>> enabledOfficialIdentities = new HashSet<>();
     final String version;
     boolean complete = true;
 
@@ -75,7 +77,13 @@ final class Inventory {
         for (Object raw : PackCatalog.MODS.values()) {
             Map<String,Object> mod = MiniJson.asObject(raw);
             if (includes(mod, "versions")) {
-                for (Object id : MiniJson.asArray(mod.get("ids"))) officialIds.add((String) id);
+                Set<String> ids = new HashSet<>();
+                for (Object id : MiniJson.asArray(mod.get("ids"))) ids.add((String) id);
+                officialIds.addAll(ids);
+                if (!includes(mod, "disabled")) {
+                    enabledOfficialIds.addAll(ids);
+                    enabledOfficialIdentities.add(ids);
+                }
             }
         }
     }

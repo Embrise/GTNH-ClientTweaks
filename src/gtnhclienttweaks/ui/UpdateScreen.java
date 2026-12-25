@@ -118,7 +118,7 @@ public final class UpdateScreen extends SingleClickScreen {
                 && java.util.Objects.equals(view.conflict, next.conflict)
                 && java.util.Objects.equals(view.pending, next.pending)
                 && java.util.Objects.equals(view.current, next.current)
-                && java.util.Objects.equals(view.runningJar, next.runningJar)
+                && view.canReplace == next.canReplace
                 && view.downloadError == next.downloadError && view.recoveryError == next.recoveryError
                 && field_146294_l == lastWidth && field_146295_m == lastHeight) {
             view = next;
@@ -268,7 +268,7 @@ public final class UpdateScreen extends SingleClickScreen {
             } else {
                 statusText = L10n.tr("gtnhclienttweaks.update.previewWarning", stage);
                 statusColor = UiChrome.ACCENT_GOLD;
-                if (view.runningJar == null) {
+                if (!view.canReplace) {
                     detailText = L10n.tr("gtnhclienttweaks.update.manualDownloadHint");
                 }
             }
@@ -290,7 +290,7 @@ public final class UpdateScreen extends SingleClickScreen {
             statusText = L10n.tr("gtnhclienttweaks.update.state.previewAvailable", stage,
                 ModVersion.displayVersion(preview.version));
             statusColor = UiChrome.ACCENT_GOLD;
-            if (view.runningJar == null) {
+            if (!view.canReplace) {
                 detailText = L10n.tr("gtnhclienttweaks.update.manualDownloadHint");
             }
             return;
@@ -314,7 +314,7 @@ public final class UpdateScreen extends SingleClickScreen {
             case UPDATE_AVAILABLE:
                 statusText = L10n.tr("gtnhclienttweaks.update.state.available");
                 statusColor = UiChrome.ACCENT_GOLD;
-                if (view.runningJar == null) {
+                if (!view.canReplace) {
                     detailText = L10n.tr("gtnhclienttweaks.update.manualDownloadHint");
                 }
                 break;
@@ -397,7 +397,7 @@ public final class UpdateScreen extends SingleClickScreen {
                 case CONFIRM_PREVIEW:
                     label = L10n.tr("gtnhclienttweaks.update.btn.confirmPreview");
                     enabled = confirmDelay == 0 && view.conflict == null
-                        && view.runningJar != null;
+                        && view.canReplace;
                     break;
                 case APPLY:
                     label = L10n.tr(restart ? "gtnhclienttweaks.update.btn.restart"
@@ -409,7 +409,7 @@ public final class UpdateScreen extends SingleClickScreen {
                     label = L10n.tr(primary == Action.REVIEW_PREVIEW
                         ? "gtnhclienttweaks.update.btn.viewVersion" : "gtnhclienttweaks.update.btn.downloadVersion",
                         ModVersion.displayVersion(target.version));
-                    enabled = view.runningJar != null;
+                    enabled = view.canReplace;
             }
             addBtn(BTN_DOWNLOAD, center - (pair ? 155 : 100), y, width, label).field_146124_l = enabled;
         }
