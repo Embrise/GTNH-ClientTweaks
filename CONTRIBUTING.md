@@ -11,7 +11,7 @@
 
 ## 维护入口
 
-- [Git 协作与开发完成确认](docs/development.md#1-git-提交与协作规范)、[版本号与发布规范](docs/development.md#2-版本号与发布规范)
+- [完整开发至发布流程](docs/development.md#15-开发完成确认与未公开提交整理)：日常开发、独立审查、整理、精选历史归档、发布前审核；[Git 协作及分支结构](docs/development.md#1-git-提交与协作规范)、[版本号与发布规范](docs/development.md#2-版本号与发布规范)
 - [整合包适配、配置、迁移及界面维护](docs/development.md#3-整合包适配配置与迁移维护规范)、[代码审查与文档维护](docs/development.md#44-代码审查与文档维护)
 - [发布手册](docs/release.md)：候选准备、玩家说明格式、验收、明确授权后的正式发布与中断恢复。
 
