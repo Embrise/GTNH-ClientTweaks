@@ -118,6 +118,7 @@ public final class VerifyDualDefaultUi {
         draw(font, card, width);
         String bring = L10n.tr("gtnhclienttweaks.migration.compare.useOldDefault", "OldDefault");
         int[] useDefault = findButton(font, bring);
+        VerifyCompareTable.rowColor(font, useDefault, DUAL, "NewDefault", false);
         check(VerifyCompareTable.buttons().size() == 2 && font.drawn.contains("NewDefault"),
             "Current official target result and explicit old-default action are actually drawn");
         int[] name = font.positions.get(DUAL), result = font.positions.get("NewDefault");
@@ -131,6 +132,7 @@ public final class VerifyDualDefaultUi {
         card = file(session, item).detailCard;
         draw(font, card, width);
         int[] cancel = findButton(font, L10n.tr("gtnhclienttweaks.migration.compare.cancel", "NewDefault"));
+        VerifyCompareTable.rowColor(font, cancel, DUAL, "OldDefault", true);
         check(font.drawn.contains("OldDefault"), "Selected result is the true old official value");
         click(card, cancel);
         check(!item.includesSetting(PATH, DUAL) && item.includesSetting(PATH, NORMAL)
@@ -138,6 +140,7 @@ public final class VerifyDualDefaultUi {
             && item.bothDefaultCount(PATH) == 1, "Cancel keeps target default and fixed difference observation");
         card = file(session, item).detailCard;
         draw(font, card, width);
+        VerifyCompareTable.rowColor(font, findButton(font, bring), DUAL, "NewDefault", false);
         click(card, findButton(font, L10n.tr("gtnhclienttweaks.migration.compare.cancel", "NormalNow")));
         check(!item.selected(), "Ordinary current-value cancellation retains original semantics");
     }

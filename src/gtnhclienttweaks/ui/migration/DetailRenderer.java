@@ -14,6 +14,8 @@ final class DetailRenderer {
 
     private static final int INSET = 6, MARK = 12, GAP = 4, ARROW_WIDTH = 16;
     private static final int GLYPH = 8, PITCH = 11, ROW_PAD = 5;
+    // A plan's two states use one colour throughout the result row, not per value or action.
+    static final int IMPORT_SELECTED_TEXT = 0x9be69b, IMPORT_RETAINED_TEXT = 0xe0e0e0;
 
     enum Comparison {
         IMPORT, DEFAULTS, EXPORT;
@@ -743,8 +745,9 @@ final class DetailRenderer {
                 int textY = origin + textTop + (textHeight - blockHeight(name)) / 2;
                 List<String> result = entry.checked ? after : before;
                 int resultY = origin + textTop + (textHeight - blockHeight(result)) / 2;
-                drawLines(fr, name, x + INSET, textY, nameWidth, clip, bottom, TEXT_PRIMARY);
-                drawLines(fr, result, x + resultX, resultY, resultSpace, clip, bottom, TEXT_PRIMARY);
+                int rowColor = entry.checked ? IMPORT_SELECTED_TEXT : IMPORT_RETAINED_TEXT;
+                drawLines(fr, name, x + INSET, textY, nameWidth, clip, bottom, rowColor);
+                drawLines(fr, result, x + resultX, resultY, resultSpace, clip, bottom, rowColor);
                 String key = "";
                 for (String part : name) {
                     if (!entry.rawKey.isEmpty() && textY >= clip && textY + 9 <= bottom
@@ -769,7 +772,7 @@ final class DetailRenderer {
                         int available = Math.max(1, right - left - 2 * BUTTON_PAD);
                         int textX = left + BUTTON_PAD + Math.max(0, (available - textWidth) / 2);
                         if (lineY >= clip && lineY + 9 <= bottom)
-                            drawTrimmed(fr, part, textX, lineY, available, TEXT_PRIMARY);
+                            drawTrimmed(fr, part, textX, lineY, available, rowColor);
                         lineY += PITCH;
                     }
                 }

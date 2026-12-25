@@ -39,6 +39,16 @@ public final class VerifyCompareTable {
         return buttonLines(font, bounds).stream().map(java.util.Map.Entry::getValue).collect(Collectors.joining());
     }
 
+    static void rowColor(FontRenderer font, int[] bounds, String name, String result, boolean selected) {
+        int color = selected ? DetailRenderer.IMPORT_SELECTED_TEXT : DetailRenderer.IMPORT_RETAINED_TEXT;
+        check(font.colors.get(name) != null && font.colors.get(name) == color
+                && font.colors.get(result) != null && font.colors.get(result) == color,
+            "Name and projected result use precisely the same state colour");
+        List<java.util.Map.Entry<Integer, String>> lines = buttonLines(font, bounds);
+        check(!lines.isEmpty() && lines.stream().allMatch(line -> font.colors.get(line.getValue()) == color),
+            "Every visible action fragment uses the same row colour");
+    }
+
     private static void centered(FontRenderer font, int[] bounds) {
         List<java.util.Map.Entry<Integer, String>> lines = buttonLines(font, bounds);
         check(!lines.isEmpty(), "Actual button text must be visible");
@@ -89,10 +99,10 @@ public final class VerifyCompareTable {
         check(compact(buttonText(font, rows.get(0))).contains(compact(L10n.tr("gtnhclienttweaks.migration.compare.cancel", "AAA")))
                 && compact(buttonText(font, rows.get(1))).contains(compact(L10n.tr("gtnhclienttweaks.migration.compare.bring", "DDD"))),
             "Every action explicitly states the alternative result: " + font.drawn);
-        check(font.colors.get("First") == UiChrome.TEXT_PRIMARY && font.colors.get("BBB") == UiChrome.TEXT_PRIMARY
-            && font.colors.get("Second") == UiChrome.TEXT_PRIMARY && font.colors.get("CCC") == UiChrome.TEXT_PRIMARY
-            && font.colors.get("First note") == UiChrome.TEXT_MUTED && font.colors.get("Second note") == UiChrome.TEXT_MUTED,
-            "Both results are legible; notes are subordinate and no selection color is added");
+        rowColor(font, rows.get(0), "First", "BBB", true);
+        rowColor(font, rows.get(1), "Second", "CCC", false);
+        check(font.colors.get("First note") == UiChrome.TEXT_MUTED && font.colors.get("Second note") == UiChrome.TEXT_MUTED,
+            "Both row states are legible; auxiliary notes stay subordinate");
         int[] label = font.positions.get("Second");
         card.click(label[0], label[1]);
         card.click(two[0], two[1]);
@@ -105,10 +115,14 @@ public final class VerifyCompareTable {
         check(font.positions.get("DDD") != null && font.positions.get("DDD")[0] == two[0]
             && compact(buttonText(font, buttons().get(1))).contains(compact(L10n.tr("gtnhclienttweaks.migration.compare.cancel", "CCC"))),
             "Result and reverse action change immediately after selecting");
+        rowColor(font, buttons().get(0), "First", "BBB", true);
+        rowColor(font, buttons().get(1), "Second", "DDD", true);
         click(card, buttons().get(1));
         check(count[1] == 2 && !second.checked && count[0] == 0, "Reverse action restores exactly that setting");
         draw(font, card, width, 270);
         int[] button = buttons().get(1);
+        rowColor(font, buttons().get(0), "First", "BBB", true);
+        rowColor(font, button, "Second", "CCC", false);
         card.click(button[2], button[1] + 6);
         check(count[1] == 2, "Space immediately outside button is not clickable");
     }
