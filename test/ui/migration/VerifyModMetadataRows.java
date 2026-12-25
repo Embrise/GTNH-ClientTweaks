@@ -34,6 +34,17 @@ public final class VerifyModMetadataRows {
             .orElseThrow(() -> new AssertionError("Missing detail value: " + value));
     }
 
+    private static int side(List<DetailEntry> entries, String side) {
+        String label = L10n.tr("gtnhclienttweaks.mods." + side);
+        check(entries.stream().filter(e -> e.isPath && e.label.equals(label)).count() == 1,
+            "Exactly one original file field anchors " + side);
+        return entries.indexOf(entries.stream().filter(e -> e.isPath && e.label.equals(label)).findFirst().get());
+    }
+
+    private static long occurrences(List<DetailEntry> entries, String value) {
+        return entries.stream().filter(e -> e.value.equals(value)).count();
+    }
+
     public static void run(ModCheck local, ModCheck archived) {
         String previous = I18n.getLanguage();
         try {
@@ -43,8 +54,9 @@ public final class VerifyModMetadataRows {
                 List<Row> rows = rows(local, opened);
                 List<DetailEntry> multi = entries(rows, "mods:VERSION:example-a, example-b:");
                 check(opened.isEmpty(), "Rendering must not open a URL");
-                int sourceHeading = multi.indexOf(entry(multi, L10n.tr("gtnhclienttweaks.mods.source")));
-                int targetHeading = multi.indexOf(entry(multi, L10n.tr("gtnhclienttweaks.mods.target")));
+                int sourceHeading = side(multi, "source"), targetHeading = side(multi, "target");
+                check(multi.stream().noneMatch(e -> e.value.equals(L10n.tr("gtnhclienttweaks.mods.source"))
+                    || e.value.equals(L10n.tr("gtnhclienttweaks.mods.target"))), "No second source/target heading");
                 check(sourceHeading < multi.indexOf(entry(multi, "Source A"))
                     && multi.indexOf(entry(multi, "Source B")) < targetHeading
                     && targetHeading < multi.indexOf(entry(multi, "Target A"))
@@ -72,6 +84,36 @@ public final class VerifyModMetadataRows {
                     || e.value.equals("https://example.org/forged") || e.value.equals("https://example.com/source-a"))
                     && entry(zip, "Target A").open == null && entry(zip, "http://example.org:8080/target-a").open != null,
                     "ZIP has actual target declaration only, never manufactured source information");
+                List<DetailEntry> one = entries(rows, "mods:MISSING:single-example:");
+                check(side(one, "source") < one.indexOf(entry(one, "Example Author"))
+                    && occurrences(one, "One Example") == 1 && occurrences(one, "single-example") == 1
+                    && occurrences(one, "1.4.3") == 0 && occurrences(one, "1.4.3 → -") == 1
+                    && occurrences(one, L10n.tr("gtnhclienttweaks.mods.source")) == 0,
+                    "Single missing mod keeps original name, identity and compared version once instead of duplicating metadata");
+                check(entry(one, "https://example.com/one").open != null && entry(one, "Single source description") != null,
+                    "Actual extra source fields integrate into the original file section");
+                List<DetailEntry> pair = entries(rows, "mods:VERSION:paired-example:");
+                check(side(pair, "source") < pair.indexOf(entry(pair, "Old declaration"))
+                    && pair.indexOf(entry(pair, "Old declaration")) < side(pair, "target")
+                    && side(pair, "target") < pair.indexOf(entry(pair, "New declaration"))
+                    && occurrences(pair, "Paired Example") == 1 && occurrences(pair, "paired-example") == 1
+                    && occurrences(pair, "1") == 0 && occurrences(pair, "2") == 0
+                    && occurrences(pair, "Shared Author") == 1 && occurrences(pair, "https://example.org/paired") == 1
+                    && entry(pair, "https://example.org/paired").label.equals("URL"),
+                    "Real side differences stay attached to their file, shared fields appear once without repeated identity or version");
+                List<DetailEntry> common = entries(rows, "mods:VERSION:common-example:");
+                String shared = L10n.tr("gtnhclienttweaks.mods.metaShared");
+                check(side(common, "source") < side(common, "target")
+                    && side(common, "target") < common.indexOf(entry(common, shared))
+                    && occurrences(common, shared) == 1 && occurrences(common, "Common Author") == 1
+                    && occurrences(common, "https://example.org/common") == 1
+                    && occurrences(common, "Exactly the same description") == 1,
+                    "When both declarations only differ by compared version, shared metadata is explicitly common, not attributed to target alone");
+                List<DetailEntry> renamed = entries(rows, "mods:VERSION:renamed-example:");
+                DetailEntry actualName = renamed.stream().filter(e -> e.label.equals(L10n.tr("gtnhclienttweaks.mods.metaName"))
+                    && e.value.equals("renamed-example")).findFirst().get();
+                check(renamed.indexOf(actualName) > side(renamed, "target") && occurrences(renamed, "Original Name") == 1,
+                    "A real target name change to its Mod ID remains distinguishable from the source title");
                 check(opened.size() == 2, "Rebuilding or inspecting details cannot open links");
             }
         } finally { I18n.setLanguage(previous); }

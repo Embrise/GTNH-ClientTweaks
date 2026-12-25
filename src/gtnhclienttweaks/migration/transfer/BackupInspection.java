@@ -8,6 +8,9 @@ import gtnhclienttweaks.migration.transfer.BackupTransaction.BackupInfo;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import java.util.stream.Stream;
 import static gtnhclienttweaks.migration.transfer.BackupTransaction.ABSENT;
@@ -35,7 +38,7 @@ final class BackupInspection {
     private final Path backup;
     private final List<String> treeNotes = new ArrayList<>();
     private final EnumSet<ScopeBucket> buckets = EnumSet.noneOf(ScopeBucket.class);
-    private boolean readable;
+    private boolean readable, invalid;
     private String operation = "", modVersion = "", sourceLabel = "";
     private int overwritten, added;
     private long bytes;
@@ -55,35 +58,52 @@ final class BackupInspection {
         }
         List<String> tags = new ArrayList<>();
         for (ScopeBucket bucket : buckets) tags.add(L10n.tr(bucket.key));
-        return new BackupInfo(backup, legacy, BackupTransaction.interrupted(backup), readable, operation,
+        return new BackupInfo(backup, legacy, BackupTransaction.interrupted(backup), readable, invalid, operation,
             modVersion, sourceLabel, overwritten, added, bytes, tags, treeNotes);
     }
 
     private void readManifest() {
         Path manifest = backup.resolve(MANIFEST);
-        if (!Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS)) return;
+        Path hash = backup.resolve("manifest.sha256");
         Map<String, Object> meta;
         try {
-            meta = MiniJson.asObject(MiniJson.parseMetadata(new String(Files.readAllBytes(manifest), StandardCharsets.UTF_8)));
-        } catch (IOException | IllegalArgumentException invalid) {
+            // Only classify facts the summary can prove; the original restore path still checks the payload.
+            BasicFileAttributes manifestAttrs = Files.readAttributes(manifest, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            BasicFileAttributes hashAttrs = Files.readAttributes(hash, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!manifestAttrs.isRegularFile() || !hashAttrs.isRegularFile() || hashAttrs.size() != 44) {
+                invalid = true;
+                return;
+            }
+            byte[] bytes = Files.readAllBytes(manifest);
+            String actual = Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(bytes));
+            if (!actual.equals(new String(Files.readAllBytes(hash), StandardCharsets.US_ASCII))) {
+                invalid = true;
+                return;
+            }
+            meta = MiniJson.asObject(MiniJson.parseMetadata(new String(bytes, StandardCharsets.UTF_8)));
+        } catch (NoSuchFileException | IllegalArgumentException malformed) {
+            invalid = true;
+            return;
+        } catch (IOException | SecurityException unreadable) {
+            return;
+        } catch (NoSuchAlgorithmException impossible) {
+            throw new AssertionError(impossible);
+        }
+        List<BackupTransaction.Change> changes;
+        try { changes = BackupTransaction.parseManifestChanges(meta); }
+        catch (IOException | IllegalArgumentException malformed) {
+            invalid = true;
             return;
         }
-        if (meta == null) return;
         operation = MiniJson.asString(meta.get("operation"), "");
         modVersion = MiniJson.asString(meta.get("modVersion"), "");
         sourceLabel = MiniJson.asString(meta.get("source"), "");
         readTrees(meta);
-        List<Object> rows = MiniJson.asArray(meta.get("changes"));
-        if (rows == null) return;
         readable = true;
-        for (Object row : rows) {
-            List<Object> fields = MiniJson.asArray(row);
-            if (fields == null || fields.isEmpty()) continue;
-            String relPath = MiniJson.asString(fields.get(0), "");
-            String before = fields.size() > 1 ? MiniJson.asString(fields.get(1), "") : "";
-            if (ABSENT.equals(before)) added++;
+        for (BackupTransaction.Change change : changes) {
+            if (ABSENT.equals(change.before)) added++;
             else overwritten++;
-            classifyScope(relPath, buckets);
+            classifyScope(change.rel.toString().replace('\\', '/'), buckets);
         }
     }
 

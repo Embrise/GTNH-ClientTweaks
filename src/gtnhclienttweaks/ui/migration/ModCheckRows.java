@@ -142,33 +142,75 @@ final class ModCheckRows {
         if (!d.name.isEmpty()) row.detailCard.add(tr("modId"), d.id, UiChrome.TEXT_SUB);
         row.detailCard.addText(versions, UiChrome.TEXT_SUB);
         if (d.replacement) row.detailCard.addText(tr("replacement"), UiChrome.ACCENT_GOLD);
-        if (!d.sourceFile.isEmpty()) row.detailCard.addPath(tr("source"), d.sourceFile, UiChrome.TEXT_SUB);
-        if (!d.targetFile.isEmpty()) row.detailCard.addPath(tr("target"), d.targetFile, UiChrome.TEXT_SUB);
-        addMetadata(row.detailCard, "source", d.sourceMetadata);
-        addMetadata(row.detailCard, "target", d.targetMetadata);
+        addModDetails(row.detailCard, d);
         rows.add(row);
     }
 
-    private void addMetadata(DetailRenderer.DetailCard card, String side, List<JarMetadata.Declaration> declarations) {
-        boolean heading = false;
+    private void addModDetails(DetailRenderer.DetailCard card, ModCheck.Difference d) {
+        // A one-to-one match may have genuinely shared declarations. Do not infer a match for
+        // multiple Mod IDs, or when a ZIP/official hash has no actual source declaration.
+        JarMetadata.Declaration source = single(d.sourceMetadata), target = single(d.targetMetadata);
+        boolean paired = source != null && target != null && source.id.equals(target.id) && source.id.equals(d.id);
+        addSide(card, d, "source", d.sourceFile, d.before, d.sourceMetadata, paired ? target : null);
+        addSide(card, d, "target", d.targetFile, d.after, d.targetMetadata, paired ? source : null);
+        if (!paired) return;
+        // Equal supplemental fields belong to both actual declarations; render each once.
+        String name = shared(source.name, target.name);
+        String version = shared(source.version, target.version);
+        String authors = shared(source.authors, target.authors), credits = shared(source.credits, target.credits);
+        String description = shared(source.description, target.description), url = shared(source.url, target.url);
+        if (redundantName(d, source, name, false)) name = "";
+        if (version.equals(d.before) && version.equals(d.after)) version = "";
+        if (displayText(name, 512).isEmpty() && displayText(version, 512).isEmpty()
+                && displayText(authors, 2048).isEmpty() && displayText(credits, 2048).isEmpty()
+                && displayText(description, 4096).isEmpty() && displayText(url, 2048).isEmpty()) return;
+        card.divide().addText(tr("metaShared"), UiChrome.TEXT_PRIMARY);
+        addTextField(card, "metaName", name, 512);
+        addTextField(card, "metaVersion", version, 512);
+        addTextField(card, "metaAuthors", authors, 2048);
+        addTextField(card, "metaCredits", credits, 2048);
+        addUrl(card, url);
+        addTextField(card, "metaDescription", description, 4096);
+    }
+
+    private void addSide(DetailRenderer.DetailCard card, ModCheck.Difference d, String side, String file,
+                            String shownVersion, List<JarMetadata.Declaration> declarations, JarMetadata.Declaration other) {
+        // The existing source/target file field is the section anchor; no second source/target heading.
+        if (!file.isEmpty()) card.addPath(tr(side), file, UiChrome.TEXT_SUB);
         for (JarMetadata.Declaration mod : declarations) {
             if (!mod.hasFields()) continue;
-            if (!heading) {
-                card.divide().addText(tr(side), UiChrome.TEXT_PRIMARY);
-                heading = true;
-            } else card.divide();
-            card.add(tr("modId"), mod.id, UiChrome.TEXT_SUB);
-            addTextField(card, "metaName", mod.name, 512);
-            addTextField(card, "metaVersion", mod.version, 512);
-            addTextField(card, "metaAuthors", mod.authors, 2048);
-            addTextField(card, "metaCredits", mod.credits, 2048);
-            addTextField(card, "metaDescription", mod.description, 4096);
-            String url = displayText(mod.url, 2048);
-            if (url.isEmpty()) continue;
-            if (url.equals(mod.url) && DesktopActions.safeHttpUri(url) != null)
-                card.addLink("URL", url, UiChrome.ACCENT_BLUE, () -> openUrl.accept(mod.url));
-            else card.add("URL", url, UiChrome.TEXT_SUB);
+            // Multi-ID JARs need an actual identifier so their declared names and fields remain attributable.
+            boolean individual = declarations.size() > 1 || !d.id.equals(mod.id);
+            if (individual) card.addText(mod.id, UiChrome.TEXT_PRIMARY);
+            if (!redundantName(d, mod, mod.name, individual))
+                addTextField(card, "metaName", unique(mod.name, other == null ? null : other.name), 512);
+            if (!displayText(mod.version, 512).equals(shownVersion))
+                addTextField(card, "metaVersion", unique(mod.version, other == null ? null : other.version), 512);
+            addTextField(card, "metaAuthors", unique(mod.authors, other == null ? null : other.authors), 2048);
+            addTextField(card, "metaCredits", unique(mod.credits, other == null ? null : other.credits), 2048);
+            addUrl(card, unique(mod.url, other == null ? null : other.url));
+            addTextField(card, "metaDescription", unique(mod.description, other == null ? null : other.description), 4096);
         }
+    }
+
+    private static JarMetadata.Declaration single(List<JarMetadata.Declaration> declarations) {
+        return declarations.size() == 1 ? declarations.get(0) : null;
+    }
+
+    private static boolean redundantName(ModCheck.Difference d, JarMetadata.Declaration mod, String name, boolean individual) {
+        String shown = displayText(name, 512);
+        return shown.equals(d.label()) || individual && shown.equals(mod.id);
+    }
+
+    private static String shared(String value, String other) { return value.equals(other) ? value : ""; }
+    private static String unique(String value, String other) { return value.equals(other) ? "" : value; }
+
+    private void addUrl(DetailRenderer.DetailCard card, String raw) {
+        String url = displayText(raw, 2048);
+        if (url.isEmpty()) return;
+        if (url.equals(raw) && DesktopActions.safeHttpUri(url) != null)
+            card.addLink("URL", url, UiChrome.ACCENT_BLUE, () -> openUrl.accept(raw));
+        else card.add("URL", url, UiChrome.TEXT_SUB);
     }
 
     private static void addTextField(DetailRenderer.DetailCard card, String key, String raw, int limit) {
@@ -215,6 +257,7 @@ final class ModCheckRows {
         if (export) {
             if (plan.shareMods) {
                 Row share = new Row(tr("include"), tr("privacy"), UiChrome.TEXT_PRIMARY, null);
+                share.inspectKey = "review:shareMods";
                 share.detailCard = manifestCard(share, plan.shareMods);
                 rows.add(share);
             }
@@ -237,13 +280,28 @@ final class ModCheckRows {
             DetailRenderer.DetailCard detail = new DetailRenderer.DetailCard(label,
                 DetailContent.selectionColor(accepted, false));
             detail.selection = DetailContent.selectionLabel(accepted, false);
-            detail.addText(label, UiChrome.TEXT_PRIMARY);
+            risk.inspectKey = "review:modRisk";
             if (combined) detail.addText(tr("incomplete"), UiChrome.ACCENT_GOLD);
             detail.addText(tr("loss"), UiChrome.TEXT_SUB);
+            for (ModCheck.Difference difference : check.differences) {
+                if (difference.state == ModCheck.State.MISSING || difference.state == ModCheck.State.DISABLED
+                        || difference.state == ModCheck.State.UNKNOWN) {
+                    detail.addText(difference.label() + " | " + tr(difference.state.name().toLowerCase(java.util.Locale.ROOT)),
+                        UiChrome.ACCENT_GOLD);
+                }
+            }
             risk.detailCard = detail;
             rows.add(risk);
         } else if (hasWorld && check.needsReview()) {
-            rows.add(new Row(tr("review"), tr("manual"), UiChrome.ACCENT_GOLD, null));
+            Row notice = new Row(tr("review"), tr("manual"), UiChrome.ACCENT_GOLD, null);
+            notice.inspectKey = "review:modNotice";
+            notice.detailCard = new DetailRenderer.DetailCard(notice.name, UiChrome.ACCENT_GOLD)
+                .addText(notice.description, UiChrome.TEXT_SUB);
+            for (ModCheck.Difference difference : check.differences)
+                if (difference.needsReview()) notice.detailCard.addText(
+                    difference.label() + " | " + tr(difference.state.name().toLowerCase(java.util.Locale.ROOT)),
+                    UiChrome.TEXT_SUB);
+            rows.add(notice);
         }
     }
 }

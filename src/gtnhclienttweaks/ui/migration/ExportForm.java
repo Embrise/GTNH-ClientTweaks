@@ -5,15 +5,14 @@ import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.source.SourceInfo;
 import gtnhclienttweaks.migration.transfer.ExportDestination;
 import gtnhclienttweaks.ui.UiChrome;
+import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
+import java.nio.file.Paths;
 import java.text.SimpleDateFormat;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.Date;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Consumer;
-import java.util.function.Supplier;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiTextField;
@@ -25,13 +24,12 @@ final class ExportForm {
     static final int PICK_WIDTH = 72;
 
     Path destination;
-    String exportName = "", exportNote = "", exportNameError = "";
+    String exportName = "", exportNote = "", exportNameError = "", manualPath = "";
     boolean editPath, exportNameEdited;
     Path approvedOverwrite;
-    GuiTextField nameField, noteField;
+    GuiTextField nameField, pathField, noteField;
     int nameFieldX, nameFieldW, noteFieldX, noteFieldW;
     int cardHeight = EXPORT_CARD_HEIGHT;
-    List<String> dirLines = Collections.emptyList();
     long doneBytes;
     String doneTime = "", doneOrigin = "", doneNote = "", doneSummary = "";
 
@@ -40,6 +38,7 @@ final class ExportForm {
         approvedOverwrite = null;
         editPath = false;
         exportName = "";
+        manualPath = "";
         exportNote = "";
         exportNameError = "";
         exportNameEdited = false;
@@ -48,9 +47,9 @@ final class ExportForm {
 
     void clearWidgets() {
         nameField = null;
+        pathField = null;
         noteField = null;
         cardHeight = EXPORT_CARD_HEIGHT;
-        dirLines = Collections.emptyList();
     }
 
     void ensureDefault(Path gameDir) {
@@ -63,111 +62,104 @@ final class ExportForm {
         }
     }
 
-    int layoutReview(FontRenderer fr, int left, int right, int cardTop) {
-        int rightPad = right - 8;
-        if (destination == null) {
-            exportNameError = "";
-            return cardTop + CARD_HEIGHT + 6;
-        }
-        if (!exportNameEdited) {
+    int layoutReview(FontRenderer fr, int left, int right, int cardTop, int maxBottom) {
+        clearWidgets();
+        if (!editPath && destination != null && !exportNameEdited) {
             exportName = ExportDestination.stripZipSuffix(destination.getFileName().toString());
         }
-        String nameErr = destinationError();
-        exportNameError = nameErr == null ? "" : nameErr;
+        refreshError();
+        int rightPad = right - 8;
+        int actionLimit = rightPad - PICK_WIDTH - 6;
         String nameLabel = L10n.tr("gtnhclienttweaks.migration.review.nameLabel");
         String locLabel = L10n.tr("gtnhclienttweaks.migration.review.locLabel");
         String noteLabel = L10n.tr("gtnhclienttweaks.migration.review.noteLabel");
         int labelW = Math.max(Math.max(fr.func_78256_a(nameLabel),
-            fr.func_78256_a(locLabel)), fr.func_78256_a(noteLabel)) + 8;
-        int fieldX = left + 10 + labelW;
-        int zipReserved = fr.func_78256_a(".zip") + 13;
+            fr.func_78256_a(locLabel)), fr.func_78256_a(noteLabel)) + 6;
+        int zipReserved = editPath ? 0 : fr.func_78256_a(".zip") + 5;
+        int fieldX = Math.min(left + 8 + labelW, actionLimit - zipReserved - 24);
+        int available = maxBottom - cardTop - 6;
+        // Directory is a one-line preview; the actual path is always readable in the destination detail.
+        boolean showDirectory = !editPath && destination != null && available >= 69;
+        cardHeight = showDirectory ? 69 : 49;
         nameFieldX = fieldX;
-        nameFieldW = Math.max(40, (rightPad - PICK_WIDTH - zipReserved) - fieldX);
-        nameField = new GuiTextField(fr, nameFieldX, cardTop + 9, nameFieldW, 16);
-        nameField.func_146203_f(ExportDestination.MAX_EXPORT_NAME_LENGTH);
-        nameField.func_146180_a(exportName);
-
-        String dirStr = destination.getParent() != null
-            ? destination.getParent().toString() : destination.toString();
-        int dirW = Math.max(40, rightPad - fieldX);
-        List<String> wrappedDir = UiChrome.wrapPath(fr, dirStr, dirW);
-        if (wrappedDir.isEmpty()) wrappedDir = Collections.singletonList(dirStr);
-        if (wrappedDir.size() > 3) {
-            List<String> capped = new ArrayList<>(3);
-            capped.add(wrappedDir.get(0));
-            capped.add(wrappedDir.get(1));
-            StringBuilder rest = new StringBuilder();
-            for (int i = 2; i < wrappedDir.size(); i++) rest.append(wrappedDir.get(i));
-            capped.add(UiChrome.ellipsis(fr, rest.toString(), dirW));
-            wrappedDir = capped;
+        nameFieldW = actionLimit - zipReserved - fieldX;
+        if (editPath) {
+            pathField = field(fr, nameFieldX, cardTop + 8, nameFieldW, 4096, manualPath);
+        } else if (destination != null) {
+            nameField = field(fr, nameFieldX, cardTop + 8, nameFieldW,
+                ExportDestination.MAX_EXPORT_NAME_LENGTH, exportName);
         }
-        dirLines = wrappedDir;
-        int extraLocH = Math.max(0, dirLines.size() - 1) * 11;
-        cardHeight = EXPORT_CARD_HEIGHT + extraLocH;
-
         noteFieldX = fieldX;
-        noteFieldW = Math.max(40, rightPad - fieldX);
-        noteField = new GuiTextField(fr, noteFieldX, cardTop + 47 + extraLocH, noteFieldW, 16);
-        noteField.func_146203_f(SourceInfo.MAX_NOTE_LENGTH);
-        noteField.func_146180_a(exportNote);
+        noteFieldW = rightPad - fieldX;
+        noteField = field(fr, noteFieldX, cardTop + (showDirectory ? 47 : 28),
+            noteFieldW, SourceInfo.MAX_NOTE_LENGTH, exportNote);
         return cardTop + cardHeight + 6;
     }
 
-    boolean canConfirm(boolean busy, String manualInput) {
-        return !busy && ((destination != null && exportNameError.isEmpty())
-            || (editPath && !manualInput.trim().isEmpty()));
+    private static GuiTextField field(FontRenderer fr, int x, int y, int width, int max, String text) {
+        GuiTextField result = new GuiTextField(fr, x, y, width, 16);
+        result.func_146203_f(max);
+        result.func_146180_a(text);
+        return result;
+    }
+
+    boolean canConfirm(boolean busy) {
+        return !busy && destination != null && exportNameError.isEmpty();
+    }
+
+    DetailRenderer.DetailCard destinationDetail() {
+        DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(
+            L10n.tr("gtnhclienttweaks.migration.review.locLabel"), UiChrome.TEXT_PRIMARY);
+        boolean validName = !exportNameEdited || ExportDestination.exportFileNameError(exportName) == null;
+        String value = destination != null && (editPath || validName) ? destination.toString()
+            : editPath ? manualPath : destination != null ? destination.getParent() + java.io.File.separator + exportName : "";
+        if (!value.isEmpty()) card.addPath(L10n.tr("gtnhclienttweaks.migration.review.locLabel"), value, UiChrome.TEXT_SUB);
+        if (!exportNote.isEmpty()) card.add(L10n.tr("gtnhclienttweaks.migration.review.noteLabel"), exportNote, UiChrome.TEXT_SUB);
+        if (!exportNameError.isEmpty()) card.addText(exportNameError, UiChrome.ACCENT_GOLD);
+        return card;
     }
 
     void drawReview(FontRenderer fr, int left, int right, int cardTop) {
-        boolean chosen = destination != null;
-        int cardH = chosen ? cardHeight : CARD_HEIGHT;
-        int borderColor = !chosen ? 0xffaa8833 : exportNameError.isEmpty() ? 0xff4f9a4f : 0xffcc4444;
-        UiChrome.drawFrame(left, cardTop, right, cardTop + cardH, borderColor, 0x94000000);
-        if (chosen) {
-            String nameLabel = L10n.tr("gtnhclienttweaks.migration.review.nameLabel");
-            String locLabel = L10n.tr("gtnhclienttweaks.migration.review.locLabel");
-            String noteLabel = L10n.tr("gtnhclienttweaks.migration.review.noteLabel");
-            UiChrome.drawTrimmed(fr, nameLabel, left + 10, cardTop + 13, nameFieldX - left - 14, UiChrome.TEXT_SUB);
-            if (nameField != null) nameField.func_146194_f();
-            UiChrome.drawTrimmed(fr, ".zip", nameFieldX + nameFieldW + 5, cardTop + 13,
-                right - 8 - PICK_WIDTH - (nameFieldX + nameFieldW + 5),
-                exportNameError.isEmpty() ? UiChrome.ACCENT_GREEN : UiChrome.ACCENT_RED);
-
-            int dirW = Math.max(40, (right - 8) - nameFieldX);
-            UiChrome.drawTrimmed(fr, locLabel, left + 10, cardTop + 32, nameFieldX - left - 14, UiChrome.TEXT_MUTED);
-            for (int i = 0; i < dirLines.size(); i++) {
-                UiChrome.drawTrimmed(fr, dirLines.get(i),
-                    nameFieldX, cardTop + 32 + i * 11, dirW, UiChrome.TEXT_SUB);
-            }
-
-            int noteLabelY = cardTop + 51 + Math.max(0, dirLines.size() - 1) * 11;
-            UiChrome.drawTrimmed(fr, noteLabel, left + 10, noteLabelY, noteFieldX - left - 14, UiChrome.TEXT_SUB);
-            if (noteField != null) {
-                noteField.func_146194_f();
-                if (exportNote.isEmpty() && !noteField.func_146206_l()) {
-                    UiChrome.drawTrimmed(fr,
-                        L10n.tr("gtnhclienttweaks.migration.review.notePlaceholder"),
-                        noteFieldX + 4, noteLabelY, noteFieldW - 8, 0x6e6e6e);
-                }
+        int borderColor = !exportNameError.isEmpty() ? 0xffcc4444
+            : destination != null ? 0xff4f9a4f : 0xffaa8833;
+        UiChrome.drawFrame(left, cardTop, right, cardTop + cardHeight, borderColor, 0x94000000);
+        int textX = left + 8;
+        int labelWidth = nameFieldX - textX - 4;
+        String locLabel = L10n.tr("gtnhclienttweaks.migration.review.locLabel");
+        if (editPath || nameField != null) {
+            UiChrome.drawTrimmed(fr, editPath ? locLabel : L10n.tr("gtnhclienttweaks.migration.review.nameLabel"),
+                textX, cardTop + 12, labelWidth, UiChrome.TEXT_SUB);
+            if (editPath) pathField.func_146194_f();
+            else {
+                nameField.func_146194_f();
+                UiChrome.drawTrimmed(fr, ".zip", nameFieldX + nameFieldW + 3, cardTop + 12,
+                    fr.func_78256_a(".zip"), exportNameError.isEmpty() ? UiChrome.ACCENT_GREEN : UiChrome.ACCENT_RED);
             }
         } else {
-            int textX = left + 10;
-            int textW = (right - 8 - PICK_WIDTH) - textX - 8;
-            UiChrome.drawTrimmed(fr, L10n.tr("gtnhclienttweaks.migration.review.destEmpty"),
-                textX, cardTop + 7, textW, UiChrome.ACCENT_GOLD);
-            UiChrome.drawTrimmed(fr,
-                L10n.tr(editPath
-                    ? "gtnhclienttweaks.migration.review.destEditHint"
-                    : "gtnhclienttweaks.migration.review.destPickHint"),
-                textX, cardTop + 21, textW, UiChrome.TEXT_SUB);
+            UiChrome.drawTrimmed(fr, L10n.tr("gtnhclienttweaks.migration.review.destEmpty"), textX,
+                cardTop + 12, right - PICK_WIDTH - textX - 16, UiChrome.ACCENT_GOLD);
+        }
+        if (cardHeight == 69 && destination != null) {
+            UiChrome.drawTrimmed(fr, locLabel, textX, cardTop + 32, labelWidth, UiChrome.TEXT_MUTED);
+            UiChrome.drawTrimmed(fr, destination.getParent().toString(), nameFieldX, cardTop + 32,
+                right - 8 - nameFieldX, UiChrome.TEXT_SUB);
+        }
+        int noteLabelY = cardTop + (cardHeight == 69 ? 51 : 32);
+        UiChrome.drawTrimmed(fr, L10n.tr("gtnhclienttweaks.migration.review.noteLabel"),
+            textX, noteLabelY, labelWidth, UiChrome.TEXT_SUB);
+        noteField.func_146194_f();
+        if (exportNote.isEmpty() && !noteField.func_146206_l()) {
+            UiChrome.drawTrimmed(fr, L10n.tr("gtnhclienttweaks.migration.review.notePlaceholder"),
+                noteFieldX + 4, noteLabelY, noteFieldW - 8, 0x6e6e6e);
         }
     }
 
     boolean mouseClicked(int x, int y, int button, int left, int right, int cardTop, Runnable onPick) {
         if (nameField != null) nameField.func_146192_a(x, y, button);
+        if (pathField != null) pathField.func_146192_a(x, y, button);
         if (noteField != null) noteField.func_146192_a(x, y, button);
         if (button == 0 && destination == null && !editPath
-                && x >= left && x < right - 8 - PICK_WIDTH && y >= cardTop && y < cardTop + CARD_HEIGHT) {
+                && x >= left && x < right - 8 - PICK_WIDTH && y >= cardTop && y < cardTop + 26) {
             onPick.run();
             return true;
         }
@@ -175,16 +167,28 @@ final class ExportForm {
     }
 
     boolean keyTyped(char key, int code, boolean busy, GuiButton confirmBtn, Runnable clearError) {
-        if (code == 15 && nameField != null && noteField != null
-                && (nameField.func_146206_l() || noteField.func_146206_l())) {
-            boolean toNote = nameField.func_146206_l();
-            nameField.func_146195_b(!toNote);
+        GuiTextField fileField = editPath ? pathField : nameField;
+        if (code == 15 && fileField != null && noteField != null
+                && (fileField.func_146206_l() || noteField.func_146206_l())) {
+            boolean toNote = fileField.func_146206_l();
+            fileField.func_146195_b(!toNote);
             noteField.func_146195_b(toNote);
             return true;
         }
-        if (nameField != null && nameField.func_146206_l()) {
-            nameField.func_146201_a(key, code);
-            onNameChanged(nameField.func_146179_b(), busy, confirmBtn, clearError);
+        if (fileField != null && fileField.func_146206_l()) {
+            fileField.func_146201_a(key, code);
+            String value = fileField.func_146179_b();
+            if (!value.equals(editPath ? manualPath : exportName)) {
+                approvedOverwrite = null;
+                clearError.run();
+                if (editPath) manualPath = value;
+                else {
+                    exportName = value;
+                    exportNameEdited = true;
+                }
+                refreshError();
+                if (confirmBtn != null) confirmBtn.field_146124_l = canConfirm(busy);
+            }
             return true;
         }
         if (noteField != null && noteField.func_146206_l()) {
@@ -195,71 +199,68 @@ final class ExportForm {
         return false;
     }
 
-    private void onNameChanged(String value, boolean busy, GuiButton confirmBtn, Runnable clearError) {
-        exportName = value == null ? "" : value;
-        exportNameEdited = true;
-        approvedOverwrite = null;
-        clearError.run();
-        Path parentDir = destination != null ? destination.getParent() : null;
-        String err = ExportDestination.validateName(exportName, parentDir);
-        exportNameError = err == null ? "" : err;
-        if (err == null && destination != null) {
-            destination = ExportDestination.fromName(parentDir, exportName);
-        }
-        if (confirmBtn != null && !editPath) {
-            confirmBtn.field_146124_l = !busy && destination != null && exportNameError.isEmpty();
-        }
-    }
-
     void applyPicked(Path chosen) {
+        chosen = chosen.toAbsolutePath().normalize();
         destination = ExportDestination.fromDialog(chosen);
         exportName = ExportDestination.stripZipSuffix(destination.getFileName().toString());
-        exportNameError = "";
         exportNameEdited = false;
         approvedOverwrite = ExportDestination.approvedReplacement(chosen, destination);
         editPath = false;
+        manualPath = "";
+        refreshError();
     }
 
     void enterManualFallback() {
-        destination = null;
-        approvedOverwrite = null;
-        editPath = true;
+        if (!editPath) {
+            manualPath = destination != null ? destination.toString() : "";
+            approvedOverwrite = null;
+            editPath = true;
+        }
+        refreshError();
     }
 
-    Path resolveDestination(Supplier<Path> manualPath, Consumer<String> onError) {
-        if (editPath) {
-            Path candidate = manualPath.get();
-            if (candidate == null) return null;
-            if (!ExportDestination.hasZipSuffix(candidate)) {
-                onError.accept(L10n.tr("gtnhclienttweaks.migration.err.needZipExt"));
-                return null;
-            }
-            destination = candidate;
-            approvedOverwrite = null;
-            return destination;
-        }
-        if (destination != null) {
-            String nameErr = destinationError();
-            if (nameErr != null) {
-                exportNameError = nameErr;
-                onError.accept(nameErr);
-                return null;
-            }
-            if (!exportNameEdited) return destination;
-            destination = ExportDestination.fromName(destination.getParent(), exportName);
-        }
-        if (destination == null) {
-            onError.accept(L10n.tr("gtnhclienttweaks.migration.err.noDest"));
-            return null;
-        }
-        if (!ExportDestination.hasZipSuffix(destination)) {
-            onError.accept(L10n.tr("gtnhclienttweaks.migration.err.needZipExt"));
+    Path resolveDestination(Consumer<String> onError) {
+        refreshError();
+        if (!exportNameError.isEmpty()) {
+            onError.accept(exportNameError);
             return null;
         }
         return destination;
     }
 
+    private void refreshError() {
+        String error;
+        if (editPath) {
+            destination = null;
+            String raw = manualPath.trim();
+            if (raw.length() >= 2 && raw.startsWith("\"") && raw.endsWith("\"")) raw = raw.substring(1, raw.length() - 1);
+            if (raw.isEmpty()) error = L10n.tr("gtnhclienttweaks.migration.err.emptyPath");
+            else {
+                try {
+                    Path candidate = Paths.get(raw).toAbsolutePath().normalize();
+                    if (candidate.getFileName() == null || !ExportDestination.hasZipSuffix(candidate)) {
+                        error = L10n.tr("gtnhclienttweaks.migration.err.needZipExt");
+                    } else {
+                        destination = candidate;
+                        error = ExportDestination.validatePicked(candidate, null);
+                    }
+                } catch (InvalidPathException | SecurityException invalid) {
+                    error = L10n.tr("gtnhclienttweaks.migration.err.invalidPath");
+                }
+            }
+        } else if (destination == null) error = L10n.tr("gtnhclienttweaks.migration.err.noDest");
+        else if (exportNameEdited) {
+            error = ExportDestination.exportFileNameError(exportName);
+            if (error == null) {
+                destination = ExportDestination.fromName(destination.getParent(), exportName);
+                error = ExportDestination.validatePicked(destination, null);
+            }
+        } else error = ExportDestination.validatePicked(destination, approvedOverwrite);
+        exportNameError = error == null ? "" : error;
+    }
+
     String suggestedFileName(Path gameDir) {
+        if (editPath && destination != null) return destination.getFileName().toString();
         return ExportDestination.exportFileNameError(exportName) == null
             ? ExportDestination.normalizeExportFileName(exportName)
             : ExportDestination.defaultExportFileName(gameDir);
@@ -300,8 +301,4 @@ final class ExportForm {
         }
     }
 
-    private String destinationError() {
-        return exportNameEdited ? ExportDestination.validateName(exportName, destination.getParent())
-            : ExportDestination.validatePicked(destination, approvedOverwrite);
-    }
 }

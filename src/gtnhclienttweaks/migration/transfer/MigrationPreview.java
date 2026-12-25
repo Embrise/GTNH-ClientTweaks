@@ -98,22 +98,39 @@ public final class MigrationPreview {
             ? "gtnhclienttweaks.migration.status.closeSource" : "gtnhclienttweaks.migration.status.modRisk"));
     }
 
+    /** The execution boundary has not been crossed; no import/export writes have begun. */
+    public static final class PreflightFailure extends IOException {
+        PreflightFailure(IOException cause) { super(cause.getMessage(), cause); }
+    }
+
+    private DataSource executionSource(Path game, MigrationPlan plan, boolean exporting, Path path) throws IOException {
+        try {
+            verifyPlan(game, plan, exporting);
+            return DataSource.openResolved(path);
+        } catch (IOException e) { throw new PreflightFailure(e); }
+    }
+
+    private void verifyBeforeExecution(DataSource src, Path game, String version,
+            MigrationItem.ProgressListener listener, List<MigrationItem> records) throws IOException {
+        try { verify(src, game, version, listener, records); }
+        catch (IOException e) { throw new PreflightFailure(e); }
+    }
+
     public MigrationReport importInto(Path game, String uuid, String version, MigrationPlan plan,
                                MigrationItem.ProgressListener listener) throws IOException {
-        verifyPlan(game, plan, false);
-        List<MigrationItem> records = plan.selection();
-        try (DataSource src = DataSource.openResolved(source.path)) {
-            verify(src, game, version, listener, records);
+        try (DataSource src = executionSource(game, plan, false, source.path)) {
+            List<MigrationItem> records = plan.selection();
+            verifyBeforeExecution(src, game, version, listener, records);
             return MigrationEngine.executeImport(src, records, game, uuid, listener, snapshot);
         }
     }
 
     public MigrationReport exportTo(Path game, Path zip, boolean overwrite, String instance, String version,
                              String note, MigrationPlan plan, MigrationItem.ProgressListener listener) throws IOException {
-        verifyPlan(game, plan, true);
-        List<MigrationItem> records = plan.selection();
-        try (DataSource src = DataSource.openResolved(game)) {
-            verify(src, game, version, listener, records);
+        List<MigrationItem> records;
+        try (DataSource src = executionSource(game, plan, true, game)) {
+            records = plan.selection();
+            verifyBeforeExecution(src, game, version, listener, records);
         }
         return ArchiveWriter.write(game, records, zip, instance, version, note,
             overwrite, listener, plan.shareMods, snapshot);

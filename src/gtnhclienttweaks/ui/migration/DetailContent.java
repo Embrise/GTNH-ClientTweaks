@@ -81,7 +81,7 @@ final class DetailContent {
     }
 
     static DetailRenderer.DetailCard sourceDetail(DiscoveredSource s, boolean newerMod,
-            String originLabel, String directory) {
+            String originLabel) {
         DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(s.displayName, UiChrome.TEXT_PRIMARY);
         if (newerMod) {
             card.accentBorder = UiChrome.WARNING_EDGE;
@@ -118,7 +118,7 @@ final class DetailContent {
             card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.modTool"),
                 "GTNH-ClientTweaks v" + s.modVersion, UiChrome.TEXT_SUB, false, 2);
         }
-        card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.dir"), directory, 0xa8a8a8, true, 2);
+        card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.dir"), s.path.toString(), 0xa8a8a8, true, 2);
         return card;
     }
 
@@ -142,6 +142,8 @@ final class DetailContent {
     }
 
     static String backupCardDesc(BackupTransaction.BackupInfo info) {
+        if (info.invalid || !info.readable) return L10n.tr(info.invalid
+            ? "gtnhclienttweaks.migration.backup.invalidSummary" : "gtnhclienttweaks.migration.backup.summaryUnknown");
         String scopeStr = String.join(L10n.tr("gtnhclienttweaks.migration.listSep"), info.scopeTags);
         if (!info.sourceLabel.isEmpty() && !scopeStr.isEmpty()) {
             return L10n.tr("gtnhclienttweaks.migration.backup.cardFromScope", info.sourceLabel, scopeStr);
@@ -160,6 +162,11 @@ final class DetailContent {
     static DetailRenderer.DetailCard backupDetail(Path p, BackupTransaction.BackupInfo info) {
         DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(stamp(p) + " | " + backupOpLabel(info),
             info.interrupted ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY);
+        if (info.invalid || !info.readable) {
+            card.accentBorder = UiChrome.WARNING_EDGE;
+            return card.addText(backupCardDesc(info), UiChrome.ACCENT_GOLD)
+                .addPath(L10n.tr("gtnhclienttweaks.migration.detail.label.dir"), p.toString(), UiChrome.TEXT_SUB);
+        }
         if (info.interrupted) {
             card.accentBorder = UiChrome.WARNING_EDGE;
             card.addText(L10n.tr("gtnhclienttweaks.migration.backup.interruptedDetail"), UiChrome.ACCENT_GOLD);

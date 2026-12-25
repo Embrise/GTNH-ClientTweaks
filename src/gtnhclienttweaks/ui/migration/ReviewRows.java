@@ -4,151 +4,129 @@ import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.MigrationPlan;
+import gtnhclienttweaks.migration.model.MigrationSelection;
+import gtnhclienttweaks.migration.model.MigrationSelection.GroupSummary;
+import gtnhclienttweaks.migration.model.MigrationSelection.CountUnit;
 import gtnhclienttweaks.migration.transfer.MigrationEngine;
 import gtnhclienttweaks.ui.UiChrome;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
-import net.minecraft.client.gui.FontRenderer;
 import static gtnhclienttweaks.ui.migration.DetailContent.*;
 
-/** Read-only confirmation rows. Unselected records only supply group denominators. */
+/** Final read-only summary of a frozen plan; candidates supply only the available denominators. */
 final class ReviewRows {
     private final List<Row> rows;
-    private final FontRenderer font;
-    private final int wrapW;
 
-    ReviewRows(List<Row> rows, FontRenderer font, int width) {
+    ReviewRows(List<Row> rows) {
         this.rows = rows;
-        this.font = font;
-        this.wrapW = Math.max(100, width - 36);
     }
 
     void render(List<MigrationItem> items, List<MigrationItem> selection, MigrationPlan plan,
-                boolean exporting, SettingRows comparisons) {
-        if (!exporting && (plan.changes > 0 || plan.skipped > 0)) {
-            info(L10n.tr("gtnhclienttweaks.migration.plan.title"),
-                L10n.tr("gtnhclienttweaks.migration.plan.summary", plan.changes, plan.skipped, plan.worlds));
+                boolean exporting) {
+        if (!exporting && (plan.changes > 0 || plan.skipped > 0 || plan.worlds > 0)) {
+            String title = tr("plan.title");
+            String summary = tr("plan.summary", plan.changes, plan.skipped, plan.worlds);
+            rows.add(row("review:summary", title, summary, new DetailRenderer.DetailCard(title, UiChrome.TEXT_PRIMARY)
+                .addText(summary, UiChrome.TEXT_SUB)));
         }
-        for (MigrationItem item : selection) if (item.category.preference()) {
-            if (item.risk() != null) confirmed(item);
-            else if (hasSettingChanges(item)) {
-                comparisons.add(item);
-            } else pathRows(name(item), exporting ? item.detailSummary : policy(item, selection));
-        }
-        for (Category cat : Category.ONLINE) {
-            List<MigrationItem> records = records(items, cat);
-            if (records.isEmpty()) continue;
-            List<MigrationItem> chosen = records(selection, cat);
-            int number = chosen.size();
-            selectedGroup(cat, chosen, records.size(),
-                number == 0 ? L10n.tr("gtnhclienttweaks.migration.review.skipped") : onlinePolicy(cat, exporting));
-        }
-        for (MigrationItem it : records(selection, Category.WORLD)) {
-            String summary = size(it.bytes);
-            List<String> comps = new ArrayList<>();
-            for (MigrationItem.Companion part : MigrationItem.Companion.values()) {
-                if (it.includes(part)) comps.add(companionName(part));
-            }
-            if (!comps.isEmpty()) summary += " | " + String.join(L10n.tr("gtnhclienttweaks.migration.listSep"), comps);
-            pathRows(worldName(it), summary);
-        }
-        if (!exporting && plan.worlds > 0)
-            pathRows(L10n.tr("gtnhclienttweaks.migration.world.copyTitle"),
-                L10n.tr("gtnhclienttweaks.migration.world.copyHint"));
-        List<MigrationItem> selectedCustomCfg = records(selection, Category.CUSTOM_CFG);
-        if (!exporting && !selectedCustomCfg.isEmpty()) {
-            info(L10n.tr("gtnhclienttweaks.migration.customCfg.reviewTitle"),
-                L10n.tr("gtnhclienttweaks.migration.customCfg.spNotice"));
-        }
-        for (MigrationItem item : selectedCustomCfg) {
-            if (item.risk() != null) confirmed(item);
-            else if (hasSettingChanges(item)) {
-                comparisons.add(item);
-            } else pathRows(name(item), settingSummary(item));
-        }
-        for (MigrationItem item : selection) if (item.category == Category.PACK_ORDER) {
-            if (item.risk() != null) confirmed(item);
-            else pathRows(name(item), exporting ? item.detailSummary : policy(item, selection));
-        }
-        for (Category cat : Category.values()) if (cat.extra()) {
-            List<MigrationItem> group = records(items, cat);
-            List<MigrationItem> chosen = records(selection, cat);
-            int selected = chosen.size();
-            if (selected > 0) selectedGroup(cat, chosen, group.size(),
-                L10n.tr(exporting
-                    ? "gtnhclienttweaks.migration.review.extraExport"
-                    : "gtnhclienttweaks.migration.review.extraImport"));
-        }
+        group("personal", Arrays.asList(Category.GAME, Category.KEYS), items, selection, exporting);
+        group("modPrefs", Arrays.asList(Category.TWEAKS, Category.MAP_PREFS, Category.NEI_PREFS, Category.NEI_GLOBAL), items, selection, exporting);
+        group("rules", Arrays.asList(Category.CUSTOM_CFG), items, selection, exporting);
+        group("singleplayer", Arrays.asList(Category.WORLD), items, selection, exporting);
+        group("multiplayer", Category.ONLINE, items, selection, exporting);
+        group("extras", Arrays.asList(Category.PACKS, Category.PACK_ORDER, Category.SHADERS, Category.SHOTS, Category.PLANS), items, selection, exporting);
     }
 
-    private void selectedGroup(Category category, List<MigrationItem> chosen, int total, String description) {
-        Row group = new Row(L10n.tr("gtnhclienttweaks.migration.review.groupCount", category.tag(), chosen.size(), total),
-            description, UiChrome.TEXT_PRIMARY, null);
-        int selected = chosen.size();
-        DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(category.tag(),
-            selectionColor(selected > 0, selected > 0 && selected < total));
-        card.selection = selected + " / " + total;
-        card.addText(description, UiChrome.TEXT_SUB);
-        group.detailCard = card;
-        group.inspectKey = "review:category:" + category.name();
-        List<Row> children = new ArrayList<>();
-        for (MigrationItem item : chosen) {
-            String location = item.category == Category.SERVERS_DAT ? item.sourceKey : item.sourceRelDir;
-            String locationLabel = L10n.tr(item.category == Category.SERVERS_DAT
-                ? "gtnhclienttweaks.migration.detail.label.serverAddr"
-                : "gtnhclienttweaks.migration.detail.label.relPath");
-            card.addPath(name(item), location, UiChrome.TEXT_PRIMARY);
-            DetailRenderer.DetailCard detail = new DetailRenderer.DetailCard(name(item), UiChrome.TEXT_PRIMARY)
-                .addPath(locationLabel, location, UiChrome.TEXT_SUB);
-            if (item.risk() != null) {
-                // Keep the original, separate risk notice in the same group, but expose its full location too.
-                int first = children.size();
-                pathRows(children, L10n.tr("gtnhclienttweaks.migration.review.riskItem", name(item)), item.risk());
-                if (first < children.size()) children.get(first).detailCard = detail.addText(item.risk(), UiChrome.ACCENT_GOLD);
-            } else {
-                Row row = new Row(name(item), location, UiChrome.TEXT_PRIMARY, null);
-                row.detailCard = detail;
-                children.add(row);
+    private void group(String id, List<Category> categories, List<MigrationItem> items,
+            List<MigrationItem> selection, boolean exporting) {
+        List<MigrationItem> candidates = new ArrayList<>(), chosen = new ArrayList<>();
+        for (Category cat : categories) {
+            candidates.addAll(records(items, cat));
+            chosen.addAll(records(selection, cat));
+        }
+        if (chosen.isEmpty()) return;
+        String title = id.equals("rules") ? tr("group.customCfg") : tr("group." + id);
+        GroupSummary available = MigrationSelection.summarizeGroup(candidates);
+        int total = available.displayTotal;
+        int selected = frozenCount(chosen, available.countUnit);
+        String counts = tr(available.countUnit == CountUnit.SETTINGS ? "diff.chosen"
+            : available.countUnit == CountUnit.RULES ? "rules.chosen" : "detail.itemsSelected", selected, total);
+        DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(title, UiChrome.TEXT_PRIMARY);
+        card.selection = selected + "/" + total;
+        long accepted = chosen.stream().filter(MigrationItem::hasRisk).count();
+        String riskCount = accepted == 0 ? "" : tr("group.confirmed", accepted);
+        Row group = row("review:group:" + id, title, counts + (riskCount.isEmpty() ? "" : " | " + riskCount), card);
+        if (!riskCount.isEmpty()) card.addText(riskCount, UiChrome.ACCENT_GOLD);
+        for (Category cat : categories) {
+            List<MigrationItem> records = records(chosen, cat);
+            if (records.isEmpty()) continue;
+            GroupSummary category = MigrationSelection.summarizeGroup(records(candidates, cat));
+            int catSelected = frozenCount(records, category.countUnit);
+            int catTotal = category.displayTotal;
+            if (categories.size() > 1)
+                card.addFile(cat.tag(), catSelected + "/" + catTotal, UiChrome.TEXT_PRIMARY,
+                    selectionColor(true, catSelected < catTotal));
+        }
+        if (!exporting && id.equals("rules")) card.addText(tr("customCfg.spNotice"), UiChrome.ACCENT_GOLD);
+        if (!exporting && id.equals("singleplayer")) card.addText(tr("world.copyHint"), UiChrome.TEXT_SUB);
+        group.children = entries -> {
+            SettingRows settings = new SettingRows(entries, exporting);
+            for (MigrationItem it : chosen) {
+                if (hasSettingChanges(it)) settings.add(it);
+                else entries.add(object(it, selection, exporting));
             }
-        }
-        if (!children.isEmpty()) {
-            // The confirmation groups were always open, with no collapse control.
-            group.disclosure = ItemList.Disclosure.FIXED;
-            group.children = entries -> entries.addAll(children);
-        }
+        };
         rows.add(group);
     }
 
-    private void confirmed(MigrationItem item) {
-        pathRows(L10n.tr("gtnhclienttweaks.migration.review.riskItem", name(item)), item.risk());
+    /** Unit and denominator are shared with SELECT. Only the numerator comes from the frozen plan. */
+    private static int frozenCount(List<MigrationItem> chosen, CountUnit unit) {
+        return unit == CountUnit.ITEMS ? chosen.size()
+            : chosen.stream().mapToInt(MigrationItem::selectedSettingCount).sum();
     }
 
-    private void info(String name, String description) {
-        rows.add(new Row(name, description, UiChrome.TEXT_PRIMARY, null));
+    private static Row object(MigrationItem it, List<MigrationItem> selection, boolean exporting) {
+        String title = it.category == Category.WORLD ? worldName(it) : name(it);
+        String location = it.category == Category.SERVERS_DAT ? it.sourceKey : it.sourceRelDir;
+        String key = "review:object:" + it.category + ":" + it.sourceRelDir + ":" + it.sourceKey + ":" + it.serverIndex();
+        DetailRenderer.DetailCard detail = new DetailRenderer.DetailCard(title,
+            it.hasRisk() ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY);
+        detail.addPath(tr(it.category == Category.SERVERS_DAT ? "detail.label.serverAddr" : "detail.label.relPath"),
+            location, UiChrome.TEXT_SUB);
+        String description;
+        if (it.category == Category.WORLD) {
+            description = size(it.bytes);
+            for (MigrationItem.Companion part : MigrationItem.Companion.values())
+                if (it.includes(part)) detail.addText(companionName(part), UiChrome.TEXT_SUB);
+            if (!exporting) detail.addText(tr("world.copyHint"), UiChrome.TEXT_SUB);
+        } else if (it.category.online()) description = onlinePolicy(it.category, exporting);
+        else if (it.category.extra()) description = tr(exporting ? "review.extraExport" : "review.extraImport");
+        else description = exporting ? it.detailSummary : policy(it, selection);
+        if (it.hasRisk()) {
+            detail.addText(it.risk(), UiChrome.ACCENT_GOLD);
+            description = it.risk();
+        } else if (description != null && !description.isEmpty()) detail.addText(description, UiChrome.TEXT_SUB);
+        Row result = row(key, title, it.hasRisk() || it.category == Category.WORLD || it.category == Category.PACK_ORDER
+            ? (description == null ? "" : description) : location, detail);
+        if (it.hasRisk()) result.descColor = UiChrome.ACCENT_GOLD;
+        return result;
     }
 
-    private void pathRows(String name, String text) { pathRows(rows, name, text); }
-
-    @SuppressWarnings("unchecked")
-    private void pathRows(List<Row> destination, String name, String text) {
-        List<String> lines = new ArrayList<>();
-        for (Object line : font.func_78271_c(text, wrapW)) {
-            lines.add(String.valueOf(line));
-        }
-        if (lines.isEmpty()) return;
-        destination.add(new Row(name, lines.get(0), UiChrome.TEXT_PRIMARY, null));
-        for (int i = 1; i < lines.size(); i += 2) {
-            String first = lines.get(i);
-            String second = (i + 1 < lines.size()) ? lines.get(i + 1) : "";
-            destination.add(new Row(first, second, UiChrome.TEXT_SUB, null));
-        }
+    private static Row row(String key, String title, String description, DetailRenderer.DetailCard card) {
+        Row row = new Row(title, description, UiChrome.TEXT_PRIMARY, null);
+        row.inspectKey = key;
+        row.detailCard = card;
+        return row;
     }
+
+    private static String tr(String key, Object... args) { return L10n.tr("gtnhclienttweaks.migration." + key, args); }
 
     private static String policy(MigrationItem it, List<MigrationItem> items) {
         if (it.category == Category.PACK_ORDER) return MigrationEngine.previewPackOrder(it, items);
         if (it.importSummary != null) return it.importSummary;
-        if (it.category == Category.NEI_GLOBAL) return L10n.tr("gtnhclienttweaks.migration.policy.neiGlobal");
-        return L10n.tr("gtnhclienttweaks.migration.policy.default");
+        if (it.category == Category.NEI_GLOBAL) return tr("policy.neiGlobal");
+        return tr("policy.default");
     }
 }

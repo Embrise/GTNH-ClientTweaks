@@ -34,7 +34,7 @@ public final class BackupTransaction implements AutoCloseable {
     private Path work;
     Path dir;
 
-    private static final class Change {
+    static final class Change {
         final Path rel;
         final String before, after;
         final boolean ownedAdd;
@@ -406,20 +406,21 @@ public final class BackupTransaction implements AutoCloseable {
     /** Metadata and content summary extracted from a published backup folder. */
     public static final class BackupInfo {
         public final Path path;
-        public final boolean legacy, interrupted, readable;
+        public final boolean legacy, interrupted, readable, invalid;
         public final String operation, modVersion, sourceLabel;
         public final int overwrittenCount, addedCount;
         public final long backupBytes;
         public final List<String> scopeTags;
         public final List<String> treeNotes;
 
-        BackupInfo(Path path, boolean legacy, boolean interrupted, boolean readable,
+        BackupInfo(Path path, boolean legacy, boolean interrupted, boolean readable, boolean invalid,
                 String operation, String modVersion, String sourceLabel,
                 int overwrittenCount, int addedCount, long backupBytes, List<String> scopeTags, List<String> treeNotes) {
             this.path = path;
             this.legacy = legacy;
             this.interrupted = interrupted;
             this.readable = readable;
+            this.invalid = invalid;
             this.operation = operation;
             this.modVersion = modVersion;
             this.sourceLabel = sourceLabel;
@@ -445,48 +446,60 @@ public final class BackupTransaction implements AutoCloseable {
         if (!Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS)
                 || !Files.isRegularFile(hash, LinkOption.NOFOLLOW_LINKS) || Files.size(hash) != 44
                 || !digest(manifest).equals(new String(Files.readAllBytes(hash), StandardCharsets.US_ASCII))) throw invalid();
-        List<Change> result = new ArrayList<>();
-        Set<Path> seen = new HashSet<>();
+        List<Change> changes;
         try {
             Map<String,Object> meta = MiniJson.asObject(MiniJson.parseMetadata(
                 new String(Files.readAllBytes(manifest), StandardCharsets.UTF_8)));
-            if (meta == null || !(meta.get("formatVersion") instanceof Number)) throw invalid();
-            String version = meta.get("formatVersion").toString();
-            if (!"1".equals(version) && !"2".equals(version)) throw invalid();
-            List<Object> rows = MiniJson.asArray(meta.get("changes"));
-            List<Object> planned = MiniJson.asArray(meta.get("worldTrees"));
-            if (rows == null || (rows.isEmpty() && (planned == null || planned.isEmpty()))) throw invalid();
-            Set<String> ownedAdds = new HashSet<>();
-            if (meta.containsKey("ownedAdds")) {
-                List<Object> owned = MiniJson.asArray(meta.get("ownedAdds"));
-                if (owned == null) throw invalid();
-                for (Object path : owned)
-                    if (!(path instanceof String) || !ownedAdds.add((String) path)) throw invalid();
-            }
-            if ("2".equals(version) && ownedAdds.isEmpty()) throw invalid();
-            for (Object row : rows) {
-                List<Object> fields = MiniJson.asArray(row);
-                if (fields == null || fields.size() != 3) throw invalid();
-                String path = MiniJson.asString(fields.get(0), "");
-                String before = MiniJson.asString(fields.get(1), "");
-                String after = MiniJson.asString(fields.get(2), "");
-                if (path.isEmpty() || !path.equals(DataSource.validateZipPath(path))
-                        || !before.matches("-|[A-Za-z0-9+/]{43}=") || !after.matches("-|[A-Za-z0-9+/]{43}=")) throw invalid();
-                Path rel = relative(root.resolve(path));
-                if (!seen.add(rel)) throw invalid();
-                if (!ABSENT.equals(before)) {
-                    Path copy = backup.resolve("files").resolve(rel);
-                    for (Path p = copy; !p.equals(backup); p = p.getParent())
-                        if (Files.isSymbolicLink(p)) throw invalid();
-                    if (!state(copy).equals(before)) throw invalid();
-                }
-                boolean ownedAdd = ownedAdds.remove(path);
-                if (ownedAdd && (!ABSENT.equals(before) || ABSENT.equals(after))) throw invalid();
-                result.add(new Change(rel, before, after, ownedAdd));
-            }
-            if (!ownedAdds.isEmpty()) throw invalid();
+            changes = parseManifestChanges(meta);
         } catch (IllegalArgumentException e) { throw invalid(); }
-        return result;
+        for (Change c : changes) {
+            // Real destination and payload checks are still mandatory at execution.
+            Path rel = relative(root.resolve(c.rel));
+            if (!ABSENT.equals(c.before)) {
+                Path copy = backup.resolve("files").resolve(rel);
+                for (Path p = copy; !p.equals(backup); p = p.getParent())
+                    if (Files.isSymbolicLink(p)) throw invalid();
+                if (!state(copy).equals(c.before)) throw invalid();
+            }
+        }
+        return changes;
+    }
+
+    /** The authenticated manifest's structural contract, shared by inspection and restore.
+     * No target instance, payload reads or recovery actions occur here. */
+    static List<Change> parseManifestChanges(Map<String,Object> meta) throws IOException {
+        if (meta == null || !(meta.get("formatVersion") instanceof Number)) throw invalid();
+        String version = meta.get("formatVersion").toString();
+        if (!"1".equals(version) && !"2".equals(version)) throw invalid();
+        List<Object> rows = MiniJson.asArray(meta.get("changes"));
+        List<Object> planned = MiniJson.asArray(meta.get("worldTrees"));
+        if (rows == null || (rows.isEmpty() && (planned == null || planned.isEmpty()))) throw invalid();
+        Set<String> ownedAdds = new HashSet<>();
+        if (meta.containsKey("ownedAdds")) {
+            List<Object> owned = MiniJson.asArray(meta.get("ownedAdds"));
+            if (owned == null) throw invalid();
+            for (Object path : owned)
+                if (!(path instanceof String) || !ownedAdds.add((String) path)) throw invalid();
+        }
+        if ("2".equals(version) && ownedAdds.isEmpty()) throw invalid();
+        List<Change> changes = new ArrayList<>();
+        Set<Path> seen = new HashSet<>();
+        for (Object row : rows) {
+            List<Object> fields = MiniJson.asArray(row);
+            if (fields == null || fields.size() != 3) throw invalid();
+            String path = MiniJson.asString(fields.get(0), "");
+            String before = MiniJson.asString(fields.get(1), "");
+            String after = MiniJson.asString(fields.get(2), "");
+            if (path.isEmpty() || !path.equals(DataSource.validateZipPath(path))
+                    || !before.matches("-|[A-Za-z0-9+/]{43}=") || !after.matches("-|[A-Za-z0-9+/]{43}=")) throw invalid();
+            Path rel = Paths.get(path).normalize();
+            if (!seen.add(rel)) throw invalid();
+            boolean ownedAdd = ownedAdds.remove(path);
+            if (ownedAdd && (!ABSENT.equals(before) || ABSENT.equals(after))) throw invalid();
+            changes.add(new Change(rel, before, after, ownedAdd));
+        }
+        if (!ownedAdds.isEmpty()) throw invalid();
+        return changes;
     }
 
     public static String restore(Path game, Path backup) throws IOException {

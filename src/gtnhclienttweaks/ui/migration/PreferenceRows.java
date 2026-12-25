@@ -101,7 +101,7 @@ final class PreferenceRows {
     }
 
     /** Skip details remain observations; never create a setting choice or a second migration item. */
-    private static void appendSkipped(DetailCard card, FilePreview preview) {
+    static void appendSkipped(DetailCard card, FilePreview preview) {
         if (preview.skipped() == 0) return;
         card.divide().addText(L10n.tr("gtnhclienttweaks.migration.diff.skipped", preview.skipped()), ACCENT_GOLD);
         Map<SkipReason, List<String>> groups = new EnumMap<>(SkipReason.class);

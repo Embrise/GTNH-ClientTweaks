@@ -207,7 +207,7 @@ final class SourceBrowser {
                 r.extra = L10n.tr("gtnhclienttweaks.migration.source.notePrefix", s.note);
                 r.extraColor = 0xe6c87a;
             }
-            r.detailCard = sourceDetail(s, newerMod, r.packOrigin, directory);
+            r.detailCard = sourceDetail(s, newerMod, r.packOrigin);
             rows.add(r);
         }
         return notes ? 46 : 36;

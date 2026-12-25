@@ -104,11 +104,30 @@ public final class VerifyModMetadata {
                 "url", "https://example.com/" + repeat('x', 2100))));
             jar(target.resolve("mods/target-only.jar"), Collections.singletonList(fields("modid", "target-only",
                 "name", "Target Only", "url", "https://example.org/target-only")));
+            jar(source.resolve("mods/one.jar"), Collections.singletonList(fields("modid", "single-example",
+                "name", "One Example", "version", "1.4.3", "authorList", Collections.singletonList("Example Author"),
+                "url", "https://example.com/one", "description", "Single source description")));
+            jar(source.resolve("mods/paired-old.jar"), Collections.singletonList(fields("modid", "paired-example",
+                "name", "Paired Example", "version", "1", "authors", "Shared Author",
+                "url", "https://example.org/paired", "description", "Old declaration")));
+            jar(target.resolve("mods/paired-new.jar"), Collections.singletonList(fields("modid", "paired-example",
+                "name", "Paired Example", "version", "2", "authors", "Shared Author",
+                "url", "https://example.org/paired", "description", "New declaration")));
+            jar(source.resolve("mods/common-old.jar"), Collections.singletonList(fields("modid", "common-example",
+                "name", "Common Example", "version", "1", "authors", "Common Author",
+                "url", "https://example.org/common", "description", "Exactly the same description")));
+            jar(target.resolve("mods/common-new.jar"), Collections.singletonList(fields("modid", "common-example",
+                "name", "Common Example", "version", "2", "authors", "Common Author",
+                "url", "https://example.org/common", "description", "Exactly the same description")));
+            jar(source.resolve("mods/renamed-old.jar"), Collections.singletonList(fields("modid", "renamed-example",
+                "name", "Original Name", "version", "1")));
+            jar(target.resolve("mods/renamed-new.jar"), Collections.singletonList(fields("modid", "renamed-example",
+                "name", "renamed-example", "version", "2")));
 
             ModCheck local = compare(source, target);
             ModCheck.Difference multi = difference(local, "example-a, example-b");
             check(multi.state == ModCheck.State.VERSION && multi.before.equals("1") && multi.after.equals("2")
-                && local.missing == 1 && local.unconfirmed == 0, "Existing comparison and risk semantics");
+                && local.missing == 2 && local.unconfirmed == 0, "Existing comparison and risk semantics");
             check(multi.sourceMetadata.size() == 2 && multi.targetMetadata.size() == 2, "Every Mod ID has its own declaration");
             JarMetadata.Declaration a = metadata(multi.sourceMetadata, "example-a");
             JarMetadata.Declaration b = metadata(multi.sourceMetadata, "example-b");

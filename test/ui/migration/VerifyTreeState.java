@@ -67,11 +67,12 @@ public final class VerifyTreeState {
             roots.add(settings);
             roots.add(row("tail"));
             list.clearForInit();
+            list.interaction = ItemList.Interaction.REVIEW;
             list.bindTree(roots, state, false, this::refresh);
-            bounds(list, false);
+            bounds(list, true);
         }
 
-        void open(String key) { click(list, key, list.rowLeft(find(list, key)) + 8); }
+        void open(String key) { click(list, key, find(list, key).disclosable() ? list.right - 12 : list.rowLeft(find(list, key)) + 8); }
     }
 
     private static final class SelectFixture {

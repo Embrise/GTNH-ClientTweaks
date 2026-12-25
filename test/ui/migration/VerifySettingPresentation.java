@@ -128,30 +128,19 @@ public final class VerifySettingPresentation {
         new SettingRows(roots, false).add(item);
         Row reviewedOverview = roots.get(0);
         List<Row> reviewedFiles = children(reviewedOverview);
-        List<Row> reviewedLeaves = children(reviewedFiles.get(0));
-        DetailEntry reviewedMove = matching(reviewedOverview.detailCard, readable);
         DetailEntry reviewedFileMove = matching(reviewedFiles.get(0).detailCard, readable);
-        DetailEntry reviewedLeafMove = matching(reviewedLeaves.get(0).detailCard, readable);
-        sameDisplay(fileMove, reviewedMove);
-        sameDisplay(reviewedMove, reviewedFileMove);
-        sameDisplay(reviewedFileMove, reviewedLeafMove);
-        check(reviewedMove.change == reviewedFileMove.change && reviewedMove.change == reviewedLeafMove.change,
-            "Confirmation overview, file and leaf reuse one interpreted setting");
-        check(reviewedMove.toggle == null && reviewedFileMove.toggle == null && reviewedLeafMove.toggle == null
-            && reviewedLeaves.get(0).name.equals(readable)
-            && reviewedLeaves.get(0).description.equals(Comparison.IMPORT.summary(reviewedMove.change))
-            && changes(reviewedOverview.detailCard).size() == 2 && reviewedLeaves.size() == 1,
-            "Only selected settings appear in confirmation and none has an editor");
-        note(reviewedOverview.detailCard, reviewedMove);
+        sameDisplay(fileMove, reviewedFileMove);
+        check(changes(reviewedOverview.detailCard).isEmpty()
+            && reviewedFileMove.toggle == null && changes(reviewedFiles.get(0).detailCard).size() == 1
+            && reviewedFiles.get(0).children == null,
+            "Confirmation overview contains only file summaries; the selected value has one read-only detail");
         note(reviewedFiles.get(0).detailCard, reviewedFileMove);
-        note(reviewedLeaves.get(0).detailCard, reviewedLeafMove);
-        check(reviewedOverview.detailCard.entries.stream().noneMatch(entry -> EXCLUDED_NOTE.equals(entry.value))
-            && reviewedOverview.detailCard.comparison == Comparison.IMPORT
+        check(reviewedFiles.get(0).detailCard.entries.stream().noneMatch(entry -> EXCLUDED_NOTE.equals(entry.value))
             && reviewedFiles.get(0).detailCard.comparison == Comparison.IMPORT,
             "Unselected notes and editor semantics do not leak into review");
         font.lines.clear();
-        DetailRenderer.drawDetailPanel(font, reviewedLeaves.get(0).detailCard, 0, 0, 720, 300, "Details", "");
-        check(font.drawn.contains(MOVE), "Read-only change details retain the raw key label");
+        DetailRenderer.drawDetailPanel(font, reviewedFiles.get(0).detailCard, 0, 0, 720, 300, "Details", "");
+        check(font.drawn.contains(MOVE), "Read-only file detail retains the raw key label");
 
         fileMove.toggle.run();
         check(!item.includesSetting(BOGO, MOVE) && refreshes[0] == 1 && sorter.changes.get(MOVE) == original
@@ -166,7 +155,7 @@ public final class VerifySettingPresentation {
         Row export = new PreferenceRows(choices, true, () -> {}).root(item, item.category.tag(), () -> choices.toggle(item));
         roots.clear();
         new SettingRows(roots, true).add(item);
-        check(children(export).get(0).detailCard.comparison == Comparison.EXPORT && roots.get(0).detailCard.comparison == Comparison.EXPORT,
+        check(children(export).get(0).detailCard.comparison == Comparison.EXPORT && children(roots.get(0)).get(0).detailCard.comparison == Comparison.EXPORT,
             "Ordinary export comparison mode remains export, not import or defaults");
     }
 
