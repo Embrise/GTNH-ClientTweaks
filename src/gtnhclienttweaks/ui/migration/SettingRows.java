@@ -36,14 +36,11 @@ final class SettingRows {
             file.detailCard.comparison = mode;
             file.detailCard.addPath("", path, UiChrome.TEXT_SUB);
             MigrationItem.FilePreview preview = item.filePreviews.get(path);
-            String observations = preview.same > 0
-                ? gtnhclienttweaks.L10n.tr("gtnhclienttweaks.migration.diff.same", preview.same) : "";
-            observations = PreferenceRows.withDefaultChanges(observations, preview.bothDefaultCount());
-            if (!observations.isEmpty()) file.detailCard.addText(observations, UiChrome.TEXT_SUB);
+            PreferenceRows.Observations observations = new PreferenceRows.Observations(preview);
+            observations.addTo(file.detailCard);
             for (SettingPresentation setting : settingPresentations(item, path, true)) setting.addTo(file.detailCard);
             if (!exporting) PreferenceRows.appendSkipped(file.detailCard, preview);
-            overview.addFile(path, PreferenceRows.withDefaultChanges(counts, preview.bothDefaultCount()),
-                UiChrome.TEXT_PRIMARY, selectionColor(true, selected < total));
+            observations.annotate(overview.addFile(path, counts, UiChrome.TEXT_PRIMARY, selectionColor(true, selected < total)));
             files.add(file);
         }
         // Preserve the category identity for options.txt shared by game and key settings.

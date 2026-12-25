@@ -101,7 +101,7 @@ public final class VerifyFileSettingView {
         check(files.size() == 3 && OPTIONS.equals(files.get(0).value) && OTHER.equals(files.get(1).value)
             && OPTIONS.equals(files.get(2).value), "File summaries preserve separate owners even at the same path");
         check(files.get(0).fileCounts.startsWith("1/2") && files.get(0).fileObservations.equals(L10n.tr("gtnhclienttweaks.migration.diff.same", 3))
-            && files.get(0).fileAttention.equals(L10n.tr("gtnhclienttweaks.migration.diff.skipped", 1))
+            && files.get(0).attentionText().equals(L10n.tr("gtnhclienttweaks.migration.diff.skipped", 1))
             && files.get(1).fileCounts.equals("3/3") && files.get(2).fileCounts.equals("0/1"),
             "Available fields, selected fields and non-migrated statuses have distinct counts");
         check(files.stream().allMatch(entry -> entry.color == UiChrome.TEXT_PRIMARY)

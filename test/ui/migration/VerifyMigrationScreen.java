@@ -3194,6 +3194,8 @@ public final class VerifyMigrationScreen {
         VerifyImportReviewLayout.run();
         VerifyLegacyDefaultsUi.run();
         VerifyDualDefaultUi.run();
+        VerifyObservationHelp.run();
+        VerifyMigrationExplanations.run();
         VerifyExportFallback.run();
         VerifySettingPresentation.run();
         VerifyFileSettingView.run();

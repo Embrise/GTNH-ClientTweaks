@@ -365,6 +365,8 @@ public final class MigrationScreen extends SingleClickScreen {
         title = L10n.tr("gtnhclienttweaks.migration.disks.title");
         hint = L10n.tr("gtnhclienttweaks.migration.disks.hint", selectedDisks.size(), diskOptions.size());
         frame.rowH = 24;
+        frame.listY = frame.layoutListNote(field_146289_q, L10n.tr("gtnhclienttweaks.migration.disks.readOnly"),
+            frame.listY, frame.innerW);
         for (Path root : diskOptions) {
             boolean selected = selectedDisks.contains(root);
             list.rows.add(new Row(root.toString(), "",
@@ -416,8 +418,9 @@ public final class MigrationScreen extends SingleClickScreen {
             if (field_146289_q.func_78256_a(guided) <= frame.panelRight - frame.panelLeft - 16) hint = guided;
             presetBar(frame.listY, frame.innerW);
             frame.next = L10n.tr("gtnhclienttweaks.migration.btn.next");
-        }
-        frame.listY += 24;
+            frame.listY = frame.layoutListNote(field_146289_q,
+                L10n.tr("gtnhclienttweaks.migration.select.allRegularHint"), frame.listY + 24, frame.innerW);
+        } else frame.listY += 24;
     }
 
     private void warningPage() {
@@ -1112,6 +1115,7 @@ public final class MigrationScreen extends SingleClickScreen {
             exportForm.drawReview(field_146289_q, frame.left, frame.actionRight, frame.cardTop);
         }
 
+        frame.drawListNote(field_146289_q);
         list.draw(field_146289_q, mx, my, canBrowseRows(), page == Page.REVIEW);
 
         if (field != null) {

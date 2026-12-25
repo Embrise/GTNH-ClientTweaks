@@ -16,6 +16,29 @@ final class DetailRenderer {
     private static final int GLYPH = 8, PITCH = 11, ROW_PAD = 5;
     // A plan's two states use one colour throughout the result row, not per value or action.
     static final int IMPORT_SELECTED_TEXT = 0x9be69b, IMPORT_RETAINED_TEXT = TEXT_SECONDARY;
+    private static final int HELP_WIDTH = 11, HELP_HEIGHT = 9, HELP_GAP = 3, TIP_PAD = 5;
+
+    private enum HelpKind {
+        SKIPPED("helpSkipped"), DEFAULT_CHANGE("helpDefaults");
+        final String key;
+        HelpKind(String key) { this.key = "gtnhclienttweaks.migration.diff." + key; }
+    }
+
+    /** Compact, read-only observation label with its own independent help icon. */
+    private static final class HelpSpan {
+        final String text;
+        final int left, color, icon;
+        final HelpKind kind;
+        HelpSpan(String text, int left, int color, int icon, HelpKind kind) {
+            this.text = text; this.left = left; this.color = color; this.icon = icon; this.kind = kind;
+        }
+    }
+
+    private static final class HelpHover {
+        final HelpKind kind;
+        final int x, y;
+        HelpHover(HelpKind kind, int x, int y) { this.kind = kind; this.x = x; this.y = y; }
+    }
 
     enum Comparison {
         IMPORT, DEFAULTS, EXPORT;
@@ -49,9 +72,13 @@ final class DetailRenderer {
         SettingChange change;
         int trailingColor;
         String rawKey, keep, use, fileCounts, note;
-        String fileObservations = "", fileAttention = "";
+        String fileObservations = "", skippedStat = "", defaultsStat = "";
         Runnable toggle, open;
         boolean checked, bothOfficialDefaults;
+
+        String attentionText() {
+            return skippedStat.isEmpty() ? defaultsStat : defaultsStat.isEmpty() ? skippedStat : skippedStat + " | " + defaultsStat;
+        }
 
         void selectable(boolean checked, Runnable toggle) {
             this.checked = checked;
@@ -77,7 +104,7 @@ final class DetailRenderer {
         final int headingColor;
         int accentBorder;
         String selection;
-        String hoveredKey = "";
+        String hoveredKey = "", hoveredHelp = "";
         Comparison comparison = Comparison.IMPORT;
         private int viewX, viewTop, viewRight, viewBottom, viewClipTop;
         private CompareTable compareTable;
@@ -154,18 +181,20 @@ final class DetailRenderer {
 
         private void clearViewport() {
             viewX = viewRight = viewTop = viewBottom = viewClipTop = maxScroll = 0;
-            hoveredKey = "";
+            hoveredKey = hoveredHelp = "";
         }
 
         boolean scroll(int delta) {
             int before = scrollY;
             scrollY = Math.max(0, Math.min(maxScroll, scrollY - Integer.signum(delta) * scrollStep));
+            if (before != scrollY) hoveredHelp = "";
             return before != scrollY;
         }
 
         void drag(int y) {
             scrollY = Math.max(0, Math.min(maxScroll, Math.round(
                 (y - trackTop - thumbHeight / 2f) * maxScroll / Math.max(1, travel))));
+            hoveredHelp = "";
         }
 
         private void line(String value, int color, int height) {
@@ -201,17 +230,34 @@ final class DetailRenderer {
                     counts.trailingColor = entry.trailingColor;
                 }
             }
-            if (!entry.fileObservations.isEmpty() && !entry.fileAttention.isEmpty()
-                    && fr.func_78256_a(entry.fileObservations) + 8 + fr.func_78256_a(entry.fileAttention) <= width) {
-                line(entry.fileObservations, TEXT_SUB, PITCH);
-                DetailLine observations = lines.get(lines.size() - 1);
-                observations.fileCounts = entry.fileAttention;
-                observations.trailingColor = ACCENT_GOLD;
-            } else {
-                if (!entry.fileObservations.isEmpty())
-                    for (String part : wrapText(fr, entry.fileObservations, width)) line(part, TEXT_SUB, PITCH);
-                if (!entry.fileAttention.isEmpty())
-                    for (String part : wrapText(fr, entry.fileAttention, width)) line(part, ACCENT_GOLD, PITCH);
+            if (!entry.skippedStat.isEmpty() || !entry.defaultsStat.isEmpty()) helpLines(fr, entry, entry.fileObservations, width);
+            else if (!entry.fileObservations.isEmpty())
+                for (String part : wrapText(fr, entry.fileObservations, width)) line(part, TEXT_SUB, PITCH);
+        }
+
+        private void helpLines(FontRenderer fr, DetailEntry entry, String normal, int width) {
+            String[] values = {normal, entry.skippedStat, entry.defaultsStat};
+            HelpKind[] kinds = {null, HelpKind.SKIPPED, HelpKind.DEFAULT_CHANGE};
+            DetailLine current = null;
+            int used = 0;
+            for (int i = 0; i < values.length; i++) {
+                if (values[i].isEmpty()) continue;
+                int reserve = kinds[i] == null ? 0 : HELP_GAP + HELP_WIDTH;
+                List<String> parts = helpParts(fr, values[i], Math.max(1, width - reserve));
+                for (int j = 0; j < parts.size(); j++) {
+                    String part = parts.get(j);
+                    HelpKind kind = j == parts.size() - 1 ? kinds[i] : null;
+                    int textWidth = fr.func_78256_a(part), size = textWidth + (kind == null ? 0 : reserve);
+                    if (current == null || j > 0 || used + size > width) {
+                        line("", TEXT_SUB, PITCH);
+                        current = lines.get(lines.size() - 1);
+                        current.help = new ArrayList<>();
+                        used = 0;
+                    }
+                    current.help.add(new HelpSpan(part, used, kinds[i] == null ? TEXT_SUB : ACCENT_GOLD,
+                        used + textWidth + HELP_GAP, kind));
+                    used += size + 8;
+                }
             }
         }
 
@@ -338,6 +384,10 @@ final class DetailRenderer {
                     fileRow(fr, e, width);
                     continue;
                 }
+                if (!e.skippedStat.isEmpty() || !e.defaultsStat.isEmpty()) {
+                    helpLines(fr, e, "", width);
+                    continue;
+                }
                 if (e.change != null) {
                     if (e.toggle != null) {
                         if (comparison == Comparison.IMPORT) {
@@ -408,6 +458,15 @@ final class DetailRenderer {
             return addSpaced("", text, color, false, entries.isEmpty() ? 0 : 4);
         }
 
+        /** Keep the visible statistics as text; the question marks are separate non-actionable decor. */
+        void addAttention(String text, String skipped, String defaults) {
+            if (text.isEmpty()) return;
+            addText(text, ACCENT_GOLD);
+            DetailEntry entry = entries.get(entries.size() - 1);
+            entry.skippedStat = skipped;
+            entry.defaultsStat = defaults;
+        }
+
         DetailCard addLink(String label, String value, int color, Runnable open) {
             if (value == null || value.isEmpty()) return this;
             addSpaced(label, value, color, false, entries.isEmpty() ? 0 : 4);
@@ -443,6 +502,7 @@ final class DetailRenderer {
         Runnable open;
         String before, after, key, fileCounts;
         boolean arrow;
+        List<HelpSpan> help;
         DetailLine(String text, int color, int y) {
             this.text = text;
             this.color = color;
@@ -507,7 +567,7 @@ final class DetailRenderer {
         card.viewTop = top;
         card.viewRight = x + width;
         card.viewBottom = bottom;
-        card.hoveredKey = "";
+        card.hoveredKey = card.hoveredHelp = "";
         if (height < 10 || width < 1) {
             card.clearViewport();
             return;
@@ -522,6 +582,7 @@ final class DetailRenderer {
             clip += card.compareTable.headerHeight();
         card.viewClipTop = clip;
         ValueCell hover = card.hit(mx, my);
+        HelpHover help = null;
         for (DetailLine line : card.lines) {
             int y = top + line.y - card.scrollY;
             if (y - ROW_PAD >= bottom) break;
@@ -533,6 +594,11 @@ final class DetailRenderer {
                 if (rowTop > clip) GuiScreen.func_73734_a(x, rowTop, x + width, rowTop + 1, 0x30ffffff);
             }
             if (y < clip || y + 9 > bottom) continue;
+            if (line.help != null) {
+                HelpHover over = drawHelpLine(fr, line.help, x, y, width, mx, my);
+                if (over != null) help = over;
+                continue;
+            }
             if (line.text == null) GuiScreen.func_73734_a(x, y + 1, x + width, y + 2, 0x30ffffff);
             else {
                 if (line.key != null && !line.key.isEmpty() && my >= y && my < y + 9
@@ -566,6 +632,66 @@ final class DetailRenderer {
             GuiScreen.func_73734_a(right - 7, top, right - 3, bottom, 0xff303030);
             GuiScreen.func_73734_a(right - 7, thumb, right - 3, thumb + card.thumbHeight, 0xff999999);
         }
+        if (help != null) drawHelpTip(fr, card, help, x, clip, x + width, bottom);
+    }
+
+    private static List<String> helpParts(FontRenderer fr, String value, int width) {
+        List<String> parts = new ArrayList<>();
+        for (String part : wrapText(fr, value, width)) parts.addAll(identifierParts(fr, part, width));
+        return parts;
+    }
+
+    private static HelpHover drawHelpLine(FontRenderer fr, List<HelpSpan> spans, int x, int y, int width, int mx, int my) {
+        HelpHover hovered = null;
+        for (HelpSpan span : spans) {
+            drawTrimmed(fr, span.text, x + span.left, y, width - span.left, span.color);
+            if (span.kind == null || span.icon + HELP_WIDTH > width) continue;
+            int icon = x + span.icon;
+            boolean over = mx >= icon && mx < icon + HELP_WIDTH && my >= y && my < y + HELP_HEIGHT;
+            drawFrame(icon, y, icon + HELP_WIDTH, y + HELP_HEIGHT, over ? 0xffb8b8b8 : 0xff686868, 0xff303030);
+            centered(fr, "?", icon + HELP_WIDTH / 2, y, HELP_WIDTH - 2, over ? TEXT_PRIMARY : TEXT_SUB);
+            if (over) hovered = new HelpHover(span.kind, icon, y);
+        }
+        return hovered;
+    }
+
+    /** Only the currently drawn icon can reveal help. Keep the popup inside the detail viewport,
+     * and prefer space above the setting controls; a narrow fallback stays left of action buttons. */
+    private static void drawHelpTip(FontRenderer fr, DetailCard card, HelpHover icon, int left, int top, int right, int bottom) {
+        String text = L10n.tr(icon.kind.key);
+        int maxWidth = Math.min(218, right - left), aboveActions = bottom, actionLeft = right;
+        if (card.compareTable != null) {
+            aboveActions = Math.min(aboveActions, card.viewTop + card.compareTable.headerBottom - card.scrollY);
+            actionLeft = Math.min(actionLeft, left + card.compareTable.actionX);
+        }
+        for (ValueCell cell : card.choices) {
+            aboveActions = Math.min(aboveActions, card.viewTop + cell.top - card.scrollY);
+            actionLeft = Math.min(actionLeft, left + cell.left);
+        }
+        if (maxWidth <= 2 * TIP_PAD) return;
+        List<String> textLines = helpParts(fr, text, maxWidth - 2 * TIP_PAD);
+        int tipHeight = textLines.size() * PITCH + 2 * TIP_PAD - 2;
+        int tipX = Math.min(Math.max(left, icon.x), right - maxWidth);
+        int tipY = icon.y - tipHeight - HELP_GAP;
+        if (tipY < top) tipY = icon.y + HELP_HEIGHT + HELP_GAP;
+        if (tipY < top || tipY + tipHeight > aboveActions) {
+            // No full-width gap by the icon: use only the non-action part of the current viewport.
+            maxWidth = Math.min(maxWidth, actionLeft - left - (actionLeft < right ? HELP_GAP : 0));
+            if (maxWidth <= 2 * TIP_PAD) return;
+            textLines = helpParts(fr, text, maxWidth - 2 * TIP_PAD);
+            tipHeight = textLines.size() * PITCH + 2 * TIP_PAD - 2;
+            if (tipHeight > bottom - top) return;
+            tipX = left;
+            tipY = Math.max(top, Math.min(icon.y + HELP_HEIGHT + HELP_GAP, bottom - tipHeight));
+        }
+        if (tipHeight > bottom - top || tipY < top || tipY + tipHeight > bottom) return;
+        drawFrame(tipX, tipY, tipX + maxWidth, tipY + tipHeight, 0xff6a6a6a, 0xff202020);
+        int y = tipY + TIP_PAD;
+        for (String line : textLines) {
+            drawTrimmed(fr, line, tipX + TIP_PAD, y, maxWidth - 2 * TIP_PAD, TEXT_PRIMARY);
+            y += PITCH;
+        }
+        card.hoveredHelp = text;
     }
 
     /** Preserve every raw identifier character, preferring section boundaries and avoiding orphan tails. */

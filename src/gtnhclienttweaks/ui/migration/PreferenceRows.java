@@ -138,9 +138,11 @@ final class PreferenceRows {
             return same > 0 ? L10n.tr("gtnhclienttweaks.migration.diff.same", same) : "";
         }
 
-        String attentionText() {
-            return withDefaultChanges(skipped == 0 ? "" : L10n.tr("gtnhclienttweaks.migration.diff.skipped", skipped), defaults);
+        private String skippedText() {
+            return skipped == 0 ? "" : L10n.tr("gtnhclienttweaks.migration.diff.skipped", skipped);
         }
+
+        String attentionText() { return withDefaultChanges(skippedText(), defaults); }
 
         void mark(Row row) {
             if (skipped + defaults > 0) {
@@ -152,22 +154,20 @@ final class PreferenceRows {
         void addTo(DetailCard card) {
             if (same > 0) card.addText(sameText(), TEXT_SUB);
             String attention = attentionText();
-            if (!attention.isEmpty()) card.addText(attention, ACCENT_GOLD);
+            if (!attention.isEmpty()) card.addAttention(attention, skippedText(), defaultChanges(defaults));
         }
 
         void annotate(DetailEntry entry) {
             entry.fileObservations = sameText();
-            entry.fileAttention = attentionText();
+            entry.skippedStat = skippedText();
+            entry.defaultsStat = defaultChanges(defaults);
         }
     }
 
     /** Skip details remain observations; never create a setting choice or a second migration item. */
-    static void appendSkipped(DetailCard card, FilePreview preview) { appendSkipped(card, preview, true); }
-
-    private static void appendSkipped(DetailCard card, FilePreview preview, boolean includeCount) {
+    static void appendSkipped(DetailCard card, FilePreview preview) {
         if (preview.skipped() == 0) return;
-        card.divide().addText(includeCount ? L10n.tr("gtnhclienttweaks.migration.diff.skipped", preview.skipped())
-            : L10n.tr("gtnhclienttweaks.migration.diff.skipDetails"), ACCENT_GOLD);
+        card.divide().addText(L10n.tr("gtnhclienttweaks.migration.diff.skipDetails"), ACCENT_GOLD);
         Map<SkipReason, List<String>> groups = new EnumMap<>(SkipReason.class);
         preview.skippedSettings.forEach((key, reason) -> groups.computeIfAbsent(reason, ignored -> new ArrayList<>()).add(key));
         groups.forEach((reason, keys) -> {
@@ -186,7 +186,7 @@ final class PreferenceRows {
             .addPath(L10n.tr("gtnhclienttweaks.migration.detail.label.relPath"), path, TEXT_SUB);
         if (category == Category.CUSTOM_CFG) ruleNotice(row.detailCard);
         observations.addTo(row.detailCard);
-        appendSkipped(row.detailCard, preview, false);
+        appendSkipped(row.detailCard, preview);
         return row;
     }
 
@@ -244,7 +244,7 @@ final class PreferenceRows {
                 if (offered() > 0) row.rightMeta = selected + "/" + offered();
                 addSettings(row.detailCard, choices, item, path, exporting, refresh, settings());
             }
-            appendSkipped(row.detailCard, preview, false);
+            appendSkipped(row.detailCard, preview);
             // Only this single-file root represents the entire source-file payload of its owner.
             if (item.filePreviews.size() == 1) sourceSize(row.detailCard, item);
             return row;

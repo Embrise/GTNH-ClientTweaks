@@ -282,7 +282,7 @@ public final class VerifyDualDefaultUi {
         cardStats(parent.detailCard, 317, 7, 4);
         check(parent.detailCard.entries.stream().anyMatch(e -> e.value.equals(Category.KEYS.tag())
                 && e.fileObservations.equals(stat("same", 276))
-                && e.fileAttention.equals(PreferenceRows.withDefaultChanges(stat("skipped", 7), 3))),
+                && e.attentionText().equals(PreferenceRows.withDefaultChanges(stat("skipped", 7), 3))),
             "Parent lists the immediate keybinding category's independently coloured observations");
         ItemList.Row empty = list.rows.stream().filter(r -> r.name.equals(L10n.tr("gtnhclienttweaks.migration.group.modPrefs"))).findFirst().get();
         check(empty.inactive && empty.extra.isEmpty() && empty.detailCard.entries.stream().anyMatch(e -> e.value.equals(stat("same", 2))),

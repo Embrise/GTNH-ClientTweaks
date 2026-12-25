@@ -22,6 +22,25 @@ final class PageLayout {
     private int[] pageCardHeights;
     private int compactTop;
     private DetailRenderer.DetailCard dragging;
+    final List<String> listNoteLines = new ArrayList<>();
+    int listNoteY, listNoteWidth;
+
+    int layoutListNote(FontRenderer font, String text, int y, int width) {
+        listNoteLines.clear();
+        listNoteY = y;
+        listNoteWidth = width;
+        for (String line : UiChrome.wrapText(font, text, width)) {
+            if (font.func_78256_a(line) <= width) listNoteLines.add(line);
+            else listNoteLines.addAll(UiChrome.wrapPath(font, line, width));
+        }
+        return y + 10 * listNoteLines.size() + 4;
+    }
+
+    void drawListNote(FontRenderer font) {
+        for (int i = 0; i < listNoteLines.size(); i++)
+            UiChrome.drawTrimmed(font, listNoteLines.get(i), left, listNoteY + i * 10,
+                listNoteWidth, UiChrome.TEXT_MUTED);
+    }
 
     PageLayout(Page page, int width, int height, boolean exporting, boolean inWorld) {
         this.width = width;
