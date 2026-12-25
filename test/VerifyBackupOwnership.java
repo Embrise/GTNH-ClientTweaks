@@ -66,6 +66,14 @@ public final class VerifyBackupOwnership {
             publication(game.resolve("uncertain"), true);
             liveDestination(game.resolve("commit-link"), false);
             liveDestination(game.resolve("rollback-link"), true);
+            ownedAddStreams(game.resolve("owned-streams"));
+            ownedAddCollision(game.resolve("owned-collision"));
+            ownedAddCollisionDuringCopy(game.resolve("owned-copy-collision"));
+            ownedAddTamperedStage(game.resolve("owned-tamper"));
+            ownedAddLinkedParent(game.resolve("owned-link"), false);
+            ownedAddLinkedParent(game.resolve("owned-same-root-link"), true);
+            restoreOwnershipRetry(game.resolve("restore-retry"));
+            changedRootAlias(game.resolve("root-alias"));
         } finally {
             try (java.util.stream.Stream<Path> paths = Files.walk(game)) {
                 for (Path path : (Iterable<Path>) paths.sorted(Comparator.reverseOrder())::iterator) Files.deleteIfExists(path);
@@ -204,6 +212,216 @@ public final class VerifyBackupOwnership {
                     || !read(moved.resolve("tile.png")).equals(rollback ? "changed" : "original"))
                 throw new AssertionError("External or original file changed by commit/rollback through the junction");
         }
+    }
+
+    private static BackupTransaction transaction(Path game) throws Exception {
+        Constructor<BackupTransaction> ctor = BackupTransaction.class.getDeclaredConstructor(Path.class, String.class);
+        ctor.setAccessible(true);
+        return ctor.newInstance(game, "owned-add-fixture");
+    }
+
+    private static void stageNew(BackupTransaction tx, Path file, java.io.InputStream input) throws Exception {
+        method("writeNew", Path.class, java.io.InputStream.class).invoke(tx, file, input);
+    }
+
+    private static void commit(BackupTransaction tx, MigrationItem.ProgressListener listener) throws Exception {
+        method("commit", MigrationItem.ProgressListener.class).invoke(tx, listener);
+    }
+
+    private static void expectCommitFailure(BackupTransaction tx, MigrationItem.ProgressListener listener) throws Exception {
+        try { commit(tx, listener); throw new AssertionError("Expected owned addition to fail closed"); }
+        catch (InvocationTargetException expected) {
+            if (!(expected.getCause() instanceof IOException)) throw expected;
+        }
+    }
+
+    private static void ownedAddStreams(Path game) throws Exception {
+        Files.createDirectories(game);
+        Path small = game.resolve("screenshots/small.png"), empty = game.resolve("screenshots/empty.png");
+        Path large = game.resolve("screenshots/deep/nested/large.png");
+        byte[] big = new byte[1024 * 1024 + 17];
+        new Random(126).nextBytes(big);
+        try (BackupTransaction tx = transaction(game)) {
+            stageNew(tx, empty, new java.io.ByteArrayInputStream(new byte[0]));
+            stageNew(tx, small, new java.io.ByteArrayInputStream(new byte[]{1, 7, 3}));
+            stageNew(tx, large, new java.io.ByteArrayInputStream(big) {
+                @Override public synchronized int read(byte[] b, int off, int len) {
+                    return super.read(b, off, Math.min(len, 1023));
+                }
+            });
+            Path bad = game.resolve("screenshots/bad.png");
+            try {
+                stageNew(tx, bad, new java.io.InputStream() {
+                    int count;
+                    @Override public int read() throws IOException {
+                        if (count++ >= 5) throw new IOException("Synthetic stream fault");
+                        return 42;
+                    }
+                });
+                throw new AssertionError("Expected a failed source stream");
+            } catch (InvocationTargetException expected) {
+                if (!(expected.getCause() instanceof IOException)) throw expected;
+            }
+            commit(tx, null);
+            if (Files.exists(bad)) throw new AssertionError("Partial failed copy was used as a new file");
+        }
+        List<Path> backups = BackupTransaction.list(game);
+        if (backups.size() != 1 || Files.size(empty) != 0 || !Arrays.equals(Files.readAllBytes(small), new byte[]{1, 7, 3})
+                || !Arrays.equals(Files.readAllBytes(large), big))
+            throw new AssertionError("Streaming digest/copy did not preserve empty, short and large input");
+        Path backup = backups.get(0);
+        if (Files.exists(backup.resolve("added/screenshots/bad.png")))
+            throw new AssertionError("A partial failed source copy was published inside a healthy backup");
+        for (Path file : Arrays.asList(empty, small, large))
+            if (!Files.isSameFile(file, backup.resolve("added").resolve(game.relativize(file))))
+                throw new AssertionError("Owned addition did not retain identity");
+        BackupTransaction.restore(game, backup);
+        if (Files.exists(empty) || Files.exists(small) || Files.exists(large))
+            throw new AssertionError("Streaming digest records could not restore");
+    }
+
+    private static void ownedAddCollision(Path game) throws Exception {
+        Files.createDirectories(game);
+        Path a = game.resolve("screenshots/a.png"), b = game.resolve("screenshots/b.png");
+        try (BackupTransaction tx = transaction(game)) {
+            stageNew(tx, a, new java.io.ByteArrayInputStream(new byte[]{1}));
+            stageNew(tx, b, new java.io.ByteArrayInputStream(new byte[]{2}));
+            int[] called = {0};
+            expectCommitFailure(tx, message -> {
+                if (++called[0] == 2) try { Files.write(b, new byte[]{2}, StandardOpenOption.CREATE_NEW); }
+                catch (IOException e) { throw new RuntimeException(e); }
+            });
+            if (Files.exists(a) || !Arrays.equals(Files.readAllBytes(b), new byte[]{2}))
+                throw new AssertionError("Collision overwrote/deleted a competing same-byte target or failed rollback");
+        }
+    }
+
+    private static void ownedAddCollisionDuringCopy(Path game) throws Exception {
+        Files.createDirectories(game);
+        Path file = game.resolve("screenshots/competing.png");
+        Files.createDirectories(file.getParent());
+        try (BackupTransaction tx = transaction(game)) {
+            stageNew(tx, file, new java.io.InputStream() {
+                private boolean sent;
+                @Override public int read() throws IOException {
+                    if (sent) return -1;
+                    sent = true;
+                    Files.write(file, new byte[]{8}, StandardOpenOption.CREATE_NEW);
+                    return 8;
+                }
+            });
+            expectCommitFailure(tx, null);
+            if (!Arrays.equals(Files.readAllBytes(file), new byte[]{8}))
+                throw new AssertionError("A competing same-byte file appearing during private staging was overwritten");
+        }
+    }
+
+    private static void ownedAddTamperedStage(Path game) throws Exception {
+        Files.createDirectories(game);
+        Path file = game.resolve("screenshots/a.png");
+        try (BackupTransaction tx = transaction(game)) {
+            stageNew(tx, file, new java.io.ByteArrayInputStream(new byte[]{1}));
+            Path staged = (Path) method("staged", Path.class).invoke(tx, file);
+            if (!staged.toString().replace('\\', '/').endsWith("backup/added/screenshots/a.png"))
+                throw new AssertionError("Added file should have a single staging anchor");
+            Field published = BackupTransaction.class.getDeclaredField("dir");
+            published.setAccessible(true);
+            boolean[] changed = {false};
+            expectCommitFailure(tx, message -> {
+                try {
+                    Path anchor = ((Path) published.get(tx)).resolve("added/screenshots/a.png");
+                    Files.write(anchor, new byte[]{2}, StandardOpenOption.TRUNCATE_EXISTING);
+                    changed[0] = true;
+                } catch (Exception e) { throw new RuntimeException(e); }
+            });
+            if (!changed[0] || Files.exists(file)) throw new AssertionError("Altered published anchor was used");
+        }
+    }
+
+    private static void ownedAddLinkedParent(Path base, boolean sameRoot) throws Exception {
+        Path game = Files.createDirectories(base.resolve("game"));
+        Path outside = Files.createDirectories((sameRoot ? game : base).resolve("different"));
+        Path folder = game.resolve("screenshots");
+        Path probe = base.resolve("probe");
+        if (!linkDirectory(probe, outside)) return;
+        Files.delete(probe);
+        Path file = folder.resolve("new.png");
+        try (BackupTransaction tx = transaction(game)) {
+            stageNew(tx, file, new java.io.ByteArrayInputStream(new byte[]{1}));
+            expectCommitFailure(tx, message -> {
+                try {
+                    if (!linkDirectory(folder, outside)) throw new IOException("Previously supported junction failed");
+                } catch (Exception e) { throw new RuntimeException(e); }
+            });
+            if (Files.exists(outside.resolve("new.png")))
+                throw new AssertionError("Owned addition crossed a redirected parent");
+        } finally {
+            if (Files.exists(folder, LinkOption.NOFOLLOW_LINKS)) Files.delete(folder);
+        }
+    }
+
+    private static void restoreOwnershipRetry(Path game) throws Exception {
+        Path backups = Files.createDirectories(game.resolve("clienttweaks/backups"));
+        Path original = Files.createDirectory(backups.resolve("20250101-000010-v1"));
+        Path first = game.resolve("screenshots/first.png"), second = game.resolve("screenshots/second.png");
+        Path foreign = game.resolve("screenshots/foreign.png");
+        put(first, "one"); put(second, "two"); put(foreign, "one");
+        Path ownerDir = Files.createDirectories(original.resolve("added/screenshots"));
+        Path firstOwner = ownerDir.resolve("first.png"), secondOwner = ownerDir.resolve("second.png");
+        Files.createLink(firstOwner, first); Files.createLink(secondOwner, second);
+        put(ownerDir.resolve("foreign.png"), "one"); // same bytes but different inode
+        manifest(original, 2, Arrays.asList(row("screenshots/first.png", "-", digest("one")),
+            row("screenshots/second.png", "-", digest("two")), row("screenshots/foreign.png", "-", digest("one"))),
+            Arrays.asList("screenshots/first.png", "screenshots/second.png", "screenshots/foreign.png"));
+        String secondApplying = gtnhclienttweaks.L10n.tr("gtnhclienttweaks.migration.backup.applying", 2, 2);
+        try {
+            BackupTransaction.restore(game, original, message -> {
+                if (message.equals(secondApplying)) throw new IllegalStateException("Synthetic restore interruption after first removal");
+            });
+            throw new AssertionError("Expected interrupted restore to roll back");
+        } catch (IOException expected) { }
+        if (!Files.isSameFile(first, firstOwner) || !Files.isSameFile(second, secondOwner) || !read(foreign).equals("one"))
+            throw new AssertionError("Rollback lost original ownership or touched another same-byte file");
+        BackupTransaction.restore(game, original);
+        if (Files.exists(first) || Files.exists(second) || !read(foreign).equals("one"))
+            throw new AssertionError("Original backup could not be retried after rollback");
+    }
+
+    private static void changedRootAlias(Path base) throws Exception {
+        if (!gtnhclienttweaks.migration.source.DataSource.nativeWindows(base, base)) return;
+        Path original = Files.createDirectories(base.resolve("original")), foreign = Files.createDirectories(base.resolve("foreign"));
+        put(original.resolve("readme.txt"), "original");
+        put(foreign.resolve("readme.txt"), "foreign");
+        Path alias = base.resolve("chosen");
+        if (!linkDirectory(alias, original)) return;
+        Path stageInOriginal = null, stageInForeign = null;
+        try (gtnhclienttweaks.migration.source.DataSource source =
+                new gtnhclienttweaks.migration.source.DataSource.DirDataSource(alias, "Fixture", "Fixture");
+             BackupTransaction tx = transaction(alias)) {
+            if (!new String(source.readFile("readme.txt"), StandardCharsets.UTF_8).equals("original"))
+                throw new AssertionError("Explicit root alias not accepted initially");
+            stageNew(tx, alias.resolve("screenshots/add.png"), new java.io.ByteArrayInputStream(new byte[]{1}));
+            Field work = BackupTransaction.class.getDeclaredField("work");
+            work.setAccessible(true);
+            Path relative = alias.relativize((Path) work.get(tx));
+            stageInOriginal = original.resolve(relative);
+            stageInForeign = foreign.resolve(relative);
+            Files.createDirectories(stageInForeign);
+            put(stageInForeign.resolve(".clienttweaks-staging-v1"), "unrelated");
+            put(stageInForeign.resolve("keep.txt"), "foreign evidence");
+            Files.delete(alias);
+            if (!linkDirectory(alias, foreign)) throw new AssertionError("Could not retarget fixture alias");
+            try { source.readFile("readme.txt"); throw new AssertionError("Retargeted selected source was read"); }
+            catch (IOException expected) {}
+            expectCommitFailure(tx, null);
+            if (Files.exists(foreign.resolve("screenshots/add.png")))
+                throw new AssertionError("Retargeted transaction published to the wrong game");
+        } finally {
+            Files.deleteIfExists(alias);
+        }
+        if (stageInOriginal == null || stageInForeign == null || !Files.isDirectory(stageInOriginal)
+                || !read(stageInForeign.resolve("keep.txt")).equals("foreign evidence"))
+            throw new AssertionError("Closing a retargeted transaction removed unrelated staging data");
     }
 
     private static Method method(String name, Class<?>... args) throws Exception {

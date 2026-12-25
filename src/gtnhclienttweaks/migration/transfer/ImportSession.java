@@ -210,14 +210,13 @@ final class ImportSession {
                     addedWaypoints++;
                 }
             } else if (sub.endsWith(".png")) {
-                Path dstFile = DataSource.checkedPath(targetRoot, dstDir.resolve(sub));
-                if (!Files.exists(dstFile)) {
-                    backup.writeNew(dstFile, new java.io.ByteArrayInputStream(srcBytes));
+                Path dstFile = dstDir.resolve(sub);
+                if (backup.writeNewIfAbsent(dstFile, new java.io.ByteArrayInputStream(srcBytes))) {
                     preserveDate(modified, backup.staged(dstFile), warnings);
                     filesWritten++;
                     mergedTiles++;
                 } else {
-                    byte[] current = gtnhclienttweaks.codec.BoundedInput.read(dstFile);
+                    byte[] current = gtnhclienttweaks.codec.BoundedInput.read(DataSource.checkedPath(targetRoot, dstFile));
                     if (java.util.Arrays.equals(srcBytes, current)) continue;
                     byte[] merged = JourneyMap.mergeJmTilePng(srcBytes, current);
                     if (merged != null) {

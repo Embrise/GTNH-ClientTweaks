@@ -37,7 +37,7 @@ public final class VerifyExportFallback {
     private static void form(Path temp) throws Exception {
         ExportForm form = new ExportForm();
         Path original = temp.resolve("initial.zip");
-        form.applyPicked(original);
+        form.applyPicked(original, null);
         form.exportNote = "migration note";
         form.enterManualFallback();
         FontRenderer fr = new FontRenderer();
@@ -67,9 +67,10 @@ public final class VerifyExportFallback {
         check(form.pathField.func_146179_b().equals(next.toString()) && form.nameField == null,
             "Layout after valid edit cannot resurrect second filename editor");
         Files.write(next, new byte[]{1});
-        check(form.resolveDestination(errors::add) == null && !errors.isEmpty() && form.approvedOverwrite == null,
-            "Manual path does not authorize overwrite");
-        form.applyPicked(next);
+        check(next.equals(form.resolveDestination(errors::add)) && form.approvedOverwrite == null
+                && gtnhclienttweaks.migration.transfer.ExportDestination.validatePicked(next, null) != null,
+            "Typing is syntax-only; the worker still refuses overwrite of an existing manual path");
+        form.applyPicked(next, gtnhclienttweaks.migration.transfer.ExportDestination.approvedReplacement(next, next));
         check(next.equals(form.approvedOverwrite) && next.equals(form.resolveDestination(errors::add)),
             "Explicit native exact-path selection may overwrite");
         form.layoutReview(fr, left, right, top, maxBottom);

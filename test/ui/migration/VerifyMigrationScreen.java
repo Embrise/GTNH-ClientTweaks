@@ -67,13 +67,14 @@ public final class VerifyMigrationScreen {
         ExportForm form = new ExportForm();
         java.nio.file.Path existing = java.nio.file.Files.createFile(game.resolve("keep.zip"));
         java.nio.file.Path picked = game.resolve("keep.zip.zip");
-        form.applyPicked(picked);
+        form.applyPicked(picked, null);
         if (!picked.equals(form.resolveDestination(msg -> { throw new AssertionError(msg); }))
                 || form.approvedOverwrite != null) throw new AssertionError("Dialog target changed");
-        form.applyPicked(game.resolve("keep"));
-        if (form.approvedOverwrite != null || form.resolveDestination(msg -> {}) != null)
-            throw new AssertionError("Appending zip cannot grant overwrite");
-        form.applyPicked(existing);
+        form.applyPicked(game.resolve("keep"), null);
+        if (form.approvedOverwrite != null || !existing.equals(form.resolveDestination(msg -> {}))
+                || gtnhclienttweaks.migration.transfer.ExportDestination.validatePicked(existing, null) == null)
+            throw new AssertionError("Appending zip cannot grant overwrite; worker refuses conflict");
+        form.applyPicked(existing, gtnhclienttweaks.migration.transfer.ExportDestination.approvedReplacement(existing, existing));
         if (!existing.equals(form.approvedOverwrite)) throw new AssertionError("Exact overwrite target lost");
         java.nio.file.Files.delete(existing);
         java.nio.file.Path options = game.resolve("options.txt");
@@ -1553,7 +1554,8 @@ public final class VerifyMigrationScreen {
             throw new AssertionError("ellipsis must truncate cleanly: " + ell);
         }
 
-        // Verify live duplicate-file rejection on export REVIEW.
+        // Verify that editing a name does not perform filesystem IO on the UI thread.
+        // VerifyReviewFailure exercises the actual worker refusing an existing destination.
         java.nio.file.Path tmpDir = java.nio.file.Files.createTempDirectory("dup-export-ui");
         try {
             java.nio.file.Path existing = tmpDir.resolve("taken.zip");
@@ -1568,9 +1570,10 @@ public final class VerifyMigrationScreen {
             screen.func_73864_a(nf.xPos + 2, nf.yPos + 2, 0);
             for (int i = 0; i < 4; i++) screen.func_73869_a('\0', 14);
             for (char c : "taken".toCharArray()) screen.func_73869_a(c, 0);
-            if (confirm.field_146124_l || !L10n.tr("gtnhclienttweaks.migration.exportExists")
-                    .equals(screen.exportForm.exportNameError)) {
-                throw new AssertionError("Existing filename must disable export with exportExists error");
+            if (!confirm.field_146124_l || !screen.exportForm.exportNameError.isEmpty()
+                    || !L10n.tr("gtnhclienttweaks.migration.exportExists").equals(
+                        gtnhclienttweaks.migration.transfer.ExportDestination.validatePicked(existing, null))) {
+                throw new AssertionError("Editing is syntax-only; real destination validation still rejects an existing name");
             }
         } finally {
             java.nio.file.Files.deleteIfExists(tmpDir.resolve("taken.zip"));

@@ -13,6 +13,7 @@ final class StagingArea implements AutoCloseable {
     private static final String OWNER = ".clienttweaks-staging-v1";
     private final FileChannel lock;
     final Path dir;
+    private final Path ownedRealDirectory;
 
     static void managed(Path root, Path folder) throws IOException {
         Files.createDirectories(root);
@@ -47,6 +48,7 @@ final class StagingArea implements AutoCloseable {
             }
             dir = Files.createTempDirectory(temp, "txn-");
             Files.createFile(dir.resolve(OWNER));
+            ownedRealDirectory = dir.toRealPath();
         } catch (IOException | RuntimeException e) {
             lock.close();
             throw e;
@@ -82,6 +84,14 @@ final class StagingArea implements AutoCloseable {
     }
 
     @Override public void close() throws IOException {
-        try { clean(dir); } finally { lock.close(); }
+        try {
+            // The root or an intermediate directory may have been durably redirected while
+            // the transaction was running. Never guess which other staging folder to clean.
+            if (dir.toRealPath().equals(ownedRealDirectory)
+                    && Files.isRegularFile(dir.resolve(OWNER), LinkOption.NOFOLLOW_LINKS)) clean(dir);
+            else System.err.println("[GTNH-ClientTweaks] Staging cleanup deferred: ownership path changed");
+        } catch (IOException unavailable) {
+            System.err.println("[GTNH-ClientTweaks] Staging cleanup deferred: " + unavailable);
+        } finally { lock.close(); }
     }
 }

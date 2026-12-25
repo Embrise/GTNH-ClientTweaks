@@ -106,7 +106,7 @@ public final class MigrationEngine {
         WorldTargets.space(items, targetRoot);
         String backupSource = SourceInfo.formatPackOrigin(src.modpackVersion(), src.sourceInstance());
         if (backupSource.isEmpty()) backupSource = src.displayName();
-        try (BackupTransaction backup = new BackupTransaction(targetRoot, "import", backupSource)) {
+        try (BackupTransaction backup = new BackupTransaction(targetRoot, "import", backupSource, src instanceof DataSource.DirDataSource)) {
             return new ImportSession(src, items, targetRoot, progress, backup, snapshot).run(MigrationPlan.categories(items), currentPlayerUuid, sourceCheck);
         }
     }

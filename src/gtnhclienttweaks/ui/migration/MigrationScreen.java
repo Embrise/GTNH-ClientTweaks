@@ -2,6 +2,7 @@ package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.ClientTweaksPaths;
+import gtnhclienttweaks.migration.transfer.ExportDestination;
 import gtnhclienttweaks.migration.transfer.MigrationPreview;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.discovery.InstanceDiscovery;
@@ -862,7 +863,7 @@ public final class MigrationScreen extends SingleClickScreen {
             ? exportForm.resolveDestination(msg -> error = msg) : null;
         if (exporting() && targetZip == null) return;
         final boolean overwrite = exporting() && targetZip.equals(exportForm.approvedOverwrite);
-        final String packVer = exporting() ? SourceInfo.detectModpackVersion(game, currentWindowTitle()) : "";
+        final String windowTitle = exporting() ? currentWindowTitle() : "";
         final String noteText = exporting() ? SourceInfo.normalizeNote(exportForm.exportNote) : "";
         String runTitle = L10n.tr(exporting()
             ? "gtnhclienttweaks.migration.worker.exporting"
@@ -871,9 +872,18 @@ public final class MigrationScreen extends SingleClickScreen {
         String instanceName = instance;
         String targetVersion = currentPackVersion;
         worker(runTitle, listener -> {
+            // Real destination checks may block on external disks. Do them in the existing
+            // export worker, with ArchiveWriter still checking again at actual publication.
+            final String packVer;
+            if (targetZip != null) {
+                String issue = ExportDestination.validatePicked(targetZip, overwrite ? targetZip : null);
+                if (issue != null) throw new java.io.IOException(issue);
+                packVer = SourceInfo.detectModpackVersion(game, windowTitle);
+            } else packVer = "";
             MigrationReport report = targetZip == null
                 ? preview.importInto(game, uuid, targetVersion, execution, listener)
                 : preview.exportTo(game, targetZip, overwrite, instanceName, packVer, noteText, execution, listener);
+            long doneBytes = targetZip == null ? 0L : ExportDestination.size(targetZip);
             return () -> {
                 String titleKey = exporting() ? "gtnhclienttweaks.migration.done.exportTitle"
                     : !report.warnings.isEmpty() ? "gtnhclienttweaks.migration.done.importWarnTitle"
@@ -883,7 +893,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 notes = new ArrayList<>();
                 if (exporting()) {
                     resultDir = targetZip.getParent();
-                    exportForm.recordDone(targetZip, packVer, instance, noteText, execution.selection());
+                    exportForm.recordDone(targetZip, doneBytes, packVer, instance, noteText, execution.selection());
                     importHadWarnings = false;
                 } else {
                     resultDir = report.backupDir;
@@ -1306,12 +1316,14 @@ public final class MigrationScreen extends SingleClickScreen {
         worker(L10n.tr("gtnhclienttweaks.migration.worker.pickingSave"), listener -> {
             try {
                 Path chosen = DesktopActions.chooseSaveZip(suggested, initialDir);
+                Path exact = chosen == null ? null : chosen.toAbsolutePath().normalize();
+                Path normalized = exact == null ? null : ExportDestination.fromDialog(exact);
+                Path approved = exact == null ? null : ExportDestination.approvedReplacement(exact, normalized);
+                String pickedError = normalized == null ? null : ExportDestination.validatePicked(normalized, approved);
                 return () -> {
-                    if (chosen != null) {
-                        exportForm.applyPicked(chosen);
-                        error = "";
-                    }
+                    if (exact != null) exportForm.applyPicked(exact, approved);
                     refresh();
+                    if (pickedError != null) error = pickedError;
                 };
             } catch (UnsupportedOperationException ex) {
                 return () -> {

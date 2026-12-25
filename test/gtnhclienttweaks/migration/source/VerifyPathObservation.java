@@ -45,17 +45,20 @@ public final class VerifyPathObservation {
                     String first = files.get(0);
                     String original = src.observedCurrentStamp(first);
                     Files.write(source.resolve(first), new byte[]{1, 2});
-                    long beforeFresh = src.metadataChecks;
+                    long beforeFresh = src.metadataChecks, beforeFreshLeaves = src.freshLeafChecks;
                     begin = System.nanoTime();
                     Map<String,String> fresh = src.freshStamps(files);
                     long freshChecks = src.metadataChecks - beforeFresh;
                     check(!fresh.get(first).equals(original), "Execution must see actual changed attributes in the same DataSource");
                     check(src.observedCurrentStamp(first).equals(original), "Preview observation remains frozen");
-                    check(fresh.size() == n && freshChecks <= n + n / 40 + 12, "Fresh sweep checks each leaf and ancestor once");
+                    long freshLeafChecks = src.freshLeafChecks - beforeFreshLeaves;
+                    check(fresh.size() == n && freshChecks <= n + 2L * (n / 40 + 12),
+                        "Fresh sweep observes every leaf and revalidates directories before publishing");
+                    check(freshLeafChecks == (trusted ? 0 : n), "Ordinary metadata leaves may omit only redundant real-path resolution");
                     long freshNanos = System.nanoTime() - begin;
                     Files.write(source.resolve(first), new byte[]{1});
-                    System.out.printf(Locale.ROOT, "Path observations %,d files: preview %,d checks (leaf %,d) %.3fs; fresh %,d checks %.3fs%n",
-                        n, enumerated, leafChecks, previewNanos / 1e9, freshChecks, freshNanos / 1e9);
+                    System.out.printf(Locale.ROOT, "Path observations %,d files: preview %,d checks (leaf %,d) %.3fs; fresh %,d observations (leaf real paths %,d) %.3fs%n",
+                        n, enumerated, leafChecks, previewNanos / 1e9, freshChecks, freshLeafChecks, freshNanos / 1e9);
                     if (n == 2800) {
                         long beforeTree = src.metadataChecks;
                         Map<String,List<Long>> previewTree = src.previewTreeStamps(MAP);
@@ -63,9 +66,11 @@ public final class VerifyPathObservation {
                             && src.metadataChecks - beforeTree <= directoryBudget + leafChecks,
                             "Complete world preview takes the same bounded metadata-only path");
                         beforeTree = src.metadataChecks;
+                        long beforeLeaves = src.previewLeafChecks;
                         Map<String,List<Long>> tree = src.completeTreeStamps(MAP);
-                        check(tree.equals(previewTree) && src.metadataChecks - beforeTree >= n,
-                            "Actual complete-tree verification independently checks every leaf");
+                        check(tree.equals(previewTree) && src.metadataChecks - beforeTree <= directoryBudget + leafChecks
+                            && src.previewLeafChecks - beforeLeaves == leafChecks,
+                            "Actual complete-tree verification makes a new complete metadata traversal");
                         MigrationPreview preview = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, source, target,
                             "", "2.9.3", message -> {});
                         check(preview.items.stream().anyMatch(item -> item.category == MigrationItem.Category.JM_MP
@@ -81,6 +86,8 @@ public final class VerifyPathObservation {
                 }
             }
             verifyLinks(temp.resolve("links"));
+            verifyOrdinaryBoundary(temp.resolve("ordinary-boundary"));
+            verifySweepEnd(temp.resolve("sweep-end"));
         } finally {
             try (java.util.stream.Stream<Path> paths = Files.walk(temp)) {
                 for (Path path : (Iterable<Path>) paths.sorted(Comparator.reverseOrder())::iterator) Files.deleteIfExists(path);
@@ -161,6 +168,75 @@ public final class VerifyPathObservation {
                 System.out.println("Path observation: selected root alias and same-root substitution checked");
             } finally { Files.delete(original); }
         }
+    }
+
+    /** Actual local provider: ordinary paths take the fresh attribute route; a persistent
+     * substitution even above the selected root and Windows short aliases retain strict checking. */
+    private static void verifyOrdinaryBoundary(Path temp) throws Exception {
+        if (!DataSource.nativeWindows(temp, temp)) return;
+        Path parent = Files.createDirectories(temp.resolve("normal-parent"));
+        Path source = Files.createDirectory(parent.resolve("game"));
+        Path real = Files.createDirectories(source.resolve("ShortNameFixtureLong"));
+        Path leaf = Files.write(real.resolve("tile.png"), new byte[]{4});
+        DataSource.RootBoundary boundary = new DataSource.RootBoundary(source);
+        check(boundary.check(leaf).equals(leaf) && boundary.plainChecks == 1 && boundary.strictChecks == 0,
+            "Ordinary real native path should not duplicate canonical resolution");
+        check(boundary.check(source.resolve("not-created/next.png")).equals(source.resolve("not-created/next.png"))
+            && boundary.plainChecks == 2, "A missing ordinary target is checked without creating it");
+        Path shortAlias = source.resolve("SHORTN~1/tile.png");
+        if (Files.isRegularFile(shortAlias) && !shortAlias.toRealPath().equals(shortAlias)) {
+            try { boundary.check(shortAlias); throw new AssertionError("8.3 alias was accepted as the exact path"); }
+            catch (IOException expected) { }
+            check(boundary.plainChecks == 2 && boundary.strictChecks > 0, "Short alias must use real-path validation");
+        } else System.out.println("Short-name alias fixture unavailable on this volume");
+
+        Path foreign = Files.createDirectories(temp.resolve("foreign-parent/game/ShortNameFixtureLong"));
+        Files.write(foreign.resolve("tile.png"), new byte[]{9});
+        try (DataSource.DirDataSource ds = new DataSource.DirDataSource(source, "ordinary", "")) {
+            Path moved = temp.resolve("original-parent");
+            Files.move(parent, moved);
+            if (link(parent, temp.resolve("foreign-parent"))) try {
+                try { ds.readFile("ShortNameFixtureLong/tile.png"); throw new AssertionError("Redirected root ancestor was read"); }
+                catch (IOException expected) { }
+                try { boundary.check(source.resolve("new.png")); throw new AssertionError("Redirected root ancestor accepted a new target"); }
+                catch (IOException expected) { }
+                check(Files.readAllBytes(foreign.resolve("tile.png"))[0] == 9
+                    && Files.readAllBytes(moved.resolve("game/ShortNameFixtureLong/tile.png"))[0] == 4,
+                    "Redirected native root must not change either instance");
+            } finally { Files.delete(parent); }
+        }
+        System.out.println("Ordinary native guard: short-name fallback and root-ancestor substitution checked");
+    }
+
+    private static void verifySweepEnd(Path temp) throws Exception {
+        Path source = Files.createDirectories(temp.resolve("source"));
+        Path parent = Files.createDirectories(source.resolve("region"));
+        Path destination = temp.resolve("moved-region");
+        Files.write(parent.resolve("a.png"), new byte[]{1});
+        Files.write(parent.resolve("b.png"), new byte[]{2});
+        Path probe = temp.resolve("probe");
+        if (!link(probe, parent)) return;
+        Files.delete(probe);
+        boolean[] changed = {false};
+        try (DataSource.DirDataSource ds = new DataSource.DirDataSource(source, "fresh", "")) {
+            Iterable<String> paths = () -> new Iterator<String>() {
+                int i;
+                public boolean hasNext() { return i < 2; }
+                public String next() {
+                    if (i++ == 0) return "region/a.png";
+                    try {
+                        Files.move(parent, destination);
+                        if (!link(parent, destination)) throw new IOException("Previously supported link failed");
+                        changed[0] = true;
+                    } catch (Exception failure) { throw new AssertionError(failure); }
+                    return "region/b.png";
+                }
+            };
+            try { ds.freshStamps(paths); throw new AssertionError("Fresh sweep published a redirected cached directory"); }
+            catch (IOException expected) { }
+            check(changed[0] && Files.readAllBytes(destination.resolve("b.png"))[0] == 2,
+                "Final sweep checks a directory observed earlier, not stale authorization");
+        } finally { if (changed[0]) Files.delete(parent); }
     }
 
 }

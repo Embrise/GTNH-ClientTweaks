@@ -64,7 +64,7 @@ final class WorldTargets {
 
         int stage(DataSource src, BackupTransaction backup, MigrationItem.ProgressListener progress) throws IOException {
             WorldSave.verify(src, save);
-            int total = save.payload().size(), n = 0;
+            int total = save.payloadSize(), n = 0;
             byte[] buffer = new byte[65536];
             for (String dir : save.roots()) {
                 Path dest = backup.newTree(destination(dir));
@@ -75,9 +75,12 @@ final class WorldTargets {
                     if (!target.startsWith(dest)) throw DataSource.ZipDataSource.invalid();
                     Files.createDirectories(target.getParent());
                     long modified;
-                    try (DataSource.OpenedFile source = src.openObserved(file);
-                         OutputStream out = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW)) {
-                        source.transfer(file, out, buffer, progress);
+                    try (DataSource.OpenedFile source = src.openObserved(file)) {
+                        if (!source.matchesStamp(save.fileStamp(file)))
+                            throw new IOException(L10n.tr("gtnhclienttweaks.migration.world.changed", save.folder));
+                        try (OutputStream out = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW)) {
+                            source.transfer(file, out, buffer, progress);
+                        }
                         modified = source.modified;
                     }
                     if (modified > 0) Files.setLastModifiedTime(target, FileTime.fromMillis(modified));
@@ -85,7 +88,8 @@ final class WorldTargets {
                 }
                 if (dir.equals(save.root)) adjust(dest);
             }
-            WorldSave.verify(src, save);
+            // Actual openings checked the frozen file stamps. ImportSession revalidates the
+            // complete world, companions and session just before the common transaction commit.
             return n;
         }
 

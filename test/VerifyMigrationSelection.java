@@ -35,7 +35,49 @@ public final class VerifyMigrationSelection {
 
     public static void run() throws Exception {
         commands();
+        worldIndex();
         executionPermissions();
+    }
+
+    private static void worldIndex() {
+        Map<String,List<Long>> stamps = new LinkedHashMap<>();
+        Map<String,Companion> parts = new LinkedHashMap<>();
+        List<String> expected = new ArrayList<>();
+        long total = 0;
+        String map = "journeymap/data/sp/Indexed";
+        parts.put(map, Companion.MAP);
+        stamps.put(map + "/day/0.png", Arrays.asList(10L, 1L));
+        expected.add(map + "/day/0.png"); total += 10;
+        for (int player = 0; player < 500; player++) {
+            String root = "visualprospecting/client/player" + player + "/id";
+            parts.put(root, Companion.PROSPECTING);
+            for (int file = 0; file < 40; file++) {
+                String path = root + "/DIM0/" + file;
+                stamps.put(path, Arrays.asList(2L, 1L)); expected.add(path); total += 2;
+            }
+        }
+        stamps.put("saves/Indexed/session.lock", Arrays.asList(8L, 1L));
+        stamps.put("saves/Indexed/level.dat", Arrays.asList(15L, 1L));
+        expected.add("saves/Indexed/level.dat"); total += 15;
+        byte[] session = new byte[8];
+        WorldSnapshot index = new WorldSnapshot("Indexed", "Fixture", "id", 1L, session, stamps, parts);
+        stamps.get("saves/Indexed/level.dat").set(0, 33L); parts.clear(); session[0] = 4;
+        check(index.payload().equals(expected) && index.payloadBytes() == total && index.payloadSize() == expected.size(),
+            "20k companion files preserve exact payload, original root order, bytes and exclude session.lock");
+        MigrationItem item = MigrationItem.world(index);
+        item.choose(true);
+        MigrationPlan frozen = new MigrationPlan(Collections.singletonList(item), false);
+        // Per-root immutable lists are shared when plan selection creates snapshots.
+        check(index.files(map) == frozen.selection().get(0).world().files(map),
+            "Frozen selection must share the already-built native-root index");
+        item.include(Companion.PROSPECTING, false);
+        check(item.files.equals(Arrays.asList(map + "/day/0.png", "saves/Indexed/level.dat")) && item.bytes == 25,
+            "Disabling many VP companions quickly retains only the intended map/world bytes");
+        check(frozen.selection().get(0).files.equals(expected)
+                && frozen.selection().get(0).world().payloadBytes() == total,
+            "The approved frozen payload and index do not change with live choices");
+        item.include(Companion.PROSPECTING, true);
+        check(item.files.equals(expected) && item.bytes == total, "Re-enabling restores the same ordered payload");
     }
 
     private static MigrationItem world() {
