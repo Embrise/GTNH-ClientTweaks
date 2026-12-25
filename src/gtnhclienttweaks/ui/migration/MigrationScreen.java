@@ -58,7 +58,6 @@ public final class MigrationScreen extends SingleClickScreen {
     private int diskSourceOffset;
     private List<Path> backups = Collections.emptyList();
     private Map<Path, BackupTransaction.BackupInfo> backupInfos = Collections.emptyMap();
-    private final ItemList.TreeState reviewDisclosures = new ItemList.TreeState();
 
     PageLayout frame;
     private boolean importHadWarnings;
@@ -127,7 +126,6 @@ public final class MigrationScreen extends SingleClickScreen {
         modRows = new ModCheckRows(preview.mods);
         selection.reset();
         reviewView.reset();
-        reviewDisclosures.clear();
         list.clearInspected();
         statsRevision = -1;
         selectionStats = null;
@@ -477,11 +475,8 @@ public final class MigrationScreen extends SingleClickScreen {
         list.rows.clear();
         if (exporting()) roots.addAll(modNotices);
         new ReviewRows(roots).render(reviewed.items, reviewItems, current, exporting(), reviewStats.counts);
-        if (exporting()) list.bindTree(roots, reviewDisclosures, false, this::func_73866_w_);
-        else {
-            roots.addAll(Math.min(1, roots.size()), modNotices);
-            reviewView.bind(list, roots);
-        }
+        if (!exporting()) roots.addAll(Math.min(1, roots.size()), modNotices);
+        reviewView.bind(list, roots);
         frame.next = L10n.tr(exporting()
             ? "gtnhclienttweaks.migration.btn.confirmExport"
             : "gtnhclienttweaks.migration.btn.confirmImport");
@@ -754,7 +749,7 @@ public final class MigrationScreen extends SingleClickScreen {
     public void func_73876_c() {
         if (screenClosed) return;
         if (page == Page.SELECT && !activity.busy()) selection.tick(list);
-        if (page == Page.REVIEW && !exporting() && !activity.busy()) {
+        if (page == Page.REVIEW && !activity.busy()) {
             int previous = list.offset;
             boolean wasDetail = list.fullDetail;
             reviewView.tick(list);
@@ -1037,6 +1032,7 @@ public final class MigrationScreen extends SingleClickScreen {
         if (field != null) field.func_146192_a(x, y, button);
         if (page == Page.REVIEW && exporting() && !list.fullDetail && !readingError && !readingLegacy
                 && exportForm.mouseClicked(x, y, button, frame.left, frame.actionRight, frame.cardTop, this::pickExportDestination)) {
+            cancelTreeClick();
             return;
         }
         if (readingError || readingLegacy) { super.func_73864_a(x, y, button); return; }

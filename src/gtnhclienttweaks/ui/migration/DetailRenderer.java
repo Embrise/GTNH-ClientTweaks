@@ -414,6 +414,15 @@ final class DetailRenderer {
                     note(fr, e.note, width);
                     continue;
                 }
+                // Read-only skipped settings have no action row to hover over. Draw
+                // the original key as scrollable content, like a reviewed change.
+                if (e.rawKey != null && !e.rawKey.isEmpty()) {
+                    if (!e.value.equals(e.rawKey)) {
+                        for (String text : wrapText(fr, e.value, width)) identifier(fr, text, width, e.color);
+                    }
+                    identifier(fr, e.rawKey, width, e.value.equals(e.rawKey) ? e.color : TEXT_MUTED);
+                    continue;
+                }
                 int first = lines.size();
                 if (e.open != null) identifier(fr, e.value, width, e.color);
                 else {
@@ -472,7 +481,7 @@ final class DetailRenderer {
             if (name == null || name.isEmpty()) name = rawKey;
             if (name == null || name.isEmpty()) return;
             addSpaced("", name, color, false, 0);
-            entries.get(entries.size() - 1).rawKey = name.equals(rawKey) ? "" : rawKey;
+            entries.get(entries.size() - 1).rawKey = rawKey;
         }
 
         DetailCard addSpaced(String label, String value, int color, boolean isPath, int gapBefore) {

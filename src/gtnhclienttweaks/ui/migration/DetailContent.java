@@ -113,18 +113,6 @@ final class DetailContent {
         return card;
     }
 
-    static DetailRenderer.DetailCard instanceDetail(DiscoveredSource s) {
-        String instLabel = SourceInfo.formatPackOrigin(s.modpackVersion, s.displayName);
-        if (instLabel.isEmpty()) instLabel = s.displayName;
-        DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(instLabel, UiChrome.TEXT_PRIMARY);
-        card.addPath(L10n.tr("gtnhclienttweaks.migration.detail.label.clientDir"), s.path.toString(), 0xa8a8a8);
-        if (s.lastModified > 0L) {
-            card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.lastModified"),
-                formatFullDate(s.lastModified), UiChrome.ACCENT_BLUE);
-        }
-        return card;
-    }
-
     static String backupOpLabel(BackupTransaction.BackupInfo info) {
         if (info.legacy) return L10n.tr("gtnhclienttweaks.migration.backup.opLegacy");
         if ("import".equals(info.operation)) return L10n.tr("gtnhclienttweaks.migration.backup.opImport");
@@ -298,12 +286,6 @@ final class DetailContent {
             if (counts.isEmpty()) return L10n.tr("gtnhclienttweaks.migration.plan.countNothing");
             return L10n.tr(importingPlan ? "gtnhclienttweaks.migration.plan.willImport" : "gtnhclienttweaks.migration.plan.selected", counts);
         }
-    }
-
-    static int count(List<MigrationItem> list) {
-        int n = 0;
-        for (MigrationItem it : list) if (it.selected()) n++;
-        return n;
     }
 
     static String size(long bytes) {

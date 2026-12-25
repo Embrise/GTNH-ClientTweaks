@@ -19,7 +19,6 @@ import net.minecraft.client.gui.GuiTextField;
 
 /** Export destination editor, filename validation, and export completion summary state. */
 final class ExportForm {
-    static final int CARD_HEIGHT = 38;
     static final int EXPORT_CARD_HEIGHT = 72;
     static final int PICK_WIDTH = 72;
 

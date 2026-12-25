@@ -72,13 +72,33 @@ public final class BackupTransaction implements AutoCloseable {
         }
         DataSource.checkedPath(root, path);
         Path rel = root.relativize(path);
-        String name = rel.toString().replace('\\','/');
-        if (!(name.equals("servers.dat") || PersonalSettings.supports(name) || CustomConfigs.supports(name)
-            || name.matches("(visualprospecting|journeymap/data|TCNodeTracker|saves|screenshots|resourcepacks|shaderpacks|blueprints|schematics)/.+"))
-            || name.contains(":") || name.contains("\n") || name.contains("\r") || name.contains("\t")) {
+        String name = rel.toString().replace(File.separatorChar, '/');
+        if (!validNativeName(name, File.separatorChar == (char) 92))
             throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.invalidPath", name));
-        }
         return rel;
+    }
+
+    // Managed backups remain on the native instance filesystem, not a portable ZIP.
+    // The manifest uses canonical slash-separated relative paths on every platform.
+    private static boolean validNativeName(String name, boolean windows) {
+        if (name == null || name.isEmpty()) return false;
+        for (String part : name.split("/", -1)) {
+            if (part.isEmpty() || ".".equals(part) || "..".equals(part)
+                    || part.indexOf((char) 92) >= 0 || part.indexOf(':') >= 0
+                    || part.chars().anyMatch(c -> c < 32)) return false;
+            if (windows && !DataSource.portablePathSegment(part)) return false;
+        }
+        return name.equals("servers.dat") || PersonalSettings.supports(name) || CustomConfigs.supports(name)
+            || name.matches("(visualprospecting|journeymap/data|TCNodeTracker|saves|screenshots|resourcepacks|shaderpacks|blueprints|schematics)/.+");
+    }
+
+    private static Path manifestPath(String name) throws IOException {
+        if (!validNativeName(name, File.separatorChar == (char) 92)) throw invalid();
+        try {
+            Path rel = Paths.get(name);
+            if (rel.isAbsolute() || rel.getRoot() != null || !rel.equals(rel.normalize())) throw invalid();
+            return rel;
+        } catch (InvalidPathException badPath) { throw invalid(); }
     }
 
     private static String digest(Path p) throws IOException {
@@ -506,9 +526,8 @@ public final class BackupTransaction implements AutoCloseable {
             String path = MiniJson.asString(fields.get(0), "");
             String before = MiniJson.asString(fields.get(1), "");
             String after = MiniJson.asString(fields.get(2), "");
-            if (path.isEmpty() || !path.equals(DataSource.validateZipPath(path))
-                    || !before.matches("-|[A-Za-z0-9+/]{43}=") || !after.matches("-|[A-Za-z0-9+/]{43}=")) throw invalid();
-            Path rel = Paths.get(path).normalize();
+            if (!before.matches("-|[A-Za-z0-9+/]{43}=") || !after.matches("-|[A-Za-z0-9+/]{43}=")) throw invalid();
+            Path rel = manifestPath(path);
             if (!seen.add(rel) || (ABSENT.equals(before) && ABSENT.equals(after))) throw invalid();
             boolean ownedAdd = ownedAdds.remove(path);
             if (ownedAdd && (!ABSENT.equals(before) || ABSENT.equals(after))) throw invalid();
@@ -631,8 +650,7 @@ public final class BackupTransaction implements AutoCloseable {
                     int sep = line.indexOf('\t');
                     if (sep < 1) continue;
                     String name = line.substring(sep+1).replace((char) 92, '/');
-                    if (name.isEmpty() || !name.equals(DataSource.validateZipPath(name))) throw invalid();
-                    Path path = game.resolve(name).normalize();
+                    Path path = game.resolve(manifestPath(name));
                     undo.relative(path);
                     if (!Files.isRegularFile(path)) continue;
                     // A played save can have both changed and unchanged regions. Never split it on undo.

@@ -65,11 +65,6 @@ final class PageCards {
     }
 
     static DetailRenderer.DetailCard done(boolean exporting, ExportForm exportForm, boolean importHadWarnings,
-                                    List<String> notes, Path resultDir) {
-        return done(exporting, exportForm, importHadWarnings, notes, resultDir, null, null);
-    }
-
-    static DetailRenderer.DetailCard done(boolean exporting, ExportForm exportForm, boolean importHadWarnings,
                                     List<String> notes, Path resultDir, Path restoreSource, Path restoreUndo) {
         DetailRenderer.DetailCard doneCard = new DetailRenderer.DetailCard("", UiChrome.TEXT_PRIMARY);
         doneCard.accentBorder = (!exporting && importHadWarnings) ? UiChrome.WARNING_EDGE : 0xff4f9a4f;
