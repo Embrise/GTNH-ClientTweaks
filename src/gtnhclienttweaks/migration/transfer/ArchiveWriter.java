@@ -135,17 +135,23 @@ final class ArchiveWriter {
                             count - 1, relFiles.size());
                     }
                     ZipEntry entry = new ZipEntry(rel);
-                    long modified = src.lastModified(rel);
-                    if (modified > 0) entry.setLastModifiedTime(java.nio.file.attribute.FileTime.fromMillis(modified));
-                    zos.putNextEntry(entry);
-                    if (rel.equals("servers.dat")) {
-                        payload.write(ConflictPolicy.servers(snapshot.source(src, rel), items));
-                    } else if (personal.contains(rel)) {
-                        payload.write(PersonalSettings.filter(rel, snapshot.source(src, rel), chosen, modpackVersion, items));
-                    } else if (customCfg.containsKey(rel)) {
-                        payload.write(CustomConfigs.filter(customCfg.get(rel), snapshot.source(src, rel), modpackVersion));
+                    if (rel.equals("servers.dat") || personal.contains(rel) || customCfg.containsKey(rel)) {
+                        long modified = src.lastModified(rel);
+                        if (modified > 0) entry.setLastModifiedTime(java.nio.file.attribute.FileTime.fromMillis(modified));
+                        zos.putNextEntry(entry);
+                        if (rel.equals("servers.dat")) {
+                            payload.write(ConflictPolicy.servers(snapshot.source(src, rel), items));
+                        } else if (personal.contains(rel)) {
+                            payload.write(PersonalSettings.filter(rel, snapshot.source(src, rel), chosen, modpackVersion, items));
+                        } else {
+                            payload.write(CustomConfigs.filter(customCfg.get(rel), snapshot.source(src, rel), modpackVersion));
+                        }
                     } else {
-                        src.transfer(rel, payload, buffer, progress);
+                        try (DataSource.OpenedFile file = src.openObserved(rel)) {
+                            if (file.modified > 0) entry.setLastModifiedTime(java.nio.file.attribute.FileTime.fromMillis(file.modified));
+                            zos.putNextEntry(entry);
+                            file.transfer(rel, payload, buffer, progress);
+                        }
                     }
                     zos.closeEntry();
                     hashes.put(rel, Sha256.toHex(payload.getMessageDigest().digest()));

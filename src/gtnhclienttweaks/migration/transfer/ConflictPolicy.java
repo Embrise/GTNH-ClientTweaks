@@ -69,9 +69,14 @@ final class ConflictPolicy {
 
     static void prepare(DataSource src, List<MigrationItem> items, Path target, String player) {
         boolean export = src.isSameRoot(target);
+        DataSource.PathObservation observed = null;
+        if (!export) {
+            try { observed = new DataSource.PathObservation(target); }
+            catch (IOException unreadable) { /* Relevant categories report READ_ERROR below. */ }
+        }
         for (MigrationItem it : items) {
             try {
-                it.assessRisk(export ? null : risk(src, it, target, player));
+                it.assessRisk(export ? null : risk(src, it, target, player, observed));
             } catch (IOException ex) {
                 it.assessRisk(Risk.READ_ERROR);
             }
@@ -80,16 +85,18 @@ final class ConflictPolicy {
 
     static void verify(DataSource src, List<MigrationItem> items, Path target, String player) throws IOException {
         boolean hasServers = false;
+        DataSource.PathObservation observed = new DataSource.PathObservation(target);
         for (MigrationItem it : items) {
             if (!it.selected()) continue;
             if (it.category == Category.SERVERS_DAT) hasServers = true;
-            if (!it.approvedRisk(risk(src, it, target, player)))
+            if (!it.approvedRisk(risk(src, it, target, player, observed)))
                 throw new IOException(L10n.tr("gtnhclienttweaks.migration.policy.needsConfirm", it.category.tag()));
         }
         if (hasServers) servers(src.readFile("servers.dat"), items);
     }
 
-    private static Risk risk(DataSource src, MigrationItem it, Path target, String player) throws IOException {
+    private static Risk risk(DataSource src, MigrationItem it, Path target, String player,
+                             DataSource.PathObservation observed) throws IOException {
         switch (it.category) {
             case TC_NODES:
                 return Risk.TC_NODES;
@@ -103,16 +110,23 @@ final class ConflictPolicy {
             default:
                 return null;
         }
-        boolean unknownWorld = it.category == Category.JM_MP && it.worldId == null
-            && Files.isDirectory(target.resolve(it.sourceRelDir));
+        if (observed == null) throw DataSource.ZipDataSource.invalid();
+        java.nio.file.attribute.BasicFileAttributes world = it.category == Category.JM_MP && it.worldId == null
+            ? observed.attributes(target.resolve(it.sourceRelDir)) : null;
+        boolean unknownWorld = world != null && world.isDirectory();
         byte[] bufA = new byte[8192];
         byte[] bufB = new byte[8192];
         for (String path : it.files) {
             MigrationProgress.checkCancelled();
-            Path file = DataSource.checkedPath(target, target.resolve(path));
-            if (!unknownWorld && (!Files.exists(file) || Files.size(file) == 0)) continue;
-            if (Files.isRegularFile(file) && Files.size(file) == src.size(path)
-                    && streamsEqual(file, src, path, bufA, bufB)) continue;
+            Path file = target.resolve(path);
+            java.nio.file.attribute.BasicFileAttributes attrs = observed.attributes(file);
+            if (!unknownWorld && (attrs == null || attrs.size() == 0)) continue;
+            if (attrs != null && attrs.isRegularFile()) {
+                try (DataSource.OpenedFile opened = src.openObserved(path)) {
+                    // A metadata sweep cannot authorize a later actual content read.
+                    if (attrs.size() == opened.size && streamsEqual(DataSource.checkedPath(target, file), opened.input, bufA, bufB)) continue;
+                }
+            }
             if (unknownWorld) return Risk.JM_UNKNOWN_WORLD;
             if (it.category == Category.NEI_GLOBAL)
                 return Risk.NEI_CONFLICT;
@@ -123,10 +137,9 @@ final class ConflictPolicy {
         return null;
     }
 
-    private static boolean streamsEqual(Path targetFile, DataSource src, String relPath, byte[] bufA, byte[] bufB)
+    private static boolean streamsEqual(Path targetFile, java.io.InputStream inB, byte[] bufA, byte[] bufB)
             throws IOException {
-        try (java.io.InputStream inA = Files.newInputStream(targetFile);
-             java.io.InputStream inB = src.stream(relPath)) {
+        try (java.io.InputStream inA = Files.newInputStream(targetFile, java.nio.file.LinkOption.NOFOLLOW_LINKS)) {
             while (true) {
                 MigrationProgress.checkCancelled();
                 int lenA = readChunk(inA, bufA);

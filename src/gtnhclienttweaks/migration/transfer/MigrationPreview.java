@@ -38,6 +38,7 @@ public final class MigrationPreview {
     // WorldSave verifies its own trees and session locks. Compare actual setting bytes even on coarse timestamp filesystems.
     private void checkFiles(DataSource src, Path game, List<MigrationItem> records, boolean verify) throws IOException {
         java.util.Set<String> seen = new java.util.HashSet<>();
+        List<String> ordinary = new ArrayList<>();
         for (MigrationItem item : records) {
             if ((verify && !item.selected()) || item.category == MigrationItem.Category.WORLD) continue;
             boolean settings = item.category.personal() || item.category == MigrationItem.Category.CUSTOM_CFG
@@ -50,21 +51,27 @@ public final class MigrationPreview {
                     else if (mods != null) snapshot.target(game, path);
                     continue;
                 }
-                String stamp = src.currentStamp(path);
-                if (!verify) stamps.put(path, stamp);
-                else if (!stamp.equals(stamps.get(path))) throw stale();
+                if (verify) ordinary.add(path);
+                else stamps.put(path, src.observedCurrentStamp(path));
             }
         }
+        if (verify && !ordinary.isEmpty()) verifyFreshStamps(src, ordinary);
+    }
+
+    private void verifyFreshStamps(DataSource src, Iterable<String> paths) throws IOException {
+        for (Map.Entry<String,String> entry : src.freshStamps(paths).entrySet())
+            if (!entry.getValue().equals(stamps.get(entry.getKey()))) throw stale();
     }
 
     interface SourceCheck { void verify(DataSource src) throws IOException; }
     private void verifyStamps(DataSource src, List<MigrationItem> records) throws IOException {
-        java.util.Set<String> seen = new java.util.HashSet<>();
+        java.util.Set<String> paths = new java.util.LinkedHashSet<>();
         for (MigrationItem item : records) if (item.selected() && item.world() == null)
-            for (String path : item.selectedFiles()) if (seen.add(path) && stamps.containsKey(path)) {
+            for (String path : item.selectedFiles()) {
                 MigrationProgress.checkCancelled();
-                if (!stamps.get(path).equals(src.currentStamp(path))) throw stale();
+                if (stamps.containsKey(path)) paths.add(path);
             }
+        if (!paths.isEmpty()) verifyFreshStamps(src, paths);
     }
 
     private static IOException stale() {

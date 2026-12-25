@@ -130,12 +130,12 @@ final class BackupInspection {
         readable = true;
         Path journal = backup.resolve(JOURNAL);
         try {
-            for (Path p : BackupTransaction.ownedFiles(backup.getParent(), backup, 16)) {
-                if (p.equals(journal)) continue;
+            BackupTransaction.walkOwnedFiles(backup.getParent(), backup, 16, (p, attrs) -> {
+                if (p.equals(journal)) return;
                 overwritten++;
-                bytes += Files.size(p);
+                bytes += attrs.size();
                 classifyScope(backup.relativize(p).toString().replace((char) 92, '/'), buckets);
-            }
+            });
             DataSource.checkedPath(backup.getParent(), journal);
         } catch (IOException | UncheckedIOException incomplete) {
             readable = false;
@@ -157,15 +157,15 @@ final class BackupInspection {
     }
 
     private static long directoryBytes(Path dir) {
-        long total = 0L;
+        long[] total = {0L};
         try {
-            for (Path p : BackupTransaction.ownedFiles(dir.getParent().getParent(), dir, 16))
-                total += Files.size(p);
+            BackupTransaction.walkOwnedFiles(dir.getParent().getParent(), dir, 16,
+                (p, attrs) -> total[0] += attrs.size());
         } catch (IOException | UncheckedIOException ignored) {
             // Partial directory totals must never be advertised as the complete backup size.
             return 0L;
         }
-        return total;
+        return total[0];
     }
 
     private static void classifyScope(String rawPath, EnumSet<ScopeBucket> buckets) {

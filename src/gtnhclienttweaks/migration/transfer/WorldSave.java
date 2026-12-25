@@ -19,11 +19,11 @@ final class WorldSave {
                              String dir, Companion part) throws IOException {
         if (!exists(src, dir)) return;
         if (!DataSource.validateZipPath(dir).equals(dir)) throw DataSource.ZipDataSource.invalid();
-        List<String> files = src.completeTree(dir);
-        if (part == Companion.NODES) files.removeIf(file -> !file.equals(dir + "/nodes.json"));
+        Map<String,List<Long>> files = src.completeTreeStamps(dir);
+        if (part == Companion.NODES) files.keySet().removeIf(file -> !file.equals(dir + "/nodes.json"));
         if (files.isEmpty()) return;
         parts.put(dir, part);
-        for (String file : files) stamps.put(file, src.fileStamp(file));
+        stamps.putAll(files);
     }
 
     private static boolean exists(DataSource src, String path) throws IOException {
@@ -42,9 +42,7 @@ final class WorldSave {
         Map<String, List<Long>> stamps = new LinkedHashMap<>();
         String root = "saves/" + folder;
         if (!DataSource.validateZipPath(root).equals(root)) throw DataSource.ZipDataSource.invalid();
-        for (String path : src.completeTree(root)) {
-            stamps.put(path, src.fileStamp(path));
-        }
+        stamps.putAll(src.completeTreeStamps(root));
         byte[] session = readSession(src, root, folder);
         String level = root + "/level.dat";
         if (!stamps.containsKey(level)) throw DataSource.ZipDataSource.invalid();
@@ -52,7 +50,7 @@ final class WorldSave {
         if (data.isEmpty()) throw DataSource.ZipDataSource.invalid();
         String label = data.getString("LevelName", folder);
         NbtIo.Tag time = data.get("LastPlayed");
-        long played = time instanceof NbtIo.LongTag ? ((NbtIo.LongTag) time).value : src.lastModified(level);
+        long played = time instanceof NbtIo.LongTag ? ((NbtIo.LongTag) time).value : stamps.get(level).get(1);
         String vp = root + "/data/visualprospecting.dat";
         String id = stamps.containsKey(vp) ? metadata(src, vp).getCompound("data").getString("wId", "") : "";
         if (!id.isEmpty() && (id.contains("/") || !DataSource.validateZipPath(id).equals(id)))
@@ -79,7 +77,8 @@ final class WorldSave {
     private static byte[] readSession(DataSource src, String root, String folder) throws IOException {
         String path = root + "/session.lock";
         if (!(src instanceof DataSource.DirDataSource) || !exists(src, path)) return null;
-        Path file = ((DataSource.DirDataSource) src).root.resolve(path);
+        Path base = ((DataSource.DirDataSource) src).root;
+        Path file = DataSource.checkedPath(base, base.resolve(path));
         if (Files.size(file) > 4096) throw DataSource.ZipDataSource.invalid();
         try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(file, StandardOpenOption.READ);
              java.nio.channels.FileLock lock = channel.tryLock(0, Long.MAX_VALUE, true)) {
