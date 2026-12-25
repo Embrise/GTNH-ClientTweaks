@@ -71,6 +71,33 @@ public final class VerifyArchiveBoundaries {
         } catch (MigrationProgress.CancelledException expected) {
         } finally { Thread.interrupted(); }
     }
+    private static void openedEntryCrc(Path root) throws Exception {
+        Path zip = root.resolve("opened-crc.zip");
+        String path = "screenshots/a.png";
+        byte[] marker = text("unique CRC validation payload");
+        writeZip(zip, Collections.singletonMap(path, marker));
+        try (DataSource src = DataSource.openResolved(zip); DataSource.OpenedFile file = src.openObserved(path)) {
+            require(Arrays.equals(file.read(), marker), "Same opened ZIP entry read and attributes");
+        }
+        byte[] bytes = Files.readAllBytes(zip);
+        int offset = -1;
+        outer: for (int i = 0; i + marker.length <= bytes.length; i++) {
+            for (int j = 0; j < marker.length; j++) if (bytes[i + j] != marker[j]) continue outer;
+            offset = i;
+            break;
+        }
+        require(offset >= 0, "Stored payload marker found");
+        bytes[offset] ^= 1; // Keep the stored size and archive metadata unchanged.
+        Files.write(zip, bytes);
+        try (DataSource src = DataSource.openResolved(zip)) {
+            reject(() -> { try (DataSource.OpenedFile file = src.openObserved(path)) { file.read(); } },
+                "Combined native read must still verify ZIP payload CRC");
+            reject(() -> { try (DataSource.OpenedFile file = src.openObserved(path)) {
+                file.transfer(path, new java.io.ByteArrayOutputStream(), new byte[32], null);
+            } }, "Combined streaming read rejects bad CRC");
+        }
+    }
+
     private static byte[] worldLevel() throws IOException {
         NbtIo.Compound level = new NbtIo.Compound(), data = new NbtIo.Compound();
         data.putString("LevelName", "Healthy"); level.put("Data", data);
@@ -158,7 +185,8 @@ public final class VerifyArchiveBoundaries {
     }
     public static void run() throws Exception {
         Path root = Files.createTempDirectory("ct-archive-boundaries");
-        try { zipPaths(root); staleZip(root); directoriesAndExport(root); }
+        try { zipPaths(root);
+            openedEntryCrc(root); staleZip(root); directoriesAndExport(root); }
         finally {
             try (java.util.stream.Stream<Path> files = Files.walk(root)) {
                 for (Path p : (Iterable<Path>) files.sorted(Comparator.reverseOrder())::iterator) Files.deleteIfExists(p);

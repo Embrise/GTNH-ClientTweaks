@@ -161,13 +161,18 @@ final class ImportSession {
             MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeVp", item.category.tag(), fn));
             Path dstFile = DataSource.checkedPath(targetRoot, dstDir.resolve(fn));
             byte[] dstBytes = Files.isRegularFile(dstFile) ? gtnhclienttweaks.codec.BoundedInput.read(dstFile) : null;
-            byte[] input = src.readFile(item.sourceRelDir + "/" + fn);
+            byte[] input;
+            long modified;
+            try (DataSource.OpenedFile observed = src.openObserved(file)) {
+                input = observed.read();
+                modified = observed.modified;
+            }
             if (java.util.Arrays.equals(input, dstBytes)) continue;
             MergeResult res = Prospecting.mergeVpDim(input, dstBytes);
             if (res.warning != null) warnings.add(item.displayName + "/" + fn + ": " + res.warning);
             if (res.changed) {
                 backup.writeMerged(dstFile, dstBytes, res.data);
-                if (dstBytes == null) preserveDate(src, file, backup.staged(dstFile), warnings);
+                if (dstBytes == null) preserveDate(modified, backup.staged(dstFile), warnings);
                 filesWritten++;
             }
             addedVeins += res.addedCount;
@@ -189,13 +194,18 @@ final class ImportSession {
                 MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.migrateJm",
                     item.category.tag(), idx, srcFiles.size()), idx - 1, srcFiles.size());
             }
-            byte[] srcBytes = src.readFile(f);
+            byte[] srcBytes;
+            long modified;
+            try (DataSource.OpenedFile observed = src.openObserved(f)) {
+                srcBytes = observed.read();
+                modified = observed.modified;
+            }
             if (sub.startsWith("waypoints/") && sub.endsWith(".json")) {
                 String wpFileName = sub.substring("waypoints/".length());
                 if (existingWaypointKeys.add(JourneyMap.waypointDedupKey(srcBytes, wpFileName))) {
                     Path dst = uniqueSibling(backup, dstDir.resolve("waypoints"), wpFileName);
                     backup.writeNew(dst, new java.io.ByteArrayInputStream(srcBytes));
-                    preserveDate(src, f, backup.staged(dst), warnings);
+                    preserveDate(modified, backup.staged(dst), warnings);
                     filesWritten++;
                     addedWaypoints++;
                 }
@@ -203,7 +213,7 @@ final class ImportSession {
                 Path dstFile = DataSource.checkedPath(targetRoot, dstDir.resolve(sub));
                 if (!Files.exists(dstFile)) {
                     backup.writeNew(dstFile, new java.io.ByteArrayInputStream(srcBytes));
-                    preserveDate(src, f, backup.staged(dstFile), warnings);
+                    preserveDate(modified, backup.staged(dstFile), warnings);
                     filesWritten++;
                     mergedTiles++;
                 } else {
@@ -266,8 +276,7 @@ final class ImportSession {
     }
 
     // Only new exploration files keep the source date. A real merge is a new revision.
-    private static void preserveDate(DataSource src, String path, Path dst, List<String> warnings) {
-        long modified = src.lastModified(path);
+    private static void preserveDate(long modified, Path dst, List<String> warnings) {
         if (modified <= 0) return;
         try {
             Files.setLastModifiedTime(dst, java.nio.file.attribute.FileTime.fromMillis(modified));

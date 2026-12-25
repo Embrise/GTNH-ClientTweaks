@@ -74,10 +74,12 @@ final class WorldTargets {
                     Path target = dest.resolve(file.substring(dir.length() + 1)).normalize();
                     if (!target.startsWith(dest)) throw DataSource.ZipDataSource.invalid();
                     Files.createDirectories(target.getParent());
-                    try (OutputStream out = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW)) {
-                        src.transfer(file, out, buffer, progress);
+                    long modified;
+                    try (DataSource.OpenedFile source = src.openObserved(file);
+                         OutputStream out = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW)) {
+                        source.transfer(file, out, buffer, progress);
+                        modified = source.modified;
                     }
-                    long modified = src.lastModified(file);
                     if (modified > 0) Files.setLastModifiedTime(target, FileTime.fromMillis(modified));
                     n++;
                 }

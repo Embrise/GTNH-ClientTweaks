@@ -13,7 +13,13 @@ import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
+import java.nio.file.FileSystems;
+import java.nio.file.FileVisitResult;
+import java.nio.file.SimpleFileVisitor;
 import java.nio.file.Path;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Enumeration;
@@ -59,24 +65,92 @@ public interface DataSource extends Closeable {
 
     default void transfer(String path, java.io.OutputStream out, byte[] buffer,
             MigrationItem.ProgressListener progress) throws IOException {
-        long expected = size(path), count = 0, next = 16L << 20;
-        int totalKb = (int) Math.max(1L, Math.min(Integer.MAX_VALUE, expected >> 10));
-        try (InputStream in = stream(path)) {
+        try (OpenedFile file = openObserved(path)) {
+            file.transfer(path, out, buffer, progress);
+        }
+    }
+
+    /** A newly guarded file stream and the attributes from that same opening, never preview metadata. */
+    final class OpenedFile implements Closeable {
+        public final InputStream input;
+        public final long size, modified;
+        private final long crc;
+
+        OpenedFile(InputStream input, long size, long modified) {
+            this(input, size, modified, -1);
+        }
+
+        private OpenedFile(InputStream input, long size, long modified, long crc) {
+            this.input = input;
+            this.size = size;
+            this.modified = modified;
+            this.crc = crc;
+        }
+
+        /** Read bounded native data, preserving ZIP's per-read integrity check. */
+        public byte[] read() throws IOException {
+            byte[] bytes = gtnhclienttweaks.codec.BoundedInput.read(input, size);
+            if (crc >= 0) {
+                CRC32 actual = new CRC32();
+                actual.update(bytes);
+                if (actual.getValue() != crc) throw ZipDataSource.invalid();
+            }
+            return bytes;
+        }
+
+        public void transfer(String path, java.io.OutputStream out, byte[] buffer,
+                MigrationItem.ProgressListener progress) throws IOException {
+            long count = 0, next = 16L << 20;
+            CRC32 actual = crc >= 0 ? new CRC32() : null;
+            int totalKb = (int) Math.max(1L, Math.min(Integer.MAX_VALUE, size >> 10));
             int n;
-            while ((n = in.read(buffer)) != -1) {
+            while ((n = input.read(buffer)) != -1) {
                 if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
-                if ((count += n) > expected) throw ZipDataSource.invalid();
+                if ((count += n) > size) throw ZipDataSource.invalid();
+                if (actual != null) actual.update(buffer, 0, n);
                 out.write(buffer, 0, n);
                 if (progress != null && count >= next) {
                     int currentKb = (int) Math.min(totalKb, count >> 10);
                     progress.onProgress(L10n.tr("gtnhclienttweaks.migration.world.bytes",
-                        count >> 20, expected >> 20, path.substring(path.lastIndexOf('/') + 1)),
-                        currentKb, totalKb);
+                        count >> 20, size >> 20, path.substring(path.lastIndexOf('/') + 1)), currentKb, totalKb);
                     next = count + (16L << 20);
                 }
             }
+            if (count != size || (actual != null && actual.getValue() != crc)) throw ZipDataSource.invalid();
         }
-        if (count != expected) throw ZipDataSource.invalid();
+
+        public void close() throws IOException { input.close(); }
+    }
+
+    default OpenedFile openObserved(String path) throws IOException {
+        List<Long> stamp = fileStamp(path);
+        return new OpenedFile(stream(path), stamp.get(0), stamp.get(1));
+    }
+
+    /** Only for the current read-only scan. Execution uses fresh file stamps instead. */
+    default List<Long> observedFileStamp(String path) throws IOException { return fileStamp(path); }
+
+    default String observedCurrentStamp(String path) throws IOException { return currentStamp(path); }
+
+    default Map<String, List<Long>> completeTreeStamps(String dir) throws IOException {
+        Map<String, List<Long>> result = new LinkedHashMap<>();
+        for (String file : completeTree(dir)) result.put(file, fileStamp(file));
+        return result;
+    }
+
+    /** Read-only world preview. Directory sources may use trusted enumeration attributes. */
+    default Map<String, List<Long>> previewTreeStamps(String dir) throws IOException {
+        return completeTreeStamps(dir);
+    }
+
+    /** A fresh metadata sweep, not a read/write permission or a reusable preview cache. */
+    default Map<String, String> freshStamps(Iterable<String> paths) throws IOException {
+        Map<String, String> result = new LinkedHashMap<>();
+        for (String path : paths) {
+            MigrationProgress.checkCancelled();
+            result.put(path, currentStamp(path));
+        }
+        return result;
     }
 
     /** Stamp the observed file; archive entries additionally carry their CRC. */
@@ -112,6 +186,64 @@ public interface DataSource extends Closeable {
         return path;
     }
 
+    /** One real-path comparison for an enumerated entry, after its parent was checked. */
+    static void checkWalkEntry(Path lexicalRoot, Path realRoot, Path entry, BasicFileAttributes attrs) throws IOException {
+        if (attrs.isSymbolicLink() || !(attrs.isRegularFile() || attrs.isDirectory())
+                || !entry.startsWith(lexicalRoot)
+                || !entry.toRealPath().equals(realRoot.resolve(lexicalRoot.relativize(entry))))
+            throw ZipDataSource.invalid();
+    }
+
+    /** Short-lived metadata-only sweep. Its directory observations never authorize an actual read or write. */
+    final class PathObservation {
+        private final Path root, base;
+        private final Map<Path, Boolean> directories = new java.util.HashMap<>();
+        long checks;
+
+        public PathObservation(Path root) throws IOException {
+            this.root = root.toAbsolutePath().normalize();
+            Path ancestor = this.root;
+            while (Files.notExists(ancestor, LinkOption.NOFOLLOW_LINKS)) {
+                ancestor = ancestor.getParent();
+                if (ancestor == null) throw ZipDataSource.invalid();
+            }
+            base = ancestor.toRealPath().resolve(ancestor.relativize(this.root));
+        }
+
+        private BasicFileAttributes inspect(Path entry) throws IOException {
+            MigrationProgress.checkCancelled();
+            BasicFileAttributes attrs;
+            checks++;
+            try {
+                // The explicitly selected root itself may be an alias. All inner entries are NOFOLLOW.
+                attrs = entry.equals(root) ? Files.readAttributes(entry, BasicFileAttributes.class)
+                    : Files.readAttributes(entry, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            } catch (NoSuchFileException absent) { return null; }
+            checkWalkEntry(root, base, entry, attrs);
+            return attrs;
+        }
+
+        private boolean directory(Path path) throws IOException {
+            Boolean cached = directories.get(path);
+            if (cached != null) return cached;
+            boolean present = false;
+            if (path.equals(root) || directory(path.getParent())) {
+                BasicFileAttributes attrs = inspect(path);
+                if (attrs != null && !attrs.isDirectory()) throw ZipDataSource.invalid();
+                present = attrs != null;
+            }
+            directories.put(path, present);
+            return present;
+        }
+
+        public BasicFileAttributes attributes(Path path) throws IOException {
+            Path entry = path.toAbsolutePath().normalize();
+            if (!entry.startsWith(root)) throw ZipDataSource.invalid();
+            if (!entry.equals(root) && !directory(entry.getParent())) return null;
+            return inspect(entry);
+        }
+    }
+
     byte[] readFile(String relPath) throws IOException;
     InputStream stream(String path) throws IOException;
     long size(String path);
@@ -134,7 +266,9 @@ public interface DataSource extends Closeable {
         private final String name;
         private final String sub;
         private final String modpackVersion;
-        private final Map<String, long[]> statCache = new java.util.HashMap<>();
+        private final Map<String, List<Long>> observed = new java.util.HashMap<>();
+        // Count actual path-observation boundaries in package-local deterministic regressions.
+        long metadataChecks, previewLeafChecks;
 
         public DirDataSource(Path mcDir, String displayName, String subtitle) {
             this.root = mcDir.toAbsolutePath().normalize();
@@ -154,17 +288,19 @@ public interface DataSource extends Closeable {
         @Override public String modpackVersion() { return modpackVersion; }
 
         public InputStream stream(String path) throws IOException { return Files.newInputStream(checkedPath(root, resolveSafe(path))); }
+
+        @Override public OpenedFile openObserved(String path) throws IOException {
+            Path file = checkedPath(root, resolveSafe(path));
+            BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!attrs.isRegularFile() || attrs.isSymbolicLink()) throw ZipDataSource.invalid();
+            return new OpenedFile(Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS), attrs.size(), attrs.lastModifiedTime().toMillis());
+        }
+
         public long size(String path) {
-            try { checkedPath(root, resolveSafe(path)); } catch (IOException e) { return 0; }
-            long[] cached = statCache.get(normalizeRel(path));
-            if (cached != null) return cached[0];
-            try { return Files.size(resolveSafe(path)); } catch (IOException e) { return 0; }
+            try { return fileStamp(path).get(0); } catch (IOException e) { return 0L; }
         }
         public long lastModified(String path) {
-            try { checkedPath(root, resolveSafe(path)); } catch (IOException e) { return 0; }
-            long[] cached = statCache.get(normalizeRel(path));
-            if (cached != null) return cached[1];
-            try { return Files.getLastModifiedTime(resolveSafe(path)).toMillis(); } catch (IOException e) { return 0L; }
+            try { return fileStamp(path).get(1); } catch (IOException e) { return 0L; }
         }
 
         private Path resolveSafe(String relPath) {
@@ -176,11 +312,40 @@ public interface DataSource extends Closeable {
             return resolved;
         }
 
+        private static List<Long> stamp(BasicFileAttributes attrs) throws IOException {
+            if (attrs == null || !attrs.isRegularFile() || attrs.isSymbolicLink()) throw ZipDataSource.invalid();
+            return Collections.unmodifiableList(java.util.Arrays.asList(attrs.size(), attrs.lastModifiedTime().toMillis()));
+        }
+
         @Override public List<Long> fileStamp(String path) throws IOException {
+            metadataChecks++;
             Path file = checkedPath(root, resolveSafe(path));
-            java.nio.file.attribute.BasicFileAttributes attrs = Files.readAttributes(file, java.nio.file.attribute.BasicFileAttributes.class);
-            if (!attrs.isRegularFile()) throw ZipDataSource.invalid();
-            return java.util.Arrays.asList(attrs.size(), attrs.lastModifiedTime().toMillis());
+            return stamp(Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS));
+        }
+
+        @Override public List<Long> observedFileStamp(String path) throws IOException {
+            String key = normalizeRel(path);
+            List<Long> cached = observed.get(key);
+            if (cached == null) {
+                cached = fileStamp(key);
+                observed.put(key, cached);
+            }
+            return cached;
+        }
+
+        @Override public String currentStamp(String path) throws IOException { return "true:" + fileStamp(path); }
+        @Override public String observedCurrentStamp(String path) throws IOException { return "true:" + observedFileStamp(path); }
+
+        @Override public Map<String, String> freshStamps(Iterable<String> paths) throws IOException {
+            PathObservation scan = new PathObservation(root);
+            Map<String, String> result = new LinkedHashMap<>();
+            try {
+                for (String path : paths) {
+                    MigrationProgress.checkCancelled();
+                    result.put(path, "true:" + stamp(scan.attributes(resolveSafe(path))));
+                }
+            } finally { metadataChecks += scan.checks; }
+            return result;
         }
 
         public boolean exists(String relPath) { return exists(relPath, path -> {}); }
@@ -212,22 +377,28 @@ public interface DataSource extends Closeable {
 
         private List<String> listChildren(String relDir, Consumer<String> unreadable, boolean directoriesOnly) {
             Path dir = resolveSafe(relDir);
-            try { checkedPath(root, dir); } catch (IOException e) { unreadable.accept(relDir); return Collections.emptyList(); }
-            if (Files.notExists(dir) || Files.isRegularFile(dir)) return Collections.emptyList();
             List<String> out = new ArrayList<>();
-            try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir)) {
-                for (Path p : ds) {
-                    MigrationProgress.checkCancelled();
-                    try {
-                        checkedPath(root, p);
-                        if (directoriesOnly) {
-                            java.nio.file.attribute.BasicFileAttributes attrs = Files.readAttributes(p,
-                                java.nio.file.attribute.BasicFileAttributes.class, java.nio.file.LinkOption.NOFOLLOW_LINKS);
-                            if (attrs.isRegularFile()) continue;
-                            if (!attrs.isDirectory()) throw ZipDataSource.invalid();
+            try {
+                checkedPath(root, dir);
+                if (Files.notExists(dir) || Files.isRegularFile(dir)) return out;
+                Path base = root.toRealPath();
+                try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir)) {
+                    for (Path p : ds) {
+                        MigrationProgress.checkCancelled();
+                        try {
+                            BasicFileAttributes attrs = Files.readAttributes(p, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                            metadataChecks++;
+                            checkWalkEntry(root, base, p, attrs);
+                            if (attrs.isRegularFile()) {
+                                observed.put(root.relativize(p).toString().replace('\\', '/'), stamp(attrs));
+                                if (directoriesOnly) continue;
+                            }
+                        } catch (IOException | SecurityException e) {
+                            unreadable.accept(root.relativize(p).toString().replace('\\', '/'));
+                            continue;
                         }
-                    } catch (IOException | SecurityException e) { unreadable.accept(root.relativize(p).toString().replace('\\', '/')); continue; }
-                    out.add(p.getFileName().toString());
+                        out.add(p.getFileName().toString());
+                    }
                 }
             } catch (IOException | java.nio.file.DirectoryIteratorException | SecurityException failure) {
                 unreadable.accept(relDir);
@@ -236,64 +407,14 @@ public interface DataSource extends Closeable {
             return out;
         }
 
-        public List<String> listFilesRecursive(String relDir) {
-            return listFilesRecursive(relDir, path -> {});
-        }
+        public List<String> listFilesRecursive(String relDir) { return listFilesRecursive(relDir, path -> {}); }
 
         @Override public List<String> listFilesRecursive(String relDir, Consumer<String> unreadable) {
-            Path dir = resolveSafe(relDir);
-            try { checkedPath(root, dir); } catch (IOException e) { unreadable.accept(relDir); return Collections.emptyList(); }
-            if (Files.isSymbolicLink(dir)) {
-                unreadable.accept(relDir);
-                return Collections.emptyList();
-            }
-            if (Files.notExists(dir) || Files.isRegularFile(dir)) return Collections.emptyList();
-            final List<String> out = new ArrayList<>();
-            try {
-                Files.walkFileTree(dir, new java.nio.file.SimpleFileVisitor<Path>() {
-                    @Override
-                    public java.nio.file.FileVisitResult preVisitDirectory(
-                            Path d, java.nio.file.attribute.BasicFileAttributes attrs) {
-                        MigrationProgress.checkCancelled();
-                        try { checkedPath(root, d); } catch (IOException e) { unreadable.accept(root.relativize(d).toString().replace('\\', '/')); return java.nio.file.FileVisitResult.SKIP_SUBTREE; }
-                        if (attrs.isSymbolicLink()) {
-                            unreadable.accept(root.relativize(d).toString().replace('\\', '/'));
-                            return java.nio.file.FileVisitResult.SKIP_SUBTREE;
-                        }
-                        return java.nio.file.FileVisitResult.CONTINUE;
-                    }
-
-                    @Override
-                    public java.nio.file.FileVisitResult visitFile(
-                            Path p, java.nio.file.attribute.BasicFileAttributes attrs) {
-                        MigrationProgress.checkCancelled();
-                        try { checkedPath(root, p); } catch (IOException e) { unreadable.accept(root.relativize(p).toString().replace('\\', '/')); return java.nio.file.FileVisitResult.CONTINUE; }
-                        if (attrs.isRegularFile() && !attrs.isSymbolicLink()) {
-                            String rel = root.relativize(p).toString().replace('\\', '/');
-                            out.add(rel);
-                            statCache.put(rel, new long[]{attrs.size(), attrs.lastModifiedTime().toMillis()});
-                        } else {
-                            // Do not silently present a partially traversed unpacked pack.
-                            unreadable.accept(root.relativize(p).toString().replace('\\', '/'));
-                        }
-                        return java.nio.file.FileVisitResult.CONTINUE;
-                    }
-
-                    @Override
-                    public java.nio.file.FileVisitResult visitFileFailed(Path file, IOException exc) {
-                        unreadable.accept(root.relativize(file).toString().replace('\\', '/'));
-                        return java.nio.file.FileVisitResult.CONTINUE;
-                    }
-
-                    @Override
-                    public java.nio.file.FileVisitResult postVisitDirectory(Path d, IOException exc) {
-                        if (exc != null) unreadable.accept(root.relativize(d).toString().replace('\\', '/'));
-                        return java.nio.file.FileVisitResult.CONTINUE;
-                    }
-                });
-            } catch (IOException failure) {
-                unreadable.accept(relDir);
-            }
+            Map<String,List<Long>> files = new LinkedHashMap<>();
+            try { previewWalk(relDir, false, unreadable, files); }
+            catch (IOException | SecurityException failure) { unreadable.accept(relDir); }
+            observed.putAll(files);
+            List<String> out = new ArrayList<>(files.keySet());
             Collections.sort(out);
             return out;
         }
@@ -303,46 +424,229 @@ public interface DataSource extends Closeable {
         }
 
         @Override public List<String> completeTree(String dir) throws IOException {
-            final Path base = root.toRealPath();
-            final List<String> result = new ArrayList<>();
-            Path start = checkedPath(root, resolveSafe(dir));
+            return new ArrayList<>(completeTreeStamps(dir).keySet());
+        }
+
+        @Override public Map<String,List<Long>> completeTreeStamps(String dir) throws IOException {
+            Map<String,List<Long>> walked = new java.util.TreeMap<>();
+            walk(dir, true, path -> {}, walked);
+            observed.putAll(walked);
+            return walked;
+        }
+
+        @Override public Map<String,List<Long>> previewTreeStamps(String dir) throws IOException {
+            Map<String,List<Long>> walked = new java.util.TreeMap<>();
+            previewWalk(dir, true, path -> {}, walked);
+            observed.putAll(walked);
+            return walked;
+        }
+
+        /**
+         * The standard Windows NOFOLLOW file attributes distinguish regular leaves from
+         * symbolic links, devices and other reparse points. Unverified providers keep
+         * the strict leaf real-path check. No private provider API is called.
+         */
+        boolean trustedPlainFiles() {
+            return root.getFileSystem() == FileSystems.getDefault()
+                && root.getFileSystem().provider().getClass().getName().equals("sun.nio.fs.WindowsFileSystemProvider");
+        }
+
+        private void previewWalk(String relDir, boolean strict, Consumer<String> unreadable,
+                                 Map<String,List<Long>> result) throws IOException {
+            Path dir = checkedPath(root, resolveSafe(relDir));
+            if (Files.notExists(dir) || Files.isRegularFile(dir)) {
+                if (strict) throw ZipDataSource.invalid();
+                return;
+            }
+            Path base = root.toRealPath();
+            Path walkRoot = dir.equals(root) ? base : root;
+            Path start = dir.equals(root) ? base : dir;
+            if (!Files.isDirectory(start)) throw ZipDataSource.invalid();
+            PreviewWalk walk = new PreviewWalk(walkRoot, base, strict, trustedPlainFiles());
+            Files.walkFileTree(start, walk);
+            // The selected root itself may be an alias, but it must not change during this observation.
+            if (!root.toRealPath().equals(base)) throw ZipDataSource.invalid();
+            walk.finish(unreadable, result);
+        }
+
+        /** A pending directory keeps its observations private until its exit guard passes. */
+        private static final class PreviewDirectory {
+            final Path path;
+            final BasicFileAttributes attrs;
+            final int entryStart, errorStart;
+
+            PreviewDirectory(Path path, BasicFileAttributes attrs, int entryStart, int errorStart) {
+                this.path = path;
+                this.attrs = attrs;
+                this.entryStart = entryStart;
+                this.errorStart = errorStart;
+            }
+        }
+
+        /**
+         * Buffer only metadata, not contents. Each trusted directory is checked on entry and exit;
+         * if a persistent replacement or traversal failure is detected, discard its entire pending
+         * subtree including nested errors. This is not an open-directory security capability or a
+         * proof against same-account transient replacement. All real content IO and execution
+         * still use independent fresh strict checks.
+         */
+        final class PreviewWalk extends SimpleFileVisitor<Path> {
+            private final Path walkRoot, base;
+            private final boolean strict, trusted;
+            private final java.util.Deque<PreviewDirectory> parents = new java.util.ArrayDeque<>();
+            private final List<Map.Entry<String,List<Long>>> entries = new ArrayList<>();
+            private final List<String> errors = new ArrayList<>();
+
+            PreviewWalk(Path walkRoot, Path base, boolean strict, boolean trusted) {
+                this.walkRoot = walkRoot;
+                this.base = base;
+                this.strict = strict;
+                this.trusted = trusted;
+            }
+
+            private String relative(Path path) { return walkRoot.relativize(path).toString().replace('\\', '/'); }
+
+            private BasicFileAttributes directory(Path path) throws IOException {
+                metadataChecks++;
+                BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                if (!attrs.isDirectory() || attrs.isOther() || attrs.isSymbolicLink()) throw ZipDataSource.invalid();
+                checkWalkEntry(walkRoot, base, path, attrs);
+                return attrs;
+            }
+
+            private boolean sameDirectory(BasicFileAttributes before, BasicFileAttributes after) {
+                // Windows currently supplies no fileKey. Creation time is only an additional
+                // signal; the real path/type are always checked independently on both boundaries.
+                Object key = before.fileKey(), afterKey = after.fileKey();
+                return key != null || afterKey != null ? java.util.Objects.equals(key, afterKey)
+                    : before.creationTime().equals(after.creationTime());
+            }
+
+            private void failed(Path path, IOException failure) throws IOException {
+                if (strict) throw failure;
+                errors.add(relative(path));
+            }
+
+            @Override public FileVisitResult preVisitDirectory(Path path, BasicFileAttributes attrs) throws IOException {
+                MigrationProgress.checkCancelled();
+                try {
+                    if (!attrs.isDirectory() || attrs.isOther() || attrs.isSymbolicLink()
+                            || (!parents.isEmpty() && !parents.peek().path.equals(path.getParent()))) throw ZipDataSource.invalid();
+                    BasicFileAttributes before = directory(path);
+                    if (!sameDirectory(attrs, before)) throw ZipDataSource.invalid();
+                    parents.push(new PreviewDirectory(path, before, entries.size(), errors.size()));
+                } catch (IOException failure) {
+                    failed(path, failure);
+                    return FileVisitResult.SKIP_SUBTREE;
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override public FileVisitResult visitFile(Path path, BasicFileAttributes attrs) throws IOException {
+                MigrationProgress.checkCancelled();
+                try {
+                    if (parents.isEmpty() || !parents.peek().path.equals(path.getParent())) throw ZipDataSource.invalid();
+                    if (!attrs.isRegularFile() || attrs.isSymbolicLink() || attrs.isOther() || attrs.isDirectory())
+                        throw ZipDataSource.invalid();
+                    if (!trusted) {
+                        metadataChecks++;
+                        previewLeafChecks++;
+                        checkWalkEntry(walkRoot, base, path, attrs);
+                    }
+                    String rel = relative(path);
+                    if (strict && !validateZipPath(rel).equals(rel)) throw ZipDataSource.invalid();
+                    entries.add(new java.util.AbstractMap.SimpleImmutableEntry<>(rel, stamp(attrs)));
+                } catch (IOException failure) { failed(path, failure); }
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override public FileVisitResult visitFileFailed(Path path, IOException failure) throws IOException {
+                MigrationProgress.checkCancelled();
+                failed(path, failure);
+                return FileVisitResult.CONTINUE;
+            }
+
+            @Override public FileVisitResult postVisitDirectory(Path path, IOException failure) throws IOException {
+                MigrationProgress.checkCancelled();
+                if (parents.isEmpty() || !parents.peek().path.equals(path)) throw ZipDataSource.invalid();
+                PreviewDirectory pending = parents.pop();
+                try {
+                    if (failure != null) throw failure;
+                    if (!sameDirectory(pending.attrs, directory(path))) throw ZipDataSource.invalid();
+                } catch (IOException invalid) {
+                    entries.subList(pending.entryStart, entries.size()).clear();
+                    errors.subList(pending.errorStart, errors.size()).clear();
+                    failed(path, invalid);
+                }
+                return FileVisitResult.CONTINUE;
+            }
+
+            void finish(Consumer<String> unreadable, Map<String,List<Long>> result) throws IOException {
+                if (!parents.isEmpty()) throw ZipDataSource.invalid();
+                MigrationProgress.checkCancelled();
+                for (String error : errors) unreadable.accept(error);
+                for (Map.Entry<String,List<Long>> entry : entries) result.put(entry.getKey(), entry.getValue());
+            }
+        }
+
+        /** One path observation per enumerated entry. The walk itself is always fresh. */
+        private void walk(String relDir, boolean strict, Consumer<String> unreadable,
+                          Map<String,List<Long>> result) throws IOException {
+            Path dir = checkedPath(root, resolveSafe(relDir));
+            if (Files.notExists(dir) || Files.isRegularFile(dir)) {
+                if (strict) throw ZipDataSource.invalid();
+                return;
+            }
+            Path base = root.toRealPath();
+            // FileVisitor does not follow links, including an explicitly selected root symlink.
+            // Only that root itself is allowed to be followed. Inner directories retain their lexical path.
+            Path walkRoot = dir.equals(root) ? base : root;
+            Path start = dir.equals(root) ? base : dir;
             if (!Files.isDirectory(start)) throw ZipDataSource.invalid();
             Files.walkFileTree(start, new java.nio.file.SimpleFileVisitor<Path>() {
-                @Override
-                public java.nio.file.FileVisitResult preVisitDirectory(
-                        Path d, java.nio.file.attribute.BasicFileAttributes attrs) throws IOException {
-                    if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
-                    Path rel = root.relativize(d);
-                    if (attrs.isSymbolicLink() || !d.toRealPath().equals(base.resolve(rel))) {
-                        throw ZipDataSource.invalid();
+                private String relative(Path path) { return walkRoot.relativize(path).toString().replace('\\', '/'); }
+
+                private void failed(Path path, IOException failure) throws IOException {
+                    if (strict) throw failure;
+                    unreadable.accept(relative(path));
+                }
+
+                @Override public java.nio.file.FileVisitResult preVisitDirectory(Path d, BasicFileAttributes attrs) throws IOException {
+                    MigrationProgress.checkCancelled();
+                    try {
+                        metadataChecks++;
+                        checkWalkEntry(walkRoot, base, d, attrs);
+                    } catch (IOException failure) {
+                        failed(d, failure);
+                        return java.nio.file.FileVisitResult.SKIP_SUBTREE;
                     }
                     return java.nio.file.FileVisitResult.CONTINUE;
                 }
 
-                @Override
-                public java.nio.file.FileVisitResult visitFile(
-                        Path p, java.nio.file.attribute.BasicFileAttributes attrs) throws IOException {
-                    if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
-                    if (attrs.isSymbolicLink() || !attrs.isRegularFile()) {
-                        throw ZipDataSource.invalid();
-                    }
-                    String name = root.relativize(p).toString().replace(java.io.File.separatorChar, '/');
-                    if (!validateZipPath(name).equals(name)) {
-                        throw ZipDataSource.invalid();
-                    }
-                    result.add(name);
-                    // Refresh cached attributes so WorldSave.verify() always observes current disk metadata.
-                    statCache.put(name, new long[]{attrs.size(), attrs.lastModifiedTime().toMillis()});
+                @Override public java.nio.file.FileVisitResult visitFile(Path p, BasicFileAttributes attrs) throws IOException {
+                    MigrationProgress.checkCancelled();
+                    try {
+                        metadataChecks++;
+                        checkWalkEntry(walkRoot, base, p, attrs);
+                        String rel = relative(p);
+                        if (strict && !validateZipPath(rel).equals(rel)) throw ZipDataSource.invalid();
+                        result.put(rel, stamp(attrs));
+                    } catch (IOException failure) { failed(p, failure); }
                     return java.nio.file.FileVisitResult.CONTINUE;
                 }
 
-                @Override
-                public java.nio.file.FileVisitResult visitFileFailed(Path file, IOException exc) throws IOException {
-                    throw exc;
+                @Override public java.nio.file.FileVisitResult visitFileFailed(Path file, IOException failure) throws IOException {
+                    MigrationProgress.checkCancelled();
+                    failed(file, failure);
+                    return java.nio.file.FileVisitResult.CONTINUE;
+                }
+
+                @Override public java.nio.file.FileVisitResult postVisitDirectory(Path d, IOException failure) throws IOException {
+                    MigrationProgress.checkCancelled();
+                    if (failure != null) failed(d, failure);
+                    return java.nio.file.FileVisitResult.CONTINUE;
                 }
             });
-            Collections.sort(result);
-            return result;
         }
 
         public void close() {}
@@ -569,7 +873,15 @@ public interface DataSource extends Closeable {
         @Override public List<Long> fileStamp(String path) throws IOException {
             ZipEntry entry = entries.get(normalizeRel(path));
             if (entry == null || entry.getCrc() < 0) throw invalid();
-            return java.util.Arrays.asList(size(path), lastModified(path), entry.getCrc());
+            return java.util.Arrays.asList(Math.max(0, entry.getSize()), Math.max(0L, entry.getTime()), entry.getCrc());
+        }
+
+        @Override public String currentStamp(String path) throws IOException { return "true:" + fileStamp(path); }
+
+        @Override public OpenedFile openObserved(String path) throws IOException {
+            ZipEntry entry = entries.get(normalizeRel(path));
+            if (entry == null || entry.getSize() < 0 || entry.getCrc() < 0) throw invalid();
+            return new OpenedFile(zip.getInputStream(entry), entry.getSize(), Math.max(0L, entry.getTime()), entry.getCrc());
         }
 
         private byte[] readEntry(ZipEntry e) throws IOException {

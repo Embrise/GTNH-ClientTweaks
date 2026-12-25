@@ -133,11 +133,15 @@ final class SourceScanner {
             MigrationProgress.checkCancelled();
             for (String path : item.files) {
                 MigrationProgress.checkCancelled();
-                long size = src.size(path);
-                item.bytes += size;
-                if (PersonalSettings.OPTIONS.equals(path)) item.optionsBytes = size;
-                long mtime = src.lastModified(path);
-                if (mtime > item.lastModified) item.lastModified = mtime;
+                try {
+                    List<Long> stamp = src.observedFileStamp(path);
+                    long size = stamp.get(0);
+                    item.bytes += size;
+                    if (PersonalSettings.OPTIONS.equals(path)) item.optionsBytes = size;
+                    item.lastModified = Math.max(item.lastModified, stamp.get(1));
+                } catch (IOException failure) {
+                    coverage.fileError(item.category, path, Status.READ);
+                }
             }
             if (item.world() != null) item.lastModified = item.world().played;
         }
