@@ -320,6 +320,39 @@ class ReleaseTest(unittest.TestCase):
                     r.publish(f.version, f.approval, sha)
                 self.assert_not_exposed(f)
 
+    def test_manifest_scalar_type_drift_stops_before_tag(self):
+        for field, value in (("schemaVersion", True), ("schemaVersion", 1.0), ("size", "float"), ("root", True)):
+            with self.subTest(field=field, value=value), self.publication() as f:
+                def rebuild(*_):
+                    manifest = json.loads(f.path.read_bytes())
+                    if field == "root":
+                        manifest["schemaVersion"] = value
+                    else:
+                        manifest["prerelease"][field] = float(len(f.raw)) if value == "float" else value
+                    f.path.write_bytes(json.dumps(manifest).encode())
+                r.check_build.side_effect = rebuild
+                with self.assertRaises(ValueError):
+                    r.publish(f.version, f.approval, f.approval_sha)
+                self.assert_not_exposed(f)
+        base = self.item("2.9-0.2.1", b"jar")
+        for value in (True, 1.0):
+            self.assertNotEqual(r.effective_manifest(dict(base, extra=1), False),
+                                r.effective_manifest(dict(base, extra=value), False))
+        with self.assertRaisesRegex(ValueError, "Invalid JSON numeric"):
+            r.unique_json(b'{"size": NaN}')
+
+    def test_java_unsupported_jar_compression(self):
+        version = "2.9-0.2.1"
+        mcmod = json.dumps([dict(version=version)]).encode()
+        for compression in (zipfile.ZIP_BZIP2, zipfile.ZIP_LZMA):
+            with self.subTest(compression=compression):
+                stream = io.BytesIO()
+                with zipfile.ZipFile(stream, "w", compression=compression) as archive:
+                    archive.writestr("mcmod.info", mcmod)
+                    archive.writestr("fixture.class", b"fixture payload")
+                with self.assertRaisesRegex(ValueError, "Unsupported compression"):
+                    r.jar_entries(stream.getvalue(), mcmod, version)
+
     def test_ambiguous_or_bad_crc_jar(self):
         version = "2.9-0.2.1"
         mcmod = json.dumps([dict(version=version)]).encode()

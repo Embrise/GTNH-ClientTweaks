@@ -58,7 +58,14 @@ def unique_json(raw):
             require(key not in result, "Duplicate JSON field in release metadata")
             result[key] = value
         return result
-    return json.loads(raw, object_pairs_hook=object_pairs)
+    def invalid_number(_):
+        raise ValueError("Invalid JSON numeric constant in release metadata")
+    return json.loads(raw, object_pairs_hook=object_pairs, parse_constant=invalid_number)
+
+
+def canonical_json(value):
+    # Keep JSON scalar types distinct (Python otherwise equates True, 1 and 1.0).
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
 
 
 def download(url, limit):
@@ -164,15 +171,17 @@ def version_of_source():
 def verify_files(version, before, manifest, raw, preview):
     item = manifest["prerelease"] if preview else manifest
     jar = "GTNH-ClientTweaks-" + version + ".jar"
-    require(item["track"] == version.split("-")[0] and item["schemaVersion"] == 1
+    require(item["track"] == version.split("-")[0]
+            and type(manifest["schemaVersion"]) is int and manifest["schemaVersion"] == 1
+            and type(item["schemaVersion"]) is int and item["schemaVersion"] == 1
             and 0 < len(raw) <= 20 * 1024 * 1024
             and item["version"] == version and item["fileName"] == jar
-            and item["sha256"] == digest(raw) and item["size"] == len(raw)
+            and item["sha256"] == digest(raw) and type(item["size"]) is int and item["size"] == len(raw)
             and item["releaseUrl"] == ORIGIN + "/releases/tag/v" + version
             and item["downloadUrl"] == ORIGIN + "/releases/download/v" + version + "/" + jar
             and item["summary"].strip(), "Invalid release metadata")
     if preview:
-        require(manifest == dict(before, prerelease=item), "Stable metadata changed")
+        require(canonical_json(manifest) == canonical_json(dict(before, prerelease=item)), "Stable metadata changed")
     else:
         require("prerelease" not in manifest, "Stable manifest includes a preview")
     return item
@@ -204,6 +213,8 @@ def jar_entries(raw, mcmod, version):
                         and all(part not in ("", ".", "..") for part in key.split("/"))
                         and not name.endswith("//") and key not in entries,
                         "Duplicate or unsafe JAR entry")
+                require(info.compress_type in (zipfile.ZIP_STORED, zipfile.ZIP_DEFLATED)
+                        and not (info.flag_bits & 1), "Unsupported compression or encrypted JAR entry")
                 sha = hashlib.sha256()
                 size = 0
                 with archive.open(info) as source:
@@ -227,7 +238,7 @@ def effective_manifest(manifest, preview):
         result["prerelease"] = item
     # These are independently verified against each actual JAR by verify_files.
     del item["sha256"], item["size"]
-    return result
+    return canonical_json(result)
 
 
 def load_reviewed(path, sha, version, track, preview, head, tree):
@@ -253,14 +264,14 @@ def load_reviewed(path, sha, version, track, preview, head, tree):
                 "Approved snapshot must be independent of source and build output")
         data = approved.read_bytes()
         record = review["files"][name]
-        require(isinstance(record, dict) and record.get("size") == len(data)
+        require(isinstance(record, dict) and type(record.get("size")) is int and record["size"] == len(data)
                 and isinstance(record.get("sha256"), str) and record["sha256"].lower() == digest(data),
                 "Approved file differs: " + name)
         if name in sources:
             require(data == output.read_bytes(), "Approved source differs: " + name)
         copies[name] = data
     candidate = copies[jar_name]
-    require(review.get("artifactBytes") == len(candidate)
+    require(type(review.get("artifactBytes")) is int and review["artifactBytes"] == len(candidate)
             and isinstance(review.get("artifactSha256"), str) and review["artifactSha256"].lower() == digest(candidate),
             "Approved JAR SHA or size differs")
     manifest = unique_json(copies[manifest_name])
@@ -301,7 +312,8 @@ def publish(version, approved=None, approved_sha256=None):
     parent = git("rev-parse", "origin/gh-pages").decode().strip()
     path = "update/" + track + "/v1.json"
     before = unique_json(git("show", parent + ":" + path))
-    require(before["track"] == track and before["schemaVersion"] == 1, "Wrong baseline")
+    require(before["track"] == track and type(before["schemaVersion"]) is int
+            and before["schemaVersion"] == 1, "Wrong baseline")
     stem = "GTNH-ClientTweaks-" + version
     files = [BUILD / (stem + ".jar"), BUILD / (stem + "-release.md"),
              BUILD / "pages" / path, BUILD / "pages/index.html"]
@@ -316,8 +328,8 @@ def publish(version, approved=None, approved_sha256=None):
                 and marker.exists() and json.loads(marker.read_bytes())[1:] == fingerprint(),
                 "Tag exists without matching verified build. Inspect manually.")
     else:
-        require(unique_json(download(SITE + path + "?check=" + str(time.time_ns()), 2097152)) == before,
-                "Wait for Pages to match origin/gh-pages")
+        require(canonical_json(unique_json(download(SITE + path + "?check=" + str(time.time_ns()), 2097152)))
+                == canonical_json(before), "Wait for Pages to match origin/gh-pages")
         options = []
         if preview:
             baseline = BUILD / "published-v1.json"
@@ -355,7 +367,7 @@ def publish(version, approved=None, approved_sha256=None):
         git("tag", tag, head)
     else:
         require(json.loads(marker.read_bytes())[1:] == verified, "Verified build marker changed")
-    published = before == manifest
+    published = canonical_json(before) == canonical_json(manifest)
     if tagged and not published:
         require(json.loads(marker.read_bytes())[0] == parent, "Pages baseline changed since staging")
     tag_object = git("rev-parse", "refs/tags/" + tag).decode().strip()
@@ -370,7 +382,8 @@ def publish(version, approved=None, approved_sha256=None):
     if not published:
         push_pages(parent, pages)
     print("Checking Pages...", flush=True)
-    wait_for(lambda: unique_json(download(SITE + path + "?check=" + str(time.time_ns()), 2097152)), manifest)
+    wait_for(lambda: canonical_json(unique_json(download(SITE + path + "?check=" + str(time.time_ns()), 2097152))),
+             canonical_json(manifest))
     require(request("/latest")["tag_name"] == "v" + manifest["version"], "Check GitHub Latest")
     print("OK Pages", manifest["version"], manifest.get("prerelease", {}).get("version", ""))
     print(item["releaseUrl"])
