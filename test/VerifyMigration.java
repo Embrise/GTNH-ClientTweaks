@@ -62,6 +62,7 @@ public class VerifyMigration {
         gtnhclienttweaks.migration.source.VerifyPreviewWalkSafety.run();
         VerifyBackupPathPerformance.run();
         VerifyCommitProgress.run();
+        VerifyImportEstimate.run();
         VerifyTransferMetadataPerformance.run();
         VerifyInputBudgets.run();
         VerifyScanCoverage.run();

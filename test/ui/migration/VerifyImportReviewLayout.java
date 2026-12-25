@@ -117,6 +117,25 @@ public final class VerifyImportReviewLayout {
                     "Consent block and navigation never overlap");
             }
         }
+        check(footer.statusRight == (frame.useSidePanel ? screen.list.right : frame.actionRight),
+            "Idle warning/action lane follows the left tree only in wide review");
+        if (frame.useSidePanel && expected > 0) {
+            GuiButton next = confirm(screen);
+            int naturalWidth = screen.field_146289_q.func_78256_a(L10n.tr("gtnhclienttweaks.migration.review.confirmations"));
+            for (ReviewFooter.Consent c : footer.consents) {
+                String label = L10n.tr(c.source ? "gtnhclienttweaks.migration.world.closed" : "gtnhclienttweaks.mods.confirmRisk");
+                naturalWidth = Math.max(naturalWidth, 16 + screen.field_146289_q.func_78256_a(label));
+                check(c.x == footer.headingX && c.x >= footer.statusRight + 6,
+                    "Wide permission blocks align with their common heading, outside the left lane");
+            }
+            check(footer.headingX + footer.headingWidth == next.field_146128_h + next.field_146120_f
+                    && footer.headingX + footer.headingWidth == frame.actionRight
+                    && footer.headingWidth == Math.min(naturalWidth, frame.actionRight - footer.statusRight - 6),
+                "Wide confirmation group uses natural measured width constrained by its lane, right-aligned with Import");
+            ReviewFooter.Consent last = footer.consents.get(footer.consents.size() - 1);
+            check(next.field_146129_i - (last.y + last.height) == 6,
+                "Last measured confirmation block leaves a compact gap above Import");
+        }
         if (expected == 2) {
             ReviewFooter.Consent a = screen.frame.reviewFooter.consents.get(0), b = screen.frame.reviewFooter.consents.get(1);
             check(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y,
@@ -165,6 +184,31 @@ public final class VerifyImportReviewLayout {
                 check(paths.scrollY > old, "Complete path card must scroll to its actual end");
             }
         }
+        if (frame.useSidePanel) verifyWideError(screen, expected);
+    }
+
+    private static void verifyWideError(MigrationScreen screen, int expected) throws Exception {
+        ReviewFooter footer = screen.frame.reviewFooter;
+        MigrationPlan frozen = plan(screen);
+        String stamp = geometryStamp(screen);
+        field("error").set(screen, "A long fixture warning kept in the left review lane");
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(-1, -1, 0);
+        String details = L10n.tr("gtnhclienttweaks.migration.err.details");
+        int[] pos = screen.field_146289_q.positions.get(details);
+        check(pos != null && pos[0] + screen.field_146289_q.func_78256_a(details) == footer.statusRight
+                && pos[1] == footer.feedbackY && footer.errorHit(pos[0], pos[1])
+                && !footer.errorHit(footer.statusRight, pos[1]),
+            "Actual error link ends in the left lane; right lane is outside its hit region");
+        check(expected == 0 || drawnHeading(screen), "Error does not hide the visible confirmation group");
+        screen.func_73864_a(pos[0] + 1, pos[1] + 1, 1);
+        check(!Boolean.TRUE.equals(field("readingError").get(screen)), "Right-click never opens error details");
+        screen.func_73864_a(pos[0] + 1, pos[1] + 1, 0);
+        check(Boolean.TRUE.equals(field("readingError").get(screen)), "Actual left-lane error action opens details");
+        screen.clickCenter(screen.field_146292_n.stream().filter(b -> b.field_146127_k == 0).findFirst().get());
+        check(plan(screen) == frozen && geometryStamp(screen).equals(stamp),
+            "Returning from error preserves the exact plan and idle geometry");
+        field("error").set(screen, "");
     }
 
     /** Proportional-font draw capture proves the one actual frame contains all four lines. */

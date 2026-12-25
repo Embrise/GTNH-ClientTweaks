@@ -35,7 +35,7 @@ public final class VerifyImportProgress {
         return new int[]{f.left, f.right, f.feedbackY, f.barY, f.listEnd, f.rangeY, f.rangeRight,
             button(screen, 0).field_146129_i, button(screen, 3).field_146129_i, screen.frame.listY};
     }
-    private static void paint(MigrationScreen screen, int current, int total, boolean percentage) {
+    private static void paint(MigrationScreen screen, int percent) {
         ReviewFooter footer = screen.frame.reviewFooter;
         GuiScreen.rectangles.clear(); screen.field_146289_q.lines.clear(); screen.func_73863_a(-1, -1, 0);
         int x = footer.left, right = footer.right, y = footer.barY;
@@ -43,17 +43,25 @@ public final class VerifyImportProgress {
             && r[2] == right && r[3] == y + 1).count() == 1, "One actual long activity bar in its fixed slot");
         List<int[]> fill = new ArrayList<>();
         for (int[] r : GuiScreen.rectangles) if (r[4] == FILL && r[1] >= y && r[3] <= y + 6) fill.add(r);
-        if (total > 0 && current >= 0) {
-            int w = (int) ((long) (right - x - 2) * current / total);
-            check(w == 0 ? fill.isEmpty() : fill.size() == 1 && fill.get(0)[0] == x + 1
-                    && fill.get(0)[2] == x + 1 + w, "Only actual commit actions determine the fill");
-        } else check(fill.size() == 1 && fill.get(0)[2] - fill.get(0)[0] < right - x - 2,
-            "The unknown preparation or rollback uses a moving block, not fake progress");
+        int w = (int) ((long) (right - x - 2) * percent / 100);
+        check(w == 0 ? fill.isEmpty() : fill.size() == 1 && fill.get(0)[0] == x + 1
+                && fill.get(0)[2] == x + 1 + w, "Estimated total determinate fill matches the milestone");
         String label = screen.field_146289_q.lines.get(footer.feedbackY);
-        check(label != null && screen.field_146289_q.lineX.get(footer.feedbackY) == x
-            && screen.field_146289_q.func_78256_a(label) <= right - x, "Progress label stays in its measured slot");
-        check(label.contains("%") == percentage, "Only a real commit count may show a percentage: " + label);
-        if (percentage) check(label.endsWith(100L * current / total + "%"), "Displayed commit percentage is exact");
+        String full = L10n.tr("gtnhclienttweaks.migration.worker.estimatedOverall", percent);
+        String shortLabel = L10n.tr("gtnhclienttweaks.migration.worker.estimatedOverallShort", percent);
+        int[] anchor = screen.field_146289_q.positions.get(label);
+        check((full.equals(label) || shortLabel.equals(label)) && anchor[0] + screen.field_146289_q.func_78256_a(label) == right,
+            "Exactly the estimated overall percentage is anchored at the bar's right edge: " + label);
+        check(screen.field_146289_q.positions.entrySet().stream().filter(e -> e.getValue()[1] == footer.feedbackY)
+            .filter(e -> e.getKey().contains("%")).count() == 1,
+            "No second stage percentage is rendered");
+    }
+
+    private static String phase(MigrationScreen screen) {
+        ReviewFooter f = screen.frame.reviewFooter;
+        return screen.field_146289_q.positions.entrySet().stream()
+            .filter(e -> e.getValue()[0] == f.left && e.getValue()[1] == f.feedbackY)
+            .map(java.util.Map.Entry::getKey).findFirst().orElse("");
     }
 
     private static MigrationScreen review(Path target, Path source, int width, int height) throws Exception {
@@ -81,24 +89,41 @@ public final class VerifyImportProgress {
         check(java.util.Arrays.equals(initial,geometry(screen)), "Starting a write does not shift the geometry");
         check(!button(screen,0).field_146124_l && !button(screen,3).field_146124_l,
             "Writing cannot cancel, navigate or start a second job");
+        paint(screen, 0);
+        job.onImportProgress("Checking",0);
+        job.onImportProgress(null,5);
+        paint(screen,5);
+        job.onImportProgress("Preparing",10);
+        paint(screen,10);
         String copying = L10n.tr("gtnhclienttweaks.migration.world.copy", "Map", 1, 10);
         job.onProgress(copying, 0, 10);
-        paint(screen, -1,0,false);
-        String shown = screen.field_146289_q.lines.get(screen.frame.reviewFooter.feedbackY);
-        check(shown.equals(copying) && shown.contains("1/10") && !shown.contains("0/10"),
-            "Preparation renders the actual producer text once, without a duplicate counter");
+        job.onImportProgress(null,42);
+        paint(screen,42);
+        String shown = phase(screen);
+        check(!shown.isEmpty() && copying.startsWith(shown.replace("...", "")) && !shown.contains("0/10"),
+            "Preparation displays the actual producer's stage text once, without a generic count");
+        // The old per-phase count may refer to MiB or another local denominator, never the overall bar.
+        job.onProgress("Chunk 9/10 MiB", 9, 10);
+        paint(screen,42);
+        job.onImportProgress("Rechecking",75);
+        paint(screen,75);
+        job.onImportProgress(null,85);
+        paint(screen,85);
         job.onCommitProgress(L10n.tr(COMMIT),0,6);
-        paint(screen,0,6,true);
+        paint(screen,85);
         job.onCommitProgress(L10n.tr(COMMIT),2,6);
         job.onProgress("World copy", 99,100);
-        paint(screen,2,6,true);
-        check(screen.field_146289_q.lines.get(screen.frame.reviewFooter.feedbackY).startsWith(L10n.tr(COMMIT)),
-            "Legacy phase changes do not replace the measured commit stage or denominator");
+        paint(screen,90);
+        check(phase(screen).startsWith(L10n.tr(COMMIT)),
+            "Legacy stage changes never replace the commit label or overall estimate");
         job.onCommitProgress(L10n.tr(COMMIT),5,6);
-        paint(screen,5,6,true);
+        paint(screen,99);
         job.onCommitProgress(L10n.tr(ROLLBACK),-1,0);
         job.onProgress("Other phase",1,1);
-        paint(screen,-1,0,false);
+        job.onImportProgress("Old phase",75);
+        paint(screen,99);
+        check(!phase(screen).isEmpty() && L10n.tr(ROLLBACK).startsWith(phase(screen).replace("...", "")),
+            "Rollback freezes the estimate and displays its actual label");
         check(java.util.Arrays.equals(initial,geometry(screen)), "All progress phases and rollback keep the same list and controls");
         screen.func_73869_a((char)0,1);
         screen.clickCenter(button(screen,0)); screen.clickCenter(button(screen,3));
@@ -107,11 +132,13 @@ public final class VerifyImportProgress {
     }
 
     /** Real worker handoff: even after the last filesystem action, closure can still fail. */
-    private static void completion(boolean fail) throws Exception {
+    private static void completion(boolean fail, boolean noWrites) throws Exception {
         CountDownLatch reached = new CountDownLatch(1), release = new CountDownLatch(1);
         int[] done = {0}, errors = {0};
         BackgroundJob job = new BackgroundJob("Preparing", listener -> {
-            listener.onCommitProgress(L10n.tr(COMMIT),3,4);
+            listener.onImportProgress("Checking",0);
+            listener.onImportProgress("Rechecked",85);
+            if (!noWrites) listener.onCommitProgress(L10n.tr(COMMIT),3,4);
             reached.countDown();
             if (!release.await(10, TimeUnit.SECONDS)) throw new AssertionError("Worker fixture timed out");
             if (fail) throw new java.io.IOException("Synthetic close failure");
@@ -120,15 +147,17 @@ public final class VerifyImportProgress {
         TaskActivity activity = new TaskActivity(); activity.attach(job,"Import",false,true);
         job.start();
         try {
-            check(reached.await(10,TimeUnit.SECONDS) && job.progress().commitCurrent == 3 && job.completion() == null,
-                "Not complete while the actual work is still running");
+            check(reached.await(10,TimeUnit.SECONDS) && job.progress().importEstimate == (noWrites ? 85 : 99)
+                && job.completion() == null, "Estimated total is below 100 while actual work is still running");
         } finally { release.countDown(); }
         Thread thread = (Thread) field(BackgroundJob.class,"thread").get(job);
         thread.join(10000);
         check(!thread.isAlive() && job.completion() != null, "Actual worker provides completion");
         BackgroundJob.Progress p = job.progress();
-        check(fail ? p.commitCurrent == -1 && p.commitTotal == 0 : p.commitCurrent == 4 && p.commitTotal == 4,
-            "Only actual success fills the final commit step");
+        check(p.importEstimate == (fail ? (noWrites ? 85 : 99) : 100),
+            "Only actual success, including no-write success, can reach 100");
+        if (!noWrites) check(fail ? p.commitCurrent == -1 && p.commitTotal == 0
+            : p.commitCurrent == 4 && p.commitTotal == 4, "Original typed commit completion remains correct");
         activity.tick(); activity.tick();
         check(!activity.busy() && done[0] == (fail ? 0 : 1) && errors[0] == (fail ? 1 : 0),
             "Completion runs once, then immediately releases the same worker");
@@ -148,7 +177,8 @@ public final class VerifyImportProgress {
                 for (int[] size : new int[][]{{230,240},{320,240},{510,320},{732,386},{1280,720}})
                     screenProgress(target,source,size[0],size[1]);
             }
-            completion(false); completion(true);
+            completion(false, false); completion(true, false);
+            completion(false, true); completion(true, true);
         } finally {
             mc.field_71412_D = old; GuiScreen.rectangles = oldRects; I18n.setLanguage(prior);
             try (java.util.stream.Stream<Path> paths = Files.walk(temp)) {

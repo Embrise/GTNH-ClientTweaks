@@ -12,18 +12,25 @@ final class BackgroundJob implements MigrationItem.ProgressListener {
         final int current, total;
         final String commitMessage;
         final int commitCurrent, commitTotal;
+        final int importEstimate;
 
-        Progress(String message, int current, int total, String commitMessage, int commitCurrent, int commitTotal) {
+        Progress(String message, int current, int total, String commitMessage, int commitCurrent, int commitTotal, int importEstimate) {
             this.message = message;
             this.current = current;
             this.total = total;
             this.commitMessage = commitMessage;
             this.commitCurrent = commitCurrent;
             this.commitTotal = commitTotal;
+            this.importEstimate = importEstimate;
         }
 
         Progress withCommit(String label, int done, int count) {
-            return new Progress(message, current, total, label, done, count);
+            return new Progress(message, current, total, label, done, count, importEstimate);
+        }
+
+        Progress withEstimate(String phase, int estimate) {
+            return new Progress(phase == null ? message : phase, current, total,
+                commitMessage, commitCurrent, commitTotal, estimate);
         }
     }
 
@@ -42,8 +49,12 @@ final class BackgroundJob implements MigrationItem.ProgressListener {
                 Progress last = progress;
                 // A commit is never called complete by an intermediate filesystem event.
                 // The actual Work, including resource closing, must have returned successfully.
-                if (!cancelled && done != null && last.commitTotal > 0 && last.commitCurrent >= 0)
-                    progress = last.withCommit(last.commitMessage, last.commitTotal, last.commitTotal);
+                if (!cancelled && done != null) {
+                    if (last.commitTotal > 0 && last.commitCurrent >= 0)
+                        last = last.withCommit(last.commitMessage, last.commitTotal, last.commitTotal);
+                    if (last.importEstimate >= 0) last = last.withEstimate(null, 100);
+                    progress = last;
+                }
                 completed = done;
             } catch (Exception e) {
                 if (cancelled) return;
@@ -72,13 +83,29 @@ final class BackgroundJob implements MigrationItem.ProgressListener {
     @Override public void onProgress(String message, int current, int total) {
         Progress last = progress;
         progress = new Progress(message, current, total, last == null ? null : last.commitMessage,
-            last == null ? -1 : last.commitCurrent, last == null ? 0 : last.commitTotal);
+            last == null ? -1 : last.commitCurrent, last == null ? 0 : last.commitTotal,
+            last == null ? -1 : last.importEstimate);
     }
 
     @Override public void onCommitProgress(String message, int current, int total) {
         Progress last = progress;
         // Legacy stage messages cannot overwrite the typed transaction's denominator.
         boolean measured = total > 0 && current >= 0 && current < total;
-        progress = last.withCommit(message, measured ? current : -1, measured ? total : 0);
+        Progress next = last.withCommit(message, measured ? current : -1, measured ? total : 0);
+        // The transaction's real action count occupies only the last estimated band.
+        // Reserve 100 for actual success of the enclosing worker, including closure.
+        if (last.importEstimate >= 0 && measured) {
+            int estimate = 85 + (int) (14L * current / Math.max(1, total - 1));
+            next = next.withEstimate(null, Math.max(last.importEstimate, estimate));
+        }
+        // Recovery keeps the last estimate and actual rollback label, never fabricates progress.
+        progress = next;
+    }
+
+    @Override public void onImportProgress(String message, int percent) {
+        Progress last = progress;
+        // Producers report actual completed milestones in the preparation bands.
+        if (last.commitMessage == null)
+            progress = last.withEstimate(message, Math.max(last.importEstimate, Math.max(0, Math.min(85, percent))));
     }
 }

@@ -135,9 +135,11 @@ public final class MigrationPreview {
 
     public MigrationReport importInto(Path game, String uuid, String version, MigrationPlan plan,
                                MigrationItem.ProgressListener listener) throws IOException {
+        MigrationProgress.importProgress(listener, L10n.tr("gtnhclienttweaks.migration.worker.checkingImport"), 0);
         try (DataSource src = executionSource(game, plan, false, source.path)) {
             List<MigrationItem> records = plan.selection();
             verifyBeforeExecution(src, game, version, listener, records);
+            MigrationProgress.importProgress(listener, null, 5);
             return MigrationEngine.executeImport(src, records, game, uuid, listener, snapshot, s -> verifyStamps(s, records));
         }
     }

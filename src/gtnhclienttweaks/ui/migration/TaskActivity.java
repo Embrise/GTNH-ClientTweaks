@@ -89,30 +89,27 @@ final class TaskActivity {
         }
     }
 
-    /** A single long import bar. Preparation has no overall denominator, regardless of a phase count. */
+    /** One estimated total bar; milestones are work estimates, not elapsed time or byte percentages. */
     void drawImportProgress(FontRenderer font, int x, int textY, int barY, int width) {
         if (!busy() || width <= 0) return;
         long now = System.currentTimeMillis();
         if (!busyImmediate && now - busySinceMs < BUSY_STATUS_DELAY_MS) return;
         BackgroundJob.Progress status = activeJob.progress();
         boolean commit = status.commitMessage != null;
-        int current = commit ? status.commitCurrent : -1;
-        int total = commit ? status.commitTotal : 0;
+        int estimate = Math.max(0, status.importEstimate);
         String label = commit ? status.commitMessage : status.message;
         if (label == null || label.isEmpty()) label = busyTitle;
-        String suffix = "";
-        if (commit && total > 0 && current >= 0) {
-            String percent = " " + Math.min(100, 100L * current / total) + "%";
-            String count = " " + current + "/" + total;
-            suffix = font.func_78256_a(label + count + percent) <= width ? count + percent : percent;
-        }
-        // Preparation producers already supply their actual stage text, including any
-        // relevant per-phase counts. Never append another potentially different count.
-        if (font.func_78256_a(suffix) >= width) suffix = "";
-        int labelWidth = width - font.func_78256_a(suffix);
-        UiChrome.drawTrimmed(font, UiChrome.ellipsis(font, label, labelWidth) + suffix,
-            x, textY, width, UiChrome.TEXT_PRIMARY);
-        UiChrome.drawActivityBar(x, barY, x + width, barY + 6, current, total, Math.max(0L, now - busySinceMs));
+        if (commit && status.commitTotal > 0 && status.commitCurrent >= 0)
+            label += " " + status.commitCurrent + "/" + status.commitTotal;
+        String overall = L10n.tr("gtnhclienttweaks.migration.worker.estimatedOverall", estimate);
+        if (font.func_78256_a(overall) + font.func_78256_a(label) + 6 > width)
+            overall = L10n.tr("gtnhclienttweaks.migration.worker.estimatedOverallShort", estimate);
+        int overallWidth = font.func_78256_a(overall);
+        int labelWidth = width - overallWidth - 6;
+        if (labelWidth > 0)
+            UiChrome.drawTrimmed(font, UiChrome.ellipsis(font, label, labelWidth), x, textY, labelWidth, UiChrome.TEXT_PRIMARY);
+        UiChrome.drawTrimmed(font, overall, x + Math.max(0, width - overallWidth), textY, width, UiChrome.TEXT_PRIMARY);
+        UiChrome.drawProgressBar(x, barY, x + width, barY + 6, estimate, 100);
     }
 
 }

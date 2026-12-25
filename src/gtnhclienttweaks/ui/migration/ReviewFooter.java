@@ -10,7 +10,7 @@ import net.minecraft.client.gui.FontRenderer;
 
 /** One measured footer for import review. It owns geometry, not permission or worker state. */
 final class ReviewFooter {
-    private static final int ROW = 10, GAP = 3, FEEDBACK = 18, LEGACY = 12;
+    private static final int ROW = 10, GAP = 3, FEEDBACK = 18, LEGACY = 12, GROUP_NAV_GAP = 6;
 
     static final class Consent {
         final boolean source;
@@ -32,7 +32,7 @@ final class ReviewFooter {
     final List<String> headingLines, summaryLines;
     final int left, right, rangeRight, rangeY, headingX, headingY, headingWidth;
     final int feedbackY, barY, legacyY, listEnd, backY, nextY;
-    final int errorActionX, legacyActionX;
+    final int statusRight, errorActionX, legacyActionX;
     final boolean inline;
 
     ReviewFooter(PageLayout frame, FontRenderer font, int screenHeight, boolean reading,
@@ -54,14 +54,22 @@ final class ReviewFooter {
         int labelsWidth = (needsSource ? font.func_78256_a(source) + 16 : 0)
             + (needsRisk ? font.func_78256_a(risk) + 16 : 0) + (needsSource && needsRisk ? 8 : 0);
         int centerRoom = room - frame.backWidth - frame.nextWidth - 12;
+        int rightRoom = right - rangeRight - 6;
+        boolean wide = frame.useSidePanel && !splitNav && rightRoom >= 100;
+        // A wide consent group is a right-aligned measured block, not the whole detail column.
+        // Its labels are left-aligned and may wrap inside the right lane if the font is wide.
+        int naturalWidth = Math.max(font.func_78256_a(heading), Math.max(
+            needsSource ? font.func_78256_a(source) + 16 : 0,
+            needsRisk ? font.func_78256_a(risk) + 16 : 0));
         // Compact navigation is possible only when the complete controls and heading fit the center.
-        inline = permits && !frame.useSidePanel && !splitNav && labelsWidth <= centerRoom
+        inline = permits && !wide && !splitNav && labelsWidth <= centerRoom
             && font.func_78256_a(heading) <= centerRoom;
-        headingX = frame.useSidePanel ? frame.detailLeft : inline ? left + frame.backWidth + 6 : left;
-        headingWidth = frame.useSidePanel ? frame.detailRight - frame.detailLeft : inline ? centerRoom : room;
+        headingWidth = wide ? Math.min(naturalWidth, rightRoom) : inline ? centerRoom : room;
+        headingX = wide ? right - headingWidth : inline ? left + frame.backWidth + 6 : left;
+        statusRight = wide ? rangeRight : right;
         headingLines = permits ? wrap(font, heading, headingWidth) : Collections.emptyList();
         summaryLines = reading ? wrap(font, summary, room) : Collections.emptyList();
-        boolean horizontal = permits && !frame.useSidePanel && labelsWidth <= headingWidth;
+        boolean horizontal = permits && !wide && labelsWidth <= headingWidth;
         List<Consent> marks = new ArrayList<>();
         if (needsSource) marks.add(new Consent(font, true, source,
             horizontal ? font.func_78256_a(source) + 16 : headingWidth));
@@ -73,11 +81,12 @@ final class ReviewFooter {
         int headingHeight = headingLines.size() * ROW;
         int groupHeight = permits && !inline ? headingHeight + 2 + markHeight : 0;
         int countHeight = reading ? summaryLines.size() * ROW : ROW;
-        // The wide columns share a vertical band. Narrow groups never cover a range or status.
-        int contentHeight = frame.useSidePanel ? Math.max(countHeight, groupHeight)
-            : countHeight + (groupHeight > 0 ? GAP + groupHeight : 0);
-        int reserved = navHeight + GAP + (inline ? headingHeight + GAP : 0)
-            + FEEDBACK + (hasLegacy ? LEGACY : 0) + GAP + contentHeight + GAP;
+        // On wide review the left range/error/defaults lane and the right consent group
+        // share one band. On compact review they are arranged in independent rows.
+        int leftHeight = GAP + FEEDBACK + (hasLegacy ? LEGACY : 0) + GAP + countHeight;
+        int contentHeight = wide ? Math.max(leftHeight, permits ? GROUP_NAV_GAP + groupHeight : 0)
+            : leftHeight + (inline ? headingHeight + GAP : groupHeight > 0 ? GAP + groupHeight : 0);
+        int reserved = navHeight + contentHeight + GAP;
         int required = frame.cardTop + (reading ? frame.rowH : 24 + 6 + frame.rowH);
         // Small logical windows can use the outer bottom margin and the spare space below the header.
         // Selection, confirmation state, progress and failures do not affect this calculation.
@@ -93,11 +102,10 @@ final class ReviewFooter {
         feedbackY = feedbackEnd - FEEDBACK;
         barY = feedbackY + 11;
         legacyY = hasLegacy ? feedbackY - LEGACY : -1;
-        int contentBottom = (hasLegacy ? legacyY : feedbackY) - GAP;
-        int contentTop = contentBottom - contentHeight;
+        int contentTop = navTop - contentHeight;
         rangeY = contentTop;
-        headingY = inline ? navTop - headingHeight - 1
-            : frame.useSidePanel ? contentTop : contentTop + countHeight + GAP;
+        headingY = wide ? navTop - GROUP_NAV_GAP - groupHeight
+            : inline ? navTop - headingHeight - 1 : contentTop + countHeight + GAP;
         int x = headingX, y = inline ? navTop + 4 : headingY + headingHeight + 2;
         for (Consent mark : marks) {
             mark.x = x;
@@ -106,8 +114,8 @@ final class ReviewFooter {
             else y += mark.height;
         }
         listEnd = contentTop - GAP;
-        errorActionX = right - font.func_78256_a(L10n.tr("gtnhclienttweaks.migration.err.details"));
-        legacyActionX = right - font.func_78256_a(L10n.tr("gtnhclienttweaks.migration.legacy.view"));
+        errorActionX = statusRight - font.func_78256_a(L10n.tr("gtnhclienttweaks.migration.err.details"));
+        legacyActionX = statusRight - font.func_78256_a(L10n.tr("gtnhclienttweaks.migration.legacy.view"));
     }
 
     private static List<String> wrap(FontRenderer font, String text, int width) {
@@ -123,8 +131,8 @@ final class ReviewFooter {
         return top >= 0 && x >= left && x < right && y >= top && y < top + ROW;
     }
 
-    boolean errorHit(int x, int y) { return actionHit(x, y, errorActionX, right, feedbackY); }
-    boolean legacyHit(int x, int y) { return actionHit(x, y, legacyActionX, right, legacyY); }
+    boolean errorHit(int x, int y) { return actionHit(x, y, errorActionX, statusRight, feedbackY); }
+    boolean legacyHit(int x, int y) { return actionHit(x, y, legacyActionX, statusRight, legacyY); }
 
     void draw(FontRenderer font, int mx, int my, String range, MigrationPlan plan, TaskActivity activity,
               String legacy, String error) {

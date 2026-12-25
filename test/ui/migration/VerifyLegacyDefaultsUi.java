@@ -96,8 +96,18 @@ final class VerifyLegacyDefaultsUi {
         visibleStatus(screen, 0, 3);
         String errorLink = L10n.tr("gtnhclienttweaks.migration.err.details");
         int[] errorPos = screen.field_146289_q.positions.get(errorLink);
+        String legacyLink = L10n.tr("gtnhclienttweaks.migration.legacy.view");
+        int[] legacyPos = screen.field_146289_q.positions.get(legacyLink);
         check(errorPos != null && errorPos[0] == footer.errorActionX && errorPos[1] == feedback
             && !footer.legacyHit(errorPos[0], errorPos[1]), "Error and legacy draw and hit distinct fixed rows");
+        check(legacyPos != null && legacyPos[0] == footer.legacyActionX && legacyPos[1] == legacy
+                && footer.legacyHit(legacyPos[0], legacyPos[1]) && !footer.errorHit(legacyPos[0], legacyPos[1]),
+            "Actual legacy action uses its own independent painted row and hit region");
+        check(footer.statusRight == (screen.frame.useSidePanel ? screen.list.right : screen.frame.actionRight)
+            && errorPos[0] + screen.field_146289_q.func_78256_a(errorLink) == footer.statusRight
+            && legacyPos[0] + screen.field_146289_q.func_78256_a(legacyLink) == footer.statusRight
+            && !footer.errorHit(footer.statusRight, feedback) && !footer.legacyHit(footer.statusRight, legacy),
+            "Both visible idle actions end at the measured lane boundary; no hit leaks across it");
         screen.func_73864_a(errorPos[0] + 1, errorPos[1] + 1, 1);
         check(!Boolean.TRUE.equals(read(screen, "readingError")), "Right click cannot open error");
         screen.func_73864_a(errorPos[0] + 1, errorPos[1] + 1, 0);
