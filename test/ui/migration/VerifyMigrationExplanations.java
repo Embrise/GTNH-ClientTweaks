@@ -167,7 +167,7 @@ public final class VerifyMigrationExplanations {
             "Mod comparison stays read-only and presents original scope and needed reminder once");
 
         press(screen, 3);
-        check(row(screen, "review:worldPolicy") == null && screen.reviewConsents.isEmpty() && button(screen, 3).field_146124_l,
+        check(row(screen, "review:worldPolicy") == null && screen.frame.reviewFooter.consents.isEmpty() && button(screen, 3).field_146124_l,
             "No selected world means no world policy or world authorization gates");
         MigrationPlan settingsOnly = (MigrationPlan) field("plan").get(screen);
         ItemList.Row summary = row(screen, "review:summary");
@@ -186,14 +186,14 @@ public final class VerifyMigrationExplanations {
         ItemList.Row policy = row(screen, "review:worldPolicy");
         check(policy != null && policy.click == null && policy.mark == null
                 && policy.detailCard.entries.stream().filter(e -> L10n.tr(PREFIX + "world.copyHint").equals(e.value)).count() == 1
-                && screen.reviewConsents.size() == 2 && !button(screen, 3).field_146124_l,
+                && screen.frame.reviewFooter.consents.size() == 2 && !button(screen, 3).field_146124_l,
             "Selected world exposes a read-only full copy policy alongside independent actual gates");
         int index = screen.list.rows.indexOf(policy);
         screen.list.scroll(index);
         check(screen.list.capacity > 0 && index >= screen.list.offset && index < screen.list.offset + screen.list.capacity,
             "World explanation remains reachable even on smallest review viewport");
         int y = screen.list.rowY(index);
-        for (MigrationScreen.ReviewConsent consent : screen.reviewConsents)
+        for (ReviewFooter.Consent consent : screen.frame.reviewFooter.consents)
             check(y + 28 <= consent.y, "World policy is not an overlapping permission target");
         screen.func_73864_a(screen.list.left + 14, y + 5, 0);
         time[0] += SelectionView.DOUBLE_CLICK_NANOS + 1;
@@ -203,7 +203,7 @@ public final class VerifyMigrationExplanations {
             "Explicitly reading world policy never authorizes actions");
         if (screen.list.fullDetail) press(screen, 0);
         for (boolean source : new boolean[]{true, false}) {
-            MigrationScreen.ReviewConsent c = screen.reviewConsents.stream().filter(consent -> consent.source == source)
+            ReviewFooter.Consent c = screen.frame.reviewFooter.consents.stream().filter(consent -> consent.source == source)
                 .findFirst().orElseThrow(AssertionError::new);
             screen.func_73864_a(c.x + 17, c.y + 4, 0);
             check((source ? !((MigrationPlan) field("plan").get(screen)).sourceClosed
@@ -216,7 +216,7 @@ public final class VerifyMigrationExplanations {
         choices.toggle(world);
         screen.func_73866_w_();
         press(screen, 3);
-        check(row(screen, "review:worldPolicy") == null && screen.reviewConsents.isEmpty(), "Removing world removes scope notice and previous permissions");
+        check(row(screen, "review:worldPolicy") == null && screen.frame.reviewFooter.consents.isEmpty(), "Removing world removes scope notice and previous permissions");
 
         field("diskOptions").set(screen, Arrays.asList(Paths.get("drive-fixture-a"), Paths.get("drive-fixture-b")));
         Method go = MigrationScreen.class.getDeclaredMethod("go", MigrationScreen.Page.class);

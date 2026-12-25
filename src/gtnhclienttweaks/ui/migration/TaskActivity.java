@@ -88,4 +88,32 @@ final class TaskActivity {
                 status.current, status.total, elapsedMs);
         }
     }
+
+    /** A single long import bar. Preparation has no overall denominator, regardless of a phase count. */
+    void drawImportProgress(FontRenderer font, int x, int textY, int barY, int width) {
+        if (!busy() || width <= 0) return;
+        long now = System.currentTimeMillis();
+        if (!busyImmediate && now - busySinceMs < BUSY_STATUS_DELAY_MS) return;
+        BackgroundJob.Progress status = activeJob.progress();
+        boolean commit = status.commitMessage != null;
+        int current = commit ? status.commitCurrent : -1;
+        int total = commit ? status.commitTotal : 0;
+        String label = commit ? status.commitMessage : status.message;
+        if (label == null || label.isEmpty()) label = busyTitle;
+        String suffix = "";
+        if (commit && total > 0 && current >= 0) {
+            String percent = " " + Math.min(100, 100L * current / total) + "%";
+            String count = " " + current + "/" + total;
+            suffix = font.func_78256_a(label + count + percent) <= width ? count + percent : percent;
+        } else if (!commit && status.total > 0 && status.current >= 0) {
+            // These are real counts for the currently named preparation phase, not the transaction.
+            suffix = " " + status.current + "/" + status.total;
+        }
+        if (font.func_78256_a(suffix) >= width) suffix = "";
+        int labelWidth = width - font.func_78256_a(suffix);
+        UiChrome.drawTrimmed(font, UiChrome.ellipsis(font, label, labelWidth) + suffix,
+            x, textY, width, UiChrome.TEXT_PRIMARY);
+        UiChrome.drawActivityBar(x, barY, x + width, barY + 6, current, total, Math.max(0L, now - busySinceMs));
+    }
+
 }

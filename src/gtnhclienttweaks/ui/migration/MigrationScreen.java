@@ -67,8 +67,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private String instance, currentPackVersion, title, hint, input = "", result;
     private List<String> notes;
     private final SelectionView selection, reviewView;
-    final List<ReviewConsent> reviewConsents = new ArrayList<>();
-    private int reviewStatusY = -1, importPathScroll;
+    private int importPathScroll;
     private List<String> countFooterLines = Collections.emptyList();
     private GuiTextField field;
     final TaskActivity activity = new TaskActivity();
@@ -226,8 +225,6 @@ public final class MigrationScreen extends SingleClickScreen {
         cancelTreeClick();
         if (page == Page.REVIEW && frame != null && frame.importReviewCard != null)
             importPathScroll = frame.importReviewCard.scrollY;
-        reviewConsents.clear();
-        reviewStatusY = -1;
         countFooterLines = Collections.emptyList();
         screenClosed = false;
         if (!mouseReady) {
@@ -293,7 +290,9 @@ public final class MigrationScreen extends SingleClickScreen {
         list.setBounds(frame.left, frame.right, frame.listY, frame.rowH, frame.useSidePanel, frame.detailLeft, frame.detailRight, detailTop, frame.listEnd);
         list.finishInit(frame.listEnd, field_146289_q);
         boolean scanningDetail = page == Page.SOURCE && list.fullDetail && browser.scanning();
-        button(0, frame.left, frame.footerY, frame.backWidth, frame.backLabel, !activity.busy() || scanningDetail);
+        int backY = frame.reviewFooter == null ? frame.footerY : frame.reviewFooter.backY;
+        int nextY = frame.reviewFooter == null ? frame.footerY : frame.reviewFooter.nextY;
+        button(0, frame.left, backY, frame.backWidth, frame.backLabel, !activity.busy() || scanningDetail);
         if (scanningDetail && activity.cancellable())
             activity.cancelBusyBtn = button(16, frame.actionRight - 94, frame.footerY, 94,
                 L10n.tr("gtnhclienttweaks.migration.btn.stopDiskScan"), true);
@@ -304,7 +303,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 nextEnabled = exportForm.canConfirm(activity.busy());
             }
             if (page == Page.REVIEW && pendingConfirmation() != null) nextEnabled = false;
-            confirmBtn = button(3, frame.actionRight - frame.nextWidth, frame.footerY, frame.nextWidth, frame.next, nextEnabled);
+            confirmBtn = button(3, frame.actionRight - frame.nextWidth, nextY, frame.nextWidth, frame.next, nextEnabled);
         }
     }
 
@@ -445,13 +444,18 @@ public final class MigrationScreen extends SingleClickScreen {
             ? "gtnhclienttweaks.migration.review.exportHint"
             : "gtnhclienttweaks.migration.review.importHint");
         list.interaction = ItemList.Interaction.REVIEW;
-        if (legacyTotal() > 0) frame.listEnd -= 13;
         boolean reading = list.fullDetail && !frame.useSidePanel;
         MigrationPlan current = Objects.requireNonNull(plan, "Review must begin with a frozen plan");
-        if (!exporting() && !reading) layoutReviewConsents(current);
-        // The import review already has a frozen summary row. Keep the footer totals only
-        // for export and full-page reading where that import summary is not visible.
-        if (reading || (exporting() && pendingConfirmation() == null)) layoutCountFooter(reviewStats);
+        frame.next = L10n.tr(exporting()
+            ? "gtnhclienttweaks.migration.btn.confirmExport"
+            : "gtnhclienttweaks.migration.btn.confirmImport");
+        if (!exporting()) {
+            frame.layoutImportReviewFooter(field_146289_q, reading, reviewed.requiresClosedSource(current),
+                reviewed.requiresModRisk(current), legacyTotal() > 0, reading ? reviewStats.counts.label(false) : "");
+        } else {
+            if (legacyTotal() > 0) frame.listEnd -= 13;
+            if (reading || pendingConfirmation() == null) layoutCountFooter(reviewStats);
+        }
         if (exporting()) {
             if (!reading) {
                 button(31, frame.actionRight - 8 - ExportForm.PICK_WIDTH, frame.cardTop + 7, ExportForm.PICK_WIDTH,
@@ -480,70 +484,12 @@ public final class MigrationScreen extends SingleClickScreen {
         new ReviewRows(roots).render(reviewed.items, reviewItems, current, exporting(), reviewStats.counts);
         if (!exporting()) roots.addAll(Math.min(1, roots.size()), modNotices);
         reviewView.bind(list, roots);
-        frame.next = L10n.tr(exporting()
-            ? "gtnhclienttweaks.migration.btn.confirmExport"
-            : "gtnhclienttweaks.migration.btn.confirmImport");
     }
 
-    /** Transient footer geometry only; the frozen plan is the sole authority for permission state. */
-    static final class ReviewConsent {
-        final boolean source;
-        final List<String> lines;
-        int x, y, width;
-        final int height;
-        ReviewConsent(boolean source, List<String> lines, int width) {
-            this.source = source;
-            this.lines = lines;
-            this.width = width;
-            height = Math.max(14, lines.size() * 10 + 2);
-        }
-
-        boolean hit(int mx, int my) { return mx >= x && mx < x + 11 && my >= y && my < y + 11; }
-    }
-
-    private void layoutReviewConsents(MigrationPlan current) {
-        boolean source = reviewed.requiresClosedSource(current), risk = reviewed.requiresModRisk(current);
-        if (!source && !risk) return;
-        String sourceLabel = L10n.tr("gtnhclienttweaks.migration.world.closed");
-        String riskLabel = L10n.tr("gtnhclienttweaks.mods.confirmRisk");
-        int room = frame.actionRight - frame.left;
-        int sourceW = field_146289_q.func_78256_a(sourceLabel) + 18;
-        int riskW = field_146289_q.func_78256_a(riskLabel) + 18;
-        boolean sideBySide = source && risk && sourceW + riskW + 10 <= room;
-        int stackedWidth = Math.min(room, Math.max(source ? sourceW : 0, risk ? riskW : 0));
-        if (source) reviewConsents.add(new ReviewConsent(true,
-            UiChrome.wrapText(field_146289_q, sourceLabel, (sideBySide ? sourceW : stackedWidth) - 16),
-            sideBySide ? sourceW : stackedWidth));
-        if (risk) reviewConsents.add(new ReviewConsent(false,
-            UiChrome.wrapText(field_146289_q, riskLabel, (sideBySide ? riskW : stackedWidth) - 16),
-            sideBySide ? riskW : stackedWidth));
-        int height = sideBySide ? reviewConsents.stream().mapToInt(c -> c.height).max().orElse(0)
-            : reviewConsents.stream().mapToInt(c -> c.height).sum();
-        int x = sideBySide ? frame.actionRight - sourceW - riskW - 10 : frame.actionRight - stackedWidth;
-        int y = frame.footerY - height - 3;
-        for (ReviewConsent c : reviewConsents) {
-            c.x = x; c.y = y;
-            if (sideBySide) x += c.width + 10;
-            else y += c.height;
-        }
-        reviewStatusY = Math.min(frame.panelBottom - 49, frame.footerY - height - 15);
-        int available = reviewStatusY - 4 - (legacyTotal() > 0 ? 13 : 0);
-        frame.listEnd = Math.min(frame.listEnd, available);
-    }
-
-    private void drawReviewConsents(int mx, int my) {
-        for (ReviewConsent c : reviewConsents) {
-            boolean checked = c.source ? plan.sourceClosed : plan.modRiskAccepted;
-            UiChrome.drawChoiceMark(c.x, c.y, checked, false, !activity.busy() && c.hit(mx, my));
-            for (int i = 0; i < c.lines.size(); i++)
-                UiChrome.drawTrimmed(field_146289_q, c.lines.get(i), c.x + 16, c.y + 1 + i * 10,
-                    c.width - 16, checked ? UiChrome.TEXT_PRIMARY : UiChrome.ACCENT_GOLD);
-        }
-    }
-
+    /** Route only actual marks to the frozen permission plan. */
     private boolean clickReviewConsent(int x, int y, int button) {
-        if (button != 0 || page != Page.REVIEW || exporting() || activity.busy() || list.fullDetail) return false;
-        for (ReviewConsent c : reviewConsents) if (c.hit(x, y)) {
+        if (button != 0 || frame.reviewFooter == null || activity.busy() || list.fullDetail) return false;
+        for (ReviewFooter.Consent c : frame.reviewFooter.consents) if (c.hit(x, y)) {
             toggleConfirmation(plan, c.source);
             return true;
         }
@@ -1151,8 +1097,10 @@ public final class MigrationScreen extends SingleClickScreen {
             }
         }
 
-        drawReviewConsents(mx, my);
-        drawListFooter();
+        if (frame.reviewFooter != null) {
+            frame.reviewFooter.draw(field_146289_q, mx, my, list.rangeText(), plan, activity,
+                legacyTotal() > 0 ? legacyStatus(legacySelected(), legacyTotal()) : "", currentError());
+        } else drawListFooter();
         super.func_73863_a(mx, my, dt);
         if (page == Page.SELECT && ordinaryExclusions && !activity.busy()) {
             // A disabled regular-all button can still explain why optional choices are not automatic.
@@ -1268,6 +1216,7 @@ public final class MigrationScreen extends SingleClickScreen {
 
     private boolean legacyActionHit(int x, int y) {
         if (readingError || readingLegacy || legacyTotal() == 0 || frame.compactLayout) return false;
+        if (frame.reviewFooter != null) return frame.reviewFooter.legacyHit(x, y);
         int right = frame.actionRight;
         int top = statusY() - countFooterExtra() - 12;
         return x >= legacyActionX(right) && x < right && y >= top && y < top + 10;
@@ -1289,7 +1238,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private int statusY() {
         if (home != null) return home.statusY;
         if (frame.compactLayout) return Math.min(field_146295_m - 10, frame.panelBottom + 4);
-        if (reviewStatusY >= 0) return reviewStatusY;
+        if (frame.reviewFooter != null) return frame.reviewFooter.feedbackY;
         return frame.panelBottom - (page == Page.SOURCE && !list.fullDetail ? 73 : 49);
     }
 
@@ -1300,8 +1249,9 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private boolean errorActionHit(int x, int y) {
-        return !readingError && !readingLegacy && !currentError().isEmpty() && x >= errorActionX(errorRight()) && x < errorRight()
-            && y >= statusY() && y < statusY() + 10;
+        if (readingError || readingLegacy || currentError().isEmpty()) return false;
+        if (frame.reviewFooter != null) return frame.reviewFooter.errorHit(x, y);
+        return x >= errorActionX(errorRight()) && x < errorRight() && y >= statusY() && y < statusY() + 10;
     }
 
     private void drawErrorStatus(int left, int y, int right) {

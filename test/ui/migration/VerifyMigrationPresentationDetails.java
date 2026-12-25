@@ -227,14 +227,14 @@ public final class VerifyMigrationPresentationDetails {
         assertFooter(screen, totals.label(false));
         GuiButton next = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 3).findFirst().orElseThrow(AssertionError::new);
         screen.clickCenter(next);
-        MigrationScreen.ReviewConsent consent = screen.reviewConsents.stream().filter(c -> c.source)
+        ReviewFooter.Consent consent = screen.frame.reviewFooter.consents.stream().filter(c -> c.source)
             .findFirst().orElseThrow(AssertionError::new);
         screen.func_73864_a(consent.x + 4, consent.y + 4, 0);
         // The import review uses the frozen summary row, not a repeated footer.
         game.choose(false);
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
-        check(((List<?>) field("countFooterLines").get(screen)).isEmpty(),
+        check(screen.frame.reviewFooter.summaryLines.isEmpty(),
             "Confirmed import does not repeat the frozen counts at the bottom");
         check(screen.list.rows.stream().anyMatch(row -> row.inspectKey.equals("review:summary")
                 && totals.label(true).equals(row.description)),

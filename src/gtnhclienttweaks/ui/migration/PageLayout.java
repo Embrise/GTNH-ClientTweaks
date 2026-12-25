@@ -18,6 +18,7 @@ final class PageLayout {
     boolean useSidePanel, compactLayout;
     final List<DetailRenderer.DetailCard> pageCards = new ArrayList<>();
     DetailRenderer.DetailCard importReviewCard;
+    ReviewFooter reviewFooter;
     int importPathTop;
     private int[] pageCardHeights;
     private int compactTop;
@@ -89,6 +90,13 @@ final class PageLayout {
         actionRight = right;
         innerW = right - left;
         detailLeft = detailRight = 0;
+    }
+
+    /** Measure the entire import footer before fitting the identity card and tree. */
+    void layoutImportReviewFooter(FontRenderer font, boolean reading, boolean source, boolean risk,
+                                 boolean legacy, String summary) {
+        reviewFooter = new ReviewFooter(this, font, height, reading, source, risk, legacy, summary);
+        listEnd = reviewFooter.listEnd;
     }
 
     /** One measured full-width card contains identities, complete paths, and source metadata. */

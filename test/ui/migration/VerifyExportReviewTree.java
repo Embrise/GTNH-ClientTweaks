@@ -104,7 +104,7 @@ public final class VerifyExportReviewTree {
         }
         check(field("plan").get(screen) == frozen && frozen.selection().size() == 1
             && screen.exportForm.destination.equals(destination) && screen.exportForm.exportNote.equals("review note")
-            && screen.exportForm.noteField != null && screen.reviewConsents.isEmpty(),
+            && screen.exportForm.noteField != null && screen.frame.reviewFooter == null,
             "Disclosure never changes frozen export, destination, note or consent state");
     }
 

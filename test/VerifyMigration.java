@@ -56,10 +56,12 @@ public class VerifyMigration {
         VerifyGroupDisplayUnits.run();
         VerifyLegacyDefaults.run();
         gtnhclienttweaks.ui.migration.VerifyBusyProgress.run();
+        gtnhclienttweaks.ui.migration.VerifyImportProgress.run();
         VerifyTransferGuards.run();
         gtnhclienttweaks.migration.source.VerifyPathObservation.run();
         gtnhclienttweaks.migration.source.VerifyPreviewWalkSafety.run();
         VerifyBackupPathPerformance.run();
+        VerifyCommitProgress.run();
         VerifyTransferMetadataPerformance.run();
         VerifyInputBudgets.run();
         VerifyScanCoverage.run();

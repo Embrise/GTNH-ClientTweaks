@@ -56,7 +56,8 @@ public final class VerifyImportReviewLayout {
             long[] time) throws Exception {
         MigrationScreen screen = new MigrationScreen(null, () -> time[0]);
         screen.field_146294_l = width;
-        screen.field_146295_m = width == 320 ? 240 : width == 732 ? 386 : 720;
+        screen.field_146295_m = width <= 320 ? 240 : width <= 500 ? 320 : width == 732 ? 386 : 720;
+        screen.field_146289_q = new VerifyExplicitReading.ProportionalFont();
         HomePage.Task task = archive ? HomePage.Task.ZIP : HomePage.Task.INSTANCE;
         Path source = Paths.get("/opt/fixture/very-long-source-location/another-long-path-segment/previous-client/"
             + (archive ? "fixture-package.zip" : ".minecraft"));
@@ -93,21 +94,31 @@ public final class VerifyImportReviewLayout {
 
     private static void geometry(MigrationScreen screen, boolean archive, int expected) throws Exception {
         PageLayout frame = screen.frame;
-        check(screen.reviewConsents.size() == expected, "Only needed permissions use fixed controls");
+        check(screen.frame.reviewFooter.consents.size() == expected, "Only needed permissions use fixed controls");
         check(frame.importReviewCard != null && frame.importCardHeight >= 24,
             "Complete top paths retain a real readable viewport at every size");
         check(frame.importPathTop == frame.cardTop && frame.importPathTop + frame.importCardHeight < frame.listY,
             "Path card does not overlap the review tree");
         check(screen.list.capacity >= 1 && frame.listY + frame.rowH <= frame.listEnd,
             "At least one review row remains visible");
-        int statusY = field("reviewStatusY").getInt(screen);
-        for (MigrationScreen.ReviewConsent c : screen.reviewConsents) {
+        ReviewFooter footer = frame.reviewFooter;
+        check(footer.rangeRight == screen.list.right && footer.listEnd == frame.listEnd,
+            "Footer range and tree use one actual viewport geometry");
+        check(footer.headingLines.isEmpty() == (expected == 0) && footer.summaryLines.isEmpty(),
+            "Only required permits have a heading; review never duplicates counts");
+        for (ReviewFooter.Consent c : footer.consents) {
             check(c.x >= frame.left && c.x + c.width <= frame.actionRight
-                && c.y >= frame.listEnd && c.y + c.height < frame.footerY
-                && statusY < c.y, "Consent neither intrudes into list/status nor covers footer buttons");
+                && c.y >= frame.listEnd && c.y + c.height <= screen.field_146295_m,
+                "Complete consent block stays outside the tree and within the screen");
+            for (GuiButton button : screen.field_146292_n) {
+                if (button.field_146127_k != 0 && button.field_146127_k != 3) continue;
+                check(c.x + c.width <= button.field_146128_h || c.x >= button.field_146128_h + button.field_146120_f
+                    || c.y + c.height <= button.field_146129_i || c.y >= button.field_146129_i + button.field_146121_g,
+                    "Consent block and navigation never overlap");
+            }
         }
         if (expected == 2) {
-            MigrationScreen.ReviewConsent a = screen.reviewConsents.get(0), b = screen.reviewConsents.get(1);
+            ReviewFooter.Consent a = screen.frame.reviewFooter.consents.get(0), b = screen.frame.reviewFooter.consents.get(1);
             check(a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y,
                 "Independent permissions do not overlap");
         }
@@ -136,6 +147,13 @@ public final class VerifyImportReviewLayout {
         check(screen.field_146289_q.positions.values().stream().anyMatch(pos -> pos[0] >= frame.left
             && pos[0] < frame.actionRight && pos[1] >= frame.importPathTop + 8
             && pos[1] + 9 <= frame.importPathTop + frame.importCardHeight - 6), "At least one actual path line is painted");
+        String range = screen.list.rangeText();
+        if (!range.isEmpty()) {
+            int[] pos = screen.field_146289_q.positions.get(range);
+            check(pos != null && pos[0] + screen.field_146289_q.func_78256_a(range) == screen.list.right
+                && pos[1] == footer.rangeY, "Actual range paint ends at tree right edge");
+        }
+        if (expected != 0) check(drawnHeading(screen), "All confirmation heading lines are drawn");
         MigrationPlan original = plan(screen);
         if (paths.maxScroll > 0) {
             int x = frame.actionRight - 15, y = frame.importPathTop + 9;
@@ -151,7 +169,7 @@ public final class VerifyImportReviewLayout {
 
     /** Proportional-font draw capture proves the one actual frame contains all four lines. */
     private static void framedPaths(int width) {
-        int height = width == 320 ? 240 : width == 732 ? 386 : 720;
+        int height = width <= 320 ? 240 : width <= 500 ? 320 : width == 732 ? 386 : 720;
         PageLayout frame = new PageLayout(MigrationScreen.Page.REVIEW, width, height, false, false);
         // Reserve a narrow-window footer comparable to two fixed permission marks.
         frame.listEnd -= 28;
@@ -240,41 +258,67 @@ public final class VerifyImportReviewLayout {
         }
     }
 
-    private static MigrationScreen.ReviewConsent consent(MigrationScreen screen, boolean source) {
-        return screen.reviewConsents.stream().filter(c -> c.source == source).findFirst().get();
+    private static ReviewFooter.Consent consent(MigrationScreen screen, boolean source) {
+        return screen.frame.reviewFooter.consents.stream().filter(c -> c.source == source).findFirst().get();
     }
 
     private static void permissions(MigrationScreen screen) throws Exception {
         MigrationPlan initial = plan(screen);
+        String before = geometryStamp(screen);
+        ReviewFooter footer = screen.frame.reviewFooter;
+        screen.func_73864_a(footer.headingX + 2, footer.headingY + 3, 0);
         check(!initial.sourceClosed && !initial.modRiskAccepted && !confirm(screen).field_146124_l,
             "Neither permission is implicitly granted");
-        for (MigrationScreen.ReviewConsent c : screen.reviewConsents) {
+        for (ReviewFooter.Consent c : screen.frame.reviewFooter.consents) {
             screen.func_73864_a(c.x + 18, c.y + 3, 0);
             screen.func_73864_a(c.x + 3, c.y + 3, 1);
             wheel(screen, c.x + 3, c.y + 3, -120);
         }
         check(plan(screen) == initial && !confirm(screen).field_146124_l,
-            "Consent label, right-click and wheel never grant permission");
-        MigrationScreen.ReviewConsent source = consent(screen, true);
+            "Consent heading, label, right-click and wheel never grant permission");
+        ReviewFooter.Consent source = consent(screen, true);
         screen.func_73864_a(source.x + 3, source.y + 3, 0);
+        check(before.equals(geometryStamp(screen)), "Geometry is fixed after source toggle");
         MigrationPlan one = plan(screen);
         check(one.sourceClosed && !one.modRiskAccepted && !confirm(screen).field_146124_l,
             "Source mark alone grants only source permission");
-        MigrationScreen.ReviewConsent mods = consent(screen, false);
+        ReviewFooter.Consent mods = consent(screen, false);
         screen.func_73864_a(mods.x + 3, mods.y + 3, 0);
+        check(before.equals(geometryStamp(screen)), "Geometry is fixed after risk toggle");
         MigrationPlan both = plan(screen);
         check(both.sourceClosed && both.modRiskAccepted && confirm(screen).field_146124_l,
             "Only both explicit marks unlock the final import button");
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(-1, -1, 0);
-        check(((List<?>) field("countFooterLines").get(screen)).isEmpty()
+        check(screen.frame.reviewFooter.summaryLines.isEmpty() && drawnHeading(screen)
                 && !drawnStatus(screen, "closeSource") && !drawnStatus(screen, "modRisk"),
             "Confirmed import has no duplicate totals or stale permission hint");
         // Do not press the final import button. Revocation must work before any actual write.
         source = consent(screen, true);
         screen.func_73864_a(source.x + 3, source.y + 3, 0);
+        check(before.equals(geometryStamp(screen)), "Geometry is fixed after revocation");
         check(!plan(screen).sourceClosed && plan(screen).modRiskAccepted && !confirm(screen).field_146124_l,
             "Explicit revocation affects only the matching permission");
+    }
+
+    private static String geometryStamp(MigrationScreen screen) {
+        PageLayout f = screen.frame;
+        ReviewFooter r = f.reviewFooter;
+        StringBuilder stamp = new StringBuilder().append(f.listY).append(':').append(f.listEnd)
+            .append(':').append(f.importPathTop).append(':').append(f.importCardHeight)
+            .append(':').append(r.rangeRight).append(':').append(r.rangeY).append(':').append(r.feedbackY)
+            .append(':').append(r.barY).append(':').append(r.headingX).append(':').append(r.headingY);
+        for (ReviewFooter.Consent c : r.consents)
+            stamp.append(':').append(c.x).append(':').append(c.y).append(':').append(c.width).append(':').append(c.height);
+        for (GuiButton b : screen.field_146292_n)
+            stamp.append(':').append(b.field_146128_h).append(':').append(b.field_146129_i)
+                .append(':').append(b.field_146120_f).append(':').append(b.field_146121_g);
+        return stamp.toString();
+    }
+
+    private static boolean drawnHeading(MigrationScreen screen) {
+        List<String> heading = screen.frame.reviewFooter.headingLines;
+        return !heading.isEmpty() && screen.field_146289_q.drawn.containsAll(heading);
     }
 
     private static boolean drawnStatus(MigrationScreen screen, String key) {
@@ -286,10 +330,10 @@ public final class VerifyImportReviewLayout {
 
     private static void permissionReading(MigrationScreen screen, long[] time, String pendingKey) throws Exception {
         MigrationPlan frozen = plan(screen);
-        int consentCount = screen.reviewConsents.size();
+        int consentCount = screen.frame.reviewFooter.consents.size();
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(-1, -1, 0);
-        check(drawnStatus(screen, pendingKey) && !confirm(screen).field_146124_l,
+        check(drawnHeading(screen) && !confirm(screen).field_146124_l,
             "Visible confirmation controls have their actual pending status");
         ItemList.Row group = screen.list.rows.stream().filter(r -> r.inspectKey.equals("review:group:singleplayer"))
             .findFirst().orElseThrow(() -> new AssertionError("World group for reading"));
@@ -302,21 +346,21 @@ public final class VerifyImportReviewLayout {
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(-1, -1, 0);
         if (!screen.list.useSidePanel) {
-            check(screen.list.fullDetail && screen.reviewConsents.isEmpty()
+            check(screen.list.fullDetail && screen.frame.reviewFooter.consents.isEmpty()
                 && screen.field_146292_n.stream().noneMatch(b -> b.field_146127_k == 3),
                 "Full-page reading hides actual permission controls and confirm button");
             check(!drawnStatus(screen, "closeSource") && !drawnStatus(screen, "modRisk"),
                 "Reading must never point to hidden permission controls");
-            @SuppressWarnings("unchecked") List<String> totals = (List<String>) field("countFooterLines").get(screen);
+            List<String> totals = screen.frame.reviewFooter.summaryLines;
             check(!totals.isEmpty() && screen.field_146289_q.drawn.contains(totals.get(0)),
                 "Reading draws the ordinary frozen totals instead");
             screen.clickCenter(screen.field_146292_n.stream().filter(b -> b.field_146127_k == 0).findFirst().get());
             screen.field_146289_q.lines.clear();
             screen.func_73863_a(-1, -1, 0);
-            check(!screen.list.fullDetail && screen.reviewConsents.size() == consentCount && drawnStatus(screen, pendingKey),
+            check(!screen.list.fullDetail && screen.frame.reviewFooter.consents.size() == consentCount && drawnHeading(screen),
                 "Returning restores actual consent controls and pending status");
         } else {
-            check(!screen.list.fullDetail && screen.reviewConsents.size() == consentCount && drawnStatus(screen, pendingKey),
+            check(!screen.list.fullDetail && screen.frame.reviewFooter.consents.size() == consentCount && drawnHeading(screen),
                 "Wide review keeps the real controls and pending status visible while inspecting");
         }
         check(plan(screen) == frozen && !confirm(screen).field_146124_l,
@@ -360,8 +404,8 @@ public final class VerifyImportReviewLayout {
                         && !close.contains("上方") && !risk.contains("上方")
                         && !close.contains("above") && !risk.contains("above"),
                     "Both pending instructions name the actual controls without a directional assumption");
-                for (int width : new int[]{320, 732, 1280}) {
-                    framedPaths(width);
+                for (int width : new int[]{230, 320, 500, 732, 1280}) {
+                    if (width == 320 || width == 732 || width == 1280) framedPaths(width);
                     long[] time = {1_000_000_000L};
                     MigrationScreen none = fixture(width, false, false, true, time);
                     geometry(none, false, 0);

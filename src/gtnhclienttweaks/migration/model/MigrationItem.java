@@ -82,6 +82,10 @@ public final class MigrationItem {
         default void onProgress(String message, int current, int total) {
             onProgress(message);
         }
+
+        /** Optional transaction-only feedback, independent of per-stage counts. A negative
+         * current indicates recovery; success is reported only by the enclosing worker. */
+        default void onCommitProgress(String message, int current, int total) { }
     }
 
     public final Category category;
