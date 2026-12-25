@@ -2,7 +2,6 @@ package gtnhclienttweaks.scale;
 
 import gtnhclienttweaks.config.ConfigStore;
 import java.io.IOException;
-import java.nio.file.*;
 
 public final class Scale {
     // Zero means integer scaling. Otherwise store the integer below the selected half step.
@@ -31,7 +30,7 @@ public final class Scale {
         return position >= 3 && position % 2 == 1;
     }
 
-    public static int select(int position) {
+    public static int select(int position, int previousBase) {
         int base = integerBase(position);
         int next = halfStep(position) ? base : 0;
         if (next != halfBase) {
@@ -40,6 +39,8 @@ public final class Scale {
                 halfBase = next;
             } catch (IOException | IllegalArgumentException e) {
                 System.err.println("[GTNH-ClientTweaks] Cannot save scale: " + e);
+                // The vanilla integer field and the persisted half step form one effective scale.
+                return previousBase;
             }
         }
         return base;
