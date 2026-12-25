@@ -7,7 +7,6 @@ import gtnhclienttweaks.migration.model.MigrationItem.FilePreview;
 import gtnhclienttweaks.migration.model.MigrationItem.SkipReason;
 import gtnhclienttweaks.migration.model.MigrationSelection;
 import gtnhclienttweaks.ui.migration.DetailRenderer.DetailCard;
-import gtnhclienttweaks.ui.migration.DetailRenderer.DetailEntry;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -48,7 +47,7 @@ final class PreferenceRows {
         if (files.size() == 1) return files.get(0).row(title);
         Observations observations = Observations.of(item);
         int selected = item.selectedSettingCount(), total = item.offeredSettingCount();
-        String summary = summary(item, selected, total, observations.same);
+        String summary = PreferenceNames.categoryPurpose(item.category);
         boolean partial = selected > 0 && selected < total;
         Row parent = new Row(title, summary, TEXT_PRIMARY, item.ordinaryAvailable() ? choose : null);
         if (item.ordinaryAvailable()) parent.mark(item.ordinarySelected(), item.ordinaryPartial());
@@ -66,7 +65,6 @@ final class PreferenceRows {
         observations.addTo(card);
         if (item.category == Category.CUSTOM_CFG) ruleNotice(card);
         appendFiles(card, Collections.singletonList(item));
-        sourceSize(card, item);
         parent.detailCard = card;
         return parent;
     }
@@ -82,12 +80,6 @@ final class PreferenceRows {
         card.divide().addText(L10n.tr("gtnhclienttweaks.migration.detail.label.files")
             + " (" + files.size() + ")", TEXT_PRIMARY);
         for (FileView file : files) file.append(card);
-    }
-
-    private String summary(MigrationItem item, int selected, int total, int same) {
-        if (exporting) return settingSummary(item, selected, total);
-        return same == 0 ? L10n.tr("gtnhclienttweaks.migration.diff.update", selected)
-            : L10n.tr("gtnhclienttweaks.migration.personal.preview", selected, same);
     }
 
     private static void ruleNotice(DetailCard card) {
@@ -144,9 +136,13 @@ final class PreferenceRows {
 
         String attentionText() { return withDefaultChanges(skippedText(), defaults); }
 
+        String shortAttention() {
+            return skipped + defaults > 0 ? L10n.tr("gtnhclienttweaks.migration.diff.attention", skipped + defaults) : "";
+        }
+
         void mark(Row row) {
             if (skipped + defaults > 0) {
-                row.extra = L10n.tr("gtnhclienttweaks.migration.diff.attention", skipped + defaults);
+                row.extra = shortAttention();
                 row.extraColor = ACCENT_GOLD;
             }
         }
@@ -157,11 +153,6 @@ final class PreferenceRows {
             if (!attention.isEmpty()) card.addAttention(attention, skippedText(), defaultChanges(defaults));
         }
 
-        void annotate(DetailEntry entry) {
-            entry.fileObservations = sameText();
-            entry.skippedStat = skippedText();
-            entry.defaultsStat = defaultChanges(defaults);
-        }
     }
 
     /** Skip details remain observations; never create a setting choice or a second migration item. */
@@ -216,9 +207,12 @@ final class PreferenceRows {
         }
 
         void append(DetailCard card) {
-            String counts = offered() > 0 ? selected() + "/" + offered() : "";
+            Observations observations = new Observations(preview);
+            String counts = offered() > 0 ? selected() + "/" + offered() : observations.shortAttention();
+            if (counts.isEmpty() && preview.same > 0) counts = L10n.tr("gtnhclienttweaks.migration.scope.SAME");
             int nameColor = total() > 0 ? TEXT_PRIMARY : TEXT_MUTED;
-            new Observations(preview).annotate(card.addFile(path, counts, nameColor, statusColor()));
+            int countColor = offered() == 0 && !observations.shortAttention().isEmpty() ? ACCENT_GOLD : statusColor();
+            card.addFile(path, counts, nameColor, countColor);
         }
 
         Row row(String title) {

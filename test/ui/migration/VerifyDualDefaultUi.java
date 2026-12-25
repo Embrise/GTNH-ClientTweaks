@@ -281,9 +281,8 @@ public final class VerifyDualDefaultUi {
         attention(parent, 11);
         cardStats(parent.detailCard, 317, 7, 4);
         check(parent.detailCard.entries.stream().anyMatch(e -> e.value.equals(Category.KEYS.tag())
-                && e.fileObservations.equals(stat("same", 276))
-                && e.attentionText().equals(PreferenceRows.withDefaultChanges(stat("skipped", 7), 3))),
-            "Parent lists the immediate keybinding category's independently coloured observations");
+                && e.fileCounts.equals(stat("attention", 10)) && e.skippedStat.isEmpty() && e.defaultsStat.isEmpty()),
+            "A purely optional category keeps its short attention status, not all repeated child statistics");
         ItemList.Row empty = list.rows.stream().filter(r -> r.name.equals(L10n.tr("gtnhclienttweaks.migration.group.modPrefs"))).findFirst().get();
         check(empty.inactive && empty.extra.isEmpty() && empty.detailCard.entries.stream().anyMatch(e -> e.value.equals(stat("same", 2))),
             "Retained same-only observations are counted but do not create a choice or a warning");
@@ -293,7 +292,7 @@ public final class VerifyDualDefaultUi {
         ItemList.Row category = list.rows.stream().filter(r -> r.inspectKey.equals("files:KEYS")).findFirst().get();
         attention(category, 10);
         cardStats(category.detailCard, 276, 7, 3);
-        check(category.description.equals(L10n.tr("gtnhclienttweaks.migration.personal.preview", 0, 276))
+        check(category.description.equals(PreferenceNames.categoryPurpose(Category.KEYS))
                 && category.descColor == UiChrome.TEXT_SUB && category.mark == null,
             "Ordinary summary stays grey, and dual defaults alone do not acquire a bulk mark");
         list.toggleBranch(list.rows.indexOf(category));

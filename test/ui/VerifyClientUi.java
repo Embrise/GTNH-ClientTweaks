@@ -246,8 +246,9 @@ public final class VerifyClientUi {
             if (gtnhclienttweaks.station.Layout.current != gtnhclienttweaks.config.StorageLayout.SYMMETRIC
                     || gtnhclienttweaks.config.StorageLayout.read(ConfigStore.load()) != gtnhclienttweaks.config.StorageLayout.SYMMETRIC)
                 throw new AssertionError("Pending stop still permits live/saved layout choice");
-            if (!settings.field_146289_q.lines.containsValue(L10n.tr("gtnhclienttweaks.settings.section.patches.restart")))
-                throw new AssertionError("Restart hint");
+            if (!settings.field_146292_n.stream().filter(b -> b.field_146127_k == 2).findFirst().get().field_146126_j
+                    .contains(L10n.tr("gtnhclienttweaks.settings.pendingRestart")))
+                throw new AssertionError("Only the pending station toggle needs the restart hint");
 
             // Model a new client start with the saved disabled setting, without invoking a game.
             new Plugin().getASMTransformerClass();

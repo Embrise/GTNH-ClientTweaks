@@ -3,6 +3,7 @@ package gtnhclienttweaks.ui;
 import gtnhclienttweaks.ClientSettings;
 import gtnhclienttweaks.ClientSettings.StationState;
 import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.Plugin;
 import gtnhclienttweaks.config.ConfigStore;
 import gtnhclienttweaks.config.StorageLayout;
 import gtnhclienttweaks.update.UpdateManager;
@@ -53,8 +54,19 @@ public final class SettingsScreen extends SingleClickScreen {
     }
 
     private String toggle(String titleKey, String key) {
-        return L10n.tr(on(key) ? "gtnhclienttweaks.settings.toggleOn" : "gtnhclienttweaks.settings.toggleOff",
-            L10n.tr(titleKey));
+        String stateKey = on(key) ? "gtnhclienttweaks.settings.toggleOn" : "gtnhclienttweaks.settings.toggleOff";
+        String label = L10n.tr(stateKey, L10n.tr(titleKey));
+        // Only a desired patch state that differs from the actually loaded patch is pending.
+        boolean pending = ConfigStore.SCALE_PATCH.equals(key) && on(key) != Plugin.scaleLoaded
+            || ConfigStore.STATION_PATCH.equals(key) && on(key) != Plugin.stationLoaded;
+        if (!pending || !editable) return label;
+        String suffix = " §e" + L10n.tr("gtnhclienttweaks.settings.pendingRestart");
+        if (field_146289_q.func_78256_a(label + suffix) > UiChrome.COLUMN_WIDTH - 8) {
+            String shortTitle = ConfigStore.SCALE_PATCH.equals(key)
+                ? "gtnhclienttweaks.settings.scalePatchShort" : "gtnhclienttweaks.settings.stationPatchShort";
+            label = L10n.tr(stateKey, L10n.tr(shortTitle));
+        }
+        return label + suffix;
     }
 
     private void rebuild() {
@@ -186,9 +198,7 @@ public final class SettingsScreen extends SingleClickScreen {
         UiChrome.entryTitle(field_146289_q, field_146294_l, UiChrome.settingsTitle());
 
         StationState station = settings.stationState();
-        boolean needRestart = settings.needsRestart();
-        lineAt(L10n.tr(needRestart ? "gtnhclienttweaks.settings.section.patches.restart"
-            : "gtnhclienttweaks.settings.section.patches"), first, UiChrome.TEXT_PRIMARY);
+        lineAt(L10n.tr("gtnhclienttweaks.settings.section.patches"), first, UiChrome.TEXT_PRIMARY);
 
         String headerKey, layoutHint;
         switch (station) {

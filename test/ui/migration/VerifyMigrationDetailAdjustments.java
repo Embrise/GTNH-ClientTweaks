@@ -67,8 +67,9 @@ public final class VerifyMigrationDetailAdjustments {
         DetailCard overview = new DetailCard("Overview", UiChrome.TEXT_PRIMARY);
         views.appendFiles(overview, Collections.singletonList(item));
         check(overview.entries.stream().noneMatch(e -> key.equals(e.rawKey) || key.equals(e.value) || e.toggle != null)
-            && overview.entries.stream().anyMatch(e -> e.fileCounts != null && e.attentionText().equals(L10n.tr("gtnhclienttweaks.migration.diff.skipped", 1))),
-            "Overview carries counts only");
+            && overview.entries.stream().anyMatch(e -> e.fileCounts != null && e.fileCounts.equals("1/1") && e.skippedStat.isEmpty())
+            && row.detailCard.entries.stream().anyMatch(e -> e.value.equals(L10n.tr("gtnhclienttweaks.migration.diff.skipped", 1))),
+            "File listing stays concise; the file's own detail carries its exact skip count");
         FontRenderer font = new FontRenderer();
         DetailRenderer.drawDetailPanel(font, row.detailCard, 0, 0, 430, 300, "Details", "");
         int[] at = font.positions.get(skipped.value);

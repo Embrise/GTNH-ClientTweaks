@@ -742,7 +742,8 @@ public final class VerifyMigrationScreen {
                 || root.detailCard.entries.stream().noneMatch(e -> e.value.equals(path)
                     && e.fileCounts.startsWith("1/1") && e.trailingColor == UiChrome.ACCENT_GREEN)
                 || root.detailCard.entries.stream().noneMatch(e -> e.value.equals(options)
-                    && e.fileObservations.equals(L10n.tr("gtnhclienttweaks.migration.diff.same", 46))))
+                    && e.fileCounts.equals(L10n.tr("gtnhclienttweaks.migration.scope.SAME")))
+                || root.detailCard.entries.stream().noneMatch(e -> e.value.equals(L10n.tr("gtnhclienttweaks.migration.diff.same", 52))))
             throw new AssertionError("A category overview shows file counts and never setting controls");
         List<ItemList.Row> files = new java.util.ArrayList<>();
         root.children.accept(files);
@@ -3097,7 +3098,7 @@ public final class VerifyMigrationScreen {
         ItemList.TreeState state = new ItemList.TreeState();
         ReviewRows review = new ReviewRows(roots);
         MigrationPlan plan = new MigrationPlan(items, false);
-        review.render(items, plan.selection(), plan, false);
+        review.render(items, plan.selection(), plan, false, DetailContent.SelectionCounts.of(plan.selection()));
         reviewList.bindTree(roots, state, false, () -> {});
         if (rows.stream().anyMatch(r -> r.depth > 0))
             throw new AssertionError("Confirmation groups must begin collapsed");
@@ -3114,7 +3115,7 @@ public final class VerifyMigrationScreen {
         second.choose(true);
         roots.clear();
         plan = new MigrationPlan(items, false);
-        review.render(items, plan.selection(), plan, false);
+        review.render(items, plan.selection(), plan, false, DetailContent.SelectionCounts.of(plan.selection()));
         reviewList.bindTree(roots, state, false, () -> {});
         if (reviewContains(rows, first.sourceKey) || !reviewContains(rows, second.sourceKey))
             throw new AssertionError("Equal selection counts must not hide a changed choice");
@@ -3196,6 +3197,8 @@ public final class VerifyMigrationScreen {
         VerifyDualDefaultUi.run();
         VerifyObservationHelp.run();
         VerifyMigrationExplanations.run();
+        VerifyMigrationPresentationDetails.run();
+        gtnhclienttweaks.ui.VerifyUpdateSettingsLanguage.run();
         VerifyExportFallback.run();
         VerifySettingPresentation.run();
         VerifyFileSettingView.run();

@@ -72,13 +72,9 @@ final class DetailRenderer {
         SettingChange change;
         int trailingColor;
         String rawKey, keep, use, fileCounts, note;
-        String fileObservations = "", skippedStat = "", defaultsStat = "";
+        String skippedStat = "", defaultsStat = "";
         Runnable toggle, open;
         boolean checked, bothOfficialDefaults;
-
-        String attentionText() {
-            return skippedStat.isEmpty() ? defaultsStat : defaultsStat.isEmpty() ? skippedStat : skippedStat + " | " + defaultsStat;
-        }
 
         void selectable(boolean checked, Runnable toggle) {
             this.checked = checked;
@@ -230,19 +226,17 @@ final class DetailRenderer {
                     counts.trailingColor = entry.trailingColor;
                 }
             }
-            if (!entry.skippedStat.isEmpty() || !entry.defaultsStat.isEmpty()) helpLines(fr, entry, entry.fileObservations, width);
-            else if (!entry.fileObservations.isEmpty())
-                for (String part : wrapText(fr, entry.fileObservations, width)) line(part, TEXT_SUB, PITCH);
         }
 
-        private void helpLines(FontRenderer fr, DetailEntry entry, String normal, int width) {
-            String[] values = {normal, entry.skippedStat, entry.defaultsStat};
-            HelpKind[] kinds = {null, HelpKind.SKIPPED, HelpKind.DEFAULT_CHANGE};
+        // Only the current card's own observation summary has help icons.
+        private void helpLines(FontRenderer fr, DetailEntry entry, int width) {
+            String[] values = {entry.skippedStat, entry.defaultsStat};
+            HelpKind[] kinds = {HelpKind.SKIPPED, HelpKind.DEFAULT_CHANGE};
             DetailLine current = null;
             int used = 0;
             for (int i = 0; i < values.length; i++) {
                 if (values[i].isEmpty()) continue;
-                int reserve = kinds[i] == null ? 0 : HELP_GAP + HELP_WIDTH;
+                int reserve = HELP_GAP + HELP_WIDTH;
                 List<String> parts = helpParts(fr, values[i], Math.max(1, width - reserve));
                 for (int j = 0; j < parts.size(); j++) {
                     String part = parts.get(j);
@@ -254,7 +248,7 @@ final class DetailRenderer {
                         current.help = new ArrayList<>();
                         used = 0;
                     }
-                    current.help.add(new HelpSpan(part, used, kinds[i] == null ? TEXT_SUB : ACCENT_GOLD,
+                    current.help.add(new HelpSpan(part, used, ACCENT_GOLD,
                         used + textWidth + HELP_GAP, kind));
                     used += size + 8;
                 }
@@ -385,7 +379,7 @@ final class DetailRenderer {
                     continue;
                 }
                 if (!e.skippedStat.isEmpty() || !e.defaultsStat.isEmpty()) {
-                    helpLines(fr, e, "", width);
+                    helpLines(fr, e, width);
                     continue;
                 }
                 if (e.change != null) {
@@ -648,8 +642,8 @@ final class DetailRenderer {
             if (span.kind == null || span.icon + HELP_WIDTH > width) continue;
             int icon = x + span.icon;
             boolean over = mx >= icon && mx < icon + HELP_WIDTH && my >= y && my < y + HELP_HEIGHT;
-            drawFrame(icon, y, icon + HELP_WIDTH, y + HELP_HEIGHT, over ? 0xffb8b8b8 : 0xff686868, 0xff303030);
-            centered(fr, "?", icon + HELP_WIDTH / 2, y, HELP_WIDTH - 2, over ? TEXT_PRIMARY : TEXT_SUB);
+            // No border or button surface: this is a quiet explanation glyph, not a control.
+            centered(fr, "?", icon + HELP_WIDTH / 2, y, HELP_WIDTH - 2, over ? TEXT_PRIMARY : TEXT_MUTED);
             if (over) hovered = new HelpHover(span.kind, icon, y);
         }
         return hovered;

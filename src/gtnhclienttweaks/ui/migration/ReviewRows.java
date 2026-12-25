@@ -24,19 +24,16 @@ final class ReviewRows {
     }
 
     void render(List<MigrationItem> items, List<MigrationItem> selection, MigrationPlan plan,
-                boolean exporting) {
+                boolean exporting, SelectionCounts counts) {
         if (!exporting) {
             String title = tr("plan.title");
-            String summary = tr("plan.summary", plan.changes, plan.skipped, plan.worlds);
-            String selected = tr("status.selected", count(selection), size(selectedBytes(selection, true)));
+            String summary = counts.label(true);
             DetailRenderer.DetailCard summaryCard = new DetailRenderer.DetailCard(title, UiChrome.TEXT_PRIMARY)
-                .addText(selected, UiChrome.TEXT_SUB)
-                .addText(tr("plan.summaryNoSkipped", plan.changes, plan.worlds), UiChrome.TEXT_SUB);
+                .addText(summary, UiChrome.TEXT_SUB);
             PreferenceRows.Observations stats = new PreferenceRows.Observations();
             stats.skipped = plan.skipped;
             stats.addTo(summaryCard);
-            rows.add(row("review:summary", title,
-                plan.changes == 0 && plan.skipped == 0 && plan.worlds == 0 ? selected : summary, summaryCard));
+            rows.add(row("review:summary", title, summary, summaryCard));
             if (plan.worlds > 0) {
                 String worldTitle = tr("world.copyTitle");
                 rows.add(row("review:worldPolicy", worldTitle, tr("world.copyCompact"),
@@ -78,12 +75,8 @@ final class ReviewRows {
             GroupSummary category = MigrationSelection.summarizeGroup(records(candidates, cat));
             int catSelected = frozenCount(records, category.countUnit);
             int catTotal = frozenTotal(category, records);
-            if (categories.size() > 1) {
-                PreferenceRows.Observations stats = new PreferenceRows.Observations();
-                stats.defaults = category.bothDefaultTotal;
-                stats.annotate(card.addFile(cat.tag(), catSelected + "/" + catTotal,
-                    UiChrome.TEXT_PRIMARY, selectionColor(true, catSelected < catTotal)));
-            }
+            if (categories.size() > 1) card.addFile(cat.tag(), catSelected + "/" + catTotal,
+                UiChrome.TEXT_PRIMARY, selectionColor(true, catSelected < catTotal));
         }
         if (!exporting && id.equals("rules")) card.addText(tr("customCfg.spNotice"), UiChrome.ACCENT_GOLD);
         group.children = entries -> {

@@ -61,8 +61,8 @@ final class SelectionTree {
 
     private void skippedSummaries(DetailRenderer.DetailCard card, Category... categories) {
         for (Category cat : categories) coverage.readOnlySettings(cat).forEach((path, preview) -> {
-            if (preview.skipped() > 0) new Observations(preview).annotate(
-                card.addFile(path, "", UiChrome.TEXT_MUTED, UiChrome.TEXT_MUTED));
+            if (preview.skipped() > 0) card.addFile(path, new Observations(preview).shortAttention(),
+                UiChrome.TEXT_MUTED, UiChrome.ACCENT_GOLD);
         });
     }
 
@@ -213,9 +213,8 @@ final class SelectionTree {
             Map<String, ScanCoverage.Status> errors = new LinkedHashMap<>();
             for (Category cat : categories) {
                 errors.putAll(coverage.fileErrors(cat));
-                Observations stats = retainedObservations(cat).get(cat);
-                stats.annotate(parent.detailCard.addSelection(cat.tag(), reason(coverage.status(cat)),
-                    UiChrome.TEXT_MUTED, UiChrome.TEXT_MUTED, false));
+                parent.detailCard.addSelection(cat.tag(), reason(coverage.status(cat)), UiChrome.TEXT_MUTED,
+                    UiChrome.TEXT_MUTED, false);
             }
             errors.forEach((path, status) -> parent.detailCard.addPath(reason(status), path, UiChrome.ACCENT_GOLD));
         }

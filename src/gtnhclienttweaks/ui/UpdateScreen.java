@@ -46,6 +46,7 @@ public final class UpdateScreen extends SingleClickScreen {
     private final BitSet itemStarts = new BitSet();
     private final BitSet versionRows = new BitSet();
     private List<String> notes = Collections.emptyList();
+    private String notesVersion = "";
     private int lastWidth, lastHeight;
     private int top, center, capacity, offset, notesTop, notesWidth;
     private int statusY, progressY, detailY, feedbackY;
@@ -151,6 +152,7 @@ public final class UpdateScreen extends SingleClickScreen {
         resolveStatusAndDetail(stable, preview, trackedOk, trackedBad, upToDateMain);
 
         UpdateManifest notesSource = resolveNotesSource(stable, preview, active, trackedOk, trackedBad);
+        notesVersion = notesSource == null ? "" : ModVersion.displayVersion(notesSource.version);
         notes = notesSource != null && !notesSource.summary.isEmpty()
             ? wrapNotes(notesSource, notesWidth - NOTE_INSET - 12)
             : Collections.emptyList();
@@ -381,8 +383,7 @@ public final class UpdateScreen extends SingleClickScreen {
             boolean enabled;
             switch (primary) {
                 case CONFIRM_PREVIEW:
-                    label = L10n.tr("gtnhclienttweaks.update.btn.confirmPreview",
-                        ModVersion.stageName(confirmation.version));
+                    label = L10n.tr("gtnhclienttweaks.update.btn.confirmPreview");
                     enabled = confirmDelay == 0 && UpdateManager.getPreviewConflict() == null
                         && UpdateManager.getActiveRunningJar() != null;
                     break;
@@ -393,16 +394,16 @@ public final class UpdateScreen extends SingleClickScreen {
                     break;
                 default:
                     UpdateManifest target = primary == Action.REVIEW_PREVIEW ? shownPreview : shownStable;
-                    label = L10n.tr("gtnhclienttweaks.update.btn.downloadVersion",
+                    label = L10n.tr(primary == Action.REVIEW_PREVIEW
+                        ? "gtnhclienttweaks.update.btn.viewVersion" : "gtnhclienttweaks.update.btn.downloadVersion",
                         ModVersion.displayVersion(target.version));
                     enabled = UpdateManager.getActiveRunningJar() != null;
             }
             addBtn(BTN_DOWNLOAD, center - (pair ? 155 : 100), y, width, label).field_146124_l = enabled;
         }
         if (offerPreview) {
-            String key = pair ? "gtnhclienttweaks.update.btn.previewPair" : "gtnhclienttweaks.update.btn.preview";
             addBtn(BTN_PREVIEW, center + (pair ? 5 : -100), y, width,
-                L10n.tr(key, ModVersion.stageName(shownPreview.version), ModVersion.displayVersion(shownPreview.version)));
+                L10n.tr("gtnhclienttweaks.update.btn.viewVersion", ModVersion.displayVersion(shownPreview.version)));
         }
     }
 
@@ -538,10 +539,14 @@ public final class UpdateScreen extends SingleClickScreen {
     private void drawNotes() {
         if (capacity > 0) {
             int left = center - notesWidth / 2;
-            String notesTitle = notes.size() > capacity
-                ? L10n.tr(readingFailure ? "gtnhclienttweaks.update.failure.range" : "gtnhclienttweaks.update.notesRange",
-                    offset + 1, offset + capacity, notes.size())
-                : L10n.tr(readingFailure ? "gtnhclienttweaks.update.failure.reason" : "gtnhclienttweaks.update.notes");
+            boolean range = notes.size() > capacity;
+            String notesTitle;
+            if (readingFailure) notesTitle = range
+                ? L10n.tr("gtnhclienttweaks.update.failure.range", offset + 1, offset + capacity, notes.size())
+                : L10n.tr("gtnhclienttweaks.update.failure.reason");
+            else notesTitle = range
+                ? L10n.tr("gtnhclienttweaks.update.notesVersionRange", notesVersion, offset + 1, offset + capacity, notes.size())
+                : L10n.tr("gtnhclienttweaks.update.notesVersion", notesVersion);
             UiChrome.centered(field_146289_q, notesTitle, center, notesTop - 12, field_146294_l - 12, UiChrome.TEXT_PRIMARY);
             func_73734_a(left, notesTop, left + notesWidth, notesTop + capacity * NOTE_STEP + 7, UiChrome.CARD_BG);
             for (int i = 0; i < capacity; i++) {

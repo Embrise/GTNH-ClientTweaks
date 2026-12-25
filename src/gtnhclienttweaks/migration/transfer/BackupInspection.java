@@ -164,6 +164,8 @@ final class BackupInspection {
                 }
             }
         } catch (IOException | UncheckedIOException ignored) {
+            // Partial directory totals must never be advertised as the complete backup size.
+            return 0L;
         }
         return total;
     }

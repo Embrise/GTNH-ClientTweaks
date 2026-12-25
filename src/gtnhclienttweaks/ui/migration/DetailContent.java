@@ -259,6 +259,47 @@ final class DetailContent {
         return it.detailSummary.equals(it.sourceKey) ? it.sourceKey : it.detailSummary + " (" + it.sourceKey + ")";
     }
 
+    /** Actual logical selections, not a count of raw files or a byte-copy estimate. */
+    static final class SelectionCounts {
+        final int selectedItems, settings, rules, worlds, dataItems;
+
+        private SelectionCounts(int selectedItems, int settings, int rules, int worlds, int dataItems) {
+            this.selectedItems = selectedItems;
+            this.settings = settings;
+            this.rules = rules;
+            this.worlds = worlds;
+            this.dataItems = dataItems;
+        }
+
+        static SelectionCounts of(List<MigrationItem> items) {
+            int selected = 0, settings = 0, rules = 0, worlds = 0, data = 0;
+            for (MigrationItem item : items) {
+                if (!item.selected()) continue;
+                selected++;
+                if (item.category == Category.WORLD) worlds++;
+                else if (item.category.personal()) settings += item.selectedSettingCount();
+                else if (item.category == Category.CUSTOM_CFG) rules += item.selectedSettingCount();
+                else data++;
+            }
+            return new SelectionCounts(selected, settings, rules, worlds, data);
+        }
+
+        String text() {
+            List<String> parts = new ArrayList<>(4);
+            if (settings > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.plan.countSettings", settings));
+            if (rules > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.plan.countRules", rules));
+            if (worlds > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.plan.countWorlds", worlds));
+            if (dataItems > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.plan.countData", dataItems));
+            return String.join(L10n.tr("gtnhclienttweaks.migration.listSep"), parts);
+        }
+
+        String label(boolean importingPlan) {
+            String counts = text();
+            if (counts.isEmpty()) return L10n.tr("gtnhclienttweaks.migration.plan.countNothing");
+            return L10n.tr(importingPlan ? "gtnhclienttweaks.migration.plan.willImport" : "gtnhclienttweaks.migration.plan.selected", counts);
+        }
+    }
+
     static int count(List<MigrationItem> list) {
         int n = 0;
         for (MigrationItem it : list) if (it.selected()) n++;

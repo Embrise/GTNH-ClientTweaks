@@ -33,6 +33,21 @@ final class PreferenceNames {
         return label;
     }
 
+    /** A category's purpose stays stable as its individual settings are selected or cleared. */
+    static String categoryPurpose(Category category) {
+        String key;
+        switch (category) {
+            case GAME: key = "game"; break;
+            case KEYS: key = "keys"; break;
+            case MAP_PREFS: key = "map"; break;
+            case TWEAKS: return L10n.tr("gtnhclienttweaks.migration.filePurpose.clientTweaks");
+            case NEI_PREFS: return L10n.tr("gtnhclienttweaks.migration.filePurpose.nei");
+            case CUSTOM_CFG: return L10n.tr("gtnhclienttweaks.migration.filePurpose.rules");
+            default: return L10n.tr("gtnhclienttweaks.migration.filePurpose.settings");
+        }
+        return L10n.tr("gtnhclienttweaks.migration.categoryPurpose." + key);
+    }
+
     /** Short descriptions of the actual supported settings, not guessed translations of filenames. */
     static String filePurpose(String path, Category category) {
         String purpose;

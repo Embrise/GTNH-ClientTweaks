@@ -100,10 +100,9 @@ public final class VerifyFileSettingView {
         List<DetailEntry> files = fileEntries(overview);
         check(files.size() == 3 && OPTIONS.equals(files.get(0).value) && OTHER.equals(files.get(1).value)
             && OPTIONS.equals(files.get(2).value), "File summaries preserve separate owners even at the same path");
-        check(files.get(0).fileCounts.startsWith("1/2") && files.get(0).fileObservations.equals(L10n.tr("gtnhclienttweaks.migration.diff.same", 3))
-            && files.get(0).attentionText().equals(L10n.tr("gtnhclienttweaks.migration.diff.skipped", 1))
-            && files.get(1).fileCounts.equals("3/3") && files.get(2).fileCounts.equals("0/1"),
-            "Available fields, selected fields and non-migrated statuses have distinct counts");
+        check(files.get(0).fileCounts.equals("1/2") && files.get(1).fileCounts.equals("3/3")
+            && files.get(2).fileCounts.equals("0/1") && files.stream().allMatch(e -> e.skippedStat.isEmpty() && e.defaultsStat.isEmpty()),
+            "Direct file summaries show selected/available counts only, without repeating observation statistics");
         check(files.stream().allMatch(entry -> entry.color == UiChrome.TEXT_PRIMARY)
             && files.get(0).trailingColor == UiChrome.ACCENT_GOLD && files.get(1).trailingColor == UiChrome.ACCENT_GREEN
             && files.get(2).trailingColor == UiChrome.TEXT_MUTED, "Path labels are text; selection color belongs to counts");
@@ -111,8 +110,10 @@ public final class VerifyFileSettingView {
         Row gameRoot = rows.root(game, game.category.tag(), () -> choices.toggle(game));
         readOnlyOverview(gameRoot.detailCard);
         check(gameRoot.rightMeta.equals("4/5") && gameRoot.inspectKey.equals("files:GAME"), "Category overview shows all available fields");
-        check(shows(gameRoot.detailCard, L10n.tr("gtnhclienttweaks.migration.detail.sourceFilesSize", DetailContent.size(game.bytes))),
-            "Category size is explicitly a source-file total");
+        check(shows(gameRoot.detailCard, L10n.tr("gtnhclienttweaks.migration.diff.same", 3))
+            && shows(gameRoot.detailCard, L10n.tr("gtnhclienttweaks.migration.diff.skipped", 1))
+            && !shows(gameRoot.detailCard, L10n.tr("gtnhclienttweaks.migration.detail.sourceFilesSize", DetailContent.size(game.bytes))),
+            "Current category shows its actual observations without a misleading source-size total");
         List<Row> gameFiles = children(gameRoot);
         Row small = gameFiles.get(0), large = gameFiles.get(1);
         check(small.inspectKey.equals("file:GAME:" + OPTIONS) && small.rightMeta.equals("1/2")

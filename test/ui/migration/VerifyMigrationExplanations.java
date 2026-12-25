@@ -129,7 +129,7 @@ public final class VerifyMigrationExplanations {
         ItemList.Row summary = row(screen, "review:summary");
         PreferenceRows.Observations skipped = new PreferenceRows.Observations();
         skipped.skipped = settingsOnly.skipped;
-        check(summary.detailCard.entries.stream().anyMatch(e -> L10n.tr(PREFIX + "plan.summaryNoSkipped", settingsOnly.changes, settingsOnly.worlds).equals(e.value))
+        check(summary.detailCard.entries.stream().anyMatch(e -> DetailContent.SelectionCounts.of(settingsOnly.selection()).label(true).equals(e.value))
             && summary.detailCard.entries.stream().filter(e -> skipped.attentionText().equals(e.value)).count() == 1
             && summary.detailCard.entries.stream().noneMatch(e -> L10n.tr(PREFIX + "plan.summary", settingsOnly.changes, settingsOnly.skipped, settingsOnly.worlds).equals(e.value)),
             "Summary detail presents actual changes and exactly one observed skip note");

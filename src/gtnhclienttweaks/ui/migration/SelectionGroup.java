@@ -23,12 +23,10 @@ final class SelectionGroup {
     private final List<MigrationItem> items;
     private final GroupSummary summary;
     private final Mark mark;
-    private final Map<Category, Observations> retained;
     private final Observations observations = new Observations();
 
     SelectionGroup(List<MigrationItem> items, Map<Category, Observations> retained) {
         this.items = items;
-        this.retained = retained;
         items.forEach(item -> observations.add(Observations.of(item)));
         retained.values().forEach(observations::add);
         summary = MigrationSelection.summarizeGroup(items);
@@ -64,12 +62,7 @@ final class SelectionGroup {
         if (!status.isEmpty()) card.addText(status, row.descColor);
         if (!items.isEmpty() && items.stream().allMatch(item -> item.category == Category.CUSTOM_CFG))
             card.addText(L10n.tr("gtnhclienttweaks.migration.customCfg.spNotice"), ACCENT_GOLD);
-        long totalBytes = selectedBytes(items, false);
         String totals = countText(summary);
-        if (totalBytes > 0) {
-            String sizeLabel = summary.countUnit == CountUnit.ITEMS ? "groupTotalSize" : "sourceFilesSize";
-            totals += (totals.isEmpty() ? "" : " | ") + L10n.tr("gtnhclienttweaks.migration.detail." + sizeLabel, size(totalBytes));
-        }
         if (!totals.isEmpty()) card.addText(totals, TEXT_SUB);
         observations.addTo(card);
         addContents(card, desc, categorySummary, unavailable, fileContents);
@@ -98,10 +91,7 @@ final class SelectionGroup {
         card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.summary"), desc, TEXT_SUB);
         if (fileContents != null && summary.countUnit == CountUnit.RULES) fileContents.accept(card);
         else addDefaultContents(card, categorySummary);
-        unavailable.forEach((category, reason) -> {
-            Observations stats = retained.getOrDefault(category, new Observations());
-            stats.annotate(card.addSelection(category.tag(), reason, TEXT_MUTED, TEXT_MUTED, false));
-        });
+        unavailable.forEach((category, reason) -> card.addSelection(category.tag(), reason, TEXT_MUTED, TEXT_MUTED, false));
     }
 
     private void addDefaultContents(DetailCard card, boolean categorySummary) {
@@ -120,10 +110,9 @@ final class SelectionGroup {
                     : categoryCounts.displaySelected > 0 && categoryCounts.displaySelected < categoryCounts.displayTotal;
                 String status = countText(categoryCounts);
                 if (partial) status += " | " + selectionLabel(true, true);
-                Observations stats = new Observations();
-                group.forEach(item -> stats.add(Observations.of(item)));
-                stats.add(retained.getOrDefault(category, new Observations()));
-                stats.annotate(card.addSelection(category.tag(), status, TEXT_PRIMARY, selectionColor(chosen > 0, partial), false));
+                if (status.isEmpty() && categoryCounts.bothDefaultTotal > 0)
+                    status = L10n.tr("gtnhclienttweaks.migration.diff.attention", categoryCounts.bothDefaultTotal);
+                card.addSelection(category.tag(), status, TEXT_PRIMARY, selectionColor(chosen > 0, partial), false);
             });
         } else {
             for (int i = 0; i < Math.min(8, items.size()); i++) {
@@ -138,8 +127,12 @@ final class SelectionGroup {
                 String status = itemSelection(item);
                 if (summary.countUnit == CountUnit.ITEMS && settings && partial)
                     status += " | " + selectionLabel(true, true);
-                Observations.of(item).annotate(card.addSelection(label, status, TEXT_PRIMARY,
-                    selectionColor(item.selected(), partial), isPath));
+                int statusColor = selectionColor(item.selected(), partial);
+                if (status.isEmpty()) {
+                    status = Observations.of(item).shortAttention();
+                    if (!status.isEmpty()) statusColor = ACCENT_GOLD;
+                }
+                card.addSelection(label, status, TEXT_PRIMARY, statusColor, isPath);
             }
             if (items.size() > 8)
                 card.addText(L10n.tr("gtnhclienttweaks.migration.group.moreItems", items.size() - 8), TEXT_MUTED);

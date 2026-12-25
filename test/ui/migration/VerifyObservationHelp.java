@@ -32,9 +32,9 @@ public final class VerifyObservationHelp {
 
     private static final class GlyphRun {
         final String text;
-        final int x, y;
-        GlyphRun(String text, int x, int y) {
-            this.text = text; this.x = x; this.y = y;
+        final int x, y, color;
+        GlyphRun(String text, int x, int y, int color) {
+            this.text = text; this.x = x; this.y = y; this.color = color;
         }
     }
 
@@ -46,7 +46,7 @@ public final class VerifyObservationHelp {
         @Override public String func_78269_a(String text, int width) { return proportional.func_78269_a(text, width); }
         @Override public List<String> func_78271_c(String text, int width) { return proportional.func_78271_c(text, width); }
         @Override public int func_78261_a(String text, int x, int y, int color) {
-            runs.add(new GlyphRun(text, x, y));
+            runs.add(new GlyphRun(text, x, y, color));
             return super.func_78261_a(text, x, y, color);
         }
         void reset() { lines.clear(); runs.clear(); GuiScreen.rectangles.clear(); }
@@ -67,18 +67,26 @@ public final class VerifyObservationHelp {
         DetailRenderer.drawDetailPanel(font, card, 0, 0, width, height, "Details", "", x, y);
     }
 
-    private static void actualIcon(GlyphRun question) {
-        int[] top = GuiScreen.rectangles.stream().filter(r -> r[2] - r[0] == 11 && r[3] - r[1] == 1
-            && r[1] == question.y && question.x >= r[0] && question.x < r[2]).findFirst()
-            .orElseThrow(() -> new AssertionError("Question glyph must be inside an actually painted 11px control"));
-        check(GuiScreen.rectangles.stream().anyMatch(r -> r[0] == top[0] && r[2] == top[2]
-            && r[1] == top[1] + 8 && r[3] == top[1] + 9), "Question control must have the painted 9px height");
+    private static void actualIcon(RecordingFont font, GlyphRun question) {
+        int left = question.x - (11 / 2 - font.func_78256_a("?") / 2);
+        check(question.color == UiChrome.TEXT_MUTED && font.func_78256_a("?") <= 11,
+            "Idle explanation is a quiet grey glyph");
+        check(GuiScreen.rectangles.stream().noneMatch(r -> r[0] >= left && r[2] <= left + 11
+            && r[1] >= question.y && r[3] <= question.y + 9), "No button box or fill surrounds the question glyph");
     }
 
     private static void tip(RecordingFont font, DetailCard card, int width, int height, GlyphRun question, String expected) {
         paint(font, card, width, height, question.x + 1, question.y + 1);
         check(expected.equals(card.hoveredHelp), "Only the matching observation help should open: " + card.hoveredHelp);
         check(card.hoveredKey.isEmpty(), "Help is not an original-setting-key tooltip");
+        int left = question.x - (11 / 2 - font.func_78256_a("?") / 2);
+        check(font.questions().stream().anyMatch(q -> q.x == question.x && q.y == question.y
+            && q.color == UiChrome.TEXT_PRIMARY), "Only the hovered question becomes bright");
+        paint(font, card, width, height, left, question.y);
+        check(expected.equals(card.hoveredHelp), "The full 11x9 hit target remains even without a drawn border");
+        paint(font, card, width, height, left + 11, question.y);
+        check(card.hoveredHelp.isEmpty(), "Immediately outside the question's actual hit target stays inactive");
+        paint(font, card, width, height, question.x + 1, question.y + 1);
         int[] box = GuiScreen.rectangles.stream().filter(r -> r[4] == 0xff202020 && r[2] - r[0] > 11
                 && r[3] - r[1] > 9).reduce((a, b) -> b)
             .orElseThrow(() -> new AssertionError("Help must paint a real small tooltip frame"));
@@ -108,8 +116,8 @@ public final class VerifyObservationHelp {
         List<GlyphRun> questions = font.questions();
         check(questions.size() == 2 && card.hoveredHelp.isEmpty(), "Each independent observation paints just its own question");
         GlyphRun skipped = questions.get(0), defaults = questions.get(1);
-        actualIcon(skipped);
-        actualIcon(defaults);
+        actualIcon(font, skipped);
+        actualIcon(font, defaults);
         check(skipped.x != defaults.x || skipped.y != defaults.y, "Question controls do not share a hit target");
         check(font.runs.stream().anyMatch(r -> r.text.contains(L10n.tr(PREFIX + "skipped", 2)))
             && font.runs.stream().anyMatch(r -> r.text.contains(L10n.tr(PREFIX + "defaultChanges", 3))),
@@ -177,10 +185,13 @@ public final class VerifyObservationHelp {
         for (int attempt = 0; attempt < 100; attempt++) {
             paint(font, card, width, 200, -1, -1);
             List<GlyphRun> questions = font.questions();
+            check(questions.size() <= 2, "Current card can show only one help icon for each kind, never another set for its children");
+            Set<String> visibleKinds = new HashSet<>();
             for (GlyphRun question : questions) {
                 paint(font, card, width, 200, question.x + 1, question.y + 1);
                 check(skipHelp().equals(card.hoveredHelp) || defaultsHelp().equals(card.hoveredHelp),
                     "Every visible question is a real independent skip/default help target");
+                check(visibleKinds.add(card.hoveredHelp), "No repeated help of the same kind in one view");
                 kinds.add(card.hoveredHelp);
             }
             if (!card.scroll(-1)) break;
@@ -200,7 +211,7 @@ public final class VerifyObservationHelp {
         item.filePreviews.put("options.txt", preview);
         List<MigrationItem> items = Collections.singletonList(item);
         MigrationSelection session = new MigrationSelection(items);
-        // The parent/category summary uses the same observation helper; its details may contain multiple pairs.
+        // The parent contains both its own aggregate and the direct category counts, but only one pair of help icons.
         List<Row> roots = new ArrayList<>();
         SelectionTree.render(session, roots, false, new ScanCoverage(), () -> {}, ignored -> {});
         Row parent = roots.stream().filter(r -> r.inspectKey.equals("branch:personal")).findFirst().get();
@@ -209,10 +220,18 @@ public final class VerifyObservationHelp {
         checkAllQuestions(file.detailCard, width);
         check(!item.selected(), "Visiting group and file observation help never changes actual choice");
 
-        PreferenceRows.Observations observations = new PreferenceRows.Observations(preview);
         DetailCard annotated = new DetailCard("File summary", UiChrome.TEXT_PRIMARY);
-        observations.annotate(annotated.addFile("options.txt", "0/1", UiChrome.TEXT_PRIMARY, UiChrome.TEXT_SUB));
-        checkAllQuestions(annotated, width);
+        new PreferenceRows(session, false, () -> {}).appendFiles(annotated, items);
+        RecordingFont font = new RecordingFont();
+        paint(font, annotated, width, 200, -1, -1);
+        check(font.questions().isEmpty() && annotated.hoveredHelp.isEmpty(), "Direct file listings have no duplicate help icons");
+        check(font.runs.stream().anyMatch(r -> r.text.equals("0/1"))
+                && font.runs.stream().noneMatch(r -> r.text.equals(L10n.tr(PREFIX + "skipped", 1)) || r.text.equals(L10n.tr(PREFIX + "defaultChanges", 1))),
+            "Child listings keep the necessary selection count; observation detail belongs to the current file");
+        // Inspect the real file itself and recover both explanations, not just its parent.
+        file.detailCard.scrollY = 0;
+        paint(font, file.detailCard, width, 260, -1, -1);
+        check(font.questions().size() == 2, "The file's own card has its own pair of help icons");
     }
 
     public static void run() {
