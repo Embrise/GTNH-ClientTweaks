@@ -310,7 +310,7 @@ public final class MigrationScreen extends SingleClickScreen {
     @SuppressWarnings("unchecked")
     private void homePage() {
         home = new HomePage(field_146294_l, field_146295_m);
-        home.addActions(field_146292_n, activity.busy());
+        home.addActions(field_146292_n, field_146289_q, activity.busy(), task);
         button(0, home.left, home.footerY, UiChrome.ENTRY_WIDTH,
             L10n.tr("gtnhclienttweaks.migration.home.done"), !activity.busy());
         list.capacity = 1;
@@ -742,7 +742,8 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private void drawBusyStatus(int x, int y, int width) {
-        activity.draw(field_146289_q, x, y, width, browser.scanning());
+        activity.draw(field_146289_q, x, y, width, browser.scanning(),
+            page == Page.HOME && task == Task.INSTANCE);
     }
 
     @Override

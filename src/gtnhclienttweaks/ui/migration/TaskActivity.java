@@ -46,7 +46,7 @@ final class TaskActivity {
         done.run();
     }
 
-    void draw(FontRenderer font, int x, int y, int width, boolean scanning) {
+    void draw(FontRenderer font, int x, int y, int width, boolean scanning, boolean quickClientSearch) {
         long now = System.currentTimeMillis();
         if (!busy() || (!busyImmediate && now - busySinceMs < BUSY_STATUS_DELAY_MS)) return;
         // Reuse Back (Done on the home page) so the footer never shifts during a scan.
@@ -55,6 +55,8 @@ final class TaskActivity {
                 ? "gtnhclienttweaks.migration.btn.stopDiskScan" : "gtnhclienttweaks.migration.btn.cancel");
             cancelBusyBtn.field_146124_l = true;
         }
+        // Quick client search already gives feedback on the home action button.
+        if (quickClientSearch && !scanning) return;
         BackgroundJob.Progress status = activeJob.progress();
         long elapsedMs = Math.max(0L, now - busySinceMs);
         if (scanning) {
