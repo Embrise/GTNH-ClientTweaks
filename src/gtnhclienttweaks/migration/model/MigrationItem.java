@@ -114,9 +114,14 @@ public final class MigrationItem {
 
     public static final class DefaultChange {
         public final String sourceDefault, targetDefault;
+        public final boolean bothOfficialDefaults;
         public DefaultChange(String sourceDefault, String targetDefault) {
+            this(sourceDefault, targetDefault, false);
+        }
+        public DefaultChange(String sourceDefault, String targetDefault, boolean bothOfficialDefaults) {
             this.sourceDefault = sourceDefault;
             this.targetDefault = targetDefault;
+            this.bothOfficialDefaults = bothOfficialDefaults;
         }
     }
 
@@ -127,6 +132,9 @@ public final class MigrationItem {
         public final Map<String,SettingChange> changes = new LinkedHashMap<>();
         public final Map<String,String> notes = new LinkedHashMap<>();
         public final Map<String,DefaultChange> legacyDefaults = new LinkedHashMap<>();
+        public int bothDefaultCount() {
+            return (int) legacyDefaults.values().stream().filter(defaults -> defaults.bothOfficialDefaults).count();
+        }
 
         FilePreview snapshot() {
             FilePreview copy = new FilePreview();
@@ -217,6 +225,30 @@ public final class MigrationItem {
     public int selectedLegacyDefaultCount() { return filePreviews.keySet().stream().mapToInt(this::selectedLegacyCount).sum(); }
     public int ordinarySettingCount() { return settingCount() - legacyDefaultCount(); }
     public int selectedOrdinarySettingCount() { return selectedSettingCount() - selectedLegacyDefaultCount(); }
+
+    public int bothDefaultCount(String path) {
+        FilePreview p = filePreviews.get(path);
+        return p == null ? 0 : p.bothDefaultCount();
+    }
+
+    public int selectedBothDefaultCount(String path) {
+        FilePreview p = filePreviews.get(path);
+        return p == null ? 0 : (int) p.legacyDefaults.entrySet().stream()
+            .filter(e -> e.getValue().bothOfficialDefaults && includesSetting(path, e.getKey())).count();
+    }
+
+    public int bothDefaultSettingCount() { return filePreviews.keySet().stream().mapToInt(this::bothDefaultCount).sum(); }
+    public int selectedBothDefaultSettingCount() { return filePreviews.keySet().stream().mapToInt(this::selectedBothDefaultCount).sum(); }
+
+    /** Both untouched baselines enter displayed migration totals only when explicitly selected. */
+    public int offeredCount(String path) {
+        FilePreview p = filePreviews.get(path);
+        return p == null ? 0 : p.changes.size() - bothDefaultCount(path) + selectedBothDefaultCount(path);
+    }
+
+    public int offeredSettingCount() { return settingCount() - bothDefaultSettingCount() + selectedBothDefaultSettingCount(); }
+    public int summaryLegacyCount() { return legacyDefaultCount() - bothDefaultSettingCount(); }
+    public int selectedSummaryLegacyCount() { return selectedLegacyDefaultCount() - selectedBothDefaultSettingCount(); }
 
     public boolean ordinaryAvailable() { return !empty && !hasRisk() && (legacyDefaultCount() == 0 || ordinarySettingCount() > 0); }
     public boolean ordinarySelected() { return ordinaryAvailable() && (legacyDefaultCount() == 0 ? selected() : selectedOrdinarySettingCount() > 0); }

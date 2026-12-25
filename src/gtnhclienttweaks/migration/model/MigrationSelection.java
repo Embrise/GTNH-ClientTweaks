@@ -65,12 +65,14 @@ public final class MigrationSelection {
         public final int total, ordinary, ordinarySelected, confirmedRisk, pendingRisk;
         public final GroupChoice choice;
         public final CountUnit countUnit;
-        public final int displaySelected, displayTotal, legacyTotal, legacySelected;
+        public final int displaySelected, displayTotal, legacyTotal, legacySelected, bothDefaultTotal, bothDefaultSelected;
+        public final int bothDefaultOnlyTotal, bothDefaultOnlySelected;
         private final int selectedItems, legacyOnly;
 
         private GroupSummary(int total, int ordinary, int ordinarySelected, int confirmedRisk,
                 int pendingRisk, boolean ordinaryPartial, CountUnit countUnit, int fieldsSelected, int fieldsTotal,
-                int legacyTotal, int legacySelected, int selectedItems, int legacyOnly) {
+                int legacyTotal, int legacySelected, int selectedItems, int legacyOnly, int bothDefaultTotal, int bothDefaultSelected,
+                int bothDefaultOnlyTotal, int bothDefaultOnlySelected) {
             this.total = total;
             this.ordinary = ordinary;
             this.ordinarySelected = ordinarySelected;
@@ -81,26 +83,38 @@ public final class MigrationSelection {
             this.countUnit = countUnit;
             this.legacyTotal = legacyTotal;
             this.legacySelected = legacySelected;
+            this.bothDefaultTotal = bothDefaultTotal;
+            this.bothDefaultSelected = bothDefaultSelected;
+            this.bothDefaultOnlyTotal = bothDefaultOnlyTotal;
+            this.bothDefaultOnlySelected = bothDefaultOnlySelected;
             this.selectedItems = selectedItems;
             this.legacyOnly = legacyOnly;
             displaySelected = countUnit == CountUnit.ITEMS ? selected() : fieldsSelected;
-            displayTotal = countUnit == CountUnit.ITEMS ? total : fieldsTotal;
+            displayTotal = countUnit == CountUnit.ITEMS ? offeredItemTotal() : fieldsTotal;
         }
 
         public int selected() { return selectedItems; }
         public int riskCount() { return confirmedRisk + pendingRisk; }
         public int unavailable() { return total - ordinary - riskCount() - legacyOnly; }
-        public boolean partial() { return selected() > 0 && (selected() < total || choice == GroupChoice.SOME); }
+        private int offeredItemTotal() { return total - bothDefaultOnlyTotal + bothDefaultOnlySelected; }
+        public boolean partial() { return selected() > 0 && (selected() < offeredItemTotal() || choice == GroupChoice.SOME); }
     }
 
     public static GroupSummary summarizeGroup(List<MigrationItem> group) {
         int ordinary = 0, selected = 0, confirmedRisk = 0, pendingRisk = 0;
         int fieldsSelected = 0, fieldsTotal = 0, legacyTotal = 0, legacySelected = 0, selectedItems = 0, legacyOnly = 0;
+        int bothDefaultTotal = 0, bothDefaultSelected = 0, bothDefaultOnlyTotal = 0, bothDefaultOnlySelected = 0;
         CountUnit unit = null;
         boolean partial = false;
         for (MigrationItem item : group) {
-            legacyTotal += item.legacyDefaultCount();
-            legacySelected += item.selectedLegacyDefaultCount();
+            legacyTotal += item.summaryLegacyCount();
+            legacySelected += item.selectedSummaryLegacyCount();
+            bothDefaultTotal += item.bothDefaultSettingCount();
+            bothDefaultSelected += item.selectedBothDefaultSettingCount();
+            if (item.settingCount() > 0 && item.settingCount() == item.bothDefaultSettingCount()) {
+                bothDefaultOnlyTotal++;
+                if (item.selectedBothDefaultSettingCount() > 0) bothDefaultOnlySelected++;
+            }
             if (item.selected()) selectedItems++;
             // Only a homogeneous group of available, genuinely previewed changes has a field denominator.
             if (unit != CountUnit.ITEMS) {
@@ -111,7 +125,7 @@ public final class MigrationSelection {
                 if (available == 0 || unit != null && itemUnit != unit) unit = CountUnit.ITEMS;
                 else {
                     unit = itemUnit;
-                    fieldsTotal += item.settingCount();
+                    fieldsTotal += item.offeredSettingCount();
                     fieldsSelected += item.selectedSettingCount();
                 }
             }
@@ -128,7 +142,8 @@ public final class MigrationSelection {
 
         }
         return new GroupSummary(group.size(), ordinary, selected, confirmedRisk, pendingRisk, partial,
-            unit == null ? CountUnit.ITEMS : unit, fieldsSelected, fieldsTotal, legacyTotal, legacySelected, selectedItems, legacyOnly);
+            unit == null ? CountUnit.ITEMS : unit, fieldsSelected, fieldsTotal, legacyTotal, legacySelected, selectedItems, legacyOnly,
+            bothDefaultTotal, bothDefaultSelected, bothDefaultOnlyTotal, bothDefaultOnlySelected);
     }
 
     public static GroupChoice groupChoice(List<MigrationItem> group) {

@@ -24,7 +24,7 @@ final class SettingRows {
         DetailRenderer.Comparison mode = comparison(item, exporting);
         DetailRenderer.DetailCard overview = new DetailRenderer.DetailCard(title, UiChrome.TEXT_PRIMARY);
         for (String path : item.filePreviews.keySet()) {
-            int selected = item.selectedCount(path), total = item.filePreviews.get(path).changes.size();
+            int selected = item.selectedCount(path), total = item.offeredCount(path);
             if (selected == 0) continue;
             String filename = path.substring(path.lastIndexOf('/') + 1);
             String counts = selected + "/" + total;
@@ -36,10 +36,14 @@ final class SettingRows {
             file.detailCard.comparison = mode;
             file.detailCard.addPath("", path, UiChrome.TEXT_SUB);
             MigrationItem.FilePreview preview = item.filePreviews.get(path);
-            if (preview.same > 0) file.detailCard.addText(gtnhclienttweaks.L10n.tr("gtnhclienttweaks.migration.diff.same", preview.same), UiChrome.TEXT_SUB);
+            String observations = preview.same > 0
+                ? gtnhclienttweaks.L10n.tr("gtnhclienttweaks.migration.diff.same", preview.same) : "";
+            observations = PreferenceRows.withDefaultChanges(observations, preview.bothDefaultCount());
+            if (!observations.isEmpty()) file.detailCard.addText(observations, UiChrome.TEXT_SUB);
             for (SettingPresentation setting : settingPresentations(item, path, true)) setting.addTo(file.detailCard);
             if (!exporting) PreferenceRows.appendSkipped(file.detailCard, preview);
-            overview.addFile(path, counts, UiChrome.TEXT_PRIMARY, selectionColor(true, selected < total));
+            overview.addFile(path, PreferenceRows.withDefaultChanges(counts, preview.bothDefaultCount()),
+                UiChrome.TEXT_PRIMARY, selectionColor(true, selected < total));
             files.add(file);
         }
         // Preserve the category identity for options.txt shared by game and key settings.
@@ -49,7 +53,7 @@ final class SettingRows {
             Row parent = new Row(title, settingSummary(item), UiChrome.TEXT_PRIMARY, null);
             parent.inspectKey = id;
             parent.detailCard = overview;
-            overview.selection = item.selectedSettingCount() + "/" + item.settingCount();
+            overview.selection = item.selectedSettingCount() + "/" + item.offeredSettingCount();
             parent.children = entries -> entries.addAll(files);
             roots.add(parent);
         }

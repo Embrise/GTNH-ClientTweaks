@@ -50,7 +50,7 @@ final class PreferenceRows {
             same += file.preview.same;
             skipped += file.preview.skipped();
         }
-        int selected = item.selectedSettingCount(), total = item.settingCount();
+        int selected = item.selectedSettingCount(), total = item.offeredSettingCount();
         String summary = summary(item, selected, total, same, skipped);
         boolean partial = selected > 0 && selected < total;
         Row parent = new Row(title, summary, TEXT_PRIMARY, item.ordinaryAvailable() ? choose : null);
@@ -65,7 +65,7 @@ final class PreferenceRows {
         DetailCard card = new DetailCard(title, parent.rightMetaColor);
         card.selection = total == 0 ? null : selectionLabel(selected > 0, partial);
         card.comparison = comparison(item, exporting);
-        card.addText(settingSummary(item), parent.rightMetaColor);
+        if (total > 0) card.addText(settingSummary(item), parent.rightMetaColor);
         if (item.category == Category.CUSTOM_CFG) ruleNotice(card);
         appendFiles(card, Collections.singletonList(item));
         sourceSize(card, item);
@@ -100,6 +100,16 @@ final class PreferenceRows {
     private static void sourceSize(DetailCard card, MigrationItem item) {
         long bytes = selectedBytes(Collections.singletonList(item), false);
         if (bytes > 0) card.divide().addText(L10n.tr("gtnhclienttweaks.migration.detail.sourceFilesSize", size(bytes)), TEXT_MUTED);
+    }
+
+    /** Objective observed default differences, independent of the selected result. */
+    static String defaultChanges(int count) {
+        return count > 0 ? L10n.tr("gtnhclienttweaks.migration.diff.defaultChanges", count) : "";
+    }
+
+    static String withDefaultChanges(String text, int count) {
+        String defaults = defaultChanges(count);
+        return defaults.isEmpty() ? text : text.isEmpty() ? defaults : text + " | " + defaults;
     }
 
     /** Skip details remain observations; never create a setting choice or a second migration item. */
@@ -141,10 +151,11 @@ final class PreferenceRows {
         }
 
         int total() { return preview.changes.size(); }
+        int offered() { return item.offeredCount(path); }
         int selected() { return item.selectedCount(path); }
         int ordinary() { return item.ordinaryCount(path); }
         int selectedOrdinary() { return item.selectedOrdinaryCount(path); }
-        boolean partial() { return selected() > 0 && selected() < total(); }
+        boolean partial() { return selected() > 0 && selected() < offered(); }
         int statusColor() { return selectionColor(selected() > 0, partial()); }
 
         private List<SettingPresentation> settings() {
@@ -156,12 +167,13 @@ final class PreferenceRows {
             List<String> counts = new ArrayList<>();
             if (preview.same > 0) counts.add(L10n.tr("gtnhclienttweaks.migration.diff.same", preview.same));
             if (preview.skipped() > 0) counts.add(L10n.tr("gtnhclienttweaks.migration.diff.skipped", preview.skipped()));
+            if (preview.bothDefaultCount() > 0) counts.add(defaultChanges(preview.bothDefaultCount()));
             return counts;
         }
 
         void append(DetailCard card) {
             List<String> counts = new ArrayList<>();
-            if (total() > 0) counts.add(selected() + "/" + total());
+            if (offered() > 0) counts.add(selected() + "/" + offered());
             counts.addAll(observations());
             int nameColor = total() > 0 ? TEXT_PRIMARY : TEXT_MUTED;
             int countColor = total() > 0 ? statusColor() : preview.skipped() > 0 ? ACCENT_GOLD : TEXT_MUTED;
@@ -188,7 +200,7 @@ final class PreferenceRows {
                 preview.skipped() > 0 ? ACCENT_GOLD : TEXT_SUB);
             if (total > 0) {
                 if (ordinary() > 0) row.mark(selectedOrdinary() > 0, selectedOrdinary() > 0 && selectedOrdinary() < ordinary());
-                row.rightMeta = selected + "/" + total;
+                if (offered() > 0) row.rightMeta = selected + "/" + offered();
                 addSettings(row.detailCard, choices, item, path, exporting, refresh, settings());
             }
             appendSkipped(row.detailCard, preview);

@@ -61,9 +61,11 @@ public final class MigrationPlan {
     public static List<DefaultChoice> defaultChoices(List<MigrationItem> items) {
         List<DefaultChoice> defaults = new ArrayList<>();
         for (MigrationItem item : items)
-            item.filePreviews.forEach((path, preview) -> preview.legacyDefaults.forEach((key, d) ->
-                defaults.add(new DefaultChoice(item.category, path, key, preview.changes.get(key), d,
-                    item.includesSetting(path, key)))));
+            item.filePreviews.forEach((path, preview) -> preview.legacyDefaults.forEach((key, d) -> {
+                if (!d.bothOfficialDefaults)
+                    defaults.add(new DefaultChoice(item.category, path, key, preview.changes.get(key), d,
+                        item.includesSetting(path, key)));
+            }));
         return Collections.unmodifiableList(defaults);
     }
 

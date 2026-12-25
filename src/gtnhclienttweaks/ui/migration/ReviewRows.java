@@ -51,7 +51,7 @@ final class ReviewRows {
         if (chosen.isEmpty()) return;
         String title = id.equals("rules") ? tr("group.customCfg") : tr("group." + id);
         GroupSummary available = MigrationSelection.summarizeGroup(candidates);
-        int total = available.displayTotal;
+        int total = frozenTotal(available, chosen);
         int selected = frozenCount(chosen, available.countUnit);
         String counts = tr(available.countUnit == CountUnit.SETTINGS ? "diff.chosen"
             : available.countUnit == CountUnit.RULES ? "rules.chosen" : "detail.itemsSelected", selected, total);
@@ -66,9 +66,9 @@ final class ReviewRows {
             if (records.isEmpty()) continue;
             GroupSummary category = MigrationSelection.summarizeGroup(records(candidates, cat));
             int catSelected = frozenCount(records, category.countUnit);
-            int catTotal = category.displayTotal;
+            int catTotal = frozenTotal(category, records);
             if (categories.size() > 1)
-                card.addFile(cat.tag(), catSelected + "/" + catTotal,
+                card.addFile(cat.tag(), PreferenceRows.withDefaultChanges(catSelected + "/" + catTotal, category.bothDefaultTotal),
                     UiChrome.TEXT_PRIMARY, selectionColor(true, catSelected < catTotal));
         }
         if (!exporting && id.equals("rules")) card.addText(tr("customCfg.spNotice"), UiChrome.ACCENT_GOLD);
@@ -83,7 +83,17 @@ final class ReviewRows {
         rows.add(group);
     }
 
-    /** Unit and denominator are shared with SELECT. Only the numerator comes from the frozen plan. */
+    /** The base denominator is independent of live choices; optional dual defaults enter it only from
+     * the frozen choices, including whole settings-only items in a mixed data group. */
+    private static int frozenTotal(GroupSummary available, List<MigrationItem> chosen) {
+        if (available.bothDefaultTotal == 0) return available.displayTotal;
+        GroupSummary frozen = MigrationSelection.summarizeGroup(chosen);
+        return available.countUnit == CountUnit.ITEMS
+            ? available.displayTotal - available.bothDefaultOnlySelected + frozen.bothDefaultOnlySelected
+            : available.displayTotal - available.bothDefaultSelected + frozen.bothDefaultSelected;
+    }
+
+    /** The numerator always comes from the frozen plan. */
     private static int frozenCount(List<MigrationItem> chosen, CountUnit unit) {
         return unit == CountUnit.ITEMS ? chosen.size()
             : chosen.stream().mapToInt(MigrationItem::selectedSettingCount).sum();

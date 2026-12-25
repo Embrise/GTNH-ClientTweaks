@@ -937,3 +937,5 @@ gtnhclienttweaks.migration.compare.cancelMissing=Cancel, leave absent
 gtnhclienttweaks.mods.confirmRisk=I understand mod risks
 gtnhclienttweaks.mods.riskReview=Mod risks
 gtnhclienttweaks.mods.riskCounts=%d missing/disabled, %d unconfirmed
+gtnhclienttweaks.migration.diff.defaultChanges=%d pack defaults changed
+gtnhclienttweaks.migration.compare.useOldDefault=Use old default: %s

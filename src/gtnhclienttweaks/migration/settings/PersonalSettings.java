@@ -168,11 +168,13 @@ public final class PersonalSettings {
                 }
                 Set<String> observed = new HashSet<>();
                 Map<String,String> current = absent ? Collections.emptyMap() : read(path, target, chosen, observed);
-                // An untouched instance baseline is not a preference, including when the pack
-                // intentionally changed a default. ZIP contents are an explicit export payload.
+                // Matching unchanged official baselines remain uninteresting. When the pack
+                // deliberately changed a default, offer it only as a manual choice; ZIP payloads
+                // retain the original explicit-export comparison policy.
                 if (!(src instanceof DataSource.ZipDataSource)) {
                     boolean suppressed = from.entrySet().removeIf(entry -> defaultPair(path, entry.getKey(),
-                        entry.getValue(), current.get(entry.getKey()), src.modpackVersion(), targetVersion));
+                        entry.getValue(), current.get(entry.getKey()), src.modpackVersion(), targetVersion)
+                        && legacyDefault(path, entry.getKey(), entry.getValue(), src.modpackVersion(), targetVersion) == null);
                     if (suppressed && from.isEmpty()) {
                         files.remove();
                         continue;
@@ -184,7 +186,12 @@ public final class PersonalSettings {
                 Map<String,DefaultChange> oldDefaults = new LinkedHashMap<>();
                 from.forEach((key, value) -> {
                     DefaultChange defaults = legacyDefault(path, key, value, src.modpackVersion(), targetVersion);
-                    if (defaults != null) oldDefaults.put(key, defaults);
+                    if (defaults != null) {
+                        boolean both = !(src instanceof DataSource.ZipDataSource)
+                            && defaultValueEquals(path, key, defaults.targetDefault, current.get(key));
+                        oldDefaults.put(key, both
+                            ? new DefaultChange(defaults.sourceDefault, defaults.targetDefault, true) : defaults);
+                    }
                 });
                 MigrationItem.FilePreview preview = classifyChanges(from, current, planned,
                     (key, actual, requested) -> requested.equals(actual)
@@ -195,7 +202,7 @@ public final class PersonalSettings {
                     if (defaults != null) preview.legacyDefaults.put(key, defaults);
                 }
                 item.filePreviews.put(path, preview);
-                changed += preview.changes.size();
+                changed += preview.changes.size() - preview.bothDefaultCount();
                 same += preview.same;
                 skipped += preview.skipped();
             } catch (IOException failure) {

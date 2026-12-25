@@ -292,7 +292,9 @@ final class DetailContent {
     }
 
     static String settingSummary(MigrationItem item) {
-        return settingSummary(item, item.selectedSettingCount(), item.settingCount());
+        int total = item.offeredSettingCount();
+        if (total == 0 && item.bothDefaultSettingCount() > 0) return "";
+        return settingSummary(item, item.selectedSettingCount(), total);
     }
 
     static String settingSummary(MigrationItem item, int selected, int total) {
@@ -355,19 +357,23 @@ final class DetailContent {
     static final class SettingPresentation {
         final String key, label, rawKey, note;
         final MigrationItem.SettingChange displayed;
+        final boolean bothOfficialDefaults;
 
-        private SettingPresentation(String path, String key, MigrationItem.SettingChange change, String note) {
+        private SettingPresentation(String path, String key, MigrationItem.SettingChange change, String note,
+                                    boolean bothOfficialDefaults) {
             this.key = key;
             String name = PreferenceNames.resolve(key);
             label = name.isEmpty() ? key : name;
             rawKey = label.equals(key) ? "" : key;
             displayed = PreferenceNames.displayChange(path, key, change);
             this.note = note;
+            this.bothOfficialDefaults = bothOfficialDefaults;
         }
 
         DetailRenderer.DetailEntry addTo(DetailRenderer.DetailCard card) {
             DetailRenderer.DetailEntry entry = card.addChange(label, rawKey, displayed);
             entry.note = note;
+            entry.bothOfficialDefaults = bothOfficialDefaults;
             return entry;
         }
     }
@@ -379,11 +385,12 @@ final class DetailContent {
             if (!selectedOnly || item.includesSetting(path, key)) {
                 String note = preview.notes.get(key);
                 MigrationItem.DefaultChange legacy = preview.legacyDefaults.get(key);
-                if (legacy != null) {
+                boolean bothDefaults = legacy != null && legacy.bothOfficialDefaults;
+                if (legacy != null && !bothDefaults) {
                     String defaults = L10n.tr("gtnhclienttweaks.migration.legacy.notice");
                     note = note == null || note.isEmpty() ? defaults : note + "\n" + defaults;
                 }
-                settings.add(new SettingPresentation(path, key, values, note));
+                settings.add(new SettingPresentation(path, key, values, note, bothDefaults));
             }
         });
         return Collections.unmodifiableList(settings);
@@ -397,10 +404,11 @@ final class DetailContent {
     static void addSettings(DetailRenderer.DetailCard card, MigrationSelection choices,
                             MigrationItem item, String path, boolean exporting, Runnable refresh,
                             List<SettingPresentation> settings) {
-        int selected = item.selectedCount(path), total = item.filePreviews.get(path).changes.size();
+        int selected = item.selectedCount(path), total = item.offeredCount(path);
         boolean partial = selected > 0 && selected < total;
         card.selection = total == 0 ? null : selectionLabel(selected > 0, partial);
         if (total > 0) card.addText(settingSummary(item, selected, total), selectionColor(selected > 0, partial));
+
         card.comparison = comparison(item, exporting);
         addSettingChoices(card, choices, item, path, refresh, settings);
     }

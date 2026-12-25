@@ -103,8 +103,8 @@ public final class MigrationScreen extends SingleClickScreen {
         FooterStats(List<MigrationItem> items) {
             count = DetailContent.count(items);
             bytes = selectedBytes(items, true);
-            legacySelected = items.stream().mapToInt(MigrationItem::selectedLegacyDefaultCount).sum();
-            legacyTotal = items.stream().mapToInt(MigrationItem::legacyDefaultCount).sum();
+            legacySelected = items.stream().mapToInt(MigrationItem::selectedSummaryLegacyCount).sum();
+            legacyTotal = items.stream().mapToInt(MigrationItem::summaryLegacyCount).sum();
         }
     }
 

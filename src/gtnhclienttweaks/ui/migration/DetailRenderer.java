@@ -48,7 +48,7 @@ final class DetailRenderer {
         int trailingColor;
         String rawKey, keep, use, fileCounts, note;
         Runnable toggle, open;
-        boolean checked;
+        boolean checked, bothOfficialDefaults;
 
         void selectable(boolean checked, Runnable toggle) {
             this.checked = checked;
@@ -671,7 +671,9 @@ final class DetailRenderer {
                 String current = entry.change.before == null
                     ? L10n.tr("gtnhclienttweaks.migration.diff.noCurrentValue") : entry.change.before;
                 String old = entry.change.value;
-                String bringLabel = L10n.tr("gtnhclienttweaks.migration.compare.bring", old);
+                String bringLabel = L10n.tr(entry.bothOfficialDefaults
+                    ? "gtnhclienttweaks.migration.compare.useOldDefault"
+                    : "gtnhclienttweaks.migration.compare.bring", old);
                 String cancelLabel = entry.change.before == null
                     ? L10n.tr("gtnhclienttweaks.migration.compare.cancelMissing")
                     : L10n.tr("gtnhclienttweaks.migration.compare.cancel", current);

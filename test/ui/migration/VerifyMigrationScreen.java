@@ -3193,6 +3193,7 @@ public final class VerifyMigrationScreen {
         VerifyInstanceSourceList.run();
         VerifyImportReviewLayout.run();
         VerifyLegacyDefaultsUi.run();
+        VerifyDualDefaultUi.run();
         VerifyExportFallback.run();
         VerifySettingPresentation.run();
         VerifyFileSettingView.run();
