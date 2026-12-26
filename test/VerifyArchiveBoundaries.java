@@ -178,7 +178,9 @@ public final class VerifyArchiveBoundaries {
     public static void run() throws Exception {
         Path root = Files.createTempDirectory("ct-archive-boundaries");
         try { zipPaths(root);
-            openedEntryCrc(root); staleZip(root); directoriesAndExport(root); }
+            openedEntryCrc(root);
+            gtnhclienttweaks.migration.transfer.VerifyObservedAddition.checkStreamFailures(root);
+            staleZip(root); directoriesAndExport(root); }
         finally {
             try (java.util.stream.Stream<Path> files = Files.walk(root)) {
                 for (Path p : (Iterable<Path>) files.sorted(Comparator.reverseOrder())::iterator) Files.deleteIfExists(p);

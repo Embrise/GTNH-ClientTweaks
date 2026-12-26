@@ -637,10 +637,15 @@ public class VerifyUpdater {
             java.lang.reflect.Method sync = UpdateApplier.class.getDeclaredMethod("syncName", Path.class, Path.class, String.class);
             sync.setAccessible(true);
             sync.invoke(null, old, renamed, VerifyUpdateFileSafety.sha256(oldBytes));
-            check(!Files.exists(old) && java.util.Arrays.equals(oldBytes, Files.readAllBytes(renamed)), "Name sync changes only path");
+            VerifyUpdateFileSafety.assertInstalledName(old, renamed, oldBytes);
+            // This test concerns the failed attempt after a name change, including a player's
+            // deliberate manual rename on providers where automatic safe renaming is unavailable.
+            if (Files.exists(old)) Files.move(old, renamed);
             UpdateManager.initializeOnStartup(dir, renamed, current, compatible);
             check(UpdateManager.view().recoveryError && !UpdateManager.launchApplierOnce(), "Same bytes under another standard name retain failed attempt");
             sync.invoke(null, renamed, old, VerifyUpdateFileSafety.sha256(oldBytes));
+            VerifyUpdateFileSafety.assertInstalledName(renamed, old, oldBytes);
+            if (Files.exists(renamed)) Files.move(renamed, old);
 
             // Timeout before file replacement must leave a durable record even if only the helper started.
             Files.delete(attempt);
