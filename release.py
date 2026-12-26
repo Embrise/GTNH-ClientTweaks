@@ -17,6 +17,7 @@ import zipfile
 
 from tools.privacy_check import issues, resolve_commit
 from tools.release_notes import release_history, release_notes
+from tools.version import parse_version
 
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build"
@@ -311,11 +312,10 @@ def local_output(path, directory=False):
 
 
 def preparation_version(version):
-    require(isinstance(version, str), "Expected a non-dev stable/Beta/RC release version")
-    match = re.fullmatch(r"(\d+\.\d+(?:\.\d+)?)-(\d+\.\d+\.\d+)(?:-(beta|rc)([1-9]\d*))?", version)
-    require(match, "Expected a non-dev stable/Beta/RC release version")
-    track, base, stage, number = match.groups()
-    return track, stage, (*map(int, base.split(".")), {None: 3, "beta": 1, "rc": 2}[stage], int(number or 0))
+    parsed = parse_version(version, allow_dev=False)
+    require(parsed, "Expected a non-dev stable/Beta/RC release version")
+    track, _, channel, order = parsed
+    return track, None if channel == "stable" else channel, order
 
 
 def cached_preparation_baseline(version, before):
@@ -548,10 +548,10 @@ def check_history(raw_ref, curated_ref, base_ref):
 
 
 def publish(version, approved=None, approved_sha256=None):
-    match = re.fullmatch(r"(\d+\.\d+(?:\.\d+)?)-(\d+\.\d+\.\d+)(-(?:beta|rc)[1-9]\d*)?", version)
-    require(match and version == version_of_source(), "Expected exact non-dev mcmod.info version")
-    track, base, suffix = match.groups()
-    preview = bool(suffix)
+    parsed = parse_version(version, allow_dev=False)
+    require(parsed and version == version_of_source(), "Expected exact non-dev mcmod.info version")
+    track, base, channel, _ = parsed
+    preview = channel != "stable"
     tag = "v" + version
     require(git("branch", "--show-current").decode().strip() == track, "Wrong source branch")
     check_push_target()

@@ -2,21 +2,21 @@ from pathlib import Path
 from tools import checks, packs, preview
 import sys
 from tools.release_notes import release_history, release_notes
+from tools.version import parse_version
 import argparse
 import hashlib, json, os, re, subprocess, tempfile, zipfile, io
 
 root = Path(__file__).resolve().parent
 version = json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["version"]
 
-def parse_version(value):
-    match = re.fullmatch(r"(\d+\.\d+(?:\.\d+)?)-(\d+\.\d+\.\d+)(?:-(beta|rc)([1-9]\d*))?(-dev[1-9]\d*)?", value)
-    if not match:
+def require_version(value):
+    parsed = parse_version(value)
+    if parsed is None:
         raise SystemExit(f"Invalid version {value!r}, expected <track>-X.Y.Z[-betaN|-rcN][-devN]")
-    line, base, stage, number, dev = match.groups()
-    rank = {None: 3, "beta": 1, "rc": 2}[stage]
-    return line, base, "dev" if dev else stage or "stable", (*map(int, base.split(".")), rank, int(number or 0))
+    return parsed
 
-track, mod_version, channel, order = parse_version(version)
+
+track, mod_version, channel, order = require_version(version)
 parser = argparse.ArgumentParser()
 parser.add_argument("--check-sources", action="store_true", help="Validate version, sources and pack data without building")
 parser.add_argument("--stable-manifest", type=Path, help="Published v1.json to preserve when staging a Beta or RC")
@@ -31,14 +31,14 @@ baseline = None
 if channel in ("beta", "rc"):
     if args.stable_manifest:
         baseline = json.loads(args.stable_manifest.read_text(encoding="utf-8"))
-        line, _, kind, prior = parse_version(baseline["version"])
+        line, _, kind, prior = require_version(baseline["version"])
         if (kind != "stable" or line != track or baseline.get("track") != track
                 or baseline.get("schemaVersion") != 1 or prior >= order
                 or not re.fullmatch("[0-9a-fA-F]{64}", baseline.get("sha256", ""))
                 or not all(baseline.get(k) for k in ("fileName", "downloadUrl", "size"))):
             raise SystemExit("Expected the published stable v1 manifest for this track, older than the preview")
         if baseline.get("prerelease"):
-            previous = parse_version(baseline["prerelease"]["version"])
+            previous = require_version(baseline["prerelease"]["version"])
             if previous[0] != track or previous[2] not in ("beta", "rc") or previous[3] >= order:
                 raise SystemExit("Preview must advance beyond the published preview on this track")
         if not args.notes:

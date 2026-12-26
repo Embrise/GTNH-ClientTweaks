@@ -53,7 +53,7 @@ class PreparedFixture:
         (self.root / ".gitattributes").write_bytes(b"* text eol=lf\n")
         shutil.copyfile(REPOSITORY / "release.py", self.root / "release.py")
         (self.root / "tools").mkdir()
-        for f in ("release_notes.py", "privacy_check.py"):
+        for f in ("release_notes.py", "privacy_check.py", "version.py"):
             shutil.copyfile(REPOSITORY / "tools" / f, self.root / "tools" / f)
         (self.root / "test").mkdir()
         (self.root / "test/preview.js").write_bytes(b"console.log('fixture preview pass');\n")
@@ -131,7 +131,7 @@ class PrepareTest(unittest.TestCase):
         self.assertFalse((f.target / "metadata.json").exists())
 
     def test_actual_cli_stable_and_preview(self):
-        for version in ("2.9-0.4.1", "2.9-0.4.1-beta2"):
+        for version in ("2.9-0.4.1", "2.9-0.4.1-beta2", "2.9-0.4.1-rc1"):
             with self.subTest(version=version), self.fixture(version) as f:
                 refs = f.refs()
                 result = f.prepare()
@@ -268,6 +268,13 @@ class PrepareTest(unittest.TestCase):
             r.cached_preparation_baseline("2.9-0.4.1-beta1", before)
         with self.assertRaises(ValueError):
             r.cached_preparation_baseline("2.9-0.4.0", before)
+        with self.assertRaisesRegex(ValueError, "Wrong or non-advancing cached stable manifest"):
+            r.cached_preparation_baseline("2.10-0.4.1-beta2", before)
+        with self.assertRaisesRegex(ValueError, "Preview must advance beyond the cached preview"):
+            r.cached_preparation_baseline("2.9-0.4.1-beta10",
+                                          dict(before, prerelease=item("2.10-0.4.1-beta2")))
+        r.cached_preparation_baseline("2.9-0.4.1-beta10",
+                                      dict(before, prerelease=item("2.9-0.4.1-beta2")))
 
 
 if __name__ == "__main__":

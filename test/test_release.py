@@ -41,7 +41,7 @@ class ReleaseTest(unittest.TestCase):
     @contextmanager
     def publication(self, version="2.9-0.2.1-beta5"):
         # Full publish entry with only synthetic files and mocked network/Git writes.
-        preview = "-beta" in version
+        preview = "-beta" in version or "-rc" in version
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             build = root / "build"
@@ -191,7 +191,7 @@ class ReleaseTest(unittest.TestCase):
                 r.publish(f.version, f.approval, f.approval_sha)
 
     def test_reviewed_zip_metadata_only_change(self):
-        for version in ("2.9-0.2.1-beta5", "2.9-0.2.1"):
+        for version in ("2.9-0.2.1-beta5", "2.9-0.2.1-rc1", "2.9-0.2.1"):
             with self.subTest(version=version), self.publication(version) as f, patch.object(r, "publish_jar") as expose:
                 prior = r.digest(f.raw)
                 r.check_build.side_effect = lambda *_: f.rebuild(date=(2025, 1, 1, 0, 0, 0))
