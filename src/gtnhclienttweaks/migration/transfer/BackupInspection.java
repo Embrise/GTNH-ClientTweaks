@@ -9,9 +9,6 @@ import gtnhclienttweaks.migration.transfer.BackupTransaction.BackupInfo;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
-import java.nio.file.attribute.BasicFileAttributes;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.*;
 import static gtnhclienttweaks.migration.transfer.BackupTransaction.ABSENT;
 import static gtnhclienttweaks.migration.transfer.BackupTransaction.JOURNAL;
@@ -49,63 +46,48 @@ final class BackupInspection {
 
     BackupInfo inspect() {
         boolean legacy = BackupTransaction.isLegacy(backup);
+        boolean interrupted = false;
         try {
             DataSource.checkedPath(backup.getParent(), backup);
             if (legacy) {
                 if (Files.isDirectory(backup, LinkOption.NOFOLLOW_LINKS)) readLegacy();
             } else {
+                BackupTransaction.TerminalMarker complete = BackupTransaction.terminalMarker(backup, "complete");
+                BackupTransaction.TerminalMarker rolledBack = BackupTransaction.terminalMarker(backup, "rolled-back");
+                interrupted = complete != BackupTransaction.TerminalMarker.PRESENT;
+                invalid = complete.invalid() || rolledBack.invalid();
                 readManifest();
                 Path files = DataSource.checkedPath(backup.getParent(), backup.resolve("files"));
                 if (Files.isDirectory(files, LinkOption.NOFOLLOW_LINKS)) bytes = directoryBytes(files);
             }
-        } catch (IOException | SecurityException unavailable) { readable = false; }
+        } catch (IOException | SecurityException unavailable) {
+            readable = false;
+            if (!legacy) { invalid = true; interrupted = true; }
+        }
         List<String> tags = new ArrayList<>();
         for (ScopeBucket bucket : buckets) tags.add(L10n.tr(bucket.key));
-        return new BackupInfo(backup, legacy, BackupTransaction.interrupted(backup), readable, invalid, operation,
+        return new BackupInfo(backup, legacy, interrupted, readable, invalid, operation,
             modVersion, sourceLabel, overwritten, added, bytes, tags, treeNotes);
     }
 
     private void readManifest() {
-        Path manifest = backup.resolve(MANIFEST);
-        Path hash = backup.resolve("manifest.sha256");
-        Map<String, Object> meta;
+        BackupTransaction.ManifestMetadata manifest;
         try {
-            // Only classify facts the summary can prove; the original restore path still checks the payload.
-            DataSource.checkedPath(backup.getParent(), manifest);
-            DataSource.checkedPath(backup.getParent(), hash);
-            BasicFileAttributes manifestAttrs = Files.readAttributes(manifest, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            BasicFileAttributes hashAttrs = Files.readAttributes(hash, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            if (!manifestAttrs.isRegularFile() || !hashAttrs.isRegularFile() || hashAttrs.size() != 44) {
-                invalid = true;
-                return;
-            }
-            byte[] bytes = gtnhclienttweaks.codec.BoundedInput.read(manifest);
-            String actual = Base64.getEncoder().encodeToString(MessageDigest.getInstance("SHA-256").digest(bytes));
-            if (!actual.equals(new String(gtnhclienttweaks.codec.BoundedInput.read(hash), StandardCharsets.US_ASCII))) {
-                invalid = true;
-                return;
-            }
-            meta = MiniJson.asObject(MiniJson.parseMetadata(new String(bytes, StandardCharsets.UTF_8)));
-        } catch (NoSuchFileException | IllegalArgumentException malformed) {
-            invalid = true;
-            return;
+            // Metadata only; restore separately verifies every original payload.
+            manifest = BackupTransaction.readManifestMetadata(
+                DataSource.checkedPath(backup.getParent(), backup.resolve(MANIFEST)),
+                DataSource.checkedPath(backup.getParent(), backup.resolve("manifest.sha256")));
         } catch (IOException | SecurityException unreadable) {
-            return;
-        } catch (NoSuchAlgorithmException impossible) {
-            throw new AssertionError(impossible);
-        }
-        List<BackupTransaction.Change> changes;
-        try { changes = BackupTransaction.parseManifestChanges(meta); }
-        catch (IOException | IllegalArgumentException malformed) {
             invalid = true;
             return;
         }
+        Map<String,Object> meta = manifest.fields;
         operation = MiniJson.asString(meta.get("operation"), "");
         modVersion = MiniJson.asString(meta.get("modVersion"), "");
         sourceLabel = MiniJson.asString(meta.get("source"), "");
         readTrees(meta);
         readable = true;
-        for (BackupTransaction.Change change : changes) {
+        for (BackupTransaction.Change change : manifest.changes) {
             if (ABSENT.equals(change.before)) added++;
             else overwritten++;
             classifyScope(change.rel.toString().replace('\\', '/'), buckets);

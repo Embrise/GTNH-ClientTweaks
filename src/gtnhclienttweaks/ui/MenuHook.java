@@ -3,6 +3,7 @@ package gtnhclienttweaks.ui;
 import cpw.mods.fml.common.eventhandler.EventPriority;
 import cpw.mods.fml.common.eventhandler.SubscribeEvent;
 import cpw.mods.fml.common.gameevent.InputEvent;
+import cpw.mods.fml.common.gameevent.TickEvent;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.ui.migration.MigrationScreen;
 import gtnhclienttweaks.update.UpdateManager;
@@ -25,6 +26,12 @@ public final class MenuHook {
 
     private GuiScreen hookedOptions;
     private GuiButton optionsButton;
+    private final RecoveryStartupNotice recoveryNotice = new RecoveryStartupNotice();
+
+    @SubscribeEvent
+    public void onTick(TickEvent.ClientTickEvent event) {
+        recoveryNotice.tick(Minecraft.func_71410_x(), event.phase);
+    }
 
     @SubscribeEvent
     public void onKey(InputEvent.KeyInputEvent event) { onInput(); }

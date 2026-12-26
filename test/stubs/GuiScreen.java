@@ -39,6 +39,7 @@ public class GuiScreen extends Gui {
         if (org.lwjgl.input.Mouse.event != 0) func_146274_d();
     }
     public void func_146274_d() {}
+    protected void func_73869_a(char ch, int key) {}
     protected void func_146286_b(int x, int y, int button) {}
     protected void func_146273_a(int x, int y, int button, long held) {}
 }

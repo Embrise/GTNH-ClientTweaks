@@ -525,13 +525,81 @@ public final class BackupTransaction implements AutoCloseable {
         if (session != null) session.close();
     }
 
-    public static boolean interrupted(Path backup) {
-        if (isLegacy(backup)) return false;
+    enum TerminalMarker {
+        MISSING, PRESENT, DAMAGED, UNKNOWN;
+
+        boolean invalid() { return this == DAMAGED || this == UNKNOWN; }
+    }
+
+    /** No marker bytes are read. Missing is accepted only under a checked path. */
+    static TerminalMarker terminalMarker(Path backup, String name) {
+        Path marker = backup.resolve(name);
+        boolean observed = false;
         try {
-            Path absolute = backup.toAbsolutePath().normalize();
-            Path marker = DataSource.checkedPath(absolute.getParent(), absolute.resolve("complete"));
-            return !Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS);
-        } catch (IOException failure) { return true; }
+            java.nio.file.attribute.BasicFileAttributes attrs;
+            try {
+                attrs = Files.readAttributes(marker, java.nio.file.attribute.BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                observed = true;
+            } catch (NoSuchFileException absent) {
+                DataSource.checkedPath(backup.getParent(), marker);
+                return TerminalMarker.MISSING;
+            }
+            DataSource.checkedPath(backup.getParent(), marker);
+            return attrs.isRegularFile() ? TerminalMarker.PRESENT : TerminalMarker.DAMAGED;
+        } catch (IOException | SecurityException unsafe) {
+            return observed ? TerminalMarker.DAMAGED : TerminalMarker.UNKNOWN;
+        }
+    }
+
+    private static void verifyTerminalMarkers(Path backup) throws IOException {
+        if (!isLegacy(backup) && (terminalMarker(backup, "complete").invalid()
+                || terminalMarker(backup, "rolled-back") != TerminalMarker.MISSING)) throw invalid();
+    }
+
+    public static boolean interrupted(Path backup) {
+        return !isLegacy(backup) && terminalMarker(backup.toAbsolutePath().normalize(), "complete") != TerminalMarker.PRESENT;
+    }
+
+    /** Only classifies directly published modern candidates; never validates or opens payload. */
+    public enum InterruptedRecord { NONE, INCOMPLETE, DAMAGED }
+
+    public static InterruptedRecord interruptedRecord(Path backup) {
+        Path absolute = backup.toAbsolutePath().normalize();
+        if (absolute.getParent() == null || isLegacy(absolute)
+                || !absolute.getFileName().toString().matches("\\d{8}-\\d{6}(-\\d+-\\d+)?-v1")) return InterruptedRecord.NONE;
+        try {
+            DataSource.checkedPath(absolute.getParent(), absolute);
+            if (!Files.isDirectory(absolute, LinkOption.NOFOLLOW_LINKS)) return InterruptedRecord.NONE;
+        } catch (IOException | SecurityException unsafe) {
+            return InterruptedRecord.NONE;
+        }
+
+        TerminalMarker complete = terminalMarker(absolute, "complete");
+        TerminalMarker rolledBack = terminalMarker(absolute, "rolled-back");
+        if (rolledBack == TerminalMarker.PRESENT) return InterruptedRecord.NONE;
+        boolean badMarker = complete.invalid() || rolledBack.invalid();
+        if (complete == TerminalMarker.PRESENT && !badMarker) return InterruptedRecord.NONE;
+        boolean evidence = complete == TerminalMarker.PRESENT || complete == TerminalMarker.DAMAGED
+                || rolledBack == TerminalMarker.DAMAGED;
+        // No arbitrary walk: inspect only direct, transaction-owned names.
+        for (String name : Arrays.asList(MANIFEST, "manifest.sha256", "files", "added", "tree-0.starting", "tree-0.moved")) {
+            try {
+                Files.readAttributes(absolute.resolve(name), java.nio.file.attribute.BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                evidence = true;
+                break;
+            } catch (IOException | SecurityException unavailable) {
+                // A failed observation is not by itself proof of a published record.
+            }
+        }
+        if (!evidence) return InterruptedRecord.NONE;
+        if (badMarker) return InterruptedRecord.DAMAGED;
+        try {
+            readManifestMetadata(DataSource.checkedPath(absolute.getParent(), absolute.resolve(MANIFEST)),
+                DataSource.checkedPath(absolute.getParent(), absolute.resolve("manifest.sha256")));
+            return InterruptedRecord.INCOMPLETE;
+        } catch (IOException | SecurityException unreadable) {
+            return InterruptedRecord.DAMAGED;
+        }
     }
 
     public static List<Path> list(Path game) throws IOException {
@@ -545,8 +613,10 @@ public final class BackupTransaction implements AutoCloseable {
                     try {
                         DataSource.checkedPath(game, p);
                         if (Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)
-                            && !Files.exists(DataSource.checkedPath(game, p.resolve("rolled-back")), LinkOption.NOFOLLOW_LINKS)
-                            && p.getFileName().toString().matches("\\d{8}-\\d{6}(-\\d+-\\d+)?(-v1)?")) result.add(p);
+                            && p.getFileName().toString().matches("\\d{8}-\\d{6}(-\\d+-\\d+)?(-v1)?")
+                            && (isLegacy(p)
+                                ? !Files.exists(DataSource.checkedPath(game, p.resolve("rolled-back")), LinkOption.NOFOLLOW_LINKS)
+                                : terminalMarker(p, "rolled-back") != TerminalMarker.PRESENT)) result.add(p);
                     } catch (IOException unsafe) { /* Not a managed, directly owned backup directory. */ }
                 }
             }
@@ -598,19 +668,36 @@ public final class BackupTransaction implements AutoCloseable {
         return new BackupInspection(backup).inspect();
     }
 
-    private List<Change> readChanges(Path backup) throws IOException {
-        Path manifest = boundary.check(backup.resolve(MANIFEST));
-        Path hash = boundary.check(backup.resolve("manifest.sha256"));
-        if (!Files.isRegularFile(manifest, LinkOption.NOFOLLOW_LINKS)
-                || !Files.isRegularFile(hash, LinkOption.NOFOLLOW_LINKS) || Files.size(hash) != 44) throw invalid();
+    /** Common authenticated metadata; reads only the two paths already checked by the caller. */
+    static final class ManifestMetadata {
+        final Map<String, Object> fields;
+        final List<Change> changes;
+
+        ManifestMetadata(Map<String, Object> fields, List<Change> changes) {
+            this.fields = fields;
+            this.changes = changes;
+        }
+    }
+
+    static ManifestMetadata readManifestMetadata(Path manifest, Path hash) throws IOException {
+        java.nio.file.attribute.BasicFileAttributes manifestAttrs = Files.readAttributes(
+            manifest, java.nio.file.attribute.BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        java.nio.file.attribute.BasicFileAttributes hashAttrs = Files.readAttributes(
+            hash, java.nio.file.attribute.BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!manifestAttrs.isRegularFile() || !hashAttrs.isRegularFile() || hashAttrs.size() != 44) throw invalid();
         byte[] bytes = gtnhclienttweaks.codec.BoundedInput.read(manifest);
         String actual = Base64.getEncoder().encodeToString(gtnhclienttweaks.common.Sha256.sha256Digest().digest(bytes));
         if (!actual.equals(new String(gtnhclienttweaks.codec.BoundedInput.read(hash), StandardCharsets.US_ASCII))) throw invalid();
-        List<Change> changes;
         try {
             Map<String,Object> meta = MiniJson.asObject(MiniJson.parseMetadata(new String(bytes, StandardCharsets.UTF_8)));
-            changes = parseManifestChanges(meta);
+            return new ManifestMetadata(meta, parseManifestChanges(meta));
         } catch (IllegalArgumentException e) { throw invalid(); }
+    }
+
+    private List<Change> readChanges(Path backup) throws IOException {
+        Path manifest = boundary.check(backup.resolve(MANIFEST));
+        Path hash = boundary.check(backup.resolve("manifest.sha256"));
+        List<Change> changes = readManifestMetadata(manifest, hash).changes;
         for (Change c : changes) {
             // Validate all original payloads before staging any restore. Each target receives
             // its fresh path/content check in the actual restore loop after its callback.
@@ -682,9 +769,11 @@ public final class BackupTransaction implements AutoCloseable {
         game = game.toAbsolutePath().normalize();
         backup = backup.toAbsolutePath().normalize();
         if (!list(game).contains(backup)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.missing"));
+        verifyTerminalMarkers(backup);
         try (BackupTransaction undo = new BackupTransaction(game, "restore")) {
             undo.begin();
             if (!list(game).contains(backup)) throw invalid();
+            verifyTerminalMarkers(backup);
             if (isLegacy(backup)) {
                 String summary = restoreLegacy(game, backup, undo, progress);
                 return new RestoreResult(summary, undo.dir);
