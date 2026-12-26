@@ -75,7 +75,7 @@ public final class VerifyImportProgress {
         for (MigrationItem item : preview.items) item.choose(true);
         screen.bindPreview(preview);
         screen.clickCenter(button(screen,3));
-        check(field(MigrationScreen.class,"page").get(screen) == MigrationScreen.Page.REVIEW
+        check(field(MigrationScreen.class,"page").get(screen) == MigrationPage.REVIEW
             && button(screen,3).field_146124_l, "Actual Step 3 can review a selected ordinary screenshot");
         return screen;
     }

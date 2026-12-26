@@ -12,7 +12,6 @@ import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.ui.shared.UiChrome;
 import gtnhclienttweaks.ui.migration.DetailRenderer.DetailCard;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
-import gtnhclienttweaks.ui.migration.MigrationScreen.Page;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.Comparator;
@@ -241,7 +240,7 @@ public final class VerifyObservationHelp {
             for (String lang : new String[]{"en_US", "zh_CN"}) {
                 I18n.setLanguage(lang);
                 for (int screenWidth : new int[]{320, 732, 1280}) {
-                    PageLayout frame = new PageLayout(Page.SELECT, screenWidth, screenWidth == 320 ? 240 : 386, false, false);
+                    PageLayout frame = new PageLayout(MigrationPage.SELECT, screenWidth, screenWidth == 320 ? 240 : 386, false, false);
                     int width = frame.useSidePanel ? frame.detailRight - frame.detailLeft : frame.right - frame.left;
                     direct(width);
                     wheel(width);

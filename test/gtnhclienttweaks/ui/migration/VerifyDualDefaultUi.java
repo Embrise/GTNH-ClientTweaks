@@ -102,7 +102,7 @@ public final class VerifyDualDefaultUi {
         bind.setAccessible(true);
         bind.invoke(null, screen, HomePage.Task.INSTANCE, Collections.singletonList(item),
             new DiscoveredSource(Paths.get("dual-default-ui-fixture"), false, "fixture", ""), null);
-        PageLayout base = new PageLayout(MigrationScreen.Page.SELECT, width, screen.field_146295_m, false, false);
+        PageLayout base = new PageLayout(MigrationPage.SELECT, width, screen.field_146295_m, false, false);
         check(screen.frame.listEnd == base.listEnd, "A dual-default candidate does not reserve a legacy footer");
     }
 
@@ -262,7 +262,7 @@ public final class VerifyDualDefaultUi {
         MigrationSelection session = new MigrationSelection(Arrays.asList(game, keys));
         session.apply(MigrationPlan.Preset.ALL);
         FontRenderer font = new VerifyExplicitReading.ProportionalFont();
-        PageLayout frame = new PageLayout(MigrationScreen.Page.SELECT, width, width == 320 ? 240 : 386, false, false);
+        PageLayout frame = new PageLayout(MigrationPage.SELECT, width, width == 320 ? 240 : 386, false, false);
         ItemList list = new ItemList();
         Runnable[] refresh = new Runnable[1];
         SelectionView view = new SelectionView(() -> refresh[0].run());
@@ -385,7 +385,7 @@ public final class VerifyDualDefaultUi {
                 for (int screenWidth : new int[]{320, 732, 1280}) {
                     pureOptional(screenWidth);
                     hierarchy(screenWidth);
-                    PageLayout frame = new PageLayout(MigrationScreen.Page.SELECT, screenWidth,
+                    PageLayout frame = new PageLayout(MigrationPage.SELECT, screenWidth,
                         screenWidth == 320 ? 240 : 386, false, false);
                     int cardWidth = frame.useSidePanel ? frame.detailRight - frame.detailLeft : frame.right - frame.left;
                     mixed(cardWidth);

@@ -49,7 +49,7 @@ public final class VerifyExportReviewTree {
         screen.bindPreview(preview);
         GuiButton next = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 3).findFirst().get();
         screen.clickCenter(next);
-        check(field("page").get(screen) == MigrationScreen.Page.REVIEW, "Actual next opens export review");
+        check(field("page").get(screen) == MigrationPage.REVIEW, "Actual next opens export review");
         return screen;
     }
 

@@ -78,7 +78,7 @@ public final class VerifyImportReviewLayout {
         field("instance").set(screen, "Current Client");
         screen.bindPreview(preview);
         screen.clickCenter(confirm(screen));
-        check(field("page").get(screen) == MigrationScreen.Page.REVIEW, "Actual next button must enter review");
+        check(field("page").get(screen) == MigrationPage.REVIEW, "Actual next button must enter review");
         return screen;
     }
 
@@ -214,7 +214,7 @@ public final class VerifyImportReviewLayout {
     /** Proportional-font draw capture proves the one actual frame contains all four lines. */
     private static void framedPaths(int width) {
         int height = width <= 320 ? 240 : width <= 500 ? 320 : width == 732 ? 386 : 720;
-        PageLayout frame = new PageLayout(MigrationScreen.Page.REVIEW, width, height, false, false);
+        PageLayout frame = new PageLayout(MigrationPage.REVIEW, width, height, false, false);
         // Reserve a narrow-window footer comparable to two fixed permission marks.
         frame.listEnd -= 28;
         FontRenderer font = new VerifyExplicitReading.ProportionalFont();
@@ -280,7 +280,7 @@ public final class VerifyImportReviewLayout {
                 "No redundant source-path or target-path headings are drawn");
 
             // A short ordinary card fits without scrolling: check actual glyph margins, not just box geometry.
-            PageLayout simple = new PageLayout(MigrationScreen.Page.REVIEW, width, height, false, false);
+            PageLayout simple = new PageLayout(MigrationPage.REVIEW, width, height, false, false);
             Path shortFrom = Paths.get("/opt/old"), shortTo = Paths.get("/opt/new");
             DiscoveredSource ordinary = new DiscoveredSource(shortFrom, false, "Old", "", "Old",
                 "GTNH 2.9.1", "", "", "", 0L, 0L);
@@ -460,7 +460,7 @@ public final class VerifyImportReviewLayout {
         check(plan(screen) == frozen && !confirm(screen).field_146124_l,
             "Reading, returning or waiting cannot change the required frozen permissions");
         screen.clickCenter(confirm(screen));
-        check(plan(screen) == frozen && field("page").get(screen) == MigrationScreen.Page.REVIEW && !screen.activity.busy(),
+        check(plan(screen) == frozen && field("page").get(screen) == MigrationPage.REVIEW && !screen.activity.busy(),
             "Clicking the unpermitted import action cannot begin any write");
     }
 

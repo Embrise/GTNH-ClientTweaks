@@ -4,7 +4,6 @@ import gtnhclienttweaks.migration.model.MigrationItem.SettingChange;
 import gtnhclienttweaks.ui.shared.UiChrome;
 import gtnhclienttweaks.ui.migration.DetailRenderer.DetailCard;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
-import gtnhclienttweaks.ui.migration.MigrationScreen.Page;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -164,7 +163,7 @@ public final class VerifyExplicitReading {
         for (int width : new int[]{320, 732, 1280}) {
             int height = width == 320 ? 240 : width == 732 ? 386 : 720;
             for (boolean exporting : new boolean[]{false, true}) {
-                PageLayout frame = new PageLayout(Page.REVIEW, width, height, exporting, false);
+                PageLayout frame = new PageLayout(MigrationPage.REVIEW, width, height, exporting, false);
                 check(frame.useSidePanel == (width >= 640), "Review has side panel only at sufficient width");
                 check(!frame.useSidePanel || (frame.right < frame.detailLeft && frame.detailRight == frame.actionRight),
                     "Review panes do not overlap, header spans both");

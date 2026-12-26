@@ -709,7 +709,7 @@ public final class VerifyMigrationScreen {
             throw new AssertionError("Selection changes must not reorder sibling rows");
         ItemList.Row risk = list.rows.stream().filter(r -> r.inspectKey.startsWith("leaf:NEI_GLOBAL:")).findFirst().get();
         rowInput(screen, risk.inspectKey, 1, false);
-        if (field("page").get(screen) != MigrationScreen.Page.WARNING || bookmark.selected())
+        if (field("page").get(screen) != MigrationPage.WARNING || bookmark.selected())
             throw new AssertionError("Right-click on a risky row requires independent confirmation");
         press(screen, 0);
         if (bookmark.selected()) throw new AssertionError("Cancelling risk must leave the item unselected");
@@ -718,7 +718,7 @@ public final class VerifyMigrationScreen {
         rowInput(screen, mod, 0, false);
         bindFixture(screen, HomePage.Task.INSTANCE, java.util.Collections.singletonList(keys), fixtureSource(), null);
         finishSingleClick(screen);
-        if (list.fullDetail || field("page").get(screen) != MigrationScreen.Page.SELECT)
+        if (list.fullDetail || field("page").get(screen) != MigrationPage.SELECT)
             throw new AssertionError("A deferred click cannot survive rebinding to another preview");
     }
 
@@ -945,7 +945,7 @@ public final class VerifyMigrationScreen {
     }
 
     private static void checkLongCards(MigrationScreen screen) {
-        PageLayout frame = new PageLayout(MigrationScreen.Page.RESTORE,
+        PageLayout frame = new PageLayout(MigrationPage.RESTORE,
             screen.field_146294_l, screen.field_146295_m, false, false);
         DetailRenderer.DetailCard first = new DetailRenderer.DetailCard("Source", UiChrome.TEXT_PRIMARY);
         DetailRenderer.DetailCard last = new DetailRenderer.DetailCard("Review", UiChrome.ACCENT_GOLD);
@@ -1756,7 +1756,7 @@ public final class VerifyMigrationScreen {
         screen.func_73866_w_();
     }
 
-    private static void awaitWorker(MigrationScreen screen, MigrationScreen.Page expected) throws Exception {
+    private static void awaitWorker(MigrationScreen screen, MigrationPage expected) throws Exception {
         BackgroundJob job = screen.activity.current();
         if (job == null) throw new AssertionError("Actual action did not start worker");
         Field threadField = BackgroundJob.class.getDeclaredField("thread");
@@ -1783,16 +1783,16 @@ public final class VerifyMigrationScreen {
         screen.field_146295_m = 386;
         screen.func_73866_w_();
         press(screen, 53);
-        awaitWorker(screen, MigrationScreen.Page.BACKUPS);
+        awaitWorker(screen, MigrationPage.BACKUPS);
         int index = -1;
         for (int i = 0; i < screen.list.rows.size(); i++)
             if (backup.toString().equals(screen.list.rows.get(i).inspectKey)) index = i;
         if (index < 0) throw new AssertionError("Actual backup missing from restore list");
         screen.list.scroll(index);
         screen.func_73864_a(screen.list.left + 12, screen.list.rowY(index) + 5, 0);
-        if (field("page").get(screen) != MigrationScreen.Page.RESTORE) throw new AssertionError("Actual restore row did not open");
+        if (field("page").get(screen) != MigrationPage.RESTORE) throw new AssertionError("Actual restore row did not open");
         press(screen, 3);
-        awaitWorker(screen, MigrationScreen.Page.DONE);
+        awaitWorker(screen, MigrationPage.DONE);
         return screen;
     }
 
@@ -1816,7 +1816,7 @@ public final class VerifyMigrationScreen {
             screen.field_146294_l = 732;
             screen.field_146295_m = 386;
             field("task").set(screen, HomePage.Task.INSTANCE);
-            field("page").set(screen, MigrationScreen.Page.SOURCE);
+            field("page").set(screen, MigrationPage.SOURCE);
             // No disk scan worker is started: inject the exact live result through its real bounded publication API.
             BackgroundJob old = new BackgroundJob("disk", null, null);
             screen.activity.attach(old, "disk", true, true);
@@ -1832,13 +1832,13 @@ public final class VerifyMigrationScreen {
             Field completed = BackgroundJob.class.getDeclaredField("completed");
             completed.setAccessible(true);
             completed.set(old, (Runnable) () -> { throw new AssertionError("Late old discovery completed on new screen"); });
-            awaitWorker(screen, MigrationScreen.Page.SELECT);
+            awaitWorker(screen, MigrationPage.SELECT);
             MigrationPreview preview = (MigrationPreview) field("reviewed").get(screen);
             if (!preview.source.path.equals(source.toAbsolutePath().normalize())) throw new AssertionError("Actual selected preview is the found client");
             press(screen, 23);
             press(screen, 3);
             press(screen, 3);
-            awaitWorker(screen, MigrationScreen.Page.DONE);
+            awaitWorker(screen, MigrationPage.DONE);
             if (!java.util.Arrays.equals(java.nio.file.Files.readAllBytes(targetShot), new byte[]{7,8,9}))
                 throw new AssertionError("Actual import did not write chosen source data");
             java.nio.file.Path backup = (java.nio.file.Path) field("resultDir").get(screen);
@@ -1857,7 +1857,7 @@ public final class VerifyMigrationScreen {
                 throw new AssertionError("Repeating already restored backup must actually have no write/undo backup");
             doneActions(noWrite, false);
             press(noWrite, 33);
-            if (field("page").get(noWrite) != MigrationScreen.Page.HOME)
+            if (field("page").get(noWrite) != MigrationPage.HOME)
                 throw new AssertionError("No-write DONE Home returns to migration home without quitting");
         } finally {
             mc.field_71412_D = previousGame;
@@ -2796,7 +2796,7 @@ public final class VerifyMigrationScreen {
         pick(screen, risky.category.tag(), 1, true);
         ItemList.Row stale = screen.list.rows.stream().filter(r -> r.mark != null && r.depth == 2).findFirst().get();
         stale.click.run();
-        if (field("page").get(screen) != MigrationScreen.Page.WARNING || oldSession.pendingRisk() != risky)
+        if (field("page").get(screen) != MigrationPage.WARNING || oldSession.pendingRisk() != risky)
             throw new AssertionError("A risk row must be bound to its real pending selection");
         MigrationItem fresh = MigrationItem.simple(Category.TC_NODES, "new-nodes", "Fresh");
         fresh.assessRisk(MigrationItem.Risk.TC_NODES);
@@ -2806,7 +2806,7 @@ public final class VerifyMigrationScreen {
                 || field("selectionStats").get(screen) == oldStats || screen.list.rows.stream().anyMatch(r -> r.depth > 0))
             throw new AssertionError("The new source must clear old pending risks, tree state and totals");
         stale.click.run();
-        if (field("page").get(screen) != MigrationScreen.Page.SELECT || session.pendingRisk() != null || fresh.selected())
+        if (field("page").get(screen) != MigrationPage.SELECT || session.pendingRisk() != null || fresh.selected())
             throw new AssertionError("An old risk callback must never navigate to the new source's warning page");
         MigrationPreview preview = (MigrationPreview) field("reviewed").get(screen);
         try {

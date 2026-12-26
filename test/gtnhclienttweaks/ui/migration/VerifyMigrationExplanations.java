@@ -233,9 +233,9 @@ public final class VerifyMigrationExplanations {
         check(row(screen, "review:worldPolicy") == null && screen.frame.reviewFooter.consents.isEmpty(), "Removing world removes scope notice and previous permissions");
 
         field("diskOptions").set(screen, Arrays.asList(Paths.get("drive-fixture-a"), Paths.get("drive-fixture-b")));
-        Method go = MigrationScreen.class.getDeclaredMethod("go", MigrationScreen.Page.class);
+        Method go = MigrationScreen.class.getDeclaredMethod("go", MigrationPage.class);
         go.setAccessible(true);
-        go.invoke(screen, MigrationScreen.Page.DISKS);
+        go.invoke(screen, MigrationPage.DISKS);
         note(screen, "disks.readOnly", -1);
         check(!button(screen, 3).field_146124_l, "Disk explanation does not auto-authorize scan");
     }

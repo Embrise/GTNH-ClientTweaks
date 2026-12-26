@@ -2,7 +2,6 @@ package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.ui.shared.UiChrome;
-import gtnhclienttweaks.ui.migration.MigrationScreen.Page;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.gui.FontRenderer;
@@ -43,16 +42,16 @@ final class PageLayout {
                 listNoteWidth, UiChrome.TEXT_MUTED);
     }
 
-    PageLayout(Page page, int width, int height, boolean exporting, boolean inWorld) {
+    PageLayout(MigrationPage page, int width, int height, boolean exporting, boolean inWorld) {
         this.width = width;
         this.height = height;
         // Keep the frame and navigation fixed across all three import steps.
-        boolean importReview = page == Page.REVIEW && !exporting;
+        boolean importReview = page == MigrationPage.REVIEW && !exporting;
         boolean widePanel = width >= 640
-            && (page == Page.SOURCE || page == Page.SELECT || page == Page.BACKUPS || page == Page.REVIEW)
+            && (page == MigrationPage.SOURCE || page == MigrationPage.SELECT || page == MigrationPage.BACKUPS || page == MigrationPage.REVIEW)
             && !inWorld;
         useSidePanel = widePanel;
-        int maxW = widePanel ? 720 : (page == Page.DISKS ? 360 : page == Page.REVIEW && exporting ? 640 : 500);
+        int maxW = widePanel ? 720 : (page == MigrationPage.DISKS ? 360 : page == MigrationPage.REVIEW && exporting ? 640 : 500);
         int panelW = Math.min(maxW, width - (widePanel ? 24 : 20));
         int panelH = Math.min(360, height - 20);
         panelLeft = (width - panelW) / 2;
@@ -64,7 +63,7 @@ final class PageLayout {
         if (useSidePanel) {
             // Give the tree about 60%, retaining room for both values on smaller screens.
             int available = panelW - 42;
-            int listInnerW = (page == Page.SELECT || page == Page.REVIEW) ? Math.min(400, available - 276)
+            int listInnerW = (page == MigrationPage.SELECT || page == MigrationPage.REVIEW) ? Math.min(400, available - 276)
                 : Math.min(440, available - 210);
             right = left + listInnerW;
             detailLeft = right + 18;
@@ -74,7 +73,7 @@ final class PageLayout {
         }
         actionRight = useSidePanel ? detailRight : right;
         // Import steps share a ten-pixel gap below the subtitle's actual glyphs.
-        boolean importStep = !exporting && (page == Page.SOURCE || page == Page.SELECT || page == Page.REVIEW);
+        boolean importStep = !exporting && (page == MigrationPage.SOURCE || page == MigrationPage.SELECT || page == MigrationPage.REVIEW);
         listY = panelTop + (importStep ? 42 : 46);
         cardTop = importReview ? listY : panelTop + 42;
         rowH = 28;
@@ -95,7 +94,14 @@ final class PageLayout {
     /** Measure the entire import footer before fitting the identity card and tree. */
     void layoutImportReviewFooter(FontRenderer font, boolean reading, boolean source, boolean risk,
                                  boolean legacy, String summary) {
-        reviewFooter = new ReviewFooter(this, font, height, reading, source, risk, legacy, summary);
+        int room = actionRight - left;
+        backWidth = Math.min(room, Math.max(76, font.func_78256_a(backLabel) + 10));
+        nextWidth = Math.min(room, Math.max(84, font.func_78256_a(next) + 10));
+        reviewFooter = new ReviewFooter(font, left, actionRight, right, panelTop, cardTop, rowH,
+            footerY, height, backWidth, nextWidth, useSidePanel, reading, source, risk, legacy, summary);
+        footerY = reviewFooter.nextY;
+        cardTop = reviewFooter.cardTop;
+        listY = cardTop;
         listEnd = reviewFooter.listEnd;
     }
 

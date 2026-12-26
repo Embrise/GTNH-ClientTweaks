@@ -65,7 +65,7 @@ public final class VerifyBusyProgress {
         field("instance").set(screen, "Fixture client");
         field("currentPackVersion").set(screen, "GTNH 2.9.3");
         field("task").set(screen, task);
-        if (!home) field("page").set(screen, MigrationScreen.Page.SOURCE);
+        if (!home) field("page").set(screen, MigrationPage.SOURCE);
         screen.func_73866_w_();
         GuiButton idleDone = home ? button(screen, 0) : null;
         GuiButton idleInstance = home ? button(screen, HomePage.Task.INSTANCE.id) : null;
@@ -154,17 +154,17 @@ public final class VerifyBusyProgress {
         FontRenderer font = screen.field_146289_q;
         check(font.drawn.stream().anyMatch(line -> line.contains("Fixture failure") && font.positions.get(line)[1] == y)
             && color(FILL).isEmpty() && color(BORDER).isEmpty(), "A failure still appears in the existing error area");
-        Method go = MigrationScreen.class.getDeclaredMethod("go", MigrationScreen.Page.class, int.class);
+        Method go = MigrationScreen.class.getDeclaredMethod("go", MigrationPage.class, int.class);
         go.setAccessible(true);
         BackgroundJob.Work success = listener -> () -> {
-            try { go.invoke(screen, MigrationScreen.Page.SOURCE, 0); }
+            try { go.invoke(screen, MigrationPage.SOURCE, 0); }
             catch (ReflectiveOperationException e) { throw new AssertionError(e); }
         };
         worker.invoke(screen, title, title, true, false, success);
         finishWorker(screen);
-        check(!screen.activity.busy() && field("page").get(screen) == MigrationScreen.Page.SOURCE,
+        check(!screen.activity.busy() && field("page").get(screen) == MigrationPage.SOURCE,
             "Successful discovery completes into the existing source page");
-        go.invoke(screen, MigrationScreen.Page.HOME, 0);
+        go.invoke(screen, MigrationPage.HOME, 0);
         restored = button(screen, HomePage.Task.INSTANCE.id);
         check(restored.field_146124_l && restored.field_146126_j.equals(idleInstance.field_146126_j)
             && sameBounds(restored, idleInstance), "Returning from discovery has the idle entry label");

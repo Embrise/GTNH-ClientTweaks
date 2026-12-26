@@ -93,7 +93,7 @@ public final class VerifyReviewFailure {
             press(screen, 3);
             waitForWorker(screen);
             String error = (String) field("error").get(screen);
-            check(!error.isEmpty() && field("page").get(screen) == MigrationScreen.Page.REVIEW,
+            check(!error.isEmpty() && field("page").get(screen) == MigrationPage.REVIEW,
                 "Real export I/O failure is visible and remains in review");
             check(!Files.exists(failing) && Files.readAllBytes(closedParent)[0] == 18,
                 "Failure must not overwrite conflicting parent");
@@ -130,7 +130,7 @@ public final class VerifyReviewFailure {
             check(screen.exportForm.exportNote.equals("worker retry note"), "Editing only path preserves note");
             press(screen, 3);
             waitForWorker(screen);
-            check(field("page").get(screen) == MigrationScreen.Page.DONE && Files.isRegularFile(good)
+            check(field("page").get(screen) == MigrationPage.DONE && Files.isRegularFile(good)
                 && screen.exportForm.doneNote.equals("worker retry note"), "Retry really exports edited path and same note");
         } finally {
             mc.field_71412_D = oldGame;
