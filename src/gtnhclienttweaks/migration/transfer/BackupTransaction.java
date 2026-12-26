@@ -32,6 +32,9 @@ public final class BackupTransaction implements AutoCloseable {
     private final Map<Path, Path> removalOwners = new HashMap<>();
     // Only live transaction rollback uses these private inode links; persisted files/ stays independent.
     private final Map<Path, BasicFileAttributes> retainedOriginals = new HashMap<>();
+    // For a provider that demonstrably cannot retain an earlier owner, use a real file key
+    // if available. An equal digest alone cannot prove a later ordinary replacement is ours.
+    private final Map<Path, BasicFileAttributes> replacementKeys = new HashMap<>();
     // A copied world is a new, independent save. File-level restore must never prune it.
     private final Map<Path, Path> trees = new LinkedHashMap<>();
     private StagingArea session;
@@ -450,8 +453,7 @@ public final class BackupTransaction implements AutoCloseable {
                         Files.delete(checkTarget(file));
                     } else {
                         Files.createDirectories(file.getParent());
-                        Path next = boundary.check(stagedRelative(c.rel));
-                        replace(next, checkTarget(file));
+                        publishReplacement(c, file);
                     }
                 }
                 applied.add(c);
@@ -529,10 +531,7 @@ public final class BackupTransaction implements AutoCloseable {
             Files.createLink(link, destination);
         } catch (FileAlreadyExistsException conflict) {
             throw changed();
-        } catch (UnsupportedOperationException unavailable) {
-            if (!Files.notExists(boundary.check(link), LinkOption.NOFOLLOW_LINKS)) throw retainFailure(unavailable);
-            return false;
-        } catch (IOException unavailable) {
+        } catch (UnsupportedOperationException | IOException unavailable) {
             if (Files.notExists(boundary.check(link), LinkOption.NOFOLLOW_LINKS)
                     && noEarlierOwner(checkTarget(file))) return false;
             throw retainFailure(unavailable);
@@ -558,6 +557,36 @@ public final class BackupTransaction implements AutoCloseable {
                 || !expected.lastModifiedTime().equals(now.lastModifiedTime()) || expected.size() != now.size())
             throw changed();
         return link;
+    }
+
+    private void publishReplacement(Change c, Path file) throws IOException {
+        Path next = boundary.check(stagedRelative(c.rel));
+        if (ABSENT.equals(c.before)) {
+            replace(next, checkTarget(file));
+            return;
+        }
+        if (retainedOriginals.containsKey(c.rel)) {
+            // Keep the already-staged inode as evidence until this live operation finishes.
+            // A single private scratch name is moved away on each successful replacement.
+            Path scratch = boundary.check(work.resolve("replacement"));
+            linkNew(scratch, next);
+            replace(boundary.check(scratch), checkTarget(file));
+        } else {
+            BasicFileAttributes attrs = Files.readAttributes(next, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (attrs.fileKey() != null) replacementKeys.put(c.rel, attrs);
+            replace(next, checkTarget(file));
+        }
+    }
+
+    private boolean stillOwnReplacement(Change c, Path file) throws IOException {
+        if (ABSENT.equals(c.after)) return true;
+        if (retainedOriginals.containsKey(c.rel)) return sameOwner(stagedRelative(c.rel), file);
+        BasicFileAttributes expected = replacementKeys.get(c.rel);
+        if (expected == null) return false;
+        BasicFileAttributes now = Files.readAttributes(checkTarget(file), BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        return now.isRegularFile() && expected.fileKey().equals(now.fileKey())
+            && expected.creationTime().equals(now.creationTime()) && expected.lastModifiedTime().equals(now.lastModifiedTime())
+            && expected.size() == now.size();
     }
 
     private static void replace(Path from, Path to) throws IOException {
@@ -587,7 +616,10 @@ public final class BackupTransaction implements AutoCloseable {
                 // The ordinary operation replaced a live inode. Restore that inode, not
                 // another byte-identical copy, so any earlier backup keeps its proof.
                 if (!state(checkedRetained(c)).equals(c.before)) throw changed();
-                if (!state(checkTarget(file)).equals(c.after)) { conflict = true; continue; }
+                if (!state(checkTarget(file)).equals(c.after) || !stillOwnReplacement(c, file)) {
+                    conflict = true;
+                    continue;
+                }
                 if (ABSENT.equals(c.after)) linkNew(checkTarget(file), checkedRetained(c));
                 else replace(checkedRetained(c), checkTarget(file));
             } else {
@@ -595,7 +627,13 @@ public final class BackupTransaction implements AutoCloseable {
                 Path original = boundary.check(dir.resolve("files").resolve(c.rel));
                 Files.copy(original, copy);
                 if (!digest(copy).equals(c.before)) throw invalid();
-                replace(boundary.check(copy), checkTarget(file));
+                if (!state(checkTarget(file)).equals(c.after) || !stillOwnReplacement(c, file)) {
+                    conflict = true;
+                    Files.delete(boundary.check(copy));
+                    continue;
+                }
+                if (ABSENT.equals(c.after)) Files.move(boundary.check(copy), checkTarget(file));
+                else replace(boundary.check(copy), checkTarget(file));
             }
         }
         if (conflict) throw invalid();
