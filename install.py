@@ -44,14 +44,6 @@ def resolve_instances_dir(cli_dir=None, root=ROOT, env=None, settings=None):
             raise ValueError(f"Configured GTNH_INSTANCES directory does not exist: {path}")
         return path
 
-    asm = env.get("GTNH_ASM") or settings.get("GTNH_ASM")
-    if asm:
-        asm_path = _resolve_path(asm, root)
-        for parent in (asm_path, *asm_path.parents):
-            candidate = parent / "instances"
-            if candidate.is_dir():
-                return candidate
-
     raise ValueError(
         "Set GTNH_INSTANCES in build.local.json or environment, or pass --instances-dir."
     )

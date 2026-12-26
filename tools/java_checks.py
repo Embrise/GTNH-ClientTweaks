@@ -2,9 +2,9 @@
 
 import shutil
 import subprocess
-import tempfile
 import time
 from pathlib import Path
+from tools import test_environment
 
 
 def write_build_version(path, version):
@@ -46,10 +46,9 @@ def check_java(root, version, quick=False):
     )]
     fixtures += sorted((tests / "net/minecraft").rglob("*.java"))
     fixtures += sorted((tests / "org/lwjgl/input").glob("*.java"))
-    with tempfile.TemporaryDirectory(prefix="ct-java-core-") as folder:
-        work = Path(folder)
-        classes, home, temporary = (work / name for name in ("classes", "home", "tmp"))
-        for path in (classes, home, temporary):
+    with test_environment.sandbox(root, "java") as work:
+        classes, temporary = (work / name for name in ("classes", "tmp"))
+        for path in (classes, temporary):
             path.mkdir()
         generated = work / "BuildVersion.java"
         write_build_version(generated, version)
@@ -63,12 +62,12 @@ def check_java(root, version, quick=False):
               flush=True)
         subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-proc:none", "-encoding", "UTF-8",
                         "-cp", str(classes), "-d", str(classes), *map(str, [*production, generated, *fixtures])],
-                       cwd=work, check=True)
+                       cwd=work, env=test_environment.isolated_env(temporary), check=True)
         print(f"Timing portable Java compilation: {time.monotonic() - start:.3f}s", flush=True)
         start = time.monotonic()
         subprocess.run(["java", "-Xverify:all", "-Djava.awt.headless=true",
-                        "-Duser.home=" + str(home), "-Djava.io.tmpdir=" + str(temporary),
+                        "-Duser.home=" + str(work), "-Djava.io.tmpdir=" + str(temporary),
                         "-cp", str(classes), "VerifyPortableJava", str(tests / "version-cases.tsv"),
                         *(["--quick"] if quick else [])],
-                       cwd=work, check=True)
+                       cwd=work, env=test_environment.isolated_env(temporary), check=True)
         print(f"Timing portable Java tests: {time.monotonic() - start:.3f}s", flush=True)

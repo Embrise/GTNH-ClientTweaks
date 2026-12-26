@@ -1,5 +1,5 @@
 from pathlib import Path
-from tools import checks, packs, preview, java_checks
+from tools import checks, packs, preview, java_checks, test_environment
 import sys
 from tools.release_notes import published_history, release_notes
 from tools.privacy_check import git_env
@@ -96,8 +96,9 @@ if args.check_java:
     java_checks.check_java(root, version, quick=args.quick)
     print(f"Portable Java core checks passed for {version}; total {time.monotonic() - started:.3f}s")
     sys.exit(0)
-subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "test", "-p", "test_*.py"],
-               cwd=root, check=True)
+with test_environment.sandbox(root, "python") as test_work:
+    subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "test", "-p", "test_*.py"],
+                   cwd=root, env=test_environment.isolated_env(test_work), check=True)
 mark_phase("Python tests")
 release_body = None
 try:
@@ -136,7 +137,7 @@ cp = os.pathsep.join(map(str, reversed(deps)))
 
 def compile_sources(folder, dest, path, *extra):
     subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-proc:none", "-encoding", "UTF-8",
-                    "-cp", path, "-d", dest, *sorted((root/folder).rglob("*.java")), *extra], check=True)
+                    "-cp", path, "-d", dest, *sorted((root/folder).rglob("*.java")), *extra], env=test_env, check=True)
 
 def pack_mods(prefixes):
     if pack.is_dir():
@@ -151,8 +152,10 @@ def pack_mods(prefixes):
                 if (n.startswith("mods/") or "/mods/" in n) and name.startswith(prefixes) and name.endswith(".jar"):
                     yield name, z.read(n)
 
-with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
-    work = Path(tmp)
+with test_environment.sandbox(root, "full") as work:
+    java_tmp = work / "tmp"
+    java_tmp.mkdir()
+    test_env = test_environment.isolated_env(java_tmp)
     tc_name, tc_bytes = next(pack_mods(("TConstruct-",)))
     tc = work / tc_name
     tc.write_bytes(tc_bytes)
@@ -165,7 +168,7 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
     java_checks.write_build_version(generated, version)
     # The game supplies LWJGL at runtime. Keep the compile-only API outside the mod jar.
     gl_api = work / "gl-api"
-    subprocess.run(["javac", "--release", "8", "-d", gl_api, root / "test/org/lwjgl/opengl/GL11.java"], check=True)
+    subprocess.run(["javac", "--release", "8", "-d", gl_api, root / "test/org/lwjgl/opengl/GL11.java"], env=test_env, check=True)
     compile_sources("src", classes, os.pathsep.join((str(gl_api),str(mouse),str(srg),str(srg.with_name("recompiled_minecraft-1.7.10.jar")),cp)), generated)
     compile_sources("template", work/"template", os.pathsep.join((cp,str(classes),str(srg))))
     jar = work / out.name
@@ -206,7 +209,9 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
                     (clips / (hashlib.sha256(data).hexdigest() + ".class")).write_bytes(data)
     mark_phase("test compile and official class fixtures")
     def verify(*args):
-        subprocess.run(["java", "-Xverify:all", "-cp", cp, *args], cwd=work, check=True)
+        subprocess.run(["java", "-Xverify:all", "-Duser.home=" + str(work),
+                        "-Djava.io.tmpdir=" + str(java_tmp), "-cp", cp, *args],
+                       cwd=work, env=test_env, check=True)
 
     verify("VerifyPlugin", "01")
     verify("VerifyScale", "test")
@@ -229,7 +234,7 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_bytes(z.read(sample if rel.startswith("mods/") else prefix + rel))
                 fresh_packs.extend((label, str(game)))
-    verify(f"-Duser.home={work}", "VerifyMigration", *fresh_packs)
+    verify("VerifyMigration", *fresh_packs)
     mark_phase("migration tests including available official pack samples")
     verify("VerifyUpdater", str(root / "test/version-cases.tsv"))
     mark_phase("updater tests")

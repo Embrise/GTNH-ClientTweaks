@@ -342,7 +342,11 @@ python release.py
 | `GTNH_SERVER` | GTNH 服务端根目录，包含 Forge universal JAR 与 `libraries` 下的 LaunchWrapper 1.12 |
 | `GTNH_ASM` | 包含 ASM 9.9.1 各模块 JAR 的目录（如启动器的 `libraries/org/ow2/asm`，会递归搜索） |
 | `GTNH_SRG_DIR` | RetroFuturaGradle 缓存目录，包含 `srg_merged_minecraft.jar` 与 `recompiled_minecraft-1.7.10.jar` |
-| `GTNH_PACK` | 目标 GTNH Java 17–26 客户端 ZIP 文件，或包含 `mods/` 的实例目录 |
+| `GTNH_PACK` | 目标 GTNH Java 17–26 官方客户端 ZIP 文件，或专用静态只读解包目录（非玩家实例） |
+
+项目专用的 Forge universal、LaunchWrapper、ASM 9.9.1 和两个 SRG 编译 JAR 优先按示例中的相对路径放置，项目不需要整套服务端和启动器缓存。可继续引用外部共享的只读官包目录，避免重复存储大型 ZIP；构建仅从已配置输入获取所需的编译类和已知版本样例。已有路径迁移需单独确认，保留来源；本地配置和依赖均忽略提交。安装工具另设 `GTNH_INSTANCES` 或明确传入 `--instances-dir`，不需要为正常构建配置玩家实例。
+
+完整构建、构建内 Python 单测与便携 Java 检查各自使用项目内忽略的 `build/sandbox/` 独占临时工作区，只清理本次自建目录。测试子进程不继承外部 GTNH 配置，不接触真实玩家实例；直接运行 Python 单测也在合成目录隔离安装配置。异常退出留下的临时目录不在下一次构建中自动清扫。
 
 根目录保留构建、安装和发布三个命令入口。内部检查、预览生成、基准提取和发行说明解析集中在 [tools/](../tools/)。
 
@@ -390,7 +394,7 @@ python release.py
 - **缩放与渲染实机验收**：涉及全局缩放、通用裁剪或共享渲染机制时，应在游戏中切换 `3×`、`3.5×`、`4×` 及窗口分辨率，实际核对世界加载画面、箱子标题栏、槽位格线、NEI/ModularUI 裁剪区与 Angelica HUD。局部页面布局或交互改动核对其实际影响的界面、尺寸与状态，不强制复验无关全局组合。
 - **迁移与更新实机验收**：按实际受影响的功能在明确指定的测试副本核对相关项：迁移的表单、文件选择、恢复提示、实际进入世界、任务和维度、重名副本隔离，以及地图、矿脉、节点、混合恢复；更新的旧更新器下载、正常退出换包和重启。局部界面改动不强制重复无关世界或更新验收，相关数据安全/兼容性必须充分验证。发布前的旧更新器离线验证与实际游戏验收按[发布手册](release.md#本地候选验收)分别记录。未经授权不扫描玩家真实磁盘、不装入实例、不启动游戏。
 - **不自动同步本地游戏实例**：每次构建或提交完成后，**不要**自动把 `build/` 产物复制到用户的 PrismLauncher / MultiMC 实例目录，仅在用户明确指定安装目标实例时执行替换。
-- **一键安装工具**：在 `build.local.json` 配置 `GTNH_INSTANCES`（见 [build.example.json](../build.example.json)，缺省时从 `GTNH_ASM` 的启动器目录推导）。运行 `python install.py <实例标识...>`，如 `python install.py 293`、`python install.py 290 293`；`--list` 仅列目标供核对，有未构建改动时加 `--build`。脚本按实例名称匹配，负责进程检查、替换与校验，不手写 PowerShell 管道、调用 tasklist 或逐层探测玩家目录。
+- **一键安装工具**：在 `build.local.json` 配置 `GTNH_INSTANCES`（见 [build.example.json](../build.example.json)），或明确使用 `--instances-dir`；编译库位置不再隐式决定可列出或安装的实例。运行 `python install.py <实例标识...>`，如 `python install.py 293`、`python install.py 290 293`；`--list` 仅列目标供核对，有未构建改动时加 `--build`。脚本按实例名称匹配，负责进程检查、替换与校验，不手写 PowerShell 管道、调用 tasklist 或逐层探测玩家目录。
 - **替换实例前检查**：确保目标游戏实例已完全关闭（避免 Windows 文件锁占用旧 JAR）。脚本在替换前再次检查；已有同名同摘要的 JAR 则跳过，存在多份或名称异常的 ClientTweaks 文件则停止并核对，不擅自删除。安装后确认 `mods/` 下仅保留一个可加载的 `GTNH-ClientTweaks-*.jar` 并核对 SHA-256；备份和历史文件保护见[玩家实例文件管理](#玩家实例文件管理)。
 
 ### 4.4 代码审查与文档维护

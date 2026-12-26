@@ -2,6 +2,7 @@
 import hashlib
 import io
 import json
+import os
 from contextlib import redirect_stdout, redirect_stderr
 from pathlib import Path
 import tempfile
@@ -35,7 +36,14 @@ def _write_jar(path):
 
 
 class InstallTests(unittest.TestCase):
-    def test_resolve_instances_dir_direct_and_asm_fallback(self):
+    def setUp(self):
+        # These tests exercise only their own explicit synthetic configuration.
+        clean = {k: v for k, v in os.environ.items() if k.upper() not in ("GTNH_INSTANCES", "GTNH_ASM")}
+        environment = patch.dict(os.environ, clean, clear=True)
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def test_resolve_instances_dir_direct_and_no_asm_fallback(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             launcher = root / "launcher"
@@ -49,13 +57,31 @@ class InstallTests(unittest.TestCase):
             )
             self.assertEqual(resolved, instances)
 
-            fallback = install.resolve_instances_dir(
-                root=root, env={}, settings={"GTNH_ASM": str(asm)}
-            )
-            self.assertEqual(fallback, instances)
-
+            # Build library location must never imply permission to inspect launcher instances.
+            with self.assertRaises(ValueError):
+                install.resolve_instances_dir(root=root, env={}, settings={"GTNH_ASM": str(asm)})
             with self.assertRaises(ValueError):
                 install.resolve_instances_dir(root=root, env={}, settings={})
+
+    def test_explicit_fixture_overrides_external_configuration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            real_like, fixture = root / "other-instances", root / "fixture"
+            _, other_mods = _make_instance(real_like, "Other", "External")
+            sentinel = other_mods / "untouched.txt"
+            sentinel.write_bytes(b"unchanged")
+            _make_instance(fixture, "Synthetic", "Fixture")
+            # Even a deliberate polluted environment must not redirect an explicit test root.
+            with patch.dict(os.environ, {"GTNH_INSTANCES": str(real_like),
+                                         "GTNH_ASM": str(real_like.parent / "libraries")}), \
+                    patch.object(install, "ROOT", root), \
+                    patch.object(install, "list_java_processes", return_value=[]):
+                with redirect_stdout(io.StringIO()) as result:
+                    self.assertEqual(install.main(["--instances-dir", str(fixture), "--list"]), 0)
+                self.assertIn("Fixture", result.getvalue())
+                self.assertNotIn("External", result.getvalue())
+            self.assertEqual(list(other_mods.iterdir()), [sentinel])
+            self.assertEqual(sentinel.read_bytes(), b"unchanged")
 
     def test_discover_and_match_instances(self):
         with tempfile.TemporaryDirectory() as tmp:
