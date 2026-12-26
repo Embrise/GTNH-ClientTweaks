@@ -74,6 +74,21 @@ class ReleaseNotesTest(unittest.TestCase):
     def test_plain_preview(self):
         self.assertEqual(release_notes("第一条\n第二条\n"), ("第一条\n第二条", "第一条\n第二条\n"))
 
+    def test_classified_preview_omits_empty_category_without_changing_previous_summary(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "releases").mkdir()
+            legacy = "### 更新内容\n- 旧版说明\n"
+            (root / "releases/2.9-0.4.1-beta1.md").write_text(legacy, encoding="utf8")
+            draft = "### 新增\n- 查看详情\n### 修复\n- 保留原文件\n### 补充说明\n- 升级注意事项\n"
+            summary, body = release_notes(draft)
+            self.assertEqual(summary, "- 【新增】查看详情\n- 【修复】保留原文件")
+            self.assertEqual(body, draft)
+            self.assertNotIn("【优化】", summary)
+            (root / "releases/2.9-0.4.1-beta2.md").write_text(draft, encoding="utf8")
+            self.assertEqual(release_history(root, "2.9-0.4.1-beta2"),
+                             {"2.9-0.4.1-beta1": "- 旧版说明"})
+
     def test_reject_missing_or_wrong_notes(self):
         for text, version in [("", None), ("## 更新内容\n## 安装说明\n说明", None),
                               ("## 旧版 — 日期\n### 新增\n内容", "2.9-1.0.0")]:
