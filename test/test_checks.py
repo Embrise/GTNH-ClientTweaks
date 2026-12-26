@@ -2,6 +2,7 @@
 from contextlib import redirect_stderr
 import io
 from pathlib import Path
+import subprocess
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -33,3 +34,52 @@ class ReviewTests(unittest.TestCase):
                 self.assertIn("docs/development.md 3.2", log.getvalue())
             with self.assertRaisesRegex(SystemExit, "isLegacy"):
                 checks.check_sources(root, "0.5.0", "stable")
+
+class DocLinkTests(unittest.TestCase):
+    def test_local_links_from_tracked_markdown_only(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            docs = root / "docs"
+            docs.mkdir()
+            def write(name, text):
+                (root / name).write_text(text, encoding="utf-8")
+            subprocess.run(["git", "init", "-q"], cwd=root, check=True)
+            write("docs/中文 guide.md", "# 中文 标题！\n## 说明\n## 说明\n")
+            write("docs/image.png", "fixture")
+            write("README.md", "# Start\n")
+            subprocess.run(["git", "add", "README.md", "docs"], cwd=root, check=True)
+            write("scratch.md", "[ignore](missing.md)")
+            good = (
+                "# Start\n"
+                "[本页](#start) [路径](docs/) ![图](docs/image.png)\n"
+                "[中文](docs/中文%20guide.md#中文-标题) [重复](docs/中文%20guide.md#说明-1)\n"
+                "[外部](https://github.com/Embrise/GTNH-ClientTweaks#不存在)\n"
+                "[远端](//example.com/path)\n"
+                "`[代码](missing.md)`\n"
+                "```markdown\n[示例](missing.md)\n```\n"
+                "~~~\n# not a heading\n[示例](missing.md)\n~~~\n"
+            )
+            write("README.md", good)
+            write("docs/中文 guide.md", "# 中文 标题！\n## 说明\n## 说明\n[返回](../README.md#start)\n")
+            checks.check_docs(root)
+            for invalid, diagnosis in (
+                ("[missing](docs/no.md)", "path"),
+                ("[outside](../README.md)", "path"),
+                ("[not tracked](scratch.md)", "path"),
+                ("[bad anchor](docs/中文%20guide.md#不存在)", "heading anchor"),
+                ("[fenced heading](#not-a-heading)", "heading anchor"),
+            ):
+                with self.subTest(invalid=invalid):
+                    write("README.md", good + invalid)
+                    with self.assertRaisesRegex(SystemExit, f"Invalid local Markdown {diagnosis}"):
+                        checks.check_docs(root)
+            write("README.md", good)
+            (docs / "image.png").unlink()
+            with self.assertRaisesRegex(SystemExit, "Invalid local Markdown path"):
+                checks.check_docs(root)
+
+    def test_source_export_has_no_tracked_path_audit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            (root / "README.md").write_text("[example](missing.md)", encoding="utf-8")
+            checks.check_docs(root)
