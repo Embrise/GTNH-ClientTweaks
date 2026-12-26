@@ -1,0 +1,246 @@
+"""The local 4A Gradle candidate entry. Offline, isolated, no install/release."""
+import argparse
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+
+ROOT = Path(__file__).resolve().parents[1]
+ROOT_BUILD = ROOT / "build"
+OWNED = ROOT_BUILD / "gradle-4a"
+MARKER = b"GTNH-ClientTweaks Gradle 4A output v1\n"
+WRAPPER_SHA = "7a9ce74cff467ca1bf60a4fcd9f05185acceda4d0f382434d393e17864262c5d"
+TASKS = ("assemble", "check", "build", "fullVerification", "clean", "tasks", "help")
+# Deliberately do not inherit JAVA/GRADLE/project/launcher/credential variables.
+SYSTEM_ENV = ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "PATH", "OS",
+              "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "LANG", "LC_ALL",
+              "JAVA_HOME", "JDK8_HOME", "JDK17_HOME")
+
+
+def plain(path, directory):
+    s = path.lstat()
+    return (stat.S_ISDIR(s.st_mode) if directory else stat.S_ISREG(s.st_mode)) and not (
+        getattr(s, "st_file_attributes", 0) & 0x400) and path.resolve() == path
+
+
+def require_plain(path, directory):
+    if not plain(path, directory):
+        raise ValueError("Non-plain path in Gradle workspace: " + path.name)
+
+
+def owned_dir(path, marker_name=None):
+    """Create only absent directories. Never claim an existing nonempty directory."""
+    if path.exists() or path.is_symlink():
+        require_plain(path, True)
+        if marker_name:
+            marker = path / marker_name
+            if not marker.exists():
+                if any(path.iterdir()):
+                    raise ValueError("Unowned Gradle directory: " + path.name)
+                marker.write_bytes(MARKER)
+            require_plain(marker, False)
+            if marker.read_bytes() != MARKER:
+                raise ValueError("Incorrect Gradle ownership marker")
+    else:
+        path.mkdir()
+        if marker_name:
+            (path / marker_name).write_bytes(MARKER)
+
+
+def workspace():
+    require_plain(ROOT, True)
+    owned_dir(ROOT_BUILD)
+    owned_dir(OWNED, "owner")
+    for name in ("project", "user-home", "project-cache", "home", "tmp"):
+        owned_dir(OWNED / name, ".owner")
+    return OWNED
+
+
+def digest(path):
+    with path.open("rb") as f:
+        return hashlib.file_digest(f, "sha256").hexdigest() if hasattr(hashlib, "file_digest") else hashlib.sha256(f.read()).hexdigest()
+
+
+def windows_extended(path):
+    prefix = chr(92) * 2 + chr(63) + chr(92)
+    if os.name == "nt" and not str(path).startswith(prefix):
+        return Path(prefix + str(path))
+    return path
+
+
+def safe_copy(source, target):
+    """Input is an explicitly selected existing cache; no init scripts or credentials."""
+    source = source.absolute()
+    require_plain(source, True)
+    scan = windows_extended(source)
+    for current, dirs, files in os.walk(scan, followlinks=False):
+        here = Path(current)
+        for name in dirs:
+            s = (here / name).lstat()
+            if not stat.S_ISDIR(s.st_mode) or getattr(s, "st_file_attributes", 0) & 0x400:
+                raise ValueError("Non-plain cache directory")
+        for name in files:
+            s = (here / name).lstat()
+            if not stat.S_ISREG(s.st_mode) or getattr(s, "st_file_attributes", 0) & 0x400:
+                raise ValueError("Non-plain cache file")
+    if target.exists():
+        raise ValueError("Seed destination already exists; retain it and diagnose failure")
+    shutil.copytree(scan, windows_extended(target))
+
+
+def seed(home, wrapper_home):
+    """Seed an empty task cache from reviewed existing offline reference material."""
+    user = workspace() / "user-home"
+    if set(p.name for p in user.iterdir()) != {".owner"}:
+        raise ValueError("Cache is not empty; do not overwrite it")
+    home = Path(os.path.abspath(home))
+    wrapper_home = Path(os.path.abspath(wrapper_home))
+    require_plain(home, True)
+    require_plain(wrapper_home, True)
+    (user / "caches").mkdir()
+    for name in ("modules-2", "minecraft"):
+        safe_copy(home / "caches" / name, user / "caches" / name)
+    # Derived decompiler results are intentionally not imported. RFG regenerates
+    # them from the independently checked direct inputs.
+    rfg = user / "caches" / "retro_futura_gradle"
+    rfg.mkdir()
+    for name in ("mc-vanilla", "mcp"):
+        safe_copy(home / "caches" / "retro_futura_gradle" / name, rfg / name)
+    (user / "wrapper" / "dists").mkdir(parents=True)
+    safe_copy(wrapper_home / "wrapper" / "dists" / "gradle-9.7.1-bin",
+              user / "wrapper" / "dists" / "gradle-9.7.1-bin")
+    print("Offline seed copied; dependency verification still required at build")
+
+
+def verify_distribution(directory):
+    manifest = json.loads((ROOT / "gradle" / "distribution-files.json").read_text(encoding="utf8"))
+    expected = manifest["entries"]
+    seen = set()
+    for current, dirs, files in os.walk(directory, followlinks=False):
+        here = Path(current)
+        for name in dirs:
+            require_plain(here / name, True)
+        for name in files:
+            p = here / name
+            require_plain(p, False)
+            key = p.relative_to(directory).as_posix()
+            entry = expected.get(key)
+            if not entry or p.stat().st_size != entry["size"] or digest(p) != entry["sha256"]:
+                raise ValueError("Unverified Gradle distribution file")
+            seen.add(key)
+    if seen != set(expected):
+        raise ValueError("Incomplete Gradle distribution")
+
+
+def write_status(base, receipt, summary):
+    if receipt.exists() or receipt.is_symlink():
+        require_plain(receipt, False)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf8", dir=base,
+                                     prefix="status-", suffix=".tmp", delete=False) as out:
+        path = Path(out.name)
+        json.dump(summary, out, indent=2)
+    # This is the intentionally mutable status receipt, not a candidate or approval.
+    if receipt.exists() or receipt.is_symlink():
+        require_plain(receipt, False)
+    os.replace(path, receipt)
+
+
+def run(args):
+    base = workspace()
+    receipt = base / "last-run.json"
+    summary = {"tasks": args.task, "status": "running"}
+    write_status(base, receipt, summary)
+    try:
+        return execute(args, base, receipt, summary)
+    except (OSError, ValueError, KeyboardInterrupt):
+        summary.pop("artifact", None)
+        summary.pop("sha256", None)
+        summary.pop("size", None)
+        summary.update(status="failed", exit=1)
+        write_status(base, receipt, summary)
+        raise
+
+
+def execute(args, base, receipt, summary):
+    wrapper = ROOT / "gradle" / "wrapper" / "gradle-wrapper.jar"
+    require_plain(wrapper, False)
+    if digest(wrapper) != WRAPPER_SHA:
+        raise ValueError("Gradle Wrapper JAR checksum mismatch")
+    # Only an already verified installed distribution may start; Wrapper must never download during 4A.
+    dirs = list((base / "user-home/wrapper/dists/gradle-9.7.1-bin").glob("*/gradle-9.7.1"))
+    if len(dirs) != 1 or not (dirs[0].parent / "gradle-9.7.1-bin.zip.ok").is_file():
+        raise ValueError("Offline Gradle 9.7.1 distribution unavailable; reviewed seed required")
+    for path in (base/"user-home/wrapper", base/"user-home/wrapper/dists", base/"user-home/wrapper/dists/gradle-9.7.1-bin", dirs[0].parent, dirs[0]):
+        require_plain(path, True)
+    require_plain(dirs[0].parent / "gradle-9.7.1-bin.zip.ok", False)
+    verify_distribution(dirs[0])
+    for init in ("init.gradle", "init.gradle.kts", "init.d", "gradle.properties"):
+        if (base/"user-home"/init).exists() or (base/"user-home"/init).is_symlink():
+            raise ValueError("Unexpected Gradle user configuration: " + init)
+    if not all(os.environ.get(k) for k in ("JAVA_HOME", "JDK8_HOME", "JDK17_HOME")):
+        raise ValueError("Set JAVA_HOME (JDK25), JDK8_HOME, JDK17_HOME")
+    env = {k: os.environ[k] for k in SYSTEM_ENV if k in os.environ}
+    for key in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME"):
+        env[key] = str(base / "home")
+    for key in ("TEMP", "TMP", "TMPDIR"):
+        env[key] = str(base / "tmp")
+    env["GRADLE_USER_HOME"] = str(base / "user-home")
+    env["CLIENTTWEAKS_GRADLE4A"] = "1"
+    env["CLIENTTWEAKS_TEST_SANDBOX"] = str(base / "project" / "sandbox")
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    env["PATH"] = str(Path(env["JAVA_HOME"]) / "bin") + os.pathsep + env.get("PATH", "")
+    # Static approved pack path is used only by fullVerification, never by ordinary build.
+    if args.pack_dir:
+        if args.task != ["fullVerification"]:
+            raise ValueError("--pack-dir is only for fullVerification")
+        env["CLIENTTWEAKS_OFFICIAL_PACKS"] = str(args.pack_dir.resolve(strict=True))
+    executable = ROOT / ("gradlew.bat" if os.name == "nt" else "gradlew")
+    # Python and Java subprocesses inherit this allowlisted environment.
+    command = [str(executable), "--offline", "--no-daemon", "--no-scan",
+               "--no-configuration-cache", "--console=plain",
+               "--project-cache-dir", str(base/"project-cache"),
+               "-Duser.home="+str(base/"home"), "-Djava.io.tmpdir="+str(base/"tmp"),
+               *args.task]
+    code = subprocess.run(command,cwd=ROOT,env=env,check=False).returncode
+    summary["status"] = "completed" if code == 0 else "failed"
+    summary["exit"] = code
+    if code == 0 and any(t in ("assemble", "build", "check", "fullVerification") for t in args.task):
+        jars = list((base / "project/product").glob("*.jar"))
+        if len(jars) != 1:
+            raise ValueError("Expected exactly one candidate JAR")
+        require_plain(jars[0], False)
+        summary["artifact"] = jars[0].relative_to(ROOT).as_posix()
+        summary["sha256"] = digest(jars[0])
+        summary["size"] = jars[0].stat().st_size
+    write_status(base, receipt, summary)
+    return code
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("task", nargs="*")
+    parser.add_argument("--seed-cache", type=Path)
+    parser.add_argument("--seed-wrapper", type=Path)
+    parser.add_argument("--pack-dir", type=Path)
+    args = parser.parse_args()
+    try:
+        if args.seed_cache or args.seed_wrapper:
+            if args.task or not args.seed_cache or not args.seed_wrapper:
+                raise ValueError("Use --seed-cache and --seed-wrapper together, without tasks")
+            seed(args.seed_cache, args.seed_wrapper)
+            return 0
+        if not args.task or any(task not in TASKS for task in args.task):
+            raise ValueError("Specify supported tasks: " + ", ".join(TASKS))
+        return run(args)
+    except (OSError, ValueError) as ex:
+        print("Gradle 4A stopped: " + str(ex), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

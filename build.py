@@ -1,12 +1,12 @@
 from pathlib import Path
-from tools import checks, packs, preview, java_checks, test_environment
+from tools import checks, packs, preview, java_checks, test_environment, product_checks
 import sys
 from tools.release_notes import published_history, release_notes
 from tools.privacy_check import git_env
 from tools.version import PREVIEW_CHANNELS, parse_version
 from tools.release_identity import ORIGIN, release_identity
 import argparse
-import hashlib, json, os, re, subprocess, tempfile, zipfile, io, time
+import hashlib, json, os, re, subprocess, zipfile, time
 
 started = previous_phase = time.monotonic()
 
@@ -139,28 +139,15 @@ def compile_sources(folder, dest, path, *extra):
     subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-proc:none", "-encoding", "UTF-8",
                     "-cp", path, "-d", dest, *sorted((root/folder).rglob("*.java")), *extra], env=test_env, check=True)
 
-def pack_mods(prefixes):
-    if pack.is_dir():
-        mods_dir = next((d for d in (pack / ".minecraft/mods", pack / "mods", pack) if d.is_dir()), pack)
-        for p in sorted(mods_dir.glob("*.jar")):
-            if p.name.startswith(prefixes):
-                yield p.name, p.read_bytes()
-    else:
-        with zipfile.ZipFile(pack) as z:
-            for n in sorted(z.namelist()):
-                name = n.split("/")[-1]
-                if (n.startswith("mods/") or "/mods/" in n) and name.startswith(prefixes) and name.endswith(".jar"):
-                    yield name, z.read(n)
-
 with test_environment.sandbox(root, "full") as work:
     java_tmp = work / "tmp"
     java_tmp.mkdir()
     test_env = test_environment.isolated_env(java_tmp)
-    tc_name, tc_bytes = next(pack_mods(("TConstruct-",)))
+    tc_name, tc_bytes = next(product_checks.pack_mods(pack, ("TConstruct-",)))
     tc = work / tc_name
     tc.write_bytes(tc_bytes)
     cp += os.pathsep + str(tc)
-    mouse_name, mouse_bytes = next(pack_mods(("lwjgl3ify-",)))
+    mouse_name, mouse_bytes = next(product_checks.pack_mods(pack, ("lwjgl3ify-",)))
     mouse = work / mouse_name
     mouse.write_bytes(mouse_bytes)
     classes = work / "classes"
@@ -186,63 +173,7 @@ with test_environment.sandbox(root, "full") as work:
     mark_phase("dependencies, production compile and package")
     cp = os.pathsep.join((str(work), str(jar), cp))
     compile_sources("test", work, cp)
-    with zipfile.ZipFile(srg) as z:
-        for path in ("gui/ScaledResolution", "LoadingScreenRenderer", "renderer/EntityRenderer"):
-            (work/(Path(path).name+".class")).write_bytes(z.read("net/minecraft/client/"+path+".class"))
-    for _, mod_bytes in pack_mods(("bogosorter-", "angelica-", "NotEnoughItems-", "BetterQuesting-", "modularui-1.")):
-        with zipfile.ZipFile(io.BytesIO(mod_bytes)) as mod:
-            for file in mod.namelist():
-                if file.split("/")[-1] in ("GuiHelper.class", "RenderUtils.class", "AbstractFrame.class", "HUDCaching.class",
-                                           "SodiumGameOptionPages.class", "ControlValueFormatter.class", "GuiUtil.class", "SlicedTexture.class","DefaultCompat.class"):
-                    (work/file.replace("/", "_")).write_bytes(mod.read(file))
-    clips = work / "clips"
-    clips.mkdir()
-    for _, mod_bytes in pack_mods(("ServerUtilities-", "appliedenergistics2-", "endercore-", "structurelib-",
-                                   "littletiles-", "UniLib-", "gregtech-", "journeymap-", "RandomThings-",
-                                   "Opis-", "Waila-", "MrTJPCore-", "malisisdoors-", "IC2NuclearControl-", "guidenh-")):
-        with zipfile.ZipFile(io.BytesIO(mod_bytes)) as mod:
-            for file in mod.namelist():
-                if not file.endswith(".class") or "/shadow/" in file:
-                    continue
-                data = mod.read(file)
-                if b"glScissor" in data or file.endswith("/DisplayScale.class"):
-                    (clips / (hashlib.sha256(data).hexdigest() + ".class")).write_bytes(data)
-    mark_phase("test compile and official class fixtures")
-    def verify(*args):
-        subprocess.run(["java", "-Xverify:all", "-Duser.home=" + str(work),
-                        "-Djava.io.tmpdir=" + str(java_tmp), "-cp", cp, *args],
-                       cwd=work, env=test_env, check=True)
-
-    verify("VerifyPlugin", "01")
-    verify("VerifyScale", "test")
-    verify("VerifyScale", "restart")
-    verify("VerifyStation")
-    mark_phase("plugin, scaling and station tests")
-    # Exercise unlaunched, renamed clients without requiring every archive on all builders.
-    fresh_packs = []
-    if pack.is_file():
-        for label in packs.versions():
-            archive = pack.with_name(f"GT_New_Horizons_{label}_Java_17-26.zip")
-            if not archive.is_file():
-                continue
-            with zipfile.ZipFile(archive) as z:
-                prefix = f"GT New Horizons {label}/.minecraft/"
-                game = Path(tempfile.mkdtemp(prefix="新客户端 ", dir=work)) / ".minecraft"
-                sample = next(n for n in z.namelist() if n.startswith(prefix + "mods/AFSU-") and n.endswith(".jar"))
-                for rel in ("config/GTNewHorizons/dreamcraft.cfg", "config/DreamCoreMod.properties", "mods/sample.jar"):
-                    dest = game / rel
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    dest.write_bytes(z.read(sample if rel.startswith("mods/") else prefix + rel))
-                fresh_packs.extend((label, str(game)))
-    verify("VerifyMigration", *fresh_packs)
-    mark_phase("migration tests including available official pack samples")
-    verify("VerifyUpdater", str(root / "test/version-cases.tsv"))
-    mark_phase("updater tests")
-    for scale, station in [(0,0), (1,0), (0,1), (1,1)]:
-        config = work / "config/GTNH-ClientTweaks.properties"
-        config.write_text(f"fractionalGuiScale={str(bool(scale)).lower()}\n"
-                          f"storageLayoutEnabled={str(bool(station)).lower()}\n")
-        verify("VerifyPlugin", f"{scale}{station}")
+    product_checks.run_product_checks(root, work, java_tmp, test_env, cp, pack, srg, mark_phase)
     preview.generate(root, work, out, pages, version)
     jar.replace(out)
 mark_phase("plugin configurations, preview and local artifact")

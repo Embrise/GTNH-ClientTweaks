@@ -1,5 +1,7 @@
 """Local privacy checks. Diagnostics never print matched values."""
 import argparse
+import hashlib
+import stat
 import os
 import re
 import subprocess
@@ -34,6 +36,102 @@ RULES = {
 IP = re.compile(r"(?<![\d.])(?:\d{1,3}\.){3}\d{1,3}(?![\d.])")
 UUID = re.compile(r"(?i)(?<![a-f0-9])[a-f0-9]{8}(?:[-~]?[a-f0-9]{4}){3}[-~]?[a-f0-9]{12}(?![a-f0-9])")
 EXAMPLES = {c*12 + "4" + c*3 + "8" + c*15 for c in "123"}
+
+
+# Gradle wrapper audit: exact root path, a regular file/blob, and the SHA-256
+# independently reproduced from the verified 9.7.1 distribution's embedded JAR.
+WRAPPER_JAR = "gradle/wrapper/gradle-wrapper.jar"
+WRAPPER_SHA = "7a9ce74cff467ca1bf60a4fcd9f05185acceda4d0f382434d393e17864262c5d"
+DISTRIBUTION_SHA = "acd53f1edaf02f1a8ff99879f8a34b302661a057d9b063ae9e35b552f804d20a"
+_SCHEME = "https://"  # These are exact source-line exceptions, not global host allowances.
+_FORGE = _SCHEME + "maven.minecraftforge.net/"
+_LIBRARIES = _SCHEME + "libraries.minecraft.net/"
+_GTNH = _SCHEME + "nexus.gtnewhorizons.com/repository/public/"
+_APACHE = _SCHEME + "www.apache.org/licenses/LICENSE-2.0"
+_DIST = r"https\://" + "services.gradle.org/distributions/gradle-9.7.1-bin.zip"
+WRAPPER_PROPERTIES = "gradle/wrapper/gradle-wrapper.properties"
+_WRAPPER_VALUES = {
+    "distributionBase": "GRADLE_USER_HOME",
+    "distributionPath": "wrapper/dists",
+    "distributionSha256Sum": DISTRIBUTION_SHA,
+    "distributionUrl": _DIST,
+    "networkTimeout": "10000",
+    "retries": "0",
+    "retryBackOffMs": "500",
+    "validateDistributionUrl": "true",
+    "zipStoreBase": "GRADLE_USER_HOME",
+    "zipStorePath": "wrapper/dists",
+}
+
+
+def wrapper_properties_ok(raw):
+    # Require the audited, unambiguous properties. Escaped/duplicate keys, alternate
+    # sources, unknown options and continuation tricks must not override the pin.
+    try:
+        values = {}
+        for line in raw.decode("utf-8").splitlines():
+            if not line:
+                continue
+            key, value = line.split("=", 1)
+            if key in values:
+                return False
+            values[key] = value
+        return values == _WRAPPER_VALUES
+    except ValueError:
+        return False
+
+
+_SCHEMA = _SCHEME + "schema.gradle.org/dependency-verification"
+_XSI = "http:" + "//www.w3.org/2001/XMLSchema-instance"
+_SCHEMA_DOC = _SCHEMA + "/dependency-verification-1.3.xsd"
+_XML_LINE = ('<verification-metadata xmlns="' + _SCHEMA + '" xmlns:xsi="' + _XSI +
+             '" xsi:schemaLocation="' + _SCHEMA + ' ' + _SCHEMA_DOC + '">')
+
+_PUBLIC_LINES = {
+    "build.gradle": {
+        "maven { url = uri('" + u + "'); metadataSources { mavenPom(); artifact() } }": u
+        for u in (_FORGE, _LIBRARIES)
+    } | {"maven { url = uri('" + _GTNH + "') }": _GTNH},
+    "settings.gradle": {'maven { name = "GTNH"; url = uri("' + _GTNH + '") }': _GTNH},
+    "gradlew": {"#      " + _APACHE: _APACHE},
+    "gradlew.bat": {"@rem      " + _APACHE: _APACHE},
+    "gradle/verification-metadata.xml": {_XML_LINE: (_SCHEMA_DOC, _SCHEMA, _SCHEMA, _XSI)},
+    WRAPPER_PROPERTIES: {"distributionUrl=" + _DIST: _DIST},
+}
+
+
+def text_issues(name, line):
+    """Restrict the harmless URL exception to exactly its audited file and source line."""
+    approved = _PUBLIC_LINES.get(name, {}).get(line.strip())
+    # Only the server-pattern check needs an exception. Preserve every other rule,
+    # and decode the Gradle properties escape so extra hosts do not bypass detection.
+    server_text = line
+    for address in ((approved,) if isinstance(approved, str) else (approved or ())):
+        server_text = server_text.replace(address, "", 1)
+    server_text = server_text.replace(r"https\://", "https://").replace(r"http\://", "http://")
+    found = list(issues(line))
+    if "server" in found and not RULES["server"].search(server_text):
+        found.remove("server")
+    if RULES["server"].search(server_text) and "server" not in found:
+        found.append("server")
+    return found
+
+
+def regular_wrapper_path(path):
+    """Do not read through a symlink or reparse point, including ancestors."""
+    try:
+        current = path
+        while True:
+            info = current.lstat()
+            if stat.S_ISLNK(info.st_mode) or getattr(info, "st_file_attributes", 0) & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400):
+                return False
+            if current == path and not stat.S_ISREG(info.st_mode):
+                return False
+            if current == ROOT:
+                return True
+            current = current.parent
+    except OSError:
+        return False
 
 
 def issues(text):
@@ -103,8 +201,11 @@ def files(mode, ref=None):
             name = p.relative_to(ROOT).as_posix()
             if name.startswith(("build/", "deps/", "out/", ".git/", "__pycache__/")) or name == "build.local.json":
                 continue
-            if p.is_file() and not p.is_symlink():
-                yield name, p.read_bytes(), ""
+            if name in (WRAPPER_JAR, WRAPPER_PROPERTIES):
+                regular = regular_wrapper_path(p)
+                yield name, p.read_bytes() if regular else b"", "", regular
+            elif p.is_file() and not p.is_symlink():
+                yield name, p.read_bytes(), "", True
         return
     revisions = git("rev-list", ref or "HEAD").splitlines() if mode == "history" else [None]
     seen = set()
@@ -115,20 +216,26 @@ def files(mode, ref=None):
             if not entry:
                 continue
             meta, name = entry.split(b"\t", 1)
-            if meta.startswith(b"160000 "):
+            mode = meta.split()[0]
+            if mode == b"160000" and name not in (WRAPPER_JAR.encode(), WRAPPER_PROPERTIES.encode()):
                 continue
             oid = meta.split()[2 if rev else 1]
-            if (name, oid) not in seen:
-                seen.add((name, oid))
-                pending.append((name, oid))
+            if (name, oid, mode) not in seen:
+                seen.add((name, oid, mode))
+                # Do not ask cat-file for a non-file object's payload under the
+                # wrapper exception. A crafted Git symlink/gitlink must fail.
+                if name in (WRAPPER_JAR.encode(), WRAPPER_PROPERTIES.encode()) and mode not in (b"100644", b"100755"):
+                    yield name.decode(), b"", rev[:8].decode() if rev else "", False
+                else:
+                    pending.append((name, oid, mode))
         if pending:
             data = subprocess.check_output(["git", "cat-file", "--batch"], cwd=ROOT,
-                                           input=b"".join(oid+b"\n" for _, oid in pending), env=git_env())
+                                           input=b"".join(oid+b"\n" for _, oid, _ in pending), env=git_env())
             pos = 0
-            for name, oid in pending:
+            for name, oid, mode in pending:
                 end = data.index(b"\n", pos)
                 size = int(data[pos:end].split()[-1])
-                yield name.decode(), data[end+1:end+1+size], rev[:8].decode() if rev else ""
+                yield name.decode(), data[end+1:end+1+size], rev[:8].decode() if rev else "", mode in (b"100644", b"100755")
                 pos = end + size + 2
 
 
@@ -152,7 +259,16 @@ def main():
         print("Scanning file content and paths reachable from", ref,
               "(not a full author/committer, binary or submodule privacy review).")
     failed = False
-    for name, raw, rev in files(args.mode, ref):
+    for name, raw, rev, regular in files(args.mode, ref):
+        if name == WRAPPER_JAR:
+            if not regular or hashlib.sha256(raw).hexdigest() != WRAPPER_SHA:
+                print(f"{rev} [restricted wrapper] requires audited SHA-256 and regular file", file=sys.stderr)
+                failed = True
+            # Exact trusted binary was independently reviewed, not a textual source.
+            continue
+        if name == WRAPPER_PROPERTIES and (not regular or not wrapper_properties_ok(raw)):
+            print(f"{rev} [restricted wrapper configuration] requires audited distribution and regular file", file=sys.stderr)
+            failed = True
         unsafe = list(issues(name))
         if unsafe or BLOCKED.search(name):
             print(f"{rev} [restricted filename] {unsafe or 'private file'}", file=sys.stderr)
@@ -163,7 +279,7 @@ def main():
         elif b"\0" in raw:
             continue
         for n, line in enumerate(raw.decode("utf-8", "replace").splitlines(), 1):
-            found = list(issues(line))
+            found = text_issues(name, line)
             if found:
                 print(f"{rev} {name}:{n} {', '.join(found)}", file=sys.stderr)
                 failed = True

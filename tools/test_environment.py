@@ -8,8 +8,18 @@ from tempfile import TemporaryDirectory
 @contextmanager
 def sandbox(root, purpose):
     root = Path(root).resolve()
-    base = root / "build" / "sandbox"
-    for folder in (root / "build", base):
+    candidate = root / "build" / "gradle-4a" / "project"
+    # Candidate entry uses its own verification area, not the old A build/sandbox.
+    if os.environ.get("CLIENTTWEAKS_TEST_SANDBOX") == str(candidate / "sandbox"):
+        marker = candidate / ".owner"
+        if not marker.is_file() or marker.is_symlink() or marker.resolve() != marker or marker.read_bytes() != b"GTNH-ClientTweaks Gradle 4A output v1\n":
+            raise ValueError("Gradle candidate verification directory is not owned")
+        base = candidate / "sandbox"
+        paths = (root / "build", root / "build" / "gradle-4a", candidate, base)
+    else:
+        base = root / "build" / "sandbox"
+        paths = (root / "build", base)
+    for folder in paths:
         # Refuse existing links/reparse paths instead of writing outside the project.
         if folder.is_symlink() or folder.resolve() != folder:
             raise ValueError(f"Verification directory is not a plain project path: {folder.name}")

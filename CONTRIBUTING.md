@@ -19,3 +19,24 @@
 ## 历史升级路径表
 
 完整的[历史升级路径表与固定版本下载入口](docs/historical-debt.md#历史升级路径表)在维护记录中。此处保留入口，让已发布更新日志中的旧链接仍然有效；记录只在原表维护。
+
+## Gradle 4A 本地候选（可选，现行 Python 构建仍为默认）
+
+普通候选编译不读取四项作者私有路径、玩家实例或完整整合包。使用仓库自带 Gradle Wrapper 9.7.1、RFG 2.0.5，产品仍以 Java 8 为目标，已验编译宿主 JDK25；RFG 补丁编译 Java8、反编译 Java17，CTR 已在未设置 JDK21_HOME 的冷缓存中完成构建，当前固定路线只需这三套。显式设置 `JAVA_HOME`、`JDK8_HOME`、`JDK17_HOME`，本地 Python 3.9+；完整 UI 检查还需 Node.js。
+
+本候选只支持经过核对的离线缓存；首次下载或新机器材料准备还需另行确认来源、摘要和许可。用已经核对的 Gradle 缓存目录与 Wrapper 分发缓存目录准备独立工作区（不使用全局 Gradle/User Home）：
+
+```
+python tools/gradle4a.py --seed-cache <已核的缓存根目录> --seed-wrapper <已核的分发缓存根目录>
+python tools/gradle4a.py assemble
+python tools/gradle4a.py check
+python tools/gradle4a.py build
+python tools/gradle4a.py fullVerification --pack-dir <四版已获准的静态官包目录>
+python tools/gradle4a.py clean
+```
+
+- 只在本地受控入口调用仓库 Wrapper；当前入口强制离线、隔离用户目录和缓存、禁扫描和外部上传；离线预检封住已知 RFG 直接获取入口，不代表操作系统级网络/文件沙箱。不要直接用未获核准的全局 Gradle、自动写验证摘要或任意镜像。正常普通构建无需四官包，完整验证缺任一静态官包会明确停止，不把部分检查当全量通过。
+- 唯一候选 JAR 为 `build/gradle-4a/project/product/` 中本次产物；`build/gradle-4a/last-run.json` 记录实际任务结果及产物 SHA-256。失败不能把旧文件当作本次成功结果。该候选不进入现行安装或发行工具的默认产物路径。
+- `clean` 仅清理候选自身的已知生成目录；不删除原 `build/` 历史包、已有审核材料、缓存及相邻证据。目录归属标记或路径异常立即拒绝，不强制清理。缓存缺失/损坏应保留失败证据、核对来源后用独立已核缓存恢复，不覆盖其他项目或旧产物。
+- 轻量日常检查仍用 `python build.py --check-sources`、`python build.py --check-java --quick`，不必解析 RFG 或准备游戏材料。现行 A 完整 `python build.py` 仍可用；它会替换自己的默认同版本输出，已冻结旧包应在独立固定源码副本做完整对照。
+- 实际陌生电脑、IDE、跨系统、外部 CI 和真实游戏环境尚未验收；未取得这些证据不切默认入口、不退役 A。不得据此自动安装、推送、发布或生成获审候选。普通编译和锁定校验支持本次已核明确依赖；新依赖需单独核来源，不能自动接受新摘要。

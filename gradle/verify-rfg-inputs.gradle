@@ -1,0 +1,100 @@
+// Apply from settings.gradle BEFORE evaluating a project that applies RFG.
+// The Gradle module verifier does not cover RFG's direct HTTP download cache.
+import groovy.json.JsonSlurper
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.LinkOption
+import java.nio.file.FileVisitResult
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
+import java.security.MessageDigest
+import java.nio.charset.StandardCharsets
+
+if (!gradle.startParameter.offline) {
+    throw new GradleException('4A uses verified offline inputs only; rerun with --offline. Request approval before preparing new dependencies.')
+}
+if (gradle.startParameter.dependencyVerificationMode.toString() != 'STRICT' ||
+        !gradle.startParameter.writeDependencyVerifications.empty) {
+    throw new GradleException('4A requires strict pinned Gradle dependency verification, not automatic checksum replacement.')
+}
+def manifest = new JsonSlurper().parse(new File(settingsDir, 'gradle/rfg-offline-inputs.json'))
+if (manifest.format != 1) throw new GradleException('Unsupported RFG input manifest')
+Path home = gradle.gradleUserHomeDir.toPath().toAbsolutePath().normalize()
+
+// Do not follow an unexpected link or junction along the cache path.
+// DOS reparse classification varies among providers; real path equality and
+// NOFOLLOW attribute checks are both needed. This is not an OS sandbox.
+def plain = { Path p, boolean directory ->
+    def attrs = Files.readAttributes(p, BasicFileAttributes, LinkOption.NOFOLLOW_LINKS)
+    if (attrs.isSymbolicLink() || attrs.isOther() || attrs.isDirectory() != directory ||
+            (!directory && !attrs.isRegularFile()) || p.toRealPath() != p) {
+        throw new GradleException('RFG input is not an ordinary contained cache path')
+    }
+    attrs
+}
+def locate = { String key, boolean directory ->
+    Path rel = home.fileSystem.getPath(key)
+    Path p = home.resolve(rel).normalize()
+    if (rel.isAbsolute() || p == home || !p.startsWith(home) ||
+            !p.startsWith(home.resolve('caches'))) {
+        throw new GradleException('Invalid relative RFG input path')
+    }
+    plain(home, true)
+    Path cursor = home
+    home.relativize(p).each { part ->
+        cursor = cursor.resolve(part)
+        plain(cursor, cursor == p ? directory : true)
+    }
+    p
+}
+def sha256 = { Path file ->
+    def md = MessageDigest.getInstance('SHA-256')
+    Files.newInputStream(file).withCloseable { input ->
+        byte[] buffer = new byte[1024 * 1024]
+        int n
+        while ((n = input.read(buffer)) != -1) if (n > 0) md.update(buffer, 0, n)
+    }
+    md.digest().encodeHex().toString()
+}
+manifest.files.each { entry ->
+    try {
+        Path p = locate(entry.path as String, false)
+        if (Files.size(p) != (entry.bytes as long) || sha256(p) != entry.sha256) {
+            throw new GradleException('Pinned checksum differs')
+        }
+    } catch (Exception ex) {
+        throw new GradleException("Missing or unverified RFG offline input: ${entry.path}. Restore the approved cache seed; do not download or update its digest automatically.", ex)
+    }
+}
+manifest.trees.each { entry ->
+    try {
+        Path root = locate(entry.path as String, true)
+        def files = new TreeMap<String, String>()
+        long total = 0L
+        Files.walkFileTree(root, new SimpleFileVisitor<Path>() {
+            @Override
+            FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs) {
+                plain(dir, true)
+                FileVisitResult.CONTINUE
+            }
+            @Override
+            FileVisitResult visitFile(Path path, BasicFileAttributes attrs) {
+                plain(path, false)
+                files.put(root.relativize(path).toString().replace(File.separator, '/'), sha256(path))
+                total += attrs.size()
+                FileVisitResult.CONTINUE
+            }
+        })
+        def md = MessageDigest.getInstance('SHA-256')
+        files.each { name, hash ->
+            md.update((name + Character.toString((char)0) + hash + '\n').getBytes(StandardCharsets.UTF_8))
+        }
+        if (files.size() != (entry.files as int) || total != (entry.bytes as long) ||
+                md.digest().encodeHex().toString() != entry.treeSha256) {
+            throw new GradleException('Pinned input tree differs')
+        }
+    } catch (Exception ex) {
+        throw new GradleException("Missing or unverified RFG offline tree: ${entry.path}. Restore the approved cache seed; do not accept a replacement tree.", ex)
+    }
+}
+logger.info('RFG direct cache inputs match the reviewed 4A offline seed')

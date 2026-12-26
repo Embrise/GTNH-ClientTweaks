@@ -17,6 +17,8 @@
 /temp/
 *.class
 *.jar
+!/gradle/wrapper/gradle-wrapper.jar
+/.gradle/
 *.zip
 *.7z
 *.log
