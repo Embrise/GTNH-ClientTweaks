@@ -80,10 +80,15 @@ public final class ExportDestination {
         return checkExisting(fromName(parent, name), null);
     }
 
+    /** Pure name syntax for the editor: never probe a slow or disconnected destination while typing. */
+    public static String validatePickedSyntax(Path candidate) {
+        if (candidate.getFileName() == null) return L10n.tr("gtnhclienttweaks.migration.err.invalidExportName");
+        return exportFileNameError(candidate.getFileName().toString());
+    }
+
     // A dialog returns the exact path. Rebuilding it from a display stem would strip a second .zip.
     public static String validatePicked(Path candidate, Path approved) {
-        if (candidate.getFileName() == null) return L10n.tr("gtnhclienttweaks.migration.err.invalidExportName");
-        String error = exportFileNameError(candidate.getFileName().toString());
+        String error = validatePickedSyntax(candidate);
         return error != null ? error : checkExisting(candidate, approved);
     }
 

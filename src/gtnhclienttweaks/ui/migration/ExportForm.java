@@ -199,12 +199,12 @@ final class ExportForm {
         return false;
     }
 
-    void applyPicked(Path chosen) {
+    void applyPicked(Path chosen, Path approved) {
         chosen = chosen.toAbsolutePath().normalize();
         destination = ExportDestination.fromDialog(chosen);
         exportName = ExportDestination.stripZipSuffix(destination.getFileName().toString());
         exportNameEdited = false;
-        approvedOverwrite = ExportDestination.approvedReplacement(chosen, destination);
+        approvedOverwrite = chosen.equals(destination) && destination.equals(approved) ? approved : null;
         editPath = false;
         manualPath = "";
         refreshError();
@@ -242,7 +242,7 @@ final class ExportForm {
                         error = L10n.tr("gtnhclienttweaks.migration.err.needZipExt");
                     } else {
                         destination = candidate;
-                        error = ExportDestination.validatePicked(candidate, null);
+                        error = ExportDestination.validatePickedSyntax(candidate);
                     }
                 } catch (InvalidPathException | SecurityException invalid) {
                     error = L10n.tr("gtnhclienttweaks.migration.err.invalidPath");
@@ -253,9 +253,9 @@ final class ExportForm {
             error = ExportDestination.exportFileNameError(exportName);
             if (error == null) {
                 destination = ExportDestination.fromName(destination.getParent(), exportName);
-                error = ExportDestination.validatePicked(destination, null);
+                error = ExportDestination.validatePickedSyntax(destination);
             }
-        } else error = ExportDestination.validatePicked(destination, approvedOverwrite);
+        } else error = ExportDestination.validatePickedSyntax(destination);
         exportNameError = error == null ? "" : error;
     }
 
@@ -266,9 +266,9 @@ final class ExportForm {
             : ExportDestination.defaultExportFileName(gameDir);
     }
 
-    void recordDone(Path target, String packVer, String instance, String noteText, List<MigrationItem> items) {
+    void recordDone(Path target, long bytes, String packVer, String instance, String noteText, List<MigrationItem> items) {
         doneDestination = target;
-        doneBytes = ExportDestination.size(target);
+        doneBytes = bytes;
         doneTime = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(new Date());
         doneOrigin = SourceInfo.formatPackOrigin(packVer, instance);
         doneNote = noteText;

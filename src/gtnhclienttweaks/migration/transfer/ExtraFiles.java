@@ -9,7 +9,6 @@ import gtnhclienttweaks.migration.model.ScanCoverage.Status;
 import gtnhclienttweaks.migration.settings.PersonalSettings;
 import gtnhclienttweaks.migration.source.DataSource;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.*;
 import java.util.*;
 
@@ -139,13 +138,11 @@ final class ExtraFiles {
                     List<String> warnings, MigrationItem.ProgressListener progress) throws IOException {
         int count = 0, skipped = 0;
         for (String path : files) {
-            Path dest = DataSource.checkedPath(root, root.resolve(path));
-            if (!Files.notExists(dest, LinkOption.NOFOLLOW_LINKS)) { skipped++; continue; }
             if (progress != null && (count + skipped) % 32 == 0)
                 progress.onProgress(L10n.tr("gtnhclienttweaks.migration.progress.copyExtra",
                     category.tag(), count + skipped + 1, files.size()), count + skipped, files.size());
-            try (InputStream in = src.stream(path)) { backup.writeNew(dest, in); }
-            count++;
+            if (backup.copyNewIfAbsent(root.resolve(path), src, path)) count++;
+            else skipped++;
         }
         if (skipped > 0) warnings.add(L10n.tr("gtnhclienttweaks.migration.warn.extraSkipped", category.tag(), skipped));
         return count;

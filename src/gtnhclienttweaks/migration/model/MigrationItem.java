@@ -338,8 +338,7 @@ public final class MigrationItem {
         else world.selected.remove(part);
         files.clear();
         files.addAll(world.payload());
-        bytes = 0;
-        for (String path : files) bytes += world.stamps.get(path).get(0);
+        bytes = world.payloadBytes();
     }
 
     private int serverIndex = -1;

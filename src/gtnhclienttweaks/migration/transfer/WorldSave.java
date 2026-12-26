@@ -34,8 +34,10 @@ final class WorldSave {
     }
 
     static NbtIo.Compound metadata(DataSource src, String path) throws IOException {
-        if (src.size(path) > 16777216) throw DataSource.ZipDataSource.invalid();
-        return NbtIo.readAuto(src.readFile(path));
+        try (DataSource.OpenedFile opened = src.openObserved(path)) {
+            if (opened.size > 16777216) throw DataSource.ZipDataSource.invalid();
+            return NbtIo.readAuto(opened.read());
+        }
     }
 
     private static WorldSnapshot read(DataSource src, String folder, boolean preview) throws IOException {

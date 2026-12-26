@@ -642,6 +642,24 @@ public class VerifyMigration {
                     && get(target, "journeymap/data/sp/A-import-1/tile.png").equals("new"), "Whole save retained");
 
                 Path other = root.resolve("other");
+                MigrationItem chosenWorld = items.stream().filter(it -> it.category == MigrationItem.Category.WORLD).findFirst().get();
+                String firstCopy = L10n.tr("gtnhclienttweaks.migration.world.copy", "A", 1, chosenWorld.world().payloadSize());
+                boolean[] changedTile = {false};
+                try {
+                    MigrationEngine.executeImport(ds, items, other, "", message -> {
+                        if (!message.equals(firstCopy) || changedTile[0]) return;
+                        try {
+                            put(source, map, "changed while copying");
+                            changedTile[0] = true;
+                        } catch (Exception e) { throw new AssertionError(e); }
+                    });
+                    throw new AssertionError("Changed file at actual world opening was accepted");
+                } catch (IOException expected) {}
+                check(changedTile[0] && !Files.exists(other.resolve("saves/A")) && !Files.exists(other.resolve(map)),
+                    "Changed companion file at copy time cannot expose a partial world");
+                put(source, map, "new");
+                items = MigrationEngine.scanSource(ds, other, "");
+                for (MigrationItem it : items) it.choose(true);
                 try {
                     MigrationEngine.executeImport(ds, items, other, "", message -> {
                         try { put(source, "saves/A/session.lock", "new session"); }

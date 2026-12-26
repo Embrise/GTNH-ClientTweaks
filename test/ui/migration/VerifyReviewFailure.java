@@ -78,6 +78,15 @@ public final class VerifyReviewFailure {
             Object plan = field("plan").get(screen);
             screen.exportForm.enterManualFallback();
             screen.func_73866_w_();
+            Path competing = temp.resolve("appeared-after-name.zip");
+            edit(screen, screen.exportForm.pathField, competing.toString());
+            Files.write(competing, new byte[]{19});
+            check(screen.exportForm.canConfirm(false), "Input checks syntax without probing an existing path");
+            press(screen, 3);
+            waitForWorker(screen);
+            check(Files.readAllBytes(competing)[0] == 19 && field("plan").get(screen) == plan
+                    && !((String) field("error").get(screen)).isEmpty(),
+                "A competing destination appearing after editing is refused in the worker, preserving the plan");
             edit(screen, screen.exportForm.pathField, failing.toString());
             edit(screen, screen.exportForm.noteField, "worker retry note");
             check(screen.exportForm.canConfirm(false), "Valid format reaches worker even when parent unavailable");

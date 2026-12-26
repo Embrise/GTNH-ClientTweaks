@@ -1,5 +1,6 @@
 import gtnhclienttweaks.migration.transfer.BackupTransaction;
 import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.source.DataSource;
 import java.io.IOException;
 import java.lang.reflect.*;
 import java.nio.file.*;
@@ -61,10 +62,81 @@ public final class VerifyBackupPathPerformance {
             }
             if (!Arrays.equals(Files.readAllBytes(file), new byte[]{3}))
                 throw new AssertionError("Concurrent original overwritten");
+            verifyBatch(game.resolve("batch"), ctor, commit);
         } finally {
             try (java.util.stream.Stream<Path> paths = Files.walk(game)) {
                 for (Path p : (Iterable<Path>) paths.sorted(Comparator.reverseOrder())::iterator) Files.deleteIfExists(p);
             }
         }
     }
+    /** Exercise actual owned-add publication and the same format-2 removal/commit routines
+     * used by public restore; no elapsed-time assertion or product instrumentation. */
+    private static void verifyBatch(Path game, Constructor<BackupTransaction> ctor, Method commit) throws Exception {
+        Files.createDirectories(game);
+        game = game.toRealPath();
+        int count = 64;
+        List<Path> files = new ArrayList<>();
+        Field boundaryField = BackupTransaction.class.getDeclaredField("boundary");
+        Field directoryField = BackupTransaction.class.getDeclaredField("dir");
+        Field plain = DataSource.RootBoundary.class.getDeclaredField("plainChecks");
+        Field strict = DataSource.RootBoundary.class.getDeclaredField("strictChecks");
+        for (Field field : Arrays.asList(boundaryField, directoryField, plain, strict)) field.setAccessible(true);
+        Method add = BackupTransaction.class.getDeclaredMethod("writeNew", Path.class, java.io.InputStream.class);
+        Method remove = BackupTransaction.class.getDeclaredMethod("stageRestoreRemoval", Path.class, Path.class);
+        add.setAccessible(true);
+        remove.setAccessible(true);
+        boolean ordinary = DataSource.nativeWindows(game, game) && game.getRoot() != null
+            && game.getRoot().toString().matches("[A-Za-z]:\\\\") && game.toString().indexOf('~') < 0;
+        for (Path part : game) ordinary &= DataSource.portablePathSegment(part.toString());
+        Path original;
+        try (BackupTransaction tx = ctor.newInstance(game, "batch-import")) {
+            Object guard = boundaryField.get(tx);
+            for (int i = 0; i < count; i++) {
+                Path file = game.resolve("journeymap/data/mp/Example/DIM0/day/region-" + i / 16 + "/tile-" + i + ".png");
+                files.add(file);
+                add.invoke(tx, file, new java.io.ByteArrayInputStream(new byte[]{(byte) i}));
+            }
+            if (ordinary) budget("stage", guard, plain, strict, 0, 0, count, 2, 4);
+            long beforePlain = plain.getLong(guard), beforeStrict = strict.getLong(guard);
+            commit.invoke(tx, (Object) null);
+            if (ordinary) budget("publish", guard, plain, strict, beforePlain, beforeStrict, count, 3, 4);
+            original = (Path) directoryField.get(tx);
+        }
+        for (int i = 0; i < count; i++) {
+            Path file = files.get(i);
+            if (Files.readAllBytes(file)[0] != (byte) i
+                    || !Files.isSameFile(file, original.resolve("added").resolve(game.relativize(file))))
+                throw new AssertionError("Batch publication lost bytes or recovery ownership");
+        }
+        // The public restore constructs a private undo transaction; exercising its real
+        // stageRestoreRemoval + commit on a subset allows reading the existing instance counters.
+        int half = count / 2;
+        try (BackupTransaction undo = ctor.newInstance(game, "batch-restore")) {
+            Object guard = boundaryField.get(undo);
+            for (int i = 0; i < half; i++) {
+                Path file = files.get(i), owner = original.resolve("added").resolve(game.relativize(file));
+                if (!Boolean.TRUE.equals(remove.invoke(undo, file, owner)))
+                    throw new AssertionError("Actual restore removal refused an owned addition");
+            }
+            if (ordinary) budget("restore stage", guard, plain, strict, 0, 0, half, 3, 4);
+            long beforePlain = plain.getLong(guard), beforeStrict = strict.getLong(guard);
+            commit.invoke(undo, (Object) null);
+            if (ordinary) budget("restore publish", guard, plain, strict, beforePlain, beforeStrict, half, 4, 5);
+        }
+        for (int i = 0; i < count; i++) {
+            if (Files.exists(files.get(i)) != (i >= half)) throw new AssertionError("Batch removal touched the wrong file");
+        }
+        // Also exercise the complete public format-2 restore entry, not just its internal batch.
+        BackupTransaction.restore(game, original);
+        for (Path file : files) if (Files.exists(file)) throw new AssertionError("Public restore did not remove remaining addition");
+    }
+
+    private static void budget(String phase, Object guard, Field plain, Field strict, long beforePlain,
+            long beforeStrict, int files, int minimumPerFile, int maximumPerFile) throws Exception {
+        long p = plain.getLong(guard) - beforePlain, s = strict.getLong(guard) - beforeStrict;
+        if (p < (long) files * minimumPerFile || p > (long) files * maximumPerFile + 12 || s > 4)
+            throw new AssertionError(phase + " must not reintroduce per-file strict real-path walks: plain=" + p + " strict=" + s);
+        System.out.printf(Locale.ROOT, "Batch path budget %s: %d files, %,d plain checks, %,d strict checks%n", phase, files, p, s);
+    }
+
 }

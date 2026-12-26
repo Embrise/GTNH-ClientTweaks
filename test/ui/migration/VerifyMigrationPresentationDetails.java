@@ -168,7 +168,7 @@ public final class VerifyMigrationPresentationDetails {
         Path path = temp.resolve("long-export-folder/another-component/actual.zip");
         Files.createDirectories(path.getParent());
         Files.write(path, new byte[]{1,2,3});
-        form.applyPicked(path);
+        form.applyPicked(path, gtnhclienttweaks.migration.transfer.ExportDestination.approvedReplacement(path, path));
         form.exportNote = "fixture note";
         form.layoutReview(new FontRenderer(), 22, Math.min(width - 22, 742), 52, 165);
         check(form.noteField != null && form.noteField.func_146179_b().equals("fixture note"),
@@ -177,8 +177,8 @@ public final class VerifyMigrationPresentationDetails {
         check(detail.entries.stream().anyMatch(e -> e.isPath && path.toString().equals(e.value))
                 && detail.entries.stream().noneMatch(e -> "fixture note".equals(e.value)),
             "Destination detail shows full actual save location without repeating the form note");
-        form.recordDone(path, "GTNH 2.9.3", "Fixture", "fixture note", Collections.emptyList());
-        form.applyPicked(temp.resolve("different.zip"));
+        form.recordDone(path, Files.size(path), "GTNH 2.9.3", "Fixture", "fixture note", Collections.emptyList());
+        form.applyPicked(temp.resolve("different.zip"), null);
         DetailRenderer.DetailCard done = new DetailRenderer.DetailCard("", 0);
         form.fillDoneCard(done);
         check(done.entries.stream().anyMatch(e -> e.value.contains("actual.zip"))
@@ -230,9 +230,15 @@ public final class VerifyMigrationPresentationDetails {
         MigrationScreen.ReviewConsent consent = screen.reviewConsents.stream().filter(c -> c.source)
             .findFirst().orElseThrow(AssertionError::new);
         screen.func_73864_a(consent.x + 4, consent.y + 4, 0);
-        // Review count is still the frozen selection.
+        // The import review uses the frozen summary row, not a repeated footer.
         game.choose(false);
-        assertFooter(screen, totals.label(false));
+        screen.field_146289_q.lines.clear();
+        screen.func_73863_a(0, 0, 0);
+        check(((List<?>) field("countFooterLines").get(screen)).isEmpty(),
+            "Confirmed import does not repeat the frozen counts at the bottom");
+        check(screen.list.rows.stream().anyMatch(row -> row.inspectKey.equals("review:summary")
+                && totals.label(true).equals(row.description)),
+            "Review summary still describes the frozen selection rather than mutable choices");
     }
 
     private static void assertFooter(MigrationScreen screen, String expected) throws Exception {
