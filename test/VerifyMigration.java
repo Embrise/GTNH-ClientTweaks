@@ -71,7 +71,7 @@ public class VerifyMigration {
         VerifyExportClassification.run();
         VerifySettingDiff.run();
         VerifyModMetadata.run();
-        VerifyModRiskCoverage.run();
+        VerifyModRiskCoverage.run(gtnhclienttweaks.ui.migration.VerifyModMetadataRows::targetOnlyDisabled);
         VerifyBackupOwnership.run();
         VerifyArchiveBoundaries.run();
         VerifyNativeBoundaries.run();

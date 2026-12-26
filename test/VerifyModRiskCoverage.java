@@ -63,7 +63,7 @@ public final class VerifyModRiskCoverage {
             .findFirst().orElseThrow(() -> new AssertionError("Missing target-only fixture row " + id));
     }
 
-    private static void targetOnlyDisabled(Path base) throws Exception {
+    private static void targetOnlyDisabled(Path base, java.util.function.Consumer<ModCheck> verifyRows) throws Exception {
         Path source = Files.createDirectories(base.resolve("source/GTNH_2.9.3"));
         Path target = Files.createDirectories(base.resolve("target/GTNH_2.9.3"));
         Files.write(source.resolve("options.txt"), "gamma:0.5".getBytes(StandardCharsets.UTF_8));
@@ -81,7 +81,7 @@ public final class VerifyModRiskCoverage {
                 && targetOnly(mods, "only-enabled").state == ModCheck.State.TARGET_ONLY
                 && !mods.incomplete && !mods.requiresWorldConfirmation(),
             "Identified target-only disabled mod must be informational, got " + row.state);
-        gtnhclienttweaks.ui.migration.VerifyModMetadataRows.targetOnlyDisabled(mods);
+        verifyRows.accept(mods);
 
         Path duplicate = disabled.resolveSibling("duplicate.jar.disabled");
         for (boolean sameHash : new boolean[]{true, false}) {
@@ -124,14 +124,14 @@ public final class VerifyModRiskCoverage {
             "Same filename does not establish a mod identity or disable a different source mod");
     }
 
-    public static void run() throws Exception {
+    public static void run(java.util.function.Consumer<ModCheck> verifyRows) throws Exception {
         Path root = Files.createTempDirectory("mod-risk-coverage");
         String added = null;
         Field catalogField = PackCatalog.class.getDeclaredField("MODS");
         catalogField.setAccessible(true);
         @SuppressWarnings("unchecked") Map<String,Object> catalog = (Map<String,Object>) catalogField.get(null);
         try {
-            targetOnlyDisabled(root.resolve("target-only"));
+            targetOnlyDisabled(root.resolve("target-only"), verifyRows);
             Map<String,Object> official = null;
             for (Object raw : catalog.values()) {
                 Map<String,Object> entry = MiniJson.asObject(raw);
