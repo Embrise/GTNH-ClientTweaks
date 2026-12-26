@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-from tools.privacy_check import issues, resolve_commit
+from tools.privacy_check import issues, require_complete_history, resolve_commit
 from tools.release_notes import release_history, release_notes
 from tools.version import parse_version
 
@@ -499,6 +499,7 @@ def prepare(version):
 
 
 def check_history(raw_ref, curated_ref, base_ref):
+    require_complete_history(local_git)
     raw, curated, base = (resolve_commit(value, local_git) for value in (raw_ref, curated_ref, base_ref))
     actual_bases = local_git("merge-base", "--all", raw, curated).decode().splitlines()
     require(actual_bases == [base], "Original and curated history do not have the specified unique common base")

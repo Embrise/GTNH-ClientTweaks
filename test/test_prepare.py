@@ -44,6 +44,7 @@ class PreparedFixture:
             "socket.create_connection = reject\nsocket.socket.connect = reject\nsocket.socket.connect_ex = reject\n",
             encoding="utf8")
         self.env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+                        GIT_CONFIG_COUNT="0", GIT_CONFIG_PARAMETERS="",
                         GIT_TERMINAL_PROMPT="0", PYTHONDONTWRITEBYTECODE="1", PYTHONPATH=str(guard))
         self.git("init", "--initial-branch=2.9")
         self.git("config", "user.name", "Preparation Fixture")

@@ -571,7 +571,8 @@ class ReleaseTest(unittest.TestCase):
 
     def test_real_effective_push_config_without_remote_access(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(r, "ROOT", Path(folder)), \
-                patch.dict(os.environ, {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}):
+                patch.dict(os.environ, {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+                                        "GIT_CONFIG_COUNT": "0", "GIT_CONFIG_PARAMETERS": ""}):
             r.git("init", "-q")
             r.git("remote", "add", "origin", r.ORIGIN)
             r.check_push_target()
@@ -616,7 +617,8 @@ class ReleaseTest(unittest.TestCase):
                 return original(*args, **kwargs)
 
             with patch.multiple(r, ROOT=root, BUILD=root, git=local), \
-                    patch.dict(os.environ, {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}):
+                    patch.dict(os.environ, {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+                                        "GIT_CONFIG_COUNT": "0", "GIT_CONFIG_PARAMETERS": ""}):
                 local("init", "-q")
                 local("remote", "add", "origin", r.ORIGIN)
                 local("config", "user.name", "Fixture")

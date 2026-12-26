@@ -348,11 +348,11 @@ python release.py
 
 | 检查 | 本地命令 | 范围 |
 |---|---|---|
-| Privacy | `python tools/privacy_check.py history`；可加 `--ref <完整引用或唯一提交 ID>` | 扫描指定提交（默认当前提交）可达的历史文件，需完整克隆，不替代二进制及提交/附注身份等完整隐私专项审查 |
+| Privacy | `python tools/privacy_check.py history`；可加 `--ref <完整引用或唯一提交 ID>` | 扫描指定提交（默认当前提交）可达的历史文件；浅克隆或无法确认完整历史时拒绝，不自动补齐历史。不替代二进制及提交/附注身份等完整隐私专项审查 |
 | Source checks | `python build.py --check-sources` | 校验版本格式、中英文语言键与占位符、Java 硬编码中文、迁移复查标记、整合包基准数据及 Git 跟踪 Markdown 的简单本地内联路径与标题锚（忽略代码、外链，不联网；无 Git 的源码导出不执行链接核查） |
 | Python tests | `python -m unittest discover -s test -p "test_*.py" -v` | 运行 Python 工具测试 |
 
-`--check-history` 仅读取本地 Git 对象与缓存，报告所核开发点的连通性（非完整对象 `fsck`）；不验证真实远端、不批准、不替代历史隐私和独立核验。
+`--check-history` 同样要求完整本地历史，浅克隆或未知时拒绝，不自动补齐；只读取本地 Git 对象与缓存，报告所核开发点的连通性（非完整对象 `fsck`），不验证真实远端、不批准、不替代历史隐私和独立核验。
 
 CI 不编译 Java，也不进行游戏实机验收。统一按实际风险和交付阶段确定验证范围，未通过不提交；独立审查职责及阶段门槛见 [1.5](#15-开发完成确认与未公开提交整理)。
 

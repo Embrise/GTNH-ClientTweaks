@@ -1,6 +1,7 @@
 """The old backup format can outlive both historical directories."""
 from contextlib import redirect_stderr
 import io
+import os
 from pathlib import Path
 import subprocess
 import tempfile
@@ -37,7 +38,9 @@ class ReviewTests(unittest.TestCase):
 
 class DocLinkTests(unittest.TestCase):
     def test_local_links_from_tracked_markdown_only(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with tempfile.TemporaryDirectory() as tmp, \
+                patch.dict(os.environ, {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+                                        "GIT_CONFIG_COUNT": "0", "GIT_CONFIG_PARAMETERS": ""}):
             root = Path(tmp)
             docs = root / "docs"
             docs.mkdir()

@@ -61,6 +61,17 @@ def git(*args):
     return subprocess.check_output(["git", *args], cwd=ROOT, env=git_env())
 
 
+def require_complete_history(read_git=git):
+    """Fail closed before a history traversal could silently stop at a shallow boundary."""
+    message = "History check requires a complete local Git repository; shallow or unknown history is not sufficient."
+    try:
+        state = read_git("rev-parse", "--is-shallow-repository").strip()
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise ValueError(message) from error
+    if state != b"false":
+        raise ValueError(message)
+
+
 def resolve_commit(ref, read_git=git):
     """Resolve a literal ref or unique object prefix, not a revision expression."""
     if ref == "HEAD":
@@ -128,6 +139,11 @@ def main():
     args = parser.parse_args()
     if args.ref is not None and args.mode != "history":
         parser.error("--ref requires history mode")
+    if args.mode == "history":
+        try:
+            require_complete_history()
+        except ValueError as error:
+            sys.exit(str(error))
     try:
         ref = resolve_commit(args.ref) if args.ref is not None else None
     except (ValueError, OSError, subprocess.CalledProcessError):

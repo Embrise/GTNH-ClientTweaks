@@ -22,6 +22,7 @@ class HistoryFixture:
         self.root.mkdir()
         self.trace = Path(folder) / "history-git-trace.jsonl"
         self.env = dict(os.environ, GIT_CONFIG_GLOBAL=os.devnull, GIT_CONFIG_NOSYSTEM="1",
+                        GIT_CONFIG_COUNT="0", GIT_CONFIG_PARAMETERS="",
                         GIT_TERMINAL_PROMPT="0", PYTHONDONTWRITEBYTECODE="1")
         self.git("init", "--initial-branch=2.9")
         self.git("config", "user.name", "History Fixture")
@@ -69,10 +70,10 @@ class HistoryFixture:
     def refs(self):
         return self.git("for-each-ref", "--format=%(refname) %(objectname)")
 
-    def call(self, script, *args):
+    def call(self, script, *args, cwd=None):
         if self.trace.exists():
             self.trace.unlink()
-        return subprocess.run([sys.executable, "-B", script, *args], cwd=self.root,
+        return subprocess.run([sys.executable, "-B", script, *args], cwd=cwd or self.root,
                               env=dict(self.env, GIT_TRACE2_EVENT=str(self.trace)), stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, text=True, encoding="utf8", errors="replace", timeout=30)
 
@@ -85,7 +86,7 @@ class HistoryFixture:
                     if json.loads(line).get("event") == "start" and json.loads(line).get("argv")]
         test.assertTrue(commands)
         allowed = {"rev-parse", "merge-base", "rev-list", "diff", "for-each-ref", "check-ref-format",
-                   "show-ref", "fsck", "status", "ls-tree", "cat-file"}
+                   "show-ref", "fsck", "status", "ls-tree", "ls-files", "cat-file"}
         for command in commands:
             if command[:2] in (["refs", "verify"], ["commit-graph", "verify"], ["multi-pack-index", "verify"]):
                 continue
@@ -161,6 +162,48 @@ class HistoryChecks(unittest.TestCase):
             result = f.check()
             self.assertNotEqual(result.returncode, 0, result.stdout)
             self.assertNotIn("Selected Git object connectivity: PASS", result.stdout)
+
+    def test_shallow_clone_cannot_pass_history_privacy_or_mapping(self):
+        with self.fixture() as f:
+            # The real deleted fixture credential is visible in complete history.
+            full = f.call("tools/privacy_check.py", "history", "--ref", "refs/heads/dev/2.9")
+            self.assertNotEqual(full.returncode, 0, full.stdout)
+            self.assertIn("credential", full.stdout)
+            self.assertNotIn(f.secret, full.stdout)
+
+            shallow = f.root.parent / "shallow"
+            # file:// makes Git honor depth even for this entirely local synthetic repository.
+            f.git("clone", "--depth", "1", "--no-single-branch", "--no-tags", "--branch", "dev/2.9",
+                  f.root.as_uri(), str(shallow))
+            def read(*args):
+                return f.git("-C", str(shallow), *args)
+            self.assertEqual(read("rev-parse", "--is-shallow-repository").strip(), b"true")
+            self.assertEqual(read("rev-list", "--count", "HEAD").strip(), b"1")
+            self.assertEqual(read("rev-parse", "HEAD").decode().strip(), f.raw)
+            self.assertEqual(read("rev-parse", "refs/remotes/origin/2.9").decode().strip(), f.curated)
+            original = (read("rev-parse", "HEAD"), read("for-each-ref", "--format=%(refname) %(objectname)"),
+                        read("status", "--porcelain"))
+            self.assertEqual(original[2], b"")
+            for script, args in (
+                ("tools/privacy_check.py", ("history",)),
+                ("tools/privacy_check.py", ("history", "--ref", f.raw)),
+                ("release.py", ("--check-history", f.raw, f.curated, "--base", f.base)),
+            ):
+                with self.subTest(script=script, args=args):
+                    result = f.call(script, *args, cwd=shallow)
+                    self.assertNotEqual(result.returncode, 0, result.stdout)
+                    self.assertIn("shallow or unknown history", result.stdout)
+                    self.assertNotIn("Privacy check passed", result.stdout)
+                    self.assertNotIn("Selected Git object connectivity: PASS", result.stdout)
+                    self.assertNotIn(f.secret, result.stdout)
+                    f.assert_only_read_commands(self)
+            # Index/worktree checks have no history-completeness requirement.
+            for mode in ("index", "worktree"):
+                result = f.call("tools/privacy_check.py", mode, cwd=shallow)
+                self.assertEqual(result.returncode, 0, result.stdout)
+                f.assert_only_read_commands(self)
+            self.assertEqual((read("rev-parse", "HEAD"), read("for-each-ref", "--format=%(refname) %(objectname)"),
+                              read("status", "--porcelain")), original)
 
     def test_privacy_ref_scans_deleted_history_not_current_head(self):
         with self.fixture() as f:
