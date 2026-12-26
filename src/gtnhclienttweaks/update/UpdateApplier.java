@@ -178,10 +178,8 @@ public final class UpdateApplier {
         int retries = java.io.File.separatorChar == '\\' ? 12 : 0;
         while (true) {
             try {
-                if (!Files.isRegularFile(active, LinkOption.NOFOLLOW_LINKS)
-                        || !sha256Hex(active).equalsIgnoreCase(sha)
-                        || !Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) return;
-                moveNameIfSupported(active, target);
+                if (!Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) return;
+                moveNameIfSupported(active, target, sha);
                 return;
             } catch (java.nio.file.AtomicMoveNotSupportedException | java.nio.file.FileAlreadyExistsException
                     | java.nio.file.NoSuchFileException stop) {
@@ -206,7 +204,7 @@ public final class UpdateApplier {
      * uses MoveFileEx with flags=0 for a plain move; ATOMIC_MOVE instead uses
      * REPLACE_EXISTING. Do not apply the former assumption to other providers.
      */
-    private static boolean moveNameIfSupported(Path active, Path target) throws IOException {
+    private static boolean moveNameIfSupported(Path active, Path target, String sha) throws IOException {
         if (java.io.File.separatorChar != '\\'
                 || active.getFileSystem() != FileSystems.getDefault()
                 || target.getFileSystem() != FileSystems.getDefault()
@@ -224,7 +222,9 @@ public final class UpdateApplier {
         FileStore store = Files.getFileStore(parent);
         if (!"NTFS".equalsIgnoreCase(store.type()) || !store.equals(Files.getFileStore(active))) return false;
         // Same parent on the same real volume: no cross-volume copy/delete fallback.
-        // No replace option: the native filesystem rejects an intervening creator.
+        // Revalidate the active bytes after the real path/store checks. No replace
+        // option: the native filesystem rejects an intervening target creator.
+        if (!matchesSha256(active, sha)) return false;
         Files.move(active, target);
         return true;
     }

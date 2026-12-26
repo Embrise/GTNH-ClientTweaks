@@ -955,7 +955,7 @@ public class VerifyUpdater {
 
     private static void testNamePublicationBoundary() throws Exception {
         Path root = Files.createTempDirectory("ct-rename-guard");
-        java.lang.reflect.Method move = UpdateApplier.class.getDeclaredMethod("moveNameIfSupported", Path.class, Path.class);
+        java.lang.reflect.Method move = UpdateApplier.class.getDeclaredMethod("moveNameIfSupported", Path.class, Path.class, String.class);
         move.setAccessible(true);
         java.lang.reflect.Method rename = UpdateApplier.class.getDeclaredMethod("syncName", Path.class, Path.class, String.class);
         rename.setAccessible(true);
@@ -977,7 +977,7 @@ public class VerifyUpdater {
                     // The real production move receives a later competing path after our
                     // earlier absent observation, independently of syncName's precheck.
                     try {
-                        move.invoke(null, active, target);
+                        move.invoke(null, active, target, sha);
                         throw new AssertionError("Native no-replace boundary accepted a competing target");
                     } catch (java.lang.reflect.InvocationTargetException conflict) {
                         check(conflict.getCause() instanceof java.nio.file.FileAlreadyExistsException,
