@@ -32,7 +32,7 @@ class HistoryFixture:
         (self.root / ".gitattributes").write_bytes(b"* text eol=lf\n")
         shutil.copyfile(ROOT / "release.py", self.root / "release.py")
         (self.root / "tools").mkdir()
-        for n in ("release_notes.py", "privacy_check.py", "version.py"):
+        for n in ("release_notes.py", "privacy_check.py", "version.py", "release_identity.py"):
             shutil.copyfile(ROOT / "tools" / n, self.root / "tools" / n)
         self.state = self.root / "state.txt"
         self.state.write_bytes(b"base\n")
