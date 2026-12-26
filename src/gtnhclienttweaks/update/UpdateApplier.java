@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
+import java.nio.file.FileStore;
+import java.nio.file.FileSystems;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -138,7 +140,8 @@ public final class UpdateApplier {
         String expectedSha256 = args[4];
         Path sidecar = args[5].isEmpty() ? null : Paths.get(args[5]);
         if (!install(oldJar, pendingJar, newJar, expectedSha256, sidecar, 60_000L, () -> {}, args[7], args[8])) return null;
-        return args.length == 10 ? prismCommand(oldJar.getParent(), args[9]) : null;
+        return args.length == 10 && readyToRestart(oldJar, newJar, expectedSha256)
+            ? prismCommand(oldJar.getParent(), args[9]) : null;
     }
 
     // Extracted alone. A custom name or another compatibility track is never a rename candidate.
@@ -178,7 +181,7 @@ public final class UpdateApplier {
                 if (!Files.isRegularFile(active, LinkOption.NOFOLLOW_LINKS)
                         || !sha256Hex(active).equalsIgnoreCase(sha)
                         || !Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) return;
-                Files.move(active, target, StandardCopyOption.ATOMIC_MOVE);
+                moveNameIfSupported(active, target);
                 return;
             } catch (java.nio.file.AtomicMoveNotSupportedException | java.nio.file.FileAlreadyExistsException
                     | java.nio.file.NoSuchFileException stop) {
@@ -194,6 +197,48 @@ public final class UpdateApplier {
             } catch (IOException | SecurityException ignored) {
                 return;
             }
+        }
+    }
+
+    /**
+     * Optional filename correction requires a single, native no-replace rename.
+     * The verified standard Windows implementation on a same-volume NTFS directory
+     * uses MoveFileEx with flags=0 for a plain move; ATOMIC_MOVE instead uses
+     * REPLACE_EXISTING. Do not apply the former assumption to other providers.
+     */
+    private static boolean moveNameIfSupported(Path active, Path target) throws IOException {
+        if (java.io.File.separatorChar != '\\'
+                || active.getFileSystem() != FileSystems.getDefault()
+                || target.getFileSystem() != FileSystems.getDefault()
+                || !"sun.nio.fs.WindowsFileSystemProvider".equals(active.getFileSystem().provider().getClass().getName())
+                || !active.isAbsolute() || !active.normalize().equals(active)
+                || !target.isAbsolute() || !target.normalize().equals(target)
+                || active.getParent() == null || !active.getParent().equals(target.getParent())
+                || !standardNames(active, target)) return false;
+        Path parent = active.getParent();
+        String drive = parent.getRoot().toString();
+        if (!drive.matches("[A-Za-z]:\\\\")
+                || !parent.toRealPath().equals(parent)
+                || !Files.isRegularFile(active, LinkOption.NOFOLLOW_LINKS)
+                || !active.toRealPath().equals(active)) return false;
+        FileStore store = Files.getFileStore(parent);
+        if (!"NTFS".equalsIgnoreCase(store.type()) || !store.equals(Files.getFileStore(active))) return false;
+        // Same parent on the same real volume: no cross-volume copy/delete fallback.
+        // No replace option: the native filesystem rejects an intervening creator.
+        Files.move(active, target);
+        return true;
+    }
+
+    private static boolean readyToRestart(Path active, Path target, String sha) {
+        try {
+            Path old = active.toAbsolutePath().normalize(), advertised = target.toAbsolutePath().normalize();
+            if (old.equals(advertised)) return matchesSha256(old, sha);
+            // A competing standard name remains untouched. A successful byte swap
+            // alone cannot authorize restarting a game with two possible load paths.
+            return (matchesSha256(old, sha) && Files.notExists(advertised, LinkOption.NOFOLLOW_LINKS))
+                || (matchesSha256(advertised, sha) && Files.notExists(old, LinkOption.NOFOLLOW_LINKS));
+        } catch (IOException | RuntimeException unavailable) {
+            return false;
         }
     }
 
@@ -291,7 +336,7 @@ public final class UpdateApplier {
                     Files.deleteIfExists(staged);
                 }
             }
-            if (!validRollback(backup, oldSha)) return false;
+            if (!matchesSha256(backup, oldSha)) return false;
             // A repeat installation can reuse a verified backup. Keep it among the newest three.
             if (reuse) Files.setLastModifiedTime(backup, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis()));
             afterBackup.run();
@@ -304,7 +349,7 @@ public final class UpdateApplier {
                             || (!active.equals(advertised) && !Files.notExists(advertised, LinkOption.NOFOLLOW_LINKS))) return false;
                     // The old copy may have changed during the exit handoff or a Windows sharing retry.
                     // A verified copy must still be present at the actual replacement boundary.
-                    if (!validRollback(backup, oldSha)) return false;
+                    if (!matchesSha256(backup, oldSha)) return false;
                     Files.move(pending, active, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
                     break;
                 } catch (java.nio.file.AtomicMoveNotSupportedException e) {
@@ -343,8 +388,9 @@ public final class UpdateApplier {
         }
     }
 
-    private static boolean validRollback(Path backup, String oldSha) throws IOException {
-        return Files.isRegularFile(backup, LinkOption.NOFOLLOW_LINKS) && oldSha.equals(sha256Hex(backup));
+    private static boolean matchesSha256(Path file, String sha) throws IOException {
+        return sha != null && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
+            && sha256Hex(file).equalsIgnoreCase(sha.trim());
     }
 
     private static long parseLongSafe(String s) {

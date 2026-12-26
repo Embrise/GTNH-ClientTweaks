@@ -53,6 +53,7 @@ public class VerifyUpdater {
         testSubprocessApplier("2.9-0.2.0-dev2", "2.9-0.2.0");
         testSubprocessApplier("2.9-0.4.2-pre2-dev1", "2.9-0.4.2-pre2");
         testExitRepair();
+        testNamePublicationBoundary();
         testWindowsRenameRetry();
         testRollbackRetention();
         testPrismRestart();
@@ -919,11 +920,9 @@ public class VerifyUpdater {
             ).start();
             int exit = p.waitFor();
             check(exit == 0, "UpdateApplier subprocess exited with " + exit);
-            check(!Files.exists(oldJar), "No stale versioned JAR should remain");
+            assertInstalledName(oldJar, newJar, newBytes);
             check(!Files.exists(pendingJar), "Pending jar should be gone");
             check(!Files.exists(sidecar), "Sidecar should be gone");
-            check(Files.isRegularFile(newJar) && java.util.Arrays.equals(newBytes, Files.readAllBytes(newJar)),
-                "Subprocess must place newJar intact");
             check(!Files.exists(tempDir), "Extracted tempDir must clean itself up");
             check(java.util.Arrays.equals(oldBytes, Files.readAllBytes(rollbackPath(oldJar, oldBytes))),
                 "Actual standalone helper must preserve the old JAR rollback");
@@ -931,6 +930,87 @@ public class VerifyUpdater {
         } finally {
             deleteTree(tmp);
         }
+    }
+
+    private static boolean nativeRenameFixture(Path directory) throws IOException {
+        return java.io.File.separatorChar == '\\'
+            && directory.getFileSystem() == java.nio.file.FileSystems.getDefault()
+            && "sun.nio.fs.WindowsFileSystemProvider".equals(directory.getFileSystem().provider().getClass().getName())
+            && directory.toRealPath().equals(directory)
+            && directory.getRoot().toString().matches("[A-Za-z]:\\\\")
+            && "NTFS".equalsIgnoreCase(Files.getFileStore(directory).type());
+    }
+
+    private static Path expectedInstalledName(Path old, Path target) throws IOException {
+        return nativeRenameFixture(old.getParent()) ? target : old;
+    }
+
+    private static void assertInstalledName(Path old, Path target, byte[] bytes) throws IOException {
+        Path expected = expectedInstalledName(old, target);
+        Path absent = expected.equals(old) ? target : old;
+        check(Files.isRegularFile(expected) && java.util.Arrays.equals(Files.readAllBytes(expected), bytes)
+                && Files.notExists(absent, java.nio.file.LinkOption.NOFOLLOW_LINKS),
+            "Expected one valid active JAR; safe same-volume rename or preserved original load name");
+    }
+
+    private static void testNamePublicationBoundary() throws Exception {
+        Path root = Files.createTempDirectory("ct-rename-guard");
+        java.lang.reflect.Method move = UpdateApplier.class.getDeclaredMethod("moveNameIfSupported", Path.class, Path.class);
+        move.setAccessible(true);
+        java.lang.reflect.Method rename = UpdateApplier.class.getDeclaredMethod("syncName", Path.class, Path.class, String.class);
+        rename.setAccessible(true);
+        java.lang.reflect.Method restart = UpdateApplier.class.getDeclaredMethod("readyToRestart", Path.class, Path.class, String.class);
+        restart.setAccessible(true);
+        byte[] installed = buildDummyModJar("gtnhclienttweaks", "2.9-0.4.1");
+        String sha = sha256(installed);
+        try {
+            if (nativeRenameFixture(root)) {
+                for (boolean same : new boolean[]{false, true}) {
+                    Path dir = Files.createDirectory(root.resolve("competition-" + same));
+                    Path active = Files.write(dir.resolve("GTNH-ClientTweaks-2.9-0.4.0.jar"), installed);
+                    Path target = dir.resolve("GTNH-ClientTweaks-2.9-0.4.1.jar");
+                    Path ours = Files.createLink(dir.resolve("active.proof"), active);
+                    check(Files.notExists(target), "Fixture must observe absent target");
+                    byte[] foreign = same ? installed : buildDummyModJar("other", "2.9-0.4.1");
+                    Files.write(target, foreign);
+                    Path theirs = Files.createLink(dir.resolve("foreign.proof"), target);
+                    // The real production move receives a later competing path after our
+                    // earlier absent observation, independently of syncName's precheck.
+                    try {
+                        move.invoke(null, active, target);
+                        throw new AssertionError("Native no-replace boundary accepted a competing target");
+                    } catch (java.lang.reflect.InvocationTargetException conflict) {
+                        check(conflict.getCause() instanceof java.nio.file.FileAlreadyExistsException,
+                            "Need actual native rejection, not an unrelated fixture failure: " + conflict.getCause());
+                    }
+                    rename.invoke(null, active, target, sha);
+                    check(Files.isSameFile(active, ours) && Files.isSameFile(target, theirs)
+                            && !Files.isSameFile(active, target) && java.util.Arrays.equals(foreign, Files.readAllBytes(target)),
+                        "Competing load path or active file lost ownership");
+                    check(!(Boolean) restart.invoke(null, active, target, sha), "Competing load name must block automatic restart");
+                    Files.move(target, dir.resolve("retained-foreign"));
+                    check((Boolean) restart.invoke(null, active, target, sha), "Sole verified previous name can be loaded");
+                    rename.invoke(null, active, target, sha);
+                    check(Files.notExists(active) && Files.isSameFile(target, ours)
+                            && (Boolean) restart.invoke(null, active, target, sha),
+                        "Retry after the external conflict is manually resolved must preserve one owned inode");
+                }
+            } else {
+                System.out.println("Native NTFS rename fixture unavailable; checking safe unsupported fallback.");
+            }
+            // A real non-default filesystem must not be treated as a Windows NTFS rename provider.
+            Path archive = root.resolve("unsupported.zip");
+            try (java.nio.file.FileSystem zip = java.nio.file.FileSystems.newFileSystem(
+                    java.net.URI.create("jar:" + archive.toUri()), java.util.Collections.singletonMap("create", "true"))) {
+                Path active = Files.write(zip.getPath("/GTNH-ClientTweaks-2.9-0.4.0.jar"), installed),
+                    target = zip.getPath("/GTNH-ClientTweaks-2.9-0.4.1.jar");
+                rename.invoke(null, active, target, sha);
+                check(Files.isRegularFile(active) && Files.notExists(target)
+                        && java.util.Arrays.equals(installed, Files.readAllBytes(active)),
+                    "Unknown provider must keep the verified old load name");
+            }
+        } finally { deleteTree(root); }
+        System.out.println("Verified name publication, competing identity, restart guard and provider fallback");
     }
 
     private static void testWindowsRenameRetry() throws Exception {
@@ -941,6 +1021,7 @@ public class VerifyUpdater {
         rename.setAccessible(true);
         Path mods = Files.createTempDirectory("locked-jar");
         try {
+            if (!nativeRenameFixture(mods)) return;
             Path active = mods.resolve("GTNH-ClientTweaks-2.9-0.3.3.jar");
             Path target = mods.resolve("GTNH-ClientTweaks-2.9-0.4.0.jar");
             byte[] installed = {1, 2, 3};
@@ -1008,22 +1089,21 @@ public class VerifyUpdater {
                 check(Files.exists(custom) && !Files.exists(target), "Keep custom and other-track names");
                 Files.move(custom, old);
             }
-            simulateExit(old, current, target);
-            check(!Files.exists(old) && java.util.Arrays.equals(installed, Files.readAllBytes(target)),
-                "Exit fixes the name left by a prior updater without changing bytes");
+            simulateExit(old, current, expectedInstalledName(old, target));
+            assertInstalledName(old, target, installed);
             check(!Files.exists(rollbackPath(old, installed)), "Name repair creates no redundant backup");
 
-            Files.move(target, old);
+            if (Files.exists(target)) Files.move(target, old);
             String next = "2.9-0.4.0";
             Path latest = mods.resolve("GTNH-ClientTweaks-" + next + ".jar");
             byte[] update = buildDummyModJar("gtnhclienttweaks", next);
             Path pending = Files.write(mods.resolve(latest.getFileName() + ".pending"), update);
             Path record = Files.write(mods.resolve(UpdateManager.SIDECAR_NAME), ("requiredMods={}\nversion=" + next + "\nfileName="
                 + latest.getFileName() + "\nsha256=" + sha256(update) + "\n").getBytes(StandardCharsets.UTF_8));
-            simulateExit(old, current, latest);
+            simulateExit(old, current, expectedInstalledName(old, latest));
             check(Files.exists(rollbackPath(target, installed)), "Rollback uses actual version even for a stale name");
-            check(!Files.exists(old) && !Files.exists(target) && !Files.exists(pending) && !Files.exists(record)
-                && java.util.Arrays.equals(update, Files.readAllBytes(latest)), "Installation takes priority over name repair");
+            assertInstalledName(old, latest, update);
+            check(!Files.exists(target) && !Files.exists(pending) && !Files.exists(record), "Installation takes priority over name repair");
         } finally { deleteTree(mods); }
     }
 
@@ -1052,15 +1132,15 @@ public class VerifyUpdater {
                 byte[] next = buildDummyModJar("gtnhclienttweaks", version);
                 Path pending = Files.write(mods.resolve(target.getFileName() + ".pending"), next);
                 check(UpdateApplier.applyNow(active, pending, target, sha256(next), null, 0L), "Consecutive update");
-                check(!Files.exists(active) && Files.isRegularFile(target), "One active JAR after each update");
+                assertInstalledName(active, target, next);
                 backups[i] = rollbackPath(active, bytes);
                 Files.setLastModifiedTime(backups[i], java.nio.file.attribute.FileTime.fromMillis(100000L + i * 2000L));
-                active = target;
+                active = expectedInstalledName(active, target);
                 bytes = next;
             }
             // Older updaters retained the original filename across multiple versions.
-            backups[4] = Files.move(backups[4], mods.resolve(backups[4].getFileName().toString()
-                .replace("0.3.5.jar", "0.3.1.jar")));
+            Path olderName = mods.resolve(backups[4].getFileName().toString().replace("0.3.5.jar", "0.3.1.jar"));
+            if (!backups[4].equals(olderName)) backups[4] = Files.move(backups[4], olderName);
             byte[] foreign = buildDummyModJar("other", "2.9-0.3.0");
             byte[] otherTrack = buildDummyModJar("gtnhclienttweaks", "2.10-0.3.0");
             Path[] protectedFiles = {
