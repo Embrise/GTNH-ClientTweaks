@@ -994,3 +994,4 @@ gtnhclienttweaks.update.state.recoveryError=Pending update blocked
 gtnhclienttweaks.migration.warn.vpInvalid=Invalid VisualProspecting dimension data; skipped
 gtnhclienttweaks.update.mgr.stageUnavailable=Cannot stage the update safely (file conflict or filesystem lacks hard-link support). Please open the release page to install manually.
 gtnhclienttweaks.migration.pref.storageLayout=Station Layout
+gtnhclienttweaks.update.recoveryGuide=Recovery: close the game and wait for the updater to exit. If a working ClientTweaks JAR is present, do not add another. If no active JAR remains, verify the previous SHA-256 and copy the backup to the original name without replacing anything. Keep the backup; stop on conflicts or an invalid digest.

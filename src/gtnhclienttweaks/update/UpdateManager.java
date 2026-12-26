@@ -389,6 +389,15 @@ public final class UpdateManager {
             pendingUnverified();
             return;
         }
+        try {
+            if (sideProof != null && (!Files.isSameFile(sidecar, sideProof) || !record.unchanged(sidecar))) {
+                pendingUnverified();
+                return;
+            }
+        } catch (IOException | RuntimeException changed) {
+            pendingUnverified();
+            return;
+        }
         if (UpdateApplier.previousFailure(sidecar, activeRunningJar, runningSha, pending, pSha)) {
             recoveryError = true;
             statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.applyFailed");

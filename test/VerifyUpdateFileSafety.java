@@ -21,6 +21,7 @@ public final class VerifyUpdateFileSafety {
         testStateRecordOwnership();
         testNamePublicationBoundary();
         testWindowsRenameRetry();
+        testFinalSwapAndRecovery();
     }
 
     private static void testRollbackPublicationGuard() throws Exception {
@@ -175,6 +176,172 @@ public final class VerifyUpdateFileSafety {
             }
         } finally { deleteTree(root); }
         System.out.println("Verified state record cleanup and same/different-content competing identities");
+    }
+
+    private static java.lang.reflect.Method transactionalApply() throws Exception {
+        java.lang.reflect.Method apply = UpdateApplier.class.getDeclaredMethod("applyNow",
+            Path.class, Path.class, Path.class, String.class, Path.class, Long.TYPE, Runnable.class, Runnable.class);
+        apply.setAccessible(true);
+        return apply;
+    }
+
+    private static Path recoveryFolder(Path directory) throws IOException {
+        try (java.nio.file.DirectoryStream<Path> entries = Files.newDirectoryStream(directory, "gtnh-update-recovery-*")) {
+            java.util.Iterator<Path> iterator = entries.iterator();
+            if (!iterator.hasNext()) throw new IOException("Missing recovery workspace");
+            Path result = iterator.next();
+            check(!iterator.hasNext(), "Only one transaction's recovery material expected");
+            return result;
+        }
+    }
+
+    /** A real child process is halted between acquiring the old name and publishing the new one. */
+    public static void main(String[] args) throws Exception {
+        if (args.length != 4 || !"interrupt".equals(args[0])) throw new IllegalArgumentException("Synthetic interruption fixture only");
+        Path active = java.nio.file.Paths.get(args[1]), pending = java.nio.file.Paths.get(args[2]);
+        transactionalApply().invoke(null, active, pending, active, args[3], null, 0L,
+            (Runnable) () -> {}, (Runnable) () -> Runtime.getRuntime().halt(73));
+        throw new AssertionError("The actual commit gap was not reached");
+    }
+
+    private static void testFinalSwapAndRecovery() throws Exception {
+        Path root = Files.createTempDirectory("update-swap");
+        byte[] oldBytes = buildDummyModJar("gtnhclienttweaks", "2.9-0.4.0");
+        byte[] newBytes = buildDummyModJar("gtnhclienttweaks", "2.9-0.4.1");
+        byte[] foreign = new byte[]{7,8,9};
+        String oldSha = sha256(oldBytes), newSha = sha256(newBytes);
+        java.lang.reflect.Method apply = transactionalApply();
+        try {
+            for (String scenario : new String[]{"normal", "active-same", "active-different", "pending-same",
+                    "pending-different", "late-pending", "occupied-active", "occupied-advertised",
+                    "ordinary-exception", "bad-incoming", "bad-rollback"}) {
+                Path dir = Files.createDirectory(root.resolve(scenario));
+                Path active = Files.write(dir.resolve("GTNH-ClientTweaks-2.9-0.4.0.jar"), oldBytes);
+                Path advertised = dir.resolve("GTNH-ClientTweaks-2.9-0.4.1.jar");
+                Path pending = Files.write(dir.resolve(advertised.getFileName() + ".pending"), newBytes);
+                Path priorActive = Files.createLink(dir.resolve("pre-active"), active);
+                Path priorPending = Files.createLink(dir.resolve("pre-pending"), pending);
+                Path otherProof = dir.resolve("foreign-proof");
+                Runnable afterBackup = () -> {
+                    if (!scenario.startsWith("active-") && !scenario.startsWith("pending-")) return;
+                    try {
+                        boolean old = scenario.startsWith("active-");
+                        Path source = old ? active : pending;
+                        Files.move(source, dir.resolve("prior-original"));
+                        Files.write(source, scenario.endsWith("same") ? old ? oldBytes : newBytes : foreign);
+                        Files.createLink(otherProof, source);
+                    } catch (IOException error) { throw new IllegalStateException(error); }
+                };
+                Runnable beforePublish = () -> {
+                    try {
+                        check(Files.notExists(active), "Pre-publication hook must run in the actual name gap");
+                        if (scenario.equals("late-pending")) {
+                            Files.move(pending, dir.resolve("prior-original"));
+                            Files.write(pending, newBytes);
+                            Files.createLink(otherProof, pending);
+                        } else if (scenario.equals("occupied-active") || scenario.equals("occupied-advertised")) {
+                            Path conflict = scenario.equals("occupied-active") ? active : advertised;
+                            Files.write(conflict, newBytes, java.nio.file.StandardOpenOption.CREATE_NEW);
+                            Files.createLink(otherProof, conflict);
+                        } else if (scenario.equals("ordinary-exception")) {
+                            throw new IllegalStateException("ordinary synthetic failure");
+                        } else if (scenario.equals("bad-incoming")) {
+                            Files.write(recoveryFolder(dir).resolve("incoming.held"), foreign);
+                        } else if (scenario.equals("bad-rollback")) {
+                            Files.write(rollbackPath(active, oldBytes), foreign);
+                        }
+                    } catch (Exception error) { throw new IllegalStateException(error); }
+                };
+                boolean ok = (Boolean) apply.invoke(null, active, pending, advertised, newSha, null, 0L, afterBackup, beforePublish);
+                if (scenario.equals("normal")) {
+                    check(ok && Files.notExists(pending), "Normal verified update should succeed");
+                    assertInstalledName(active, advertised, newBytes);
+                    Path installed = expectedInstalledName(active, advertised);
+                    check(!Files.isSameFile(installed, priorPending)
+                        && !Files.isSameFile(rollbackPath(active, oldBytes), priorActive),
+                        "Incoming and persistent rollback must be independently copied, not public source hard links");
+                    continue;
+                }
+                check(!ok, "Competition or failure must refuse completion: " + scenario);
+                if (scenario.equals("occupied-active")) {
+                    check(Files.isSameFile(active, otherProof), "Refused publication preserves competitor");
+                    Path recovery = recoveryFolder(dir);
+                    check(Files.isSameFile(recovery.resolve("original.held"), priorActive)
+                        && java.util.Arrays.equals(oldBytes, Files.readAllBytes(rollbackPath(active, oldBytes))),
+                        "Blocked rollback retains both original inode and independent backup");
+                    Files.move(active, dir.resolve("manually-preserved-other"));
+                    Files.copy(rollbackPath(active, oldBytes), active);
+                    check(oldSha.equals(sha256(Files.readAllBytes(active))) && Files.notExists(advertised)
+                        && Files.isSameFile(dir.resolve("manually-preserved-other"), otherProof),
+                        "Manual no-overwrite restore must be actually usable");
+                } else if (scenario.startsWith("active-")) {
+                    check(Files.isSameFile(active, otherProof)
+                        && java.util.Arrays.equals(scenario.endsWith("same") ? oldBytes : foreign, Files.readAllBytes(active)),
+                        "Do not overwrite a replaced active JAR");
+                } else {
+                    check(Files.isSameFile(active, priorActive) && java.util.Arrays.equals(oldBytes, Files.readAllBytes(active)),
+                        "Ordinary failure restored original active inode: " + scenario);
+                    if (scenario.equals("occupied-advertised"))
+                        check(Files.isSameFile(advertised, otherProof), "Do not overwrite competing advertised name");
+                    if (scenario.equals("bad-incoming"))
+                        check(java.util.Arrays.equals(foreign, Files.readAllBytes(recoveryFolder(dir).resolve("incoming.held"))),
+                            "Keep altered staging bytes; do not install");
+                }
+                if (scenario.startsWith("pending-") || scenario.equals("late-pending")) {
+                    check(Files.isSameFile(pending, otherProof), "Preserve different pending inode");
+                } else check(Files.isSameFile(pending, priorPending), "Failure retains valid pending file");
+            }
+            // A source can change after its last pathname check, so exercise
+            // production acquisition and restoration with the actual later inode.
+            java.lang.reflect.Method acquire = UpdateApplier.class.getDeclaredMethod("moveToPrivate", Path.class, Path.class);
+            java.lang.reflect.Method recover = UpdateApplier.class.getDeclaredMethod("recoverFailedInstall",
+                Path.class, Path.class, Path.class, Path.class, String.class, String.class, Path.class);
+            acquire.setAccessible(true);
+            recover.setAccessible(true);
+            for (boolean same : new boolean[]{true, false}) {
+                Path race = Files.createDirectory(root.resolve("actual-move-" + same));
+                Path active = Files.write(race.resolve("GTNH-ClientTweaks-2.9-0.4.0.jar"), oldBytes);
+                Path privateDir = Files.createDirectory(race.resolve("owned"));
+                Path proof = Files.createLink(privateDir.resolve("original.proof"), active);
+                Path held = privateDir.resolve("original.held");
+                check(Files.isSameFile(active, proof), "Initial authorized identity matches");
+                Files.move(active, race.resolve("original-preserved"));
+                Files.write(active, same ? oldBytes : foreign);
+                Path foreignProof = Files.createLink(race.resolve("foreign-proof"), active);
+                acquire.invoke(null, active, held);
+                check(Files.isSameFile(held, foreignProof) && !Files.isSameFile(held, proof),
+                    "Actual private acquisition obtained the later independent file");
+                check(!(Boolean) recover.invoke(null, active, held, proof, null, oldSha, newSha, privateDir)
+                    && Files.isSameFile(active, foreignProof)
+                    && java.util.Arrays.equals(same ? oldBytes : foreign, Files.readAllBytes(active)),
+                    "Restore the actual foreign file without claiming ownership or update success");
+            }
+            Path dir = Files.createDirectory(root.resolve("abrupt"));
+            Path active = Files.write(dir.resolve("GTNH-ClientTweaks-2.9-0.4.0.jar"), oldBytes);
+            Path pending = Files.write(dir.resolve("GTNH-ClientTweaks-2.9-0.4.1.jar.pending"), newBytes);
+            Path prior = Files.createLink(dir.resolve("prior"), active);
+            String javaBin = java.nio.file.Paths.get(System.getProperty("java.home"), "bin",
+                java.io.File.separatorChar == '\\' ? "java.exe" : "java").toString();
+            Process halted = new ProcessBuilder(javaBin, "-Duser.home=" + root, "-Djava.io.tmpdir=" + root,
+                "-cp", System.getProperty("java.class.path"), "VerifyUpdateFileSafety", "interrupt",
+                active.toString(), pending.toString(), newSha).inheritIO().start();
+            check(halted.waitFor(20, TimeUnit.SECONDS) && halted.exitValue() == 73,
+                "A real child process must halt in the actual replacement gap");
+            check(Files.notExists(active) && Files.isRegularFile(pending), "Interruption retains pending and may leave no active name");
+            Path recovery = recoveryFolder(dir);
+            String instructions = new String(Files.readAllBytes(recovery.resolve("RECOVERY.txt")), StandardCharsets.UTF_8);
+            Path rollback = rollbackPath(active, oldBytes);
+            check(Files.isSameFile(recovery.resolve("original.held"), prior)
+                    && !Files.isSameFile(rollback, prior)
+                    && oldSha.equals(sha256(Files.readAllBytes(rollback)))
+                    && instructions.contains(active.getFileName().toString())
+                    && instructions.contains(rollback.getFileName().toString())
+                    && instructions.contains(oldSha), "Interrupted install retains explicit independent recovery material");
+            Files.copy(rollback, active); // Follow recovery instructions without the mod running.
+            check(oldSha.equals(sha256(Files.readAllBytes(active))) && Files.isRegularFile(rollback),
+                "Manual file recovery restores verified JAR and retains backup");
+        } finally { deleteTree(root); }
+        System.out.println("Verified final update competition, ordinary rollback, actual interruption and manual recovery");
     }
 
     static Path rollbackPath(Path active, byte[] contents) throws Exception {

@@ -808,12 +808,8 @@ public class VerifyUpdater {
                 Path.class, Path.class, Path.class, String.class, Path.class, Long.TYPE, Runnable.class);
             method.setAccessible(true);
             Runnable interrupt = () -> { throw new IllegalStateException("aborted between backup and swap"); };
-            try {
-                method.invoke(null, old3, pend3, new3, VerifyUpdateFileSafety.sha256(newBytes), null, 0L, interrupt);
-                throw new AssertionError("Expected interrupted update");
-            } catch (java.lang.reflect.InvocationTargetException e) {
-                check(e.getCause() instanceof IllegalStateException, "Unexpected cause: " + e.getCause());
-            }
+            check(!(Boolean) method.invoke(null, old3, pend3, new3, VerifyUpdateFileSafety.sha256(newBytes), null, 0L, interrupt),
+                "Ordinary interrupted update should report failure and preserve recovery state");
             check(java.util.Arrays.equals(oldBytes, Files.readAllBytes(old3)), "Aborted update leaves old JAR loadable");
             check(java.util.Arrays.equals(oldBytes, Files.readAllBytes(VerifyUpdateFileSafety.rollbackPath(old3, oldBytes))), "Abort keeps backup");
             check(Files.isRegularFile(pend3) && !Files.exists(new3), "Abort leaves pending retry, no duplicate JAR");
