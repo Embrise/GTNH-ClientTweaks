@@ -88,6 +88,7 @@ public class VerifyMigration {
         testWorldCopy();
         testCompanions();
         testWorldProtection();
+        VerifyWorldTargetIdentity.run();
         testWorldPublicationRecovery();
         testCompleteTree();
         testNbtRoundTrip();

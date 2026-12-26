@@ -26,7 +26,7 @@ final class WorldSave {
         stamps.putAll(files);
     }
 
-    private static boolean exists(DataSource src, String path) throws IOException {
+    static boolean exists(DataSource src, String path) throws IOException {
         List<String> errors = new ArrayList<>();
         boolean present = src.exists(path, errors::add);
         if (!errors.isEmpty()) throw DataSource.ZipDataSource.invalid();
@@ -38,6 +38,18 @@ final class WorldSave {
             if (opened.size > 16777216) throw DataSource.ZipDataSource.invalid();
             return NbtIo.readAuto(opened.read());
         }
+    }
+
+    /** A missing VP file is handled by the caller; an existing identity must be explicit. */
+    static String prospectingId(DataSource src, String path) throws IOException {
+        NbtIo.Tag group = metadata(src, path).get("data");
+        if (!(group instanceof NbtIo.Compound)) throw DataSource.ZipDataSource.invalid();
+        NbtIo.Tag field = ((NbtIo.Compound) group).get("wId");
+        if (!(field instanceof NbtIo.StringTag)) throw DataSource.ZipDataSource.invalid();
+        String id = ((NbtIo.StringTag) field).value;
+        if (!id.isEmpty() && (id.contains("/") || !DataSource.validateZipPath(id).equals(id)))
+            throw DataSource.ZipDataSource.invalid();
+        return id;
     }
 
     private static WorldSnapshot read(DataSource src, String folder, boolean preview) throws IOException {
@@ -54,9 +66,7 @@ final class WorldSave {
         NbtIo.Tag time = data.get("LastPlayed");
         long played = time instanceof NbtIo.LongTag ? ((NbtIo.LongTag) time).value : stamps.get(level).get(1);
         String vp = root + "/data/visualprospecting.dat";
-        String id = stamps.containsKey(vp) ? metadata(src, vp).getCompound("data").getString("wId", "") : "";
-        if (!id.isEmpty() && (id.contains("/") || !DataSource.validateZipPath(id).equals(id)))
-            throw DataSource.ZipDataSource.invalid();
+        String id = stamps.containsKey(vp) ? prospectingId(src, vp) : "";
         Map<String, Companion> parts = new LinkedHashMap<>();
         String map = "journeymap/data/sp/" + folder;
         link(src, stamps, parts, map, Companion.MAP, preview);

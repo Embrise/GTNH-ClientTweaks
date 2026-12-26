@@ -157,7 +157,11 @@ final class ImportSession {
     }
 
     private void world(MigrationItem item) throws IOException {
-        if (targets == null) targets = new WorldTargets(targetRoot);
+        if (targets == null) {
+            targets = new WorldTargets(targetRoot);
+            if (targets.unknownTargetIdentity)
+                warnings.add(L10n.tr("gtnhclienttweaks.migration.world.unknownTargetIdentity"));
+        }
         WorldTargets.Copy copy = targets.new Copy(item.world());
         filesWritten += copy.stage(src, backup, progress, estimate);
         importedWorlds.add(L10n.tr("gtnhclienttweaks.migration.world.added", copy.label, "saves/" + copy.folder));

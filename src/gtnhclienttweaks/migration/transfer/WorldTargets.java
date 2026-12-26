@@ -7,6 +7,7 @@ import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.WorldSnapshot;
 import gtnhclienttweaks.migration.source.DataSource;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.nio.file.*;
 import java.nio.file.attribute.FileTime;
@@ -17,29 +18,44 @@ final class WorldTargets {
     private final Set<String> folders = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     private final Set<String> labels = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     private final Set<String> ids = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+    final boolean unknownTargetIdentity;
 
     WorldTargets(Path root) throws IOException {
         DataSource src = new DataSource.DirDataSource(root, "", "");
         for (String dir : Arrays.asList("saves", "journeymap/data/sp", "TCNodeTracker"))
-            folders.addAll(src.listChildren(dir));
-        for (String name : directories(src, "saves")) {
+            folders.addAll(entries(src, dir, false));
+        boolean unknown = false;
+        for (String name : entries(src, "saves", true)) {
+            MigrationProgress.checkCancelled();
             String base = "saves/" + name + "/";
-            if (src.exists(base + "level.dat")) {
-                try {
+            try {
+                if (WorldSave.exists(src, base + "level.dat"))
                     labels.add(WorldSave.metadata(src, base + "level.dat").getCompound("Data").getString("LevelName", name));
-                } catch (IOException unreadable) { labels.add(name); }
-            }
+            } catch (InterruptedIOException cancelled) { throw cancelled; }
+            catch (IOException unreadable) { MigrationProgress.checkCancelled(); labels.add(name); }
             String vp = base + "data/visualprospecting.dat";
-            if (src.exists(vp)) ids.add(WorldSave.metadata(src, vp).getCompound("data").getString("wId", ""));
+            try {
+                if (WorldSave.exists(src, vp)) {
+                    String id = WorldSave.prospectingId(src, vp);
+                    if (!id.isEmpty()) ids.add(id);
+                }
+            } catch (InterruptedIOException cancelled) { throw cancelled; }
+            catch (IOException | IllegalArgumentException | SecurityException unreadable) {
+                MigrationProgress.checkCancelled();
+                // This destination is not being imported or modified. Its identity is
+                // unknown, not absent: force fresh IDs for new identified worlds instead.
+                unknown = true;
+            }
         }
-        ids.addAll(src.listChildren("visualprospecting/server"));
-        for (String player : directories(src, "visualprospecting/client"))
-            ids.addAll(src.listChildren("visualprospecting/client/" + player));
+        ids.addAll(entries(src, "visualprospecting/server", false));
+        for (String player : entries(src, "visualprospecting/client", true))
+            ids.addAll(entries(src, "visualprospecting/client/" + player, false));
+        unknownTargetIdentity = unknown;
     }
 
-    private static List<String> directories(DataSource src, String path) throws IOException {
+    private static List<String> entries(DataSource src, String path, boolean directoriesOnly) throws IOException {
         List<String> errors = new ArrayList<>();
-        List<String> result = src.listDirectories(path, errors::add);
+        List<String> result = directoriesOnly ? src.listDirectories(path, errors::add) : src.listChildren(path, errors::add);
         if (!errors.isEmpty()) throw DataSource.ZipDataSource.invalid();
         return result;
     }
@@ -58,6 +74,7 @@ final class WorldTargets {
             label = title;
             String key = save.id;
             if (!key.isEmpty()) {
+                if (unknownTargetIdentity) key = folder + "_" + UUID.randomUUID();
                 while (!ids.add(key)) key = folder + "_" + UUID.randomUUID();
             }
             id = key;

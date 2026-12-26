@@ -532,6 +532,7 @@ gtnhclienttweaks.migration.backup.recovery=Rollback incomplete. Check interrupte
 gtnhclienttweaks.migration.backup.rolledBack=Write failed. Changes rolled back. %s
 gtnhclienttweaks.migration.backup.applying=Applying files %d/%d
 gtnhclienttweaks.migration.world.changed=Save %s changed. Close the source game and scan again.
+gtnhclienttweaks.migration.world.unknownTargetIdentity=Some destination world IDs could not be verified. To avoid conflicts, imported saves with a VisualProspecting ID receive a new ID.
 gtnhclienttweaks.migration.world.copy=Copying %s (%s/%s)
 gtnhclienttweaks.migration.world.conflict=Destination exists. Kept %s.
 gtnhclienttweaks.migration.world.space=Not enough space for the selected saves.
