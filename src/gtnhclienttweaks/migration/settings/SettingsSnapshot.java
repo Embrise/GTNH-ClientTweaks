@@ -1,6 +1,6 @@
 package gtnhclienttweaks.migration.settings;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.codec.BoundedInput;
 import gtnhclienttweaks.migration.source.DataSource;
 import java.io.IOException;

@@ -1,5 +1,5 @@
 import gtnhclienttweaks.testing.LinkFixtures;
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationReport;

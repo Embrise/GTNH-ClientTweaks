@@ -2,7 +2,7 @@ package gtnhclienttweaks.ui;
 
 import gtnhclienttweaks.testing.LinkFixtures;
 import cpw.mods.fml.common.gameevent.TickEvent;
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.ClientTweaksPaths;
 import gtnhclienttweaks.ui.migration.MigrationScreen;
 import java.lang.reflect.Field;

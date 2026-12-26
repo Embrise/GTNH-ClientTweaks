@@ -4,7 +4,7 @@ import gtnhclienttweaks.migration.pack.JarMetadata;
 import gtnhclienttweaks.migration.pack.ModCheck;
 import gtnhclienttweaks.migration.source.DataSource;
 import gtnhclienttweaks.migration.source.SourceInfo;
-import gtnhclienttweaks.ui.DesktopActions;
+import gtnhclienttweaks.ui.shared.DesktopActions;
 import gtnhclienttweaks.ui.migration.VerifyModMetadataRows;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;

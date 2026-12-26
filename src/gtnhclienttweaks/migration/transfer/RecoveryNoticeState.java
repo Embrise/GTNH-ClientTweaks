@@ -1,6 +1,6 @@
 package gtnhclienttweaks.migration.transfer;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.common.Sha256;
 import gtnhclienttweaks.migration.ClientTweaksPaths;
 import gtnhclienttweaks.migration.source.DataSource;

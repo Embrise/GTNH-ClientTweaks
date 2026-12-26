@@ -1,6 +1,6 @@
-package gtnhclienttweaks.ui;
+package gtnhclienttweaks.ui.shared;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import java.awt.Desktop;
 import java.awt.FileDialog;
 import java.awt.Frame;

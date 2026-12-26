@@ -1,4 +1,4 @@
-package gtnhclienttweaks;
+package gtnhclienttweaks.common;
 
 import java.io.BufferedReader;
 import java.io.IOException;

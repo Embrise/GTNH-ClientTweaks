@@ -1,8 +1,8 @@
 package gtnhclienttweaks.ui.migration;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.model.MigrationPlan;
-import gtnhclienttweaks.ui.UiChrome;
+import gtnhclienttweaks.ui.shared.UiChrome;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;

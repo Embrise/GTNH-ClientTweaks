@@ -1,7 +1,7 @@
-package gtnhclienttweaks.ui;
+package gtnhclienttweaks.ui.shared;
 
-import gtnhclienttweaks.BuildVersion;
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.BuildVersion;
+import gtnhclienttweaks.common.L10n;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;

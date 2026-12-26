@@ -1,4 +1,4 @@
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.common.ModVersion;
 import gtnhclienttweaks.update.UpdateApplier;
 import gtnhclienttweaks.update.UpdateManager;
@@ -89,7 +89,7 @@ public class VerifyUpdater {
         String[] stages = {"stable", "beta", "rc", "dev"};
         for (int i = 0; i < versions.length; i++)
             check(ModVersion.stageName("2.9-" + versions[i]).equals(
-                gtnhclienttweaks.L10n.tr("gtnhclienttweaks.update.stage." + stages[i])), "Stage " + versions[i]);
+                gtnhclienttweaks.common.L10n.tr("gtnhclienttweaks.update.stage." + stages[i])), "Stage " + versions[i]);
         Path dir = Files.createTempDirectory("preview-test");
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         try {

@@ -1,12 +1,12 @@
 package gtnhclienttweaks.ui.migration;
 
-import gtnhclienttweaks.BuildVersion;
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.BuildVersion;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.discovery.InstanceDiscovery;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.source.SourceInfo;
-import gtnhclienttweaks.ui.UiChrome;
+import gtnhclienttweaks.ui.shared.UiChrome;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
 import java.nio.file.Path;
 import java.util.*;

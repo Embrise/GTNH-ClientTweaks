@@ -1,7 +1,7 @@
 package gtnhclienttweaks.update;
 
-import gtnhclienttweaks.BuildVersion;
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.BuildVersion;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.Plugin;
 import gtnhclienttweaks.common.ModVersion;
 import gtnhclienttweaks.codec.MiniJson;

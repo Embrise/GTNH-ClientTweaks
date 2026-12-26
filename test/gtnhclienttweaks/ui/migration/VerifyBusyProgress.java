@@ -1,7 +1,7 @@
 package gtnhclienttweaks.ui.migration;
 
-import gtnhclienttweaks.L10n;
-import gtnhclienttweaks.ui.UiChrome;
+import gtnhclienttweaks.common.L10n;
+import gtnhclienttweaks.ui.shared.UiChrome;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.util.ArrayList;

@@ -1,4 +1,4 @@
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.common.ModVersion;
 import gtnhclienttweaks.update.UpdateApplier;
 import gtnhclienttweaks.update.UpdateManifest;

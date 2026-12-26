@@ -8,7 +8,7 @@ from pathlib import Path
 
 
 def write_build_version(path, version):
-    path.write_text("package gtnhclienttweaks; public final class BuildVersion { "
+    path.write_text("package gtnhclienttweaks.common; public final class BuildVersion { "
                     f'public static final String VALUE = "{version}"; }}\n', encoding="utf-8")
 
 
@@ -18,10 +18,10 @@ def check_java(root, version, quick=False):
     # Real migration UI uses the existing client test stubs. Forge hooks, ASM and templates stay full-only.
     production = [p for folder in ("migration", "codec", "common", "config")
                   for p in sorted((source / folder).rglob("*.java"))]
-    production += [source / name for name in ("L10n.java", "update/UpdateManifest.java",
+    production += [source / name for name in ("update/UpdateManifest.java",
                                              "update/UpdateFiles.java", "update/UpdateApplier.java")]
     production += sorted((source / "ui/migration").glob("*.java"))
-    production += [source / "ui" / (name + ".java") for name in ("UiChrome", "DesktopActions", "SingleClickScreen")]
+    production += [source / "ui/shared" / (name + ".java") for name in ("UiChrome", "DesktopActions", "SingleClickScreen")]
     fixtures = [tests / name for name in (
         "VerifyPortableJava.java", "VerifyVersionCases.java", "VerifyUpdateFileSafety.java",
         "gtnhclienttweaks/testing/LinkFixtures.java",

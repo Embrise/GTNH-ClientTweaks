@@ -1,7 +1,7 @@
 package gtnhclienttweaks.migration.transfer;
 
-import gtnhclienttweaks.BuildVersion;
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.BuildVersion;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.migration.ClientTweaksPaths;
 import gtnhclienttweaks.migration.MigrationProgress;

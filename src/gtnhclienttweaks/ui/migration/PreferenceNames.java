@@ -1,6 +1,6 @@
 package gtnhclienttweaks.ui.migration;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.migration.model.MigrationItem.SettingChange;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;

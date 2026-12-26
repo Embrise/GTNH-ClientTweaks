@@ -1,7 +1,7 @@
 package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.migration.model.MigrationItem.SettingChange;
-import gtnhclienttweaks.ui.UiChrome;
+import gtnhclienttweaks.ui.shared.UiChrome;
 import gtnhclienttweaks.ui.migration.DetailRenderer.DetailCard;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
 import gtnhclienttweaks.ui.migration.MigrationScreen.Page;

@@ -1,6 +1,6 @@
 package gtnhclienttweaks.ui;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.common.ModVersion;
 import gtnhclienttweaks.update.UpdateManager;
 import net.minecraft.client.gui.GuiButton;
@@ -139,7 +139,7 @@ public final class VerifyPreview {
         for (GuiButton b : screen.field_146292_n) {
             if (b.field_146127_k != 1) continue;
             assertTrue(!b.field_146124_l, "Immediate confirmation must be disabled");
-            screen.func_146284_a(b);
+            gtnhclienttweaks.ui.shared.VerifySharedControls.dispatchDirect(screen, b);
             assertTrue(UpdateManager.getState() == UpdateManager.State.UP_TO_DATE, "Double click must not download");
             break;
         }

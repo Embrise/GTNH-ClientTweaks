@@ -1,4 +1,4 @@
-package gtnhclienttweaks.ui;
+package gtnhclienttweaks.ui.shared;
 
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;

@@ -1,4 +1,4 @@
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.config.ConfigStore;
@@ -586,7 +586,7 @@ public class VerifyMigration {
                     items.removeIf(it -> it.category != MigrationItem.Category.WORLD);
                     items.sort(java.util.Comparator.comparing(it -> it.sourceRelDir));
                     for (MigrationItem it : items) it.choose(true);
-                    String stop = gtnhclienttweaks.L10n.tr("gtnhclienttweaks.migration.world.published",
+                    String stop = gtnhclienttweaks.common.L10n.tr("gtnhclienttweaks.migration.world.published",
                         target.getFileSystem().getPath(failAfterWorld ? "saves/A" : "journeymap/data/sp/A"));
                     boolean[] reached = {false};
                     try {
@@ -616,7 +616,7 @@ public class VerifyMigration {
                         put(target, map, "changed");
                         // Model process loss after the rename but before its receipt was persisted.
                         Files.delete(backup.resolve("tree-0.moved"));
-                        String uncertain = gtnhclienttweaks.L10n.tr(
+                        String uncertain = gtnhclienttweaks.common.L10n.tr(
                             "gtnhclienttweaks.migration.world.tree.uncertain", "journeymap/data/sp/A");
                         check(BackupTransaction.inspect(backup).treeNotes.contains(uncertain),
                             "An unconfirmed move is never mistaken for a pending copy");

@@ -1,6 +1,6 @@
 package gtnhclienttweaks.ui.migration;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.ClientTweaksPaths;
 import gtnhclienttweaks.migration.transfer.ExportDestination;
 import gtnhclienttweaks.migration.transfer.MigrationPreview;
@@ -16,9 +16,9 @@ import gtnhclienttweaks.migration.source.SourceInfo;
 import gtnhclienttweaks.migration.transfer.BackupTransaction;
 import gtnhclienttweaks.migration.transfer.RecoveryNoticeState;
 import gtnhclienttweaks.migration.transfer.MigrationEngine;
-import gtnhclienttweaks.ui.DesktopActions;
-import gtnhclienttweaks.ui.SingleClickScreen;
-import gtnhclienttweaks.ui.UiChrome;
+import gtnhclienttweaks.ui.shared.DesktopActions;
+import gtnhclienttweaks.ui.shared.SingleClickScreen;
+import gtnhclienttweaks.ui.shared.UiChrome;
 import gtnhclienttweaks.ui.migration.HomePage.Task;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
 import java.nio.file.*;

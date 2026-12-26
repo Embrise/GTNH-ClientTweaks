@@ -1,6 +1,6 @@
 package gtnhclienttweaks.update;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.management.ManagementFactory;

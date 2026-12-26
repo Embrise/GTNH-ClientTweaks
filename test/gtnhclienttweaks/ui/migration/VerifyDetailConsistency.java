@@ -1,10 +1,10 @@
 package gtnhclienttweaks.ui.migration;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.FilePreview;
 import gtnhclienttweaks.migration.model.MigrationItem.SettingChange;
-import gtnhclienttweaks.ui.UiChrome;
+import gtnhclienttweaks.ui.shared.UiChrome;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;

@@ -1,11 +1,11 @@
 package gtnhclienttweaks.ui.migration;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.model.MigrationPlan;
 import gtnhclienttweaks.migration.pack.ModCheck;
 import gtnhclienttweaks.migration.pack.JarMetadata;
-import gtnhclienttweaks.ui.DesktopActions;
-import gtnhclienttweaks.ui.UiChrome;
+import gtnhclienttweaks.ui.shared.DesktopActions;
+import gtnhclienttweaks.ui.shared.UiChrome;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
 import java.util.EnumMap;
 import java.util.List;

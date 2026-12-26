@@ -1,5 +1,7 @@
 package gtnhclienttweaks;
 
+import gtnhclienttweaks.common.BuildVersion;
+
 import cpw.mods.fml.common.Mod;
 import cpw.mods.fml.client.registry.ClientRegistry;
 import cpw.mods.fml.common.FMLCommonHandler;

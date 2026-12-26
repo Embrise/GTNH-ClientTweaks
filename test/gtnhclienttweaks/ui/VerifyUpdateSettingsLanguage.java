@@ -1,7 +1,7 @@
 package gtnhclienttweaks.ui;
 
 import gtnhclienttweaks.ClientSettings;
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.Plugin;
 import gtnhclienttweaks.common.ModVersion;
 import gtnhclienttweaks.config.ConfigStore;

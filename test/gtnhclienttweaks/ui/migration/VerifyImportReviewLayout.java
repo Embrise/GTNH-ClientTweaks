@@ -1,7 +1,7 @@
 package gtnhclienttweaks.ui.migration;
 
-import gtnhclienttweaks.L10n;
-import gtnhclienttweaks.ui.UiChrome;
+import gtnhclienttweaks.common.L10n;
+import gtnhclienttweaks.ui.shared.UiChrome;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;

@@ -4,7 +4,7 @@ import gtnhclienttweaks.ui.migration.ItemList.Row;
 import java.util.List;
 import java.util.function.LongSupplier;
 import net.minecraft.client.gui.FontRenderer;
-import static gtnhclienttweaks.ui.UiChrome.*;
+import static gtnhclienttweaks.ui.shared.UiChrome.*;
 
 /** Keep the whole selection visible. Only disclosure keys, never old rows, survive a refresh. */
 final class SelectionView implements ItemList.RowView {

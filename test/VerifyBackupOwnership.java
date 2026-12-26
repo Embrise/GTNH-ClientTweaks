@@ -380,7 +380,7 @@ public final class VerifyBackupOwnership {
         manifest(original, 2, Arrays.asList(row("screenshots/first.png", "-", digest("one")),
             row("screenshots/second.png", "-", digest("two")), row("screenshots/foreign.png", "-", digest("one"))),
             Arrays.asList("screenshots/first.png", "screenshots/second.png", "screenshots/foreign.png"));
-        String secondApplying = gtnhclienttweaks.L10n.tr("gtnhclienttweaks.migration.backup.applying", 2, 2);
+        String secondApplying = gtnhclienttweaks.common.L10n.tr("gtnhclienttweaks.migration.backup.applying", 2, 2);
         try {
             BackupTransaction.restore(game, original, message -> {
                 if (message.equals(secondApplying)) throw new IllegalStateException("Synthetic restore interruption after first removal");

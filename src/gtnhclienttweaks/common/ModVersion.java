@@ -1,6 +1,5 @@
 package gtnhclienttweaks.common;
 
-import gtnhclienttweaks.L10n;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
