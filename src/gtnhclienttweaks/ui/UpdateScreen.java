@@ -50,6 +50,7 @@ public final class UpdateScreen extends SingleClickScreen {
     private String notesVersion = "";
     private int lastWidth, lastHeight;
     private int top, center, capacity, offset, notesTop, notesWidth;
+    private int notesDrag = -1;
     private int statusY, progressY, detailY, feedbackY;
     private boolean hasHeader2, wheelHandled;
     private String statusText = "", detailText = "";
@@ -94,6 +95,7 @@ public final class UpdateScreen extends SingleClickScreen {
         if (state == State.CHECKING && shown != null && shown != State.ERROR && !readingFailure && confirmation == null
                 && field_146294_l == lastWidth && field_146295_m == lastHeight) {
             if (shown != State.CHECKING) {
+                notesDrag = -1;
                 shown = state;
                 view = next;
                 localFeedback = detailText = "";
@@ -143,6 +145,7 @@ public final class UpdateScreen extends SingleClickScreen {
     }
 
     private void rebuild() {
+        notesDrag = -1;
         center = field_146294_l / 2;
         notesWidth = Math.min(310, field_146294_l - 10);
         if (readingFailure && shown == State.ERROR) {
@@ -504,9 +507,11 @@ public final class UpdateScreen extends SingleClickScreen {
 
     protected void func_73869_a(char key, int code) {
         if (code == 1) back();
-        else if (readingFailure) {
+        else if (notesMaxOffset() > 0) {
             if (code == 200 || code == 201) moveNotes(code == 201 ? -capacity : -1);
             else if (code == 208 || code == 209) moveNotes(code == 209 ? capacity : 1);
+            else if (code == 199) offset = 0;
+            else if (code == 207) offset = notesMaxOffset();
         }
     }
 
@@ -575,11 +580,9 @@ public final class UpdateScreen extends SingleClickScreen {
                 UiChrome.drawTrimmed(field_146289_q, notes.get(row), left + NOTE_INSET, y,
                     notesWidth - NOTE_INSET - 12, 0xeeeeee);
             }
-            if (notes.size() > capacity) {
-                int h = capacity * NOTE_STEP;
-                int thumb = Math.max(6, h * capacity / notes.size());
-                int y = notesTop + 3 + (h - thumb) * offset / (notes.size() - capacity);
-                func_73734_a(left + notesWidth - 5, y, left + notesWidth - 2, y + thumb, 0xffaaaaaa);
+            if (notesMaxOffset() > 0) {
+                int y = notesThumbY();
+                func_73734_a(notesTrackX(), y, notesTrackX() + 3, y + notesThumbHeight(), 0xffaaaaaa);
             }
         }
 
@@ -634,8 +637,54 @@ public final class UpdateScreen extends SingleClickScreen {
             moveNotes(-Integer.signum(delta));
     }
 
+    private int notesMaxOffset() { return capacity > 0 ? Math.max(0, notes.size() - capacity) : 0; }
+    private int notesTrackX() { return center - notesWidth / 2 + notesWidth - 5; }
+    private int notesTrackY() { return notesTop + 3; }
+    private int notesTrackHeight() { return capacity * NOTE_STEP; }
+    private int notesThumbHeight() { return Math.max(6, notesTrackHeight() * capacity / notes.size()); }
+    private int notesThumbTravel() { return notesTrackHeight() - notesThumbHeight(); }
+    private int notesThumbY() { return notesTrackY() + notesThumbTravel() * offset / notesMaxOffset(); }
+
+    private void dragNotes(int y) {
+        int travel = notesThumbTravel();
+        if (travel <= 0) return;
+        int position = Math.max(0, Math.min(travel, y - notesTrackY() - notesDrag));
+        offset = (int) (((long) position * notesMaxOffset() + travel / 2) / travel);
+    }
+
+    @Override
+    protected void func_73864_a(int x, int y, int button) {
+        if (button == 0) {
+            notesDrag = -1;
+            if (notesMaxOffset() > 0 && x >= notesTrackX() && x < notesTrackX() + 3
+                    && y >= notesTrackY() && y < notesTrackY() + notesTrackHeight()) {
+                int thumbY = notesThumbY();
+                if (y >= thumbY && y < thumbY + notesThumbHeight()) {
+                    notesDrag = y - thumbY;
+                } else {
+                    notesDrag = notesThumbHeight() / 2;
+                    dragNotes(y);
+                }
+                return;
+            }
+        }
+        super.func_73864_a(x, y, button);
+    }
+
+    @Override
+    protected void func_146273_a(int x, int y, int button, long held) {
+        if (button == 0 && notesDrag >= 0 && notesMaxOffset() > 0) dragNotes(y);
+        else super.func_146273_a(x, y, button, held);
+    }
+
+    @Override
+    protected void func_146286_b(int x, int y, int button) {
+        if (button == 0) notesDrag = -1;
+        super.func_146286_b(x, y, button);
+    }
+
     private void moveNotes(int rows) {
-        offset = Math.max(0, Math.min(Math.max(0, notes.size() - capacity), offset + rows));
+        offset = Math.max(0, Math.min(notesMaxOffset(), offset + rows));
     }
 
     private List<String> wrapNotes(UpdateManifest source, int maxWidth) {
