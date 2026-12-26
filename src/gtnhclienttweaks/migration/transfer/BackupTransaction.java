@@ -173,7 +173,7 @@ public final class BackupTransaction implements AutoCloseable {
         }
     }
 
-    private void publishTrees(MigrationItem.ProgressListener progress) throws IOException {
+    private void publishTrees(MigrationItem.ProgressListener progress, String commitStage, int total) throws IOException {
         for (Path target : trees.keySet()) {
             relative(target);
             Path parent = root;
@@ -203,6 +203,7 @@ public final class BackupTransaction implements AutoCloseable {
                     checkTarget(entry.getKey()), StandardCopyOption.ATOMIC_MOVE);
                 publishedTrees = true;
                 treeMarker("moved", index);
+                observeCommit(progress, commitStage, 1 + changes.size() + moved, total);
                 if (progress != null) progress.onProgress(
                     L10n.tr("gtnhclienttweaks.migration.world.published", relativeName(entry.getKey())), moved, trees.size());
                 MigrationProgress.checkCancelled();
@@ -399,9 +400,23 @@ public final class BackupTransaction implements AutoCloseable {
         Files.write(folder.resolve("manifest.sha256"), digest(manifest).getBytes(StandardCharsets.US_ASCII));
     }
 
+    // The typed observer is only UI feedback. Unlike the established stage callback it
+    // cannot interrupt publication or rollback, even when the observer itself fails.
+    private static void observeCommit(MigrationItem.ProgressListener progress, String message, int current, int total) {
+        if (progress == null) return;
+        try { progress.onCommitProgress(message, current, total); }
+        catch (RuntimeException ignored) { }
+    }
+
     void commit(MigrationItem.ProgressListener progress) throws IOException {
         if (stagingInvalid) throw changed();
         if (changes.isEmpty() && trees.isEmpty()) return;
+        // One backup publication, one per planned file/tree, and one completion step.
+        // The enclosing worker reports the last step only on actual overall success.
+        int total = changes.size() + trees.size() + 2;
+        String commitStage = L10n.tr("gtnhclienttweaks.migration.worker.commitStage");
+        String rollbackStage = L10n.tr("gtnhclienttweaks.migration.worker.rollingBack");
+        observeCommit(progress, commitStage, 0, total);
         Path folder = boundary.check(work.resolve("backup"));
         saveManifest(folder);
         Path parent = ClientTweaksPaths.backups(root);
@@ -410,6 +425,7 @@ public final class BackupTransaction implements AutoCloseable {
         Path published = parent.resolve(stamp + "-" + work.getFileName().toString().substring(4) + "-v1");
         Files.move(boundary.check(folder), boundary.check(published), StandardCopyOption.ATOMIC_MOVE);
         dir = published;
+        observeCommit(progress, commitStage, 1, total);
         List<Change> applied = new ArrayList<>();
         try {
             for (Change c : changes.values()) {
@@ -432,13 +448,15 @@ public final class BackupTransaction implements AutoCloseable {
                     }
                 }
                 applied.add(c);
+                observeCommit(progress, commitStage, 1 + applied.size(), total);
             }
             if (progress != null && !applied.isEmpty())
                 progress.onProgress(L10n.tr("gtnhclienttweaks.migration.backup.applying",
                     applied.size(), changes.size()), applied.size(), changes.size());
-            publishTrees(progress);
+            publishTrees(progress, commitStage, total);
             Files.createFile(dir.resolve("complete"));
         } catch (IOException | RuntimeException failure) {
+            observeCommit(progress, rollbackStage, -1, 0);
             boolean interrupted = Thread.interrupted();
             try {
                 rollback(applied);

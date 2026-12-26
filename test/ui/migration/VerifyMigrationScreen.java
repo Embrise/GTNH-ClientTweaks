@@ -923,7 +923,7 @@ public final class VerifyMigrationScreen {
     }
 
     private static void confirmReviewConsent(MigrationScreen screen, boolean source) throws Exception {
-        MigrationScreen.ReviewConsent consent = screen.reviewConsents.stream().filter(c -> c.source == source)
+        ReviewFooter.Consent consent = screen.frame.reviewFooter.consents.stream().filter(c -> c.source == source)
             .findFirst().orElseThrow(() -> new AssertionError("Required footer confirmation missing"));
         MigrationPlan before = (MigrationPlan) field("plan").get(screen);
         screen.func_73864_a(consent.x + 17, consent.y + 4, 0);

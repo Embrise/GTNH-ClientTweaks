@@ -35,6 +35,7 @@ final class ImportSession {
     private final Path targetRoot;
     private final MigrationItem.ProgressListener progress;
     private final BackupTransaction backup;
+    private final MigrationProgress.ImportEstimate estimate;
     private final List<String> importedWorlds = new ArrayList<>();
     private final List<String> warnings = new ArrayList<>();
     private final Set<String> processed = new HashSet<>();
@@ -51,6 +52,7 @@ final class ImportSession {
         this.targetRoot = targetRoot;
         this.progress = progress;
         this.backup = backup;
+        this.estimate = new MigrationProgress.ImportEstimate(progress, items);
     }
 
     MigrationReport run(Set<MigrationItem.Category> chosen, String player, MigrationPreview.SourceCheck sourceCheck) throws IOException {
@@ -70,6 +72,7 @@ final class ImportSession {
             reportKnownSkipped(item);
             if (item.category.personal() || item.category == MigrationItem.Category.PACK_ORDER) {
                 preferences(item, chosen, availablePacks);
+                estimate.advance();
                 continue;
             }
             if (item.category.extra()) {
@@ -85,16 +88,23 @@ final class ImportSession {
                 case SERVERS_DAT: servers(); break;
                 case CUSTOM_CFG: customConfig(item); break;
             }
+            if (item.category != MigrationItem.Category.WORLD && item.category != MigrationItem.Category.JM_MP)
+                estimate.advance();
         }
 
         for (Map.Entry<MigrationItem.Category, List<String>> entry : extras.entrySet()) {
-            extraFiles += ExtraFiles.copy(entry.getKey(), entry.getValue(), src, targetRoot, backup, warnings, progress);
+            extraFiles += ExtraFiles.copy(entry.getKey(), entry.getValue(), src, targetRoot, backup, warnings, progress, estimate);
         }
+        MigrationProgress.importProgress(progress, L10n.tr("gtnhclienttweaks.migration.worker.recheckingImport"), 75);
         for (MigrationItem item : items) if (item.selected() && item.world() != null) WorldSave.verify(src, item.world());
+        MigrationProgress.importProgress(progress, null, 78);
         for (String path : processed) snapshot.verify(src, targetRoot, path, true);
         if (snapshot.reviewed()) ExtraFiles.verifyPackOrder(items, targetRoot);
+        MigrationProgress.importProgress(progress, null, 80);
         sourceCheck.verify(src);
+        MigrationProgress.importProgress(progress, null, 82);
         ConflictPolicy.verify(src, items, targetRoot, player);
+        MigrationProgress.importProgress(progress, null, 85);
         backup.commit(progress);
         return new MigrationReport(
             itemsProcessed, filesWritten + extraFiles, settingsFiles, extraFiles, addedVeins, addedFluids,
@@ -149,7 +159,7 @@ final class ImportSession {
     private void world(MigrationItem item) throws IOException {
         if (targets == null) targets = new WorldTargets(targetRoot);
         WorldTargets.Copy copy = targets.new Copy(item.world());
-        filesWritten += copy.stage(src, backup, progress);
+        filesWritten += copy.stage(src, backup, progress, estimate);
         importedWorlds.add(L10n.tr("gtnhclienttweaks.migration.world.added", copy.label, "saves/" + copy.folder));
     }
 
@@ -188,7 +198,10 @@ final class ImportSession {
         int idx = 0;
         for (String f : srcFiles) {
             idx++;
-            if (!f.startsWith(prefix)) continue;
+            if (!f.startsWith(prefix)) {
+                estimate.advance();
+                continue;
+            }
             String sub = f.substring(prefix.length());
             if (idx == 1 || idx % 40 == 0 || idx == srcFiles.size()) {
                 MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.migrateJm",
@@ -217,7 +230,10 @@ final class ImportSession {
                     mergedTiles++;
                 } else {
                     byte[] current = gtnhclienttweaks.codec.BoundedInput.read(DataSource.checkedPath(targetRoot, dstFile));
-                    if (java.util.Arrays.equals(srcBytes, current)) continue;
+                    if (java.util.Arrays.equals(srcBytes, current)) {
+                        estimate.advance();
+                        continue;
+                    }
                     byte[] merged = JourneyMap.mergeJmTilePng(srcBytes, current);
                     if (merged != null) {
                         backup.writeMerged(dstFile, current, merged);
@@ -226,6 +242,7 @@ final class ImportSession {
                     }
                 }
             }
+            estimate.advance();
         }
     }
 

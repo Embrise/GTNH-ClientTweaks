@@ -88,9 +88,37 @@ final class VerifyLegacyDefaultsUi {
         visibleStatus(screen, 0, 3);
         check(screen.list.rows.stream().noneMatch(row -> "review:legacy".equals(row.inspectKey)),
             "Review uses the one explicit footer action, without duplicating old defaults as a tree group");
+        ReviewFooter footer = screen.frame.reviewFooter;
+        int feedback = footer.feedbackY, legacy = footer.legacyY;
+        Field error = MigrationScreen.class.getDeclaredField("error");
+        error.setAccessible(true);
+        error.set(screen, "A long fixture error with details which must not cover the legacy action.");
+        visibleStatus(screen, 0, 3);
+        String errorLink = L10n.tr("gtnhclienttweaks.migration.err.details");
+        int[] errorPos = screen.field_146289_q.positions.get(errorLink);
+        String legacyLink = L10n.tr("gtnhclienttweaks.migration.legacy.view");
+        int[] legacyPos = screen.field_146289_q.positions.get(legacyLink);
+        check(errorPos != null && errorPos[0] == footer.errorActionX && errorPos[1] == feedback
+            && !footer.legacyHit(errorPos[0], errorPos[1]), "Error and legacy draw and hit distinct fixed rows");
+        check(legacyPos != null && legacyPos[0] == footer.legacyActionX && legacyPos[1] == legacy
+                && footer.legacyHit(legacyPos[0], legacyPos[1]) && !footer.errorHit(legacyPos[0], legacyPos[1]),
+            "Actual legacy action uses its own independent painted row and hit region");
+        check(footer.statusRight == (screen.frame.useSidePanel ? screen.list.right : screen.frame.actionRight)
+            && errorPos[0] + screen.field_146289_q.func_78256_a(errorLink) == footer.statusRight
+            && legacyPos[0] + screen.field_146289_q.func_78256_a(legacyLink) == footer.statusRight
+            && !footer.errorHit(footer.statusRight, feedback) && !footer.legacyHit(footer.statusRight, legacy),
+            "Both visible idle actions end at the measured lane boundary; no hit leaks across it");
+        screen.func_73864_a(errorPos[0] + 1, errorPos[1] + 1, 1);
+        check(!Boolean.TRUE.equals(read(screen, "readingError")), "Right click cannot open error");
+        screen.func_73864_a(errorPos[0] + 1, errorPos[1] + 1, 0);
+        check(Boolean.TRUE.equals(read(screen, "readingError")), "Actual error link opens details");
+        press(screen, 0);
+        check(read(screen, "plan") == frozen && screen.frame.reviewFooter.feedbackY == feedback
+            && screen.frame.reviewFooter.legacyY == legacy, "Error reading restores layout and frozen plan");
         openSummary(screen);
         press(screen, 0);
         check(read(screen, "plan") == frozen, "Reading details does not refreeze");
+        error.set(screen, "");
         press(screen, 0);
         MigrationSelection choices = (MigrationSelection) read(screen, "choices");
         check(choices.toggleSetting(keys, OPTIONS, COMPENDIUM), "Individual old-default selection remains possible");
@@ -115,9 +143,11 @@ final class VerifyLegacyDefaultsUi {
     }
 
     private static void openSummary(MigrationScreen screen) throws Exception {
-        int y = screen.frame.panelBottom - 61 + 1;
+        ReviewFooter footer = screen.frame.reviewFooter;
+        int y = footer == null ? screen.frame.panelBottom - 61 + 1 : footer.legacyY + 1;
         String view = L10n.tr("gtnhclienttweaks.migration.legacy.view");
-        int x = screen.frame.actionRight - screen.field_146289_q.func_78256_a(view) + 1;
+        int x = footer == null ? screen.frame.actionRight - screen.field_146289_q.func_78256_a(view) + 1
+            : footer.legacyActionX + 1;
         screen.func_73864_a(x, y, 0);
         check(Boolean.TRUE.equals(read(screen, "readingLegacy")) && screen.frame.compactLayout
             && screen.field_146292_n.stream().noneMatch(b -> b.field_146127_k == 3),

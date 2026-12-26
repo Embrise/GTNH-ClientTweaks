@@ -1,6 +1,7 @@
 package gtnhclienttweaks.migration.transfer;
 
 import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.WorldSnapshot;
@@ -62,7 +63,8 @@ final class WorldTargets {
             id = key;
         }
 
-        int stage(DataSource src, BackupTransaction backup, MigrationItem.ProgressListener progress) throws IOException {
+        int stage(DataSource src, BackupTransaction backup, MigrationItem.ProgressListener progress,
+                  MigrationProgress.ImportEstimate estimate) throws IOException {
             WorldSave.verify(src, save);
             int total = save.payloadSize(), n = 0;
             byte[] buffer = new byte[65536];
@@ -85,6 +87,7 @@ final class WorldTargets {
                     }
                     if (modified > 0) Files.setLastModifiedTime(target, FileTime.fromMillis(modified));
                     n++;
+                    estimate.advance();
                 }
                 if (dir.equals(save.root)) adjust(dest);
             }

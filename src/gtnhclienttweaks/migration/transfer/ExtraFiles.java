@@ -1,6 +1,7 @@
 package gtnhclienttweaks.migration.transfer;
 
 import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.settings.SettingsSnapshot;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
@@ -135,7 +136,8 @@ final class ExtraFiles {
     }
 
     static int copy(Category category, List<String> files, DataSource src, Path root, BackupTransaction backup,
-                    List<String> warnings, MigrationItem.ProgressListener progress) throws IOException {
+                    List<String> warnings, MigrationItem.ProgressListener progress,
+                    MigrationProgress.ImportEstimate estimate) throws IOException {
         int count = 0, skipped = 0;
         for (String path : files) {
             if (progress != null && (count + skipped) % 32 == 0)
@@ -143,6 +145,7 @@ final class ExtraFiles {
                     category.tag(), count + skipped + 1, files.size()), count + skipped, files.size());
             if (backup.copyNewIfAbsent(root.resolve(path), src, path)) count++;
             else skipped++;
+            estimate.advance();
         }
         if (skipped > 0) warnings.add(L10n.tr("gtnhclienttweaks.migration.warn.extraSkipped", category.tag(), skipped));
         return count;
