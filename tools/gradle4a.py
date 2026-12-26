@@ -15,7 +15,7 @@ ROOT_BUILD = ROOT / "build"
 OWNED = ROOT_BUILD / "gradle-4a"
 MARKER = b"GTNH-ClientTweaks Gradle 4A output v1\n"
 WRAPPER_SHA = "7a9ce74cff467ca1bf60a4fcd9f05185acceda4d0f382434d393e17864262c5d"
-TASKS = ("assemble", "check", "build", "fullVerification", "clean", "tasks", "help")
+TASKS = ("assemble", "check", "build", "fullVerification", "clean", "tasks", "help", "verifyUpdater")
 # Deliberately do not inherit JAVA/GRADLE/project/launcher/credential variables.
 SYSTEM_ENV = ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "PATH", "OS",
               "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "LANG", "LC_ALL",
@@ -206,17 +206,34 @@ def execute(args, base, receipt, summary):
                "--project-cache-dir", str(base/"project-cache"),
                "-Duser.home="+str(base/"home"), "-Djava.io.tmpdir="+str(base/"tmp"),
                *args.task]
+    if str(ROOT) not in sys.path: sys.path.insert(0,str(ROOT))
+    from tools import provenance
+    needs_artifact = any(t in ("assemble","build","check","fullVerification","verifyUpdater") for t in args.task)
+    before = provenance.snapshot(ROOT) if needs_artifact else None
     code = subprocess.run(command,cwd=ROOT,env=env,check=False).returncode
     summary["status"] = "completed" if code == 0 else "failed"
     summary["exit"] = code
-    if code == 0 and any(t in ("assemble", "build", "check", "fullVerification") for t in args.task):
+    if code == 0 and needs_artifact:
         jars = list((base / "project/product").glob("*.jar"))
         if len(jars) != 1:
             raise ValueError("Expected exactly one candidate JAR")
         require_plain(jars[0], False)
-        summary["artifact"] = jars[0].relative_to(ROOT).as_posix()
-        summary["sha256"] = digest(jars[0])
-        summary["size"] = jars[0].stat().st_size
+        input_report = base / "project" / "product-inputs.json"
+        require_plain(input_report, False)
+        info = json.loads(input_report.read_text(encoding="utf8"))
+        after = provenance.snapshot(ROOT)
+        if before != after:
+            raise ValueError("Observed source inputs changed while building")
+        if info.get("producedThisRun") is True:
+            record, data = provenance.record_artifact(ROOT, base/"receipts", jars[0],
+                                                      before, after, info["actualInputs"])
+        elif info.get("producedThisRun") is False:
+            record, data = provenance.reuse_candidate(ROOT, jars[0], after, info["actualInputs"])
+        else:
+            raise ValueError("No evidence of artifact execution; clean/rebuild")
+        summary.update(artifact=data["artifact"]["path"], sha256=data["artifact"]["sha256"],
+                       size=data["artifact"]["size"], provenance=record.relative_to(ROOT).as_posix(),
+                       display=data["source"]["display"], provenanceKind=data["kind"])
     write_status(base, receipt, summary)
     return code
 

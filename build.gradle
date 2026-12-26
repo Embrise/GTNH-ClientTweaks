@@ -1,4 +1,5 @@
 import groovy.json.JsonSlurper
+import java.security.MessageDigest
 import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.jvm.tasks.Jar
 import org.gradle.jvm.toolchain.JavaLanguageVersion
@@ -184,9 +185,59 @@ tasks.named('build') { setDependsOn(['assemble','check']) }
 // evidence, the ownership file, and unrecognized top-level entries untouched.
 afterEvaluate {
     tasks.named('clean', Delete) {
-        setDelete(['classes','generated','product','download-task','reports','resources','rfg','tmp','sandbox','updater-home'].collect {
-            layout.buildDirectory.dir(it).get().asFile
+        setDelete(['classes','generated','product','download-task','reports','resources','rfg','tmp','sandbox','updater-home','product-inputs.json'].collect {
+            new File(layout.buildDirectory.get().asFile,it)
         })
         doFirst { project.ext.ct4aCheckOutput.call() }
     }
+}
+
+// Provenance is external to the legacy machine version. Record actual production classpath order.
+def inputReport = layout.buildDirectory.file('product-inputs.json')
+def evidenceInputs = { ->
+    def compile = tasks.named('compileProductionSrgJava', JavaCompile).get()
+    def compiler = compile.javaCompiler.get()
+    def rows = []
+    def inspect = { String role, File f ->
+        if (!f.isFile()) throw new GradleException('Missing actual production input')
+        def md = MessageDigest.getInstance('SHA-256')
+        f.withInputStream { inp ->
+            byte[] buffer = new byte[1024 * 1024]
+            int n
+            while ((n = inp.read(buffer)) != -1) if (n > 0) md.update(buffer, 0, n)
+        }
+        [role: role, name: f.name, sha256: md.digest().encodeHex().toString(), size: f.length()]
+    }
+    def actual = compile.classpath.files.toList()
+    actual.eachWithIndex { f, i ->
+        rows << inspect(i == 0 ? 'srg' : (i == 1 ? 'patched' : 'dep'), f)
+    }
+    rows << inspect('jdk:release', compiler.metadata.installationPath.file('release').asFile)
+    rows << inspect('jdk:javac', compiler.executablePath.asFile)
+    rows << inspect('jdk:modules', compiler.metadata.installationPath.file('lib/modules').asFile)
+    rows << inspect('jdk:ctsym', compiler.metadata.installationPath.file('lib/ct.sym').asFile)
+    [compilerRuntime: compiler.metadata.javaRuntimeVersion.toString(), compilerVendor: compiler.metadata.vendor.toString(), files: rows]
+}
+tasks.named('clientTweaksJar') { inputs.property('provenanceContract', 1) }
+def productInputs = tasks.register('recordProductInputs') {
+    dependsOn candidateTask
+    doLast {
+        def output = inputReport.get().asFile
+        def state = candidateTask.get().state
+        def info = [producedThisRun: state.didWork && !state.upToDate, actualInputs: evidenceInputs()]
+        output.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(info)) + '\n','UTF-8')
+    }
+}
+['assemble','check','fullVerification'].each { n -> tasks.named(n) { dependsOn productInputs } }
+tasks.register('verifyUpdater', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('compileCompatibilityTestJava'), productInputs
+    classpath = sourceSets.compatibilityTest.output.classesDirs + candidate + configurations.productionDeps
+    mainClass = 'VerifyUpdater'
+    args file('test/version-cases.tsv').absolutePath
+    javaLauncher = launcher25
+    def home = layout.buildDirectory.dir('updater-home').get().asFile
+    workingDir = home
+    jvmArgs '-Xverify:all', '-Duser.home=' + home.absolutePath, '-Djava.io.tmpdir=' + new File(home, 'tmp').absolutePath
+    doFirst { new File(home,'tmp').mkdirs() }
 }

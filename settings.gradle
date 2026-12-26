@@ -22,7 +22,7 @@ def safeMarker = { java.nio.file.Path p ->
             p.toRealPath() != p || files.readString(p) != markerText) fail("unowned output")
 }
 if (!gradle.startParameter.offline || System.getenv('CLIENTTWEAKS_GRADLE4A') != '1') fail("isolated offline entry required")
-if (!gradle.startParameter.taskNames || !gradle.startParameter.taskNames.every { it in ['assemble','check','build','fullVerification','clean','tasks','help'] }) fail('unexpected task selection')
+if (!gradle.startParameter.taskNames || !gradle.startParameter.taskNames.every { it in ['assemble','check','build','fullVerification','clean','tasks','help','verifyUpdater'] }) fail('unexpected task selection')
 if (gradle.gradleUserHomeDir.toPath().toAbsolutePath().normalize() != owned.resolve('user-home') ||
         gradle.startParameter.projectCacheDir?.toPath()?.toAbsolutePath()?.normalize() != owned.resolve('project-cache')) fail("unexpected cache path")
 [root, root.resolve('build'), owned, owned.resolve('user-home'), owned.resolve('project-cache'), projectOutput].each { safeDir(it) }

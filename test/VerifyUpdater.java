@@ -41,6 +41,7 @@ public class VerifyUpdater {
         testHistory();
         testOptionalPreview();
         testPrePreview();
+        testInternalReadOnly();
         testCheck404AndEndToEndDownload();
         testRejectedTamperedDownloads();
         testCrashRecoveryAndCleanup();
@@ -233,7 +234,7 @@ public class VerifyUpdater {
             server.createContext("/v1", sendBytesHandler(200, full.getBytes(StandardCharsets.UTF_8)));
             server.createContext("/file", sendBytesHandler(200, bytes));
             server.start();
-            for (String current : new String[]{stable, "2.9-0.4.2-pre1", "2.9-0.4.2-pre2-dev1"}) {
+            for (String current : new String[]{stable, "2.9-0.4.2-pre1"}) {
                 Path dir = Files.createDirectory(root.resolve(current));
                 byte[] oldBytes = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", current);
                 Path old = Files.write(dir.resolve("GTNH-ClientTweaks-" + current + ".jar"), oldBytes);
@@ -262,6 +263,74 @@ public class VerifyUpdater {
         } finally {
             server.stop(0);
             VerifyUpdateFileSafety.deleteTree(root);
+        }
+    }
+
+    private static void testInternalReadOnly() throws Exception {
+        Path dir = Files.createTempDirectory("internal-update-read-only");
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try {
+            String current = "2.9-0.4.2-dev1", target = "2.9-0.4.2";
+            Path running = dir.resolve("GTNH-ClientTweaks-2.9-0.4.1.jar");
+            byte[] original = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", current);
+            Files.write(running, original);
+            byte[] newer = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", target);
+            String name = "GTNH-ClientTweaks-" + target + ".jar";
+            String url = "http://127.0.0.1:" + server.getAddress().getPort();
+            String sha = VerifyUpdateFileSafety.sha256(newer);
+            Map<Path, byte[]> before = new LinkedHashMap<>();
+            before.put(running, original);
+            before.put(dir.resolve(UpdateManager.TMP_NAME), new byte[]{1, 2});
+            before.put(dir.resolve(UpdateManager.SIDECAR_NAME), new byte[]{3, 4});
+            before.put(dir.resolve(UpdateManager.SIDECAR_NAME + ".attempt"), new byte[]{5, 6});
+            before.put(dir.resolve(name + ".pending"), newer);
+            for (Map.Entry<Path, byte[]> saved : before.entrySet()) Files.write(saved.getKey(), saved.getValue());
+            String manifest = "{\"version\":\"" + target + "\",\"fileName\":\"" + name
+                + "\",\"downloadUrl\":\"" + url + "/file\",\"size\":" + newer.length
+                + ",\"sha256\":\"" + sha + "\",\"summary\":\"fixture\"}";
+            AtomicInteger checks = new AtomicInteger(), downloads = new AtomicInteger();
+            server.createContext("/v1", ex -> {
+                checks.incrementAndGet();
+                sendBytesHandler(200, manifest.getBytes(StandardCharsets.UTF_8)).handle(ex);
+            });
+            server.createContext("/file", ex -> {
+                downloads.incrementAndGet();
+                sendBytesHandler(200, newer).handle(ex);
+            });
+            server.start();
+            UpdateManager.initializeOnStartup(dir, running, current, null);
+            check(UpdateManager.getState() == UpdateManager.State.IDLE && !UpdateManager.view().canReplace
+                && !UpdateManager.tracksPrerelease(), "Internal startup read-only");
+            UpdateManager.onFirstScreen();
+            UpdateManager.checkSync(url + "/v1", current, null, false);
+            UpdateManager.checkAsync(url + "/v1", false);
+            check(checks.get() == 0 && UpdateManager.getState() == UpdateManager.State.IDLE,
+                "Internal build suppresses automatic update checks");
+            UpdateManager.checkSync(url + "/v1", current, null, true);
+            check(checks.get() == 1 && UpdateManager.getLatestManifest() != null
+                && !UpdateManager.hasBadgeUpdate() && !UpdateManager.view().canReplace,
+                "Manual check shows public release read-only");
+            UpdateManager.downloadAsync();
+            UpdateManager.downloadAsync(UpdateManager.getLatestManifest());
+            try {
+                UpdateManager.downloadSync(UpdateManager.getLatestManifest(), dir, running);
+                throw new AssertionError("Internal build cannot stage a replacement");
+            } catch (IOException expected) {}
+            check(!UpdateManager.launchApplierOnce() && !UpdateManager.applyAndShutdownMinecraft(false),
+                "Internal build cannot invoke swap or shutdown");
+            java.lang.reflect.Method shutdown = UpdateManager.class.getDeclaredMethod("onShutdown");
+            shutdown.setAccessible(true);
+            shutdown.invoke(null);
+            check(downloads.get() == 0, "No internal download");
+            for (Map.Entry<Path, byte[]> saved : before.entrySet())
+                check(java.util.Arrays.equals(saved.getValue(), Files.readAllBytes(saved.getKey())), "Preserve prior update files");
+            try (java.util.stream.Stream<Path> entries = Files.list(dir)) {
+                check(entries.count() == before.size(), "No new update files");
+            }
+            System.out.println("Internal build read-only and previous update records passed");
+        } finally {
+            server.stop(0);
+            VerifyUpdateFileSafety.deleteTree(dir);
         }
     }
 
@@ -371,8 +440,8 @@ public class VerifyUpdater {
 
             Path modsDir = tmp.resolve("mods");
             Files.createDirectories(modsDir);
-            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0-dev3.jar");
-            Files.write(oldJar, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-dev3"));
+            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0-beta3.jar");
+            Files.write(oldJar, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-beta3"));
 
             Path record = Files.write(modsDir.resolve(UpdateManager.SIDECAR_NAME), new byte[]{1});
             UpdateManager.initializeOnStartup(modsDir, oldJar, "0.1.0", null);
@@ -383,13 +452,13 @@ public class VerifyUpdater {
             check(UpdateManager.getState() == UpdateManager.State.ERROR && requests.get() == 0,
                 "Invalid local version must not contact an explicit endpoint");
             Files.delete(record);
-            UpdateManager.initializeOnStartup(modsDir, oldJar, "2.9-0.2.0-dev3", null);
-            UpdateManager.checkSync("http://127.0.0.1:" + port + "/missing.json", "2.9-0.2.0-dev3", null, false);
+            UpdateManager.initializeOnStartup(modsDir, oldJar, "2.9-0.2.0-beta3", null);
+            UpdateManager.checkSync("http://127.0.0.1:" + port + "/missing.json", "2.9-0.2.0-beta3", null, false);
             check(UpdateManager.getState() == UpdateManager.State.NO_MANIFEST && requests.get() == 1,
                 "Valid local version must reach the endpoint and report 404");
             check("".equals(UpdateManager.getStatusDetail()), "Auto 404 check must stay silent");
 
-            UpdateManager.checkSync("http://127.0.0.1:" + port + "/update/2.9/v1.json", "2.9-0.2.0-dev3", null, true);
+            UpdateManager.checkSync("http://127.0.0.1:" + port + "/update/2.9/v1.json", "2.9-0.2.0-beta3", null, true);
             check(UpdateManager.getState() == UpdateManager.State.UPDATE_AVAILABLE, "Expected UPDATE_AVAILABLE");
 
             Path blocked = Files.createDirectory(modsDir.resolve(UpdateManager.SIDECAR_NAME));
@@ -409,7 +478,7 @@ public class VerifyUpdater {
             check(UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY, "Expected READY_TO_APPLY after download");
             check(UpdateManager.getDownloadedBytes() == UpdateManager.getTotalBytes()
                 && UpdateManager.getDownloadedBytes() > 0, "Redirected download progress must match payload");
-            UpdateManager.checkSync("http://127.0.0.1:" + port + "/missing.json", "2.9-0.2.0-dev3", null, true);
+            UpdateManager.checkSync("http://127.0.0.1:" + port + "/missing.json", "2.9-0.2.0-beta3", null, true);
             check(UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY,
                 "Rechecking must preserve a staged update");
             try {
@@ -440,10 +509,10 @@ public class VerifyUpdater {
 
             Path modsDir = tmp.resolve("mods");
             Files.createDirectories(modsDir);
-            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0-dev3.jar");
-            Files.write(oldJar, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-dev3"));
+            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0-beta3.jar");
+            Files.write(oldJar, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-beta3"));
 
-            UpdateManager.initializeOnStartup(modsDir, oldJar, "2.9-0.2.0-dev3", null);
+            UpdateManager.initializeOnStartup(modsDir, oldJar, "2.9-0.2.0-beta3", null);
             String badShaJson = "{\"version\":\"2.9-0.2.0\",\"downloadUrl\":\"http://127.0.0.1:" + port + "/evil.jar\",\"fileName\":\"GTNH-ClientTweaks-2.9-0.2.0.jar\",\"sha256\":\"" + repeatChar('f', 64) + "\"}";
             boolean rejectedSha = false;
             try {
@@ -485,8 +554,8 @@ public class VerifyUpdater {
         try {
             Path modsDir = tmp.resolve("mods");
             Files.createDirectories(modsDir);
-            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0-dev3.jar");
-            Files.write(oldJar, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-dev3"));
+            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0-beta3.jar");
+            Files.write(oldJar, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-beta3"));
             byte[] validNew = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0");
             String newSha = VerifyUpdateFileSafety.sha256(validNew);
 
@@ -499,12 +568,12 @@ public class VerifyUpdater {
             Files.write(pending, validNew);
             Files.write(sidecar, ("requiredMods={}\nversion=2.9-0.2.0\nfileName=GTNH-ClientTweaks-2.9-0.2.0.jar\nsha256=" + newSha + "\n").getBytes(StandardCharsets.UTF_8));
 
-            UpdateManager.initializeOnStartup(modsDir, oldJar, "2.9-0.2.0-dev3", null);
+            UpdateManager.initializeOnStartup(modsDir, oldJar, "2.9-0.2.0-beta3", null);
             check(!Files.exists(staleTmp), "Stale .tmp must be cleaned on startup");
             check(Files.exists(staleOld), "Legacy backup must survive startup");
             check(UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY, "Valid pending update must resume to READY_TO_APPLY");
 
-            UpdateManager.initializeOnStartup(modsDir, null, "2.9-0.2.0-dev3", null);
+            UpdateManager.initializeOnStartup(modsDir, null, "2.9-0.2.0-beta3", null);
             check(!UpdateManager.launchApplierOnce(), "Unknown load path must not launch the helper");
             check(Files.isRegularFile(oldJar) && Files.isRegularFile(pending) && Files.isRegularFile(sidecar),
                 "Launch refusal must leave the prior JAR and staged state in place");
@@ -1086,10 +1155,10 @@ public class VerifyUpdater {
 
             Path modsDir = tmp.resolve("mods");
             Files.createDirectories(modsDir);
-            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0-dev3.jar");
-            Files.write(oldJar, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-dev3"));
+            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0-beta3.jar");
+            Files.write(oldJar, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-beta3"));
 
-            UpdateManager.initializeOnStartup(modsDir, oldJar, "2.9-0.2.0-dev3", null);
+            UpdateManager.initializeOnStartup(modsDir, oldJar, "2.9-0.2.0-beta3", null);
             String url = "http://127.0.0.1:" + port + "/slow.json";
             UpdateManager.checkAsync(url, true);
             UpdateManager.checkAsync(url, true);

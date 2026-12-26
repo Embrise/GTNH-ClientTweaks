@@ -91,6 +91,12 @@ public final class ModVersion {
         return m != null && m.group(5) != null && m.group(7) == null;
     }
 
+    /** Existing dev grammar stays readable; development builds never self-update. */
+    public static boolean isDevelopment(String version) {
+        Matcher m = validMatch(version);
+        return m != null && m.group(7) != null;
+    }
+
     public static boolean isStable(String version) {
         Matcher m = validMatch(version);
         return m != null && m.group(5) == null && m.group(7) == null;
