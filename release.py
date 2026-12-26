@@ -293,6 +293,12 @@ def load_reviewed(path, sha, version, track, preview, head, tree, *, with_baseli
             "Approved release notes differ from source")
     expected_history = (published_history(version, baseline[1], local_git, unique_json)[1]
                         if baseline is not None else legacy_release_history(ROOT, version))
+    # The intermediate snapshot format pinned cached refs before releaseTag and
+    # public-node history were introduced. Read its original reviewed text too,
+    # but only the verified, already-pushed batch may ever resume below.
+    if (baseline is not None and not tag_bound and item.get("history") != expected_history
+            and parse_version(version, allow_dev=False)[2] != "pre"):
+        expected_history = legacy_release_history(ROOT, version)
     require(item.get("history") == expected_history, "Approved history differs from publication baseline")
     content = (jar_entries(candidate, copies["mcmod.info"], version), effective_manifest(manifest, preview),
                copies[body_name], copies[index_name])
@@ -688,6 +694,11 @@ def publish(version, approved=None, approved_sha256=None, *, allow_layered_tag=F
         if not published and parent != pages_base:
             require(published_history(version, parent, local_git, unique_json)[1] == expected_history,
                     "Approved published history changed; re-review")
+        if not tag_bound:
+            # The complete legacy manifest already passed the original history check;
+            # bind the retry to that precise reviewed text, not a regenerated new history.
+            approved_manifest = unique_json(reviewed[1])
+            expected_history = (approved_manifest["prerelease"] if preview else approved_manifest)["history"]
     else:
         expected_history = legacy_release_history(ROOT, version)
     if not already_pushed:
