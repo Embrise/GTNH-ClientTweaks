@@ -12,6 +12,7 @@ import gtnhclienttweaks.migration.source.DataSource;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
 import java.security.*;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -29,6 +30,8 @@ public final class BackupTransaction implements AutoCloseable {
     private final String sourceLabel;
     private final Map<Path, Change> changes = new LinkedHashMap<>();
     private final Map<Path, Path> removalOwners = new HashMap<>();
+    // Only live transaction rollback uses these private inode links; persisted files/ stays independent.
+    private final Map<Path, BasicFileAttributes> retainedOriginals = new HashMap<>();
     // A copied world is a new, independent save. File-level restore must never prune it.
     private final Map<Path, Path> trees = new LinkedHashMap<>();
     private StagingArea session;
@@ -435,10 +438,14 @@ public final class BackupTransaction implements AutoCloseable {
                 Path file = root.resolve(c.rel);
                 if (c.ownedAdd) publishOwnedAddition(c, file);
                 else {
-                    relative(file);
-                    if (!state(file).equals(c.before)) throw changed();
                     Path owner = removalOwners.get(c.rel);
-                    if (owner != null && !sameOwner(owner, file)) throw changed();
+                    if (owner == null && !ABSENT.equals(c.before)) {
+                        if (!retainOriginal(c, file) && !state(checkTarget(file)).equals(c.before)) throw changed();
+                    } else {
+                        relative(file);
+                        if (!state(file).equals(c.before)) throw changed();
+                        if (owner != null && !sameOwner(owner, file)) throw changed();
+                    }
                     if (ABSENT.equals(c.after)) {
                         Files.delete(checkTarget(file));
                     } else {
@@ -486,6 +493,73 @@ public final class BackupTransaction implements AutoCloseable {
         linkNew(checkTarget(file), boundary.check(anchor));
     }
 
+    private Path retainedPath(Path rel) {
+        return work.resolve("retained-originals").resolve(rel);
+    }
+
+    private static boolean knownNoHardLinks(String store) {
+        String kind = store.toLowerCase(Locale.ROOT);
+        return kind.equals("fat") || kind.equals("fat32") || kind.equals("exfat");
+    }
+
+    // Called only when link creation failed. A filesystem without links, or a
+    // verified single-link inode, cannot have an earlier owned-add anchor.
+    private static boolean noEarlierOwner(Path file) {
+        try {
+            if (knownNoHardLinks(Files.getFileStore(file).type())) return true;
+        } catch (IOException | RuntimeException unavailable) { }
+        try {
+            Object links = Files.getAttribute(file, "unix:nlink", LinkOption.NOFOLLOW_LINKS);
+            return links instanceof Number && ((Number) links).longValue() == 1;
+        } catch (IOException | RuntimeException unavailable) { return false; }
+    }
+
+    private static IOException retainFailure(Throwable failure) {
+        return new IOException(L10n.tr("gtnhclienttweaks.migration.backup.retainLink"), failure);
+    }
+
+    private boolean retainOriginal(Change c, Path file) throws IOException {
+        Path retained = retainedPath(c.rel);
+        if (!Files.isDirectory(retained.getParent(), LinkOption.NOFOLLOW_LINKS))
+            Files.createDirectories(boundary.check(retained.getParent()));
+        Path destination = checkTarget(file), link = boundary.check(retained);
+        if (!Files.isRegularFile(destination, LinkOption.NOFOLLOW_LINKS)
+                || !Files.notExists(link, LinkOption.NOFOLLOW_LINKS)) throw changed();
+        try {
+            Files.createLink(link, destination);
+        } catch (FileAlreadyExistsException conflict) {
+            throw changed();
+        } catch (UnsupportedOperationException unavailable) {
+            if (!Files.notExists(boundary.check(link), LinkOption.NOFOLLOW_LINKS)) throw retainFailure(unavailable);
+            return false;
+        } catch (IOException unavailable) {
+            if (Files.notExists(boundary.check(link), LinkOption.NOFOLLOW_LINKS)
+                    && noEarlierOwner(checkTarget(file))) return false;
+            throw retainFailure(unavailable);
+        } catch (SecurityException unavailable) {
+            throw retainFailure(unavailable);
+        }
+        Path saved = boundary.check(link);
+        BasicFileAttributes attrs = Files.readAttributes(saved, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!attrs.isRegularFile()) throw changed();
+        retainedOriginals.put(c.rel, attrs);
+        // Hash the preserved inode instead of the destination (one content check);
+        // after the potentially slow read, revalidate the actual destination's ownership.
+        if (!digest(saved).equals(c.before) || !sameOwner(link, file)) throw changed();
+        return true;
+    }
+
+    private Path checkedRetained(Change c) throws IOException {
+        Path link = boundary.check(retainedPath(c.rel));
+        BasicFileAttributes expected = retainedOriginals.get(c.rel);
+        BasicFileAttributes now = Files.readAttributes(link, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!now.isRegularFile() || !Objects.equals(expected.fileKey(), now.fileKey())
+                || !expected.creationTime().equals(now.creationTime())
+                || !expected.lastModifiedTime().equals(now.lastModifiedTime()) || expected.size() != now.size())
+            throw changed();
+        return link;
+    }
+
     private static void replace(Path from, Path to) throws IOException {
         // Fail closed if the destination cannot be replaced atomically on this filesystem.
         Files.move(from, to, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
@@ -509,6 +583,13 @@ public final class BackupTransaction implements AutoCloseable {
                 Path anchor = boundary.check(removalOwners.get(c.rel));
                 if (!state(anchor).equals(c.before)) throw changed();
                 linkNew(checkTarget(file), boundary.check(anchor));
+            } else if (retainedOriginals.containsKey(c.rel)) {
+                // The ordinary operation replaced a live inode. Restore that inode, not
+                // another byte-identical copy, so any earlier backup keeps its proof.
+                if (!state(checkedRetained(c)).equals(c.before)) throw changed();
+                if (!state(checkTarget(file)).equals(c.after)) { conflict = true; continue; }
+                if (ABSENT.equals(c.after)) linkNew(checkTarget(file), checkedRetained(c));
+                else replace(checkedRetained(c), checkTarget(file));
             } else {
                 Path copy = work.resolve("rollback");
                 Path original = boundary.check(dir.resolve("files").resolve(c.rel));

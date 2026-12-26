@@ -522,6 +522,7 @@ gtnhclienttweaks.migration.ds.version=不支持该迁移包格式，请检查模
 gtnhclienttweaks.migration.ds.checking=正在校验迁移包…
 gtnhclienttweaks.migration.backup.invalid=备份不完整、已损坏或格式不受支持
 gtnhclienttweaks.migration.backup.addLink=当前文件系统无法安全新增文件，未覆盖目标文件。
+gtnhclienttweaks.migration.backup.retainLink=无法安全保留原文件供回滚，已停止替换。
 gtnhclienttweaks.migration.backup.changed=目标文件已变化，请重新检查后再试
 gtnhclienttweaks.migration.restore.legacy=旧格式没有操作后摘要，恢复原件会覆盖后续修改或重新创建已删除文件。
 gtnhclienttweaks.migration.backup.pending=%s | 完成状态未确认
