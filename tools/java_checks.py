@@ -21,7 +21,7 @@ def check_java(root, version):
     production += [source / name for name in ("L10n.java", "update/UpdateManifest.java",
                                              "update/UpdateFiles.java", "update/UpdateApplier.java")]
     fixtures = [tests / name for name in (
-        "VerifyPortableJava.java", "VerifyVersionCases.java", "stubs/I18n.java",
+        "VerifyPortableJava.java", "VerifyVersionCases.java", "net/minecraft/client/resources/I18n.java",
         "VerifyBackupOwnership.java", "VerifyWorldTargetIdentity.java", "VerifyTransferGuards.java",
         "VerifyArchiveBoundaries.java", "VerifyNativeBoundaries.java", "VerifyInputBudgets.java",
         "VerifyMigrationSelection.java", "VerifyModRiskCoverage.java",

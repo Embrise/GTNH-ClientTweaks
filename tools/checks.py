@@ -153,9 +153,21 @@ def check_docs(root):
                 if fragment and target in docs and unquote(fragment) not in docs[target][1]:
                     raise SystemExit(f"Invalid local Markdown heading anchor: {name}:{lineno}")
 
+def check_test_packages(root):
+    """The single test source root follows actual Java package declarations."""
+    test_root = root / "test"
+    for source in sorted(test_root.rglob("*.java")):
+        code = re.sub(r'/\*.*?\*/|//[^\n]*', "", source.read_text(encoding="utf-8"), flags=re.S)
+        declaration = re.search(r"(?m)^\s*package\s+([\w.]+)\s*;", code)
+        expected = test_root.joinpath(*(declaration[1].split(".") if declaration else []), source.name)
+        if source != expected:
+            raise SystemExit(f"Java test package path mismatch: {source.relative_to(root)}; expected {expected.relative_to(root)}")
+
+
 def check_sources(root, mod_version, channel):
     check_lang_files(root)
     check_docs(root)
+    check_test_packages(root)
     check_reviews(root, mod_version, channel, "config/ConfigStore.java", r"\bstatic\s+void\s+(migrate\w*)\s*\(", "CONFIG_REVIEW")
     check_reviews(root, mod_version, channel, "migration/ClientTweaksPaths.java", r"\bstatic\s+Path\s+(legacy\w*)\s*\(", "STORAGE_REVIEW")
     check_reviews(root, mod_version, channel, "migration/transfer/BackupTransaction.java",

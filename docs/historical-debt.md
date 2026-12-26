@@ -71,7 +71,7 @@
 - 只在确认没有受支持读写入口依赖后删除。新专用分支注明最后产生该数据的公开系列、必要的缓冲期、下一复查及验证方法。两代窗口、`CONFIG_REVIEW` 的声明与构建规则见[开发规范](development.md#兼容代码的复查与淘汰)。
 - ClientTweaksPaths 旧路径使用单行 `private static Path legacy名称(Path game)` 声明，BackupTransaction 旧格式使用单行 `static boolean isLegacy…(` 声明，紧上一行 `// STORAGE_REVIEW X.Y.Z`；[tools/checks.py](../tools/checks.py) 和 [test_checks](../test/test_checks.py) 复查仅匹配这些声明，不等于所有债均有机器提醒。无摘要 ZIP 必须显式复查，不能靠修改标记跳过。
 - 分别核对 packageRoots、backupRoots、ArchiveDiscovery、BackupTransaction.list/restoreLegacy/JOURNAL/isLegacy/interrupted、BackupInfo.legacy、BackupInspection.readLegacy 及 DetailContent/PageCards 中旧恢复说明、双语 opLegacy/cardLegacy/restore.legacy。退役同步移除仅服务该旧格式的读写分支、专用测试/标记，保留通用检查。
-- [VerifyMigration](../test/VerifyMigration.java) 的 testLegacyStorage/testLegacyJournal/testLegacyZipReexport 为合成入口；退役保留 testStorageDiscovery、现代备份、ZIP CRC、摘要、路径、新版本只读等通用保护。[VerifyMigrationScreen](../test/ui/migration/VerifyMigrationScreen.java) 只收束相关旧恢复样例，保留风险提示、中断状态、滚动/双语回归。需要实际验收干净安装、两代直升、从未打开过迁移页的连续升级、新旧混放、拒绝写入、失败与回退。不向真实玩家目录做未经授权的验证。
+- [VerifyMigration](../test/VerifyMigration.java) 的 testLegacyStorage/testLegacyJournal/testLegacyZipReexport 为合成入口；退役保留 testStorageDiscovery、现代备份、ZIP CRC、摘要、路径、新版本只读等通用保护。[VerifyMigrationScreen](../test/gtnhclienttweaks/ui/migration/VerifyMigrationScreen.java) 只收束相关旧恢复样例，保留风险提示、中断状态、滚动/双语回归。需要实际验收干净安装、两代直升、从未打开过迁移页的连续升级、新旧混放、拒绝写入、失败与回退。不向真实玩家目录做未经授权的验证。
 - 停止旧扫描/解析不停止 InstanceDiscovery、.gitignore 和 tools/privacy_check.py 对历史目录的排除与隐私保护。保持静默必要兼容，不在日常操作叠加多余过渡提示；禁止自动搬运、删除或改写历史文件，不为清理另做未经授权的转换工具。通用运行安全见下节。迁移/转存有选择与冲突限制，并非保证原样还原。
 
 ## 待核的开发期遗留

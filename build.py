@@ -162,7 +162,7 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
     java_checks.write_build_version(generated, version)
     # The game supplies LWJGL at runtime. Keep the compile-only API outside the mod jar.
     gl_api = work / "gl-api"
-    subprocess.run(["javac", "--release", "8", "-d", gl_api, root / "test/stubs/GL11.java"], check=True)
+    subprocess.run(["javac", "--release", "8", "-d", gl_api, root / "test/org/lwjgl/opengl/GL11.java"], check=True)
     compile_sources("src", classes, os.pathsep.join((str(gl_api),str(mouse),str(srg),str(srg.with_name("recompiled_minecraft-1.7.10.jar")),cp)), generated)
     compile_sources("template", work/"template", os.pathsep.join((cp,str(classes),str(srg))))
     jar = work / out.name

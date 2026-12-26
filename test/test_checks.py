@@ -36,6 +36,22 @@ class ReviewTests(unittest.TestCase):
             with self.assertRaisesRegex(SystemExit, "isLegacy"):
                 checks.check_sources(root, "0.5.0", "stable")
 
+class JavaTestPathTests(unittest.TestCase):
+    def test_test_source_root_matches_package(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            test = root / "test"
+            package = test / "example" / "nested"
+            package.mkdir(parents=True)
+            (test / "Default.java").write_text("// package bogus;\nclass Default {}\n", encoding="utf8")
+            source = package / "Packaged.java"
+            source.write_text("package example.nested;\nclass Packaged {}\n", encoding="utf8")
+            checks.check_test_packages(root)
+            source.rename(test / source.name)
+            with self.assertRaisesRegex(SystemExit, "package path mismatch"):
+                checks.check_test_packages(root)
+
+
 class DocLinkTests(unittest.TestCase):
     def test_local_links_from_tracked_markdown_only(self):
         with tempfile.TemporaryDirectory() as tmp, \

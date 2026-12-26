@@ -289,7 +289,7 @@
 | 界面缩放 | [ScalePatch](../src/gtnhclienttweaks/scale/ScalePatch.java) 分派补丁，渲染和裁剪共用 [ScaleInstructions](../src/gtnhclienttweaks/scale/ScaleInstructions.java) 的指令匹配方法 | [VerifyScale](../test/VerifyScale.java) |
 | 合成站布局 | [StationPatch](../src/gtnhclienttweaks/station/StationPatch.java) 注入[合成站模板](../template/CraftingStationGui.java)，[Panel](../src/gtnhclienttweaks/station/Panel.java) 计算布局 | [VerifyStation](../test/VerifyStation.java) |
 | 数据迁移 | [MigrationEngine](../src/gtnhclienttweaks/migration/transfer/MigrationEngine.java) 提供统一入口。ArchiveDiscovery 读取迁移包摘要，SourceScanner 收集项目并预览冲突，ImportSession 和 ArchiveWriter 分别执行导入与导出 | [VerifyMigration](../test/VerifyMigration.java) |
-| 迁移界面 | [MigrationScreen](../src/gtnhclienttweaks/ui/migration/MigrationScreen.java) 管理页面和交互，[BackgroundJob](../src/gtnhclienttweaks/ui/migration/BackgroundJob.java) 运行后台任务并传递进度和完成回调 | [VerifyMigrationScreen](../test/ui/migration/VerifyMigrationScreen.java) |
+| 迁移界面 | [MigrationScreen](../src/gtnhclienttweaks/ui/migration/MigrationScreen.java) 管理页面和交互，[BackgroundJob](../src/gtnhclienttweaks/ui/migration/BackgroundJob.java) 运行后台任务并传递进度和完成回调 | [VerifyMigrationScreen](../test/gtnhclienttweaks/ui/migration/VerifyMigrationScreen.java) |
 | 在线更新 | [UpdateManager](../src/gtnhclienttweaks/update/UpdateManager.java) 管理更新状态和菜单提示，[UpdateHttp](../src/gtnhclienttweaks/update/UpdateHttp.java) 处理请求、重定向和下载进度，[UpdateFiles](../src/gtnhclienttweaks/update/UpdateFiles.java) 校验更新文件，ApplierLauncher 启动独立替换进程 | [VerifyUpdater](../test/VerifyUpdater.java) |
 
 维护时注意以下几处跨功能行为：
@@ -299,7 +299,7 @@
 - **扫描与取消**：在读取大量文件的循环中调用 [MigrationProgress.checkCancelled](../src/gtnhclienttweaks/migration/MigrationProgress.java)，让后台任务及时响应取消。界面在主线程处理当前任务的结果。
 - **版本与校验**：迁移和更新共用 [ModVersion](../src/gtnhclienttweaks/common/ModVersion.java) 和 [Sha256](../src/gtnhclienttweaks/common/Sha256.java)。改动版本比较或摘要规则时，同时验证迁移包和更新文件。
 
-编译桩位于 [`test/stubs/`](../test/stubs/)，验证套件位于 [`test/`](../test/)，交互式布局预览源码位于 [`template/`](../template/) 与 [`template/preview.html`](../template/preview.html)。
+Java 验证套件与编译桩统一以 [`test/`](../test/) 为源码根，路径匹配 package 声明；第三方桩仅供测试，不进入产品包，交互式布局预览源码位于 [`template/`](../template/) 与 [`template/preview.html`](../template/preview.html)。
 
 #### 迁移代码导航
 
