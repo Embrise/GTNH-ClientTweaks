@@ -74,6 +74,7 @@ class ReleaseTest(unittest.TestCase):
             f.cached_source, f.cached_pages = f.remote_source, f.remote_pages
             f.source_commits = {f.source_base, f.approved_head, "c"*40}
             f.page_commits = {f.pages_base: (dict(before), b"published old preview")}
+            f.page_parents = {f.pages_base: None}
 
             def rebuild(payload=b"fixture payload", date=(2024, 1, 1, 0, 0, 0), **changes):
                 f.raw = self.make_jar(mcmod, payload, date)
@@ -101,7 +102,7 @@ class ReleaseTest(unittest.TestCase):
                 cachedSourceCommit=f.source_base, cachedPagesCommit=f.pages_base, files=records)).encode())
             f.approval_sha = r.digest(f.approval.read_bytes())
 
-            def git(cmd, *args):
+            def git(cmd, *args, data=None, env=None):
                 f.calls.append((cmd, *args))
                 if cmd == "fetch":
                     f.cached_source, f.cached_pages = f.remote_source, f.remote_pages
@@ -111,6 +112,22 @@ class ReleaseTest(unittest.TestCase):
                             "refs/tags/" + tag: f.remote_tag}
                     self.assertEqual(args, ("--refs", "origin", *refs))
                     return "".join(f"{commit}\t{ref}\n" for ref, commit in refs.items() if commit).encode()
+                if cmd == "log":
+                    commit = args[3]
+                    history = []
+                    while commit:
+                        history.append(commit)
+                        commit = f.page_parents.get(commit)
+                    return "\n".join(history).encode()
+                if cmd == "cat-file":
+                    self.assertEqual(args, ("--batch",))
+                    blobs = []
+                    for spec in data.decode("ascii").splitlines():
+                        commit, path = spec.split(":", 1)
+                        self.assertEqual(path, "update/2.9/v1.json")
+                        raw = json.dumps(f.page_commits[commit][0]).encode()
+                        blobs.append(b"a"*40 + b" blob " + str(len(raw)).encode() + b"\n" + raw + b"\n")
+                    return b"".join(blobs)
                 if cmd == "show":
                     parent, file = args[0].split(":", 1)
                     stored = f.page_commits[parent]
@@ -133,6 +150,8 @@ class ReleaseTest(unittest.TestCase):
                 if cmd == "remote":
                     return "\n".join(f.push_urls if "--push" in args else f.urls).encode()
                 if cmd == "rev-parse":
+                    if args == ("--is-shallow-repository",):
+                        return b"false"
                     if args[:2] == ("--verify", "--end-of-options"):
                         candidate = args[2].removesuffix("^{commit}")
                         return candidate.encode() if candidate in f.source_commits or candidate in f.page_commits else b""
@@ -161,6 +180,7 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(parent, f.remote_pages)
                 f.events.append("pages")
                 f.remote_pages = "f"*40
+                f.page_parents[f.remote_pages] = parent
                 f.page_commits[f.remote_pages] = (json.loads(files["update/2.9/v1.json"]), files["index.html"])
 
             f.request = Mock(return_value={"tag_name": "v" + (before["version"] if preview else version)})
@@ -241,8 +261,10 @@ class ReleaseTest(unittest.TestCase):
         f.approval_sha = r.digest(f.approval.read_bytes())
 
     def advance_pages(self, f, manifest=None, index=None):
-        old_manifest, old_index = f.page_commits[f.remote_pages]
-        f.remote_pages = "1"*40
+        parent = f.remote_pages
+        old_manifest, old_index = f.page_commits[parent]
+        f.remote_pages = f"{len(f.page_commits):040x}"
+        f.page_parents[f.remote_pages] = parent
         f.page_commits[f.remote_pages] = (dict(old_manifest if manifest is None else manifest),
                                          old_index if index is None else index)
 
@@ -265,6 +287,19 @@ class ReleaseTest(unittest.TestCase):
                     r.publish(f.version, f.approval, f.approval_sha)
                 r.check_build.assert_not_called()
                 self.assert_not_exposed(f)
+
+    def test_public_preview_then_withdrawal_still_requires_new_history_review(self):
+        with self.publication() as f:
+            added = self.item("2.9-0.2.1-beta2", b"published")
+            self.advance_pages(f, dict(f.before, prerelease=added))
+            self.advance_pages(f, f.before)
+            # Current v1 and shared index are byte-equivalent to the originally
+            # approved public baseline, but this same-cycle preview is now history.
+            self.assertEqual(f.page_commits[f.remote_pages], f.page_commits[f.pages_base])
+            with self.assertRaisesRegex(ValueError, "Approved published history changed"):
+                r.publish(f.version, f.approval, f.approval_sha)
+            r.check_build.assert_not_called()
+            self.assert_not_exposed(f)
 
     def test_unrelated_pages_commit_can_advance_before_first_publish(self):
         with self.publication("2.9-0.2.1") as f, patch.object(r, "publish_jar"):

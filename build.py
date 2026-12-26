@@ -1,7 +1,8 @@
 from pathlib import Path
 from tools import checks, packs, preview
 import sys
-from tools.release_notes import release_history, release_notes
+from tools.release_notes import published_history, release_notes
+from tools.privacy_check import git_env
 from tools.version import parse_version
 import argparse
 import hashlib, json, os, re, subprocess, tempfile, zipfile, io
@@ -19,18 +20,35 @@ def require_version(value):
 track, mod_version, channel, order = require_version(version)
 parser = argparse.ArgumentParser()
 parser.add_argument("--check-sources", action="store_true", help="Validate version, sources and pack data without building")
-parser.add_argument("--stable-manifest", type=Path, help="Published v1.json to preserve when staging a Beta or RC")
+history_input = parser.add_mutually_exclusive_group()
+history_input.add_argument("--pages-base", help="Exact local published Pages commit for release staging")
+history_input.add_argument("--stable-manifest", type=Path, help="Local Beta/RC preview input (no verified public history)")
 parser.add_argument("--notes", type=Path, help="UTF-8 Beta/RC release notes (Markdown or plain text)")
 args = parser.parse_args()
 if args.check_sources:
-    if args.stable_manifest or args.notes:
+    if args.pages_base or args.stable_manifest or args.notes:
         parser.error("--check-sources cannot be combined with release options")
 else:
     subprocess.run([sys.executable, str(root / "tools/privacy_check.py"), "worktree"], check=True)
 baseline = None
+history = {}
+if args.pages_base:
+    if channel == "dev":
+        parser.error("--pages-base requires a non-dev release")
+    def read_git(*args, data=None):
+        return subprocess.check_output(["git", *args], cwd=root, input=data, env=git_env())
+    public, history = published_history(version, args.pages_base, read_git)
+    line, _, kind, prior = require_version(public["version"])
+    if (kind != "stable" or line != track or public.get("track") != track
+            or type(public.get("schemaVersion")) is not int or public["schemaVersion"] != 1
+            or prior >= order):
+        raise SystemExit("Expected an older published stable v1 manifest for this track")
+    if channel in ("beta", "rc"):
+        baseline = public
+elif args.stable_manifest:
+    baseline = json.loads(args.stable_manifest.read_text(encoding="utf-8"))
 if channel in ("beta", "rc"):
-    if args.stable_manifest:
-        baseline = json.loads(args.stable_manifest.read_text(encoding="utf-8"))
+    if baseline is not None:
         line, _, kind, prior = require_version(baseline["version"])
         if (kind != "stable" or line != track or baseline.get("track") != track
                 or baseline.get("schemaVersion") != 1 or prior >= order
@@ -45,6 +63,8 @@ if channel in ("beta", "rc"):
             raise SystemExit("Provide --notes with the pre-release notes when staging")
 elif args.stable_manifest or args.notes:
     raise SystemExit("--stable-manifest and --notes only apply to Beta and RC builds")
+if channel != "dev" and not args.pages_base and not args.check_sources:
+    print("Local build only: no verified public update history. Use release.py --prepare for a reviewed candidate.")
 
 checks.check_sources(root, mod_version, channel)
 packs.validate(json.loads(packs.OUTPUT.read_text(encoding="utf8")))
@@ -219,7 +239,7 @@ update_payload = {
     }
 }
 if channel != "dev":
-    update_payload["history"] = release_history(root, version)
+    update_payload["history"] = history
 update_json_text = json.dumps(update_payload, ensure_ascii=False, indent=2) + "\n"
 update_out = out.with_name(out.stem + "-update.json")
 update_out.write_bytes(update_json_text.replace("\r\n", "\n").encode("utf-8"))
@@ -231,5 +251,5 @@ if channel == "stable" or baseline is not None:
     track_update.parent.mkdir(parents=True, exist_ok=True)
     track_update.write_bytes(update_json_text.replace("\r\n", "\n").encode("utf-8"))
 elif channel in ("beta", "rc"):
-    print("Local preview only. Pages manifest unchanged. Stage with --stable-manifest and --notes.")
+    print("Local preview only. Pages manifest unchanged. Use release.py --prepare to stage.")
 print(out)

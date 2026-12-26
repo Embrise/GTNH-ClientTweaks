@@ -16,7 +16,7 @@ import urllib.request
 import zipfile
 
 from tools.privacy_check import issues, require_complete_history, resolve_commit
-from tools.release_notes import release_history, release_notes
+from tools.release_notes import legacy_release_history, published_history, release_notes
 from tools.version import parse_version
 
 ROOT = Path(__file__).resolve().parent
@@ -252,6 +252,8 @@ def load_reviewed(path, sha, version, track, preview, head, tree, *, with_baseli
     require(isinstance(review, dict) and isinstance(review.get("files"), dict), "Invalid approval metadata")
     require((review["sourceCommit"], review["sourceTree"], review["version"]) == (head, tree, version),
             "Approved source commit/tree or version differs")
+    keys = ("cachedSourceCommit", "cachedPagesCommit")
+    baseline = tuple(review.get(key) for key in keys) if any(key in review for key in keys) else None
     stem = "GTNH-ClientTweaks-" + version
     note = "releases/" + version + ".md" if preview else "CHANGELOG.md"
     sources = {"mcmod.info", note} | (set() if preview else {"README.md"})
@@ -278,20 +280,21 @@ def load_reviewed(path, sha, version, track, preview, head, tree, *, with_baseli
     manifest = unique_json(copies[manifest_name])
     item = verify_files(version, manifest, manifest, candidate, preview)
     require((item["summary"], copies[body_name].decode("utf8")) ==
-            release_notes(copies[note].decode("utf8"), None if preview else version)
-            and item.get("history") == release_history(ROOT, version), "Approved release notes differ from source")
+            release_notes(copies[note].decode("utf8"), None if preview else version),
+            "Approved release notes differ from source")
+    expected_history = (published_history(version, baseline[1], local_git, unique_json)[1]
+                        if baseline is not None else legacy_release_history(ROOT, version))
+    require(item.get("history") == expected_history, "Approved history differs from publication baseline")
     content = (jar_entries(candidate, copies["mcmod.info"], version), effective_manifest(manifest, preview),
                copies[body_name], copies[index_name])
     if with_baseline:
-        keys = ("cachedSourceCommit", "cachedPagesCommit")
-        baseline = tuple(review.get(key) for key in keys) if any(key in review for key in keys) else None
         return content, baseline
     return content
 
 
-def local_git(*args):
+def local_git(*args, data=None):
     # A local preparation/check must never lazily fetch missing partial-clone objects.
-    return git(*args, env=local_git_env())
+    return git(*args, data=data, env=local_git_env())
 
 
 def local_git_env():
@@ -441,18 +444,14 @@ def prepare(version):
     cached_preparation_baseline(version, before)
     # Confirm the exact source notes before spending time building.
     expected_notes = release_notes(sources_raw[note].decode("utf8"), None if preview else version)
-    expected_history = release_history(ROOT, version)
+    history_baseline, expected_history = published_history(version, pages_base, local_git, unique_json)
+    require(canonical_json(history_baseline) == canonical_json(before), "Cached public history baseline differs")
     for name in outputs | {single_name, preview_name, "release-check.log"}:
         local_output(BUILD / name)
     BUILD.mkdir(exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="prepare-input-", dir=BUILD) as temporary:
-        opts = []
-        if preview:
-            stable = Path(temporary) / "stable-v1.json"
-            stable.write_bytes(baseline)
-            opts = ["--stable-manifest", str(stable), "--notes", note]
-        print("Using cached origin refs only; live GitHub/Pages not checked.", flush=True)
-        check_build(opts, env=local_git_env())
+    opts = ["--pages-base", pages_base] + (["--notes", note] if preview else [])
+    print("Using cached origin refs only; live GitHub/Pages not checked.", flush=True)
+    check_build(opts, env=local_git_env())
 
     require(workspace_state() == initial, "Release source or cached baseline changed during build")
     copies = dict(sources_raw)
@@ -465,8 +464,7 @@ def prepare(version):
     single = unique_json(ordinary_file(local_output(BUILD / single_name)).read_bytes())
     require(canonical_json(single) == canonical_json(item), "Single and complete update manifests differ")
     require((item["summary"], copies[body_name].decode("utf8")) == expected_notes
-            and item.get("history") == expected_history
-            and expected_history == release_history(ROOT, version), "Release notes or history differ from source")
+            and item.get("history") == expected_history, "Release notes or history differ from source")
     jar_entries(jar, copies["mcmod.info"], version)
     require(copies[index_name] == ordinary_file(local_output(BUILD / preview_name)).read_bytes(),
             "Preview and Pages index differ")
@@ -659,15 +657,20 @@ def publish(version, approved=None, approved_sha256=None):
     published = bool(already_pushed and same_pages(
         current_pages, (unique_json(files[2].read_bytes()), files[3].read_bytes())))
     require(published or same_pages(current_pages, base_pages), "Approved Pages baseline changed; re-review")
+    if approved_baseline is not None:
+        expected_history = published_history(version, pages_base, local_git, unique_json)[1]
+        if not published and parent != pages_base:
+            require(published_history(version, parent, local_git, unique_json)[1] == expected_history,
+                    "Approved published history changed; re-review")
+    else:
+        expected_history = legacy_release_history(ROOT, version)
     if not already_pushed:
         require(canonical_json(unique_json(download(SITE + path + "?check=" + str(time.time_ns()), 2097152)))
                 == canonical_json(before), "Wait for Pages to match origin/gh-pages")
     if not tagged:
-        options = []
+        options = ["--pages-base", pages_base]
         if preview:
-            baseline = BUILD / "published-v1.json"
-            baseline.write_bytes(json.dumps(before).encode())
-            options = ["--stable-manifest", str(baseline), "--notes", notes]
+            options += ["--notes", notes]
         else:
             require(tuple(map(int, base.split("."))) > tuple(map(int, before["version"].split("-")[1].split("."))),
                     "Stable release must advance")
@@ -679,7 +682,7 @@ def publish(version, approved=None, approved_sha256=None):
     body = body_raw.decode("utf8")
     item = verify_files(version, before, manifest, raw, preview)
     require(len(update_raw) <= 2097152, "Manifest exceeds client download limit")
-    require(item.get("history") == release_history(ROOT, version), "Release history differs from source")
+    require(item.get("history") == expected_history, "Release history differs from approved publication baseline")
     source = (ROOT / (notes if preview else "CHANGELOG.md")).read_text(encoding="utf8")
     require((item["summary"], body) == release_notes(source, None if preview else version),
             "Release notes differ from source")
