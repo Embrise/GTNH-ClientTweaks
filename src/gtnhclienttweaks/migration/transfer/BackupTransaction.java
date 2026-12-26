@@ -268,7 +268,11 @@ public final class BackupTransaction implements AutoCloseable {
     boolean writeNewIfAbsent(Path file, InputStream in) throws IOException {
         Path rel = newRelativeIfAbsent(file);
         if (rel == null) return false;
-        stageOwnedAddition(rel, in);
+        stageOwnedAddition(rel, out -> {
+            byte[] buffer = new byte[65536];
+            int count;
+            while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+        });
         return true;
     }
 
@@ -276,7 +280,9 @@ public final class BackupTransaction implements AutoCloseable {
     boolean copyNewIfAbsent(Path file, DataSource source, String path) throws IOException {
         Path rel = newRelativeIfAbsent(file);
         if (rel == null) return false;
-        try (InputStream in = source.stream(path)) { stageOwnedAddition(rel, in); }
+        // Use the newly observed source opening: its actual length and ZIP CRC must
+        // still be checked while copying the one private anchor, not just at preflight.
+        stageOwnedAddition(rel, out -> source.transfer(path, out, new byte[65536]));
         return true;
     }
 
@@ -286,7 +292,10 @@ public final class BackupTransaction implements AutoCloseable {
         return Files.notExists(root.resolve(rel), LinkOption.NOFOLLOW_LINKS) ? rel : null;
     }
 
-    private void stageOwnedAddition(Path rel, InputStream in) throws IOException {
+    @FunctionalInterface
+    private interface AdditionWriter { void write(OutputStream out) throws IOException; }
+
+    private void stageOwnedAddition(Path rel, AdditionWriter writer) throws IOException {
         begin();
         // CREATE_NEW in the writer-owned staging area creates the one private anchor inode.
         // Publication links the final target to it, so the on-disk format and restore proof
@@ -295,20 +304,15 @@ public final class BackupTransaction implements AutoCloseable {
         Path parent = anchor.getParent();
         if (!Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS))
             Files.createDirectories(boundary.check(parent));
-        String after = copyNewDigest(in, boundary.check(anchor));
+        String after = copyNewDigest(writer, boundary.check(anchor));
         changes.put(rel, new Change(rel, ABSENT, after, true));
     }
 
-    private String copyNewDigest(InputStream in, Path anchor) throws IOException {
+    private String copyNewDigest(AdditionWriter writer, Path anchor) throws IOException {
         MessageDigest md = gtnhclienttweaks.common.Sha256.sha256Digest();
         OutputStream created = Files.newOutputStream(anchor, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-        try (OutputStream out = created) {
-            byte[] buffer = new byte[65536];
-            int n;
-            while ((n = in.read(buffer)) != -1) {
-                out.write(buffer, 0, n);
-                md.update(buffer, 0, n);
-            }
+        try (OutputStream out = new DigestOutputStream(created, md)) {
+            writer.write(out);
         } catch (IOException | RuntimeException failure) {
             // Never put a partially copied anchor into a published backup. If the owned
             // directory changed, leave it alone and refuse to publish this transaction.

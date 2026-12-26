@@ -96,6 +96,7 @@ public final class VerifyArchiveBoundaries {
             reject(() -> { try (DataSource.OpenedFile file = src.openObserved(path)) {
                 file.transfer(path, new java.io.ByteArrayOutputStream(), new byte[32], null);
             } }, "Combined streaming read rejects bad CRC");
+            gtnhclienttweaks.migration.transfer.VerifyObservedAddition.checkCorrupt(src, path, root.resolve("addition-game"));
         }
     }
 
