@@ -25,7 +25,7 @@ final class ReviewFooter {
             height = Math.max(12, lines.size() * ROW + 2);
         }
 
-        boolean hit(int mx, int my) { return mx >= x && mx < x + 11 && my >= y && my < y + 11; }
+        boolean hit(int mx, int my) { return mx >= x && mx < x + width && my >= y && my < y + height; }
     }
 
     final List<Consent> consents;

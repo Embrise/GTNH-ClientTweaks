@@ -55,6 +55,60 @@ public final class VerifyUpdateSettingsLanguage {
         return new UpdateManifest(version, "", "", "", "", 0L, "", text, Collections.emptyMap());
     }
 
+    private static int noteField(UpdateScreen screen, String name) throws Exception {
+        return field(UpdateScreen.class, name).getInt(screen);
+    }
+
+    private static int[] visibleThumb(UpdateScreen screen) {
+        GuiScreen.rectangles = new java.util.ArrayList<>();
+        try {
+            draw(screen);
+            return GuiScreen.rectangles.stream().filter(r -> r[4] == 0xffaaaaaa && r[2] - r[0] == 3)
+                .findFirst().orElseThrow(() -> new AssertionError("Missing visible overflowing notes thumb"));
+        } finally {
+            GuiScreen.rectangles = null;
+        }
+    }
+
+    private static void scrollReader(UpdateScreen screen) throws Exception {
+        screen.func_73869_a((char) 0, 199);
+        int[] thumb = visibleThumb(screen);
+        int top = noteField(screen, "notesTop") + 3;
+        int capacity = noteField(screen, "capacity");
+        int bottom = top + capacity * 13;
+        int max = ((java.util.List<?>) field(UpdateScreen.class, "notes").get(screen)).size() - capacity;
+        check(max > 0 && thumb[1] == top, "Home aligns rendered thumb to track");
+        int x = thumb[0] + 1;
+        screen.func_73864_a(x, bottom - 1, 1);
+        check(noteField(screen, "offset") == 0, "Right click does not scroll");
+        screen.func_73864_a(x, bottom - 1, 0);
+        check(noteField(screen, "offset") == max, "Track click moves to bottom");
+        check(visibleThumb(screen)[3] == bottom, "End aligns rendered thumb to track");
+        screen.func_146273_a(x, top - 20, 0, 100);
+        check(noteField(screen, "offset") == 0, "Track-click drag to beginning");
+        screen.func_146286_b(x, top, 0);
+        screen.func_146273_a(x, bottom + 20, 0, 100);
+        check(noteField(screen, "offset") == 0, "Release ends drag");
+        thumb = visibleThumb(screen);
+        screen.func_73864_a(x, thumb[1] + 1, 0);
+        screen.func_146273_a(x + 30, bottom + 20, 0, 100);
+        check(noteField(screen, "offset") == max, "Thumb drag works outside track");
+        screen.func_146286_b(x, bottom, 0);
+        screen.func_73869_a((char) 0, 200);
+        check(noteField(screen, "offset") == max - 1, "Up scrolls one line");
+        screen.func_73869_a((char) 0, 208);
+        check(noteField(screen, "offset") == max, "Down scrolls one line");
+        screen.func_73869_a((char) 0, 201);
+        check(noteField(screen, "offset") == Math.max(0, max - capacity), "PageUp scrolls one viewport");
+        screen.func_73869_a((char) 0, 209);
+        check(noteField(screen, "offset") == max, "PageDown scrolls one viewport");
+        screen.func_73869_a((char) 0, 199);
+        check(noteField(screen, "offset") == 0, "Home");
+        screen.func_73869_a((char) 0, 207);
+        check(noteField(screen, "offset") == max, "End");
+        bounds(screen);
+    }
+
     private static void updates(int width, int height) throws Exception {
         Map<Field, Object> original = new LinkedHashMap<>();
         String[] fields = {"state", "latestManifest", "preview", "activeManifest", "activeRunningJar", "activeModsDir", "runningSha",
@@ -90,6 +144,15 @@ public final class VerifyUpdateSettingsLanguage {
             check(screen.field_146289_q.drawn.contains(L10n.tr(U + "notesVersion", ModVersion.displayVersion(stable.version)))
                 && screen.field_146289_q.drawn.contains("stable note"), "Stable release notes identify the actual shown stable version");
             bounds(screen);
+            // Single-line notes have no actionable track or navigation.
+            int shortTrackX = noteField(screen, "center") + noteField(screen, "notesWidth") / 2 - 4;
+            int shortTrackY = noteField(screen, "notesTop") + 4;
+            screen.func_73864_a(shortTrackX, shortTrackY, 0);
+            screen.func_146273_a(shortTrackX, shortTrackY + 100, 0, 100);
+            screen.func_146286_b(shortTrackX, shortTrackY, 0);
+            screen.func_73869_a((char) 0, 207);
+            check(noteField(screen, "offset") == 0 && noteField(screen, "notesDrag") == -1,
+                "No overflow means no scrolling or drag capture");
 
             screen.clickCenter(button(screen, 5));
             draw(screen);
@@ -137,6 +200,40 @@ public final class VerifyUpdateSettingsLanguage {
             screen.clickCenter(button(screen, 4));
             draw(screen);
             bounds(screen);
+
+            StringBuilder lots = new StringBuilder();
+            for (int n = 0; n < 80; n++) lots.append("- Long note number ").append(n).append("\n");
+            field(UpdateManager.class, "latestManifest").set(null, manifest("2.9-9.1.0", lots.toString()));
+            field(UpdateManager.class, "preview").set(null, manifest("2.9-9.2.0-beta2", lots.toString()));
+            field(UpdateManager.class, "currentVersion").set(null, "2.9-9.0.0");
+            field(UpdateManager.class, "state").set(null, UpdateManager.State.UPDATE_AVAILABLE);
+            field(UpdateManager.class, "activeManifest").set(null, null);
+            field(UpdateManager.class, "downloadError").set(null, false);
+            draw(screen);
+            scrollReader(screen);
+            int[] thumb = visibleThumb(screen);
+            screen.func_73864_a(thumb[0] + 1, thumb[1], 0);
+            // A real content rebuild clears capture; a stale drag cannot move the new reader.
+            field(UpdateManager.class, "latestManifest").set(null, manifest("2.9-9.1.1", lots.toString()));
+            draw(screen);
+            screen.func_146273_a(thumb[0], thumb[3] + 100, 0, 100);
+            check(noteField(screen, "offset") == 0, "Content rebuild ends drag");
+            screen.func_146286_b(thumb[0], thumb[3], 0);
+
+            screen.clickCenter(button(screen, 5));
+            draw(screen);
+            scrollReader(screen);
+            check(!button(screen, 1).field_146124_l, "Reading does not bypass preview confirmation delay");
+            screen.func_73869_a((char) 0, 1);
+            draw(screen);
+            field(UpdateManager.class, "state").set(null, UpdateManager.State.ERROR);
+            field(UpdateManager.class, "statusDetail").set(null, lots.toString().replace('\n', ' '));
+            draw(screen);
+            screen.clickCenter(button(screen, 6));
+            scrollReader(screen);
+            screen.clickCenter(button(screen, 4));
+            draw(screen);
+            check(button(screen, 6).field_146124_l && checks[0] == 1, "Reading and leaving never triggers update actions");
         } finally {
             for (Map.Entry<Field, Object> entry : original.entrySet()) entry.getKey().set(null, entry.getValue());
         }
