@@ -3,7 +3,7 @@ import hashlib
 import io
 import json
 import os
-from contextlib import redirect_stdout, redirect_stderr
+from contextlib import contextmanager, redirect_stdout, redirect_stderr
 from pathlib import Path
 import tempfile
 import unittest
@@ -11,6 +11,31 @@ import zipfile
 from unittest.mock import patch
 
 import install
+
+
+def _fixture_io_path(path):
+    # Independent from the installer's helper: the test must be able to read
+    # and remove an actually created extended-length backup even after failure.
+    if os.name != "nt":
+        return Path(path)
+    absolute = str(Path(path).absolute())
+    if absolute.startswith("\\\\?\\"):
+        return Path(absolute)
+    if absolute.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + absolute[2:])
+    return Path("\\\\?\\" + absolute)
+
+
+@contextmanager
+def _ordinary_install_temp(parent=None):
+    with tempfile.TemporaryDirectory(dir=_fixture_io_path(parent or tempfile.gettempdir())) as tmp:
+        if os.name == "nt":
+            if tmp.startswith("\\\\?\\UNC\\"):
+                tmp = "\\\\" + tmp[8:]
+            elif tmp.startswith("\\\\?\\"):
+                tmp = tmp[4:]
+        # Only test I/O and cleanup use extended syntax, not installer input.
+        yield Path(tmp)
 
 
 def _make_instance(base, dir_name, display_name=None, mods_rel=".minecraft/mods", jars=()):
@@ -128,8 +153,7 @@ class InstallTests(unittest.TestCase):
             self.assertNotIn(d290, running)
 
     def test_install_replaces_old_and_rejects_unexpected(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
+        with _ordinary_install_temp() as base:
             src_jar = base / "GTNH-ClientTweaks-2.9-0.3.0-dev14.jar"
             payload = _write_jar(src_jar)
             expected_sha = hashlib.sha256(payload).hexdigest().upper()
@@ -165,7 +189,7 @@ class InstallTests(unittest.TestCase):
                 install.install_to_instance(src_jar, len(payload), expected_sha, instances["GTNH292"])
             self.assertTrue((mods_disabled / "GTNH-ClientTweaks-2.9-0.3.0-dev12.jar.disabled").is_file())
 
-            self.assertEqual(next(res_old["backup"].glob(res_old["removed"][0] + ".*.bak")).read_bytes(),
+            self.assertEqual(next(_fixture_io_path(res_old["backup"]).glob(res_old["removed"][0] + ".*.bak")).read_bytes(),
                              b"old-jar:" + res_old["removed"][0].encode())
             res_noop = install.install_to_instance(res_old["dest"], len(payload), expected_sha,
                                                    instances["GTNH293"])
@@ -233,8 +257,7 @@ class InstallTests(unittest.TestCase):
         # Keep actual installation paths ordinary; open long backup paths independently
         # via Win32 extended syntax for assertions and fixture cleanup.
         parent = Path(__file__).resolve().parent
-        with tempfile.TemporaryDirectory(dir="\\\\?\\" + str(parent)) as tmp:
-            base = Path(tmp[4:])
+        with _ordinary_install_temp(parent) as base:
             old_name = "GTNH-ClientTweaks-2.9-0.3.0.jar"
             digest_suffix = "." + "A" * 64 + ".bak"
             for limit in (259, 260, 261, 290):
@@ -243,7 +266,7 @@ class InstallTests(unittest.TestCase):
                     example = base / "x" / ".minecraft" / "mods" / ".clienttweaks-install-12345678" / (old_name + digest_suffix)
                     label = str(limit) + "-" + "x" * (limit - len(str(example)) - len(str(limit)))
                     _, mods = _make_instance(base, label)
-                    io_mods = Path("\\\\?\\" + str(mods))
+                    io_mods = _fixture_io_path(mods)
                     legacy = io_mods / ".clienttweaks-install-aaaaaaaa"
                     legacy.mkdir()
                     legacy_backup = legacy / (old_name + ".bak")
@@ -267,7 +290,7 @@ class InstallTests(unittest.TestCase):
                         folder = io_mods / result["backup"].name
                         digest = hashlib.sha256(previous).hexdigest().upper()
                         backup = folder / (active.name + "." + digest + ".bak")
-                        self.assertEqual(len(str(backup)[4:]), limit)
+                        self.assertEqual(len(str(mods / folder.name / backup.name)), limit)
                         self.assertEqual(backup.read_bytes(), previous)
                         # Distinct increasing timestamps ensure deterministic rotation.
                         os.utime(folder, (100 + i, 100 + i))
@@ -281,8 +304,7 @@ class InstallTests(unittest.TestCase):
     @unittest.skipUnless(os.name == "nt", "Windows extended-length paths")
     def test_long_path_install_failure_preserves_active_and_backup(self):
         parent = Path(__file__).resolve().parent
-        with tempfile.TemporaryDirectory(dir="\\\\?\\" + str(parent)) as tmp:
-            base = Path(tmp[4:])
+        with _ordinary_install_temp(parent) as base:
             old_name = "GTNH-ClientTweaks-old.jar"
             example = base / "x" / ".minecraft" / "mods" / ".clienttweaks-install-12345678" / (old_name + "." + "A" * 64 + ".bak")
             _, mods = _make_instance(base, "x" * (290 - len(str(example)) + 1))
@@ -291,7 +313,7 @@ class InstallTests(unittest.TestCase):
             incoming = base / "GTNH-ClientTweaks-new.jar"
             new_data = _write_jar(incoming)
             instance = install.discover_instances(base)[0]
-            io_mods = Path("\\\\?\\" + str(mods))
+            io_mods = _fixture_io_path(mods)
             replace = install.os.replace
 
             def fail_staged(source, target):
@@ -307,7 +329,7 @@ class InstallTests(unittest.TestCase):
             raw_backup = next(io_mods.glob(".clienttweaks-install-*/*.bak"))
             self.assertEqual(raw_backup.name, old_name + ".bak")
             self.assertEqual(raw_backup.read_bytes(), old_data)
-            self.assertEqual(len(str(raw_backup.with_suffix("." + "A" * 64 + ".bak"))[4:]), 290)
+            self.assertEqual(len(str(mods / raw_backup.parent.name / raw_backup.with_suffix("." + "A" * 64 + ".bak").name)), 290)
 
             def fail_rename(source, target):
                 raise PermissionError("blocked verified backup rename")
