@@ -4,6 +4,7 @@ import sys
 from tools.release_notes import published_history, release_notes
 from tools.privacy_check import git_env
 from tools.version import PREVIEW_CHANNELS, parse_version
+from tools.release_identity import ORIGIN, release_identity
 import argparse
 import hashlib, json, os, re, subprocess, tempfile, zipfile, io
 
@@ -24,12 +25,16 @@ history_input = parser.add_mutually_exclusive_group()
 history_input.add_argument("--pages-base", help="Exact local published Pages commit for release staging")
 history_input.add_argument("--stable-manifest", type=Path, help="Local Pre/Beta/RC preview input (no verified public history)")
 parser.add_argument("--notes", type=Path, help="UTF-8 Pre/Beta/RC release notes (Markdown or plain text)")
+parser.add_argument("--layered-tag", action="store_true", help="Use the local layered release identity for review")
 args = parser.parse_args()
 if args.check_sources:
-    if args.pages_base or args.stable_manifest or args.notes:
+    if args.pages_base or args.stable_manifest or args.notes or args.layered_tag:
         parser.error("--check-sources cannot be combined with release options")
 else:
     subprocess.run([sys.executable, str(root / "tools/privacy_check.py"), "worktree"], check=True)
+if args.layered_tag and channel == "dev":
+    parser.error("--layered-tag requires a non-dev release")
+identity = None if channel == "dev" else release_identity(version, layered=args.layered_tag)
 baseline = None
 history = {}
 if args.pages_base:
@@ -100,7 +105,7 @@ server = dependency("GTNH_SERVER")
 asm = dependency("GTNH_ASM")
 srg = dependency("GTNH_SRG_DIR") / "srg_merged_minecraft.jar"
 pack = dependency("GTNH_PACK")
-out = root / f"build/GTNH-ClientTweaks-{version}.jar"
+out = root / "build" / (identity.file_name if identity else f"GTNH-ClientTweaks-{version}.jar")
 pages = out.parent / "pages"
 out.parent.mkdir(exist_ok=True)
 deps = [next(server.glob("forge-*-universal.jar")),
@@ -223,8 +228,8 @@ update_payload = {
     "schemaVersion": update_schema_version,
     "track": track,
     "version": version,
-    "releaseUrl": f"https://github.com/Embrise/GTNH-ClientTweaks/releases/tag/v{version}" if channel != "dev" else "https://github.com/Embrise/GTNH-ClientTweaks/releases/latest",
-    "downloadUrl": f"https://github.com/Embrise/GTNH-ClientTweaks/releases/download/v{version}/{out.name}",
+    "releaseUrl": identity.release_url if identity else ORIGIN + "/releases/latest",
+    "downloadUrl": identity.download_url if identity else f"{ORIGIN}/releases/download/v{version}/{out.name}",
     "fileName": out.name,
     "sha256": sha256_hex,
     "size": len(jar_bytes),

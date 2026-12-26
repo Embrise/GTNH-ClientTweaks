@@ -17,12 +17,11 @@ import zipfile
 
 from tools.privacy_check import issues, require_complete_history, resolve_commit
 from tools.release_notes import legacy_release_history, published_history, release_notes
+from tools.release_identity import ORIGIN, REPO, identity_from_item, identity_from_tag, release_identity
 from tools.version import parse_version
 
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build"
-REPO = "Embrise/GTNH-ClientTweaks"
-ORIGIN = "https://github.com/" + REPO
 API = "https://" + "api.github.com/repos/" + REPO + "/releases"
 SITE = "https://embrise.github.io/GTNH-ClientTweaks/"
 
@@ -111,15 +110,19 @@ def github():
     return request
 
 
-def publish_jar(request, item, body, raw, preview):
-    tag = "v" + item["version"]
+def publish_jar(request, item, body, raw, preview, identity=None):
+    actual = identity_from_item(item)
+    require(identity is None or identity == actual, "Release identity differs from approved tag")
+    identity = actual
+    tag = identity.tag
     existing = request("?per_page=100")
     release = next((r for r in existing if r["tag_name"] == tag), None)
     latest = "false" if preview else "true"
     if release is None:
         release = request("", dict(tag_name=tag, name="GTNH-ClientTweaks " + item["version"],
                                    draft=True, prerelease=preview, body=body, make_latest="false"))
-    require(release["prerelease"] == preview and (release["body"] or "").splitlines() == body.splitlines(),
+    require(release["tag_name"] == tag and release["prerelease"] == preview
+            and (release["body"] or "").splitlines() == body.splitlines(),
             "Existing release differs. Inspect GitHub before continuing.")
     path = "/" + str(release["id"])
     assets = release["assets"]
@@ -127,10 +130,13 @@ def publish_jar(request, item, body, raw, preview):
         assets = [request(path + "/assets?name=" + item["fileName"], raw)]
     require(len(assets) == 1 and assets[0]["name"] == item["fileName"]
             and assets[0]["size"] == len(raw) and assets[0]["state"] == "uploaded"
-            and assets[0].get("digest") == "sha256:" + digest(raw), "Asset conflict or digest mismatch")
+            and assets[0].get("digest") == "sha256:" + digest(raw)
+            and identity.matches_download_url(assets[0].get("browser_download_url")),
+            "Asset conflict, URL or digest mismatch")
     if release["draft"]:
         release = request(path, dict(draft=False, prerelease=preview, make_latest=latest), "PATCH")
-    require(not release["draft"] and release["html_url"] == item["releaseUrl"]
+    require(not release["draft"] and release["tag_name"] == tag
+            and identity.matches_release_url(release["html_url"])
             and release["prerelease"] == preview, "Unexpected GitHub release state")
     wait_for(lambda: download(item["downloadUrl"], len(raw)), raw, 4)
     print("OK public JAR", digest(raw), flush=True)
@@ -169,17 +175,17 @@ def version_of_source():
     return json.loads((ROOT / "mcmod.info").read_bytes())[0]["version"]
 
 
-def verify_files(version, before, manifest, raw, preview):
+def verify_files(version, before, manifest, raw, preview, identity=None):
     item = manifest["prerelease"] if preview else manifest
-    jar = "GTNH-ClientTweaks-" + version + ".jar"
-    require(item["track"] == version.split("-")[0]
+    identity = identity or release_identity(version)
+    require(identity.version == version and item["track"] == version.split("-")[0]
             and type(manifest["schemaVersion"]) is int and manifest["schemaVersion"] == 1
             and type(item["schemaVersion"]) is int and item["schemaVersion"] == 1
             and 0 < len(raw) <= 20 * 1024 * 1024
-            and item["version"] == version and item["fileName"] == jar
+            and item["version"] == version and item["fileName"] == identity.file_name
             and item["sha256"] == digest(raw) and type(item["size"]) is int and item["size"] == len(raw)
-            and item["releaseUrl"] == ORIGIN + "/releases/tag/v" + version
-            and item["downloadUrl"] == ORIGIN + "/releases/download/v" + version + "/" + jar
+            and identity.matches_release_url(item["releaseUrl"])
+            and identity.matches_download_url(item["downloadUrl"])
             and item["summary"].strip(), "Invalid release metadata")
     if preview:
         require(canonical_json(manifest) == canonical_json(dict(before, prerelease=item)), "Stable metadata changed")
@@ -254,7 +260,10 @@ def load_reviewed(path, sha, version, track, preview, head, tree, *, with_baseli
             "Approved source commit/tree or version differs")
     keys = ("cachedSourceCommit", "cachedPagesCommit")
     baseline = tuple(review.get(key) for key in keys) if any(key in review for key in keys) else None
-    stem = "GTNH-ClientTweaks-" + version
+    tag_bound = "releaseTag" in review
+    identity = identity_from_tag(version, review["releaseTag"]) if tag_bound else release_identity(version)
+    require(baseline is not None or not identity.layered, "Legacy snapshots cannot establish a layered release baseline")
+    stem = identity.file_name.removesuffix(".jar")
     note = "releases/" + version + ".md" if preview else "CHANGELOG.md"
     sources = {"mcmod.info", note} | (set() if preview else {"README.md"})
     manifest_name = "pages/update/" + track + "/v1.json"
@@ -278,7 +287,7 @@ def load_reviewed(path, sha, version, track, preview, head, tree, *, with_baseli
             and isinstance(review.get("artifactSha256"), str) and review["artifactSha256"].lower() == digest(candidate),
             "Approved JAR SHA or size differs")
     manifest = unique_json(copies[manifest_name])
-    item = verify_files(version, manifest, manifest, candidate, preview)
+    item = verify_files(version, manifest, manifest, candidate, preview, identity)
     require((item["summary"], copies[body_name].decode("utf8")) ==
             release_notes(copies[note].decode("utf8"), None if preview else version),
             "Approved release notes differ from source")
@@ -288,7 +297,7 @@ def load_reviewed(path, sha, version, track, preview, head, tree, *, with_baseli
     content = (jar_entries(candidate, copies["mcmod.info"], version), effective_manifest(manifest, preview),
                copies[body_name], copies[index_name])
     if with_baseline:
-        return content, baseline
+        return content, baseline, identity, tag_bound
     return content
 
 
@@ -330,20 +339,18 @@ def cached_preparation_baseline(version, before):
     track, stage, order = preparation_version(version)
     require(isinstance(before, dict), "Invalid cached stable manifest")
     previous_track, previous_stage, previous_order = preparation_version(before["version"])
-    name = "GTNH-ClientTweaks-" + before["version"] + ".jar"
-    url = ORIGIN + "/releases/"
+    identity = identity_from_item(before)
     require(previous_track == track == before["track"] and previous_stage is None
             and type(before["schemaVersion"]) is int and before["schemaVersion"] == 1
-            and previous_order < order and before["fileName"] == name
+            and previous_order < order and before["fileName"] == identity.file_name
             and isinstance(before["sha256"], str) and re.fullmatch(r"[a-fA-F0-9]{64}", before["sha256"])
-            and type(before["size"]) is int and 0 < before["size"] <= 20 * 1024 * 1024
-            and before["releaseUrl"] == url + "tag/v" + before["version"]
-            and before["downloadUrl"] == url + "download/v" + before["version"] + "/" + name,
+            and type(before["size"]) is int and 0 < before["size"] <= 20 * 1024 * 1024,
             "Wrong or non-advancing cached stable manifest")
     if stage and before.get("prerelease") is not None:
         prior = before["prerelease"]
         require(isinstance(prior, dict), "Invalid cached preview")
         prior_track, prior_stage, prior_order = preparation_version(prior["version"])
+        identity_from_item(prior)
         require(prior_track == track and prior_stage is not None and previous_order < prior_order < order,
                 "Preview must advance beyond the cached preview on this track")
 
@@ -392,15 +399,21 @@ def write_prepared(target, copies, metadata, verify_current):
                     pass
 
 
-def prepare(version):
+def local_release_tag_state(identity, read_git):
+    found = set(read_git("tag", "--list", *identity.tag_patterns()).decode().splitlines())
+    require(found <= {identity.tag}, "Alternate release tag or tag path conflict")
+    return identity.tag in found
+
+
+def prepare(version, *, layered_tag=False):
     track, stage, _ = preparation_version(version)
+    identity = release_identity(version, layered=layered_tag)
     preview = bool(stage)
     note = "releases/" + version + ".md" if preview else "CHANGELOG.md"
     sources = {"mcmod.info", note} | (set() if preview else {"README.md"})
-    tag = "v" + version
     release_path = "update/" + track + "/v1.json"
     manifest_name = "pages/" + release_path
-    stem = "GTNH-ClientTweaks-" + version
+    stem = identity.file_name.removesuffix(".jar")
     jar_name, body_name, index_name = stem + ".jar", stem + "-release.md", "pages/index.html"
     outputs = {jar_name, body_name, manifest_name, index_name}
     single_name, preview_name = stem + "-update.json", stem + "-preview.html"
@@ -414,7 +427,7 @@ def prepare(version):
             "refs/remotes/origin/" + track + "^{commit}", "refs/remotes/origin/gh-pages^{commit}"
         ).decode().splitlines()
         require(branch == head, "Source branch changed")
-        require(not local_git("tag", "--list", tag), "Release tag already exists; do not prepare this version")
+        require(not local_release_tag_state(identity, local_git), "Release tag already exists; do not prepare this version")
         require(source_base != head, "Source is already at the cached public commit")
         copies = {name: ordinary_file(ROOT / name).read_bytes() for name in sorted(sources)}
         return head, tree, source_base, pages_base, copies
@@ -450,6 +463,8 @@ def prepare(version):
         local_output(BUILD / name)
     BUILD.mkdir(exist_ok=True)
     opts = ["--pages-base", pages_base] + (["--notes", note] if preview else [])
+    if identity.layered:
+        opts.append("--layered-tag")
     print("Using cached origin refs only; live GitHub/Pages not checked.", flush=True)
     check_build(opts, env=local_git_env())
 
@@ -459,7 +474,7 @@ def prepare(version):
         copies[name] = ordinary_file(local_output(BUILD / name)).read_bytes()
     jar = copies[jar_name]
     manifest = unique_json(copies[manifest_name])
-    item = verify_files(version, before, manifest, jar, preview)
+    item = verify_files(version, before, manifest, jar, preview, identity)
     require(len(copies[manifest_name]) <= 2097152, "Manifest exceeds client download limit")
     single = unique_json(ordinary_file(local_output(BUILD / single_name)).read_bytes())
     require(canonical_json(single) == canonical_json(item), "Single and complete update manifests differ")
@@ -477,7 +492,7 @@ def prepare(version):
 
     verify_current()
     require(not os.path.lexists(target), "Prepared candidate directory already exists; inspect it before replacing")
-    metadata = dict(sourceCommit=head, sourceTree=tree, version=version, artifactBytes=len(jar),
+    metadata = dict(sourceCommit=head, sourceTree=tree, version=version, releaseTag=identity.tag, artifactBytes=len(jar),
                     artifactSha256=digest(jar), cachedSourceCommit=source_base, cachedPagesCommit=pages_base,
                     status="local_candidate_awaiting_review",
                     verification=dict(buildAndPreviewPassed=True, candidateFilesVerified=True,
@@ -489,6 +504,9 @@ def prepare(version):
     write_prepared(target, copies, payload, verify_current)
     print("Local candidate:", version, target)
     print("Source:", head, "tree:", tree)
+    print("Release tag:", identity.tag, "download:", item["downloadUrl"])
+    if identity.layered:
+        print("Layered tag: local preparation only; actual public switch requires separate explicit approval and URL verification.")
     print("GTNH range:", item.get("gtnhRange", "not specified"), "JAR SHA256:", digest(jar))
     print("Declared dependencies:", canonical_json(item.get("requiredMods", {})))
     print("Review metadata SHA256:", digest(payload))
@@ -568,24 +586,28 @@ def same_pages(left, right):
     return canonical_json(left[0]) == canonical_json(right[0]) and left[1] == right[1]
 
 
-def publication_refs(track, tag):
-    names = ("refs/heads/" + track, "refs/heads/gh-pages", "refs/tags/" + tag)
+def publication_refs(track, identity):
+    names = ("refs/heads/" + track, "refs/heads/gh-pages",
+             *("refs/tags/" + pattern for pattern in identity.tag_patterns()))
+    allowed = names[:3]  # source, Pages and the selected tag only
     refs = {}
     for line in git("ls-remote", "--refs", "origin", *names).decode().splitlines():
         obj, ref = line.split("\t")
-        require(ref in names and ref not in refs and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", obj),
+        require(ref in names[:-1] or ref.startswith(allowed[2] + "/"),
+                "Unexpected remote publication reference")
+        require(ref in allowed, "Remote alternate release tag or tag path conflict")
+        require(ref not in refs and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", obj),
                 "Unexpected remote publication reference")
         refs[ref] = obj
-    require(all(name in refs for name in names[:2]), "Missing remote publication branch")
-    return refs[names[0]], refs[names[1]], refs.get(names[2])
+    require(all(name in refs for name in allowed[:2]), "Missing remote publication branch")
+    return refs[allowed[0]], refs[allowed[1]], refs.get(allowed[2])
 
 
-def publish(version, approved=None, approved_sha256=None):
+def publish(version, approved=None, approved_sha256=None, *, allow_layered_tag=False):
     parsed = parse_version(version, allow_dev=False)
     require(parsed and version == version_of_source(), "Expected exact non-dev mcmod.info version")
     track, base, channel, _ = parsed
     preview = channel != "stable"
-    tag = "v" + version
     require(git("branch", "--show-current").decode().strip() == track, "Wrong source branch")
     check_push_target()
     notes = "releases/" + version + ".md"
@@ -599,14 +621,17 @@ def publish(version, approved=None, approved_sha256=None):
     require(not initial[1], "Commit and review the release preparation before publishing")
     head = initial[0].decode().strip()
     tree = git("rev-parse", "HEAD^{tree}").decode().strip()
-    reviewed, approved_baseline = load_reviewed(approved, approved_sha256, version, track, preview, head, tree,
-                                                with_baseline=True)
+    reviewed, approved_baseline, identity, tag_bound = load_reviewed(
+        approved, approved_sha256, version, track, preview, head, tree, with_baseline=True)
+    require(identity.layered == allow_layered_tag,
+            "Layered release requires separate explicit authorization matching the reviewed tag")
+    tag = identity.tag
     BUILD.mkdir(exist_ok=True)
     if not preview:
         require("当前正式版 **" + version + "**" in (ROOT / "README.md").read_text(encoding="utf8"),
                 "Update README.md stable version")
     git("fetch", "--quiet", "origin", "--tags")
-    source, parent, remote_tag = remote = publication_refs(track, tag)
+    source, parent, remote_tag = remote = publication_refs(track, identity)
     require(git("rev-parse", "origin/" + track).decode().strip() == source
             and git("rev-parse", "origin/gh-pages").decode().strip() == parent,
             "Remote publication refs changed during fetch")
@@ -624,7 +649,7 @@ def publish(version, approved=None, approved_sha256=None):
     def fingerprint():
         return [git("rev-parse", "HEAD").decode().strip(), *[digest(p.read_bytes()) for p in files]]
 
-    tagged = bool(git("tag", "--list", tag))
+    tagged = local_release_tag_state(identity, git)
     tag_object = None
     staged = None
     if tagged:
@@ -653,6 +678,7 @@ def publish(version, approved=None, approved_sha256=None):
         # Older approved snapshots had no cached ref fields. Only a verified
         # batch whose source/tag actually reached origin may resume.
         base_pages = staged_pages
+    require(already_pushed or tag_bound, "Missing approved release tag; prepare and review a new candidate")
 
     published = bool(already_pushed and same_pages(
         current_pages, (unique_json(files[2].read_bytes()), files[3].read_bytes())))
@@ -669,6 +695,8 @@ def publish(version, approved=None, approved_sha256=None):
                 == canonical_json(before), "Wait for Pages to match origin/gh-pages")
     if not tagged:
         options = ["--pages-base", pages_base]
+        if identity.layered:
+            options.append("--layered-tag")
         if preview:
             options += ["--notes", notes]
         else:
@@ -680,7 +708,8 @@ def publish(version, approved=None, approved_sha256=None):
     raw, body_raw, update_raw, index_raw = (p.read_bytes() for p in files)
     manifest = unique_json(update_raw)
     body = body_raw.decode("utf8")
-    item = verify_files(version, before, manifest, raw, preview)
+    item = verify_files(version, before, manifest, raw, preview, identity)
+    stable_identity = identity_from_item(manifest)
     require(len(update_raw) <= 2097152, "Manifest exceeds client download limit")
     require(item.get("history") == expected_history, "Release history differs from approved publication baseline")
     source = (ROOT / (notes if preview else "CHANGELOG.md")).read_text(encoding="utf8")
@@ -690,7 +719,7 @@ def publish(version, approved=None, approved_sha256=None):
               effective_manifest(manifest, preview), body_raw, index_raw)
     require(actual == reviewed, "Rebuilt JAR contents, release notes or Pages differ from approved snapshot; re-review")
     require(load_reviewed(approved, approved_sha256, version, track, preview, head, tree, with_baseline=True)
-            == (reviewed, approved_baseline), "Approved snapshot changed during build")
+            == (reviewed, approved_baseline, identity, tag_bound), "Approved snapshot changed during build")
     pages = {path: update_raw, "index.html": index_raw}
     for name, content in pages.items():
         require(not any(issues(content.decode("utf8"))), "Privacy check failed: " + name)
@@ -698,7 +727,8 @@ def publish(version, approved=None, approved_sha256=None):
     verified = [head, *[digest(data) for data in (raw, body_raw, update_raw, index_raw)]]
     require(fingerprint() == verified, "Build output changed during validation")
     check_push_target()
-    require(publication_refs(track, tag) == remote, "Remote publication refs changed during validation; retry after review")
+    require(publication_refs(track, identity) == remote, "Remote publication refs changed during validation; retry after review")
+    require(local_release_tag_state(identity, git) == tagged, "Local release tag changed during validation")
     if not tagged:
         marker.write_bytes(json.dumps([parent, *verified]).encode())
         git("tag", tag, head)
@@ -712,20 +742,23 @@ def publish(version, approved=None, approved_sha256=None):
             "Source changed before push")
     request = github()
     check_push_target()
-    require(publication_refs(track, tag) == remote, "Remote publication refs changed before push; retry after review")
+    require(publication_refs(track, identity) == remote, "Remote publication refs changed before push; retry after review")
+    require(local_release_tag_state(identity, git)
+            and git("rev-parse", "refs/tags/" + tag).decode().strip() == tag_object,
+            "Local release tag changed before push")
     # Push immutable reviewed objects, never re-resolve moving local refs in the push command.
     push_refs(f"{head}:refs/heads/{track}", f"{tag_object}:refs/tags/{tag}", atomic=True)
     print("OK source + tag", tag, flush=True)
-    publish_jar(request, item, body, raw, preview)
+    publish_jar(request, item, body, raw, preview, identity)
     if not published:
         check_push_target()
-        require(publication_refs(track, tag) == (head, parent, tag_object),
+        require(publication_refs(track, identity) == (head, parent, tag_object),
                 "Remote publication refs changed before Pages; retry the verified batch")
         push_pages(parent, pages)
     print("Checking Pages...", flush=True)
     wait_for(lambda: canonical_json(unique_json(download(SITE + path + "?check=" + str(time.time_ns()), 2097152))),
              canonical_json(manifest))
-    require(request("/latest")["tag_name"] == "v" + manifest["version"], "Check GitHub Latest")
+    require(request("/latest")["tag_name"] == stable_identity.tag, "Check GitHub Latest")
     print("OK Pages", manifest["version"], manifest.get("prerelease", {}).get("version", ""))
     print(item["releaseUrl"])
 
@@ -739,18 +772,25 @@ def main():
     parser.add_argument("--base", help="expected common public base for --check-history")
     parser.add_argument("--approved", type=Path, help="Independent reviewed candidate metadata.json")
     parser.add_argument("--approved-sha256", help="Metadata SHA256 from the maintainer's approval")
+    parser.add_argument("--layered-tag", action="store_true", help="Select layered tag for LOCAL --prepare")
+    parser.add_argument("--allow-layered-tag", action="store_true",
+                        help="Separate explicit approval of the already reviewed layered tag for --publish")
     args = parser.parse_args()
+    if args.layered_tag and not args.prepare:
+        parser.error("--layered-tag requires --prepare")
+    if args.allow_layered_tag and not args.publish:
+        parser.error("--allow-layered-tag requires --publish")
     if bool(args.check_history) != bool(args.base):
         parser.error("--check-history requires --base; --base requires --check-history")
     if args.publish:
         if not args.approved or not args.approved_sha256:
             parser.error("--publish requires --approved and --approved-sha256")
-        publish(args.publish, args.approved, args.approved_sha256)
+        publish(args.publish, args.approved, args.approved_sha256, allow_layered_tag=args.allow_layered_tag)
     else:
         if args.approved or args.approved_sha256:
             parser.error("Approval options require --publish")
         if args.prepare:
-            prepare(args.prepare)
+            prepare(args.prepare, layered_tag=args.layered_tag)
         elif args.check_history:
             check_history(*args.check_history, args.base)
         else:
