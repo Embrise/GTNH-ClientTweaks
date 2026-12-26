@@ -12,7 +12,6 @@ import java.nio.file.*;
 import java.util.*;
 import static gtnhclienttweaks.migration.transfer.BackupTransaction.ABSENT;
 import static gtnhclienttweaks.migration.transfer.BackupTransaction.JOURNAL;
-import static gtnhclienttweaks.migration.transfer.BackupTransaction.MANIFEST;
 
 /** Read-only summaries for the backup list. Restore validates the original files separately. */
 final class BackupInspection {
@@ -47,16 +46,17 @@ final class BackupInspection {
     BackupInfo inspect() {
         boolean legacy = BackupTransaction.isLegacy(backup);
         boolean interrupted = false;
+        BackupTransaction.NoticeSnapshot notice = null;
         try {
             DataSource.checkedPath(backup.getParent(), backup);
             if (legacy) {
                 if (Files.isDirectory(backup, LinkOption.NOFOLLOW_LINKS)) readLegacy();
             } else {
-                BackupTransaction.TerminalMarker complete = BackupTransaction.terminalMarker(backup, "complete");
-                BackupTransaction.TerminalMarker rolledBack = BackupTransaction.terminalMarker(backup, "rolled-back");
-                interrupted = complete != BackupTransaction.TerminalMarker.PRESENT;
-                invalid = complete.invalid() || rolledBack.invalid();
-                readManifest();
+                BackupTransaction.NoticeObservation observation = BackupTransaction.observeNotice(backup, true);
+                interrupted = observation.complete != BackupTransaction.TerminalMarker.PRESENT;
+                invalid = observation.complete.invalid() || observation.rolledBack.invalid();
+                if (observation.notice.kind != BackupTransaction.InterruptedRecord.NONE) notice = observation.notice;
+                readManifest(observation.metadata);
                 Path files = DataSource.checkedPath(backup.getParent(), backup.resolve("files"));
                 if (Files.isDirectory(files, LinkOption.NOFOLLOW_LINKS)) bytes = directoryBytes(files);
             }
@@ -67,17 +67,11 @@ final class BackupInspection {
         List<String> tags = new ArrayList<>();
         for (ScopeBucket bucket : buckets) tags.add(L10n.tr(bucket.key));
         return new BackupInfo(backup, legacy, interrupted, readable, invalid, operation,
-            modVersion, sourceLabel, overwritten, added, bytes, tags, treeNotes);
+            modVersion, sourceLabel, overwritten, added, bytes, tags, treeNotes, notice);
     }
 
-    private void readManifest() {
-        BackupTransaction.ManifestMetadata manifest;
-        try {
-            // Metadata only; restore separately verifies every original payload.
-            manifest = BackupTransaction.readManifestMetadata(
-                DataSource.checkedPath(backup.getParent(), backup.resolve(MANIFEST)),
-                DataSource.checkedPath(backup.getParent(), backup.resolve("manifest.sha256")));
-        } catch (IOException | SecurityException unreadable) {
+    private void readManifest(BackupTransaction.ManifestMetadata manifest) {
+        if (manifest == null) {
             invalid = true;
             return;
         }

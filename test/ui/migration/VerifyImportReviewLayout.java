@@ -314,18 +314,22 @@ public final class VerifyImportReviewLayout {
         check(!initial.sourceClosed && !initial.modRiskAccepted && !confirm(screen).field_146124_l,
             "Neither permission is implicitly granted");
         for (ReviewFooter.Consent c : screen.frame.reviewFooter.consents) {
-            screen.func_73864_a(c.x + 18, c.y + 3, 0);
+            check(c.hit(c.x, c.y) && c.hit(c.x + c.width - 1, c.y + c.height - 1)
+                && !c.hit(c.x - 1, c.y) && !c.hit(c.x + c.width, c.y)
+                && !c.hit(c.x, c.y - 1) && !c.hit(c.x, c.y + c.height),
+                "Each measured consent row owns exactly its rectangle, excluding neighboring rows and gaps");
+            screen.func_73864_a(c.x + 18, c.y + 3, 1);
             screen.func_73864_a(c.x + 3, c.y + 3, 1);
-            wheel(screen, c.x + 3, c.y + 3, -120);
+            wheel(screen, c.x + 18, c.y + 3, -120);
         }
         check(plan(screen) == initial && !confirm(screen).field_146124_l,
-            "Consent heading, label, right-click and wheel never grant permission");
+            "Consent heading, right-click and wheel never grant permission");
         ReviewFooter.Consent source = consent(screen, true);
-        screen.func_73864_a(source.x + 3, source.y + 3, 0);
+        screen.func_73864_a(source.x + 18, source.y + source.height - 3, 0);
         check(before.equals(geometryStamp(screen)), "Geometry is fixed after source toggle");
         MigrationPlan one = plan(screen);
         check(one.sourceClosed && !one.modRiskAccepted && !confirm(screen).field_146124_l,
-            "Source mark alone grants only source permission");
+            "Source label row alone grants only source permission");
         ReviewFooter.Consent mods = consent(screen, false);
         screen.func_73864_a(mods.x + 3, mods.y + 3, 0);
         check(before.equals(geometryStamp(screen)), "Geometry is fixed after risk toggle");
@@ -362,6 +366,7 @@ public final class VerifyImportReviewLayout {
                         return pos != null && pos[0] == c.x + 16 && pos[1] >= c.y && pos[1] < c.y + c.height;
                     }), "Busy presentation does not draw checkbox labels");
                     screen.func_73864_a(c.x + 3, c.y + 3, 0);
+                    screen.func_73864_a(c.x + 18, c.y + c.height - 3, 0);
                 }
                 check(plan(screen) == both && !confirm(screen).field_146124_l,
                     "Busy hidden marks cannot mutate the plan or restart import");

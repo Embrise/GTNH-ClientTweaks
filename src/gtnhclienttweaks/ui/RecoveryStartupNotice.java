@@ -4,6 +4,8 @@ import cpw.mods.fml.common.gameevent.TickEvent;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.transfer.BackupTransaction;
 import gtnhclienttweaks.migration.transfer.BackupTransaction.InterruptedRecord;
+import gtnhclienttweaks.migration.transfer.BackupTransaction.NoticeSnapshot;
+import gtnhclienttweaks.migration.transfer.RecoveryNoticeState;
 import gtnhclienttweaks.ui.migration.MigrationScreen;
 import java.io.IOException;
 import java.nio.file.Path;
@@ -27,9 +29,11 @@ final class RecoveryStartupNotice {
         // Only plausible published records in the existing directly owned backup roots.
         // Classification reads candidate metadata, never original files or data payloads.
         EnumSet<InterruptedRecord> found = EnumSet.noneOf(InterruptedRecord.class);
+        RecoveryNoticeState acknowledged = RecoveryNoticeState.read(game);
         for (Path backup : BackupTransaction.list(game)) {
-            InterruptedRecord record = BackupTransaction.interruptedRecord(backup);
-            if (record != InterruptedRecord.NONE) found.add(record);
+            NoticeSnapshot record = BackupTransaction.noticeSnapshot(backup);
+            if (record.kind != InterruptedRecord.NONE && !acknowledged.acknowledged(backup, record))
+                found.add(record.kind);
             if (found.contains(InterruptedRecord.INCOMPLETE) && found.contains(InterruptedRecord.DAMAGED)) break;
         }
         return found;
@@ -55,12 +59,14 @@ final class RecoveryStartupNotice {
     void tick(Minecraft mc, TickEvent.Phase phase) {
         if (phase != TickEvent.Phase.END || consumed) return;
         GuiScreen screen = mc.field_71462_r;
-        if (screen instanceof MigrationScreen && ((MigrationScreen) screen).recoveryRequested()) {
+        if (mc.field_71441_e != null
+                || (screen instanceof MigrationScreen && ((MigrationScreen) screen).recoveryRequested())) {
             consumed = true;
+            if (check != null) check.cancel(true);
             return;
         }
         // A null world alone is also true during connection and loading screens.
-        if (mc.field_71441_e != null || !isMainMenu(screen)) return;
+        if (!isMainMenu(screen)) return;
         if (check == null) {
             if (mc.field_71412_D == null) return;
             try {

@@ -926,14 +926,14 @@ public final class VerifyMigrationScreen {
         ReviewFooter.Consent consent = screen.frame.reviewFooter.consents.stream().filter(c -> c.source == source)
             .findFirst().orElseThrow(() -> new AssertionError("Required footer confirmation missing"));
         MigrationPlan before = (MigrationPlan) field("plan").get(screen);
-        screen.func_73864_a(consent.x + 17, consent.y + 4, 0);
+        screen.func_73864_a(consent.x + 17, consent.y + 4, 1);
         screen.func_73864_a(consent.x + 5, consent.y + 5, 1);
-        if (field("plan").get(screen) != before) throw new AssertionError("Text and right-click may never authorize");
-        screen.func_73864_a(consent.x + 5, consent.y + 5, 0);
+        if (field("plan").get(screen) != before) throw new AssertionError("Right-click on either text or mark may never authorize");
+        screen.func_73864_a(consent.x + 17, consent.y + 4, 0);
         MigrationPlan after = (MigrationPlan) field("plan").get(screen);
         if (source ? after.sourceClosed == before.sourceClosed || after.modRiskAccepted != before.modRiskAccepted
                 : after.modRiskAccepted == before.modRiskAccepted || after.sourceClosed != before.sourceClosed)
-            throw new AssertionError("Only the actual footer checkbox should toggle its own permission");
+            throw new AssertionError("Only the actual footer consent row should toggle its own permission");
     }
 
     private static void press(MigrationScreen screen, int id) {
@@ -1677,11 +1677,11 @@ public final class VerifyMigrationScreen {
             throw new AssertionError("Wheel should browse the source list while a disk scan is running");
         }
         hoverDiskRow(screen, listX, listY);
-        click(screen, 0, false);
+        screen.func_73864_a(listX, listY, 1);
         screen.func_73869_a('\r', 28);
         if (screen.activity.current() != job || !screen.activity.busy()
             || !"SOURCE".equals(field("page").get(screen).toString())) {
-            throw new AssertionError("Hover is inspection only while scanning; click and Enter must not open a source");
+            throw new AssertionError("Hover, right click and Enter must not open a source while scanning");
         }
         offset = screen.list.offset;
 
@@ -1756,16 +1756,129 @@ public final class VerifyMigrationScreen {
         screen.func_73866_w_();
     }
 
+    private static void awaitWorker(MigrationScreen screen, MigrationScreen.Page expected) throws Exception {
+        BackgroundJob job = screen.activity.current();
+        if (job == null) throw new AssertionError("Actual action did not start worker");
+        Field threadField = BackgroundJob.class.getDeclaredField("thread");
+        threadField.setAccessible(true);
+        Thread worker = (Thread) threadField.get(job);
+        worker.join(10000);
+        if (worker.isAlive()) throw new AssertionError("Synthetic worker timed out");
+        screen.func_73876_c();
+        if (screen.activity.busy() || field("page").get(screen) != expected)
+            throw new AssertionError("Expected " + expected + " got " + field("page").get(screen) + ": " + field("error").get(screen));
+    }
+
+    private static void doneActions(MigrationScreen screen, boolean changed) throws Exception {
+        String hint = L10n.tr("gtnhclienttweaks.migration.done." + (changed ? "importHint" : "noRestartHint"));
+        if (!hint.equals(field("hint").get(screen))) throw new AssertionError("DONE hint must match actual write outcome");
+        if (!screen.field_146292_n.stream().anyMatch(b -> b.field_146127_k == (changed ? 32 : 33) && b.field_146124_l)
+                || screen.field_146292_n.stream().anyMatch(b -> b.field_146127_k == (changed ? 33 : 32)))
+            throw new AssertionError("DONE offers restart only when actual writes require it");
+    }
+
+    private static MigrationScreen restoreFixture(GuiScreen parent, java.nio.file.Path backup) throws Exception {
+        MigrationScreen screen = new MigrationScreen(parent);
+        screen.field_146294_l = 732;
+        screen.field_146295_m = 386;
+        screen.func_73866_w_();
+        press(screen, 53);
+        awaitWorker(screen, MigrationScreen.Page.BACKUPS);
+        int index = -1;
+        for (int i = 0; i < screen.list.rows.size(); i++)
+            if (backup.toString().equals(screen.list.rows.get(i).inspectKey)) index = i;
+        if (index < 0) throw new AssertionError("Actual backup missing from restore list");
+        screen.list.scroll(index);
+        screen.func_73864_a(screen.list.left + 12, screen.list.rowY(index) + 5, 0);
+        if (field("page").get(screen) != MigrationScreen.Page.RESTORE) throw new AssertionError("Actual restore row did not open");
+        press(screen, 3);
+        awaitWorker(screen, MigrationScreen.Page.DONE);
+        return screen;
+    }
+
+    private static void checkFoundSourceAndDone() throws Exception {
+        java.nio.file.Path tmp = java.nio.file.Files.createTempDirectory("ct-source-done");
+        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.func_71410_x();
+        java.io.File previousGame = mc.field_71412_D;
+        GuiScreen previousScreen = mc.field_71462_r;
+        int previousChanges = mc.screenChanges;
+        try {
+            java.nio.file.Path target = java.nio.file.Files.createDirectory(tmp.resolve("target"));
+            java.nio.file.Path source = java.nio.file.Files.createDirectories(tmp.resolve("old/.minecraft"));
+            java.nio.file.Files.write(target.resolve("options.txt"), "soundCategory_music:0.5\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            java.nio.file.Files.write(source.resolve("options.txt"), "soundCategory_music:0.5\n".getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            java.nio.file.Path sourceShot = java.nio.file.Files.createDirectories(source.resolve("screenshots")).resolve("actual.png");
+            java.nio.file.Files.write(sourceShot, new byte[]{7,8,9});
+            java.nio.file.Path targetShot = target.resolve("screenshots/actual.png");
+            mc.field_71412_D = target.toFile();
+            GuiScreen parent = new GuiScreen();
+            MigrationScreen screen = new MigrationScreen(parent);
+            screen.field_146294_l = 732;
+            screen.field_146295_m = 386;
+            field("task").set(screen, HomePage.Task.INSTANCE);
+            field("page").set(screen, MigrationScreen.Page.SOURCE);
+            // No disk scan worker is started: inject the exact live result through its real bounded publication API.
+            BackgroundJob old = new BackgroundJob("disk", null, null);
+            screen.activity.attach(old, "disk", true, true);
+            SourceBrowser.DiskScan disk = browser(screen).begin();
+            DiscoveredSource found = new DiscoveredSource(source, false, "Actual fixture", "Actual fixture");
+            if (!disk.live.record(found)) throw new AssertionError("Fixture live result rejected");
+            screen.func_73866_w_();
+            screen.func_73876_c();
+            click(screen, 0, false);
+            if (screen.activity.current() == old || !screen.activity.busy() || browser(screen).scanning()
+                || disk.live.record(new DiscoveredSource(tmp.resolve("late"), false, "late", "late")))
+                throw new AssertionError("Choosing found client must seal and detach old disk job before actual source preview");
+            Field completed = BackgroundJob.class.getDeclaredField("completed");
+            completed.setAccessible(true);
+            completed.set(old, (Runnable) () -> { throw new AssertionError("Late old discovery completed on new screen"); });
+            awaitWorker(screen, MigrationScreen.Page.SELECT);
+            MigrationPreview preview = (MigrationPreview) field("reviewed").get(screen);
+            if (!preview.source.path.equals(source.toAbsolutePath().normalize())) throw new AssertionError("Actual selected preview is the found client");
+            press(screen, 23);
+            press(screen, 3);
+            press(screen, 3);
+            awaitWorker(screen, MigrationScreen.Page.DONE);
+            if (!java.util.Arrays.equals(java.nio.file.Files.readAllBytes(targetShot), new byte[]{7,8,9}))
+                throw new AssertionError("Actual import did not write chosen source data");
+            java.nio.file.Path backup = (java.nio.file.Path) field("resultDir").get(screen);
+            if (backup == null) throw new AssertionError("Actual import must produce a recovery record");
+            doneActions(screen, true);
+            press(screen, 0);
+            if (mc.field_71462_r != parent) throw new AssertionError("DONE left Back must return to actual parent without quitting");
+            MigrationScreen restore = restoreFixture(parent, backup);
+            if (java.nio.file.Files.exists(targetShot) || field("restoreUndoDir").get(restore) == null)
+                throw new AssertionError("Actual write restore must remove owned file and produce undo backup");
+            doneActions(restore, true);
+            press(restore, 0);
+            if (mc.field_71462_r != parent) throw new AssertionError("Written recovery Back must return to parent");
+            MigrationScreen noWrite = restoreFixture(parent, backup);
+            if (java.nio.file.Files.exists(targetShot) || field("restoreUndoDir").get(noWrite) != null)
+                throw new AssertionError("Repeating already restored backup must actually have no write/undo backup");
+            doneActions(noWrite, false);
+            press(noWrite, 33);
+            if (field("page").get(noWrite) != MigrationScreen.Page.HOME)
+                throw new AssertionError("No-write DONE Home returns to migration home without quitting");
+        } finally {
+            mc.field_71412_D = previousGame;
+            mc.field_71462_r = previousScreen;
+            mc.screenChanges = previousChanges;
+            try (java.util.stream.Stream<java.nio.file.Path> paths = java.nio.file.Files.walk(tmp)) {
+                for (java.nio.file.Path p : (Iterable<java.nio.file.Path>) paths.sorted(java.util.Comparator.reverseOrder())::iterator)
+                    java.nio.file.Files.deleteIfExists(p);
+            }
+        }
+    }
+
     private static void hoverDiskRow(MigrationScreen screen, int x, int y) {
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(x, y, 0);
         if (screen.list.useSidePanel || screen.list.inspectedRow != null || screen.list.fullDetail
                 || screen.list.rows.stream().anyMatch(row -> row.detailCard != null))
             throw new AssertionError("Instance list must not have a second detail surface");
-        screen.func_73864_a(screen.list.right - 20, y, 0);
         screen.func_73864_a(x, y, 1);
         if (screen.list.inspectedRow != null || screen.list.fullDetail || !screen.activity.busy())
-            throw new AssertionError("Busy source list stays browsable without any source action");
+            throw new AssertionError("Hover and right click remain non-actionable while scanning");
     }
 
     private static void checkDiskExternalClose(MigrationScreen screen) throws Exception {
@@ -3192,6 +3305,7 @@ public final class VerifyMigrationScreen {
 
     public static void checkCustomConfigs(List<MigrationItem> items) throws Exception {
         checkPresetPolicies();
+        checkFoundSourceAndDone();
         VerifyTreeState.run();
         VerifyExplicitReading.run();
         VerifyCompareTable.run();

@@ -89,6 +89,21 @@ public final class VerifyMigrationExplanations {
         }
     }
 
+    private static void controlsHint(MigrationScreen screen) {
+        String controls = L10n.tr(PREFIX + "select.controls");
+        if (!screen.frame.listNoteLines.isEmpty()) {
+            note(screen, "select.controls", 23);
+        } else {
+            screen.field_146289_q.lines.clear();
+            screen.func_73863_a(-1, -1, 0);
+            check(screen.field_146289_q.drawn.stream().anyMatch(text -> text.contains(controls)),
+                "Wide select screen actually paints the complete controls hint in the header");
+        }
+        GuiButton all = button(screen, 23);
+        check(screen.frame.listY >= all.field_146129_i + 24 && screen.list.capacity > 0,
+            "Visible controls hint leaves real preset buttons and at least one accessible selection row");
+    }
+
     public static void run() throws Exception {
         String old = I18n.getLanguage();
         try {
@@ -113,8 +128,8 @@ public final class VerifyMigrationExplanations {
         setting.filePreviews.put("options.txt", preview);
         bind(screen, Arrays.asList(setting), null);
         GuiButton all = button(screen, 23);
-        check(!all.field_146124_l && screen.frame.listNoteLines.isEmpty(),
-            "Pure optional settings still disable regular all, with no reserved note space");
+        check(!all.field_146124_l, "Pure optional settings still disable regular all");
+        controlsHint(screen);
         screen.tooltip = null;
         screen.func_73863_a(all.field_146128_h, all.field_146129_i, 0);
         check(screen.tooltip != null && simplify(String.join("", screen.tooltip)).equals(
@@ -155,8 +170,7 @@ public final class VerifyMigrationExplanations {
         world.choose(false);
         bind(screen, Arrays.asList(settings, world), mods());
         GuiButton all = button(screen, 23);
-        check(screen.frame.listNoteLines.isEmpty() && screen.frame.listY == all.field_146129_i + 24,
-            "Regular select list regains its original space; no constant note");
+        controlsHint(screen);
         screen.tooltip = null;
         screen.func_73863_a(all.field_146128_h + 1, all.field_146129_i + 1, 0);
         check(screen.tooltip == null, "No exclusions means no unnecessary help even on the regular-all button");
@@ -205,12 +219,12 @@ public final class VerifyMigrationExplanations {
         for (boolean source : new boolean[]{true, false}) {
             ReviewFooter.Consent c = screen.frame.reviewFooter.consents.stream().filter(consent -> consent.source == source)
                 .findFirst().orElseThrow(AssertionError::new);
-            screen.func_73864_a(c.x + 17, c.y + 4, 0);
+            screen.func_73864_a(c.x + 17, c.y + 4, 1);
             check((source ? !((MigrationPlan) field("plan").get(screen)).sourceClosed
-                : !((MigrationPlan) field("plan").get(screen)).modRiskAccepted), "Consent text cannot authorize");
-            screen.func_73864_a(c.x + 4, c.y + 4, 0);
+                : !((MigrationPlan) field("plan").get(screen)).modRiskAccepted), "Right-clicking consent text cannot authorize");
+            screen.func_73864_a(c.x + 17, c.y + c.height - 3, 0);
             check(source ? !button(screen, 3).field_146124_l : button(screen, 3).field_146124_l,
-                "Only separate actual checkbox actions satisfy real gates");
+                "Only separate actual consent-row actions satisfy real gates");
         }
         press(screen, 0);
         choices.toggle(world);
