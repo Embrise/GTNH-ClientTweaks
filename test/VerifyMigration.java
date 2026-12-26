@@ -45,10 +45,21 @@ public class VerifyMigration {
         if (!cond) throw new AssertionError(msg);
     }
 
+    private static long timing(String group, long since) {
+        long now = System.nanoTime();
+        System.out.printf(java.util.Locale.ROOT, "Migration timing %s: %.3fs%n", group, (now - since) / 1_000_000_000.0);
+        return now;
+    }
+
     public static void main(String[] args) throws Exception {
-        if ("1".equals(System.getenv("CLIENTTWEAKS_LARGE_WORLD_TEST"))) testLargeWorld();
+        long phase = System.nanoTime();
+        if ("1".equals(System.getenv("CLIENTTWEAKS_LARGE_WORLD_TEST"))) {
+            testLargeWorld();
+            phase = timing("1 GiB ZIP round trip", phase);
+        }
         testExtraMods();
         for (int i = 0; i < args.length; i += 2) testFreshPack(args[i], java.nio.file.Paths.get(args[i + 1]));
+        phase = timing("mod samples and available official packs", phase);
         testScanDiagnostics();
         VerifyPersonalPreview.run();
         VerifyMigrationSelection.run();
@@ -58,6 +69,7 @@ public class VerifyMigration {
         gtnhclienttweaks.ui.migration.VerifyBusyProgress.run();
         gtnhclienttweaks.ui.migration.VerifyImportProgress.run();
         gtnhclienttweaks.ui.VerifyStartupRecoveryNotice.run();
+        phase = timing("scan, selection and interface regressions", phase);
         VerifyTransferGuards.run();
         gtnhclienttweaks.migration.source.VerifyPathObservation.run();
         gtnhclienttweaks.migration.source.VerifyPreviewWalkSafety.run();
@@ -76,6 +88,7 @@ public class VerifyMigration {
         VerifyArchiveBoundaries.run();
         VerifyNativeBoundaries.run();
         VerifyPackOrderCalculation.run();
+        phase = timing("path scale, transfer, backup and validation regressions", phase);
         testIncompletePacks();
         testExtraFileOwnership();
         testVanillaOptions();
@@ -91,6 +104,7 @@ public class VerifyMigration {
         VerifyWorldTargetIdentity.run();
         testWorldPublicationRecovery();
         testCompleteTree();
+        phase = timing("settings and world import regressions", phase);
         testNbtRoundTrip();
         testMiniJsonRoundTrip();
         testVpMergers();
@@ -102,6 +116,7 @@ public class VerifyMigration {
         testLegacyStorage();
         testLegacyJournal();
         testLegacyZipReexport();
+        phase = timing("native merge and legacy data regressions", phase);
         testInstanceDiscovery();
         testCoreJarIdentityAndPruning();
         testFlatParentDoesNotHideNestedClient();
@@ -114,6 +129,7 @@ public class VerifyMigration {
         testQuickAndDiskProgress();
         testLiveDiscoveryAndStoppedSave();
         testOverlappingStoppedSaves();
+        phase = timing("synthetic instance discovery", phase);
         testEndToEndDirectoryImport();
         testEndToEndSelectiveZipExportAndImport();
         testZipSlipRejected();
@@ -127,6 +143,7 @@ public class VerifyMigration {
         testRecommendations();
         testResourcePackOrder();
         testPackMetadataAndCustomName();
+        timing("end-to-end imports, recovery and configuration", phase);
         System.out.println("VerifyMigration: all tests passed");
     }
 
