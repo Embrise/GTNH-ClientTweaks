@@ -131,7 +131,7 @@ def release_notes(text, stable_version=None):
     if stable_version:
         sections = re.split(r"^##[ \t]+(.+)$", text, flags=re.M)
         titles = sections[1::2]
-        if any(re.search(r"-(dev|pre|beta|rc)\d+", title) for title in titles):
+        if any(re.search(r"-(dev|pre|preview|beta|rc)\d+", title) for title in titles):
             raise ValueError("CHANGELOG.md must contain releases only")
         if not titles or not titles[0].startswith(stable_version + " "):
             raise ValueError(f"Add the {stable_version} entry at the top of CHANGELOG.md")

@@ -33,6 +33,9 @@ class VersionTests(unittest.TestCase):
         self.assertTrue(all(first < second for first, second in zip(ordered, ordered[1:])))
         self.assertEqual(parse_version("2.9.3-01.02.003"),
                          ("2.9.3", "01.02.003", "stable", (1, 2, 3, 4, 0, 1, 0)))
+        self.assertEqual(parse_version("2.9-0.4.2-preview2")[3], parse_version("2.9-0.4.2-pre2")[3])
+        self.assertLess(parse_version("2.9-0.4.2-preview10")[3], parse_version("2.9-0.4.2-beta1")[3])
+        self.assertGreater(parse_version("2.9-0.4.3-preview1")[3], parse_version("2.9-0.4.2")[3])
         self.assertNotEqual(parse_version("2.9-0.4.1")[0], parse_version("2.10-0.4.1")[0])
         self.assertEqual(parse_version("2.9-00.04.002-pre2")[3], parse_version("2.9-0.4.2-pre2")[3])
 

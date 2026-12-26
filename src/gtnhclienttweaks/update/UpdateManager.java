@@ -625,6 +625,10 @@ public final class UpdateManager {
         if (ModVersion.isDevelopment(currentVersion))
             throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.internalReadOnly"));
         if (m == null) throw new IllegalArgumentException(L10n.tr("gtnhclienttweaks.update.mgr.noManifestDownload"));
+        if (!UpdateManifest.validReleaseVersion(m.version)
+                || !ModVersion.extractTrack(currentVersion).equals(ModVersion.extractTrack(m.version))
+                || ModVersion.compareVersion(m.version, currentVersion) <= 0)
+            throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.applyUnavailable"));
         if (modsDir == null) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.noModsDir"));
         if (!UpdateFiles.isSafeJarName(m.fileName) || !m.fileName.equals("GTNH-ClientTweaks-" + m.version + ".jar")) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.invalidFileName", m.fileName));
         if (!Sha256.isValidSha256(m.sha256)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.invalidSha"));

@@ -7,7 +7,7 @@ from tools.release_identity import ORIGIN, identity_from_item, identity_from_tag
 class ReleaseIdentityTests(unittest.TestCase):
     def test_two_exact_identities(self):
         for version, suffix in (("2.9-0.4.1", "stable"), ("2.9-0.4.1-beta3", "beta3"),
-                                ("2.9-0.4.2-pre1", "pre1"), ("2.9.3-1.2.3-rc2", "rc2")):
+                                ("2.9-0.4.2-pre1", "pre1"), ("2.9-0.4.2-preview1", "preview1"), ("2.9.3-1.2.3-rc2", "rc2")):
             with self.subTest(version=version):
                 track, base, *_ = version.split("-")
                 flat = release_identity(version)
@@ -28,6 +28,16 @@ class ReleaseIdentityTests(unittest.TestCase):
                     item["releaseUrl"] = ORIGIN + "/releases/tag/" + quote(identity.tag, safe="")
                     item["downloadUrl"] = ORIGIN + "/releases/download/" + quote(identity.tag, safe="") + "/" + identity.file_name
                     self.assertEqual(identity_from_item(item), identity)
+
+    def test_preview_spelling_conflicts_but_urls_stay_exact(self):
+        for spelling in ("pre", "preview"):
+            version = "2.9-0.4.2-" + spelling + "1"
+            other = "preview" if spelling == "pre" else "pre"
+            for layered in (False, True):
+                identity = release_identity(version, layered=layered)
+                self.assertIn("v2.9-0.4.2-" + other + "1", identity.tag_patterns())
+                self.assertIn("2.9/v0.4.2/" + other + "1", identity.tag_patterns())
+                self.assertNotEqual(identity, release_identity("2.9-0.4.2-" + other + "1", layered=layered))
 
     def test_wrong_identity_or_url_never_becomes_a_tag(self):
         version = "2.9-0.4.1-beta3"

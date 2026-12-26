@@ -26,7 +26,12 @@ invalid		2.9-0.4.2-pre2-dev2147483648
 invalid		2.9-2147483648.0.0
 invalid		2147483648.9-0.4.2
 invalid		2.9-0.4.2-Pre2
-invalid		2.9-0.4.2-preview2
+valid	preview	2.9-0.4.2-preview2
+valid	dev	2.9-0.4.2-preview2-dev1
+invalid		2.9-0.4.2-preview0
+invalid		2.9-0.4.2-preview01
+invalid		2.9-0.4.2-preview2147483648
+invalid		2.9-0.4.2-preview2-pre2
 invalid		2.9-0.4.2-dev1-pre2
 invalid		2.9-0.4.2-pre2-dev0
 invalid		2.9-0.4.2-pre2-beta1

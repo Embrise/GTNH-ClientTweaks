@@ -42,6 +42,23 @@ class ReleaseNotesTest(unittest.TestCase):
             release_notes("## 2.9-0.4.1-pre2 - 2026-01-02\n### Updates\n- preview", "2.9-0.4.1")
 
 
+    def test_preview_alias_history_and_stage_order(self):
+        def node(v, summary):
+            return dict(version=v, summary=summary)
+        def snapshot(v):
+            return dict(node("2.9-0.4.0", "stable"), prerelease=node(v, v))
+        old = "2.9-0.4.1-pre2"
+        new = "2.9-0.4.1-preview2"
+        self.assertEqual(list(published_notes("2.9-0.4.1-preview3", [snapshot(old), snapshot(new)])),
+                         [old, "2.9-0.4.0"])
+        for target, prior in ((new, old), ("2.9-0.4.1-preview3", "2.9-0.4.1-beta2")):
+            with self.assertRaisesRegex(ValueError, "advance beyond previously published"):
+                published_notes(target, [snapshot(prior)])
+        self.assertEqual(list(published_notes("2.9-0.4.2-preview1", [snapshot("2.9-0.4.1-beta2")])),
+                         ["2.9-0.4.0"])
+        with self.assertRaisesRegex(ValueError, "CHANGELOG.md must contain releases only"):
+            release_notes("## 2.9-0.4.1-preview2 - 2026-01-02\n### Updates\n- preview", "2.9-0.4.1")
+
     def test_history(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

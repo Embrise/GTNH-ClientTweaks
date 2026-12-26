@@ -40,7 +40,8 @@ public class VerifyUpdater {
         testVersionAndCompat();
         testHistory();
         testOptionalPreview();
-        testPrePreview();
+        testPrePreview("pre");
+        testPrePreview("preview");
         testInternalReadOnly();
         testCheck404AndEndToEndDownload();
         testRejectedTamperedDownloads();
@@ -51,6 +52,7 @@ public class VerifyUpdater {
         VerifyUpdateFileSafety.run();
         testSubprocessApplier("2.9-0.2.0-dev2", "2.9-0.2.0");
         testSubprocessApplier("2.9-0.4.2-pre2-dev1", "2.9-0.4.2-pre2");
+        testSubprocessApplier("2.9-0.4.2-pre2", "2.9-0.4.2-preview3");
         testExitRepair();
         testRollbackRetention();
         testPrismRestart();
@@ -217,17 +219,17 @@ public class VerifyUpdater {
         }
     }
 
-    private static void testPrePreview() throws Exception {
+    private static void testPrePreview(String spelling) throws Exception {
         Path root = Files.createTempDirectory("pre-test");
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         try {
-            String stable = "2.9-0.4.1", target = "2.9-0.4.2-pre2";
+            String stable = "2.9-0.4.1", target = "2.9-0.4.2-" + spelling + "2";
             String url = "http://127.0.0.1:" + server.getAddress().getPort();
             byte[] bytes = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", target);
             String preview = "{\"version\":\"" + target + "\",\"fileName\":\"GTNH-ClientTweaks-" + target
                 + ".jar\",\"downloadUrl\":\"" + url + "/file\",\"size\":" + bytes.length
                 + ",\"sha256\":\"" + VerifyUpdateFileSafety.sha256(bytes) + "\",\"summary\":\"pre2\","
-                + "\"history\":{\"2.9-00.04.002-pre1\":\"pre1\",\"2.9-0.4.1\":\"stable\","
+                + "\"history\":{\"2.9-00.04.002-pre1\":\"pre1\",\"2.9-0.4.2-preview1\":\"duplicate alias\",\"2.9-0.4.1\":\"stable\","
                 + "\"2.9-0.4.2-beta1\":\"future stage\",\"2.10-0.4.1\":\"other track\"}}";
             String stableJson = preview.replace(target, stable).replace("\"summary\":\"pre2\"", "\"summary\":\"stable\"");
             String full = stableJson.substring(0, stableJson.length()-1) + ",\"prerelease\":" + preview + "}";
@@ -259,7 +261,16 @@ public class VerifyUpdater {
                     java.util.Arrays.equals(bytes, Files.readAllBytes(dir.resolve("GTNH-ClientTweaks-" + target + ".jar.pending"))) &&
                     java.util.Arrays.equals(oldBytes, Files.readAllBytes(old)), "Confirmed Pre download only, original intact");
             }
-            System.out.println("Pre update selection/confirmation passed");
+            for (String current : new String[]{"2.9-0.4.2-pre2", "2.9-0.4.2-preview2", "2.9-0.4.2-beta1"}) {
+                Path dir = Files.createDirectory(root.resolve(current));
+                Path old = Files.write(dir.resolve("GTNH-ClientTweaks-" + current + ".jar"),
+                    VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", current));
+                UpdateManager.initializeOnStartup(dir, old, current, null);
+                UpdateManager.checkSync(url + "/v1", current, null, true);
+                check(UpdateManager.getPreview() == null && !UpdateManager.hasBadgeUpdate(),
+                    "Alias must not duplicate or return from a later stage");
+            }
+            System.out.println("Pre update selection/confirmation passed: " + spelling);
         } finally {
             server.stop(0);
             VerifyUpdateFileSafety.deleteTree(root);

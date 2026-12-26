@@ -111,7 +111,7 @@ public final class UpdateManifest {
                     && ModVersion.sameReleaseBase(key, version))) continue;
             try {
                 if (ModVersion.compareVersion(key, current) > 0 && ModVersion.compareVersion(key, version) < 0)
-                    notes.put(key, entry.getValue());
+                    notes.putIfAbsent(key, entry.getValue()); // Equal ordinal aliases retain the first published text.
             } catch (NumberFormatException ignored) {
                 // An oversized optional version must not hide the update.
             }

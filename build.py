@@ -6,7 +6,7 @@ from tools.privacy_check import git_env
 from tools.version import PREVIEW_CHANNELS, parse_version
 from tools.release_identity import ORIGIN, release_identity
 import argparse
-import hashlib, json, os, re, subprocess, zipfile, time
+import hashlib, json, os, re, subprocess, zipfile, time, shutil
 
 started = previous_phase = time.monotonic()
 
@@ -24,7 +24,7 @@ version = json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["vers
 def require_version(value):
     parsed = parse_version(value)
     if parsed is None:
-        raise SystemExit(f"Invalid version {value!r}, expected <track>-X.Y.Z[-preN|-betaN|-rcN][-devN]")
+        raise SystemExit(f"Invalid version {value!r}, expected <track>-X.Y.Z[-previewN|-betaN|-rcN][-devN]")
     return parsed
 
 
@@ -150,6 +150,25 @@ with test_environment.sandbox(root, "full") as work:
     mouse_name, mouse_bytes = next(product_checks.pack_mods(pack, ("lwjgl3ify-",)))
     mouse = work / mouse_name
     mouse.write_bytes(mouse_bytes)
+    # Bind physical compiler and production classpath bytes to release review,
+    # not private machine paths. Snapshot before/after the production compile;
+    # the clean source tree is separately bound by release.py.
+    def release_inputs():
+        javac = Path(shutil.which("javac", path=test_env.get("PATH"))).resolve(strict=True)
+        java_home = javac.parent.parent
+        compiler_files = [javac, java_home / "lib/modules", java_home / "lib/ct.sym", java_home / "release"]
+        classpath = [mouse, srg, srg.with_name("recompiled_minecraft-1.7.10.jar"), *reversed(deps), tc]
+        def entry(path):
+            with path.open("rb") as stream:
+                sha = hashlib.sha256()
+                while block := stream.read(1024 * 1024):
+                    sha.update(block)
+            return {"name": path.name, "size": path.stat().st_size, "sha256": sha.hexdigest()}
+        return {"compiler": [entry(p) for p in compiler_files],
+                "javacVersion": subprocess.check_output([javac, "-version"], env=test_env,
+                    stderr=subprocess.STDOUT).decode().strip(),
+                "classpath": [entry(p) for p in classpath], "target": 8}
+    bound_inputs = release_inputs() if args.pages_base else None
     classes = work / "classes"
     generated = work / "BuildVersion.java"
     java_checks.write_build_version(generated, version)
@@ -170,6 +189,8 @@ with test_environment.sandbox(root, "full") as work:
         z.write(root/"LICENSE", "META-INF/LICENSE")
         for f in classes.rglob("*.class"):
             z.write(f, f.relative_to(classes).as_posix())
+    if bound_inputs is not None and release_inputs() != bound_inputs:
+        raise SystemExit("Release production inputs changed during build")
     mark_phase("dependencies, production compile and package")
     cp = os.pathsep.join((str(work), str(jar), cp))
     compile_sources("test", work, cp)
@@ -180,6 +201,9 @@ mark_phase("plugin configurations, preview and local artifact")
 
 jar_bytes = out.read_bytes()
 sha256_hex = hashlib.sha256(jar_bytes).hexdigest()
+if bound_inputs is not None:
+    out.with_name(out.stem + "-inputs.json").write_bytes((json.dumps(
+        {"inputs": bound_inputs, "artifactSha256": sha256_hex}, sort_keys=True, indent=2) + "\n").encode("utf8"))
 if release_body:
     release_out = out.with_name(out.stem + "-release.md")
     release_out.write_bytes(release_body.encode("utf-8"))
