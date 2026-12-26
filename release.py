@@ -15,7 +15,7 @@ import urllib.error
 import urllib.request
 import zipfile
 
-from tools.privacy_check import issues
+from tools.privacy_check import issues, resolve_commit
 from tools.release_notes import release_history, release_notes
 
 ROOT = Path(__file__).resolve().parent
@@ -492,6 +492,61 @@ def prepare(version):
           "history scope and full privacy, live remote baseline, explicit maintainer approval. Nothing published.")
 
 
+def check_history(raw_ref, curated_ref, base_ref):
+    raw, curated, base = (resolve_commit(value, local_git) for value in (raw_ref, curated_ref, base_ref))
+    actual_bases = local_git("merge-base", "--all", raw, curated).decode().splitlines()
+    require(actual_bases == [base], "Original and curated history do not have the specified unique common base")
+    counts = [int(local_git("rev-list", "--count", base + ".." + point)) for point in (raw, curated)]
+    require(all(count > 0 for count in counts), "No completed development commits above the specified base")
+    require(all(not local_git("rev-list", "--merges", base + ".." + point) for point in (raw, curated)),
+            "Expected independent, linear original and curated development histories")
+    raw_tree, curated_tree = local_git("rev-parse", raw + "^{tree}", curated + "^{tree}").decode().splitlines()
+    require(raw_tree == curated_tree, "Original and curated development trees differ")
+    local_git("diff", "--no-ext-diff", "--exit-code", raw, curated, "--")
+
+    # Only explicit development-head or fixed version-history references protect
+    # the original completed point. A reflog, detached HEAD or unrelated ref does not.
+    protections = {}
+    records = local_git(
+        "for-each-ref", "--format=%(refname)%09%(objectname)%09%(objecttype)%09%(*objectname)%09%(*objecttype)",
+        "refs/heads/dev", "refs/tags"
+    ).decode().splitlines()
+    for row in records:
+        ref, obj, kind, peeled, peeled_kind = row.split("\t")
+        dev = re.fullmatch(r"refs/heads/dev/(\d+\.\d+(?:\.\d+)?)", ref)
+        history = re.fullmatch(
+            r"refs/tags/(\d+\.\d+(?:\.\d+)?)/v\d+\.\d+\.\d+/(?:beta[1-9]\d*|rc[1-9]\d*|pre[1-9]\d*|stable)-history", ref)
+        if dev and kind == "commit" and obj == raw:
+            protections[ref] = dev[1]
+        elif history and kind == "tag" and peeled_kind == "commit" and peeled == raw:
+            protections[ref] = history[1]
+    require(protections and len(set(protections.values())) == 1,
+            "Original completed point lacks an exact dev branch or fixed annotated History protection")
+    track = next(iter(protections.values()))
+    cached = resolve_commit("refs/remotes/origin/" + track, local_git)
+    require(local_git("merge-base", "--all", base, cached).decode().splitlines() == [base],
+            "Specified base is not an ancestor of the cached source branch")
+    require(local_git("merge-base", "--all", raw, cached).decode().splitlines() == [base],
+            "Original development chain is already mixed into the cached source branch")
+    require(cached == base or local_git("merge-base", "--all", curated, cached).decode().splitlines() == [curated],
+            "Cached source advanced; check the actual publication boundary")
+    # Verify connectivity of the selected reachable Git objects, not unrelated
+    # working-tree files or a blanket private-files/metadata audit.
+    local_git("fsck", "--connectivity-only", "--no-reflogs", "--no-dangling", raw, curated)
+
+    print("History mapping:", track)
+    print("Original:", raw, "commits:", counts[0])
+    print("Curated:", curated, "commits:", counts[1])
+    print("Common base:", base, "Equal tree:", raw_tree, "Actual diff: empty")
+    print("Original protected by:", ", ".join(sorted(protections)))
+    print("Cached origin/" + track + ":", cached, "(no live remote check)")
+    print("Selected Git object connectivity: PASS")
+    print("Local worktree:", "changes present" if local_git("status", "--porcelain", "-uall") else "clean")
+    print("This is a read-only mapping check, not publishing approval or a full object/metadata/privacy audit.")
+    print("Full fsck and independent history/privacy review remain required by the development rules.")
+    print("Existing file-content/path privacy check: python tools/privacy_check.py history --ref " + raw)
+
+
 def publish(version, approved=None, approved_sha256=None):
     match = re.fullmatch(r"(\d+\.\d+(?:\.\d+)?)-(\d+\.\d+\.\d+)(-(?:beta|rc)[1-9]\d*)?", version)
     require(match and version == version_of_source(), "Expected exact non-dev mcmod.info version")
@@ -603,9 +658,13 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--publish", metavar="VERSION", help="publish exact version from mcmod.info")
     mode.add_argument("--prepare", metavar="VERSION", help="prepare a local independent release candidate using cached refs")
+    mode.add_argument("--check-history", nargs=2, metavar=("RAW", "CURATED"), help="verify local original and curated development mapping")
+    parser.add_argument("--base", help="expected common public base for --check-history")
     parser.add_argument("--approved", type=Path, help="Independent reviewed candidate metadata.json")
     parser.add_argument("--approved-sha256", help="Metadata SHA256 from the maintainer's approval")
     args = parser.parse_args()
+    if bool(args.check_history) != bool(args.base):
+        parser.error("--check-history requires --base; --base requires --check-history")
     if args.publish:
         if not args.approved or not args.approved_sha256:
             parser.error("--publish requires --approved and --approved-sha256")
@@ -615,6 +674,8 @@ def main():
             parser.error("Approval options require --publish")
         if args.prepare:
             prepare(args.prepare)
+        elif args.check_history:
+            check_history(*args.check_history, args.base)
         else:
             BUILD.mkdir(exist_ok=True)
             check_build([])
