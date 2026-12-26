@@ -91,15 +91,15 @@ final class RecoveryStartupNotice {
 
     static final class Prompt extends SingleClickScreen {
         private final GuiScreen parent;
-        private final boolean incomplete, damaged;
-        private List<String> heading, message;
+        private final boolean incomplete;
+        private List<String> heading;
+        private List<List<String>> message;
         private int left, width, top;
         private boolean responded;
 
         Prompt(GuiScreen parent, EnumSet<InterruptedRecord> found) {
             this.parent = parent;
             incomplete = found.contains(InterruptedRecord.INCOMPLETE);
-            damaged = found.contains(InterruptedRecord.DAMAGED);
         }
 
         private List<String> lines(String key) {
@@ -120,28 +120,34 @@ final class RecoveryStartupNotice {
 
         @Override public void func_73866_w_() {
             field_146292_n.clear();
-            width = Math.min(340, Math.max(1, field_146294_l - 24));
+            width = Math.min(UiChrome.ENTRY_WIDTH, Math.max(1, field_146294_l - 16));
+            if (width > 1 && (width & 1) != 0) width--;
             left = (field_146294_l - width) / 2;
             heading = lines("gtnhclienttweaks.migration.recoveryNotice.title");
-            message = lines(incomplete ? "gtnhclienttweaks.migration.recoveryNotice.message"
-                : "gtnhclienttweaks.migration.recoveryNotice.damagedMessage");
-            if (incomplete && damaged) message.addAll(lines("gtnhclienttweaks.migration.recoveryNotice.mixedHint"));
+            message = new ArrayList<>();
+            String prefix = "gtnhclienttweaks.migration.recoveryNotice."
+                + (incomplete ? "message." : "damagedMessage.");
+            int textHeight = 10 * heading.size() + 24;
+            for (int i = 1; i <= 3; i++) {
+                List<String> sentence = lines(prefix + i);
+                message.add(sentence);
+                textHeight += 10 * sentence.size() + (i < 3 ? 4 : 0);
+            }
             String later = L10n.tr("gtnhclienttweaks.migration.recoveryNotice.later");
             String view = L10n.tr("gtnhclienttweaks.migration.recoveryNotice.view");
-            int laterWidth = Math.min(width, Math.max(90, field_146289_q.func_78256_a(later) + 12));
-            int viewWidth = Math.min(width, Math.max(90, field_146289_q.func_78256_a(view) + 12));
-            boolean stacked = laterWidth + viewWidth + 8 > width;
-            int textHeight = 10 * (heading.size() + message.size()) + 8;
-            int height = textHeight + 12 + (stacked ? 44 : 20);
+            int minButton = Math.max(90, Math.max(field_146289_q.func_78256_a(later),
+                field_146289_q.func_78256_a(view)) + 12);
+            int column = (width - 10) / 2;
+            boolean stacked = column < minButton;
+            int height = textHeight + 14 + (stacked ? 44 : 20);
             top = Math.max(4, (field_146295_m - height) / 2);
-            int y = top + textHeight + 12;
+            int y = top + textHeight + 14;
             if (stacked) {
-                button(1, (field_146294_l - viewWidth) / 2, y, viewWidth, view);
-                button(0, (field_146294_l - laterWidth) / 2, y + 24, laterWidth, later);
+                button(1, left, y, width, view);
+                button(0, left, y + 24, width, later);
             } else {
-                int x = (field_146294_l - laterWidth - viewWidth - 8) / 2;
-                button(0, x, y, laterWidth, later);
-                button(1, x + laterWidth + 8, y, viewWidth, view);
+                button(0, left, y, column, later);
+                button(1, left + column + 10, y, column, view);
             }
         }
 
@@ -152,10 +158,16 @@ final class RecoveryStartupNotice {
                 UiChrome.centered(field_146289_q, line, field_146294_l / 2, y, width, UiChrome.TEXT_PRIMARY);
                 y += 10;
             }
-            y += 8;
-            for (String line : message) {
-                UiChrome.drawTrimmed(field_146289_q, line, left, y, width, UiChrome.TEXT_SUB);
-                y += 10;
+            y += 4;
+            UiChrome.centered(field_146289_q, "GTNH-ClientTweaks", field_146294_l / 2,
+                y, width, UiChrome.TEXT_MUTED);
+            y += 20;
+            for (List<String> sentence : message) {
+                for (String line : sentence) {
+                    UiChrome.drawTrimmed(field_146289_q, line, left, y, width, UiChrome.TEXT_SUB);
+                    y += 10;
+                }
+                y += 4;
             }
             super.func_73863_a(mx, my, dt);
         }

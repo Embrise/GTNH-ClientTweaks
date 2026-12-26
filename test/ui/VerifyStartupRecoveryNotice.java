@@ -87,9 +87,9 @@ public final class VerifyStartupRecoveryNotice {
             .orElseThrow(() -> new AssertionError("Missing actual button " + id));
     }
 
-    private static void layout(RecoveryStartupNotice.Prompt screen, int width) throws Exception {
+    private static List<String> layout(RecoveryStartupNotice.Prompt screen, int width) throws Exception {
         screen.field_146294_l = width;
-        screen.field_146295_m = width <= 320 ? 240 : width == 732 ? 386 : 720;
+        screen.field_146295_m = width < 200 ? 320 : width <= 320 ? 240 : width == 500 ? 320 : width == 732 ? 386 : 720;
         screen.func_73866_w_();
         GuiButton later = button(screen, 0), view = button(screen, 1);
         check(screen.field_146292_n.size() == 2, "Only Later and View recovery backups actions");
@@ -110,15 +110,45 @@ public final class VerifyStartupRecoveryNotice {
             "Both button labels use the complete localized wording");
         String drawn = String.join("", screen.field_146289_q.drawn).replaceAll("\\s+", "");
         boolean incomplete = field(RecoveryStartupNotice.Prompt.class, "incomplete").getBoolean(screen);
-        boolean damaged = field(RecoveryStartupNotice.Prompt.class, "damaged").getBoolean(screen);
-        String expected = (L10n.tr(key + "title") + L10n.tr(key + (incomplete ? "message" : "damagedMessage"))
-            + (incomplete && damaged ? L10n.tr(key + "mixedHint") : "")).replaceAll("\\s+", "");
+        StringBuilder expectedText = new StringBuilder(L10n.tr(key + "title")).append("GTNH-ClientTweaks");
+        for (int i = 1; i <= 3; i++) expectedText.append(L10n.tr(key + (incomplete ? "message." : "damagedMessage.") + i));
+        String expected = expectedText.toString().replaceAll("\\s+", "");
         check(drawn.equals(expected), "All actual localized notice copy is drawn without truncation");
+        check(screen.field_146289_q.drawn.contains("GTNH-ClientTweaks"), "Literal mod source is drawn separately");
+        check(later.field_146120_f == view.field_146120_f, "Both actions have equal width");
+        int left = field(RecoveryStartupNotice.Prompt.class, "left").getInt(screen);
+        int content = field(RecoveryStartupNotice.Prompt.class, "width").getInt(screen);
+        if (later.field_146129_i == view.field_146129_i) {
+            check(Math.min(later.field_146128_h, view.field_146128_h) == left
+                && Math.max(later.field_146128_h + later.field_146120_f, view.field_146128_h + view.field_146120_f) == left + content,
+                "Horizontal actions share the text content's full measured span");
+        } else {
+            check(later.field_146128_h == left && view.field_146128_h == left && later.field_146120_f == content,
+                "Stacked equal actions use the entire text column");
+        }
+        int minimum = Math.max(90, 12 + Math.max(screen.field_146289_q.func_78256_a(later.field_146126_j),
+            screen.field_146289_q.func_78256_a(view.field_146126_j)));
+        check((later.field_146129_i == view.field_146129_i) == ((content - 10) / 2 >= minimum),
+            "Actual buttons stack only when their measured labels cannot fit equal horizontal halves");
+        if (width == 180) check(later.field_146129_i != view.field_146129_i, "Extreme narrow width exercises stacked actions");
+        List<String> drawLines = screen.field_146289_q.drawn;
+        int sourceIndex = drawLines.indexOf("GTNH-ClientTweaks");
+        int nextLine = sourceIndex + 1;
+        for (int i = 1; i <= 3; i++) {
+            String sentence = L10n.tr(key + (incomplete ? "message." : "damagedMessage.") + i).replaceAll("\\s+", "");
+            StringBuilder actual = new StringBuilder();
+            while (nextLine < drawLines.size() && actual.length() < sentence.length())
+                actual.append(drawLines.get(nextLine++).replaceAll("\\s+", ""));
+            check(actual.toString().equals(sentence), "Each localized sentence is independently wrapped, never joined into the next");
+        }
+        check(nextLine == drawLines.size(), "No duplicated or extra body paragraphs");
         for (Map.Entry<String, int[]> e : screen.field_146289_q.positions.entrySet()) {
             int[] xy = e.getValue();
             check(xy[0] >= 0 && xy[0] + screen.field_146289_q.func_78256_a(e.getKey()) <= width
-                && xy[1] >= 0 && xy[1] + 9 <= screen.field_146295_m, "Actual prompt text remains on screen");
+                && xy[1] >= 0 && xy[1] + 9 <= screen.field_146295_m
+                && xy[1] + 9 <= Math.min(later.field_146129_i, view.field_146129_i), "Actual prompt text remains on screen above actions");
         }
+        return new ArrayList<>(screen.field_146289_q.drawn);
     }
 
     public static void run() throws Exception {
@@ -204,7 +234,7 @@ public final class VerifyStartupRecoveryNotice {
             RecoveryStartupNotice.Prompt screen = (RecoveryStartupNotice.Prompt) mc.field_71462_r;
             for (String lang : new String[]{"en_US", "zh_CN"}) {
                 I18n.setLanguage(lang);
-                for (int width : new int[]{230, 320, 732, 1280}) layout(screen, width);
+                for (int width : new int[]{180, 230, 320, 500, 732, 1280}) layout(screen, width);
             }
             screen.clickCenter(button(screen, 0));
             check(mc.field_71462_r == menu, "Later returns to actual parent menu");
@@ -334,6 +364,32 @@ public final class VerifyStartupRecoveryNotice {
             "A safely owned ordinary completion marker closes the record regardless of its contents");
     }
 
+    private static Path createComplete(Path game) throws Exception {
+        Constructor<BackupTransaction> ctor = BackupTransaction.class.getDeclaredConstructor(Path.class, String.class);
+        ctor.setAccessible(true);
+        Path actual;
+        try (BackupTransaction tx = ctor.newInstance(game, "newer-complete-fixture")) {
+            method(BackupTransaction.class, "writeNew", Path.class, java.io.InputStream.class).invoke(tx,
+                game.resolve("screenshots/newer-complete.png"), new ByteArrayInputStream(new byte[]{8}));
+            method(BackupTransaction.class, "commit", gtnhclienttweaks.migration.model.MigrationItem.ProgressListener.class)
+                .invoke(tx, (Object) null);
+            actual = (Path) field(BackupTransaction.class, "dir").get(tx);
+        }
+        Path newer = actual.getParent().resolve("20990101-010102-v1");
+        Files.move(actual, newer);
+        check(BackupTransaction.interruptedRecord(newer) == InterruptedRecord.NONE
+            && !BackupTransaction.inspect(newer).invalid, "Real newer completed fixture remains valid");
+        return newer;
+    }
+
+    private static List<String> backupOrder(MigrationScreen screen) throws Exception {
+        Object list = field(MigrationScreen.class, "list").get(screen);
+        List<?> rows = (List<?>) field(list.getClass(), "rows").get(list);
+        List<String> order = new ArrayList<>();
+        for (Object row : rows) order.add((String) field(row.getClass(), "inspectKey").get(row));
+        return order;
+    }
+
     private static void realRestore(Path game, Minecraft mc, GuiScreen menu) throws Exception {
         // This is a separately selected synthetic client, not a real player instance.
         Path record = createInterrupted(game);
@@ -343,20 +399,32 @@ public final class VerifyStartupRecoveryNotice {
         check(RecoveryStartupNotice.records(game).equals(EnumSet.of(InterruptedRecord.INCOMPLETE, InterruptedRecord.DAMAGED)),
             "The real startup aggregation folds both classes into one notice");
         RecoveryStartupNotice.Prompt mixed = prompt(new RecoveryStartupNotice(), mc, menu);
-        check(field(RecoveryStartupNotice.Prompt.class, "incomplete").getBoolean(mixed)
-            && field(RecoveryStartupNotice.Prompt.class, "damaged").getBoolean(mixed), "Actual mixed notice carries both findings");
+        check(field(RecoveryStartupNotice.Prompt.class, "incomplete").getBoolean(mixed),
+            "Actual mixed notice uses the recoverable-record presentation");
         for (String lang : new String[]{"en_US", "zh_CN"}) {
             I18n.setLanguage(lang);
-            for (int width : new int[]{230, 320, 732, 1280}) layout(mixed, width);
+            for (int width : new int[]{180, 230, 320, 500, 732, 1280}) {
+                List<String> mixedDraw = layout(mixed, width);
+                List<String> normalDraw = layout(new RecoveryStartupNotice.Prompt(menu, EnumSet.of(InterruptedRecord.INCOMPLETE)), width);
+                check(mixedDraw.equals(normalDraw), "Mixed finding renders exactly the same copy as recoverable-only");
+            }
         }
         mixed.clickCenter(button(mixed, 0));
-        // Remove only the intentionally created damaged fixture before the separate real recovery.
-        Files.delete(damaged.resolve("manifest.sha256"));
-        Files.delete(damaged);
+        Path newerComplete = createComplete(game);
+        // The HOME path retains normal chronological ordering; neither path preselects a record.
+        MigrationScreen ordinary = new MigrationScreen(menu);
+        ordinary.field_146294_l = 732;
+        ordinary.field_146295_m = 386;
+        ordinary.func_73866_w_();
+        ordinary.clickCenter(button(ordinary, 53));
+        waitPage(ordinary, "BACKUPS");
+        check(backupOrder(ordinary).equals(Arrays.asList(newerComplete.toString(), damaged.toString(), record.toString()))
+            && field(MigrationScreen.class, "backup").get(ordinary) == null,
+            "Home recovery retains newest-first date order without automatically selecting a backup");
         RecoveryStartupNotice.Prompt screen = prompt(new RecoveryStartupNotice(), mc, menu);
         for (String lang : new String[]{"en_US", "zh_CN"}) {
             I18n.setLanguage(lang);
-            for (int width : new int[]{230, 320, 732, 1280}) layout(screen, width);
+            for (int width : new int[]{180, 230, 320, 500, 732, 1280}) layout(screen, width);
         }
         layout(screen, 732);
         Map<String,String> before = snapshot(game);
@@ -369,8 +437,18 @@ public final class VerifyStartupRecoveryNotice {
         recovery.func_73876_c();
         waitPage(recovery, "BACKUPS");
         check(before.equals(snapshot(game)), "Actual list does not modify any existing file");
+        check(backupOrder(recovery).equals(Arrays.asList(record.toString(), damaged.toString(), newerComplete.toString()))
+            && field(MigrationScreen.class, "backup").get(recovery) == null,
+            "Notice recovery prioritizes recoverable interruptions, damaged records, then ordinary backups without selecting one");
         Object list = field(MigrationScreen.class, "list").get(recovery);
         List<?> rows = (List<?>) field(list.getClass(), "rows").get(list);
+        check(field(rows.get(1).getClass(), "click").get(rows.get(1)) == null,
+            "The actual damaged row has no restore action");
+        String pendingTitle = (String) field(rows.get(0).getClass(), "name").get(rows.get(0));
+        String damagedTitle = (String) field(rows.get(1).getClass(), "name").get(rows.get(1));
+        check(pendingTitle.endsWith(L10n.tr("gtnhclienttweaks.migration.backup.pending", "").trim())
+                && damagedTitle.endsWith(L10n.tr("gtnhclienttweaks.migration.backup.unverified", "").trim()),
+            "Attention rows display their own distinct localized state after the real date");
         int index = -1;
         for (int i = 0; i < rows.size(); i++) {
             Object row = rows.get(i);
@@ -393,8 +471,14 @@ public final class VerifyStartupRecoveryNotice {
             && Arrays.equals(Files.readAllBytes(game.resolve("saves/ImportedWorld/level.dat")), new byte[]{9})
             && new String(Files.readAllBytes(game.resolve("screenshots/unrelated.png")), StandardCharsets.UTF_8).equals("unrelated"),
             "Real restore restores original bytes and removes only genuine owned new files; retains unrelated and world data");
-        check(Files.isRegularFile(record.resolve("complete")) && RecoveryStartupNotice.records(game).isEmpty(),
-            "Successful recovery closes the actual record and leaves no startup warning");
+        check(Files.isRegularFile(record.resolve("complete"))
+            && RecoveryStartupNotice.records(game).equals(EnumSet.of(InterruptedRecord.DAMAGED))
+            && Files.exists(game.resolve("screenshots/newer-complete.png")),
+            "Successful recovery closes only the selected record; other backup and damage remain untouched");
+        // Remove only the intentionally created damaged fixture before checking next startup.
+        Files.delete(damaged.resolve("manifest.sha256"));
+        Files.delete(damaged);
+        check(RecoveryStartupNotice.records(game).isEmpty(), "No remaining interrupted records after fixture cleanup");
         mc.field_71462_r = menu;
         RecoveryStartupNotice next = new RecoveryStartupNotice();
         tick(next, mc);

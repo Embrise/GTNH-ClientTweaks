@@ -94,19 +94,28 @@ final class PageCards {
         return doneCard;
     }
 
+    // The startup list and its visible state share the same priority classification.
+    static int backupAttentionRank(BackupTransaction.BackupInfo info) {
+        if (info.invalid || !info.readable) return 1;
+        return info.interrupted ? 0 : 2;
+    }
+
     static Row backupRow(Path p, BackupTransaction.BackupInfo info, Runnable open) {
-        String cardTitle = info.interrupted
-            ? L10n.tr("gtnhclienttweaks.migration.backup.pending", stamp(p)) : stamp(p);
+        int rank = backupAttentionRank(info);
+        String cardTitle = rank == 1
+            ? L10n.tr("gtnhclienttweaks.migration.backup.unverified", stamp(p))
+            : rank == 0 ? L10n.tr("gtnhclienttweaks.migration.backup.pending", stamp(p)) : stamp(p);
         String opLabel = backupOpLabel(info);
-        Row r = new Row(cardTitle, backupCardDesc(info),
-            info.interrupted || info.invalid || !info.readable ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY,
+        String desc = rank == 0 ? L10n.tr("gtnhclienttweaks.migration.backup.interruptedDetail")
+            : backupCardDesc(info);
+        Row r = new Row(cardTitle, desc, rank < 2 ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY,
             info.invalid ? null : open);
         r.inspectKey = p.toString();
         r.framed = true;
-        r.frameBorder = info.interrupted || info.invalid || !info.readable ? UiChrome.WARNING_EDGE : UiChrome.LIST_EDGE;
+        r.frameBorder = rank < 2 ? UiChrome.WARNING_EDGE : UiChrome.LIST_EDGE;
         r.rightMeta = info.readable && !info.invalid && info.backupBytes > 0L
             ? opLabel + " | " + size(info.backupBytes) : opLabel;
-        r.rightMetaColor = info.interrupted ? 0xffd060 : UiChrome.ACCENT_BLUE;
+        r.rightMetaColor = rank < 2 ? 0xffd060 : UiChrome.ACCENT_BLUE;
         r.descColor = 0xb8b8b8;
         r.detailCard = backupDetail(p, info);
         return r;

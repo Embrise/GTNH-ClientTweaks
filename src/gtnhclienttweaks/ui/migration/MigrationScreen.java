@@ -78,7 +78,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private int errorOffset, readingOffset;
 
     private ModCheckRows modRows;
-    private boolean pendingRecoveryOpen;
+    private boolean pendingRecoveryOpen, prioritizeBackups;
 
     public MigrationScreen(GuiScreen parent) { this(parent, System::nanoTime); }
 
@@ -509,7 +509,8 @@ public final class MigrationScreen extends SingleClickScreen {
     private void backupsPage() {
         list.interaction = ItemList.Interaction.ENTRY;
         title = L10n.tr("gtnhclienttweaks.migration.backups.title");
-        hint = L10n.tr("gtnhclienttweaks.migration.backups.hint");
+        hint = L10n.tr(prioritizeBackups ? "gtnhclienttweaks.migration.backups.hintAttention"
+            : "gtnhclienttweaks.migration.backups.hint");
         if (!backups.isEmpty()) frame.rowH = 42;
         for (Path p : backups) {
             BackupTransaction.BackupInfo info = backupInfo(p);
@@ -710,7 +711,7 @@ public final class MigrationScreen extends SingleClickScreen {
         if (screenClosed) return;
         if (pendingRecoveryOpen) {
             pendingRecoveryOpen = false;
-            if (field_146297_k.field_71441_e == null) start(Task.RESTORE);
+            if (field_146297_k.field_71441_e == null) start(Task.RESTORE, true);
         }
         if (page == Page.SELECT && !activity.busy()) selection.tick(list);
         if (page == Page.REVIEW && !activity.busy()) {
@@ -723,7 +724,9 @@ public final class MigrationScreen extends SingleClickScreen {
         activity.tick();
     }
 
-    private void start(Task action) {
+    private void start(Task action) { start(action, false); }
+
+    private void start(Task action, boolean prioritize) {
         task = action;
         if (page != Page.SOURCE) input = "";
         Path game = gameDir();
@@ -740,7 +743,13 @@ public final class MigrationScreen extends SingleClickScreen {
                     listener.onProgress(findingBackups, idx, found.size());
                     infoMap.put(p, BackupTransaction.inspect(p));
                 }
-                return () -> { backups = found; backupInfos = infoMap; go(Page.BACKUPS); };
+                if (prioritize) found.sort(Comparator.comparingInt(p -> PageCards.backupAttentionRank(infoMap.get(p))));
+                return () -> {
+                    backups = found;
+                    backupInfos = infoMap;
+                    prioritizeBackups = prioritize;
+                    go(Page.BACKUPS);
+                };
             });
             return;
         }
