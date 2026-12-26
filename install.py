@@ -268,8 +268,23 @@ def _plain_entry(path, kind):
     return kind(info.st_mode) and not reparse
 
 
+def _backup_io_path(path):
+    # The SHA-256 suffix can push an otherwise accessible backup past MAX_PATH.
+    # Use Win32 extended-length syntax for the whole retention operation without
+    # changing the caller's path or following links while normalizing it.
+    if os.name != "nt":
+        return path
+    absolute = os.path.abspath(path)
+    if absolute.startswith(("\\\\?\\", "\\\\.\\")):
+        return Path(absolute)
+    if absolute.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + absolute[2:])
+    return Path("\\\\?\\" + absolute)
+
+
 def _retain_install_backups(backup, digest):
     # Only successful installs publish a digest. Leave interrupted and older recovery folders alone.
+    backup = _backup_io_path(backup)
     verified = backup.with_suffix("." + digest + ".bak")
     if os.path.lexists(verified):
         return

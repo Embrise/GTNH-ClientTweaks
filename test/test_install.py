@@ -207,6 +207,120 @@ class InstallTests(unittest.TestCase):
                 self.assertIn("cleanup skipped", errors.getvalue())
                 self.assertEqual(list(mods.glob("*.jar")), [mods / src.name])
 
+    @unittest.skipUnless(os.name == "nt", "Windows extended-length paths")
+    def test_backup_io_path_prefix_and_collision(self):
+        drive = Path(__file__).resolve().drive
+        self.assertEqual(str(install._backup_io_path(Path(drive + r"\example\..\mods\old.bak"))),
+                         "\\\\?\\" + drive + r"\mods\old.bak")
+        unc = Path(r"\\server\share\mods\old.bak")
+        self.assertEqual(str(install._backup_io_path(unc)), r"\\?\UNC\server\share\mods\old.bak")
+        extended = Path("\\\\?\\" + drive + r"\mods\old.bak")
+        self.assertEqual(install._backup_io_path(extended), extended)
+        self.assertEqual(install._backup_io_path(install._backup_io_path(unc)),
+                         install._backup_io_path(unc))
+        with tempfile.TemporaryDirectory() as tmp:
+            backup = Path(tmp) / "GTNH-ClientTweaks-old.jar.bak"
+            old_bytes = _write_jar(backup)
+            digest = install.sha256_file(backup)[1]
+            collision = backup.with_suffix("." + digest + ".bak")
+            collision.write_bytes(b"independent file")
+            install._retain_install_backups(backup, digest)
+            self.assertEqual(backup.read_bytes(), old_bytes)
+            self.assertEqual(collision.read_bytes(), b"independent file")
+
+    @unittest.skipUnless(os.name == "nt", "Windows extended-length paths")
+    def test_install_rotates_verified_backups_across_max_path(self):
+        # Keep actual installation paths ordinary; open long backup paths independently
+        # via Win32 extended syntax for assertions and fixture cleanup.
+        parent = Path(__file__).resolve().parent
+        with tempfile.TemporaryDirectory(dir="\\\\?\\" + str(parent)) as tmp:
+            base = Path(tmp[4:])
+            old_name = "GTNH-ClientTweaks-2.9-0.3.0.jar"
+            digest_suffix = "." + "A" * 64 + ".bak"
+            for limit in (259, 260, 261, 290):
+                with self.subTest(path_length=limit):
+                    # Folder names and version filenames have a stable length.
+                    example = base / "x" / ".minecraft" / "mods" / ".clienttweaks-install-12345678" / (old_name + digest_suffix)
+                    label = str(limit) + "-" + "x" * (limit - len(str(example)) - len(str(limit)))
+                    _, mods = _make_instance(base, label)
+                    io_mods = Path("\\\\?\\" + str(mods))
+                    legacy = io_mods / ".clienttweaks-install-aaaaaaaa"
+                    legacy.mkdir()
+                    legacy_backup = legacy / (old_name + ".bak")
+                    legacy_data = _write_jar(legacy_backup)
+                    active = mods / old_name
+                    previous = _write_jar(active)
+                    instance = install.discover_instances(base)
+                    instance = install.match_instance(instance, label)
+                    retained = []
+                    for i in range(1, 6):
+                        src = base / f"GTNH-ClientTweaks-2.9-0.3.{i}.jar"
+                        with zipfile.ZipFile(src, "w") as jar:
+                            jar.writestr("META-INF/MANIFEST.MF", "FMLCorePlugin: gtnhclienttweaks.Plugin\r\n")
+                            jar.writestr("mcmod.info", '[{"modid":"gtnhclienttweaks"}]')
+                            for name in ("Plugin", "ClientTweaks"):
+                                jar.writestr("gtnhclienttweaks/" + name + ".class", bytes.fromhex("cafebabe"))
+                            jar.writestr("fixture", str(i))
+                        with redirect_stderr(io.StringIO()) as errors:
+                            result = install.install_to_instance(src, *install.sha256_file(src), instance)
+                        self.assertEqual(errors.getvalue(), "")
+                        folder = io_mods / result["backup"].name
+                        digest = hashlib.sha256(previous).hexdigest().upper()
+                        backup = folder / (active.name + "." + digest + ".bak")
+                        self.assertEqual(len(str(backup)[4:]), limit)
+                        self.assertEqual(backup.read_bytes(), previous)
+                        # Distinct increasing timestamps ensure deterministic rotation.
+                        os.utime(folder, (100 + i, 100 + i))
+                        retained.append(folder)
+                        active, previous = result["dest"], src.read_bytes()
+                        self.assertEqual(active.read_bytes(), previous)
+                        self.assertEqual(list(mods.glob("*.jar")), [active])
+                    self.assertEqual(set(io_mods.glob(".clienttweaks-install-*")), {legacy, *retained[-3:]})
+                    self.assertEqual(legacy_backup.read_bytes(), legacy_data)
+
+    @unittest.skipUnless(os.name == "nt", "Windows extended-length paths")
+    def test_long_path_install_failure_preserves_active_and_backup(self):
+        parent = Path(__file__).resolve().parent
+        with tempfile.TemporaryDirectory(dir="\\\\?\\" + str(parent)) as tmp:
+            base = Path(tmp[4:])
+            old_name = "GTNH-ClientTweaks-old.jar"
+            example = base / "x" / ".minecraft" / "mods" / ".clienttweaks-install-12345678" / (old_name + "." + "A" * 64 + ".bak")
+            _, mods = _make_instance(base, "x" * (290 - len(str(example)) + 1))
+            old = mods / old_name
+            old_data = _write_jar(old)
+            incoming = base / "GTNH-ClientTweaks-new.jar"
+            new_data = _write_jar(incoming)
+            instance = install.discover_instances(base)[0]
+            io_mods = Path("\\\\?\\" + str(mods))
+            replace = install.os.replace
+
+            def fail_staged(source, target):
+                if source.name == "incoming.tmp":
+                    raise PermissionError("blocked staged replacement")
+                return replace(source, target)
+
+            with patch.object(install.os, "replace", fail_staged):
+                with self.assertRaisesRegex(PermissionError, "blocked staged replacement"):
+                    install.install_to_instance(incoming, *install.sha256_file(incoming), instance)
+            self.assertEqual(list(mods.glob("*.jar")), [old])
+            self.assertEqual(old.read_bytes(), old_data)
+            raw_backup = next(io_mods.glob(".clienttweaks-install-*/*.bak"))
+            self.assertEqual(raw_backup.name, old_name + ".bak")
+            self.assertEqual(raw_backup.read_bytes(), old_data)
+            self.assertEqual(len(str(raw_backup.with_suffix("." + "A" * 64 + ".bak"))[4:]), 290)
+
+            def fail_rename(source, target):
+                raise PermissionError("blocked verified backup rename")
+
+            with patch.object(Path, "rename", fail_rename), redirect_stderr(io.StringIO()) as errors:
+                result = install.install_to_instance(incoming, *install.sha256_file(incoming), instance)
+            self.assertIn("backup cleanup skipped", errors.getvalue())
+            self.assertEqual(list(mods.glob("*.jar")), [result["dest"]])
+            self.assertEqual(result["dest"].read_bytes(), new_data)
+            self.assertEqual(raw_backup.read_bytes(), old_data)
+            new_backup = io_mods / result["backup"].name / (old_name + ".bak")
+            self.assertEqual(new_backup.read_bytes(), old_data)
+
     def test_staging_aborts_if_old_jar_changes_in_place(self):
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
