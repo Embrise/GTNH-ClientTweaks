@@ -72,6 +72,7 @@ class PreparedFixture:
         p = self.root / "update/2.9/v1.json"
         p.parent.mkdir(parents=True)
         p.write_bytes(json.dumps(self.baseline).encode("utf8"))
+        (self.root / "index.html").write_bytes(b"published preview fixture")
         self.git("add", ".")
         self.git("commit", "-m", "fixture cached Pages")
         self.pages = self.git("rev-parse", "HEAD").decode().strip()

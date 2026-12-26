@@ -242,7 +242,7 @@ def effective_manifest(manifest, preview):
     return canonical_json(result)
 
 
-def load_reviewed(path, sha, version, track, preview, head, tree):
+def load_reviewed(path, sha, version, track, preview, head, tree, *, with_baseline=False):
     require(path and isinstance(sha, str) and re.fullmatch(r"[0-9a-fA-F]{64}", sha),
             "Publishing requires --approved and --approved-sha256 from the reviewed snapshot")
     metadata = ordinary_file(path)
@@ -280,8 +280,13 @@ def load_reviewed(path, sha, version, track, preview, head, tree):
     require((item["summary"], copies[body_name].decode("utf8")) ==
             release_notes(copies[note].decode("utf8"), None if preview else version)
             and item.get("history") == release_history(ROOT, version), "Approved release notes differ from source")
-    return (jar_entries(candidate, copies["mcmod.info"], version), effective_manifest(manifest, preview),
-            copies[body_name], copies[index_name])
+    content = (jar_entries(candidate, copies["mcmod.info"], version), effective_manifest(manifest, preview),
+               copies[body_name], copies[index_name])
+    if with_baseline:
+        keys = ("cachedSourceCommit", "cachedPagesCommit")
+        baseline = tuple(review.get(key) for key in keys) if any(key in review for key in keys) else None
+        return content, baseline
+    return content
 
 
 def local_git(*args):
@@ -432,6 +437,7 @@ def prepare(version):
                 "Update README.md stable version")
     baseline = local_git("show", pages_base + ":" + release_path)
     before = unique_json(baseline)
+    local_git("show", pages_base + ":index.html")  # The shared preview is also a publication boundary.
     cached_preparation_baseline(version, before)
     # Confirm the exact source notes before spending time building.
     expected_notes = release_notes(sources_raw[note].decode("utf8"), None if preview else version)
@@ -547,6 +553,34 @@ def check_history(raw_ref, curated_ref, base_ref):
     print("Existing file-content/path privacy check: python tools/privacy_check.py history --ref " + raw)
 
 
+def exact_commit(value):
+    require(isinstance(value, str) and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", value),
+            "Invalid approved or staged baseline commit")
+    require(git("rev-parse", "--verify", "--end-of-options", value + "^{commit}").decode().strip() == value,
+            "Baseline must be an exact commit")
+    return value
+
+
+def pages_snapshot(commit, path):
+    return unique_json(git("show", commit + ":" + path)), git("show", commit + ":index.html")
+
+
+def same_pages(left, right):
+    return canonical_json(left[0]) == canonical_json(right[0]) and left[1] == right[1]
+
+
+def publication_refs(track, tag):
+    names = ("refs/heads/" + track, "refs/heads/gh-pages", "refs/tags/" + tag)
+    refs = {}
+    for line in git("ls-remote", "--refs", "origin", *names).decode().splitlines():
+        obj, ref = line.split("\t")
+        require(ref in names and ref not in refs and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", obj),
+                "Unexpected remote publication reference")
+        refs[ref] = obj
+    require(all(name in refs for name in names[:2]), "Missing remote publication branch")
+    return refs[names[0]], refs[names[1]], refs.get(names[2])
+
+
 def publish(version, approved=None, approved_sha256=None):
     parsed = parse_version(version, allow_dev=False)
     require(parsed and version == version_of_source(), "Expected exact non-dev mcmod.info version")
@@ -566,16 +600,21 @@ def publish(version, approved=None, approved_sha256=None):
     require(not initial[1], "Commit and review the release preparation before publishing")
     head = initial[0].decode().strip()
     tree = git("rev-parse", "HEAD^{tree}").decode().strip()
-    reviewed = load_reviewed(approved, approved_sha256, version, track, preview, head, tree)
+    reviewed, approved_baseline = load_reviewed(approved, approved_sha256, version, track, preview, head, tree,
+                                                with_baseline=True)
     BUILD.mkdir(exist_ok=True)
     if not preview:
         require("当前正式版 **" + version + "**" in (ROOT / "README.md").read_text(encoding="utf8"),
                 "Update README.md stable version")
     git("fetch", "--quiet", "origin", "--tags")
-    git("merge-base", "--is-ancestor", "origin/" + track, head)
-    parent = git("rev-parse", "origin/gh-pages").decode().strip()
+    source, parent, remote_tag = remote = publication_refs(track, tag)
+    require(git("rev-parse", "origin/" + track).decode().strip() == source
+            and git("rev-parse", "origin/gh-pages").decode().strip() == parent,
+            "Remote publication refs changed during fetch")
+    git("merge-base", "--is-ancestor", source, head)
     path = "update/" + track + "/v1.json"
-    before = unique_json(git("show", parent + ":" + path))
+    current_pages = pages_snapshot(parent, path)
+    before, _ = current_pages
     require(before["track"] == track and type(before["schemaVersion"]) is int
             and before["schemaVersion"] == 1, "Wrong baseline")
     stem = "GTNH-ClientTweaks-" + version
@@ -587,13 +626,42 @@ def publish(version, approved=None, approved_sha256=None):
         return [git("rev-parse", "HEAD").decode().strip(), *[digest(p.read_bytes()) for p in files]]
 
     tagged = bool(git("tag", "--list", tag))
+    tag_object = None
+    staged = None
     if tagged:
         require(git("rev-parse", "refs/tags/" + tag + "^{commit}").decode().strip() == head
-                and marker.exists() and json.loads(marker.read_bytes())[1:] == fingerprint(),
+                and marker.exists(), "Tag exists without matching verified build. Inspect manually.")
+        tag_object = git("rev-parse", "refs/tags/" + tag).decode().strip()
+        staged = unique_json(marker.read_bytes())
+        require(isinstance(staged, list) and staged[1:] == fingerprint(),
                 "Tag exists without matching verified build. Inspect manually.")
+        staged_pages = pages_snapshot(exact_commit(staged[0]), path)
+
+    # A local tag alone does not establish a prior publication. The atomic
+    # source/tag push must be visible at both exact remote references.
+    already_pushed = tagged and source == head and remote_tag == tag_object
+    require(already_pushed or remote_tag is None, "Remote release tag or source conflicts with the verified batch")
+    if approved_baseline is not None:
+        source_base, pages_base = map(exact_commit, approved_baseline)
+        require(source_base != head, "Approved source baseline must precede the release")
+        git("merge-base", "--is-ancestor", source_base, head)
+        require(already_pushed or source == source_base, "Approved source baseline changed; re-review")
+        base_pages = pages_snapshot(pages_base, path)
+        if tagged:
+            require(same_pages(staged_pages, base_pages), "Verified build differs from approved Pages baseline")
     else:
+        require(already_pushed, "Missing approved publication baseline; prepare and review a new candidate")
+        # Older approved snapshots had no cached ref fields. Only a verified
+        # batch whose source/tag actually reached origin may resume.
+        base_pages = staged_pages
+
+    published = bool(already_pushed and same_pages(
+        current_pages, (unique_json(files[2].read_bytes()), files[3].read_bytes())))
+    require(published or same_pages(current_pages, base_pages), "Approved Pages baseline changed; re-review")
+    if not already_pushed:
         require(canonical_json(unique_json(download(SITE + path + "?check=" + str(time.time_ns()), 2097152)))
                 == canonical_json(before), "Wait for Pages to match origin/gh-pages")
+    if not tagged:
         options = []
         if preview:
             baseline = BUILD / "published-v1.json"
@@ -617,8 +685,8 @@ def publish(version, approved=None, approved_sha256=None):
     actual = (jar_entries(raw, (ROOT / "mcmod.info").read_bytes(), version),
               effective_manifest(manifest, preview), body_raw, index_raw)
     require(actual == reviewed, "Rebuilt JAR contents, release notes or Pages differ from approved snapshot; re-review")
-    require(load_reviewed(approved, approved_sha256, version, track, preview, head, tree) == reviewed,
-            "Approved snapshot changed during build")
+    require(load_reviewed(approved, approved_sha256, version, track, preview, head, tree, with_baseline=True)
+            == (reviewed, approved_baseline), "Approved snapshot changed during build")
     pages = {path: update_raw, "index.html": index_raw}
     for name, content in pages.items():
         require(not any(issues(content.decode("utf8"))), "Privacy check failed: " + name)
@@ -626,24 +694,29 @@ def publish(version, approved=None, approved_sha256=None):
     verified = [head, *[digest(data) for data in (raw, body_raw, update_raw, index_raw)]]
     require(fingerprint() == verified, "Build output changed during validation")
     check_push_target()
+    require(publication_refs(track, tag) == remote, "Remote publication refs changed during validation; retry after review")
     if not tagged:
         marker.write_bytes(json.dumps([parent, *verified]).encode())
         git("tag", tag, head)
     else:
-        require(json.loads(marker.read_bytes())[1:] == verified, "Verified build marker changed")
-    published = canonical_json(before) == canonical_json(manifest)
-    if tagged and not published:
-        require(json.loads(marker.read_bytes())[0] == parent, "Pages baseline changed since staging")
-    tag_object = git("rev-parse", "refs/tags/" + tag).decode().strip()
+        require(unique_json(marker.read_bytes()) == staged and staged[1:] == verified, "Verified build marker changed")
+    actual_tag = git("rev-parse", "refs/tags/" + tag).decode().strip()
+    require(not tagged or actual_tag == tag_object, "Local release tag changed")
+    tag_object = actual_tag
     require(git("rev-parse", tag_object + "^{commit}").decode().strip() == head, "Tag differs from approved commit")
     require(workspace() == initial and git("branch", "--show-current").decode().strip() == track,
             "Source changed before push")
     request = github()
+    check_push_target()
+    require(publication_refs(track, tag) == remote, "Remote publication refs changed before push; retry after review")
     # Push immutable reviewed objects, never re-resolve moving local refs in the push command.
     push_refs(f"{head}:refs/heads/{track}", f"{tag_object}:refs/tags/{tag}", atomic=True)
     print("OK source + tag", tag, flush=True)
     publish_jar(request, item, body, raw, preview)
     if not published:
+        check_push_target()
+        require(publication_refs(track, tag) == (head, parent, tag_object),
+                "Remote publication refs changed before Pages; retry the verified batch")
         push_pages(parent, pages)
     print("Checking Pages...", flush=True)
     wait_for(lambda: canonical_json(unique_json(download(SITE + path + "?check=" + str(time.time_ns()), 2097152))),
