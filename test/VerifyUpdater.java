@@ -6,7 +6,6 @@ import gtnhclienttweaks.update.UpdateManifest;
 import com.sun.net.httpserver.HttpExchange;
 import com.sun.net.httpserver.HttpHandler;
 import com.sun.net.httpserver.HttpServer;
-import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.OutputStream;
 import java.net.InetSocketAddress;
@@ -15,7 +14,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.security.MessageDigest;
 import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
@@ -49,12 +47,10 @@ public class VerifyUpdater {
         testStrictRecovery();
         testPendingOwnership();
         testApplyNowAndRollback();
-        testRollbackPublicationGuard();
+        VerifyUpdateFileSafety.run();
         testSubprocessApplier("2.9-0.2.0-dev2", "2.9-0.2.0");
         testSubprocessApplier("2.9-0.4.2-pre2-dev1", "2.9-0.4.2-pre2");
         testExitRepair();
-        testNamePublicationBoundary();
-        testWindowsRenameRetry();
         testRollbackRetention();
         testPrismRestart();
         testConcurrentAsyncGuards();
@@ -99,10 +95,10 @@ public class VerifyUpdater {
         try {
             String url = "http://127.0.0.1:" + server.getAddress().getPort();
             String target = "2.9-0.3.0-beta3";
-            byte[] bytes = buildDummyModJar("gtnhclienttweaks", target);
+            byte[] bytes = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", target);
             String preview = "{\"version\":\"" + target + "\",\"fileName\":\"GTNH-ClientTweaks-" + target
                 + ".jar\",\"downloadUrl\":\"" + url + "/file\",\"size\":" + bytes.length
-                + ",\"sha256\":\"" + sha256(bytes) + "\",\"gtnhRange\":\"2.9.0-2.9.3\",\"summary\":\"- Fix\"}";
+                + ",\"sha256\":\"" + VerifyUpdateFileSafety.sha256(bytes) + "\",\"gtnhRange\":\"2.9.0-2.9.3\",\"summary\":\"- Fix\"}";
             String stable = preview.replace(target, "2.9-0.2.0");
             String start = stable.substring(0, stable.length()-1) + ",\"prerelease\":";
             String[] entries = {"{}", preview.replace(target, "2.10-0.3.0-rc1"),
@@ -118,8 +114,8 @@ public class VerifyUpdater {
             server.createContext("/file", sendBytesHandler(200, bytes));
             server.start();
             Path old = dir.resolve("old.jar");
-            Files.write(old, buildDummyModJar("gtnhclienttweaks", "2.9-0.2.1-beta2"));
-            Files.write(old, buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0"));
+            Files.write(old, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.1-beta2"));
+            Files.write(old, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0"));
             UpdateManager.initializeOnStartup(dir, old, "2.9-0.2.0", null);
             for (int i = 0; i < 4; i++) {
                 UpdateManager.checkSync(url + "/v" + i, "2.9-0.1.0", null, true);
@@ -131,14 +127,14 @@ public class VerifyUpdater {
             UpdateManager.downloadAsync(UpdateManager.getPreview());
             check(UpdateManager.getState() == UpdateManager.State.UP_TO_DATE, "Block incompatible preview");
 
-            Files.write(old, buildDummyModJar("gtnhclienttweaks", "2.9-0.2.1-beta2"));
+            Files.write(old, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.1-beta2"));
 
             UpdateManager.initializeOnStartup(dir, old, "2.9-0.2.1-beta2", null);
             UpdateManager.checkSync(url + "/v4", "2.9-0.2.1-beta2", null, true);
             check(UpdateManager.hasTrackedIncompatiblePrerelease() && !UpdateManager.hasTrackedPrereleaseUpdate()
                 && !UpdateManager.hasBadgeUpdate(), "Incompatible preview must not set badge");
 
-            Files.write(old, buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-rc1"));
+            Files.write(old, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-rc1"));
 
             UpdateManager.initializeOnStartup(dir, old, "2.9-0.2.0-rc1", null);
             UpdateManager.checkSync(url + "/v5", "2.9-0.2.0-rc1", null, false);
@@ -147,7 +143,7 @@ public class VerifyUpdater {
                 && "2.9-0.2.0".equals(UpdateManager.getEffectiveTargetVersion()), "Stable takes priority over RC");
             gtnhclienttweaks.ui.VerifyPreview.checkStableAndPreviewAvailable();
 
-            Files.write(old, buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0"));
+            Files.write(old, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0"));
 
             UpdateManager.initializeOnStartup(dir, old, "2.9-0.2.0", null);
             UpdateManager.checkSync(url + "/failed-preview", "2.9-0.2.0", null, false);
@@ -186,7 +182,7 @@ public class VerifyUpdater {
             Files.deleteIfExists(dir.resolve("GTNH-ClientTweaks-" + target + ".jar.pending"));
 
             for (String current : new String[]{"2.9-0.2.0", "2.9-0.2.1-rc1", "2.9-0.2.1-beta2"}) {
-                Files.write(old, buildDummyModJar("gtnhclienttweaks", current));
+                Files.write(old, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", current));
                 UpdateManager.initializeOnStartup(dir, old, current, null);
                 UpdateManager.checkSync(url + "/v6", current, null, false);
                 UpdateManager.downloadAsync();
@@ -206,17 +202,17 @@ public class VerifyUpdater {
             check(UpdateManager.getLatestManifest() != null
                 && "2.9-0.2.0".equals(UpdateManager.getLatestManifest().version),
                 "Latest stable manifest must remain preserved");
-            Files.write(old, buildDummyModJar("gtnhclienttweaks", "2.9-0.2.1-beta2"));
+            Files.write(old, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.1-beta2"));
             UpdateManager.initializeOnStartup(dir, old, "2.9-0.2.1-beta2", null);
             check(target.equals(UpdateManager.getPendingVersion()), "Recover pending preview");
-            Files.write(old, buildDummyModJar("gtnhclienttweaks", target));
+            Files.write(old, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", target));
             UpdateManager.initializeOnStartup(dir, old, target, null);
             UpdateManager.checkSync(url + "/v6", target, null, true);
             check(!UpdateManager.canOfferPreview() && !UpdateManager.hasBadgeUpdate(), "Hide installed preview");
             gtnhclienttweaks.ui.VerifyPreview.checkTrackedUpToDate(target, "2.9-0.2.0");
         } finally {
             server.stop(0);
-            deleteTree(dir);
+            VerifyUpdateFileSafety.deleteTree(dir);
         }
     }
 
@@ -226,10 +222,10 @@ public class VerifyUpdater {
         try {
             String stable = "2.9-0.4.1", target = "2.9-0.4.2-pre2";
             String url = "http://127.0.0.1:" + server.getAddress().getPort();
-            byte[] bytes = buildDummyModJar("gtnhclienttweaks", target);
+            byte[] bytes = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", target);
             String preview = "{\"version\":\"" + target + "\",\"fileName\":\"GTNH-ClientTweaks-" + target
                 + ".jar\",\"downloadUrl\":\"" + url + "/file\",\"size\":" + bytes.length
-                + ",\"sha256\":\"" + sha256(bytes) + "\",\"summary\":\"pre2\","
+                + ",\"sha256\":\"" + VerifyUpdateFileSafety.sha256(bytes) + "\",\"summary\":\"pre2\","
                 + "\"history\":{\"2.9-00.04.002-pre1\":\"pre1\",\"2.9-0.4.1\":\"stable\","
                 + "\"2.9-0.4.2-beta1\":\"future stage\",\"2.10-0.4.1\":\"other track\"}}";
             String stableJson = preview.replace(target, stable).replace("\"summary\":\"pre2\"", "\"summary\":\"stable\"");
@@ -239,7 +235,7 @@ public class VerifyUpdater {
             server.start();
             for (String current : new String[]{stable, "2.9-0.4.2-pre1", "2.9-0.4.2-pre2-dev1"}) {
                 Path dir = Files.createDirectory(root.resolve(current));
-                byte[] oldBytes = buildDummyModJar("gtnhclienttweaks", current);
+                byte[] oldBytes = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", current);
                 Path old = Files.write(dir.resolve("GTNH-ClientTweaks-" + current + ".jar"), oldBytes);
                 UpdateManager.initializeOnStartup(dir, old, current, null);
                 UpdateManager.checkSync(url + "/v1", current, null, false);
@@ -265,7 +261,7 @@ public class VerifyUpdater {
             System.out.println("Pre update selection/confirmation passed");
         } finally {
             server.stop(0);
-            deleteTree(root);
+            VerifyUpdateFileSafety.deleteTree(root);
         }
     }
 
@@ -344,8 +340,8 @@ public class VerifyUpdater {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         try {
             final int port = server.getAddress().getPort();
-            final byte[] newJarBytes = buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0");
-            final String newSha = sha256(newJarBytes);
+            final byte[] newJarBytes = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0");
+            final String newSha = VerifyUpdateFileSafety.sha256(newJarBytes);
 
             final String manifestJson = "{"
                 + "\"version\":\"2.9-0.2.0\","
@@ -376,7 +372,7 @@ public class VerifyUpdater {
             Path modsDir = tmp.resolve("mods");
             Files.createDirectories(modsDir);
             Path oldJar = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0-dev3.jar");
-            Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-dev3"));
+            Files.write(oldJar, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-dev3"));
 
             Path record = Files.write(modsDir.resolve(UpdateManager.SIDECAR_NAME), new byte[]{1});
             UpdateManager.initializeOnStartup(modsDir, oldJar, "0.1.0", null);
@@ -427,7 +423,7 @@ public class VerifyUpdater {
             check(!Files.exists(modsDir.resolve(UpdateManager.TMP_NAME)), "Temp download file must be gone");
         } finally {
             server.stop(0);
-            deleteTree(tmp);
+            VerifyUpdateFileSafety.deleteTree(tmp);
         }
     }
 
@@ -436,8 +432,8 @@ public class VerifyUpdater {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         try {
             final int port = server.getAddress().getPort();
-            final byte[] evilJar = buildDummyModJar("evilmod", "2.9-0.2.0");
-            final String evilSha = sha256(evilJar);
+            final byte[] evilJar = VerifyUpdateFileSafety.buildDummyModJar("evilmod", "2.9-0.2.0");
+            final String evilSha = VerifyUpdateFileSafety.sha256(evilJar);
 
             server.createContext("/evil.jar", sendBytesHandler(200, evilJar));
             server.start();
@@ -445,7 +441,7 @@ public class VerifyUpdater {
             Path modsDir = tmp.resolve("mods");
             Files.createDirectories(modsDir);
             Path oldJar = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0-dev3.jar");
-            Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-dev3"));
+            Files.write(oldJar, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-dev3"));
 
             UpdateManager.initializeOnStartup(modsDir, oldJar, "2.9-0.2.0-dev3", null);
             String badShaJson = "{\"version\":\"2.9-0.2.0\",\"downloadUrl\":\"http://127.0.0.1:" + port + "/evil.jar\",\"fileName\":\"GTNH-ClientTweaks-2.9-0.2.0.jar\",\"sha256\":\"" + repeatChar('f', 64) + "\"}";
@@ -480,7 +476,7 @@ public class VerifyUpdater {
             check(!Files.exists(modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0.jar.pending")), "Pending jar must not be created for invalid modid");
         } finally {
             server.stop(0);
-            deleteTree(tmp);
+            VerifyUpdateFileSafety.deleteTree(tmp);
         }
     }
 
@@ -490,9 +486,9 @@ public class VerifyUpdater {
             Path modsDir = tmp.resolve("mods");
             Files.createDirectories(modsDir);
             Path oldJar = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0-dev3.jar");
-            Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-dev3"));
-            byte[] validNew = buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0");
-            String newSha = sha256(validNew);
+            Files.write(oldJar, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-dev3"));
+            byte[] validNew = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0");
+            String newSha = VerifyUpdateFileSafety.sha256(validNew);
 
             Path staleTmp = modsDir.resolve(UpdateManager.TMP_NAME);
             Path staleOld = modsDir.resolve("GTNH-ClientTweaks-0.1.0.jar.old");
@@ -520,7 +516,7 @@ public class VerifyUpdater {
             check(UpdateManager.getState() == UpdateManager.State.IDLE, "Already upgraded version must return to IDLE");
             check(!Files.exists(pending) && !Files.exists(sidecar), "Obsolete pending files must be cleaned");
         } finally {
-            deleteTree(tmp);
+            VerifyUpdateFileSafety.deleteTree(tmp);
         }
     }
 
@@ -529,9 +525,9 @@ public class VerifyUpdater {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         try {
             String current = "2.9-0.2.0", version = "2.9-0.3.0", preview = "2.9-0.3.1-beta1";
-            byte[] oldBytes = buildDummyModJar("gtnhclienttweaks", current);
-            byte[] update = buildDummyModJar("gtnhclienttweaks", version);
-            String sha = sha256(update);
+            byte[] oldBytes = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", current);
+            byte[] update = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", version);
+            String sha = VerifyUpdateFileSafety.sha256(update);
             String name = "GTNH-ClientTweaks-" + version + ".jar";
             String url = "http://127.0.0.1:" + server.getAddress().getPort();
             String base = "{\"version\":\"" + version + "\",\"fileName\":\"" + name
@@ -627,7 +623,7 @@ public class VerifyUpdater {
             Files.write(target, blocker);
             Path helper = UpdateManager.extractApplierToTemp();
             UpdateApplier.main(new String[]{"2147483647", old.toString(), pending.toString(), target.toString(), sha,
-                sidecar.toString(), helper.toString(), sha256(oldBytes), old.getFileName().toString()});
+                sidecar.toString(), helper.toString(), VerifyUpdateFileSafety.sha256(oldBytes), old.getFileName().toString()});
             check(Files.isRegularFile(attempt) && java.util.Arrays.equals(blocker, Files.readAllBytes(target))
                 && java.util.Arrays.equals(oldBytes, Files.readAllBytes(old)) && java.util.Arrays.equals(update, Files.readAllBytes(pending)),
                 "Failed helper retains originals and records exact attempt");
@@ -640,11 +636,11 @@ public class VerifyUpdater {
             Path renamed = dir.resolve("GTNH-ClientTweaks-" + current + "-dev1.jar");
             java.lang.reflect.Method sync = UpdateApplier.class.getDeclaredMethod("syncName", Path.class, Path.class, String.class);
             sync.setAccessible(true);
-            sync.invoke(null, old, renamed, sha256(oldBytes));
+            sync.invoke(null, old, renamed, VerifyUpdateFileSafety.sha256(oldBytes));
             check(!Files.exists(old) && java.util.Arrays.equals(oldBytes, Files.readAllBytes(renamed)), "Name sync changes only path");
             UpdateManager.initializeOnStartup(dir, renamed, current, compatible);
             check(UpdateManager.view().recoveryError && !UpdateManager.launchApplierOnce(), "Same bytes under another standard name retain failed attempt");
-            sync.invoke(null, renamed, old, sha256(oldBytes));
+            sync.invoke(null, renamed, old, VerifyUpdateFileSafety.sha256(oldBytes));
 
             // Timeout before file replacement must leave a durable record even if only the helper started.
             Files.delete(attempt);
@@ -653,7 +649,7 @@ public class VerifyUpdater {
             String self = java.lang.management.ManagementFactory.getRuntimeMXBean().getName().split("@", 2)[0];
             helper = UpdateManager.extractApplierToTemp();
             run.invoke(null, new Object[]{new String[]{self, old.toString(), pending.toString(), target.toString(), sha,
-                sidecar.toString(), helper.toString(), sha256(oldBytes), old.getFileName().toString()}, 0L});
+                sidecar.toString(), helper.toString(), VerifyUpdateFileSafety.sha256(oldBytes), old.getFileName().toString()}, 0L});
             check(Files.isRegularFile(attempt) && !Files.exists(target) && !Files.exists(helper)
                 && java.util.Arrays.equals(oldBytes, Files.readAllBytes(old))
                 && java.util.Arrays.equals(update, Files.readAllBytes(pending)), "Parent wait timeout records attempt without replacing files");
@@ -672,7 +668,7 @@ public class VerifyUpdater {
                 "Explicit verified redownload starts a fresh attempt");
         } finally {
             server.stop(0);
-            deleteTree(dir);
+            VerifyUpdateFileSafety.deleteTree(dir);
         }
     }
 
@@ -681,16 +677,16 @@ public class VerifyUpdater {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         try {
             String current = "2.9-0.2.0", a = "2.9-0.3.0", b = "2.9-0.4.0";
-            byte[] original = buildDummyModJar("gtnhclienttweaks", current);
-            byte[] first = buildDummyModJar("gtnhclienttweaks", a), second = buildDummyModJar("gtnhclienttweaks", b);
+            byte[] original = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", current);
+            byte[] first = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", a), second = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", b);
             String url = "http://127.0.0.1:" + server.getAddress().getPort();
             String prefix = "GTNH-ClientTweaks-";
             Path running = Files.write(dir.resolve(prefix + current + ".jar"), original);
             Path pa = dir.resolve(prefix + a + ".jar.pending"), pb = dir.resolve(prefix + b + ".jar.pending");
             Path sidecar = dir.resolve(UpdateManager.SIDECAR_NAME);
             Path marker = sidecar.resolveSibling(sidecar.getFileName() + ".attempt");
-            UpdateManifest ma = new UpdateManifest(a, url, url + "/a", prefix + a + ".jar", sha256(first), first.length, "", "", null);
-            UpdateManifest mb = new UpdateManifest(b, url, url + "/b", prefix + b + ".jar", sha256(second), second.length, "", "", null);
+            UpdateManifest ma = new UpdateManifest(a, url, url + "/a", prefix + a + ".jar", VerifyUpdateFileSafety.sha256(first), first.length, "", "", null);
+            UpdateManifest mb = new UpdateManifest(b, url, url + "/b", prefix + b + ".jar", VerifyUpdateFileSafety.sha256(second), second.length, "", "", null);
             server.createContext("/a", sendBytesHandler(200, first));
             server.createContext("/b", sendBytesHandler(200, second));
             server.start();
@@ -736,7 +732,7 @@ public class VerifyUpdater {
                 && UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY, "Verified B retires only owned A");
         } finally {
             server.stop(0);
-            deleteTree(dir);
+            VerifyUpdateFileSafety.deleteTree(dir);
         }
     }
 
@@ -755,11 +751,11 @@ public class VerifyUpdater {
             Files.write(pend1, newBytes);
             Files.write(sc1, new byte[]{1});
 
-            check(UpdateApplier.applyNow(old1, pend1, new1, sha256(newBytes), sc1, 1000L), "applyNow should succeed");
+            check(UpdateApplier.applyNow(old1, pend1, new1, VerifyUpdateFileSafety.sha256(newBytes), sc1, 1000L), "applyNow should succeed");
             check(!Files.exists(new1) && !Files.exists(pend1) && !Files.exists(sc1),
                 "Only the existing load path should remain on successful update");
             check(java.util.Arrays.equals(newBytes, Files.readAllBytes(old1)), "New jar contents mismatch");
-            check(java.util.Arrays.equals(oldBytes, Files.readAllBytes(rollbackPath(old1, oldBytes))),
+            check(java.util.Arrays.equals(oldBytes, Files.readAllBytes(VerifyUpdateFileSafety.rollbackPath(old1, oldBytes))),
                 "Old jar backup must survive success");
 
             Path dir2 = tmp.resolve("badsha");
@@ -784,94 +780,25 @@ public class VerifyUpdater {
             method.setAccessible(true);
             Runnable interrupt = () -> { throw new IllegalStateException("aborted between backup and swap"); };
             try {
-                method.invoke(null, old3, pend3, new3, sha256(newBytes), null, 0L, interrupt);
+                method.invoke(null, old3, pend3, new3, VerifyUpdateFileSafety.sha256(newBytes), null, 0L, interrupt);
                 throw new AssertionError("Expected interrupted update");
             } catch (java.lang.reflect.InvocationTargetException e) {
                 check(e.getCause() instanceof IllegalStateException, "Unexpected cause: " + e.getCause());
             }
             check(java.util.Arrays.equals(oldBytes, Files.readAllBytes(old3)), "Aborted update leaves old JAR loadable");
-            check(java.util.Arrays.equals(oldBytes, Files.readAllBytes(rollbackPath(old3, oldBytes))), "Abort keeps backup");
+            check(java.util.Arrays.equals(oldBytes, Files.readAllBytes(VerifyUpdateFileSafety.rollbackPath(old3, oldBytes))), "Abort keeps backup");
             check(Files.isRegularFile(pend3) && !Files.exists(new3), "Abort leaves pending retry, no duplicate JAR");
             Runnable moveFailure = () -> {
                 try { Files.move(pend3, pend3.resolveSibling("quarantined.pending")); }
                 catch (IOException e) { throw new AssertionError(e); }
             };
-            check(!(Boolean) method.invoke(null, old3, pend3, new3, sha256(newBytes), null, 0L, moveFailure),
+            check(!(Boolean) method.invoke(null, old3, pend3, new3, VerifyUpdateFileSafety.sha256(newBytes), null, 0L, moveFailure),
                 "Atomic replacement with missing source must fail");
             check(java.util.Arrays.equals(oldBytes, Files.readAllBytes(old3)), "Failed replacement leaves old JAR loadable");
-            check(java.util.Arrays.equals(oldBytes, Files.readAllBytes(rollbackPath(old3, oldBytes))), "Failure keeps backup");
+            check(java.util.Arrays.equals(oldBytes, Files.readAllBytes(VerifyUpdateFileSafety.rollbackPath(old3, oldBytes))), "Failure keeps backup");
         } finally {
-            deleteTree(tmp);
+            VerifyUpdateFileSafety.deleteTree(tmp);
         }
-    }
-
-    private static void testRollbackPublicationGuard() throws Exception {
-        Path root = Files.createTempDirectory("update-rollback-guard");
-        try {
-            java.lang.reflect.Method apply = UpdateApplier.class.getDeclaredMethod("applyNow",
-                Path.class, Path.class, Path.class, String.class, Path.class, Long.TYPE, Runnable.class);
-            apply.setAccessible(true);
-            byte[] original = "original active".getBytes(StandardCharsets.UTF_8);
-            byte[] update = "verified staged".getBytes(StandardCharsets.UTF_8);
-            byte[] foreign = "foreign rollback path".getBytes(StandardCharsets.UTF_8);
-            for (String mode : java.util.Arrays.asList("missing", "corrupt", "directory")) {
-                Path dir = Files.createDirectory(root.resolve(mode));
-                Path old = Files.write(dir.resolve("active.jar"), original);
-                Path pending = Files.write(dir.resolve("next.jar.pending"), update), advertised = dir.resolve("next.jar");
-                Path sidecar = Files.write(dir.resolve("pending.properties"), new byte[]{1});
-                Path backup = rollbackPath(old, original);
-                Runnable mutate = () -> {
-                    try {
-                        if (mode.equals("missing")) Files.delete(backup);
-                        else if (mode.equals("directory")) { Files.delete(backup); Files.createDirectory(backup); }
-                        else Files.write(backup, foreign);
-                    } catch (IOException e) { throw new IllegalStateException(e); }
-                };
-                check(!(Boolean) apply.invoke(null, old, pending, advertised, sha256(update), sidecar, 0L, mutate),
-                    "Lost or altered rollback must prevent replacing the active JAR: " + mode);
-                check(java.util.Arrays.equals(original, Files.readAllBytes(old))
-                        && java.util.Arrays.equals(update, Files.readAllBytes(pending))
-                        && Files.isRegularFile(sidecar) && !Files.exists(advertised),
-                    "Failed update touched the original, valid pending download or its retry state");
-                if (mode.equals("corrupt")) check(java.util.Arrays.equals(foreign, Files.readAllBytes(backup)),
-                    "Foreign rollback was overwritten");
-                if (mode.equals("directory")) check(Files.isDirectory(backup), "Foreign directory was removed");
-                if (!mode.equals("missing")) {
-                    check(!UpdateApplier.applyNow(old, pending, advertised, sha256(update), sidecar, 0L),
-                        "Retry must not adopt an invalid rollback");
-                    Files.move(backup, dir.resolve("preserved-foreign"));
-                }
-                check(UpdateApplier.applyNow(old, pending, advertised, sha256(update), sidecar, 0L)
-                        && java.util.Arrays.equals(original, Files.readAllBytes(backup))
-                        && java.util.Arrays.equals(update, Files.readAllBytes(old)) && !Files.exists(pending),
-                    "Retry after independently resolving the rollback conflict failed");
-            }
-
-            // Simulate a competing creation at the exact publication boundary, not a scheduler-sensitive race.
-            java.lang.reflect.Method publish = UpdateApplier.class.getDeclaredMethod("publishRollback", Path.class, Path.class);
-            publish.setAccessible(true);
-            Path dir = Files.createDirectory(root.resolve("competing"));
-            Path active = Files.write(dir.resolve("active.jar"), original);
-            Path pending = Files.write(dir.resolve("next.jar.pending"), update);
-            Path backup = Files.write(rollbackPath(active, original), foreign);
-            Path staged = Files.write(dir.resolve("private.tmp"), original);
-            publish.invoke(null, staged, backup);
-            check(java.util.Arrays.equals(foreign, Files.readAllBytes(backup))
-                    && java.util.Arrays.equals(original, Files.readAllBytes(staged))
-                    && !UpdateApplier.applyNow(active, pending, dir.resolve("next.jar"), sha256(update), null, 0L),
-                "Competing backup must not be replaced or authorize an install");
-            Files.move(backup, dir.resolve("preserved-foreign"));
-            publish.invoke(null, staged, backup);
-            check(Files.isSameFile(staged, backup), "Fresh rollback must be an indivisible no-replace publication");
-            Files.delete(staged);
-            check(UpdateApplier.applyNow(active, pending, dir.resolve("next.jar"), sha256(update), null, 0L)
-                    && java.util.Arrays.equals(original, Files.readAllBytes(backup)),
-                "An independently verified rollback can be reused");
-        } finally { deleteTree(root); }
-    }
-
-    private static Path rollbackPath(Path active, byte[] contents) throws Exception {
-        return active.resolveSibling(active.getFileName() + "." + sha256(contents) + ".rollback");
     }
 
     private static void testSubprocessApplier(String current, String target) throws Exception {
@@ -885,20 +812,20 @@ public class VerifyUpdater {
             Path pendingJar = modsDir.resolve("GTNH-ClientTweaks-" + target + ".jar.pending");
             Path newJar = modsDir.resolve("GTNH-ClientTweaks-" + target + ".jar");
             Path sidecar = modsDir.resolve(UpdateManager.SIDECAR_NAME);
-            byte[] newBytes = buildDummyModJar("gtnhclienttweaks", target);
-            byte[] oldBytes = buildDummyModJar("gtnhclienttweaks", current);
+            byte[] newBytes = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", target);
+            byte[] oldBytes = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", current);
             Files.write(oldJar, oldBytes);
             Files.write(pendingJar, newBytes);
             Files.write(sidecar, new byte[]{1, 2});
 
             String javaBin = Paths.get(System.getProperty("java.home"), "bin",
                 System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") ? "java.exe" : "java").toString();
-            String oldSha = sha256(Files.readAllBytes(oldJar));
+            String oldSha = VerifyUpdateFileSafety.sha256(Files.readAllBytes(oldJar));
             // A standalone helper given no trusted PID must never swap.
             Process refused = new ProcessBuilder(
                 javaBin, "-cp", tempDir.toString(), "gtnhclienttweaks.update.UpdateApplier",
                 "-1", oldJar.toString(), pendingJar.toString(), newJar.toString(),
-                sha256(newBytes), sidecar.toString(), tempDir.toString(), oldSha, oldJar.getFileName().toString()
+                VerifyUpdateFileSafety.sha256(newBytes), sidecar.toString(), tempDir.toString(), oldSha, oldJar.getFileName().toString()
             ).start();
             check(refused.waitFor() == 0 && Files.isRegularFile(pendingJar) && Files.isRegularFile(sidecar),
                 "Unknown parent leaves update staged");
@@ -916,143 +843,20 @@ public class VerifyUpdater {
             Process p = new ProcessBuilder(
                 javaBin, "-cp", tempDir.toString(), "gtnhclienttweaks.update.UpdateApplier",
                 Long.toString(absentPid), oldJar.toString(), pendingJar.toString(), newJar.toString(),
-                sha256(newBytes), sidecar.toString(), tempDir.toString(), oldSha, oldJar.getFileName().toString()
+                VerifyUpdateFileSafety.sha256(newBytes), sidecar.toString(), tempDir.toString(), oldSha, oldJar.getFileName().toString()
             ).start();
             int exit = p.waitFor();
             check(exit == 0, "UpdateApplier subprocess exited with " + exit);
-            assertInstalledName(oldJar, newJar, newBytes);
+            VerifyUpdateFileSafety.assertInstalledName(oldJar, newJar, newBytes);
             check(!Files.exists(pendingJar), "Pending jar should be gone");
             check(!Files.exists(sidecar), "Sidecar should be gone");
             check(!Files.exists(tempDir), "Extracted tempDir must clean itself up");
-            check(java.util.Arrays.equals(oldBytes, Files.readAllBytes(rollbackPath(oldJar, oldBytes))),
+            check(java.util.Arrays.equals(oldBytes, Files.readAllBytes(VerifyUpdateFileSafety.rollbackPath(oldJar, oldBytes))),
                 "Actual standalone helper must preserve the old JAR rollback");
             System.out.println("Standalone update and rollback passed: " + current + " -> " + target);
         } finally {
-            deleteTree(tmp);
+            VerifyUpdateFileSafety.deleteTree(tmp);
         }
-    }
-
-    private static boolean nativeRenameFixture(Path directory) throws IOException {
-        return java.io.File.separatorChar == '\\'
-            && directory.getFileSystem() == java.nio.file.FileSystems.getDefault()
-            && "sun.nio.fs.WindowsFileSystemProvider".equals(directory.getFileSystem().provider().getClass().getName())
-            && directory.toRealPath().equals(directory)
-            && directory.getRoot().toString().matches("[A-Za-z]:\\\\")
-            && "NTFS".equalsIgnoreCase(Files.getFileStore(directory).type());
-    }
-
-    private static Path expectedInstalledName(Path old, Path target) throws IOException {
-        return nativeRenameFixture(old.getParent()) ? target : old;
-    }
-
-    private static void assertInstalledName(Path old, Path target, byte[] bytes) throws IOException {
-        Path expected = expectedInstalledName(old, target);
-        Path absent = expected.equals(old) ? target : old;
-        check(Files.isRegularFile(expected) && java.util.Arrays.equals(Files.readAllBytes(expected), bytes)
-                && Files.notExists(absent, java.nio.file.LinkOption.NOFOLLOW_LINKS),
-            "Expected one valid active JAR; safe same-volume rename or preserved original load name");
-    }
-
-    private static void testNamePublicationBoundary() throws Exception {
-        Path root = Files.createTempDirectory("ct-rename-guard");
-        java.lang.reflect.Method move = UpdateApplier.class.getDeclaredMethod("moveNameIfSupported", Path.class, Path.class, String.class);
-        move.setAccessible(true);
-        java.lang.reflect.Method rename = UpdateApplier.class.getDeclaredMethod("syncName", Path.class, Path.class, String.class);
-        rename.setAccessible(true);
-        java.lang.reflect.Method restart = UpdateApplier.class.getDeclaredMethod("readyToRestart", Path.class, Path.class, String.class);
-        restart.setAccessible(true);
-        byte[] installed = buildDummyModJar("gtnhclienttweaks", "2.9-0.4.1");
-        String sha = sha256(installed);
-        try {
-            if (nativeRenameFixture(root)) {
-                for (boolean same : new boolean[]{false, true}) {
-                    Path dir = Files.createDirectory(root.resolve("competition-" + same));
-                    Path active = Files.write(dir.resolve("GTNH-ClientTweaks-2.9-0.4.0.jar"), installed);
-                    Path target = dir.resolve("GTNH-ClientTweaks-2.9-0.4.1.jar");
-                    Path ours = Files.createLink(dir.resolve("active.proof"), active);
-                    check(Files.notExists(target), "Fixture must observe absent target");
-                    byte[] foreign = same ? installed : buildDummyModJar("other", "2.9-0.4.1");
-                    Files.write(target, foreign);
-                    Path theirs = Files.createLink(dir.resolve("foreign.proof"), target);
-                    // The real production move receives a later competing path after our
-                    // earlier absent observation, independently of syncName's precheck.
-                    try {
-                        move.invoke(null, active, target, sha);
-                        throw new AssertionError("Native no-replace boundary accepted a competing target");
-                    } catch (java.lang.reflect.InvocationTargetException conflict) {
-                        check(conflict.getCause() instanceof java.nio.file.FileAlreadyExistsException,
-                            "Need actual native rejection, not an unrelated fixture failure: " + conflict.getCause());
-                    }
-                    rename.invoke(null, active, target, sha);
-                    check(Files.isSameFile(active, ours) && Files.isSameFile(target, theirs)
-                            && !Files.isSameFile(active, target) && java.util.Arrays.equals(foreign, Files.readAllBytes(target)),
-                        "Competing load path or active file lost ownership");
-                    check(!(Boolean) restart.invoke(null, active, target, sha), "Competing load name must block automatic restart");
-                    Files.move(target, dir.resolve("retained-foreign"));
-                    check((Boolean) restart.invoke(null, active, target, sha), "Sole verified previous name can be loaded");
-                    rename.invoke(null, active, target, sha);
-                    check(Files.notExists(active) && Files.isSameFile(target, ours)
-                            && (Boolean) restart.invoke(null, active, target, sha),
-                        "Retry after the external conflict is manually resolved must preserve one owned inode");
-                }
-            } else {
-                System.out.println("Native NTFS rename fixture unavailable; checking safe unsupported fallback.");
-            }
-            // A real non-default filesystem must not be treated as a Windows NTFS rename provider.
-            Path archive = root.resolve("unsupported.zip");
-            try (java.nio.file.FileSystem zip = java.nio.file.FileSystems.newFileSystem(
-                    java.net.URI.create("jar:" + archive.toUri()), java.util.Collections.singletonMap("create", "true"))) {
-                Path active = Files.write(zip.getPath("/GTNH-ClientTweaks-2.9-0.4.0.jar"), installed),
-                    target = zip.getPath("/GTNH-ClientTweaks-2.9-0.4.1.jar");
-                rename.invoke(null, active, target, sha);
-                check(Files.isRegularFile(active) && Files.notExists(target)
-                        && java.util.Arrays.equals(installed, Files.readAllBytes(active)),
-                    "Unknown provider must keep the verified old load name");
-            }
-        } finally { deleteTree(root); }
-        System.out.println("Verified name publication, competing identity, restart guard and provider fallback");
-    }
-
-    private static void testWindowsRenameRetry() throws Exception {
-        if (java.io.File.separatorChar != '\\') return;
-        java.nio.file.OpenOption noDelete = (java.nio.file.OpenOption)
-            Class.forName("com.sun.nio.file.ExtendedOpenOption").getField("NOSHARE_DELETE").get(null);
-        java.lang.reflect.Method rename = UpdateApplier.class.getDeclaredMethod("syncName", Path.class, Path.class, String.class);
-        rename.setAccessible(true);
-        Path mods = Files.createTempDirectory("locked-jar");
-        try {
-            if (!nativeRenameFixture(mods)) return;
-            Path active = mods.resolve("GTNH-ClientTweaks-2.9-0.3.3.jar");
-            Path target = mods.resolve("GTNH-ClientTweaks-2.9-0.4.0.jar");
-            byte[] installed = {1, 2, 3};
-            for (String scenario : new String[]{"release", "conflict", "changed"}) {
-                Files.write(active, installed);
-                java.util.concurrent.FutureTask<Object> result = new java.util.concurrent.FutureTask<>(
-                    () -> rename.invoke(null, active, target, sha256(installed)));
-                Thread worker = new Thread(result);
-                try (java.nio.channels.FileChannel lock = java.nio.channels.FileChannel.open(active,
-                        java.nio.file.StandardOpenOption.READ, noDelete)) {
-                    worker.start();
-                    long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(2);
-                    while (!result.isDone() && worker.getState() != Thread.State.TIMED_WAITING
-                            && System.nanoTime() < deadline) Thread.sleep(5);
-                    check(worker.getState() == Thread.State.TIMED_WAITING && Files.exists(active),
-                        "Sharing violation should delay the rename");
-                    if ("conflict".equals(scenario)) Files.write(target, new byte[]{9});
-                    if ("changed".equals(scenario)) Files.write(active, new byte[]{8});
-                }
-                result.get(5, TimeUnit.SECONDS);
-                if ("release".equals(scenario)) {
-                    check(!Files.exists(active) && java.util.Arrays.equals(installed, Files.readAllBytes(target)),
-                        "Rename after Windows releases the JAR");
-                } else if ("conflict".equals(scenario)) {
-                    check(Files.exists(active) && Files.size(target) == 1, "Recheck target on retry");
-                } else {
-                    check(Files.size(active) == 1 && !Files.exists(target), "Recheck active digest on retry");
-                }
-                Files.deleteIfExists(target);
-            }
-        } finally { deleteTree(mods); }
     }
 
     private static void testExitRepair() throws Exception {
@@ -1063,17 +867,17 @@ public class VerifyUpdater {
             String current = "2.9-0.4.0-beta3";
             Path old = mods.resolve("GTNH-ClientTweaks-2.9-0.3.3.jar");
             Path target = mods.resolve("GTNH-ClientTweaks-" + current + ".jar");
-            byte[] installed = buildDummyModJar("gtnhclienttweaks", current);
+            byte[] installed = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", current);
             Files.write(old, installed);
             java.lang.reflect.Method plan = UpdateApplier.class.getDeclaredMethod("applyAndPlanRestart", String[].class);
             plan.setAccessible(true);
             String[] args = {"1", old.toString(), "", target.toString(), "", "", mods.toString(),
-                sha256(installed), target.getFileName().toString()};
+                VerifyUpdateFileSafety.sha256(installed), target.getFileName().toString()};
             Files.write(target, new byte[]{5});
             plan.invoke(null, (Object) args);
             check(Files.exists(old) && Files.size(target) == 1, "Existing target must win");
             Path pendingConflict = Files.write(mods.resolve(target.getFileName() + ".pending"), installed);
-            check(!UpdateApplier.applyNow(old, pendingConflict, target, sha256(installed), null, 0L)
+            check(!UpdateApplier.applyNow(old, pendingConflict, target, VerifyUpdateFileSafety.sha256(installed), null, 0L)
                 && Files.size(target) == 1 && Files.exists(pendingConflict) && Files.exists(old),
                 "Conflict must leave both existing files and staged download untouched");
             Files.delete(pendingConflict);
@@ -1089,22 +893,22 @@ public class VerifyUpdater {
                 check(Files.exists(custom) && !Files.exists(target), "Keep custom and other-track names");
                 Files.move(custom, old);
             }
-            simulateExit(old, current, expectedInstalledName(old, target));
-            assertInstalledName(old, target, installed);
-            check(!Files.exists(rollbackPath(old, installed)), "Name repair creates no redundant backup");
+            simulateExit(old, current, VerifyUpdateFileSafety.expectedInstalledName(old, target));
+            VerifyUpdateFileSafety.assertInstalledName(old, target, installed);
+            check(!Files.exists(VerifyUpdateFileSafety.rollbackPath(old, installed)), "Name repair creates no redundant backup");
 
             if (Files.exists(target)) Files.move(target, old);
             String next = "2.9-0.4.0";
             Path latest = mods.resolve("GTNH-ClientTweaks-" + next + ".jar");
-            byte[] update = buildDummyModJar("gtnhclienttweaks", next);
+            byte[] update = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", next);
             Path pending = Files.write(mods.resolve(latest.getFileName() + ".pending"), update);
             Path record = Files.write(mods.resolve(UpdateManager.SIDECAR_NAME), ("requiredMods={}\nversion=" + next + "\nfileName="
-                + latest.getFileName() + "\nsha256=" + sha256(update) + "\n").getBytes(StandardCharsets.UTF_8));
-            simulateExit(old, current, expectedInstalledName(old, latest));
-            check(Files.exists(rollbackPath(target, installed)), "Rollback uses actual version even for a stale name");
-            assertInstalledName(old, latest, update);
+                + latest.getFileName() + "\nsha256=" + VerifyUpdateFileSafety.sha256(update) + "\n").getBytes(StandardCharsets.UTF_8));
+            simulateExit(old, current, VerifyUpdateFileSafety.expectedInstalledName(old, latest));
+            check(Files.exists(VerifyUpdateFileSafety.rollbackPath(target, installed)), "Rollback uses actual version even for a stale name");
+            VerifyUpdateFileSafety.assertInstalledName(old, latest, update);
             check(!Files.exists(target) && !Files.exists(pending) && !Files.exists(record), "Installation takes priority over name repair");
-        } finally { deleteTree(mods); }
+        } finally { VerifyUpdateFileSafety.deleteTree(mods); }
     }
 
     private static void simulateExit(Path active, String version, Path expected) throws Exception {
@@ -1123,31 +927,31 @@ public class VerifyUpdater {
         Path mods = Files.createTempDirectory("updater-history");
         try {
             Path active = mods.resolve("GTNH-ClientTweaks-2.9-0.3.1.jar");
-            byte[] bytes = buildDummyModJar("gtnhclienttweaks", "2.9-0.3.1");
+            byte[] bytes = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.3.1");
             Files.write(active, bytes);
             Path[] backups = new Path[5];
             for (int i = 0; i < backups.length; i++) {
                 String version = "2.9-0.3." + (i + 2);
                 Path target = mods.resolve("GTNH-ClientTweaks-" + version + ".jar");
-                byte[] next = buildDummyModJar("gtnhclienttweaks", version);
+                byte[] next = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", version);
                 Path pending = Files.write(mods.resolve(target.getFileName() + ".pending"), next);
-                check(UpdateApplier.applyNow(active, pending, target, sha256(next), null, 0L), "Consecutive update");
-                assertInstalledName(active, target, next);
-                backups[i] = rollbackPath(active, bytes);
+                check(UpdateApplier.applyNow(active, pending, target, VerifyUpdateFileSafety.sha256(next), null, 0L), "Consecutive update");
+                VerifyUpdateFileSafety.assertInstalledName(active, target, next);
+                backups[i] = VerifyUpdateFileSafety.rollbackPath(active, bytes);
                 Files.setLastModifiedTime(backups[i], java.nio.file.attribute.FileTime.fromMillis(100000L + i * 2000L));
-                active = expectedInstalledName(active, target);
+                active = VerifyUpdateFileSafety.expectedInstalledName(active, target);
                 bytes = next;
             }
             // Older updaters retained the original filename across multiple versions.
             Path olderName = mods.resolve(backups[4].getFileName().toString().replace("0.3.5.jar", "0.3.1.jar"));
             if (!backups[4].equals(olderName)) backups[4] = Files.move(backups[4], olderName);
-            byte[] foreign = buildDummyModJar("other", "2.9-0.3.0");
-            byte[] otherTrack = buildDummyModJar("gtnhclienttweaks", "2.10-0.3.0");
+            byte[] foreign = VerifyUpdateFileSafety.buildDummyModJar("other", "2.9-0.3.0");
+            byte[] otherTrack = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.10-0.3.0");
             Path[] protectedFiles = {
-                Files.write(rollbackPath(active, foreign), foreign),
-                Files.write(rollbackPath(active, otherTrack), otherTrack),
-                Files.write(rollbackPath(active, bytes), new byte[]{7}),
-                Files.write(rollbackPath(mods.resolve("manual.jar"), bytes), bytes),
+                Files.write(VerifyUpdateFileSafety.rollbackPath(active, foreign), foreign),
+                Files.write(VerifyUpdateFileSafety.rollbackPath(active, otherTrack), otherTrack),
+                Files.write(VerifyUpdateFileSafety.rollbackPath(active, bytes), new byte[]{7}),
+                Files.write(VerifyUpdateFileSafety.rollbackPath(mods.resolve("manual.jar"), bytes), bytes),
                 Files.write(mods.resolve("manual.rollback"), bytes)
             };
             UpdateManager.initializeOnStartup(mods, active, "2.9-0.3.6", null);
@@ -1160,7 +964,7 @@ public class VerifyUpdater {
                 check(Files.exists(backups[i]) == (i >= 2), "Keep only the newest verified backups: " + i);
             for (Path file : protectedFiles) check(Files.exists(file), "Preserve unrelated and unverifiable files");
             check(java.util.Arrays.equals(bytes, Files.readAllBytes(active)), "Never prune the active JAR");
-        } finally { deleteTree(mods); }
+        } finally { VerifyUpdateFileSafety.deleteTree(mods); }
     }
 
     private static void testPrismRestart() throws Exception {
@@ -1175,19 +979,19 @@ public class VerifyUpdater {
             Path active = Files.write(mods.resolve("old.jar"), new byte[]{1});
             Path pending = Files.write(mods.resolve("new.jar.pending"), new byte[]{2});
             String[] args = {"1", active.toString(), pending.toString(), mods.resolve("new.jar").toString(),
-                "bad", "", root.toString(), sha256(Files.readAllBytes(active)), "GTNH-ClientTweaks-2.9-0.3.3.jar",
+                "bad", "", root.toString(), VerifyUpdateFileSafety.sha256(Files.readAllBytes(active)), "GTNH-ClientTweaks-2.9-0.3.3.jar",
                 binary.toString()};
             java.lang.reflect.Method plan = UpdateApplier.class.getDeclaredMethod("applyAndPlanRestart", String[].class);
             plan.setAccessible(true);
             check(plan.invoke(null, (Object) args) == null && Files.exists(pending), "Never restart a failed update");
-            args[4] = sha256(Files.readAllBytes(pending));
+            args[4] = VerifyUpdateFileSafety.sha256(Files.readAllBytes(pending));
             ProcessBuilder restart = (ProcessBuilder) plan.invoke(null, (Object) args);
             check(restart != null && restart.command().equals(java.util.Arrays.asList(binary.toString(),
                 "--dir", root.toString(), "--launch", "GTNH test")), "Restart only the current Prism instance");
             Files.write(pending, new byte[]{2});
             check(plan.invoke(null, (Object) args) == null && Files.exists(pending),
                 "Do not replace a JAR changed while waiting for the game to exit");
-            args[7] = sha256(Files.readAllBytes(active));
+            args[7] = VerifyUpdateFileSafety.sha256(Files.readAllBytes(active));
             check(plan.invoke(null, (Object) java.util.Arrays.copyOf(args, 9)) == null && !Files.exists(pending),
                 "Normal exit installs without restart");
             java.lang.reflect.Method command = UpdateApplier.class.getDeclaredMethod("prismCommand", Path.class, String.class);
@@ -1198,7 +1002,7 @@ public class VerifyUpdater {
             Files.delete(config);
             check(command.invoke(null, mods, binary.toString()) == null, "Require Prism configuration");
         } finally {
-            deleteTree(root);
+            VerifyUpdateFileSafety.deleteTree(root);
         }
     }
 
@@ -1211,8 +1015,8 @@ public class VerifyUpdater {
         final CountDownLatch releaseDl = new CountDownLatch(1);
         try {
             final int port = server.getAddress().getPort();
-            final byte[] newJarBytes = buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0");
-            final String newSha = sha256(newJarBytes);
+            final byte[] newJarBytes = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0");
+            final String newSha = VerifyUpdateFileSafety.sha256(newJarBytes);
             final AtomicInteger checkHits = new AtomicInteger();
             final AtomicInteger dlHits = new AtomicInteger();
 
@@ -1257,7 +1061,7 @@ public class VerifyUpdater {
             Path modsDir = tmp.resolve("mods");
             Files.createDirectories(modsDir);
             Path oldJar = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0-dev3.jar");
-            Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-dev3"));
+            Files.write(oldJar, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-dev3"));
 
             UpdateManager.initializeOnStartup(modsDir, oldJar, "2.9-0.2.0-dev3", null);
             String url = "http://127.0.0.1:" + port + "/slow.json";
@@ -1286,7 +1090,7 @@ public class VerifyUpdater {
             releaseCheck.countDown();
             releaseDl.countDown();
             server.stop(0);
-            deleteTree(tmp);
+            VerifyUpdateFileSafety.deleteTree(tmp);
         }
     }
 
@@ -1295,7 +1099,7 @@ public class VerifyUpdater {
         Path tmp = Files.createTempDirectory("gtnh jar+path");
         try {
             Path jar = tmp.resolve("GTNH-ClientTweaks-0.2.0.jar").toAbsolutePath().normalize();
-            Files.write(jar, buildDummyModJar("gtnhclienttweaks", "0.2.0"));
+            Files.write(jar, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "0.2.0"));
 
             URL encodedFileUrl = jar.toUri().toURL();
             check(jar.equals(UpdateManager.jarPathFromUrl(encodedFileUrl)), "Encoded file URL must resolve");
@@ -1316,7 +1120,7 @@ public class VerifyUpdater {
             check(UpdateManager.jarPathFromUrl(txt.toUri().toURL()) == null, "Non-jar file URL must return null");
             check(UpdateManager.jarPathFromUrl(tmp.resolve("missing.jar").toUri().toURL()) == null, "Missing jar URL must return null");
         } finally {
-            deleteTree(tmp);
+            VerifyUpdateFileSafety.deleteTree(tmp);
         }
     }
 
@@ -1340,34 +1144,11 @@ public class VerifyUpdater {
         };
     }
 
-    private static byte[] buildDummyModJar(String modid, String version) throws IOException {
-        ByteArrayOutputStream baos = new ByteArrayOutputStream();
-        try (ZipOutputStream zos = new ZipOutputStream(baos, StandardCharsets.UTF_8)) {
-            zos.putNextEntry(new ZipEntry("mcmod.info"));
-            String info = "[{\"modid\":\"" + modid + "\",\"version\":\"" + version + "\"}]";
-            zos.write(info.getBytes(StandardCharsets.UTF_8));
-            zos.closeEntry();
-        }
-        return baos.toByteArray();
-    }
-
-    private static String sha256(byte[] data) throws Exception {
-        byte[] d = MessageDigest.getInstance("SHA-256").digest(data);
-        StringBuilder sb = new StringBuilder();
-        for (byte b : d) sb.append(String.format(Locale.ROOT, "%02x", b & 0xff));
-        return sb.toString();
-    }
-
     private static String repeatChar(char c, int count) {
         StringBuilder sb = new StringBuilder(count);
         for (int i = 0; i < count; i++) sb.append(c);
         return sb.toString();
     }
 
-    private static void deleteTree(Path root) throws IOException {
-        if (!Files.exists(root)) return;
-        Files.walk(root).sorted((a, b) -> b.compareTo(a)).forEach(p -> {
-            try { Files.deleteIfExists(p); } catch (IOException ignored) {}
-        });
-    }
+
 }

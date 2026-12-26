@@ -33,12 +33,15 @@ parser = argparse.ArgumentParser()
 check_mode = parser.add_mutually_exclusive_group()
 check_mode.add_argument("--check-sources", action="store_true", help="Validate version, sources and pack data without building")
 check_mode.add_argument("--check-java", action="store_true", help="Verify selected actual Java core without game dependencies or building a JAR")
+parser.add_argument("--quick", action="store_true", help="Only with --check-java: skip the two explicit large filesystem budget groups")
 history_input = parser.add_mutually_exclusive_group()
 history_input.add_argument("--pages-base", help="Exact local published Pages commit for release staging")
 history_input.add_argument("--stable-manifest", type=Path, help="Local Pre/Beta/RC preview input (no verified public history)")
 parser.add_argument("--notes", type=Path, help="UTF-8 Pre/Beta/RC release notes (Markdown or plain text)")
 parser.add_argument("--layered-tag", action="store_true", help="Use the local layered release identity for review")
 args = parser.parse_args()
+if args.quick and not args.check_java:
+    parser.error("--quick requires --check-java")
 if args.check_sources or args.check_java:
     if args.pages_base or args.stable_manifest or args.notes or args.layered_tag:
         parser.error("Source/Java core checks cannot be combined with release options")
@@ -90,7 +93,7 @@ if args.check_sources:
     print(f"Source checks passed for {version}")
     sys.exit(0)
 if args.check_java:
-    java_checks.check_java(root, version)
+    java_checks.check_java(root, version, quick=args.quick)
     print(f"Portable Java core checks passed for {version}; total {time.monotonic() - started:.3f}s")
     sys.exit(0)
 subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "test", "-p", "test_*.py"],
