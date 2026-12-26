@@ -10,7 +10,8 @@ import java.io.IOException;
 import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.nio.file.*;
-import java.nio.file.attribute.FileTime;
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
 import java.util.*;
 
 /** Reserve native identities across the whole batch, including worlds without external caches. */
@@ -104,7 +105,7 @@ final class WorldTargets {
         }
 
         int stage(DataSource src, BackupTransaction backup, MigrationItem.ProgressListener progress,
-                  MigrationProgress.ImportEstimate estimate) throws IOException {
+                  MigrationProgress.ImportEstimate estimate, List<String> warnings) throws IOException {
             WorldSave.verify(src, save);
             int total = save.payloadSize(), n = 0;
             byte[] buffer = new byte[65536];
@@ -116,16 +117,17 @@ final class WorldTargets {
                     Path target = dest.resolve(file.substring(dir.length() + 1)).normalize();
                     if (!target.startsWith(dest)) throw DataSource.ZipDataSource.invalid();
                     Files.createDirectories(target.getParent());
-                    long modified;
                     try (DataSource.OpenedFile source = src.openObserved(file)) {
                         if (!source.matchesStamp(save.fileStamp(file)))
                             throw new IOException(L10n.tr("gtnhclienttweaks.migration.world.changed", save.folder));
-                        try (OutputStream out = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW)) {
+                        MessageDigest md = source.modified > 0 ? gtnhclienttweaks.common.Sha256.sha256Digest() : null;
+                        OutputStream created = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW);
+                        try (OutputStream out = md == null ? created : new DigestOutputStream(created, md)) {
                             source.transfer(file, out, buffer, progress);
                         }
-                        modified = source.modified;
+                        if (md != null) backup.preserveStagedDate(target, source.modified,
+                            Base64.getEncoder().encodeToString(md.digest()), source.size, warnings);
                     }
-                    if (modified > 0) Files.setLastModifiedTime(target, FileTime.fromMillis(modified));
                     n++;
                     estimate.advance();
                 }

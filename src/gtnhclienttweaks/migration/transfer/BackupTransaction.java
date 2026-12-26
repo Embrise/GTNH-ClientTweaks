@@ -13,6 +13,8 @@ import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.BasicFileAttributeView;
+import java.nio.file.attribute.FileTime;
 import java.security.*;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
@@ -222,12 +224,68 @@ public final class BackupTransaction implements AutoCloseable {
 
     boolean reserved(Path file) { return changes.containsKey(root.relativize(file)); }
 
-    Path staged(Path file) throws IOException {
+    void preserveAdditionDate(Path file, long modified, List<String> warnings) throws IOException {
+        if (modified <= 0) return;
         Path rel = relativeName(file);
         Change change = changes.get(rel);
-        // A new file is the private backup anchor itself until it is published. Preserve
-        // timestamps on that inode, with an actual guard before the caller touches it.
-        return boundary.check(change != null && change.ownedAdd ? stagedAnchor(rel) : stagedRelative(rel));
+        if (change == null || !change.ownedAdd) throw invalid();
+        // The same private anchor, not a second copy. Its content SHA is already recorded.
+        preserveStagedDate(stagedAnchor(rel), modified, change.after, -1, warnings);
+    }
+
+    @FunctionalInterface
+    interface DateSetter {
+        void set(Path path, FileTime date) throws IOException;
+    }
+
+    void preserveStagedDate(Path staged, long modified, String expectedSha, long expectedSize,
+                            List<String> warnings) throws IOException {
+        preserveStagedDate(staged, modified, expectedSha, expectedSize, warnings, (path, date) -> {
+            BasicFileAttributeView view = Files.getFileAttributeView(path, BasicFileAttributeView.class,
+                LinkOption.NOFOLLOW_LINKS);
+            if (view == null) throw new UnsupportedOperationException("No file timestamp view");
+            view.setTimes(date, null, null);
+        });
+    }
+
+    // Only an optional metadata failure is recoverable. Real data/path failures remain
+    // transaction failures; the steady-state path does not re-read file contents.
+    void preserveStagedDate(Path staged, long modified, String expectedSha, long expectedSize,
+                            List<String> warnings, DateSetter setter) throws IOException {
+        if (modified <= 0) return;
+        if (work == null || !staged.normalize().startsWith(work)) throw invalid();
+        Path path = boundary.check(staged);
+        BasicFileAttributes before = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!before.isRegularFile() || expectedSize >= 0 && before.size() != expectedSize) throw changed();
+        MigrationProgress.checkCancelled();
+        try {
+            setter.set(path, FileTime.fromMillis(modified));
+        } catch (IOException | UnsupportedOperationException failure) {
+            try {
+                if (failure instanceof InterruptedIOException) throw (InterruptedIOException) failure;
+                MigrationProgress.checkCancelled();
+                Path fresh = boundary.check(staged);
+                BasicFileAttributes after = Files.readAttributes(fresh, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+                if (!sameStagedIdentity(before, after) || !digest(fresh).equals(expectedSha)) throw changed();
+                MigrationProgress.checkCancelled();
+                BasicFileAttributes verified = Files.readAttributes(boundary.check(staged), BasicFileAttributes.class,
+                    LinkOption.NOFOLLOW_LINKS);
+                if (!sameStagedIdentity(after, verified) || !after.lastModifiedTime().equals(verified.lastModifiedTime()))
+                    throw changed();
+            } catch (IOException | RuntimeException invalidData) {
+                stagingInvalid = true;
+                if (failure != invalidData) invalidData.addSuppressed(failure);
+                throw invalidData;
+            }
+            String note = L10n.tr("gtnhclienttweaks.migration.warn.preserveDate");
+            if (!warnings.contains(note)) warnings.add(note);
+        }
+    }
+
+    private static boolean sameStagedIdentity(BasicFileAttributes before, BasicFileAttributes after) {
+        return after.isRegularFile() && before.size() == after.size()
+            && Objects.equals(before.fileKey(), after.fileKey())
+            && before.creationTime().equals(after.creationTime());
     }
 
     private Path stagedAnchor(Path rel) {

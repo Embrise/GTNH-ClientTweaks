@@ -16,6 +16,7 @@ public final class VerifyWorldTargetIdentity {
     private static final String WARNING = "gtnhclienttweaks.migration.world.unknownTargetIdentity";
 
     public static void run() throws Exception {
+        gtnhclienttweaks.migration.transfer.VerifyStagedDate.run();
         Path root = Files.createTempDirectory("world-target-identity");
         try {
             unknownTargets(root.resolve("unknown"));

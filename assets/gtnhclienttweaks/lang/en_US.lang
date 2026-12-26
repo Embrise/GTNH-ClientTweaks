@@ -476,7 +476,7 @@ gtnhclienttweaks.migration.progress.scanExtras=Scanning schematics, screenshots 
 gtnhclienttweaks.migration.progress.scanStats=Measuring file sizes...
 gtnhclienttweaks.migration.progress.scanConflicts=Checking for import conflicts...
 
-gtnhclienttweaks.migration.warn.preserveDate=Some exploration files could not keep original timestamps
+gtnhclienttweaks.migration.warn.preserveDate=Some imported files could not keep their original timestamps
 gtnhclienttweaks.migration.warn.extraSkipped=%s skipped %d existing files
 gtnhclienttweaks.migration.warn.vpVersion=Unsupported VisualProspecting data version (%d); skipped
 gtnhclienttweaks.migration.warn.tcInvalid=Target TCNodeTracker nodes.json is invalid; skipped

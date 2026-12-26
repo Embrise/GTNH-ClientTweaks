@@ -476,7 +476,7 @@ gtnhclienttweaks.migration.progress.scanExtras=正在扫描蓝图、截图与资
 gtnhclienttweaks.migration.progress.scanStats=正在统计文件大小...
 gtnhclienttweaks.migration.progress.scanConflicts=正在检查导入时可能发生的冲突...
 
-gtnhclienttweaks.migration.warn.preserveDate=部分探索记录已写入，但未能保留原始修改时间
+gtnhclienttweaks.migration.warn.preserveDate=部分迁移文件未能保留原始修改时间
 gtnhclienttweaks.migration.warn.extraSkipped=%s已跳过 %d 个已有文件
 gtnhclienttweaks.migration.warn.vpVersion=不支持的 VisualProspecting 数据版本 (%d)，已跳过
 gtnhclienttweaks.migration.warn.tcInvalid=目标灵气节点文件格式异常，已跳过

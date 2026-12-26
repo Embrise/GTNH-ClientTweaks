@@ -328,8 +328,8 @@ public final class VerifyBackupOwnership {
         Path file = game.resolve("screenshots/a.png");
         try (BackupTransaction tx = transaction(game)) {
             stageNew(tx, file, new java.io.ByteArrayInputStream(new byte[]{1}));
-            Path staged = (Path) method("staged", Path.class).invoke(tx, file);
-            if (!staged.toString().replace('\\', '/').endsWith("backup/added/screenshots/a.png"))
+            Path staged = (Path) method("stagedAnchor", Path.class).invoke(tx, game.relativize(file));
+            if (!Files.isRegularFile(staged) || !staged.toString().replace('\\', '/').endsWith("backup/added/screenshots/a.png"))
                 throw new AssertionError("Added file should have a single staging anchor");
             Field published = BackupTransaction.class.getDeclaredField("dir");
             published.setAccessible(true);

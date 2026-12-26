@@ -27,6 +27,7 @@ def check_java(root, version, quick=False):
         "gtnhclienttweaks/testing/LinkFixtures.java",
         "VerifyBackupOwnership.java", "VerifyWorldTargetIdentity.java", "VerifyTransferGuards.java",
         "VerifyArchiveBoundaries.java", "gtnhclienttweaks/migration/transfer/VerifyObservedAddition.java",
+        "gtnhclienttweaks/migration/transfer/VerifyStagedDate.java",
         "VerifyNativeBoundaries.java", "VerifyInputBudgets.java",
         "VerifyMigrationSelection.java", "VerifyModRiskCoverage.java",
         "gtnhclienttweaks/migration/source/VerifyPreviewWalkSafety.java",
