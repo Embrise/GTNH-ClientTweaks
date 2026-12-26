@@ -383,8 +383,8 @@ public final class PersonalSettings {
     // Controlling's MixinGameSettings normally omits NONE when saving. The explicit
     // single :NONE suffix is also unmodified; real/unknown modifiers must stay distinct.
     private static boolean defaultValueEquals(String path, String key, String a, String b) {
-        if (OPTIONS.equals(path) && ("key_key.openCompendium".equals(key)
-                || "key_key.gt.open_radial_menu".equals(key) || "key_key.placeItem".equals(key))) {
+        // All callers compare defaults already evidenced by PackCatalog (or an oldDefaults entry).
+        if (OPTIONS.equals(path) && key.startsWith("key_")) {
             if (a != null && a.matches("-?\\d+:NONE")) a = a.substring(0, a.length() - 5);
             if (b != null && b.matches("-?\\d+:NONE")) b = b.substring(0, b.length() - 5);
         }
