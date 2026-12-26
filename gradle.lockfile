@@ -58,4 +58,4 @@ org.scala-lang:scala-xml_2.11:1.0.2=patchedMinecraft
 tv.twitch:twitch-external-platform:4.5=patchedMinecraft
 tv.twitch:twitch-platform:5.16=patchedMinecraft
 tv.twitch:twitch:5.16=patchedMinecraft
-empty=patchedMcAnnotationProcessor,productionSrgAnnotationProcessor
+empty=compatibilityTestAnnotationProcessor,patchedMcAnnotationProcessor,productionSrgAnnotationProcessor
