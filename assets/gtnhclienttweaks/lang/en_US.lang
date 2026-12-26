@@ -855,6 +855,7 @@ gtnhclienttweaks.mods.bundled=Bundled in target
 gtnhclienttweaks.mods.same=Identical files
 gtnhclienttweaks.mods.source_disabled=Disabled in source
 gtnhclienttweaks.mods.target_only=Target only
+gtnhclienttweaks.mods.target_only_disabled=Target only (disabled)
 gtnhclienttweaks.mods.replacement=Official mod override
 gtnhclienttweaks.migration.rules.chosen=%d/%d rules selected
 gtnhclienttweaks.migration.scope.NONE=No transferable data found

@@ -45,6 +45,26 @@ public final class VerifyModMetadataRows {
         return entries.stream().filter(e -> e.value.equals(value)).count();
     }
 
+    public static void targetOnlyDisabled(ModCheck result) {
+        String previous = I18n.getLanguage();
+        try {
+            for (String language : Arrays.asList("zh_CN", "en_US")) {
+                I18n.setLanguage(language);
+                String state = L10n.tr("gtnhclienttweaks.mods.target_only_disabled");
+                List<String> opened = new ArrayList<>();
+                Row disabled = rows(result, opened).stream()
+                    .filter(row -> row.inspectKey.startsWith("mods:TARGET_ONLY_DISABLED:only-disabled:"))
+                    .findFirst().orElseThrow(() -> new AssertionError("Missing target-only disabled comparison row"));
+                String expected = "zh_CN".equals(language) ? "\u4ec5\u76ee\u6807\u6709\uff08\u5df2\u7981\u7528\uff09" : "Target only (disabled)";
+                check(state.equals(expected) && disabled.name.startsWith(state + "  ")
+                    && disabled.detailCard.heading.equals(state) && disabled.detailCard.accentBorder == 0
+                    && disabled.color == UiChrome.TEXT_SUB
+                    && disabled.mark == null && disabled.click == null && !result.requiresWorldConfirmation()
+                    && opened.isEmpty(), "Disabled target-only row must be translated and informational in " + language);
+            }
+        } finally { I18n.setLanguage(previous); }
+    }
+
     public static void run(ModCheck local, ModCheck archived) {
         String previous = I18n.getLanguage();
         try {

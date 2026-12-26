@@ -855,6 +855,7 @@ gtnhclienttweaks.mods.bundled=目标官方包已含
 gtnhclienttweaks.mods.same=文件一致
 gtnhclienttweaks.mods.source_disabled=来源禁用
 gtnhclienttweaks.mods.target_only=仅目标有
+gtnhclienttweaks.mods.target_only_disabled=仅目标有（已禁用）
 gtnhclienttweaks.mods.replacement=涉及官方模组替换
 gtnhclienttweaks.migration.rules.chosen=已选 %d/%d 条规则
 gtnhclienttweaks.migration.scope.NONE=未发现可迁移数据
