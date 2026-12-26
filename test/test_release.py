@@ -1,4 +1,5 @@
 import io
+import fnmatch
 import json
 import os
 import warnings
@@ -25,11 +26,11 @@ class ReleaseTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             r.verify_files(version, {}, dict(item, prerelease={}), b"test", False)
 
-    def item(self, version, raw):
-        name = "GTNH-ClientTweaks-" + version + ".jar"
-        return dict(track="2.9", schemaVersion=1, version=version, fileName=name, size=len(raw), sha256=r.digest(raw),
-                    releaseUrl=r.ORIGIN + "/releases/tag/v" + version,
-                    downloadUrl=r.ORIGIN + "/releases/download/v" + version + "/" + name, summary="ok")
+    def item(self, version, raw, layered=False):
+        identity = r.release_identity(version, layered=layered)
+        return dict(track="2.9", schemaVersion=1, version=version, fileName=identity.file_name,
+                    size=len(raw), sha256=r.digest(raw), releaseUrl=identity.release_url,
+                    downloadUrl=identity.download_url, summary="ok")
 
     def make_jar(self, mcmod, payload=b"fixture payload", date=(2024, 1, 1, 0, 0, 0), name="fixture.class"):
         stream = io.BytesIO()
@@ -39,9 +40,9 @@ class ReleaseTest(unittest.TestCase):
         return stream.getvalue()
 
     @contextmanager
-    def publication(self, version="2.9-0.2.1-beta5"):
+    def publication(self, version="2.9-0.2.1-beta5", *, layered=False, stable_layered=False):
         # Full publish entry with only synthetic files and mocked network/Git writes.
-        preview = "-beta" in version
+        preview = any("-" + stage in version for stage in ("pre", "beta", "rc"))
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             build = root / "build"
@@ -61,18 +62,28 @@ class ReleaseTest(unittest.TestCase):
                                              None if preview else version)[1].encode())
             index = build / "pages/index.html"
             index.write_bytes(b"preview")
-            before = dict(track="2.9", version="2.9-0.2.0", schemaVersion=1)
-            tag = "v" + version
+            before = self.item("2.9-0.2.0", b"old synthetic artifact", stable_layered)
+            before.pop("summary")  # Legacy root with no display notes: preserve old resume fixture.
+            identity = r.release_identity(version, layered=layered)
+            tag = identity.tag
             f = SimpleNamespace(root=root, build=build, path=path, jar=jar, body=body, index=index,
                                 note=root / note, version=version, tag=tag, mcmod=mcmod, before=before,
                                 head="a"*40, tree="b"*40, tags=[], events=[], calls=[],
                                 status=b"", urls=[r.ORIGIN], push_urls=[r.ORIGIN], config={},
-                                approved_head="a"*40, tag_object=None, after_tag=None)
+                                approved_head="a"*40, tag_object=None, after_tag=None, identity=identity,
+                                local_extra_tags=set(), remote_extra_tags={})
+            f.source_base = "d"*40
+            f.pages_base = "e"*40
+            f.remote_source, f.remote_pages, f.remote_tag = f.source_base, f.pages_base, None
+            f.cached_source, f.cached_pages = f.remote_source, f.remote_pages
+            f.source_commits = {f.source_base, f.approved_head, "c"*40}
+            f.page_commits = {f.pages_base: (dict(before), b"published old preview")}
+            f.page_parents = {f.pages_base: None}
 
             def rebuild(payload=b"fixture payload", date=(2024, 1, 1, 0, 0, 0), **changes):
                 f.raw = self.make_jar(mcmod, payload, date)
                 jar.write_bytes(f.raw)
-                f.item = dict(self.item(version, f.raw), history={}, **changes)
+                f.item = dict(self.item(version, f.raw, layered), history={}, **changes)
                 f.manifest = dict(before, prerelease=f.item) if preview else f.item
                 path.write_bytes(json.dumps(f.manifest).encode())
 
@@ -91,14 +102,48 @@ class ReleaseTest(unittest.TestCase):
                 records[relative.as_posix()] = dict(size=len(data), sha256=r.digest(data))
             f.approval = prepared / "metadata.json"
             f.approval.write_bytes(json.dumps(dict(sourceCommit=f.head, sourceTree=f.tree,
-                version=version, artifactBytes=len(f.raw), artifactSha256=r.digest(f.raw), files=records)).encode())
+                version=version, releaseTag=tag, artifactBytes=len(f.raw), artifactSha256=r.digest(f.raw),
+                cachedSourceCommit=f.source_base, cachedPagesCommit=f.pages_base, files=records)).encode())
             f.approval_sha = r.digest(f.approval.read_bytes())
 
-            def git(cmd, *args):
+            def git(cmd, *args, data=None, env=None):
                 f.calls.append((cmd, *args))
+                if cmd == "fetch":
+                    f.cached_source, f.cached_pages = f.remote_source, f.remote_pages
+                    return b""
+                if cmd == "ls-remote":
+                    refs = {"refs/heads/2.9": f.remote_source, "refs/heads/gh-pages": f.remote_pages,
+                            "refs/tags/" + tag: f.remote_tag, **f.remote_extra_tags}
+                    patterns = ("refs/heads/2.9", "refs/heads/gh-pages",
+                                *("refs/tags/" + p for p in identity.tag_patterns()))
+                    self.assertEqual(args, ("--refs", "origin", *patterns))
+                    return "".join(f"{commit}\t{ref}\n" for ref, commit in refs.items()
+                                   if commit and any(fnmatch.fnmatchcase(ref, p) for p in patterns)).encode()
+                if cmd == "log":
+                    commit = args[3]
+                    history = []
+                    while commit:
+                        history.append(commit)
+                        commit = f.page_parents.get(commit)
+                    return "\n".join(history).encode()
+                if cmd == "cat-file":
+                    self.assertEqual(args, ("--batch",))
+                    blobs = []
+                    for spec in data.decode("ascii").splitlines():
+                        commit, path = spec.split(":", 1)
+                        self.assertEqual(path, "update/2.9/v1.json")
+                        raw = json.dumps(f.page_commits[commit][0]).encode()
+                        blobs.append(b"a"*40 + b" blob " + str(len(raw)).encode() + b"\n" + raw + b"\n")
+                    return b"".join(blobs)
+                if cmd == "show":
+                    parent, file = args[0].split(":", 1)
+                    stored = f.page_commits[parent]
+                    return stored[1] if file == "index.html" else json.dumps(stored[0]).encode()
                 if cmd == "tag":
                     if args[0] == "--list":
-                        return b"tag" if f.tags else b""
+                        self.assertEqual(args[1:], identity.tag_patterns())
+                        return "\n".join(t for t in [*f.tags, *f.local_extra_tags]
+                                         if any(fnmatch.fnmatchcase(t, p) for p in args[1:])).encode()
                     self.assertEqual(args, (tag, f.approved_head))
                     f.tags.append(args[0])
                     f.tag_object = args[1]
@@ -108,15 +153,23 @@ class ReleaseTest(unittest.TestCase):
                     f.events.append("source")
                     self.assertEqual(args, ("--no-follow-tags", "--no-mirror", "--atomic", "origin",
                         f"{f.approved_head}:refs/heads/2.9", f"{f.tag_object}:refs/tags/{tag}"))
+                    f.remote_source, f.remote_tag = f.approved_head, f.tag_object
                 if cmd == "config":
                     return f.config.get(args[-1], b"false")
                 if cmd == "remote":
                     return "\n".join(f.push_urls if "--push" in args else f.urls).encode()
                 if cmd == "rev-parse":
+                    if args == ("--is-shallow-repository",):
+                        return b"false"
+                    if args[:2] == ("--verify", "--end-of-options"):
+                        candidate = args[2].removesuffix("^{commit}")
+                        return candidate.encode() if candidate in f.source_commits or candidate in f.page_commits else b""
                     if args[0] == "HEAD^{tree}":
                         return f.tree.encode()
                     if args[0] == "origin/gh-pages":
-                        return b"page"
+                        return f.cached_pages.encode()
+                    if args[0] == "origin/2.9":
+                        return f.cached_source.encode()
                     if args[0] == "refs/tags/" + tag:
                         return f.tag_object.encode()
                     if args[0] in ("refs/tags/" + tag + "^{commit}", str(f.tag_object) + "^{commit}"):
@@ -124,20 +177,25 @@ class ReleaseTest(unittest.TestCase):
                     return f.head.encode()
                 if cmd == "status":
                     return f.status
-                return {"branch": b"2.9", "show": json.dumps(before).encode()}.get(cmd, b"")
+                return {"branch": b"2.9"}.get(cmd, b"")
 
             def read(url, limit):
                 if url == f.item["downloadUrl"]:
                     f.events.append("download")
                     return f.raw
-                if "?check=" in url and "pages" not in f.events:
-                    return json.dumps(before).encode()
-                return path.read_bytes()
+                return json.dumps(f.page_commits[f.remote_pages][0]).encode()
 
-            f.request = Mock(return_value={"tag_name": "v" + (before["version"] if preview else version)})
+            def upload_pages(parent, files):
+                self.assertEqual(parent, f.remote_pages)
+                f.events.append("pages")
+                f.remote_pages = "f"*40
+                f.page_parents[f.remote_pages] = parent
+                f.page_commits[f.remote_pages] = (json.loads(files["update/2.9/v1.json"]), files["index.html"])
+
+            f.request = Mock(return_value={"tag_name": r.identity_from_item(before).tag if preview else tag})
             with patch.multiple(r, ROOT=root, BUILD=build, git=git, github=Mock(return_value=f.request),
                                 check_build=Mock(), download=Mock(side_effect=read),
-                                push_pages=Mock(side_effect=lambda *_: f.events.append("pages"))), \
+                                push_pages=Mock(side_effect=upload_pages)), \
                     patch.object(r.time, "sleep"), patch("builtins.print"):
                 yield f
 
@@ -150,7 +208,8 @@ class ReleaseTest(unittest.TestCase):
     def test_retry_after_failed_upload(self):
         with self.publication() as f:
             draft = dict(id=1, draft=True, prerelease=True, body="ok", tag_name=f.tag, assets=[])
-            asset = dict(name=f.jar.name, size=len(f.raw), digest="sha256:" + r.digest(f.raw), state="uploaded")
+            asset = dict(name=f.jar.name, size=len(f.raw), digest="sha256:" + r.digest(f.raw), state="uploaded",
+                         browser_download_url=f.item["downloadUrl"])
             live = dict(draft, draft=False, html_url=f.item["releaseUrl"], assets=[asset])
             f.request.side_effect = [[], draft, TimeoutError(), [draft], asset, live,
                                      {"tag_name": "v" + f.before["version"]}]
@@ -190,8 +249,160 @@ class ReleaseTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "matching verified build"):
                 r.publish(f.version, f.approval, f.approval_sha)
 
+    def test_explicit_layered_approval_and_actual_tag_asset_latest(self):
+        with self.publication("2.9-0.2.1-pre2", layered=True) as f:
+            with self.assertRaisesRegex(ValueError, "separate explicit authorization"):
+                r.publish(f.version, f.approval, f.approval_sha)
+            self.assert_not_exposed(f)
+            original = f.approval.read_bytes()
+            self.update_approval(f, releaseTag=f.identity.alternate_tag)
+            with self.assertRaisesRegex(ValueError, "Invalid release metadata"):
+                r.publish(f.version, f.approval, f.approval_sha, allow_layered_tag=True)
+            self.assert_not_exposed(f)
+            f.approval.write_bytes(original)
+            f.approval_sha = r.digest(original)
+            draft = dict(id=1, draft=True, prerelease=True, body="ok", tag_name=f.tag, assets=[])
+            asset = dict(name=f.jar.name, size=len(f.raw), digest="sha256:" + r.digest(f.raw), state="uploaded",
+                         browser_download_url=f.item["downloadUrl"])
+            live = dict(draft, draft=False, html_url=f.item["releaseUrl"], assets=[asset])
+            f.request.side_effect = [[], draft, asset, live, {"tag_name": r.identity_from_item(f.before).tag}]
+            r.publish(f.version, f.approval, f.approval_sha, allow_layered_tag=True)
+            self.assertEqual(f.events, ["source", "download", "pages"])
+            self.assertEqual(f.tags, [f.tag])
+            self.assertEqual(f.request.call_args_list[1].args[1]["tag_name"], f.identity.tag)
+            self.assertIn("--layered-tag", r.check_build.call_args.args[0])
+        with self.publication() as f:
+            with self.assertRaisesRegex(ValueError, "separate explicit authorization"):
+                r.publish(f.version, f.approval, f.approval_sha, allow_layered_tag=True)
+            self.assert_not_exposed(f)
+
+    def test_old_missing_tag_snapshot_is_readable_but_never_authorizes_first_push(self):
+        with self.publication() as f:
+            self.update_approval(f, releaseTag=None)
+            r.load_reviewed(f.approval, f.approval_sha, f.version, "2.9", True, f.head, f.tree)
+            with self.assertRaisesRegex(ValueError, "Missing approved release tag"):
+                r.publish(f.version, f.approval, f.approval_sha)
+            r.check_build.assert_not_called()
+            self.assert_not_exposed(f)
+        with self.publication(layered=True) as f:
+            self.update_approval(f, cachedSourceCommit=None, cachedPagesCommit=None)
+            with self.assertRaisesRegex(ValueError, "Legacy snapshots cannot establish a layered"):
+                r.publish(f.version, f.approval, f.approval_sha, allow_layered_tag=True)
+            self.assert_not_exposed(f)
+
+    def test_resume_legacy_baseline_snapshot_with_original_history(self):
+        # The intermediate approval schema saved exact cached source/Pages refs,
+        # but still built history from source notes (before releaseTag was stored).
+        # Simulate precisely that immutable approved batch, not a new publish.
+        def original_snapshot(f, *, tag_bound=False, bad_history=False):
+            f.before["summary"] = "already published earlier stable"
+            f.page_commits[f.pages_base] = (dict(f.before), f.page_commits[f.pages_base][1])
+            (f.root / "releases/2.9-0.2.1-beta1.md").write_text("earlier preview", encoding="utf8")
+            history = r.legacy_release_history(f.root, f.version)
+            self.assertNotEqual(history, r.published_history(f.version, f.pages_base, r.local_git, r.unique_json)[1])
+            f.item["history"] = {"2.9-0.2.1-beta1": "changed"} if bad_history else history
+            f.manifest = dict(f.before, prerelease=f.item)
+            raw = json.dumps(f.manifest).encode()
+            f.path.write_bytes(raw)
+            name = "pages/update/2.9/v1.json"
+            (f.approval.parent / name).write_bytes(raw)
+            metadata = json.loads(f.approval.read_bytes())
+            if not tag_bound:
+                del metadata["releaseTag"]
+            metadata["files"][name] = dict(size=len(raw), sha256=r.digest(raw))
+            f.approval.write_bytes(json.dumps(metadata).encode())
+            f.approval_sha = r.digest(f.approval.read_bytes())
+
+        def record_verified(f, remote=True):
+            marker = f.build / (f.jar.stem + "-verified.json")
+            marker.write_bytes(json.dumps([f.pages_base, f.head,
+                *[r.digest(p.read_bytes()) for p in (f.jar, f.body, f.path, f.index)]]).encode())
+            f.tags.append(f.tag)
+            f.tag_object = f.head
+            if remote:
+                f.remote_source, f.remote_tag = f.head, f.tag_object
+            return marker
+
+        with self.publication() as f:
+            original_snapshot(f)
+            r.load_reviewed(f.approval, f.approval_sha, f.version, "2.9", True, f.head, f.tree)
+            with self.assertRaisesRegex(ValueError, "Missing approved release tag"):
+                r.publish(f.version, f.approval, f.approval_sha)
+            self.assert_not_exposed(f)
+            r.check_build.assert_not_called()
+
+        for kind in ("matching", "unrelated", "withdrawn", "only-local-tag", "missing-marker", "remote-source", "bad-tag"):
+            with self.subTest(kind=kind), self.publication() as f, patch.object(r, "publish_jar") as asset:
+                original_snapshot(f)
+                marker = record_verified(f, remote=kind != "only-local-tag")
+                if kind == "unrelated":
+                    self.advance_pages(f)
+                elif kind == "withdrawn":
+                    self.advance_pages(f, dict(f.before, prerelease=self.item("2.9-0.2.1-beta2", b"previous preview")))
+                    self.advance_pages(f, f.before)
+                elif kind == "missing-marker":
+                    marker.unlink()
+                elif kind == "remote-source":
+                    f.remote_source = f.source_base
+                elif kind == "bad-tag":
+                    f.remote_tag = "9"*40
+                if kind in ("matching", "unrelated"):
+                    r.publish(f.version, f.approval, f.approval_sha)
+                    self.assertEqual(f.events, ["source", "pages"])
+                    self.assertEqual(f.page_commits[f.remote_pages][0], f.manifest)
+                    r.publish(f.version, f.approval, f.approval_sha)
+                    self.assertEqual(f.events, ["source", "pages", "source"])
+                    self.assertEqual(asset.call_count, 2)
+                else:
+                    with self.assertRaisesRegex(ValueError, "approved release tag|conflicts|verified build|published history"):
+                        r.publish(f.version, f.approval, f.approval_sha)
+                    self.assertEqual(f.events, [])
+                    r.github.assert_not_called()
+                    asset.assert_not_called()
+                r.check_build.assert_not_called()
+
+        for options in ({"tag_bound": True}, {"bad_history": True}):
+            with self.subTest(options=options), self.publication() as f:
+                original_snapshot(f, **options)
+                with self.assertRaisesRegex(ValueError, "Approved history differs"):
+                    r.load_reviewed(f.approval, f.approval_sha, f.version, "2.9", True, f.head, f.tree)
+
+    def test_flat_preview_keeps_layered_stable_root_and_latest(self):
+        with self.publication("2.9-0.2.1-pre2", stable_layered=True) as f, patch.object(r, "publish_jar"):
+            r.publish(f.version, f.approval, f.approval_sha)
+            self.assertEqual(f.events, ["source", "pages"])
+            self.assertEqual(f.request.call_args.args, ("/latest",))
+            self.assertEqual(r.identity_from_item(f.before).tag, "2.9/v0.2.0/stable")
+            self.assertEqual({k:v for k,v in f.manifest.items() if k != "prerelease"}, f.before)
+            self.assertNotIn("--layered-tag", r.check_build.call_args.args[0])
+
+    def test_alternate_parent_child_conflict_and_race(self):
+        for place in ("local", "remote", "remote-during-build", "local-during-build"):
+            with self.subTest(place=place), self.publication(layered=True) as f:
+                tags = (f.identity.alternate_tag, f.tag.rsplit("/", 1)[0], f.tag + "/child")
+                for tag in tags:
+                    f.local_extra_tags.clear()
+                    f.remote_extra_tags.clear()
+                    def conflict(*_):
+                        if place.startswith("local"):
+                            f.local_extra_tags.add(tag)
+                        else:
+                            f.remote_extra_tags["refs/tags/" + tag] = "2"*40
+                    if place.endswith("during-build"):
+                        r.check_build.side_effect = conflict
+                    else:
+                        conflict()
+                    with self.assertRaisesRegex(ValueError, "tag path conflict"):
+                        r.publish(f.version, f.approval, f.approval_sha, allow_layered_tag=True)
+                    self.assert_not_exposed(f)
+        with self.publication() as f:
+            f.remote_extra_tags["refs/tags/" + f.identity.alternate_tag] = "2"*40
+            with self.assertRaisesRegex(ValueError, "tag path conflict"):
+                r.publish(f.version, f.approval, f.approval_sha)
+            self.assert_not_exposed(f)
+
     def test_reviewed_zip_metadata_only_change(self):
-        for version in ("2.9-0.2.1-beta5", "2.9-0.2.1"):
+        for version in ("2.9-0.2.1-beta5", "2.9-0.2.1-rc1", "2.9-0.2.1-pre2", "2.9-0.2.1"):
             with self.subTest(version=version), self.publication(version) as f, patch.object(r, "publish_jar") as expose:
                 prior = r.digest(f.raw)
                 r.check_build.side_effect = lambda *_: f.rebuild(date=(2025, 1, 1, 0, 0, 0))
@@ -200,6 +411,202 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(f.tags, [f.tag])
                 self.assertEqual(f.events, ["source", "pages"])
                 self.assertEqual(expose.call_args.args[3], f.raw)
+
+    def update_approval(self, f, **changes):
+        metadata = json.loads(f.approval.read_bytes())
+        for key, value in changes.items():
+            if value is None:
+                metadata.pop(key, None)
+            else:
+                metadata[key] = value
+        f.approval.write_bytes(json.dumps(metadata).encode())
+        f.approval_sha = r.digest(f.approval.read_bytes())
+
+    def advance_pages(self, f, manifest=None, index=None):
+        parent = f.remote_pages
+        old_manifest, old_index = f.page_commits[parent]
+        f.remote_pages = f"{len(f.page_commits):040x}"
+        f.page_parents[f.remote_pages] = parent
+        f.page_commits[f.remote_pages] = (dict(old_manifest if manifest is None else manifest),
+                                         old_index if index is None else index)
+
+    def test_approved_source_and_pages_baseline_stops_before_tag(self):
+        for change in ("source", "new-preview", "same-track", "index", "json-type"):
+            with self.subTest(change=change), self.publication("2.9-0.2.1") as f:
+                if change == "source":
+                    # Still an ancestor of the source under review, but not the approved ancestor.
+                    f.remote_source = "c"*40
+                elif change == "new-preview":
+                    self.advance_pages(f, dict(f.before, prerelease=self.item("2.9-0.2.1-beta1", b"new")))
+                elif change == "same-track":
+                    self.advance_pages(f, dict(f.before, summary="changed"))
+                elif change == "index":
+                    self.advance_pages(f, index=b"changed shared preview")
+                else:
+                    f.page_commits[f.pages_base][0]["extra"] = 1
+                    self.advance_pages(f, dict(f.before, extra=True))
+                with self.assertRaisesRegex(ValueError, "Approved (source|Pages) baseline changed"):
+                    r.publish(f.version, f.approval, f.approval_sha)
+                r.check_build.assert_not_called()
+                self.assert_not_exposed(f)
+
+    def test_public_preview_then_withdrawal_still_requires_new_history_review(self):
+        with self.publication() as f:
+            added = self.item("2.9-0.2.1-beta2", b"published")
+            self.advance_pages(f, dict(f.before, prerelease=added))
+            self.advance_pages(f, f.before)
+            # Current v1 and shared index are byte-equivalent to the originally
+            # approved public baseline, but this same-cycle preview is now history.
+            self.assertEqual(f.page_commits[f.remote_pages], f.page_commits[f.pages_base])
+            with self.assertRaisesRegex(ValueError, "Approved published history changed"):
+                r.publish(f.version, f.approval, f.approval_sha)
+            r.check_build.assert_not_called()
+            self.assert_not_exposed(f)
+
+    def test_withdrawn_higher_preview_stops_earlier_candidate(self):
+        with self.publication("2.9-0.2.1-pre2") as f:
+            added = self.item("2.9-0.2.1-pre10", b"published later preview")
+            self.advance_pages(f, dict(f.before, prerelease=added))
+            self.advance_pages(f, f.before)
+            self.assertEqual(f.page_commits[f.remote_pages], f.page_commits[f.pages_base])
+            with self.assertRaisesRegex(ValueError, "advance beyond previously published"):
+                r.publish(f.version, f.approval, f.approval_sha)
+            r.check_build.assert_not_called()
+            self.assert_not_exposed(f)
+
+    def test_unrelated_pages_commit_can_advance_before_first_publish(self):
+        with self.publication("2.9-0.2.1") as f, patch.object(r, "publish_jar"):
+            self.advance_pages(f)  # Only unrelated paths changed; both overwritten files are identical.
+            parent = f.remote_pages
+            r.publish(f.version, f.approval, f.approval_sha)
+            self.assertEqual(f.events, ["source", "pages"])
+            self.assertEqual(r.push_pages.call_args.args[0], parent)
+
+    def test_remote_ref_changes_during_build_stop_before_tag(self):
+        for change in ("source", "pages", "tag"):
+            with self.subTest(change=change), self.publication() as f:
+                def rebuild(*_):
+                    if change == "source":
+                        f.remote_source = "c"*40
+                    elif change == "pages":
+                        self.advance_pages(f)
+                    else:
+                        f.remote_tag = f.approved_head
+                r.check_build.side_effect = rebuild
+                with self.assertRaisesRegex(ValueError, "Remote publication refs changed during validation"):
+                    r.publish(f.version, f.approval, f.approval_sha)
+                self.assert_not_exposed(f)
+
+    def test_remote_change_after_local_tag_stops_before_publication(self):
+        with self.publication() as f:
+            f.after_tag = lambda: setattr(f, "remote_source", "c"*40)
+            with self.assertRaisesRegex(ValueError, "Remote publication refs changed before push"):
+                r.publish(f.version, f.approval, f.approval_sha)
+            self.assertEqual(f.tags, [f.tag])
+            self.assertIsNone(f.remote_tag)
+            self.assertEqual(f.events, [])
+            r.push_pages.assert_not_called()
+
+    def test_missing_or_wrong_baseline_cannot_start_publication(self):
+        for change in ("legacy", "partial", "malformed", "missing-object", "wrong-source", "wrong-pages"):
+            with self.subTest(change=change), self.publication() as f:
+                if change == "legacy":
+                    self.update_approval(f, cachedSourceCommit=None, cachedPagesCommit=None, releaseTag=None)
+                    # The actual old snapshot schema remains a valid read-only reviewed snapshot.
+                    content = r.load_reviewed(f.approval, f.approval_sha, f.version, "2.9", True,
+                                              f.approved_head, f.tree)
+                    self.assertEqual(len(content), 4)
+                elif change == "partial":
+                    self.update_approval(f, cachedPagesCommit=None)
+                elif change == "malformed":
+                    self.update_approval(f, cachedSourceCommit="HEAD")
+                elif change == "missing-object":
+                    self.update_approval(f, cachedPagesCommit="9"*40)
+                elif change == "wrong-source":
+                    self.update_approval(f, cachedSourceCommit="c"*40)
+                else:
+                    f.page_commits["2"*40] = (dict(f.before, summary="wrong"), b"different")
+                    self.update_approval(f, cachedPagesCommit="2"*40)
+                with self.assertRaisesRegex(ValueError, "baseline|Baseline"):
+                    r.publish(f.version, f.approval, f.approval_sha)
+                r.check_build.assert_not_called()
+                self.assert_not_exposed(f)
+
+    def test_local_tag_is_not_proof_of_prior_publication(self):
+        for legacy in (False, True):
+            with self.subTest(legacy=legacy), self.publication() as f, patch.object(r, "publish_jar"):
+                with patch.object(r, "push_refs", side_effect=TimeoutError):
+                    with self.assertRaises(TimeoutError):
+                        r.publish(f.version, f.approval, f.approval_sha)
+                self.assertEqual(f.tags, [f.tag])
+                self.assertIsNone(f.remote_tag)
+                self.assertEqual(f.remote_source, f.source_base)
+                self.assertEqual(f.events, [])
+                if legacy:
+                    self.update_approval(f, cachedSourceCommit=None, cachedPagesCommit=None, releaseTag=None)
+                    with self.assertRaisesRegex(ValueError, "Missing approved publication baseline"):
+                        r.publish(f.version, f.approval, f.approval_sha)
+                    self.assertEqual(f.events, [])
+                else:
+                    # Existing marker is reusable with the same approved source.
+                    r.publish(f.version, f.approval, f.approval_sha)
+                    self.assertEqual(f.events, ["source", "pages"])
+                r.check_build.assert_called_once()
+
+    def test_legacy_resume_requires_real_remote_source_and_tag(self):
+        for change in ("matching", "unrelated", "changed-index", "missing-remote-tag", "different-source"):
+            with self.subTest(change=change), self.publication() as f, patch.object(r, "publish_jar") as asset:
+                asset.side_effect = TimeoutError
+                with self.assertRaises(TimeoutError):
+                    r.publish(f.version, f.approval, f.approval_sha)
+                self.assertEqual(f.events, ["source"])
+                self.update_approval(f, cachedSourceCommit=None, cachedPagesCommit=None, releaseTag=None)
+                asset.side_effect = None
+                if change == "unrelated":
+                    self.advance_pages(f)
+                elif change == "changed-index":
+                    self.advance_pages(f, index=b"new preview after staging")
+                elif change == "missing-remote-tag":
+                    f.remote_tag = None
+                elif change == "different-source":
+                    f.remote_source = "c"*40
+                if change in ("matching", "unrelated"):
+                    r.publish(f.version, f.approval, f.approval_sha)
+                    self.assertEqual(f.events, ["source", "source", "pages"])
+                else:
+                    with self.assertRaisesRegex(ValueError, "baseline|conflicts"):
+                        r.publish(f.version, f.approval, f.approval_sha)
+                    self.assertEqual(f.events, ["source"])
+                r.check_build.assert_called_once()
+
+    def test_resume_own_completed_pages_never_pushes_pages_twice(self):
+        for version in ("2.9-0.2.1", "2.9-0.2.1-beta5"):
+            with self.subTest(version=version), self.publication(version) as f, patch.object(r, "publish_jar"):
+                r.publish(f.version, f.approval, f.approval_sha)
+                r.publish(f.version, f.approval, f.approval_sha)
+                self.assertEqual(f.events, ["source", "pages", "source"])
+                self.update_approval(f, cachedSourceCommit=None, cachedPagesCommit=None, releaseTag=None)
+                r.publish(f.version, f.approval, f.approval_sha)
+                self.assertEqual(f.events, ["source", "pages", "source", "source"])
+                self.assertEqual(f.tags, [f.tag])
+                r.check_build.assert_called_once()
+                r.push_pages.assert_called_once()
+                self.advance_pages(f, index=b"changed after publication")
+                with self.assertRaisesRegex(ValueError, "Approved Pages baseline changed"):
+                    r.publish(f.version, f.approval, f.approval_sha)
+                r.push_pages.assert_called_once()
+
+    def test_remote_change_before_pages_leaves_verified_batch_for_retry(self):
+        with self.publication() as f, patch.object(r, "publish_jar") as asset:
+            asset.side_effect = lambda *_: self.advance_pages(f)
+            with self.assertRaisesRegex(ValueError, "Remote publication refs changed before Pages"):
+                r.publish(f.version, f.approval, f.approval_sha)
+            self.assertEqual(f.events, ["source"])
+            r.push_pages.assert_not_called()
+            asset.side_effect = None
+            r.publish(f.version, f.approval, f.approval_sha)
+            self.assertEqual(f.events, ["source", "source", "pages"])
+            r.check_build.assert_called_once()
 
     def test_changed_rebuilt_entry_before_tag(self):
         with self.publication() as f:
@@ -372,7 +779,8 @@ class ReleaseTest(unittest.TestCase):
 
     def test_real_effective_push_config_without_remote_access(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(r, "ROOT", Path(folder)), \
-                patch.dict(os.environ, {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}):
+                patch.dict(os.environ, {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+                                        "GIT_CONFIG_COUNT": "0", "GIT_CONFIG_PARAMETERS": ""}):
             r.git("init", "-q")
             r.git("remote", "add", "origin", r.ORIGIN)
             r.check_push_target()
@@ -396,7 +804,8 @@ class ReleaseTest(unittest.TestCase):
     def test_bad_digest_stops_before_publish(self):
         raw = b"jar"
         item = self.item("2.9-0.2.1-rc1", raw)
-        request = Mock(side_effect=[[], dict(id=1, draft=True, prerelease=True, body="ok", assets=[]),
+        request = Mock(side_effect=[[], dict(id=1, draft=True, prerelease=True, body="ok", assets=[],
+                                         tag_name="v" + item["version"]),
                                     dict(name=item["fileName"], size=3, state="uploaded", digest="bad")])
         with self.assertRaises(ValueError):
             r.publish_jar(request, item, "ok", raw, True)
@@ -417,7 +826,8 @@ class ReleaseTest(unittest.TestCase):
                 return original(*args, **kwargs)
 
             with patch.multiple(r, ROOT=root, BUILD=root, git=local), \
-                    patch.dict(os.environ, {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}):
+                    patch.dict(os.environ, {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+                                        "GIT_CONFIG_COUNT": "0", "GIT_CONFIG_PARAMETERS": ""}):
                 local("init", "-q")
                 local("remote", "add", "origin", r.ORIGIN)
                 local("config", "user.name", "Fixture")
@@ -427,6 +837,13 @@ class ReleaseTest(unittest.TestCase):
                 parent = local("commit-tree", tree, "-m", "fixture").decode().strip()
                 local("update-ref", "HEAD", parent)
                 local("read-tree", parent)
+                self.assertEqual(r.exact_commit(parent), parent)
+                with self.assertRaisesRegex(ValueError, "Invalid approved or staged baseline commit"):
+                    r.exact_commit(parent[:12])
+                local("tag", "-a", "fixture-tag", parent, "-m", "fixture")
+                tag_object = local("rev-parse", "refs/tags/fixture-tag").decode().strip()
+                with self.assertRaisesRegex(ValueError, "Baseline must be an exact commit"):
+                    r.exact_commit(tag_object)
                 r.push_pages(parent, {"index.html": b"html", "update/2.9/v1.json": b"{}"})
                 self.assertEqual(local("show", commits[0] + ":index.html"), b"html")
                 self.assertEqual(local("show", commits[0] + ":update/2.9/v1.json"), b"{}")

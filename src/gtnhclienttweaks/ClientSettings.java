@@ -47,8 +47,12 @@ public final class ClientSettings {
     }
 
     public boolean needsRestart() {
-        return enabled(ConfigStore.STATION_PATCH) != Plugin.stationLoaded
-            || enabled(ConfigStore.SCALE_PATCH) != Plugin.scaleLoaded;
+        return needsRestart(ConfigStore.STATION_PATCH) || needsRestart(ConfigStore.SCALE_PATCH);
+    }
+
+    public boolean needsRestart(String key) {
+        return ConfigStore.STATION_PATCH.equals(key) && enabled(key) != Plugin.stationLoaded
+            || ConfigStore.SCALE_PATCH.equals(key) && enabled(key) != Plugin.scaleLoaded;
     }
 
     public void toggle(String key) throws IOException {

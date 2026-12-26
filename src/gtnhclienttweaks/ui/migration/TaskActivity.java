@@ -1,7 +1,7 @@
 package gtnhclienttweaks.ui.migration;
 
-import gtnhclienttweaks.L10n;
-import gtnhclienttweaks.ui.UiChrome;
+import gtnhclienttweaks.common.L10n;
+import gtnhclienttweaks.ui.shared.UiChrome;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;

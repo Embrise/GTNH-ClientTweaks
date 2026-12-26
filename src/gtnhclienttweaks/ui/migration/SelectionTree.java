@@ -1,12 +1,12 @@
 package gtnhclienttweaks.ui.migration;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationSelection;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.migration.transfer.MigrationEngine;
-import gtnhclienttweaks.ui.UiChrome;
+import gtnhclienttweaks.ui.shared.UiChrome;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
 import gtnhclienttweaks.ui.migration.PreferenceRows.Observations;
 import java.util.*;

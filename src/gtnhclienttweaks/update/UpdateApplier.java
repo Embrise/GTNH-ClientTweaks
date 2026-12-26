@@ -4,6 +4,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Method;
 import java.nio.file.Files;
+import java.nio.file.FileStore;
+import java.nio.file.FileSystems;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -74,38 +76,146 @@ public final class UpdateApplier {
             || !sidecar.toAbsolutePath().normalize().getParent().equals(active.toAbsolutePath().normalize().getParent()))
             throw new IOException("Invalid update attempt identity");
         Path record = failurePath(sidecar);
-        Path staged = Files.createTempFile(record.getParent(), "gtnh-attempt-", ".tmp");
+        // The manager and its extracted helper may record the same attempt.
+        // Do not replace a different record; explicit redownload can retire an
+        // existing snapshot, but a later competitor has not authorized cleanup.
+        if (!Files.notExists(record, LinkOption.NOFOLLOW_LINKS)) {
+            if (identity.equals(readAttempt(record))) return;
+            throw new IOException("Another update attempt record exists");
+        }
+        Path directory = Files.createTempDirectory(record.getParent(), "gtnh-attempt-");
+        Path staged = directory.resolve("attempt");
         try {
-            Files.write(staged, identity.getBytes(java.nio.charset.StandardCharsets.UTF_8));
-            Files.move(staged, record, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            Files.write(staged, identity.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                java.nio.file.StandardOpenOption.CREATE_NEW);
+            try { Files.createLink(record, staged); }
+            catch (java.nio.file.FileAlreadyExistsException occupied) {
+                if (!identity.equals(readAttempt(record))) throw occupied;
+            }
         } finally {
             Files.deleteIfExists(staged);
+            Files.deleteIfExists(directory);
         }
     }
 
     static boolean previousFailure(Path sidecar, Path active, String runningSha, Path pending, String sha) {
-        String identity = attemptIdentity(active, runningSha, pending, sha);
-        Path record = failurePath(sidecar);
+        // An existing attempt, even a different valid one, cannot authorize
+        // another automatic exit. Explicit download can retire its captured state.
+        try { return !Files.notExists(failurePath(sidecar), LinkOption.NOFOLLOW_LINKS); }
+        catch (SecurityException ignored) { return true; }
+    }
+
+    static void clearMatchingAttempt(Path sidecar, Path pending, String sha, Path proof, byte[] expected) {
         try {
-            if (Files.notExists(record, LinkOption.NOFOLLOW_LINKS)) return false;
-            if (identity == null || !Files.isRegularFile(record, LinkOption.NOFOLLOW_LINKS)
-                || Files.size(record) > 4096) return true;
-            String saved = readAttempt(record);
-            if (saved == null) return true;
-            return identity.equals(saved);
-        } catch (IOException | SecurityException ignored) {
-            // An unreadable existing attempt cannot authorize another automatic install.
-            return true;
+            String saved = proof == null ? null : readAttempt(proof);
+            if (saved != null && saved.endsWith("\n" + pending.getFileName() + "\n" + sha.toLowerCase(Locale.ROOT)))
+                retireRecord(failurePath(sidecar), proof, expected);
+        } catch (IOException | RuntimeException ignored) {}
+    }
+
+    // A private hard link identifies the actual file, including on Windows where
+    // BasicFileAttributes.fileKey() may be null. An unavailable identity means
+    // retain the recovery record rather than authorizing a path-only deletion.
+    static Path captureRecord(Path record) {
+        if (record == null) return null;
+        Path directory = null, proof = null;
+        try {
+            Path source = record.toAbsolutePath().normalize();
+            if (!Files.isRegularFile(source, LinkOption.NOFOLLOW_LINKS)) return null;
+            directory = Files.createTempDirectory(source.getParent(), "gtnh-update-state-");
+            proof = directory.resolve("proof");
+            Files.createLink(proof, source);
+            if (!Files.isRegularFile(proof, LinkOption.NOFOLLOW_LINKS)) {
+                releaseRecord(proof);
+                return null;
+            }
+            return proof;
+        } catch (IOException | RuntimeException unavailable) {
+            if (proof != null) releaseRecord(proof);
+            else if (directory != null) try { Files.deleteIfExists(directory); } catch (IOException ignored) {}
+            return null;
         }
     }
 
-    static void clearMatchingAttempt(Path sidecar, Path pending, String sha) {
-        Path record = failurePath(sidecar);
+    static byte[] recordBytes(Path record, int limit) throws IOException {
+        if (record == null || !Files.isRegularFile(record, LinkOption.NOFOLLOW_LINKS)
+                || Files.size(record) > limit) return null;
+        try (InputStream in = Files.newInputStream(record)) {
+            java.io.ByteArrayOutputStream bytes = new java.io.ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = in.read(buffer)) >= 0) {
+                if (bytes.size() + count > limit) return null;
+                bytes.write(buffer, 0, count);
+            }
+            return bytes.toByteArray();
+        }
+    }
+
+    static boolean retireRecord(Path record, Path proof, byte[] expected) {
+        return expected != null && retireMatching(record, proof, path -> {
+            try { return java.util.Arrays.equals(expected, recordBytes(path, expected.length)); }
+            catch (IOException unavailable) { return false; }
+        });
+    }
+
+    static boolean retireVerifiedFile(Path record, Path proof, String sha) {
+        return retireMatching(record, proof, path -> {
+            try { return matchesSha256(path, sha); }
+            catch (IOException unavailable) { return false; }
+        });
+    }
+
+    private static boolean retireMatching(Path record, Path proof, java.util.function.Predicate<Path> verified) {
+        if (proof == null) return false;
+        Path retired = proof.resolveSibling("retained-" + record.getFileName());
+        boolean moved = false, removed = false;
         try {
-            String saved = readAttempt(record);
-            if (saved != null && saved.endsWith("\n" + pending.getFileName() + "\n" + sha.toLowerCase(Locale.ROOT)))
-                Files.deleteIfExists(record);
-        } catch (IOException | RuntimeException ignored) {}
+            if (!Files.isRegularFile(record, LinkOption.NOFOLLOW_LINKS)
+                    || !Files.isSameFile(record, proof) || !verified.test(proof)) return false;
+            // Never delete a public path based on a prior lookup. Remove its name
+            // into our private workspace, and check the actual file we obtained.
+            if (!Files.notExists(retired, LinkOption.NOFOLLOW_LINKS)) return false;
+            moveToPrivate(record, retired);
+            moved = true;
+            if (Files.isRegularFile(retired, LinkOption.NOFOLLOW_LINKS)
+                    && Files.isSameFile(retired, proof) && verified.test(retired)) {
+                Files.delete(retired);
+                removed = true;
+                return true;
+            }
+        } catch (IOException | RuntimeException preserve) {
+        } finally {
+            // A competing file may have been obtained instead, or the check failed.
+            // Restore without replacing any later occupant. Keep the private copy
+            // if restoration fails; the original name is not safe to overwrite.
+            if (moved && !removed) restoreMoved(record, retired);
+        }
+        return false;
+    }
+
+    static void releaseRecord(Path proof) {
+        if (proof == null) return;
+        try {
+            Files.deleteIfExists(proof);
+            // Nonempty means a competing file is retained; never recursively clean.
+            Files.deleteIfExists(proof.getParent());
+        } catch (IOException | RuntimeException preserve) {}
+    }
+
+    private static byte[] installRecord(Path proof, Path pending, String sha) throws IOException {
+        byte[] bytes = recordBytes(proof, 2 * 1024 * 1024);
+        if (bytes == null) return null;
+        java.util.Properties metadata = new java.util.Properties();
+        try {
+            metadata.load(new java.io.StringReader(new String(bytes, java.nio.charset.StandardCharsets.UTF_8)));
+        } catch (IllegalArgumentException invalid) { return null; }
+        String name = metadata.getProperty("fileName", "").trim();
+        String version = metadata.getProperty("version", "").trim();
+        return name.equals("GTNH-ClientTweaks-" + version + ".jar")
+                && pending.getFileName().toString().equals(name + ".pending")
+                && standardTrack(pending.resolveSibling(name)) != null
+                && sha.equalsIgnoreCase(metadata.getProperty("sha256", "").trim()) ? bytes : null;
     }
 
     private static String readAttempt(Path record) throws IOException {
@@ -137,18 +247,40 @@ public final class UpdateApplier {
         Path newJar = Paths.get(args[3]);
         String expectedSha256 = args[4];
         Path sidecar = args[5].isEmpty() ? null : Paths.get(args[5]);
-        if (!install(oldJar, pendingJar, newJar, expectedSha256, sidecar, 60_000L, () -> {}, args[7], args[8])) return null;
-        return args.length == 10 ? prismCommand(oldJar.getParent(), args[9]) : null;
+        String guide = null;
+        try {
+            byte[] bytes = recordBytes(Paths.get(args[6]).resolve("recovery-guide.txt"), 8192);
+            if (bytes != null) guide = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
+        } catch (IOException | RuntimeException unavailable) {}
+        if (!install(oldJar, pendingJar, newJar, expectedSha256, sidecar, 60_000L, () -> {}, () -> {}, args[7], args[8], guide)) return null;
+        return args.length == 10 && readyToRestart(oldJar, newJar, expectedSha256)
+            ? prismCommand(oldJar.getParent(), args[9]) : null;
     }
 
     // Extracted alone. A custom name or another compatibility track is never a rename candidate.
     static boolean standardNames(Path active, Path target) {
-        String version = "\\d+\\.\\d+\\.\\d+(?:-(?:beta|rc)[1-9]\\d*)?(?:-dev[1-9]\\d*)?\\.jar";
-        String prefix = "(GTNH-ClientTweaks-\\d+\\.\\d+(?:\\.\\d+)?-)";
-        java.util.regex.Matcher match = java.util.regex.Pattern.compile(prefix + version)
-            .matcher(active.getFileName().toString());
-        return match.matches() && target.getFileName().toString().matches(
-            java.util.regex.Pattern.quote(match.group(1)) + version);
+        String line = standardTrack(active);
+        return line != null && line.equals(standardTrack(target));
+    }
+
+    // This helper is extracted as one class, so it deliberately has no mod
+    // dependencies. Its filename grammar is covered by the shared version tests.
+    private static String standardTrack(Path file) {
+        String name = file.getFileName().toString();
+        if (name.length() > "GTNH-ClientTweaks-".length() + 100 + ".jar".length()) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+            "GTNH-ClientTweaks-(\\d+\\.\\d+(?:\\.\\d+)?)-(\\d+)\\.(\\d+)\\.(\\d+)"
+                + "(?:-(?:pre|beta|rc)([1-9]\\d*))?(?:-dev([1-9]\\d*))?\\.jar").matcher(name);
+        if (!m.matches()) return null;
+        try {
+            for (String part : m.group(1).split("\\."))
+                Integer.parseInt(part);
+            for (int i = 2; i <= 6; i++)
+                if (m.group(i) != null) Integer.parseInt(m.group(i));
+        } catch (NumberFormatException invalid) {
+            return null;
+        }
+        return m.group(1);
     }
 
     private static void syncName(Path active, Path target, String sha) {
@@ -159,10 +291,8 @@ public final class UpdateApplier {
         int retries = java.io.File.separatorChar == '\\' ? 12 : 0;
         while (true) {
             try {
-                if (!Files.isRegularFile(active, LinkOption.NOFOLLOW_LINKS)
-                        || !sha256Hex(active).equalsIgnoreCase(sha)
-                        || !Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) return;
-                Files.move(active, target, StandardCopyOption.ATOMIC_MOVE);
+                if (!Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) return;
+                moveNameIfSupported(active, target, sha);
                 return;
             } catch (java.nio.file.AtomicMoveNotSupportedException | java.nio.file.FileAlreadyExistsException
                     | java.nio.file.NoSuchFileException stop) {
@@ -178,6 +308,50 @@ public final class UpdateApplier {
             } catch (IOException | SecurityException ignored) {
                 return;
             }
+        }
+    }
+
+    /**
+     * Optional filename correction requires a single, native no-replace rename.
+     * The verified standard Windows implementation on a same-volume NTFS directory
+     * uses MoveFileEx with flags=0 for a plain move; ATOMIC_MOVE instead uses
+     * REPLACE_EXISTING. Do not apply the former assumption to other providers.
+     */
+    private static boolean moveNameIfSupported(Path active, Path target, String sha) throws IOException {
+        if (java.io.File.separatorChar != '\\'
+                || active.getFileSystem() != FileSystems.getDefault()
+                || target.getFileSystem() != FileSystems.getDefault()
+                || !"sun.nio.fs.WindowsFileSystemProvider".equals(active.getFileSystem().provider().getClass().getName())
+                || !active.isAbsolute() || !active.normalize().equals(active)
+                || !target.isAbsolute() || !target.normalize().equals(target)
+                || active.getParent() == null || !active.getParent().equals(target.getParent())
+                || !standardNames(active, target)) return false;
+        Path parent = active.getParent();
+        String drive = parent.getRoot().toString();
+        if (!drive.matches("[A-Za-z]:\\\\")
+                || !parent.toRealPath().equals(parent)
+                || !Files.isRegularFile(active, LinkOption.NOFOLLOW_LINKS)
+                || !active.toRealPath().equals(active)) return false;
+        FileStore store = Files.getFileStore(parent);
+        if (!"NTFS".equalsIgnoreCase(store.type()) || !store.equals(Files.getFileStore(active))) return false;
+        // Same parent on the same real volume: no cross-volume copy/delete fallback.
+        // Revalidate the active bytes after the real path/store checks. No replace
+        // option: the native filesystem rejects an intervening target creator.
+        if (!matchesSha256(active, sha)) return false;
+        Files.move(active, target);
+        return true;
+    }
+
+    private static boolean readyToRestart(Path active, Path target, String sha) {
+        try {
+            Path old = active.toAbsolutePath().normalize(), advertised = target.toAbsolutePath().normalize();
+            if (old.equals(advertised)) return matchesSha256(old, sha);
+            // A competing standard name remains untouched. A successful byte swap
+            // alone cannot authorize restarting a game with two possible load paths.
+            return (matchesSha256(old, sha) && Files.notExists(advertised, LinkOption.NOFOLLOW_LINKS))
+                || (matchesSha256(advertised, sha) && Files.notExists(old, LinkOption.NOFOLLOW_LINKS));
+        } catch (IOException | RuntimeException unavailable) {
+            return false;
         }
     }
 
@@ -229,87 +403,298 @@ public final class UpdateApplier {
 
     static boolean applyNow(Path oldJar, Path pendingJar, Path newJar, String expectedSha256,
                             Path sidecar, long lockWaitMs, Runnable afterBackup) {
-        return install(oldJar, pendingJar, newJar, expectedSha256, sidecar, lockWaitMs, afterBackup, null, null);
+        return applyNow(oldJar, pendingJar, newJar, expectedSha256, sidecar, lockWaitMs, afterBackup, () -> {});
+    }
+
+    // A deterministic seam for the two native operations, including interrupted recovery.
+    static boolean applyNow(Path oldJar, Path pendingJar, Path newJar, String expectedSha256,
+                            Path sidecar, long lockWaitMs, Runnable afterBackup, Runnable beforePublish) {
+        return install(oldJar, pendingJar, newJar, expectedSha256, sidecar, lockWaitMs, afterBackup, beforePublish, null, null, null);
     }
 
     private static boolean install(Path oldJar, Path pendingJar, Path newJar, String expectedSha256,
-                                   Path sidecar, long lockWaitMs, Runnable afterBackup,
-                                   String runningSha, String backupName) {
-        if (pendingJar == null || newJar == null || !Files.isRegularFile(pendingJar, LinkOption.NOFOLLOW_LINKS)) {
-            return false;
-        }
-        try {
-            String actualSha = sha256Hex(pendingJar);
-            if (expectedSha256 == null || !actualSha.equalsIgnoreCase(expectedSha256.trim())) {
-                return false;
-            }
-        } catch (IOException e) {
-            return false;
-        }
-
-        // Commit at the existing path first. Renaming is independent of installation.
-        if (oldJar == null) return false;
+                                   Path sidecar, long lockWaitMs, Runnable afterBackup, Runnable beforePublish,
+                                   String runningSha, String backupName, String guide) {
+        if (oldJar == null || pendingJar == null || newJar == null || expectedSha256 == null) return false;
+        String expected = expectedSha256.trim();
+        if (!expected.matches("[0-9a-fA-F]{64}")) return false;
         Path active = oldJar.toAbsolutePath().normalize();
         Path pending = pendingJar.toAbsolutePath().normalize();
         Path advertised = newJar.toAbsolutePath().normalize();
-        if (!Files.isRegularFile(active, LinkOption.NOFOLLOW_LINKS) || active.equals(pending)
-            || !active.getParent().equals(pending.getParent())
-            || !active.getParent().equals(advertised.getParent())
-            || (!active.equals(advertised) && !Files.notExists(advertised, LinkOption.NOFOLLOW_LINKS))) return false;
+        if (active.getParent() == null || active.equals(pending) || !active.getParent().equals(pending.getParent())
+                || !active.getParent().equals(advertised.getParent())
+                || !Files.isRegularFile(active, LinkOption.NOFOLLOW_LINKS)
+                || !Files.isRegularFile(pending, LinkOption.NOFOLLOW_LINKS)
+                || !availableName(active, advertised)) return false;
+        Path transaction = null, oldProof = null, pendingProof = null, incoming = null, held = null, backup = null;
+        Path sideProof = null, attemptProof = null, record = null;
+        byte[] sideBytes = null, attemptBytes = null;
+        String oldSha = null;
+        boolean completed = false, canClean = false;
         try {
-            String oldSha = sha256Hex(active);
-            if (runningSha != null && !oldSha.equals(runningSha)) return false;
+            // Preserve initial identities and use a private, independently copied incoming
+            // file. A later change of either public pathname is not a valid new candidate.
+            transaction = Files.createTempDirectory(active.getParent(), "gtnh-update-recovery-");
+            oldProof = Files.createLink(transaction.resolve("original.proof"), active);
+            pendingProof = Files.createLink(transaction.resolve("pending.proof"), pending);
+            oldSha = sha256Hex(oldProof);
+            if (runningSha != null && !oldSha.equalsIgnoreCase(runningSha)) return false;
+            if (!sameVerified(active, oldProof, oldSha) || !sameVerified(pending, pendingProof, expected)) return false;
+            incoming = transaction.resolve("incoming.held");
+            Files.copy(pendingProof, incoming);
+            if (!matchesSha256(incoming, expected)) return false;
+            forceFile(incoming);
+
+            if (sidecar != null && active.getParent().equals(sidecar.toAbsolutePath().normalize().getParent())) {
+                record = sidecar.toAbsolutePath().normalize();
+                sideProof = captureRecord(record);
+                attemptProof = captureRecord(failurePath(record));
+                try {
+                    sideBytes = installRecord(sideProof, pending, expected);
+                    String expectedAttempt = attemptIdentity(active, oldSha, pending, expected);
+                    if (attemptProof != null && expectedAttempt != null && expectedAttempt.equals(readAttempt(attemptProof)))
+                        attemptBytes = recordBytes(attemptProof, 4096);
+                } catch (IOException | RuntimeException preserve) {}
+            }
+
             // Even a custom or stale active name gets a rollback labelled with the actual version.
             if (backupName == null) backupName = active.getFileName().toString();
-            else if (!backupName.matches("GTNH-ClientTweaks-[A-Za-z0-9._-]+[.]jar")
-                    || backupName.contains("..")) return false;
-            Path backup = active.resolveSibling(backupName + "." + oldSha + ".rollback");
+            else if (!backupName.matches("GTNH-ClientTweaks-[A-Za-z0-9._-]+[.]jar") || backupName.contains("..")) return false;
+            backup = active.resolveSibling(backupName + "." + oldSha + ".rollback");
             boolean reuse = !Files.notExists(backup, LinkOption.NOFOLLOW_LINKS);
             if (!reuse) {
-                Path staged = Files.createTempFile(active.getParent(), "gtnh-rollback-", ".tmp");
-                try {
-                    Files.copy(active, staged, StandardCopyOption.REPLACE_EXISTING);
-                    if (!oldSha.equals(sha256Hex(staged))) return false;
-                    Files.move(staged, backup, StandardCopyOption.ATOMIC_MOVE);
-                } finally {
-                    Files.deleteIfExists(staged);
-                }
+                Path staged = transaction.resolve("rollback.copy");
+                Files.copy(oldProof, staged);
+                if (!matchesSha256(staged, oldSha)) return false;
+                forceFile(staged);
+                publishRollback(staged, backup);
             }
-            if (!Files.isRegularFile(backup, LinkOption.NOFOLLOW_LINKS) || !oldSha.equals(sha256Hex(backup))) return false;
-            // A repeat installation can reuse a verified backup. Keep it among the newest three.
-            if (reuse) Files.setLastModifiedTime(backup, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis()));
-            afterBackup.run();
-            long deadline = System.currentTimeMillis() + Math.max(0L, lockWaitMs);
-            while (true) {
+            if (!validRollback(backup, oldProof, pendingProof, oldSha)) return false;
+            if (reuse) {
+                // Refresh only the actual verified backup inode, not a later path occupant.
+                Path proof = captureRecord(backup);
                 try {
-                    if (!Files.isRegularFile(active, LinkOption.NOFOLLOW_LINKS)
-                            || !Files.isRegularFile(pending, LinkOption.NOFOLLOW_LINKS)
-                            || !oldSha.equals(sha256Hex(active)) || !sha256Hex(pending).equalsIgnoreCase(expectedSha256.trim())
-                            || (!active.equals(advertised) && !Files.notExists(advertised, LinkOption.NOFOLLOW_LINKS))) return false;
-                    Files.move(pending, active, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+                    if (proof != null && sameVerified(backup, proof, oldSha))
+                        Files.setLastModifiedTime(proof, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis()));
+                } finally { releaseRecord(proof); }
+            }
+            writeRecovery(transaction, active, advertised, backup, oldSha, expected, guide);
+            afterBackup.run();
+
+            held = transaction.resolve("original.held");
+            long deadline = System.currentTimeMillis() + Math.max(0L, lockWaitMs);
+            // Move only into the owned, non-loadable workspace. Check what was actually
+            // obtained after the native move, not merely what was observed beforehand.
+            while (true) {
+                if (!validRollback(backup, oldProof, pendingProof, oldSha)
+                        || !sameVerified(active, oldProof, oldSha)
+                        || !sameVerified(pending, pendingProof, expected)
+                        || !availableName(active, advertised)) return false;
+                try {
+                    moveToPrivate(active, held);
                     break;
-                } catch (java.nio.file.AtomicMoveNotSupportedException e) {
+                } catch (java.nio.file.AtomicMoveNotSupportedException unavailable) {
                     return false;
-                } catch (IOException e) {
-                    if (System.currentTimeMillis() >= deadline) return false;
+                } catch (IOException busy) {
+                    if (System.currentTimeMillis() >= deadline || !Files.notExists(held, LinkOption.NOFOLLOW_LINKS)) return false;
                     Thread.sleep(250L);
                 }
             }
-        } catch (InterruptedException e) {
+            // Between the two native operations there may briefly be no active JAR.
+            // The independently verified backup and recovery instructions already exist.
+            beforePublish.run();
+            if (!sameVerified(held, oldProof, oldSha)
+                    || !validRollback(backup, oldProof, pendingProof, oldSha)
+                    || !sameVerified(pending, pendingProof, expected)
+                    || !matchesSha256(incoming, expected)
+                    || !Files.notExists(active, LinkOption.NOFOLLOW_LINKS)
+                    || !availableName(active, advertised)) return false;
+            Files.createLink(active, incoming); // Atomic no-replace; never publish public pending bytes.
+            if (!sameVerified(active, incoming, expected)
+                    || !validRollback(backup, oldProof, pendingProof, oldSha)) return false;
+            completed = true;
+
+            // Only the original verified pending inode may be retired. A later file, even
+            // with identical bytes, is retained. The incoming file was an independent copy.
+            retireVerifiedFile(pending, pendingProof, expected);
+            syncName(active, advertised, expected);
+            if (record != null) {
+                retireRecord(record, sideProof, sideBytes);
+                retireRecord(failurePath(record), attemptProof, attemptBytes);
+            }
+            // Remove recovery workspace only if the installed package and independent
+            // rollback are still intact. Otherwise leave both recovery sources available.
+            canClean = validRollback(backup, oldProof, pendingProof, oldSha)
+                && sameVerified(held, oldProof, oldSha)
+                && (sameVerified(active, incoming, expected) || sameVerified(advertised, incoming, expected));
+            return canClean;
+        } catch (InterruptedException interrupted) {
             Thread.currentThread().interrupt();
             return false;
-        } catch (IOException e) {
+        } catch (IOException | RuntimeException unavailable) {
+            return false;
+        } finally {
+            releaseRecord(sideProof);
+            releaseRecord(attemptProof);
+            if (transaction != null) {
+                if (!completed) {
+                    canClean = recoverFailedInstall(active, held, oldProof, incoming, oldSha, expected, transaction);
+                }
+                if (canClean) cleanupInstallWorkspace(transaction);
+            }
+        }
+    }
+
+    private static boolean availableName(Path active, Path advertised) {
+        return active.equals(advertised) || Files.notExists(advertised, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    private static boolean sameVerified(Path path, Path proof, String sha) throws IOException {
+        return path != null && proof != null && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
+            && Files.isRegularFile(proof, LinkOption.NOFOLLOW_LINKS)
+            && Files.isSameFile(path, proof) && matchesSha256(proof, sha);
+    }
+
+    private static boolean validRollback(Path backup, Path oldProof, Path pendingProof, String oldSha) throws IOException {
+        return matchesSha256(backup, oldSha) && !Files.isSameFile(backup, oldProof)
+            && !Files.isSameFile(backup, pendingProof);
+    }
+
+    private static void forceFile(Path file) throws IOException {
+        try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(file, java.nio.file.StandardOpenOption.WRITE)) {
+            channel.force(true);
+        }
+    }
+
+    private static void writeRecovery(Path transaction, Path active, Path advertised, Path backup,
+                                      String oldSha, String newSha, String guide) throws IOException {
+        Path instructions = transaction.resolve("RECOVERY.txt");
+        String text = "GTNH-ClientTweaks interrupted update recovery\n"
+            + "Close the game and wait for the update helper to exit. Do not overwrite any file.\n"
+            + "If a working ClientTweaks JAR is already present, do not add another.\n"
+            + "Original load filename (in the parent mods directory): " + active.getFileName() + "\n"
+            + "Intended update filename: " + advertised.getFileName() + "\n"
+            + "Verified previous SHA-256: " + oldSha + "\n"
+            + "Verified new SHA-256: " + newSha + "\n"
+            + "Previous backup (in the parent mods directory): " + backup.getFileName() + "\n"
+            + "Only if no active ClientTweaks JAR remains, verify the backup SHA-256,\n"
+            + "then COPY it to the original load filename without overwriting. Keep the backup.\n"
+            + "If the backup is missing, original.held or original.proof may retain the old file;\n"
+            + "verify the previous SHA-256 before using either. If conflicting files exist, stop.\n"
+            + "Check the restored SHA-256 and that exactly one ClientTweaks JAR will load.\n"
+            + "Windows PowerShell: Get-FileHash -Algorithm SHA256 -LiteralPath <backup file>\n";
+        if (guide != null && !guide.trim().isEmpty()) text += "\n" + guide + "\n";
+        Files.write(instructions, text.getBytes(java.nio.charset.StandardCharsets.UTF_8),
+            java.nio.file.StandardOpenOption.CREATE_NEW);
+        forceFile(instructions);
+    }
+
+    private static boolean nativeNoReplace(Path source, Path destination) throws IOException {
+        return java.io.File.separatorChar == '\\'
+            && source.getFileSystem() == FileSystems.getDefault() && destination.getFileSystem() == FileSystems.getDefault()
+            && "sun.nio.fs.WindowsFileSystemProvider".equals(source.getFileSystem().provider().getClass().getName())
+            && source.getParent().toRealPath().equals(source.getParent())
+            && destination.getParent().toRealPath().equals(destination.getParent())
+            && source.getRoot().toString().matches("[A-Za-z]:\\\\")
+            && "NTFS".equalsIgnoreCase(Files.getFileStore(source.getParent()).type())
+            && Files.getFileStore(source.getParent()).equals(Files.getFileStore(destination.getParent()));
+    }
+
+    private static void moveToPrivate(Path source, Path destination) throws IOException {
+        if (!Files.notExists(destination, LinkOption.NOFOLLOW_LINKS))
+            throw new java.nio.file.FileAlreadyExistsException(destination.toString());
+        if (nativeNoReplace(source, destination)) Files.move(source, destination);
+        else if (java.io.File.separatorChar != '\\' && source.getFileSystem() == FileSystems.getDefault()
+                && destination.getFileSystem() == FileSystems.getDefault()) {
+            // Atomic move only into an owned private path; never an external load name.
+            Files.move(source, destination, StandardCopyOption.ATOMIC_MOVE);
+        } else throw new java.nio.file.AtomicMoveNotSupportedException(source.toString(), destination.toString(),
+                "Unverified file movement provider");
+    }
+
+    // Never replace a public pathname while attempting to restore an acquired file.
+    // Non-regular entries are only moved back on the verified native no-replace provider.
+    private static boolean restoreMoved(Path original, Path moved) {
+        try {
+            if (Files.notExists(moved, LinkOption.NOFOLLOW_LINKS)) return false;
+            if (!Files.notExists(original, LinkOption.NOFOLLOW_LINKS)) return false;
+            if (Files.isRegularFile(moved, LinkOption.NOFOLLOW_LINKS)) {
+                Files.createLink(original, moved);
+                if (!Files.isSameFile(original, moved)) return false;
+                Files.delete(moved);
+                return true;
+            }
+            if (nativeNoReplace(moved, original)) {
+                Files.move(moved, original);
+                return true;
+            }
+        } catch (IOException | RuntimeException preserve) {}
+        return false;
+    }
+
+    private static boolean recoverFailedInstall(Path active, Path held, Path oldProof, Path incoming,
+                                                String oldSha, String expected, Path transaction) {
+        try {
+            if (held == null || Files.notExists(held, LinkOption.NOFOLLOW_LINKS)) {
+                // No acquired active file: there is no commit gap to recover.
+                return (oldProof == null || Files.isRegularFile(active, LinkOption.NOFOLLOW_LINKS)
+                    && Files.isSameFile(active, oldProof))
+                    && (incoming == null || Files.notExists(incoming, LinkOption.NOFOLLOW_LINKS)
+                        || matchesSha256(incoming, expected));
+            }
+            boolean originallyOwned = sameVerified(held, oldProof, oldSha);
+            // If our linked incoming was published but verification failed, withdraw
+            // only the actual same inode, keeping any uncertain bytes in the workspace.
+            if (incoming != null && Files.isRegularFile(active, LinkOption.NOFOLLOW_LINKS)
+                    && Files.isSameFile(active, incoming)) {
+                Path failed = transaction.resolve("failed-incoming.held");
+                moveToPrivate(active, failed);
+                if (!Files.isRegularFile(failed, LinkOption.NOFOLLOW_LINKS) || !Files.isSameFile(failed, incoming)) {
+                    restoreMoved(active, failed);
+                    return false;
+                }
+            }
+            // This may restore a foreign file obtained by the move rather than our
+            // original. Never replace another occupant even during failure recovery.
+            boolean restored = restoreMoved(active, held);
+            return restored && originallyOwned && sameVerified(active, oldProof, oldSha)
+                && (incoming == null || matchesSha256(incoming, expected))
+                && Files.notExists(transaction.resolve("failed-incoming.held"), LinkOption.NOFOLLOW_LINKS);
+        } catch (IOException | RuntimeException preserve) {
             return false;
         }
+    }
 
-        syncName(active, advertised, expectedSha256.trim());
-        if (sidecar != null) {
-            try {
-                Files.deleteIfExists(sidecar);
-                Files.deleteIfExists(failurePath(sidecar));
-            } catch (IOException | SecurityException ignored) {}
+    private static void cleanupInstallWorkspace(Path directory) {
+        // Exactly our private names only; a retained competing/recovery file keeps
+        // its directory. Do not recursively clean or touch any public load path.
+        java.util.List<String> own = java.util.Arrays.asList("original.proof", "pending.proof", "incoming.held",
+            "original.held", "rollback.copy", "RECOVERY.txt");
+        try {
+            try (java.nio.file.DirectoryStream<Path> entries = Files.newDirectoryStream(directory)) {
+                for (Path entry : entries)
+                    if (!own.contains(entry.getFileName().toString())) return;
+            }
+            for (String name : own) Files.deleteIfExists(directory.resolve(name));
+            Files.deleteIfExists(directory);
+        } catch (IOException | RuntimeException preserve) {}
+    }
+
+    private static void publishRollback(Path staged, Path backup) throws IOException {
+        // ATOMIC_MOVE without REPLACE_EXISTING can still replace a competing file. Create
+        // a link to our independently copied old bytes instead, never overwrite an existing path.
+        try {
+            Files.createLink(backup, staged);
+        } catch (java.nio.file.FileAlreadyExistsException competing) {
+            // The caller verifies the actual existing file and digest before any swap.
+        } catch (UnsupportedOperationException | SecurityException unavailable) {
+            throw new IOException("Cannot safely publish the update rollback", unavailable);
         }
-        return true;
+    }
+
+    private static boolean matchesSha256(Path file, String sha) throws IOException {
+        return sha != null && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
+            && sha256Hex(file).equalsIgnoreCase(sha.trim());
     }
 
     private static long parseLongSafe(String s) {
@@ -372,6 +757,7 @@ public final class UpdateApplier {
             Files.deleteIfExists(updateDir.resolve("UpdateApplier.class"));
             Files.deleteIfExists(updateDir);
             Files.deleteIfExists(tempDir.resolve("gtnhclienttweaks"));
+            Files.deleteIfExists(tempDir.resolve("recovery-guide.txt"));
             Files.deleteIfExists(tempDir);
         } catch (IOException ignored) {
         }

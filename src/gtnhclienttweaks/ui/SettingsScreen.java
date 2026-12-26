@@ -1,9 +1,11 @@
 package gtnhclienttweaks.ui;
 
+import gtnhclienttweaks.ui.shared.UiChrome;
+import gtnhclienttweaks.ui.shared.SingleClickScreen;
+
 import gtnhclienttweaks.ClientSettings;
 import gtnhclienttweaks.ClientSettings.StationState;
-import gtnhclienttweaks.L10n;
-import gtnhclienttweaks.Plugin;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.config.ConfigStore;
 import gtnhclienttweaks.config.StorageLayout;
 import gtnhclienttweaks.update.UpdateManager;
@@ -57,8 +59,7 @@ public final class SettingsScreen extends SingleClickScreen {
         String stateKey = on(key) ? "gtnhclienttweaks.settings.toggleOn" : "gtnhclienttweaks.settings.toggleOff";
         String label = L10n.tr(stateKey, L10n.tr(titleKey));
         // Only a desired patch state that differs from the actually loaded patch is pending.
-        boolean pending = ConfigStore.SCALE_PATCH.equals(key) && on(key) != Plugin.scaleLoaded
-            || ConfigStore.STATION_PATCH.equals(key) && on(key) != Plugin.stationLoaded;
+        boolean pending = settings.needsRestart(key);
         if (!pending || !editable) return label;
         String suffix = " §e" + L10n.tr("gtnhclienttweaks.settings.pendingRestart");
         if (field_146289_q.func_78256_a(label + suffix) > UiChrome.COLUMN_WIDTH - 8) {

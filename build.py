@@ -1,58 +1,105 @@
 from pathlib import Path
-from tools import checks, packs, preview
+from tools import checks, packs, preview, java_checks, test_environment
 import sys
-from tools.release_notes import release_history, release_notes
+from tools.release_notes import published_history, release_notes
+from tools.privacy_check import git_env
+from tools.version import PREVIEW_CHANNELS, parse_version
+from tools.release_identity import ORIGIN, release_identity
 import argparse
-import hashlib, json, os, re, subprocess, tempfile, zipfile, io
+import hashlib, json, os, re, subprocess, tempfile, zipfile, io, time
+
+started = previous_phase = time.monotonic()
+
+
+def mark_phase(label):
+    global previous_phase
+    now = time.monotonic()
+    print(f"Timing {label}: {now - previous_phase:.3f}s", flush=True)
+    previous_phase = now
+
 
 root = Path(__file__).resolve().parent
 version = json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["version"]
 
-def parse_version(value):
-    match = re.fullmatch(r"(\d+\.\d+(?:\.\d+)?)-(\d+\.\d+\.\d+)(?:-(beta|rc)([1-9]\d*))?(-dev[1-9]\d*)?", value)
-    if not match:
-        raise SystemExit(f"Invalid version {value!r}, expected <track>-X.Y.Z[-betaN|-rcN][-devN]")
-    line, base, stage, number, dev = match.groups()
-    rank = {None: 3, "beta": 1, "rc": 2}[stage]
-    return line, base, "dev" if dev else stage or "stable", (*map(int, base.split(".")), rank, int(number or 0))
+def require_version(value):
+    parsed = parse_version(value)
+    if parsed is None:
+        raise SystemExit(f"Invalid version {value!r}, expected <track>-X.Y.Z[-preN|-betaN|-rcN][-devN]")
+    return parsed
 
-track, mod_version, channel, order = parse_version(version)
+
+track, mod_version, channel, order = require_version(version)
 parser = argparse.ArgumentParser()
-parser.add_argument("--check-sources", action="store_true", help="Validate version, sources and pack data without building")
-parser.add_argument("--stable-manifest", type=Path, help="Published v1.json to preserve when staging a Beta or RC")
-parser.add_argument("--notes", type=Path, help="UTF-8 Beta/RC release notes (Markdown or plain text)")
+check_mode = parser.add_mutually_exclusive_group()
+check_mode.add_argument("--check-sources", action="store_true", help="Validate version, sources and pack data without building")
+check_mode.add_argument("--check-java", action="store_true", help="Verify selected actual Java core without game dependencies or building a JAR")
+parser.add_argument("--quick", action="store_true", help="Only with --check-java: skip the two explicit large filesystem budget groups")
+history_input = parser.add_mutually_exclusive_group()
+history_input.add_argument("--pages-base", help="Exact local published Pages commit for release staging")
+history_input.add_argument("--stable-manifest", type=Path, help="Local Pre/Beta/RC preview input (no verified public history)")
+parser.add_argument("--notes", type=Path, help="UTF-8 Pre/Beta/RC release notes (Markdown or plain text)")
+parser.add_argument("--layered-tag", action="store_true", help="Use the local layered release identity for review")
 args = parser.parse_args()
-if args.check_sources:
-    if args.stable_manifest or args.notes:
-        parser.error("--check-sources cannot be combined with release options")
+if args.quick and not args.check_java:
+    parser.error("--quick requires --check-java")
+if args.check_sources or args.check_java:
+    if args.pages_base or args.stable_manifest or args.notes or args.layered_tag:
+        parser.error("Source/Java core checks cannot be combined with release options")
 else:
     subprocess.run([sys.executable, str(root / "tools/privacy_check.py"), "worktree"], check=True)
+if args.layered_tag and channel == "dev":
+    parser.error("--layered-tag requires a non-dev release")
+identity = None if channel == "dev" else release_identity(version, layered=args.layered_tag)
 baseline = None
-if channel in ("beta", "rc"):
-    if args.stable_manifest:
-        baseline = json.loads(args.stable_manifest.read_text(encoding="utf-8"))
-        line, _, kind, prior = parse_version(baseline["version"])
+history = {}
+if args.pages_base:
+    if channel == "dev":
+        parser.error("--pages-base requires a non-dev release")
+    def read_git(*args, data=None):
+        return subprocess.check_output(["git", *args], cwd=root, input=data, env=git_env())
+    public, history = published_history(version, args.pages_base, read_git)
+    line, _, kind, prior = require_version(public["version"])
+    if (kind != "stable" or line != track or public.get("track") != track
+            or type(public.get("schemaVersion")) is not int or public["schemaVersion"] != 1
+            or prior >= order):
+        raise SystemExit("Expected an older published stable v1 manifest for this track")
+    if channel in PREVIEW_CHANNELS:
+        baseline = public
+elif args.stable_manifest:
+    baseline = json.loads(args.stable_manifest.read_text(encoding="utf-8"))
+if channel in PREVIEW_CHANNELS:
+    if baseline is not None:
+        line, _, kind, prior = require_version(baseline["version"])
         if (kind != "stable" or line != track or baseline.get("track") != track
                 or baseline.get("schemaVersion") != 1 or prior >= order
                 or not re.fullmatch("[0-9a-fA-F]{64}", baseline.get("sha256", ""))
                 or not all(baseline.get(k) for k in ("fileName", "downloadUrl", "size"))):
             raise SystemExit("Expected the published stable v1 manifest for this track, older than the preview")
         if baseline.get("prerelease"):
-            previous = parse_version(baseline["prerelease"]["version"])
-            if previous[0] != track or previous[2] not in ("beta", "rc") or previous[3] >= order:
+            previous = require_version(baseline["prerelease"]["version"])
+            if previous[0] != track or previous[2] not in PREVIEW_CHANNELS or previous[3] >= order:
                 raise SystemExit("Preview must advance beyond the published preview on this track")
         if not args.notes:
             raise SystemExit("Provide --notes with the pre-release notes when staging")
 elif args.stable_manifest or args.notes:
-    raise SystemExit("--stable-manifest and --notes only apply to Beta and RC builds")
+    raise SystemExit("--stable-manifest and --notes only apply to Pre, Beta and RC builds")
+if channel != "dev" and not args.pages_base and not (args.check_sources or args.check_java):
+    print("Local build only: no verified public update history. Use release.py --prepare for a reviewed candidate.")
 
 checks.check_sources(root, mod_version, channel)
 packs.validate(json.loads(packs.OUTPUT.read_text(encoding="utf8")))
+mark_phase("source checks")
 if args.check_sources:
     print(f"Source checks passed for {version}")
     sys.exit(0)
-subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "test", "-p", "test_*.py"],
-               cwd=root, check=True)
+if args.check_java:
+    java_checks.check_java(root, version, quick=args.quick)
+    print(f"Portable Java core checks passed for {version}; total {time.monotonic() - started:.3f}s")
+    sys.exit(0)
+with test_environment.sandbox(root, "python") as test_work:
+    subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "test", "-p", "test_*.py"],
+                   cwd=root, env=test_environment.isolated_env(test_work), check=True)
+mark_phase("Python tests")
 release_body = None
 try:
     if channel == "stable":
@@ -80,7 +127,7 @@ server = dependency("GTNH_SERVER")
 asm = dependency("GTNH_ASM")
 srg = dependency("GTNH_SRG_DIR") / "srg_merged_minecraft.jar"
 pack = dependency("GTNH_PACK")
-out = root / f"build/GTNH-ClientTweaks-{version}.jar"
+out = root / "build" / (identity.file_name if identity else f"GTNH-ClientTweaks-{version}.jar")
 pages = out.parent / "pages"
 out.parent.mkdir(exist_ok=True)
 deps = [next(server.glob("forge-*-universal.jar")),
@@ -90,7 +137,7 @@ cp = os.pathsep.join(map(str, reversed(deps)))
 
 def compile_sources(folder, dest, path, *extra):
     subprocess.run(["javac", "--release", "8", "-Xlint:-options", "-proc:none", "-encoding", "UTF-8",
-                    "-cp", path, "-d", dest, *sorted((root/folder).rglob("*.java")), *extra], check=True)
+                    "-cp", path, "-d", dest, *sorted((root/folder).rglob("*.java")), *extra], env=test_env, check=True)
 
 def pack_mods(prefixes):
     if pack.is_dir():
@@ -105,8 +152,10 @@ def pack_mods(prefixes):
                 if (n.startswith("mods/") or "/mods/" in n) and name.startswith(prefixes) and name.endswith(".jar"):
                     yield name, z.read(n)
 
-with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
-    work = Path(tmp)
+with test_environment.sandbox(root, "full") as work:
+    java_tmp = work / "tmp"
+    java_tmp.mkdir()
+    test_env = test_environment.isolated_env(java_tmp)
     tc_name, tc_bytes = next(pack_mods(("TConstruct-",)))
     tc = work / tc_name
     tc.write_bytes(tc_bytes)
@@ -116,11 +165,10 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
     mouse.write_bytes(mouse_bytes)
     classes = work / "classes"
     generated = work / "BuildVersion.java"
-    generated.write_text('package gtnhclienttweaks; public final class BuildVersion { '
-                         f'public static final String VALUE = "{version}"; }}\n', encoding="utf-8")
+    java_checks.write_build_version(generated, version)
     # The game supplies LWJGL at runtime. Keep the compile-only API outside the mod jar.
     gl_api = work / "gl-api"
-    subprocess.run(["javac", "--release", "8", "-d", gl_api, root / "test/stubs/GL11.java"], check=True)
+    subprocess.run(["javac", "--release", "8", "-d", gl_api, root / "test/org/lwjgl/opengl/GL11.java"], env=test_env, check=True)
     compile_sources("src", classes, os.pathsep.join((str(gl_api),str(mouse),str(srg),str(srg.with_name("recompiled_minecraft-1.7.10.jar")),cp)), generated)
     compile_sources("template", work/"template", os.pathsep.join((cp,str(classes),str(srg))))
     jar = work / out.name
@@ -135,6 +183,7 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         z.write(root/"LICENSE", "META-INF/LICENSE")
         for f in classes.rglob("*.class"):
             z.write(f, f.relative_to(classes).as_posix())
+    mark_phase("dependencies, production compile and package")
     cp = os.pathsep.join((str(work), str(jar), cp))
     compile_sources("test", work, cp)
     with zipfile.ZipFile(srg) as z:
@@ -158,13 +207,17 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
                 data = mod.read(file)
                 if b"glScissor" in data or file.endswith("/DisplayScale.class"):
                     (clips / (hashlib.sha256(data).hexdigest() + ".class")).write_bytes(data)
+    mark_phase("test compile and official class fixtures")
     def verify(*args):
-        subprocess.run(["java", "-Xverify:all", "-cp", cp, *args], cwd=work, check=True)
+        subprocess.run(["java", "-Xverify:all", "-Duser.home=" + str(work),
+                        "-Djava.io.tmpdir=" + str(java_tmp), "-cp", cp, *args],
+                       cwd=work, env=test_env, check=True)
 
     verify("VerifyPlugin", "01")
     verify("VerifyScale", "test")
     verify("VerifyScale", "restart")
     verify("VerifyStation")
+    mark_phase("plugin, scaling and station tests")
     # Exercise unlaunched, renamed clients without requiring every archive on all builders.
     fresh_packs = []
     if pack.is_file():
@@ -181,8 +234,10 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_bytes(z.read(sample if rel.startswith("mods/") else prefix + rel))
                 fresh_packs.extend((label, str(game)))
-    verify(f"-Duser.home={work}", "VerifyMigration", *fresh_packs)
-    verify("VerifyUpdater")
+    verify("VerifyMigration", *fresh_packs)
+    mark_phase("migration tests including available official pack samples")
+    verify("VerifyUpdater", str(root / "test/version-cases.tsv"))
+    mark_phase("updater tests")
     for scale, station in [(0,0), (1,0), (0,1), (1,1)]:
         config = work / "config/GTNH-ClientTweaks.properties"
         config.write_text(f"fractionalGuiScale={str(bool(scale)).lower()}\n"
@@ -190,6 +245,7 @@ with tempfile.TemporaryDirectory(dir=out.parent) as tmp:
         verify("VerifyPlugin", f"{scale}{station}")
     preview.generate(root, work, out, pages, version)
     jar.replace(out)
+mark_phase("plugin configurations, preview and local artifact")
 
 jar_bytes = out.read_bytes()
 sha256_hex = hashlib.sha256(jar_bytes).hexdigest()
@@ -203,8 +259,8 @@ update_payload = {
     "schemaVersion": update_schema_version,
     "track": track,
     "version": version,
-    "releaseUrl": f"https://github.com/Embrise/GTNH-ClientTweaks/releases/tag/v{version}" if channel != "dev" else "https://github.com/Embrise/GTNH-ClientTweaks/releases/latest",
-    "downloadUrl": f"https://github.com/Embrise/GTNH-ClientTweaks/releases/download/v{version}/{out.name}",
+    "releaseUrl": identity.release_url if identity else ORIGIN + "/releases/latest",
+    "downloadUrl": identity.download_url if identity else f"{ORIGIN}/releases/download/v{version}/{out.name}",
     "fileName": out.name,
     "sha256": sha256_hex,
     "size": len(jar_bytes),
@@ -219,7 +275,7 @@ update_payload = {
     }
 }
 if channel != "dev":
-    update_payload["history"] = release_history(root, version)
+    update_payload["history"] = history
 update_json_text = json.dumps(update_payload, ensure_ascii=False, indent=2) + "\n"
 update_out = out.with_name(out.stem + "-update.json")
 update_out.write_bytes(update_json_text.replace("\r\n", "\n").encode("utf-8"))
@@ -230,6 +286,8 @@ if channel == "stable" or baseline is not None:
     track_update = pages / "update" / track / f"v{update_schema_version}.json"
     track_update.parent.mkdir(parents=True, exist_ok=True)
     track_update.write_bytes(update_json_text.replace("\r\n", "\n").encode("utf-8"))
-elif channel in ("beta", "rc"):
-    print("Local preview only. Pages manifest unchanged. Stage with --stable-manifest and --notes.")
+elif channel in PREVIEW_CHANNELS:
+    print("Local preview only. Pages manifest unchanged. Use release.py --prepare to stage.")
 print(out)
+mark_phase("manifest and release notes")
+print(f"Timing complete build: {time.monotonic() - started:.3f}s", flush=True)

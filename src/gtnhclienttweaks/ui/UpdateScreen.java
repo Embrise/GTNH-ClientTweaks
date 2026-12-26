@@ -1,6 +1,10 @@
 package gtnhclienttweaks.ui;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.ui.shared.UiChrome;
+import gtnhclienttweaks.ui.shared.DesktopActions;
+import gtnhclienttweaks.ui.shared.SingleClickScreen;
+
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.common.ModVersion;
 import gtnhclienttweaks.update.UpdateManager.State;
 import gtnhclienttweaks.update.UpdateManager;

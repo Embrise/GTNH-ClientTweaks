@@ -1,6 +1,6 @@
 package gtnhclienttweaks.config;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import java.util.Properties;
 
 public enum StorageLayout {

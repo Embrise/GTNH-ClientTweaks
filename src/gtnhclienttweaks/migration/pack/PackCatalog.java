@@ -40,37 +40,20 @@ public final class PackCatalog {
         if (path == null || key == null) return null;
         String version = version(label);
         if (version.isEmpty()) return null;
-        // These three registrations were checked in the four official 2.9.0–2.9.3 JAR sets:
-        // HEE CompendiumEventsClient.<init>, GT ArmorActionManager.init, DE KeyInputHandler.<init>
-        // (DE's dreamcraft branch, confirmed by the corresponding GTNewHorizonsCoreMod metadata).
-        if ("options.txt".equals(path)) {
-            switch (version) {
-                case "2.9.0":
-                    switch (key) {
-                        case "key_key.openCompendium": return "25";
-                        case "key_key.gt.open_radial_menu": return "24";
-                        case "key_key.placeItem": return "47";
-                        default: return null;
-                    }
-                case "2.9.1": case "2.9.2":
-                    switch (key) {
-                        case "key_key.openCompendium": case "key_key.placeItem": return "0";
-                        case "key_key.gt.open_radial_menu": return "24";
-                        default: return null;
-                    }
-                case "2.9.3":
-                    switch (key) {
-                        case "key_key.openCompendium": case "key_key.placeItem": case "key_key.gt.open_radial_menu": return "0";
-                        default: return null;
-                    }
-                default: return null;
-            }
-        }
         if (DEFAULTS == null) return null;
         Map<String,Object> fields = MiniJson.asObject(DEFAULTS.get(path));
         if (fields == null) return null;
         Object rule = fields.get(key);
         if (rule == null) return null;
+        // Registered key defaults are explicit per-version evidence, never a scalar fallback.
+        if ("options.txt".equals(path)) {
+            if (!key.startsWith("key_") || !(rule instanceof Map)) return null;
+            Object value = MiniJson.asObject(rule).get(version);
+            if (!(value instanceof String) || !((String) value).matches("-?\\d+")) return null;
+            try { Integer.parseInt((String) value); }
+            catch (NumberFormatException invalid) { return null; }
+            return (String) value;
+        }
         if (rule instanceof String) return (String) rule;
         if (rule instanceof Map) {
             Object val = MiniJson.asObject(rule).get(version);

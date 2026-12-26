@@ -47,6 +47,24 @@ public final class VerifyTransferMetadataPerformance {
                     "Existing file checked before and after staging, then read once; missing file read once without separate metadata requests: "
                     + Arrays.toString(opened) + "/" + redundant[0]);
             }
+            String existingShot = "screenshots/same.png", newShot = "screenshots/new.png";
+            Files.createDirectories(source.resolve("screenshots"));
+            Files.createDirectories(target.resolve("screenshots"));
+            Files.write(source.resolve(existingShot), newlyCopied);
+            Files.write(target.resolve(existingShot), existing);
+            Files.write(source.resolve(newShot), newlyCopied);
+            MigrationItem extra = MigrationItem.simple(MigrationItem.Category.SHOTS, "screenshots", "Screenshots");
+            extra.files.addAll(Arrays.asList(existingShot, newShot));
+            extra.choose(true);
+            opened[0] = opened[1] = redundant[0] = 0;
+            try (DataSource src = counted(source, existingShot, newShot, opened, redundant)) {
+                MigrationReport report = MigrationEngine.executeImport(src, Collections.singletonList(extra), target, "", m -> {});
+                check(report.filesWritten == 1 && Arrays.equals(Files.readAllBytes(target.resolve(newShot)), newlyCopied)
+                    && Arrays.equals(Files.readAllBytes(target.resolve(existingShot)), existing), "Actual extra-file addition and no overwrite");
+                check(opened[0] == 0 && opened[1] == 1 && redundant[0] == 0,
+                    "Extra-file copy must observe once and never open occupied target's source: "
+                    + Arrays.toString(opened) + "/" + redundant[0]);
+            }
         } finally {
             try (Stream<Path> files = Files.walk(root)) {
                 for (Path p : (Iterable<Path>) files.sorted(Comparator.reverseOrder())::iterator) Files.deleteIfExists(p);

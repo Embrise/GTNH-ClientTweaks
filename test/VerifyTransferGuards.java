@@ -1,3 +1,4 @@
+import gtnhclienttweaks.testing.LinkFixtures;
 import gtnhclienttweaks.migration.model.*;
 import gtnhclienttweaks.migration.source.DataSource;
 import gtnhclienttweaks.migration.transfer.MigrationPreview;
@@ -82,23 +83,7 @@ public final class VerifyTransferGuards {
     }
     private static boolean link(Path alias, Path outside, boolean directory) throws Exception {
         Files.createDirectories(alias.getParent());
-        try {
-            Files.createSymbolicLink(alias, outside);
-            return true;
-        } catch (IOException | UnsupportedOperationException | SecurityException unavailable) {
-            // Windows permits directory junctions without a symbolic-link developer privilege.
-            if (directory && System.getProperty("os.name", "").startsWith("Windows")) {
-                Process process = new ProcessBuilder("cmd.exe", "/d", "/c", "mklink", "/J",
-                    alias.toString(), outside.toString()).redirectErrorStream(true).start();
-                try (java.io.InputStream input = process.getInputStream()) {
-                    byte[] buffer = new byte[1024];
-                    while (input.read(buffer) != -1) { }
-                }
-                if (process.waitFor() == 0) return true;
-            }
-            System.out.println("Transfer guard fixture skipped: link creation unavailable");
-            return false;
-        }
+        return LinkFixtures.create(alias, outside, directory);
     }
 
     private static void attachmentLinks(Path root, Path source, Path target, Path external) throws Exception {

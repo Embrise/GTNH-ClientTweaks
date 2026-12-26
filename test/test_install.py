@@ -2,7 +2,8 @@
 import hashlib
 import io
 import json
-from contextlib import redirect_stdout, redirect_stderr
+import os
+from contextlib import contextmanager, redirect_stdout, redirect_stderr
 from pathlib import Path
 import tempfile
 import unittest
@@ -10,6 +11,31 @@ import zipfile
 from unittest.mock import patch
 
 import install
+
+
+def _fixture_io_path(path):
+    # Independent from the installer's helper: the test must be able to read
+    # and remove an actually created extended-length backup even after failure.
+    if os.name != "nt":
+        return Path(path)
+    absolute = str(Path(path).absolute())
+    if absolute.startswith("\\\\?\\"):
+        return Path(absolute)
+    if absolute.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + absolute[2:])
+    return Path("\\\\?\\" + absolute)
+
+
+@contextmanager
+def _ordinary_install_temp(parent=None):
+    with tempfile.TemporaryDirectory(dir=_fixture_io_path(parent or tempfile.gettempdir())) as tmp:
+        if os.name == "nt":
+            if tmp.startswith("\\\\?\\UNC\\"):
+                tmp = "\\\\" + tmp[8:]
+            elif tmp.startswith("\\\\?\\"):
+                tmp = tmp[4:]
+        # Only test I/O and cleanup use extended syntax, not installer input.
+        yield Path(tmp)
 
 
 def _make_instance(base, dir_name, display_name=None, mods_rel=".minecraft/mods", jars=()):
@@ -35,7 +61,14 @@ def _write_jar(path):
 
 
 class InstallTests(unittest.TestCase):
-    def test_resolve_instances_dir_direct_and_asm_fallback(self):
+    def setUp(self):
+        # These tests exercise only their own explicit synthetic configuration.
+        clean = {k: v for k, v in os.environ.items() if k.upper() not in ("GTNH_INSTANCES", "GTNH_ASM")}
+        environment = patch.dict(os.environ, clean, clear=True)
+        environment.start()
+        self.addCleanup(environment.stop)
+
+    def test_resolve_instances_dir_direct_and_no_asm_fallback(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
             launcher = root / "launcher"
@@ -49,13 +82,31 @@ class InstallTests(unittest.TestCase):
             )
             self.assertEqual(resolved, instances)
 
-            fallback = install.resolve_instances_dir(
-                root=root, env={}, settings={"GTNH_ASM": str(asm)}
-            )
-            self.assertEqual(fallback, instances)
-
+            # Build library location must never imply permission to inspect launcher instances.
+            with self.assertRaises(ValueError):
+                install.resolve_instances_dir(root=root, env={}, settings={"GTNH_ASM": str(asm)})
             with self.assertRaises(ValueError):
                 install.resolve_instances_dir(root=root, env={}, settings={})
+
+    def test_explicit_fixture_overrides_external_configuration(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            real_like, fixture = root / "other-instances", root / "fixture"
+            _, other_mods = _make_instance(real_like, "Other", "External")
+            sentinel = other_mods / "untouched.txt"
+            sentinel.write_bytes(b"unchanged")
+            _make_instance(fixture, "Synthetic", "Fixture")
+            # Even a deliberate polluted environment must not redirect an explicit test root.
+            with patch.dict(os.environ, {"GTNH_INSTANCES": str(real_like),
+                                         "GTNH_ASM": str(real_like.parent / "libraries")}), \
+                    patch.object(install, "ROOT", root), \
+                    patch.object(install, "list_java_processes", return_value=[]):
+                with redirect_stdout(io.StringIO()) as result:
+                    self.assertEqual(install.main(["--instances-dir", str(fixture), "--list"]), 0)
+                self.assertIn("Fixture", result.getvalue())
+                self.assertNotIn("External", result.getvalue())
+            self.assertEqual(list(other_mods.iterdir()), [sentinel])
+            self.assertEqual(sentinel.read_bytes(), b"unchanged")
 
     def test_discover_and_match_instances(self):
         with tempfile.TemporaryDirectory() as tmp:
@@ -102,8 +153,7 @@ class InstallTests(unittest.TestCase):
             self.assertNotIn(d290, running)
 
     def test_install_replaces_old_and_rejects_unexpected(self):
-        with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
+        with _ordinary_install_temp() as base:
             src_jar = base / "GTNH-ClientTweaks-2.9-0.3.0-dev14.jar"
             payload = _write_jar(src_jar)
             expected_sha = hashlib.sha256(payload).hexdigest().upper()
@@ -139,7 +189,7 @@ class InstallTests(unittest.TestCase):
                 install.install_to_instance(src_jar, len(payload), expected_sha, instances["GTNH292"])
             self.assertTrue((mods_disabled / "GTNH-ClientTweaks-2.9-0.3.0-dev12.jar.disabled").is_file())
 
-            self.assertEqual(next(res_old["backup"].glob(res_old["removed"][0] + ".*.bak")).read_bytes(),
+            self.assertEqual(next(_fixture_io_path(res_old["backup"]).glob(res_old["removed"][0] + ".*.bak")).read_bytes(),
                              b"old-jar:" + res_old["removed"][0].encode())
             res_noop = install.install_to_instance(res_old["dest"], len(payload), expected_sha,
                                                    instances["GTNH293"])
@@ -180,6 +230,118 @@ class InstallTests(unittest.TestCase):
                     install.install_to_instance(src, *install.sha256_file(src), instance)
                 self.assertIn("cleanup skipped", errors.getvalue())
                 self.assertEqual(list(mods.glob("*.jar")), [mods / src.name])
+
+    @unittest.skipUnless(os.name == "nt", "Windows extended-length paths")
+    def test_backup_io_path_prefix_and_collision(self):
+        drive = Path(__file__).resolve().drive
+        self.assertEqual(str(install._backup_io_path(Path(drive + r"\example\..\mods\old.bak"))),
+                         "\\\\?\\" + drive + r"\mods\old.bak")
+        unc = Path(r"\\server\share\mods\old.bak")
+        self.assertEqual(str(install._backup_io_path(unc)), r"\\?\UNC\server\share\mods\old.bak")
+        extended = Path("\\\\?\\" + drive + r"\mods\old.bak")
+        self.assertEqual(install._backup_io_path(extended), extended)
+        self.assertEqual(install._backup_io_path(install._backup_io_path(unc)),
+                         install._backup_io_path(unc))
+        with tempfile.TemporaryDirectory() as tmp:
+            backup = Path(tmp) / "GTNH-ClientTweaks-old.jar.bak"
+            old_bytes = _write_jar(backup)
+            digest = install.sha256_file(backup)[1]
+            collision = backup.with_suffix("." + digest + ".bak")
+            collision.write_bytes(b"independent file")
+            install._retain_install_backups(backup, digest)
+            self.assertEqual(backup.read_bytes(), old_bytes)
+            self.assertEqual(collision.read_bytes(), b"independent file")
+
+    @unittest.skipUnless(os.name == "nt", "Windows extended-length paths")
+    def test_install_rotates_verified_backups_across_max_path(self):
+        # Keep actual installation paths ordinary; open long backup paths independently
+        # via Win32 extended syntax for assertions and fixture cleanup.
+        parent = Path(__file__).resolve().parent
+        with _ordinary_install_temp(parent) as base:
+            old_name = "GTNH-ClientTweaks-2.9-0.3.0.jar"
+            digest_suffix = "." + "A" * 64 + ".bak"
+            for limit in (259, 260, 261, 290):
+                with self.subTest(path_length=limit):
+                    # Folder names and version filenames have a stable length.
+                    example = base / "x" / ".minecraft" / "mods" / ".clienttweaks-install-12345678" / (old_name + digest_suffix)
+                    label = str(limit) + "-" + "x" * (limit - len(str(example)) - len(str(limit)))
+                    _, mods = _make_instance(base, label)
+                    io_mods = _fixture_io_path(mods)
+                    legacy = io_mods / ".clienttweaks-install-aaaaaaaa"
+                    legacy.mkdir()
+                    legacy_backup = legacy / (old_name + ".bak")
+                    legacy_data = _write_jar(legacy_backup)
+                    active = mods / old_name
+                    previous = _write_jar(active)
+                    instance = install.discover_instances(base)
+                    instance = install.match_instance(instance, label)
+                    retained = []
+                    for i in range(1, 6):
+                        src = base / f"GTNH-ClientTweaks-2.9-0.3.{i}.jar"
+                        with zipfile.ZipFile(src, "w") as jar:
+                            jar.writestr("META-INF/MANIFEST.MF", "FMLCorePlugin: gtnhclienttweaks.Plugin\r\n")
+                            jar.writestr("mcmod.info", '[{"modid":"gtnhclienttweaks"}]')
+                            for name in ("Plugin", "ClientTweaks"):
+                                jar.writestr("gtnhclienttweaks/" + name + ".class", bytes.fromhex("cafebabe"))
+                            jar.writestr("fixture", str(i))
+                        with redirect_stderr(io.StringIO()) as errors:
+                            result = install.install_to_instance(src, *install.sha256_file(src), instance)
+                        self.assertEqual(errors.getvalue(), "")
+                        folder = io_mods / result["backup"].name
+                        digest = hashlib.sha256(previous).hexdigest().upper()
+                        backup = folder / (active.name + "." + digest + ".bak")
+                        self.assertEqual(len(str(mods / folder.name / backup.name)), limit)
+                        self.assertEqual(backup.read_bytes(), previous)
+                        # Distinct increasing timestamps ensure deterministic rotation.
+                        os.utime(folder, (100 + i, 100 + i))
+                        retained.append(folder)
+                        active, previous = result["dest"], src.read_bytes()
+                        self.assertEqual(active.read_bytes(), previous)
+                        self.assertEqual(list(mods.glob("*.jar")), [active])
+                    self.assertEqual(set(io_mods.glob(".clienttweaks-install-*")), {legacy, *retained[-3:]})
+                    self.assertEqual(legacy_backup.read_bytes(), legacy_data)
+
+    @unittest.skipUnless(os.name == "nt", "Windows extended-length paths")
+    def test_long_path_install_failure_preserves_active_and_backup(self):
+        parent = Path(__file__).resolve().parent
+        with _ordinary_install_temp(parent) as base:
+            old_name = "GTNH-ClientTweaks-old.jar"
+            example = base / "x" / ".minecraft" / "mods" / ".clienttweaks-install-12345678" / (old_name + "." + "A" * 64 + ".bak")
+            _, mods = _make_instance(base, "x" * (290 - len(str(example)) + 1))
+            old = mods / old_name
+            old_data = _write_jar(old)
+            incoming = base / "GTNH-ClientTweaks-new.jar"
+            new_data = _write_jar(incoming)
+            instance = install.discover_instances(base)[0]
+            io_mods = _fixture_io_path(mods)
+            replace = install.os.replace
+
+            def fail_staged(source, target):
+                if source.name == "incoming.tmp":
+                    raise PermissionError("blocked staged replacement")
+                return replace(source, target)
+
+            with patch.object(install.os, "replace", fail_staged):
+                with self.assertRaisesRegex(PermissionError, "blocked staged replacement"):
+                    install.install_to_instance(incoming, *install.sha256_file(incoming), instance)
+            self.assertEqual(list(mods.glob("*.jar")), [old])
+            self.assertEqual(old.read_bytes(), old_data)
+            raw_backup = next(io_mods.glob(".clienttweaks-install-*/*.bak"))
+            self.assertEqual(raw_backup.name, old_name + ".bak")
+            self.assertEqual(raw_backup.read_bytes(), old_data)
+            self.assertEqual(len(str(mods / raw_backup.parent.name / raw_backup.with_suffix("." + "A" * 64 + ".bak").name)), 290)
+
+            def fail_rename(source, target):
+                raise PermissionError("blocked verified backup rename")
+
+            with patch.object(Path, "rename", fail_rename), redirect_stderr(io.StringIO()) as errors:
+                result = install.install_to_instance(incoming, *install.sha256_file(incoming), instance)
+            self.assertIn("backup cleanup skipped", errors.getvalue())
+            self.assertEqual(list(mods.glob("*.jar")), [result["dest"]])
+            self.assertEqual(result["dest"].read_bytes(), new_data)
+            self.assertEqual(raw_backup.read_bytes(), old_data)
+            new_backup = io_mods / result["backup"].name / (old_name + ".bak")
+            self.assertEqual(new_backup.read_bytes(), old_data)
 
     def test_staging_aborts_if_old_jar_changes_in_place(self):
         with tempfile.TemporaryDirectory() as tmp:

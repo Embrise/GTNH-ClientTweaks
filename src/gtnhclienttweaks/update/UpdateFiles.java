@@ -2,7 +2,7 @@ package gtnhclienttweaks.update;
 
 import gtnhclienttweaks.common.ModVersion;
 import gtnhclienttweaks.common.Sha256;
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.codec.MiniJson;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;

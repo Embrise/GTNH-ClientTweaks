@@ -1,6 +1,5 @@
 package gtnhclienttweaks.common;
 
-import gtnhclienttweaks.L10n;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -12,13 +11,28 @@ public final class ModVersion {
     private ModVersion() {}
 
     private static final Pattern VERSION_PATTERN = Pattern.compile(
-        "^(?:(\\d+\\.\\d+(?:\\.\\d+)?)-)?(\\d+)\\.(\\d+)\\.(\\d+)(?:-(beta|rc)([1-9]\\d*))?(?:-dev([1-9]\\d*))?$"
+        "^(?:(\\d+\\.\\d+(?:\\.\\d+)?)-)?(\\d+)\\.(\\d+)\\.(\\d+)(?:-(pre|beta|rc)([1-9]\\d*))?(?:-dev([1-9]\\d*))?$"
     );
 
+    private static Matcher validMatch(String raw) {
+        if (raw == null || raw.length() > 100) return null;
+        Matcher m = VERSION_PATTERN.matcher(raw);
+        if (!m.matches()) return null;
+        try {
+            if (m.group(1) != null)
+                for (String part : m.group(1).split("\\."))
+                    Integer.parseInt(part);
+            for (int i : new int[]{2, 3, 4, 6, 7})
+                if (m.group(i) != null) Integer.parseInt(m.group(i));
+        } catch (NumberFormatException invalid) {
+            return null;
+        }
+        return m;
+    }
+
     public static String extractTrack(String raw) {
-        if (raw == null) return "";
-        Matcher m = VERSION_PATTERN.matcher(raw.trim());
-        if (!m.matches()) return "";
+        Matcher m = validMatch(raw == null ? null : raw.trim());
+        if (m == null) return "";
         String track = m.group(1);
         return track != null ? track : "";
     }
@@ -40,37 +54,46 @@ public final class ModVersion {
         return compareNumericVersion(a, b);
     }
 
+    /** Numeric mod-version base only; callers select the compatibility track separately. */
+    public static boolean sameReleaseBase(String a, String b) {
+        int[] first = parseSemVer(a), second = parseSemVer(b);
+        return first != null && second != null
+            && first[0] == second[0] && first[1] == second[1] && first[2] == second[2];
+    }
+
     private static int[] parseSemVer(String raw) {
-        if (raw == null) return null;
-        Matcher m = VERSION_PATTERN.matcher(raw.trim());
-        if (!m.matches()) return null;
+        Matcher m = validMatch(raw == null ? null : raw.trim());
+        if (m == null) return null;
         int major = Integer.parseInt(m.group(2));
         int minor = Integer.parseInt(m.group(3));
         int patch = Integer.parseInt(m.group(4));
         String stage = m.group(5);
-        int rank = "beta".equals(stage) ? 1 : "rc".equals(stage) ? 2 : m.group(7) == null ? 3 : 0;
+        int rank = "pre".equals(stage) ? 1 : "beta".equals(stage) ? 2 : "rc".equals(stage) ? 3
+            : m.group(7) == null ? 4 : 0;
         int number = m.group(6) == null ? 0 : Integer.parseInt(m.group(6));
-        int dev = m.group(7) == null ? Integer.MAX_VALUE : Integer.parseInt(m.group(7));
-        return new int[]{major, minor, patch, rank, number, dev};
+        int released = m.group(7) == null ? 1 : 0;
+        int dev = released == 1 ? 0 : Integer.parseInt(m.group(7));
+        return new int[]{major, minor, patch, rank, number, released, dev};
     }
 
     public static String stageName(String version) {
-        Matcher m = VERSION_PATTERN.matcher(version);
-        if (!m.matches()) return "";
+        Matcher m = validMatch(version);
+        if (m == null) return "";
         if (m.group(7) != null) return L10n.tr("gtnhclienttweaks.update.stage.dev");
+        if ("pre".equals(m.group(5))) return L10n.tr("gtnhclienttweaks.update.stage.pre");
         if ("beta".equals(m.group(5))) return L10n.tr("gtnhclienttweaks.update.stage.beta");
         if ("rc".equals(m.group(5))) return L10n.tr("gtnhclienttweaks.update.stage.rc");
         return L10n.tr("gtnhclienttweaks.update.stage.stable");
     }
 
     public static boolean isPrerelease(String version) {
-        Matcher m = VERSION_PATTERN.matcher(version);
-        return m.matches() && m.group(5) != null && m.group(7) == null;
+        Matcher m = validMatch(version);
+        return m != null && m.group(5) != null && m.group(7) == null;
     }
 
     public static boolean isStable(String version) {
-        Matcher m = VERSION_PATTERN.matcher(version);
-        return m.matches() && m.group(5) == null && m.group(7) == null;
+        Matcher m = validMatch(version);
+        return m != null && m.group(5) == null && m.group(7) == null;
     }
 
     public static int compareNumericVersion(String a, String b) {

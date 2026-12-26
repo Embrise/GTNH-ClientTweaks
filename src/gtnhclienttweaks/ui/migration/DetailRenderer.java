@@ -1,12 +1,12 @@
 package gtnhclienttweaks.ui.migration;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.model.MigrationItem.SettingChange;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiScreen;
-import static gtnhclienttweaks.ui.UiChrome.*;
+import static gtnhclienttweaks.ui.shared.UiChrome.*;
 
 /** Measurement, drawing and scrolling share the same detail rows. */
 final class DetailRenderer {

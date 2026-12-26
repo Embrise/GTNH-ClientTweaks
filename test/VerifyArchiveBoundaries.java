@@ -1,3 +1,4 @@
+import gtnhclienttweaks.testing.LinkFixtures;
 import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.model.MigrationItem;
@@ -95,6 +96,7 @@ public final class VerifyArchiveBoundaries {
             reject(() -> { try (DataSource.OpenedFile file = src.openObserved(path)) {
                 file.transfer(path, new java.io.ByteArrayOutputStream(), new byte[32], null);
             } }, "Combined streaming read rejects bad CRC");
+            gtnhclienttweaks.migration.transfer.VerifyObservedAddition.checkCorrupt(src, path, root.resolve("addition-game"));
         }
     }
 
@@ -127,17 +129,7 @@ public final class VerifyArchiveBoundaries {
         }
     }
     private static boolean link(Path alias, Path target) throws Exception {
-        try { Files.createSymbolicLink(alias, target); return true; }
-        catch (IOException | UnsupportedOperationException | SecurityException unavailable) {
-            if (Files.isDirectory(target) && System.getProperty("os.name", "").startsWith("Windows")) {
-                Process child = new ProcessBuilder("cmd.exe", "/d", "/c", "mklink", "/J", alias.toString(), target.toString())
-                    .redirectErrorStream(true).start();
-                try (java.io.InputStream in = child.getInputStream()) { byte[] buffer = new byte[1024]; while (in.read(buffer) != -1) {} }
-                if (child.waitFor() == 0) return true;
-            }
-            System.out.println("VerifyArchiveBoundaries: fixture link unavailable (" + alias.getFileName() + ")");
-            return false;
-        }
+        return LinkFixtures.create(alias, target);
     }
     private static void directoriesAndExport(Path root) throws Exception {
         Path source = root.resolve("source"), target = Files.createDirectories(root.resolve("existing"));
@@ -186,7 +178,9 @@ public final class VerifyArchiveBoundaries {
     public static void run() throws Exception {
         Path root = Files.createTempDirectory("ct-archive-boundaries");
         try { zipPaths(root);
-            openedEntryCrc(root); staleZip(root); directoriesAndExport(root); }
+            openedEntryCrc(root);
+            gtnhclienttweaks.migration.transfer.VerifyObservedAddition.checkStreamFailures(root);
+            staleZip(root); directoriesAndExport(root); }
         finally {
             try (java.util.stream.Stream<Path> files = Files.walk(root)) {
                 for (Path p : (Iterable<Path>) files.sorted(Comparator.reverseOrder())::iterator) Files.deleteIfExists(p);

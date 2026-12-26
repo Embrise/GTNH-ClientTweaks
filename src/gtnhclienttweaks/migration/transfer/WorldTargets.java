@@ -1,15 +1,17 @@
 package gtnhclienttweaks.migration.transfer;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.WorldSnapshot;
 import gtnhclienttweaks.migration.source.DataSource;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.io.OutputStream;
 import java.nio.file.*;
-import java.nio.file.attribute.FileTime;
+import java.security.DigestOutputStream;
+import java.security.MessageDigest;
 import java.util.*;
 
 /** Reserve native identities across the whole batch, including worlds without external caches. */
@@ -17,29 +19,65 @@ final class WorldTargets {
     private final Set<String> folders = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     private final Set<String> labels = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     private final Set<String> ids = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+    final boolean unknownTargetIdentity;
+    private final Set<String> reservedIds = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+    private boolean reusedSourceIdentity;
 
     WorldTargets(Path root) throws IOException {
         DataSource src = new DataSource.DirDataSource(root, "", "");
         for (String dir : Arrays.asList("saves", "journeymap/data/sp", "TCNodeTracker"))
-            folders.addAll(src.listChildren(dir));
-        for (String name : directories(src, "saves")) {
+            folders.addAll(entries(src, dir, false));
+        List<String> worlds = entries(src, "saves", true);
+        for (String name : worlds) {
+            MigrationProgress.checkCancelled();
             String base = "saves/" + name + "/";
-            if (src.exists(base + "level.dat")) {
-                try {
+            try {
+                if (WorldSave.exists(src, base + "level.dat"))
                     labels.add(WorldSave.metadata(src, base + "level.dat").getCompound("Data").getString("LevelName", name));
-                } catch (IOException unreadable) { labels.add(name); }
-            }
-            String vp = base + "data/visualprospecting.dat";
-            if (src.exists(vp)) ids.add(WorldSave.metadata(src, vp).getCompound("data").getString("wId", ""));
+            } catch (InterruptedIOException cancelled) { throw cancelled; }
+            catch (IOException unreadable) { MigrationProgress.checkCancelled(); labels.add(name); }
         }
-        ids.addAll(src.listChildren("visualprospecting/server"));
-        for (String player : directories(src, "visualprospecting/client"))
-            ids.addAll(src.listChildren("visualprospecting/client/" + player));
+        unknownTargetIdentity = readIdentities(src, worlds, ids);
     }
 
-    private static List<String> directories(DataSource src, String path) throws IOException {
+    private static boolean readIdentities(DataSource src, List<String> worlds, Set<String> ids) throws IOException {
+        boolean unknown = false;
+        for (String name : worlds) {
+            MigrationProgress.checkCancelled();
+            String vp = "saves/" + name + "/data/visualprospecting.dat";
+            try {
+                if (WorldSave.exists(src, vp)) {
+                    String id = WorldSave.prospectingId(src, vp);
+                    if (!id.isEmpty()) ids.add(id);
+                }
+            } catch (InterruptedIOException cancelled) { throw cancelled; }
+            catch (IOException | IllegalArgumentException | SecurityException unreadable) {
+                MigrationProgress.checkCancelled();
+                // This destination is not being imported or modified. Its identity is
+                // unknown, not absent: force fresh IDs for new identified worlds instead.
+                unknown = true;
+            }
+        }
+        ids.addAll(entries(src, "visualprospecting/server", false));
+        for (String player : entries(src, "visualprospecting/client", true))
+            ids.addAll(entries(src, "visualprospecting/client/" + player, false));
+        return unknown;
+    }
+
+    /** Validate only native identities just before any of the staged trees are published. */
+    void verifyIdentities(Path root) throws IOException {
+        if (reservedIds.isEmpty()) return;
+        try (DataSource src = new DataSource.DirDataSource(root, "", "")) {
+            Set<String> current = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+            boolean unknown = readIdentities(src, entries(src, "saves", true), current);
+            if ((unknown && reusedSourceIdentity) || !Collections.disjoint(current, reservedIds))
+                throw new IOException(L10n.tr("gtnhclienttweaks.migration.world.targetIdentityChanged"));
+        }
+    }
+
+    private static List<String> entries(DataSource src, String path, boolean directoriesOnly) throws IOException {
         List<String> errors = new ArrayList<>();
-        List<String> result = src.listDirectories(path, errors::add);
+        List<String> result = directoriesOnly ? src.listDirectories(path, errors::add) : src.listChildren(path, errors::add);
         if (!errors.isEmpty()) throw DataSource.ZipDataSource.invalid();
         return result;
     }
@@ -58,13 +96,16 @@ final class WorldTargets {
             label = title;
             String key = save.id;
             if (!key.isEmpty()) {
+                if (unknownTargetIdentity) key = folder + "_" + UUID.randomUUID();
                 while (!ids.add(key)) key = folder + "_" + UUID.randomUUID();
+                reservedIds.add(key);
+                reusedSourceIdentity |= key.equals(save.id);
             }
             id = key;
         }
 
         int stage(DataSource src, BackupTransaction backup, MigrationItem.ProgressListener progress,
-                  MigrationProgress.ImportEstimate estimate) throws IOException {
+                  MigrationProgress.ImportEstimate estimate, List<String> warnings) throws IOException {
             WorldSave.verify(src, save);
             int total = save.payloadSize(), n = 0;
             byte[] buffer = new byte[65536];
@@ -76,16 +117,17 @@ final class WorldTargets {
                     Path target = dest.resolve(file.substring(dir.length() + 1)).normalize();
                     if (!target.startsWith(dest)) throw DataSource.ZipDataSource.invalid();
                     Files.createDirectories(target.getParent());
-                    long modified;
                     try (DataSource.OpenedFile source = src.openObserved(file)) {
                         if (!source.matchesStamp(save.fileStamp(file)))
                             throw new IOException(L10n.tr("gtnhclienttweaks.migration.world.changed", save.folder));
-                        try (OutputStream out = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW)) {
+                        MessageDigest md = source.modified > 0 ? gtnhclienttweaks.common.Sha256.sha256Digest() : null;
+                        OutputStream created = Files.newOutputStream(target, StandardOpenOption.CREATE_NEW);
+                        try (OutputStream out = md == null ? created : new DigestOutputStream(created, md)) {
                             source.transfer(file, out, buffer, progress);
                         }
-                        modified = source.modified;
+                        if (md != null) backup.preserveStagedDate(target, source.modified,
+                            Base64.getEncoder().encodeToString(md.digest()), source.size, warnings);
                     }
-                    if (modified > 0) Files.setLastModifiedTime(target, FileTime.fromMillis(modified));
                     n++;
                     estimate.advance();
                 }

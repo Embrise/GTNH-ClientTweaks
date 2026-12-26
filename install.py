@@ -44,14 +44,6 @@ def resolve_instances_dir(cli_dir=None, root=ROOT, env=None, settings=None):
             raise ValueError(f"Configured GTNH_INSTANCES directory does not exist: {path}")
         return path
 
-    asm = env.get("GTNH_ASM") or settings.get("GTNH_ASM")
-    if asm:
-        asm_path = _resolve_path(asm, root)
-        for parent in (asm_path, *asm_path.parents):
-            candidate = parent / "instances"
-            if candidate.is_dir():
-                return candidate
-
     raise ValueError(
         "Set GTNH_INSTANCES in build.local.json or environment, or pass --instances-dir."
     )
@@ -276,8 +268,23 @@ def _plain_entry(path, kind):
     return kind(info.st_mode) and not reparse
 
 
+def _backup_io_path(path):
+    # The SHA-256 suffix can push an otherwise accessible backup past MAX_PATH.
+    # Use Win32 extended-length syntax for the whole retention operation without
+    # changing the caller's path or following links while normalizing it.
+    if os.name != "nt":
+        return path
+    absolute = os.path.abspath(path)
+    if absolute.startswith(("\\\\?\\", "\\\\.\\")):
+        return Path(absolute)
+    if absolute.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + absolute[2:])
+    return Path("\\\\?\\" + absolute)
+
+
 def _retain_install_backups(backup, digest):
     # Only successful installs publish a digest. Leave interrupted and older recovery folders alone.
+    backup = _backup_io_path(backup)
     verified = backup.with_suffix("." + digest + ".bak")
     if os.path.lexists(verified):
         return

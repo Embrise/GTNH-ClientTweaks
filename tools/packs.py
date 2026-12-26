@@ -63,6 +63,22 @@ GAMEPLAY_CFGS = {
 }
 
 
+# Existing official JAR evidence: HEE CompendiumEventsClient.<init>,
+# GT ArmorActionManager.init and DE KeyInputHandler.<init> in dreamcraft's
+# corresponding GTNH core. These are recorded observations, not inferred
+# from the latest version or from a player's options.txt.
+REGISTERED_KEYS = {
+    "key_key.openCompendium": {"2.9.0": "25", "2.9.1": "0", "2.9.2": "0", "2.9.3": "0"},
+    "key_key.gt.open_radial_menu": {"2.9.0": "24", "2.9.1": "24", "2.9.2": "24", "2.9.3": "0"},
+    "key_key.placeItem": {"2.9.0": "47", "2.9.1": "0", "2.9.2": "0", "2.9.3": "0"},
+}
+
+
+def registered_key_defaults(supported):
+    return {key: {version: value for version, value in observed.items() if version in supported}
+            for key, observed in REGISTERED_KEYS.items() if any(version in supported for version in observed)}
+
+
 def versions():
     entries = (ROOT / "tools/versions.txt").read_text(encoding="utf8").split()
     if not entries or sorted(set(entries), key=lambda v: tuple(map(int, v.split(".")))) != entries:
@@ -222,12 +238,16 @@ def generate(directory):
         for key, values in fields.items():
             if len(values) == len(files) and len(set(values.values())) == 1:
                 fields[key] = next(iter(values.values()))
+    # Keep explicit per-version evidence, even when all observed values match.
+    defaults["options.txt"] = registered_key_defaults(supported)
     return {"versions": supported, "defaults": defaults, "mods": jars}
 
 
 def validate(data):
     if data["versions"] != versions() or not data["defaults"]:
         raise ValueError("Regenerate the pack catalog")
+    if data["defaults"].get("options.txt") != registered_key_defaults(data["versions"]):
+        raise ValueError("Missing or invalid verified registration key defaults")
     for version in versions():
         for path in ("config/lwjgl3ify.cfg", "config/GregTech/Client.cfg", "config/angelica-options.json"):
             if not data["defaults"].get(path):

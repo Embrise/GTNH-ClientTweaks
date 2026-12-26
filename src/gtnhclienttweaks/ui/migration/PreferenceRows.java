@@ -1,6 +1,6 @@
 package gtnhclienttweaks.ui.migration;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.MigrationItem.FilePreview;
@@ -16,7 +16,7 @@ import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import static gtnhclienttweaks.ui.UiChrome.*;
+import static gtnhclienttweaks.ui.shared.UiChrome.*;
 import static gtnhclienttweaks.ui.migration.DetailContent.*;
 
 /** One file view per owner and native path in the current selection rebuild. */

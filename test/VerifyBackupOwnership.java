@@ -1,3 +1,4 @@
+import gtnhclienttweaks.testing.LinkFixtures;
 import gtnhclienttweaks.migration.transfer.BackupTransaction;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.codec.MiniJson;
@@ -73,6 +74,12 @@ public final class VerifyBackupOwnership {
             ownedAddLinkedParent(game.resolve("owned-link"), false);
             ownedAddLinkedParent(game.resolve("owned-same-root-link"), true);
             restoreOwnershipRetry(game.resolve("restore-retry"));
+            replacedOwnedAddition(game.resolve("replaced-owned-failure"), true);
+            replacedOwnedAddition(game.resolve("replaced-owned-success"), false);
+            retainedOriginalConflicts(game.resolve("retained-conflicts"));
+            ordinaryDeleteRollbackRepeated(game.resolve("repeated-rollback"));
+            replacedByForeignDuringRollback(game.resolve("foreign-replacement"));
+            retainStoreClassification();
             changedRootAlias(game.resolve("root-alias"));
         } finally {
             try (java.util.stream.Stream<Path> paths = Files.walk(game)) {
@@ -321,8 +328,8 @@ public final class VerifyBackupOwnership {
         Path file = game.resolve("screenshots/a.png");
         try (BackupTransaction tx = transaction(game)) {
             stageNew(tx, file, new java.io.ByteArrayInputStream(new byte[]{1}));
-            Path staged = (Path) method("staged", Path.class).invoke(tx, file);
-            if (!staged.toString().replace('\\', '/').endsWith("backup/added/screenshots/a.png"))
+            Path staged = (Path) method("stagedAnchor", Path.class).invoke(tx, game.relativize(file));
+            if (!Files.isRegularFile(staged) || !staged.toString().replace('\\', '/').endsWith("backup/added/screenshots/a.png"))
                 throw new AssertionError("Added file should have a single staging anchor");
             Field published = BackupTransaction.class.getDeclaredField("dir");
             published.setAccessible(true);
@@ -373,7 +380,7 @@ public final class VerifyBackupOwnership {
         manifest(original, 2, Arrays.asList(row("screenshots/first.png", "-", digest("one")),
             row("screenshots/second.png", "-", digest("two")), row("screenshots/foreign.png", "-", digest("one"))),
             Arrays.asList("screenshots/first.png", "screenshots/second.png", "screenshots/foreign.png"));
-        String secondApplying = gtnhclienttweaks.L10n.tr("gtnhclienttweaks.migration.backup.applying", 2, 2);
+        String secondApplying = gtnhclienttweaks.common.L10n.tr("gtnhclienttweaks.migration.backup.applying", 2, 2);
         try {
             BackupTransaction.restore(game, original, message -> {
                 if (message.equals(secondApplying)) throw new IllegalStateException("Synthetic restore interruption after first removal");
@@ -385,6 +392,181 @@ public final class VerifyBackupOwnership {
         BackupTransaction.restore(game, original);
         if (Files.exists(first) || Files.exists(second) || !read(foreign).equals("one"))
             throw new AssertionError("Original backup could not be retried after rollback");
+    }
+
+    private static void replacedOwnedAddition(Path game, boolean fail) throws Exception {
+        Files.createDirectories(game);
+        Path owned = game.resolve("screenshots/owned.png"), foreign = game.resolve("screenshots/foreign.png");
+        Path second = game.resolve("options.txt");
+        put(second, "original");
+        Field published = BackupTransaction.class.getDeclaredField("dir");
+        published.setAccessible(true);
+        Path original;
+        try (BackupTransaction a = transaction(game)) {
+            stageNew(a, owned, new java.io.ByteArrayInputStream("ours".getBytes(StandardCharsets.UTF_8)));
+            stageNew(a, foreign, new java.io.ByteArrayInputStream("same".getBytes(StandardCharsets.UTF_8)));
+            commit(a, null);
+            original = (Path) published.get(a);
+        }
+        Path anchor = original.resolve("added/screenshots/owned.png");
+        Files.delete(foreign);
+        put(foreign, "same");
+        if (!Files.isSameFile(anchor, owned) || Files.isSameFile(original.resolve("added/screenshots/foreign.png"), foreign))
+            throw new AssertionError("Fixture did not distinguish the owned and independently replaced files");
+
+        try (BackupTransaction b = transaction(game)) {
+            Method write = method("write", Path.class, byte[].class);
+            write.invoke(b, owned, "changed".getBytes(StandardCharsets.UTF_8));
+            write.invoke(b, second, "new".getBytes(StandardCharsets.UTF_8));
+            if (fail) {
+                int[] calls = {0};
+                expectCommitFailure(b, message -> {
+                    if (++calls[0] == 2) throw new IllegalStateException("Synthetic failure after ordinary replacement");
+                });
+                if (calls[0] != 2 || !Files.isRegularFile(((Path) published.get(b)).resolve("rolled-back"))
+                        || !read(owned).equals("ours") || !read(second).equals("original"))
+                    throw new AssertionError("Fixture did not reach the intended successful byte rollback");
+            } else {
+                commit(b, null);
+                if (!read(owned).equals("changed") || !read(second).equals("new"))
+                    throw new AssertionError("Ordinary replacement did not commit");
+            }
+        }
+
+        boolean sameInode = Files.isSameFile(owned, anchor);
+        BackupTransaction.restore(game, original);
+        if (!read(foreign).equals("same")) throw new AssertionError("Restore touched an unrelated same-byte file");
+        if (fail && (!sameInode || Files.exists(owned)))
+            throw new AssertionError("Ordinary rollback lost the earlier owned addition: sameInode=" + sameInode
+                + ", remainedAfterRestore=" + Files.exists(owned));
+        if (!fail && (sameInode || !read(owned).equals("changed")))
+            throw new AssertionError("Restore removed a successfully replaced file");
+    }
+
+    private static void ordinaryDeleteRollbackRepeated(Path game) throws Exception {
+        Files.createDirectories(game);
+        Path owned = game.resolve("screenshots/owned.png"), second = game.resolve("options.txt");
+        put(second, "original");
+        Field published = BackupTransaction.class.getDeclaredField("dir");
+        published.setAccessible(true);
+        Path original;
+        try (BackupTransaction a = transaction(game)) {
+            stageNew(a, owned, new java.io.ByteArrayInputStream("ours".getBytes(StandardCharsets.UTF_8)));
+            commit(a, null);
+            original = (Path) published.get(a);
+        }
+        Path anchor = original.resolve("added/screenshots/owned.png");
+        for (boolean deleting : new boolean[]{true, false, true}) {
+            try (BackupTransaction b = transaction(game)) {
+                Method write = method("write", Path.class, byte[].class);
+                if (deleting) method("remove", Path.class).invoke(b, owned);
+                else write.invoke(b, owned, "new".getBytes(StandardCharsets.UTF_8));
+                write.invoke(b, second, "second".getBytes(StandardCharsets.UTF_8));
+                int[] calls = {0};
+                expectCommitFailure(b, message -> {
+                    if (++calls[0] == 2) throw new IllegalStateException("Synthetic later failure");
+                });
+                Path backup = (Path) published.get(b), copy = backup.resolve("files/screenshots/owned.png");
+                if (calls[0] != 2 || !Files.isRegularFile(backup.resolve("rolled-back"))
+                        || !Files.isSameFile(anchor, owned) || !read(second).equals("original")
+                        || Files.isSameFile(copy, anchor) || !read(copy).equals("ours"))
+                    throw new AssertionError("Repeated rollback lost inode or aliased persistent backup");
+            }
+        }
+        BackupTransaction.restore(game, original);
+        if (Files.exists(owned)) throw new AssertionError("Original owned addition could not be restored");
+        put(owned, "ours");
+        BackupTransaction.restore(game, original);
+        if (!read(owned).equals("ours") || Files.isSameFile(anchor, owned))
+            throw new AssertionError("Repeated restore removed independent later file");
+    }
+
+    private static void replacedByForeignDuringRollback(Path game) throws Exception {
+        Files.createDirectories(game);
+        Path owned = game.resolve("screenshots/owned.png"), second = game.resolve("options.txt");
+        put(second, "original");
+        Field published = BackupTransaction.class.getDeclaredField("dir");
+        published.setAccessible(true);
+        Path original;
+        try (BackupTransaction a = transaction(game)) {
+            stageNew(a, owned, new java.io.ByteArrayInputStream("ours".getBytes(StandardCharsets.UTF_8)));
+            commit(a, null);
+            original = (Path) published.get(a);
+        }
+        Path anchor = original.resolve("added/screenshots/owned.png");
+        Path external = game.resolve("external.png"), proof = game.resolve("external-proof.png");
+        put(external, "new");
+        Files.createLink(proof, external);
+        try (BackupTransaction b = transaction(game)) {
+            Method write = method("write", Path.class, byte[].class);
+            write.invoke(b, owned, "new".getBytes(StandardCharsets.UTF_8));
+            write.invoke(b, second, "changed".getBytes(StandardCharsets.UTF_8));
+            int[] calls = {0};
+            expectCommitFailure(b, message -> {
+                if (++calls[0] != 2) return;
+                try {
+                    Files.move(external, owned, StandardCopyOption.REPLACE_EXISTING);
+                } catch (IOException e) { throw new RuntimeException(e); }
+                throw new IllegalStateException("Synthetic failure after independent replacement");
+            });
+            Path backup = (Path) published.get(b);
+            if (calls[0] != 2 || Files.exists(backup.resolve("rolled-back")) || Files.exists(backup.resolve("complete"))
+                    || !read(backup.resolve("files/screenshots/owned.png")).equals("ours")
+                    || !Files.isSameFile(owned, proof) || Files.isSameFile(owned, anchor)
+                    || !read(second).equals("original"))
+                throw new AssertionError("Rollback overwrote data from an independent same-byte replacement");
+        }
+        BackupTransaction.restore(game, original);
+        if (!Files.isSameFile(owned, proof))
+            throw new AssertionError("An older backup claimed an independent file");
+    }
+
+    private static void retainedOriginalConflicts(Path base) throws Exception {
+        Field work = BackupTransaction.class.getDeclaredField("work"), dir = BackupTransaction.class.getDeclaredField("dir");
+        work.setAccessible(true); dir.setAccessible(true);
+        for (String mode : Arrays.asList("missing", "replaced", "bytes", "target")) {
+            Path game = Files.createDirectories(base.resolve(mode));
+            Path first = game.resolve("screenshots/original.png"), second = game.resolve("options.txt");
+            put(first, "ours"); put(second, "original");
+            try (BackupTransaction tx = transaction(game)) {
+                Method write = method("write", Path.class, byte[].class);
+                write.invoke(tx, first, "changed".getBytes(StandardCharsets.UTF_8));
+                write.invoke(tx, second, "new".getBytes(StandardCharsets.UTF_8));
+                int[] calls = {0};
+                boolean[] injected = {false};
+                expectCommitFailure(tx, message -> {
+                    if (++calls[0] != 2) return;
+                    try {
+                        Path retained = ((Path) work.get(tx)).resolve("retained-originals/screenshots/original.png");
+                        if (!Files.isRegularFile(retained)) throw new AssertionError("Fixture requires the actual retained inode");
+                        if (mode.equals("missing")) Files.delete(retained);
+                        else if (mode.equals("replaced")) {
+                            java.nio.file.attribute.FileTime prior = Files.getLastModifiedTime(retained);
+                            Files.delete(retained);
+                            put(retained, "ours");
+                            Files.setLastModifiedTime(retained, java.nio.file.attribute.FileTime.fromMillis(prior.toMillis() + 2000));
+                        } else if (mode.equals("bytes")) Files.write(retained, new byte[]{9}, StandardOpenOption.TRUNCATE_EXISTING);
+                        else put(first, "external");
+                        injected[0] = true;
+                        throw new IllegalStateException("Synthetic failure and retained original conflict");
+                    } catch (IOException | IllegalAccessException e) { throw new RuntimeException(e); }
+                });
+                Path recovery = (Path) dir.get(tx);
+                if (!injected[0] || Files.exists(recovery.resolve("rolled-back")) || Files.exists(recovery.resolve("complete"))
+                        || !read(recovery.resolve("files/screenshots/original.png")).equals("ours")
+                        || !read(first).equals(mode.equals("target") ? "external" : "changed")
+                        || !read(second).equals("original"))
+                    throw new AssertionError("Conflict was not preserved with independent recovery bytes: " + mode);
+            }
+        }
+    }
+
+    private static void retainStoreClassification() throws Exception {
+        Method known = method("knownNoHardLinks", String.class);
+        for (String kind : Arrays.asList("FAT", "fat32", "exFAT"))
+            if (!Boolean.TRUE.equals(known.invoke(null, kind))) throw new AssertionError("Known non-link filesystem: " + kind);
+        for (String kind : Arrays.asList("NTFS", "ext4", "unknown", "FAT32-like"))
+            if (!Boolean.FALSE.equals(known.invoke(null, kind))) throw new AssertionError("Unknown link support: " + kind);
     }
 
     private static void changedRootAlias(Path base) throws Exception {
@@ -450,19 +632,6 @@ public final class VerifyBackupOwnership {
         Files.write(file, value.getBytes(StandardCharsets.UTF_8));
     }
     private static boolean linkDirectory(Path link, Path destination) throws Exception {
-        try { Files.createSymbolicLink(link, destination); return true; }
-        catch (IOException | UnsupportedOperationException | SecurityException unavailable) {
-            if (System.getProperty("os.name", "").startsWith("Windows")) {
-                Process process = new ProcessBuilder("cmd.exe", "/d", "/c", "mklink", "/J",
-                    link.toString(), destination.toString()).redirectErrorStream(true).start();
-                try (java.io.InputStream in = process.getInputStream()) {
-                    byte[] buffer = new byte[1024];
-                    while (in.read(buffer) != -1) { }
-                }
-                if (process.waitFor() == 0) return true;
-            }
-            System.out.println("Backup ownership directory-link fixture skipped: unavailable");
-            return false;
-        }
+        return LinkFixtures.create(link, destination);
     }
 }

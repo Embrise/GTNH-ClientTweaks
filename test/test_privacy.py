@@ -22,6 +22,19 @@ class PrivacyTests(unittest.TestCase):
             self.assertFalse(list(guard.issues(sample)))
         self.assertTrue(guard.BLOCKED.search("example/servers.dat"))
 
+    def test_history_completeness_must_be_explicit(self):
+        def known(*args):
+            self.assertEqual(args, ("rev-parse", "--is-shallow-repository"))
+            return b"false\n"
+        guard.require_complete_history(known)
+        for state in (b"true\n", b"", b"unknown"):
+            with self.subTest(state=state), self.assertRaisesRegex(ValueError, "shallow or unknown history"):
+                guard.require_complete_history(lambda *_: state)
+        def unavailable(*args):
+            raise subprocess.CalledProcessError(1, args)
+        with self.assertRaisesRegex(ValueError, "shallow or unknown history"):
+            guard.require_complete_history(unavailable)
+
     def test_snapshots(self):
         with tempfile.TemporaryDirectory() as tmp:
             env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}

@@ -1,7 +1,7 @@
 package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.migration.model.MigrationItem;
-import gtnhclienttweaks.ui.UiChrome;
+import gtnhclienttweaks.ui.shared.UiChrome;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
 import java.util.ArrayList;
 import java.util.List;

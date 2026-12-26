@@ -1,5 +1,6 @@
 """Local privacy checks. Diagnostics never print matched values."""
 import argparse
+import os
 import re
 import subprocess
 import sys
@@ -52,11 +53,46 @@ def issues(text):
             break
 
 
+def git_env():
+    return dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
+
+
 def git(*args):
-    return subprocess.check_output(["git", *args], cwd=ROOT)
+    return subprocess.check_output(["git", *args], cwd=ROOT, env=git_env())
 
 
-def files(mode):
+def require_complete_history(read_git=git):
+    """Fail closed before a history traversal could silently stop at a shallow boundary."""
+    message = "History check requires a complete local Git repository; shallow or unknown history is not sufficient."
+    try:
+        state = read_git("rev-parse", "--is-shallow-repository").strip()
+    except (OSError, subprocess.CalledProcessError) as error:
+        raise ValueError(message) from error
+    if state != b"false":
+        raise ValueError(message)
+
+
+def resolve_commit(ref, read_git=git):
+    """Resolve a literal ref or unique object prefix, not a revision expression."""
+    if ref == "HEAD":
+        oid = read_git("rev-parse", "--verify", "--end-of-options", "HEAD^{commit}").strip()
+    elif re.fullmatch(r"[a-fA-F0-9]{7,64}", ref):
+        matches = read_git("rev-parse", "--disambiguate=" + ref.lower()).splitlines()
+        if len(matches) != 1:
+            raise ValueError("Missing or ambiguous Git object")
+        oid = read_git("rev-parse", "--verify", "--end-of-options", matches[0].decode() + "^{commit}").strip()
+    elif ref.startswith(("refs/heads/", "refs/tags/", "refs/remotes/")):
+        read_git("check-ref-format", ref)
+        obj = read_git("show-ref", "--verify", "--hash", ref).strip()
+        oid = read_git("rev-parse", "--verify", "--end-of-options", obj.decode() + "^{commit}").strip()
+    else:
+        raise ValueError("Use a unique Git object ID or a full refs/heads/, refs/tags/, refs/remotes/ reference")
+    if not re.fullmatch(rb"[a-f0-9]{40}|[a-f0-9]{64}", oid):
+        raise ValueError("Invalid resolved commit ID")
+    return oid.decode("ascii")
+
+
+def files(mode, ref=None):
     if mode == "worktree":
         if (ROOT / ".git").exists():
             names = git("ls-files", "-z", "--cached", "--others", "--exclude-standard").split(b"\0")
@@ -70,7 +106,7 @@ def files(mode):
             if p.is_file() and not p.is_symlink():
                 yield name, p.read_bytes(), ""
         return
-    revisions = git("rev-list", "HEAD").splitlines() if mode == "history" else [None]
+    revisions = git("rev-list", ref or "HEAD").splitlines() if mode == "history" else [None]
     seen = set()
     for rev in revisions:
         listing = git("ls-tree", "-rz", rev.decode()) if rev else git("ls-files", "-sz")
@@ -87,7 +123,7 @@ def files(mode):
                 pending.append((name, oid))
         if pending:
             data = subprocess.check_output(["git", "cat-file", "--batch"], cwd=ROOT,
-                                           input=b"".join(oid+b"\n" for _, oid in pending))
+                                           input=b"".join(oid+b"\n" for _, oid in pending), env=git_env())
             pos = 0
             for name, oid in pending:
                 end = data.index(b"\n", pos)
@@ -99,8 +135,24 @@ def files(mode):
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("mode", choices=["index", "worktree", "history"])
+    parser.add_argument("--ref", help="history mode: unique commit/object ID or full ref; defaults to HEAD")
+    args = parser.parse_args()
+    if args.ref is not None and args.mode != "history":
+        parser.error("--ref requires history mode")
+    if args.mode == "history":
+        try:
+            require_complete_history()
+        except ValueError as error:
+            sys.exit(str(error))
+    try:
+        ref = resolve_commit(args.ref) if args.ref is not None else None
+    except (ValueError, OSError, subprocess.CalledProcessError):
+        sys.exit("Cannot resolve the specified history ref to a local commit.")
+    if ref is not None:
+        print("Scanning file content and paths reachable from", ref,
+              "(not a full author/committer, binary or submodule privacy review).")
     failed = False
-    for name, raw, rev in files(parser.parse_args().mode):
+    for name, raw, rev in files(args.mode, ref):
         unsafe = list(issues(name))
         if unsafe or BLOCKED.search(name):
             print(f"{rev} [restricted filename] {unsafe or 'private file'}", file=sys.stderr)

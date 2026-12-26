@@ -1,6 +1,9 @@
 package gtnhclienttweaks.ui;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.ui.shared.UiChrome;
+import gtnhclienttweaks.ui.shared.SingleClickScreen;
+
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.ui.migration.MigrationScreen;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
