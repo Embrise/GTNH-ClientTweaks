@@ -44,3 +44,5 @@ python tools/gradle4a.py clean
 ### 内部包身份与查验
 
 候选构建结果附独立溯源收据，记录实际源码提交/tree/dirty（无完整Git证据则标未知）、缓存发行基线、生产输入和实际编译依赖/工具链摘要、完整JAR SHA。内部显示身份例为 `2.9-dev-g63401ff (base 0.4.1-beta2)`；本批仍保留经兼容验证的旧机器版号语法，不提前消耗公开版本。实际成品按完整SHA保持独立副本于 `build/gradle-4a/artifacts/`，每次收据在 `build/gradle-4a/receipts/`。无改动使用旧包时记录原始来源与当前审查点，不冒称当前提交重新生成；仅在完整生产/编译输入及真实包摘要等价时允许复用。新内部包仅可手动浏览更新信息，不自动更新、下载、接管旧待处理文件或换包。旧dev4原件不覆盖、不改历史。
+
+本地贡献、保存与 PR 前检查依照[本地协作与交付](docs/collaboration.md)，模板见 [.github/pull_request_template.md](.github/pull_request_template.md)。外部贡献者使用真实署名；本地审查不冒充远端审批。
