@@ -49,6 +49,7 @@ public class VerifyUpdater {
         testStrictRecovery();
         testPendingOwnership();
         testApplyNowAndRollback();
+        testRollbackPublicationGuard();
         testSubprocessApplier("2.9-0.2.0-dev2", "2.9-0.2.0");
         testSubprocessApplier("2.9-0.4.2-pre2-dev1", "2.9-0.4.2-pre2");
         testExitRepair();
@@ -801,6 +802,71 @@ public class VerifyUpdater {
         } finally {
             deleteTree(tmp);
         }
+    }
+
+    private static void testRollbackPublicationGuard() throws Exception {
+        Path root = Files.createTempDirectory("update-rollback-guard");
+        try {
+            java.lang.reflect.Method apply = UpdateApplier.class.getDeclaredMethod("applyNow",
+                Path.class, Path.class, Path.class, String.class, Path.class, Long.TYPE, Runnable.class);
+            apply.setAccessible(true);
+            byte[] original = "original active".getBytes(StandardCharsets.UTF_8);
+            byte[] update = "verified staged".getBytes(StandardCharsets.UTF_8);
+            byte[] foreign = "foreign rollback path".getBytes(StandardCharsets.UTF_8);
+            for (String mode : java.util.Arrays.asList("missing", "corrupt", "directory")) {
+                Path dir = Files.createDirectory(root.resolve(mode));
+                Path old = Files.write(dir.resolve("active.jar"), original);
+                Path pending = Files.write(dir.resolve("next.jar.pending"), update), advertised = dir.resolve("next.jar");
+                Path sidecar = Files.write(dir.resolve("pending.properties"), new byte[]{1});
+                Path backup = rollbackPath(old, original);
+                Runnable mutate = () -> {
+                    try {
+                        if (mode.equals("missing")) Files.delete(backup);
+                        else if (mode.equals("directory")) { Files.delete(backup); Files.createDirectory(backup); }
+                        else Files.write(backup, foreign);
+                    } catch (IOException e) { throw new IllegalStateException(e); }
+                };
+                check(!(Boolean) apply.invoke(null, old, pending, advertised, sha256(update), sidecar, 0L, mutate),
+                    "Lost or altered rollback must prevent replacing the active JAR: " + mode);
+                check(java.util.Arrays.equals(original, Files.readAllBytes(old))
+                        && java.util.Arrays.equals(update, Files.readAllBytes(pending))
+                        && Files.isRegularFile(sidecar) && !Files.exists(advertised),
+                    "Failed update touched the original, valid pending download or its retry state");
+                if (mode.equals("corrupt")) check(java.util.Arrays.equals(foreign, Files.readAllBytes(backup)),
+                    "Foreign rollback was overwritten");
+                if (mode.equals("directory")) check(Files.isDirectory(backup), "Foreign directory was removed");
+                if (!mode.equals("missing")) {
+                    check(!UpdateApplier.applyNow(old, pending, advertised, sha256(update), sidecar, 0L),
+                        "Retry must not adopt an invalid rollback");
+                    Files.move(backup, dir.resolve("preserved-foreign"));
+                }
+                check(UpdateApplier.applyNow(old, pending, advertised, sha256(update), sidecar, 0L)
+                        && java.util.Arrays.equals(original, Files.readAllBytes(backup))
+                        && java.util.Arrays.equals(update, Files.readAllBytes(old)) && !Files.exists(pending),
+                    "Retry after independently resolving the rollback conflict failed");
+            }
+
+            // Simulate a competing creation at the exact publication boundary, not a scheduler-sensitive race.
+            java.lang.reflect.Method publish = UpdateApplier.class.getDeclaredMethod("publishRollback", Path.class, Path.class);
+            publish.setAccessible(true);
+            Path dir = Files.createDirectory(root.resolve("competing"));
+            Path active = Files.write(dir.resolve("active.jar"), original);
+            Path pending = Files.write(dir.resolve("next.jar.pending"), update);
+            Path backup = Files.write(rollbackPath(active, original), foreign);
+            Path staged = Files.write(dir.resolve("private.tmp"), original);
+            publish.invoke(null, staged, backup);
+            check(java.util.Arrays.equals(foreign, Files.readAllBytes(backup))
+                    && java.util.Arrays.equals(original, Files.readAllBytes(staged))
+                    && !UpdateApplier.applyNow(active, pending, dir.resolve("next.jar"), sha256(update), null, 0L),
+                "Competing backup must not be replaced or authorize an install");
+            Files.move(backup, dir.resolve("preserved-foreign"));
+            publish.invoke(null, staged, backup);
+            check(Files.isSameFile(staged, backup), "Fresh rollback must be an indivisible no-replace publication");
+            Files.delete(staged);
+            check(UpdateApplier.applyNow(active, pending, dir.resolve("next.jar"), sha256(update), null, 0L)
+                    && java.util.Arrays.equals(original, Files.readAllBytes(backup)),
+                "An independently verified rollback can be reused");
+        } finally { deleteTree(root); }
     }
 
     private static Path rollbackPath(Path active, byte[] contents) throws Exception {

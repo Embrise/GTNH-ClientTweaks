@@ -286,12 +286,12 @@ public final class UpdateApplier {
                 try {
                     Files.copy(active, staged, StandardCopyOption.REPLACE_EXISTING);
                     if (!oldSha.equals(sha256Hex(staged))) return false;
-                    Files.move(staged, backup, StandardCopyOption.ATOMIC_MOVE);
+                    publishRollback(staged, backup);
                 } finally {
                     Files.deleteIfExists(staged);
                 }
             }
-            if (!Files.isRegularFile(backup, LinkOption.NOFOLLOW_LINKS) || !oldSha.equals(sha256Hex(backup))) return false;
+            if (!validRollback(backup, oldSha)) return false;
             // A repeat installation can reuse a verified backup. Keep it among the newest three.
             if (reuse) Files.setLastModifiedTime(backup, java.nio.file.attribute.FileTime.fromMillis(System.currentTimeMillis()));
             afterBackup.run();
@@ -302,6 +302,9 @@ public final class UpdateApplier {
                             || !Files.isRegularFile(pending, LinkOption.NOFOLLOW_LINKS)
                             || !oldSha.equals(sha256Hex(active)) || !sha256Hex(pending).equalsIgnoreCase(expectedSha256.trim())
                             || (!active.equals(advertised) && !Files.notExists(advertised, LinkOption.NOFOLLOW_LINKS))) return false;
+                    // The old copy may have changed during the exit handoff or a Windows sharing retry.
+                    // A verified copy must still be present at the actual replacement boundary.
+                    if (!validRollback(backup, oldSha)) return false;
                     Files.move(pending, active, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
                     break;
                 } catch (java.nio.file.AtomicMoveNotSupportedException e) {
@@ -326,6 +329,22 @@ public final class UpdateApplier {
             } catch (IOException | SecurityException ignored) {}
         }
         return true;
+    }
+
+    private static void publishRollback(Path staged, Path backup) throws IOException {
+        // ATOMIC_MOVE without REPLACE_EXISTING can still replace a competing file. Create
+        // a link to our independently copied old bytes instead, never overwrite an existing path.
+        try {
+            Files.createLink(backup, staged);
+        } catch (java.nio.file.FileAlreadyExistsException competing) {
+            // The caller verifies the actual existing file and digest before any swap.
+        } catch (UnsupportedOperationException | SecurityException unavailable) {
+            throw new IOException("Cannot safely publish the update rollback", unavailable);
+        }
+    }
+
+    private static boolean validRollback(Path backup, String oldSha) throws IOException {
+        return Files.isRegularFile(backup, LinkOption.NOFOLLOW_LINKS) && oldSha.equals(sha256Hex(backup));
     }
 
     private static long parseLongSafe(String s) {
