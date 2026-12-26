@@ -4,7 +4,7 @@
 
 ## 开始贡献
 
-- 确认对应 GTNH 与模组版本，先读 [开发与维护规范](docs/development.md)及[提交身份与隐私](docs/development.md#提交身份与隐私)。AI 助手另从 [AGENTS.md](AGENTS.md) 开始。
+- 确认对应 GTNH 与模组版本，先核[提交身份与隐私](docs/development.md#提交身份与隐私)及 [AGENTS.md](AGENTS.md) 的执行入口，再按任务查阅[开发与维护规范](docs/development.md)相关章节；无须逐次通读整份规范。
 - 安装 Python 3.9+、JDK 17+，将 [`build.example.json`](build.example.json) 复制为本地忽略文件 `build.local.json`，按[构建依赖与命令](docs/development.md#42-构建依赖与命令)配置路径，运行 `python build.py`，构建和测试产物在 `build/`。以[源码入口与对应测试](docs/development.md#41-代码目录结构)查找具体模块。首次贡献启用隐私检查钩子（配置已有钩子时按规范合入，勿覆盖），验证过的独立改动及时本地提交。
 - 仅本地检查与发布模拟用 `python release.py`（额外需要 Node.js）；按[本地实例安装策略](docs/development.md#43-实机验收与本地实例安装策略)在明确指定实例时才用 `python install.py <实例标识>` 安装，绝不因构建自动复制到玩家实例。
 - 玩家使用方式见 [README.md](README.md)，正式版历史见 [CHANGELOG.md](CHANGELOG.md)，公开预发布说明见 [releases/](releases/)。
