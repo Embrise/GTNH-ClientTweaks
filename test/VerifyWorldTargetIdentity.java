@@ -1,3 +1,4 @@
+import gtnhclienttweaks.testing.LinkFixtures;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.migration.model.MigrationItem;
@@ -254,19 +255,7 @@ public final class VerifyWorldTargetIdentity {
     }
 
     private static boolean linkedDirectory(Path link, Path target) throws Exception {
-        try { Files.createSymbolicLink(link, target); return true; }
-        catch (IOException | UnsupportedOperationException | SecurityException unavailable) {
-            if (System.getProperty("os.name", "").startsWith("Windows")) {
-                Process p = new ProcessBuilder("cmd.exe", "/d", "/c", "mklink", "/J", link.toString(), target.toString())
-                    .redirectErrorStream(true).start();
-                try (java.io.InputStream in = p.getInputStream()) {
-                    byte[] buffer = new byte[1024];
-                    while (in.read(buffer) != -1) { }
-                }
-                if (p.waitFor() == 0) return true;
-            }
-            return false;
-        }
+        return LinkFixtures.create(link, target);
     }
 
     private static void unreadableDirectory(Path base) throws Exception {

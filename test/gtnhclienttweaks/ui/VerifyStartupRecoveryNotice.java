@@ -1,5 +1,6 @@
 package gtnhclienttweaks.ui;
 
+import gtnhclienttweaks.testing.LinkFixtures;
 import cpw.mods.fml.common.gameevent.TickEvent;
 import gtnhclienttweaks.L10n;
 import gtnhclienttweaks.migration.ClientTweaksPaths;
@@ -580,22 +581,7 @@ public final class VerifyStartupRecoveryNotice {
     }
 
     private static boolean directoryLink(Path alias, Path target) throws Exception {
-        try {
-            Files.createSymbolicLink(alias, target);
-            return true;
-        } catch (java.io.IOException | UnsupportedOperationException | SecurityException unavailable) {
-            if (System.getProperty("os.name", "").startsWith("Windows")) {
-                Process process = new ProcessBuilder("cmd.exe", "/d", "/c", "mklink", "/J",
-                    alias.toString(), target.toString()).redirectErrorStream(true).start();
-                try (java.io.InputStream in = process.getInputStream()) {
-                    byte[] bytes = new byte[1024];
-                    while (in.read(bytes) != -1) { }
-                }
-                if (process.waitFor() == 0) return true;
-            }
-            System.out.println("Recovery acknowledgement redirect fixture skipped: directory link unavailable");
-            return false;
-        }
+        return LinkFixtures.create(alias, target);
     }
 
     private static void realRestore(Path game, Minecraft mc, GuiScreen menu) throws Exception {

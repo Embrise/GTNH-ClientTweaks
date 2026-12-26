@@ -1,3 +1,4 @@
+import gtnhclienttweaks.testing.LinkFixtures;
 import gtnhclienttweaks.migration.transfer.BackupTransaction;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.codec.MiniJson;
@@ -631,19 +632,6 @@ public final class VerifyBackupOwnership {
         Files.write(file, value.getBytes(StandardCharsets.UTF_8));
     }
     private static boolean linkDirectory(Path link, Path destination) throws Exception {
-        try { Files.createSymbolicLink(link, destination); return true; }
-        catch (IOException | UnsupportedOperationException | SecurityException unavailable) {
-            if (System.getProperty("os.name", "").startsWith("Windows")) {
-                Process process = new ProcessBuilder("cmd.exe", "/d", "/c", "mklink", "/J",
-                    link.toString(), destination.toString()).redirectErrorStream(true).start();
-                try (java.io.InputStream in = process.getInputStream()) {
-                    byte[] buffer = new byte[1024];
-                    while (in.read(buffer) != -1) { }
-                }
-                if (process.waitFor() == 0) return true;
-            }
-            System.out.println("Backup ownership directory-link fixture skipped: unavailable");
-            return false;
-        }
+        return LinkFixtures.create(link, destination);
     }
 }
