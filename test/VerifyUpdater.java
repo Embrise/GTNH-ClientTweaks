@@ -732,6 +732,29 @@ public class VerifyUpdater {
                 && java.util.Arrays.equals(first, Files.readAllBytes(pa))
                 && java.util.Arrays.equals(recordA, Files.readAllBytes(sidecar)), "Failed B preserves A and competing file");
             Files.delete(pb);
+
+            // A different actual state record can appear during the HTTP download,
+            // even if its bytes match the recorded A update exactly.
+            Path originalRecord = dir.resolve("original-record"), foreignRecord = dir.resolve("foreign-record");
+            final byte[] knownA = recordA;
+            server.createContext("/record-race", exchange -> {
+                Files.move(sidecar, originalRecord);
+                Files.write(sidecar, knownA);
+                Files.createLink(foreignRecord, sidecar);
+                sendBytesHandler(200, second).handle(exchange);
+            });
+            UpdateManifest racedB = new UpdateManifest(b, url, url + "/record-race", prefix + b + ".jar",
+                VerifyUpdateFileSafety.sha256(second), second.length, "", "", null);
+            try {
+                UpdateManager.downloadSync(racedB, dir, running);
+                throw new AssertionError("A newly appeared record must not be overwritten");
+            } catch (IOException expected) {}
+            check(!Files.exists(pb) && Files.isSameFile(sidecar, foreignRecord)
+                    && java.util.Arrays.equals(knownA, Files.readAllBytes(sidecar))
+                    && java.util.Arrays.equals(first, Files.readAllBytes(pa)),
+                "Download state competition preserves the foreign record and prior payload");
+            Files.delete(sidecar); // Explicit synthetic fixture resolution.
+            Files.move(originalRecord, sidecar);
             UpdateManager.downloadSync(mb, dir, running);
             check(!Files.exists(pa) && java.util.Arrays.equals(second, Files.readAllBytes(pb))
                 && UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY, "Verified B retires only owned A");
@@ -757,8 +780,9 @@ public class VerifyUpdater {
             Files.write(sc1, new byte[]{1});
 
             check(UpdateApplier.applyNow(old1, pend1, new1, VerifyUpdateFileSafety.sha256(newBytes), sc1, 1000L), "applyNow should succeed");
-            check(!Files.exists(new1) && !Files.exists(pend1) && !Files.exists(sc1),
-                "Only the existing load path should remain on successful update");
+            check(!Files.exists(new1) && !Files.exists(pend1) && Files.isRegularFile(sc1)
+                    && java.util.Arrays.equals(new byte[]{1}, Files.readAllBytes(sc1)),
+                "Only the existing load path should remain; unrecognized state is not ours to remove");
             check(java.util.Arrays.equals(newBytes, Files.readAllBytes(old1)), "New jar contents mismatch");
             check(java.util.Arrays.equals(oldBytes, Files.readAllBytes(VerifyUpdateFileSafety.rollbackPath(old1, oldBytes))),
                 "Old jar backup must survive success");
@@ -821,7 +845,8 @@ public class VerifyUpdater {
             byte[] oldBytes = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", current);
             Files.write(oldJar, oldBytes);
             Files.write(pendingJar, newBytes);
-            Files.write(sidecar, new byte[]{1, 2});
+            Files.write(sidecar, ("requiredMods={}\nversion=" + target + "\nfileName=" + newJar.getFileName()
+                + "\nsha256=" + VerifyUpdateFileSafety.sha256(newBytes) + "\n").getBytes(StandardCharsets.UTF_8));
 
             String javaBin = Paths.get(System.getProperty("java.home"), "bin",
                 System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win") ? "java.exe" : "java").toString();

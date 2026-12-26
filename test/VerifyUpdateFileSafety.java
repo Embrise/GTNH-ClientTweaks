@@ -18,6 +18,7 @@ public final class VerifyUpdateFileSafety {
 
     public static void run() throws Exception {
         testRollbackPublicationGuard();
+        testStateRecordOwnership();
         testNamePublicationBoundary();
         testWindowsRenameRetry();
     }
@@ -85,6 +86,95 @@ public final class VerifyUpdateFileSafety {
                     && java.util.Arrays.equals(original, Files.readAllBytes(backup)),
                 "An independently verified rollback can be reused");
         } finally { deleteTree(root); }
+    }
+
+    private static void testStateRecordOwnership() throws Exception {
+        Path root = Files.createTempDirectory("update-state-guard");
+        java.lang.reflect.Method apply = UpdateApplier.class.getDeclaredMethod("applyNow",
+            Path.class, Path.class, Path.class, String.class, Path.class, Long.TYPE, Runnable.class);
+        apply.setAccessible(true);
+        try {
+            byte[] oldBytes = "active".getBytes(StandardCharsets.UTF_8);
+            byte[] newBytes = "pending".getBytes(StandardCharsets.UTF_8);
+            String version = "2.9-0.4.1";
+            String name = "GTNH-ClientTweaks-" + version + ".jar";
+            String sha = sha256(newBytes);
+            byte[] sideBytes = ("version=" + version + "\nfileName=" + name + "\nsha256=" + sha + "\n")
+                .getBytes(StandardCharsets.UTF_8);
+            byte[] attemptBytes = (sha256(oldBytes) + "\n" + name + ".pending\n" + sha).getBytes(StandardCharsets.UTF_8);
+            for (String scenario : new String[]{"normal", "different", "same", "malformed"}) {
+                Path dir = Files.createDirectory(root.resolve(scenario));
+                Path old = Files.write(dir.resolve("active.jar"), oldBytes);
+                Path pending = Files.write(dir.resolve(name + ".pending"), newBytes);
+                Path side = Files.write(dir.resolve("pending.properties"),
+                    scenario.equals("malformed") ? new byte[]{1} : sideBytes);
+                Path attempt = Files.write(dir.resolve("pending.properties.attempt"),
+                    scenario.equals("malformed") ? new byte[]{2} : attemptBytes);
+                Path otherSide = dir.resolve("other-side"), otherAttempt = dir.resolve("other-attempt");
+                byte[] contenderSide = scenario.equals("same") ? sideBytes : new byte[]{4,5};
+                byte[] contenderAttempt = scenario.equals("same") ? attemptBytes : new byte[]{6,7};
+                Runnable compete = () -> {
+                    if (!scenario.equals("different") && !scenario.equals("same")) return;
+                    try {
+                        Files.move(side, dir.resolve("original-side"));
+                        Files.move(attempt, dir.resolve("original-attempt"));
+                        Files.write(side, contenderSide);
+                        Files.write(attempt, contenderAttempt);
+                        Files.createLink(otherSide, side);
+                        Files.createLink(otherAttempt, attempt);
+                    } catch (IOException e) { throw new IllegalStateException(e); }
+                };
+                check((Boolean) apply.invoke(null, old, pending, dir.resolve(name), sha, side, 0L, compete),
+                    "Valid install must succeed independently of state cleanup");
+                check(java.util.Arrays.equals(newBytes, Files.readAllBytes(old)), "Verified update must be installed");
+                if (scenario.equals("normal")) {
+                    check(!Files.exists(side) && !Files.exists(attempt), "Owned valid records removed");
+                } else if (scenario.equals("malformed")) {
+                    check(java.util.Arrays.equals(new byte[]{1}, Files.readAllBytes(side))
+                        && java.util.Arrays.equals(new byte[]{2}, Files.readAllBytes(attempt)), "Unknown records retained");
+                } else {
+                    check(Files.isSameFile(side, otherSide) && Files.isSameFile(attempt, otherAttempt)
+                        && java.util.Arrays.equals(contenderSide, Files.readAllBytes(side))
+                        && java.util.Arrays.equals(contenderAttempt, Files.readAllBytes(attempt)),
+                        "A later record, even with identical bytes, must retain its identity");
+                }
+            }
+            // Exercise the actual retirement boundary, not just early state capture.
+            java.lang.reflect.Method capture = UpdateApplier.class.getDeclaredMethod("captureRecord", Path.class);
+            java.lang.reflect.Method retire = UpdateApplier.class.getDeclaredMethod("retireMatching",
+                Path.class, Path.class, java.util.function.Predicate.class);
+            java.lang.reflect.Method release = UpdateApplier.class.getDeclaredMethod("releaseRecord", Path.class);
+            capture.setAccessible(true);
+            retire.setAccessible(true);
+            release.setAccessible(true);
+            for (String scenario : new String[]{"different-before-move", "same-before-move", "new-after-move"}) {
+                Path dir = Files.createDirectory(root.resolve(scenario));
+                Path record = Files.write(dir.resolve("record"), sideBytes);
+                Path anchor = (Path) capture.invoke(null, record);
+                check(anchor != null, "Need real file anchor");
+                Path foreignProof = dir.resolve("foreign");
+                byte[] foreign = scenario.startsWith("same") ? sideBytes : new byte[]{9,8};
+                java.util.concurrent.atomic.AtomicInteger checks = new java.util.concurrent.atomic.AtomicInteger();
+                java.util.function.Predicate<Path> boundary = path -> {
+                    try {
+                        int index = checks.incrementAndGet();
+                        if (index == (scenario.equals("new-after-move") ? 2 : 1)) {
+                            if (!scenario.equals("new-after-move")) Files.move(record, dir.resolve("prior"));
+                            Files.write(record, foreign, java.nio.file.StandardOpenOption.CREATE_NEW);
+                            Files.createLink(foreignProof, record);
+                        }
+                        return java.util.Arrays.equals(sideBytes, Files.readAllBytes(path));
+                    } catch (IOException failure) { throw new IllegalStateException(failure); }
+                };
+                try {
+                    boolean result = (Boolean) retire.invoke(null, record, anchor, boundary);
+                    check(result == scenario.equals("new-after-move") && Files.isSameFile(record, foreignProof)
+                            && java.util.Arrays.equals(foreign, Files.readAllBytes(record)),
+                        "Actual retirement boundary must preserve the competing public file: " + scenario);
+                } finally { release.invoke(null, anchor); }
+            }
+        } finally { deleteTree(root); }
+        System.out.println("Verified state record cleanup and same/different-content competing identities");
     }
 
     static Path rollbackPath(Path active, byte[] contents) throws Exception {
