@@ -36,11 +36,11 @@ def git(*args, data=None, env=None):
                           stdout=subprocess.PIPE, env=env).stdout
 
 
-def check_build(args):
+def check_build(args, env=None):
     log = BUILD / "release-check.log"
     with log.open("wb") as output:
         for cmd in ([sys.executable, "build.py", *args], ["node", "test/preview.js"]):
-            if subprocess.call(cmd, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT):
+            if subprocess.call(cmd, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT, env=env):
                 output.flush()
                 print("\n".join(log.read_text(encoding="utf8", errors="replace").splitlines()[-14:]))
                 raise ValueError("Check failed. See build/release-check.log")
@@ -283,6 +283,215 @@ def load_reviewed(path, sha, version, track, preview, head, tree):
             copies[body_name], copies[index_name])
 
 
+def local_git(*args):
+    # A local preparation/check must never lazily fetch missing partial-clone objects.
+    return git(*args, env=local_git_env())
+
+
+def local_git_env():
+    return dict(os.environ, GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
+
+
+def local_output(path, directory=False):
+    """Check even missing output paths through all existing ancestors, before any write."""
+    path = Path(os.path.abspath(path))
+    for part in (path, *path.parents):
+        try:
+            info = part.lstat()
+        except FileNotFoundError:
+            continue
+        require(not stat.S_ISLNK(info.st_mode)
+                and not (getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT),
+                "Local build output traverses a link or reparse point")
+        if part != path or directory:
+            require(stat.S_ISDIR(info.st_mode), "Invalid local build directory")
+        else:
+            require(stat.S_ISREG(info.st_mode) and info.st_nlink == 1, "Invalid or shared local build output")
+    return path
+
+
+def preparation_version(version):
+    require(isinstance(version, str), "Expected a non-dev stable/Beta/RC release version")
+    match = re.fullmatch(r"(\d+\.\d+(?:\.\d+)?)-(\d+\.\d+\.\d+)(?:-(beta|rc)([1-9]\d*))?", version)
+    require(match, "Expected a non-dev stable/Beta/RC release version")
+    track, base, stage, number = match.groups()
+    return track, stage, (*map(int, base.split(".")), {None: 3, "beta": 1, "rc": 2}[stage], int(number or 0))
+
+
+def cached_preparation_baseline(version, before):
+    track, stage, order = preparation_version(version)
+    require(isinstance(before, dict), "Invalid cached stable manifest")
+    previous_track, previous_stage, previous_order = preparation_version(before["version"])
+    name = "GTNH-ClientTweaks-" + before["version"] + ".jar"
+    url = ORIGIN + "/releases/"
+    require(previous_track == track == before["track"] and previous_stage is None
+            and type(before["schemaVersion"]) is int and before["schemaVersion"] == 1
+            and previous_order < order and before["fileName"] == name
+            and isinstance(before["sha256"], str) and re.fullmatch(r"[a-fA-F0-9]{64}", before["sha256"])
+            and type(before["size"]) is int and 0 < before["size"] <= 20 * 1024 * 1024
+            and before["releaseUrl"] == url + "tag/v" + before["version"]
+            and before["downloadUrl"] == url + "download/v" + before["version"] + "/" + name,
+            "Wrong or non-advancing cached stable manifest")
+    if stage and before.get("prerelease") is not None:
+        prior = before["prerelease"]
+        require(isinstance(prior, dict), "Invalid cached preview")
+        prior_track, prior_stage, prior_order = preparation_version(prior["version"])
+        require(prior_track == track and prior_stage is not None and previous_order < prior_order < order,
+                "Preview must advance beyond the cached preview on this track")
+
+
+def write_prepared(target, copies, metadata, verify_current):
+    # Reserve the final directory exclusively. Never replace a previous snapshot.
+    target.mkdir()
+    created = []
+    directories = {target}
+    committed = False
+    try:
+        for name, data in [*sorted(copies.items()), ("metadata.json", metadata)]:
+            output = target / name
+            missing = [part for part in output.parents if target in part.parents and not part.exists()]
+            local_output(output)
+            for directory in reversed(missing):
+                directory.mkdir()
+                directories.add(directory)
+            local_output(output)
+            with output.open("xb") as stream:
+                created.append((output, data))
+                stream.write(data)
+        metadata_path = target / "metadata.json"
+        actual_metadata = metadata_path.read_bytes()
+        require(actual_metadata == metadata, "Prepared metadata changed during publication")
+        review = unique_json(actual_metadata)
+        track, stage, _ = preparation_version(review["version"])
+        load_reviewed(metadata_path, digest(actual_metadata), review["version"], track, bool(stage),
+                      review["sourceCommit"], review["sourceTree"])
+        verify_current()
+        committed = True
+    finally:
+        # Remove only our verified, exact files on failure. Unknown/changed files
+        # or directories remain untouched for inspection; never recurse or force.
+        if not committed:
+            for output, data in reversed(created):
+                try:
+                    if local_output(output).read_bytes() == data:
+                        output.unlink()
+                except (OSError, ValueError):
+                    pass
+            for directory in sorted(directories, key=lambda p: len(p.parts), reverse=True):
+                try:
+                    local_output(directory, directory=True).rmdir()
+                except (OSError, ValueError):
+                    pass
+
+
+def prepare(version):
+    track, stage, _ = preparation_version(version)
+    preview = bool(stage)
+    note = "releases/" + version + ".md" if preview else "CHANGELOG.md"
+    sources = {"mcmod.info", note} | (set() if preview else {"README.md"})
+    tag = "v" + version
+    release_path = "update/" + track + "/v1.json"
+    manifest_name = "pages/" + release_path
+    stem = "GTNH-ClientTweaks-" + version
+    jar_name, body_name, index_name = stem + ".jar", stem + "-release.md", "pages/index.html"
+    outputs = {jar_name, body_name, manifest_name, index_name}
+    single_name, preview_name = stem + "-update.json", stem + "-preview.html"
+    target = BUILD / (version + "-prepared")
+
+    def workspace_state():
+        require(local_git("branch", "--show-current").decode().strip() == track, "Wrong source branch for preparation")
+        require(not local_git("status", "--porcelain", "-uall"), "Commit release preparation before building a candidate")
+        head, tree, branch, source_base, pages_base = local_git(
+            "rev-parse", "HEAD", "HEAD^{tree}", "refs/heads/" + track,
+            "refs/remotes/origin/" + track + "^{commit}", "refs/remotes/origin/gh-pages^{commit}"
+        ).decode().splitlines()
+        require(branch == head, "Source branch changed")
+        require(not local_git("tag", "--list", tag), "Release tag already exists; do not prepare this version")
+        require(source_base != head, "Source is already at the cached public commit")
+        copies = {name: ordinary_file(ROOT / name).read_bytes() for name in sorted(sources)}
+        return head, tree, source_base, pages_base, copies
+
+    local_output(BUILD, directory=True)
+    require(not os.path.lexists(target), "Prepared candidate directory already exists; inspect it before replacing")
+    initial = workspace_state()
+    head, tree, source_base, pages_base, sources_raw = initial
+    # Immutable commits, their ancestor relationship, and committed source bytes
+    # need validating once; later checks compare the actual workspace and cached refs.
+    local_git("merge-base", "--is-ancestor", source_base, head)
+    require(len(local_git("rev-list", "--parents", "-n", "1", head).split()) == 2,
+            "Expected one independent release preparation commit")
+    changed = set(local_git("diff-tree", "--no-commit-id", "--name-only", "-r", head).decode().splitlines())
+    require(changed == sources, "Release preparation commit must contain exactly its release source files")
+    for name, data in sources_raw.items():
+        require(data == local_git("show", head + ":" + name), "Release source differs from committed bytes: " + name)
+    mcmod = unique_json(sources_raw["mcmod.info"])
+    require(isinstance(mcmod, list) and mcmod and isinstance(mcmod[0], dict)
+            and mcmod[0].get("version") == version, "Expected exact release version from mcmod.info")
+    if not preview:
+        require("当前正式版 **" + version + "**" in sources_raw["README.md"].decode("utf8"),
+                "Update README.md stable version")
+    baseline = local_git("show", pages_base + ":" + release_path)
+    before = unique_json(baseline)
+    cached_preparation_baseline(version, before)
+    # Confirm the exact source notes before spending time building.
+    expected_notes = release_notes(sources_raw[note].decode("utf8"), None if preview else version)
+    expected_history = release_history(ROOT, version)
+    for name in outputs | {single_name, preview_name, "release-check.log"}:
+        local_output(BUILD / name)
+    BUILD.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="prepare-input-", dir=BUILD) as temporary:
+        opts = []
+        if preview:
+            stable = Path(temporary) / "stable-v1.json"
+            stable.write_bytes(baseline)
+            opts = ["--stable-manifest", str(stable), "--notes", note]
+        print("Using cached origin refs only; live GitHub/Pages not checked.", flush=True)
+        check_build(opts, env=local_git_env())
+
+    require(workspace_state() == initial, "Release source or cached baseline changed during build")
+    copies = dict(sources_raw)
+    for name in outputs:
+        copies[name] = ordinary_file(local_output(BUILD / name)).read_bytes()
+    jar = copies[jar_name]
+    manifest = unique_json(copies[manifest_name])
+    item = verify_files(version, before, manifest, jar, preview)
+    require(len(copies[manifest_name]) <= 2097152, "Manifest exceeds client download limit")
+    single = unique_json(ordinary_file(local_output(BUILD / single_name)).read_bytes())
+    require(canonical_json(single) == canonical_json(item), "Single and complete update manifests differ")
+    require((item["summary"], copies[body_name].decode("utf8")) == expected_notes
+            and item.get("history") == expected_history
+            and expected_history == release_history(ROOT, version), "Release notes or history differ from source")
+    jar_entries(jar, copies["mcmod.info"], version)
+    require(copies[index_name] == ordinary_file(local_output(BUILD / preview_name)).read_bytes(),
+            "Preview and Pages index differ")
+    for name in (manifest_name, index_name):
+        require(not any(issues(copies[name].decode("utf8"))), "Privacy check failed: " + name)
+    def verify_current():
+        require(workspace_state() == initial and all(
+            ordinary_file(local_output(BUILD / name)).read_bytes() == copies[name] for name in sorted(outputs)),
+            "Release source or output changed during validation")
+
+    verify_current()
+    require(not os.path.lexists(target), "Prepared candidate directory already exists; inspect it before replacing")
+    metadata = dict(sourceCommit=head, sourceTree=tree, version=version, artifactBytes=len(jar),
+                    artifactSha256=digest(jar), cachedSourceCommit=source_base, cachedPagesCommit=pages_base,
+                    status="local_candidate_awaiting_review",
+                    verification=dict(buildAndPreviewPassed=True, candidateFilesVerified=True,
+                                      livePagesVerified=False, independentReviewPassed=False,
+                                      realGameVerified=False, historyPrivacyReviewed=False,
+                                      maintainerApprovedSnapshot=False, published=False),
+                    files={name: dict(size=len(data), sha256=digest(data)) for name, data in sorted(copies.items())})
+    payload = (json.dumps(metadata, ensure_ascii=False, indent=2) + "\n").encode("utf8")
+    write_prepared(target, copies, payload, verify_current)
+    print("Local candidate:", version, target)
+    print("Source:", head, "tree:", tree)
+    print("GTNH range:", item.get("gtnhRange", "not specified"), "JAR SHA256:", digest(jar))
+    print("Declared dependencies:", canonical_json(item.get("requiredMods", {})))
+    print("Review metadata SHA256:", digest(payload))
+    print("Review remaining: actual affected tests and game acceptance, independent review, "
+          "history scope and full privacy, live remote baseline, explicit maintainer approval. Nothing published.")
+
+
 def publish(version, approved=None, approved_sha256=None):
     match = re.fullmatch(r"(\d+\.\d+(?:\.\d+)?)-(\d+\.\d+\.\d+)(-(?:beta|rc)[1-9]\d*)?", version)
     require(match and version == version_of_source(), "Expected exact non-dev mcmod.info version")
@@ -391,7 +600,9 @@ def publish(version, approved=None, approved_sha256=None):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
-    parser.add_argument("--publish", metavar="VERSION", help="publish exact version from mcmod.info")
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--publish", metavar="VERSION", help="publish exact version from mcmod.info")
+    mode.add_argument("--prepare", metavar="VERSION", help="prepare a local independent release candidate using cached refs")
     parser.add_argument("--approved", type=Path, help="Independent reviewed candidate metadata.json")
     parser.add_argument("--approved-sha256", help="Metadata SHA256 from the maintainer's approval")
     args = parser.parse_args()
@@ -402,9 +613,12 @@ def main():
     else:
         if args.approved or args.approved_sha256:
             parser.error("Approval options require --publish")
-        BUILD.mkdir(exist_ok=True)
-        check_build([])
-        print("Local checks only:", version_of_source())
+        if args.prepare:
+            prepare(args.prepare)
+        else:
+            BUILD.mkdir(exist_ok=True)
+            check_build([])
+            print("Local checks only:", version_of_source())
 
 
 if __name__ == "__main__":
