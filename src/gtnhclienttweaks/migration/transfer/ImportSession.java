@@ -105,7 +105,7 @@ final class ImportSession {
         MigrationProgress.importProgress(progress, null, 82);
         ConflictPolicy.verify(src, items, targetRoot, player);
         MigrationProgress.importProgress(progress, null, 85);
-        backup.commit(progress);
+        backup.commit(progress, targets == null ? null : () -> targets.verifyIdentities(targetRoot));
         return new MigrationReport(
             itemsProcessed, filesWritten + extraFiles, settingsFiles, extraFiles, addedVeins, addedFluids,
             addedWaypoints, mergedTiles, addedNodes, addedNeiLines, addedServers,

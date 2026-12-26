@@ -414,7 +414,16 @@ public final class BackupTransaction implements AutoCloseable {
         catch (RuntimeException ignored) { }
     }
 
+    @FunctionalInterface
+    interface BeforeTrees {
+        void verify() throws IOException;
+    }
+
     void commit(MigrationItem.ProgressListener progress) throws IOException {
+        commit(progress, null);
+    }
+
+    void commit(MigrationItem.ProgressListener progress, BeforeTrees beforeTrees) throws IOException {
         if (stagingInvalid) throw changed();
         if (changes.isEmpty() && trees.isEmpty()) return;
         // One backup publication, one per planned file/tree, and one completion step.
@@ -462,6 +471,10 @@ public final class BackupTransaction implements AutoCloseable {
             if (progress != null && !applied.isEmpty())
                 progress.onProgress(L10n.tr("gtnhclienttweaks.migration.backup.applying",
                     applied.size(), changes.size()), applied.size(), changes.size());
+            if (beforeTrees != null) {
+                boundary.check(root);
+                beforeTrees.verify();
+            }
             publishTrees(progress, commitStage, total);
             Files.createFile(dir.resolve("complete"));
         } catch (IOException | RuntimeException failure) {

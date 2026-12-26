@@ -19,6 +19,8 @@ public final class VerifyWorldTargetIdentity {
         try {
             unknownTargets(root.resolve("unknown"));
             knownTargets(root.resolve("known"));
+            lateIdentityChanges(root.resolve("late"));
+            ordinaryCompanionCoexists(root.resolve("coexists"));
             invalidSources(root.resolve("invalid"));
             unreadableDirectory(root.resolve("directory"));
             cancelled(root.resolve("cancelled"));
@@ -141,6 +143,93 @@ public final class VerifyWorldTargetIdentity {
         check(!id(target.resolve("saves/Collision")).equals("external-id"),
             "Existing external companion ID remains reserved");
         check(report.warnings.stream().noneMatch(w -> w.equals(L10n.tr(WARNING))), "Known target produced an unknown warning");
+    }
+
+    private static void lateIdentityChanges(Path base) throws IOException {
+        for (String mode : Arrays.asList("collision", "unknown", "cache", "independent")) {
+            Path source = base.resolve(mode + "/source"), target = base.resolve(mode + "/target");
+            world(source, "Fresh", "fresh-id");
+            Path old = world(target, "Existing", "old-id");
+            put(source.resolve("screenshots/fixture.png"), "new screenshot");
+            if (mode.equals("independent")) malformed(old, "corrupt");
+            boolean[] changed = {false};
+            Path shot = target.resolve("screenshots/fixture.png"), imported = target.resolve("saves/Fresh");
+            try (DataSource ds = DataSource.open(source)) {
+                List<MigrationItem> items = MigrationEngine.scanSource(ds, target, "");
+                for (MigrationItem item : items) item.choose(item.world() != null || item.category == MigrationItem.Category.SHOTS);
+                MigrationItem.ProgressListener progress = new MigrationItem.ProgressListener() {
+                    public void onProgress(String message) { }
+                    @Override public void onCommitProgress(String message, int current, int total) {
+                        if (current != 2 || changed[0] || !Files.isRegularFile(shot)) return;
+                        try {
+                            if (mode.equals("collision")) world(target, "Existing", "fresh-id");
+                            else if (mode.equals("cache")) companion(target, "fresh-id", "late cache");
+                            else malformed(old, "corrupt");
+                            changed[0] = true;
+                        } catch (IOException failure) { throw new RuntimeException(failure); }
+                    }
+                };
+                if (mode.equals("independent")) {
+                    MigrationEngine.executeImport(ds, items, target, "", progress);
+                    check(changed[0] && !id(imported).equals("fresh-id") && Files.isRegularFile(shot),
+                        "Already reassigned ID cannot be rejected merely for a still-unknown target");
+                } else {
+                    try {
+                        MigrationEngine.executeImport(ds, items, target, "", progress);
+                        throw new AssertionError("Late target identity conflict was accepted: " + mode);
+                    } catch (IOException expected) {}
+                    check(changed[0] && !Files.exists(imported) && !Files.exists(shot),
+                        "Identity validation did not roll back the already-published ordinary file: " + mode);
+                    if (mode.equals("collision")) check(id(old).equals("fresh-id"), "External world identity was changed");
+                    if (mode.equals("unknown")) check(Arrays.equals(Files.readAllBytes(old.resolve(VP)), new byte[]{1, 2, 3}),
+                        "External invalid target metadata was changed");
+                    if (mode.equals("cache")) check(Files.isRegularFile(target.resolve("visualprospecting/server/fresh-id/dim.dat")),
+                        "External cache disappeared");
+                }
+            }
+        }
+    }
+
+    private static byte[] ordinaryVein() throws IOException {
+        NbtIo.Compound root = new NbtIo.Compound(), ores = new NbtIo.Compound();
+        NbtIo.ListTag names = new NbtIo.ListTag((byte) NbtIo.TAG_STRING);
+        names.add(new NbtIo.StringTag("ore.mix.copper"));
+        ores.put("veinTypeNames", names);
+        ores.putIntArray("chunkX", new int[]{1});
+        ores.putIntArray("chunkZ", new int[]{2});
+        ores.putByteArray("depleted", new byte[]{0});
+        root.put("ores", ores);
+        return NbtIo.writeCompressed(root);
+    }
+
+    private static void ordinaryCompanionCoexists(Path base) throws IOException {
+        for (boolean conflict : new boolean[]{false, true}) {
+            Path source = base.resolve(conflict + "/source"), target = Files.createDirectories(base.resolve(conflict + "/target"));
+            world(source, "Fresh", "fresh-id");
+            String multiplayer = "visualprospecting/client/fixture-player/" + (conflict ? "fresh-id" : "unrelated-id") + "/DIM0.dat";
+            Path dim = source.resolve(multiplayer);
+            Files.createDirectories(dim.getParent());
+            Files.write(dim, ordinaryVein());
+            try (DataSource ds = DataSource.open(source)) {
+                List<MigrationItem> items = MigrationEngine.scanSource(ds, target, "fixture-player");
+                for (MigrationItem item : items) item.choose(item.world() != null || item.category == MigrationItem.Category.VP_CLIENT);
+                // A shared native payload can already be suppressed by the ordinary selection model.
+                boolean ordinary = items.stream().anyMatch(i -> i.category == MigrationItem.Category.VP_CLIENT && i.selected());
+                if (!conflict) check(ordinary, "Fixture needs an actual ordinary VP import");
+                if (conflict && ordinary) {
+                    try {
+                        MigrationEngine.executeImport(ds, items, target, "fixture-player", null);
+                        throw new AssertionError("Ordinary VP import claimed the staged world's reserved identity");
+                    } catch (IOException expected) {}
+                    check(!Files.exists(target.resolve("saves/Fresh")) && !Files.exists(target.resolve(multiplayer)),
+                        "A conflicting same-transaction companion was partly published");
+                } else {
+                    MigrationEngine.executeImport(ds, items, target, "fixture-player", null);
+                    check(id(target.resolve("saves/Fresh")).equals("fresh-id") && Files.isRegularFile(target.resolve(multiplayer)),
+                        "A nonconflicting selection should publish the world and cache together");
+                }
+            }
+        }
     }
 
     private static void invalidSources(Path base) throws IOException {

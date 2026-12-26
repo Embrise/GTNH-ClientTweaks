@@ -19,13 +19,15 @@ final class WorldTargets {
     private final Set<String> labels = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     private final Set<String> ids = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
     final boolean unknownTargetIdentity;
+    private final Set<String> reservedIds = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+    private boolean reusedSourceIdentity;
 
     WorldTargets(Path root) throws IOException {
         DataSource src = new DataSource.DirDataSource(root, "", "");
         for (String dir : Arrays.asList("saves", "journeymap/data/sp", "TCNodeTracker"))
             folders.addAll(entries(src, dir, false));
-        boolean unknown = false;
-        for (String name : entries(src, "saves", true)) {
+        List<String> worlds = entries(src, "saves", true);
+        for (String name : worlds) {
             MigrationProgress.checkCancelled();
             String base = "saves/" + name + "/";
             try {
@@ -33,7 +35,15 @@ final class WorldTargets {
                     labels.add(WorldSave.metadata(src, base + "level.dat").getCompound("Data").getString("LevelName", name));
             } catch (InterruptedIOException cancelled) { throw cancelled; }
             catch (IOException unreadable) { MigrationProgress.checkCancelled(); labels.add(name); }
-            String vp = base + "data/visualprospecting.dat";
+        }
+        unknownTargetIdentity = readIdentities(src, worlds, ids);
+    }
+
+    private static boolean readIdentities(DataSource src, List<String> worlds, Set<String> ids) throws IOException {
+        boolean unknown = false;
+        for (String name : worlds) {
+            MigrationProgress.checkCancelled();
+            String vp = "saves/" + name + "/data/visualprospecting.dat";
             try {
                 if (WorldSave.exists(src, vp)) {
                     String id = WorldSave.prospectingId(src, vp);
@@ -50,7 +60,18 @@ final class WorldTargets {
         ids.addAll(entries(src, "visualprospecting/server", false));
         for (String player : entries(src, "visualprospecting/client", true))
             ids.addAll(entries(src, "visualprospecting/client/" + player, false));
-        unknownTargetIdentity = unknown;
+        return unknown;
+    }
+
+    /** Validate only native identities just before any of the staged trees are published. */
+    void verifyIdentities(Path root) throws IOException {
+        if (reservedIds.isEmpty()) return;
+        try (DataSource src = new DataSource.DirDataSource(root, "", "")) {
+            Set<String> current = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
+            boolean unknown = readIdentities(src, entries(src, "saves", true), current);
+            if ((unknown && reusedSourceIdentity) || !Collections.disjoint(current, reservedIds))
+                throw new IOException(L10n.tr("gtnhclienttweaks.migration.world.targetIdentityChanged"));
+        }
     }
 
     private static List<String> entries(DataSource src, String path, boolean directoriesOnly) throws IOException {
@@ -76,6 +97,8 @@ final class WorldTargets {
             if (!key.isEmpty()) {
                 if (unknownTargetIdentity) key = folder + "_" + UUID.randomUUID();
                 while (!ids.add(key)) key = folder + "_" + UUID.randomUUID();
+                reservedIds.add(key);
+                reusedSourceIdentity |= key.equals(save.id);
             }
             id = key;
         }
