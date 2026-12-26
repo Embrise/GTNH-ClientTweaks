@@ -13,7 +13,7 @@ import release as r
 
 
 REPOSITORY = Path(__file__).resolve().parent.parent
-FIXTURE_BUILD = 'from pathlib import Path\nimport argparse, hashlib, json, os, subprocess, sys, zipfile\nfrom tools.release_notes import release_notes, published_history\nfrom tools.privacy_check import git_env\n\nparser = argparse.ArgumentParser()\nparser.add_argument("--pages-base")\nparser.add_argument("--notes", type=Path)\na = parser.parse_args()\nroot = Path.cwd()\nversion = json.loads((root / "mcmod.info").read_bytes())[0]["version"]\npreview = "-beta" in version or "-rc" in version\nassert a.pages_base and preview == bool(a.notes)\ndef read_git(*args, data=None):\n    return subprocess.check_output(["git", *args], cwd=root, env=git_env(), input=data)\nbaseline, history = published_history(version, a.pages_base, read_git)\nnote = a.notes if preview else root / "CHANGELOG.md"\nsummary, body = release_notes(note.read_text(encoding="utf8"), None if preview else version)\nout = root / "build" / ("GTNH-ClientTweaks-" + version + ".jar")\nmode = os.environ.get("PREPARE_FIXTURE_MODE", "")\nif mode == "build-fail":\n    sys.exit(17)\nwith zipfile.ZipFile(out, "w") as jar:\n    jar.writestr("mcmod.info", (root / "mcmod.info").read_bytes() if mode != "wrong-jar-version" else b\'[{"version":"2.9-0.4.0"}]\')\n    jar.writestr("fixture.class", b"synthetic artifact only")\nif mode == "bad-jar":\n    out.write_bytes(b"not a jar")\nblob = out.read_bytes()\nitem = dict(track="2.9", schemaVersion=1, version=version, fileName=out.name, size=len(blob),\n            sha256=hashlib.sha256(blob).hexdigest(), summary=summary, gtnhRange="2.9.0-2.9.3",\n            releaseUrl="https://github.com/Embrise/GTNH-ClientTweaks/releases/tag/v" + version,\n            downloadUrl="https://github.com/Embrise/GTNH-ClientTweaks/releases/download/v" + version + "/" + out.name,\n            requiredMods={}, history=history)\nif mode == "wrong-history":\n    item["history"] = {"unreviewed": "not the source history"}\nfull = baseline if preview else item\nif preview:\n    if mode == "wrong-stable":\n        full["summary"] = "changed stable root"\n    full["prerelease"] = item\ndef emit(path, obj):\n    path.parent.mkdir(parents=True, exist_ok=True)\n    path.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf8")\nemit(out.with_name(out.stem + "-update.json"), item if mode != "wrong-single" else dict(item, summary="different"))\nv1 = root / "build/pages/update/2.9/v1.json"\nemit(v1, full)\nif mode == "duplicate-json":\n    v1.write_text(v1.read_text("utf8").replace(\'{"track":\', \'{"track":"2.9","track":\', 1), encoding="utf8")\nout.with_name(out.stem + "-release.md").write_bytes((body if mode != "wrong-body" else "bad").encode("utf8"))\nhtml = b"<html>fixture preview</html>"\nout.with_name(out.stem + "-preview.html").write_bytes(html)\n(root / "build/pages/index.html").write_bytes(html)\nif mode == "source-drift":\n    note.write_bytes(note.read_bytes() + b"\\nChanged during build\\n")\nif mode == "cache-drift":\n    subprocess.run(["git", "update-ref", "refs/remotes/origin/gh-pages", "refs/remotes/origin/2.9"], check=True)\n'
+FIXTURE_BUILD = 'from pathlib import Path\nimport argparse, hashlib, json, os, subprocess, sys, zipfile\nfrom tools.release_notes import release_notes, published_history\nfrom tools.privacy_check import git_env\n\nparser = argparse.ArgumentParser()\nparser.add_argument("--pages-base")\nparser.add_argument("--notes", type=Path)\na = parser.parse_args()\nroot = Path.cwd()\nversion = json.loads((root / "mcmod.info").read_bytes())[0]["version"]\npreview = any("-" + stage in version for stage in ("pre", "beta", "rc"))\nassert a.pages_base and preview == bool(a.notes)\ndef read_git(*args, data=None):\n    return subprocess.check_output(["git", *args], cwd=root, env=git_env(), input=data)\nbaseline, history = published_history(version, a.pages_base, read_git)\nnote = a.notes if preview else root / "CHANGELOG.md"\nsummary, body = release_notes(note.read_text(encoding="utf8"), None if preview else version)\nout = root / "build" / ("GTNH-ClientTweaks-" + version + ".jar")\nmode = os.environ.get("PREPARE_FIXTURE_MODE", "")\nif mode == "build-fail":\n    sys.exit(17)\nwith zipfile.ZipFile(out, "w") as jar:\n    jar.writestr("mcmod.info", (root / "mcmod.info").read_bytes() if mode != "wrong-jar-version" else b\'[{"version":"2.9-0.4.0"}]\')\n    jar.writestr("fixture.class", b"synthetic artifact only")\nif mode == "bad-jar":\n    out.write_bytes(b"not a jar")\nblob = out.read_bytes()\nitem = dict(track="2.9", schemaVersion=1, version=version, fileName=out.name, size=len(blob),\n            sha256=hashlib.sha256(blob).hexdigest(), summary=summary, gtnhRange="2.9.0-2.9.3",\n            releaseUrl="https://github.com/Embrise/GTNH-ClientTweaks/releases/tag/v" + version,\n            downloadUrl="https://github.com/Embrise/GTNH-ClientTweaks/releases/download/v" + version + "/" + out.name,\n            requiredMods={}, history=history)\nif mode == "wrong-history":\n    item["history"] = {"unreviewed": "not the source history"}\nfull = baseline if preview else item\nif preview:\n    if mode == "wrong-stable":\n        full["summary"] = "changed stable root"\n    full["prerelease"] = item\ndef emit(path, obj):\n    path.parent.mkdir(parents=True, exist_ok=True)\n    path.write_text(json.dumps(obj, ensure_ascii=False), encoding="utf8")\nemit(out.with_name(out.stem + "-update.json"), item if mode != "wrong-single" else dict(item, summary="different"))\nv1 = root / "build/pages/update/2.9/v1.json"\nemit(v1, full)\nif mode == "duplicate-json":\n    v1.write_text(v1.read_text("utf8").replace(\'{"track":\', \'{"track":"2.9","track":\', 1), encoding="utf8")\nout.with_name(out.stem + "-release.md").write_bytes((body if mode != "wrong-body" else "bad").encode("utf8"))\nhtml = b"<html>fixture preview</html>"\nout.with_name(out.stem + "-preview.html").write_bytes(html)\n(root / "build/pages/index.html").write_bytes(html)\nif mode == "source-drift":\n    note.write_bytes(note.read_bytes() + b"\\nChanged during build\\n")\nif mode == "cache-drift":\n    subprocess.run(["git", "update-ref", "refs/remotes/origin/gh-pages", "refs/remotes/origin/2.9"], check=True)\n'
 
 
 def item(version):
@@ -133,7 +133,7 @@ class PrepareTest(unittest.TestCase):
         self.assertFalse((f.target / "metadata.json").exists())
 
     def test_actual_cli_stable_and_preview(self):
-        for version in ("2.9-0.4.1", "2.9-0.4.1-beta2", "2.9-0.4.1-rc1"):
+        for version in ("2.9-0.4.1", "2.9-0.4.1-beta2", "2.9-0.4.1-rc1", "2.9-0.4.2-pre1"):
             with self.subTest(version=version), self.fixture(version) as f:
                 refs = f.refs()
                 result = f.prepare()
@@ -154,7 +154,7 @@ class PrepareTest(unittest.TestCase):
                 manifest = json.loads((f.target / "pages/update/2.9/v1.json").read_bytes())
                 selected = manifest["prerelease"] if f.preview else manifest
                 self.assertEqual(selected["history"],
-                                 ({"2.9-0.4.1-beta1": "previous"} if f.preview else {}) |
+                                 ({"2.9-0.4.1-beta1": "previous"} if f.preview and "-0.4.1-" in version else {}) |
                                  {"2.9-0.4.0": "previous"})
                 for n, d in m["files"].items():
                     q = f.target / n
@@ -214,6 +214,24 @@ class PrepareTest(unittest.TestCase):
                 ("2.9-0.4.1-beta1", "previous"),
                 ("2.9-0.4.0", "previous")])
             self.assertEqual({k: v for k, v in manifest.items() if k != "prerelease"}, withdrawn)
+
+    def test_withdrawn_higher_preview_cannot_reopen_earlier_stage(self):
+        with self.fixture("2.9-0.4.2-pre2") as f:
+            f.git("switch", "fixture-pages")
+            path = f.root / "update/2.9/v1.json"
+            path.write_bytes(json.dumps(dict(f.baseline, prerelease=item("2.9-00.04.002-pre10"))).encode())
+            f.git("add", "update/2.9/v1.json")
+            f.git("commit", "-m", "fixture higher published preview")
+            path.write_bytes(json.dumps(f.baseline).encode())
+            f.git("add", "update/2.9/v1.json")
+            f.git("commit", "-m", "fixture withdrew preview")
+            f.git("update-ref", "refs/remotes/origin/gh-pages", "HEAD")
+            f.git("switch", "2.9")
+            refs = f.refs()
+            self.assert_rejected(f, f.prepare(), "advance beyond previously published")
+            self.assertFalse((f.root / "build/release-check.log").exists())
+            self.assertEqual(f.refs(), refs)
+            f.assert_read_only_git(self)
 
     def test_reject_invalid_unpublished_boundary_and_existing_directory(self):
         with self.fixture() as f:

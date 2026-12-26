@@ -143,12 +143,28 @@ public final class UpdateApplier {
 
     // Extracted alone. A custom name or another compatibility track is never a rename candidate.
     static boolean standardNames(Path active, Path target) {
-        String version = "\\d+\\.\\d+\\.\\d+(?:-(?:beta|rc)[1-9]\\d*)?(?:-dev[1-9]\\d*)?\\.jar";
-        String prefix = "(GTNH-ClientTweaks-\\d+\\.\\d+(?:\\.\\d+)?-)";
-        java.util.regex.Matcher match = java.util.regex.Pattern.compile(prefix + version)
-            .matcher(active.getFileName().toString());
-        return match.matches() && target.getFileName().toString().matches(
-            java.util.regex.Pattern.quote(match.group(1)) + version);
+        String line = standardTrack(active);
+        return line != null && line.equals(standardTrack(target));
+    }
+
+    // This helper is extracted as one class, so it deliberately has no mod
+    // dependencies. Its filename grammar is covered by the shared version tests.
+    private static String standardTrack(Path file) {
+        String name = file.getFileName().toString();
+        if (name.length() > "GTNH-ClientTweaks-".length() + 100 + ".jar".length()) return null;
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+            "GTNH-ClientTweaks-(\\d+\\.\\d+(?:\\.\\d+)?)-(\\d+)\\.(\\d+)\\.(\\d+)"
+                + "(?:-(?:pre|beta|rc)([1-9]\\d*))?(?:-dev([1-9]\\d*))?\\.jar").matcher(name);
+        if (!m.matches()) return null;
+        try {
+            for (String part : m.group(1).split("\\."))
+                Integer.parseInt(part);
+            for (int i = 2; i <= 6; i++)
+                if (m.group(i) != null) Integer.parseInt(m.group(i));
+        } catch (NumberFormatException invalid) {
+            return null;
+        }
+        return m.group(1);
     }
 
     private static void syncName(Path active, Path target, String sha) {

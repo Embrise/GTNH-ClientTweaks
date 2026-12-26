@@ -54,7 +54,7 @@ def published_notes(version, manifests):
     parsed_target = parse_version(version, allow_dev=False)
     if not parsed_target:
         raise ValueError("Expected a non-dev version for published history")
-    track, base, channel, target = parsed_target
+    track, _, channel, target = parsed_target
     stable, previews = {}, {}
     seen = set()
     for manifest in manifests:
@@ -67,11 +67,15 @@ def published_notes(version, manifests):
             parsed = parse_version(key, allow_dev=False)
             if not parsed:
                 continue
-            line, prior_base, stage, order = parsed
+            line, _, stage, order = parsed
             if (line != track or entry.get("track", track) != track
-                    or (root != (stage == "stable")) or order >= target):
+                    or (root != (stage == "stable"))):
                 continue
-            if not root and (channel == "stable" or prior_base != base):
+            if not root and (channel == "stable" or order[:3] != target[:3]):
+                continue
+            if order >= target:
+                if not root:
+                    raise ValueError("Preview must advance beyond previously published same-cycle history")
                 continue
             if order in seen:
                 continue
@@ -127,7 +131,7 @@ def release_notes(text, stable_version=None):
     if stable_version:
         sections = re.split(r"^##[ \t]+(.+)$", text, flags=re.M)
         titles = sections[1::2]
-        if any(re.search(r"-(dev|beta|rc)\d+", title) for title in titles):
+        if any(re.search(r"-(dev|pre|beta|rc)\d+", title) for title in titles):
             raise ValueError("CHANGELOG.md must contain releases only")
         if not titles or not titles[0].startswith(stable_version + " "):
             raise ValueError(f"Add the {stable_version} entry at the top of CHANGELOG.md")

@@ -321,7 +321,7 @@ def local_output(path, directory=False):
 
 def preparation_version(version):
     parsed = parse_version(version, allow_dev=False)
-    require(parsed, "Expected a non-dev stable/Beta/RC release version")
+    require(parsed, "Expected a non-dev stable/Pre/Beta/RC release version")
     track, _, channel, order = parsed
     return track, None if channel == "stable" else channel, order
 

@@ -78,6 +78,7 @@ gtnhclienttweaks.update.launchApplierFailed=Failed to start updater; please down
 gtnhclienttweaks.update.openedRelease=Opened Releases page in browser
 gtnhclienttweaks.update.releaseUrlFallback=Releases: %s
 gtnhclienttweaks.update.stage.dev=Dev
+gtnhclienttweaks.update.stage.pre=Preview
 gtnhclienttweaks.update.stage.beta=Beta
 gtnhclienttweaks.update.stage.rc=RC
 gtnhclienttweaks.update.stage.stable=Stable

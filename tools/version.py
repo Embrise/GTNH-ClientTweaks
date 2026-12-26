@@ -1,19 +1,33 @@
-"""The current full ClientTweaks version syntax and same-track ordering."""
+"""ClientTweaks version syntax and same-track ordering."""
+
 import re
+
+PREVIEW_CHANNELS = ("pre", "beta", "rc")
+_MAX_COMPONENT = 2**31 - 1
+_VERSION = re.compile(
+    r"(\d+\.\d+(?:\.\d+)?)-(\d+\.\d+\.\d+)(?:-(pre|beta|rc)([1-9]\d*))?(?:-dev([1-9]\d*))?",
+    re.ASCII,
+)
 
 
 def parse_version(value, *, allow_dev=True):
-    """Return (track, base, channel, order), or None for unsupported syntax.
+    """Return (track, base, channel, same-track order), or None if invalid.
 
-    The order excludes track and the development suffix; callers must first
-    establish that two versions are on the same track, as before.
+    Development builds without a stage precede all previews. Within one
+    stage/number, development builds precede its public release; an explicit
+    release flag avoids conflating the largest dev number with the release.
     """
-    match = re.fullmatch(r"(\d+\.\d+(?:\.\d+)?)-(\d+\.\d+\.\d+)(?:-(beta|rc)([1-9]\d*))?(-dev[1-9]\d*)?",
-                         value) if isinstance(value, str) else None
+    if not isinstance(value, str) or len(value) > 100:
+        return None
+    match = _VERSION.fullmatch(value)
     if not match:
         return None
     track, base, stage, number, dev = match.groups()
     if dev and not allow_dev:
         return None
-    rank = {None: 3, "beta": 1, "rc": 2}[stage]
-    return track, base, "dev" if dev else stage or "stable", (*map(int, base.split(".")), rank, int(number or 0))
+    base_parts = tuple(map(int, base.split(".")))
+    number, dev_number = int(number or 0), int(dev or 0)
+    if any(part > _MAX_COMPONENT for part in (*map(int, track.split(".")), *base_parts, number, dev_number)):
+        return None
+    rank = {"pre": 1, "beta": 2, "rc": 3}.get(stage, 0 if dev else 4)
+    return track, base, "dev" if dev else stage or "stable", (*base_parts, rank, number, int(not dev), dev_number)

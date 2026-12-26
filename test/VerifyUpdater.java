@@ -38,16 +38,19 @@ public class VerifyUpdater {
             UpdateManager.initializeOnStartup(jar.getParent(), jar, args[2], null);
             return; // Exercise the actual shutdown hook and its standalone helper.
         }
+        if (args.length == 1) testSharedVersionCases(Paths.get(args[0]));
         testVersionAndCompat();
         testHistory();
         testOptionalPreview();
+        testPrePreview();
         testCheck404AndEndToEndDownload();
         testRejectedTamperedDownloads();
         testCrashRecoveryAndCleanup();
         testStrictRecovery();
         testPendingOwnership();
         testApplyNowAndRollback();
-        testSubprocessApplier();
+        testSubprocessApplier("2.9-0.2.0-dev2", "2.9-0.2.0");
+        testSubprocessApplier("2.9-0.4.2-pre2-dev1", "2.9-0.4.2-pre2");
         testExitRepair();
         testWindowsRenameRetry();
         testRollbackRetention();
@@ -55,6 +58,62 @@ public class VerifyUpdater {
         testConcurrentAsyncGuards();
         testJarPathFromUrl();
         System.out.println("VerifyUpdater: all tests passed");
+    }
+
+    private static void testSharedVersionCases(Path fixture) throws Exception {
+        java.lang.reflect.Method names = UpdateApplier.class.getDeclaredMethod("standardNames", Path.class, Path.class);
+        names.setAccessible(true);
+        String prior = null;
+        for (String row : Files.readAllLines(fixture, StandardCharsets.UTF_8)) {
+            if (row.isEmpty() || row.startsWith("#")) continue;
+            String[] columns = row.split("\\t", -1);
+            String kind = columns[0], channel = columns[1], value = columns[2];
+            String track = value.split("-", 2)[0];
+            Path target = Paths.get("GTNH-ClientTweaks-" + value + ".jar");
+            Path sameLine = Paths.get("GTNH-ClientTweaks-" + track + "-0.1.0.jar");
+            String manifest = "{\"version\":\"" + value
+                + "\",\"downloadUrl\":\"url\",\"fileName\":\"file\",\"sha256\":\"hash\"}";
+            boolean invalid = "invalid".equals(kind), dev = "dev".equals(channel);
+            check(ModVersion.extractTrack(value).equals(invalid ? "" : track), "Shared track: " + value);
+            check(ModVersion.isStable(value) == "stable".equals(channel), "Shared stable: " + value);
+            check(ModVersion.isPrerelease(value) == (!invalid && !dev && !"stable".equals(channel)),
+                "Shared preview: " + value);
+            check((Boolean) names.invoke(null, sameLine, target) == !invalid, "Shared standard name: " + value);
+            check(!(Boolean) names.invoke(null, Paths.get("custom.jar"), target), "Custom name: " + value);
+            check(!(Boolean) names.invoke(null, Paths.get("GTNH-ClientTweaks-2.99-0.1.0.jar"), target),
+                "Foreign standard name: " + value);
+            try {
+                UpdateManifest.parse(manifest);
+                check(!invalid && !dev, "Invalid manifest release accepted: " + value);
+            } catch (IOException e) {
+                check(invalid || dev, "Valid manifest release rejected: " + value);
+            }
+            if (!invalid)
+                check(ModVersion.stageName(value).equals(L10n.tr("gtnhclienttweaks.update.stage." + channel)),
+                    "Shared stage: " + value);
+            if ("order".equals(kind)) {
+                if (prior != null)
+                    check(ModVersion.compareVersion(prior, value) < 0 && ModVersion.compareVersion(value, prior) > 0,
+                        "Shared ordering: " + prior + " / " + value);
+                prior = value;
+            }
+        }
+        check("2.9".equals(ModVersion.extractTrack(" 2.9-0.4.2-pre2 ")), "Legacy trim");
+        check(ModVersion.isStable("0.1.0") && ModVersion.extractTrack("0.1.0").isEmpty(), "Legacy unprefixed version");
+        check(ModVersion.compareNumericVersion("1.10", "1.2") > 0, "Dependency comparison independent of release ordering");
+        check(ModVersion.sameReleaseBase("2.9-00.04.002-pre1", "2.9-0.4.2-pre2")
+            && ModVersion.compareVersion("2.9-00.04.002-pre2", "2.9-0.4.2-pre2") == 0,
+            "Legacy leading base digits retain numeric semantics");
+        String lang = I18n.getLanguage();
+        try {
+            I18n.setLanguage("en_US");
+            check("Preview".equals(ModVersion.stageName("2.9-0.4.2-pre2")), "English preview label");
+            I18n.setLanguage("zh_CN");
+            check("预览版".equals(ModVersion.stageName("2.9-0.4.2-pre2")), "Chinese preview label");
+        } finally {
+            I18n.setLanguage(lang);
+        }
+        System.out.println("Shared version/filename cases passed");
     }
 
     private static void testHistory() throws Exception {
@@ -212,6 +271,55 @@ public class VerifyUpdater {
         } finally {
             server.stop(0);
             deleteTree(dir);
+        }
+    }
+
+    private static void testPrePreview() throws Exception {
+        Path root = Files.createTempDirectory("pre-test");
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        try {
+            String stable = "2.9-0.4.1", target = "2.9-0.4.2-pre2";
+            String url = "http://127.0.0.1:" + server.getAddress().getPort();
+            byte[] bytes = buildDummyModJar("gtnhclienttweaks", target);
+            String preview = "{\"version\":\"" + target + "\",\"fileName\":\"GTNH-ClientTweaks-" + target
+                + ".jar\",\"downloadUrl\":\"" + url + "/file\",\"size\":" + bytes.length
+                + ",\"sha256\":\"" + sha256(bytes) + "\",\"summary\":\"pre2\","
+                + "\"history\":{\"2.9-00.04.002-pre1\":\"pre1\",\"2.9-0.4.1\":\"stable\","
+                + "\"2.9-0.4.2-beta1\":\"future stage\",\"2.10-0.4.1\":\"other track\"}}";
+            String stableJson = preview.replace(target, stable).replace("\"summary\":\"pre2\"", "\"summary\":\"stable\"");
+            String full = stableJson.substring(0, stableJson.length()-1) + ",\"prerelease\":" + preview + "}";
+            server.createContext("/v1", sendBytesHandler(200, full.getBytes(StandardCharsets.UTF_8)));
+            server.createContext("/file", sendBytesHandler(200, bytes));
+            server.start();
+            for (String current : new String[]{stable, "2.9-0.4.2-pre1", "2.9-0.4.2-pre2-dev1"}) {
+                Path dir = Files.createDirectory(root.resolve(current));
+                byte[] oldBytes = buildDummyModJar("gtnhclienttweaks", current);
+                Path old = Files.write(dir.resolve("GTNH-ClientTweaks-" + current + ".jar"), oldBytes);
+                UpdateManager.initializeOnStartup(dir, old, current, null);
+                UpdateManager.checkSync(url + "/v1", current, null, false);
+                check(stable.equals(UpdateManager.getLatestManifest().version)
+                    && target.equals(UpdateManager.getPreview().version), "Pre optional on stable v1 " + current);
+                UpdateManager.downloadAsync();
+                boolean stableUser = ModVersion.isStable(current);
+                check(UpdateManager.getState() == UpdateManager.State.UP_TO_DATE
+                    && UpdateManager.canOfferPreview() && UpdateManager.hasBadgeUpdate() == !stableUser,
+                    "Pre must not be automatically downloaded or promoted for " + current);
+                String expected = stableUser ? "pre2,pre1" : "pre2";
+                check(expected.equals(String.join(",", UpdateManager.getPreview().notesSince(current).values())),
+                    "Pre history must filter installed, future and foreign entries");
+                if (stableUser)
+                    gtnhclienttweaks.ui.VerifyPreview.checkStableMain(stable, target, true);
+                else
+                    gtnhclienttweaks.ui.VerifyPreview.checkTrackedPreview(current, stable, target, true);
+                waitForState(UpdateManager.State.READY_TO_APPLY, 5000);
+                check(target.equals(UpdateManager.getPendingVersion()) &&
+                    java.util.Arrays.equals(bytes, Files.readAllBytes(dir.resolve("GTNH-ClientTweaks-" + target + ".jar.pending"))) &&
+                    java.util.Arrays.equals(oldBytes, Files.readAllBytes(old)), "Confirmed Pre download only, original intact");
+            }
+            System.out.println("Pre update selection/confirmation passed");
+        } finally {
+            server.stop(0);
+            deleteTree(root);
         }
     }
 
@@ -755,19 +863,20 @@ public class VerifyUpdater {
         return active.resolveSibling(active.getFileName() + "." + sha256(contents) + ".rollback");
     }
 
-    private static void testSubprocessApplier() throws Exception {
+    private static void testSubprocessApplier(String current, String target) throws Exception {
         Path tmp = Files.createTempDirectory("gtnh-upd-subproc");
         try {
             Path tempDir = UpdateManager.extractApplierToTemp();
 
             Path modsDir = tmp.resolve("mods");
             Files.createDirectories(modsDir);
-            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0-dev2.jar");
-            Path pendingJar = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0.jar.pending");
-            Path newJar = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0.jar");
+            Path oldJar = modsDir.resolve("GTNH-ClientTweaks-" + current + ".jar");
+            Path pendingJar = modsDir.resolve("GTNH-ClientTweaks-" + target + ".jar.pending");
+            Path newJar = modsDir.resolve("GTNH-ClientTweaks-" + target + ".jar");
             Path sidecar = modsDir.resolve(UpdateManager.SIDECAR_NAME);
-            byte[] newBytes = buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0");
-            Files.write(oldJar, buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-dev2"));
+            byte[] newBytes = buildDummyModJar("gtnhclienttweaks", target);
+            byte[] oldBytes = buildDummyModJar("gtnhclienttweaks", current);
+            Files.write(oldJar, oldBytes);
             Files.write(pendingJar, newBytes);
             Files.write(sidecar, new byte[]{1, 2});
 
@@ -806,6 +915,9 @@ public class VerifyUpdater {
             check(Files.isRegularFile(newJar) && java.util.Arrays.equals(newBytes, Files.readAllBytes(newJar)),
                 "Subprocess must place newJar intact");
             check(!Files.exists(tempDir), "Extracted tempDir must clean itself up");
+            check(java.util.Arrays.equals(oldBytes, Files.readAllBytes(rollbackPath(oldJar, oldBytes))),
+                "Actual standalone helper must preserve the old JAR rollback");
+            System.out.println("Standalone update and rollback passed: " + current + " -> " + target);
         } finally {
             deleteTree(tmp);
         }

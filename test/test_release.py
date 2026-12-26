@@ -41,7 +41,7 @@ class ReleaseTest(unittest.TestCase):
     @contextmanager
     def publication(self, version="2.9-0.2.1-beta5"):
         # Full publish entry with only synthetic files and mocked network/Git writes.
-        preview = "-beta" in version or "-rc" in version
+        preview = any("-" + stage in version for stage in ("pre", "beta", "rc"))
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             build = root / "build"
@@ -240,7 +240,7 @@ class ReleaseTest(unittest.TestCase):
                 r.publish(f.version, f.approval, f.approval_sha)
 
     def test_reviewed_zip_metadata_only_change(self):
-        for version in ("2.9-0.2.1-beta5", "2.9-0.2.1-rc1", "2.9-0.2.1"):
+        for version in ("2.9-0.2.1-beta5", "2.9-0.2.1-rc1", "2.9-0.2.1-pre2", "2.9-0.2.1"):
             with self.subTest(version=version), self.publication(version) as f, patch.object(r, "publish_jar") as expose:
                 prior = r.digest(f.raw)
                 r.check_build.side_effect = lambda *_: f.rebuild(date=(2025, 1, 1, 0, 0, 0))
@@ -297,6 +297,17 @@ class ReleaseTest(unittest.TestCase):
             # approved public baseline, but this same-cycle preview is now history.
             self.assertEqual(f.page_commits[f.remote_pages], f.page_commits[f.pages_base])
             with self.assertRaisesRegex(ValueError, "Approved published history changed"):
+                r.publish(f.version, f.approval, f.approval_sha)
+            r.check_build.assert_not_called()
+            self.assert_not_exposed(f)
+
+    def test_withdrawn_higher_preview_stops_earlier_candidate(self):
+        with self.publication("2.9-0.2.1-pre2") as f:
+            added = self.item("2.9-0.2.1-pre10", b"published later preview")
+            self.advance_pages(f, dict(f.before, prerelease=added))
+            self.advance_pages(f, f.before)
+            self.assertEqual(f.page_commits[f.remote_pages], f.page_commits[f.pages_base])
+            with self.assertRaisesRegex(ValueError, "advance beyond previously published"):
                 r.publish(f.version, f.approval, f.approval_sha)
             r.check_build.assert_not_called()
             self.assert_not_exposed(f)

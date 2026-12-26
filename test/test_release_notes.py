@@ -18,7 +18,7 @@ class ReleaseNotesTest(unittest.TestCase):
                           prerelease=node("2.9-0.4.1-beta10", "superseded beta10")),
                      node("2.9-0.4.0", "stable", prerelease=node("2.9-0.4.1-beta2", "beta2")),
                      node("2.9-0.4.0", "stable", prerelease=node("2.9-0.4.1-beta1-dev1", "internal")),
-                     node("2.9-0.4.0", "stable", prerelease=node("2.9-0.4.1-rc2", "future")),
+                     node("2.9-0.4.0", "stable", prerelease=node("2.9-00.04.001-pre2", "pre2")),
                      node("2.9-0.3.3", "0.3.3", prerelease=node("2.9-0.4.0-beta1", "old cycle")),
                      node("2.10-0.3.2", "other track", prerelease=node("2.10-0.4.1-beta3", "other")),
                      node("2.9-0.4.0", "stable", prerelease=node("2.9-0.4.1-beta4", "wrong declared track", track="2.10")),
@@ -26,12 +26,21 @@ class ReleaseNotesTest(unittest.TestCase):
                      node("2.9-0.2.1", "beyond window")]
         self.assertEqual(list(published_notes("2.9-0.4.1-beta12", manifests).items()), [
             ("2.9-0.4.1-beta10", "latest beta10"), ("2.9-0.4.1-beta2", "beta2"),
+            ("2.9-00.04.001-pre2", "pre2"),
             ("2.9-0.4.0", "latest stable"), ("2.9-0.3.3", "0.3.3"),
             ("2.9-0.3.2", "2"), ("2.9-0.3.1", "1"), ("2.9-0.3.0", "0")])
         self.assertEqual(list(published_notes("2.9-0.4.1", manifests)), [
             "2.9-0.4.0", "2.9-0.3.3", "2.9-0.3.2", "2.9-0.3.1"])
-        self.assertEqual(list(published_notes("2.9-0.4.1-rc3", manifests))[:3], [
+        later = node("2.9-0.4.0", "stable", prerelease=node("2.9-0.4.1-rc2", "rc2"))
+        self.assertEqual(list(published_notes("2.9-0.4.1-rc3", [later, *manifests]))[:3], [
             "2.9-0.4.1-rc2", "2.9-0.4.1-beta10", "2.9-0.4.1-beta2"])
+        with self.assertRaisesRegex(ValueError, "advance beyond previously published"):
+            published_notes("2.9-0.4.1-beta12", [later, *manifests])
+        with self.assertRaisesRegex(ValueError, "advance beyond previously published"):
+            published_notes("2.9-0.4.1-pre10", manifests)
+        with self.assertRaisesRegex(ValueError, "CHANGELOG.md must contain releases only"):
+            release_notes("## 2.9-0.4.1-pre2 - 2026-01-02\n### Updates\n- preview", "2.9-0.4.1")
+
 
     def test_history(self):
         with tempfile.TemporaryDirectory() as folder:
