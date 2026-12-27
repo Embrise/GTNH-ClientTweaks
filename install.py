@@ -202,10 +202,27 @@ def require_machine_version(path, version, require_manifest=False):
         raise ValueError("Selected JAR machine version does not match the requested identity")
 
 
-def resolve_jar(root=ROOT, jar_arg=None, version_arg=None, run_build=False):
+def resolve_jar(root=ROOT, jar_arg=None, version_arg=None, run_build=False, *, producer="python"):
     root = Path(root)
     if sum(bool(x) for x in (jar_arg, version_arg, run_build)) != 1:
         raise ValueError("Choose exactly one of --build, --jar or --version; no implicit old JAR selection")
+    if run_build and producer == "gradle":
+        from tools import gradle_build, provenance
+        if gradle_build.ROOT != root.resolve():
+            raise ValueError("Build and installation must use the same project root")
+        result = gradle_build.build_result()
+        path = root / result["artifact"]
+        receipt = root / result["provenance"]
+        observed = provenance.verify_receipt(root, receipt)
+        if (observed["artifact"]["path"] != result["artifact"]
+                or observed["artifact"]["sha256"] != result["sha256"]
+                or observed["artifact"]["size"] != result["size"]
+                or provenance.file_info(path) != {"sha256": result["sha256"], "size": result["size"]}):
+            raise ValueError("Current Gradle build result differs from its verified artifact receipt")
+        require_machine_version(path, result["machineVersion"], require_manifest=True)
+        return path
+    if run_build and producer != "python":
+        raise ValueError("Unknown build producer")
     if run_build:
         from tools.test_environment import local_build_directory
         from tools.version import parse_version

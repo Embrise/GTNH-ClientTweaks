@@ -43,14 +43,14 @@ def local_build_directory(root, requested=None):
 @contextmanager
 def sandbox(root, purpose):
     root = Path(root).resolve()
-    candidate = root / "build" / "gradle-4a" / "project"
-    # Candidate entry uses its own verification area, not the old A build/sandbox.
+    candidate = root / "build" / "gradle" / "project"
+    # Candidate entry uses its own verification area, not the shared Python build/sandbox.
     if os.environ.get("CLIENTTWEAKS_TEST_SANDBOX") == str(candidate / "sandbox"):
         marker = candidate / ".owner"
-        if not marker.is_file() or marker.is_symlink() or marker.resolve() != marker or marker.read_bytes() != b"GTNH-ClientTweaks Gradle 4A output v1\n":
+        if not marker.is_file() or marker.is_symlink() or marker.resolve() != marker or marker.read_bytes() != b"GTNH-ClientTweaks Gradle output v1\n":
             raise ValueError("Gradle candidate verification directory is not owned")
         base = candidate / "sandbox"
-        paths = (root / "build", root / "build" / "gradle-4a", candidate, base)
+        paths = (root / "build", root / "build" / "gradle", candidate, base)
     else:
         base = root / "build" / "sandbox"
         paths = (root / "build", base)

@@ -87,7 +87,17 @@ _SCHEMA_DOC = _SCHEMA + "/dependency-verification-1.3.xsd"
 _XML_LINE = ('<verification-metadata xmlns="' + _SCHEMA + '" xmlns:xsi="' + _XSI +
              '" xsi:schemaLocation="' + _SCHEMA + ' ' + _SCHEMA_DOC + '">')
 
+_RFG_PREPARE = {
+    "VERSION_URL": _SCHEME + "piston-meta.mojang.com/v1/packages/ed5d8789ed29872ea2ef1c348302b0c55e3f3468/1.7.10.json",
+    "CLIENT_URL": _SCHEME + "launcher.mojang.com/v1/objects/e80d9b3bf5085002218d4be59e668bac718abbc6/client.jar",
+    "SERVER_URL": _SCHEME + "launcher.mojang.com/v1/objects/952438ac4e01b4d115c5fc38f891710c4941df29/server.jar",
+    "FERNFLOWER_URL": _SCHEME + "files.minecraftforge.net/fernflower-fix-1.0.zip",
+    "MCP_SRG_URL": _SCHEME + "maven.minecraftforge.net/de/oceanlabs/mcp/mcp/1.7.10/mcp-1.7.10-srg.zip",
+    "MCP_STABLE_URL": _SCHEME + "maven.minecraftforge.net/de/oceanlabs/mcp/mcp_stable/12-1.7.10/mcp_stable-12-1.7.10.zip",
+    "FORGE_URL": _SCHEME + "maven.minecraftforge.net/net/minecraftforge/forge/1.7.10-10.13.4.1614-1.7.10/forge-1.7.10-10.13.4.1614-1.7.10-userdev.jar",
+}
 _PUBLIC_LINES = {
+    "tools/gradle_bootstrap.py": {name + ' = "' + url + '"': url for name, url in _RFG_PREPARE.items()},
     "build.gradle": {
         "maven { url = uri('" + u + "'); metadataSources { mavenPom(); artifact() } }": u
         for u in (_FORGE, _LIBRARIES)

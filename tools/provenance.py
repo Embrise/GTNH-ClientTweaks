@@ -7,22 +7,20 @@ import re
 import shutil
 import stat
 import subprocess
-import uuid
 import zipfile
 
-from tools.release_identity import identity_from_item
 from tools.version import parse_version
 from tools.test_environment import windows_io_path as _io
 
-SCHEMA = 1
-MARKER = b"GTNH-ClientTweaks Gradle 4A output v1\n"
+SCHEMA = 2
+MARKER = b"GTNH-ClientTweaks Gradle output v1\n"
 HEX = re.compile("[0-9a-f]{64}")
 OID = re.compile("(?:[0-9a-f]{40}|[0-9a-f]{64})")
 NAME = re.compile("[A-Za-z0-9_.:+/-]{1,240}")
-# Exactly the production B recipe at this stage, not tests, README or docs.
+# Production recipe, not tests, README or docs.
 RECIPE = (
     "mcmod.info", "LICENSE", "build.gradle", "settings.gradle", "gradle.properties",
-    "gradlew", "gradlew.bat", "tools/gradle4a.py", "template/CraftingStationGui.java",
+    "gradlew", "gradlew.bat", "tools/gradle_build.py", "tools/gradle_bootstrap.py", "template/CraftingStationGui.java",
     "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties", "gradle.lockfile",
 )
 
@@ -122,64 +120,46 @@ def _oid(root, ref):
     return val if OID.fullmatch(val) else None
 
 
-def _ancestor(root, parent, child):
-    return _git(root, "merge-base", "--is-ancestor", parent, child, optional=True) is not None
+def _unique_json(raw):
+    def pairs(items):
+        result = {}
+        for key, value in items:
+            if key in result:
+                raise ValueError("Duplicate JSON key in candidate metadata")
+            result[key] = value
+        return result
+    def invalid_constant(value):
+        raise ValueError("Non-finite JSON in candidate metadata")
+    return json.loads(raw, object_pairs_hook=pairs, parse_constant=invalid_constant)
 
 
-def _cached_base(root, head, track, shallow):
-    if shallow:
-        return {"status": "unknown", "reason": "shallow local Git history"}
-    pages = _oid(root, "refs/remotes/origin/gh-pages^{commit}")
-    public_source = _oid(root, f"refs/remotes/origin/{track}^{{commit}}")
-    if not pages or not public_source:
-        return {"status": "unknown", "reason": "cached publication refs unavailable"}
-    raw = _git(root, "show", f"{pages}:update/{track}/v1.json", optional=True)
-    if raw is None:
-        return {"status": "unknown", "reason": "cached publication manifest unavailable"}
-    try:
-        manifest = json.loads(raw)
-        stable = parse_version(manifest.get("version"), allow_dev=False)
-        if (type(manifest.get("schemaVersion")) is not int or manifest["schemaVersion"] != 1
-                or stable is None or stable[0] != track or stable[2] != "stable"
-                or manifest.get("track") != track):
-            raise ValueError("invalid stable publication")
-        item = manifest
-        if manifest.get("prerelease") is not None:
-            item = manifest["prerelease"]
-            parsed = parse_version(item.get("version"), allow_dev=False)
-            if (type(item.get("schemaVersion")) is not int or item["schemaVersion"] != 1
-                    or item.get("track") != track or parsed is None or parsed[0] != track
-                    or parsed[2] == "stable" or parsed[3] <= stable[3]):
-                raise ValueError("invalid preview publication")
-        identity = identity_from_item(item)
-        if (not isinstance(item.get("sha256"), str) or not HEX.fullmatch(item["sha256"].lower())
-                or type(item.get("size")) is not int or item["size"] <= 0):
-            raise ValueError("invalid artifact identity")
-        tag = "refs/tags/" + identity.tag
-        commit = _oid(root, tag + "^{commit}")
-        if not commit or not _ancestor(root, commit, head) or not _ancestor(root, commit, public_source):
-            return {"status": "unknown", "reason": "cached publication tag unavailable or not ancestral"}
-        mcmod = _git(root, "show", commit + ":mcmod.info", optional=True)
-        if mcmod is None or json.loads(mcmod)[0]["version"] != item["version"]:
-            raise ValueError("tag machine version mismatch")
-        counts = _git(root, "rev-list", "--count", commit + ".." + head, optional=True)
-        distance = int(counts.strip()) if counts is not None else None
-        return {"status": "cached-local-evidence", "version": item["version"],
-                "tag": identity.tag, "commit": commit, "pagesCommit": pages,
-                "artifactSha256": item["sha256"].lower(), "distance": distance}
-    except (ValueError, TypeError, KeyError, AttributeError, IndexError):
-        return {"status": "unknown", "reason": "cached publication evidence is inconsistent"}
+def _mcmod(raw):
+    data = _unique_json(raw)
+    if (not isinstance(data, list) or len(data) != 1 or not isinstance(data[0], dict)
+            or parse_version(data[0].get("version")) is None):
+        raise ValueError("Invalid mcmod.info version or structure")
+    return data
 
 
-def snapshot(root):
+def effective_version(source_version, public_candidate=False):
+    parsed = parse_version(source_version)
+    if parsed is None:
+        raise ValueError("Invalid source machine version")
+    if public_candidate:
+        if parsed[2] == "dev":
+            raise ValueError("Explicit release candidate requires a public source version")
+        return source_version
+    effective = source_version if parsed[2] == "dev" else source_version + "-dev1"
+    if parse_version(effective) is None:
+        raise ValueError("Derived internal machine version is invalid")
+    return effective
+
+
+def snapshot(root, public_candidate=False):
     root = _plain(root, True)
-    version = json.loads(_io(_plain(root / "mcmod.info")).read_bytes())[0]["version"]
-    parsed = parse_version(version)
-    if parsed is None or parsed[2] != "dev":
-        raise ValueError("Internal candidate requires a valid dev machine version")
-    track = parsed[0]
+    source_version = _mcmod(_io(_plain(root / "mcmod.info")).read_bytes())[0]["version"]
+    version = effective_version(source_version, public_candidate)
     source = {"kind": "unknown", "reason": "no local Git root"}
-    base = {"status": "unknown", "reason": "no local Git root"}
     top = _git(root, "rev-parse", "--show-toplevel", optional=True)
     if top is not None:
         reported = _io(Path(os.fsdecode(top).strip())).resolve()
@@ -189,22 +169,13 @@ def snapshot(root):
             shallow_raw = _git(root, "rev-parse", "--is-shallow-repository", optional=True)
             status = _git(root, "status", "--porcelain=v1", "-z", "--untracked-files=all", optional=True)
             if head and tree and shallow_raw is not None and status is not None:
-                shallow = shallow_raw.strip() == b"true"
                 source = {"kind": "git", "commit": head, "tree": tree, "dirty": bool(status),
-                          "statusSha256": sha_bytes(status), "shallow": shallow}
-                base = _cached_base(root, head, track, shallow)
+                          "statusSha256": sha_bytes(status), "shallow": shallow_raw.strip() == b"true"}
             else:
                 source["reason"] = "local Git source evidence incomplete"
-                base["reason"] = source["reason"]
-    display = track + "-dev-" + ("g" + source["commit"][:12] if source["kind"] == "git" else "unknown")
-    if source.get("dirty"):
-        display += "+dirty"
-    shown_base = base.get("version", "unknown")
-    if shown_base.startswith(track + "-"):
-        shown_base = shown_base[len(track) + 1:]
-    display += " (base " + shown_base + ")"
-    return {"schemaVersion": SCHEMA, "track": track, "machineVersion": version,
-            "display": display, "source": source, "base": base, "production": production_snapshot(root)}
+    return {"schemaVersion": SCHEMA, "mode": "public-candidate" if public_candidate else "internal",
+            "sourceVersion": source_version, "machineVersion": version,
+            "source": source, "production": production_snapshot(root)}
 
 
 def actual_input_evidence(value):
@@ -239,10 +210,12 @@ def actual_input_evidence(value):
         ids.add((role, name))
         result.append({"role": role, "name": name, "sha256": digest.lower(), "size": size})
     roles = [item["role"] for item in result]
-    # This version of route B has exactly ten explicitly declared production dependencies.
-    # A future dependency-layout change must update the evidence contract alongside the recipe.
-    complete = (roles[:2] == ["srg", "patched"] and roles[2:12] == ["dep"] * 10
-                and sorted(roles[12:]) == ["jdk:ctsym", "jdk:javac", "jdk:modules", "jdk:release"])
+    # Preserve the actual compiler classpath's order. Only the two leading
+    # mapped inputs and the four toolchain evidence roles are prescribed.
+    complete = (roles[:2] == ["srg", "patched"]
+                and roles[2:-4] == ["dep"] * len(roles[2:-4])
+                and sorted(roles[-4:]) == ["jdk:ctsym", "jdk:javac", "jdk:modules", "jdk:release"]
+                and len(roles) >= 7)
     exact = {"compilerRuntime": runtime, "compilerVendor": vendor, "files": result}
     return {"complete": complete, "sha256": sha_bytes(canonical(exact)), **exact}
 
@@ -256,24 +229,77 @@ def _directory(path):
 
 def _owned_base(root):
     root = _plain(root, True)
-    base = _plain(root / "build/gradle-4a", True)
+    base = _plain(root / "build/gradle", True)
     marker = _plain(base / "owner")
     if _io(marker).read_bytes() != MARKER:
         raise ValueError("Unexpected Gradle workspace owner")
     return base
 
 
-def _validate_candidate(artifact, version, root):
-    parsed = parse_version(version)
-    if parsed is None or parsed[2] != "dev":
-        raise ValueError("Internal candidate requires a valid dev machine version")
-    before = file_info(artifact)
+def _manifest(raw):
+    # Java Manifest main-section fields use continuation lines beginning with a space.
+    # Reject duplicate entries (header names are case-insensitive).
+    fields = {}
+    last = None
+    for line in raw.decode("utf-8").splitlines():
+        if line == "":
+            break
+        if line.startswith(" "):
+            if last is None:
+                raise ValueError("Invalid Manifest continuation")
+            fields[last] += line[1:]
+            continue
+        key, sep, value = line.partition(": ")
+        key = key.lower()
+        if not sep or not key or key in fields:
+            raise ValueError("Invalid or duplicate Manifest header")
+        fields[key] = value
+        last = key
+    return fields
+
+
+def _jar_metadata(artifact, version):
+    if artifact.name != "GTNH-ClientTweaks-" + version + ".jar":
+        raise ValueError("Candidate must use its actual machine version file name")
     with zipfile.ZipFile(_io(artifact)) as z:
-        if z.namelist().count("mcmod.info") != 1 or z.testzip() is not None:
+        names = z.namelist()
+        if (len(names) != len(set(names)) or names.count("mcmod.info") != 1
+                or names.count("META-INF/MANIFEST.MF") != 1 or z.testzip() is not None):
             raise ValueError("Candidate JAR is invalid")
         raw = z.read("mcmod.info")
-        if raw != _io(_plain(root / "mcmod.info")).read_bytes() or json.loads(raw)[0]["version"] != version:
-            raise ValueError("Actual JAR metadata is not the observed source machine version")
+        if _mcmod(raw)[0]["version"] != version:
+            raise ValueError("Actual JAR machine version differs")
+        manifest = _manifest(z.read("META-INF/MANIFEST.MF"))
+        required = {"manifest-version": "1.0", "implementation-version": version,
+                    "fmlcoreplugin": "gtnhclienttweaks.Plugin", "fmlcoreplugincontainsfmlmod": "true"}
+        if any(manifest.get(key) != value for key, value in required.items()):
+            raise ValueError("Actual JAR Manifest identity differs")
+    return raw
+
+
+def validate_candidate(root, artifact, observation):
+    """Check actual file identity and metadata against the observed source and explicit mode."""
+    root = _plain(root, True)
+    artifact = _plain(artifact)
+    if observation.get("schemaVersion") != SCHEMA or observation.get("mode") not in ("internal", "public-candidate"):
+        raise ValueError("Invalid build observation")
+    source_raw = _io(_plain(root / "mcmod.info")).read_bytes()
+    expected = _mcmod(source_raw)
+    source_version = expected[0]["version"]
+    version = effective_version(source_version, observation["mode"] == "public-candidate")
+    if observation.get("sourceVersion") != source_version or observation.get("machineVersion") != version:
+        raise ValueError("Observed source machine version is stale")
+    before = file_info(artifact)
+    raw = _jar_metadata(artifact, version)
+    if version == source_version:
+        if raw != source_raw:
+            raise ValueError("Unchanged machine version requires original mcmod.info bytes")
+    else:
+        expected[0]["version"] = version
+        # Derived internal metadata may be serialized differently, but no other
+        # field or type may change. Canonical JSON distinguishes true from 1, etc.
+        if canonical(_mcmod(raw)) != canonical(expected):
+            raise ValueError("Derived internal mcmod.info changed fields other than version")
     if before != file_info(artifact):
         raise ValueError("Candidate changed during verification")
     return before
@@ -301,34 +327,46 @@ def _keep_artifact(root, base, artifact, actual):
 
 def _save_receipt(base, value):
     directory = _directory(base / "receipts")
-    run_id = uuid.uuid4().hex
-    value = {**value, "runId": run_id}
-    path = directory / (run_id + ".json")
-    with _io(path).open("x", encoding="utf-8", newline="\n") as out:
-        json.dump(value, out, indent=2, sort_keys=True)
-        out.write("\n")
-        out.flush()
-        os.fsync(out.fileno())
+    receipt_id = sha_bytes(canonical(value))
+    value = {**value, "receiptId": receipt_id}
+    path = directory / (receipt_id + ".json")
+    if os.path.lexists(_io(path)):
+        if _io(_plain(path)).stat().st_nlink != 1 or canonical(_unique_json(_io(path).read_bytes())) != canonical(value):
+            raise ValueError("Receipt identity is occupied by different or linked bytes")
+    else:
+        with _io(path).open("x", encoding="utf-8", newline="\n") as out:
+            json.dump(value, out, indent=2, sort_keys=True)
+            out.write("\n")
+            out.flush()
+            os.fsync(out.fileno())
     return path, value
 
 
+def _internal_observation(observation):
+    parsed = parse_version(observation.get("machineVersion"))
+    if (observation.get("schemaVersion") != SCHEMA or observation.get("mode") != "internal"
+            or parsed is None or parsed[2] != "dev"):
+        raise ValueError("Only an internal development artifact can have an internal receipt")
+
+
 def record_artifact(root, receipt_dir, artifact, before, after, actual_inputs=None):
-    """Return (immutable receipt path, receipt); the source/recipe must be observed stable."""
+    """Keep immutable real artifact bytes and an internal build observation."""
     root = _plain(root, True)
+    _internal_observation(after)
     base = _owned_base(root)
     if Path(os.path.abspath(receipt_dir)) != base / "receipts":
         raise ValueError("Receipt output must be in the dedicated workspace")
     artifact = _plain(artifact)
     if not artifact.is_relative_to(base / "project") or artifact.suffix != ".jar":
-        raise ValueError("Only a B project output can be recorded")
+        raise ValueError("Only a Gradle project output can be recorded")
     if before != after:
         raise ValueError("Observed source or production inputs changed during the build")
-    if after.get("schemaVersion") != SCHEMA:
-        raise ValueError("Unsupported provenance schema")
-    if artifact.name != "GTNH-ClientTweaks-" + after["machineVersion"] + ".jar":
-        raise ValueError("Candidate must use its actual machine version file name")
-    observed = _validate_candidate(artifact, after["machineVersion"], root)
+    if not after["production"]["complete"]:
+        raise ValueError("Production input observation is incomplete")
     captured = actual_input_evidence(actual_inputs)
+    if not captured["complete"]:
+        raise ValueError("Actual compiler input observation is incomplete")
+    observed = validate_candidate(root, artifact, after)
     retained = _keep_artifact(root, base, artifact, observed)
     return _save_receipt(base, {"schemaVersion": SCHEMA, "kind": "built",
                               "source": after, "actualCompilerInputs": captured, "artifact": retained})
@@ -340,14 +378,13 @@ def verify_receipt(root, receipt):
     receipt = _plain(receipt)
     if receipt.parent != base / "receipts" or receipt.suffix != ".json" or _io(receipt).stat().st_nlink != 1:
         raise ValueError("Receipt is not from this dedicated workspace")
-    data = json.loads(_io(receipt).read_bytes())
-    if data.get("schemaVersion") != SCHEMA or data.get("runId") != receipt.stem:
+    data = _unique_json(_io(receipt).read_bytes())
+    if not isinstance(data, dict) or data.get("schemaVersion") != SCHEMA or data.get("kind") != "built":
         raise ValueError("Unrecognized receipt")
-    if data.get("kind") not in ("built", "reused"):
-        raise ValueError("Unrecognized receipt kind")
-    parsed = parse_version(data["source"]["machineVersion"])
-    if parsed is None or parsed[2] != "dev":
-        raise ValueError("Receipt is not for an internal development version")
+    if data.get("receiptId") != receipt.stem or sha_bytes(canonical(
+            {k: v for k, v in data.items() if k != "receiptId"})) != receipt.stem:
+        raise ValueError("Receipt contents differ from its identity")
+    _internal_observation(data["source"])
     artifact = data["artifact"]
     digest = artifact["sha256"]
     if not isinstance(digest, str) or not HEX.fullmatch(digest):
@@ -355,66 +392,45 @@ def verify_receipt(root, receipt):
     location = Path(os.path.abspath(root / artifact["path"]))
     if location.parent != base / "artifacts" / digest:
         raise ValueError("Receipt artifact location/identity is invalid")
-    if _io(_plain(location)).stat().st_nlink != 1 or file_info(location) != {"sha256": digest, "size": artifact["size"]}:
+    expected = {"sha256": digest, "size": artifact["size"]}
+    if _io(_plain(location)).stat().st_nlink != 1 or file_info(location) != expected:
         raise ValueError("Retained artifact differs from receipt")
+    _jar_metadata(location, data["source"]["machineVersion"])
+    if file_info(location) != expected:
+        raise ValueError("Retained artifact changed during verification")
     return data
 
 
-def record_reuse(root, original_receipt, current, actual_inputs):
-    """Explicit reuse only: never rename a previous artifact as a new-source build."""
+def reuse_candidate(root, candidate, current, actual_inputs):
+    """Return the original receipt for verified identical bytes; never create a review receipt."""
     root = _plain(root, True)
-    base = _owned_base(root)
-    previous = verify_receipt(root, original_receipt)
-    source = previous["source"]
-    captured = actual_input_evidence(actual_inputs)
+    _internal_observation(current)
     if current != snapshot(root):
         raise ValueError("Current reuse observation is stale")
-    # Reuse is an internal observation of the same verified bytes, not a fresh
-    # release candidate. Keep the original identity even if Git is dirty or absent.
-    if (not source["production"]["complete"] or not current["production"]["complete"]
-            or source["production"] != current["production"]
-            or not captured["complete"] or captured != previous["actualCompilerInputs"]):
-        raise ValueError("No proof of equal complete production and compiler inputs; rebuild or retain old identity")
-    # Identical observed source/input/artifact already has evidence. The caller's
-    # current run status records reuse; do not manufacture another immutable file.
-    if previous.get("currentReview", source) == current:
-        return Path(original_receipt), previous
-    # Preserve source and actual bytes. The new observation is only a review/reuse point.
-    return _save_receipt(base, {"schemaVersion": SCHEMA, "kind": "reused", "source": source,
-                  "currentReview": current, "originalReceipt": previous.get("originalReceipt", previous["runId"]),
-                  "actualCompilerInputs": captured, "artifact": previous["artifact"]})
-
-
-
-def reuse_candidate(root, candidate, current, actual_inputs):
-    """If Gradle did not produce an artifact this run, return only a verified retained copy.
-
-    Match the scratch file bytes, complete production/actual inputs, and any prior
-    receipt which explicitly binds those same bytes to an observed build. Never
-    infer that the current commit produced a file just because its task succeeded.
-    """
-    root = _plain(root, True)
     base = _owned_base(root)
     candidate = _plain(candidate)
-    if (not candidate.is_relative_to(base / "project")
-            or candidate.name != "GTNH-ClientTweaks-" + current["machineVersion"] + ".jar"):
+    if not candidate.is_relative_to(base / "project"):
         raise ValueError("Unexpected up-to-date candidate path")
-    artifact = _validate_candidate(candidate, current["machineVersion"], root)
+    artifact = validate_candidate(root, candidate, current)
     receipts = base / "receipts"
     if not _io(receipts).exists():
-        raise ValueError("No prior artifact receipt; clean/rebuild B before recording provenance")
+        raise ValueError("No prior artifact receipt; clean/rebuild before recording provenance")
     receipts = _plain(receipts, True)
     captured = actual_input_evidence(actual_inputs)
-    # Only browse this task's receipt directory; never search for old jars elsewhere.
+    if not current["production"]["complete"] or not captured["complete"]:
+        raise ValueError("No proof of complete production or compiler inputs")
+    # Only browse this task's own receipts. Older workspaces remain untouched.
     for entry in sorted(_io(receipts).glob("*.json")):
         path = receipts / entry.name
         try:
-            data = json.loads(_io(_plain(path)).read_bytes())
+            data = _unique_json(_io(_plain(path)).read_bytes())
             if (data.get("kind") != "built" or data.get("artifact", {}).get("sha256") != artifact["sha256"]
+                    or data.get("artifact", {}).get("size") != artifact["size"]
+                    or data.get("source", {}).get("machineVersion") != current["machineVersion"]
                     or data.get("source", {}).get("production") != current["production"]
                     or data.get("actualCompilerInputs") != captured):
                 continue
-            return record_reuse(root, path, current, actual_inputs)
-        except (ValueError, OSError, KeyError, TypeError, AttributeError):
+            return path, verify_receipt(root, path)
+        except (ValueError, OSError, KeyError, TypeError, AttributeError, zipfile.BadZipFile):
             continue
-    raise ValueError("No matching complete retained artifact receipt; clean/rebuild B instead of relabeling")
+    raise ValueError("No matching complete retained artifact receipt; clean/rebuild instead of relabeling")

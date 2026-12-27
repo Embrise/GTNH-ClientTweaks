@@ -202,6 +202,11 @@ if release_body:
     release_out.write_bytes(release_body.encode("utf-8"))
     print("GitHub release notes:", release_out)
 
+if channel == "dev":
+    print(out)
+    print(f"Timing complete build: {time.monotonic() - started:.3f}s", flush=True)
+    sys.exit(0)
+
 update_schema_version = 1
 update_payload = {
     "schemaVersion": update_schema_version,

@@ -1,7 +1,6 @@
 """Shared real-product checks for the Python and Gradle build paths.
 
-A continues to compile/package and publish its own local artifacts as before.
-B supplies its already-built candidate; this module never builds or installs it.
+Python and Gradle provide their already-built candidates; this module never builds or installs them.
 """
 import argparse
 import hashlib
@@ -13,7 +12,7 @@ import subprocess
 import tempfile
 import time
 import zipfile
-from tools import packs, preview, test_environment
+from tools import packs, preview, test_environment, provenance
 
 def pack_mods(pack, prefixes):
     if pack.is_dir():
@@ -155,7 +154,6 @@ def _check_jar(jar):
 
 
 def main():
-    import json
     parser = argparse.ArgumentParser(description="Verify a real Gradle-built candidate (never builds A)")
     parser.add_argument("--jar", type=Path, required=True)
     parser.add_argument("--classes", type=Path, required=True)
@@ -166,18 +164,27 @@ def main():
                         help="Already-owned Gradle output root (not the shared build directory)")
     parser.add_argument("--pack-dir", type=Path, help="Explicit static directory containing all four known archive names")
     parser.add_argument("--full", action="store_true")
+    parser.add_argument("--result-dir", type=Path, help="Existing fresh owned result directory for a full check")
     args = parser.parse_args()
     if args.full != bool(args.pack_dir):
         parser.error("--full and --pack-dir must be supplied together")
     root = Path(__file__).resolve().parents[1]
     owner = _real_path(args.work_root, "verification root")
-    expected_parent = _real_path(root / "build" / "gradle-4a", "dedicated Gradle root")
+    expected_parent = _real_path(root / "build" / "gradle", "dedicated Gradle root")
     if not owner.is_relative_to(expected_parent) or owner == expected_parent or not owner.is_dir():
-        parser.error("--work-root must be an existing dedicated B output below build/gradle-4a")
+        parser.error("--work-root must be an existing dedicated Gradle output below build/gradle")
+    result_directory = None
+    if args.result_dir:
+        if not args.full:
+            parser.error("--result-dir requires full verification")
+        result_directory = _real_path(args.result_dir, "persistent result directory")
+        if (result_directory.parent != expected_parent / "results"
+                or not result_directory.is_dir() or any(result_directory.iterdir())):
+            parser.error("Persistent result directory must be a fresh plain Gradle result directory")
     jar = _real_path(args.jar, "candidate JAR")
     classes = _real_path(args.classes, "candidate test classes")
     if not jar.is_file() or not jar.is_relative_to(owner) or not classes.is_relative_to(owner):
-        parser.error("Candidate and test classes must belong to the dedicated B output")
+        parser.error("Candidate and test classes must belong to the dedicated Gradle output")
     srg = _real_path(args.srg, "SRG input")
     if not srg.is_file() or not (classes / "VerifyPlugin.class").is_file():
         parser.error("Missing explicit SRG or compatibility test classes")
@@ -203,21 +210,21 @@ def main():
             if not archive.is_file() or archive.is_symlink():
                 parser.error(f"Missing required static official archive: {label}; fullVerification NOT COMPLETE")
         pack = selected[0]
-    version = json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["version"]
+    observation = provenance.snapshot(root, public_candidate=os.environ.get("CLIENTTWEAKS_RELEASE_CANDIDATE") == "1")
+    version = observation["machineVersion"]
+    provenance.validate_candidate(root, jar, observation)
     expected_sha = _check_jar(jar)
     with zipfile.ZipFile(jar) as z:
         # A test fixture must not shadow any production class in the candidate.
         if any((classes / name).exists() for name in z.namelist() if name.endswith(".class")):
             parser.error("Compatibility test classes shadow production classes")
-        if z.read("mcmod.info") != (root / "mcmod.info").read_bytes():
-            parser.error("Candidate mcmod.info differs from current source")
-    print(f"Verifying B candidate SHA-256 {expected_sha}; full={args.full}", flush=True)
+    print(f"Verifying Gradle candidate SHA-256 {expected_sha}; full={args.full}", flush=True)
     start = previous = time.monotonic()
 
     def mark_phase(label):
         nonlocal previous
         now = time.monotonic()
-        print(f"Timing B {label}: {now - previous:.3f}s", flush=True)
+        print(f"Timing Gradle {label}: {now - previous:.3f}s", flush=True)
         previous = now
 
     # Only remove this brand-new owned workspace. Never remove a previous run.
@@ -233,18 +240,27 @@ def main():
         run_product_checks(root, work, tmp, env, cp, pack, srg, mark_phase,
                            java=args.java, require_all_packs=args.full)
         if args.full:
-            result = work / "result"
-            result.mkdir()
+            result = result_directory if result_directory else work / "result"
+            if result_directory is None:
+                result.mkdir()
             preview.generate(root, work, result / jar.name, result / "pages", version)
             subprocess.run(["node", str(root / "test/preview.js"),
                             str(result / "pages/index.html")], cwd=work, env=env, check=True)
             mark_phase("UI layouts and Node presets")
+            if result_directory is not None:
+                # Copy the exact tested JAR, never a second product build.
+                target = result / jar.name
+                with jar.open("rb") as source, target.open("xb") as output:
+                    import shutil
+                    shutil.copyfileobj(source, output)
+                if _check_jar(target) != expected_sha:
+                    raise ValueError("Persistent candidate JAR differs from tested original")
         else:
             print("1 GiB ZIP, official Scale/Station, four official archives and UI preview: "
                   "NOT RUN; use fullVerification", flush=True)
     if _check_jar(jar) != expected_sha:
         raise ValueError("Candidate changed during verification")
-    print(f"B {'FULL' if args.full else 'NORMAL'} candidate verification PASSED "
+    print(f"Gradle {'FULL' if args.full else 'NORMAL'} candidate verification PASSED "
           f"SHA-256 {expected_sha}, {time.monotonic() - start:.3f}s", flush=True)
 
 

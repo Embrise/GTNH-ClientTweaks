@@ -9,10 +9,8 @@ import unittest
 import zipfile
 
 from tools import provenance as p
-from tools.release_identity import release_identity
 
 VERSION = "2.9-0.4.1-beta3-dev4"
-BASE = "2.9-0.4.1-beta2"
 
 
 def fixture_io(path):
@@ -50,19 +48,12 @@ def source_files(root):
     machine(root, VERSION)
 
 
-def item(version):
-    identity = release_identity(version)
-    return {"version": version, "schemaVersion": 1, "track": "2.9", "size": 1,
-            "sha256": "a" * 64, "fileName": identity.file_name,
-            "releaseUrl": identity.release_url, "downloadUrl": identity.download_url}
-
-
-def inputs():
+def inputs(dep_count=10):
     return {"compilerRuntime": "25+1-LTS-5", "compilerVendor": "Synthetic Vendor",
             "files": [{"role": role, "name": name, "size": 10,
                        "sha256": hashlib.sha256((role + name).encode()).hexdigest()}
                       for role, name in (("srg", "srg.jar"), ("patched", "patched.jar"),
-                                         *(("dep", f"synthetic:dependency{i}:1") for i in range(10)),
+                                         *(("dep", f"synthetic:dependency{i}:1") for i in range(dep_count)),
                                          ("jdk:release", "release"), ("jdk:javac", "javac"), ("jdk:modules", "modules"), ("jdk:ctsym", "ct.sym"))]}
 
 
@@ -82,21 +73,8 @@ class ProvenanceTest(unittest.TestCase):
         self.git("init", "-b", "dev/2.9")
         self.git("config", "user.name", "Synthetic tester")
         self.git("config", "user.email", "tester@example.invalid")
-        machine(self.root, BASE)
-        self.commit("base")
-        self.base = self.git("rev-parse", "HEAD")
-        self.git("tag", "v" + BASE)
-        self.git("update-ref", "refs/remotes/origin/2.9", self.base)
-        self.git("checkout", "-b", "pages-fixture")
-        data = item("2.9-0.4.0")
-        data["prerelease"] = item(BASE)
-        put(self.root, "update/2.9/v1.json", json.dumps(data))
-        self.commit("synthetic pages")
-        self.git("update-ref", "refs/remotes/origin/gh-pages", self.git("rev-parse", "HEAD"))
-        self.git("checkout", "dev/2.9")
-        machine(self.root, VERSION)
         self.commit("development")
-        self.ws = self.root / "build/gradle-4a"
+        self.ws = self.root / "build/gradle"
         put(self.ws, "owner", p.MARKER)
         self.jar = self.ws / ("project/product/GTNH-ClientTweaks-" + VERSION + ".jar")
         self.make_jar(b"first")
@@ -112,10 +90,19 @@ class ProvenanceTest(unittest.TestCase):
         self.git("add", "--all")
         self.git("commit", "-m", message)
 
-    def make_jar(self, payload):
-        fixture_io(self.jar).parent.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(fixture_io(self.jar), "w") as jar:
-            jar.writestr("mcmod.info", fixture_io(self.root / "mcmod.info").read_bytes())
+    def make_jar(self, payload, *, jar_path=None, version=VERSION, metadata=None, manifest_version=None):
+        jar_path = self.jar if jar_path is None else jar_path
+        manifest_version = version if manifest_version is None else manifest_version
+        fixture_io(jar_path).parent.mkdir(parents=True, exist_ok=True)
+        if metadata is None:
+            metadata = fixture_io(self.root / "mcmod.info").read_bytes()
+        manifest = ("Manifest-Version: 1.0\r\n"
+                    f"Implementation-Version: {manifest_version}\r\n"
+                    "FMLCorePlugin: gtnhclienttweaks.Plugin\r\n"
+                    "FMLCorePluginContainsFMLMod: true\r\n\r\n")
+        with zipfile.ZipFile(fixture_io(jar_path), "w") as jar:
+            jar.writestr("mcmod.info", metadata)
+            jar.writestr("META-INF/MANIFEST.MF", manifest)
             jar.writestr("test-fixture", payload)
 
     def record(self, info=None):
@@ -123,27 +110,114 @@ class ProvenanceTest(unittest.TestCase):
         return p.record_artifact(self.root, self.ws / "receipts", self.jar, snap, snap,
                                  inputs() if info is None else info)
 
-    def test_cached_release_base_and_dirty(self):
+    def test_install_uses_current_gradle_result_not_last_run_or_older_same_name(self):
+        from unittest.mock import patch
+        import install
+        from tools import gradle_build
+
+        first_path, first = self.record()
+        self.make_jar(b"second real package contents")
+        second_path, second = self.record()
+        self.assertNotEqual(first["artifact"]["path"], second["artifact"]["path"])
+        root = self.root
+        receipt = self.ws / "last-run.json"
+        put(root, receipt.relative_to(root).as_posix(), json.dumps(dict(status="completed", artifact=first["artifact"]["path"])))
+        selected = dict(second["artifact"], artifact=second["artifact"]["path"],
+                        provenance=second_path.relative_to(root).as_posix(), machineVersion=VERSION)
+        with patch.object(gradle_build, "ROOT", root), patch.object(gradle_build, "build_result", return_value=selected):
+            self.assertEqual(install.resolve_jar(root, run_build=True, producer="gradle"),
+                             root / second["artifact"]["path"])
+        with patch.object(gradle_build, "ROOT", root), patch.object(gradle_build, "build_result", side_effect=ValueError("build failed")):
+            with self.assertRaisesRegex(ValueError, "build failed"):
+                install.resolve_jar(root, run_build=True, producer="gradle")
+        selected["provenance"] = first_path.relative_to(root).as_posix()
+        with patch.object(gradle_build, "ROOT", root), patch.object(gradle_build, "build_result", return_value=selected):
+            with self.assertRaisesRegex(ValueError, "differs"):
+                install.resolve_jar(root, run_build=True, producer="gradle")
+        self.assertEqual(p.file_info(root / first["artifact"]["path"])["sha256"], first["artifact"]["sha256"])
+        self.assertEqual(p.file_info(root / second["artifact"]["path"])["sha256"], second["artifact"]["sha256"])
+
+    def test_actual_source_identity_and_dirty_without_cached_publication(self):
         clean = p.snapshot(self.root)
-        self.assertEqual(clean["base"]["status"], "cached-local-evidence")
-        self.assertEqual(clean["base"]["version"], BASE)
-        self.assertEqual(clean["base"]["commit"], self.base)
-        self.assertEqual(clean["base"]["distance"], 1)
-        self.assertNotIn("2.9-0.4.1", clean["display"])
-        self.assertTrue(clean["display"].endswith("(base 0.4.1-beta2)"))
+        self.assertEqual(clean["source"]["kind"], "git")
+        self.assertEqual(clean["source"]["commit"], self.git("rev-parse", "HEAD"))
+        self.assertEqual(clean["source"]["tree"], self.git("rev-parse", "HEAD^{tree}"))
+        self.assertNotIn("base", clean)
+        self.assertNotIn("display", clean)
+        self.assertNotIn("track", clean)
         self.assertFalse(clean["source"]["dirty"])
         self.assertTrue(clean["production"]["complete"])
         put(self.root, "src/Extra.java", "class Extra {}")
         dirty = p.snapshot(self.root)
         self.assertTrue(dirty["source"]["dirty"])
-        self.assertIn("+dirty", dirty["display"])
         self.assertNotEqual(clean["production"]["sha256"], dirty["production"]["sha256"])
 
-    def test_public_machine_versions_cannot_be_internal_candidates(self):
-        for version in ("2.9-0.4.1", "2.9-0.4.1-beta3", "2.9-0.4.2-preview1", "2.9-0.4.1-rc1"):
-            put(self.root, "mcmod.info", json.dumps([{"version": version}]))
-            with self.subTest(version=version), self.assertRaisesRegex(ValueError, "dev machine version"):
-                p.snapshot(self.root)
+    def test_public_source_derives_internal_version_without_mutating_source(self):
+        for version in ("2.9-0.4.1", "2.9-0.4.1-beta3", "2.9-0.4.2-preview1", "2.9-0.4.1-rc1", "2.9-0.4.1-pre1"):
+            with self.subTest(version=version):
+                source = [{"version": version, "name": "Fixture", "enabled": True, "value": 1.0}]
+                raw = json.dumps(source).encode()
+                put(self.root, "mcmod.info", raw)
+                internal = p.snapshot(self.root)
+                public = p.snapshot(self.root, public_candidate=True)
+                self.assertEqual(internal["sourceVersion"], version)
+                self.assertEqual(internal["machineVersion"], version + "-dev1")
+                self.assertEqual(public["machineVersion"], version)
+                self.assertEqual(public["mode"], "public-candidate")
+                derived = internal["machineVersion"]
+                internal_jar = self.ws / ("project/product/GTNH-ClientTweaks-" + derived + ".jar")
+                source[0]["version"] = derived
+                self.make_jar(b"derived", jar_path=internal_jar, version=derived,
+                              metadata=json.dumps(source, separators=(",", ":")).encode())
+                self.assertEqual(p.validate_candidate(self.root, internal_jar, internal), p.file_info(internal_jar))
+                # Internal receipt is allowed despite the unchanged public source file.
+                _, receipt = p.record_artifact(self.root, self.ws / "receipts", internal_jar, internal, internal, inputs())
+                self.assertEqual(receipt["source"]["sourceVersion"], version)
+                self.assertEqual(receipt["source"]["machineVersion"], derived)
+                public_jar = self.ws / ("project/product/GTNH-ClientTweaks-" + version + ".jar")
+                self.make_jar(b"public", jar_path=public_jar, version=version)
+                self.assertEqual(p.validate_candidate(self.root, public_jar, public), p.file_info(public_jar))
+                with self.assertRaisesRegex(ValueError, "Only an internal"):
+                    p.record_artifact(self.root, self.ws / "receipts", public_jar, public, public, inputs())
+                with self.assertRaisesRegex(ValueError, "Only an internal"):
+                    p.reuse_candidate(self.root, public_jar, public, inputs())
+                self.assertEqual(fixture_io(self.root / "mcmod.info").read_bytes(), raw)
+
+    def test_candidate_metadata_and_manifest_reject_nonversion_change(self):
+        version = "2.9-0.4.1"
+        put(self.root, "mcmod.info", json.dumps([{"version": version, "enabled": True}]))
+        internal = p.snapshot(self.root)
+        derived = internal["machineVersion"]
+        jar = self.ws / ("project/product/GTNH-ClientTweaks-" + derived + ".jar")
+        self.make_jar(b"changed", jar_path=jar, version=derived,
+                      metadata=json.dumps([{"version": derived, "enabled": 1}]))
+        with self.assertRaisesRegex(ValueError, "fields other than version"):
+            p.validate_candidate(self.root, jar, internal)
+        self.make_jar(b"bad manifest", jar_path=jar, version=derived, manifest_version=version,
+                      metadata=json.dumps([{"version": derived, "enabled": True}]))
+        with self.assertRaisesRegex(ValueError, "Manifest identity"):
+            p.validate_candidate(self.root, jar, internal)
+        self.make_jar(b"duplicate JSON", jar_path=jar, version=derived,
+                      metadata='[{"version":"' + derived + '","enabled":true,"enabled":true}]')
+        with self.assertRaisesRegex(ValueError, "Duplicate JSON"):
+            p.validate_candidate(self.root, jar, internal)
+        machine(self.root, VERSION)
+        with self.assertRaisesRegex(ValueError, "requires a public"):
+            p.snapshot(self.root, public_candidate=True)
+
+    def test_dynamic_actual_inputs_order_and_jdk_roles(self):
+        for count in (1, 8, 10, 12):
+            self.assertTrue(p.actual_input_evidence(inputs(count))["complete"])
+        self.assertFalse(p.actual_input_evidence(inputs(0))["complete"])
+        actual = inputs(7)
+        reordered = inputs(7)
+        reordered["files"][3], reordered["files"][4] = reordered["files"][4], reordered["files"][3]
+        self.assertNotEqual(p.actual_input_evidence(actual)["sha256"], p.actual_input_evidence(reordered)["sha256"])
+        actual["files"].pop()
+        self.assertFalse(p.actual_input_evidence(actual)["complete"])
+        actual = inputs()
+        actual["files"][0], actual["files"][1] = actual["files"][1], actual["files"][0]
+        self.assertFalse(p.actual_input_evidence(actual)["complete"])
 
     def test_same_source_no_op_keeps_existing_receipt(self):
         path, built = self.record()
@@ -153,31 +227,25 @@ class ProvenanceTest(unittest.TestCase):
         self.assertEqual((reused_path, reused), (path, built))
         self.assertEqual(len(list((self.ws / "receipts").glob("*.json"))), count)
 
-    def test_doc_change_reuse_keeps_original_source_and_sha(self):
+    def test_doc_change_reuse_keeps_original_receipt_and_sha(self):
         path, built = self.record()
         put(self.root, "README.md", "New guide")
         self.commit("documentation only")
         current = p.snapshot(self.root)
         self.assertNotEqual(built["source"]["source"]["commit"], current["source"]["commit"])
         self.assertEqual(built["source"]["production"], current["production"])
-        reused_path, reused = p.record_reuse(self.root, path, current, inputs())
-        self.assertNotEqual(path, reused_path)
-        self.assertEqual(reused["source"], built["source"])
-        self.assertEqual(reused["currentReview"], current)
-        self.assertEqual(reused["artifact"], built["artifact"])
-        self.assertEqual(p.verify_receipt(self.root, reused_path), reused)
+        self.assertEqual(p.reuse_candidate(self.root, self.jar, current, inputs()), (path, built))
+        self.assertEqual(p.verify_receipt(self.root, path), built)
+        self.assertEqual(len(list(fixture_io(self.ws / "receipts").glob("*.json"))), 1)
 
-    def test_dirty_documentation_review_keeps_original_source(self):
+    def test_dirty_documentation_keeps_original_receipt(self):
         path, built = self.record()
         put(self.root, "README.md", "Uncommitted guide review")
         current = p.snapshot(self.root)
         self.assertTrue(current["source"]["dirty"])
-        _, reused = p.record_reuse(self.root, path, current, inputs())
-        self.assertEqual(reused["source"], built["source"])
-        self.assertEqual(reused["currentReview"], current)
-        self.assertTrue(reused["currentReview"]["source"]["dirty"])
+        self.assertEqual(p.reuse_candidate(self.root, self.jar, current, inputs()), (path, built))
 
-    def test_parallel_distance_is_not_identity_or_sort_order(self):
+    def test_parallel_commits_have_distinct_source_identity(self):
         start = self.git("rev-parse", "HEAD")
         put(self.root, "README.md", "branch A")
         self.commit("a")
@@ -186,30 +254,24 @@ class ProvenanceTest(unittest.TestCase):
         put(self.root, "README.md", "branch B")
         self.commit("b")
         b = p.snapshot(self.root)
-        self.assertEqual(a["base"]["distance"], b["base"]["distance"])
         self.assertNotEqual(a["source"]["commit"], b["source"]["commit"])
         self.assertEqual(a["production"], b["production"])
 
-    def test_missing_tag_shallow_and_source_archive_unknown(self):
-        self.git("tag", "-d", "v" + BASE)
-        self.assertEqual(p.snapshot(self.root)["base"]["status"], "unknown")
-        self.git("tag", "v" + BASE, self.base)
+    def test_shallow_and_source_archive_do_not_guess_identity(self):
         put(self.root, ".git/shallow", self.git("rev-parse", "HEAD") + "\n")
         shallow = p.snapshot(self.root)
         self.assertTrue(shallow["source"]["shallow"])
-        self.assertEqual(shallow["base"]["status"], "unknown")
-        # Even an archive nested inside an existing repository cannot inherit its identity.
+        # An archive nested inside a repository cannot inherit that repository's identity.
         archive = self.root / "build/archive"
         source_files(archive)
         unknown = p.snapshot(archive)
         self.assertEqual(unknown["source"]["kind"], "unknown")
-        self.assertEqual(unknown["base"]["status"], "unknown")
-        self.assertIn("dev-unknown", unknown["display"])
+        self.assertNotIn("commit", unknown["source"])
 
     def test_repeat_same_bytes_dedup_and_different_sha_no_overwrite(self):
         one_path, one = self.record()
         two_path, two = self.record()
-        self.assertNotEqual(one_path, two_path)
+        self.assertEqual(one_path, two_path)
         self.assertEqual(one["artifact"], two["artifact"])
         kept = self.root / one["artifact"]["path"]
         old_bytes = fixture_io(kept).read_bytes()
@@ -226,14 +288,14 @@ class ProvenanceTest(unittest.TestCase):
         changed = inputs()
         changed["files"][2], changed["files"][3] = changed["files"][3], changed["files"][2]
         with self.assertRaises(ValueError):
-            p.record_reuse(self.root, path, current, changed)
+            p.reuse_candidate(self.root, self.jar, current, changed)
         with self.assertRaises(ValueError):
-            p.record_reuse(self.root, path, current, None)
+            p.reuse_candidate(self.root, self.jar, current, None)
         put(self.root, "src/Test.java", "class Test {int x;}")
         self.commit("production change")
         updated = p.snapshot(self.root)
         with self.assertRaises(ValueError):
-            p.record_reuse(self.root, path, updated, inputs())
+            p.reuse_candidate(self.root, self.jar, updated, inputs())
         with self.assertRaises(ValueError):
             p.record_artifact(self.root, self.ws / "receipts", self.jar, current, updated, inputs())
 
@@ -242,10 +304,7 @@ class ProvenanceTest(unittest.TestCase):
         put(self.root, "README.md", "Another guide")
         self.commit("documentation review")
         current = p.snapshot(self.root)
-        _, reused = p.reuse_candidate(self.root, self.jar, current, inputs())
-        self.assertEqual(reused["kind"], "reused")
-        self.assertEqual(reused["source"], built["source"])
-        self.assertEqual(reused["originalReceipt"], built["runId"])
+        self.assertEqual(p.reuse_candidate(self.root, self.jar, current, inputs()), (path, built))
         self.make_jar(b"unrecognized scratch bytes")
         with self.assertRaises(ValueError):
             p.reuse_candidate(self.root, self.jar, current, inputs())
@@ -255,13 +314,17 @@ class ProvenanceTest(unittest.TestCase):
         base = self.root / "build"
         root = base / ("long-" + "x" * max(8, 205 - len(str(base))))
         source_files(root)
-        ws = root / "build/gradle-4a"
+        ws = root / "build/gradle"
         put(ws, "owner", p.MARKER)
         jar = ws / ("project/product/GTNH-ClientTweaks-" + VERSION + ".jar")
         fixture_io(jar).parent.mkdir(parents=True, exist_ok=True)
         def candidate(payload):
             with zipfile.ZipFile(fixture_io(jar), "w") as z:
                 z.writestr("mcmod.info", fixture_io(root / "mcmod.info").read_bytes())
+                z.writestr("META-INF/MANIFEST.MF", ("Manifest-Version: 1.0\r\n"
+                           f"Implementation-Version: {VERSION}\r\n"
+                           "FMLCorePlugin: gtnhclienttweaks.Plugin\r\n"
+                           "FMLCorePluginContainsFMLMod: true\r\n\r\n"))
                 z.writestr("test-fixture", payload)
         candidate(b"known")
         current = p.snapshot(root)

@@ -5,7 +5,11 @@
     {
       "path": "caches/retro_futura_gradle/mc-vanilla/all_versions_manifest.json",
       "bytes": 213813,
-      "sha256": "8aa0bd6bdb38a6e494d8ba54ff580dbf4317609d920b7848e6e719ba6a79516d"
+      "sha256": "8aa0bd6bdb38a6e494d8ba54ff580dbf4317609d920b7848e6e719ba6a79516d",
+      "alternative": {
+        "bytes": 278,
+        "sha256": "e71227f6865fc8bfff72cddb4075528496befaae143afe2f90720f5b5f23d014"
+      }
     },
     {
       "path": "caches/retro_futura_gradle/mc-vanilla/manifest_1.7.10.json",
@@ -44,7 +48,12 @@
       "path": "caches/minecraft/net/minecraftforge/forge/1.7.10-10.13.4.1614-1.7.10/unpacked",
       "files": 535,
       "bytes": 22904821,
-      "treeSha256": "3c8ea1b78ee08d3d0652da18a9a30b14ccc53bc01157dc7fa279b62a05141e60"
+      "treeSha256": "3c8ea1b78ee08d3d0652da18a9a30b14ccc53bc01157dc7fa279b62a05141e60",
+      "preparation": {
+        "files": 528,
+        "bytes": 9290171,
+        "treeSha256": "18fc2a4fae25f6cb273cbf167c0ceab2c60ac55ce2064aee391c971ea243acda"
+      }
     }
   ]
 }

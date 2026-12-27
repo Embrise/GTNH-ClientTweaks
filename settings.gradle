@@ -7,11 +7,11 @@ pluginManagement {
 }
 rootProject.name = "GTNH-ClientTweaks"
 
-def fail = { String detail -> throw new GradleException("Gradle 4A safety: " + detail + ". Use python tools/gradle4a.py.") }
+def fail = { String detail -> throw new GradleException("Gradle safety: " + detail + ". Use python tools/gradle_build.py.") }
 def root = rootDir.toPath().toAbsolutePath().normalize()
-def owned = root.resolve('build/gradle-4a')
+def owned = root.resolve('build/gradle')
 def projectOutput = owned.resolve('project')
-def markerText = 'GTNH-ClientTweaks Gradle 4A output v1\n'
+def markerText = 'GTNH-ClientTweaks Gradle output v1\n'
 def files = java.nio.file.Files
 def nofollow = java.nio.file.LinkOption.NOFOLLOW_LINKS
 def safeDir = { java.nio.file.Path p ->
@@ -21,7 +21,10 @@ def safeMarker = { java.nio.file.Path p ->
     if (!files.isRegularFile(p, nofollow) || files.isSymbolicLink(p) ||
             p.toRealPath() != p || files.readString(p) != markerText) fail("unowned output")
 }
-if (!gradle.startParameter.offline || System.getenv('CLIENTTWEAKS_GRADLE4A') != '1') fail("isolated offline entry required")
+def preparing = !gradle.startParameter.offline &&
+        System.getenv('CLIENTTWEAKS_GRADLE_PREPARE') == '1' &&
+        gradle.startParameter.taskNames == ['assemble']
+if (!gradle.startParameter.offline && !preparing) fail("offline build or explicit first dependency preparation required")
 if (!gradle.startParameter.taskNames || !gradle.startParameter.taskNames.every { it in ['assemble','check','build','fullVerification','clean','tasks','help','verifyUpdater'] }) fail('unexpected task selection')
 if (gradle.gradleUserHomeDir.toPath().toAbsolutePath().normalize() != owned.resolve('user-home') ||
         gradle.startParameter.projectCacheDir?.toPath()?.toAbsolutePath()?.normalize() != owned.resolve('project-cache')) fail("unexpected cache path")
@@ -49,7 +52,7 @@ gradle.beforeProject { p ->
     if (p == p.rootProject) {
         p.layout.buildDirectory.set(projectOutput.toFile())
         p.layout.buildDirectory.disallowChanges()
-        p.extensions.extraProperties.set('ct4aCheckOutput', checkTree)
+        p.extensions.extraProperties.set('checkOwnedOutput', checkTree)
     } else fail("unexpected subproject")
 }
 
