@@ -363,10 +363,10 @@ python release.py
 | 检查 | 本地命令 | 范围 |
 |---|---|---|
 | Privacy | `python tools/privacy_check.py history`；可加 `--ref <完整引用或唯一提交 ID>` | 扫描指定提交（默认当前提交）可达的历史文件；浅克隆或无法确认完整历史时拒绝，不自动补齐历史。不替代二进制及提交/附注身份等完整隐私专项审查 |
-| Source checks | `python build.py --check-sources` | 校验版本格式、中英文语言键与占位符、Java 硬编码中文、迁移复查标记、整合包基准数据及 Git 跟踪 Markdown 的简单本地内联路径与标题锚（忽略代码、外链，不联网；无 Git 的源码导出不执行链接核查） |
+| Source checks | `python -m tools.checks` | 校验版本格式、中英文语言键与占位符、Java 硬编码中文、迁移复查标记、整合包基准数据及 Git 跟踪 Markdown 的简单本地内联路径与标题锚（忽略代码、外链，不联网；无 Git 的源码导出不执行链接核查） |
 | Python tests | `python -m unittest discover -s test -p "test_*.py" -v` | 运行 Python 工具测试 |
-| Java core | `python build.py --check-java` | JDK 17+，隔离编译实际迁移、配置、编解码、版本、独立更新替换及迁移 UI；配合既有游戏事件测试桩运行真实入口的合成回归，含备份归属、世界身份、模组风险、权限、原生读写、输入预算、2,800/20,000 文件、批量事务、安全改名及布局；无 Forge/官包依赖，不出 JAR |
-| 定向快检（手动） | `python build.py --check-java --quick` | 同一源码及编译，执行其余便携组，明确跳过 2,800/20,000 文件元数据与批量备份/恢复预算两组；不替代 CI、涉及规模性能的专项或交付完整构建 |
+| Java core | `python -m tools.java_checks` | JDK 17+，隔离编译实际迁移、配置、编解码、版本、独立更新替换及迁移 UI；配合既有游戏事件测试桩运行真实入口的合成回归，含备份归属、世界身份、模组风险、权限、原生读写、输入预算、2,800/20,000 文件、批量事务、安全改名及布局；无 Forge/官包依赖，不出 JAR |
+| 定向快检（手动） | `python -m tools.java_checks --quick` | 同一源码及编译，执行其余便携组，明确跳过 2,800/20,000 文件元数据与批量备份/恢复预算两组；不替代 CI、涉及规模性能的专项或交付完整构建 |
 
 `--check-history` 同样要求完整本地历史，浅克隆或未知时拒绝，不自动补齐；只读取本地 Git 对象与缓存，报告所核开发点的连通性（非完整对象 `fsck`），不验证真实远端、不批准、不替代历史隐私和独立核验。
 

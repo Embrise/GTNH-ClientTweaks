@@ -20,7 +20,7 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - run: python3 build.py --check-sources
+      - run: python3 -m tools.checks
 
   python:
     name: Python tests
@@ -42,4 +42,4 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - run: python3 build.py --check-java
+      - run: python3 -m tools.java_checks

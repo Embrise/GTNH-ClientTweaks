@@ -30,10 +30,6 @@ def require_version(value):
 
 track, mod_version, channel, order = require_version(version)
 parser = argparse.ArgumentParser()
-check_mode = parser.add_mutually_exclusive_group()
-check_mode.add_argument("--check-sources", action="store_true", help="Validate version, sources and pack data without building")
-check_mode.add_argument("--check-java", action="store_true", help="Verify selected actual Java core without game dependencies or building a JAR")
-parser.add_argument("--quick", action="store_true", help="Only with --check-java: skip the two explicit large filesystem budget groups")
 history_input = parser.add_mutually_exclusive_group()
 history_input.add_argument("--pages-base", help="Exact local published Pages commit for release staging")
 history_input.add_argument("--stable-manifest", type=Path, help="Local Pre/Beta/RC preview input (no verified public history)")
@@ -41,17 +37,11 @@ parser.add_argument("--notes", type=Path, help="UTF-8 Pre/Beta/RC release notes 
 parser.add_argument("--output-dir", type=Path, help="Fresh local-build directory under build (not release staging)")
 parser.add_argument("--layered-tag", action="store_true", help="Use the local layered release identity for review")
 args = parser.parse_args()
-if args.output_dir and (args.pages_base or args.check_sources or args.check_java):
+if args.output_dir and args.pages_base:
     parser.error("--output-dir only applies to a local full build")
-if not (args.check_sources or args.check_java or args.pages_base or args.stable_manifest) and channel != "dev":
+if not (args.pages_base or args.stable_manifest) and channel != "dev":
     parser.error("Local internal builds require a dev machine version; use the explicit release preparation flow for public versions")
-if args.quick and not args.check_java:
-    parser.error("--quick requires --check-java")
-if args.check_sources or args.check_java:
-    if args.pages_base or args.stable_manifest or args.notes or args.layered_tag:
-        parser.error("Source/Java core checks cannot be combined with release options")
-else:
-    subprocess.run([sys.executable, str(root / "tools/privacy_check.py"), "worktree"], check=True)
+subprocess.run([sys.executable, str(root / "tools/privacy_check.py"), "worktree"], check=True)
 if args.layered_tag and channel == "dev":
     parser.error("--layered-tag requires a non-dev release")
 identity = None if channel == "dev" else release_identity(version, layered=args.layered_tag)
@@ -88,19 +78,11 @@ if channel in PREVIEW_CHANNELS:
             raise SystemExit("Provide --notes with the pre-release notes when staging")
 elif args.stable_manifest or args.notes:
     raise SystemExit("--stable-manifest and --notes only apply to Pre, Beta and RC builds")
-if channel != "dev" and not args.pages_base and not (args.check_sources or args.check_java):
+if channel != "dev" and not args.pages_base:
     print("Local build only: no verified public update history. Use release.py --prepare for a reviewed candidate.")
 
-checks.check_sources(root, mod_version, channel)
-packs.validate(json.loads(packs.OUTPUT.read_text(encoding="utf8")))
+checks.checked_version(root)
 mark_phase("source checks")
-if args.check_sources:
-    print(f"Source checks passed for {version}")
-    sys.exit(0)
-if args.check_java:
-    java_checks.check_java(root, version, quick=args.quick)
-    print(f"Portable Java core checks passed for {version}; total {time.monotonic() - started:.3f}s")
-    sys.exit(0)
 with test_environment.sandbox(root, "python") as test_work:
     subprocess.run([sys.executable, "-m", "unittest", "discover", "-s", "test", "-p", "test_*.py"],
                    cwd=root, env=test_environment.isolated_env(test_work), check=True)

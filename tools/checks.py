@@ -172,3 +172,25 @@ def check_sources(root, mod_version, channel):
     check_reviews(root, mod_version, channel, "migration/ClientTweaksPaths.java", r"\bstatic\s+Path\s+(legacy\w*)\s*\(", "STORAGE_REVIEW")
     check_reviews(root, mod_version, channel, "migration/transfer/BackupTransaction.java",
                   r"\bstatic\s+boolean\s+(isLegacy\w*)\s*\(", "STORAGE_REVIEW")
+
+def checked_version(root):
+    """Validate the actual source version, source files and pack catalog."""
+    import json
+    from tools import packs
+    from tools.version import parse_version
+
+    version = json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["version"]
+    parsed = parse_version(version)
+    if parsed is None:
+        raise SystemExit(f"Invalid version {version!r}")
+    _, mod_version, channel, _ = parsed
+    check_sources(root, mod_version, channel)
+    packs.validate(json.loads((root / packs.OUTPUT.relative_to(packs.ROOT)).read_text(encoding="utf8")))
+    return version
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+
+    root = Path(__file__).resolve().parents[1]
+    print(f"Source checks passed for {checked_version(root)}")

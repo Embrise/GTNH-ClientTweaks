@@ -111,13 +111,6 @@ tasks.register('clientTweaksJar', Jar) {
                    'FMLCorePluginContainsFMLMod': 'true')
     }
 }
-tasks.register('clientTweaksDependencies') {
-    doLast {
-        configurations.productionDeps.resolvedConfiguration.resolvedArtifacts.sort { it.moduleVersion.id.toString() }.each {
-            println it.moduleVersion.id.toString() + ':' + (it.classifier ?: '') + ' ' + it.file.name + ' ' + it.file.length()
-        }
-    }
-}
 gradle.taskGraph.whenReady { graph ->
     if (graph.allTasks.any { it.name ==~ /(?i)(run(Client|Server|Obf.*|Vanilla.*)|publish.*|upload.*|release.*)/ }) {
         throw new GradleException("4A prohibits launch, publication and upload tasks")
@@ -149,11 +142,8 @@ def launcher25 = javaToolchains.launcherFor { languageVersion = JavaLanguageVers
 tasks.register('verifyPython', Exec) {
     commandLine python, '-B', '-m', 'unittest', 'discover', '-s', 'test', '-p', 'test_*.py'
 }
-tasks.register('verifySources', Exec) {
-    commandLine python, '-B', 'build.py', '--check-sources'
-}
 tasks.register('verifyPortableJava', Exec) {
-    commandLine python, '-B', 'build.py', '--check-java'
+    commandLine python, '-B', '-m', 'tools.java_checks'
 }
 def registerProductChecks = { String name, boolean full ->
     tasks.register(name, Exec) {

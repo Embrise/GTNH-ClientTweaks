@@ -38,7 +38,7 @@ python tools/gradle4a.py clean
 - 只在本地受控入口调用仓库 Wrapper；当前入口强制离线、隔离用户目录和缓存、禁扫描和外部上传；离线预检封住已知 RFG 直接获取入口，不代表操作系统级网络/文件沙箱。不要直接用未获核准的全局 Gradle、自动写验证摘要或任意镜像。正常普通构建无需四官包，完整验证缺任一静态官包会明确停止，不把部分检查当全量通过。
 - B 使用 `build/gradle-4a/project/product/` 暂存编译结果；成功后按完整 SHA 保留独立原件。只在 `build/gradle-4a/last-run.json` 为 `completed` 时，以其中实际 `artifact` 路径、SHA-256、收据定位本次包；失败不回退到旧文件，不按时间猜包。需经明确授权安装时用 `python install.py <实例标识> --jar <本次artifact路径>`；发行仍走现有独立准备流程。
 - `clean` 仅清理候选自身的已知生成目录；不删除原 `build/` 历史包、已有审核材料、缓存及相邻证据。目录归属标记或路径异常立即拒绝，不强制清理。缓存缺失/损坏应保留失败证据、核对来源后用独立已核缓存恢复，不覆盖其他项目或旧产物。
-- 轻量日常检查用 `python build.py --check-sources`、`python build.py --check-java --quick`。A 完整 `python build.py` 每次写入独立 `build/local-build-*/`；成功终端打印本次 JAR 路径，同目录有预览及 `pages/index.html`（可用 `node test/preview.js <本次页面路径>`）。安装须明确选包或使用 `--build` 仅装本次成功的新 A 包，旧原件不覆盖。A/B 普通开发均要求真实 dev 机器版；显式发行准备沿用固定发行路径。
+- 轻量日常检查用 `python -m tools.checks`、`python -m tools.java_checks --quick`。A 完整 `python build.py` 每次写入独立 `build/local-build-*/`；成功终端打印本次 JAR 路径，同目录有预览及 `pages/index.html`（可用 `node test/preview.js <本次页面路径>`）。安装须明确选包或使用 `--build` 仅装本次成功的新 A 包，旧原件不覆盖。A/B 普通开发均要求真实 dev 机器版；显式发行准备沿用固定发行路径。
 - 实际陌生电脑、IDE、跨系统、外部 CI 和真实游戏环境尚未验收；未取得这些证据不切默认入口、不退役 A。不得据此自动安装、推送、发布或生成获审候选。普通编译和锁定校验支持本次已核明确依赖；新依赖需单独核来源，不能自动接受新摘要。
 
 ### 内部包身份与查验
