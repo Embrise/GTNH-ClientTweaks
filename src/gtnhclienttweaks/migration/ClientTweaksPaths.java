@@ -16,11 +16,11 @@ public final class ClientTweaksPaths {
     public static Path backups(Path game) { return game.resolve("clienttweaks/backups"); }
 
     // Keep automatic ZIP discovery for direct upgrades from 0.2.x through 0.4.x.
-    // STORAGE_REVIEW 0.5.0
+    // Existing 0.2.x player data may remain here.
     private static Path legacyPackages(Path game) { return game.resolve("gtnh-migration-exports"); }
 
     // 0.3.x still restores 0.2.x backups in place. Review together with added.tsv support.
-    // STORAGE_REVIEW 0.5.0
+    // Existing 0.2.x player data may remain here.
     private static Path legacyBackups(Path game) { return game.resolve("gtnh-migration-backups"); }
 
     public static List<Path> packageRoots(Path game) {

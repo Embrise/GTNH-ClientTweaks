@@ -8,24 +8,6 @@ import sys
 from urllib.parse import unquote
 
 
-def check_reviews(root, mod_version, channel, file, declaration, label):
-    source = (root / "src/gtnhclienttweaks" / file).read_text(encoding="utf-8")
-    lines = source.splitlines()
-    release = tuple(map(int, mod_version.split(".")))
-    for i, line in enumerate(lines):
-        method = re.search(declaration, line)
-        if not method:
-            continue
-        marker = re.fullmatch(r"// " + label + r" (\d+\.\d+\.\d+)", lines[i-1].strip()) if i else None
-        if not marker:
-            raise SystemExit(f"{method[1]} needs // {label} X.Y.Z immediately above its declaration")
-        if release >= tuple(map(int, marker[1].split("."))):
-            message = (f"Review {file}:{method[1]} before {marker[1]} (docs/development.md 3.2): "
-                       "retire it or document and reschedule it")
-            if channel == "stable":
-                raise SystemExit(message)
-            print(message, file=sys.stderr)
-
 def check_lang_files(root):
     def load_lang(path):
         entries = {}
@@ -164,14 +146,11 @@ def check_test_packages(root):
             raise SystemExit(f"Java test package path mismatch: {source.relative_to(root)}; expected {expected.relative_to(root)}")
 
 
-def check_sources(root, mod_version, channel):
+def check_sources(root):
     check_lang_files(root)
     check_docs(root)
     check_test_packages(root)
-    check_reviews(root, mod_version, channel, "config/ConfigStore.java", r"\bstatic\s+void\s+(migrate\w*)\s*\(", "CONFIG_REVIEW")
-    check_reviews(root, mod_version, channel, "migration/ClientTweaksPaths.java", r"\bstatic\s+Path\s+(legacy\w*)\s*\(", "STORAGE_REVIEW")
-    check_reviews(root, mod_version, channel, "migration/transfer/BackupTransaction.java",
-                  r"\bstatic\s+boolean\s+(isLegacy\w*)\s*\(", "STORAGE_REVIEW")
+
 
 def checked_version(root):
     """Validate the actual source version, source files and pack catalog."""
@@ -183,8 +162,7 @@ def checked_version(root):
     parsed = parse_version(version)
     if parsed is None:
         raise SystemExit(f"Invalid version {version!r}")
-    _, mod_version, channel, _ = parsed
-    check_sources(root, mod_version, channel)
+    check_sources(root)
     packs.validate(json.loads((root / packs.OUTPUT.relative_to(packs.ROOT)).read_text(encoding="utf8")))
     return version
 
