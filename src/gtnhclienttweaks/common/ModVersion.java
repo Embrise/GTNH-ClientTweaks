@@ -38,6 +38,12 @@ public final class ModVersion {
     }
 
     public static String displayVersion(String raw) {
+        if (BuildVersion.VALUE.equals(raw) && !BuildVersion.DEV_BASE.isEmpty() && isDevelopment(raw))
+            return raw.substring(raw.lastIndexOf('-') + 1) + " (base: " + withoutTrack(BuildVersion.DEV_BASE) + ")";
+        return withoutTrack(raw);
+    }
+
+    private static String withoutTrack(String raw) {
         String track = extractTrack(raw);
         return track.isEmpty() ? raw : raw.trim().substring(track.length() + 1);
     }

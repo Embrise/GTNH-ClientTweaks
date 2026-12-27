@@ -42,7 +42,7 @@ final class DetailContent {
                 L10n.tr("gtnhclienttweaks.migration.source.notePrefix", source.note), 0xe6c87a);
         }
         if (newerMod) card.addText(L10n.tr("gtnhclienttweaks.migration.review.newerModDesc",
-            source.modVersion, BuildVersion.VALUE), UiChrome.ACCENT_GOLD);
+            source.modVersion, UiChrome.VERSION), UiChrome.ACCENT_GOLD);
         return card;
     }
 
@@ -77,7 +77,7 @@ final class DetailContent {
         if (newerMod) {
             card.accentBorder = UiChrome.WARNING_EDGE;
             card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.newerMod"),
-                L10n.tr("gtnhclienttweaks.migration.source.newerModWarn", BuildVersion.VALUE),
+                L10n.tr("gtnhclienttweaks.migration.source.newerModWarn", UiChrome.VERSION),
                 UiChrome.ACCENT_GOLD, false, 0);
         }
         card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.origin"),

@@ -10,7 +10,8 @@ plugins { id 'com.gtnewhorizons.retrofuturagradle' version '2.0.5' }
 // Source metadata is authoritative. Ordinary compilation is always internal;
 // only explicit release preparation selects the public identity.
 def sourceMetadata = file('mcmod.info')
-def sourceVersion = new JsonSlurper().parse(sourceMetadata, 'UTF-8')[0].version
+def sourceMod = new JsonSlurper().parse(sourceMetadata, 'UTF-8')[0]
+def sourceVersion = sourceMod.version
 def validVersion = { value ->
     value instanceof String && value.length() <= 100 &&
             value ==~ /[0-9]+\.[0-9]+(\.[0-9]+)?-[0-9]+\.[0-9]+\.[0-9]+(-(preview|beta|rc)[1-9][0-9]*)?(-dev[1-9][0-9]*)?/ &&
@@ -18,6 +19,9 @@ def validVersion = { value ->
 }
 if (!validVersion(sourceVersion)) throw new GradleException('Invalid source machine version')
 def sourceIsDev = sourceVersion ==~ /.*-dev[1-9][0-9]*/
+def devBase = sourceIsDev ? sourceMod.devBase : null
+if (devBase != null && (!validVersion(devBase) || devBase.contains('-dev')))
+    throw new GradleException('Invalid development base version')
 def candidateFlag = System.getenv('CLIENTTWEAKS_RELEASE_CANDIDATE')
 if (candidateFlag != null && candidateFlag != '1') throw new GradleException('Invalid release candidate mode')
 def releaseCandidate = candidateFlag == '1'
@@ -66,7 +70,12 @@ def generateVersion = tasks.register('clientTweaksVersion') {
     doLast {
         def target = generated.get().file('gtnhclienttweaks/common/BuildVersion.java').asFile
         target.parentFile.mkdirs()
-        target.setText('package gtnhclienttweaks.common; public final class BuildVersion { public static final String VALUE = "' + effectiveVersion + '"; }' + '\n', 'UTF-8')
+        target.setText("""package gtnhclienttweaks.common;
+public final class BuildVersion {
+    public static final String VALUE = "${effectiveVersion}";
+    public static final String DEV_BASE = "${devBase ?: ''}";
+}
+""", 'UTF-8')
         def metadata = generatedMetadata.get().asFile
         metadata.parentFile.mkdirs()
         if (effectiveVersion == sourceVersion) {
