@@ -184,7 +184,7 @@ def push_refs(ref):
     tag = target.removeprefix("refs/tags/v")
     parsed = parse_version(tag, allow_dev=False)
     require(target == "refs/heads/gh-pages" or
-            (target.startswith("refs/tags/v") and parsed and parsed[2] != "pre"
+            (target.startswith("refs/tags/v") and parsed
              and target == "refs/tags/" + release_identity(tag).tag),
             "Publication may only push the exact flat release tag or Pages")
     check_push_target()
@@ -407,7 +407,7 @@ def reserve_verified_marker(path, raw):
 
 def preparation_version(version):
     parsed = parse_version(version, allow_dev=False)
-    require(parsed, "Expected a non-dev stable/Pre/Beta/RC release version")
+    require(parsed, "Expected a non-dev stable/Preview/Beta/RC release version")
     track, _, channel, order = parsed
     return track, None if channel == "stable" else channel, order
 
@@ -478,7 +478,7 @@ def write_prepared(target, copies, metadata, verify_current):
 
 def local_release_tag_state(identity, read_git):
     found = set(read_git("tag", "--list", *identity.tag_patterns()).decode().splitlines())
-    require(found <= {identity.tag}, "Alternate release tag or tag path conflict")
+    require(found <= {identity.tag}, "Release tag path conflict")
     return identity.tag in found
 
 
@@ -508,7 +508,6 @@ def check_release_preparation_commit(head, source_digests, read_git):
 
 def prepare(version, *, pack_dir=None):
     track, stage, _ = preparation_version(version)
-    require(stage != "pre", "New preview releases must use preview, not the legacy pre spelling")
     identity = release_identity(version)
     preview = bool(stage)
     note = "releases/" + version + ".md" if preview else "CHANGELOG.md"
@@ -633,7 +632,7 @@ def publication_refs(track, identity):
         obj, ref = line.split("\t")
         require(ref in names[:-1] or ref.startswith(allowed[2] + "/"),
                 "Unexpected remote publication reference")
-        require(ref in allowed, "Remote alternate release tag or tag path conflict")
+        require(ref in allowed, "Remote release tag path conflict")
         require(ref not in refs and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", obj),
                 "Unexpected remote publication reference")
         refs[ref] = obj
@@ -661,7 +660,6 @@ def publish(version, approved=None, approved_sha256=None, *, pack_dir=None):
     tree = git("rev-parse", "HEAD^{tree}").decode().strip()
     approval = load_reviewed(approved, approved_sha256, version, track, preview, head, tree)
     reviewed, pages_base, identity, payload, approved_inputs, preparation_base = approval
-    require(channel != "pre", "New preview releases must use preview, not the legacy pre spelling")
     require(set(initial[2]) == allowed, "Missing release preparation source file")
     require(check_release_preparation_commit(head, initial[2], local_git) == preparation_base,
             "Approved mainline preparation baseline differs")

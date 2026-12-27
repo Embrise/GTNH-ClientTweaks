@@ -96,7 +96,7 @@ def release_notes(text, stable_version=None):
     if stable_version:
         sections = re.split(r"^##[ \t]+(.+)$", text, flags=re.M)
         titles = sections[1::2]
-        if any(re.search(r"-(dev|pre|preview|beta|rc)\d+", title) for title in titles):
+        if any(re.search(r"-(dev|preview|beta|rc)\d+", title) for title in titles):
             raise ValueError("CHANGELOG.md must contain releases only")
         if not titles or not titles[0].startswith(stable_version + " "):
             raise ValueError(f"Add the {stable_version} entry at the top of CHANGELOG.md")
@@ -145,7 +145,7 @@ def write_candidate_materials(root, directory, pages_base, notes=None, read_git=
 
     version = json.loads((root / "mcmod.info").read_bytes())[0]["version"]
     parsed = parse_version(version, allow_dev=False)
-    if parsed is None or parsed[2] == "pre" or not pages_base or read_git is None:
+    if parsed is None or not pages_base or read_git is None:
         raise ValueError("A public candidate requires an exact source version and cached Pages baseline")
     track, _, channel, order = parsed
     preview = channel != "stable"

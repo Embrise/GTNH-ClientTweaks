@@ -13,9 +13,9 @@ import release as r
 
 
 REPOSITORY = Path(__file__).resolve().parent.parent
-def item(version, layered=False):
+def item(version):
     raw = b"previous synthetic artifact"
-    identity = r.release_identity(version, layered=layered)
+    identity = r.release_identity(version)
     return dict(track="2.9", schemaVersion=1, version=version, fileName=identity.file_name, size=len(raw),
                 sha256=r.digest(raw), releaseUrl=identity.release_url, downloadUrl=identity.download_url,
                 summary="previous", history={}, requiredMods={})
@@ -240,43 +240,27 @@ class PrepareTest(unittest.TestCase):
                 self.assertIn("already exists", again.stdout)
                 self.assertEqual(p.read_bytes(), prior)
 
-    def test_flat_candidates_and_historical_layered_conflicts(self):
+    def test_flat_candidates_and_actual_ref_conflicts(self):
         for version in ("2.9-0.4.1", "2.9-0.4.1-beta2", "2.9-0.4.2-preview1"):
             with self.subTest(version=version), self.fixture(version) as f:
                 chosen = r.release_identity(version)
-                self.assert_rejected(f, f.execute("--prepare", version, "--pack-dir", "fixture", "--layered-tag"))
-                for conflict in (chosen.alternate_tag, chosen.tag + "/child"):
-                    f.git("tag", conflict)
-                    self.assert_rejected(f, f.prepare(), "tag path conflict")
-                    self.assertFalse((f.root / "build/gradle/results").exists())
-                    f.git("tag", "-d", conflict)
-                f.git("switch", "fixture-pages")
-                baseline = dict(item("2.9-0.4.0", layered=True), prerelease=f.baseline["prerelease"])
-                (f.root / "update/2.9/v1.json").write_bytes(json.dumps(baseline).encode())
-                f.git("add", "update/2.9/v1.json")
-                f.git("commit", "-m", "fixture historical layered stable root")
-                f.git("update-ref", "refs/remotes/origin/gh-pages", "HEAD")
-                f.git("switch", "2.9")
-                refs=f.refs()
-                action=f.prepare()
-                self.assertEqual(action.returncode,0,action.stdout)
+                conflict = chosen.tag + "/child"
+                f.git("tag", conflict)
+                self.assert_rejected(f, f.prepare(), "tag path conflict")
+                self.assertFalse((f.root / "build/gradle/results").exists())
+                f.git("tag", "-d", conflict)
+                refs = f.refs()
+                action = f.prepare()
+                self.assertEqual(action.returncode, 0, action.stdout)
                 f.assert_read_only_git(self)
-                self.assertEqual(f.refs(),refs)
-                metadata=f.target/"metadata.json"
-                raw=metadata.read_bytes()
-                self.assertEqual(json.loads(raw)["releaseTag"],chosen.tag)
-                manifest=json.loads((f.target/"pages/update/2.9/v1.json").read_bytes())
-                actual=manifest["prerelease"] if f.preview else manifest
-                self.assertEqual(actual["releaseUrl"],chosen.release_url)
-                self.assertEqual(actual["downloadUrl"],chosen.download_url)
-                if f.preview:
-                    self.assertEqual({k:v for k,v in manifest.items() if k!="prerelease"},
-                                     {k:v for k,v in baseline.items() if k!="prerelease"})
-                with patch.multiple(r,ROOT=f.root,BUILD=f.root/"build"):
+                self.assertEqual(f.refs(), refs)
+                metadata = f.target / "metadata.json"
+                raw = metadata.read_bytes()
+                self.assertEqual(json.loads(raw)["releaseTag"], chosen.tag)
+                with patch.multiple(r, ROOT=f.root, BUILD=f.root/"build"):
                     r.load_reviewed(metadata,r.digest(raw),version,"2.9",f.preview,f.head,f.tree)
-                    changed=dict(json.loads(raw),releaseTag=chosen.alternate_tag)
-                    metadata.write_bytes(json.dumps(changed).encode())
-                    with self.assertRaisesRegex(ValueError,"flat identity"):
+                    metadata.write_bytes(json.dumps(dict(json.loads(raw), releaseTag="not-the-approved-tag")).encode())
+                    with self.assertRaisesRegex(ValueError, "flat identity"):
                         r.load_reviewed(metadata,r.digest(metadata.read_bytes()),version,"2.9",f.preview,f.head,f.tree)
 
     def test_withdrawn_public_preview_history_never_uses_drafts(self):
@@ -325,7 +309,7 @@ class PrepareTest(unittest.TestCase):
         with self.fixture("2.9-0.4.2-preview2") as f:
             f.git("switch", "fixture-pages")
             path = f.root / "update/2.9/v1.json"
-            path.write_bytes(json.dumps(dict(f.baseline, prerelease=item("2.9-00.04.002-pre10"))).encode())
+            path.write_bytes(json.dumps(dict(f.baseline, prerelease=item("2.9-00.04.002-preview10"))).encode())
             f.git("add", "update/2.9/v1.json")
             f.git("commit", "-m", "fixture higher published preview")
             path.write_bytes(json.dumps(f.baseline).encode())
@@ -339,14 +323,10 @@ class PrepareTest(unittest.TestCase):
             self.assertEqual(f.refs(), refs)
             f.assert_read_only_git(self)
 
-    def test_legacy_pre_is_readable_but_not_new_release(self):
+    def test_pre_is_not_a_supported_release(self):
         with self.fixture("2.9-0.4.2-pre1") as f:
-            self.assert_rejected(f, f.prepare(), "must use preview")
+            self.assert_rejected(f, f.prepare(), "Expected a non-dev")
             self.assertFalse((f.root / "build/gradle/results").exists())
-        with self.fixture("2.9-0.4.2-preview1") as f:
-            # Same phase/number under the old public spelling blocks a new tag.
-            f.git("tag", "v2.9-0.4.2-pre1", f.base)
-            self.assert_rejected(f, f.prepare(), "tag path conflict")
 
     def test_merged_mainline_prepare_first_parent_diff(self):
         for kind in ("single", "merge", "mixed"):

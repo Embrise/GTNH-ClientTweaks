@@ -13,7 +13,7 @@ def sourceMetadata = file('mcmod.info')
 def sourceVersion = new JsonSlurper().parse(sourceMetadata, 'UTF-8')[0].version
 def validVersion = { value ->
     value instanceof String && value.length() <= 100 &&
-            value ==~ /[0-9]+\.[0-9]+(\.[0-9]+)?-[0-9]+\.[0-9]+\.[0-9]+(-(pre|preview|beta|rc)[1-9][0-9]*)?(-dev[1-9][0-9]*)?/ &&
+            value ==~ /[0-9]+\.[0-9]+(\.[0-9]+)?-[0-9]+\.[0-9]+\.[0-9]+(-(preview|beta|rc)[1-9][0-9]*)?(-dev[1-9][0-9]*)?/ &&
             !value.findAll(/[0-9]+/).any { new BigInteger(it) > Integer.MAX_VALUE }
 }
 if (!validVersion(sourceVersion)) throw new GradleException('Invalid source machine version')

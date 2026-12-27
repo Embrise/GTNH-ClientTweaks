@@ -26,8 +26,8 @@ class ReleaseTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             r.verify_files(version, {}, dict(item, prerelease={}), b"test", False)
 
-    def item(self, version, raw, layered=False):
-        identity = r.release_identity(version, layered=layered)
+    def item(self, version, raw):
+        identity = r.release_identity(version)
         return dict(track="2.9", schemaVersion=1, version=version, fileName=identity.file_name,
                     size=len(raw), sha256=r.digest(raw), releaseUrl=identity.release_url,
                     downloadUrl=identity.download_url, summary="ok")
@@ -40,9 +40,9 @@ class ReleaseTest(unittest.TestCase):
         return stream.getvalue()
 
     @contextmanager
-    def publication(self, version="2.9-0.2.1-beta5", *, layered=False, stable_layered=False):
+    def publication(self, version="2.9-0.2.1-beta5"):
         # Full publish entry with only synthetic files and mocked network/Git writes.
-        preview = any("-" + stage in version for stage in ("pre", "beta", "rc"))
+        preview = any("-" + stage in version for stage in ("preview", "beta", "rc"))
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             build = root / "build"
@@ -63,9 +63,9 @@ class ReleaseTest(unittest.TestCase):
             inputs = jar.with_name(jar.stem + "-inputs.json")
             index = build / "pages/index.html"
             index.write_bytes(b"preview")
-            before = self.item("2.9-0.2.0", b"old synthetic artifact", stable_layered)
+            before = self.item("2.9-0.2.0", b"old synthetic artifact")
             before.pop("summary")  # Legacy root with no display notes: preserve old resume fixture.
-            identity = r.release_identity(version, layered=layered)
+            identity = r.release_identity(version)
             tag = identity.tag
             f = SimpleNamespace(root=root, build=build, path=path, jar=jar, body=body, index=index,
                                 note=root / note, version=version, tag=tag, mcmod=mcmod, before=before,
@@ -90,7 +90,7 @@ class ReleaseTest(unittest.TestCase):
                 inputs.write_bytes(json.dumps(dict(artifactSha256=r.digest(f.raw), inputs=dict(
                     compiler=[record], classpath=[record], target=8, javacVersion="fixture"))).encode())
                 jar.write_bytes(f.raw)
-                f.item = dict(self.item(version, f.raw, layered), history={}, **changes)
+                f.item = dict(self.item(version, f.raw), history={}, **changes)
                 f.manifest = dict(before, prerelease=f.item) if preview else f.item
                 path.write_bytes(json.dumps(f.manifest).encode())
                 return build
@@ -284,36 +284,31 @@ class ReleaseTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Approved file differs"):
                 r.publish(f.version, f.approval, f.approval_sha)
 
-    def test_flat_preview_keeps_layered_stable_root_and_latest(self):
-        with self.publication("2.9-0.2.1-preview2", stable_layered=True) as f, patch.object(r, "publish_jar"):
+    def test_flat_preview_keeps_stable_root_and_latest(self):
+        with self.publication("2.9-0.2.1-preview2") as f, patch.object(r, "publish_jar"):
             r.publish(f.version, f.approval, f.approval_sha)
             self.assertEqual(f.events, ["tag", "pages"])
             self.assertEqual(f.request.call_args.args, ("/latest",))
-            self.assertEqual(r.identity_from_item(f.before).tag, "2.9/v0.2.0/stable")
+            self.assertEqual(r.identity_from_item(f.before).tag, "v2.9-0.2.0")
             self.assertEqual({k:v for k,v in f.manifest.items() if k != "prerelease"}, f.before)
             r.check_build.assert_called_once_with(pack_dir=None, pages_base=f.pages_base, notes=f.note)
 
-    def test_alternate_parent_child_conflict_and_race(self):
+    def test_child_ref_conflict_and_race(self):
         for place in ("local", "remote", "remote-during-build", "local-during-build"):
-            for kind in ("alternate", "child"):
-                with self.subTest(place=place, kind=kind), self.publication() as f:
-                    tag = f.identity.alternate_tag if kind == "alternate" else f.tag + "/child"
-                    def conflict(*_, **kw):
-                        if place.startswith("local"):
-                            f.local_extra_tags.add(tag)
-                        else:
-                            f.remote_extra_tags["refs/tags/" + tag] = "2"*40
-                    if place.endswith("during-build"):
-                        r.check_build.side_effect = conflict
+            with self.subTest(place=place), self.publication() as f:
+                tag = f.tag + "/child"
+                def conflict(*_, **kw):
+                    if place.startswith("local"):
+                        f.local_extra_tags.add(tag)
                     else:
-                        conflict()
-                    with self.assertRaisesRegex(ValueError, "tag path conflict"):
-                        r.publish(f.version, f.approval, f.approval_sha)
-                    self.assert_not_exposed(f)
-        with self.publication(layered=True) as f:
-            with self.assertRaisesRegex(ValueError, "flat identity"):
-                r.publish(f.version, f.approval, f.approval_sha)
-            self.assert_not_exposed(f)
+                        f.remote_extra_tags["refs/tags/" + tag] = "2"*40
+                if place.endswith("during-build"):
+                    r.check_build.side_effect = conflict
+                else:
+                    conflict()
+                with self.assertRaisesRegex(ValueError, "tag path conflict"):
+                    r.publish(f.version, f.approval, f.approval_sha)
+                self.assert_not_exposed(f)
 
     def test_reviewed_zip_metadata_only_change(self):
         for version in ("2.9-0.2.1-beta5", "2.9-0.2.1-rc1", "2.9-0.2.1-preview2", "2.9-0.2.1"):
@@ -384,7 +379,7 @@ class ReleaseTest(unittest.TestCase):
 
     def test_withdrawn_higher_preview_stops_earlier_candidate(self):
         with self.publication("2.9-0.2.1-preview2") as f:
-            added = self.item("2.9-0.2.1-pre10", b"published later preview")
+            added = self.item("2.9-0.2.1-preview10", b"published later preview")
             self.advance_pages(f, dict(f.before, prerelease=added))
             self.advance_pages(f, f.before)
             self.assertEqual(f.page_commits[f.remote_pages], f.page_commits[f.pages_base])
@@ -401,7 +396,7 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(f.events, ["tag", "pages"])
             self.assertEqual(r.push_pages.call_args.args[0], parent)
 
-    def test_exact_input_binding_and_preview_alias_rejection(self):
+    def test_exact_input_binding(self):
         with self.publication() as f:
             inputs = f.jar.with_name(f.jar.stem + "-inputs.json")
             def changed(*_, **kw):
@@ -410,11 +405,6 @@ class ReleaseTest(unittest.TestCase):
                 inputs.write_bytes(json.dumps(record).encode())
             r.check_build.side_effect = changed
             with self.assertRaisesRegex(ValueError, "production inputs differ"):
-                r.publish(f.version, f.approval, f.approval_sha)
-            self.assert_not_exposed(f)
-        with self.publication("2.9-0.2.1-preview2") as f:
-            f.remote_extra_tags["refs/tags/v2.9-0.2.1-pre2"] = "9"*40
-            with self.assertRaisesRegex(ValueError, "tag path conflict"):
                 r.publish(f.version, f.approval, f.approval_sha)
             self.assert_not_exposed(f)
         with self.publication() as f:
