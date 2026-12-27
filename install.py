@@ -66,7 +66,7 @@ _UPDATER_BACKUP = re.compile(r"GTNH-ClientTweaks-[^/\\]+\.jar(?:\.old|\.[0-9a-f]
 
 def _find_clienttweaks_files(mods_dir):
     return sorted(
-        (p for p in Path(mods_dir).iterdir() if p.is_file() and "clienttweaks" in p.name.lower()
+        (Path(mods_dir) / p.name for p in _backup_io_path(Path(mods_dir)).iterdir() if p.is_file() and "clienttweaks" in p.name.lower()
          and not _UPDATER_BACKUP.fullmatch(p.name)),
         key=lambda p: p.name.lower(),
     )
@@ -193,7 +193,7 @@ def find_running_pids(instances, processes):
 
 def require_machine_version(path, version, require_manifest=False):
     try:
-        with zipfile.ZipFile(path) as jar:
+        with zipfile.ZipFile(_backup_io_path(Path(path))) as jar:
             actual = json.loads(jar.read("mcmod.info"))[0]["version"]
             manifest = jar.read("META-INF/MANIFEST.MF").splitlines() if require_manifest else []
     except (zipfile.BadZipFile, KeyError, TypeError, IndexError, ValueError) as error:
@@ -216,13 +216,14 @@ def resolve_jar(root=ROOT, jar_arg=None, version_arg=None, run_build=False):
         folder = local_build_directory(root)
         subprocess.run([sys.executable, str(root / "build.py"), "--output-dir", str(folder)], cwd=root, check=True)
         jar_path = folder / f"GTNH-ClientTweaks-{version}.jar"
-        if not jar_path.is_file() or jar_path.is_symlink() or jar_path.resolve() != jar_path:
+        if (not _backup_io_path(jar_path).is_file() or _backup_io_path(jar_path).is_symlink()
+                or _backup_io_path(_backup_io_path(jar_path).resolve()) != _backup_io_path(jar_path)):
             raise ValueError("Fresh build did not produce the expected JAR")
         require_machine_version(jar_path, version, require_manifest=True)
         return jar_path
     if jar_arg:
         jar_path = _resolve_path(jar_arg, root)
-        if not jar_path.is_file():
+        if not _backup_io_path(jar_path).is_file():
             raise ValueError(f"JAR file does not exist: {jar_path}")
         return jar_path
     from tools.version import parse_version
@@ -231,7 +232,7 @@ def resolve_jar(root=ROOT, jar_arg=None, version_arg=None, run_build=False):
     if parsed is None and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
         raise ValueError("Development or ambiguous JAR aliases require an explicit --jar path")
     jar_path = root / "build" / f"GTNH-ClientTweaks-{version}.jar"
-    if not jar_path.is_file():
+    if not _backup_io_path(jar_path).is_file():
         raise ValueError(f"Built JAR not found: {jar_path} (choose an exact --jar or --build)")
     require_machine_version(jar_path, version)
     return jar_path
@@ -240,7 +241,7 @@ def resolve_jar(root=ROOT, jar_arg=None, version_arg=None, run_build=False):
 def sha256_file(path):
     digest = hashlib.sha256()
     size = 0
-    with Path(path).open("rb") as handle:
+    with _backup_io_path(Path(path)).open("rb") as handle:
         while True:
             chunk = handle.read(65536)
             if not chunk:
@@ -255,7 +256,7 @@ def validate_jar(path, check_name=True):
     if check_name and not re.fullmatch(r"GTNH-ClientTweaks-[^/\\\\]+\.jar", path.name, re.IGNORECASE):
         raise ValueError(f"Expected a GTNH-ClientTweaks versioned JAR: {path}")
     try:
-        with zipfile.ZipFile(path) as jar:
+        with zipfile.ZipFile(_backup_io_path(path)) as jar:
             manifest = jar.read("META-INF/MANIFEST.MF").splitlines()
             metadata = json.loads(jar.read("mcmod.info"))
             if (b"FMLCorePlugin: gtnhclienttweaks.Plugin" not in manifest
@@ -284,17 +285,8 @@ def _plain_entry(path, kind):
 
 
 def _backup_io_path(path):
-    # The SHA-256 suffix can push an otherwise accessible backup past MAX_PATH.
-    # Use Win32 extended-length syntax for the whole retention operation without
-    # changing the caller's path or following links while normalizing it.
-    if os.name != "nt":
-        return path
-    absolute = os.path.abspath(path)
-    if absolute.startswith(("\\\\?\\", "\\\\.\\")):
-        return Path(absolute)
-    if absolute.startswith("\\\\"):
-        return Path("\\\\?\\UNC\\" + absolute[2:])
-    return Path("\\\\?\\" + absolute)
+    from tools.test_environment import windows_io_path
+    return windows_io_path(path)
 
 
 def _retain_install_backups(backup, digest):
@@ -360,24 +352,24 @@ def install_to_instance(jar_path, jar_size, jar_sha256, instance, before_replace
         raise ValueError(f"Multiple ClientTweaks JARs in {mods_dir}; keep only the active version before installing.")
     if existing == [dest] and sha256_file(dest) == expected:
         return dict(result, unchanged=True)
-    if jar_path.resolve() == dest.resolve():
+    if _backup_io_path(_backup_io_path(jar_path).resolve()) == _backup_io_path(_backup_io_path(dest).resolve()):
         raise RuntimeError(f"Cannot confirm unique, unchanged JAR at {dest}")
     old = existing[0] if existing else None
     renamed = old is not None and old != dest
 
     # Stage on the same volume, outside the directories Forge scans for JARs.
-    recovery = Path(tempfile.mkdtemp(prefix=".clienttweaks-install-", dir=mods_dir))
+    recovery = mods_dir / Path(tempfile.mkdtemp(prefix=".clienttweaks-install-", dir=_backup_io_path(mods_dir))).name
     staged = recovery / "incoming.tmp"
     backup = recovery / (old.name + ".bak") if old is not None else None
     keep_recovery = False
     started = False
     try:
-        shutil.copy2(jar_path, staged)
+        shutil.copy2(_backup_io_path(jar_path), _backup_io_path(staged))
         if sha256_file(staged) != expected:
             raise RuntimeError(f"Staged JAR SHA-256 mismatch: {jar_path}")
         validate_jar(staged, check_name=False)
         if old is not None:
-            shutil.copy2(old, backup)
+            shutil.copy2(_backup_io_path(old), _backup_io_path(backup))
             prior = sha256_file(backup)
             if prior != sha256_file(old):
                 raise RuntimeError(f"Backup SHA-256 mismatch: {old}")
@@ -389,8 +381,8 @@ def install_to_instance(jar_path, jar_size, jar_sha256, instance, before_replace
         # Move the intact old JAR to the new name first, then atomically replace
         # it in place. Both steps preserve a single loadable JAR.
         if renamed:
-            os.replace(old, dest)
-        os.replace(staged, dest)
+            os.replace(_backup_io_path(old), _backup_io_path(dest))
+        os.replace(_backup_io_path(staged), _backup_io_path(dest))
         if _find_clienttweaks_files(mods_dir) != [dest] or sha256_file(dest) != expected:
             raise RuntimeError(f"Installed JAR verification failed in {mods_dir}")
         keep_recovery = backup is not None
@@ -398,24 +390,24 @@ def install_to_instance(jar_path, jar_size, jar_sha256, instance, before_replace
         if started:
             keep_recovery = backup is not None
             try:
-                if staged.exists():
-                    if renamed and not old.exists() and dest.exists():
-                        os.replace(dest, old)
+                if _backup_io_path(staged).exists():
+                    if renamed and not _backup_io_path(old).exists() and _backup_io_path(dest).exists():
+                        os.replace(_backup_io_path(dest), _backup_io_path(old))
                 elif backup is not None:
                     restore = recovery / "restore.tmp"
-                    shutil.copy2(backup, restore)
-                    os.replace(restore, dest)
+                    shutil.copy2(_backup_io_path(backup), _backup_io_path(restore))
+                    os.replace(_backup_io_path(restore), _backup_io_path(dest))
                     if renamed:
-                        os.replace(dest, old)
+                        os.replace(_backup_io_path(dest), _backup_io_path(old))
                 else:
-                    dest.unlink()
+                    _backup_io_path(dest).unlink()
             except OSError as rollback_error:
                 raise RuntimeError(f"Install failed ({error}); rollback failed ({rollback_error}). "
                                    f"Recovery directory: {recovery}") from error
         raise
     finally:
         if not keep_recovery:
-            shutil.rmtree(recovery, ignore_errors=True)
+            shutil.rmtree(_backup_io_path(recovery), ignore_errors=True)
 
     if backup is not None:
         try:

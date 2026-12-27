@@ -6,6 +6,18 @@ from tempfile import TemporaryDirectory, mkdtemp
 import stat
 
 
+def windows_io_path(path):
+    """Windows long-path I/O only: preserve the ordinary logical path and do not follow links."""
+    if os.name != "nt":
+        return path
+    absolute = os.path.abspath(path)
+    if absolute.startswith(("\\\\?\\", "\\\\.\\")):
+        return Path(absolute)
+    if absolute.startswith("\\\\"):
+        return Path("\\\\?\\UNC\\" + absolute[2:])
+    return Path("\\\\?\\" + absolute)
+
+
 def local_build_directory(root, requested=None):
     """A fresh ordinary direct child of build; never reuse an old artifact path."""
     parent = Path(root).resolve() / "build"

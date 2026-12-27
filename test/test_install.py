@@ -41,23 +41,23 @@ def _ordinary_install_temp(parent=None):
 def _make_instance(base, dir_name, display_name=None, mods_rel=".minecraft/mods", jars=()):
     inst_dir = Path(base) / dir_name
     mods_dir = inst_dir / mods_rel
-    mods_dir.mkdir(parents=True, exist_ok=True)
+    _fixture_io_path(mods_dir).mkdir(parents=True, exist_ok=True)
     if display_name is not None:
         (inst_dir / "instance.cfg").write_text(
             f"[General]\nname={display_name}\n", encoding="utf-8"
         )
     for name in jars:
-        (mods_dir / name).write_bytes(b"old-jar:" + name.encode("utf-8"))
+        _fixture_io_path(mods_dir / name).write_bytes(b"old-jar:" + name.encode("utf-8"))
     return inst_dir, mods_dir
 
 
 def _write_jar(path):
-    with zipfile.ZipFile(path, "w") as jar:
+    with zipfile.ZipFile(_fixture_io_path(path), "w") as jar:
         jar.writestr("META-INF/MANIFEST.MF", "FMLCorePlugin: gtnhclienttweaks.Plugin\r\n")
         jar.writestr("mcmod.info", '[{"modid":"gtnhclienttweaks"}]')
         for name in ("Plugin", "ClientTweaks"):
             jar.writestr("gtnhclienttweaks/" + name + ".class", bytes.fromhex("cafebabe"))
-    return path.read_bytes()
+    return _fixture_io_path(path).read_bytes()
 
 
 class InstallTests(unittest.TestCase):
@@ -69,7 +69,7 @@ class InstallTests(unittest.TestCase):
         self.addCleanup(environment.stop)
 
     def test_resolve_instances_dir_direct_and_no_asm_fallback(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with _ordinary_install_temp() as tmp:
             root = Path(tmp)
             launcher = root / "launcher"
             instances = launcher / "instances"
@@ -89,7 +89,7 @@ class InstallTests(unittest.TestCase):
                 install.resolve_instances_dir(root=root, env={}, settings={})
 
     def test_explicit_fixture_overrides_external_configuration(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with _ordinary_install_temp() as tmp:
             root = Path(tmp)
             real_like, fixture = root / "other-instances", root / "fixture"
             _, other_mods = _make_instance(real_like, "Other", "External")
@@ -109,7 +109,7 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(sentinel.read_bytes(), b"unchanged")
 
     def test_discover_and_match_instances(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with _ordinary_install_temp() as tmp:
             base = Path(tmp)
             _make_instance(
                 base,
@@ -138,7 +138,7 @@ class InstallTests(unittest.TestCase):
                 install.match_instance(found, "999")
 
     def test_find_running_pids(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with _ordinary_install_temp() as tmp:
             base = Path(tmp)
             d290, _ = _make_instance(base, "GT_New_Horizons_2.9.0_Java_17-26", "GTNH290")
             d293, _ = _make_instance(base, "GT_New_Horizons_2.9.3_Java_17-26", "GTNH293")
@@ -242,15 +242,34 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(install._backup_io_path(extended), extended)
         self.assertEqual(install._backup_io_path(install._backup_io_path(unc)),
                          install._backup_io_path(unc))
-        with tempfile.TemporaryDirectory() as tmp:
+        with _ordinary_install_temp() as tmp:
             backup = Path(tmp) / "GTNH-ClientTweaks-old.jar.bak"
             old_bytes = _write_jar(backup)
             digest = install.sha256_file(backup)[1]
             collision = backup.with_suffix("." + digest + ".bak")
-            collision.write_bytes(b"independent file")
+            _fixture_io_path(collision).write_bytes(b"independent file")
             install._retain_install_backups(backup, digest)
             self.assertEqual(backup.read_bytes(), old_bytes)
-            self.assertEqual(collision.read_bytes(), b"independent file")
+            self.assertEqual(_fixture_io_path(collision).read_bytes(), b"independent file")
+
+    @unittest.skipUnless(os.name == "nt", "Windows extended-length paths")
+    def test_unadorned_backup_can_already_exceed_max_path(self):
+        with _ordinary_install_temp(Path(__file__).resolve().parent) as base:
+            old_name = "GTNH-ClientTweaks-2.9-0.3.0.jar"
+            template = base / "x" / ".minecraft" / "mods" / ".clienttweaks-install-12345678" / (old_name + ".bak")
+            _, mods = _make_instance(base, "x" * max(1, 263 - len(str(template)) + 1))
+            old = mods / old_name
+            old_bytes = _write_jar(old)
+            incoming = base / "GTNH-ClientTweaks-2.9-0.3.1.jar"
+            _write_jar(incoming)
+            instance = install.discover_instances(base)[0]
+            result = install.install_to_instance(incoming, *install.sha256_file(incoming), instance)
+            ordinary_backup = result["backup"] / (old_name + ".bak")
+            self.assertGreater(len(str(ordinary_backup)), 260)
+            retained = next(_fixture_io_path(result["backup"]).glob(old_name + ".*.bak"))
+            self.assertEqual(retained.read_bytes(), old_bytes)
+            self.assertEqual(install.sha256_file(result["dest"]), install.sha256_file(incoming))
+            self.assertFalse(_fixture_io_path(old).exists())
 
     @unittest.skipUnless(os.name == "nt", "Windows extended-length paths")
     def test_install_rotates_verified_backups_across_max_path(self):
@@ -344,7 +363,7 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(new_backup.read_bytes(), old_data)
 
     def test_staging_aborts_if_old_jar_changes_in_place(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with _ordinary_install_temp() as tmp:
             base = Path(tmp)
             _, mods = _make_instance(base / "insts", "Fake")
             old = mods / "GTNH-ClientTweaks-old.jar"
@@ -386,7 +405,7 @@ class InstallTests(unittest.TestCase):
 
 
     def test_rejects_invalid_jar_without_touching_old(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with _ordinary_install_temp() as tmp:
             base = Path(tmp)
             old = "GTNH-ClientTweaks-old.jar"
             _, mods = _make_instance(base / "insts", "Fake", jars=(old,))
@@ -398,7 +417,7 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(list(mods.iterdir()), [mods / old])
 
     def test_failed_publish_restores_original_name_without_a_jar_gap(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with _ordinary_install_temp() as tmp:
             base = Path(tmp)
             old = "GTNH-ClientTweaks-old.jar"
             _, mods = _make_instance(base / "insts", "Fake", jars=(old,))
@@ -423,7 +442,7 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(len(list(mods.glob(".clienttweaks-install-*/*.bak"))), 1)
 
     def test_duplicate_jars_are_left_untouched(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with _ordinary_install_temp() as tmp:
             base = Path(tmp)
             olds = ("GTNH-ClientTweaks-old1.jar", "GTNH-ClientTweaks-old2.jar")
             _, mods = _make_instance(base / "insts", "Fake", jars=olds)
@@ -436,7 +455,7 @@ class InstallTests(unittest.TestCase):
 
 
     def test_main_rechecks_running_before_replacement(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with _ordinary_install_temp() as tmp:
             base = Path(tmp)
             old = "GTNH-ClientTweaks-old.jar"
             inst, mods = _make_instance(base / "insts", "Fake", jars=(old,))
@@ -451,7 +470,7 @@ class InstallTests(unittest.TestCase):
 
     def test_explicit_artifact_and_fresh_build_do_not_select_old_dev(self):
         from tools.test_environment import local_build_directory
-        with tempfile.TemporaryDirectory() as tmp:
+        with _ordinary_install_temp() as tmp:
             root = Path(tmp).resolve()
             version = "2.9-0.3.0-dev14"
             (root / "mcmod.info").write_text(json.dumps([{"version": version}]), "utf8")
@@ -503,7 +522,7 @@ class InstallTests(unittest.TestCase):
             discover.assert_not_called()
 
     def test_main_blocks_when_running_and_list_works(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with _ordinary_install_temp() as tmp:
             root = Path(tmp)
             insts = root / "instances"
             d290, mods290 = _make_instance(
@@ -545,9 +564,9 @@ class InstallTests(unittest.TestCase):
                     rc_blocked = install.main(["290", "293", "--jar", str(root / "build" / "GTNH-ClientTweaks-2.9-0.3.0-dev14.jar")])
                 self.assertIn("running", errors.getvalue())
                 self.assertEqual(rc_blocked, 1)
-                self.assertTrue((mods290 / "GTNH-ClientTweaks-2.9-0.3.0-dev13.jar").is_file())
-                self.assertFalse((mods290 / "GTNH-ClientTweaks-2.9-0.3.0-dev14.jar").exists())
-                self.assertTrue((mods293 / "GTNH-ClientTweaks-2.9-0.3.0-dev13.jar").is_file())
+                self.assertTrue(_fixture_io_path(mods290 / "GTNH-ClientTweaks-2.9-0.3.0-dev13.jar").is_file())
+                self.assertFalse(_fixture_io_path(mods290 / "GTNH-ClientTweaks-2.9-0.3.0-dev14.jar").exists())
+                self.assertTrue(_fixture_io_path(mods293 / "GTNH-ClientTweaks-2.9-0.3.0-dev13.jar").is_file())
 
 
 if __name__ == "__main__":

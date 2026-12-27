@@ -12,6 +12,7 @@ import zipfile
 
 from tools.release_identity import identity_from_item
 from tools.version import parse_version
+from tools.test_environment import windows_io_path as _io
 
 SCHEMA = 1
 MARKER = b"GTNH-ClientTweaks Gradle 4A output v1\n"
@@ -36,21 +37,23 @@ def sha_bytes(raw):
 
 def _plain(path, directory=False):
     path = Path(os.path.abspath(path))
-    s = path.lstat()
+    physical = _io(path)
+    s = physical.lstat()
     if ((not (stat.S_ISDIR(s.st_mode) if directory else stat.S_ISREG(s.st_mode)))
-            or getattr(s, "st_file_attributes", 0) & 0x400 or path.resolve() != path):
+            or getattr(s, "st_file_attributes", 0) & 0x400 or _io(physical.resolve(strict=True)) != physical):
         raise ValueError("Not a plain local file/directory")
     return path
 
 
 def file_info(path):
     path = _plain(path)
-    first = path.stat()
+    physical = _io(path)
+    first = physical.stat()
     h = hashlib.sha256()
-    with path.open("rb") as f:
+    with physical.open("rb") as f:
         for block in iter(lambda: f.read(1024 * 1024), b""):
             h.update(block)
-    second = path.stat()
+    second = physical.stat()
     if (first.st_dev, first.st_ino, first.st_size, first.st_mtime_ns) != (
             second.st_dev, second.st_ino, second.st_size, second.st_mtime_ns):
         raise ValueError("Input file changed while being hashed")
@@ -59,8 +62,10 @@ def file_info(path):
 
 def _walk(base, suffixes):
     # A dedicated source/configuration tree only; never enumerate build/deps/instances.
-    for current, dirs, files in os.walk(_plain(base, True), followlinks=False):
-        here = Path(current)
+    base = _plain(base, True)
+    physical = _io(base)
+    for current, dirs, files in os.walk(physical, followlinks=False):
+        here = base / Path(current).relative_to(physical)
         for name in dirs:
             _plain(here / name, True)
         for name in files:
@@ -74,14 +79,14 @@ def production_snapshot(root):
     files, missing = set(), []
     for name in RECIPE:
         p = root / name
-        if p.exists() or p.is_symlink():
+        if os.path.lexists(_io(p)):
             files.add(_plain(p))
         else:
             missing.append(name)
     for name, suffixes in (("src", {".java"}), ("assets", {".json", ".lang", ".properties"}),
                            ("gradle", None)):
         directory = root / name
-        if not directory.exists():
+        if not _io(directory).exists():
             missing.append(name)
             continue
         selected = list(_walk(directory, suffixes))
@@ -98,7 +103,7 @@ def _git(root, *args, optional=False):
     env.update(GIT_OPTIONAL_LOCKS="0", GIT_NO_LAZY_FETCH="1", GIT_NO_REPLACE_OBJECTS="1",
                GIT_TERMINAL_PROMPT="0", GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
     try:
-        r = subprocess.run(["git", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
+        r = subprocess.run(["git", "-c", "core.longpaths=true", "-c", "core.fsmonitor=false", "-c", "core.untrackedCache=false",
                             "-C", str(root), *args], env=env, capture_output=True, check=False)
     except OSError:
         if optional:
@@ -168,7 +173,7 @@ def _cached_base(root, head, track, shallow):
 
 def snapshot(root):
     root = _plain(root, True)
-    version = json.loads(_plain(root / "mcmod.info").read_bytes())[0]["version"]
+    version = json.loads(_io(_plain(root / "mcmod.info")).read_bytes())[0]["version"]
     parsed = parse_version(version)
     if parsed is None or parsed[2] != "dev":
         raise ValueError("Internal candidate requires a valid dev machine version")
@@ -177,8 +182,8 @@ def snapshot(root):
     base = {"status": "unknown", "reason": "no local Git root"}
     top = _git(root, "rev-parse", "--show-toplevel", optional=True)
     if top is not None:
-        reported = Path(os.fsdecode(top).strip()).resolve()
-        if reported == root:
+        reported = _io(Path(os.fsdecode(top).strip())).resolve()
+        if _io(reported) == _io(root):
             head = _oid(root, "HEAD^{commit}")
             tree = _oid(root, "HEAD^{tree}")
             shallow_raw = _git(root, "rev-parse", "--is-shallow-repository", optional=True)
@@ -243,9 +248,9 @@ def actual_input_evidence(value):
 
 
 def _directory(path):
-    if path.exists() or path.is_symlink():
+    if os.path.lexists(_io(path)):
         return _plain(path, True)
-    path.mkdir()
+    _io(path).mkdir()
     return _plain(path, True)
 
 
@@ -253,7 +258,7 @@ def _owned_base(root):
     root = _plain(root, True)
     base = _plain(root / "build/gradle-4a", True)
     marker = _plain(base / "owner")
-    if marker.read_bytes() != MARKER:
+    if _io(marker).read_bytes() != MARKER:
         raise ValueError("Unexpected Gradle workspace owner")
     return base
 
@@ -263,11 +268,11 @@ def _validate_candidate(artifact, version, root):
     if parsed is None or parsed[2] != "dev":
         raise ValueError("Internal candidate requires a valid dev machine version")
     before = file_info(artifact)
-    with zipfile.ZipFile(artifact) as z:
+    with zipfile.ZipFile(_io(artifact)) as z:
         if z.namelist().count("mcmod.info") != 1 or z.testzip() is not None:
             raise ValueError("Candidate JAR is invalid")
         raw = z.read("mcmod.info")
-        if raw != _plain(root / "mcmod.info").read_bytes() or json.loads(raw)[0]["version"] != version:
+        if raw != _io(_plain(root / "mcmod.info")).read_bytes() or json.loads(raw)[0]["version"] != version:
             raise ValueError("Actual JAR metadata is not the observed source machine version")
     if before != file_info(artifact):
         raise ValueError("Candidate changed during verification")
@@ -279,13 +284,13 @@ def _keep_artifact(root, base, artifact, actual):
     store = _directory(base / "artifacts")
     folder = _directory(store / actual["sha256"])
     destination = folder / artifact.name
-    if destination.exists() or destination.is_symlink():
-        if _plain(destination).stat().st_nlink != 1 or file_info(destination) != actual:
+    if os.path.lexists(_io(destination)):
+        if _io(_plain(destination)).stat().st_nlink != 1 or file_info(destination) != actual:
             raise ValueError("Content-addressed artifact path is occupied by different or linked bytes")
     else:
         # Exclusive creation is the cross-platform no-overwrite guard. A failed partial write is rejected
         # on the next run, not silently replaced. No receipt will be created until its bytes verify.
-        with artifact.open("rb") as inp, destination.open("xb") as out:
+        with _io(artifact).open("rb") as inp, _io(destination).open("xb") as out:
             shutil.copyfileobj(inp, out)
             out.flush()
             os.fsync(out.fileno())
@@ -299,7 +304,7 @@ def _save_receipt(base, value):
     run_id = uuid.uuid4().hex
     value = {**value, "runId": run_id}
     path = directory / (run_id + ".json")
-    with path.open("x", encoding="utf-8", newline="\n") as out:
+    with _io(path).open("x", encoding="utf-8", newline="\n") as out:
         json.dump(value, out, indent=2, sort_keys=True)
         out.write("\n")
         out.flush()
@@ -333,9 +338,9 @@ def verify_receipt(root, receipt):
     root = _plain(root, True)
     base = _owned_base(root)
     receipt = _plain(receipt)
-    if receipt.parent != base / "receipts" or receipt.suffix != ".json" or receipt.stat().st_nlink != 1:
+    if receipt.parent != base / "receipts" or receipt.suffix != ".json" or _io(receipt).stat().st_nlink != 1:
         raise ValueError("Receipt is not from this dedicated workspace")
-    data = json.loads(receipt.read_bytes())
+    data = json.loads(_io(receipt).read_bytes())
     if data.get("schemaVersion") != SCHEMA or data.get("runId") != receipt.stem:
         raise ValueError("Unrecognized receipt")
     if data.get("kind") not in ("built", "reused"):
@@ -350,7 +355,7 @@ def verify_receipt(root, receipt):
     location = Path(os.path.abspath(root / artifact["path"]))
     if location.parent != base / "artifacts" / digest:
         raise ValueError("Receipt artifact location/identity is invalid")
-    if _plain(location).stat().st_nlink != 1 or file_info(location) != {"sha256": digest, "size": artifact["size"]}:
+    if _io(_plain(location)).stat().st_nlink != 1 or file_info(location) != {"sha256": digest, "size": artifact["size"]}:
         raise ValueError("Retained artifact differs from receipt")
     return data
 
@@ -396,14 +401,15 @@ def reuse_candidate(root, candidate, current, actual_inputs):
         raise ValueError("Unexpected up-to-date candidate path")
     artifact = _validate_candidate(candidate, current["machineVersion"], root)
     receipts = base / "receipts"
-    if not receipts.exists():
+    if not _io(receipts).exists():
         raise ValueError("No prior artifact receipt; clean/rebuild B before recording provenance")
     receipts = _plain(receipts, True)
     captured = actual_input_evidence(actual_inputs)
     # Only browse this task's receipt directory; never search for old jars elsewhere.
-    for path in sorted(receipts.glob("*.json")):
+    for entry in sorted(_io(receipts).glob("*.json")):
+        path = receipts / entry.name
         try:
-            data = json.loads(_plain(path).read_bytes())
+            data = json.loads(_io(_plain(path)).read_bytes())
             if (data.get("kind") != "built" or data.get("artifact", {}).get("sha256") != artifact["sha256"]
                     or data.get("source", {}).get("production") != current["production"]
                     or data.get("actualCompilerInputs") != captured):

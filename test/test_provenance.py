@@ -15,8 +15,23 @@ VERSION = "2.9-0.4.1-beta3-dev4"
 BASE = "2.9-0.4.1-beta2"
 
 
+def fixture_io(path):
+    # Independently verify long outputs through the Win32 extended namespace,
+    # not through the production helper under test.
+    path = Path(path).absolute()
+    if os.name != "nt":
+        return path
+    text = str(path)
+    prefix = chr(92) * 2 + "?" + chr(92)
+    if text.startswith(prefix):
+        return path
+    if text.startswith(chr(92) * 2):
+        return Path(prefix + "UNC" + chr(92) + text[2:])
+    return Path(prefix + text)
+
+
 def put(root, name, data):
-    path = root / name
+    path = fixture_io(root / name)
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_bytes(data if isinstance(data, bytes) else data.encode("utf-8"))
 
@@ -53,9 +68,16 @@ def inputs():
 
 class ProvenanceTest(unittest.TestCase):
     def setUp(self):
-        self.tmp = tempfile.TemporaryDirectory(prefix="provenance-")
+        self.tmp = tempfile.TemporaryDirectory(prefix="provenance-", dir=fixture_io(tempfile.gettempdir()))
         self.addCleanup(self.tmp.cleanup)
-        self.root = Path(self.tmp.name).resolve()
+        ordinary = self.tmp.name
+        if os.name == "nt":
+            prefix = chr(92) * 2 + "?" + chr(92)
+            if ordinary.startswith(prefix + "UNC" + chr(92)):
+                ordinary = chr(92) * 2 + ordinary[8:]
+            elif ordinary.startswith(prefix):
+                ordinary = ordinary[4:]
+        self.root = Path(ordinary).resolve()
         source_files(self.root)
         self.git("init", "-b", "dev/2.9")
         self.git("config", "user.name", "Synthetic tester")
@@ -83,7 +105,7 @@ class ProvenanceTest(unittest.TestCase):
         env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
         env.update(GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull, GIT_NO_LAZY_FETCH="1",
                    GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0")
-        return subprocess.check_output(["git", "-C", str(self.root), *args], env=env,
+        return subprocess.check_output(["git", "-c", "core.longpaths=true", "-C", str(self.root), *args], env=env,
                                        stderr=subprocess.DEVNULL).decode("utf8").strip()
 
     def commit(self, message):
@@ -91,9 +113,9 @@ class ProvenanceTest(unittest.TestCase):
         self.git("commit", "-m", message)
 
     def make_jar(self, payload):
-        self.jar.parent.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(self.jar, "w") as jar:
-            jar.writestr("mcmod.info", (self.root / "mcmod.info").read_bytes())
+        fixture_io(self.jar).parent.mkdir(parents=True, exist_ok=True)
+        with zipfile.ZipFile(fixture_io(self.jar), "w") as jar:
+            jar.writestr("mcmod.info", fixture_io(self.root / "mcmod.info").read_bytes())
             jar.writestr("test-fixture", payload)
 
     def record(self, info=None):
@@ -190,11 +212,11 @@ class ProvenanceTest(unittest.TestCase):
         self.assertNotEqual(one_path, two_path)
         self.assertEqual(one["artifact"], two["artifact"])
         kept = self.root / one["artifact"]["path"]
-        old_bytes = kept.read_bytes()
+        old_bytes = fixture_io(kept).read_bytes()
         self.make_jar(b"second")
         three_path, three = self.record()
         self.assertNotEqual(one["artifact"]["sha256"], three["artifact"]["sha256"])
-        self.assertEqual(kept.read_bytes(), old_bytes)
+        self.assertEqual(fixture_io(kept).read_bytes(), old_bytes)
         self.assertEqual(p.verify_receipt(self.root, one_path), one)
         self.assertEqual(p.verify_receipt(self.root, three_path), three)
 
@@ -228,22 +250,54 @@ class ProvenanceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             p.reuse_candidate(self.root, self.jar, current, inputs())
 
+    @unittest.skipUnless(os.name == "nt", "Windows extended-length provenance paths")
+    def test_long_retention_first_reuse_and_collision(self):
+        base = self.root / "build"
+        root = base / ("long-" + "x" * max(8, 205 - len(str(base))))
+        source_files(root)
+        ws = root / "build/gradle-4a"
+        put(ws, "owner", p.MARKER)
+        jar = ws / ("project/product/GTNH-ClientTweaks-" + VERSION + ".jar")
+        fixture_io(jar).parent.mkdir(parents=True, exist_ok=True)
+        def candidate(payload):
+            with zipfile.ZipFile(fixture_io(jar), "w") as z:
+                z.writestr("mcmod.info", fixture_io(root / "mcmod.info").read_bytes())
+                z.writestr("test-fixture", payload)
+        candidate(b"known")
+        current = p.snapshot(root)
+        path, receipt = p.record_artifact(root, ws / "receipts", jar, current, current, inputs())
+        retained = root / receipt["artifact"]["path"]
+        self.assertGreater(len(str(retained)), 260)
+        self.assertGreater(len(str(path)), 260)
+        self.assertEqual(p.verify_receipt(root, path), receipt)
+        self.assertEqual(p.reuse_candidate(root, jar, current, inputs()), (path, receipt))
+        old = fixture_io(retained).read_bytes()
+        candidate(b"new")
+        digest = hashlib.sha256(fixture_io(jar).read_bytes()).hexdigest()
+        foreign = ws / "artifacts" / digest / jar.name
+        put(foreign.parent, foreign.name, b"independent conflict")
+        with self.assertRaises(ValueError):
+            p.record_artifact(root, ws / "receipts", jar, current, current, inputs())
+        self.assertEqual(fixture_io(retained).read_bytes(), old)
+        self.assertEqual(fixture_io(foreign).read_bytes(), b"independent conflict")
+        self.assertEqual(len(list(fixture_io(ws / "receipts").glob("*.json"))), 1)
+
     def test_corrupt_retained_path_not_overwritten(self):
         path, old = self.record()
         target = self.root / old["artifact"]["path"]
-        target.write_bytes(b"foreign")
+        fixture_io(target).write_bytes(b"foreign")
         with self.assertRaises(ValueError):
             p.verify_receipt(self.root, path)
         with self.assertRaises(ValueError):
             self.record()
-        self.assertEqual(target.read_bytes(), b"foreign")
+        self.assertEqual(fixture_io(target).read_bytes(), b"foreign")
 
     def test_linked_retained_artifact_rejected(self):
         path, old = self.record()
         target = self.root / old["artifact"]["path"]
         second = target.parent / "other.bin"
         try:
-            os.link(target, second)
+            os.link(fixture_io(target), fixture_io(second))
         except OSError:
             self.skipTest("hardlink unavailable in this test environment")
         with self.assertRaises(ValueError):
