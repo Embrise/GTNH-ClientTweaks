@@ -98,38 +98,16 @@ def discover_instances(instances_dir):
     return instances
 
 
-def normalize_key(text):
-    return re.sub(r"[^a-z0-9]+", "", text.lower())
-
-
 def match_instance(instances, query):
-    q_raw = query.strip()
-    if not q_raw:
-        raise ValueError("Empty instance target.")
-    q_lower = q_raw.lower()
-    q_norm = normalize_key(q_raw)
-
-    tiers = [
-        [i for i in instances if i["name"].lower() == q_lower or i["dir_name"].lower() == q_lower],
-    ]
-    if q_norm:
-        tiers.extend(
-            [
-                [i for i in instances if normalize_key(i["name"]) == q_norm or normalize_key(i["dir_name"]) == q_norm],
-                [i for i in instances if normalize_key(i["name"]).endswith(q_norm)],
-                [i for i in instances if q_norm in normalize_key(i["name"]) or q_norm in normalize_key(i["dir_name"])],
-            ]
-        )
-
-    for matches in tiers:
-        if len(matches) == 1:
-            return matches[0]
-        if len(matches) > 1:
-            labels = ", ".join(f"{m['name']} ({m['dir_name']})" for m in matches)
-            raise ValueError(f"Ambiguous instance target {query!r}: {labels}")
-
-    available = ", ".join(f"{i['name']} ({i['dir_name']})" for i in instances) or "(none)"
-    raise ValueError(f"No instance matching {query!r}. Available: {available}")
+    query = query.strip().casefold()
+    matches = [i for i in instances if query in (i["name"].casefold(), i["dir_name"].casefold())]
+    if not matches and re.fullmatch(r"(?:[0-9]+(?:\.[0-9]+){2}|[0-9]{3})(?:test)?", query):
+        # Keep the actual GTNH shorthand, not arbitrary substring guessing.
+        alias = "gtnh" + query.replace(".", "")
+        matches = [i for i in instances if alias in (i["name"].casefold(), i["dir_name"].casefold())]
+    if len(matches) == 1:
+        return matches[0]
+    raise ValueError(f"Choose an exact instance name or folder (--list): {query!r}")
 
 
 def list_java_processes():
@@ -191,36 +169,6 @@ def find_running_pids(instances, processes):
     return running
 
 
-def require_machine_version(path, version, require_manifest=False):
-    try:
-        with zipfile.ZipFile(_backup_io_path(Path(path))) as jar:
-            actual = json.loads(jar.read("mcmod.info"))[0]["version"]
-            manifest = jar.read("META-INF/MANIFEST.MF").splitlines() if require_manifest else []
-    except (zipfile.BadZipFile, KeyError, TypeError, IndexError, ValueError) as error:
-        raise ValueError("Selected JAR has invalid version metadata; choose an explicit --jar if inspecting an old file") from error
-    if actual != version or (require_manifest and ("Implementation-Version: " + version).encode("utf8") not in manifest):
-        raise ValueError("Selected JAR machine version does not match the requested identity")
-
-
-def _build_source(root):
-    # This is an observation of the checkout, not a promise a dirty build can
-    # be reconstructed from HEAD. Do not enumerate unrelated untracked files.
-    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
-    env.update(GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0",
-               GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
-    def git(*args):
-        return subprocess.check_output(["git", "-c", "core.fsmonitor=false", "-C", str(root), *args],
-                                       env=env, stderr=subprocess.DEVNULL)
-    try:
-        commit = git("rev-parse", "HEAD").decode("ascii").strip()
-        diff = git("diff", "--binary", "--no-ext-diff", "--no-textconv", "HEAD", "--")
-        untracked = git("ls-files", "--others", "--exclude-standard", "-z", "--", "src", "assets", "template", "gradle")
-        return {"commit": commit, "dirty": bool(diff or untracked),
-                "trackedDiffSha256": hashlib.sha256(diff).hexdigest()}
-    except (OSError, subprocess.CalledProcessError):
-        return {"commit": None, "dirty": None}
-
-
 def _build_artifact(root):
     from tools import gradle_bootstrap
     from tools.version import internal_version
@@ -229,7 +177,6 @@ def _build_artifact(root):
     result = Path(tempfile.mkdtemp(prefix="built-", dir=base / "results"))
     source = json.loads((root / "mcmod.info").read_bytes())
     version = internal_version(source[0]["version"])
-    before = _build_source(root)
     gradle_bootstrap.local_gradle(root, "assemble", result=result)
     path = result / ("GTNH-ClientTweaks-" + version + ".jar")
     digest_path = result / (path.stem + ".sha256")
@@ -237,20 +184,16 @@ def _build_artifact(root):
         if not _plain_entry(_backup_io_path(p), stat.S_ISREG) or p.resolve() != p or _backup_io_path(p).stat().st_nlink != 1:
             raise ValueError("Unexpected linked or replaced explicit build output")
     validate_jar(path)
-    require_machine_version(path, version, require_manifest=True)
     source[0]["version"] = version
     with zipfile.ZipFile(_backup_io_path(path)) as jar:
         actual = json.loads(jar.read("mcmod.info"))
-        if json.dumps(source, sort_keys=True) != json.dumps(actual, sort_keys=True):
+        manifest = jar.read("META-INF/MANIFEST.MF").splitlines()
+        if (json.dumps(source, sort_keys=True) != json.dumps(actual, sort_keys=True)
+                or ("Implementation-Version: " + version).encode("utf8") not in manifest):
             raise ValueError("Package metadata differs from the expected source")
     size, sha = sha256_file(path)
     if digest_path.read_text("ascii").strip().upper() != sha:
         raise ValueError("Retained test package differs from its Gradle output")
-    if before != _build_source(root):
-        raise ValueError("Checkout changed during explicit build")
-    with (result / (path.stem + "-source.json")).open("x", encoding="utf8") as out:
-        json.dump({"source": before, "artifact": path.name, "sha256": sha, "size": size}, out, indent=2)
-        out.write("\n")
     # The verified SHA is the expected install digest even if the file later changes.
     return path, size, sha
 
@@ -518,7 +461,7 @@ def build_parser():
     parser.add_argument(
         "targets",
         nargs="*",
-        help="Target instance selector(s), e.g. 293, GTNH293, 2.9.3, or instance folder name",
+        help="Exact instance name/folder or GTNH shorthand, e.g. 293 or 2.9.3",
     )
     parser.add_argument("--list", action="store_true", help="List discovered instances, running status, and installed JARs")
     artifact = parser.add_mutually_exclusive_group()

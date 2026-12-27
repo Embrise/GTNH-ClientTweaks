@@ -136,8 +136,9 @@ class InstallTests(unittest.TestCase):
 
             with self.assertRaises(ValueError):
                 install.match_instance(found, "GTNH")
-            with self.assertRaises(ValueError):
-                install.match_instance(found, "999")
+            for query in ("999", "GTNH29", "GT_New_Horizons_2.9.0"):
+                with self.assertRaises(ValueError):
+                    install.match_instance(found, query)
 
     def test_find_running_pids(self):
         with _ordinary_install_temp() as tmp:
