@@ -64,7 +64,7 @@ gtnhclienttweaks.update.btn.back=Back
 gtnhclienttweaks.update.state.checking=Checking for updates...
 gtnhclienttweaks.update.state.noManifest=No update manifest published yet
 gtnhclienttweaks.update.state.available=Update available
-gtnhclienttweaks.update.state.previewAvailable=New %s available: %s
+gtnhclienttweaks.update.state.previewAvailable=New %s: %s
 gtnhclienttweaks.update.state.previewIncompatible=New %s incompatible with this pack
 gtnhclienttweaks.update.state.incompatible=Latest stable incompatible with this pack
 gtnhclienttweaks.update.state.downloading=Downloading %s...
@@ -995,3 +995,5 @@ gtnhclienttweaks.migration.warn.vpInvalid=Invalid VisualProspecting dimension da
 gtnhclienttweaks.update.mgr.stageUnavailable=Cannot stage the update safely (file conflict or filesystem lacks hard-link support). Please open the release page to install manually.
 gtnhclienttweaks.migration.pref.storageLayout=Station Layout
 gtnhclienttweaks.update.recoveryGuide=Recovery: close the game and wait for the updater to exit. If a working ClientTweaks JAR is present, do not add another. If no active JAR remains, verify the previous SHA-256 and copy the backup to the original name without replacing anything. Keep the backup; stop on conflicts or an invalid digest.
+
+gtnhclienttweaks.update.mgr.internalReadOnly=Dev: read-only; replace manually

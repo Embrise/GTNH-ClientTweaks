@@ -71,3 +71,16 @@ def check_java(root, version, quick=False):
                         *(["--quick"] if quick else [])],
                        cwd=work, env=test_environment.isolated_env(temporary), check=True)
         print(f"Timing portable Java tests: {time.monotonic() - start:.3f}s", flush=True)
+
+if __name__ == "__main__":
+    import argparse
+    from tools.checks import checked_version
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--quick", action="store_true", help="Skip the two explicit large filesystem budget groups")
+    args = parser.parse_args()
+    root = Path(__file__).resolve().parents[1]
+    start = time.monotonic()
+    version = checked_version(root)
+    check_java(root, version, quick=args.quick)
+    print(f"Portable Java core checks passed for {version}; total {time.monotonic() - start:.3f}s")

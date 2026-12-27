@@ -59,7 +59,9 @@ public final class VerifyClientUi {
                 gtnhclienttweaks.common.ModVersion.displayVersion(UpdateManager.getCurrentVersion()));
             int titleY = textY(updates, title), currentY = textY(updates, current);
             int currentX = updates.field_146289_q.lineX.get(currentY);
-            int statusY = textY(updates, L10n.tr("gtnhclienttweaks.update.state.idle"));
+            boolean internal = gtnhclienttweaks.common.ModVersion.isDevelopment(UpdateManager.getCurrentVersion());
+            int statusY = textY(updates, L10n.tr(internal
+                ? "gtnhclienttweaks.update.mgr.internalReadOnly" : "gtnhclienttweaks.update.state.idle"));
             List<Integer> compact = buttonBounds(updates);
             UpdateManifest stable = new UpdateManifest("2.9-0.2.1", "", "", "", "", 0, "", "",
                 java.util.Collections.emptyMap());

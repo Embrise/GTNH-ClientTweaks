@@ -180,7 +180,7 @@ Windows 可在列表底部点「扫描磁盘」，勾选本机固定盘并确认
 
 ### 快速构建与测试
 
-开发环境、构建依赖、`python build.py`、本地安装与验证见[贡献指南](CONTRIBUTING.md)。本地构建及自动测试不等于实机验收；提交不自动授权安装或发布。项目维护和发行操作按[开发规范](docs/development.md)与[发布手册](docs/release.md)，历史兼容和已知限制见[历史遗留与技术债务](docs/historical-debt.md)。
+开发环境、构建依赖、`python tools/gradle_build.py assemble`、本地安装与验证见[贡献指南](CONTRIBUTING.md)。本地构建及自动测试不等于实机验收；提交不自动授权安装或发布。项目维护和发行操作按[开发规范](docs/development.md)与[发布手册](docs/release.md)，历史兼容和已知限制见[历史遗留与技术债务](docs/historical-debt.md)。
 
 ---
 

@@ -5,13 +5,13 @@
 ## 开始贡献
 
 - 确认对应 GTNH 与模组版本，先核[提交身份与隐私](docs/development.md#提交身份与隐私)及 [AGENTS.md](AGENTS.md) 的执行入口，再按任务查阅[开发与维护规范](docs/development.md)相关章节；无须逐次通读整份规范。
-- 安装 Python 3.9+、JDK 17+，将 [`build.example.json`](build.example.json) 复制为本地忽略文件 `build.local.json`，按[构建依赖与命令](docs/development.md#42-构建依赖与命令)配置路径，运行 `python build.py`，构建和测试产物在 `build/`。以[源码入口与对应测试](docs/development.md#41-代码目录结构)查找具体模块。首次贡献启用隐私检查钩子（配置已有钩子时按规范合入，勿覆盖），验证过的独立改动及时本地提交。
-- 仅本地检查与发布模拟用 `python release.py`（额外需要 Node.js）；按[本地实例安装策略](docs/development.md#43-实机验收与本地实例安装策略)在明确指定实例时才用 `python install.py <实例标识>` 安装，绝不因构建自动复制到玩家实例。
+- 准备 Python 与三个编译所需 JDK，按[本地构建与验证](#本地构建与验证)首次准备、编译和定向检查。以[源码入口与对应测试](docs/development.md#41-代码目录结构)定位模块。首次贡献启用隐私检查钩子（已有钩子按规范合入，勿覆盖）；验证过的独立变更及时提交。
+- 完整验证使用下方 Gradle 命令（需要 Node.js 和已明确的四版静态官包目录）。只有明确授权的测试实例才能使用 `python install.py <实例标识> --build` 或 `--jar <明确路径>`；构建不自动安装。
 - 玩家使用方式见 [README.md](README.md)，正式版历史见 [CHANGELOG.md](CHANGELOG.md)，公开预发布说明见 [releases/](releases/)。
 
 ## 维护入口
 
-- [完整开发至发布流程](docs/development.md#15-开发完成确认与未公开提交整理)：按任务分工、日常开发、独立审查、保护原始历史、整理及发布前审核；[Git 协作及分支结构](docs/development.md#1-git-提交与协作规范)、[版本号与发布规范](docs/development.md#2-版本号与发布规范)
+- [功能交付与发行](docs/development.md#15-功能交付与发行)：普通功能分支、独立验证、PR 合入和单独发行审批；[Git 协作及分支结构](docs/development.md#1-git-提交与协作规范)、[版本号与发布规范](docs/development.md#2-版本号与发布规范)
 - [整合包适配、配置、迁移及界面维护](docs/development.md#3-整合包适配配置与迁移维护规范)、[代码审查与文档维护](docs/development.md#44-代码审查与文档维护)
 - [发布手册](docs/release.md)：候选准备、玩家说明格式、验收、明确授权后的正式发布与中断恢复。
 - [历史遗留与技术债务](docs/historical-debt.md)：已确认负担、现行契约、退出验证、历史恢复与待核方案。
@@ -19,3 +19,37 @@
 ## 历史升级路径表
 
 完整的[历史升级路径表与固定版本下载入口](docs/historical-debt.md#历史升级路径表)在维护记录中。此处保留入口，让已发布更新日志中的旧链接仍然有效；记录只在原表维护。
+
+日常改动可从 [2.9 主线历史](https://github.com/Embrise/GTNH-ClientTweaks/commits/2.9) 和实际关联 PR 查阅；本地用 `git log --first-parent 2.9` 查看主线记录。
+
+Beta2 的固定原始开发历史无需另建索引：[原始末点历史](https://github.com/Embrise/GTNH-ClientTweaks/commits/35dc5b6aa693f2403dcad65f9d7f143bae506532)、[整理末点历史](https://github.com/Embrise/GTNH-ClientTweaks/commits/8014f6ff820aff77b6bc6c4324c6e793f9aa1b1d)。本地查询：
+
+- `git show 2.9/v0.4.1/beta2-history`：固定附注记录的映射。
+- `git log 6742e6d..2.9/v0.4.1/beta2-history`：70 笔原始开发提交。
+- `git log 6742e6d..8014f6f`：19 笔整理开发提交。
+
+原始末点 `35dc5b6` 和整理末点 `8014f6f` 的文件树相同，发行点是 `6fc1eed`；文件树等价不代表保留相同的提交祖先关系。
+
+## 本地构建与验证
+
+Gradle 是唯一生产构建，使用仓库 Wrapper 9.7.1 与 RFG 2.0.5，目标 Java 8。准备 Python 3.9+，显式设置 `JAVA_HOME`（JDK25）、`JDK8_HOME`、`JDK17_HOME`；不需要维护者个人编译目录、玩家实例或整合包。首次通过固定官方来源准备依赖，验证摘要；以后普通构建离线且拒绝错误或缺失材料。已实际验证两份本机独立空缓存取得同一 JAR、离线重建成功。其他电脑、IDE、跨系统、真实 CI 与实机结果仍按实际需要确认，不阻塞正常本地开发。
+
+```text
+python tools/gradle_build.py --prepare
+python -m tools.checks
+python -m tools.java_checks --quick
+python tools/gradle_build.py assemble
+python tools/gradle_build.py check
+python tools/gradle_build.py fullVerification --pack-dir <四版静态官包目录>
+python tools/gradle_build.py clean
+```
+
+首构只需执行一次 `--prepare`（需要网络授权）；日常用源码/便携快检、assemble 及按实际变化选择 check 或定向回归。完整验证需四版静态官包和 Node.js。普通内部构建可从公开源版号自动派生合法 -dev1，不修改源码版号或自动执行更新。
+
+成功制品以 `build/gradle/last-run.json` 本次 `artifact`、完整 SHA 和收据确定；独立原件在 `build/gradle/artifacts/`，完整验证的持久 JAR、页面及输入在 `build/gradle/results/`。相同完整输入/身份可复用原收据，实际源 commit/tree、dirty/unknown 可查。失败不选旧包，clean 不删除已有历史材料或陌生邻居。
+
+明确授权后，`python install.py <实例标识> --build` 只安装本次成功的 Gradle 成品；`--jar <明确实际路径>` 可安装单独核准的原件。实例配置可用 `--instances-dir` 或复制可选 [build.example.json](build.example.json) 至忽略的 build.local.json；普通构建无需配置它。正式发行见[发布手册](docs/release.md)，内部成品不产生公开更新材料。
+
+本地贡献、保存与 PR 前检查依照[本地协作与交付](docs/collaboration.md)，模板见 [.github/pull_request_template.md](.github/pull_request_template.md)。外部贡献者使用真实署名；本地审查不冒充远端审批。
+
+真实候选 CI 等实际 runner、供应链与外发权限核定后接入，现 CI 保留不变。

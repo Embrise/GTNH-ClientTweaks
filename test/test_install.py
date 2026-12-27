@@ -3,6 +3,8 @@ import hashlib
 import io
 import json
 import os
+import subprocess
+import sys
 from contextlib import contextmanager, redirect_stdout, redirect_stderr
 from pathlib import Path
 import tempfile
@@ -41,23 +43,23 @@ def _ordinary_install_temp(parent=None):
 def _make_instance(base, dir_name, display_name=None, mods_rel=".minecraft/mods", jars=()):
     inst_dir = Path(base) / dir_name
     mods_dir = inst_dir / mods_rel
-    mods_dir.mkdir(parents=True, exist_ok=True)
+    _fixture_io_path(mods_dir).mkdir(parents=True, exist_ok=True)
     if display_name is not None:
         (inst_dir / "instance.cfg").write_text(
             f"[General]\nname={display_name}\n", encoding="utf-8"
         )
     for name in jars:
-        (mods_dir / name).write_bytes(b"old-jar:" + name.encode("utf-8"))
+        _fixture_io_path(mods_dir / name).write_bytes(b"old-jar:" + name.encode("utf-8"))
     return inst_dir, mods_dir
 
 
 def _write_jar(path):
-    with zipfile.ZipFile(path, "w") as jar:
+    with zipfile.ZipFile(_fixture_io_path(path), "w") as jar:
         jar.writestr("META-INF/MANIFEST.MF", "FMLCorePlugin: gtnhclienttweaks.Plugin\r\n")
         jar.writestr("mcmod.info", '[{"modid":"gtnhclienttweaks"}]')
         for name in ("Plugin", "ClientTweaks"):
             jar.writestr("gtnhclienttweaks/" + name + ".class", bytes.fromhex("cafebabe"))
-    return path.read_bytes()
+    return _fixture_io_path(path).read_bytes()
 
 
 class InstallTests(unittest.TestCase):
@@ -69,7 +71,7 @@ class InstallTests(unittest.TestCase):
         self.addCleanup(environment.stop)
 
     def test_resolve_instances_dir_direct_and_no_asm_fallback(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with _ordinary_install_temp() as tmp:
             root = Path(tmp)
             launcher = root / "launcher"
             instances = launcher / "instances"
@@ -89,7 +91,7 @@ class InstallTests(unittest.TestCase):
                 install.resolve_instances_dir(root=root, env={}, settings={})
 
     def test_explicit_fixture_overrides_external_configuration(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with _ordinary_install_temp() as tmp:
             root = Path(tmp)
             real_like, fixture = root / "other-instances", root / "fixture"
             _, other_mods = _make_instance(real_like, "Other", "External")
@@ -109,7 +111,7 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(sentinel.read_bytes(), b"unchanged")
 
     def test_discover_and_match_instances(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with _ordinary_install_temp() as tmp:
             base = Path(tmp)
             _make_instance(
                 base,
@@ -138,7 +140,7 @@ class InstallTests(unittest.TestCase):
                 install.match_instance(found, "999")
 
     def test_find_running_pids(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with _ordinary_install_temp() as tmp:
             base = Path(tmp)
             d290, _ = _make_instance(base, "GT_New_Horizons_2.9.0_Java_17-26", "GTNH290")
             d293, _ = _make_instance(base, "GT_New_Horizons_2.9.3_Java_17-26", "GTNH293")
@@ -242,15 +244,34 @@ class InstallTests(unittest.TestCase):
         self.assertEqual(install._backup_io_path(extended), extended)
         self.assertEqual(install._backup_io_path(install._backup_io_path(unc)),
                          install._backup_io_path(unc))
-        with tempfile.TemporaryDirectory() as tmp:
+        with _ordinary_install_temp() as tmp:
             backup = Path(tmp) / "GTNH-ClientTweaks-old.jar.bak"
             old_bytes = _write_jar(backup)
             digest = install.sha256_file(backup)[1]
             collision = backup.with_suffix("." + digest + ".bak")
-            collision.write_bytes(b"independent file")
+            _fixture_io_path(collision).write_bytes(b"independent file")
             install._retain_install_backups(backup, digest)
             self.assertEqual(backup.read_bytes(), old_bytes)
-            self.assertEqual(collision.read_bytes(), b"independent file")
+            self.assertEqual(_fixture_io_path(collision).read_bytes(), b"independent file")
+
+    @unittest.skipUnless(os.name == "nt", "Windows extended-length paths")
+    def test_unadorned_backup_can_already_exceed_max_path(self):
+        with _ordinary_install_temp(Path(__file__).resolve().parent) as base:
+            old_name = "GTNH-ClientTweaks-2.9-0.3.0.jar"
+            template = base / "x" / ".minecraft" / "mods" / ".clienttweaks-install-12345678" / (old_name + ".bak")
+            _, mods = _make_instance(base, "x" * max(1, 263 - len(str(template)) + 1))
+            old = mods / old_name
+            old_bytes = _write_jar(old)
+            incoming = base / "GTNH-ClientTweaks-2.9-0.3.1.jar"
+            _write_jar(incoming)
+            instance = install.discover_instances(base)[0]
+            result = install.install_to_instance(incoming, *install.sha256_file(incoming), instance)
+            ordinary_backup = result["backup"] / (old_name + ".bak")
+            self.assertGreater(len(str(ordinary_backup)), 260)
+            retained = next(_fixture_io_path(result["backup"]).glob(old_name + ".*.bak"))
+            self.assertEqual(retained.read_bytes(), old_bytes)
+            self.assertEqual(install.sha256_file(result["dest"]), install.sha256_file(incoming))
+            self.assertFalse(_fixture_io_path(old).exists())
 
     @unittest.skipUnless(os.name == "nt", "Windows extended-length paths")
     def test_install_rotates_verified_backups_across_max_path(self):
@@ -314,14 +335,14 @@ class InstallTests(unittest.TestCase):
             new_data = _write_jar(incoming)
             instance = install.discover_instances(base)[0]
             io_mods = _fixture_io_path(mods)
-            replace = install.os.replace
+            publish = install.os.link
 
             def fail_staged(source, target):
                 if source.name == "incoming.tmp":
                     raise PermissionError("blocked staged replacement")
-                return replace(source, target)
+                return publish(source, target)
 
-            with patch.object(install.os, "replace", fail_staged):
+            with patch.object(install.os, "link", fail_staged):
                 with self.assertRaisesRegex(PermissionError, "blocked staged replacement"):
                     install.install_to_instance(incoming, *install.sha256_file(incoming), instance)
             self.assertEqual(list(mods.glob("*.jar")), [old])
@@ -344,7 +365,7 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(new_backup.read_bytes(), old_data)
 
     def test_staging_aborts_if_old_jar_changes_in_place(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with _ordinary_install_temp() as tmp:
             base = Path(tmp)
             _, mods = _make_instance(base / "insts", "Fake")
             old = mods / "GTNH-ClientTweaks-old.jar"
@@ -386,7 +407,7 @@ class InstallTests(unittest.TestCase):
 
 
     def test_rejects_invalid_jar_without_touching_old(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with _ordinary_install_temp() as tmp:
             base = Path(tmp)
             old = "GTNH-ClientTweaks-old.jar"
             _, mods = _make_instance(base / "insts", "Fake", jars=(old,))
@@ -397,8 +418,8 @@ class InstallTests(unittest.TestCase):
                 install.install_to_instance(src, *install.sha256_file(src), instance)
             self.assertEqual(list(mods.iterdir()), [mods / old])
 
-    def test_failed_publish_restores_original_name_without_a_jar_gap(self):
-        with tempfile.TemporaryDirectory() as tmp:
+    def test_failed_publish_restores_original_name_and_identity(self):
+        with _ordinary_install_temp() as tmp:
             base = Path(tmp)
             old = "GTNH-ClientTweaks-old.jar"
             _, mods = _make_instance(base / "insts", "Fake", jars=(old,))
@@ -406,24 +427,179 @@ class InstallTests(unittest.TestCase):
             src = base / "GTNH-ClientTweaks-new.jar"
             _write_jar(src)
             args = (src, *install.sha256_file(src), instance)
-            replace = install.os.replace
+            prior_identity = (mods / old).stat().st_ino
+            publish = install.os.link
 
             def fail_staged(source, target):
                 if source.name == "incoming.tmp":
-                    self.assertEqual(list(mods.glob("*.jar")), [mods / src.name])
-                    self.assertEqual(target.read_bytes(), b"old-jar:" + old.encode())
+                    self.assertEqual(list(mods.glob("*.jar")), [])
                     raise PermissionError("blocked staged replacement")
-                return replace(source, target)
+                return publish(source, target)
 
-            with patch.object(install.os, "replace", fail_staged):
+            with patch.object(install.os, "link", fail_staged):
                 with self.assertRaisesRegex(PermissionError, "blocked staged replacement"):
                     install.install_to_instance(*args)
             self.assertEqual(list(mods.glob("*.jar")), [mods / old])
             self.assertEqual((mods / old).read_bytes(), b"old-jar:" + old.encode())
+            self.assertEqual((mods / old).stat().st_ino, prior_identity)
             self.assertEqual(len(list(mods.glob(".clienttweaks-install-*/*.bak"))), 1)
 
+    def test_independent_process_publication_and_rollback_races(self):
+        # Hook only the timing; the competing process and every file operation
+        # are real. Keep a separate name for the competitor's exact file identity.
+        for case in ("publish", "rollback", "late_rollback", "acquire"):
+            for old_kind in ("fresh", "same_name", "different_name"):
+                if case == "acquire" and old_kind == "fresh":
+                    continue
+                for same_content in (False, True):
+                    with self.subTest(case=case, old=old_kind, same_content=same_content):
+                        with _ordinary_install_temp() as base:
+                            _, mods = _make_instance(base / "insts", "Fake")
+                            src = base / "GTNH-ClientTweaks-new.jar"
+                            payload = _write_jar(src)
+                            dest = mods / src.name
+                            old = dest if old_kind == "same_name" else mods / "GTNH-ClientTweaks-old.jar"
+                            old_data = b"old bytes"
+                            if old_kind != "fresh":
+                                _fixture_io_path(old).write_bytes(old_data)
+                            foreign = base / "competing"
+                            foreign_bytes = (old_data if case == "acquire" else payload) if same_content else b"foreign bytes"
+                            _fixture_io_path(foreign).write_bytes(foreign_bytes)
+                            proof = base / "identity"
+                            os.link(_fixture_io_path(foreign), _fixture_io_path(proof))
+
+                            def compete(target):
+                                subprocess.run([sys.executable, "-c",
+                                                "import os,sys; os.replace(sys.argv[1],sys.argv[2])",
+                                                str(_fixture_io_path(foreign)), str(target)], check=True)
+
+                            real_link, real_rename = os.link, os.rename
+
+                            def link(source, target, *args, **kwargs):
+                                if Path(source).name != "incoming.tmp":
+                                    return real_link(source, target, *args, **kwargs)
+                                if case == "publish":
+                                    compete(target)
+                                result = real_link(source, target, *args, **kwargs)
+                                if case == "rollback":
+                                    compete(target)
+                                if case == "late_rollback":
+                                    # Force failed final verification, then replace
+                                    # the actual target only at rollback acquisition.
+                                    _fixture_io_path(mods / "GTNH-ClientTweaks-conflict.jar").write_bytes(b"conflict")
+                                return result
+
+                            def rename(source, target, *args, **kwargs):
+                                if ((case == "late_rollback" and Path(target).name == "rejected.held")
+                                        or (case == "acquire" and Path(target).name == "original.held")):
+                                    compete(source)
+                                return real_rename(source, target, *args, **kwargs)
+
+                            instance = {"name": "Fake", "mods_dir": mods}
+                            with patch.object(install.os, "link", link), patch.object(install.os, "rename", rename):
+                                with self.assertRaises((OSError, RuntimeError)):
+                                    install.install_to_instance(src, *install.sha256_file(src), instance)
+                            protected = old if case == "acquire" else dest
+                            self.assertTrue(_fixture_io_path(protected).samefile(_fixture_io_path(proof)))
+                            self.assertEqual(_fixture_io_path(protected).read_bytes(), foreign_bytes)
+                            if old_kind != "fresh":
+                                backups = list(_fixture_io_path(mods).glob(".clienttweaks-install-*/*.bak"))
+                                self.assertEqual(len(backups), 1)
+                                self.assertEqual(backups[0].read_bytes(), old_data)
+
+    def test_second_competitor_during_foreign_restoration(self):
+        with _ordinary_install_temp() as base:
+            _, mods = _make_instance(base / "insts", "Fake")
+            src = base / "GTNH-ClientTweaks-new.jar"
+            _write_jar(src)
+            dest = mods / src.name
+            first, second = base / "first", base / "second"
+            _fixture_io_path(first).write_bytes(b"first process")
+            _fixture_io_path(second).write_bytes(b"second process")
+            first_id = _fixture_io_path(first).stat().st_ino
+            second_id = _fixture_io_path(second).stat().st_ino
+            real_link = os.link
+
+            def link(source, target, *args, **kwargs):
+                result = real_link(source, target, *args, **kwargs)
+                competing = {"incoming.tmp": first, "rejected.held": second}.get(Path(source).name)
+                if competing is not None:
+                    subprocess.run([sys.executable, "-c",
+                                    "import os,sys; os.replace(sys.argv[1],sys.argv[2])",
+                                    str(_fixture_io_path(competing)), str(target)], check=True)
+                return result
+
+            with patch.object(install.os, "link", link), self.assertRaisesRegex(RuntimeError, "automatic recovery stopped"):
+                install.install_to_instance(src, *install.sha256_file(src), {"mods_dir": mods})
+            self.assertEqual(_fixture_io_path(dest).read_bytes(), b"second process")
+            self.assertEqual(_fixture_io_path(dest).stat().st_ino, second_id)
+            held = next(_fixture_io_path(mods).glob(".clienttweaks-install-*/rejected.held"))
+            self.assertEqual(held.read_bytes(), b"first process")
+            self.assertEqual(held.stat().st_ino, first_id)
+
+    def test_process_interruption_keeps_manual_recovery(self):
+        with _ordinary_install_temp() as base:
+            _, mods = _make_instance(base / "insts", "Fake")
+            old = mods / "GTNH-ClientTweaks-old.jar"
+            old_bytes = _write_jar(old)
+            old_identity = _fixture_io_path(old).stat().st_ino
+            src = base / "GTNH-ClientTweaks-new.jar"
+            _write_jar(src)
+            # Abrupt process exit after private acquisition, before publish.
+            # No Python finally/exception recovery runs.
+            program = """import os, sys
+from pathlib import Path
+import install
+link = os.link
+def halt(source, target, *a, **kw):
+    if Path(source).name == 'incoming.tmp':
+        os._exit(73)
+    return link(source, target, *a, **kw)
+install.os.link = halt
+jar = Path(sys.argv[1])
+install.install_to_instance(jar, *install.sha256_file(jar), {'mods_dir': Path(sys.argv[2])})
+"""
+            proc = subprocess.run([sys.executable, "-c", program, str(src), str(mods)],
+                                  cwd=Path(install.__file__).resolve().parent)
+            self.assertEqual(proc.returncode, 73)
+            self.assertEqual(list(_fixture_io_path(mods).glob("*.jar")), [])
+            recovery = next(_fixture_io_path(mods).glob(".clienttweaks-install-*"))
+            backup = recovery / (old.name + ".bak")
+            held = recovery / "original.held"
+            self.assertEqual(backup.read_bytes(), old_bytes)
+            self.assertEqual(held.stat().st_ino, old_identity)
+            # Manual recovery needs no game/updater code or replace operation.
+            os.link(held, _fixture_io_path(old))
+            self.assertEqual(_fixture_io_path(old).read_bytes(), old_bytes)
+            self.assertEqual(_fixture_io_path(old).stat().st_ino, old_identity)
+
+    @unittest.skipUnless(os.name == "nt", "Windows file sharing locks")
+    def test_independent_process_holds_old_file(self):
+        with _ordinary_install_temp() as base:
+            _, mods = _make_instance(base / "insts", "Fake")
+            old = mods / "GTNH-ClientTweaks-old.jar"
+            original = _write_jar(old)
+            src = base / "GTNH-ClientTweaks-new.jar"
+            _write_jar(src)
+            identity = _fixture_io_path(old).stat().st_ino
+            # A real Windows open handle denies delete/rename sharing.
+            with subprocess.Popen([sys.executable, "-c",
+                                   "import sys; f=open(sys.argv[1], 'rb'); print('ready', flush=True); sys.stdin.readline(); f.close()",
+                                   str(_fixture_io_path(old))], stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as holder:
+                try:
+                    self.assertEqual(holder.stdout.readline().strip(), "ready")
+                    with redirect_stderr(io.StringIO()), self.assertRaises(OSError):
+                        install.install_to_instance(src, *install.sha256_file(src), {"mods_dir": mods})
+                    self.assertEqual(_fixture_io_path(old).read_bytes(), original)
+                    self.assertEqual(_fixture_io_path(old).stat().st_ino, identity)
+                    self.assertFalse(_fixture_io_path(mods / src.name).exists())
+                finally:
+                    holder.communicate("\n", timeout=10)
+            result = install.install_to_instance(src, *install.sha256_file(src), {"mods_dir": mods})
+            self.assertEqual(install.sha256_file(result["dest"]), install.sha256_file(src))
+
     def test_duplicate_jars_are_left_untouched(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with _ordinary_install_temp() as tmp:
             base = Path(tmp)
             olds = ("GTNH-ClientTweaks-old1.jar", "GTNH-ClientTweaks-old2.jar")
             _, mods = _make_instance(base / "insts", "Fake", jars=olds)
@@ -436,7 +612,7 @@ class InstallTests(unittest.TestCase):
 
 
     def test_main_rechecks_running_before_replacement(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with _ordinary_install_temp() as tmp:
             base = Path(tmp)
             old = "GTNH-ClientTweaks-old.jar"
             inst, mods = _make_instance(base / "insts", "Fake", jars=(old,))
@@ -449,8 +625,40 @@ class InstallTests(unittest.TestCase):
                     install.main(["--instances-dir", str(base / "insts"), "--jar", str(src), "Fake"])
             self.assertEqual(list(mods.iterdir()), [mods / old])
 
+    def test_explicit_artifact_selection_never_uses_implicit_old_dev(self):
+        with _ordinary_install_temp() as tmp:
+            root = Path(tmp).resolve()
+            version = "2.9-0.3.0-dev14"
+            (root / "mcmod.info").write_text(json.dumps([{"version": version}]), "utf8")
+            (root / "build").mkdir()
+            old = root / "build" / f"GTNH-ClientTweaks-{version}.jar"
+            old.write_bytes(b"frozen")
+            with self.assertRaisesRegex(ValueError, "exactly one"):
+                install.resolve_jar(root)
+            with self.assertRaisesRegex(ValueError, "explicit"):
+                install.resolve_jar(root, version_arg=version)
+            self.assertEqual(install.resolve_jar(root, jar_arg=str(old)), old)
+            for public_version in ("2.9-0.3.0", "0.1.0"):
+                public = root / "build" / f"GTNH-ClientTweaks-{public_version}.jar"
+                with zipfile.ZipFile(public, "w") as package:
+                    package.writestr("mcmod.info", json.dumps([{"version": public_version}]))
+                self.assertEqual(install.resolve_jar(root, version_arg=public_version), public)
+                with zipfile.ZipFile(public, "w") as package:
+                    package.writestr("mcmod.info", json.dumps([{"version": version}]))
+                with self.assertRaisesRegex(ValueError, "does not match"):
+                    install.resolve_jar(root, version_arg=public_version)
+            with self.assertRaises(ValueError):
+                install.resolve_jar(root, jar_arg=str(old), run_build=True)
+            self.assertEqual(old.read_bytes(), b"frozen")
+
+    def test_no_artifact_stops_before_instance_discovery(self):
+        with patch.object(install, "resolve_instances_dir") as discover:
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                install.main(["293"])
+            discover.assert_not_called()
+
     def test_main_blocks_when_running_and_list_works(self):
-        with tempfile.TemporaryDirectory() as tmp:
+        with _ordinary_install_temp() as tmp:
             root = Path(tmp)
             insts = root / "instances"
             d290, mods290 = _make_instance(
@@ -489,12 +697,12 @@ class InstallTests(unittest.TestCase):
                 self.assertIn("stopped", out)
 
                 with redirect_stderr(io.StringIO()) as errors:
-                    rc_blocked = install.main(["290", "293"])
+                    rc_blocked = install.main(["290", "293", "--jar", str(root / "build" / "GTNH-ClientTweaks-2.9-0.3.0-dev14.jar")])
                 self.assertIn("running", errors.getvalue())
                 self.assertEqual(rc_blocked, 1)
-                self.assertTrue((mods290 / "GTNH-ClientTweaks-2.9-0.3.0-dev13.jar").is_file())
-                self.assertFalse((mods290 / "GTNH-ClientTweaks-2.9-0.3.0-dev14.jar").exists())
-                self.assertTrue((mods293 / "GTNH-ClientTweaks-2.9-0.3.0-dev13.jar").is_file())
+                self.assertTrue(_fixture_io_path(mods290 / "GTNH-ClientTweaks-2.9-0.3.0-dev13.jar").is_file())
+                self.assertFalse(_fixture_io_path(mods290 / "GTNH-ClientTweaks-2.9-0.3.0-dev14.jar").exists())
+                self.assertTrue(_fixture_io_path(mods293 / "GTNH-ClientTweaks-2.9-0.3.0-dev13.jar").is_file())
 
 
 if __name__ == "__main__":

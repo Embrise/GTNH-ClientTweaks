@@ -39,7 +39,15 @@ class ReleaseIdentity:
         # Exact selected/alternate names plus Git's file/directory ref conflicts.
         parts = self.tag.split("/")
         parents = ["/".join(parts[:i]) for i in range(1, len(parts))]
-        return (self.tag, self.alternate_tag, *parents, self.tag + "/*")
+        # Preserve both public spellings as distinct physical identities with
+        # one ordering identity: either spelling blocks another publication.
+        track, base, channel, _ = parse_version(self.version, allow_dev=False)
+        alias = ()
+        if channel in ("pre", "preview"):
+            phase = self.version.split("-", 2)[2]
+            other = ("preview" if channel == "pre" else "pre") + phase[len(channel):]
+            alias = ("v" + track + "-" + base + "-" + other, track + "/v" + base + "/" + other)
+        return (self.tag, self.alternate_tag, *alias, *parents, self.tag + "/*")
 
 
 def release_identity(version, *, layered=False):

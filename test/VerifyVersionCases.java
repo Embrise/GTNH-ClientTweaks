@@ -42,7 +42,7 @@ public final class VerifyVersionCases {
                 check(invalid || dev, "Valid manifest release rejected: " + value);
             }
             if (!invalid)
-                check(ModVersion.stageName(value).equals(L10n.tr("gtnhclienttweaks.update.stage." + channel)),
+                check(ModVersion.stageName(value).equals(L10n.tr("gtnhclienttweaks.update.stage." + ("preview".equals(channel) ? "pre" : channel))),
                     "Shared stage: " + value);
             if ("order".equals(kind)) {
                 if (prior != null)
@@ -57,6 +57,10 @@ public final class VerifyVersionCases {
         check(ModVersion.sameReleaseBase("2.9-00.04.002-pre1", "2.9-0.4.2-pre2")
             && ModVersion.compareVersion("2.9-00.04.002-pre2", "2.9-0.4.2-pre2") == 0,
             "Legacy leading base digits retain numeric semantics");
+        check(ModVersion.compareVersion("2.9-0.4.2-preview2", "2.9-0.4.2-pre2") == 0
+            && ModVersion.compareVersion("2.9-0.4.2-preview10", "2.9-0.4.2-beta1") < 0
+            && ModVersion.compareVersion("2.9-0.4.3-preview1", "2.9-0.4.2") > 0,
+            "Preview alias and stage transition");
         String lang = I18n.getLanguage();
         try {
             I18n.setLanguage("en_US");

@@ -350,7 +350,8 @@ public final class UpdateScreen extends SingleClickScreen {
                 detailColor = UiChrome.ACCENT_RED;
                 break;
             default:
-                statusText = L10n.tr("gtnhclienttweaks.update.state.idle");
+                statusText = L10n.tr(ModVersion.isDevelopment(view.current)
+                    ? "gtnhclienttweaks.update.mgr.internalReadOnly" : "gtnhclienttweaks.update.state.idle");
         }
     }
 
