@@ -1,5 +1,4 @@
 """First-preparation safety, no network or author cache."""
-import hashlib
 import os
 import io
 import json
@@ -49,12 +48,8 @@ class BootstrapTests(unittest.TestCase):
             target = root / "tree"
             b.extract(archive([("x.txt", b"hello"), ("dir/y", b"world")]), target)
             b.extract(archive([("x.txt", b"hello")]), target)
-            rows = [("dir/y", b"world"), ("x.txt", b"hello")]
-            h = hashlib.sha256()
-            for name, raw in rows:
-                h.update((name + "\0" + hashlib.sha256(raw).hexdigest() + "\n").encode("utf8"))
-            entry = {"path": "synthetic", "files": 2, "bytes": 10, "treeSha256": h.hexdigest()}
-            b.verify_tree(target, entry)
+            self.assertEqual((target / "x.txt").read_bytes(), b"hello")
+            self.assertEqual((target / "dir/y").read_bytes(), b"world")
             for name in ("../outside", "/outside", "a/../outside", "back\\slash", "a:escape", "NUL.txt", "COM1/file", "a/CON", "a/ctrl"+chr(1)):
                 with self.subTest(name=name), self.assertRaises(ValueError):
                     b.extract(archive([(name, b"bad")]), target)
@@ -67,7 +62,7 @@ class BootstrapTests(unittest.TestCase):
                 b.extract(archive([("dupe", b"a"), ("DUPE", b"b")]), root / "duplicates")
             with self.assertRaises(ValueError):
                 b.extract(archive([("x.txt", b"changed")]), target)
-            b.verify_tree(target, entry)
+            self.assertEqual((target / "x.txt").read_bytes(), b"hello")
             self.assertFalse((root / "outside").exists())
             outside = root / "outside-dir"
             outside.mkdir()
@@ -82,50 +77,37 @@ class BootstrapTests(unittest.TestCase):
                     b.extract(archive([("redirected/no-write", b"bad")]), target)
                 self.assertEqual(list(outside.iterdir()), [])
                 redirected.unlink()
-            (target / "x.txt").write_bytes(b"other")
-            with self.assertRaises(ValueError):
-                b.verify_tree(target, entry)
-
     def test_pinned_forge_duplicate_only(self):
         import warnings
         with warnings.catch_warnings():
             warnings.simplefilter("ignore", UserWarning)
             raw = archive([("one", b"first"), ("one", b"last"), ("ordinary", b"x")])
-            extra = archive([("one", b"first"), ("one", b"last"), ("two", b"a"), ("two", b"b")])
         with tempfile.TemporaryDirectory() as tmp:
             base = Path(tmp)
             with self.assertRaises(ValueError):
                 b.extract(raw, base / "generic")
-            expected = {"one": (4, hashlib.sha256(b"last").hexdigest())}
-            with patch.multiple(b, FORGE_USERDEV_BYTES=len(raw), FORGE_USERDEV_SHA=b.digest(raw),
-                                FORGE_DUPLICATES=expected):
+            with patch.multiple(b, FORGE_USERDEV_BYTES=len(raw), FORGE_USERDEV_SHA=b.digest(raw)):
                 b.extract(raw, base / "approved", forge_userdev=True)
                 self.assertEqual((base / "approved" / "one").read_bytes(), b"last")
                 self.assertEqual((base / "approved" / "ordinary").read_bytes(), b"x")
                 with self.assertRaises(ValueError):
                     b.extract(raw + b" ", base / "changed", forge_userdev=True)
-                with patch.object(b, "FORGE_DUPLICATES", {"one": (4, b.digest(b"fake"))}), self.assertRaises(ValueError):
-                    b.extract(raw, base / "wrong-member", forge_userdev=True)
-            with patch.multiple(b, FORGE_USERDEV_BYTES=len(extra), FORGE_USERDEV_SHA=b.digest(extra),
-                                FORGE_DUPLICATES=expected), self.assertRaises(ValueError):
-                b.extract(extra, base / "extra-duplicate", forge_userdev=True)
+            collision = archive([("one", b"first"), ("ONE", b"last")])
+            with patch.multiple(b, FORGE_USERDEV_BYTES=len(collision), FORGE_USERDEV_SHA=b.digest(collision)):
+                with self.assertRaises(ValueError):
+                    b.extract(collision, base / "unsafe", forge_userdev=True)
 
-    def test_preparation_tree_is_not_the_final_tree(self):
+    def test_prepare_reuses_native_final_offline_verification(self):
+        from unittest.mock import call
         with tempfile.TemporaryDirectory() as tmp:
-            base = Path(tmp)
-            def entry(rows):
-                return {"path": "synthetic", "files": len(rows), "bytes": sum(len(v) for _, v in rows),
-                        "treeSha256": b.digest("".join(n + "\0" + b.digest(v) + "\n" for n, v in sorted(rows)).encode())}
-            original = [("original", b"pinned")]
-            derived = ("srgs/mcp.exc", b"generated")
-            b.extract(archive(original), base)
-            b.verify_tree(base, entry(original))
-            with self.assertRaises(ValueError):
-                b.verify_tree(base, entry(original + [derived]))
-            b.extract(archive([derived]), base)
-            b.verify_tree(base, entry(original + [derived]))
-            with self.assertRaises(ValueError):
-                b.verify_tree(base, entry(original))
+            root = Path(tmp).resolve()
+            with patch.object(b, "local_gradle") as gradle, patch.object(b, "prepare_direct") as direct:
+                b.prepare(root)
+                self.assertEqual(gradle.call_args_list, [
+                    call(root, "--version", preparing=True),
+                    call(root, "assemble", preparing=True),
+                    call(root, "help")])
+                direct.assert_called_once_with(root, root / "build/gradle/user-home")
 
     def test_prepare_only_accepts_explicit_prepare_option(self):
         for argv in ([], ["assemble"], ["--prepare", "assemble"], ["--prepare", "--pack-dir", "other"],

@@ -101,7 +101,7 @@ manifest.trees.each { entry ->
         String hash = md.digest().encodeHex().toString()
         boolean complete = files.size() == (entry.files as int) && total == (entry.bytes as long) && hash == entry.treeSha256
         // Fixed original userdev tree is allowed only during first preparation.
-        // The Python runner requires the full pinned tree after RFG generation.
+        // The final ordinary offline invocation requires the full pinned tree.
         boolean initial = !gradle.startParameter.offline &&
                 System.getenv('CLIENTTWEAKS_GRADLE_PREPARE') == '1' && gradle.startParameter.taskNames == ['assemble'] &&
                 entry.path == 'caches/minecraft/net/minecraftforge/forge/1.7.10-10.13.4.1614-1.7.10/unpacked' &&
