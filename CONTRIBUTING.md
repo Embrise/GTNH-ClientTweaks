@@ -20,6 +20,16 @@
 
 完整的[历史升级路径表与固定版本下载入口](docs/historical-debt.md#历史升级路径表)在维护记录中。此处保留入口，让已发布更新日志中的旧链接仍然有效；记录只在原表维护。
 
+日常改动可从 [2.9 主线历史](https://github.com/Embrise/GTNH-ClientTweaks/commits/2.9) 和实际关联 PR 查阅；本地用 `git log --first-parent 2.9` 查看主线记录。
+
+Beta2 的固定原始开发历史无需另建索引：[原始末点历史](https://github.com/Embrise/GTNH-ClientTweaks/commits/35dc5b6aa693f2403dcad65f9d7f143bae506532)、[整理末点历史](https://github.com/Embrise/GTNH-ClientTweaks/commits/8014f6ff820aff77b6bc6c4324c6e793f9aa1b1d)。本地查询：
+
+- `git show 2.9/v0.4.1/beta2-history`：固定附注记录的映射。
+- `git log 6742e6d..2.9/v0.4.1/beta2-history`：70 笔原始开发提交。
+- `git log 6742e6d..8014f6f`：19 笔整理开发提交。
+
+原始末点 `35dc5b6` 和整理末点 `8014f6f` 的文件树相同，发行点是 `6fc1eed`；文件树等价不代表保留相同的提交祖先关系。
+
 ## Gradle 4A 本地候选（可选，现行 Python 构建仍为默认）
 
 普通候选编译不读取四项作者私有路径、玩家实例或完整整合包。使用仓库自带 Gradle Wrapper 9.7.1、RFG 2.0.5，产品仍以 Java 8 为目标，已验编译宿主 JDK25；RFG 补丁编译 Java8、反编译 Java17，CTR 已在未设置 JDK21_HOME 的冷缓存中完成构建，当前固定路线只需这三套。显式设置 `JAVA_HOME`、`JDK8_HOME`、`JDK17_HOME`，本地 Python 3.9+；完整 UI 检查还需 Node.js。
