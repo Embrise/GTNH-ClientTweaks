@@ -56,7 +56,7 @@ CI 跑历史隐私、源码、Python 和可移植 Java；它不是完整产品�
 
 旧开发体系的一次性归档（均非发行）：
 
-- [Beta2 原始 70 笔提交与变更](https://github.com/Embrise/GTNH-ClientTweaks/compare/6742e6d...archive%2Fv2.9-0.4.1-beta2-history)，本地 `git log 6742e6d..archive/v2.9-0.4.1-beta2-history`。原始末点 `35dc5b6`，与整理末点 `8014f6f` 文件树相同；旧同义标签 `2.9/v0.4.1/beta2-history` 已删除，原始提交由现归档完整保留。
-- [PR #2 原始 64 笔提交与变更](https://github.com/Embrise/GTNH-ClientTweaks/compare/6fc1eed...archive%2Fpr-2-history)，本地 `git log 6fc1eed..archive/pr-2-history`。原始末点 `39e054e`，与 [PR #2](https://github.com/Embrise/GTNH-ClientTweaks/pull/2) 的整理结果和合入文件树相同。
+- [Beta2 原始 70 笔提交与变更](https://github.com/Embrise/GTNH-ClientTweaks/compare/6742e6d...archive%2Fv2.9-0.4.1-beta2-history)，本地 `git log 6742e6d..archive/v2.9-0.4.1-beta2-history`；原始末点 `35dc5b6`。
+- [PR #2 原始 64 笔提交与变更](https://github.com/Embrise/GTNH-ClientTweaks/compare/6fc1eed...archive%2Fpr-2-history)，本地 `git log 6fc1eed..archive/pr-2-history`；原始末点 `39e054e`（[PR #2](https://github.com/Embrise/GTNH-ClientTweaks/pull/2)）。
 
 `git show archive/v2.9-0.4.1-beta2-history` 或 `git show archive/pr-2-history` 查附注对应关系。文件树等价不代表具有相同提交祖先。

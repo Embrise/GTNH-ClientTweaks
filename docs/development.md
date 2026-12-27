@@ -47,7 +47,7 @@ UTF-8 无 BOM、LF，遵循 [.gitignore](../.gitignore) 与 [.gitattributes](../
 
 ### 2.3 下一轮开发
 
-从最新适用主线开始，小修升补丁号，较大功能或不兼容变化升次版本号；未验证公开计划及工程延期见[历史记录](historical-debt.md#待实施计划)、[复查安排](historical-debt.md#工程结构延期复查)。
+从最新适用主线开始，小修升补丁号，较大功能或不兼容变化升次版本号；工程延期见[复查安排](historical-debt.md#工程结构延期复查)。
 
 ## 3. 整合包适配、配置与迁移维护规范
 
@@ -178,20 +178,7 @@ UTF-8 无 BOM、LF，遵循 [.gitignore](../.gitignore) 与 [.gitattributes](../
 
 Java 验证套件与编译桩统一以 [`test/`](../test/) 为源码根，路径匹配 package 声明；第三方桩仅供测试，不进入产品包，交互式布局预览源码位于 [`template/`](../template/) 与 [`template/preview.html`](../template/preview.html)。
 
-#### 迁移代码导航
-
-| 目录 | 职责 |
-|---|---|
-| [source/](../src/gtnhclienttweaks/migration/source/) | DataSource 统一读取目录和迁移包。LauncherMetadata 限制元数据读取范围，SourceInfo 处理版本和来源标签，ArchiveDiscovery 枚举迁移包 |
-| [transfer/](../src/gtnhclienttweaks/migration/transfer/) | SourceScanner/MigrationPreview 扫描与冻结源目标，MigrationEngine 编排 ImportSession/ArchiveWriter；BackupTransaction/StagingArea/BackupInspection 分责执行、暂存、只读恢复汇总 |
-| [discovery/](../src/gtnhclienttweaks/migration/discovery/) | 实例识别、磁盘查找与已知客户端缓存 |
-| [settings/](../src/gtnhclienttweaks/migration/settings/) | VanillaOptions 校验原版设置和按键，SettingsSnapshot 保存设置原件。PersonalSettings、CustomConfigs 复用差异分类，保留独立的解析、白名单和比较规则；资源包启用顺序的预览与写入共用筛选结果 |
-| [pack/](../src/gtnhclienttweaks/migration/pack/) | 读取官方基准（`packs.json`）、只读扫描 JAR、对比实例及可选 ZIP 清单 |
-| [merge/](../src/gtnhclienttweaks/migration/merge/) | 独立处理矿脉、地图、灵气节点、NEI 和服务器列表 |
-| [model/](../src/gtnhclienttweaks/migration/model/) | MigrationSelection/ItemSelection 管选择与风险，GroupSummary 统计；MigrationPlan 冻结许可和所选数据，ScanCoverage 记录分类/路径观测，按[迁移底线](#33-数据迁移设计底线)隔离错误 |
-| [ui/migration/](../src/gtnhclienttweaks/ui/migration/) | MigrationScreen+TaskActivity/BackgroundJob 管会话与后台任务；PageLayout/PageCards 控布局，ItemList/SelectionView 共用树状态，DetailContent/DetailRenderer 共用测量绘制与命中；确认只读冻结 plan，界面规则见 3.6 |
-
-[migration/](../src/gtnhclienttweaks/migration/) 根目录仅保留路径约定和进度控制。业务包不依赖界面包，迁移界面与组合页共同使用 ui/shared 的原版控件和桌面动作，不反向引用组合页；通用版本、本地化入口归 common。包之间保持单向依赖。界面负责玩家交互，导入导出统一通过已复核的预览执行。构建时由 [test_migration_packages.py](../test/test_migration_packages.py) 检查依赖方向和界面写入入口。
+迁移业务包不依赖界面包；共享控件和桌面动作不反向引用组合页。界面负责交互，导入导出统一通过已复核的预览执行。构建时由 [test_migration_packages.py](../test/test_migration_packages.py) 检查依赖方向和界面写入入口。
 
 额外模组检查独立于可勾选的迁移项，不能进入文件写入或恢复流程。直接读取实例时只检查 `mods/` 与 `mods/1.7.10/` 中的 JAR 和 `.jar.disabled`。按 SHA-256 识别原版文件，按 Mod ID 集合对比其他文件；无 `mcmod.info` 但双方哈希一致的文件标记为相同。`Inventory` 每次扫描重新计算 JAR 的 SHA-256 摘要，并按文件内容哈希校验进程内存中的有上限 LRU 元数据缓存（不落盘），防止大小与修改时间未变的替换返回旧结果。ZIP v1 可选的 `extraMods` 仅供展示，最多 256 个文件、1024 个 ID。来源版本未知时清单可能包含官方模组。清单缺失、无效、扫描不完整或存在待确认模组时不能视为兼容证明；导入单人存档前若存在缺失、禁用、扫描不完整或待确认的来源额外模组，均须单独确认风险。
 
@@ -220,7 +207,6 @@ python release.py --pack-dir <四版静态官包目录>
 
 - **缩放与渲染实机验收**：涉及全局缩放、通用裁剪或共享渲染机制时，应在游戏中切换 `3×`、`3.5×`、`4×` 及窗口分辨率，实际核对世界加载画面、箱子标题栏、槽位格线、NEI/ModularUI 裁剪区与 Angelica HUD。局部页面布局或交互改动核对其实际影响的界面、尺寸与状态，不强制复验无关全局组合。
 - **迁移与更新实机验收**：按实际受影响的功能在明确指定的测试副本核对相关项：迁移的表单、文件选择、恢复提示、实际进入世界、任务和维度、重名副本隔离，以及地图、矿脉、节点、混合恢复；更新的旧更新器下载、正常退出换包和重启。局部界面改动不强制重复无关世界或更新验收，相关数据安全/兼容性必须充分验证。发布前的旧更新器离线验证与实际游戏验收按[发布手册](release.md#本地候选验收)分别记录。未经授权不扫描玩家真实磁盘、不装入实例、不启动游戏。
-- **不自动同步本地游戏实例**：每次构建或提交完成后，**不要**自动把 `build/` 产物复制到用户的 PrismLauncher / MultiMC 实例目录，仅在用户明确指定安装目标实例时执行替换。
 - **安装入口**：按[贡献指南](../CONTRIBUTING.md#完整候选与本地安装)明确产物与实例；只用确切名称/目录或 GTNH 数字简称，`--list` 供核对。不猜旧包、不探测无关目录。目标游戏完全退出，替换前复查进程；同名同摘要跳过，多份或异常名停止。成功后核唯一活动 JAR 和 SHA。
 - **中断恢复**：同卷私有暂存、身份核验、无覆盖硬链接发布，失败不强制覆盖。旧包独立 `.bak` 保留，`original.held` 是实际取得的旧文件；极端中断后先勿启动游戏，检查 `mods/.clienttweaks-install-*`（含可能的 `rejected.held`）。归属冲突先停止，确认无其他活动包且原名缺失后用核验过的 .bak 恢复原名，仍保备份。私有暂存不由其他程序修改；备份规则见[玩家实例文件管理](#玩家实例文件管理)。
 
