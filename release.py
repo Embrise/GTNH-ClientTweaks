@@ -37,25 +37,38 @@ def git(*args, data=None, env=None):
 
 
 def check_build(*, pack_dir=None, pages_base=None, notes=None, env=None):
-    from tools import gradle_build
+    from tools import gradle_bootstrap
+    from tools.version import internal_version
     from tools.release_notes import write_candidate_materials
     if pack_dir is None:
         raise ValueError("Gradle full verification requires --pack-dir with four official archives")
     if pages_base:
-        # The caller already verified a clean source; retain the candidate privacy check.
         subprocess.run([sys.executable, "-B", "tools/privacy_check.py", "worktree"],
                        cwd=ROOT, env=env, check=True)
-    result = gradle_build.build_result(full=True, candidate=bool(pages_base), pack_dir=Path(pack_dir))
-    folder = local_output(ROOT / result["result"], directory=True)
-    require(folder.parent == BUILD / "gradle/results", "Unexpected verified Gradle result directory")
-    artifact = ordinary_file(local_output(ROOT / result["artifact"]))
-    # Internal result can have a retained-copy path; public result must be the exact tested file in this directory.
-    require(digest(artifact.read_bytes()) == result["sha256"], "Artifact changed after full verification")
+    source = (ROOT / "mcmod.info").read_bytes()
+    metadata = unique_json(source)
+    version = metadata[0]["version"] if pages_base else internal_version(metadata[0]["version"])
+    base = gradle_bootstrap.workspace(ROOT)
+    folder = Path(tempfile.mkdtemp(prefix="verified-", dir=base / "results"))
+    pack_dir = local_output(Path(pack_dir), directory=True)
+    gradle_bootstrap.local_gradle(ROOT, "fullVerification", "-PpackDir=" + str(pack_dir),
+                                  result=folder, candidate=bool(pages_base))
+    artifact = ordinary_file(local_output(folder / ("GTNH-ClientTweaks-" + version + ".jar")))
+    raw = artifact.read_bytes()
+    validate_inputs(ordinary_file(local_output(artifact.with_name(artifact.stem + "-inputs.json"))).read_bytes(), raw)
+    # Public metadata must be byte-identical to the reviewed source; internal
+    # builds may only derive their version, not change other metadata.
     if pages_base:
-        require(artifact.parent == folder, "Unexpected public candidate artifact location")
-        write_candidate_materials(ROOT, folder, pages_base, notes,
-                                  read_git=local_git)
-        require(digest(artifact.read_bytes()) == result["sha256"], "Candidate changed while writing release metadata")
+        jar_entries(raw, source, version)
+        write_candidate_materials(ROOT, folder, pages_base, notes, read_git=local_git)
+    else:
+        with zipfile.ZipFile(io.BytesIO(raw)) as jar:
+            actual = jar.read("mcmod.info")
+        metadata[0]["version"] = version
+        require(canonical_json(unique_json(actual)) == canonical_json(metadata), "Internal JAR metadata differs")
+        jar_entries(raw, actual, version)
+    require(artifact.read_bytes() == raw and (ROOT / "mcmod.info").read_bytes() == source,
+            "Candidate or source metadata changed during full verification")
     print("OK Gradle full verification + persistent preview", flush=True)
     return folder
 

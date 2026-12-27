@@ -202,27 +202,57 @@ def require_machine_version(path, version, require_manifest=False):
         raise ValueError("Selected JAR machine version does not match the requested identity")
 
 
+def _build_source(root):
+    # This is an observation of the checkout, not a promise a dirty build can
+    # be reconstructed from HEAD. Do not enumerate unrelated untracked files.
+    env = {k: v for k, v in os.environ.items() if not k.upper().startswith("GIT_")}
+    env.update(GIT_NO_LAZY_FETCH="1", GIT_TERMINAL_PROMPT="0", GIT_OPTIONAL_LOCKS="0",
+               GIT_CONFIG_NOSYSTEM="1", GIT_CONFIG_GLOBAL=os.devnull)
+    def git(*args):
+        return subprocess.check_output(["git", "-c", "core.fsmonitor=false", "-C", str(root), *args],
+                                       env=env, stderr=subprocess.DEVNULL)
+    try:
+        commit = git("rev-parse", "HEAD").decode("ascii").strip()
+        diff = git("diff", "--binary", "--no-ext-diff", "--no-textconv", "HEAD", "--")
+        untracked = git("ls-files", "--others", "--exclude-standard", "-z", "--", "src", "assets", "template", "gradle")
+        return {"commit": commit, "dirty": bool(diff or untracked),
+                "trackedDiffSha256": hashlib.sha256(diff).hexdigest()}
+    except (OSError, subprocess.CalledProcessError):
+        return {"commit": None, "dirty": None}
+
+
 def _build_artifact(root):
-    from tools import gradle_build, provenance
+    from tools import gradle_bootstrap
+    from tools.version import internal_version
     root = Path(root).resolve()
-    if gradle_build.ROOT != root:
-        raise ValueError("Build and installation must use the same project root")
-    result = gradle_build.build_result()
-    if result.get("status") != "completed":
-        raise ValueError("Gradle did not produce a successful artifact for this call")
-    path = root / result["artifact"]
-    receipt = root / result["provenance"]
-    observed = provenance.verify_receipt(root, receipt)
-    if (observed["artifact"]["path"] != result["artifact"]
-            or observed["artifact"]["sha256"] != result["sha256"]
-            or observed["artifact"]["size"] != result["size"]
-            or observed["source"]["machineVersion"] != result["machineVersion"]
-            or provenance.file_info(path) != {"sha256": result["sha256"], "size": result["size"]}):
-        raise ValueError("Current Gradle build result differs from its verified artifact receipt")
-    require_machine_version(path, result["machineVersion"], require_manifest=True)
-    # Carry the verified digest into staging; never adopt a different file
-    # that appeared after receipt verification as the expected install bytes.
-    return path, result["size"], result["sha256"].upper()
+    base = gradle_bootstrap.workspace(root)
+    result = Path(tempfile.mkdtemp(prefix="built-", dir=base / "results"))
+    source = json.loads((root / "mcmod.info").read_bytes())
+    version = internal_version(source[0]["version"])
+    before = _build_source(root)
+    gradle_bootstrap.local_gradle(root, "assemble", result=result)
+    path = result / ("GTNH-ClientTweaks-" + version + ".jar")
+    digest_path = result / (path.stem + ".sha256")
+    for p in (path, digest_path):
+        if not _plain_entry(_backup_io_path(p), stat.S_ISREG) or p.resolve() != p or _backup_io_path(p).stat().st_nlink != 1:
+            raise ValueError("Unexpected linked or replaced explicit build output")
+    validate_jar(path)
+    require_machine_version(path, version, require_manifest=True)
+    source[0]["version"] = version
+    with zipfile.ZipFile(_backup_io_path(path)) as jar:
+        actual = json.loads(jar.read("mcmod.info"))
+        if json.dumps(source, sort_keys=True) != json.dumps(actual, sort_keys=True):
+            raise ValueError("Package metadata differs from the expected source")
+    size, sha = sha256_file(path)
+    if digest_path.read_text("ascii").strip().upper() != sha:
+        raise ValueError("Retained test package differs from its Gradle output")
+    if before != _build_source(root):
+        raise ValueError("Checkout changed during explicit build")
+    with (result / (path.stem + "-source.json")).open("x", encoding="utf8") as out:
+        json.dump({"source": before, "artifact": path.name, "sha256": sha, "size": size}, out, indent=2)
+        out.write("\n")
+    # The verified SHA is the expected install digest even if the file later changes.
+    return path, size, sha
 
 
 def resolve_jar(root=ROOT, jar_arg=None, version_arg=None, run_build=False):

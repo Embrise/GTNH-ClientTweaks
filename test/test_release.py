@@ -802,28 +802,37 @@ class ReleaseTest(unittest.TestCase):
                 r.check_push_target()
 
     def test_local_check_log_and_preview_use_the_same_fresh_output(self):
-        from tools import gradle_build
+        from tools import gradle_bootstrap
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder).resolve()
             build_dir = root / "build"
-            result = build_dir / "gradle/results/fresh"
-            result.mkdir(parents=True)
+            build_dir.mkdir()
             old = build_dir / "release-check.log"
             old.write_bytes(b"historical")
-            artifact = result / "fixture.jar"
-            artifact.write_bytes(b"checked package")
-            (result / "pages").mkdir()
-            page = result / "pages/index.html"
-            page.write_bytes(b"checked page")
-            record = dict(result=result.relative_to(root).as_posix(),
-                          artifact=artifact.relative_to(root).as_posix(), sha256=r.digest(artifact.read_bytes()))
-            with patch.multiple(r, ROOT=root, BUILD=build_dir), patch.object(gradle_build, "build_result", return_value=record) as build:
-                self.assertEqual(r.check_build(pack_dir="static-packs"), result)
-                build.assert_called_once_with(full=True, candidate=False, pack_dir=Path("static-packs"))
+            version = "2.9-0.4.1-beta3-dev4"
+            metadata = json.dumps([{"version":version}]).encode()
+            (root / "mcmod.info").write_bytes(metadata)
+            def verified(root, *tasks, result, candidate):
+                self.assertFalse(candidate)
+                self.assertEqual(tasks[0], "fullVerification")
+                jar = result / ("GTNH-ClientTweaks-" + version + ".jar")
+                with zipfile.ZipFile(jar, "w") as z:
+                    z.writestr("mcmod.info", metadata)
+                    z.writestr("example", b"fixture")
+                rec = {"name":"fixture", "size":1, "sha256":"1"*64}
+                jar.with_name(jar.stem + "-inputs.json").write_text(json.dumps(
+                    {"artifactSha256":r.digest(jar.read_bytes()),"inputs":
+                     {"target":8,"javacVersion":"fixture","compiler":[rec],"classpath":[rec]}}), encoding="utf8")
+                (result / "pages").mkdir()
+                (result / "pages/index.html").write_bytes(b"checked page")
+            with patch.multiple(r, ROOT=root, BUILD=build_dir), patch.object(gradle_bootstrap, "local_gradle", side_effect=verified) as build:
+                result = r.check_build(pack_dir="static-packs")
+                build.assert_called_once()
+                self.assertEqual(build.call_args.kwargs["result"], result)
                 with self.assertRaisesRegex(ValueError, "--pack-dir"):
                     r.check_build()
             self.assertEqual(old.read_bytes(), b"historical")
-            self.assertEqual(page.read_bytes(), b"checked page")
+            self.assertEqual((result / "pages/index.html").read_bytes(), b"checked page")
 
     def test_default_local_check_needs_no_approval(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(r, "BUILD", Path(folder)), \

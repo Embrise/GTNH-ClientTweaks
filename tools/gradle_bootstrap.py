@@ -1,4 +1,8 @@
-"""First preparation of the pinned direct RFG inputs. No author cache is required."""
+"""Prepare pinned RFG inputs; guard pre-launch Wrapper access for explicit local delivery."""
+import argparse
+import os
+import subprocess
+import sys
 import hashlib
 import io
 import json
@@ -247,3 +251,127 @@ def verify_direct(root, user):
             verify_bytes(raw, entry)
     for entry in manifest["trees"]:
         verify_tree(user / entry["path"], entry)
+
+
+ROOT = Path(__file__).resolve().parents[1]
+MARKER = b"GTNH-ClientTweaks Gradle output v1\n"
+
+
+def plain(path, directory):
+    ordinary(path, directory)
+    if path.resolve() != path:
+        raise ValueError("Redirected Gradle workspace path")
+
+
+def workspace(root):
+    base = root / "build/gradle"
+    for p in (root, root / "build", base):
+        ensure_directory(p)
+        plain(p, True)
+    owner = base / "owner"
+    if not exists_entry(owner):
+        if any(base.iterdir()):
+            raise ValueError("Unowned Gradle workspace")
+        exclusive_write(owner, MARKER)
+    plain(owner, False)
+    if owner.read_bytes() != MARKER:
+        raise ValueError("Incorrect Gradle workspace marker")
+    for name in ("user-home", "home", "tmp", "results"):
+        folder = base / name
+        ensure_directory(folder)
+        plain(folder, True)
+    return base
+
+
+def verify_distribution(root, directory):
+    manifest = json.loads((root / "gradle" / "distribution-files.json").read_text(encoding="utf8"))
+    entries = {}
+    size = 0
+    plain(directory, True)
+    for current, dirs, files in os.walk(directory, followlinks=False):
+        here = Path(current)
+        for name in dirs:
+            plain(here / name, True)
+        for name in files:
+            p = here / name
+            plain(p, False)
+            key = p.relative_to(directory).as_posix()
+            entries[key] = hashlib.sha256(p.read_bytes()).hexdigest()
+            size += p.stat().st_size
+    tree = hashlib.sha256()
+    for key, value in sorted(entries.items()):
+        tree.update((key + "\0" + value + "\n").encode("utf8"))
+    if (len(entries), size, tree.hexdigest()) != (manifest["fileCount"], manifest["totalBytes"], manifest["treeSha256"]):
+        raise ValueError("Unverified Gradle distribution tree")
+
+def local_gradle(root, *tasks, preparing=False, result=None, candidate=False):
+    """Invoke the native Wrapper for explicit setup, install or release only."""
+    from tools import privacy_check
+    base = workspace(root)
+    wrapper = root / "gradle/wrapper/gradle-wrapper.jar"
+    properties = wrapper.with_name("gradle-wrapper.properties")
+    plain(wrapper, False)
+    plain(properties, False)
+    if hashlib.sha256(wrapper.read_bytes()).hexdigest() != privacy_check.WRAPPER_SHA \
+            or not privacy_check.wrapper_properties_ok(properties.read_bytes()):
+        raise ValueError("Unverified Gradle Wrapper distribution configuration")
+    user_home = base / "user-home"
+    for name in ("init.gradle", "init.gradle.kts", "init.d", "gradle.properties"):
+        if exists_entry(user_home / name):
+            raise ValueError("Unexpected Gradle user configuration: " + name)
+    if not all(os.environ.get(k) for k in ("JAVA_HOME", "JDK8_HOME")):
+        raise ValueError("Set JAVA_HOME (JDK25) and JDK8_HOME")
+    keys = ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "PATH", "OS",
+            "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "LANG", "LC_ALL",
+            "JAVA_HOME", "JDK8_HOME")
+    env = {k: os.environ[k] for k in keys if k in os.environ}
+    env.update(GRADLE_USER_HOME=str(user_home), PYTHONDONTWRITEBYTECODE="1",
+               PATH=str(Path(env["JAVA_HOME"]) / "bin") + os.pathsep + env.get("PATH", ""))
+    for names, folder in ((("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME"), "home"),
+                          (("TEMP", "TMP", "TMPDIR"), "tmp")):
+        env.update({key: str(base / folder) for key in names})
+    if preparing:
+        env["CLIENTTWEAKS_GRADLE_PREPARE"] = "1"
+    if result is not None:
+        env["CLIENTTWEAKS_GRADLE_RESULT"] = str(result)
+    if candidate:
+        env["CLIENTTWEAKS_RELEASE_CANDIDATE"] = "1"
+    # Native Wrapper's --offline is handled after its distribution download.
+    # Explicit install/release must stop before Java if the pinned cache is missing.
+    if not preparing or tasks != ("--version",):
+        cache = user_home / "wrapper/dists/gradle-9.7.1-bin/1w1c7tv4s851m17nbqdsro2tv"
+        for p in (cache.parent.parent.parent, cache.parent.parent, cache.parent, cache, cache / "gradle-9.7.1"):
+            plain(p, True)
+        plain(cache / "gradle-9.7.1-bin.zip.ok", False)
+        verify_distribution(root, cache / "gradle-9.7.1")
+    executable = root / ("gradlew.bat" if os.name == "nt" else "gradlew")
+    subprocess.run([str(executable), *([] if preparing else ["--offline"]), "--no-scan",
+                    "--no-configuration-cache", "--console=plain",
+                    "-Duser.home=" + str(base / "home"), "-Djava.io.tmpdir=" + str(base / "tmp"), *tasks],
+                   cwd=root, env=env, check=True)
+
+
+def prepare(root):
+    user_home = workspace(root) / "user-home"
+    if any(p.name != ".owner" for p in user_home.iterdir()):
+        raise ValueError("Use an empty project Gradle cache; preserve an interrupted cache by renaming it before retrying.")
+    local_gradle(root, "--version", preparing=True)
+    prepare_direct(root, user_home)
+    local_gradle(root, "assemble", preparing=True)
+    verify_direct(root, user_home)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prepare", action="store_true", required=True)
+    parser.parse_args()
+    try:
+        prepare(ROOT)
+        return 0
+    except (OSError, ValueError, subprocess.CalledProcessError) as ex:
+        print("Gradle preparation stopped: " + str(ex), file=sys.stderr)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

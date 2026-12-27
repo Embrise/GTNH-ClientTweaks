@@ -1,5 +1,6 @@
 """First-preparation safety, no network or author cache."""
 import hashlib
+import os
 import io
 import json
 from pathlib import Path
@@ -8,7 +9,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 import zipfile
-from tools import gradle_build, gradle_bootstrap as b
+from tools import gradle_bootstrap as b, privacy_check
 
 
 def archive(entries):
@@ -126,26 +127,73 @@ class BootstrapTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 b.verify_tree(base, entry(original))
 
-    def test_prepare_is_explicit_and_cannot_mix_arguments(self):
-        for argv in (["--prepare", "assemble"], ["--prepare", "--pack-dir", "other"]):
-            with patch("sys.argv", ["gradle_build.py", *argv]), patch.object(gradle_build, "run") as run:
-                self.assertEqual(gradle_build.main(), 1)
-                run.assert_not_called()
-        with patch("sys.argv", ["gradle_build.py", "--prepare"]), patch.object(gradle_build, "run", return_value=0) as run:
-            self.assertEqual(gradle_build.main(), 0)
-            self.assertTrue(run.call_args.args[0].prepare)
-            self.assertEqual(run.call_args.args[0].task, ["assemble"])
-        with patch("sys.argv", ["gradle_build.py", "assemble"]), patch.object(gradle_build, "run", return_value=0) as run:
-            self.assertEqual(gradle_build.main(), 0)
-            self.assertFalse(run.call_args.args[0].prepare)
-
-    def test_retired_flags_are_not_recognized(self):
-        for argv in (["--seed-cache", "other"], ["--seed-wrapper", "other"],
-                     ["--prepare", "--seed-cache", "other"],
-                     ["--seed-cache", "other", "--seed-wrapper", "other"],
-                     ["--candidate"], ["--prepare", "--candidate"]):
-            with patch("sys.argv", ["gradle_build.py", *argv]), patch.object(gradle_build, "run") as run:
+    def test_prepare_only_accepts_explicit_prepare_option(self):
+        for argv in ([], ["assemble"], ["--prepare", "assemble"], ["--prepare", "--pack-dir", "other"],
+                     ["--prepare", "--seed-cache", "other"], ["--candidate"]):
+            with patch("sys.argv", ["gradle_bootstrap", *argv]), patch.object(b, "prepare") as prepare:
                 with self.assertRaises(SystemExit) as failure:
-                    gradle_build.main()
+                    b.main()
                 self.assertEqual(failure.exception.code, 2)
-                run.assert_not_called()
+                prepare.assert_not_called()
+        with patch("sys.argv", ["gradle_bootstrap", "--prepare"]), patch.object(b, "prepare") as prepare:
+            self.assertEqual(b.main(), 0)
+            prepare.assert_called_once_with(b.ROOT)
+
+    def test_explicit_gradle_preflight_and_interrupted_cache(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            base = b.workspace(root)
+            home = base / "user-home"
+            wrapper = root / "gradle/wrapper/gradle-wrapper.jar"
+            wrapper.parent.mkdir(parents=True)
+            wrapper.write_bytes(b"fixture")
+            props = wrapper.with_name("gradle-wrapper.properties")
+            with patch.object(privacy_check, "WRAPPER_SHA", b.digest(b"fixture")), \
+                    patch.dict(os.environ, {"JAVA_HOME":"jdk25", "JDK8_HOME":"jdk8"}, clear=True), \
+                    patch.object(b.subprocess, "run") as invoke:
+                props.write_bytes(b"distributionUrl=invalid")
+                with self.assertRaises(ValueError):
+                    b.local_gradle(root, "assemble")
+                props.write_bytes((b.ROOT / "gradle/wrapper/gradle-wrapper.properties").read_bytes())
+                with self.assertRaises(OSError):
+                    b.local_gradle(root, "assemble")
+                invoke.assert_not_called()
+            def interrupted(*args, **kwargs):
+                (home / "partial").write_bytes(b"partial")
+                raise OSError("interrupted")
+            with patch.object(b, "local_gradle", side_effect=interrupted) as invoke:
+                with self.assertRaisesRegex(OSError, "interrupted"):
+                    b.prepare(root)
+                (home / "foreign").write_bytes(b"unknown")
+                with self.assertRaisesRegex(ValueError, "renaming"):
+                    b.prepare(root)
+                invoke.assert_called_once()
+                previous = base / "user-home.failed"
+                home.rename(previous)
+                with self.assertRaisesRegex(OSError, "interrupted"):
+                    b.prepare(root)
+                self.assertEqual((previous / "foreign").read_bytes(), b"unknown")
+                self.assertEqual((previous / "partial").read_bytes(), b"partial")
+
+    def test_distribution_tree_and_unowned_workspace_preserved(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            base = root / "build/gradle"
+            base.mkdir(parents=True)
+            sentinel = base / "foreign"
+            sentinel.write_bytes(b"unknown")
+            with self.assertRaises(ValueError):
+                b.workspace(root)
+            self.assertEqual(sentinel.read_bytes(), b"unknown")
+            dist = root / "dist"
+            dist.mkdir()
+            file = dist / "bin.txt"
+            file.write_bytes(b"pinned")
+            (root / "gradle").mkdir()
+            sha = b.digest(("bin.txt\\0" + b.digest(b"pinned") + "\n").replace("\\0", chr(0)).encode())
+            (root / "gradle/distribution-files.json").write_text(json.dumps(
+                {"fileCount":1, "totalBytes":6, "treeSha256":sha}), encoding="utf8")
+            b.verify_distribution(root, dist)
+            file.write_bytes(b"wrong!")
+            with self.assertRaises(ValueError):
+                b.verify_distribution(root, dist)

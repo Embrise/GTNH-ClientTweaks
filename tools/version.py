@@ -31,3 +31,12 @@ def parse_version(value, *, allow_dev=True):
         return None
     rank = {"pre": 1, "preview": 1, "beta": 2, "rc": 3}.get(stage, 0 if dev else 4)
     return track, base, "dev" if dev else stage or "stable", (*base_parts, rank, number, int(not dev), dev_number)
+
+def internal_version(version):
+    parsed = parse_version(version)
+    if parsed is None:
+        raise ValueError("Invalid source machine version")
+    effective = version if parsed[2] == "dev" else version + "-dev1"
+    if parse_version(effective) is None:
+        raise ValueError("Invalid derived internal version")
+    return effective

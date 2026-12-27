@@ -5,7 +5,7 @@
 ## 开始贡献
 
 - 确认对应 GTNH 与模组版本，先核[提交身份与隐私](docs/development.md#提交身份与隐私)及 [AGENTS.md](AGENTS.md) 的执行入口，再按任务查阅[开发与维护规范](docs/development.md)相关章节；无须逐次通读整份规范。
-- 准备 Python 与三个编译所需 JDK，按[本地构建与验证](#本地构建与验证)首次准备、编译和定向检查。以[源码入口与对应测试](docs/development.md#41-代码目录结构)定位模块。首次贡献启用隐私检查钩子（已有钩子按规范合入，勿覆盖）；验证过的独立变更及时提交。
+- 准备 Python 与 JDK25、JDK8，按[本地构建与验证](#本地构建与验证)首次准备、编译和定向检查。以[源码入口与对应测试](docs/development.md#41-代码目录结构)定位模块。首次贡献启用隐私检查钩子（已有钩子按规范合入，勿覆盖）；验证过的独立变更及时提交。
 - 完整验证使用下方 Gradle 命令（需要 Node.js 和已明确的四版静态官包目录）。只有明确授权的测试实例才能使用 `python install.py <实例标识> --build` 或 `--jar <明确路径>`；构建不自动安装。
 - 玩家使用方式见 [README.md](README.md)，正式版历史见 [CHANGELOG.md](CHANGELOG.md)，公开预发布说明见 [releases/](releases/)。
 
@@ -31,26 +31,25 @@
 
 ## 本地构建与验证
 
-Gradle 是唯一生产构建，使用仓库 Wrapper 9.7.1 与 RFG 2.0.5，目标 Java 8。准备 Python 3.9+，显式设置 `JAVA_HOME`（JDK25）和 `JDK8_HOME`。JDK17 只用于独立的便携兼容性检查，不是生产构建的前置条件。普通编译也不需要维护者个人编译目录、玩家实例或整合包。首次通过固定官方来源准备依赖，验证摘要；以后普通构建离线且拒绝错误或缺失材料。已实际验证两份本机独立空缓存取得同一 JAR、离线重建成功。其他电脑、IDE、跨系统、真实 CI 与实机结果仍按实际需要确认，不阻塞正常本地开发。
+Gradle Wrapper 9.7.1 / RFG 2.0.5 是唯一生产构建（目标 Java 8）。设置 `JAVA_HOME`（JDK25）、`JDK8_HOME` 和本项目的 `GRADLE_USER_HOME`（项目下 `build/gradle/user-home`）；普通编译不需要 Python、私有整合包或玩家实例。检查与首次准备需要 Python 3.9+，完整验证另需 Node.js 与四版静态官包。
 
-```text
-python tools/gradle_build.py --prepare
-python -m tools.checks
-python -m tools.java_checks --quick
-python tools/gradle_build.py assemble
-python tools/gradle_build.py check
-python tools/gradle_build.py fullVerification --pack-dir <四版静态官包目录>
-python tools/gradle_build.py clean
+首次准备（仅在批准联网后执行）用 `python -m tools.gradle_bootstrap --prepare`，用于初始化 RFG 绕过 Gradle 依赖校验的固定原料及 Gradle 缓存。中断时退出本项目相关进程，将 `build/gradle/user-home` 改为未占用的同级名称，再获准重试。不要删除旧成品。日常使用标准 Gradle 命令；首次 Wrapper 启动可能联网，未准备缓存时勿直接执行。
+
+Windows PowerShell 示例（POSIX 将 `gradlew.bat` 改为 `./gradlew`，设置相同的绝对缓存路径）：
+
+```powershell
+$env:GRADLE_USER_HOME = Join-Path $PWD 'build/gradle/user-home'
+.\gradlew.bat assemble
+.\gradlew.bat build
+.\gradlew.bat verifyUpdater
+.\gradlew.bat fullVerification "-PpackDir=<四版静态官包目录>"
+.\gradlew.bat clean
 ```
 
-首次准备中断时，不要运行 clean、删除整个 `build` 或在半成品缓存上重试。确认这是本项目创建的缓存，并退出使用它的构建、Gradle 和 IDE 进程。只将 `build/gradle/user-home` 改为同级未占用的新名称（例如 `user-home.failed-1`），再单独获准运行 `--prepare`。原缓存字节及邻近的成品、收据、发行材料都保留；新尝试从空缓存开始，不信任或复用失败材料。已有正常缓存直接离线构建，不需要重做准备。
-
-首构只需执行一次 `--prepare`（需要网络授权）；日常用源码/便携快检、assemble 及按实际变化选择 check 或定向回归。完整验证需四版静态官包和 Node.js。普通内部构建可从公开源版号自动派生合法 -dev1，不修改源码版号或自动执行更新。
-
-成功制品以 `build/gradle/last-run.json` 本次 `artifact`、完整 SHA 和收据确定；独立原件在 `build/gradle/artifacts/`，完整验证的持久 JAR、页面及输入在 `build/gradle/results/`。相同完整输入/身份可复用原收据，实际源 commit/tree、dirty/unknown 可查。失败不选旧包，clean 不删除已有历史材料或陌生邻居。
+日常 JAR 位于 `build/gradle/project/product/`，是 Gradle 管理的增量输出；公开源版号自动派生内部 -dev1，源码不变。显式安装或完整验证才在 `build/gradle/results/` 保留本次独立成品；交付以具体路径及 SHA-256 为准。完整验证同时保留实际编译输入和网页。clean 只清本项目生成目录，不删除旧验收包或发行材料。独立轻检查 `python -m tools.java_checks --quick` 可使用 JDK17+，不需要完整 Gradle 依赖。
 
 明确授权后，`python install.py <实例标识> --build` 只安装本次成功的 Gradle 成品；`--jar <明确实际路径>` 可安装单独核准的原件。实例配置可用 `--instances-dir` 或复制可选 [build.example.json](build.example.json) 至忽略的 build.local.json；普通构建无需配置它。正式发行见[发布手册](docs/release.md)，内部成品不产生公开更新材料。
 
 本地贡献、保存与 PR 前检查依照[本地协作与交付](docs/collaboration.md)，模板见 [.github/pull_request_template.md](.github/pull_request_template.md)。外部贡献者使用真实署名；本地审查不冒充远端审批。
 
-真实候选 CI 等实际 runner、供应链与外发权限核定后接入，现 CI 保留不变。
+现有 CI 运行轻量检查；完整产品 CI 需另行验证。

@@ -24,15 +24,16 @@ def item(version, layered=False):
 FIXTURE_GRADLE = """from pathlib import Path
 import hashlib,json,zipfile,os,tempfile
 ROOT=Path(__file__).resolve().parents[1]
-def build_result(*,full,candidate,pack_dir):
-    assert full and candidate and pack_dir
+def workspace(root):
+    base=root/'build/gradle'
+    (base/'results').mkdir(parents=True,exist_ok=True)
+    return base
+def local_gradle(root,*tasks,result,candidate=False):
+    assert tasks[0]=='fullVerification' and candidate
     mode=os.environ.get("PREPARE_FIXTURE_MODE","")
     if mode=="build-fail":
         raise ValueError("fixture verified build failure")
-    version=json.loads((ROOT/'mcmod.info').read_bytes())[0]['version']
-    results=ROOT/'build/gradle/results'
-    results.mkdir(parents=True,exist_ok=True)
-    result=Path(tempfile.mkdtemp(prefix='fixture-',dir=results))
+    version=json.loads((root/'mcmod.info').read_bytes())[0]['version']
     jar=result/('GTNH-ClientTweaks-'+version+'.jar')
     with zipfile.ZipFile(jar,'w') as z:
         z.writestr('mcmod.info',(ROOT/'mcmod.info').read_bytes() if mode!="wrong-jar-version" else b'[{"version":"2.9-0.4.0"}]')
@@ -47,7 +48,6 @@ def build_result(*,full,candidate,pack_dir):
     html=b'<html>fixture page</html>'
     jar.with_name(jar.stem+'-preview.html').write_bytes(html)
     (result/'pages/index.html').write_bytes(html)
-    return dict(result=result.relative_to(ROOT).as_posix(),artifact=jar.relative_to(ROOT).as_posix(),sha256=sha,size=len(raw))
 """
 
 # Use the real candidate metadata writer, then inject synthetic corruption.
@@ -114,7 +114,7 @@ class PreparedFixture:
         (self.root / "tools").mkdir()
         for f in ("release_notes.py", "privacy_check.py", "version.py", "release_identity.py"):
             shutil.copyfile(REPOSITORY / "tools" / f, self.root / "tools" / f)
-        (self.root / "tools/gradle_build.py").write_text(FIXTURE_GRADLE, encoding="utf8")
+        (self.root / "tools/gradle_bootstrap.py").write_text(FIXTURE_GRADLE, encoding="utf8")
         metadata = self.root / "tools/release_notes.py"
         metadata.write_text(metadata.read_text("utf8") + FIXTURE_METADATA, encoding="utf8")
         (self.root / "tools/packs.py").write_text("def versions(): return ['2.9.0','2.9.3']\n", encoding="utf8")
