@@ -117,6 +117,20 @@ class ProvenanceTest(unittest.TestCase):
         self.assertIn("+dirty", dirty["display"])
         self.assertNotEqual(clean["production"]["sha256"], dirty["production"]["sha256"])
 
+    def test_public_machine_versions_cannot_be_internal_candidates(self):
+        for version in ("2.9-0.4.1", "2.9-0.4.1-beta3", "2.9-0.4.2-preview1", "2.9-0.4.1-rc1"):
+            put(self.root, "mcmod.info", json.dumps([{"version": version}]))
+            with self.subTest(version=version), self.assertRaisesRegex(ValueError, "dev machine version"):
+                p.snapshot(self.root)
+
+    def test_same_source_no_op_keeps_existing_receipt(self):
+        path, built = self.record()
+        current = p.snapshot(self.root)
+        count = len(list((self.ws / "receipts").glob("*.json")))
+        reused_path, reused = p.reuse_candidate(self.root, self.jar, current, inputs())
+        self.assertEqual((reused_path, reused), (path, built))
+        self.assertEqual(len(list((self.ws / "receipts").glob("*.json"))), count)
+
     def test_doc_change_reuse_keeps_original_source_and_sha(self):
         path, built = self.record()
         put(self.root, "README.md", "New guide")

@@ -1,5 +1,6 @@
 """Candidate entry safety without Gradle, downloads or player data."""
 import json
+import hashlib
 from pathlib import Path
 import tempfile
 import unittest
@@ -56,10 +57,19 @@ class GradleCandidateSafety(unittest.TestCase):
         artifact = distribution / "bin.txt"
         artifact.write_bytes(b"pinned")
         (self.root / "gradle").mkdir()
-        manifest = {"entries": {"bin.txt": {"size": 6, "sha256": gradle4a.digest(artifact)}}}
+        manifest = {"fileCount": 1, "totalBytes": 6, "treeSha256": hashlib.sha256(("bin.txt\0" + gradle4a.digest(artifact) + "\n").encode()).hexdigest()}
         (self.root / "gradle" / "distribution-files.json").write_text(json.dumps(manifest), encoding="utf8")
         gradle4a.verify_distribution(distribution)
         artifact.write_bytes(b"wrong!")
+        with self.assertRaises(ValueError):
+            gradle4a.verify_distribution(distribution)
+        artifact.write_bytes(b"pinned")
+        extra = distribution / "extra"
+        extra.write_bytes(b"extra")
+        with self.assertRaises(ValueError):
+            gradle4a.verify_distribution(distribution)
+        extra.unlink()
+        artifact.rename(distribution / "renamed")
         with self.assertRaises(ValueError):
             gradle4a.verify_distribution(distribution)
 

@@ -885,6 +885,26 @@ class ReleaseTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unexpected origin"):
                 r.check_push_target()
 
+    def test_local_check_log_and_preview_use_the_same_fresh_output(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            build_dir = root / "build"
+            build_dir.mkdir()
+            old = build_dir / "release-check.log"
+            old.write_bytes(b"historical")
+            calls = []
+            def fake_call(command, cwd=None, stdout=None, **kwargs):
+                calls.append(command)
+                stdout.write(b"synthetic check\n")
+                return 0
+            with patch.multiple(r, ROOT=root, BUILD=build_dir), patch.object(r.subprocess, "call", side_effect=fake_call):
+                r.check_build([])
+            run_dir = Path(calls[0][-1])
+            self.assertEqual(calls[0][-2], "--output-dir")
+            self.assertEqual(Path(calls[1][-1]), run_dir / "pages/index.html")
+            self.assertEqual(old.read_bytes(), b"historical")
+            self.assertEqual(run_dir.with_name(run_dir.name + "-release-check.log").read_bytes(), b"synthetic check\n" * 2)
+
     def test_default_local_check_needs_no_approval(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(r, "BUILD", Path(folder)), \
                 patch.object(r.sys, "argv", ["release.py"]), patch.object(r, "check_build") as build, \

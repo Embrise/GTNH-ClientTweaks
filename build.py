@@ -38,8 +38,13 @@ history_input = parser.add_mutually_exclusive_group()
 history_input.add_argument("--pages-base", help="Exact local published Pages commit for release staging")
 history_input.add_argument("--stable-manifest", type=Path, help="Local Pre/Beta/RC preview input (no verified public history)")
 parser.add_argument("--notes", type=Path, help="UTF-8 Pre/Beta/RC release notes (Markdown or plain text)")
+parser.add_argument("--output-dir", type=Path, help="Fresh local-build directory under build (not release staging)")
 parser.add_argument("--layered-tag", action="store_true", help="Use the local layered release identity for review")
 args = parser.parse_args()
+if args.output_dir and (args.pages_base or args.check_sources or args.check_java):
+    parser.error("--output-dir only applies to a local full build")
+if not (args.check_sources or args.check_java or args.pages_base or args.stable_manifest) and channel != "dev":
+    parser.error("Local internal builds require a dev machine version; use the explicit release preparation flow for public versions")
 if args.quick and not args.check_java:
     parser.error("--quick requires --check-java")
 if args.check_sources or args.check_java:
@@ -127,7 +132,8 @@ server = dependency("GTNH_SERVER")
 asm = dependency("GTNH_ASM")
 srg = dependency("GTNH_SRG_DIR") / "srg_merged_minecraft.jar"
 pack = dependency("GTNH_PACK")
-out = root / "build" / (identity.file_name if identity else f"GTNH-ClientTweaks-{version}.jar")
+output_dir = root / "build" if args.pages_base else test_environment.local_build_directory(root, args.output_dir)
+out = output_dir / (identity.file_name if identity else f"GTNH-ClientTweaks-{version}.jar")
 pages = out.parent / "pages"
 out.parent.mkdir(exist_ok=True)
 deps = [next(server.glob("forge-*-universal.jar")),
@@ -196,7 +202,12 @@ with test_environment.sandbox(root, "full") as work:
     compile_sources("test", work, cp)
     product_checks.run_product_checks(root, work, java_tmp, test_env, cp, pack, srg, mark_phase)
     preview.generate(root, work, out, pages, version)
-    jar.replace(out)
+    if args.pages_base:
+        jar.replace(out)
+    else:
+        # Local builds never replace an existing artifact, even at a fresh output path.
+        with jar.open("rb") as source, out.open("xb") as target:
+            shutil.copyfileobj(source, target)
 mark_phase("plugin configurations, preview and local artifact")
 
 jar_bytes = out.read_bytes()

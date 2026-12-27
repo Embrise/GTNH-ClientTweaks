@@ -449,6 +449,59 @@ class InstallTests(unittest.TestCase):
                     install.main(["--instances-dir", str(base / "insts"), "--jar", str(src), "Fake"])
             self.assertEqual(list(mods.iterdir()), [mods / old])
 
+    def test_explicit_artifact_and_fresh_build_do_not_select_old_dev(self):
+        from tools.test_environment import local_build_directory
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            version = "2.9-0.3.0-dev14"
+            (root / "mcmod.info").write_text(json.dumps([{"version": version}]), "utf8")
+            (root / "build").mkdir()
+            old = root / "build" / f"GTNH-ClientTweaks-{version}.jar"
+            old.write_bytes(b"frozen")
+            with self.assertRaisesRegex(ValueError, "exactly one"):
+                install.resolve_jar(root)
+            with self.assertRaisesRegex(ValueError, "explicit"):
+                install.resolve_jar(root, version_arg=version)
+            self.assertEqual(install.resolve_jar(root, jar_arg=str(old)), old)
+            for public_version in ("2.9-0.3.0", "0.1.0"):
+                public = root / "build" / f"GTNH-ClientTweaks-{public_version}.jar"
+                with zipfile.ZipFile(public, "w") as package:
+                    package.writestr("mcmod.info", json.dumps([{"version": public_version}]))
+                self.assertEqual(install.resolve_jar(root, version_arg=public_version), public)
+                with zipfile.ZipFile(public, "w") as package:
+                    package.writestr("mcmod.info", json.dumps([{"version": version}]))
+                with self.assertRaisesRegex(ValueError, "does not match"):
+                    install.resolve_jar(root, version_arg=public_version)
+            with self.assertRaises(ValueError):
+                install.resolve_jar(root, jar_arg=str(old), run_build=True)
+            chosen = []
+            def build(command, **kwargs):
+                folder = Path(command[-1])
+                jar = folder / old.name
+                with zipfile.ZipFile(jar, "w") as package:
+                    package.writestr("mcmod.info", json.dumps([{"version": version}]))
+                    package.writestr("META-INF/MANIFEST.MF", "Implementation-Version: " + version + "\r\n")
+                chosen.append(jar)
+            with patch.object(install.subprocess, "run", side_effect=build):
+                first = install.resolve_jar(root, run_build=True)
+                second = install.resolve_jar(root, run_build=True)
+            self.assertEqual(chosen, [first, second])
+            self.assertNotEqual(first, second)
+            self.assertEqual(old.read_bytes(), b"frozen")
+            self.assertTrue(zipfile.is_zipfile(first))
+            with self.assertRaises(ValueError):
+                local_build_directory(root, first.parent)
+            with patch.object(install.subprocess, "run", return_value=None):
+                with self.assertRaisesRegex(ValueError, "Fresh build"):
+                    install.resolve_jar(root, run_build=True)
+            self.assertEqual(old.read_bytes(), b"frozen")
+
+    def test_no_artifact_stops_before_instance_discovery(self):
+        with patch.object(install, "resolve_instances_dir") as discover:
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                install.main(["293"])
+            discover.assert_not_called()
+
     def test_main_blocks_when_running_and_list_works(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -489,7 +542,7 @@ class InstallTests(unittest.TestCase):
                 self.assertIn("stopped", out)
 
                 with redirect_stderr(io.StringIO()) as errors:
-                    rc_blocked = install.main(["290", "293"])
+                    rc_blocked = install.main(["290", "293", "--jar", str(root / "build" / "GTNH-ClientTweaks-2.9-0.3.0-dev14.jar")])
                 self.assertIn("running", errors.getvalue())
                 self.assertEqual(rc_blocked, 1)
                 self.assertTrue((mods290 / "GTNH-ClientTweaks-2.9-0.3.0-dev13.jar").is_file())

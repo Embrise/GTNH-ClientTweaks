@@ -1024,9 +1024,18 @@ public class VerifyUpdater {
             "VerifyUpdater", "exit", active.toString(), version).inheritIO().start();
         check(parent.waitFor(15, TimeUnit.SECONDS) && parent.exitValue() == 0, "Simulated game shutdown");
         long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(15);
-        while ((!Files.exists(expected) || Files.exists(active.resolveSibling(UpdateManager.SIDECAR_NAME)))
-                && System.nanoTime() < deadline) Thread.sleep(50);
+        Path directory = active.getParent();
+        while ((!Files.exists(expected) || Files.exists(active.resolveSibling(UpdateManager.SIDECAR_NAME))
+                || hasStateWorkspace(directory)) && System.nanoTime() < deadline) Thread.sleep(50);
         check(Files.exists(expected), "Missing JAR after shutdown: " + expected.getFileName());
+        check(!Files.exists(active.resolveSibling(UpdateManager.SIDECAR_NAME)) && !hasStateWorkspace(directory),
+            "Successful helper must finish cleaning its own state before fixture teardown");
+    }
+
+    private static boolean hasStateWorkspace(Path directory) throws Exception {
+        try (java.nio.file.DirectoryStream<Path> paths = Files.newDirectoryStream(directory, "gtnh-update-state-*")) {
+            return paths.iterator().hasNext();
+        }
     }
 
     private static void testRollbackRetention() throws Exception {

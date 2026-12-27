@@ -38,12 +38,22 @@ def git(*args, data=None, env=None):
 
 def check_build(args, env=None):
     log = BUILD / "release-check.log"
-    with log.open("wb") as output:
-        for cmd in ([sys.executable, "build.py", *args], ["node", "test/preview.js"]):
+    build_args = list(args)
+    preview_args = []
+    if "--pages-base" not in build_args:
+        from tools.test_environment import local_build_directory
+        folder = local_build_directory(ROOT)
+        build_args += ["--output-dir", str(folder)]
+        preview_args = [str(folder / "pages/index.html")]
+        # A unique live log next to the run directory cannot make it nonempty
+        # before the builder starts or overwrite an earlier run's diagnostic.
+        log = folder.with_name(folder.name + "-release-check.log")
+    with log.open("xb" if preview_args else "wb") as output:
+        for cmd in ([sys.executable, "build.py", *build_args], ["node", "test/preview.js", *preview_args]):
             if subprocess.call(cmd, cwd=ROOT, stdout=output, stderr=subprocess.STDOUT, env=env):
                 output.flush()
                 print("\n".join(log.read_text(encoding="utf8", errors="replace").splitlines()[-14:]))
-                raise ValueError("Check failed. See build/release-check.log")
+                raise ValueError(f"Check failed. See {log}")
     print("OK build + preview + release tests", flush=True)
 
 

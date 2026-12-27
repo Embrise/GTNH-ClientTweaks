@@ -8,6 +8,10 @@ plugins { id 'com.gtnewhorizons.retrofuturagradle' version '2.0.5' }
 
 // 4A local candidate: direct RFG, with validated SRG production compilation.
 version = new JsonSlurper().parse(file('mcmod.info'))[0].version
+// Direct Gradle invocation must also reject public machine versions.
+if (version.toString().length() > 100 || version.toString().findAll(/[0-9]+/).any { new BigInteger(it) > Integer.MAX_VALUE } || !(version.toString() ==~ /[0-9]+\.[0-9]+(\.[0-9]+)?-[0-9]+\.[0-9]+\.[0-9]+(-(pre|preview|beta|rc)[1-9][0-9]*)?-dev[1-9][0-9]*/)) {
+    throw new GradleException('Internal candidate requires a dev machine version')
+}
 group = 'gtnhclienttweaks'
 java { toolchain { languageVersion = JavaLanguageVersion.of(8) } }
 minecraft {
@@ -176,10 +180,10 @@ registerProductChecks('verifyProduct', false)
 registerProductChecks('verifyFullProduct', true)
 tasks.register('fullVerification') {
     group = 'verification'
-    dependsOn 'verifySources', 'verifyPython', 'verifyPortableJava', 'verifyFullProduct'
+    dependsOn 'verifyPython', 'verifyPortableJava', 'verifyFullProduct'
 }
 tasks.named('assemble') { setDependsOn([candidateTask]) }
-tasks.named('check') { setDependsOn(['verifySources','verifyPython','verifyPortableJava','verifyProduct']) }
+tasks.named('check') { setDependsOn(['verifyPython','verifyPortableJava','verifyProduct']) }
 tasks.named('build') { setDependsOn(['assemble','check']) }
 // Only these generated output trees belong to the candidate. Leave adjacent
 // evidence, the ownership file, and unrecognized top-level entries untouched.

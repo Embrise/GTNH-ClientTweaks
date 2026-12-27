@@ -6,7 +6,7 @@
 
 - 确认对应 GTNH 与模组版本，先核[提交身份与隐私](docs/development.md#提交身份与隐私)及 [AGENTS.md](AGENTS.md) 的执行入口，再按任务查阅[开发与维护规范](docs/development.md)相关章节；无须逐次通读整份规范。
 - 安装 Python 3.9+、JDK 17+，将 [`build.example.json`](build.example.json) 复制为本地忽略文件 `build.local.json`，按[构建依赖与命令](docs/development.md#42-构建依赖与命令)配置路径，运行 `python build.py`，构建和测试产物在 `build/`。以[源码入口与对应测试](docs/development.md#41-代码目录结构)查找具体模块。首次贡献启用隐私检查钩子（配置已有钩子时按规范合入，勿覆盖），验证过的独立改动及时本地提交。
-- 仅本地检查与发布模拟用 `python release.py`（额外需要 Node.js）；按[本地实例安装策略](docs/development.md#43-实机验收与本地实例安装策略)在明确指定实例时才用 `python install.py <实例标识>` 安装，绝不因构建自动复制到玩家实例。
+- 仅本地检查与发布模拟用 `python release.py`（额外需要 Node.js）；按[本地实例安装策略](docs/development.md#43-实机验收与本地实例安装策略)在明确指定实例时才用 `python install.py <实例标识> --build` 或明确指定 `--jar` 安装，绝不因构建自动复制到玩家实例。
 - 玩家使用方式见 [README.md](README.md)，正式版历史见 [CHANGELOG.md](CHANGELOG.md)，公开预发布说明见 [releases/](releases/)。
 
 ## 维护入口
@@ -46,3 +46,5 @@ python tools/gradle4a.py clean
 候选构建结果附独立溯源收据，记录实际源码提交/tree/dirty（无完整Git证据则标未知）、缓存发行基线、生产输入和实际编译依赖/工具链摘要、完整JAR SHA。内部显示身份例为 `2.9-dev-g63401ff (base 0.4.1-beta2)`；本批仍保留经兼容验证的旧机器版号语法，不提前消耗公开版本。实际成品按完整SHA保持独立副本于 `build/gradle-4a/artifacts/`，每次收据在 `build/gradle-4a/receipts/`。无改动使用旧包时记录原始来源与当前审查点，不冒称当前提交重新生成；仅在完整生产/编译输入及真实包摘要等价时允许复用。新内部包仅可手动浏览更新信息，不自动更新、下载、接管旧待处理文件或换包。旧dev4原件不覆盖、不改历史。 收据与完整 SHA 用于内部溯源和证据复用，不是发行快照或维护者批准；正式发行按[发布手册](docs/release.md)锁定并批准完整候选原件。
 
 本地贡献、保存与 PR 前检查依照[本地协作与交付](docs/collaboration.md)，模板见 [.github/pull_request_template.md](.github/pull_request_template.md)。外部贡献者使用真实署名；本地审查不冒充远端审批。
+
+普通 A 开发构建每次输出独立 `build/local-build-*/`；B 使用既有 SHA 原件。两者都要求实际 dev 机器版。真实候选 CI 等实际 runner、供应链与外发权限核定后接入，现 CI 保留不变。

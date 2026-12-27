@@ -119,8 +119,9 @@ def seed(home, wrapper_home):
 
 def verify_distribution(directory):
     manifest = json.loads((ROOT / "gradle" / "distribution-files.json").read_text(encoding="utf8"))
-    expected = manifest["entries"]
-    seen = set()
+    entries = {}
+    size = 0
+    require_plain(directory, True)
     for current, dirs, files in os.walk(directory, followlinks=False):
         here = Path(current)
         for name in dirs:
@@ -129,12 +130,13 @@ def verify_distribution(directory):
             p = here / name
             require_plain(p, False)
             key = p.relative_to(directory).as_posix()
-            entry = expected.get(key)
-            if not entry or p.stat().st_size != entry["size"] or digest(p) != entry["sha256"]:
-                raise ValueError("Unverified Gradle distribution file")
-            seen.add(key)
-    if seen != set(expected):
-        raise ValueError("Incomplete Gradle distribution")
+            entries[key] = digest(p)
+            size += p.stat().st_size
+    tree = hashlib.sha256()
+    for key, value in sorted(entries.items()):
+        tree.update((key + "\0" + value + "\n").encode("utf8"))
+    if (len(entries), size, tree.hexdigest()) != (manifest["fileCount"], manifest["totalBytes"], manifest["treeSha256"]):
+        raise ValueError("Unverified Gradle distribution tree")
 
 
 def write_status(base, receipt, summary):
@@ -233,7 +235,7 @@ def execute(args, base, receipt, summary):
             raise ValueError("No evidence of artifact execution; clean/rebuild")
         summary.update(artifact=data["artifact"]["path"], sha256=data["artifact"]["sha256"],
                        size=data["artifact"]["size"], provenance=record.relative_to(ROOT).as_posix(),
-                       display=data["source"]["display"], provenanceKind=data["kind"])
+                       display=data["source"]["display"], provenanceKind="built" if info["producedThisRun"] else "reused")
     write_status(base, receipt, summary)
     return code
 

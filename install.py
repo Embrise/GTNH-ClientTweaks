@@ -191,35 +191,50 @@ def find_running_pids(instances, processes):
     return running
 
 
+def require_machine_version(path, version, require_manifest=False):
+    try:
+        with zipfile.ZipFile(path) as jar:
+            actual = json.loads(jar.read("mcmod.info"))[0]["version"]
+            manifest = jar.read("META-INF/MANIFEST.MF").splitlines() if require_manifest else []
+    except (zipfile.BadZipFile, KeyError, TypeError, IndexError, ValueError) as error:
+        raise ValueError("Selected JAR has invalid version metadata; choose an explicit --jar if inspecting an old file") from error
+    if actual != version or (require_manifest and ("Implementation-Version: " + version).encode("utf8") not in manifest):
+        raise ValueError("Selected JAR machine version does not match the requested identity")
+
+
 def resolve_jar(root=ROOT, jar_arg=None, version_arg=None, run_build=False):
     root = Path(root)
+    if sum(bool(x) for x in (jar_arg, version_arg, run_build)) != 1:
+        raise ValueError("Choose exactly one of --build, --jar or --version; no implicit old JAR selection")
     if run_build:
-        subprocess.run([sys.executable, str(root / "build.py")], cwd=root, check=True)
+        from tools.test_environment import local_build_directory
+        from tools.version import parse_version
+        version = json.loads((root / "mcmod.info").read_text(encoding="utf8"))[0]["version"]
+        parsed = parse_version(version)
+        if not parsed or parsed[2] != "dev":
+            raise ValueError("--build requires a development machine version")
+        folder = local_build_directory(root)
+        subprocess.run([sys.executable, str(root / "build.py"), "--output-dir", str(folder)], cwd=root, check=True)
+        jar_path = folder / f"GTNH-ClientTweaks-{version}.jar"
+        if not jar_path.is_file() or jar_path.is_symlink() or jar_path.resolve() != jar_path:
+            raise ValueError("Fresh build did not produce the expected JAR")
+        require_machine_version(jar_path, version, require_manifest=True)
+        return jar_path
     if jar_arg:
         jar_path = _resolve_path(jar_arg, root)
         if not jar_path.is_file():
             raise ValueError(f"JAR file does not exist: {jar_path}")
         return jar_path
-    version = version_arg or json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["version"]
+    from tools.version import parse_version
+    version = version_arg
+    parsed = parse_version(version, allow_dev=False)
+    if parsed is None and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError("Development or ambiguous JAR aliases require an explicit --jar path")
     jar_path = root / "build" / f"GTNH-ClientTweaks-{version}.jar"
     if not jar_path.is_file():
-        raise ValueError(f"Built JAR not found: {jar_path} (run with --build first)")
+        raise ValueError(f"Built JAR not found: {jar_path} (choose an exact --jar or --build)")
+    require_machine_version(jar_path, version)
     return jar_path
-
-
-def find_newer_sources(root, jar_path):
-    root = Path(root)
-    jar_mtime = Path(jar_path).stat().st_mtime
-    candidates = [root / "mcmod.info"]
-    for folder, pattern in (("src", "*.java"), ("template", "*.java"), ("assets", "*")):
-        base = root / folder
-        if base.is_dir():
-            candidates.extend(p for p in base.rglob(pattern) if p.is_file())
-    newer = []
-    for path in candidates:
-        if path.is_file() and path.stat().st_mtime > jar_mtime:
-            newer.append(path.relative_to(root).as_posix())
-    return sorted(newer)
 
 
 def sha256_file(path):
@@ -433,9 +448,10 @@ def build_parser():
         help="Target instance selector(s), e.g. 293, GTNH293, 2.9.3, or instance folder name",
     )
     parser.add_argument("--list", action="store_true", help="List discovered instances, running status, and installed JARs")
-    parser.add_argument("--build", action="store_true", help="Run python build.py before installing")
-    parser.add_argument("--jar", help="Explicit JAR path to install (defaults to latest mcmod.info version in build/)")
-    parser.add_argument("--version", help="Specific build version in build/GTNH-ClientTweaks-<version>.jar")
+    artifact = parser.add_mutually_exclusive_group()
+    artifact.add_argument("--build", action="store_true", help="Build and install only the new local A artifact")
+    artifact.add_argument("--jar", help="Explicit exact JAR path (including Gradle candidates and historical dev JARs)")
+    artifact.add_argument("--version", help="Explicit non-dev version in the historical build directory")
     parser.add_argument("--instances-dir", help="Override instances directory (defaults to GTNH_INSTANCES)")
     return parser
 
@@ -445,6 +461,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not args.list and not args.targets:
         parser.error("Provide at least one target instance (e.g. 293) or --list.")
+
+    if not args.list and not (args.build or args.jar or args.version):
+        parser.error("Choose --build or --jar (or an explicit non-dev --version) before selecting instances.")
 
     instances_dir = resolve_instances_dir(args.instances_dir, root=ROOT)
     instances = discover_instances(instances_dir)
@@ -475,11 +494,6 @@ def main(argv=None):
         return 1
 
     jar_path = resolve_jar(root=ROOT, jar_arg=args.jar, version_arg=args.version, run_build=args.build)
-    if not args.build and not args.jar and not args.version:
-        newer = find_newer_sources(ROOT, jar_path)
-        if newer:
-            sample = ", ".join(newer[:3]) + (f" (+{len(newer) - 3} more)" if len(newer) > 3 else "")
-            print(f"[WARN] Sources newer than {jar_path.name}: {sample}. Pass --build to rebuild first.")
 
     jar_size, jar_sha256 = sha256_file(jar_path)
     for inst in selected:

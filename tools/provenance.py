@@ -24,7 +24,6 @@ RECIPE = (
     "gradlew", "gradlew.bat", "tools/gradle4a.py", "template/CraftingStationGui.java",
     "gradle/wrapper/gradle-wrapper.jar", "gradle/wrapper/gradle-wrapper.properties", "gradle.lockfile",
 )
-OPTIONAL_RECIPE = ()
 
 
 def canonical(value):
@@ -79,10 +78,6 @@ def production_snapshot(root):
             files.add(_plain(p))
         else:
             missing.append(name)
-    for name in OPTIONAL_RECIPE:
-        p = root / name
-        if p.exists() or p.is_symlink():
-            files.add(_plain(p))
     for name, suffixes in (("src", {".java"}), ("assets", {".json", ".lang", ".properties"}),
                            ("gradle", None)):
         directory = root / name
@@ -175,8 +170,8 @@ def snapshot(root):
     root = _plain(root, True)
     version = json.loads(_plain(root / "mcmod.info").read_bytes())[0]["version"]
     parsed = parse_version(version)
-    if parsed is None:
-        raise ValueError("Invalid machine version; retain current version grammar")
+    if parsed is None or parsed[2] != "dev":
+        raise ValueError("Internal candidate requires a valid dev machine version")
     track = parsed[0]
     source = {"kind": "unknown", "reason": "no local Git root"}
     base = {"status": "unknown", "reason": "no local Git root"}
@@ -264,6 +259,9 @@ def _owned_base(root):
 
 
 def _validate_candidate(artifact, version, root):
+    parsed = parse_version(version)
+    if parsed is None or parsed[2] != "dev":
+        raise ValueError("Internal candidate requires a valid dev machine version")
     before = file_info(artifact)
     with zipfile.ZipFile(artifact) as z:
         if z.namelist().count("mcmod.info") != 1 or z.testzip() is not None:
@@ -342,6 +340,9 @@ def verify_receipt(root, receipt):
         raise ValueError("Unrecognized receipt")
     if data.get("kind") not in ("built", "reused"):
         raise ValueError("Unrecognized receipt kind")
+    parsed = parse_version(data["source"]["machineVersion"])
+    if parsed is None or parsed[2] != "dev":
+        raise ValueError("Receipt is not for an internal development version")
     artifact = data["artifact"]
     digest = artifact["sha256"]
     if not isinstance(digest, str) or not HEX.fullmatch(digest):
@@ -369,6 +370,10 @@ def record_reuse(root, original_receipt, current, actual_inputs):
             or source["production"] != current["production"]
             or not captured["complete"] or captured != previous["actualCompilerInputs"]):
         raise ValueError("No proof of equal complete production and compiler inputs; rebuild or retain old identity")
+    # Identical observed source/input/artifact already has evidence. The caller's
+    # current run status records reuse; do not manufacture another immutable file.
+    if previous.get("currentReview", source) == current:
+        return Path(original_receipt), previous
     # Preserve source and actual bytes. The new observation is only a review/reuse point.
     return _save_receipt(base, {"schemaVersion": SCHEMA, "kind": "reused", "source": source,
                   "currentReview": current, "originalReceipt": previous.get("originalReceipt", previous["runId"]),
