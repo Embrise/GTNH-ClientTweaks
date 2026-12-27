@@ -69,34 +69,40 @@ final class ConflictPolicy {
 
     static void prepare(DataSource src, List<MigrationItem> items, Path target, String player) {
         boolean export = src.isSameRoot(target);
+        DataSource.RootBoundary boundary = export ? null : new DataSource.RootBoundary(target);
         DataSource.PathObservation observed = null;
         if (!export) {
-            try { observed = new DataSource.PathObservation(target); }
+            try { observed = boundary.observe(src instanceof DataSource.DirDataSource); }
             catch (IOException unreadable) { /* Relevant categories report READ_ERROR below. */ }
         }
         for (MigrationItem it : items) {
             try {
-                it.assessRisk(export ? null : risk(src, it, target, player, observed));
+                it.assessRisk(export ? null : risk(src, it, target, player, observed, boundary, null));
             } catch (IOException ex) {
                 it.assessRisk(Risk.READ_ERROR);
             }
         }
     }
 
-    static void verify(DataSource src, List<MigrationItem> items, Path target, String player) throws IOException {
+    static Set<String> verify(DataSource src, List<MigrationItem> items, Path target, String player) throws IOException {
         boolean hasServers = false;
-        DataSource.PathObservation observed = new DataSource.PathObservation(target);
+        Set<String> identicalTiles = new HashSet<>();
+        DataSource.RootBoundary boundary = new DataSource.RootBoundary(target);
+        DataSource.PathObservation observed = boundary.observe(src instanceof DataSource.DirDataSource);
         for (MigrationItem it : items) {
             if (!it.selected()) continue;
             if (it.category == Category.SERVERS_DAT) hasServers = true;
-            if (!it.approvedRisk(risk(src, it, target, player, observed)))
+            if (!it.approvedRisk(risk(src, it, target, player, observed, boundary, identicalTiles)))
                 throw new IOException(L10n.tr("gtnhclienttweaks.migration.policy.needsConfirm", it.category.tag()));
         }
+        observed.finish();
         if (hasServers) servers(src.readFile("servers.dat"), items);
+        return identicalTiles;
     }
 
     private static Risk risk(DataSource src, MigrationItem it, Path target, String player,
-                             DataSource.PathObservation observed) throws IOException {
+                             DataSource.PathObservation observed, DataSource.RootBoundary boundary,
+                             Set<String> identicalTiles) throws IOException {
         switch (it.category) {
             case TC_NODES:
                 return Risk.TC_NODES;
@@ -124,7 +130,16 @@ final class ConflictPolicy {
             if (attrs != null && attrs.isRegularFile()) {
                 try (DataSource.OpenedFile opened = src.openObserved(path)) {
                     // A metadata sweep cannot authorize a later actual content read.
-                    if (attrs.size() == opened.size && streamsEqual(DataSource.checkedPath(target, file), opened.input, bufA, bufB)) continue;
+                    if (attrs.size() == opened.size) {
+                        Path checked = src instanceof DataSource.DirDataSource ? boundary.check(file) : boundary.strictCheck(file);
+                        if (streamsEqual(checked, opened.input, bufA, bufB)) {
+                            if (identicalTiles != null && it.category == Category.JM_MP && !it.hasRisk()
+                                    && path.endsWith(".png") && !(src instanceof DataSource.ZipDataSource)
+                                    && opened.size <= gtnhclienttweaks.codec.BoundedInput.MAX_BYTES)
+                                identicalTiles.add(path);
+                            continue;
+                        }
+                    }
                 }
             }
             if (unknownWorld) return Risk.JM_UNKNOWN_WORLD;

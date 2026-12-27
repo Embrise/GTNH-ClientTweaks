@@ -79,7 +79,7 @@ public final class BackupTransaction implements AutoCloseable {
         return new IOException(L10n.tr("gtnhclienttweaks.migration.backup.invalid"));
     }
 
-    private Path checkTarget(Path path) throws IOException {
+    Path checkTarget(Path path) throws IOException {
         // Imported ZIP paths are externally supplied; keep strict real-path name resolution.
         return plainTargets ? boundary.check(path) : boundary.strictCheck(path);
     }

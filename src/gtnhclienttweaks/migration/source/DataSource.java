@@ -278,12 +278,20 @@ public interface DataSource extends Closeable {
             return checkedPath(root, path, expectedReal != null, expectedReal);
         }
 
+        public PathObservation observe(boolean localNames) throws IOException {
+            return new PathObservation(root, ordinaryRoot && localNames);
+        }
+
         private static boolean plainNames(Path path) {
             for (Path part : path) {
                 String name = part.toString();
-                // Auto-generated 8.3 aliases may name a different existing long path.
-                // Keep all suspected aliases, devices and unusual native names on real-path validation.
-                if (name.indexOf('~') >= 0 || !portablePathSegment(name)) return false;
+                // JourneyMap uses '~' in long directory names. An 8.3 alias has at most
+                // eight characters before its first dot, even with a numeric tail.
+                if (!portablePathSegment(name)) return false;
+                if (name.indexOf('~') >= 0) {
+                    int dot = name.indexOf('.');
+                    if ((dot < 0 ? name.length() : dot) <= 8) return false;
+                }
             }
             return true;
         }
@@ -412,7 +420,7 @@ public interface DataSource extends Closeable {
         }
 
         /** Verify the directory observations before publishing a fresh metadata sweep. */
-        void finish() throws IOException {
+        public void finish() throws IOException {
             for (Map.Entry<Path, BasicFileAttributes> entry : directories.entrySet()) {
                 BasicFileAttributes actual = inspect(entry.getKey(), false);
                 if ((actual != null && (!actual.isDirectory() || actual.isOther()))
