@@ -74,12 +74,6 @@ public final class ExportDestination {
         return chosen.equals(normalized) && ordinaryFile(chosen) ? chosen : null;
     }
 
-    public static String validateName(String name, Path parent) {
-        String error = exportFileNameError(name);
-        if (error != null || parent == null) return error;
-        return checkExisting(fromName(parent, name), null);
-    }
-
     /** Pure name syntax for the editor: never probe a slow or disconnected destination while typing. */
     public static String validatePickedSyntax(Path candidate) {
         if (candidate.getFileName() == null) return L10n.tr("gtnhclienttweaks.migration.err.invalidExportName");
