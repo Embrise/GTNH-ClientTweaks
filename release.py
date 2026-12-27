@@ -293,24 +293,18 @@ def read_review(path, sha):
     return review
 
 
-def load_reviewed(path, sha, version, track, preview, head, tree, *, committed=False):
+def load_reviewed(path, sha, version, track, preview, head, tree, *, review=None):
     metadata = ordinary_file(path)
-    review = read_review(path, sha)
-    require((review["sourceCommit"], review["sourceTree"], review["version"]) == (head, tree, version),
+    if review is None:
+        review = read_review(path, sha)
+    require((review.get("sourceCommit"), review.get("sourceTree"), review.get("version")) == (head, tree, version),
             "Approved source commit/tree or version differs")
-    require(review.get("artifactContract") == "exact-v1"
-            and review.get("publicationMode") == "merged-mainline",
-            "Only merged-mainline exact-v1 approval is supported; prepare and review anew")
-    preparation_base = review.get("releasePreparationBase")
-    require(isinstance(preparation_base, str)
-            and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", preparation_base),
-            "Invalid approved mainline preparation baseline")
+    require(review.get("artifactContract") == "exact-v1",
+            "Only exact-v1 approval is supported; prepare and review anew")
     pages_base = review.get("cachedPagesCommit")
-    require(review.get("cachedSourceCommit") == head
-            and isinstance(pages_base, str) and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", pages_base),
-            "Approved mainline and Pages baseline must be exact")
+    require(isinstance(pages_base, str) and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", pages_base),
+            "Invalid approved Pages baseline")
     identity = release_identity(version)
-    require(review.get("releaseTag") == identity.tag, "Approved release tag must use flat identity")
     stem = identity.file_name.removesuffix(".jar")
     note = "releases/" + version + ".md" if preview else "CHANGELOG.md"
     sources = {"mcmod.info", note} | (set() if preview else {"README.md"})
@@ -331,15 +325,12 @@ def load_reviewed(path, sha, version, track, preview, head, tree, *, committed=F
                 and isinstance(record.get("sha256"), str) and record["sha256"].lower() == digest(data),
                 "Approved file differs: " + name)
         if name in sources:
-            source = local_git("show", head + ":" + name) if committed else output.read_bytes()
-            require(data == source, "Approved source differs: " + name)
+            require(data == committed_source(head, name), "Approved source differs from committed bytes: " + name)
         copies[name] = data
     candidate = copies[jar_name]
-    require(type(review.get("artifactBytes")) is int and review["artifactBytes"] == len(candidate)
-            and isinstance(review.get("artifactSha256"), str) and review["artifactSha256"].lower() == digest(candidate),
-            "Approved JAR SHA or size differs")
     approved_inputs = validate_inputs(copies[inputs_name], candidate)
     manifest = unique_json(copies[manifest_name])
+    require(len(copies[manifest_name]) <= 2097152, "Manifest exceeds client download limit")
     item = verify_files(version, manifest, manifest, candidate, preview, identity)
     require((item["summary"], copies[body_name].decode("utf8")) ==
             release_notes(copies[note].decode("utf8"), None if preview else version),
@@ -349,7 +340,7 @@ def load_reviewed(path, sha, version, track, preview, head, tree, *, committed=F
     content = (jar_entries(candidate, copies["mcmod.info"], version), effective_manifest(manifest, preview),
                copies[body_name], copies[index_name])
     payload = (candidate, copies[body_name], copies[manifest_name], copies[index_name])
-    return content, pages_base, identity, payload, approved_inputs, preparation_base
+    return content, pages_base, identity, payload, approved_inputs
 
 
 def validate_inputs(raw, jar):
@@ -440,47 +431,19 @@ def cached_preparation_baseline(version, before):
 
 
 def write_prepared(target, copies, metadata, verify_current):
-    # Reserve the final directory exclusively. Never replace a previous snapshot.
+    # Exclusive candidate directory. A failed preparation keeps its evidence;
+    # only the completed candidate gets approval metadata.
     target.mkdir()
-    created = []
-    directories = {target}
-    committed = False
-    try:
-        for name, data in [*sorted(copies.items()), ("metadata.json", metadata)]:
-            output = target / name
-            missing = [part for part in output.parents if target in part.parents and not part.exists()]
-            local_output(output)
-            for directory in reversed(missing):
-                directory.mkdir()
-                directories.add(directory)
-            local_output(output)
-            with output.open("xb") as stream:
-                created.append((output, data))
-                stream.write(data)
-        metadata_path = target / "metadata.json"
-        actual_metadata = metadata_path.read_bytes()
-        require(actual_metadata == metadata, "Prepared metadata changed during publication")
-        review = unique_json(actual_metadata)
-        track, stage, _ = preparation_version(review["version"])
-        load_reviewed(metadata_path, digest(actual_metadata), review["version"], track, bool(stage),
-                      review["sourceCommit"], review["sourceTree"])
-        verify_current()
-        committed = True
-    finally:
-        # Remove only our verified, exact files on failure. Unknown/changed files
-        # or directories remain untouched for inspection; never recurse or force.
-        if not committed:
-            for output, data in reversed(created):
-                try:
-                    if local_output(output).read_bytes() == data:
-                        output.unlink()
-                except (OSError, ValueError):
-                    pass
-            for directory in sorted(directories, key=lambda p: len(p.parts), reverse=True):
-                try:
-                    local_output(directory, directory=True).rmdir()
-                except (OSError, ValueError):
-                    pass
+    for name, data in sorted(copies.items()):
+        output = local_output(target / name)
+        output.parent.mkdir(parents=True, exist_ok=True)
+        with local_output(output).open("xb") as stream:
+            stream.write(data)
+    require(all(local_output(target / name).read_bytes() == data for name, data in copies.items()),
+            "Prepared files changed during publication")
+    verify_current()
+    with local_output(target / "metadata.json").open("xb") as stream:
+        stream.write(metadata)
 
 
 def local_release_tag_state(identity, read_git):
@@ -489,28 +452,11 @@ def local_release_tag_state(identity, read_git):
     return identity.tag in found
 
 
-def check_release_preparation_commit(head, source_digests, read_git):
-    # Both candidate preparation and new publication enforce the exact
-    # immutable release-only commit; approval metadata does not replace it.
-    parents = read_git("rev-list", "--parents", "-n", "1", head).decode("ascii").split()
-    require(len(parents) in (2, 3) and parents[0] == head,
-            "Expected one independent release preparation commit")
-    base = parents[1]
-    # Audit the actual merge result against the target branch before merge,
-    # not the PR head or the combined-diff view (which can hide changes).
-    names = read_git("diff-tree", "--no-commit-id", "--name-only", "-r",
-                     "--no-renames", "-z", base, head).decode("utf8").split("\0")
-    require(names[-1] == "", "Malformed release preparation diff")
-    changed = set(names[:-1])
-    require(changed == set(source_digests),
-            "Release preparation commit must contain exactly its release source files")
-    for name, sha in source_digests.items():
-        entry = read_git("ls-tree", "-z", head, "--", name).decode("utf8")
-        require(re.fullmatch(r"100644 blob [a-f0-9]{40,64}\t" + re.escape(name) + "\0", entry),
-                "Release source must be an ordinary committed file: " + name)
-        require(digest(read_git("show", head + ":" + name)) == sha,
-                "Release source differs from committed bytes: " + name)
-    return base
+def committed_source(head, name):
+    entry = local_git("ls-tree", "-z", head, "--", name).decode("utf8")
+    require(re.fullmatch(r"100644 blob [a-f0-9]{40,64}\t" + re.escape(name) + "\0", entry),
+            "Release source must be an ordinary committed file: " + name)
+    return local_git("show", head + ":" + name)
 
 
 def prepare(version, *, pack_dir=None):
@@ -545,10 +491,8 @@ def prepare(version, *, pack_dir=None):
     require(not os.path.lexists(target), "Prepared candidate directory already exists; inspect it before replacing")
     initial = workspace_state()
     head, tree, source_base, pages_base, sources_raw = initial
-    # Immutable commits, their ancestor relationship, and committed source bytes
-    # need validating once; later checks compare the actual workspace and cached refs.
-    preparation_base = check_release_preparation_commit(
-        head, {name: digest(data) for name, data in sources_raw.items()}, local_git)
+    require(all(committed_source(head, name) == data for name, data in sources_raw.items()),
+            "Release source differs from committed bytes")
     mcmod = unique_json(sources_raw["mcmod.info"])
     require(isinstance(mcmod, list) and mcmod and isinstance(mcmod[0], dict)
             and mcmod[0].get("version") == version, "Expected exact release version from mcmod.info")
@@ -591,10 +535,9 @@ def prepare(version, *, pack_dir=None):
 
     verify_current()
     require(not os.path.lexists(target), "Prepared candidate directory already exists; inspect it before replacing")
-    metadata = dict(artifactContract="exact-v1", sourceCommit=head, sourceTree=tree, version=version, releaseTag=identity.tag, artifactBytes=len(jar),
-                    artifactSha256=digest(jar), cachedSourceCommit=source_base, cachedPagesCommit=pages_base,
+    metadata = dict(artifactContract="exact-v1", sourceCommit=head, sourceTree=tree,
+                    version=version, cachedPagesCommit=pages_base,
                     files={name: dict(size=len(data), sha256=digest(data)) for name, data in sorted(copies.items())})
-    metadata.update(publicationMode="merged-mainline", releasePreparationBase=preparation_base)
     payload = (json.dumps(metadata, ensure_ascii=False, indent=2) + "\n").encode("utf8")
     write_prepared(target, copies, payload, verify_current)
     print("Local candidate:", version, target)
@@ -677,12 +620,8 @@ def publish(version, approved=None, approved_sha256=None, *, pack_dir=None):
 
     if not tagged:
         require_first_source()
-    approval = load_reviewed(approved, approved_sha256, version, track, preview, head, tree,
-                             committed=tagged)
-    reviewed, pages_base, identity, payload, approved_inputs, preparation_base = approval
-    source_digests = {name: review["files"][name]["sha256"] for name in allowed}
-    require(check_release_preparation_commit(head, source_digests, local_git) == preparation_base,
-            "Approved mainline preparation baseline differs")
+    reviewed, pages_base, identity, payload, approved_inputs = load_reviewed(
+        approved, approved_sha256, version, track, preview, head, tree, review=review)
     BUILD.mkdir(exist_ok=True)
     git("fetch", "--quiet", "origin", "--tags")
     source, parent, remote_tag = remote = publication_refs(track, identity)
@@ -699,8 +638,7 @@ def publish(version, approved=None, approved_sha256=None, *, pack_dir=None):
     stem = "GTNH-ClientTweaks-" + version
     marker = local_output(BUILD / (stem + "-verified.json"))
 
-    def fingerprint():
-        return [head, *[digest(blob) for blob in payload]]
+    verified = [head, *[digest(blob) for blob in payload]]
 
     def recheck_approval():
         require(read_review(approved, approved_sha256) == review,
@@ -721,7 +659,7 @@ def publish(version, approved=None, approved_sha256=None, *, pack_dir=None):
                 and marker.exists(), "Tag exists without matching verified build. Inspect manually.")
         tag_object = git("rev-parse", "refs/tags/" + tag).decode().strip()
         staged = unique_json(marker.read_bytes())
-        require(isinstance(staged, dict) and staged == marker_data(staged.get("parent"), fingerprint()),
+        require(isinstance(staged, dict) and staged == marker_data(staged.get("parent"), verified),
                 "Tag exists without matching verified build. Inspect manually.")
         staged_parent = staged["parent"]
         staged_pages = pages_snapshot(exact_commit(staged_parent), path)
@@ -742,10 +680,11 @@ def publish(version, approved=None, approved_sha256=None, *, pack_dir=None):
     base_pages = pages_snapshot(pages_base, path)
     if tagged:
         require(same_pages(staged_pages, base_pages), "Verified build differs from approved Pages baseline")
-    published = bool(already_pushed and same_pages(current_pages, (unique_json(payload[2]), payload[3])))
+    manifest = unique_json(payload[2])
+    published = bool(already_pushed and same_pages(current_pages, (manifest, payload[3])))
     require(published or same_pages(current_pages, base_pages), "Approved Pages baseline changed; re-review")
-    expected_history = published_history(version, pages_base, local_git, unique_json)[1]
     if not published and parent != pages_base:
+        expected_history = (manifest["prerelease"] if preview else manifest)["history"]
         require(published_history(version, parent, local_git, unique_json)[1] == expected_history,
                 "Approved published history changed; re-review")
     if not already_pushed:
@@ -762,25 +701,17 @@ def publish(version, approved=None, approved_sha256=None, *, pack_dir=None):
         rebuilt_inputs = ordinary_file(local_output(output / (stem + "-inputs.json"))).read_bytes()
         require(validate_inputs(rebuilt_inputs, raw) == approved_inputs,
                 "Rebuilt production inputs differ from approved snapshot; re-review")
-    else:
-        raw, body_raw, update_raw, index_raw = payload
-    manifest = unique_json(update_raw)
-    body = body_raw.decode("utf8")
-    item = verify_files(version, before, manifest, raw, preview, identity)
-    stable_identity = identity_from_item(manifest)
-    require(len(update_raw) <= 2097152, "Manifest exceeds client download limit")
-    require(item.get("history") == expected_history, "Release history differs from approved publication baseline")
-    source_notes = local_git("show", head + ":" + (notes if preview else "CHANGELOG.md")).decode("utf8")
-    require((item["summary"], body) == release_notes(source_notes, None if preview else version),
-            "Release notes differ from source")
-    actual = (jar_entries(raw, local_git("show", head + ":mcmod.info"), version),
-              effective_manifest(manifest, preview), body_raw, index_raw)
-    require(actual == reviewed, "Rebuilt JAR contents, release notes or Pages differ from approved snapshot; re-review")
+        rebuilt_manifest = unique_json(update_raw)
+        verify_files(version, before, rebuilt_manifest, raw, preview, identity)
+        require(len(update_raw) <= 2097152, "Manifest exceeds client download limit")
+        actual = (jar_entries(raw, committed_source(head, "mcmod.info"), version),
+                  effective_manifest(rebuilt_manifest, preview), body_raw, index_raw)
+        require(actual == reviewed,
+                "Rebuilt JAR contents, release notes or Pages differ from approved snapshot; re-review")
     recheck_approval()
     # Never publish a fresh container. Rebuilding above is evidence only;
     # the immutable bytes approved by the maintainer remain the payload.
     raw, body_raw, update_raw, index_raw = payload
-    manifest = unique_json(update_raw)
     body = body_raw.decode("utf8")
     item = verify_files(version, before, manifest, raw, preview, identity)
     stable_identity = identity_from_item(manifest)
@@ -788,8 +719,6 @@ def publish(version, approved=None, approved_sha256=None, *, pack_dir=None):
     for name, content in pages.items():
         require(not any(issues(content.decode("utf8"))), "Privacy check failed: " + name)
     require(workspace() == initial, "Workspace changed during build")
-    verified = [head, *[digest(data) for data in (raw, body_raw, update_raw, index_raw)]]
-    require(fingerprint() == verified, "Build output changed during validation")
     check_push_target()
     require(publication_refs(track, identity) == remote, "Remote publication refs changed during validation; retry after review")
     require(local_release_tag_state(identity, git) == tagged, "Local release tag changed during validation")

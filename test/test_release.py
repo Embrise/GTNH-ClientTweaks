@@ -75,7 +75,6 @@ class ReleaseTest(unittest.TestCase):
                                 local_extra_tags=set(), remote_extra_tags={})
             f.release_files = {name: (root / name).read_bytes() for name in (
                 {"mcmod.info", note} if preview else {"mcmod.info", "CHANGELOG.md", "README.md"})}
-            f.release_parents = [f.head, "d"*40]
             f.source_base = "d"*40
             f.pages_base = "e"*40
             f.remote_source, f.remote_pages, f.remote_tag = f.head, f.pages_base, None
@@ -110,9 +109,8 @@ class ReleaseTest(unittest.TestCase):
                 records[relative.as_posix()] = dict(size=len(data), sha256=r.digest(data))
             f.approval = prepared / "metadata.json"
             f.approval.write_bytes(json.dumps(dict(sourceCommit=f.head, sourceTree=f.tree,
-                version=version, releaseTag=tag, artifactContract="exact-v1", artifactBytes=len(f.raw), artifactSha256=r.digest(f.raw),
-                cachedSourceCommit=f.head, cachedPagesCommit=f.pages_base, publicationMode="merged-mainline",
-                releasePreparationBase=f.release_parents[1], files=records)).encode())
+                version=version, artifactContract="exact-v1",
+                cachedPagesCommit=f.pages_base, files=records)).encode())
             f.approval_sha = r.digest(f.approval.read_bytes())
 
             def git(cmd, *args, data=None, env=None):
@@ -144,16 +142,6 @@ class ReleaseTest(unittest.TestCase):
                         raw = json.dumps(f.page_commits[commit][0]).encode()
                         blobs.append(b"a"*40 + b" blob " + str(len(raw)).encode() + b"\n" + raw + b"\n")
                     return b"".join(blobs)
-                if cmd == "rev-list":
-                    self.assertEqual(args, ("--parents", "-n", "1", f.approved_head))
-                    return " ".join(f.release_parents).encode()
-                if cmd == "diff-tree":
-                    if "-z" in args:
-                        self.assertEqual(args, ("--no-commit-id", "--name-only", "-r", "--no-renames", "-z",
-                                                f.release_parents[1], f.approved_head))
-                        return ("\0".join(f.release_files) + "\0").encode()
-                    self.assertEqual(args, ("--no-commit-id", "--name-only", "-r", f.approved_head))
-                    return "\n".join(f.release_files).encode()
                 if cmd == "ls-tree":
                     self.assertEqual(args[:4], ("-z", f.approved_head, "--", args[3]))
                     return ("100644 blob " + "0"*40 + "\t" + args[3] + "\0").encode()
@@ -260,7 +248,6 @@ class ReleaseTest(unittest.TestCase):
             approved_jar.write_bytes(other)
             approved_manifest.write_bytes(json.dumps(manifest).encode())
             metadata = json.loads(old[f.approval])
-            metadata.update(artifactBytes=len(other), artifactSha256=r.digest(other))
             inputs_record = json.loads(old[approved_inputs])
             inputs_record["artifactSha256"] = r.digest(other)
             approved_inputs.write_bytes(json.dumps(inputs_record).encode())
@@ -409,74 +396,38 @@ class ReleaseTest(unittest.TestCase):
             self.assert_not_exposed(f)
         with self.publication() as f:
             self.update_approval(f, artifactContract=None)
-            with self.assertRaisesRegex(ValueError, "Only merged-mainline exact-v1"):
+            with self.assertRaisesRegex(ValueError, "Only exact-v1"):
                 r.publish(f.version, f.approval, f.approval_sha)
             self.assert_not_exposed(f)
 
-    def test_exact_publication_rechecks_release_only_commit(self):
-        for change in ("extra", "missing", "committed-bytes"):
-            with self.subTest(change=change), self.publication() as f:
-                if change == "extra":
-                    f.release_files["unexpected.py"] = b"unreviewed"
-                elif change == "missing":
-                    del f.release_files["mcmod.info"]
-                else:
-                    f.release_files["mcmod.info"] += b" "
-                with self.assertRaisesRegex(ValueError, "release preparation commit|Release preparation commit|committed bytes"):
-                    r.publish(f.version, f.approval, f.approval_sha)
-                self.assertFalse(any(call[0] in ("fetch", "ls-remote", "push") for call in f.calls))
-                self.assert_not_exposed(f)
-                r.check_build.assert_not_called()
-
-    def merged_approval(self, f, merge=True):
-        if merge:
-            f.release_parents.append("c"*40)
-        f.remote_source = f.cached_source = f.head
-        self.update_approval(f, publicationMode="merged-mainline",
-                             releasePreparationBase=f.release_parents[1], cachedSourceCommit=f.head)
+    def test_committed_source_bytes_rechecked_before_remote(self):
+        with self.publication() as f:
+            f.release_files["mcmod.info"] += b" "
+            with self.assertRaisesRegex(ValueError, "committed bytes"):
+                r.publish(f.version, f.approval, f.approval_sha)
+            self.assertFalse(any(call[0] in ("fetch", "ls-remote", "push") for call in f.calls))
+            self.assert_not_exposed(f)
+            r.check_build.assert_not_called()
 
     def test_merged_mainline_only_pushes_tag_and_resumes(self):
-        for merge in (False, True):
-            with self.subTest(merge=merge), self.publication() as f, patch.object(r, "publish_jar") as asset:
-                self.merged_approval(f, merge)
-                original = f.raw
-                r.check_build.side_effect = lambda *_, **kw: f.rebuild(date=(2025, 1, 1, 0, 0, 0))
-                asset.side_effect = TimeoutError
-                with self.assertRaises(TimeoutError):
-                    r.publish(f.version, f.approval, f.approval_sha)
-                self.assertEqual(f.events, ["tag"])
-                asset.side_effect = None
+        with self.publication() as f, patch.object(r, "publish_jar") as asset:
+            original = f.raw
+            r.check_build.side_effect = lambda *_, **kw: f.rebuild(date=(2025, 1, 1, 0, 0, 0))
+            asset.side_effect = TimeoutError
+            with self.assertRaises(TimeoutError):
                 r.publish(f.version, f.approval, f.approval_sha)
-                self.assertEqual(f.events, ["tag", "pages"])
-                r.publish(f.version, f.approval, f.approval_sha)
-                self.assertEqual(f.events, ["tag", "pages"])
-                r.check_build.assert_called_once()
-                r.push_pages.assert_called_once()
-                self.assertTrue(all(call.args[3] == original for call in asset.call_args_list))
-                self.assertEqual(f.remote_source, f.head)
-
-    def test_merged_mainline_invalid_guard_or_drift(self):
-        for change in ("extra", "wrong-base", "wrong-cache", "remote-advance", "octopus"):
-            with self.subTest(change=change), self.publication() as f:
-                self.merged_approval(f)
-                if change == "extra":
-                    f.release_files["feature.java"] = b"feature"
-                elif change == "wrong-base":
-                    self.update_approval(f, releasePreparationBase="c"*40)
-                elif change == "wrong-cache":
-                    self.update_approval(f, cachedSourceCommit=f.source_base)
-                elif change == "remote-advance":
-                    f.remote_source = f.cached_source = "c"*40
-                else:
-                    f.release_parents.append("d"*40)
-                with self.assertRaises(ValueError):
-                    r.publish(f.version, f.approval, f.approval_sha)
-                self.assert_not_exposed(f)
-                r.check_build.assert_not_called()
+            self.assertEqual(f.events, ["tag"])
+            asset.side_effect = None
+            r.publish(f.version, f.approval, f.approval_sha)
+            r.publish(f.version, f.approval, f.approval_sha)
+            self.assertEqual(f.events, ["tag", "pages"])
+            r.check_build.assert_called_once()
+            r.push_pages.assert_called_once()
+            self.assertTrue(all(call.args[3] == original for call in asset.call_args_list))
+            self.assertEqual(f.remote_source, f.head)
 
     def test_merged_mainline_approval_bytes_never_replaced(self):
         with self.publication() as f:
-            self.merged_approval(f)
             p = f.approval.parent / f.jar.name
             p.write_bytes(self.make_jar(f.mcmod, date=(2025, 1, 1, 0, 0, 0)))
             with self.assertRaisesRegex(ValueError, "Approved file differs"):
@@ -512,19 +463,19 @@ class ReleaseTest(unittest.TestCase):
         for change in ("legacy", "partial", "malformed", "missing-object", "wrong-source", "wrong-pages"):
             with self.subTest(change=change), self.publication() as f:
                 if change == "legacy":
-                    self.update_approval(f, cachedSourceCommit=None, cachedPagesCommit=None, releaseTag=None)
+                    self.update_approval(f, sourceCommit=None, cachedPagesCommit=None)
                 elif change == "partial":
                     self.update_approval(f, cachedPagesCommit=None)
                 elif change == "malformed":
-                    self.update_approval(f, cachedSourceCommit="HEAD")
+                    self.update_approval(f, sourceCommit="HEAD")
                 elif change == "missing-object":
                     self.update_approval(f, cachedPagesCommit="9"*40)
                 elif change == "wrong-source":
-                    self.update_approval(f, cachedSourceCommit="c"*40)
+                    self.update_approval(f, sourceCommit="c"*40)
                 else:
                     f.page_commits["2"*40] = (dict(f.before, summary="wrong"), b"different")
                     self.update_approval(f, cachedPagesCommit="2"*40)
-                with self.assertRaisesRegex(ValueError, "baseline|Baseline"):
+                with self.assertRaisesRegex(ValueError, "baseline|Baseline|mainline|source"):
                     r.publish(f.version, f.approval, f.approval_sha)
                 r.check_build.assert_not_called()
                 self.assert_not_exposed(f)
@@ -562,7 +513,7 @@ class ReleaseTest(unittest.TestCase):
             r.check_build.assert_called_once()
 
     def test_retired_approval_and_marker_never_resume(self):
-        for field in ("artifactContract", "publicationMode", "releaseTag", "releasePreparationBase"):
+        for field in ("artifactContract", "sourceCommit", "sourceTree", "version"):
             with self.subTest(field=field), self.publication() as f:
                 self.update_approval(f, **{field: None})
                 with self.assertRaises(ValueError):

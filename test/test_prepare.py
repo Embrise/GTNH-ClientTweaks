@@ -205,10 +205,8 @@ class PrepareTest(unittest.TestCase):
                 m = json.loads(p.read_bytes())
                 self.assertIn(r.digest(p.read_bytes()), result.stdout)
                 self.assertIn("cached origin refs only", result.stdout)
-                self.assertEqual(m["cachedSourceCommit"], f.head)
                 self.assertEqual(m["cachedPagesCommit"], f.pages)
                 self.assertEqual(m["sourceCommit"], f.head)
-                self.assertEqual(m["releaseTag"], "v" + version)
                 # A local metadata file does not grant publication authority.
                 # Assert the actual publish boundary, not unused descriptive flags.
                 with patch.object(r, "git") as remote_git:
@@ -235,7 +233,7 @@ class PrepareTest(unittest.TestCase):
                 candidate = f.target / original.name
                 self.assertFalse(original.samefile(candidate))
                 original.write_bytes(b"changed build output after preparation")
-                self.assertEqual(r.digest(candidate.read_bytes()), m["artifactSha256"])
+                self.assertEqual(r.digest(candidate.read_bytes()), m["files"][candidate.name]["sha256"])
                 again = f.prepare()
                 self.assertNotEqual(again.returncode, 0)
                 self.assertIn("already exists", again.stdout)
@@ -257,11 +255,10 @@ class PrepareTest(unittest.TestCase):
                 self.assertEqual(f.refs(), refs)
                 metadata = f.target / "metadata.json"
                 raw = metadata.read_bytes()
-                self.assertEqual(json.loads(raw)["releaseTag"], chosen.tag)
                 with patch.multiple(r, ROOT=f.root, BUILD=f.root/"build"):
                     r.load_reviewed(metadata,r.digest(raw),version,"2.9",f.preview,f.head,f.tree)
-                    metadata.write_bytes(json.dumps(dict(json.loads(raw), releaseTag="not-the-approved-tag")).encode())
-                    with self.assertRaisesRegex(ValueError, "flat identity"):
+                    metadata.write_bytes(json.dumps(dict(json.loads(raw), version="not-the-approved-version")).encode())
+                    with self.assertRaisesRegex(ValueError, "commit/tree or version differs"):
                         r.load_reviewed(metadata,r.digest(metadata.read_bytes()),version,"2.9",f.preview,f.head,f.tree)
 
     def test_withdrawn_public_preview_history_never_uses_drafts(self):
@@ -329,39 +326,21 @@ class PrepareTest(unittest.TestCase):
             self.assert_rejected(f, f.prepare(), "Expected a non-dev")
             self.assertFalse((f.root / "build/gradle/results").exists())
 
-    def test_merged_mainline_prepare_first_parent_diff(self):
-        for kind in ("single", "merge", "mixed"):
-            with self.subTest(kind=kind), self.fixture() as f:
-                if kind != "single":
-                    f.git("branch", "release-preparation", f.head)
-                    f.git("reset", "--hard", f.base)  # disposable fixture only
-                    (f.root / "feature.txt").write_bytes(b"already merged feature")
-                    f.git("add", "feature.txt")
-                    f.git("commit", "-m", "feature landed before release")
-                    base = f.git("rev-parse", "HEAD").decode().strip()
-                    f.git("merge", "--no-ff", "--no-commit", "release-preparation")
-                    if kind == "mixed":
-                        (f.root / "unexpected.java").write_bytes(b"mixed source")
-                        f.git("add", "unexpected.java")
-                    f.git("commit", "-m", "merge independent release preparation")
-                else:
-                    base = f.base
-                head = f.git("rev-parse", "HEAD").decode().strip()
-                f.git("update-ref", "refs/remotes/origin/2.9", head)
-                refs = f.refs()
-                result = f.execute("--prepare", f.version, "--pack-dir", "build/fixture-packs")
-                self.assertEqual(f.refs(), refs)
-                f.assert_read_only_git(self)
-                if kind == "mixed":
-                    self.assert_rejected(f, result, "Release preparation commit must contain exactly")
-                    self.assertFalse((f.root / "build/gradle/results").exists())
-                else:
-                    self.assertEqual(result.returncode, 0, result.stdout)
-                    m = json.loads((f.target / "metadata.json").read_bytes())
-                    self.assertEqual(m["publicationMode"], "merged-mainline")
-                    self.assertEqual(m["releasePreparationBase"], base)
-                    self.assertEqual(m["cachedSourceCommit"], head)
-                    self.assertEqual(m["sourceCommit"], head)
+    def test_preparation_uses_complete_merged_mainline(self):
+        with self.fixture() as f:
+            (f.root / "feature.txt").write_bytes(b"already merged feature")
+            f.git("add", "feature.txt")
+            f.git("commit", "-m", "additional mainline commit")
+            head = f.git("rev-parse", "HEAD").decode().strip()
+            f.git("update-ref", "refs/remotes/origin/2.9", head)
+            refs = f.refs()
+            result = f.execute("--prepare", f.version, "--pack-dir", "build/fixture-packs")
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertEqual(f.refs(), refs)
+            f.assert_read_only_git(self)
+            m = json.loads((f.target / "metadata.json").read_bytes())
+            self.assertEqual(m["sourceCommit"], head)
+            self.assertEqual(m["sourceTree"], f.git("rev-parse", "HEAD^{tree}").decode().strip())
 
     def test_reject_invalid_unpublished_boundary_and_existing_directory(self):
         with self.fixture() as f:
@@ -438,17 +417,18 @@ class PrepareTest(unittest.TestCase):
                     self.assertEqual(f.refs(), refs)
 
     def test_unfinished_snapshot_cannot_be_reviewed(self):
-        with tempfile.TemporaryDirectory(prefix="ct-prepare-cleanup-") as temp:
+        with tempfile.TemporaryDirectory(prefix="ct-prepare-retain-") as temp:
             target = Path(temp) / "candidate"
             copies = {"example/file.txt": b"fixture"}
-            m = dict(version="2.9-0.4.1", sourceCommit="a"*40, sourceTree="b"*40)
-            payload = json.dumps(m).encode()
-            with patch.object(r, "load_reviewed"), self.assertRaisesRegex(ValueError, "source changed"):
-                def changed():
-                    raise ValueError("source changed before final snapshot review")
-                r.write_prepared(target, copies, payload, changed)
-            self.assertFalse(target.exists())
+            def changed():
+                raise ValueError("source changed before final snapshot review")
+            with self.assertRaisesRegex(ValueError, "source changed"):
+                r.write_prepared(target, copies, b"metadata", changed)
+            self.assertEqual((target / "example/file.txt").read_bytes(), b"fixture")
             self.assertFalse((target / "metadata.json").exists())
+            with self.assertRaises(FileExistsError):
+                r.write_prepared(target, copies, b"other", lambda: None)
+            self.assertEqual((target / "example/file.txt").read_bytes(), b"fixture")
 
     def test_wrong_cached_root_and_nonadvancing_preview(self):
         before = dict(item("2.9-0.4.0"), prerelease=item("2.9-0.4.1-beta1"))

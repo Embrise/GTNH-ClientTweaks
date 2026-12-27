@@ -14,11 +14,11 @@
 
 ## 发布前只准备这些文件
 
-功能合入不自动发行。维护者决定版号和文案后，独立准备提交合入适用主线，实际合入净差仅包含：
+功能合入不自动发行。维护者决定版号和文案后，独立准备提交合入适用主线，实际发行准备只修改以下文件（候选直接绑定已合入的完整源码，不机械要求末次提交的父数和文件集合）：
 
 - Preview、Beta、RC：`mcmod.info`、`releases/<完整版本号>.md`。
 - 正式版：`mcmod.info`、README 当前正式版、CHANGELOG 顶部本版正文（`## <版本> — YYYY-MM-DD`）。按[版本规范](development.md#2-版本号与发布规范)及[历史兼容记录](historical-debt.md#可条件淘汰的旧数据读写)核实用户影响。
-- 干净主线与已核缓存公开头一致后运行 `--prepare`，以实际 Pages 缓存生成 v1 及历史，完整验证后保留独立的 `build/<完整版本号>-prepared/`，不覆盖已有目录。
+- 干净主线与已核缓存公开头一致后运行 `--prepare`，以实际 Pages 缓存生成 v1 及历史，完整验证后保留独立的 `build/<完整版本号>-prepared/`，不覆盖已有目录；失败现场保留，未完成者不生成审核 metadata.json。
 
 ## 本地候选验收
 
@@ -26,7 +26,7 @@
 
 ### 固定审核快照
 
-`metadata.json` 固定源码 commit/tree、发行准备基点、Pages 基点、版号、标签、真实 JAR 摘要和材料路径/大小/SHA。快照包含源版号与文案、正式版 README/CHANGELOG、实际 JAR、实际有序生产输入、GitHub 正文、完整 v1 清单及 index.html。维护者批准 metadata 的完整 SHA，不自行重取被修改材料的摘要当作批准。
+`metadata.json` 固定源码 commit/tree、Pages 基点、版号和每份材料的路径/大小/SHA（含实际 JAR）。快照包含源版号与文案、正式版 README/CHANGELOG、实际 JAR、实际有序生产输入、GitHub 正文、完整 v1 清单及 index.html。维护者批准 metadata 的完整 SHA，不自行重取被修改材料的摘要当作批准。
 
 首次实际发布前完整复建核对真实生产输入、有效条目、文案及清单/页面。容器时间等非有效内容差异允许；只上传获审原始字节，不替换摘要。实质变化重新审核。
 
