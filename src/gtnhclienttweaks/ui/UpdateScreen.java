@@ -460,7 +460,8 @@ public final class UpdateScreen extends SingleClickScreen {
             return;
         }
         // Dispatch only the action the player saw, even if a background check just finished.
-        if (shown != UpdateManager.getState() || !field_146292_n.contains(b)) return;
+        UpdateManager.View live = UpdateManager.view();
+        if (shown != live.state || !field_146292_n.contains(b)) return;
         if (id == BTN_FAILURE_DETAIL && shown == State.ERROR && !detailText.isEmpty()) {
             readingFailure = true;
             offset = 0;
@@ -477,14 +478,14 @@ public final class UpdateScreen extends SingleClickScreen {
         localFeedback = "";
         switch (id == BTN_PREVIEW ? Action.REVIEW_PREVIEW : primary) {
             case REVIEW_PREVIEW:
-                if (!UpdateManager.canOfferPreview() || shownPreview != UpdateManager.getPreview()) return;
+                if (!live.canOfferPreview() || shownPreview != live.preview) return;
                 confirmation = shownPreview;
                 confirmDelay = CONFIRM_DELAY_TICKS;
                 offset = 0;
                 rebuild();
                 break;
             case CONFIRM_PREVIEW:
-                if (confirmDelay > 0 || confirmation != UpdateManager.getPreview()) return;
+                if (confirmDelay > 0 || confirmation != live.preview) return;
                 UpdateManager.downloadAsync(confirmation);
                 confirmation = null;
                 break;

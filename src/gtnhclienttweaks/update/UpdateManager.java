@@ -61,7 +61,6 @@ public final class UpdateManager {
     private static volatile boolean downloadError = false;
     private static volatile boolean recoveryError = false;
     private static volatile String statusDetail = "";
-    private static volatile String incompatibilityReason = "";
     private static volatile long downloadedBytes = 0L;
     private static volatile long totalBytes = 0L;
 
@@ -80,27 +79,14 @@ public final class UpdateManager {
 
     private UpdateManager() {}
 
-    public static State getState() { return state; }
-    public static UpdateManifest getLatestManifest() { return latestManifest; }
-    public static UpdateManifest getPreview() { return preview; }
-    public static UpdateManifest getActiveManifest() { return activeManifest; }
-    public static String getPreviewConflict() { return previewConflict; }
-    public static boolean isDownloadError() { return downloadError; }
     public static String getCurrentVersion() { return currentVersion; }
-    public static String getStatusDetail() { return statusDetail; }
-    public static String getIncompatibilityReason() { return incompatibilityReason; }
-    public static long getDownloadedBytes() { return downloadedBytes; }
-    public static long getTotalBytes() { return totalBytes; }
-    public static Path getActiveRunningJar() { return activeRunningJar; }
-    public static String getPendingVersion() { return pendingVersion; }
 
     /** All display fields in a single observation; authorization remains in the manager. */
     public static final class View {
         public final State state;
         public final UpdateManifest stable, preview, active;
-        public final String conflict, current, detail, incompatibility, pending, release;
+        public final String conflict, current, detail, pending, release;
         public final boolean downloadError, recoveryError, canReplace;
-        public final Path runningJar;
         public final long downloaded, total;
 
         private View() {
@@ -111,43 +97,42 @@ public final class UpdateManager {
             conflict = previewConflict;
             current = currentVersion;
             detail = statusDetail;
-            incompatibility = incompatibilityReason;
             pending = pendingVersion;
             release = pendingReleaseUrl;
             downloadError = UpdateManager.downloadError;
             recoveryError = UpdateManager.recoveryError;
-            runningJar = activeRunningJar;
             canReplace = replacementKnown(activeModsDir, activeRunningJar);
             downloaded = downloadedBytes;
             total = totalBytes;
         }
 
         public boolean canOfferPreview() {
-            return preview != null && (state == State.UP_TO_DATE || state == State.UPDATE_AVAILABLE
-                || state == State.INCOMPATIBLE_UPDATE);
+            return UpdateManager.canOfferPreview(state, preview);
         }
 
         public boolean hasTrackedPrereleaseUpdate() {
-            return ModVersion.isPrerelease(current) && state == State.UP_TO_DATE && preview != null && conflict == null;
+            return trackedPrerelease(current, state, preview) && conflict == null;
         }
 
         public boolean hasTrackedIncompatiblePrerelease() {
-            return ModVersion.isPrerelease(current) && state == State.UP_TO_DATE && preview != null && conflict != null;
+            return trackedPrerelease(current, state, preview) && conflict != null;
+        }
+
+        private UpdateManifest effectiveManifest() {
+            if ((state == State.DOWNLOADING || (state == State.ERROR && downloadError)) && active != null)
+                return active;
+            return trackedPrerelease(current, state, preview) ? preview : stable;
         }
 
         public String getEffectiveTargetVersion() {
             if (state == State.READY_TO_APPLY && !pending.isEmpty()) return pending;
-            if ((state == State.DOWNLOADING || (state == State.ERROR && downloadError)) && active != null)
-                return active.version;
-            if (hasTrackedPrereleaseUpdate() || hasTrackedIncompatiblePrerelease()) return preview.version;
-            return stable != null ? stable.version : "";
+            UpdateManifest target = effectiveManifest();
+            return target == null ? "" : target.version;
         }
 
         public String getEffectiveReleaseUrl() {
-            String url = state == State.READY_TO_APPLY ? release
-                : (state == State.DOWNLOADING || (state == State.ERROR && downloadError)) && active != null
-                    ? active.releaseUrl : hasTrackedPrereleaseUpdate() || hasTrackedIncompatiblePrerelease()
-                    ? preview.releaseUrl : stable == null ? null : stable.releaseUrl;
+            UpdateManifest target = effectiveManifest();
+            String url = state == State.READY_TO_APPLY ? release : target == null ? null : target.releaseUrl;
             return url == null || url.isEmpty() ? UpdateManifest.FALLBACK_RELEASE_URL : url;
         }
     }
@@ -156,32 +141,19 @@ public final class UpdateManager {
         synchronized (WORK_LOCK) { return new View(); }
     }
 
-    public static boolean tracksPrerelease() {
-        return ModVersion.isPrerelease(currentVersion);
-    }
-
-    public static boolean hasTrackedPrereleaseUpdate() {
-        return tracksPrerelease() && state == State.UP_TO_DATE && preview != null && previewConflict == null;
-    }
-
-    public static boolean hasTrackedIncompatiblePrerelease() {
-        return tracksPrerelease() && state == State.UP_TO_DATE && preview != null && previewConflict != null;
+    private static boolean trackedPrerelease(String current, State state, UpdateManifest preview) {
+        return ModVersion.isPrerelease(current) && state == State.UP_TO_DATE && preview != null;
     }
 
     public enum Badge { NONE, AVAILABLE, READY }
 
     public static Badge badge() {
         if (state == State.READY_TO_APPLY) return Badge.READY;
-        return hasBadgeUpdate() ? Badge.AVAILABLE : Badge.NONE;
-    }
-
-    public static boolean hasBadgeUpdate() {
         return !ModVersion.isDevelopment(currentVersion)
-            && (state == State.UPDATE_AVAILABLE || hasTrackedPrereleaseUpdate());
+            && (state == State.UPDATE_AVAILABLE
+                || (trackedPrerelease(currentVersion, state, preview) && previewConflict == null))
+            ? Badge.AVAILABLE : Badge.NONE;
     }
-
-    public static String getEffectiveTargetVersion() { return view().getEffectiveTargetVersion(); }
-    public static String getEffectiveReleaseUrl() { return view().getEffectiveReleaseUrl(); }
 
     public static void initClient() {
         Path runningJar = locateRunningJar();
@@ -289,7 +261,6 @@ public final class UpdateManager {
         latestManifest = preview = activeManifest = null;
         previewConflict = null;
         downloadError = recoveryError = false;
-        incompatibilityReason = "";
         downloadedBytes = 0L;
         totalBytes = 0L;
         pendingJarPath = null;
@@ -455,7 +426,6 @@ public final class UpdateManager {
             latestManifest = preview = activeManifest = null;
             previewConflict = null;
             downloadError = recoveryError = false;
-            incompatibilityReason = "";
             if (ModVersion.extractTrack(version).isEmpty()) {
                 statusDetail = "";
                 state = State.ERROR;
@@ -506,12 +476,12 @@ public final class UpdateManager {
         try {
             UpdateHttp.HttpResult res = UpdateHttp.manifest(manifestUrl);
             if (res.code == 404) {
-                finishCheck(State.NO_MANIFEST, null, null, null, "", manual
+                finishCheck(State.NO_MANIFEST, null, null, null, manual
                     ? L10n.tr("gtnhclienttweaks.update.mgr.noManifestManual") : "");
                 return;
             }
             if (res.code < 200 || res.code >= 300) {
-                finishCheck(State.ERROR, null, null, null, "",
+                finishCheck(State.ERROR, null, null, null,
                     L10n.tr("gtnhclienttweaks.update.mgr.httpError", res.code));
                 return;
             }
@@ -523,36 +493,35 @@ public final class UpdateManager {
             UpdateManifest candidate = UpdateManifest.preview(root, m.version, curVer);
             String candidateConflict = candidate == null ? null : candidate.checkCompatibility(installedMods);
             if (ModVersion.compareVersion(m.version, curVer) <= 0) {
-                finishCheck(State.UP_TO_DATE, m, candidate, candidateConflict, "", "");
+                finishCheck(State.UP_TO_DATE, m, candidate, candidateConflict, "");
                 return;
             }
             String incompat = m.checkCompatibility(installedMods);
             if (incompat != null) {
-                finishCheck(State.INCOMPATIBLE_UPDATE, m, candidate, candidateConflict, incompat, incompat);
+                finishCheck(State.INCOMPATIBLE_UPDATE, m, candidate, candidateConflict, incompat);
                 return;
             }
-            finishCheck(State.UPDATE_AVAILABLE, m, candidate, candidateConflict, "",
+            finishCheck(State.UPDATE_AVAILABLE, m, candidate, candidateConflict,
                 L10n.tr("gtnhclienttweaks.update.mgr.available", m.version));
         } catch (Exception e) {
             String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-            finishCheck(State.ERROR, null, null, null, "", L10n.tr("gtnhclienttweaks.update.mgr.checkFailed", msg));
+            finishCheck(State.ERROR, null, null, null, L10n.tr("gtnhclienttweaks.update.mgr.checkFailed", msg));
         }
     }
 
     private static void finishCheck(State result, UpdateManifest stable, UpdateManifest candidate,
-                                    String conflict, String incompatible, String detail) {
+                                    String conflict, String detail) {
         synchronized (WORK_LOCK) {
             latestManifest = stable;
             preview = candidate;
             previewConflict = conflict;
-            incompatibilityReason = incompatible;
             statusDetail = detail;
             downloadError = false;
             state = result;
         }
     }
 
-    public static boolean canOfferPreview() {
+    private static boolean canOfferPreview(State state, UpdateManifest preview) {
         return preview != null && (state == State.UP_TO_DATE || state == State.UPDATE_AVAILABLE
             || state == State.INCOMPATIBLE_UPDATE);
     }
@@ -567,15 +536,11 @@ public final class UpdateManager {
         state = State.DOWNLOADING;
     }
 
-    public static void downloadAsync() {
-        if (state == State.UPDATE_AVAILABLE) downloadAsync(latestManifest);
-    }
-
     public static void downloadAsync(final UpdateManifest m) {
         synchronized (WORK_LOCK) {
             if (ModVersion.isDevelopment(currentVersion) || m == null || !replacementKnown(activeModsDir, activeRunningJar)) return;
             if (m == preview) {
-                if (previewConflict != null || !canOfferPreview()) return;
+                if (previewConflict != null || !canOfferPreview(state, preview)) return;
             } else if (m != latestManifest || state != State.UPDATE_AVAILABLE) return;
             beginDownload(m);
         }

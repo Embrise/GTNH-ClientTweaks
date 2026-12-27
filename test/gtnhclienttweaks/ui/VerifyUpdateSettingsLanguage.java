@@ -156,7 +156,7 @@ public final class VerifyUpdateSettingsLanguage {
 
             screen.clickCenter(button(screen, 5));
             draw(screen);
-            check(UpdateManager.getState() == UpdateManager.State.UPDATE_AVAILABLE
+            check(UpdateManager.view().state == UpdateManager.State.UPDATE_AVAILABLE
                 && !button(screen, 1).field_146124_l
                 && button(screen, 1).field_146126_j.equals(L10n.tr(U + "btn.confirmPreview")),
                 "Opening a preview does not download; only guarded confirmation says confirm download");
@@ -167,7 +167,7 @@ public final class VerifyUpdateSettingsLanguage {
             // Cancel without pressing confirmation/download.
             screen.func_73869_a((char) 0, 1);
             draw(screen);
-            check(UpdateManager.getState() == UpdateManager.State.UPDATE_AVAILABLE && checks[0] == 0,
+            check(UpdateManager.view().state == UpdateManager.State.UPDATE_AVAILABLE && checks[0] == 0,
                 "Cancel is not a check or download");
 
             field(UpdateManager.class, "currentVersion").set(null, "2.9-9.2.0-beta1");
@@ -178,7 +178,7 @@ public final class VerifyUpdateSettingsLanguage {
                 && screen.field_146289_q.drawn.contains(L10n.tr(U + "notesVersion", ModVersion.displayVersion(preview.version))),
                 "Tracked prerelease primary action is also a version review, with the matching log");
             screen.clickCenter(button(screen, 1));
-            check(UpdateManager.getState() == UpdateManager.State.UP_TO_DATE, "Tracked review never starts download");
+            check(UpdateManager.view().state == UpdateManager.State.UP_TO_DATE, "Tracked review never starts download");
             screen.func_73869_a((char) 0, 1);
             draw(screen);
 
@@ -191,7 +191,7 @@ public final class VerifyUpdateSettingsLanguage {
                 && button(screen, 2).field_146126_j.equals(L10n.tr(U + "btn.recheck")),
                 "Failed target is not a fresh download target; retry remains a recheck");
             screen.clickCenter(button(screen, 2));
-            check(checks[0] == 1 && UpdateManager.getState() == UpdateManager.State.ERROR,
+            check(checks[0] == 1 && UpdateManager.view().state == UpdateManager.State.ERROR,
                 "Real retry control uses injected recheck callback only");
             screen.clickCenter(button(screen, 6));
             draw(screen);
