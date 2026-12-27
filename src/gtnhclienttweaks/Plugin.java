@@ -5,7 +5,6 @@ import gtnhclienttweaks.config.StorageLayout;
 import gtnhclienttweaks.station.Layout;
 import cpw.mods.fml.relauncher.IFMLLoadingPlugin;
 import java.io.*;
-import java.nio.file.*;
 import java.util.*;
 
 @IFMLLoadingPlugin.MCVersion("1.7.10")
@@ -14,12 +13,6 @@ import java.util.*;
 public final class Plugin implements IFMLLoadingPlugin {
     public static boolean scaleLoaded;
     public static boolean stationLoaded;
-
-    public static final Path CONFIG = ConfigStore.PATH;
-
-    public static Properties readSettings() throws IOException {
-        return ConfigStore.load();
-    }
 
     public String[] getASMTransformerClass() {
         Properties settings;

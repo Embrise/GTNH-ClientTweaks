@@ -36,12 +36,13 @@ public class VerifyUpdater {
             UpdateManager.initializeOnStartup(jar.getParent(), jar, args[2], null);
             return; // Exercise the actual shutdown hook and its standalone helper.
         }
-        if (args.length == 1) VerifyVersionCases.run(Paths.get(args[0]));
+        if (args.length != 1)
+            throw new IllegalArgumentException("Usage: VerifyUpdater <version-cases.tsv> or exit <jar> <version>");
+        VerifyVersionCases.run(Paths.get(args[0]));
         testVersionAndCompat();
         testHistory();
         testOptionalPreview();
-        testPrePreview("pre");
-        testPrePreview("preview");
+        testPreview();
         testInternalReadOnly();
         testCheck404AndEndToEndDownload();
         testRejectedTamperedDownloads();
@@ -51,8 +52,8 @@ public class VerifyUpdater {
         testApplyNowAndRollback();
         VerifyUpdateFileSafety.run();
         testSubprocessApplier("2.9-0.2.0-dev2", "2.9-0.2.0");
-        testSubprocessApplier("2.9-0.4.2-pre2-dev1", "2.9-0.4.2-pre2");
-        testSubprocessApplier("2.9-0.4.2-pre2", "2.9-0.4.2-preview3");
+        testSubprocessApplier("2.9-0.4.2-preview2-dev1", "2.9-0.4.2-preview2");
+        testSubprocessApplier("2.9-0.4.2-preview2", "2.9-0.4.2-preview3");
         testExitRepair();
         testRollbackRetention();
         testPrismRestart();
@@ -122,28 +123,32 @@ public class VerifyUpdater {
             UpdateManager.initializeOnStartup(dir, old, "2.9-0.2.0", null);
             for (int i = 0; i < 4; i++) {
                 UpdateManager.checkSync(url + "/v" + i, "2.9-0.1.0", null, true);
-                check(!UpdateManager.canOfferPreview() && UpdateManager.getState() == UpdateManager.State.UPDATE_AVAILABLE,
+                UpdateManager.View view = UpdateManager.view();
+                check(!view.canOfferPreview() && view.state == UpdateManager.State.UPDATE_AVAILABLE,
                     "Invalid preview must not disrupt stable update " + i);
             }
             UpdateManager.checkSync(url + "/v4", "2.9-0.2.0", null, true);
-            check(UpdateManager.getPreviewConflict() != null && !UpdateManager.hasBadgeUpdate(), "Independent compatibility");
-            UpdateManager.downloadAsync(UpdateManager.getPreview());
-            check(UpdateManager.getState() == UpdateManager.State.UP_TO_DATE, "Block incompatible preview");
+            UpdateManager.View view = UpdateManager.view();
+            check(view.conflict != null && UpdateManager.badge() == UpdateManager.Badge.NONE, "Independent compatibility");
+            UpdateManager.downloadAsync(view.preview);
+            check(UpdateManager.view().state == UpdateManager.State.UP_TO_DATE, "Block incompatible preview");
 
             Files.write(old, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.1-beta2"));
 
             UpdateManager.initializeOnStartup(dir, old, "2.9-0.2.1-beta2", null);
             UpdateManager.checkSync(url + "/v4", "2.9-0.2.1-beta2", null, true);
-            check(UpdateManager.hasTrackedIncompatiblePrerelease() && !UpdateManager.hasTrackedPrereleaseUpdate()
-                && !UpdateManager.hasBadgeUpdate(), "Incompatible preview must not set badge");
+            view = UpdateManager.view();
+            check(view.hasTrackedIncompatiblePrerelease() && !view.hasTrackedPrereleaseUpdate()
+                && UpdateManager.badge() == UpdateManager.Badge.NONE, "Incompatible preview must not set badge");
 
             Files.write(old, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-rc1"));
 
             UpdateManager.initializeOnStartup(dir, old, "2.9-0.2.0-rc1", null);
             UpdateManager.checkSync(url + "/v5", "2.9-0.2.0-rc1", null, false);
-            check(UpdateManager.canOfferPreview() && UpdateManager.getState() == UpdateManager.State.UPDATE_AVAILABLE
-                && UpdateManager.hasBadgeUpdate()
-                && "2.9-0.2.0".equals(UpdateManager.getEffectiveTargetVersion()), "Stable takes priority over RC");
+            view = UpdateManager.view();
+            check(view.canOfferPreview() && view.state == UpdateManager.State.UPDATE_AVAILABLE
+                && UpdateManager.badge() == UpdateManager.Badge.AVAILABLE
+                && "2.9-0.2.0".equals(view.getEffectiveTargetVersion()), "Stable takes priority over RC");
             gtnhclienttweaks.ui.VerifyPreview.checkStableAndPreviewAvailable();
 
             Files.write(old, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0"));
@@ -152,35 +157,38 @@ public class VerifyUpdater {
             UpdateManager.checkSync(url + "/failed-preview", "2.9-0.2.0", null, false);
             AtomicReference<UpdateManager.State> duringFormat = new AtomicReference<>();
             I18n.beforeFormat = key -> {
-                if (key.equals("gtnhclienttweaks.update.mgr.downloadFailed")) duringFormat.set(UpdateManager.getState());
+                if (key.equals("gtnhclienttweaks.update.mgr.downloadFailed")) duringFormat.set(UpdateManager.view().state);
             };
             try {
-                UpdateManager.downloadAsync(UpdateManager.getPreview());
+                UpdateManager.downloadAsync(UpdateManager.view().preview);
                 waitForState(UpdateManager.State.ERROR, 5000);
                 check(duringFormat.get() == UpdateManager.State.DOWNLOADING, "ERROR published before detail was ready");
+                view = UpdateManager.view();
                 check(L10n.tr("gtnhclienttweaks.update.mgr.downloadFailed",
-                    L10n.tr("gtnhclienttweaks.update.mgr.downloadHttpError", 404)).equals(UpdateManager.getStatusDetail()),
+                    L10n.tr("gtnhclienttweaks.update.mgr.downloadHttpError", 404)).equals(view.detail),
                     "First ERROR observation must include download failure detail");
             } finally {
                 I18n.beforeFormat = null;
             }
-            check(UpdateManager.isDownloadError() && (url + "/preview-release").equals(UpdateManager.getEffectiveReleaseUrl())
-                && target.equals(UpdateManager.getEffectiveTargetVersion()), "Retain failed preview release and version");
+            check(view.downloadError && (url + "/preview-release").equals(view.getEffectiveReleaseUrl())
+                && target.equals(view.getEffectiveTargetVersion()), "Retain failed preview release and version");
             gtnhclienttweaks.ui.VerifyPreview.checkFailedDownload(target);
             gtnhclienttweaks.ui.UpdateScreen retried = gtnhclienttweaks.ui.VerifyPreview.recheckFailure(url + "/v5");
             waitForState(UpdateManager.State.UP_TO_DATE, 5000);
-            check(UpdateManager.getActiveManifest() == null && "2.9-0.3.0-rc1".equals(UpdateManager.getPreview().version),
+            view = UpdateManager.view();
+            check(view.active == null && "2.9-0.3.0-rc1".equals(view.preview.version),
                 "Real recheck must replace failed beta with the newly verified RC");
             gtnhclienttweaks.ui.VerifyPreview.checkRecheckedTarget(retried, "2.9-0.3.0-rc1", true);
             UpdateManager.checkSync(url + "/v0", "2.9-0.2.0", null, false);
-            check(UpdateManager.getPreview() == null, "Removed preview must be absent");
+            check(UpdateManager.view().preview == null, "Removed preview must be absent");
             gtnhclienttweaks.ui.VerifyPreview.checkRecheckedTarget(retried, null, false);
             UpdateManager.checkSync(url + "/v6", "2.9-0.2.0", null, false);
-            check(UpdateManager.getEffectiveReleaseUrl().equals(UpdateManager.getLatestManifest().releaseUrl),
+            view = UpdateManager.view();
+            check(view.getEffectiveReleaseUrl().equals(view.stable.releaseUrl),
                 "Rechecking must clear the failed target");
             gtnhclienttweaks.ui.VerifyPreview.checkStableMain("2.9-0.2.0", target, true);
             waitForState(UpdateManager.State.READY_TO_APPLY, 5000);
-            check(target.equals(UpdateManager.getPendingVersion()), "Stable confirmation preview downloaded");
+            check(target.equals(UpdateManager.view().pending), "Stable confirmation preview downloaded");
             Files.deleteIfExists(dir.resolve(UpdateManager.SIDECAR_NAME));
             Files.deleteIfExists(dir.resolve("GTNH-ClientTweaks-" + target + ".jar.pending"));
 
@@ -188,11 +196,13 @@ public class VerifyUpdater {
                 Files.write(old, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", current));
                 UpdateManager.initializeOnStartup(dir, old, current, null);
                 UpdateManager.checkSync(url + "/v6", current, null, false);
-                UpdateManager.downloadAsync();
-                check(UpdateManager.canOfferPreview() && UpdateManager.getState() == UpdateManager.State.UP_TO_DATE,
+                UpdateManager.downloadAsync(UpdateManager.view().stable);
+                view = UpdateManager.view();
+                check(view.canOfferPreview() && view.state == UpdateManager.State.UP_TO_DATE,
                     "No automatic preview promotion for " + current);
                 boolean stableUser = ModVersion.isStable(current);
-                check(UpdateManager.hasBadgeUpdate() == !stableUser, "Badge update for " + current);
+                check(UpdateManager.badge() == (stableUser ? UpdateManager.Badge.NONE : UpdateManager.Badge.AVAILABLE),
+                    "Badge update for " + current);
                 if (stableUser) {
                     gtnhclienttweaks.ui.VerifyPreview.checkStableMain("2.9-0.2.0", target, false);
                 } else {
@@ -201,17 +211,17 @@ public class VerifyUpdater {
             }
             gtnhclienttweaks.ui.VerifyPreview.checkTrackedPreview("2.9-0.2.1-beta2", "2.9-0.2.0", target, true);
             waitForState(UpdateManager.State.READY_TO_APPLY, 5000);
-            check(target.equals(UpdateManager.getPendingVersion()), "Confirmed preview downloaded");
-            check(UpdateManager.getLatestManifest() != null
-                && "2.9-0.2.0".equals(UpdateManager.getLatestManifest().version),
+            view = UpdateManager.view();
+            check(target.equals(view.pending), "Confirmed preview downloaded");
+            check(view.stable != null && "2.9-0.2.0".equals(view.stable.version),
                 "Latest stable manifest must remain preserved");
             Files.write(old, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.1-beta2"));
             UpdateManager.initializeOnStartup(dir, old, "2.9-0.2.1-beta2", null);
-            check(target.equals(UpdateManager.getPendingVersion()), "Recover pending preview");
+            check(target.equals(UpdateManager.view().pending), "Recover pending preview");
             Files.write(old, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", target));
             UpdateManager.initializeOnStartup(dir, old, target, null);
             UpdateManager.checkSync(url + "/v6", target, null, true);
-            check(!UpdateManager.canOfferPreview() && !UpdateManager.hasBadgeUpdate(), "Hide installed preview");
+            check(!UpdateManager.view().canOfferPreview() && UpdateManager.badge() == UpdateManager.Badge.NONE, "Hide installed preview");
             gtnhclienttweaks.ui.VerifyPreview.checkTrackedUpToDate(target, "2.9-0.2.0");
         } finally {
             server.stop(0);
@@ -219,58 +229,60 @@ public class VerifyUpdater {
         }
     }
 
-    private static void testPrePreview(String spelling) throws Exception {
+    private static void testPreview() throws Exception {
         Path root = Files.createTempDirectory("pre-test");
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         try {
-            String stable = "2.9-0.4.1", target = "2.9-0.4.2-" + spelling + "2";
+            String stable = "2.9-0.4.1", target = "2.9-0.4.2-preview2";
             String url = "http://127.0.0.1:" + server.getAddress().getPort();
             byte[] bytes = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", target);
             String preview = "{\"version\":\"" + target + "\",\"fileName\":\"GTNH-ClientTweaks-" + target
                 + ".jar\",\"downloadUrl\":\"" + url + "/file\",\"size\":" + bytes.length
                 + ",\"sha256\":\"" + VerifyUpdateFileSafety.sha256(bytes) + "\",\"summary\":\"pre2\","
-                + "\"history\":{\"2.9-00.04.002-pre1\":\"pre1\",\"2.9-0.4.2-preview1\":\"duplicate alias\",\"2.9-0.4.1\":\"stable\","
+                + "\"history\":{\"2.9-00.04.002-preview1\":\"pre1\",\"2.9-0.4.1\":\"stable\","
                 + "\"2.9-0.4.2-beta1\":\"future stage\",\"2.10-0.4.1\":\"other track\"}}";
             String stableJson = preview.replace(target, stable).replace("\"summary\":\"pre2\"", "\"summary\":\"stable\"");
             String full = stableJson.substring(0, stableJson.length()-1) + ",\"prerelease\":" + preview + "}";
             server.createContext("/v1", sendBytesHandler(200, full.getBytes(StandardCharsets.UTF_8)));
             server.createContext("/file", sendBytesHandler(200, bytes));
             server.start();
-            for (String current : new String[]{stable, "2.9-0.4.2-pre1"}) {
+            for (String current : new String[]{stable, "2.9-0.4.2-preview1"}) {
                 Path dir = Files.createDirectory(root.resolve(current));
                 byte[] oldBytes = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", current);
                 Path old = Files.write(dir.resolve("GTNH-ClientTweaks-" + current + ".jar"), oldBytes);
                 UpdateManager.initializeOnStartup(dir, old, current, null);
                 UpdateManager.checkSync(url + "/v1", current, null, false);
-                check(stable.equals(UpdateManager.getLatestManifest().version)
-                    && target.equals(UpdateManager.getPreview().version), "Pre optional on stable v1 " + current);
-                UpdateManager.downloadAsync();
+                UpdateManager.View view = UpdateManager.view();
+                check(stable.equals(view.stable.version)
+                    && target.equals(view.preview.version), "Preview optional on stable v1 " + current);
+                UpdateManager.downloadAsync(view.stable);
                 boolean stableUser = ModVersion.isStable(current);
-                check(UpdateManager.getState() == UpdateManager.State.UP_TO_DATE
-                    && UpdateManager.canOfferPreview() && UpdateManager.hasBadgeUpdate() == !stableUser,
-                    "Pre must not be automatically downloaded or promoted for " + current);
+                view = UpdateManager.view();
+                check(view.state == UpdateManager.State.UP_TO_DATE && view.canOfferPreview()
+                    && UpdateManager.badge() == (stableUser ? UpdateManager.Badge.NONE : UpdateManager.Badge.AVAILABLE),
+                    "Preview must not be automatically downloaded or promoted for " + current);
                 String expected = stableUser ? "pre2,pre1" : "pre2";
-                check(expected.equals(String.join(",", UpdateManager.getPreview().notesSince(current).values())),
-                    "Pre history must filter installed, future and foreign entries");
+                check(expected.equals(String.join(",", view.preview.notesSince(current).values())),
+                    "Preview history must filter installed, future and foreign entries");
                 if (stableUser)
                     gtnhclienttweaks.ui.VerifyPreview.checkStableMain(stable, target, true);
                 else
                     gtnhclienttweaks.ui.VerifyPreview.checkTrackedPreview(current, stable, target, true);
                 waitForState(UpdateManager.State.READY_TO_APPLY, 5000);
-                check(target.equals(UpdateManager.getPendingVersion()) &&
+                check(target.equals(UpdateManager.view().pending) &&
                     java.util.Arrays.equals(bytes, Files.readAllBytes(dir.resolve("GTNH-ClientTweaks-" + target + ".jar.pending"))) &&
-                    java.util.Arrays.equals(oldBytes, Files.readAllBytes(old)), "Confirmed Pre download only, original intact");
+                    java.util.Arrays.equals(oldBytes, Files.readAllBytes(old)), "Confirmed Preview download only, original intact");
             }
-            for (String current : new String[]{"2.9-0.4.2-pre2", "2.9-0.4.2-preview2", "2.9-0.4.2-beta1"}) {
+            for (String current : new String[]{"2.9-0.4.2-preview2", "2.9-0.4.2-beta1"}) {
                 Path dir = Files.createDirectory(root.resolve(current));
                 Path old = Files.write(dir.resolve("GTNH-ClientTweaks-" + current + ".jar"),
                     VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", current));
                 UpdateManager.initializeOnStartup(dir, old, current, null);
                 UpdateManager.checkSync(url + "/v1", current, null, true);
-                check(UpdateManager.getPreview() == null && !UpdateManager.hasBadgeUpdate(),
-                    "Alias must not duplicate or return from a later stage");
+                check(UpdateManager.view().preview == null && UpdateManager.badge() == UpdateManager.Badge.NONE,
+                    "Do not recommend installed or earlier stages");
             }
-            System.out.println("Pre update selection/confirmation passed: " + spelling);
+            System.out.println("Preview update selection/confirmation passed");
         } finally {
             server.stop(0);
             VerifyUpdateFileSafety.deleteTree(root);
@@ -310,21 +322,22 @@ public class VerifyUpdater {
             });
             server.start();
             UpdateManager.initializeOnStartup(dir, running, current, null);
-            check(UpdateManager.getState() == UpdateManager.State.IDLE && !UpdateManager.view().canReplace
-                && !UpdateManager.tracksPrerelease(), "Internal startup read-only");
+            UpdateManager.View view = UpdateManager.view();
+            check(view.state == UpdateManager.State.IDLE && !view.canReplace
+                && !ModVersion.isPrerelease(view.current), "Internal startup read-only");
             UpdateManager.onFirstScreen();
             UpdateManager.checkSync(url + "/v1", current, null, false);
             UpdateManager.checkAsync(url + "/v1", false);
-            check(checks.get() == 0 && UpdateManager.getState() == UpdateManager.State.IDLE,
+            check(checks.get() == 0 && UpdateManager.view().state == UpdateManager.State.IDLE,
                 "Internal build suppresses automatic update checks");
             UpdateManager.checkSync(url + "/v1", current, null, true);
-            check(checks.get() == 1 && UpdateManager.getLatestManifest() != null
-                && !UpdateManager.hasBadgeUpdate() && !UpdateManager.view().canReplace,
+            view = UpdateManager.view();
+            check(checks.get() == 1 && view.stable != null
+                && UpdateManager.badge() == UpdateManager.Badge.NONE && !view.canReplace,
                 "Manual check shows public release read-only");
-            UpdateManager.downloadAsync();
-            UpdateManager.downloadAsync(UpdateManager.getLatestManifest());
+            UpdateManager.downloadAsync(view.stable);
             try {
-                UpdateManager.downloadSync(UpdateManager.getLatestManifest(), dir, running);
+                UpdateManager.downloadSync(UpdateManager.view().stable, dir, running);
                 throw new AssertionError("Internal build cannot stage a replacement");
             } catch (IOException expected) {}
             check(!UpdateManager.launchApplierOnce() && !UpdateManager.applyAndShutdownMinecraft(false),
@@ -457,25 +470,26 @@ public class VerifyUpdater {
             Path record = Files.write(modsDir.resolve(UpdateManager.SIDECAR_NAME), new byte[]{1});
             UpdateManager.initializeOnStartup(modsDir, oldJar, "0.1.0", null);
             UpdateManager.checkAsync(false);
-            check(UpdateManager.getState() == UpdateManager.State.ERROR && Files.exists(record),
+            check(UpdateManager.view().state == UpdateManager.State.ERROR && Files.exists(record),
                 "Missing track must leave recovery data intact and skip automatic checks");
             UpdateManager.checkSync("http://127.0.0.1:" + port + "/missing.json", "2.9-invalid", null, true);
-            check(UpdateManager.getState() == UpdateManager.State.ERROR && requests.get() == 0,
+            check(UpdateManager.view().state == UpdateManager.State.ERROR && requests.get() == 0,
                 "Invalid local version must not contact an explicit endpoint");
             Files.delete(record);
             UpdateManager.initializeOnStartup(modsDir, oldJar, "2.9-0.2.0-beta3", null);
             UpdateManager.checkSync("http://127.0.0.1:" + port + "/missing.json", "2.9-0.2.0-beta3", null, false);
-            check(UpdateManager.getState() == UpdateManager.State.NO_MANIFEST && requests.get() == 1,
+            UpdateManager.View noManifest = UpdateManager.view();
+            check(noManifest.state == UpdateManager.State.NO_MANIFEST && requests.get() == 1,
                 "Valid local version must reach the endpoint and report 404");
-            check("".equals(UpdateManager.getStatusDetail()), "Auto 404 check must stay silent");
+            check("".equals(noManifest.detail), "Auto 404 check must stay silent");
 
             UpdateManager.checkSync("http://127.0.0.1:" + port + "/update/2.9/v1.json", "2.9-0.2.0-beta3", null, true);
-            check(UpdateManager.getState() == UpdateManager.State.UPDATE_AVAILABLE, "Expected UPDATE_AVAILABLE");
+            check(UpdateManager.view().state == UpdateManager.State.UPDATE_AVAILABLE, "Expected UPDATE_AVAILABLE");
 
             Path blocked = Files.createDirectory(modsDir.resolve(UpdateManager.SIDECAR_NAME));
             Path marker = Files.write(blocked.resolve("keep"), new byte[]{1});
             try {
-                UpdateManager.downloadSync(UpdateManager.getLatestManifest(), modsDir, oldJar);
+                UpdateManager.downloadSync(UpdateManager.view().stable, modsDir, oldJar);
                 throw new AssertionError("An inaccessible recovery record must stop staging");
             } catch (IOException expected) {
                 try (java.util.stream.Stream<Path> entries = Files.list(modsDir)) {
@@ -485,18 +499,20 @@ public class VerifyUpdater {
             }
             Files.delete(marker);
             Files.delete(blocked);
-            UpdateManager.downloadSync(UpdateManager.getLatestManifest(), modsDir, oldJar);
-            check(UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY, "Expected READY_TO_APPLY after download");
-            check(UpdateManager.getDownloadedBytes() == UpdateManager.getTotalBytes()
-                && UpdateManager.getDownloadedBytes() > 0, "Redirected download progress must match payload");
+            UpdateManager.downloadSync(UpdateManager.view().stable, modsDir, oldJar);
+            UpdateManager.View progress = UpdateManager.view();
+            check(progress.state == UpdateManager.State.READY_TO_APPLY && UpdateManager.badge() == UpdateManager.Badge.READY,
+                "Expected READY_TO_APPLY and its badge after download");
+            check(progress.downloaded == progress.total && progress.downloaded > 0,
+                "Redirected download progress must match payload");
             UpdateManager.checkSync("http://127.0.0.1:" + port + "/missing.json", "2.9-0.2.0-beta3", null, true);
-            check(UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY,
+            check(UpdateManager.view().state == UpdateManager.State.READY_TO_APPLY,
                 "Rechecking must preserve a staged update");
             try {
-                UpdateManager.downloadSync(UpdateManager.getLatestManifest(), modsDir, oldJar);
+                UpdateManager.downloadSync(UpdateManager.view().stable, modsDir, oldJar);
                 throw new AssertionError("A second download must not replace staged work");
             } catch (IllegalStateException expected) {
-                check(UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY, "Lost staged update");
+                check(UpdateManager.view().state == UpdateManager.State.READY_TO_APPLY, "Lost staged update");
             }
             check(Files.isRegularFile(modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0.jar.pending")), "Pending jar missing");
             check(Files.isRegularFile(modsDir.resolve(UpdateManager.SIDECAR_NAME)), "Sidecar missing");
@@ -530,9 +546,10 @@ public class VerifyUpdater {
                 UpdateManager.downloadSync(UpdateManifest.parse(badShaJson), modsDir, oldJar);
             } catch (IOException expected) {
                 rejectedSha = true;
-                check(UpdateManager.getState() == UpdateManager.State.ERROR && UpdateManager.isDownloadError()
+                UpdateManager.View failed = UpdateManager.view();
+                check(failed.state == UpdateManager.State.ERROR && failed.downloadError
                     && L10n.tr("gtnhclienttweaks.update.mgr.downloadFailed", expected.getMessage())
-                        .equals(UpdateManager.getStatusDetail()), "Synchronous download error detail");
+                        .equals(failed.detail), "Synchronous download error detail");
             }
             check(rejectedSha, "Wrong SHA-256 must fail");
             check(!Files.exists(modsDir.resolve(UpdateManager.TMP_NAME)), "Tmp file must be deleted on SHA failure");
@@ -541,7 +558,8 @@ public class VerifyUpdater {
                 badShaJson.replace("2.9-0.2.0", "2.9-0.2.1").getBytes(StandardCharsets.UTF_8)));
             gtnhclienttweaks.ui.UpdateScreen stableRetry = gtnhclienttweaks.ui.VerifyPreview.recheckFailure("http://127.0.0.1:" + port + "/stable-recheck");
             waitForState(UpdateManager.State.UPDATE_AVAILABLE, 5000L);
-            check(UpdateManager.getActiveManifest() == null && "2.9-0.2.1".equals(UpdateManager.getLatestManifest().version),
+            UpdateManager.View rechecked = UpdateManager.view();
+            check(rechecked.active == null && "2.9-0.2.1".equals(rechecked.stable.version),
                 "Recheck after stable failure must verify a fresh stable version");
             gtnhclienttweaks.ui.VerifyPreview.checkRecheckedTarget(stableRetry, "2.9-0.2.1", false);
 
@@ -582,7 +600,7 @@ public class VerifyUpdater {
             UpdateManager.initializeOnStartup(modsDir, oldJar, "2.9-0.2.0-beta3", null);
             check(!Files.exists(staleTmp), "Stale .tmp must be cleaned on startup");
             check(Files.exists(staleOld), "Legacy backup must survive startup");
-            check(UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY, "Valid pending update must resume to READY_TO_APPLY");
+            check(UpdateManager.view().state == UpdateManager.State.READY_TO_APPLY, "Valid pending update must resume to READY_TO_APPLY");
 
             UpdateManager.initializeOnStartup(modsDir, null, "2.9-0.2.0-beta3", null);
             check(!UpdateManager.launchApplierOnce(), "Unknown load path must not launch the helper");
@@ -593,7 +611,7 @@ public class VerifyUpdater {
             // termination immediately after swap is obsolete even if the name did not change.
             Files.move(pending, oldJar, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             UpdateManager.initializeOnStartup(modsDir, oldJar, "2.9-0.2.0", null);
-            check(UpdateManager.getState() == UpdateManager.State.IDLE, "Already upgraded version must return to IDLE");
+            check(UpdateManager.view().state == UpdateManager.State.IDLE, "Already upgraded version must return to IDLE");
             check(!Files.exists(pending) && !Files.exists(sidecar), "Obsolete pending files must be cleaned");
         } finally {
             VerifyUpdateFileSafety.deleteTree(tmp);
@@ -646,7 +664,8 @@ public class VerifyUpdater {
             UpdateManager.initializeOnStartup(dir, old, current, compatible);
             for (int i = 0; i < malformed.length; i++) {
                 UpdateManager.checkSync(url + "/invalid" + i, current, compatible, true);
-                check(UpdateManager.view().state == UpdateManager.State.ERROR && UpdateManager.view().stable == null,
+                UpdateManager.View rejected = UpdateManager.view();
+                check(rejected.state == UpdateManager.State.ERROR && rejected.stable == null,
                     "Malformed stable declaration must not authorize update " + i);
                 if (i < malformed.length - 1) {
                     UpdateManager.checkSync(url + "/optional" + i, current, compatible, true);
@@ -656,7 +675,7 @@ public class VerifyUpdater {
                 }
             }
             UpdateManager.checkSync(url + "/deep", current, compatible, true);
-            check(UpdateManager.getState() == UpdateManager.State.ERROR, "Deep manifest rejected without stack overflow");
+            check(UpdateManager.view().state == UpdateManager.State.ERROR, "Deep manifest rejected without stack overflow");
             UpdateManager.checkSync(url + "/valid", current, compatible, true);
             UpdateManager.View available = UpdateManager.view();
             UpdateManager.downloadSync(available.stable, dir, old);
@@ -665,12 +684,13 @@ public class VerifyUpdater {
             byte[] verifiedRecord = Files.readAllBytes(sidecar);
 
             UpdateManager.initializeOnStartup(dir, old, current, java.util.Collections.emptyMap());
-            check(UpdateManager.view().recoveryError && UpdateManager.getState() == UpdateManager.State.ERROR
+            UpdateManager.View recovery = UpdateManager.view();
+            check(recovery.recoveryError && recovery.state == UpdateManager.State.ERROR
                 && !UpdateManager.launchApplierOnce(), "Missing dependency blocks recovered update");
             check(java.util.Arrays.equals(update, Files.readAllBytes(pending))
                 && java.util.Arrays.equals(oldBytes, Files.readAllBytes(old)), "Recovery refusal retains both JARs");
             UpdateManager.initializeOnStartup(dir, old, current, compatible);
-            check(UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY, "Valid declaration resumes");
+            check(UpdateManager.view().state == UpdateManager.State.READY_TO_APPLY, "Valid declaration resumes");
 
             java.util.Properties record = new java.util.Properties();
             try (java.io.Reader reader = Files.newBufferedReader(sidecar, StandardCharsets.UTF_8)) { record.load(reader); }
@@ -708,7 +728,8 @@ public class VerifyUpdater {
                 && java.util.Arrays.equals(oldBytes, Files.readAllBytes(old)) && java.util.Arrays.equals(update, Files.readAllBytes(pending)),
                 "Failed helper retains originals and records exact attempt");
             UpdateManager.initializeOnStartup(dir, old, current, compatible);
-            check(UpdateManager.view().recoveryError && UpdateManager.getState() == UpdateManager.State.ERROR
+            recovery = UpdateManager.view();
+            check(recovery.recoveryError && recovery.state == UpdateManager.State.ERROR
                 && !UpdateManager.launchApplierOnce(), "Same failed attempt cannot be auto-launched again");
             Files.delete(target);
 
@@ -748,8 +769,8 @@ public class VerifyUpdater {
             check(UpdateManager.view().recoveryError && !UpdateManager.launchApplierOnce(), "Malformed attempt cannot authorize recovery");
 
             UpdateManager.checkSync(url + "/valid", current, compatible, true);
-            UpdateManager.downloadSync(UpdateManager.getLatestManifest(), dir, old);
-            check(!Files.exists(attempt) && UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY,
+            UpdateManager.downloadSync(UpdateManager.view().stable, dir, old);
+            check(!Files.exists(attempt) && UpdateManager.view().state == UpdateManager.State.READY_TO_APPLY,
                 "Explicit verified redownload starts a fresh attempt");
         } finally {
             server.stop(0);
@@ -791,7 +812,7 @@ public class VerifyUpdater {
             Files.write(marker, "unknown".getBytes(StandardCharsets.UTF_8));
             Files.delete(pa);
             UpdateManager.initializeOnStartup(dir, running, current, null);
-            check(UpdateManager.getState() == UpdateManager.State.IDLE && !Files.exists(sidecar),
+            check(UpdateManager.view().state == UpdateManager.State.IDLE && !Files.exists(sidecar),
                 "Known missing payload clears only its recovery record, regardless of stale attempt");
             UpdateManager.downloadSync(ma, dir, running);
             recordA = Files.readAllBytes(sidecar);
@@ -837,7 +858,7 @@ public class VerifyUpdater {
             Files.move(originalRecord, sidecar);
             UpdateManager.downloadSync(mb, dir, running);
             check(!Files.exists(pa) && java.util.Arrays.equals(second, Files.readAllBytes(pb))
-                && UpdateManager.getState() == UpdateManager.State.READY_TO_APPLY, "Verified B retires only owned A");
+                && UpdateManager.view().state == UpdateManager.State.READY_TO_APPLY, "Verified B retires only owned A");
         } finally {
             server.stop(0);
             VerifyUpdateFileSafety.deleteTree(dir);
@@ -1182,15 +1203,15 @@ public class VerifyUpdater {
             String url = "http://127.0.0.1:" + port + "/slow.json";
             UpdateManager.checkAsync(url, true);
             UpdateManager.checkAsync(url, true);
-            check(UpdateManager.getState() == UpdateManager.State.CHECKING, "State must transition to CHECKING immediately");
+            check(UpdateManager.view().state == UpdateManager.State.CHECKING, "State must transition to CHECKING immediately");
             check(checkEntered.await(5, TimeUnit.SECONDS), "Checker thread did not hit server");
             releaseCheck.countDown();
             waitForState(UpdateManager.State.UPDATE_AVAILABLE, 5000L);
             check(checkHits.get() == 1, "Concurrent checkAsync calls must trigger only 1 request, got " + checkHits.get());
 
             gtnhclienttweaks.ui.VerifyPreview.startStableDownload();
-            UpdateManager.downloadAsync();
-            check(UpdateManager.getState() == UpdateManager.State.DOWNLOADING, "State must transition to DOWNLOADING immediately");
+            UpdateManager.downloadAsync(UpdateManager.view().stable);
+            check(UpdateManager.view().state == UpdateManager.State.DOWNLOADING, "State must transition to DOWNLOADING immediately");
             check(dlEntered.await(5, TimeUnit.SECONDS), "Downloader thread did not hit server");
             gtnhclienttweaks.ui.UpdateScreen screen = new gtnhclienttweaks.ui.UpdateScreen(null);
             screen.field_146294_l = 320;
@@ -1242,10 +1263,11 @@ public class VerifyUpdater {
     private static void waitForState(UpdateManager.State target, long timeoutMs) throws InterruptedException {
         long deadline = System.currentTimeMillis() + timeoutMs;
         while (System.currentTimeMillis() < deadline) {
-            if (UpdateManager.getState() == target) return;
+            if (UpdateManager.view().state == target) return;
             Thread.sleep(10L);
         }
-        throw new AssertionError("Timed out waiting for state " + target + ", current=" + UpdateManager.getState() + " detail=" + UpdateManager.getStatusDetail());
+        UpdateManager.View latest = UpdateManager.view();
+        throw new AssertionError("Timed out waiting for state " + target + ", current=" + latest.state + " detail=" + latest.detail);
     }
 
     private static HttpHandler sendBytesHandler(final int code, final byte[] bytes) {

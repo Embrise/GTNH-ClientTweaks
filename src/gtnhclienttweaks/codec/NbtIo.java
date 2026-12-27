@@ -212,13 +212,6 @@ public final class NbtIo {
             return fallback;
         }
 
-        public byte getByte(String key, byte fallback) {
-            Tag t = entries.get(key);
-            if (t instanceof ByteTag) return ((ByteTag) t).value;
-            if (t instanceof IntTag) return (byte) ((IntTag) t).value;
-            return fallback;
-        }
-
         public String getString(String key, String fallback) {
             Tag t = entries.get(key);
             return t instanceof StringTag ? ((StringTag) t).value : fallback;

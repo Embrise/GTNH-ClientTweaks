@@ -136,8 +136,9 @@ class InstallTests(unittest.TestCase):
 
             with self.assertRaises(ValueError):
                 install.match_instance(found, "GTNH")
-            with self.assertRaises(ValueError):
-                install.match_instance(found, "999")
+            for query in ("999", "GTNH29", "GT_New_Horizons_2.9.0"):
+                with self.assertRaises(ValueError):
+                    install.match_instance(found, query)
 
     def test_find_running_pids(self):
         with _ordinary_install_temp() as tmp:
@@ -633,22 +634,13 @@ install.install_to_instance(jar, *install.sha256_file(jar), {'mods_dir': Path(sy
             (root / "build").mkdir()
             old = root / "build" / f"GTNH-ClientTweaks-{version}.jar"
             old.write_bytes(b"frozen")
-            with self.assertRaisesRegex(ValueError, "exactly one"):
+            with self.assertRaisesRegex(ValueError, "exact"):
                 install.resolve_jar(root)
-            with self.assertRaisesRegex(ValueError, "explicit"):
-                install.resolve_jar(root, version_arg=version)
             self.assertEqual(install.resolve_jar(root, jar_arg=str(old)), old)
-            for public_version in ("2.9-0.3.0", "0.1.0"):
-                public = root / "build" / f"GTNH-ClientTweaks-{public_version}.jar"
-                with zipfile.ZipFile(public, "w") as package:
-                    package.writestr("mcmod.info", json.dumps([{"version": public_version}]))
-                self.assertEqual(install.resolve_jar(root, version_arg=public_version), public)
-                with zipfile.ZipFile(public, "w") as package:
-                    package.writestr("mcmod.info", json.dumps([{"version": version}]))
-                with self.assertRaisesRegex(ValueError, "does not match"):
-                    install.resolve_jar(root, version_arg=public_version)
-            with self.assertRaises(ValueError):
-                install.resolve_jar(root, jar_arg=str(old), run_build=True)
+            with self.assertRaisesRegex(ValueError, "does not exist"):
+                install.resolve_jar(root, jar_arg=str(root / "missing.jar"))
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                install.build_parser().parse_args(["--build", "--jar", str(old)])
             self.assertEqual(old.read_bytes(), b"frozen")
 
     def test_no_artifact_stops_before_instance_discovery(self):
@@ -703,6 +695,55 @@ install.install_to_instance(jar, *install.sha256_file(jar), {'mods_dir': Path(sy
                 self.assertTrue(_fixture_io_path(mods290 / "GTNH-ClientTweaks-2.9-0.3.0-dev13.jar").is_file())
                 self.assertFalse(_fixture_io_path(mods290 / "GTNH-ClientTweaks-2.9-0.3.0-dev14.jar").exists())
                 self.assertTrue(_fixture_io_path(mods293 / "GTNH-ClientTweaks-2.9-0.3.0-dev13.jar").is_file())
+
+
+    def test_native_build_installs_current_verified_bytes_and_preserves_old_on_failure(self):
+        from tools import gradle_bootstrap
+        with _ordinary_install_temp() as tmp:
+            root = tmp.resolve()
+            version = "2.9-0.4.1-beta3"
+            effective = version + "-dev1"
+            meta = [{"version":version, "modid":"gtnhclienttweaks", "flag":True}]
+            (root / "mcmod.info").write_text(json.dumps(meta), encoding="utf8")
+            inst, mods = _make_instance(root / "instances", "Synthetic")
+            active = mods / ("GTNH-ClientTweaks-" + effective + ".jar")
+            payload = [b"first"]
+            def produced(root, *args, result, **kwargs):
+                jar = result / active.name
+                with zipfile.ZipFile(jar, "w") as z:
+                    z.writestr("META-INF/MANIFEST.MF", "FMLCorePlugin: gtnhclienttweaks.Plugin\nImplementation-Version: " + effective + "\n")
+                    z.writestr("mcmod.info", json.dumps([dict(meta[0], version=effective)]))
+                    for name in ("Plugin","ClientTweaks"):
+                        z.writestr("gtnhclienttweaks/" + name + ".class", bytes.fromhex("cafebabe"))
+                    z.writestr("fixture", payload[0])
+                (result / (jar.stem + ".sha256")).write_text(hashlib.sha256(jar.read_bytes()).hexdigest(), encoding="ascii")
+            args = ["--instances-dir", str(root / "instances"), "--build", "Synthetic"]
+            with patch.object(install, "ROOT", root), patch.object(install, "list_java_processes", return_value=[]):
+                with patch.object(gradle_bootstrap, "local_gradle", side_effect=produced), redirect_stdout(io.StringIO()):
+                    self.assertEqual(install.main(args), 0)
+                original = active.read_bytes()
+                payload[0] = b"second"
+                with patch.object(gradle_bootstrap, "local_gradle", side_effect=ValueError("build failed")):
+                    with self.assertRaisesRegex(ValueError, "build failed"):
+                        install.main(args)
+                self.assertEqual(active.read_bytes(), original)
+                with patch.object(gradle_bootstrap, "local_gradle", side_effect=produced), redirect_stdout(io.StringIO()):
+                    self.assertEqual(install.main(args), 0)
+                latest = active.read_bytes()
+                self.assertNotEqual(latest, original)
+                payload[0] = b"third"
+                build = install._build_artifact
+                def replaced_after_check(root):
+                    verified = build(root)
+                    payload[0] = b"independent replacement"
+                    produced(root, result=verified[0].parent)
+                    return verified
+                with patch.object(gradle_bootstrap, "local_gradle", side_effect=produced), \
+                        patch.object(install, "_build_artifact", side_effect=replaced_after_check), \
+                        redirect_stderr(io.StringIO()), self.assertRaisesRegex(RuntimeError, "Staged JAR SHA-256 mismatch"):
+                    install.main(args)
+                self.assertEqual(active.read_bytes(), latest)
+                self.assertEqual(list(mods.glob("*.jar")), [active])
 
 
 if __name__ == "__main__":

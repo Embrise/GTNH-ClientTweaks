@@ -5,6 +5,9 @@ import gtnhclienttweaks.config.ConfigStore;
 import gtnhclienttweaks.config.StorageLayout;
 import gtnhclienttweaks.station.Layout;
 import java.nio.file.*;
+import java.io.*;
+import java.util.zip.CRC32;
+import gtnhclienttweaks.common.BuildVersion;
 import java.util.*;
 import java.util.jar.*;
 import net.minecraft.launchwrapper.IClassTransformer;
@@ -13,6 +16,7 @@ public class VerifyPlugin {
     public static void main(String[] args) throws Exception {
         try (JarFile jar = new JarFile(Paths.get(Plugin.class.getProtectionDomain()
                 .getCodeSource().getLocation().toURI()).toFile())) {
+            verifyArchive(jar, Paths.get(args[1]));
             String entry = jar.getManifest().getMainAttributes().getValue("FMLCorePlugin");
             if (!Plugin.class.getName().equals(entry)) throw new AssertionError(entry);
             if (!"true".equals(jar.getManifest().getMainAttributes().getValue("FMLCorePluginContainsFMLMod"))
@@ -31,6 +35,42 @@ public class VerifyPlugin {
         if (Layout.current != StorageLayout.ADAPTIVE) throw new AssertionError();
         if (!actual.equals(expected)) throw new AssertionError(actual);
         verifySettings();
+    }
+
+    private static void verifyArchive(JarFile jar, Path metadata) throws Exception {
+        Path tests = Paths.get(VerifyPlugin.class.getProtectionDomain().getCodeSource().getLocation().toURI());
+        Set<String> names = new HashSet<>();
+        Enumeration<JarEntry> entries = jar.entries();
+        while (entries.hasMoreElements()) {
+            JarEntry entry = entries.nextElement();
+            String name = entry.getName();
+            if (!names.add(name) || name.startsWith("/") || name.contains("../") || name.indexOf('\\') >= 0)
+                throw new AssertionError("Duplicate or invalid product entry: " + name);
+            byte[] data;
+            try (InputStream in = jar.getInputStream(entry); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+                byte[] buffer = new byte[8192];
+                int count;
+                while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+                data = out.toByteArray();
+            }
+            CRC32 crc = new CRC32();
+            crc.update(data);
+            if (data.length != entry.getSize() || crc.getValue() != entry.getCrc()) throw new AssertionError("Invalid JAR CRC");
+            if (name.endsWith(".class") && (!name.startsWith("gtnhclienttweaks/") || Files.exists(tests.resolve(name))))
+                throw new AssertionError("External or shadowed class: " + name);
+            if (name.endsWith(".class") || name.equals("station.bin")) {
+                if (data.length < 8 || data[0] != (byte)0xca || data[1] != (byte)0xfe ||
+                        data[2] != (byte)0xba || data[3] != (byte)0xbe || data[6] != 0 || data[7] != 52)
+                    throw new AssertionError("Non-Java-8 product class: " + name);
+            }
+            if (name.equals("mcmod.info") && !Arrays.equals(data, Files.readAllBytes(metadata)))
+                throw new AssertionError("Product metadata differs from generated source");
+        }
+        if (!names.containsAll(Arrays.asList("mcmod.info", "station.bin", "META-INF/MANIFEST.MF",
+                "gtnhclienttweaks/Plugin.class", "gtnhclienttweaks/common/BuildVersion.class",
+                "gtnhclienttweaks/update/UpdateApplier.class")) ||
+                !BuildVersion.VALUE.equals(jar.getManifest().getMainAttributes().getValue("Implementation-Version")))
+            throw new AssertionError("Incomplete or wrong product identity");
     }
 
     private static void verifySettings() throws Exception {

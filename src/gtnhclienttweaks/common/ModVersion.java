@@ -11,7 +11,7 @@ public final class ModVersion {
     private ModVersion() {}
 
     private static final Pattern VERSION_PATTERN = Pattern.compile(
-        "^(?:(\\d+\\.\\d+(?:\\.\\d+)?)-)?(\\d+)\\.(\\d+)\\.(\\d+)(?:-(pre|preview|beta|rc)([1-9]\\d*))?(?:-dev([1-9]\\d*))?$"
+        "^(?:(\\d+\\.\\d+(?:\\.\\d+)?)-)?(\\d+)\\.(\\d+)\\.(\\d+)(?:-(preview|beta|rc)([1-9]\\d*))?(?:-dev([1-9]\\d*))?$"
     );
 
     private static Matcher validMatch(String raw) {
@@ -68,7 +68,7 @@ public final class ModVersion {
         int minor = Integer.parseInt(m.group(3));
         int patch = Integer.parseInt(m.group(4));
         String stage = m.group(5);
-        int rank = ("pre".equals(stage) || "preview".equals(stage)) ? 1 : "beta".equals(stage) ? 2 : "rc".equals(stage) ? 3
+        int rank = "preview".equals(stage) ? 1 : "beta".equals(stage) ? 2 : "rc".equals(stage) ? 3
             : m.group(7) == null ? 4 : 0;
         int number = m.group(6) == null ? 0 : Integer.parseInt(m.group(6));
         int released = m.group(7) == null ? 1 : 0;
@@ -80,7 +80,7 @@ public final class ModVersion {
         Matcher m = validMatch(version);
         if (m == null) return "";
         if (m.group(7) != null) return L10n.tr("gtnhclienttweaks.update.stage.dev");
-        if ("pre".equals(m.group(5)) || "preview".equals(m.group(5))) return L10n.tr("gtnhclienttweaks.update.stage.pre");
+        if ("preview".equals(m.group(5))) return L10n.tr("gtnhclienttweaks.update.stage.preview");
         if ("beta".equals(m.group(5))) return L10n.tr("gtnhclienttweaks.update.stage.beta");
         if ("rc".equals(m.group(5))) return L10n.tr("gtnhclienttweaks.update.stage.rc");
         return L10n.tr("gtnhclienttweaks.update.stage.stable");

@@ -1,12 +1,12 @@
 # kind	channel	version
 order	dev	2.9-0.4.2-dev1
 order	dev	2.9-0.4.2-dev2147483647
-order	dev	2.9-0.4.2-pre1-dev1
-order	dev	2.9-0.4.2-pre1-dev2147483647
-order	pre	2.9-0.4.2-pre1
-order	pre	2.9-0.4.2-pre2
-order	pre	2.9-0.4.2-pre10
-order	pre	2.9-0.4.2-pre2147483647
+order	dev	2.9-0.4.2-preview1-dev1
+order	dev	2.9-0.4.2-preview1-dev2147483647
+order	preview	2.9-0.4.2-preview1
+order	preview	2.9-0.4.2-preview2
+order	preview	2.9-0.4.2-preview10
+order	preview	2.9-0.4.2-preview2147483647
 order	dev	2.9-0.4.2-beta1-dev1
 order	beta	2.9-0.4.2-beta1
 order	beta	2.9-0.4.2-beta10
@@ -17,12 +17,7 @@ order	stable	2.9-0.4.2
 order	dev	2.9-0.4.3-dev1
 valid	stable	2.9.3-01.02.003
 valid	stable	2.9-2147483647.0.0
-valid	pre	2.10-0.4.2-pre2
-invalid		2.9-0.4.2-pre
-invalid		2.9-0.4.2-pre0
-invalid		2.9-0.4.2-pre01
-invalid		2.9-0.4.2-pre2147483648
-invalid		2.9-0.4.2-pre2-dev2147483648
+valid	preview	2.10-0.4.2-preview2
 invalid		2.9-2147483648.0.0
 invalid		2147483648.9-0.4.2
 invalid		2.9-0.4.2-Pre2
@@ -32,9 +27,6 @@ invalid		2.9-0.4.2-preview0
 invalid		2.9-0.4.2-preview01
 invalid		2.9-0.4.2-preview2147483648
 invalid		2.9-0.4.2-preview2-pre2
-invalid		2.9-0.4.2-dev1-pre2
-invalid		2.9-0.4.2-pre2-dev0
-invalid		2.9-0.4.2-pre2-beta1
-invalid		2.9-0.4.2-pre２
 invalid		2.9-0.4.2-beta0
 invalid		2.9-0.4.2-rc01
+invalid		2.9-0.4.2-pre2

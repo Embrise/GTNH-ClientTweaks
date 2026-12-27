@@ -28,7 +28,7 @@ public final class VerifyPreview {
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
         checkInvariants(screen);
-        if (UpdateManager.getState() != UpdateManager.State.UP_TO_DATE)
+        if (UpdateManager.view().state != UpdateManager.State.UP_TO_DATE)
             throw new AssertionError("First click must not download");
         String stage = ModVersion.stageName(previewVer);
         String confirmText = String.join("\n", screen.field_146289_q.lines.values());
@@ -47,7 +47,7 @@ public final class VerifyPreview {
             checkInvariants(screen);
             button(screen, 5);
             button(screen, 2);
-            if (UpdateManager.getState() != UpdateManager.State.UP_TO_DATE)
+            if (UpdateManager.view().state != UpdateManager.State.UP_TO_DATE)
                 throw new AssertionError("Cancel must not download");
         }
     }
@@ -87,7 +87,7 @@ public final class VerifyPreview {
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
         checkInvariants(screen);
-        assertTrue(UpdateManager.getState() == UpdateManager.State.UP_TO_DATE, "Esc must cancel armed state");
+        assertTrue(UpdateManager.view().state == UpdateManager.State.UP_TO_DATE, "Esc must cancel armed state");
         assertTrue(button(screen, 1).field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.viewVersion", prevDisp)),
             "Esc must restore download label");
 
@@ -111,7 +111,7 @@ public final class VerifyPreview {
         UpdateScreen screen = openScreen();
         GuiButton release = button(screen, 3);
         screen.clickCenter(button(screen, 1));
-        assertTrue(UpdateManager.getState() == UpdateManager.State.DOWNLOADING, "Click must start the download");
+        assertTrue(UpdateManager.view().state == UpdateManager.State.DOWNLOADING, "Click must start the download");
         assertTrue(button(screen, 3) == release, "Download must not move the footer during the click");
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
@@ -140,7 +140,7 @@ public final class VerifyPreview {
             if (b.field_146127_k != 1) continue;
             assertTrue(!b.field_146124_l, "Immediate confirmation must be disabled");
             gtnhclienttweaks.ui.shared.VerifySharedControls.dispatchDirect(screen, b);
-            assertTrue(UpdateManager.getState() == UpdateManager.State.UP_TO_DATE, "Double click must not download");
+            assertTrue(UpdateManager.view().state == UpdateManager.State.UP_TO_DATE, "Double click must not download");
             break;
         }
         for (int i = 0; i < 12; i++) screen.func_73876_c();
@@ -218,9 +218,10 @@ public final class VerifyPreview {
 
     /** Real manager failure first; then make its reason long enough to exercise the bounded reader. */
     public static void checkFailedDownload(String target) throws Exception {
-        assertTrue(UpdateManager.getState() == UpdateManager.State.ERROR && UpdateManager.isDownloadError()
-            && target.equals(UpdateManager.getActiveManifest().version), "Real failed target required");
-        String original = UpdateManager.getStatusDetail();
+        UpdateManager.View view = UpdateManager.view();
+        assertTrue(view.state == UpdateManager.State.ERROR && view.downloadError
+            && target.equals(view.active.version), "Real failed target required");
+        String original = view.detail;
         assertTrue(!original.isEmpty(), "Actual failure has no reason");
         java.lang.reflect.Field detail = UpdateManager.class.getDeclaredField("statusDetail");
         detail.setAccessible(true);
@@ -262,7 +263,7 @@ public final class VerifyPreview {
                     screen.clickCenter(button(screen, 4));
                     displayed = render(screen);
                     assertTrue(displayed.contains(failed) && hasButton(screen, 6) && !hasButton(screen, 1)
-                        && UpdateManager.getState() == UpdateManager.State.ERROR, "Returning must not grant a download");
+                        && UpdateManager.view().state == UpdateManager.State.ERROR, "Returning must not grant a download");
                 }
             }
         } finally {
@@ -279,8 +280,8 @@ public final class VerifyPreview {
         screen.func_73866_w_();
         render(screen);
         screen.clickCenter(button(screen, 2));
-        assertTrue(UpdateManager.getState() != UpdateManager.State.DOWNLOADING
-            && UpdateManager.getState() != UpdateManager.State.READY_TO_APPLY, "Recheck cannot download the failed manifest");
+        UpdateManager.State state = UpdateManager.view().state;
+        assertTrue(state != UpdateManager.State.DOWNLOADING && state != UpdateManager.State.READY_TO_APPLY, "Recheck cannot download the failed manifest");
         return screen;
     }
 

@@ -16,6 +16,21 @@ public final class VerifyPortableJava {
     public static void main(String[] args) throws Exception {
         boolean quick = args.length == 2 && "--quick".equals(args[1]);
         test("Version and independent update filenames", () -> VerifyVersionCases.run(Paths.get(args[0])));
+        migrationChecks(quick);
+        test("Update file publication and rollback", VerifyUpdateFileSafety::run);
+        test("UI tree state", VerifyTreeState::run);
+        test("UI detail consistency", VerifyDetailConsistency::run);
+        test("UI settings presentation", VerifySettingPresentation::run);
+        test("UI file settings", VerifyFileSettingView::run);
+        test("UI compare table", VerifyCompareTable::run);
+        test("UI explicit reading", VerifyExplicitReading::run);
+        test("UI observation help", VerifyObservationHelp::run);
+        test("UI import confirmation layout", VerifyImportReviewLayout::run);
+        System.out.println("VerifyPortableJava: selected core and UI tests passed (not full product/Forge verification)");
+    }
+
+    /** Shared synthetic migration regressions; Gradle runs them once via verifyCore. */
+    static void migrationChecks(boolean quick) throws Exception {
         test("Backup ownership and rollback", VerifyBackupOwnership::run);
         test("Destination world identity", VerifyWorldTargetIdentity::run);
         test("Reviewed transfer guards", VerifyTransferGuards::run);
@@ -35,7 +50,6 @@ public final class VerifyPortableJava {
         test("Commit progress", VerifyCommitProgress::run);
         test("Import estimate", VerifyImportEstimate::run);
         test("Scan coverage", VerifyScanCoverage::run);
-        test("Update file publication and rollback", VerifyUpdateFileSafety::run);
         test("Official legacy defaults (synthetic)", VerifyLegacyDefaults::run);
         test("Personal settings preview", VerifyPersonalPreview::run);
         test("Pack ordering", VerifyPackOrderCalculation::run);
@@ -45,16 +59,7 @@ public final class VerifyPortableJava {
         test("Group display units", VerifyGroupDisplayUnits::run);
         test("Export classification", VerifyExportClassification::run);
         test("Mod metadata and rows", VerifyModMetadata::run);
-        test("UI tree state", VerifyTreeState::run);
-        test("UI detail consistency", VerifyDetailConsistency::run);
-        test("UI settings presentation", VerifySettingPresentation::run);
-        test("UI file settings", VerifyFileSettingView::run);
-        test("UI compare table", VerifyCompareTable::run);
-        test("UI explicit reading", VerifyExplicitReading::run);
-        test("UI observation help", VerifyObservationHelp::run);
-        test("UI import confirmation layout", VerifyImportReviewLayout::run);
         test("UI busy progress", VerifyBusyProgress::run);
         test("UI actual import progress", VerifyImportProgress::run);
-        System.out.println("VerifyPortableJava: selected core and UI tests passed (not full product/Forge verification)");
     }
 }

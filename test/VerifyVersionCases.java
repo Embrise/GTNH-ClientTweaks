@@ -42,7 +42,7 @@ public final class VerifyVersionCases {
                 check(invalid || dev, "Valid manifest release rejected: " + value);
             }
             if (!invalid)
-                check(ModVersion.stageName(value).equals(L10n.tr("gtnhclienttweaks.update.stage." + ("preview".equals(channel) ? "pre" : channel))),
+                check(ModVersion.stageName(value).equals(L10n.tr("gtnhclienttweaks.update.stage." + channel)),
                     "Shared stage: " + value);
             if ("order".equals(kind)) {
                 if (prior != null)
@@ -51,22 +51,21 @@ public final class VerifyVersionCases {
                 prior = value;
             }
         }
-        check("2.9".equals(ModVersion.extractTrack(" 2.9-0.4.2-pre2 ")), "Legacy trim");
+        check("2.9".equals(ModVersion.extractTrack(" 2.9-0.4.2-preview2 ")), "Legacy trim");
         check(ModVersion.isStable("0.1.0") && ModVersion.extractTrack("0.1.0").isEmpty(), "Legacy unprefixed version");
         check(ModVersion.compareNumericVersion("1.10", "1.2") > 0, "Dependency comparison independent of release ordering");
-        check(ModVersion.sameReleaseBase("2.9-00.04.002-pre1", "2.9-0.4.2-pre2")
-            && ModVersion.compareVersion("2.9-00.04.002-pre2", "2.9-0.4.2-pre2") == 0,
+        check(ModVersion.sameReleaseBase("2.9-00.04.002-preview1", "2.9-0.4.2-preview2")
+            && ModVersion.compareVersion("2.9-00.04.002-preview2", "2.9-0.4.2-preview2") == 0,
             "Legacy leading base digits retain numeric semantics");
-        check(ModVersion.compareVersion("2.9-0.4.2-preview2", "2.9-0.4.2-pre2") == 0
-            && ModVersion.compareVersion("2.9-0.4.2-preview10", "2.9-0.4.2-beta1") < 0
+        check(ModVersion.compareVersion("2.9-0.4.2-preview10", "2.9-0.4.2-beta1") < 0
             && ModVersion.compareVersion("2.9-0.4.3-preview1", "2.9-0.4.2") > 0,
-            "Preview alias and stage transition");
+            "Preview ordering and stage transition");
         String lang = I18n.getLanguage();
         try {
             I18n.setLanguage("en_US");
-            check("Preview".equals(ModVersion.stageName("2.9-0.4.2-pre2")), "English preview label");
+            check("Preview".equals(ModVersion.stageName("2.9-0.4.2-preview2")), "English preview label");
             I18n.setLanguage("zh_CN");
-            check("预览版".equals(ModVersion.stageName("2.9-0.4.2-pre2")), "Chinese preview label");
+            check("预览版".equals(ModVersion.stageName("2.9-0.4.2-preview2")), "Chinese preview label");
         } finally {
             I18n.setLanguage(lang);
         }

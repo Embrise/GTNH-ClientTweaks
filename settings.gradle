@@ -7,34 +7,49 @@ pluginManagement {
 }
 rootProject.name = "GTNH-ClientTweaks"
 
-def fail = { String detail -> throw new GradleException("Gradle safety: " + detail + ". Use python tools/gradle_build.py.") }
 def root = rootDir.toPath().toAbsolutePath().normalize()
 def owned = root.resolve('build/gradle')
-def projectOutput = owned.resolve('project')
-def markerText = 'GTNH-ClientTweaks Gradle output v1\n'
+def output = owned.resolve('project')
 def files = java.nio.file.Files
 def nofollow = java.nio.file.LinkOption.NOFOLLOW_LINKS
-def safeDir = { java.nio.file.Path p ->
-    if (!files.isDirectory(p, nofollow) || files.isSymbolicLink(p) || p.toRealPath() != p) fail("non-plain directory")
+def markerText = 'GTNH-ClientTweaks Gradle output v1\n'
+def fail = { detail -> throw new GradleException("Gradle: " + detail) }
+def plain = { p ->
+    if (!files.isDirectory(p, nofollow) || p.toRealPath() != p) fail("redirected directory: " + p.fileName)
 }
-def safeMarker = { java.nio.file.Path p ->
-    if (!files.isRegularFile(p, nofollow) || files.isSymbolicLink(p) ||
-            p.toRealPath() != p || files.readString(p) != markerText) fail("unowned output")
+def ownedDir = { p, String marker ->
+    if (!files.exists(p, nofollow)) {
+        files.createDirectory(p)
+    }
+    plain(p)
+    if (marker != null) {
+        def m = p.resolve(marker)
+        if (!files.exists(m, nofollow)) {
+            files.list(p).withCloseable { entries ->
+                if (entries.findAny().isPresent()) fail("Existing directory has no project marker: " + p.fileName)
+            }
+            files.writeString(m, markerText, java.nio.file.StandardOpenOption.CREATE_NEW)
+        }
+        if (!files.isRegularFile(m, nofollow) || m.toRealPath() != m || files.readString(m) != markerText)
+            fail("Invalid project marker: " + p.fileName)
+    }
 }
-def preparing = !gradle.startParameter.offline &&
-        System.getenv('CLIENTTWEAKS_GRADLE_PREPARE') == '1' &&
-        gradle.startParameter.taskNames == ['assemble']
-if (!gradle.startParameter.offline && !preparing) fail("offline build or explicit first dependency preparation required")
-if (!gradle.startParameter.taskNames || !gradle.startParameter.taskNames.every { it in ['assemble','check','build','fullVerification','clean','tasks','help','verifyUpdater'] }) fail('unexpected task selection')
-if (gradle.gradleUserHomeDir.toPath().toAbsolutePath().normalize() != owned.resolve('user-home') ||
-        gradle.startParameter.projectCacheDir?.toPath()?.toAbsolutePath()?.normalize() != owned.resolve('project-cache')) fail("unexpected cache path")
-[root, root.resolve('build'), owned, owned.resolve('user-home'), owned.resolve('project-cache'), projectOutput].each { safeDir(it) }
-safeMarker(owned.resolve('owner'))
-safeMarker(projectOutput.resolve('.owner'))
-// Reject unowned output or redirected entries before applying any plugins.
+// Evaluate the project offline by default. The Wrapper itself may download its
+// pinned distribution on an unprepared machine, before Gradle evaluates settings.
+def preparing = System.getenv('CLIENTTWEAKS_GRADLE_PREPARE') == '1' &&
+        gradle.startParameter.taskNames == ['assemble'] && !gradle.startParameter.offline
+if (!preparing) gradle.startParameter.offline = true
+if (gradle.gradleUserHomeDir.toPath().toAbsolutePath().normalize() != owned.resolve('user-home'))
+    fail("Set GRADLE_USER_HOME to this project's build/gradle/user-home")
+plain(root)
+ownedDir(root.resolve('build'), null)
+ownedDir(owned, 'owner')
+plain(owned.resolve('user-home'))
+ownedDir(output, '.owner')
+// Keep native Gradle writes and clean confined to the dedicated output, not old
+// packages or other project material directly under build/.
 def checkTree = {
-    safeMarker(projectOutput.resolve('.owner'))
-    files.walkFileTree(projectOutput, new java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+    files.walkFileTree(output, new java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
         @Override
         java.nio.file.FileVisitResult preVisitDirectory(java.nio.file.Path p, java.nio.file.attribute.BasicFileAttributes attrs) {
             if (attrs.isSymbolicLink() || attrs.isOther() || p.toRealPath() != p) fail("redirected output directory")
@@ -42,19 +57,15 @@ def checkTree = {
         }
         @Override
         java.nio.file.FileVisitResult visitFile(java.nio.file.Path p, java.nio.file.attribute.BasicFileAttributes attrs) {
-            if (attrs.isSymbolicLink() || attrs.isOther() || !attrs.isRegularFile()) fail("redirected output entry")
+            if (!attrs.isRegularFile() || attrs.isSymbolicLink() || attrs.isOther()) fail("redirected output entry")
             java.nio.file.FileVisitResult.CONTINUE
         }
     })
 }
-checkTree()
+// Recursive inspection is needed before deletion, not on every ordinary build.
 gradle.beforeProject { p ->
-    if (p == p.rootProject) {
-        p.layout.buildDirectory.set(projectOutput.toFile())
-        p.layout.buildDirectory.disallowChanges()
-        p.extensions.extraProperties.set('checkOwnedOutput', checkTree)
-    } else fail("unexpected subproject")
+    p.layout.buildDirectory.set(output.toFile())
+    p.layout.buildDirectory.disallowChanges()
+    p.extensions.extraProperties.set('checkOwnedOutput', checkTree)
 }
-
-
 apply from: 'gradle/verify-rfg-inputs.gradle'

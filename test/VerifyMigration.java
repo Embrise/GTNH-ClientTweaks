@@ -52,43 +52,25 @@ public class VerifyMigration {
     }
 
     public static void main(String[] args) throws Exception {
+        // Only the composed Gradle entry points already ran the shared tests.
+        boolean afterCore = args.length > 0 && "--after-core".equals(args[0]);
+        int firstPack = afterCore ? 1 : 0;
+        if ((args.length - firstPack) % 2 != 0) throw new IllegalArgumentException("Expected version/path pairs");
         long phase = System.nanoTime();
+        if (!afterCore) {
+            VerifyPortableJava.migrationChecks(false);
+            phase = timing("shared synthetic migration regressions", phase);
+        }
         if ("1".equals(System.getenv("CLIENTTWEAKS_LARGE_WORLD_TEST"))) {
             testLargeWorld();
             phase = timing("1 GiB ZIP round trip", phase);
         }
         testExtraMods();
-        for (int i = 0; i < args.length; i += 2) testFreshPack(args[i], java.nio.file.Paths.get(args[i + 1]));
+        for (int i = firstPack; i < args.length; i += 2) testFreshPack(args[i], java.nio.file.Paths.get(args[i + 1]));
         phase = timing("mod samples and available official packs", phase);
         testScanDiagnostics();
-        VerifyPersonalPreview.run();
-        VerifyMigrationSelection.run();
-        VerifyGroupSummary.run();
-        VerifyGroupDisplayUnits.run();
-        VerifyLegacyDefaults.run();
-        gtnhclienttweaks.ui.migration.VerifyBusyProgress.run();
-        gtnhclienttweaks.ui.migration.VerifyImportProgress.run();
         gtnhclienttweaks.ui.VerifyStartupRecoveryNotice.run();
         phase = timing("scan, selection and interface regressions", phase);
-        VerifyTransferGuards.run();
-        gtnhclienttweaks.migration.source.VerifyPathObservation.run();
-        gtnhclienttweaks.migration.source.VerifyPreviewWalkSafety.run();
-        VerifyBackupPathPerformance.run();
-        VerifyCommitProgress.run();
-        VerifyImportEstimate.run();
-        VerifyTransferMetadataPerformance.run();
-        VerifyInputBudgets.run();
-        VerifyScanCoverage.run();
-        VerifySelectedPaths.run();
-        VerifyExportClassification.run();
-        VerifySettingDiff.run();
-        VerifyModMetadata.run();
-        VerifyModRiskCoverage.run(gtnhclienttweaks.ui.migration.VerifyModMetadataRows::targetOnlyDisabled);
-        VerifyBackupOwnership.run();
-        VerifyArchiveBoundaries.run();
-        VerifyNativeBoundaries.run();
-        VerifyPackOrderCalculation.run();
-        phase = timing("path scale, transfer, backup and validation regressions", phase);
         testIncompletePacks();
         testExtraFileOwnership();
         testVanillaOptions();
@@ -101,7 +83,6 @@ public class VerifyMigration {
         testWorldCopy();
         testCompanions();
         testWorldProtection();
-        VerifyWorldTargetIdentity.run();
         testWorldPublicationRecovery();
         testCompleteTree();
         phase = timing("settings and world import regressions", phase);

@@ -1,9 +1,0 @@
-{
-  "distribution": "gradle-9.7.1-bin.zip",
-  "originEvidence": "Official distribution SHA and verified wrapper extraction tree (not a present archive re-hash)",
-  "archiveSha256": "acd53f1edaf02f1a8ff99879f8a34b302661a057d9b063ae9e35b552f804d20a",
-  "fileCount": 712,
-  "totalBytes": 170196887,
-  "treeEncoding": "UTF-8 sorted relative POSIX paths: path + NUL + lowercase SHA-256 + LF",
-  "treeSha256": "bb4c2c323ccf0b6037147b21facf5cc11965f7797cd799aa0e3d182ade0f09c0"
-}
