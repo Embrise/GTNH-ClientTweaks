@@ -129,6 +129,27 @@ public final class VerifyBackupPathPerformance {
         // Also exercise the complete public format-2 restore entry, not just its internal batch.
         BackupTransaction.restore(game, original);
         for (Path file : files) if (Files.exists(file)) throw new AssertionError("Public restore did not remove remaining addition");
+
+        // Existing-file replacements retain a private original inode; they still require only
+        // a bounded number of cheap plain checks per changed file, never a deep strict walk.
+        Method write = BackupTransaction.class.getDeclaredMethod("write", Path.class, byte[].class);
+        write.setAccessible(true);
+        int replacements = 32;
+        Path folder = Files.createDirectories(game.resolve("screenshots/replacements"));
+        try (BackupTransaction tx = ctor.newInstance(game, "batch-replace")) {
+            Object guard = boundaryField.get(tx);
+            for (int i = 0; i < replacements; i++) {
+                Path file = folder.resolve("tile-" + i + ".png");
+                Files.write(file, new byte[]{1});
+                write.invoke(tx, file, new byte[]{2});
+            }
+            long beforePlain = plain.getLong(guard), beforeStrict = strict.getLong(guard);
+            commit.invoke(tx, (Object) null);
+            if (ordinary) budget("replace publish", guard, plain, strict, beforePlain, beforeStrict, replacements, 6, 9);
+        }
+        for (int i = 0; i < replacements; i++)
+            if (Files.readAllBytes(folder.resolve("tile-" + i + ".png"))[0] != 2)
+                throw new AssertionError("Ordinary batch replacement lost data");
     }
 
     private static void budget(String phase, Object guard, Field plain, Field strict, long beforePlain,

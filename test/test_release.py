@@ -1,4 +1,5 @@
 import io
+import fnmatch
 import json
 import os
 import warnings
@@ -25,11 +26,11 @@ class ReleaseTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             r.verify_files(version, {}, dict(item, prerelease={}), b"test", False)
 
-    def item(self, version, raw):
-        name = "GTNH-ClientTweaks-" + version + ".jar"
-        return dict(track="2.9", schemaVersion=1, version=version, fileName=name, size=len(raw), sha256=r.digest(raw),
-                    releaseUrl=r.ORIGIN + "/releases/tag/v" + version,
-                    downloadUrl=r.ORIGIN + "/releases/download/v" + version + "/" + name, summary="ok")
+    def item(self, version, raw, layered=False):
+        identity = r.release_identity(version, layered=layered)
+        return dict(track="2.9", schemaVersion=1, version=version, fileName=identity.file_name,
+                    size=len(raw), sha256=r.digest(raw), releaseUrl=identity.release_url,
+                    downloadUrl=identity.download_url, summary="ok")
 
     def make_jar(self, mcmod, payload=b"fixture payload", date=(2024, 1, 1, 0, 0, 0), name="fixture.class"):
         stream = io.BytesIO()
@@ -39,9 +40,9 @@ class ReleaseTest(unittest.TestCase):
         return stream.getvalue()
 
     @contextmanager
-    def publication(self, version="2.9-0.2.1-beta5"):
+    def publication(self, version="2.9-0.2.1-beta5", *, layered=False, stable_layered=False):
         # Full publish entry with only synthetic files and mocked network/Git writes.
-        preview = "-beta" in version
+        preview = any("-" + stage in version for stage in ("pre", "beta", "rc"))
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)
             build = root / "build"
@@ -59,22 +60,40 @@ class ReleaseTest(unittest.TestCase):
             body = jar.with_name(jar.stem + "-release.md")
             body.write_bytes(r.release_notes((root / note).read_text(encoding="utf8"),
                                              None if preview else version)[1].encode())
+            inputs = jar.with_name(jar.stem + "-inputs.json")
             index = build / "pages/index.html"
             index.write_bytes(b"preview")
-            before = dict(track="2.9", version="2.9-0.2.0", schemaVersion=1)
-            tag = "v" + version
+            before = self.item("2.9-0.2.0", b"old synthetic artifact", stable_layered)
+            before.pop("summary")  # Legacy root with no display notes: preserve old resume fixture.
+            identity = r.release_identity(version, layered=layered)
+            tag = identity.tag
             f = SimpleNamespace(root=root, build=build, path=path, jar=jar, body=body, index=index,
                                 note=root / note, version=version, tag=tag, mcmod=mcmod, before=before,
                                 head="a"*40, tree="b"*40, tags=[], events=[], calls=[],
                                 status=b"", urls=[r.ORIGIN], push_urls=[r.ORIGIN], config={},
-                                approved_head="a"*40, tag_object=None, after_tag=None)
+                                approved_head="a"*40, tag_object=None, after_tag=None, identity=identity,
+                                local_extra_tags=set(), remote_extra_tags={})
+            f.release_files = {name: (root / name).read_bytes() for name in (
+                {"mcmod.info", note} if preview else {"mcmod.info", "CHANGELOG.md", "README.md"})}
+            f.release_parents = [f.head, "d"*40]
+            f.source_base = "d"*40
+            f.pages_base = "e"*40
+            f.remote_source, f.remote_pages, f.remote_tag = f.head, f.pages_base, None
+            f.cached_source, f.cached_pages = f.remote_source, f.remote_pages
+            f.source_commits = {f.source_base, f.approved_head, "c"*40}
+            f.page_commits = {f.pages_base: (dict(before), b"published old preview")}
+            f.page_parents = {f.pages_base: None}
 
             def rebuild(payload=b"fixture payload", date=(2024, 1, 1, 0, 0, 0), **changes):
                 f.raw = self.make_jar(mcmod, payload, date)
+                record = dict(name="fixture.bin", size=1, sha256="1"*64)
+                inputs.write_bytes(json.dumps(dict(artifactSha256=r.digest(f.raw), inputs=dict(
+                    compiler=[record], classpath=[record], target=8, javacVersion="fixture"))).encode())
                 jar.write_bytes(f.raw)
-                f.item = dict(self.item(version, f.raw), history={}, **changes)
+                f.item = dict(self.item(version, f.raw, layered), history={}, **changes)
                 f.manifest = dict(before, prerelease=f.item) if preview else f.item
                 path.write_bytes(json.dumps(f.manifest).encode())
+                return build
 
             rebuild()
             f.rebuild = rebuild
@@ -82,7 +101,7 @@ class ReleaseTest(unittest.TestCase):
             prepared.mkdir()
             names = {"mcmod.info", note} | (set() if preview else {"README.md"})
             records = {}
-            for file in [*(root / name for name in names), jar, body, path, index]:
+            for file in [*(root / name for name in names), jar, body, path, index, inputs]:
                 relative = file.relative_to(root if file.parent == root or root / "releases" in file.parents else build)
                 data = file.read_bytes()
                 target = prepared / relative
@@ -91,32 +110,90 @@ class ReleaseTest(unittest.TestCase):
                 records[relative.as_posix()] = dict(size=len(data), sha256=r.digest(data))
             f.approval = prepared / "metadata.json"
             f.approval.write_bytes(json.dumps(dict(sourceCommit=f.head, sourceTree=f.tree,
-                version=version, artifactBytes=len(f.raw), artifactSha256=r.digest(f.raw), files=records)).encode())
+                version=version, releaseTag=tag, artifactContract="exact-v1", artifactBytes=len(f.raw), artifactSha256=r.digest(f.raw),
+                cachedSourceCommit=f.head, cachedPagesCommit=f.pages_base, publicationMode="merged-mainline",
+                releasePreparationBase=f.release_parents[1], files=records)).encode())
             f.approval_sha = r.digest(f.approval.read_bytes())
 
-            def git(cmd, *args):
+            def git(cmd, *args, data=None, env=None):
                 f.calls.append((cmd, *args))
+                if cmd == "fetch":
+                    f.cached_source, f.cached_pages = f.remote_source, f.remote_pages
+                    return b""
+                if cmd == "ls-remote":
+                    refs = {"refs/heads/2.9": f.remote_source, "refs/heads/gh-pages": f.remote_pages,
+                            "refs/tags/" + tag: f.remote_tag, **f.remote_extra_tags}
+                    patterns = ("refs/heads/2.9", "refs/heads/gh-pages",
+                                *("refs/tags/" + p for p in identity.tag_patterns()))
+                    self.assertEqual(args, ("--refs", "origin", *patterns))
+                    return "".join(f"{commit}\t{ref}\n" for ref, commit in refs.items()
+                                   if commit and any(fnmatch.fnmatchcase(ref, p) for p in patterns)).encode()
+                if cmd == "log":
+                    commit = args[3]
+                    history = []
+                    while commit:
+                        history.append(commit)
+                        commit = f.page_parents.get(commit)
+                    return "\n".join(history).encode()
+                if cmd == "cat-file":
+                    self.assertEqual(args, ("--batch",))
+                    blobs = []
+                    for spec in data.decode("ascii").splitlines():
+                        commit, path = spec.split(":", 1)
+                        self.assertEqual(path, "update/2.9/v1.json")
+                        raw = json.dumps(f.page_commits[commit][0]).encode()
+                        blobs.append(b"a"*40 + b" blob " + str(len(raw)).encode() + b"\n" + raw + b"\n")
+                    return b"".join(blobs)
+                if cmd == "rev-list":
+                    self.assertEqual(args, ("--parents", "-n", "1", f.head))
+                    return " ".join(f.release_parents).encode()
+                if cmd == "diff-tree":
+                    if "-z" in args:
+                        self.assertEqual(args, ("--no-commit-id", "--name-only", "-r", "--no-renames", "-z",
+                                                f.release_parents[1], f.head))
+                        return ("\0".join(f.release_files) + "\0").encode()
+                    self.assertEqual(args, ("--no-commit-id", "--name-only", "-r", f.head))
+                    return "\n".join(f.release_files).encode()
+                if cmd == "ls-tree":
+                    self.assertEqual(args[:4], ("-z", f.head, "--", args[3]))
+                    return ("100644 blob " + "0"*40 + "\t" + args[3] + "\0").encode()
+                if cmd == "show":
+                    parent, file = args[0].split(":", 1)
+                    if parent == f.approved_head:
+                        return f.release_files[file]
+                    stored = f.page_commits[parent]
+                    return stored[1] if file == "index.html" else json.dumps(stored[0]).encode()
                 if cmd == "tag":
                     if args[0] == "--list":
-                        return b"tag" if f.tags else b""
+                        self.assertEqual(args[1:], identity.tag_patterns())
+                        return "\n".join(t for t in [*f.tags, *f.local_extra_tags]
+                                         if any(fnmatch.fnmatchcase(t, p) for p in args[1:])).encode()
                     self.assertEqual(args, (tag, f.approved_head))
                     f.tags.append(args[0])
                     f.tag_object = args[1]
                     if f.after_tag:
                         f.after_tag()
                 if cmd == "push":
-                    f.events.append("source")
-                    self.assertEqual(args, ("--no-follow-tags", "--no-mirror", "--atomic", "origin",
-                        f"{f.approved_head}:refs/heads/2.9", f"{f.tag_object}:refs/tags/{tag}"))
+                    f.events.append("tag")
+                    self.assertEqual(args, ("--no-follow-tags", "--no-mirror", "origin",
+                                            f"{f.tag_object}:refs/tags/{tag}"))
+                    f.remote_tag = f.tag_object
                 if cmd == "config":
                     return f.config.get(args[-1], b"false")
                 if cmd == "remote":
                     return "\n".join(f.push_urls if "--push" in args else f.urls).encode()
                 if cmd == "rev-parse":
+                    if args == ("--is-shallow-repository",):
+                        return b"false"
+                    if args[:2] == ("--verify", "--end-of-options"):
+                        candidate = args[2].removesuffix("^{commit}")
+                        return candidate.encode() if candidate in f.source_commits or candidate in f.page_commits else b""
                     if args[0] == "HEAD^{tree}":
                         return f.tree.encode()
                     if args[0] == "origin/gh-pages":
-                        return b"page"
+                        return f.cached_pages.encode()
+                    if args[0] == "origin/2.9":
+                        return f.cached_source.encode()
                     if args[0] == "refs/tags/" + tag:
                         return f.tag_object.encode()
                     if args[0] in ("refs/tags/" + tag + "^{commit}", str(f.tag_object) + "^{commit}"):
@@ -124,20 +201,30 @@ class ReleaseTest(unittest.TestCase):
                     return f.head.encode()
                 if cmd == "status":
                     return f.status
-                return {"branch": b"2.9", "show": json.dumps(before).encode()}.get(cmd, b"")
+                return {"branch": b"2.9"}.get(cmd, b"")
 
             def read(url, limit):
                 if url == f.item["downloadUrl"]:
                     f.events.append("download")
                     return f.raw
-                if "?check=" in url and "pages" not in f.events:
-                    return json.dumps(before).encode()
-                return path.read_bytes()
+                return json.dumps(f.page_commits[f.remote_pages][0]).encode()
 
-            f.request = Mock(return_value={"tag_name": "v" + (before["version"] if preview else version)})
+            def upload_pages(parent, files):
+                self.assertEqual(parent, f.remote_pages)
+                f.events.append("pages")
+                f.remote_pages = "f"*40
+                f.page_parents[f.remote_pages] = parent
+                f.page_commits[f.remote_pages] = (json.loads(files["update/2.9/v1.json"]), files["index.html"])
+
+            f.request = Mock(return_value={"tag_name": r.identity_from_item(before).tag if preview else tag})
+            class SyntheticBuild(Mock):
+                def __call__(self, *args, **kwargs):
+                    output = super().__call__(*args, **kwargs)
+                    return build if output is None else output
+
             with patch.multiple(r, ROOT=root, BUILD=build, git=git, github=Mock(return_value=f.request),
-                                check_build=Mock(), download=Mock(side_effect=read),
-                                push_pages=Mock(side_effect=lambda *_: f.events.append("pages"))), \
+                                check_build=SyntheticBuild(return_value=build), download=Mock(side_effect=read),
+                                push_pages=Mock(side_effect=upload_pages)), \
                     patch.object(r.time, "sleep"), patch("builtins.print"):
                 yield f
 
@@ -150,21 +237,23 @@ class ReleaseTest(unittest.TestCase):
     def test_retry_after_failed_upload(self):
         with self.publication() as f:
             draft = dict(id=1, draft=True, prerelease=True, body="ok", tag_name=f.tag, assets=[])
-            asset = dict(name=f.jar.name, size=len(f.raw), digest="sha256:" + r.digest(f.raw), state="uploaded")
+            asset = dict(name=f.jar.name, size=len(f.raw), digest="sha256:" + r.digest(f.raw), state="uploaded",
+                         browser_download_url=f.item["downloadUrl"])
             live = dict(draft, draft=False, html_url=f.item["releaseUrl"], assets=[asset])
             f.request.side_effect = [[], draft, TimeoutError(), [draft], asset, live,
                                      {"tag_name": "v" + f.before["version"]}]
             with self.assertRaises(TimeoutError):
                 r.publish(f.version, f.approval, f.approval_sha)
-            self.assertEqual(f.events, ["source"])
+            self.assertEqual(f.events, ["tag"])
             # Even a valid marker is not authority to resume without the reviewed snapshot.
             with self.assertRaisesRegex(ValueError, "Approved metadata SHA"):
                 r.publish(f.version, f.approval, "0" * 64)
-            self.assertEqual(f.events, ["source"])
+            self.assertEqual(f.events, ["tag"])
             # A self-consistent but different reviewed package cannot bypass the gate on resume either.
             approved_jar = f.approval.parent / f.jar.name
             approved_manifest = f.approval.parent / "pages/update/2.9/v1.json"
-            old = {p: p.read_bytes() for p in (f.approval, approved_jar, approved_manifest)}
+            approved_inputs = f.approval.parent / (f.jar.stem + "-inputs.json")
+            old = {p: p.read_bytes() for p in (f.approval, approved_jar, approved_manifest, approved_inputs)}
             other = self.make_jar(f.mcmod, payload=b"another approved payload")
             manifest = json.loads(old[approved_manifest])
             manifest["prerelease"].update(sha256=r.digest(other), size=len(other))
@@ -172,38 +261,363 @@ class ReleaseTest(unittest.TestCase):
             approved_manifest.write_bytes(json.dumps(manifest).encode())
             metadata = json.loads(old[f.approval])
             metadata.update(artifactBytes=len(other), artifactSha256=r.digest(other))
-            for file in (approved_jar, approved_manifest):
+            inputs_record = json.loads(old[approved_inputs])
+            inputs_record["artifactSha256"] = r.digest(other)
+            approved_inputs.write_bytes(json.dumps(inputs_record).encode())
+            for file in (approved_jar, approved_manifest, approved_inputs):
                 blob = file.read_bytes()
                 metadata["files"][file.relative_to(f.approval.parent).as_posix()] = dict(
                     size=len(blob), sha256=r.digest(blob))
             f.approval.write_bytes(json.dumps(metadata).encode())
-            with self.assertRaisesRegex(ValueError, "differ from approved snapshot"):
+            with self.assertRaisesRegex(ValueError, "matching verified build"):
                 r.publish(f.version, f.approval, r.digest(f.approval.read_bytes()))
-            self.assertEqual(f.events, ["source"])
+            self.assertEqual(f.events, ["tag"])
             for file, blob in old.items():
                 file.write_bytes(blob)
             r.publish(f.version, f.approval, f.approval_sha)
             self.assertEqual(f.tags, [f.tag])
-            self.assertEqual(f.events, ["source", "source", "download", "pages"])
+            self.assertEqual(f.events, ["tag", "tag", "download", "pages"])
             r.check_build.assert_called_once()
+            # Rebuilt scratch files are not the approved artifact on exact retries.
             f.jar.write_bytes(b"changed")
-            with self.assertRaisesRegex(ValueError, "matching verified build"):
+            approved_jar.write_bytes(b"changed")
+            with self.assertRaisesRegex(ValueError, "Approved file differs"):
                 r.publish(f.version, f.approval, f.approval_sha)
 
+    def test_flat_preview_keeps_layered_stable_root_and_latest(self):
+        with self.publication("2.9-0.2.1-preview2", stable_layered=True) as f, patch.object(r, "publish_jar"):
+            r.publish(f.version, f.approval, f.approval_sha)
+            self.assertEqual(f.events, ["tag", "pages"])
+            self.assertEqual(f.request.call_args.args, ("/latest",))
+            self.assertEqual(r.identity_from_item(f.before).tag, "2.9/v0.2.0/stable")
+            self.assertEqual({k:v for k,v in f.manifest.items() if k != "prerelease"}, f.before)
+            r.check_build.assert_called_once_with(pack_dir=None, pages_base=f.pages_base, notes=f.note)
+
+    def test_alternate_parent_child_conflict_and_race(self):
+        for place in ("local", "remote", "remote-during-build", "local-during-build"):
+            for kind in ("alternate", "child"):
+                with self.subTest(place=place, kind=kind), self.publication() as f:
+                    tag = f.identity.alternate_tag if kind == "alternate" else f.tag + "/child"
+                    def conflict(*_, **kw):
+                        if place.startswith("local"):
+                            f.local_extra_tags.add(tag)
+                        else:
+                            f.remote_extra_tags["refs/tags/" + tag] = "2"*40
+                    if place.endswith("during-build"):
+                        r.check_build.side_effect = conflict
+                    else:
+                        conflict()
+                    with self.assertRaisesRegex(ValueError, "tag path conflict"):
+                        r.publish(f.version, f.approval, f.approval_sha)
+                    self.assert_not_exposed(f)
+        with self.publication(layered=True) as f:
+            with self.assertRaisesRegex(ValueError, "flat identity"):
+                r.publish(f.version, f.approval, f.approval_sha)
+            self.assert_not_exposed(f)
+
     def test_reviewed_zip_metadata_only_change(self):
-        for version in ("2.9-0.2.1-beta5", "2.9-0.2.1"):
+        for version in ("2.9-0.2.1-beta5", "2.9-0.2.1-rc1", "2.9-0.2.1-preview2", "2.9-0.2.1"):
             with self.subTest(version=version), self.publication(version) as f, patch.object(r, "publish_jar") as expose:
-                prior = r.digest(f.raw)
-                r.check_build.side_effect = lambda *_: f.rebuild(date=(2025, 1, 1, 0, 0, 0))
+                original = f.raw
+                prior = r.digest(original)
+                r.check_build.side_effect = lambda *_, **kw: f.rebuild(date=(2025, 1, 1, 0, 0, 0))
                 r.publish(f.version, f.approval, f.approval_sha.upper())
                 self.assertNotEqual(prior, r.digest(f.raw))
+                r.check_build.assert_called_once_with(pack_dir=None, pages_base=f.pages_base,
+                                                      notes=f.note if len(version.split("-")) > 2 else None)
                 self.assertEqual(f.tags, [f.tag])
-                self.assertEqual(f.events, ["source", "pages"])
-                self.assertEqual(expose.call_args.args[3], f.raw)
+                self.assertEqual(f.events, ["tag", "pages"])
+                self.assertEqual(expose.call_args.args[3], original)
+                self.assertEqual(r.push_pages.call_args.args[1]["update/2.9/v1.json"],
+                    (f.approval.parent / "pages/update/2.9/v1.json").read_bytes())
+
+    def update_approval(self, f, **changes):
+        metadata = json.loads(f.approval.read_bytes())
+        for key, value in changes.items():
+            if value is None:
+                metadata.pop(key, None)
+            else:
+                metadata[key] = value
+        f.approval.write_bytes(json.dumps(metadata).encode())
+        f.approval_sha = r.digest(f.approval.read_bytes())
+
+    def advance_pages(self, f, manifest=None, index=None):
+        parent = f.remote_pages
+        old_manifest, old_index = f.page_commits[parent]
+        f.remote_pages = f"{len(f.page_commits):040x}"
+        f.page_parents[f.remote_pages] = parent
+        f.page_commits[f.remote_pages] = (dict(old_manifest if manifest is None else manifest),
+                                         old_index if index is None else index)
+
+    def test_approved_source_and_pages_baseline_stops_before_tag(self):
+        for change in ("source", "new-preview", "same-track", "index", "json-type"):
+            with self.subTest(change=change), self.publication("2.9-0.2.1") as f:
+                if change == "source":
+                    # Still an ancestor of the source under review, but not the approved ancestor.
+                    f.remote_source = "c"*40
+                elif change == "new-preview":
+                    self.advance_pages(f, dict(f.before, prerelease=self.item("2.9-0.2.1-beta1", b"new")))
+                elif change == "same-track":
+                    self.advance_pages(f, dict(f.before, summary="changed"))
+                elif change == "index":
+                    self.advance_pages(f, index=b"changed shared preview")
+                else:
+                    f.page_commits[f.pages_base][0]["extra"] = 1
+                    self.advance_pages(f, dict(f.before, extra=True))
+                with self.assertRaisesRegex(ValueError, "Approved (mainline changed|Pages baseline changed)"):
+                    r.publish(f.version, f.approval, f.approval_sha)
+                r.check_build.assert_not_called()
+                self.assert_not_exposed(f)
+
+    def test_public_preview_then_withdrawal_still_requires_new_history_review(self):
+        with self.publication() as f:
+            added = self.item("2.9-0.2.1-beta2", b"published")
+            self.advance_pages(f, dict(f.before, prerelease=added))
+            self.advance_pages(f, f.before)
+            # Current v1 and shared index are byte-equivalent to the originally
+            # approved public baseline, but this same-cycle preview is now history.
+            self.assertEqual(f.page_commits[f.remote_pages], f.page_commits[f.pages_base])
+            with self.assertRaisesRegex(ValueError, "Approved published history changed"):
+                r.publish(f.version, f.approval, f.approval_sha)
+            r.check_build.assert_not_called()
+            self.assert_not_exposed(f)
+
+    def test_withdrawn_higher_preview_stops_earlier_candidate(self):
+        with self.publication("2.9-0.2.1-preview2") as f:
+            added = self.item("2.9-0.2.1-pre10", b"published later preview")
+            self.advance_pages(f, dict(f.before, prerelease=added))
+            self.advance_pages(f, f.before)
+            self.assertEqual(f.page_commits[f.remote_pages], f.page_commits[f.pages_base])
+            with self.assertRaisesRegex(ValueError, "advance beyond previously published"):
+                r.publish(f.version, f.approval, f.approval_sha)
+            r.check_build.assert_not_called()
+            self.assert_not_exposed(f)
+
+    def test_unrelated_pages_commit_can_advance_before_first_publish(self):
+        with self.publication("2.9-0.2.1") as f, patch.object(r, "publish_jar"):
+            self.advance_pages(f)  # Only unrelated paths changed; both overwritten files are identical.
+            parent = f.remote_pages
+            r.publish(f.version, f.approval, f.approval_sha)
+            self.assertEqual(f.events, ["tag", "pages"])
+            self.assertEqual(r.push_pages.call_args.args[0], parent)
+
+    def test_exact_input_binding_and_preview_alias_rejection(self):
+        with self.publication() as f:
+            inputs = f.jar.with_name(f.jar.stem + "-inputs.json")
+            def changed(*_, **kw):
+                record = json.loads(inputs.read_bytes())
+                record["inputs"]["javacVersion"] = "different compiler"
+                inputs.write_bytes(json.dumps(record).encode())
+            r.check_build.side_effect = changed
+            with self.assertRaisesRegex(ValueError, "production inputs differ"):
+                r.publish(f.version, f.approval, f.approval_sha)
+            self.assert_not_exposed(f)
+        with self.publication("2.9-0.2.1-preview2") as f:
+            f.remote_extra_tags["refs/tags/v2.9-0.2.1-pre2"] = "9"*40
+            with self.assertRaisesRegex(ValueError, "tag path conflict"):
+                r.publish(f.version, f.approval, f.approval_sha)
+            self.assert_not_exposed(f)
+        with self.publication() as f:
+            self.update_approval(f, artifactContract=None)
+            with self.assertRaisesRegex(ValueError, "Only merged-mainline exact-v1"):
+                r.publish(f.version, f.approval, f.approval_sha)
+            self.assert_not_exposed(f)
+
+    def test_exact_publication_rechecks_release_only_commit(self):
+        for change in ("extra", "missing", "committed-bytes"):
+            with self.subTest(change=change), self.publication() as f:
+                if change == "extra":
+                    f.release_files["unexpected.py"] = b"unreviewed"
+                elif change == "missing":
+                    del f.release_files["mcmod.info"]
+                else:
+                    f.release_files["mcmod.info"] += b" "
+                with self.assertRaisesRegex(ValueError, "release preparation commit|Release preparation commit|committed bytes"):
+                    r.publish(f.version, f.approval, f.approval_sha)
+                self.assertFalse(any(call[0] in ("fetch", "ls-remote", "push") for call in f.calls))
+                self.assert_not_exposed(f)
+                r.check_build.assert_not_called()
+
+    def merged_approval(self, f, merge=True):
+        if merge:
+            f.release_parents.append("c"*40)
+        f.remote_source = f.cached_source = f.head
+        self.update_approval(f, publicationMode="merged-mainline",
+                             releasePreparationBase=f.release_parents[1], cachedSourceCommit=f.head)
+
+    def test_merged_mainline_only_pushes_tag_and_resumes(self):
+        for merge in (False, True):
+            with self.subTest(merge=merge), self.publication() as f, patch.object(r, "publish_jar") as asset:
+                self.merged_approval(f, merge)
+                original = f.raw
+                r.check_build.side_effect = lambda *_, **kw: f.rebuild(date=(2025, 1, 1, 0, 0, 0))
+                asset.side_effect = TimeoutError
+                with self.assertRaises(TimeoutError):
+                    r.publish(f.version, f.approval, f.approval_sha)
+                self.assertEqual(f.events, ["tag"])
+                asset.side_effect = None
+                r.publish(f.version, f.approval, f.approval_sha)
+                self.assertEqual(f.events, ["tag", "tag", "pages"])
+                r.publish(f.version, f.approval, f.approval_sha)
+                self.assertEqual(f.events, ["tag", "tag", "pages", "tag"])
+                r.check_build.assert_called_once()
+                r.push_pages.assert_called_once()
+                self.assertTrue(all(call.args[3] == original for call in asset.call_args_list))
+                self.assertEqual(f.remote_source, f.head)
+
+    def test_merged_mainline_invalid_guard_or_drift(self):
+        for change in ("extra", "wrong-base", "wrong-cache", "remote-advance", "octopus"):
+            with self.subTest(change=change), self.publication() as f:
+                self.merged_approval(f)
+                if change == "extra":
+                    f.release_files["feature.java"] = b"feature"
+                elif change == "wrong-base":
+                    self.update_approval(f, releasePreparationBase="c"*40)
+                elif change == "wrong-cache":
+                    self.update_approval(f, cachedSourceCommit=f.source_base)
+                elif change == "remote-advance":
+                    f.remote_source = f.cached_source = "c"*40
+                else:
+                    f.release_parents.append("d"*40)
+                with self.assertRaises(ValueError):
+                    r.publish(f.version, f.approval, f.approval_sha)
+                self.assert_not_exposed(f)
+                r.check_build.assert_not_called()
+
+    def test_merged_mainline_approval_bytes_never_replaced(self):
+        with self.publication() as f:
+            self.merged_approval(f)
+            p = f.approval.parent / f.jar.name
+            p.write_bytes(self.make_jar(f.mcmod, date=(2025, 1, 1, 0, 0, 0)))
+            with self.assertRaisesRegex(ValueError, "Approved file differs"):
+                r.publish(f.version, f.approval, f.approval_sha)
+            self.assert_not_exposed(f)
+
+    def test_remote_ref_changes_during_build_stop_before_tag(self):
+        for change in ("source", "pages", "tag"):
+            with self.subTest(change=change), self.publication() as f:
+                def rebuild(*_, **kw):
+                    if change == "source":
+                        f.remote_source = "c"*40
+                    elif change == "pages":
+                        self.advance_pages(f)
+                    else:
+                        f.remote_tag = f.approved_head
+                r.check_build.side_effect = rebuild
+                with self.assertRaisesRegex(ValueError, "Remote publication refs changed during validation"):
+                    r.publish(f.version, f.approval, f.approval_sha)
+                self.assert_not_exposed(f)
+
+    def test_remote_change_after_local_tag_stops_before_publication(self):
+        with self.publication() as f:
+            f.after_tag = lambda: setattr(f, "remote_source", "c"*40)
+            with self.assertRaisesRegex(ValueError, "Remote publication refs changed before push"):
+                r.publish(f.version, f.approval, f.approval_sha)
+            self.assertEqual(f.tags, [f.tag])
+            self.assertIsNone(f.remote_tag)
+            self.assertEqual(f.events, [])
+            r.push_pages.assert_not_called()
+
+    def test_missing_or_wrong_baseline_cannot_start_publication(self):
+        for change in ("legacy", "partial", "malformed", "missing-object", "wrong-source", "wrong-pages"):
+            with self.subTest(change=change), self.publication() as f:
+                if change == "legacy":
+                    self.update_approval(f, cachedSourceCommit=None, cachedPagesCommit=None, releaseTag=None)
+                elif change == "partial":
+                    self.update_approval(f, cachedPagesCommit=None)
+                elif change == "malformed":
+                    self.update_approval(f, cachedSourceCommit="HEAD")
+                elif change == "missing-object":
+                    self.update_approval(f, cachedPagesCommit="9"*40)
+                elif change == "wrong-source":
+                    self.update_approval(f, cachedSourceCommit="c"*40)
+                else:
+                    f.page_commits["2"*40] = (dict(f.before, summary="wrong"), b"different")
+                    self.update_approval(f, cachedPagesCommit="2"*40)
+                with self.assertRaisesRegex(ValueError, "baseline|Baseline"):
+                    r.publish(f.version, f.approval, f.approval_sha)
+                r.check_build.assert_not_called()
+                self.assert_not_exposed(f)
+
+    def test_untagged_verified_marker_is_never_overwritten(self):
+        for matching in (False, True):
+            with self.subTest(matching=matching), self.publication() as f, patch.object(r, "publish_jar"):
+                marker = f.build / (f.jar.stem + "-verified.json")
+                raw = json.dumps(dict(contract="exact-v1", approval=f.approval_sha,
+                    parent=f.pages_base, verified=[f.head, *[r.digest(p.read_bytes())
+                        for p in (f.jar, f.body, f.path, f.index)]])).encode() if matching else b"foreign marker"
+                marker.write_bytes(raw)
+                if matching:
+                    r.publish(f.version, f.approval, f.approval_sha)
+                    self.assertEqual(f.tags, [f.tag])
+                else:
+                    with self.assertRaisesRegex(ValueError, "Existing verified marker differs"):
+                        r.publish(f.version, f.approval, f.approval_sha)
+                    self.assertEqual(f.tags, [])
+                    self.assertEqual(f.events, [])
+                    r.github.assert_not_called()
+                self.assertEqual(marker.read_bytes(), raw)
+
+    def test_local_tag_is_not_proof_of_prior_publication(self):
+        with self.publication() as f, patch.object(r, "publish_jar"):
+            with patch.object(r, "push_refs", side_effect=TimeoutError):
+                with self.assertRaises(TimeoutError):
+                    r.publish(f.version, f.approval, f.approval_sha)
+            self.assertEqual(f.tags, [f.tag])
+            self.assertIsNone(f.remote_tag)
+            self.assertEqual(f.remote_source, f.head)
+            self.assertEqual(f.events, [])
+            r.publish(f.version, f.approval, f.approval_sha)
+            self.assertEqual(f.events, ["tag", "pages"])
+            r.check_build.assert_called_once()
+
+    def test_retired_approval_and_marker_never_resume(self):
+        for field in ("artifactContract", "publicationMode", "releaseTag", "releasePreparationBase"):
+            with self.subTest(field=field), self.publication() as f:
+                self.update_approval(f, **{field: None})
+                with self.assertRaises(ValueError):
+                    r.publish(f.version, f.approval, f.approval_sha)
+                self.assert_not_exposed(f)
+        with self.publication() as f:
+            marker = f.build / (f.jar.stem + "-verified.json")
+            raw = b'["old legacy marker"]'
+            marker.write_bytes(raw)
+            f.tags.append(f.tag)
+            f.tag_object = f.remote_tag = f.head
+            with self.assertRaisesRegex(ValueError, "matching verified build"):
+                r.publish(f.version, f.approval, f.approval_sha)
+            self.assertEqual(marker.read_bytes(), raw)
+            self.assertEqual(f.events, [])
+
+    def test_resume_own_completed_pages_never_pushes_pages_twice(self):
+        for version in ("2.9-0.2.1", "2.9-0.2.1-beta5"):
+            with self.subTest(version=version), self.publication(version) as f, patch.object(r, "publish_jar"):
+                r.publish(f.version, f.approval, f.approval_sha)
+                r.publish(f.version, f.approval, f.approval_sha)
+                self.assertEqual(f.events, ["tag", "pages", "tag"])
+                self.assertEqual(f.tags, [f.tag])
+                r.check_build.assert_called_once()
+                r.push_pages.assert_called_once()
+                self.advance_pages(f, index=b"changed after publication")
+                with self.assertRaisesRegex(ValueError, "Approved Pages baseline changed"):
+                    r.publish(f.version, f.approval, f.approval_sha)
+                r.push_pages.assert_called_once()
+
+    def test_remote_change_before_pages_leaves_verified_batch_for_retry(self):
+        with self.publication() as f, patch.object(r, "publish_jar") as asset:
+            asset.side_effect = lambda *_, **kw: self.advance_pages(f)
+            with self.assertRaisesRegex(ValueError, "Remote publication refs changed before Pages"):
+                r.publish(f.version, f.approval, f.approval_sha)
+            self.assertEqual(f.events, ["tag"])
+            r.push_pages.assert_not_called()
+            asset.side_effect = None
+            r.publish(f.version, f.approval, f.approval_sha)
+            self.assertEqual(f.events, ["tag", "tag", "pages"])
+            r.check_build.assert_called_once()
 
     def test_changed_rebuilt_entry_before_tag(self):
         with self.publication() as f:
-            r.check_build.side_effect = lambda *_: f.rebuild(payload=b"different")
+            r.check_build.side_effect = lambda *_, **kw: f.rebuild(payload=b"different")
             with self.assertRaisesRegex(ValueError, "differ from approved snapshot"):
                 r.publish(f.version, f.approval, f.approval_sha)
             self.assert_not_exposed(f)
@@ -211,7 +625,7 @@ class ReleaseTest(unittest.TestCase):
     def test_changed_rebuilt_manifest_or_index_before_tag(self):
         for change in ("scope", "index", "body"):
             with self.subTest(change=change), self.publication() as f:
-                def rebuild(*_):
+                def rebuild(*_, **kw):
                     if change == "scope":
                         f.rebuild(requiredMods={"fixture": {"min": "2"}})
                     elif change == "index":
@@ -254,7 +668,7 @@ class ReleaseTest(unittest.TestCase):
     def test_reviewed_evidence_and_workspace_rechecked_after_build(self):
         for change in ("metadata", "approved-file", "source", "head"):
             with self.subTest(change=change), self.publication() as f:
-                def rebuild(*_):
+                def rebuild(*_, **kw):
                     if change == "metadata":
                         f.approval.write_bytes(f.approval.read_bytes() + b" ")
                     elif change == "approved-file":
@@ -280,7 +694,7 @@ class ReleaseTest(unittest.TestCase):
                 elif change == "fetch-urls":
                     f.urls.append("https://unexpected.example.com/")
                 else:
-                    r.check_build.side_effect = lambda *_: f.config.update({"remote.origin.mirror": b"true"})
+                    r.check_build.side_effect = lambda *_, **kw: f.config.update({"remote.origin.mirror": b"true"})
                 with self.assertRaisesRegex(ValueError, "Unsafe effective|Unexpected origin"):
                     r.publish(f.version, f.approval, f.approval_sha)
                 self.assert_not_exposed(f)
@@ -315,7 +729,7 @@ class ReleaseTest(unittest.TestCase):
                     f.approval.write_bytes(json.dumps(metadata).encode())
                     sha = r.digest(f.approval.read_bytes())
                 else:
-                    r.check_build.side_effect = lambda *_: duplicate(f.path, "track", "2.9")
+                    r.check_build.side_effect = lambda *_, **kw: duplicate(f.path, "track", "2.9")
                 with self.assertRaisesRegex(ValueError, "Duplicate JSON field"):
                     r.publish(f.version, f.approval, sha)
                 self.assert_not_exposed(f)
@@ -323,7 +737,7 @@ class ReleaseTest(unittest.TestCase):
     def test_manifest_scalar_type_drift_stops_before_tag(self):
         for field, value in (("schemaVersion", True), ("schemaVersion", 1.0), ("size", "float"), ("root", True)):
             with self.subTest(field=field, value=value), self.publication() as f:
-                def rebuild(*_):
+                def rebuild(*_, **kw):
                     manifest = json.loads(f.path.read_bytes())
                     if field == "root":
                         manifest["schemaVersion"] = value
@@ -372,7 +786,8 @@ class ReleaseTest(unittest.TestCase):
 
     def test_real_effective_push_config_without_remote_access(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(r, "ROOT", Path(folder)), \
-                patch.dict(os.environ, {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}):
+                patch.dict(os.environ, {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+                                        "GIT_CONFIG_COUNT": "0", "GIT_CONFIG_PARAMETERS": ""}):
             r.git("init", "-q")
             r.git("remote", "add", "origin", r.ORIGIN)
             r.check_push_target()
@@ -386,21 +801,58 @@ class ReleaseTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Unexpected origin"):
                 r.check_push_target()
 
+    def test_local_check_log_and_preview_use_the_same_fresh_output(self):
+        from tools import gradle_build
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder).resolve()
+            build_dir = root / "build"
+            result = build_dir / "gradle/results/fresh"
+            result.mkdir(parents=True)
+            old = build_dir / "release-check.log"
+            old.write_bytes(b"historical")
+            artifact = result / "fixture.jar"
+            artifact.write_bytes(b"checked package")
+            (result / "pages").mkdir()
+            page = result / "pages/index.html"
+            page.write_bytes(b"checked page")
+            record = dict(result=result.relative_to(root).as_posix(),
+                          artifact=artifact.relative_to(root).as_posix(), sha256=r.digest(artifact.read_bytes()))
+            with patch.multiple(r, ROOT=root, BUILD=build_dir), patch.object(gradle_build, "build_result", return_value=record) as build:
+                self.assertEqual(r.check_build(pack_dir="static-packs"), result)
+                build.assert_called_once_with(full=True, candidate=False, pack_dir=Path("static-packs"))
+                with self.assertRaisesRegex(ValueError, "--pack-dir"):
+                    r.check_build()
+            self.assertEqual(old.read_bytes(), b"historical")
+            self.assertEqual(page.read_bytes(), b"checked page")
+
     def test_default_local_check_needs_no_approval(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(r, "BUILD", Path(folder)), \
-                patch.object(r.sys, "argv", ["release.py"]), patch.object(r, "check_build") as build, \
+                patch.object(r.sys, "argv", ["release.py", "--pack-dir", "fixture"]), patch.object(r, "check_build") as build, \
                 patch.object(r, "version_of_source", return_value="2.9-0.2.1-dev1"), patch("builtins.print"):
             r.main()
-            build.assert_called_once_with([])
+            build.assert_called_once_with(pack_dir=Path("fixture"))
 
     def test_bad_digest_stops_before_publish(self):
         raw = b"jar"
         item = self.item("2.9-0.2.1-rc1", raw)
-        request = Mock(side_effect=[[], dict(id=1, draft=True, prerelease=True, body="ok", assets=[]),
+        request = Mock(side_effect=[[], dict(id=1, draft=True, prerelease=True, body="ok", assets=[],
+                                         tag_name="v" + item["version"]),
                                     dict(name=item["fileName"], size=3, state="uploaded", digest="bad")])
         with self.assertRaises(ValueError):
             r.publish_jar(request, item, "ok", raw, True)
         self.assertEqual(request.call_count, 3)
+
+    def test_publish_helper_cannot_push_source_history_or_layered_tags(self):
+        with patch.object(r, "git") as git, patch.object(r, "check_push_target"):
+            for target in ("refs/heads/2.9", "refs/heads/dev/2.9",
+                           "refs/tags/2.9/v0.4.1/preview1", "refs/tags/2.9/v0.4.1/beta2-history",
+                           "refs/tags/v2.9-0.4.1-pre1", "refs/tags/v2.9-0.4.1-beta2-dev4"):
+                with self.assertRaisesRegex(ValueError, "exact flat release"):
+                    r.push_refs("a"*40+":"+target)
+            git.assert_not_called()
+            for target in ("refs/tags/v2.9-0.4.1-preview1", "refs/heads/gh-pages"):
+                r.push_refs("a"*40+":"+target)
+                git.assert_called_with("push","--no-follow-tags","--no-mirror","origin","a"*40+":"+target)
 
     def test_pages_tree_isolated(self):
         with tempfile.TemporaryDirectory() as folder:
@@ -417,7 +869,8 @@ class ReleaseTest(unittest.TestCase):
                 return original(*args, **kwargs)
 
             with patch.multiple(r, ROOT=root, BUILD=root, git=local), \
-                    patch.dict(os.environ, {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull}):
+                    patch.dict(os.environ, {"GIT_CONFIG_NOSYSTEM": "1", "GIT_CONFIG_GLOBAL": os.devnull,
+                                        "GIT_CONFIG_COUNT": "0", "GIT_CONFIG_PARAMETERS": ""}):
                 local("init", "-q")
                 local("remote", "add", "origin", r.ORIGIN)
                 local("config", "user.name", "Fixture")
@@ -427,6 +880,13 @@ class ReleaseTest(unittest.TestCase):
                 parent = local("commit-tree", tree, "-m", "fixture").decode().strip()
                 local("update-ref", "HEAD", parent)
                 local("read-tree", parent)
+                self.assertEqual(r.exact_commit(parent), parent)
+                with self.assertRaisesRegex(ValueError, "Invalid approved or staged baseline commit"):
+                    r.exact_commit(parent[:12])
+                local("tag", "-a", "fixture-tag", parent, "-m", "fixture")
+                tag_object = local("rev-parse", "refs/tags/fixture-tag").decode().strip()
+                with self.assertRaisesRegex(ValueError, "Baseline must be an exact commit"):
+                    r.exact_commit(tag_object)
                 r.push_pages(parent, {"index.html": b"html", "update/2.9/v1.json": b"{}"})
                 self.assertEqual(local("show", commits[0] + ":index.html"), b"html")
                 self.assertEqual(local("show", commits[0] + ":update/2.9/v1.json"), b"{}")

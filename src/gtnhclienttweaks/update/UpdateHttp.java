@@ -1,6 +1,6 @@
 package gtnhclienttweaks.update;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.common.Sha256;
 import java.io.IOException;
 import java.io.InputStream;

@@ -20,6 +20,16 @@ class PackTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             packs.validate(data)
 
+    def test_registered_key_defaults_require_explicit_evidence(self):
+        data = json.loads(packs.OUTPUT.read_text(encoding="utf8"))
+        known = packs.registered_key_defaults(["2.9.0", "2.9.3", "2.9.999"])
+        self.assertEqual(known["key_key.openCompendium"], {"2.9.0": "25", "2.9.3": "0"})
+        self.assertTrue(all("2.9.999" not in values for values in known.values()))
+        data["defaults"]["options.txt"]["key_key.openCompendium"] = "25"
+        with self.assertRaisesRegex(ValueError, "registration key defaults"):
+            packs.validate(data)
+        self.assertEqual({}, packs.registered_key_defaults(["2.9.999"]))
+
     def test_partial_input(self):
         with tempfile.TemporaryDirectory() as tmp:
             (Path(tmp) / f"GT_New_Horizons_{packs.versions()[0]}_Java_17-26.zip").touch()

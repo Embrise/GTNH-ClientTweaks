@@ -1,9 +1,10 @@
+import gtnhclienttweaks.testing.LinkFixtures;
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.migration.pack.JarMetadata;
 import gtnhclienttweaks.migration.pack.ModCheck;
 import gtnhclienttweaks.migration.source.DataSource;
 import gtnhclienttweaks.migration.source.SourceInfo;
-import gtnhclienttweaks.ui.DesktopActions;
+import gtnhclienttweaks.ui.shared.DesktopActions;
 import gtnhclienttweaks.ui.migration.VerifyModMetadataRows;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -80,18 +81,7 @@ public final class VerifyModMetadata {
     }
 
     private static boolean directoryLink(Path link, Path target) throws Exception {
-        try { Files.createSymbolicLink(link, target); return true; }
-        catch (IOException | UnsupportedOperationException | SecurityException unavailable) {
-            if (!System.getProperty("os.name").startsWith("Windows")) return false;
-            // Windows junctions do not require the symlink privilege. Only synthetic directories.
-            Process child = new ProcessBuilder("cmd.exe", "/d", "/c", "mklink", "/J",
-                link.toString(), target.toString()).redirectErrorStream(true).start();
-            try (java.io.InputStream in = child.getInputStream()) {
-                byte[] buffer = new byte[1024];
-                while (in.read(buffer) >= 0) { }
-            }
-            return child.waitFor() == 0;
-        }
+        return LinkFixtures.create(link, target);
     }
 
     private static void inventoryLinks() throws Exception {

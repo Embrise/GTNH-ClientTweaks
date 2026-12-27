@@ -1,6 +1,6 @@
 package gtnhclienttweaks.migration.model;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;

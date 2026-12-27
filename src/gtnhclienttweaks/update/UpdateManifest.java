@@ -1,6 +1,6 @@
 package gtnhclienttweaks.update;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.common.ModVersion;
 import gtnhclienttweaks.common.Sha256;
@@ -103,16 +103,15 @@ public final class UpdateManifest {
         Map<String, String> notes = new TreeMap<>((a, b) -> ModVersion.compareVersion(b, a));
         if (history.isEmpty()) return java.util.Collections.singletonMap(version, summary);
         String track = ModVersion.extractTrack(version);
-        String base = ModVersion.displayVersion(version).split("-", 2)[0];
         boolean preview = ModVersion.isPrerelease(version);
         for (Map.Entry<String, String> entry : history.entrySet()) {
             String key = entry.getKey();
             if (!track.equals(ModVersion.extractTrack(key))) continue;
             if (!ModVersion.isStable(key) && !(preview && ModVersion.isPrerelease(key)
-                    && ModVersion.displayVersion(key).startsWith(base + "-"))) continue;
+                    && ModVersion.sameReleaseBase(key, version))) continue;
             try {
                 if (ModVersion.compareVersion(key, current) > 0 && ModVersion.compareVersion(key, version) < 0)
-                    notes.put(key, entry.getValue());
+                    notes.putIfAbsent(key, entry.getValue()); // Equal ordinal aliases retain the first published text.
             } catch (NumberFormatException ignored) {
                 // An oversized optional version must not hide the update.
             }

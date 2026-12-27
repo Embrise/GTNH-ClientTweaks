@@ -1,6 +1,6 @@
 package gtnhclienttweaks.migration.transfer;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.ClientTweaksPaths;
 import java.io.IOException;
 import java.nio.channels.FileChannel;

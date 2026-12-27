@@ -2,46 +2,69 @@ import unittest
 
 from pathlib import Path
 import tempfile
-from tools.release_notes import release_history, release_notes
+from tools.release_notes import published_notes, release_notes
 
 
 class ReleaseNotesTest(unittest.TestCase):
-    def test_history(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            (root / "CHANGELOG.md").write_text("".join(
-                f"## {v} — 日期\n### 修复\n- {v}\n" for v in
-                ("2.9-0.3.1", "2.9-0.3.0", "2.9-0.2.1", "2.10-0.2.0", "0.1.0")), encoding="utf8")
-            (root / "releases").mkdir()
-            for name in ("0.3.0-beta1", "0.3.1-beta2", "0.3.1-beta10", "0.3.1-rc1", "0.3.1-beta3-dev1"):
-                (root / "releases" / ("2.9-" + name + ".md")).write_text(name)
-            stable = release_history(root, "2.9-0.3.1")
-            self.assertEqual(set(stable), {"2.9-0.3.0", "2.9-0.2.1"})
-            self.assertEqual(stable["2.9-0.3.0"], "- 【修复】2.9-0.3.0")
-            self.assertEqual(release_history(root, "2.9-0.3.1-beta10"),
-                             {"2.9-0.3.1-beta2": "0.3.1-beta2"})
-            self.assertEqual(set(release_history(root, "2.9-0.3.1-rc1")),
-                             {"2.9-0.3.1-beta2", "2.9-0.3.1-beta10"})
+    def test_published_history_filters_and_windows(self):
+        def node(version, summary, **extra):
+            return dict(version=version, summary=summary, **extra)
 
-    def test_stable_window_includes_current_summary(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            (root / "CHANGELOG.md").write_text("".join(
-                f"## 2.9-0.3.{n} — 日期\n### 修复\n- {n}\n" for n in (12, 8, 10, 7, 9, 11, 6)),
-                encoding="utf8")
-            for current in (11, 12):
-                self.assertEqual(list(release_history(root, f"2.9-0.3.{current}")),
-                                 [f"2.9-0.3.{current - i}" for i in range(1, 5)])
+        baseline = node("2.9-0.4.0", "latest stable",
+                        history={"2.9-0.4.1-beta11": "not evidence"},
+                        prerelease=node("2.9-0.4.1-beta10", "latest beta10"))
+        manifests = [baseline,
+                     node("2.9-0.4.0", "superseded stable",
+                          prerelease=node("2.9-0.4.1-beta10", "superseded beta10")),
+                     node("2.9-0.4.0", "stable", prerelease=node("2.9-0.4.1-beta2", "beta2")),
+                     node("2.9-0.4.0", "stable", prerelease=node("2.9-0.4.1-beta1-dev1", "internal")),
+                     node("2.9-0.4.0", "stable", prerelease=node("2.9-00.04.001-pre2", "pre2")),
+                     node("2.9-0.3.3", "0.3.3", prerelease=node("2.9-0.4.0-beta1", "old cycle")),
+                     node("2.10-0.3.2", "other track", prerelease=node("2.10-0.4.1-beta3", "other")),
+                     node("2.9-0.4.0", "stable", prerelease=node("2.9-0.4.1-beta4", "wrong declared track", track="2.10")),
+                     *[node(f"2.9-0.3.{n}", str(n)) for n in range(2, -1, -1)],
+                     node("2.9-0.2.1", "beyond window")]
+        self.assertEqual(list(published_notes("2.9-0.4.1-beta12", manifests).items()), [
+            ("2.9-0.4.1-beta10", "latest beta10"), ("2.9-0.4.1-beta2", "beta2"),
+            ("2.9-00.04.001-pre2", "pre2"),
+            ("2.9-0.4.0", "latest stable"), ("2.9-0.3.3", "0.3.3"),
+            ("2.9-0.3.2", "2"), ("2.9-0.3.1", "1"), ("2.9-0.3.0", "0")])
+        self.assertEqual(list(published_notes("2.9-0.4.1", manifests)), [
+            "2.9-0.4.0", "2.9-0.3.3", "2.9-0.3.2", "2.9-0.3.1"])
+        later = node("2.9-0.4.0", "stable", prerelease=node("2.9-0.4.1-rc2", "rc2"))
+        self.assertEqual(list(published_notes("2.9-0.4.1-rc3", [later, *manifests]))[:3], [
+            "2.9-0.4.1-rc2", "2.9-0.4.1-beta10", "2.9-0.4.1-beta2"])
+        with self.assertRaisesRegex(ValueError, "advance beyond previously published"):
+            published_notes("2.9-0.4.1-beta12", [later, *manifests])
+        with self.assertRaisesRegex(ValueError, "advance beyond previously published"):
+            published_notes("2.9-0.4.1-pre10", manifests)
+        with self.assertRaisesRegex(ValueError, "CHANGELOG.md must contain releases only"):
+            release_notes("## 2.9-0.4.1-pre2 - 2026-01-02\n### Updates\n- preview", "2.9-0.4.1")
+
+
+    def test_preview_alias_history_and_stage_order(self):
+        def node(v, summary):
+            return dict(version=v, summary=summary)
+        def snapshot(v):
+            return dict(node("2.9-0.4.0", "stable"), prerelease=node(v, v))
+        old = "2.9-0.4.1-pre2"
+        new = "2.9-0.4.1-preview2"
+        self.assertEqual(list(published_notes("2.9-0.4.1-preview3", [snapshot(old), snapshot(new)])),
+                         [old, "2.9-0.4.0"])
+        for target, prior in ((new, old), ("2.9-0.4.1-preview3", "2.9-0.4.1-beta2")):
+            with self.assertRaisesRegex(ValueError, "advance beyond previously published"):
+                published_notes(target, [snapshot(prior)])
+        self.assertEqual(list(published_notes("2.9-0.4.2-preview1", [snapshot("2.9-0.4.1-beta2")])),
+                         ["2.9-0.4.0"])
+        with self.assertRaisesRegex(ValueError, "CHANGELOG.md must contain releases only"):
+            release_notes("## 2.9-0.4.1-preview2 - 2026-01-02\n### Updates\n- preview", "2.9-0.4.1")
 
     def test_beta_history_has_no_stable_window_limit(self):
-        with tempfile.TemporaryDirectory() as folder:
-            root = Path(folder)
-            (root / "releases").mkdir()
-            for n in range(1, 13):
-                (root / "releases" / f"2.9-0.3.2-beta{n}.md").write_text(str(n))
-            self.assertEqual(release_history(root, "2.9-0.3.2-beta1"), {})
-            self.assertEqual(list(release_history(root, "2.9-0.3.2-beta11")),
-                             [f"2.9-0.3.2-beta{n}" for n in range(10, 0, -1)])
+        snapshots=[dict(version="2.9-0.3.1",summary="stable",
+                        prerelease=dict(version=f"2.9-0.3.2-beta{n}",summary=str(n)))
+                   for n in range(10,0,-1)]
+        self.assertEqual(list(published_notes("2.9-0.3.2-beta11",snapshots)),
+                         [f"2.9-0.3.2-beta{n}" for n in range(10,0,-1)]+["2.9-0.3.1"])
 
     def test_stable_keeps_all_changes_from_latest_release(self):
         items = "\n".join(f"- 条目 {i}" for i in range(7))
@@ -86,7 +109,9 @@ class ReleaseNotesTest(unittest.TestCase):
             self.assertEqual(body, draft)
             self.assertNotIn("【优化】", summary)
             (root / "releases/2.9-0.4.1-beta2.md").write_text(draft, encoding="utf8")
-            self.assertEqual(release_history(root, "2.9-0.4.1-beta2"),
+            snapshot = dict(version="2.9-0.4.0", prerelease=dict(version="2.9-0.4.1-beta1",
+                            summary=release_notes(legacy)[0]))
+            self.assertEqual(published_notes("2.9-0.4.1-beta2",[snapshot]),
                              {"2.9-0.4.1-beta1": "- 旧版说明"})
 
     def test_reject_missing_or_wrong_notes(self):

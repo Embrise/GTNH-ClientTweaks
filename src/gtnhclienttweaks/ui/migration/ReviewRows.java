@@ -1,6 +1,6 @@
 package gtnhclienttweaks.ui.migration;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.MigrationPlan;
@@ -8,7 +8,7 @@ import gtnhclienttweaks.migration.model.MigrationSelection;
 import gtnhclienttweaks.migration.model.MigrationSelection.GroupSummary;
 import gtnhclienttweaks.migration.model.MigrationSelection.CountUnit;
 import gtnhclienttweaks.migration.transfer.MigrationEngine;
-import gtnhclienttweaks.ui.UiChrome;
+import gtnhclienttweaks.ui.shared.UiChrome;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
 import java.util.ArrayList;
 import java.util.Arrays;

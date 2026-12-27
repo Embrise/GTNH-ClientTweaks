@@ -1,6 +1,6 @@
 package gtnhclienttweaks.migration.merge;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.codec.NbtIo;
 import java.io.IOException;
 import java.util.ArrayList;

@@ -1,6 +1,6 @@
 package gtnhclienttweaks.migration.transfer;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.settings.SettingsSnapshot;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.merge.*;
@@ -105,7 +105,7 @@ final class ImportSession {
         MigrationProgress.importProgress(progress, null, 82);
         ConflictPolicy.verify(src, items, targetRoot, player);
         MigrationProgress.importProgress(progress, null, 85);
-        backup.commit(progress);
+        backup.commit(progress, targets == null ? null : () -> targets.verifyIdentities(targetRoot));
         return new MigrationReport(
             itemsProcessed, filesWritten + extraFiles, settingsFiles, extraFiles, addedVeins, addedFluids,
             addedWaypoints, mergedTiles, addedNodes, addedNeiLines, addedServers,
@@ -157,9 +157,13 @@ final class ImportSession {
     }
 
     private void world(MigrationItem item) throws IOException {
-        if (targets == null) targets = new WorldTargets(targetRoot);
+        if (targets == null) {
+            targets = new WorldTargets(targetRoot);
+            if (targets.unknownTargetIdentity)
+                warnings.add(L10n.tr("gtnhclienttweaks.migration.world.unknownTargetIdentity"));
+        }
         WorldTargets.Copy copy = targets.new Copy(item.world());
-        filesWritten += copy.stage(src, backup, progress, estimate);
+        filesWritten += copy.stage(src, backup, progress, estimate, warnings);
         importedWorlds.add(L10n.tr("gtnhclienttweaks.migration.world.added", copy.label, "saves/" + copy.folder));
     }
 
@@ -182,7 +186,7 @@ final class ImportSession {
             if (res.warning != null) warnings.add(item.displayName + "/" + fn + ": " + res.warning);
             if (res.changed) {
                 backup.writeMerged(dstFile, dstBytes, res.data);
-                if (dstBytes == null) preserveDate(modified, backup.staged(dstFile), warnings);
+                if (dstBytes == null) backup.preserveAdditionDate(dstFile, modified, warnings);
                 filesWritten++;
             }
             addedVeins += res.addedCount;
@@ -218,14 +222,14 @@ final class ImportSession {
                 if (existingWaypointKeys.add(JourneyMap.waypointDedupKey(srcBytes, wpFileName))) {
                     Path dst = uniqueSibling(backup, dstDir.resolve("waypoints"), wpFileName);
                     backup.writeNew(dst, new java.io.ByteArrayInputStream(srcBytes));
-                    preserveDate(modified, backup.staged(dst), warnings);
+                    backup.preserveAdditionDate(dst, modified, warnings);
                     filesWritten++;
                     addedWaypoints++;
                 }
             } else if (sub.endsWith(".png")) {
                 Path dstFile = dstDir.resolve(sub);
                 if (backup.writeNewIfAbsent(dstFile, new java.io.ByteArrayInputStream(srcBytes))) {
-                    preserveDate(modified, backup.staged(dstFile), warnings);
+                    backup.preserveAdditionDate(dstFile, modified, warnings);
                     filesWritten++;
                     mergedTiles++;
                 } else {
@@ -289,17 +293,6 @@ final class ImportSession {
             filesWritten++;
         }
         addedServers += res.addedCount;
-    }
-
-    // Only new exploration files keep the source date. A real merge is a new revision.
-    private static void preserveDate(long modified, Path dst, List<String> warnings) {
-        if (modified <= 0) return;
-        try {
-            Files.setLastModifiedTime(dst, java.nio.file.attribute.FileTime.fromMillis(modified));
-        } catch (IOException | UnsupportedOperationException ex) {
-            String note = L10n.tr("gtnhclienttweaks.migration.warn.preserveDate");
-            if (!warnings.contains(note)) warnings.add(note);
-        }
     }
 
     private Set<String> collectTargetWaypointKeys(Path waypointsDir) throws IOException {

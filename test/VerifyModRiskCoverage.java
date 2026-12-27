@@ -1,4 +1,4 @@
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.common.Sha256;
@@ -58,13 +58,80 @@ public final class VerifyModRiskCoverage {
         check(!Files.exists(target.resolve("saves/Test/level.dat")), "Rejected import cannot publish a world");
     }
 
-    public static void run() throws Exception {
+    private static ModCheck.Difference targetOnly(ModCheck mods, String id) {
+        return mods.differences.stream().filter(d -> d.id.equals(id) && d.sourceFile.isEmpty())
+            .findFirst().orElseThrow(() -> new AssertionError("Missing target-only fixture row " + id));
+    }
+
+    private static void targetOnlyDisabled(Path base, java.util.function.Consumer<ModCheck> verifyRows) throws Exception {
+        Path source = Files.createDirectories(base.resolve("source/GTNH_2.9.3"));
+        Path target = Files.createDirectories(base.resolve("target/GTNH_2.9.3"));
+        Files.write(source.resolve("options.txt"), "gamma:0.5".getBytes(StandardCharsets.UTF_8));
+        Path original = source.resolve("mods/shared.jar"), same = target.resolve("mods/shared.jar");
+        jar(original, "1", "shared-id");
+        Files.createDirectories(same.getParent());
+        Files.copy(original, same);
+        Path disabled = target.resolve("mods/extra-disabled.jar.disabled");
+        jar(disabled, "1", "only-disabled");
+        jar(target.resolve("mods/extra-enabled.jar"), "1", "only-enabled");
+
+        ModCheck mods = preview(source, target, false).mods;
+        ModCheck.Difference row = targetOnly(mods, "only-disabled");
+        check(row.state == ModCheck.State.TARGET_ONLY_DISABLED && !row.needsReview()
+                && targetOnly(mods, "only-enabled").state == ModCheck.State.TARGET_ONLY
+                && !mods.incomplete && !mods.requiresWorldConfirmation(),
+            "Identified target-only disabled mod must be informational, got " + row.state);
+        verifyRows.accept(mods);
+
+        Path duplicate = disabled.resolveSibling("duplicate.jar.disabled");
+        for (boolean sameHash : new boolean[]{true, false}) {
+            if (sameHash) Files.copy(disabled, duplicate);
+            else jar(duplicate, "2", "only-disabled");
+            mods = preview(source, target, false).mods;
+            check(mods.differences.stream().filter(d -> d.id.equals("only-disabled"))
+                    .filter(d -> d.state == ModCheck.State.UNKNOWN).count() == 2 && !mods.requiresWorldConfirmation(),
+                "Ambiguous duplicate target identities remain diagnostic, not a new world gate");
+            Files.delete(duplicate);
+        }
+
+        Path broken = target.resolve("mods/broken.jar");
+        Files.write(broken, new byte[]{1, 2, 3});
+        mods = preview(source, target, false).mods;
+        check(mods.incomplete && targetOnly(mods, "only-disabled").state == ModCheck.State.UNKNOWN
+                && targetOnly(mods, "only-enabled").state == ModCheck.State.UNKNOWN,
+            "Incomplete target inventory cannot establish target-only certainty");
+        Files.delete(broken);
+        broken = source.resolve("mods/broken.jar");
+        Files.write(broken, new byte[]{1, 2, 3});
+        mods = preview(source, target, false).mods;
+        check(mods.incomplete && targetOnly(mods, "only-disabled").state == ModCheck.State.UNKNOWN,
+            "Incomplete source inventory cannot establish target-only certainty");
+        Files.delete(broken);
+
+        Path sharedDisabled = same.resolveSibling("shared.jar.disabled");
+        Files.move(same, sharedDisabled);
+        mods = preview(source, target, false).mods;
+        check(mods.differences.stream().anyMatch(d -> d.id.equals("shared-id") && d.state == ModCheck.State.DISABLED)
+                && mods.missing > 0 && mods.requiresWorldConfirmation(),
+            "A source-enabled mod disabled on target must still affect real import permission");
+        Files.move(sharedDisabled, same);
+
+        jar(source.resolve("mods/same-name.jar"), "1", "other-source");
+        jar(target.resolve("mods/same-name.jar.disabled"), "1", "other-target");
+        mods = preview(source, target, false).mods;
+        check(mods.differences.stream().anyMatch(d -> d.id.equals("other-source") && d.state == ModCheck.State.MISSING)
+                && targetOnly(mods, "other-target").state == ModCheck.State.TARGET_ONLY_DISABLED,
+            "Same filename does not establish a mod identity or disable a different source mod");
+    }
+
+    public static void run(java.util.function.Consumer<ModCheck> verifyRows) throws Exception {
         Path root = Files.createTempDirectory("mod-risk-coverage");
         String added = null;
         Field catalogField = PackCatalog.class.getDeclaredField("MODS");
         catalogField.setAccessible(true);
         @SuppressWarnings("unchecked") Map<String,Object> catalog = (Map<String,Object>) catalogField.get(null);
         try {
+            targetOnlyDisabled(root.resolve("target-only"), verifyRows);
             Map<String,Object> official = null;
             for (Object raw : catalog.values()) {
                 Map<String,Object> entry = MiniJson.asObject(raw);
@@ -93,6 +160,11 @@ public final class VerifyModRiskCoverage {
             Path zip = root.resolve("world.zip");
             exporting.exportTo(source, zip, false, "Example", "", "", giving, message -> {});
             denied(preview(zip, target, true), target);
+            Path unknownTarget = Files.createDirectories(root.resolve("unknown-pack"));
+            jar(unknownTarget.resolve("mods/extra.jar.disabled"), "1", "zip-target-only");
+            ModCheck limited = preview(zip, unknownTarget, true).mods;
+            check(limited.manifestOnly && limited.differences.stream().noneMatch(d -> d.state == ModCheck.State.TARGET_ONLY || d.state == ModCheck.State.TARGET_ONLY_DISABLED),
+                "Manifest-only archive cannot establish target-only identity");
             // Even an otherwise recognized single replacement is ambiguous if another target
             // JAR overlaps it. A unique exact replacement retains its existing DIFFERENT meaning.
             Path sameVersion = Files.createDirectory(Files.createDirectory(root.resolve("same")).resolve("GTNH_2.9.3"));

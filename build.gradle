@@ -1,0 +1,289 @@
+import groovy.json.JsonSlurper
+import java.security.MessageDigest
+import org.gradle.api.tasks.compile.JavaCompile
+import org.gradle.jvm.tasks.Jar
+import org.gradle.jvm.toolchain.JavaLanguageVersion
+
+plugins { id 'com.gtnewhorizons.retrofuturagradle' version '2.0.5' }
+
+// Source metadata is authoritative. Ordinary compilation is always internal;
+// only the isolated release preparation runner can select the public identity.
+def sourceMetadata = file('mcmod.info')
+def sourceVersion = new JsonSlurper().parse(sourceMetadata, 'UTF-8')[0].version
+def validVersion = { value ->
+    value instanceof String && value.length() <= 100 &&
+            value ==~ /[0-9]+\.[0-9]+(\.[0-9]+)?-[0-9]+\.[0-9]+\.[0-9]+(-(pre|preview|beta|rc)[1-9][0-9]*)?(-dev[1-9][0-9]*)?/ &&
+            !value.findAll(/[0-9]+/).any { new BigInteger(it) > Integer.MAX_VALUE }
+}
+if (!validVersion(sourceVersion)) throw new GradleException('Invalid source machine version')
+def sourceIsDev = sourceVersion ==~ /.*-dev[1-9][0-9]*/
+def candidateFlag = System.getenv('CLIENTTWEAKS_RELEASE_CANDIDATE')
+if (candidateFlag != null && candidateFlag != '1') throw new GradleException('Invalid release candidate mode')
+def releaseCandidate = candidateFlag == '1'
+if (releaseCandidate && sourceIsDev) throw new GradleException('Public candidate requires a public source machine version')
+def effectiveVersion = releaseCandidate || sourceIsDev ? sourceVersion : sourceVersion + '-dev1'
+if (!validVersion(effectiveVersion)) throw new GradleException('Derived internal machine version exceeds supported syntax')
+version = effectiveVersion
+group = 'gtnhclienttweaks'
+java { toolchain { languageVersion = JavaLanguageVersion.of(8) } }
+minecraft {
+    mcVersion.set('1.7.10')
+    mcpMappingChannel.set('stable')
+    mcpMappingVersion.set('12')
+}
+repositories {
+    maven { url = uri('https://maven.minecraftforge.net/'); metadataSources { mavenPom(); artifact() } }
+    maven { url = uri('https://libraries.minecraft.net/'); metadataSources { mavenPom(); artifact() } }
+    mavenCentral()
+    maven { url = uri('https://nexus.gtnewhorizons.com/repository/public/') }
+}
+dependencyLocking { lockAllConfigurations() }
+configurations {
+    productionDeps {
+        canBeConsumed = false
+        canBeResolved = true
+        transitive = false
+    }
+}
+dependencies {
+    productionDeps 'com.github.GTNewHorizons:lwjgl3ify:3.0.42@jar'
+    productionDeps 'com.github.GTNewHorizons:TinkersConstruct:1.14.123-GTNH@jar'
+    productionDeps 'net.minecraftforge:forge:1.7.10-10.13.4.1614-1.7.10:universal@jar'
+    productionDeps 'net.minecraft:launchwrapper:1.12@jar'
+    productionDeps 'org.lwjgl.lwjgl:lwjgl:2.9.4-nightly-20150209@jar'
+    ['asm','asm-analysis','asm-commons','asm-tree','asm-util'].each { m ->
+        productionDeps ('org.ow2.asm:' + m + ':9.9.1@jar')
+    }
+}
+def generated = layout.buildDirectory.dir('generated/production-version')
+def generatedMetadata = layout.buildDirectory.file('generated/production-metadata/mcmod.info')
+def generateVersion = tasks.register('clientTweaksVersion') {
+    inputs.file(sourceMetadata)
+    inputs.property('effectiveVersion', effectiveVersion)
+    outputs.dir(generated)
+    outputs.file(generatedMetadata)
+    doLast {
+        def target = generated.get().file('gtnhclienttweaks/common/BuildVersion.java').asFile
+        target.parentFile.mkdirs()
+        target.setText('package gtnhclienttweaks.common; public final class BuildVersion { public static final String VALUE = "' + effectiveVersion + '"; }' + '\n', 'UTF-8')
+        def metadata = generatedMetadata.get().asFile
+        metadata.parentFile.mkdirs()
+        if (effectiveVersion == sourceVersion) {
+            // Existing dev and explicit public candidates preserve the exact source bytes.
+            metadata.bytes = sourceMetadata.bytes
+        } else {
+            def mods = new JsonSlurper().parse(sourceMetadata, 'UTF-8')
+            mods[0].version = effectiveVersion
+            metadata.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(mods)) + '\n','UTF-8')
+        }
+    }
+}
+def srgTask = tasks.named('deobfuscateMergedJarToSrg')
+def srgFile = files(layout.buildDirectory.file('rfg/srg_merged_minecraft.jar')).builtBy(srgTask)
+// FML/Forge source-patched classes refer to named Minecraft types. Keep SRG first,
+// then RFG's recompiled game/Forge classes, matching the validated Python classpath.
+def patchedMcFile = files(tasks.named('packagePatchedMc', Jar).flatMap { it.archiveFile })
+def compiler25 = javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(25) }
+// The receipts observe these actual files, so changing compiler bytes must also
+// invalidate JavaCompile, even when the advertised toolchain version is unchanged.
+def compilerFiles = { JavaCompile task ->
+    def compiler = task.javaCompiler.get()
+    [
+        'jdk:release': compiler.metadata.installationPath.file('release').asFile,
+        'jdk:javac': compiler.executablePath.asFile,
+        'jdk:modules': compiler.metadata.installationPath.file('lib/modules').asFile,
+        'jdk:ctsym': compiler.metadata.installationPath.file('lib/ct.sym').asFile
+    ]
+}
+sourceSets {
+    productionSrg {
+        java.setSrcDirs(['src', generated])
+        java.exclude('**/injectedInterfaces/**', '**/main/**', '**/test/**')
+        resources.setSrcDirs([])
+        compileClasspath = srgFile + patchedMcFile + configurations.productionDeps
+    }
+}
+tasks.named('compileProductionSrgJava', JavaCompile) { task ->
+    dependsOn generateVersion
+    javaCompiler = compiler25
+    inputs.files(providers.provider { compilerFiles(task).values() })
+            .withPropertyName('clientTweaksCompilerFiles').withPathSensitivity(org.gradle.api.tasks.PathSensitivity.NONE)
+    options.release = 8
+    options.encoding = 'UTF-8'
+    // Match the previous javac default: source and line tables, no local-variable debug tables.
+    options.debugOptions.debugLevel = 'source,lines'
+    options.compilerArgs.addAll(['-proc:none', '-Xlint:-options'])
+}
+def compileStation = tasks.register('compileStation', JavaCompile) { task ->
+    source fileTree('template') { include 'CraftingStationGui.java' }
+    classpath = sourceSets.productionSrg.output.classesDirs + sourceSets.productionSrg.compileClasspath
+    destinationDirectory = layout.buildDirectory.dir('classes/station')
+    javaCompiler = compiler25
+    inputs.files(providers.provider { compilerFiles(task).values() })
+            .withPropertyName('clientTweaksCompilerFiles').withPathSensitivity(org.gradle.api.tasks.PathSensitivity.NONE)
+    options.release = 8
+    options.encoding = 'UTF-8'
+    // Match the previous javac default: source and line tables, no local-variable debug tables.
+    options.debugOptions.debugLevel = 'source,lines'
+    options.compilerArgs.addAll(['-proc:none','-Xlint:-options'])
+    dependsOn tasks.named('compileProductionSrgJava')
+}
+tasks.register('clientTweaksJar', Jar) {
+    group = 'build'
+    description = 'Build the selected local internal package or explicitly prepared public candidate.'
+    dependsOn tasks.named('compileProductionSrgJava'), compileStation
+    archiveBaseName = 'GTNH-ClientTweaks'
+    archiveVersion = project.version.toString()
+    destinationDirectory = layout.buildDirectory.dir('product')
+    preserveFileTimestamps = false
+    reproducibleFileOrder = true
+    duplicatesStrategy = DuplicatesStrategy.FAIL
+    from(sourceSets.productionSrg.output.classesDirs)
+    from(compileStation.flatMap { it.destinationDirectory.file('tconstruct/tools/gui/CraftingStationGui.class') }) {
+        rename { 'station.bin' }
+    }
+    from(generatedMetadata)
+    from('assets') { into 'assets'; include '**/*.json', '**/*.lang', '**/*.properties' }
+    from('LICENSE') { into 'META-INF' }
+    manifest {
+        attributes('Implementation-Version': project.version.toString(),
+                   'FMLCorePlugin': 'gtnhclienttweaks.Plugin',
+                   'FMLCorePluginContainsFMLMod': 'true')
+    }
+}
+gradle.taskGraph.whenReady { graph ->
+    if (graph.allTasks.any { it.name ==~ /(?i)(run(Client|Server|Obf.*|Vanilla.*)|publish.*|upload.*|release.*)/ }) {
+        throw new GradleException("Gradle prohibits launch, publication and upload tasks")
+    }
+}
+
+
+// Existing independent tests keep their source and assertions; Gradle compiles them
+// against the real product. The compatibility source set is never packed.
+def candidateTask = tasks.named('clientTweaksJar', Jar)
+def candidate = files(candidateTask.flatMap { it.archiveFile })
+sourceSets {
+    compatibilityTest {
+        java.setSrcDirs(['test'])
+        resources.setSrcDirs([])
+        compileClasspath = candidate + configurations.productionDeps
+    }
+}
+tasks.named('compileCompatibilityTestJava', JavaCompile) {
+    javaCompiler = compiler25
+    options.release = 8
+    options.encoding = 'UTF-8'
+    options.compilerArgs.addAll(['-proc:none','-Xlint:-options'])
+    dependsOn candidateTask
+}
+
+def python = org.gradle.internal.os.OperatingSystem.current().isWindows() ? 'python' : 'python3'
+def launcher25 = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+tasks.register('verifyPython', Exec) {
+    commandLine python, '-B', '-m', 'unittest', 'discover', '-s', 'test', '-p', 'test_*.py'
+}
+tasks.register('verifyPortableJava', Exec) {
+    commandLine python, '-B', '-m', 'tools.java_checks'
+}
+def registerProductChecks = { String name, boolean full ->
+    tasks.register(name, Exec) {
+        group = 'verification'
+        dependsOn tasks.named('compileCompatibilityTestJava')
+        doFirst {
+            def args = [python, '-B', '-m', 'tools.product_checks', '--jar',
+                        candidate.singleFile.absolutePath, '--classes',
+                        sourceSets.compatibilityTest.output.classesDirs.singleFile.absolutePath,
+                        '--srg', srgFile.singleFile.absolutePath,
+                        '--classpath', configurations.productionDeps.asPath,
+                        '--java', launcher25.get().executablePath.asFile.absolutePath,
+                        '--work-root', layout.buildDirectory.get().asFile.absolutePath]
+            if (full) {
+                String packs = System.getenv('CLIENTTWEAKS_OFFICIAL_PACKS')
+                if (!packs) throw new GradleException('fullVerification requires an explicitly selected official pack directory')
+                args += ['--full', '--pack-dir', packs]
+                String result = System.getenv('CLIENTTWEAKS_GRADLE_RESULT')
+                if (!result) throw new GradleException('fullVerification requires a fresh persistent result directory from the build entry')
+                args += ['--result-dir', result]
+            }
+            commandLine args
+        }
+    }
+}
+registerProductChecks('verifyProduct', false)
+registerProductChecks('verifyFullProduct', true)
+tasks.register('fullVerification') {
+    group = 'verification'
+    dependsOn 'verifyPython', 'verifyPortableJava', 'verifyFullProduct'
+}
+tasks.named('assemble') { setDependsOn([candidateTask]) }
+tasks.named('check') { setDependsOn(['verifyPython','verifyPortableJava','verifyProduct']) }
+tasks.named('build') { setDependsOn(['assemble','check']) }
+// Only these generated output trees belong to the candidate. Leave adjacent
+// evidence, the ownership file, and unrecognized top-level entries untouched.
+afterEvaluate {
+    tasks.named('clean', Delete) {
+        setDelete(['classes','generated','product','download-task','reports','resources','rfg','tmp','sandbox','updater-home','product-inputs.json'].collect {
+            new File(layout.buildDirectory.get().asFile,it)
+        })
+        doFirst { project.ext.checkOwnedOutput.call() }
+    }
+}
+
+// Provenance is external to the legacy machine version. Record actual production classpath order.
+def inputReport = layout.buildDirectory.file('product-inputs.json')
+def evidenceInputs = { ->
+    def compile = tasks.named('compileProductionSrgJava', JavaCompile).get()
+    def compiler = compile.javaCompiler.get()
+    def rows = []
+    def inspect = { String role, File f ->
+        if (!f.isFile()) throw new GradleException('Missing actual production input')
+        def md = MessageDigest.getInstance('SHA-256')
+        f.withInputStream { inp ->
+            byte[] buffer = new byte[1024 * 1024]
+            int n
+            while ((n = inp.read(buffer)) != -1) if (n > 0) md.update(buffer, 0, n)
+        }
+        [role: role, name: f.name, sha256: md.digest().encodeHex().toString(), size: f.length()]
+    }
+    def actual = compile.classpath.files.toList()
+    if (actual.size() < 2 || actual[0] != srgFile.singleFile || actual[1] != patchedMcFile.singleFile) {
+        throw new GradleException('Unexpected actual production classpath precedence')
+    }
+    def station = compileStation.get()
+    if (station.classpath.files.toList() != (sourceSets.productionSrg.output.classesDirs.files.toList() + actual)
+            || compilerFiles(station) != compilerFiles(compile)) {
+        throw new GradleException('Unexpected actual station compiler or classpath')
+    }
+    actual.each { f ->
+        rows << inspect(f == srgFile.singleFile ? 'srg' : (f == patchedMcFile.singleFile ? 'patched' : 'dep'), f)
+    }
+    compilerFiles(compile).each { role, f -> rows << inspect(role, f) }
+    [compilerRuntime: compiler.metadata.javaRuntimeVersion.toString(), compilerVendor: compiler.metadata.vendor.toString(), files: rows]
+}
+tasks.named('clientTweaksJar') { inputs.property('provenanceContract', 2) }
+def productInputs = tasks.register('recordProductInputs') {
+    dependsOn candidateTask
+    doLast {
+        def output = inputReport.get().asFile
+        def state = candidateTask.get().state
+        def artifact = candidateTask.get().archiveFile.get().asFile
+        def relativeArtifact = layout.buildDirectory.get().asFile.toPath().relativize(artifact.toPath()).toString().replace(File.separator, '/')
+        def info = [producedThisRun: state.didWork && !state.upToDate, artifact: relativeArtifact,
+                    sourceVersion: sourceVersion, effectiveVersion: effectiveVersion, candidate: releaseCandidate,
+                    actualInputs: evidenceInputs()]
+        output.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(info)) + '\n','UTF-8')
+    }
+}
+['assemble','check','fullVerification'].each { n -> tasks.named(n) { dependsOn productInputs } }
+tasks.register('verifyUpdater', JavaExec) {
+    group = 'verification'
+    dependsOn tasks.named('compileCompatibilityTestJava'), productInputs
+    classpath = sourceSets.compatibilityTest.output.classesDirs + candidate + configurations.productionDeps
+    mainClass = 'VerifyUpdater'
+    args file('test/version-cases.tsv').absolutePath
+    javaLauncher = launcher25
+    def home = layout.buildDirectory.dir('updater-home').get().asFile
+    workingDir = home
+    jvmArgs '-Xverify:all', '-Duser.home=' + home.absolutePath, '-Djava.io.tmpdir=' + new File(home, 'tmp').absolutePath
+    doFirst { new File(home,'tmp').mkdirs() }
+}

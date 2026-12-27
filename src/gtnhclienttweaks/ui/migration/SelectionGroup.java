@@ -1,6 +1,6 @@
 package gtnhclienttweaks.ui.migration;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationSelection;
 import gtnhclienttweaks.migration.model.MigrationSelection.CountUnit;
@@ -15,7 +15,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Consumer;
-import static gtnhclienttweaks.ui.UiChrome.*;
+import static gtnhclienttweaks.ui.shared.UiChrome.*;
 import static gtnhclienttweaks.ui.migration.DetailContent.*;
 
 /** One refresh's totals for the row, its ordinary-item checkbox and its detail card. */

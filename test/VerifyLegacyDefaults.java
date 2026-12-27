@@ -45,6 +45,11 @@ public final class VerifyLegacyDefaults {
             && "24".equals(PackCatalog.defaultValue(OPTIONS, "GTNH 2.9.2", O))
             && "0".equals(PackCatalog.defaultValue(OPTIONS, "GTNH 2.9.2", V))
             && PackCatalog.defaultValue(OPTIONS, "unknown", P) == null, "Verified version-specific key defaults");
+        String[][] defaults = {{"25", "24", "47"}, {"0", "24", "0"}, {"0", "24", "0"}, {"0", "0", "0"}};
+        String[] keysToCheck = {P, O, V};
+        for (int v = 0; v < defaults.length; v++) for (int k = 0; k < keysToCheck.length; k++)
+            check(defaults[v][k].equals(PackCatalog.defaultValue(OPTIONS, "GTNH 2.9." + v, keysToCheck[k])),
+                "Every observed registration remains unchanged");
         java.lang.reflect.Field field = PackCatalog.class.getDeclaredField("ROOT");
         field.setAccessible(true);
         java.util.Map<?,?> catalog = (java.util.Map<?,?>)field.get(null);
@@ -55,6 +60,17 @@ public final class VerifyLegacyDefaults {
                 && PackCatalog.defaultValue(OPTIONS, "2.9.999", O) == null && PackCatalog.defaultValue(OPTIONS, "2.9.999", V) == null,
                 "Even a recognized new catalog version does not inherit unverified registration defaults");
         } finally { versions.remove("2.9.999"); }
+        java.util.Map<String,Object> groups = gtnhclienttweaks.codec.MiniJson.asObject(catalog.get("defaults"));
+        java.util.Map<String,Object> registered = gtnhclienttweaks.codec.MiniJson.asObject(groups.get(OPTIONS));
+        Object original = registered.get(P);
+        for (Object malformed : new Object[]{null, "25", 25, java.util.Collections.singletonMap("2.9.0", "bad"),
+                java.util.Collections.singletonMap("2.9.0", "99999999999999")}) {
+            try {
+                if (malformed == null) registered.remove(P);
+                else registered.put(P, malformed);
+                check(PackCatalog.defaultValue(OPTIONS, "2.9.0", P) == null, "No assumed or malformed key default");
+            } finally { registered.put(P, original); }
+        }
         Path root = Files.createTempDirectory("ct-defaults");
         try {
             Path src = Files.createDirectories(root.resolve("source/GTNH_2.9.0"));

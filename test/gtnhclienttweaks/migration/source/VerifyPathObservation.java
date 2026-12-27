@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration.source;
 
+import gtnhclienttweaks.testing.LinkFixtures;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationPlan;
@@ -96,22 +97,7 @@ public final class VerifyPathObservation {
     }
 
     private static boolean link(Path alias, Path target) throws Exception {
-        try {
-            Files.createSymbolicLink(alias, target);
-            return true;
-        } catch (IOException | UnsupportedOperationException | SecurityException unavailable) {
-            if (System.getProperty("os.name", "").startsWith("Windows")) {
-                Process process = new ProcessBuilder("cmd.exe", "/d", "/c", "mklink", "/J",
-                    alias.toString(), target.toString()).redirectErrorStream(true).start();
-                try (java.io.InputStream in = process.getInputStream()) {
-                    byte[] buffer = new byte[1024];
-                    while (in.read(buffer) >= 0) { }
-                }
-                if (process.waitFor() == 0) return true;
-            }
-            System.out.println("Path observation junction/link fixture unavailable");
-            return false;
-        }
+        return LinkFixtures.create(alias, target);
     }
 
     private static void verifyLinks(Path temp) throws Exception {

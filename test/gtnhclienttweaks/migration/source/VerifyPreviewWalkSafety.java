@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration.source;
 
+import gtnhclienttweaks.testing.LinkFixtures;
 import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationPlan;
@@ -27,20 +28,7 @@ public final class VerifyPreviewWalkSafety {
         return Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
     }
     private static boolean link(Path alias, Path target) throws Exception {
-        try { Files.createSymbolicLink(alias, target); return true; }
-        catch (IOException | UnsupportedOperationException | SecurityException unavailable) {
-            // Windows supports directory junctions without the symlink privilege.
-            if (Files.isDirectory(target) && System.getProperty("os.name", "").startsWith("Windows")) {
-                Process process = new ProcessBuilder("cmd.exe", "/d", "/c", "mklink", "/J",
-                    alias.toString(), target.toString()).redirectErrorStream(true).start();
-                try (java.io.InputStream in = process.getInputStream()) {
-                    byte[] buffer = new byte[1024]; while (in.read(buffer) != -1) { }
-                }
-                if (process.waitFor() == 0) return true;
-            }
-            System.out.println("Preview walk fixture skipped: link unavailable for " + alias.getFileName());
-            return false;
-        }
+        return LinkFixtures.create(alias, target);
     }
     private static void world(Path source, String name) throws IOException {
         NbtIo.Compound root = new NbtIo.Compound(), data = new NbtIo.Compound();

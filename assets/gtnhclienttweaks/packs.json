@@ -393,6 +393,26 @@
       "window.B:linuxCreateAppDesktopEntry": "true",
       "window.B:maximized": "false",
       "window.B:showLoadingProgress": "true"
+    },
+    "options.txt": {
+      "key_key.gt.open_radial_menu": {
+        "2.9.0": "24",
+        "2.9.1": "24",
+        "2.9.2": "24",
+        "2.9.3": "0"
+      },
+      "key_key.openCompendium": {
+        "2.9.0": "25",
+        "2.9.1": "0",
+        "2.9.2": "0",
+        "2.9.3": "0"
+      },
+      "key_key.placeItem": {
+        "2.9.0": "47",
+        "2.9.1": "0",
+        "2.9.2": "0",
+        "2.9.3": "0"
+      }
     }
   },
   "versions": [

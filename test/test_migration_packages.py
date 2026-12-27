@@ -33,3 +33,15 @@ class MigrationPackages(unittest.TestCase):
             code = NON_CODE.sub("", file.read_text(encoding="utf-8"))
             self.assertNotRegex(code, r"\b(?:DataSource|Files|ArchiveWriter|ImportSession)\.", file)
             self.assertNotRegex(code, r"\bMigrationEngine\.execute(?:Import|Export)\b", file)
+
+
+    def test_shared_controls_no_composed_pages(self):
+        for file in (ROOT / "gtnhclienttweaks/ui/shared").glob("*.java"):
+            code = NON_CODE.sub("", file.read_text(encoding="utf-8"))
+            self.assertNotRegex(code, r"\bgtnhclienttweaks\.ui\.(?!shared\b)", file)
+        for file in (ROOT / "gtnhclienttweaks/ui/migration").glob("*.java"):
+            code = NON_CODE.sub("", file.read_text(encoding="utf-8"))
+            self.assertNotRegex(code, r"\bgtnhclienttweaks\.ui\.(?!shared\b|migration\b)", file)
+        for file in (ROOT / "gtnhclienttweaks/common").glob("*.java"):
+            code = NON_CODE.sub("", file.read_text(encoding="utf-8"))
+            self.assertNotRegex(code, r"\bimport (?:static )?gtnhclienttweaks\.(?!common\b)", file)

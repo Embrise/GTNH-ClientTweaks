@@ -1,6 +1,6 @@
 package gtnhclienttweaks.update;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.management.ManagementFactory;
@@ -67,6 +67,15 @@ final class ApplierLauncher {
             Files.createDirectories(pkgDir);
             if (in == null) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.missingApplier"));
             Files.copy(in, pkgDir.resolve("UpdateApplier.class"), StandardCopyOption.REPLACE_EXISTING);
+            // The helper remains a single standalone class. Carry only explanatory
+            // localized text for manual recovery while the game is unavailable.
+            try {
+                Files.write(tempDir.resolve("recovery-guide.txt"),
+                    L10n.tr("gtnhclienttweaks.update.recoveryGuide").getBytes(java.nio.charset.StandardCharsets.UTF_8),
+                    java.nio.file.StandardOpenOption.CREATE_NEW);
+            } catch (IOException | RuntimeException unavailable) {
+                // The helper has a complete English fallback.
+            }
         } catch (IOException | RuntimeException e) {
             UpdateApplier.cleanupTempDir(tempDir);
             throw e;

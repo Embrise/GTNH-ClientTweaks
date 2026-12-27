@@ -44,14 +44,6 @@ def resolve_instances_dir(cli_dir=None, root=ROOT, env=None, settings=None):
             raise ValueError(f"Configured GTNH_INSTANCES directory does not exist: {path}")
         return path
 
-    asm = env.get("GTNH_ASM") or settings.get("GTNH_ASM")
-    if asm:
-        asm_path = _resolve_path(asm, root)
-        for parent in (asm_path, *asm_path.parents):
-            candidate = parent / "instances"
-            if candidate.is_dir():
-                return candidate
-
     raise ValueError(
         "Set GTNH_INSTANCES in build.local.json or environment, or pass --instances-dir."
     )
@@ -74,7 +66,7 @@ _UPDATER_BACKUP = re.compile(r"GTNH-ClientTweaks-[^/\\]+\.jar(?:\.old|\.[0-9a-f]
 
 def _find_clienttweaks_files(mods_dir):
     return sorted(
-        (p for p in Path(mods_dir).iterdir() if p.is_file() and "clienttweaks" in p.name.lower()
+        (Path(mods_dir) / p.name for p in _backup_io_path(Path(mods_dir)).iterdir() if p.is_file() and "clienttweaks" in p.name.lower()
          and not _UPDATER_BACKUP.fullmatch(p.name)),
         key=lambda p: p.name.lower(),
     )
@@ -199,41 +191,67 @@ def find_running_pids(instances, processes):
     return running
 
 
+def require_machine_version(path, version, require_manifest=False):
+    try:
+        with zipfile.ZipFile(_backup_io_path(Path(path))) as jar:
+            actual = json.loads(jar.read("mcmod.info"))[0]["version"]
+            manifest = jar.read("META-INF/MANIFEST.MF").splitlines() if require_manifest else []
+    except (zipfile.BadZipFile, KeyError, TypeError, IndexError, ValueError) as error:
+        raise ValueError("Selected JAR has invalid version metadata; choose an explicit --jar if inspecting an old file") from error
+    if actual != version or (require_manifest and ("Implementation-Version: " + version).encode("utf8") not in manifest):
+        raise ValueError("Selected JAR machine version does not match the requested identity")
+
+
+def _build_artifact(root):
+    from tools import gradle_build, provenance
+    root = Path(root).resolve()
+    if gradle_build.ROOT != root:
+        raise ValueError("Build and installation must use the same project root")
+    result = gradle_build.build_result()
+    if result.get("status") != "completed":
+        raise ValueError("Gradle did not produce a successful artifact for this call")
+    path = root / result["artifact"]
+    receipt = root / result["provenance"]
+    observed = provenance.verify_receipt(root, receipt)
+    if (observed["artifact"]["path"] != result["artifact"]
+            or observed["artifact"]["sha256"] != result["sha256"]
+            or observed["artifact"]["size"] != result["size"]
+            or observed["source"]["machineVersion"] != result["machineVersion"]
+            or provenance.file_info(path) != {"sha256": result["sha256"], "size": result["size"]}):
+        raise ValueError("Current Gradle build result differs from its verified artifact receipt")
+    require_machine_version(path, result["machineVersion"], require_manifest=True)
+    # Carry the verified digest into staging; never adopt a different file
+    # that appeared after receipt verification as the expected install bytes.
+    return path, result["size"], result["sha256"].upper()
+
+
 def resolve_jar(root=ROOT, jar_arg=None, version_arg=None, run_build=False):
     root = Path(root)
+    if sum(bool(x) for x in (jar_arg, version_arg, run_build)) != 1:
+        raise ValueError("Choose exactly one of --build, --jar or --version; no implicit old JAR selection")
     if run_build:
-        subprocess.run([sys.executable, str(root / "build.py")], cwd=root, check=True)
+        return _build_artifact(root)[0]
     if jar_arg:
         jar_path = _resolve_path(jar_arg, root)
-        if not jar_path.is_file():
+        if not _backup_io_path(jar_path).is_file():
             raise ValueError(f"JAR file does not exist: {jar_path}")
         return jar_path
-    version = version_arg or json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["version"]
+    from tools.version import parse_version
+    version = version_arg
+    parsed = parse_version(version, allow_dev=False)
+    if parsed is None and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
+        raise ValueError("Development or ambiguous JAR aliases require an explicit --jar path")
     jar_path = root / "build" / f"GTNH-ClientTweaks-{version}.jar"
-    if not jar_path.is_file():
-        raise ValueError(f"Built JAR not found: {jar_path} (run with --build first)")
+    if not _backup_io_path(jar_path).is_file():
+        raise ValueError(f"Built JAR not found: {jar_path} (choose an exact --jar or --build)")
+    require_machine_version(jar_path, version)
     return jar_path
-
-
-def find_newer_sources(root, jar_path):
-    root = Path(root)
-    jar_mtime = Path(jar_path).stat().st_mtime
-    candidates = [root / "mcmod.info"]
-    for folder, pattern in (("src", "*.java"), ("template", "*.java"), ("assets", "*")):
-        base = root / folder
-        if base.is_dir():
-            candidates.extend(p for p in base.rglob(pattern) if p.is_file())
-    newer = []
-    for path in candidates:
-        if path.is_file() and path.stat().st_mtime > jar_mtime:
-            newer.append(path.relative_to(root).as_posix())
-    return sorted(newer)
 
 
 def sha256_file(path):
     digest = hashlib.sha256()
     size = 0
-    with Path(path).open("rb") as handle:
+    with _backup_io_path(Path(path)).open("rb") as handle:
         while True:
             chunk = handle.read(65536)
             if not chunk:
@@ -248,7 +266,7 @@ def validate_jar(path, check_name=True):
     if check_name and not re.fullmatch(r"GTNH-ClientTweaks-[^/\\\\]+\.jar", path.name, re.IGNORECASE):
         raise ValueError(f"Expected a GTNH-ClientTweaks versioned JAR: {path}")
     try:
-        with zipfile.ZipFile(path) as jar:
+        with zipfile.ZipFile(_backup_io_path(path)) as jar:
             manifest = jar.read("META-INF/MANIFEST.MF").splitlines()
             metadata = json.loads(jar.read("mcmod.info"))
             if (b"FMLCorePlugin: gtnhclienttweaks.Plugin" not in manifest
@@ -276,8 +294,14 @@ def _plain_entry(path, kind):
     return kind(info.st_mode) and not reparse
 
 
+def _backup_io_path(path):
+    from tools.test_environment import windows_io_path
+    return windows_io_path(path)
+
+
 def _retain_install_backups(backup, digest):
     # Only successful installs publish a digest. Leave interrupted and older recovery folders alone.
+    backup = _backup_io_path(backup)
     verified = backup.with_suffix("." + digest + ".bak")
     if os.path.lexists(verified):
         return
@@ -338,71 +362,126 @@ def install_to_instance(jar_path, jar_size, jar_sha256, instance, before_replace
         raise ValueError(f"Multiple ClientTweaks JARs in {mods_dir}; keep only the active version before installing.")
     if existing == [dest] and sha256_file(dest) == expected:
         return dict(result, unchanged=True)
-    if jar_path.resolve() == dest.resolve():
+    if _backup_io_path(_backup_io_path(jar_path).resolve()) == _backup_io_path(_backup_io_path(dest).resolve()):
         raise RuntimeError(f"Cannot confirm unique, unchanged JAR at {dest}")
     old = existing[0] if existing else None
-    renamed = old is not None and old != dest
-
-    # Stage on the same volume, outside the directories Forge scans for JARs.
-    recovery = Path(tempfile.mkdtemp(prefix=".clienttweaks-install-", dir=mods_dir))
-    staged = recovery / "incoming.tmp"
+    # A hard-link anchor identifies the actual file, not just its name or hash.
+    # Public names are never overwritten. Acquiring a file into our private
+    # directory lets us check what was actually moved before removing it.
+    recovery = mods_dir / Path(tempfile.mkdtemp(prefix=".clienttweaks-install-", dir=_backup_io_path(mods_dir))).name
+    staged = _backup_io_path(recovery / "incoming.tmp")
+    anchor = _backup_io_path(recovery / "original.anchor")
+    held = _backup_io_path(recovery / "original.held")
+    rejected = _backup_io_path(recovery / "rejected.held")
     backup = recovery / (old.name + ".bak") if old is not None else None
+    target = _backup_io_path(dest)
+    original = _backup_io_path(old) if old is not None else None
     keep_recovery = False
-    started = False
+    acquired = published = False
+
+    def owned(path, proof):
+        try:
+            return _plain_entry(path, stat.S_ISREG) and path.samefile(proof)
+        except FileNotFoundError:
+            return False
+
+    def put_back(path, name, *, retire):
+        # If the name is occupied, retain the acquired file for manual recovery.
+        # Never retire a foreign private link: even a successfully restored
+        # public name can be replaced again before private cleanup.
+        if not _plain_entry(path, stat.S_ISREG):
+            raise RuntimeError(f"Unexpected file retained at {path}")
+        os.link(path, name)
+        if retire:
+            path.unlink()
+
     try:
-        shutil.copy2(jar_path, staged)
+        if old is not None:
+            original_info = original.lstat()
+            if not _plain_entry(original, stat.S_ISREG):
+                raise RuntimeError(f"Not a regular ClientTweaks JAR: {old}")
+            os.link(original, anchor)
+            if not os.path.samestat(original_info, anchor.stat()) or not owned(original, anchor):
+                raise RuntimeError(f"ClientTweaks files changed during staging in {mods_dir}")
+            shutil.copy2(anchor, _backup_io_path(backup))
+            prior = sha256_file(backup)
+            if not owned(original, anchor) or prior != sha256_file(original):
+                raise RuntimeError(f"Backup SHA-256 mismatch: {old}")
+        shutil.copy2(_backup_io_path(jar_path), staged)
         if sha256_file(staged) != expected:
             raise RuntimeError(f"Staged JAR SHA-256 mismatch: {jar_path}")
         validate_jar(staged, check_name=False)
-        if old is not None:
-            shutil.copy2(old, backup)
-            prior = sha256_file(backup)
-            if prior != sha256_file(old):
-                raise RuntimeError(f"Backup SHA-256 mismatch: {old}")
         if before_replace:
             before_replace(instance)
-        if _find_clienttweaks_files(mods_dir) != existing or (old is not None and sha256_file(old) != prior):
+        if (_find_clienttweaks_files(mods_dir) != existing
+                or (old is not None and (not owned(original, anchor) or sha256_file(original) != prior))):
             raise RuntimeError(f"ClientTweaks files changed during staging in {mods_dir}")
-        started = True
-        # Move the intact old JAR to the new name first, then atomically replace
-        # it in place. Both steps preserve a single loadable JAR.
-        if renamed:
-            os.replace(old, dest)
-        os.replace(staged, dest)
-        if _find_clienttweaks_files(mods_dir) != [dest] or sha256_file(dest) != expected:
-            raise RuntimeError(f"Installed JAR verification failed in {mods_dir}")
+
+        # From this point an interruption can leave a brief gap with no active
+        # JAR; keep the verified backup and the actual original until success.
         keep_recovery = backup is not None
+        if old is not None:
+            os.rename(original, held)
+            acquired = True
+            if not owned(held, anchor) or sha256_file(held) != prior:
+                raise RuntimeError("Original JAR changed during acquisition")
+
+        # Same-volume hard-link publication fails atomically if target exists,
+        # including on POSIX; do not fall back to replace or copy-over.
+        os.link(staged, target)
+        published = True
+        if (_find_clienttweaks_files(mods_dir) != [dest]
+                or not owned(target, staged) or sha256_file(dest) != expected):
+            raise RuntimeError(f"Installed JAR verification failed in {mods_dir}")
     except BaseException as error:
-        if started:
-            keep_recovery = backup is not None
+        if acquired or published:
+            keep_recovery = True
             try:
-                if staged.exists():
-                    if renamed and not old.exists() and dest.exists():
-                        os.replace(dest, old)
-                elif backup is not None:
-                    restore = recovery / "restore.tmp"
-                    shutil.copy2(backup, restore)
-                    os.replace(restore, dest)
-                    if renamed:
-                        os.replace(dest, old)
-                else:
-                    dest.unlink()
-            except OSError as rollback_error:
-                raise RuntimeError(f"Install failed ({error}); rollback failed ({rollback_error}). "
-                                   f"Recovery directory: {recovery}") from error
+                if published:
+                    # The public name may now refer to a different file. Move
+                    # into the private directory, then compare actual identity.
+                    try:
+                        os.rename(target, rejected)
+                    except FileNotFoundError:
+                        pass
+                    else:
+                        if not owned(rejected, staged) or sha256_file(rejected) != expected:
+                            put_back(rejected, target, retire=False)
+                            raise RuntimeError("A different file occupies the installed name")
+                        rejected.unlink()
+                if acquired:
+                    if not owned(held, anchor) or sha256_file(held) != prior:
+                        put_back(held, original, retire=False)
+                        raise RuntimeError("A different or modified file was acquired; inspect recovery materials")
+                    if _find_clienttweaks_files(mods_dir):
+                        raise RuntimeError("ClientTweaks names are occupied; automatic recovery stopped")
+                    put_back(held, original, retire=True)
+                keep_recovery = backup is not None
+                if keep_recovery:
+                    anchor.unlink()
+                    staged.unlink()
+            except (OSError, RuntimeError) as rollback_error:
+                raise RuntimeError(f"Install failed ({error}); automatic recovery stopped ({rollback_error}). "
+                                   f"Inspect active files and recovery directory before manually restoring: {recovery}") from error
+        if keep_recovery:
+            print(f"Install failed; retained recovery files: {recovery}", file=sys.stderr)
         raise
     finally:
+        # Do not remove a recovery directory after an unresolved conflict.
+        # Only the private known transaction paths are cleaned on success.
         if not keep_recovery:
-            shutil.rmtree(recovery, ignore_errors=True)
+            shutil.rmtree(_backup_io_path(recovery), ignore_errors=True)
 
     if backup is not None:
         try:
+            held.unlink()
+            anchor.unlink()
+            staged.unlink()
             _retain_install_backups(backup, prior[1])
         except (OSError, ValueError) as error:
             print(f"Installed successfully, backup cleanup skipped: {error}", file=sys.stderr)
     return dict(result, removed=[old.name] if old is not None else [],
                 backup=recovery if keep_recovery else None)
-
 
 
 def _print_instance_list(instances, running):
@@ -426,9 +505,10 @@ def build_parser():
         help="Target instance selector(s), e.g. 293, GTNH293, 2.9.3, or instance folder name",
     )
     parser.add_argument("--list", action="store_true", help="List discovered instances, running status, and installed JARs")
-    parser.add_argument("--build", action="store_true", help="Run python build.py before installing")
-    parser.add_argument("--jar", help="Explicit JAR path to install (defaults to latest mcmod.info version in build/)")
-    parser.add_argument("--version", help="Specific build version in build/GTNH-ClientTweaks-<version>.jar")
+    artifact = parser.add_mutually_exclusive_group()
+    artifact.add_argument("--build", action="store_true", help="Build with Gradle and install only this call's verified artifact")
+    artifact.add_argument("--jar", help="Explicit exact JAR path (including Gradle candidates and historical dev JARs)")
+    artifact.add_argument("--version", help="Explicit non-dev version in the historical build directory")
     parser.add_argument("--instances-dir", help="Override instances directory (defaults to GTNH_INSTANCES)")
     return parser
 
@@ -438,6 +518,9 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not args.list and not args.targets:
         parser.error("Provide at least one target instance (e.g. 293) or --list.")
+
+    if not args.list and not (args.build or args.jar or args.version):
+        parser.error("Choose --build or --jar (or an explicit non-dev --version) before selecting instances.")
 
     instances_dir = resolve_instances_dir(args.instances_dir, root=ROOT)
     instances = discover_instances(instances_dir)
@@ -467,14 +550,11 @@ def main(argv=None):
                 )
         return 1
 
-    jar_path = resolve_jar(root=ROOT, jar_arg=args.jar, version_arg=args.version, run_build=args.build)
-    if not args.build and not args.jar and not args.version:
-        newer = find_newer_sources(ROOT, jar_path)
-        if newer:
-            sample = ", ".join(newer[:3]) + (f" (+{len(newer) - 3} more)" if len(newer) > 3 else "")
-            print(f"[WARN] Sources newer than {jar_path.name}: {sample}. Pass --build to rebuild first.")
-
-    jar_size, jar_sha256 = sha256_file(jar_path)
+    if args.build:
+        jar_path, jar_size, jar_sha256 = _build_artifact(ROOT)
+    else:
+        jar_path = resolve_jar(root=ROOT, jar_arg=args.jar, version_arg=args.version)
+        jar_size, jar_sha256 = sha256_file(jar_path)
     for inst in selected:
         result = install_to_instance(jar_path, jar_size, jar_sha256, inst, ensure_stopped)
         if result["unchanged"]:

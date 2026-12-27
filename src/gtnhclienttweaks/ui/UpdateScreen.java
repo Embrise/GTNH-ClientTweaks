@@ -1,6 +1,10 @@
 package gtnhclienttweaks.ui;
 
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.ui.shared.UiChrome;
+import gtnhclienttweaks.ui.shared.DesktopActions;
+import gtnhclienttweaks.ui.shared.SingleClickScreen;
+
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.common.ModVersion;
 import gtnhclienttweaks.update.UpdateManager.State;
 import gtnhclienttweaks.update.UpdateManager;
@@ -346,7 +350,8 @@ public final class UpdateScreen extends SingleClickScreen {
                 detailColor = UiChrome.ACCENT_RED;
                 break;
             default:
-                statusText = L10n.tr("gtnhclienttweaks.update.state.idle");
+                statusText = L10n.tr(ModVersion.isDevelopment(view.current)
+                    ? "gtnhclienttweaks.update.mgr.internalReadOnly" : "gtnhclienttweaks.update.state.idle");
         }
     }
 

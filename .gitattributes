@@ -1,1 +1,5 @@
 * text=auto eol=lf
+
+/gradle/wrapper/gradle-wrapper.jar -text
+/gradlew text eol=lf
+/gradlew.bat text eol=lf

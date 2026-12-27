@@ -10,7 +10,7 @@ import java.util.*;
 /** Read-only comparison. A hash match makes no claim about compatibility or dependencies. */
 public final class ModCheck {
     public enum State {
-        MISSING, DISABLED, UNKNOWN, VERSION, DIFFERENT, BUNDLED, SAME, SOURCE_DISABLED, TARGET_ONLY
+        MISSING, DISABLED, UNKNOWN, VERSION, DIFFERENT, BUNDLED, SAME, SOURCE_DISABLED, TARGET_ONLY, TARGET_ONLY_DISABLED
     }
 
     public static final class Difference {
@@ -161,8 +161,10 @@ public final class ModCheck {
                 continue;
             }
             // A genuinely unrelated target-only file remains informational.
-            boolean certain = source.complete && singleTarget && !e.ids.isEmpty() && e.enabled;
-            differences.add(new Difference(certain ? State.TARGET_ONLY : State.UNKNOWN, null, e));
+            boolean certain = source.complete && target.complete && singleTarget && !e.ids.isEmpty()
+                && e.ids.keySet().stream().allMatch(Inventory::validId);
+            State state = !certain ? State.UNKNOWN : e.enabled ? State.TARGET_ONLY : State.TARGET_ONLY_DISABLED;
+            differences.add(new Difference(state, null, e));
         }
     }
 

@@ -1,7 +1,10 @@
 package gtnhclienttweaks.ui;
 
+import gtnhclienttweaks.ui.shared.UiChrome;
+import gtnhclienttweaks.ui.shared.SingleClickScreen;
+
 import cpw.mods.fml.common.gameevent.TickEvent;
-import gtnhclienttweaks.L10n;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.transfer.BackupTransaction;
 import gtnhclienttweaks.migration.transfer.BackupTransaction.InterruptedRecord;
 import gtnhclienttweaks.migration.transfer.BackupTransaction.NoticeSnapshot;
