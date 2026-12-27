@@ -59,7 +59,7 @@ def fresh_official_packs(pack, work):
                 fresh_packs.extend((label, str(game)))
     return fresh_packs
 
-def verify_packs(work, java_tmp, test_env, cp, pack, srg, java):
+def verify_packs(work, java_tmp, test_env, cp, pack, srg, java, after_core):
     collect_class_fixtures(pack, srg, work)
     def verify(*args):
         subprocess.run([java, "-Xverify:all", "-Duser.home=" + str(work),
@@ -69,7 +69,7 @@ def verify_packs(work, java_tmp, test_env, cp, pack, srg, java):
     verify("VerifyScale", "restart")
     verify("VerifyStation")
     fresh = fresh_official_packs(pack, work)
-    verify("VerifyMigration", *fresh)
+    verify("VerifyMigration", *(["--after-core"] if after_core else []), *fresh)
     print("Official pack samples actually tested: " + ", ".join(fresh[::2]), flush=True)
 
 
@@ -96,6 +96,7 @@ def main():
     parser.add_argument("--work-root", type=Path, required=True)
     parser.add_argument("--pack-dir", type=Path, required=True)
     parser.add_argument("--result-dir", type=Path, required=True)
+    parser.add_argument("--after-core", action="store_true", help="Shared migration checks already ran via Gradle verifyCore")
     args = parser.parse_args()
     root = Path(__file__).resolve().parents[1]
     owner = _real_path(args.work_root, "verification root")
@@ -140,7 +141,7 @@ def main():
         for key in ("HOME", "USERPROFILE", "LOCALAPPDATA", "APPDATA", "XDG_DATA_HOME"):
             env[key] = str(work)
         env["CLIENTTWEAKS_LARGE_WORLD_TEST"] = "1"
-        verify_packs(work, tmp, env, cp, selected[0], srg, args.java)
+        verify_packs(work, tmp, env, cp, selected[0], srg, args.java, args.after_core)
         preview.generate(root, work, result / jar.name, result / "pages", version)
         subprocess.run(["node", str(root / "test/preview.js"), str(result / "pages/index.html")],
                        cwd=work, env=env, check=True)

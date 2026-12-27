@@ -260,14 +260,14 @@ def pluginTests = [registerJvm('verifyPlugin', 'VerifyPlugin', ['01', generatedM
                               [config, generatedMetadata.get().asFile.absolutePath], config)
 }
 def coreTest = registerJvm('verifyCore', 'VerifyPortableJava', [file('test/version-cases.tsv').absolutePath])
-def migrationTest = registerJvm('verifyMigration', 'VerifyMigration', [])
+def migrationTest = registerJvm('verifyMigration', 'VerifyMigration', ['--after-core'])
 def updaterTest = registerJvm('verifyUpdater', 'VerifyUpdater', [file('test/version-cases.tsv').absolutePath])
 coreTest.configure { mustRunAfter(pluginTests) }
-migrationTest.configure { mustRunAfter(pluginTests) }
+migrationTest.configure { dependsOn coreTest }
 updaterTest.configure { mustRunAfter(pluginTests + ['verifyFullProduct']) }
 tasks.register('verifyFullProduct', Exec) {
     group = 'verification'
-    dependsOn pluginTests
+    dependsOn pluginTests, coreTest
     def result
     doFirst {
         isolate(delegate)
@@ -283,7 +283,7 @@ tasks.register('verifyFullProduct', Exec) {
                     '--srg', srgFile.singleFile.absolutePath, '--classpath', configurations.productionDeps.asPath,
                     '--java', launcher25.get().executablePath.asFile.absolutePath,
                     '--work-root', layout.buildDirectory.get().asFile.absolutePath,
-                    '--pack-dir', packs, '--result-dir', result.absolutePath
+                    '--pack-dir', packs, '--result-dir', result.absolutePath, '--after-core'
     }
     doLast {
         def jar = new File(result, candidate.singleFile.name)
@@ -296,7 +296,7 @@ tasks.register('verifyFullProduct', Exec) {
 }
 tasks.register('fullVerification') {
     group = 'verification'
-    dependsOn 'verifyPython', coreTest, 'verifyFullProduct', updaterTest
+    dependsOn 'verifyPython', 'verifyFullProduct', updaterTest
 }
 tasks.named('assemble') {
     setDependsOn([candidateTask])
@@ -317,7 +317,7 @@ tasks.named('assemble') {
                           java.nio.file.StandardOpenOption.CREATE_NEW)
     }
 }
-tasks.named('check') { setDependsOn(['verifyPython',coreTest,migrationTest,updaterTest] + pluginTests) }
+tasks.named('check') { setDependsOn(['verifyPython',migrationTest,updaterTest] + pluginTests) }
 tasks.named('build') { setDependsOn(['assemble','check']) }
 // Only these generated output trees belong to the candidate. Leave adjacent
 // evidence, the ownership file, and unrecognized top-level entries untouched.
