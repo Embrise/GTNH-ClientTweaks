@@ -490,9 +490,12 @@ public final class UpdateManager {
             if (!ModVersion.isStable(m.version)
                     || !ModVersion.extractTrack(curVer).equals(ModVersion.extractTrack(m.version)))
                 throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"));
-            UpdateManifest candidate = UpdateManifest.preview(root, m.version, curVer);
+            boolean newerStable = ModVersion.compareVersion(m.version, curVer) > 0;
+            // A newer stable release ends the current prerelease cycle.
+            UpdateManifest candidate = newerStable && ModVersion.isPrerelease(curVer)
+                ? null : UpdateManifest.preview(root, m.version, curVer);
             String candidateConflict = candidate == null ? null : candidate.checkCompatibility(installedMods);
-            if (ModVersion.compareVersion(m.version, curVer) <= 0) {
+            if (!newerStable) {
                 finishCheck(State.UP_TO_DATE, m, candidate, candidateConflict, "");
                 return;
             }

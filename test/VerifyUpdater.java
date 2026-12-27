@@ -146,10 +146,10 @@ public class VerifyUpdater {
             UpdateManager.initializeOnStartup(dir, old, "2.9-0.2.0-rc1", null);
             UpdateManager.checkSync(url + "/v5", "2.9-0.2.0-rc1", null, false);
             view = UpdateManager.view();
-            check(view.canOfferPreview() && view.state == UpdateManager.State.UPDATE_AVAILABLE
+            check(view.preview == null && view.state == UpdateManager.State.UPDATE_AVAILABLE
                 && UpdateManager.badge() == UpdateManager.Badge.AVAILABLE
-                && "2.9-0.2.0".equals(view.getEffectiveTargetVersion()), "Stable takes priority over RC");
-            gtnhclienttweaks.ui.VerifyPreview.checkStableAndPreviewAvailable();
+                && "2.9-0.2.0".equals(view.getEffectiveTargetVersion()), "RC must return to stable first");
+            gtnhclienttweaks.ui.VerifyPreview.checkStableUpdate(false);
 
             Files.write(old, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0"));
 
@@ -246,13 +246,22 @@ public class VerifyUpdater {
             server.createContext("/v1", sendBytesHandler(200, full.getBytes(StandardCharsets.UTF_8)));
             server.createContext("/file", sendBytesHandler(200, bytes));
             server.start();
-            for (String current : new String[]{stable, "2.9-0.4.2-preview1"}) {
+            for (String current : new String[]{"2.9-0.4.0", "2.9-0.4.0-preview1", "2.9-0.4.1-beta3",
+                    stable, "2.9-0.4.2-preview1"}) {
                 Path dir = Files.createDirectory(root.resolve(current));
                 byte[] oldBytes = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", current);
                 Path old = Files.write(dir.resolve("GTNH-ClientTweaks-" + current + ".jar"), oldBytes);
                 UpdateManager.initializeOnStartup(dir, old, current, null);
                 UpdateManager.checkSync(url + "/v1", current, null, false);
                 UpdateManager.View view = UpdateManager.view();
+                if (ModVersion.compareVersion(current, stable) < 0) {
+                    boolean allowPreview = ModVersion.isStable(current);
+                    check(view.state == UpdateManager.State.UPDATE_AVAILABLE && stable.equals(view.getEffectiveTargetVersion())
+                        && view.canOfferPreview() == allowPreview
+                        && (view.preview != null) == allowPreview, "Stable release ends testing for " + current);
+                    gtnhclienttweaks.ui.VerifyPreview.checkStableUpdate(allowPreview);
+                    continue;
+                }
                 check(stable.equals(view.stable.version)
                     && target.equals(view.preview.version), "Preview optional on stable v1 " + current);
                 UpdateManager.downloadAsync(view.stable);
