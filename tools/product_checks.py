@@ -59,7 +59,7 @@ def fresh_official_packs(pack, work):
                 fresh_packs.extend((label, str(game)))
     return fresh_packs
 
-def run_product_checks(root, work, java_tmp, test_env, cp, pack, srg,
+def run_product_checks(work, java_tmp, test_env, cp, pack, srg,
                        mark_phase, java="java"):
     """Run existing JVM regressions against the supplied classpath.
 
@@ -93,8 +93,6 @@ def run_product_checks(root, work, java_tmp, test_env, cp, pack, srg,
     labels = fresh[::2]
     mark_phase("migration tests including available official pack samples")
     print("Official pack samples actually tested: " + (", ".join(labels) or "NONE"), flush=True)
-    verify("VerifyUpdater", str(root / "test/version-cases.tsv"))
-    mark_phase("updater tests")
     for scale, station in [(0, 0), (1, 0), (0, 1), (1, 1)]:
         config = work / "config/GTNH-ClientTweaks.properties"
         config.write_text(f"fractionalGuiScale={str(bool(scale)).lower()}\n"
@@ -117,27 +115,26 @@ def _real_path(path, kind):
     return path
 
 
-def _check_jar(jar):
-    with zipfile.ZipFile(jar) as z:
-        all_names = z.namelist()
-        if len(all_names) != len(set(all_names)):
-            raise ValueError("Duplicate candidate JAR entries")
-        if z.testzip() is not None:
-            raise ValueError("Candidate JAR failed CRC")
-        required = {"META-INF/MANIFEST.MF", "mcmod.info", "station.bin",
-                    "gtnhclienttweaks/Plugin.class", "gtnhclienttweaks/common/BuildVersion.class",
-                    "gtnhclienttweaks/update/UpdateApplier.class"}
-        names = {n for n in all_names if not n.endswith("/")}
-        if not required <= names:
-            raise ValueError("Candidate JAR lacks required production entries")
-        for n in names:
-            if n.endswith(".class") and not n.startswith("gtnhclienttweaks/"):
+def check_product_entries(z, classes):
+    # The caller already checks the archive CRC, duplicate names, actual
+    # version, Manifest and full file SHA around this inspection.
+    required = {"META-INF/MANIFEST.MF", "mcmod.info", "station.bin",
+                "gtnhclienttweaks/Plugin.class", "gtnhclienttweaks/common/BuildVersion.class",
+                "gtnhclienttweaks/update/UpdateApplier.class"}
+    names = set(z.namelist())
+    if not required <= names:
+        raise ValueError("Candidate JAR lacks required production entries")
+    for name in names:
+        if name.endswith(".class"):
+            if not name.startswith("gtnhclienttweaks/"):
                 raise ValueError("Unexpected external or test class in candidate JAR")
-            if n.endswith(".class") or n == "station.bin":
-                data = z.read(n)
-                if data[:4] != b"\xca\xfe\xba\xbe" or data[6:8] != b"\x00\x34":
-                    raise ValueError("Non-Java-8 class in candidate JAR")
-    return hashlib.sha256(jar.read_bytes()).hexdigest()
+            if (classes / name).exists():
+                raise ValueError("Compatibility test classes shadow production classes")
+        if name.endswith(".class") or name == "station.bin":
+            with z.open(name) as entry:
+                header = entry.read(8)
+            if header[:4] != bytes.fromhex("cafebabe") or header[6:8] != bytes.fromhex("0034"):
+                raise ValueError("Non-Java-8 class in candidate JAR")
 
 
 def main():
@@ -206,14 +203,9 @@ def main():
         pack = selected[0]
     observation = provenance.snapshot(root, public_candidate=os.environ.get("CLIENTTWEAKS_RELEASE_CANDIDATE") == "1")
     version = observation["machineVersion"]
-    actual = provenance.validate_candidate(root, jar, observation)
-    expected_sha = _check_jar(jar)
-    if expected_sha != actual["sha256"]:
-        raise ValueError("Candidate changed during initial product verification")
-    with zipfile.ZipFile(jar) as z:
-        # A test fixture must not shadow any production class in the candidate.
-        if any((classes / name).exists() for name in z.namelist() if name.endswith(".class")):
-            parser.error("Compatibility test classes shadow production classes")
+    actual = provenance.validate_candidate(root, jar, observation,
+                                           check_entries=lambda z: check_product_entries(z, classes))
+    expected_sha = actual["sha256"]
     print(f"Verifying Gradle candidate SHA-256 {expected_sha}; full={args.full}", flush=True)
     start = previous = time.monotonic()
 
@@ -233,7 +225,7 @@ def main():
             env[key] = str(work)
         env["CLIENTTWEAKS_LARGE_WORLD_TEST"] = "1" if args.full else "0"
         env["PYTHONDONTWRITEBYTECODE"] = "1"
-        run_product_checks(root, work, tmp, env, cp, pack, srg, mark_phase,
+        run_product_checks(work, tmp, env, cp, pack, srg, mark_phase,
                            java=args.java)
         if args.full:
             result = result_directory

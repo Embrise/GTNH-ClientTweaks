@@ -1,5 +1,6 @@
 import groovy.json.JsonSlurper
 import java.security.MessageDigest
+import java.nio.file.Files
 import org.gradle.api.tasks.compile.JavaCompile
 import org.gradle.jvm.tasks.Jar
 import org.gradle.jvm.toolchain.JavaLanguageVersion
@@ -213,10 +214,10 @@ registerProductChecks('verifyProduct', false)
 registerProductChecks('verifyFullProduct', true)
 tasks.register('fullVerification') {
     group = 'verification'
-    dependsOn 'verifyPython', 'verifyPortableJava', 'verifyFullProduct'
+    dependsOn 'verifyPython', 'verifyPortableJava', 'verifyFullProduct', 'verifyUpdater'
 }
 tasks.named('assemble') { setDependsOn([candidateTask]) }
-tasks.named('check') { setDependsOn(['verifyPython','verifyPortableJava','verifyProduct']) }
+tasks.named('check') { setDependsOn(['verifyPython','verifyPortableJava','verifyProduct','verifyUpdater']) }
 tasks.named('build') { setDependsOn(['assemble','check']) }
 // Only these generated output trees belong to the candidate. Leave adjacent
 // evidence, the ownership file, and unrecognized top-level entries untouched.
@@ -260,7 +261,9 @@ def evidenceInputs = { ->
     compilerFiles(compile).each { role, f -> rows << inspect(role, f) }
     [compilerRuntime: compiler.metadata.javaRuntimeVersion.toString(), compilerVendor: compiler.metadata.vendor.toString(), files: rows]
 }
-tasks.named('clientTweaksJar') { inputs.property('provenanceContract', 2) }
+tasks.named('clientTweaksJar') {
+    inputs.property('clientTweaksProductionInputs', providers.gradleProperty('clientTweaksProductionInputs').orElse('standalone'))
+}
 def productInputs = tasks.register('recordProductInputs') {
     dependsOn candidateTask
     doLast {
@@ -276,14 +279,27 @@ def productInputs = tasks.register('recordProductInputs') {
 }
 ['assemble','check','fullVerification'].each { n -> tasks.named(n) { dependsOn productInputs } }
 tasks.register('verifyUpdater', JavaExec) {
+    // Composite checks validate archive identity, bytecode and test class isolation
+    // before running an updater JVM. The targeted task remains independently usable.
+    mustRunAfter 'verifyProduct', 'verifyFullProduct'
     group = 'verification'
     dependsOn tasks.named('compileCompatibilityTestJava'), productInputs
-    classpath = sourceSets.compatibilityTest.output.classesDirs + candidate + configurations.productionDeps
+    classpath = candidate + sourceSets.compatibilityTest.output.classesDirs + configurations.productionDeps
     mainClass = 'VerifyUpdater'
     args file('test/version-cases.tsv').absolutePath
     javaLauncher = launcher25
-    def home = layout.buildDirectory.dir('updater-home').get().asFile
-    workingDir = home
-    jvmArgs '-Xverify:all', '-Duser.home=' + home.absolutePath, '-Djava.io.tmpdir=' + new File(home, 'tmp').absolutePath
-    doFirst { new File(home,'tmp').mkdirs() }
+    def scratch
+    doFirst {
+        def parent = layout.buildDirectory.dir('updater-home').get().asFile.toPath()
+        Files.createDirectories(parent)
+        scratch = Files.createTempDirectory(parent, 'run-').toFile()
+        def tmp = new File(scratch, 'tmp')
+        Files.createDirectory(tmp.toPath())
+        workingDir = scratch
+        ['HOME','USERPROFILE','APPDATA','LOCALAPPDATA','XDG_DATA_HOME'].each { environment it, scratch.absolutePath }
+        ['TEMP','TMP','TMPDIR'].each { environment it, tmp.absolutePath }
+        jvmArgs '-Xverify:all', '-Duser.home=' + scratch.absolutePath, '-Djava.io.tmpdir=' + tmp.absolutePath
+    }
+    // Only this run's scratch, never adjacent evidence. On failure keep it for inspection.
+    doLast { project.delete(scratch) }
 }

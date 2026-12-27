@@ -258,7 +258,7 @@ def _manifest(raw):
     return fields
 
 
-def _jar_metadata(artifact, version):
+def _jar_metadata(artifact, version, check_entries=None):
     if artifact.name != "GTNH-ClientTweaks-" + version + ".jar":
         raise ValueError("Candidate must use its actual machine version file name")
     with zipfile.ZipFile(_io(artifact)) as z:
@@ -274,10 +274,12 @@ def _jar_metadata(artifact, version):
                     "fmlcoreplugin": "gtnhclienttweaks.Plugin", "fmlcoreplugincontainsfmlmod": "true"}
         if any(manifest.get(key) != value for key, value in required.items()):
             raise ValueError("Actual JAR Manifest identity differs")
+        if check_entries is not None:
+            check_entries(z)
     return raw
 
 
-def validate_candidate(root, artifact, observation):
+def validate_candidate(root, artifact, observation, *, check_entries=None):
     """Check actual file identity and metadata against the observed source and explicit mode."""
     root = _plain(root, True)
     artifact = _plain(artifact)
@@ -290,7 +292,7 @@ def validate_candidate(root, artifact, observation):
     if observation.get("sourceVersion") != source_version or observation.get("machineVersion") != version:
         raise ValueError("Observed source machine version is stale")
     before = file_info(artifact)
-    raw = _jar_metadata(artifact, version)
+    raw = _jar_metadata(artifact, version, check_entries)
     if version == source_version:
         if raw != source_raw:
             raise ValueError("Unchanged machine version requires original mcmod.info bytes")
