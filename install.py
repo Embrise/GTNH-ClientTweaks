@@ -355,68 +355,123 @@ def install_to_instance(jar_path, jar_size, jar_sha256, instance, before_replace
     if _backup_io_path(_backup_io_path(jar_path).resolve()) == _backup_io_path(_backup_io_path(dest).resolve()):
         raise RuntimeError(f"Cannot confirm unique, unchanged JAR at {dest}")
     old = existing[0] if existing else None
-    renamed = old is not None and old != dest
-
-    # Stage on the same volume, outside the directories Forge scans for JARs.
+    # A hard-link anchor identifies the actual file, not just its name or hash.
+    # Public names are never overwritten. Acquiring a file into our private
+    # directory lets us check what was actually moved before removing it.
     recovery = mods_dir / Path(tempfile.mkdtemp(prefix=".clienttweaks-install-", dir=_backup_io_path(mods_dir))).name
-    staged = recovery / "incoming.tmp"
+    staged = _backup_io_path(recovery / "incoming.tmp")
+    anchor = _backup_io_path(recovery / "original.anchor")
+    held = _backup_io_path(recovery / "original.held")
+    rejected = _backup_io_path(recovery / "rejected.held")
     backup = recovery / (old.name + ".bak") if old is not None else None
+    target = _backup_io_path(dest)
+    original = _backup_io_path(old) if old is not None else None
     keep_recovery = False
-    started = False
+    acquired = published = False
+
+    def owned(path, proof):
+        try:
+            return _plain_entry(path, stat.S_ISREG) and path.samefile(proof)
+        except FileNotFoundError:
+            return False
+
+    def put_back(path, name, *, retire):
+        # If the name is occupied, retain the acquired file for manual recovery.
+        # Never retire a foreign private link: even a successfully restored
+        # public name can be replaced again before private cleanup.
+        if not _plain_entry(path, stat.S_ISREG):
+            raise RuntimeError(f"Unexpected file retained at {path}")
+        os.link(path, name)
+        if retire:
+            path.unlink()
+
     try:
-        shutil.copy2(_backup_io_path(jar_path), _backup_io_path(staged))
+        if old is not None:
+            original_info = original.lstat()
+            if not _plain_entry(original, stat.S_ISREG):
+                raise RuntimeError(f"Not a regular ClientTweaks JAR: {old}")
+            os.link(original, anchor)
+            if not os.path.samestat(original_info, anchor.stat()) or not owned(original, anchor):
+                raise RuntimeError(f"ClientTweaks files changed during staging in {mods_dir}")
+            shutil.copy2(anchor, _backup_io_path(backup))
+            prior = sha256_file(backup)
+            if not owned(original, anchor) or prior != sha256_file(original):
+                raise RuntimeError(f"Backup SHA-256 mismatch: {old}")
+        shutil.copy2(_backup_io_path(jar_path), staged)
         if sha256_file(staged) != expected:
             raise RuntimeError(f"Staged JAR SHA-256 mismatch: {jar_path}")
         validate_jar(staged, check_name=False)
-        if old is not None:
-            shutil.copy2(_backup_io_path(old), _backup_io_path(backup))
-            prior = sha256_file(backup)
-            if prior != sha256_file(old):
-                raise RuntimeError(f"Backup SHA-256 mismatch: {old}")
         if before_replace:
             before_replace(instance)
-        if _find_clienttweaks_files(mods_dir) != existing or (old is not None and sha256_file(old) != prior):
+        if (_find_clienttweaks_files(mods_dir) != existing
+                or (old is not None and (not owned(original, anchor) or sha256_file(original) != prior))):
             raise RuntimeError(f"ClientTweaks files changed during staging in {mods_dir}")
-        started = True
-        # Move the intact old JAR to the new name first, then atomically replace
-        # it in place. Both steps preserve a single loadable JAR.
-        if renamed:
-            os.replace(_backup_io_path(old), _backup_io_path(dest))
-        os.replace(_backup_io_path(staged), _backup_io_path(dest))
-        if _find_clienttweaks_files(mods_dir) != [dest] or sha256_file(dest) != expected:
-            raise RuntimeError(f"Installed JAR verification failed in {mods_dir}")
+
+        # From this point an interruption can leave a brief gap with no active
+        # JAR; keep the verified backup and the actual original until success.
         keep_recovery = backup is not None
+        if old is not None:
+            os.rename(original, held)
+            acquired = True
+            if not owned(held, anchor) or sha256_file(held) != prior:
+                raise RuntimeError("Original JAR changed during acquisition")
+
+        # Same-volume hard-link publication fails atomically if target exists,
+        # including on POSIX; do not fall back to replace or copy-over.
+        os.link(staged, target)
+        published = True
+        if (_find_clienttweaks_files(mods_dir) != [dest]
+                or not owned(target, staged) or sha256_file(dest) != expected):
+            raise RuntimeError(f"Installed JAR verification failed in {mods_dir}")
     except BaseException as error:
-        if started:
-            keep_recovery = backup is not None
+        if acquired or published:
+            keep_recovery = True
             try:
-                if _backup_io_path(staged).exists():
-                    if renamed and not _backup_io_path(old).exists() and _backup_io_path(dest).exists():
-                        os.replace(_backup_io_path(dest), _backup_io_path(old))
-                elif backup is not None:
-                    restore = recovery / "restore.tmp"
-                    shutil.copy2(_backup_io_path(backup), _backup_io_path(restore))
-                    os.replace(_backup_io_path(restore), _backup_io_path(dest))
-                    if renamed:
-                        os.replace(_backup_io_path(dest), _backup_io_path(old))
-                else:
-                    _backup_io_path(dest).unlink()
-            except OSError as rollback_error:
-                raise RuntimeError(f"Install failed ({error}); rollback failed ({rollback_error}). "
-                                   f"Recovery directory: {recovery}") from error
+                if published:
+                    # The public name may now refer to a different file. Move
+                    # into the private directory, then compare actual identity.
+                    try:
+                        os.rename(target, rejected)
+                    except FileNotFoundError:
+                        pass
+                    else:
+                        if not owned(rejected, staged) or sha256_file(rejected) != expected:
+                            put_back(rejected, target, retire=False)
+                            raise RuntimeError("A different file occupies the installed name")
+                        rejected.unlink()
+                if acquired:
+                    if not owned(held, anchor) or sha256_file(held) != prior:
+                        put_back(held, original, retire=False)
+                        raise RuntimeError("A different or modified file was acquired; inspect recovery materials")
+                    if _find_clienttweaks_files(mods_dir):
+                        raise RuntimeError("ClientTweaks names are occupied; automatic recovery stopped")
+                    put_back(held, original, retire=True)
+                keep_recovery = backup is not None
+                if keep_recovery:
+                    anchor.unlink()
+                    staged.unlink()
+            except (OSError, RuntimeError) as rollback_error:
+                raise RuntimeError(f"Install failed ({error}); automatic recovery stopped ({rollback_error}). "
+                                   f"Inspect active files and recovery directory before manually restoring: {recovery}") from error
+        if keep_recovery:
+            print(f"Install failed; retained recovery files: {recovery}", file=sys.stderr)
         raise
     finally:
+        # Do not remove a recovery directory after an unresolved conflict.
+        # Only the private known transaction paths are cleaned on success.
         if not keep_recovery:
             shutil.rmtree(_backup_io_path(recovery), ignore_errors=True)
 
     if backup is not None:
         try:
+            held.unlink()
+            anchor.unlink()
+            staged.unlink()
             _retain_install_backups(backup, prior[1])
         except (OSError, ValueError) as error:
             print(f"Installed successfully, backup cleanup skipped: {error}", file=sys.stderr)
     return dict(result, removed=[old.name] if old is not None else [],
                 backup=recovery if keep_recovery else None)
-
 
 
 def _print_instance_list(instances, running):
