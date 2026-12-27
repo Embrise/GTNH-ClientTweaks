@@ -9,41 +9,6 @@ from tools.version import parse_version
 STABLE_WINDOW = 5  # Includes the current release in summary.
 
 
-def legacy_release_history(root, version):
-    """Verify snapshots made before approval was tied to a public Pages baseline."""
-    track, base, *stage = version.split("-")
-    if stage:
-        return _preview_history(root, f"{track}-{base}-", stage[0])
-
-    target = tuple(map(int, base.split(".")))
-    entries = {}
-    changelog = (root / "CHANGELOG.md").read_text(encoding="utf-8")
-    for section in re.split(r"(?m)(?=^##[ \t]+)", changelog):
-        match = re.match(r"##[ \t]+" + re.escape(track) + r"-(\d+\.\d+\.\d+)\s", section)
-        if not match:
-            continue
-        prior = tuple(map(int, match[1].split(".")))
-        if prior < target:
-            entries[prior] = (track + "-" + match[1], section)
-    recent = sorted(entries.items(), reverse=True)[:STABLE_WINDOW - 1]
-    return {key: release_notes(section, key)[0] for _, (key, section) in recent}
-
-
-def _preview_history(root, prefix, stage):
-    def rank(label):
-        match = re.fullmatch(r"(beta|rc)([1-9]\d*)", label)
-        return (match[1] == "rc", int(match[2])) if match else None
-
-    target = rank(stage)
-    entries = {}
-    for path in (root / "releases").glob(prefix + "*.md"):
-        prior = rank(path.stem[len(prefix):])
-        if prior and prior < target:
-            entries[prior] = path
-    return {path.stem: release_notes(path.read_text(encoding="utf-8-sig"))[0]
-            for _, path in sorted(entries.items(), reverse=True)}
-
-
 def published_notes(version, manifests):
     """History from actual published nodes, newest snapshot first.
 
@@ -168,7 +133,7 @@ def release_notes(text, stable_version=None):
     summary = re.sub(r"\*\*([^*\n]+)\*\*", r"\1", summary)
     return summary, body + "\n"
 
-def write_candidate_materials(root, directory, pages_base, notes=None, layered=False, read_git=None):
+def write_candidate_materials(root, directory, pages_base, notes=None, read_git=None):
     """Write public metadata beside an already built candidate, never build or publish.
 
     The caller owns a fresh candidate directory containing its tested JAR,
@@ -180,13 +145,13 @@ def write_candidate_materials(root, directory, pages_base, notes=None, layered=F
 
     version = json.loads((root / "mcmod.info").read_bytes())[0]["version"]
     parsed = parse_version(version, allow_dev=False)
-    if parsed is None or not pages_base or read_git is None:
+    if parsed is None or parsed[2] == "pre" or not pages_base or read_git is None:
         raise ValueError("A public candidate requires an exact source version and cached Pages baseline")
     track, _, channel, order = parsed
     preview = channel != "stable"
     if preview != bool(notes):
         raise ValueError("Preview candidates require their exact release notes")
-    identity = release_identity(version, layered=layered)
+    identity = release_identity(version)
     baseline, history = published_history(version, pages_base, read_git)
     stable = parse_version(baseline["version"], allow_dev=False)
     if (stable is None or stable[0] != track or stable[2] != "stable"

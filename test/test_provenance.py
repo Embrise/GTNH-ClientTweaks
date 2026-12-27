@@ -35,7 +35,7 @@ def put(root, name, data):
 
 
 def machine(root, version):
-    put(root, "mcmod.info", json.dumps([{"version": version}]))
+    put(root, "mcmod.info", json.dumps([{"version": version, "modid": "gtnhclienttweaks"}]))
 
 
 def source_files(root):
@@ -104,6 +104,8 @@ class ProvenanceTest(unittest.TestCase):
             jar.writestr("mcmod.info", metadata)
             jar.writestr("META-INF/MANIFEST.MF", manifest)
             jar.writestr("test-fixture", payload)
+            for name in ("Plugin", "ClientTweaks"):
+                jar.writestr("gtnhclienttweaks/" + name + ".class", bytes.fromhex("cafebabe"))
 
     def record(self, info=None):
         snap = p.snapshot(self.root)
@@ -122,20 +124,77 @@ class ProvenanceTest(unittest.TestCase):
         root = self.root
         receipt = self.ws / "last-run.json"
         put(root, receipt.relative_to(root).as_posix(), json.dumps(dict(status="completed", artifact=first["artifact"]["path"])))
-        selected = dict(second["artifact"], artifact=second["artifact"]["path"],
+        selected = dict(second["artifact"], status="completed", artifact=second["artifact"]["path"],
                         provenance=second_path.relative_to(root).as_posix(), machineVersion=VERSION)
         with patch.object(gradle_build, "ROOT", root), patch.object(gradle_build, "build_result", return_value=selected):
-            self.assertEqual(install.resolve_jar(root, run_build=True, producer="gradle"),
+            self.assertEqual(install.resolve_jar(root, run_build=True),
                              root / second["artifact"]["path"])
         with patch.object(gradle_build, "ROOT", root), patch.object(gradle_build, "build_result", side_effect=ValueError("build failed")):
             with self.assertRaisesRegex(ValueError, "build failed"):
-                install.resolve_jar(root, run_build=True, producer="gradle")
+                install.resolve_jar(root, run_build=True)
+        for invalid in (dict(selected, status="failed"), dict(selected, machineVersion="2.9-0.4.1-beta2-dev1"),
+                        dict(selected, sha256=first["artifact"]["sha256"]),
+                        dict(selected, size=second["artifact"]["size"] + 1)):
+            with patch.object(gradle_build, "ROOT", root), patch.object(gradle_build, "build_result", return_value=invalid):
+                with self.assertRaises(ValueError):
+                    install.resolve_jar(root, run_build=True)
         selected["provenance"] = first_path.relative_to(root).as_posix()
         with patch.object(gradle_build, "ROOT", root), patch.object(gradle_build, "build_result", return_value=selected):
             with self.assertRaisesRegex(ValueError, "differs"):
-                install.resolve_jar(root, run_build=True, producer="gradle")
+                install.resolve_jar(root, run_build=True)
         self.assertEqual(p.file_info(root / first["artifact"]["path"])["sha256"], first["artifact"]["sha256"])
         self.assertEqual(p.file_info(root / second["artifact"]["path"])["sha256"], second["artifact"]["sha256"])
+
+    def test_main_build_installs_verified_bytes_and_preserves_old_on_failure(self):
+        from unittest.mock import patch
+        from contextlib import redirect_stdout, redirect_stderr
+        from io import StringIO
+        import install
+        from tools import gradle_build
+
+        root = self.root
+        first_path, first = self.record()
+        self.make_jar(b"latest package")
+        second_path, second = self.record()
+        target = root / "build" / "instances" / "Synthetic" / ".minecraft" / "mods"
+        target.mkdir(parents=True)
+        active = target / self.jar.name
+        prior = fixture_io(root / first["artifact"]["path"]).read_bytes()
+        active.write_bytes(prior)
+        expected = fixture_io(root / second["artifact"]["path"]).read_bytes()
+        selected = dict(second["artifact"], status="completed", artifact=second["artifact"]["path"],
+                        provenance=second_path.relative_to(root).as_posix(), machineVersion=VERSION)
+        args = ["--instances-dir", str(root / "build" / "instances"), "--build", "Synthetic"]
+        with patch.object(install, "ROOT", root), patch.object(install, "list_java_processes", return_value=[]), \
+                patch.object(gradle_build, "ROOT", root):
+            with patch.object(gradle_build, "build_result", side_effect=ValueError("build failed")):
+                with self.assertRaisesRegex(ValueError, "build failed"):
+                    install.main(args)
+            self.assertEqual(active.read_bytes(), prior)
+            with patch.object(gradle_build, "build_result", return_value=selected):
+                with redirect_stdout(StringIO()):
+                    self.assertEqual(install.main(args), 0)
+            self.assertEqual(active.read_bytes(), expected)
+            # A valid but modified JAR appearing after receipt verification is
+            # not a new expected digest that may silently replace active bytes.
+            self.make_jar(b"third package")
+            third_path, third = self.record()
+            third_result = dict(third["artifact"], status="completed", artifact=third["artifact"]["path"],
+                                provenance=third_path.relative_to(root).as_posix(), machineVersion=VERSION)
+            original = install._build_artifact
+            def replaced_after_check(root):
+                verified = original(root)
+                self.make_jar(b"foreign package")
+                fixture_io(verified[0]).write_bytes(fixture_io(self.jar).read_bytes())
+                return verified
+            with patch.object(gradle_build, "build_result", return_value=third_result), \
+                    patch.object(install, "_build_artifact", side_effect=replaced_after_check):
+                with redirect_stderr(StringIO()), self.assertRaisesRegex(RuntimeError, "Staged JAR SHA-256 mismatch"):
+                    install.main(args)
+            self.assertEqual(active.read_bytes(), expected)
+            self.assertEqual(fixture_io(root / first["artifact"]["path"]).read_bytes(), prior)
+            self.assertEqual(fixture_io(root / second["artifact"]["path"]).read_bytes(), expected)
+            self.assertEqual(list(target.glob("*.jar")), [active])
 
     def test_actual_source_identity_and_dirty_without_cached_publication(self):
         clean = p.snapshot(self.root)

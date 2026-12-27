@@ -1,6 +1,6 @@
 {
   "distribution": "gradle-9.7.1-bin.zip",
-  "originEvidence": "phase2 official distribution SHA and successfully verified wrapper extraction (not a present archive re-hash)",
+  "originEvidence": "Official distribution SHA and verified wrapper extraction tree (not a present archive re-hash)",
   "archiveSha256": "acd53f1edaf02f1a8ff99879f8a34b302661a057d9b063ae9e35b552f804d20a",
   "fileCount": 712,
   "totalBytes": 170196887,

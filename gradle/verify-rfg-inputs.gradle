@@ -72,7 +72,7 @@ manifest.files.each { entry ->
             throw new GradleException('Pinned checksum differs')
         }
     } catch (Exception ex) {
-        throw new GradleException("Missing or unverified RFG offline input: ${entry.path}. Restore the approved cache seed; do not download or update its digest automatically.", ex)
+        throw new GradleException("Missing or unverified RFG offline input: ${entry.path}. Use a separately approved fresh dependency preparation; do not accept a new digest automatically.", ex)
     }
 }
 manifest.trees.each { entry ->
@@ -111,7 +111,7 @@ manifest.trees.each { entry ->
             throw new GradleException('Pinned input tree differs')
         }
     } catch (Exception ex) {
-        throw new GradleException("Missing or unverified RFG offline tree: ${entry.path}. Restore the approved cache seed; do not accept a replacement tree.", ex)
+        throw new GradleException("Missing or unverified RFG offline tree: ${entry.path}. Use a separately approved fresh dependency preparation; do not accept a replacement tree.", ex)
     }
 }
 logger.info('RFG direct cache inputs match the pinned official inputs')

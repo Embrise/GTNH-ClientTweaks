@@ -202,42 +202,35 @@ def require_machine_version(path, version, require_manifest=False):
         raise ValueError("Selected JAR machine version does not match the requested identity")
 
 
-def resolve_jar(root=ROOT, jar_arg=None, version_arg=None, run_build=False, *, producer="python"):
+def _build_artifact(root):
+    from tools import gradle_build, provenance
+    root = Path(root).resolve()
+    if gradle_build.ROOT != root:
+        raise ValueError("Build and installation must use the same project root")
+    result = gradle_build.build_result()
+    if result.get("status") != "completed":
+        raise ValueError("Gradle did not produce a successful artifact for this call")
+    path = root / result["artifact"]
+    receipt = root / result["provenance"]
+    observed = provenance.verify_receipt(root, receipt)
+    if (observed["artifact"]["path"] != result["artifact"]
+            or observed["artifact"]["sha256"] != result["sha256"]
+            or observed["artifact"]["size"] != result["size"]
+            or observed["source"]["machineVersion"] != result["machineVersion"]
+            or provenance.file_info(path) != {"sha256": result["sha256"], "size": result["size"]}):
+        raise ValueError("Current Gradle build result differs from its verified artifact receipt")
+    require_machine_version(path, result["machineVersion"], require_manifest=True)
+    # Carry the verified digest into staging; never adopt a different file
+    # that appeared after receipt verification as the expected install bytes.
+    return path, result["size"], result["sha256"].upper()
+
+
+def resolve_jar(root=ROOT, jar_arg=None, version_arg=None, run_build=False):
     root = Path(root)
     if sum(bool(x) for x in (jar_arg, version_arg, run_build)) != 1:
         raise ValueError("Choose exactly one of --build, --jar or --version; no implicit old JAR selection")
-    if run_build and producer == "gradle":
-        from tools import gradle_build, provenance
-        if gradle_build.ROOT != root.resolve():
-            raise ValueError("Build and installation must use the same project root")
-        result = gradle_build.build_result()
-        path = root / result["artifact"]
-        receipt = root / result["provenance"]
-        observed = provenance.verify_receipt(root, receipt)
-        if (observed["artifact"]["path"] != result["artifact"]
-                or observed["artifact"]["sha256"] != result["sha256"]
-                or observed["artifact"]["size"] != result["size"]
-                or provenance.file_info(path) != {"sha256": result["sha256"], "size": result["size"]}):
-            raise ValueError("Current Gradle build result differs from its verified artifact receipt")
-        require_machine_version(path, result["machineVersion"], require_manifest=True)
-        return path
-    if run_build and producer != "python":
-        raise ValueError("Unknown build producer")
     if run_build:
-        from tools.test_environment import local_build_directory
-        from tools.version import parse_version
-        version = json.loads((root / "mcmod.info").read_text(encoding="utf8"))[0]["version"]
-        parsed = parse_version(version)
-        if not parsed or parsed[2] != "dev":
-            raise ValueError("--build requires a development machine version")
-        folder = local_build_directory(root)
-        subprocess.run([sys.executable, str(root / "build.py"), "--output-dir", str(folder)], cwd=root, check=True)
-        jar_path = folder / f"GTNH-ClientTweaks-{version}.jar"
-        if (not _backup_io_path(jar_path).is_file() or _backup_io_path(jar_path).is_symlink()
-                or _backup_io_path(_backup_io_path(jar_path).resolve()) != _backup_io_path(jar_path)):
-            raise ValueError("Fresh build did not produce the expected JAR")
-        require_machine_version(jar_path, version, require_manifest=True)
-        return jar_path
+        return _build_artifact(root)[0]
     if jar_arg:
         jar_path = _resolve_path(jar_arg, root)
         if not _backup_io_path(jar_path).is_file():
@@ -513,7 +506,7 @@ def build_parser():
     )
     parser.add_argument("--list", action="store_true", help="List discovered instances, running status, and installed JARs")
     artifact = parser.add_mutually_exclusive_group()
-    artifact.add_argument("--build", action="store_true", help="Build and install only the new local A artifact")
+    artifact.add_argument("--build", action="store_true", help="Build with Gradle and install only this call's verified artifact")
     artifact.add_argument("--jar", help="Explicit exact JAR path (including Gradle candidates and historical dev JARs)")
     artifact.add_argument("--version", help="Explicit non-dev version in the historical build directory")
     parser.add_argument("--instances-dir", help="Override instances directory (defaults to GTNH_INSTANCES)")
@@ -557,9 +550,11 @@ def main(argv=None):
                 )
         return 1
 
-    jar_path = resolve_jar(root=ROOT, jar_arg=args.jar, version_arg=args.version, run_build=args.build)
-
-    jar_size, jar_sha256 = sha256_file(jar_path)
+    if args.build:
+        jar_path, jar_size, jar_sha256 = _build_artifact(ROOT)
+    else:
+        jar_path = resolve_jar(root=ROOT, jar_arg=args.jar, version_arg=args.version)
+        jar_size, jar_sha256 = sha256_file(jar_path)
     for inst in selected:
         result = install_to_instance(jar_path, jar_size, jar_sha256, inst, ensure_stopped)
         if result["unchanged"]:

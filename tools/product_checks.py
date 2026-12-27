@@ -1,7 +1,4 @@
-"""Shared real-product checks for the Python and Gradle build paths.
-
-Python and Gradle provide their already-built candidates; this module never builds or installs them.
-"""
+"""Verify an already-built Gradle product, without building or installing it."""
 import argparse
 import hashlib
 import io
@@ -15,17 +12,11 @@ import zipfile
 from tools import packs, preview, test_environment, provenance
 
 def pack_mods(pack, prefixes):
-    if pack.is_dir():
-        mods_dir = next((d for d in (pack / ".minecraft/mods", pack / "mods", pack) if d.is_dir()), pack)
-        for p in sorted(mods_dir.glob("*.jar")):
-            if p.name.startswith(prefixes):
-                yield p.name, p.read_bytes()
-    else:
-        with zipfile.ZipFile(pack) as z:
-            for n in sorted(z.namelist()):
-                name = n.split("/")[-1]
-                if (n.startswith("mods/") or "/mods/" in n) and name.startswith(prefixes) and name.endswith(".jar"):
-                    yield name, z.read(n)
+    with zipfile.ZipFile(pack) as z:
+        for n in sorted(z.namelist()):
+            name = n.split("/")[-1]
+            if (n.startswith("mods/") or "/mods/" in n) and name.startswith(prefixes) and name.endswith(".jar"):
+                yield name, z.read(n)
 
 
 def collect_class_fixtures(pack, srg, work):
@@ -52,14 +43,12 @@ def collect_class_fixtures(pack, srg, work):
                     (clips / (hashlib.sha256(data).hexdigest() + ".class")).write_bytes(data)
 
 
-def fresh_official_packs(pack, work, require_all=False):
+def fresh_official_packs(pack, work):
     fresh_packs = []
-    if pack is not None and pack.is_file():
+    if pack is not None:
         for label in packs.versions():
             archive = pack.with_name(f"GT_New_Horizons_{label}_Java_17-26.zip")
-            if not archive.is_file():
-                continue
-            with zipfile.ZipFile(archive) as z:
+            with zipfile.ZipFile(_real_path(archive, "official static archive")) as z:
                 prefix = f"GT New Horizons {label}/.minecraft/"
                 game = Path(tempfile.mkdtemp(prefix="新客户端 ", dir=work)) / ".minecraft"
                 sample = next(n for n in z.namelist() if n.startswith(prefix + "mods/AFSU-") and n.endswith(".jar"))
@@ -68,12 +57,10 @@ def fresh_official_packs(pack, work, require_all=False):
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     dest.write_bytes(z.read(sample if rel.startswith("mods/") else prefix + rel))
                 fresh_packs.extend((label, str(game)))
-    if require_all and len(fresh_packs) != 2 * len(packs.versions()):
-        raise ValueError("Missing required official pack samples")
     return fresh_packs
 
 def run_product_checks(root, work, java_tmp, test_env, cp, pack, srg,
-                       mark_phase, java="java", require_all_packs=False):
+                       mark_phase, java="java"):
     """Run existing JVM regressions against the supplied classpath.
 
     With no official archive, only the synthetic/core candidate tests are run.
@@ -101,7 +88,7 @@ def run_product_checks(root, work, java_tmp, test_env, cp, pack, srg,
         # The restart assertion depends on state written by the full scale test.
         mark_phase("plugin tests (official scale/station/restart NOT RUN)")
 
-    fresh = fresh_official_packs(pack, work, require_all_packs)
+    fresh = fresh_official_packs(pack, work)
     verify("VerifyMigration", *fresh)
     labels = fresh[::2]
     mark_phase("migration tests including available official pack samples")
@@ -154,7 +141,7 @@ def _check_jar(jar):
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Verify a real Gradle-built candidate (never builds A)")
+    parser = argparse.ArgumentParser(description="Verify a real Gradle-built product without rebuilding")
     parser.add_argument("--jar", type=Path, required=True)
     parser.add_argument("--classes", type=Path, required=True)
     parser.add_argument("--srg", type=Path, required=True)
@@ -166,21 +153,28 @@ def main():
     parser.add_argument("--full", action="store_true")
     parser.add_argument("--result-dir", type=Path, help="Existing fresh owned result directory for a full check")
     args = parser.parse_args()
-    if args.full != bool(args.pack_dir):
-        parser.error("--full and --pack-dir must be supplied together")
+    if args.full != bool(args.pack_dir) or args.full != bool(args.result_dir):
+        parser.error("--full requires --pack-dir and a fresh --result-dir; normal checks use neither")
     root = Path(__file__).resolve().parents[1]
     owner = _real_path(args.work_root, "verification root")
     expected_parent = _real_path(root / "build" / "gradle", "dedicated Gradle root")
-    if not owner.is_relative_to(expected_parent) or owner == expected_parent or not owner.is_dir():
-        parser.error("--work-root must be an existing dedicated Gradle output below build/gradle")
+    if owner != expected_parent / "project" or not owner.is_dir():
+        parser.error("--work-root must be the existing dedicated Gradle project output")
+    from tools.gradle_build import MARKER, require_plain
+    for marker in (expected_parent / "owner", owner / ".owner"):
+        require_plain(marker, False)
+        if marker.read_bytes() != MARKER:
+            parser.error("Verification root is not owned by Gradle")
     result_directory = None
     if args.result_dir:
-        if not args.full:
-            parser.error("--result-dir requires full verification")
         result_directory = _real_path(args.result_dir, "persistent result directory")
         if (result_directory.parent != expected_parent / "results"
                 or not result_directory.is_dir() or any(result_directory.iterdir())):
             parser.error("Persistent result directory must be a fresh plain Gradle result directory")
+        marker = result_directory.parent / ".owner"
+        require_plain(marker, False)
+        if marker.read_bytes() != MARKER:
+            parser.error("Persistent result parent is not owned by Gradle")
     jar = _real_path(args.jar, "candidate JAR")
     classes = _real_path(args.classes, "candidate test classes")
     if not jar.is_file() or not jar.is_relative_to(owner) or not classes.is_relative_to(owner):
@@ -207,13 +201,15 @@ def main():
         labels = packs.versions()
         selected = [packdir / f"GT_New_Horizons_{label}_Java_17-26.zip" for label in labels]
         for label, archive in zip(labels, selected):
-            if not archive.is_file() or archive.is_symlink():
+            if not _real_path(archive, "official static archive").is_file():
                 parser.error(f"Missing required static official archive: {label}; fullVerification NOT COMPLETE")
         pack = selected[0]
     observation = provenance.snapshot(root, public_candidate=os.environ.get("CLIENTTWEAKS_RELEASE_CANDIDATE") == "1")
     version = observation["machineVersion"]
-    provenance.validate_candidate(root, jar, observation)
+    actual = provenance.validate_candidate(root, jar, observation)
     expected_sha = _check_jar(jar)
+    if expected_sha != actual["sha256"]:
+        raise ValueError("Candidate changed during initial product verification")
     with zipfile.ZipFile(jar) as z:
         # A test fixture must not shadow any production class in the candidate.
         if any((classes / name).exists() for name in z.namelist() if name.endswith(".class")):
@@ -238,27 +234,25 @@ def main():
         env["CLIENTTWEAKS_LARGE_WORLD_TEST"] = "1" if args.full else "0"
         env["PYTHONDONTWRITEBYTECODE"] = "1"
         run_product_checks(root, work, tmp, env, cp, pack, srg, mark_phase,
-                           java=args.java, require_all_packs=args.full)
+                           java=args.java)
         if args.full:
-            result = result_directory if result_directory else work / "result"
-            if result_directory is None:
-                result.mkdir()
+            result = result_directory
             preview.generate(root, work, result / jar.name, result / "pages", version)
             subprocess.run(["node", str(root / "test/preview.js"),
                             str(result / "pages/index.html")], cwd=work, env=env, check=True)
             mark_phase("UI layouts and Node presets")
-            if result_directory is not None:
-                # Copy the exact tested JAR, never a second product build.
-                target = result / jar.name
-                with jar.open("rb") as source, target.open("xb") as output:
-                    import shutil
-                    shutil.copyfileobj(source, output)
-                if _check_jar(target) != expected_sha:
-                    raise ValueError("Persistent candidate JAR differs from tested original")
+            # Copy the exact tested JAR, never a second product build. Equal
+            # bytes retain the structural/CRC verification already performed.
+            target = result / jar.name
+            with jar.open("rb") as source, target.open("xb") as output:
+                import shutil
+                shutil.copyfileobj(source, output)
+            if provenance.file_info(target) != actual:
+                raise ValueError("Persistent candidate JAR differs from tested original")
         else:
             print("1 GiB ZIP, official Scale/Station, four official archives and UI preview: "
                   "NOT RUN; use fullVerification", flush=True)
-    if _check_jar(jar) != expected_sha:
+    if provenance.file_info(jar) != actual:
         raise ValueError("Candidate changed during verification")
     print(f"Gradle {'FULL' if args.full else 'NORMAL'} candidate verification PASSED "
           f"SHA-256 {expected_sha}, {time.monotonic() - start:.3f}s", flush=True)

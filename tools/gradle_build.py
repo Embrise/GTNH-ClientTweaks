@@ -4,7 +4,6 @@ import hashlib
 import json
 import os
 from pathlib import Path
-import shutil
 import stat
 import subprocess
 import sys
@@ -15,6 +14,9 @@ ROOT_BUILD = ROOT / "build"
 OWNED = ROOT_BUILD / "gradle"
 MARKER = b"GTNH-ClientTweaks Gradle output v1\n"
 WRAPPER_SHA = "7a9ce74cff467ca1bf60a4fcd9f05185acceda4d0f382434d393e17864262c5d"
+# The checked-in Wrapper properties pin this URL and therefore this cache key.
+DISTRIBUTION = "gradle-9.7.1"
+DISTRIBUTION_KEY = "1w1c7tv4s851m17nbqdsro2tv"
 TASKS = ("assemble", "check", "build", "fullVerification", "clean", "tasks", "help", "verifyUpdater")
 # Deliberately do not inherit JAVA/GRADLE/project/launcher/credential variables.
 SYSTEM_ENV = ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "PATH", "OS",
@@ -66,57 +68,6 @@ def digest(path):
         return hashlib.file_digest(f, "sha256").hexdigest() if hasattr(hashlib, "file_digest") else hashlib.sha256(f.read()).hexdigest()
 
 
-def windows_extended(path):
-    prefix = chr(92) * 2 + chr(63) + chr(92)
-    if os.name == "nt" and not str(path).startswith(prefix):
-        return Path(prefix + str(path))
-    return path
-
-
-def safe_copy(source, target):
-    """Input is an explicitly selected existing cache; no init scripts or credentials."""
-    source = source.absolute()
-    require_plain(source, True)
-    scan = windows_extended(source)
-    for current, dirs, files in os.walk(scan, followlinks=False):
-        here = Path(current)
-        for name in dirs:
-            s = (here / name).lstat()
-            if not stat.S_ISDIR(s.st_mode) or getattr(s, "st_file_attributes", 0) & 0x400:
-                raise ValueError("Non-plain cache directory")
-        for name in files:
-            s = (here / name).lstat()
-            if not stat.S_ISREG(s.st_mode) or getattr(s, "st_file_attributes", 0) & 0x400:
-                raise ValueError("Non-plain cache file")
-    if target.exists():
-        raise ValueError("Seed destination already exists; retain it and diagnose failure")
-    shutil.copytree(scan, windows_extended(target))
-
-
-def seed(home, wrapper_home):
-    """Seed an empty task cache from reviewed existing offline reference material."""
-    user = workspace() / "user-home"
-    if set(p.name for p in user.iterdir()) != {".owner"}:
-        raise ValueError("Cache is not empty; do not overwrite it")
-    home = Path(os.path.abspath(home))
-    wrapper_home = Path(os.path.abspath(wrapper_home))
-    require_plain(home, True)
-    require_plain(wrapper_home, True)
-    (user / "caches").mkdir()
-    for name in ("modules-2", "minecraft"):
-        safe_copy(home / "caches" / name, user / "caches" / name)
-    # Derived decompiler results are intentionally not imported. RFG regenerates
-    # them from the independently checked direct inputs.
-    rfg = user / "caches" / "retro_futura_gradle"
-    rfg.mkdir()
-    for name in ("mc-vanilla", "mcp"):
-        safe_copy(home / "caches" / "retro_futura_gradle" / name, rfg / name)
-    (user / "wrapper" / "dists").mkdir(parents=True)
-    safe_copy(wrapper_home / "wrapper" / "dists" / "gradle-9.7.1-bin",
-              user / "wrapper" / "dists" / "gradle-9.7.1-bin")
-    print("Offline seed copied; dependency verification still required at build")
-
-
 def verify_distribution(directory):
     manifest = json.loads((ROOT / "gradle" / "distribution-files.json").read_text(encoding="utf8"))
     entries = {}
@@ -137,6 +88,20 @@ def verify_distribution(directory):
         tree.update((key + "\0" + value + "\n").encode("utf8"))
     if (len(entries), size, tree.hexdigest()) != (manifest["fileCount"], manifest["totalBytes"], manifest["treeSha256"]):
         raise ValueError("Unverified Gradle distribution tree")
+
+
+def verify_persistent_preview(result, jar):
+    """Reopen the two durable copies after the verification process exited."""
+    pages = result / "pages"
+    require_plain(result, True)
+    require_plain(pages, True)
+    preview = result / (jar.stem + "-preview.html")
+    index = pages / "index.html"
+    require_plain(preview, False)
+    require_plain(index, False)
+    original = preview.read_bytes()
+    if not original or original != index.read_bytes():
+        raise ValueError("Persistent verified station preview is missing, empty or differs")
 
 
 def write_status(base, receipt, summary):
@@ -173,11 +138,33 @@ def run(args, result=None):
 
 
 def execute(args, base, receipt, summary):
+    preparing = getattr(args, "prepare", False)
+    public_candidate = getattr(args, "candidate", False)
+    full = args.task == ["fullVerification"]
+    if "fullVerification" in args.task and not full:
+        raise ValueError("Run fullVerification as its own task")
+    if full != bool(args.pack_dir):
+        raise ValueError("fullVerification requires --pack-dir; other tasks must not use it")
+    if public_candidate and (not full or preparing):
+        raise ValueError("Public candidate mode requires fullVerification with all four static packs, offline")
+    pack_dir = None
+    if full:
+        pack_dir = Path(os.path.abspath(args.pack_dir))
+        require_plain(pack_dir, True)
+
+    if str(ROOT) not in sys.path:
+        sys.path.insert(0, str(ROOT))
+    from tools import privacy_check
     wrapper = ROOT / "gradle" / "wrapper" / "gradle-wrapper.jar"
     require_plain(wrapper, False)
     if digest(wrapper) != WRAPPER_SHA:
         raise ValueError("Gradle Wrapper JAR checksum mismatch")
-    preparing = getattr(args, "prepare", False)
+    # Wrapper precedes Gradle's --offline handling; an alternate URL/key could
+    # initiate a download before the offline guard. Validate on every invocation.
+    properties = wrapper.with_name("gradle-wrapper.properties")
+    require_plain(properties, False)
+    if not privacy_check.wrapper_properties_ok(properties.read_bytes()):
+        raise ValueError("Unverified Wrapper distribution configuration")
     if not all(os.environ.get(k) for k in ("JAVA_HOME", "JDK8_HOME", "JDK17_HOME")):
         raise ValueError("Set JAVA_HOME (JDK25), JDK8_HOME, JDK17_HOME")
     env = {k: os.environ[k] for k in SYSTEM_ENV if k in os.environ}
@@ -190,27 +177,26 @@ def execute(args, base, receipt, summary):
     env["PYTHONDONTWRITEBYTECODE"] = "1"
     env["PATH"] = str(Path(env["JAVA_HOME"]) / "bin") + os.pathsep + env.get("PATH", "")
     executable = ROOT / ("gradlew.bat" if os.name == "nt" else "gradlew")
-    if str(ROOT) not in sys.path:
-        sys.path.insert(0, str(ROOT))
     if preparing:
-        from tools import gradle_bootstrap, privacy_check
-        properties = wrapper.with_name("gradle-wrapper.properties")
-        require_plain(properties, False)
-        if not privacy_check.wrapper_properties_ok(properties.read_bytes()):
-            raise ValueError("Unverified Wrapper distribution configuration")
+        from tools import gradle_bootstrap
         # This is the only online mode. Explicitly start with an empty task cache.
         if args.task != ["assemble"] or args.pack_dir or set(p.name for p in (base / "user-home").iterdir()) != {".owner"}:
             raise ValueError("First preparation requires a fresh isolated cache; preserve failed/old caches")
         env["CLIENTTWEAKS_GRADLE_PREPARE"] = "1"
         # Standard Wrapper downloads and verifies the pinned distribution, without evaluating the project.
         subprocess.run([str(executable), "--version", "--no-scan"], cwd=ROOT, env=env, check=True)
-    dirs = list((base / "user-home/wrapper/dists/gradle-9.7.1-bin").glob("*/gradle-9.7.1"))
-    if len(dirs) != 1 or not (dirs[0].parent / "gradle-9.7.1-bin.zip.ok").is_file():
-        raise ValueError("Offline Gradle 9.7.1 distribution unavailable; use --prepare or reviewed seed")
-    for path in (base/"user-home/wrapper", base/"user-home/wrapper/dists", base/"user-home/wrapper/dists/gradle-9.7.1-bin", dirs[0].parent, dirs[0]):
+    wrapper_root = base / "user-home" / "wrapper"
+    dists = wrapper_root / "dists"
+    distribution_root = dists / (DISTRIBUTION + "-bin")
+    cache = distribution_root / DISTRIBUTION_KEY
+    distribution = cache / DISTRIBUTION
+    marker = cache / (DISTRIBUTION + "-bin.zip.ok")
+    if not distribution.is_dir() or not marker.is_file():
+        raise ValueError("Expected verified offline Gradle distribution unavailable; use --prepare with an empty isolated cache")
+    for path in (wrapper_root, dists, distribution_root, cache, distribution):
         require_plain(path, True)
-    require_plain(dirs[0].parent / "gradle-9.7.1-bin.zip.ok", False)
-    verify_distribution(dirs[0])
+    require_plain(marker, False)
+    verify_distribution(distribution)
     for init in ("init.gradle", "init.gradle.kts", "init.d", "gradle.properties"):
         if (base/"user-home"/init).exists() or (base/"user-home"/init).is_symlink():
             raise ValueError("Unexpected Gradle user configuration: " + init)
@@ -218,10 +204,6 @@ def execute(args, base, receipt, summary):
         # Verify all direct raw RFG inputs before executing the plugin. The online
         # Gradle invocation below only resolves fixed Maven/plugin dependencies.
         gradle_bootstrap.prepare_direct(ROOT, base / "user-home")
-    public_candidate = getattr(args, "candidate", False)
-    full = args.task == ["fullVerification"]
-    if public_candidate and (not full or not args.pack_dir or preparing):
-        raise ValueError("Public candidate mode requires fullVerification with all four static packs, offline")
     if public_candidate:
         env["CLIENTTWEAKS_RELEASE_CANDIDATE"] = "1"
     result = None
@@ -230,11 +212,7 @@ def execute(args, base, receipt, summary):
         owned_dir(results, ".owner")
         result = Path(tempfile.mkdtemp(prefix="verified-", dir=results))
         env["CLIENTTWEAKS_GRADLE_RESULT"] = str(result)
-    # Static approved pack path is used only by fullVerification, never by ordinary build.
-    if args.pack_dir:
-        if args.task != ["fullVerification"]:
-            raise ValueError("--pack-dir is only for fullVerification")
-        env["CLIENTTWEAKS_OFFICIAL_PACKS"] = str(args.pack_dir.resolve(strict=True))
+        env["CLIENTTWEAKS_OFFICIAL_PACKS"] = str(pack_dir)
     # Python and Java subprocesses inherit this allowlisted environment.
     command = [str(executable), *([] if preparing else ["--offline"]), "--no-daemon", "--no-scan",
                "--no-configuration-cache", "--console=plain",
@@ -248,7 +226,7 @@ def execute(args, base, receipt, summary):
     code = subprocess.run(command,cwd=ROOT,env=env,check=False).returncode
     if preparing and code == 0:
         gradle_bootstrap.verify_direct(ROOT, base / "user-home")
-        verify_distribution(dirs[0])
+        verify_distribution(distribution)
     summary["status"] = "completed" if code == 0 else "failed"
     summary["exit"] = code
     if code == 0 and needs_artifact:
@@ -288,6 +266,7 @@ def execute(args, base, receipt, summary):
             persistent = result / expected_name
             if provenance.validate_candidate(ROOT, persistent, after) != actual:
                 raise ValueError("Persistent full-verification result differs from the tested package")
+            verify_persistent_preview(result, persistent)
             # Preserve the existing release contract: exactly the real compiler and ordered classpath.
             rows = evidence["files"]
             fields = lambda items: [{key: row[key] for key in ("name", "size", "sha256")} for row in items]
@@ -318,22 +297,14 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("task", nargs="*")
     parser.add_argument("--prepare", action="store_true", help="Explicit first preparation from pinned public sources (online, fresh cache)")
-    parser.add_argument("--seed-cache", type=Path)
-    parser.add_argument("--seed-wrapper", type=Path)
     parser.add_argument("--pack-dir", type=Path)
-    parser.add_argument("--candidate", action="store_true", help="Explicit public identity, full offline verification only")
     args = parser.parse_args()
     try:
         if args.prepare:
-            if args.task or args.seed_cache or args.seed_wrapper or args.pack_dir or args.candidate:
-                raise ValueError("--prepare does not accept tasks, seeds or official packs")
+            if args.task or args.pack_dir:
+                raise ValueError("--prepare does not accept tasks or official packs")
             args.task = ["assemble"]
             return run(args)
-        if args.seed_cache or args.seed_wrapper:
-            if args.task or args.candidate or not args.seed_cache or not args.seed_wrapper:
-                raise ValueError("Use --seed-cache and --seed-wrapper together, without tasks")
-            seed(args.seed_cache, args.seed_wrapper)
-            return 0
         if not args.task or any(task not in TASKS for task in args.task):
             raise ValueError("Specify supported tasks: " + ", ".join(TASKS))
         return run(args)

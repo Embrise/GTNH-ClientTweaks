@@ -127,8 +127,7 @@ class BootstrapTests(unittest.TestCase):
                 b.verify_tree(base, entry(original))
 
     def test_prepare_is_explicit_and_cannot_mix_arguments(self):
-        for argv in (["--prepare", "assemble"], ["--prepare", "--seed-cache", "other"],
-                     ["--prepare", "--pack-dir", "other"]):
+        for argv in (["--prepare", "assemble"], ["--prepare", "--pack-dir", "other"]):
             with patch("sys.argv", ["gradle_build.py", *argv]), patch.object(gradle_build, "run") as run:
                 self.assertEqual(gradle_build.main(), 1)
                 run.assert_not_called()
@@ -139,3 +138,14 @@ class BootstrapTests(unittest.TestCase):
         with patch("sys.argv", ["gradle_build.py", "assemble"]), patch.object(gradle_build, "run", return_value=0) as run:
             self.assertEqual(gradle_build.main(), 0)
             self.assertFalse(run.call_args.args[0].prepare)
+
+    def test_retired_flags_are_not_recognized(self):
+        for argv in (["--seed-cache", "other"], ["--seed-wrapper", "other"],
+                     ["--prepare", "--seed-cache", "other"],
+                     ["--seed-cache", "other", "--seed-wrapper", "other"],
+                     ["--candidate"], ["--prepare", "--candidate"]):
+            with patch("sys.argv", ["gradle_build.py", *argv]), patch.object(gradle_build, "run") as run:
+                with self.assertRaises(SystemExit) as failure:
+                    gradle_build.main()
+                self.assertEqual(failure.exception.code, 2)
+                run.assert_not_called()

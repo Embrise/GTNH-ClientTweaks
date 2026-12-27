@@ -625,8 +625,7 @@ install.install_to_instance(jar, *install.sha256_file(jar), {'mods_dir': Path(sy
                     install.main(["--instances-dir", str(base / "insts"), "--jar", str(src), "Fake"])
             self.assertEqual(list(mods.iterdir()), [mods / old])
 
-    def test_explicit_artifact_and_fresh_build_do_not_select_old_dev(self):
-        from tools.test_environment import local_build_directory
+    def test_explicit_artifact_selection_never_uses_implicit_old_dev(self):
         with _ordinary_install_temp() as tmp:
             root = Path(tmp).resolve()
             version = "2.9-0.3.0-dev14"
@@ -650,26 +649,6 @@ install.install_to_instance(jar, *install.sha256_file(jar), {'mods_dir': Path(sy
                     install.resolve_jar(root, version_arg=public_version)
             with self.assertRaises(ValueError):
                 install.resolve_jar(root, jar_arg=str(old), run_build=True)
-            chosen = []
-            def build(command, **kwargs):
-                folder = Path(command[-1])
-                jar = folder / old.name
-                with zipfile.ZipFile(jar, "w") as package:
-                    package.writestr("mcmod.info", json.dumps([{"version": version}]))
-                    package.writestr("META-INF/MANIFEST.MF", "Implementation-Version: " + version + "\r\n")
-                chosen.append(jar)
-            with patch.object(install.subprocess, "run", side_effect=build):
-                first = install.resolve_jar(root, run_build=True)
-                second = install.resolve_jar(root, run_build=True)
-            self.assertEqual(chosen, [first, second])
-            self.assertNotEqual(first, second)
-            self.assertEqual(old.read_bytes(), b"frozen")
-            self.assertTrue(zipfile.is_zipfile(first))
-            with self.assertRaises(ValueError):
-                local_build_directory(root, first.parent)
-            with patch.object(install.subprocess, "run", return_value=None):
-                with self.assertRaisesRegex(ValueError, "Fresh build"):
-                    install.resolve_jar(root, run_build=True)
             self.assertEqual(old.read_bytes(), b"frozen")
 
     def test_no_artifact_stops_before_instance_discovery(self):

@@ -159,7 +159,7 @@ gradle.taskGraph.whenReady { graph ->
 
 
 // Existing independent tests keep their source and assertions; Gradle compiles them
-// against the experimental product. The compatibility source set is never packed.
+// against the real product. The compatibility source set is never packed.
 def candidateTask = tasks.named('clientTweaksJar', Jar)
 def candidate = files(candidateTask.flatMap { it.archiveFile })
 sourceSets {
@@ -202,7 +202,8 @@ def registerProductChecks = { String name, boolean full ->
                 if (!packs) throw new GradleException('fullVerification requires an explicitly selected official pack directory')
                 args += ['--full', '--pack-dir', packs]
                 String result = System.getenv('CLIENTTWEAKS_GRADLE_RESULT')
-                if (result) args += ['--result-dir', result]
+                if (!result) throw new GradleException('fullVerification requires a fresh persistent result directory from the build entry')
+                args += ['--result-dir', result]
             }
             commandLine args
         }

@@ -1,6 +1,7 @@
-// Run with node test/preview.js [path/to/index.html] after python build.py.
+// Validate the explicitly selected persistent page from full Gradle verification.
 const assert = require('node:assert/strict');
-const html = require('node:fs').readFileSync(process.argv[2] || 'build/pages/index.html', 'utf8');
+if (process.argv.length !== 3) throw new Error('Specify the exact verified pages/index.html path');
+const html = require('node:fs').readFileSync(process.argv[2], 'utf8');
 assert(!/titleMode|0[.]0[.]2 对照|@VERSION@/.test(html));
 const labels = [];
 const ctx = {

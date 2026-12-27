@@ -2,8 +2,7 @@
 from contextlib import contextmanager
 import os
 from pathlib import Path
-from tempfile import TemporaryDirectory, mkdtemp
-import stat
+from tempfile import TemporaryDirectory
 
 
 def windows_io_path(path):
@@ -18,33 +17,11 @@ def windows_io_path(path):
     return Path("\\\\?\\" + absolute)
 
 
-def local_build_directory(root, requested=None):
-    """A fresh ordinary direct child of build; never reuse an old artifact path."""
-    parent = Path(root).resolve() / "build"
-    parent.mkdir(exist_ok=True)
-    def plain(directory):
-        info = directory.lstat()
-        if not stat.S_ISDIR(info.st_mode) or getattr(info, "st_file_attributes", 0) & 0x400:
-            raise ValueError("Local build output is not a plain directory")
-        if directory.resolve() != directory:
-            raise ValueError("Local build output traverses a link")
-    plain(parent)
-    if requested is None:
-        return Path(mkdtemp(prefix="local-build-", dir=parent))
-    directory = Path(os.path.abspath(requested))
-    if directory.parent != parent or not directory.name.startswith("local-build-"):
-        raise ValueError("Expected a fresh local-build directory directly under build")
-    plain(directory)
-    if any(directory.iterdir()):
-        raise ValueError("Local build output must be empty")
-    return directory
-
-
 @contextmanager
 def sandbox(root, purpose):
     root = Path(root).resolve()
     candidate = root / "build" / "gradle" / "project"
-    # Candidate entry uses its own verification area, not the shared Python build/sandbox.
+    # Gradle verification uses its own area; stand-alone checks use build/sandbox.
     if os.environ.get("CLIENTTWEAKS_TEST_SANDBOX") == str(candidate / "sandbox"):
         marker = candidate / ".owner"
         if not marker.is_file() or marker.is_symlink() or marker.resolve() != marker or marker.read_bytes() != b"GTNH-ClientTweaks Gradle output v1\n":

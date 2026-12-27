@@ -1,12 +1,13 @@
 """Candidate entry safety without Gradle, downloads or player data."""
 import json
 import hashlib
+import os
 from pathlib import Path
 import tempfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
-from tools import gradle_build
+from tools import gradle_build, product_checks
 
 
 class GradleCandidateSafety(unittest.TestCase):
@@ -92,6 +93,70 @@ class GradleCandidateSafety(unittest.TestCase):
         artifact.rename(distribution / "renamed")
         with self.assertRaises(ValueError):
             gradle_build.verify_distribution(distribution)
+
+    def fake_wrapper(self, raw):
+        wrapper = self.root / "gradle/wrapper/gradle-wrapper.jar"
+        wrapper.parent.mkdir(parents=True)
+        wrapper.write_bytes(b"synthetic wrapper")
+        wrapper.with_name("gradle-wrapper.properties").write_bytes(raw)
+        return patch.object(gradle_build, "WRAPPER_SHA", hashlib.sha256(wrapper.read_bytes()).hexdigest())
+
+    def test_offline_wrapper_rejects_unverified_properties_before_java(self):
+        with self.fake_wrapper(b"distributionUrl=unverified-distribution"), \
+                patch.object(gradle_build.subprocess, "run") as invoke:
+            with self.assertRaisesRegex(ValueError, "Wrapper distribution configuration"):
+                gradle_build.run(SimpleNamespace(task=["assemble"], pack_dir=None))
+            invoke.assert_not_called()
+
+    def test_offline_wrapper_rejects_wrong_cache_key_before_java(self):
+        props = (Path(__file__).resolve().parents[1] / "gradle/wrapper/gradle-wrapper.properties").read_bytes()
+        with self.fake_wrapper(props), patch.dict(os.environ, {k: "synthetic" for k in
+                    ("JAVA_HOME", "JDK8_HOME", "JDK17_HOME")}), \
+                patch.object(gradle_build.subprocess, "run") as invoke:
+            base = gradle_build.workspace()
+            wrong = base / "user-home/wrapper/dists/gradle-9.7.1-bin/wrong"
+            (wrong / "gradle-9.7.1").mkdir(parents=True)
+            (wrong / "gradle-9.7.1-bin.zip.ok").write_bytes(b"")
+            with self.assertRaisesRegex(ValueError, "Expected verified offline Gradle distribution"):
+                gradle_build.run(SimpleNamespace(task=["assemble"], pack_dir=None))
+            invoke.assert_not_called()
+
+    def test_full_requires_packs_and_does_not_claim_normal_checks(self):
+        cases = [(SimpleNamespace(task=["fullVerification"], pack_dir=None), "fullVerification requires"),
+                 (SimpleNamespace(task=["assemble"], pack_dir=self.root), "fullVerification requires"),
+                 (SimpleNamespace(task=["fullVerification", "check"], pack_dir=self.root), "own task")]
+        with patch.object(gradle_build.subprocess, "run") as invoke:
+            for args, message in cases:
+                with self.assertRaisesRegex(ValueError, message):
+                    gradle_build.run(args)
+            invoke.assert_not_called()
+        self.assertFalse((self.base / "results").exists())
+        required = ["--jar", "fixture.jar", "--classes", "classes", "--srg", "srg.jar",
+                    "--classpath", "deps", "--java", "java", "--work-root", "work"]
+        for extra in (["--full", "--pack-dir", "packs"], ["--full", "--result-dir", "result"],
+                      ["--result-dir", "result"], ["--pack-dir", "packs"]):
+            with patch("sys.argv", ["product_checks", *required, *extra]):
+                with self.assertRaises(SystemExit) as failure:
+                    product_checks.main()
+                self.assertEqual(failure.exception.code, 2)
+
+    def test_full_preview_is_reopened_and_matches_after_the_runner(self):
+        result = self.root / "result"
+        (result / "pages").mkdir(parents=True)
+        jar = result / "candidate.jar"
+        first, second = result / "candidate-preview.html", result / "pages/index.html"
+        first.write_bytes(b"")
+        second.write_bytes(b"")
+        with self.assertRaises(ValueError):
+            gradle_build.verify_persistent_preview(result, jar)
+        first.write_bytes(b"original")
+        with self.assertRaises(ValueError):
+            gradle_build.verify_persistent_preview(result, jar)
+        second.write_bytes(b"original")
+        gradle_build.verify_persistent_preview(result, jar)
+        second.unlink()
+        with self.assertRaises(OSError):
+            gradle_build.verify_persistent_preview(result, jar)
 
 
 if __name__ == "__main__":

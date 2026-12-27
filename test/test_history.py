@@ -1,17 +1,13 @@
-"""Local Git fixtures for history mapping and explicit history privacy checks."""
+"""Local Git fixtures for explicit history privacy checks."""
 import contextlib
 import json
 import os
 from pathlib import Path
 import shutil
-import stat
 import subprocess
 import sys
 import tempfile
 import unittest
-
-import release as r
-
 
 ROOT = Path(__file__).resolve().parent.parent
 
@@ -30,7 +26,6 @@ class HistoryFixture:
         self.git("config", "core.autocrlf", "false")
         (self.root / ".gitignore").write_bytes(b"__pycache__/\n")
         (self.root / ".gitattributes").write_bytes(b"* text eol=lf\n")
-        shutil.copyfile(ROOT / "release.py", self.root / "release.py")
         (self.root / "tools").mkdir()
         for n in ("release_notes.py", "privacy_check.py", "version.py", "release_identity.py"):
             shutil.copyfile(ROOT / "tools" / n, self.root / "tools" / n)
@@ -77,10 +72,6 @@ class HistoryFixture:
                               env=dict(self.env, GIT_TRACE2_EVENT=str(self.trace)), stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, text=True, encoding="utf8", errors="replace", timeout=30)
 
-    def check(self, raw=None, curated=None, base=None):
-        return self.call("release.py", "--check-history", raw or self.raw, curated or self.curated,
-                         "--base", base or self.base)
-
     def assert_only_read_commands(self, test):
         commands = [json.loads(line).get("argv")[1:] for line in self.trace.read_text("utf8").splitlines()
                     if json.loads(line).get("event") == "start" and json.loads(line).get("argv")]
@@ -99,71 +90,7 @@ class HistoryChecks(unittest.TestCase):
         with tempfile.TemporaryDirectory(prefix="ct-history-cli-") as tmp:
             yield HistoryFixture(tmp)
 
-    def test_actual_local_cli_boundary_and_protection(self):
-        with self.fixture() as f:
-            refs = f.refs()
-            result = f.check("refs/heads/dev/2.9", f.curated[:10], f.base)
-            self.assertEqual(result.returncode, 0, result.stdout)
-            self.assertIn("commits: 2", result.stdout)
-            self.assertIn("commits: 1", result.stdout)
-            self.assertIn("Actual diff: empty", result.stdout)
-            self.assertIn("Selected Git object connectivity: PASS", result.stdout)
-            self.assertIn("no live remote check", result.stdout)
-            self.assertIn("not publishing approval", result.stdout)
-            f.assert_only_read_commands(self)
-            self.assertEqual(f.refs(), refs)
-
-            self.assertNotEqual(f.check(base=f.raw).returncode, 0)
-            self.assertNotEqual(f.check(curated=f.draft).returncode, 0)
-            for bad in ("HEAD~1", f.raw + "^{tree}", "refs/heads/dev/2.9:state.txt", "-bad", "deadbeef"):
-                result = f.check(raw=bad)
-                self.assertNotEqual(result.returncode, 0, result.stdout)
-            self.assertNotEqual(f.call("release.py", "--check-history", f.raw, f.curated).returncode, 0)
-            self.assertNotEqual(f.call("release.py", "--base", f.base).returncode, 0)
-            self.assertEqual(f.refs(), refs)
-
-            f.git("branch", "unrelated", f.raw)
-            f.git("update-ref", "-d", "refs/heads/dev/2.9", f.raw)
-            result = f.check()
-            self.assertNotEqual(result.returncode, 0, result.stdout)
-            self.assertIn("lacks an exact dev branch", result.stdout)
-            history = "2.9/v0.4.1/beta2-history"
-            f.git("tag", history, f.raw)
-            self.assertNotEqual(f.check().returncode, 0)  # lightweight tag is not the expected fixed History
-            f.git("tag", "-d", history)
-            f.git("tag", "-am", "fixture fixed history", history, f.raw)
-            # Simulate a later cached public source descending the curated point.
-            f.git("update-ref", "refs/remotes/origin/2.9", f.curated, f.base)
-            expected = f.refs()
-            result = f.check("refs/tags/" + history)
-            self.assertEqual(result.returncode, 0, result.stdout)
-            self.assertIn("refs/tags/" + history, result.stdout)
-            f.assert_only_read_commands(self)
-            self.assertEqual(f.refs(), expected)
-            self.assertEqual(f.git("status", "--porcelain"), b"")
-
-    def test_actual_diff_and_missing_reachable_object(self):
-        with self.fixture() as f:
-            f.git("switch", "-c", "other-curated", f.base)
-            f.state.write_bytes(b"not the raw final tree\n")
-            f.git("add", "state.txt")
-            f.git("commit", "-m", "different fixture tree")
-            result = f.check(curated="refs/heads/other-curated")
-            self.assertNotEqual(result.returncode, 0, result.stdout)
-            self.assertIn("trees differ", result.stdout)
-            f.git("switch", "2.9")
-
-            missing_blob = f.root / ".git" / "objects" / f.secret_blob[:2] / f.secret_blob[2:]
-            self.assertTrue(missing_blob.is_file())  # freshly-created private fixture object only
-            self.assertEqual(missing_blob.resolve(), missing_blob)
-            self.assertIn(f.root / ".git" / "objects", missing_blob.parents)
-            missing_blob.chmod(stat.S_IREAD | stat.S_IWRITE)  # Git stores loose objects read-only on Windows
-            missing_blob.unlink()
-            result = f.check()
-            self.assertNotEqual(result.returncode, 0, result.stdout)
-            self.assertNotIn("Selected Git object connectivity: PASS", result.stdout)
-
-    def test_shallow_clone_cannot_pass_history_privacy_or_mapping(self):
+    def test_shallow_clone_cannot_pass_history_privacy(self):
         with self.fixture() as f:
             # The real deleted fixture credential is visible in complete history.
             full = f.call("tools/privacy_check.py", "history", "--ref", "refs/heads/dev/2.9")
@@ -187,14 +114,12 @@ class HistoryChecks(unittest.TestCase):
             for script, args in (
                 ("tools/privacy_check.py", ("history",)),
                 ("tools/privacy_check.py", ("history", "--ref", f.raw)),
-                ("release.py", ("--check-history", f.raw, f.curated, "--base", f.base)),
             ):
                 with self.subTest(script=script, args=args):
                     result = f.call(script, *args, cwd=shallow)
                     self.assertNotEqual(result.returncode, 0, result.stdout)
                     self.assertIn("shallow or unknown history", result.stdout)
                     self.assertNotIn("Privacy check passed", result.stdout)
-                    self.assertNotIn("Selected Git object connectivity: PASS", result.stdout)
                     self.assertNotIn(f.secret, result.stdout)
                     f.assert_only_read_commands(self)
             # Index/worktree checks have no history-completeness requirement.
