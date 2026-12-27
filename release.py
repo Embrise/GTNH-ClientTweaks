@@ -36,7 +36,35 @@ def git(*args, data=None, env=None):
                           stdout=subprocess.PIPE, env=env).stdout
 
 
-def check_build(args, env=None):
+def check_build(args, env=None, *, producer="python", pack_dir=None):
+    if producer == "gradle":
+        from tools import gradle_build
+        from tools.release_notes import write_candidate_materials
+        if pack_dir is None:
+            raise ValueError("Gradle full verification requires --pack-dir with four official archives")
+        parser = argparse.ArgumentParser(add_help=False)
+        parser.add_argument("--pages-base")
+        parser.add_argument("--notes", type=Path)
+        parser.add_argument("--layered-tag", action="store_true")
+        options = parser.parse_args(args)
+        if options.pages_base:
+            # The caller already verified a clean source; preserve the legacy candidate privacy check.
+            subprocess.run([sys.executable, "-B", "tools/privacy_check.py", "worktree"],
+                           cwd=ROOT, env=env, check=True)
+        result = gradle_build.build_result(full=True, candidate=bool(options.pages_base), pack_dir=Path(pack_dir))
+        folder = local_output(ROOT / result["result"], directory=True)
+        require(folder.parent == BUILD / "gradle/results", "Unexpected verified Gradle result directory")
+        artifact = ordinary_file(local_output(ROOT / result["artifact"]))
+        # Internal result can have a retained-copy path; public result must be the exact tested file in this directory.
+        if options.pages_base:
+            require(artifact.parent == folder, "Unexpected public candidate artifact location")
+            require(digest(artifact.read_bytes()) == result["sha256"], "Candidate changed after full verification")
+            write_candidate_materials(ROOT, folder, options.pages_base, options.notes,
+                                      options.layered_tag, read_git=local_git)
+            require(digest(artifact.read_bytes()) == result["sha256"], "Candidate changed while writing release metadata")
+        print("OK Gradle full verification + persistent preview", flush=True)
+        return folder
+    require(producer == "python", "Unknown build producer")
     log = BUILD / "release-check.log"
     build_args = list(args)
     preview_args = []
@@ -55,6 +83,7 @@ def check_build(args, env=None):
                 print("\n".join(log.read_text(encoding="utf8", errors="replace").splitlines()[-14:]))
                 raise ValueError(f"Check failed. See {log}")
     print("OK build + preview + release tests", flush=True)
+    return folder if preview_args else BUILD
 
 
 def digest(raw):
@@ -270,8 +299,19 @@ def load_reviewed(path, sha, version, track, preview, head, tree, *, with_baseli
             "Approved source commit/tree or version differs")
     contract = review.get("artifactContract")
     require(contract is None or contract == "exact-v1", "Unknown approved artifact contract")
+    mode = review.get("publicationMode")
+    require(mode in (None, "merged-mainline"), "Unknown approved publication mode")
+    preparation_base = review.get("releasePreparationBase")
+    require((mode == "merged-mainline" and contract == "exact-v1"
+             and isinstance(preparation_base, str)
+             and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", preparation_base))
+            or (mode is None and "releasePreparationBase" not in review),
+            "Invalid approved mainline preparation baseline")
     keys = ("cachedSourceCommit", "cachedPagesCommit")
     baseline = tuple(review.get(key) for key in keys) if any(key in review for key in keys) else None
+    if mode == "merged-mainline":
+        require(baseline is not None and baseline[0] == head,
+                "Approved mainline must be the reviewed source commit")
     tag_bound = "releaseTag" in review
     identity = identity_from_tag(version, review["releaseTag"]) if tag_bound else release_identity(version)
     require(baseline is not None or not identity.layered, "Legacy snapshots cannot establish a layered release baseline")
@@ -322,7 +362,7 @@ def load_reviewed(path, sha, version, track, preview, head, tree, *, with_baseli
                copies[body_name], copies[index_name])
     if with_payload:
         payload = (candidate, copies[body_name], copies[manifest_name], copies[index_name]) if contract else None
-        return content, baseline, identity, tag_bound, payload, approved_inputs
+        return content, baseline, identity, tag_bound, payload, approved_inputs, preparation_base
     if with_baseline:
         return content, baseline, identity, tag_bound
     return content
@@ -465,20 +505,35 @@ def local_release_tag_state(identity, read_git):
     return identity.tag in found
 
 
-def check_release_preparation_commit(head, source_digests, read_git):
+def check_release_preparation_commit(head, source_digests, read_git, *, merged=False):
     # Both candidate preparation and new publication enforce the exact
     # immutable release-only commit; approval metadata does not replace it.
-    require(len(read_git("rev-list", "--parents", "-n", "1", head).split()) == 2,
+    parents = read_git("rev-list", "--parents", "-n", "1", head).decode("ascii").split()
+    require(len(parents) in ((2, 3) if merged else (2,)) and parents[0] == head,
             "Expected one independent release preparation commit")
-    changed = set(read_git("diff-tree", "--no-commit-id", "--name-only", "-r", head).decode().splitlines())
+    base = parents[1]
+    if merged:
+        # Audit the actual merge result against the target branch before merge,
+        # not the PR head or the combined-diff view (which can hide changes).
+        names = read_git("diff-tree", "--no-commit-id", "--name-only", "-r",
+                         "--no-renames", "-z", base, head).decode("utf8").split("\0")
+        require(names[-1] == "", "Malformed release preparation diff")
+        changed = set(names[:-1])
+    else:
+        changed = set(read_git("diff-tree", "--no-commit-id", "--name-only", "-r", head).decode().splitlines())
     require(changed == set(source_digests),
             "Release preparation commit must contain exactly its release source files")
     for name, sha in source_digests.items():
+        if merged:
+            entry = read_git("ls-tree", "-z", head, "--", name).decode("utf8")
+            require(re.fullmatch(r"100644 blob [a-f0-9]{40,64}\t" + re.escape(name) + "\0", entry),
+                    "Release source must be an ordinary committed file: " + name)
         require(digest(read_git("show", head + ":" + name)) == sha,
                 "Release source differs from committed bytes: " + name)
+    return base
 
 
-def prepare(version, *, layered_tag=False):
+def prepare(version, *, layered_tag=False, pack_dir=None):
     track, stage, _ = preparation_version(version)
     require(stage != "pre", "New preview releases must use preview, not the legacy pre spelling")
     identity = release_identity(version, layered=layered_tag)
@@ -503,7 +558,6 @@ def prepare(version, *, layered_tag=False):
         ).decode().splitlines()
         require(branch == head, "Source branch changed")
         require(not local_release_tag_state(identity, local_git), "Release tag already exists; do not prepare this version")
-        require(source_base != head, "Source is already at the cached public commit")
         copies = {name: ordinary_file(ROOT / name).read_bytes() for name in sorted(sources)}
         return head, tree, source_base, pages_base, copies
 
@@ -514,7 +568,10 @@ def prepare(version, *, layered_tag=False):
     # Immutable commits, their ancestor relationship, and committed source bytes
     # need validating once; later checks compare the actual workspace and cached refs.
     local_git("merge-base", "--is-ancestor", source_base, head)
-    check_release_preparation_commit(head, {name: digest(data) for name, data in sources_raw.items()}, local_git)
+    merged = source_base == head
+    require(merged or pack_dir is None, "--pack-dir is for the merged mainline Gradle path; legacy preparation uses its configured packs")
+    preparation_base = check_release_preparation_commit(
+        head, {name: digest(data) for name, data in sources_raw.items()}, local_git, merged=merged)
     mcmod = unique_json(sources_raw["mcmod.info"])
     require(isinstance(mcmod, list) and mcmod and isinstance(mcmod[0], dict)
             and mcmod[0].get("version") == version, "Expected exact release version from mcmod.info")
@@ -529,36 +586,41 @@ def prepare(version, *, layered_tag=False):
     expected_notes = release_notes(sources_raw[note].decode("utf8"), None if preview else version)
     history_baseline, expected_history = published_history(version, pages_base, local_git, unique_json)
     require(canonical_json(history_baseline) == canonical_json(before), "Cached public history baseline differs")
-    for name in outputs | {single_name, preview_name, "release-check.log"}:
-        local_output(BUILD / name)
+    if not merged:
+        for name in outputs | {single_name, preview_name, "release-check.log"}:
+            local_output(BUILD / name)
     BUILD.mkdir(exist_ok=True)
     opts = ["--pages-base", pages_base] + (["--notes", note] if preview else [])
     if identity.layered:
         opts.append("--layered-tag")
     print("Using cached origin refs only; live GitHub/Pages not checked.", flush=True)
-    check_build(opts, env=local_git_env())
+    if merged:
+        output = check_build(opts, env=local_git_env(), producer="gradle", pack_dir=pack_dir)
+    else:
+        check_build(opts, env=local_git_env())
+        output = BUILD
 
     require(workspace_state() == initial, "Release source or cached baseline changed during build")
     copies = dict(sources_raw)
     for name in outputs:
-        copies[name] = ordinary_file(local_output(BUILD / name)).read_bytes()
+        copies[name] = ordinary_file(local_output(output / name)).read_bytes()
     jar = copies[jar_name]
     validate_inputs(copies[inputs_name], jar)
     manifest = unique_json(copies[manifest_name])
     item = verify_files(version, before, manifest, jar, preview, identity)
     require(len(copies[manifest_name]) <= 2097152, "Manifest exceeds client download limit")
-    single = unique_json(ordinary_file(local_output(BUILD / single_name)).read_bytes())
+    single = unique_json(ordinary_file(local_output(output / single_name)).read_bytes())
     require(canonical_json(single) == canonical_json(item), "Single and complete update manifests differ")
     require((item["summary"], copies[body_name].decode("utf8")) == expected_notes
             and item.get("history") == expected_history, "Release notes or history differ from source")
     jar_entries(jar, copies["mcmod.info"], version)
-    require(copies[index_name] == ordinary_file(local_output(BUILD / preview_name)).read_bytes(),
+    require(copies[index_name] == ordinary_file(local_output(output / preview_name)).read_bytes(),
             "Preview and Pages index differ")
     for name in (manifest_name, index_name):
         require(not any(issues(copies[name].decode("utf8"))), "Privacy check failed: " + name)
     def verify_current():
         require(workspace_state() == initial and all(
-            ordinary_file(local_output(BUILD / name)).read_bytes() == copies[name] for name in sorted(outputs)),
+            ordinary_file(local_output(output / name)).read_bytes() == copies[name] for name in sorted(outputs)),
             "Release source or output changed during validation")
 
     verify_current()
@@ -571,6 +633,8 @@ def prepare(version, *, layered_tag=False):
                                       realGameVerified=False, historyPrivacyReviewed=False,
                                       maintainerApprovedSnapshot=False, published=False),
                     files={name: dict(size=len(data), sha256=digest(data)) for name, data in sorted(copies.items())})
+    if merged:
+        metadata.update(publicationMode="merged-mainline", releasePreparationBase=preparation_base)
     payload = (json.dumps(metadata, ensure_ascii=False, indent=2) + "\n").encode("utf8")
     write_prepared(target, copies, payload, verify_current)
     print("Local candidate:", version, target)
@@ -674,7 +738,7 @@ def publication_refs(track, identity):
     return refs[allowed[0]], refs[allowed[1]], refs.get(allowed[2])
 
 
-def publish(version, approved=None, approved_sha256=None, *, allow_layered_tag=False):
+def publish(version, approved=None, approved_sha256=None, *, allow_layered_tag=False, pack_dir=None):
     parsed = parse_version(version, allow_dev=False)
     require(parsed and version == version_of_source(), "Expected exact non-dev mcmod.info version")
     track, base, channel, _ = parsed
@@ -693,12 +757,16 @@ def publish(version, approved=None, approved_sha256=None, *, allow_layered_tag=F
     head = initial[0].decode().strip()
     tree = git("rev-parse", "HEAD^{tree}").decode().strip()
     approval = load_reviewed(approved, approved_sha256, version, track, preview, head, tree, with_payload=True)
-    reviewed, approved_baseline, identity, tag_bound, payload, approved_inputs = approval
+    reviewed, approved_baseline, identity, tag_bound, payload, approved_inputs, preparation_base = approval
+    merged = preparation_base is not None
+    require(merged or pack_dir is None, "--pack-dir is for the merged mainline Gradle path; legacy publishing uses its configured packs")
     exact = payload is not None
     if exact:
         require(channel != "pre", "New preview releases must use preview, not the legacy pre spelling")
         require(set(initial[2]) == allowed, "Missing release preparation source file")
-        check_release_preparation_commit(head, initial[2], local_git)
+        actual_base = check_release_preparation_commit(head, initial[2], local_git, merged=merged)
+        require(not merged or actual_base == preparation_base,
+                "Approved mainline preparation baseline differs")
     require(identity.layered == allow_layered_tag,
             "Layered release requires separate explicit authorization matching the reviewed tag")
     tag = identity.tag
@@ -760,7 +828,8 @@ def publish(version, approved=None, approved_sha256=None, *, allow_layered_tag=F
     require(already_pushed or remote_tag is None, "Remote release tag or source conflicts with the verified batch")
     if approved_baseline is not None:
         source_base, pages_base = map(exact_commit, approved_baseline)
-        require(source_base != head, "Approved source baseline must precede the release")
+        require((source_base == head) if merged else (source_base != head),
+                "Approved source baseline does not match publication mode")
         git("merge-base", "--is-ancestor", source_base, head)
         require(already_pushed or source == source_base, "Approved source baseline changed; re-review")
         base_pages = pages_snapshot(pages_base, path)
@@ -802,7 +871,13 @@ def publish(version, approved=None, approved_sha256=None, *, allow_layered_tag=F
         else:
             require(tuple(map(int, base.split("."))) > tuple(map(int, before["version"].split("-")[1].split("."))),
                     "Stable release must advance")
-        check_build(options)
+        if merged:
+            output = check_build(options, producer="gradle", pack_dir=pack_dir)
+            files = [output / (stem + ".jar"), output / (stem + "-release.md"),
+                     output / "pages" / path, output / "pages/index.html"]
+        else:
+            check_build(options)
+            output = BUILD
 
     jar, body_file, update, index = files
     if exact and tagged:
@@ -810,7 +885,7 @@ def publish(version, approved=None, approved_sha256=None, *, allow_layered_tag=F
     else:
         raw, body_raw, update_raw, index_raw = (p.read_bytes() for p in files)
         if exact:
-            rebuilt_inputs = ordinary_file(BUILD / (stem + "-inputs.json")).read_bytes()
+            rebuilt_inputs = ordinary_file(output / (stem + "-inputs.json")).read_bytes()
             require(validate_inputs(rebuilt_inputs, raw) == approved_inputs,
                     "Rebuilt production inputs differ from approved snapshot; re-review")
     manifest = unique_json(update_raw)
@@ -863,8 +938,16 @@ def publish(version, approved=None, approved_sha256=None, *, allow_layered_tag=F
             "Local release tag changed before push")
     recheck_approval()
     # Push immutable reviewed objects, never re-resolve moving local refs in the push command.
-    push_refs(f"{head}:refs/heads/{track}", f"{tag_object}:refs/tags/{tag}", atomic=True)
-    print("OK source + tag", tag, flush=True)
+    if merged:
+        # Source already arrived through reviewed PR/merge. Publishing cannot
+        # modify that branch, even if local refs are subsequently moved.
+        push_refs(f"{tag_object}:refs/tags/{tag}")
+        require(publication_refs(track, identity) == (head, parent, tag_object),
+                "Remote mainline or publication refs changed after tag; retry the verified batch after review")
+        print("OK tag (source already merged)", tag, flush=True)
+    else:
+        push_refs(f"{head}:refs/heads/{track}", f"{tag_object}:refs/tags/{tag}", atomic=True)
+        print("OK source + tag", tag, flush=True)
     publish_jar(request, item, body, raw, preview, identity)
     if not published:
         check_push_target()
@@ -885,6 +968,7 @@ def main():
     mode.add_argument("--publish", metavar="VERSION", help="publish exact version from mcmod.info")
     mode.add_argument("--prepare", metavar="VERSION", help="prepare a local independent release candidate using cached refs")
     mode.add_argument("--check-history", nargs=2, metavar=("RAW", "CURATED"), help="verify local original and curated development mapping")
+    parser.add_argument("--pack-dir", type=Path, help="Explicit four official static packs for Gradle full verification")
     parser.add_argument("--base", help="expected common public base for --check-history")
     parser.add_argument("--approved", type=Path, help="Independent reviewed candidate metadata.json")
     parser.add_argument("--approved-sha256", help="Metadata SHA256 from the maintainer's approval")
@@ -896,22 +980,27 @@ def main():
         parser.error("--layered-tag requires --prepare")
     if args.allow_layered_tag and not args.publish:
         parser.error("--allow-layered-tag requires --publish")
+    if args.check_history and args.pack_dir:
+        parser.error("--pack-dir does not apply to --check-history")
     if bool(args.check_history) != bool(args.base):
         parser.error("--check-history requires --base; --base requires --check-history")
     if args.publish:
         if not args.approved or not args.approved_sha256:
             parser.error("--publish requires --approved and --approved-sha256")
-        publish(args.publish, args.approved, args.approved_sha256, allow_layered_tag=args.allow_layered_tag)
+        publish(args.publish, args.approved, args.approved_sha256, allow_layered_tag=args.allow_layered_tag, pack_dir=args.pack_dir)
     else:
         if args.approved or args.approved_sha256:
             parser.error("Approval options require --publish")
         if args.prepare:
-            prepare(args.prepare, layered_tag=args.layered_tag)
+            prepare(args.prepare, layered_tag=args.layered_tag, pack_dir=args.pack_dir)
         elif args.check_history:
             check_history(*args.check_history, args.base)
         else:
             BUILD.mkdir(exist_ok=True)
-            check_build([])
+            if args.pack_dir:
+                check_build([], producer="gradle", pack_dir=args.pack_dir)
+            else:
+                check_build([])
             print("Local checks only:", version_of_source())
 
 

@@ -93,6 +93,7 @@ class ReleaseTest(unittest.TestCase):
                 f.item = dict(self.item(version, f.raw, layered), history={}, **changes)
                 f.manifest = dict(before, prerelease=f.item) if preview else f.item
                 path.write_bytes(json.dumps(f.manifest).encode())
+                return build
 
             rebuild()
             f.rebuild = rebuild
@@ -146,8 +147,15 @@ class ReleaseTest(unittest.TestCase):
                     self.assertEqual(args, ("--parents", "-n", "1", f.head))
                     return " ".join(f.release_parents).encode()
                 if cmd == "diff-tree":
+                    if "-z" in args:
+                        self.assertEqual(args, ("--no-commit-id", "--name-only", "-r", "--no-renames", "-z",
+                                                f.release_parents[1], f.head))
+                        return ("\0".join(f.release_files) + "\0").encode()
                     self.assertEqual(args, ("--no-commit-id", "--name-only", "-r", f.head))
                     return "\n".join(f.release_files).encode()
+                if cmd == "ls-tree":
+                    self.assertEqual(args[:4], ("-z", f.head, "--", args[3]))
+                    return ("100644 blob " + "0"*40 + "\t" + args[3] + "\0").encode()
                 if cmd == "show":
                     parent, file = args[0].split(":", 1)
                     if parent == f.approved_head:
@@ -165,10 +173,16 @@ class ReleaseTest(unittest.TestCase):
                     if f.after_tag:
                         f.after_tag()
                 if cmd == "push":
-                    f.events.append("source")
-                    self.assertEqual(args, ("--no-follow-tags", "--no-mirror", "--atomic", "origin",
-                        f"{f.approved_head}:refs/heads/2.9", f"{f.tag_object}:refs/tags/{tag}"))
-                    f.remote_source, f.remote_tag = f.approved_head, f.tag_object
+                    if "--atomic" in args:
+                        f.events.append("source")
+                        self.assertEqual(args, ("--no-follow-tags", "--no-mirror", "--atomic", "origin",
+                            f"{f.approved_head}:refs/heads/2.9", f"{f.tag_object}:refs/tags/{tag}"))
+                        f.remote_source = f.approved_head
+                    else:
+                        f.events.append("tag")
+                        self.assertEqual(args, ("--no-follow-tags", "--no-mirror", "origin",
+                                                f"{f.tag_object}:refs/tags/{tag}"))
+                    f.remote_tag = f.tag_object
                 if cmd == "config":
                     return f.config.get(args[-1], b"false")
                 if cmd == "remote":
@@ -428,7 +442,7 @@ class ReleaseTest(unittest.TestCase):
             with self.subTest(version=version), self.publication(version) as f, patch.object(r, "publish_jar") as expose:
                 original = f.raw
                 prior = r.digest(original)
-                r.check_build.side_effect = lambda *_: f.rebuild(date=(2025, 1, 1, 0, 0, 0))
+                r.check_build.side_effect = lambda *_, **kw: f.rebuild(date=(2025, 1, 1, 0, 0, 0))
                 r.publish(f.version, f.approval, f.approval_sha.upper())
                 self.assertNotEqual(prior, r.digest(f.raw))
                 self.assertEqual(f.tags, [f.tag])
@@ -553,6 +567,61 @@ class ReleaseTest(unittest.TestCase):
                 self.assertFalse(any(call[0] in ("fetch", "ls-remote", "push") for call in f.calls))
                 self.assert_not_exposed(f)
                 r.check_build.assert_not_called()
+
+    def merged_approval(self, f, merge=True):
+        if merge:
+            f.release_parents.append("c"*40)
+        f.remote_source = f.cached_source = f.head
+        self.update_approval(f, publicationMode="merged-mainline",
+                             releasePreparationBase=f.release_parents[1], cachedSourceCommit=f.head)
+
+    def test_merged_mainline_only_pushes_tag_and_resumes(self):
+        for merge in (False, True):
+            with self.subTest(merge=merge), self.publication() as f, patch.object(r, "publish_jar") as asset:
+                self.merged_approval(f, merge)
+                original = f.raw
+                r.check_build.side_effect = lambda *_, **kw: f.rebuild(date=(2025, 1, 1, 0, 0, 0))
+                asset.side_effect = TimeoutError
+                with self.assertRaises(TimeoutError):
+                    r.publish(f.version, f.approval, f.approval_sha)
+                self.assertEqual(f.events, ["tag"])
+                asset.side_effect = None
+                r.publish(f.version, f.approval, f.approval_sha)
+                self.assertEqual(f.events, ["tag", "tag", "pages"])
+                r.publish(f.version, f.approval, f.approval_sha)
+                self.assertEqual(f.events, ["tag", "tag", "pages", "tag"])
+                r.check_build.assert_called_once()
+                r.push_pages.assert_called_once()
+                self.assertTrue(all(call.args[3] == original for call in asset.call_args_list))
+                self.assertEqual(f.remote_source, f.head)
+
+    def test_merged_mainline_invalid_guard_or_drift(self):
+        for change in ("extra", "wrong-base", "wrong-cache", "remote-advance", "octopus"):
+            with self.subTest(change=change), self.publication() as f:
+                self.merged_approval(f)
+                if change == "extra":
+                    f.release_files["feature.java"] = b"feature"
+                elif change == "wrong-base":
+                    self.update_approval(f, releasePreparationBase="c"*40)
+                elif change == "wrong-cache":
+                    self.update_approval(f, cachedSourceCommit=f.source_base)
+                elif change == "remote-advance":
+                    f.remote_source = f.cached_source = "c"*40
+                else:
+                    f.release_parents.append("d"*40)
+                with self.assertRaises(ValueError):
+                    r.publish(f.version, f.approval, f.approval_sha)
+                self.assert_not_exposed(f)
+                r.check_build.assert_not_called()
+
+    def test_merged_mainline_approval_bytes_never_replaced(self):
+        with self.publication() as f:
+            self.merged_approval(f)
+            p = f.approval.parent / f.jar.name
+            p.write_bytes(self.make_jar(f.mcmod, date=(2025, 1, 1, 0, 0, 0)))
+            with self.assertRaisesRegex(ValueError, "Approved file differs"):
+                r.publish(f.version, f.approval, f.approval_sha)
+            self.assert_not_exposed(f)
 
     def test_remote_ref_changes_during_build_stop_before_tag(self):
         for change in ("source", "pages", "tag"):

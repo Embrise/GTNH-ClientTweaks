@@ -24,6 +24,29 @@ def item(version, layered=False):
                 summary="previous", history={}, requiredMods={})
 
 
+FIXTURE_GRADLE = """from pathlib import Path
+import hashlib,json,zipfile
+ROOT=Path(__file__).resolve().parents[1]
+def build_result(*,full,candidate,pack_dir):
+    assert full and candidate and pack_dir
+    version=json.loads((ROOT/'mcmod.info').read_bytes())[0]['version']
+    result=ROOT/'build/gradle/results/verified-fixture'
+    result.mkdir(parents=True)
+    jar=result/('GTNH-ClientTweaks-'+version+'.jar')
+    with zipfile.ZipFile(jar,'w') as z:
+        z.writestr('mcmod.info',(ROOT/'mcmod.info').read_bytes())
+        z.writestr('fixture.class',b'fixture payload')
+    raw=jar.read_bytes()
+    sha=hashlib.sha256(raw).hexdigest()
+    rec=dict(name='fixture.bin',size=1,sha256='1'*64)
+    jar.with_name(jar.stem+'-inputs.json').write_text(json.dumps(dict(artifactSha256=sha,inputs=dict(compiler=[rec],classpath=[rec],target=8,javacVersion='fixture'))),encoding='utf8')
+    (result/'pages').mkdir()
+    html=b'<html>fixture page</html>'
+    jar.with_name(jar.stem+'-preview.html').write_bytes(html)
+    (result/'pages/index.html').write_bytes(html)
+    return dict(result=result.relative_to(ROOT).as_posix(),artifact=jar.relative_to(ROOT).as_posix(),sha256=sha,size=len(raw))
+"""
+
 class PreparedFixture:
     """Real local Git repository + actual release.py CLI; only the expensive build is synthesized."""
     def __init__(self, folder, version):
@@ -55,6 +78,8 @@ class PreparedFixture:
         (self.root / "tools").mkdir()
         for f in ("release_notes.py", "privacy_check.py", "version.py", "release_identity.py"):
             shutil.copyfile(REPOSITORY / "tools" / f, self.root / "tools" / f)
+        (self.root / "tools/gradle_build.py").write_text(FIXTURE_GRADLE, encoding="utf8")
+        (self.root / "tools/packs.py").write_text("def versions(): return ['2.9.0','2.9.3']\n", encoding="utf8")
         (self.root / "test").mkdir()
         (self.root / "test/preview.js").write_bytes(b"console.log('fixture preview pass');\n")
         (self.root / "build.py").write_bytes(FIXTURE_BUILD.encode("utf8"))
@@ -114,9 +139,11 @@ class PreparedFixture:
         commands = [call[1:] for call in calls if call and len(call) > 1]
         test.assertTrue(commands)
         for cmd in commands:
-            test.assertIn(cmd[0], {"branch", "status", "rev-parse", "tag", "merge-base", "rev-list", "diff-tree", "show", "log", "cat-file"}, cmd)
+            test.assertIn(cmd[0], {"branch", "status", "rev-parse", "tag", "merge-base", "rev-list", "diff-tree", "show", "log", "cat-file", "ls-tree", "ls-files"}, cmd)
             if cmd[0] == "tag":
                 test.assertEqual(cmd[1], "--list", cmd)
+            if cmd[0] == "ls-files":
+                test.assertEqual(cmd[1:], ["-z", "--cached", "--others", "--exclude-standard"], cmd)
 
 
 class PrepareTest(unittest.TestCase):
@@ -284,6 +311,40 @@ class PrepareTest(unittest.TestCase):
             f.git("tag", "v2.9-0.4.2-pre1", f.base)
             self.assert_rejected(f, f.prepare(), "tag path conflict")
 
+    def test_merged_mainline_prepare_first_parent_diff(self):
+        for kind in ("single", "merge", "mixed"):
+            with self.subTest(kind=kind), self.fixture() as f:
+                if kind != "single":
+                    f.git("branch", "release-preparation", f.head)
+                    f.git("reset", "--hard", f.base)  # disposable fixture only
+                    (f.root / "feature.txt").write_bytes(b"already merged feature")
+                    f.git("add", "feature.txt")
+                    f.git("commit", "-m", "feature landed before release")
+                    base = f.git("rev-parse", "HEAD").decode().strip()
+                    f.git("merge", "--no-ff", "--no-commit", "release-preparation")
+                    if kind == "mixed":
+                        (f.root / "unexpected.java").write_bytes(b"mixed source")
+                        f.git("add", "unexpected.java")
+                    f.git("commit", "-m", "merge independent release preparation")
+                else:
+                    base = f.base
+                head = f.git("rev-parse", "HEAD").decode().strip()
+                f.git("update-ref", "refs/remotes/origin/2.9", head)
+                refs = f.refs()
+                result = f.execute("--prepare", f.version, "--pack-dir", "build/fixture-packs")
+                self.assertEqual(f.refs(), refs)
+                f.assert_read_only_git(self)
+                if kind == "mixed":
+                    self.assert_rejected(f, result, "Release preparation commit must contain exactly")
+                    self.assertFalse((f.root / "build/release-check.log").exists())
+                else:
+                    self.assertEqual(result.returncode, 0, result.stdout)
+                    m = json.loads((f.target / "metadata.json").read_bytes())
+                    self.assertEqual(m["publicationMode"], "merged-mainline")
+                    self.assertEqual(m["releasePreparationBase"], base)
+                    self.assertEqual(m["cachedSourceCommit"], head)
+                    self.assertEqual(m["sourceCommit"], head)
+
     def test_reject_invalid_unpublished_boundary_and_existing_directory(self):
         with self.fixture() as f:
             original = f.note.read_bytes()
@@ -313,8 +374,6 @@ class PrepareTest(unittest.TestCase):
             f.git("update-ref", "refs/remotes/origin/gh-pages", f.pages)
             f.git("update-ref", "refs/remotes/origin/2.9", f.pages)
             self.assert_rejected(f, f.prepare())
-            f.git("update-ref", "refs/remotes/origin/2.9", f.head)
-            self.assert_rejected(f, f.prepare(), "already at the cached public commit")
             f.git("update-ref", "refs/remotes/origin/2.9", f.base)
             f.git("switch", "fixture-pages")
             invalid = dict(f.baseline, schemaVersion=True)
