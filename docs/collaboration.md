@@ -25,4 +25,4 @@
 
 ## 对外提交前核查
 
-核实际外发对象、base/head/tree、提交链、作者及完整差异；使用 `git log --format=fuller <base>..<head>`、`git diff --stat <base> <head>` 和 `python tools/privacy_check.py history --ref <实际待发引用>`。未跟踪私人材料不外发；二进制、截图像素/元数据、真实数据、第三方外发及许可按实际内容检查。取得明确批准后才执行线上动作。
+Squash 发生在推送之后。即使最终差异干净，中途提交又删除的文件仍会随分支发出。核实际外发对象、base/head/tree、提交链、作者及完整差异，使用 `git log --format=fuller <base>..<head>`、`git diff --stat <base> <head>` 和 `python tools/privacy_check.py history --ref <实际待发引用>`。未跟踪私人材料不外发。二进制、截图像素与元数据、真实数据、第三方自动外发及许可按实际内容检查。取得明确批准后才执行线上动作。
