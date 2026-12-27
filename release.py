@@ -53,9 +53,9 @@ def check_build(*, pack_dir=None, pages_base=None, notes=None, env=None):
     pack_dir = local_output(Path(pack_dir), directory=True)
     gradle_bootstrap.local_gradle(ROOT, "fullVerification", "-PpackDir=" + str(pack_dir),
                                   result=folder, candidate=bool(pages_base))
-    artifact = ordinary_file(local_output(folder / ("GTNH-ClientTweaks-" + version + ".jar")))
+    artifact = ordinary_file(folder / ("GTNH-ClientTweaks-" + version + ".jar"))
     raw = artifact.read_bytes()
-    validate_inputs(ordinary_file(local_output(artifact.with_name(artifact.stem + "-inputs.json"))).read_bytes(), raw)
+    validate_inputs(ordinary_file(artifact.with_name(artifact.stem + "-inputs.json")).read_bytes(), raw)
     # Public metadata must be byte-identical to the reviewed source; internal
     # builds may only derive their version, not change other metadata.
     if pages_base:
@@ -229,14 +229,10 @@ def verify_files(version, before, manifest, raw, preview, identity=None):
 
 
 def ordinary_file(path):
-    path = Path(os.path.abspath(path))
-    # Approval files must not redirect to another directory or be build output aliases.
-    require(path.resolve(strict=True) == path and path.is_file(), "Invalid approved file location")
-    for part in (path, *path.parents):
-        info = part.lstat()
-        require(not stat.S_ISLNK(info.st_mode)
-                and not (getattr(info, "st_file_attributes", 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT),
-                "Approved file path traverses a link or reparse point")
+    # Existing approval and output files share the same contained, independent
+    # path checks. A read additionally requires the file to exist.
+    path = local_output(path)
+    require(path.is_file() and path.resolve(strict=True) == path, "Invalid approved file location")
     return path
 
 
@@ -515,7 +511,7 @@ def prepare(version, *, pack_dir=None):
     require(workspace_state() == initial, "Release source or cached baseline changed during build")
     copies = dict(sources_raw)
     for name in outputs:
-        copies[name] = ordinary_file(local_output(output / name)).read_bytes()
+        copies[name] = ordinary_file(output / name).read_bytes()
     jar = copies[jar_name]
     validate_inputs(copies[inputs_name], jar)
     manifest = unique_json(copies[manifest_name])
@@ -524,13 +520,13 @@ def prepare(version, *, pack_dir=None):
     require((item["summary"], copies[body_name].decode("utf8")) == expected_notes
             and item.get("history") == expected_history, "Release notes or history differ from source")
     jar_entries(jar, copies["mcmod.info"], version)
-    require(copies[index_name] == ordinary_file(local_output(output / preview_name)).read_bytes(),
+    require(copies[index_name] == ordinary_file(output / preview_name).read_bytes(),
             "Preview and Pages index differ")
     for name in (manifest_name, index_name):
         require(not any(issues(copies[name].decode("utf8"))), "Privacy check failed: " + name)
     def verify_current():
         require(workspace_state() == initial and all(
-            ordinary_file(local_output(output / name)).read_bytes() == copies[name] for name in sorted(outputs)),
+            ordinary_file(output / name).read_bytes() == copies[name] for name in sorted(outputs)),
             "Release source or output changed during validation")
 
     verify_current()
@@ -644,7 +640,7 @@ def publish(version, approved=None, approved_sha256=None, *, pack_dir=None):
         require(read_review(approved, approved_sha256) == review,
                 "Approved snapshot changed during build")
         for name, record in review["files"].items():
-            current = ordinary_file(local_output(Path(approved).parent / name)).read_bytes()
+            current = ordinary_file(Path(approved).parent / name).read_bytes()
             require(len(current) == record["size"] and digest(current) == record["sha256"],
                     "Approved file differs: " + name)
 
@@ -697,8 +693,8 @@ def publish(version, approved=None, approved_sha256=None, *, pack_dir=None):
         output = check_build(pack_dir=pack_dir, pages_base=pages_base, notes=ROOT / notes if preview else None)
         files = [output / (stem + ".jar"), output / (stem + "-release.md"),
                  output / "pages" / path, output / "pages/index.html"]
-        raw, body_raw, update_raw, index_raw = (ordinary_file(local_output(p)).read_bytes() for p in files)
-        rebuilt_inputs = ordinary_file(local_output(output / (stem + "-inputs.json"))).read_bytes()
+        raw, body_raw, update_raw, index_raw = (ordinary_file(p).read_bytes() for p in files)
+        rebuilt_inputs = ordinary_file(output / (stem + "-inputs.json")).read_bytes()
         require(validate_inputs(rebuilt_inputs, raw) == approved_inputs,
                 "Rebuilt production inputs differ from approved snapshot; re-review")
         rebuilt_manifest = unique_json(update_raw)

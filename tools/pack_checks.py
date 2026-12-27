@@ -116,8 +116,7 @@ def main():
         path = Path(value)
         if not path.is_absolute():
             return False
-        prefix = chr(92) * 2 + chr(63) + chr(92)
-        native = Path(prefix + str(path)) if os.name == "nt" and not str(path).startswith(prefix) else path
+        native = test_environment.windows_io_path(path)
         return native.is_file() and not native.is_symlink()
     if not runtime or any(not runtime_file(p) for p in runtime):
         parser.error("Runtime classpath must contain explicit existing files (no directories or wildcards)")
