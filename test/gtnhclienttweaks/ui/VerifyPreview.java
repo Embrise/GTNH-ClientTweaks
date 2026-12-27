@@ -218,9 +218,10 @@ public final class VerifyPreview {
 
     /** Real manager failure first; then make its reason long enough to exercise the bounded reader. */
     public static void checkFailedDownload(String target) throws Exception {
-        assertTrue(UpdateManager.view().state == UpdateManager.State.ERROR && UpdateManager.view().downloadError
-            && target.equals(UpdateManager.view().active.version), "Real failed target required");
-        String original = UpdateManager.view().detail;
+        UpdateManager.View view = UpdateManager.view();
+        assertTrue(view.state == UpdateManager.State.ERROR && view.downloadError
+            && target.equals(view.active.version), "Real failed target required");
+        String original = view.detail;
         assertTrue(!original.isEmpty(), "Actual failure has no reason");
         java.lang.reflect.Field detail = UpdateManager.class.getDeclaredField("statusDetail");
         detail.setAccessible(true);
@@ -279,8 +280,8 @@ public final class VerifyPreview {
         screen.func_73866_w_();
         render(screen);
         screen.clickCenter(button(screen, 2));
-        assertTrue(UpdateManager.view().state != UpdateManager.State.DOWNLOADING
-            && UpdateManager.view().state != UpdateManager.State.READY_TO_APPLY, "Recheck cannot download the failed manifest");
+        UpdateManager.State state = UpdateManager.view().state;
+        assertTrue(state != UpdateManager.State.DOWNLOADING && state != UpdateManager.State.READY_TO_APPLY, "Recheck cannot download the failed manifest");
         return screen;
     }
 
