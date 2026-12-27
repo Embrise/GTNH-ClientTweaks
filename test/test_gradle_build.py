@@ -4,6 +4,7 @@ import hashlib
 import os
 from pathlib import Path
 import tempfile
+import zipfile
 import unittest
 from types import SimpleNamespace
 from unittest.mock import patch
@@ -111,7 +112,7 @@ class GradleCandidateSafety(unittest.TestCase):
     def test_offline_wrapper_rejects_wrong_cache_key_before_java(self):
         props = (Path(__file__).resolve().parents[1] / "gradle/wrapper/gradle-wrapper.properties").read_bytes()
         with self.fake_wrapper(props), patch.dict(os.environ, {k: "synthetic" for k in
-                    ("JAVA_HOME", "JDK8_HOME", "JDK17_HOME")}), \
+                    ("JAVA_HOME", "JDK8_HOME")}, clear=True), \
                 patch.object(gradle_build.subprocess, "run") as invoke:
             base = gradle_build.workspace()
             wrong = base / "user-home/wrapper/dists/gradle-9.7.1-bin/wrong"
@@ -120,6 +121,62 @@ class GradleCandidateSafety(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Expected verified offline Gradle distribution"):
                 gradle_build.run(SimpleNamespace(task=["assemble"], pack_dir=None))
             invoke.assert_not_called()
+
+    def test_interrupted_preparation_preserves_partial_and_retries_from_empty_home(self):
+        props = (Path(__file__).resolve().parents[1] / "gradle/wrapper/gradle-wrapper.properties").read_bytes()
+        args = SimpleNamespace(task=["assemble"], prepare=True, pack_dir=None)
+        with self.fake_wrapper(props), patch.dict(os.environ, {"JAVA_HOME": "jdk25", "JDK8_HOME": "jdk8"}, clear=True):
+            base = gradle_build.workspace()
+            home = base / "user-home"
+            def fail_download(cmd, *, cwd, env, check):
+                self.assertNotIn("JDK17_HOME", env)
+                self.assertEqual(Path(env["GRADLE_USER_HOME"]), home)
+                self.assertEqual(list(home.iterdir()), [home / ".owner"])
+                (home / "partial").write_bytes(b"partial cache")
+                raise OSError("interrupted")
+            with patch.object(gradle_build.subprocess, "run", side_effect=fail_download) as invoke:
+                with self.assertRaisesRegex(OSError, "interrupted"):
+                    gradle_build.run(args)
+                (home / "foreign").write_bytes(b"unknown")
+                with self.assertRaisesRegex(ValueError, "unused sibling name"):
+                    gradle_build.run(args)
+                self.assertEqual(invoke.call_count, 1)
+                retained = base / "user-home.failed-1"
+                home.rename(retained)
+                with self.assertRaisesRegex(OSError, "interrupted"):
+                    gradle_build.run(args)
+                self.assertEqual(invoke.call_count, 2)
+                self.assertEqual((retained / "partial").read_bytes(), b"partial cache")
+                self.assertEqual((retained / "foreign").read_bytes(), b"unknown")
+                self.assertFalse((home / "foreign").exists())
+
+    def test_product_verification_keeps_bytecode_and_shadow_checks(self):
+        classes = self.root / "classes"
+        classes.mkdir()
+        header = bytes.fromhex("cafebabe00000034")
+        product = {"mcmod.info": b"{}", "META-INF/MANIFEST.MF": b"manifest",
+                   "station.bin": header, "gtnhclienttweaks/Plugin.class": header,
+                   "gtnhclienttweaks/common/BuildVersion.class": header,
+                   "gtnhclienttweaks/update/UpdateApplier.class": header}
+        jar = self.root / "fixture.jar"
+        def check(entries):
+            with zipfile.ZipFile(jar, "w") as z:
+                for name, raw in entries.items():
+                    z.writestr(name, raw)
+            with zipfile.ZipFile(jar) as z:
+                product_checks.check_product_entries(z, classes)
+        check(product)
+        for change, message in (({"station.bin": header[:-1]}, "Non-Java-8"),
+                                ({"external/Fixture.class": header}, "external or test")):
+            with self.assertRaisesRegex(ValueError, message):
+                check({**product, **change})
+        with self.assertRaisesRegex(ValueError, "required production entries"):
+            check({k: v for k, v in product.items() if k != "station.bin"})
+        stub = classes / "gtnhclienttweaks/Plugin.class"
+        stub.parent.mkdir()
+        stub.write_bytes(header)
+        with self.assertRaisesRegex(ValueError, "shadow"):
+            check(product)
 
     def test_full_requires_packs_and_does_not_claim_normal_checks(self):
         cases = [(SimpleNamespace(task=["fullVerification"], pack_dir=None), "fullVerification requires"),

@@ -31,7 +31,7 @@
 
 ## 本地构建与验证
 
-Gradle 是唯一生产构建，使用仓库 Wrapper 9.7.1 与 RFG 2.0.5，目标 Java 8。准备 Python 3.9+，显式设置 `JAVA_HOME`（JDK25）、`JDK8_HOME`、`JDK17_HOME`；不需要维护者个人编译目录、玩家实例或整合包。首次通过固定官方来源准备依赖，验证摘要；以后普通构建离线且拒绝错误或缺失材料。已实际验证两份本机独立空缓存取得同一 JAR、离线重建成功。其他电脑、IDE、跨系统、真实 CI 与实机结果仍按实际需要确认，不阻塞正常本地开发。
+Gradle 是唯一生产构建，使用仓库 Wrapper 9.7.1 与 RFG 2.0.5，目标 Java 8。准备 Python 3.9+，显式设置 `JAVA_HOME`（JDK25）和 `JDK8_HOME`。JDK17 只用于独立的便携兼容性检查，不是生产构建的前置条件。普通编译也不需要维护者个人编译目录、玩家实例或整合包。首次通过固定官方来源准备依赖，验证摘要；以后普通构建离线且拒绝错误或缺失材料。已实际验证两份本机独立空缓存取得同一 JAR、离线重建成功。其他电脑、IDE、跨系统、真实 CI 与实机结果仍按实际需要确认，不阻塞正常本地开发。
 
 ```text
 python tools/gradle_build.py --prepare
@@ -42,6 +42,8 @@ python tools/gradle_build.py check
 python tools/gradle_build.py fullVerification --pack-dir <四版静态官包目录>
 python tools/gradle_build.py clean
 ```
+
+首次准备中断时，不要运行 clean、删除整个 `build` 或在半成品缓存上重试。确认这是本项目创建的缓存，并退出使用它的构建、Gradle 和 IDE 进程。只将 `build/gradle/user-home` 改为同级未占用的新名称（例如 `user-home.failed-1`），再单独获准运行 `--prepare`。原缓存字节及邻近的成品、收据、发行材料都保留；新尝试从空缓存开始，不信任或复用失败材料。已有正常缓存直接离线构建，不需要重做准备。
 
 首构只需执行一次 `--prepare`（需要网络授权）；日常用源码/便携快检、assemble 及按实际变化选择 check 或定向回归。完整验证需四版静态官包和 Node.js。普通内部构建可从公开源版号自动派生合法 -dev1，不修改源码版号或自动执行更新。
 

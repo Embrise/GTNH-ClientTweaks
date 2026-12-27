@@ -317,7 +317,7 @@ python release.py --pack-dir <四版静态官包目录>
 
 ### 4.2 构建依赖与命令
 
-Gradle Wrapper / RFG 是唯一生产编译与打包方式。准备 Python 3.9+ 及 JDK25/8/17（分别配置 `JAVA_HOME`、`JDK8_HOME`、`JDK17_HOME`）；产物 Java 8 字节码。首次按[贡献指南](../CONTRIBUTING.md#本地构建与验证)执行 `python tools/gradle_build.py --prepare`（固定官方来源、完整摘要及严格依赖校验，需要网络授权）；日常 `assemble`、`check` 离线。普通编译直接取得真实依赖，不读取维护者私有编译目录、官包或玩家实例。完整验证使用 `fullVerification --pack-dir <四版静态官包目录>` 及 Node.js，实查四版只读包；安装配置独立见[4.3](#43-实机验收与本地实例安装策略)。
+Gradle Wrapper / RFG 是唯一生产编译与打包方式。准备 Python 3.9+ 及 JDK25 和 JDK8（分别配置 `JAVA_HOME`、`JDK8_HOME`；独立的 JDK17 便携检查不参与生产构建）；产物 Java 8 字节码。首次按[贡献指南](../CONTRIBUTING.md#本地构建与验证)执行 `python tools/gradle_build.py --prepare`（固定官方来源、完整摘要及严格依赖校验，需要网络授权）；日常 `assemble`、`check` 离线。普通编译直接取得真实依赖，不读取维护者私有编译目录、官包或玩家实例。完整验证使用 `fullVerification --pack-dir <四版静态官包目录>` 及 Node.js，实查四版只读包；安装配置独立见[4.3](#43-实机验收与本地实例安装策略)。
 
 Gradle 与便携检查使用已归属的独立测试目录，只清本次已知生成目录。测试子进程不继承外部 GTNH 实例配置，直接 Python 单元测试使用合成实例；不扫真实玩家目录。异常遗留材料保留，不在下次机械清理。
 

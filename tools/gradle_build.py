@@ -17,11 +17,10 @@ WRAPPER_SHA = "7a9ce74cff467ca1bf60a4fcd9f05185acceda4d0f382434d393e17864262c5d"
 # The checked-in Wrapper properties pin this URL and therefore this cache key.
 DISTRIBUTION = "gradle-9.7.1"
 DISTRIBUTION_KEY = "1w1c7tv4s851m17nbqdsro2tv"
-TASKS = ("assemble", "check", "build", "fullVerification", "clean", "tasks", "help", "verifyUpdater")
 # Deliberately do not inherit JAVA/GRADLE/project/launcher/credential variables.
 SYSTEM_ENV = ("SYSTEMROOT", "WINDIR", "COMSPEC", "PATHEXT", "PATH", "OS",
               "PROCESSOR_ARCHITECTURE", "NUMBER_OF_PROCESSORS", "LANG", "LC_ALL",
-              "JAVA_HOME", "JDK8_HOME", "JDK17_HOME")
+              "JAVA_HOME", "JDK8_HOME")
 
 
 def plain(path, directory):
@@ -165,8 +164,8 @@ def execute(args, base, receipt, summary):
     require_plain(properties, False)
     if not privacy_check.wrapper_properties_ok(properties.read_bytes()):
         raise ValueError("Unverified Wrapper distribution configuration")
-    if not all(os.environ.get(k) for k in ("JAVA_HOME", "JDK8_HOME", "JDK17_HOME")):
-        raise ValueError("Set JAVA_HOME (JDK25), JDK8_HOME, JDK17_HOME")
+    if not all(os.environ.get(k) for k in ("JAVA_HOME", "JDK8_HOME")):
+        raise ValueError("Set JAVA_HOME (JDK25) and JDK8_HOME")
     env = {k: os.environ[k] for k in SYSTEM_ENV if k in os.environ}
     for key in ("HOME", "USERPROFILE", "APPDATA", "LOCALAPPDATA", "XDG_DATA_HOME"):
         env[key] = str(base / "home")
@@ -180,8 +179,13 @@ def execute(args, base, receipt, summary):
     if preparing:
         from tools import gradle_bootstrap
         # This is the only online mode. Explicitly start with an empty task cache.
-        if args.task != ["assemble"] or args.pack_dir or set(p.name for p in (base / "user-home").iterdir()) != {".owner"}:
-            raise ValueError("First preparation requires a fresh isolated cache; preserve failed/old caches")
+        if args.task != ["assemble"] or args.pack_dir:
+            raise ValueError("First preparation only supports assemble")
+        if any(p.name != ".owner" for p in (base / "user-home").iterdir()):
+            raise ValueError("Preparation requires an empty build/gradle/user-home. "
+                             "For an interrupted preparation, stop all project builds and rename "
+                             "only user-home to an unused sibling name before retrying --prepare. "
+                             "Existing files have not been changed; see CONTRIBUTING.md.")
         env["CLIENTTWEAKS_GRADLE_PREPARE"] = "1"
         # Standard Wrapper downloads and verifies the pinned distribution, without evaluating the project.
         subprocess.run([str(executable), "--version", "--no-scan"], cwd=ROOT, env=env, check=True)
@@ -219,10 +223,13 @@ def execute(args, base, receipt, summary):
                "--project-cache-dir", str(base/"project-cache"),
                "-Duser.home="+str(base/"home"), "-Djava.io.tmpdir="+str(base/"tmp"),
                *args.task]
-    if str(ROOT) not in sys.path: sys.path.insert(0,str(ROOT))
     from tools import provenance
-    needs_artifact = any(t in ("assemble","build","check","fullVerification","verifyUpdater") for t in args.task)
+    needs_artifact = any(t not in ("clean", "tasks", "help") for t in args.task)
     before = provenance.snapshot(ROOT, public_candidate=public_candidate) if needs_artifact else None
+    if before:
+        # Feed our existing production snapshot to Gradle once. A changed recipe
+        # must actually execute the packaging task, not relabel an up-to-date JAR.
+        command.insert(1, "-PclientTweaksProductionInputs=" + before["production"]["sha256"])
     code = subprocess.run(command,cwd=ROOT,env=env,check=False).returncode
     if preparing and code == 0:
         gradle_bootstrap.verify_direct(ROOT, base / "user-home")
@@ -233,7 +240,11 @@ def execute(args, base, receipt, summary):
         input_report = base / "project" / "product-inputs.json"
         require_plain(input_report, False)
         info = json.loads(input_report.read_text(encoding="utf8"))
-        after = provenance.snapshot(ROOT, public_candidate=public_candidate)
+        produced = info.get("producedThisRun")
+        if type(produced) is not bool:
+            raise ValueError("No evidence of artifact execution; clean/rebuild")
+        # Reuse independently re-observes the current source before accepting its receipt.
+        after = provenance.snapshot(ROOT, public_candidate=public_candidate) if public_candidate or produced else before
         if before != after:
             raise ValueError("Observed source inputs changed while building")
         expected_name = "GTNH-ClientTweaks-" + after["machineVersion"] + ".jar"
@@ -244,24 +255,22 @@ def execute(args, base, receipt, summary):
             raise ValueError("Build did not identify the expected artifact and source version")
         jar = base / "project" / "product" / expected_name
         require_plain(jar, False)
-        evidence = provenance.actual_input_evidence(info["actualInputs"])
-        if not evidence["complete"]:
-            raise ValueError("Missing complete actual compiler inputs")
-        actual = provenance.validate_candidate(ROOT, jar, after)
         if public_candidate:
-            if result is None:
-                raise ValueError("Candidate requires persistent full-verification results")
+            actual = provenance.validate_candidate(ROOT, jar, after)
+            evidence = provenance.actual_input_evidence(info["actualInputs"])
+            if not evidence["complete"]:
+                raise ValueError("Missing complete actual compiler inputs")
             summary.update(artifact=(result / expected_name).relative_to(ROOT).as_posix(), **actual)
         else:
-            if info.get("producedThisRun") is True:
+            if produced:
                 record, data = provenance.record_artifact(ROOT, base/"receipts", jar, before, after, info["actualInputs"])
-            elif info.get("producedThisRun") is False:
-                record, data = provenance.reuse_candidate(ROOT, jar, after, info["actualInputs"])
             else:
-                raise ValueError("No evidence of artifact execution; clean/rebuild")
+                record, data = provenance.reuse_candidate(ROOT, jar, after, info["actualInputs"])
+            actual = {key: data["artifact"][key] for key in ("sha256", "size")}
+            evidence = data["actualCompilerInputs"]
             summary.update(artifact=data["artifact"]["path"], sha256=data["artifact"]["sha256"],
                            size=data["artifact"]["size"], provenance=record.relative_to(ROOT).as_posix(),
-                           provenanceKind="built" if info["producedThisRun"] else "reused")
+                           provenanceKind="built" if produced else "reused")
         if result is not None:
             persistent = result / expected_name
             if provenance.validate_candidate(ROOT, persistent, after) != actual:
@@ -305,8 +314,10 @@ def main():
                 raise ValueError("--prepare does not accept tasks or official packs")
             args.task = ["assemble"]
             return run(args)
-        if not args.task or any(task not in TASKS for task in args.task):
-            raise ValueError("Specify supported tasks: " + ", ".join(TASKS))
+        # Only pass task names, never user-supplied Gradle options or paths.
+        # settings.gradle owns the actual list of supported project tasks.
+        if not args.task or any(not t.isascii() or not t.isalpha() for t in args.task):
+            raise ValueError("Specify project task names (for example assemble, check, fullVerification or clean)")
         return run(args)
     except (OSError, ValueError, subprocess.CalledProcessError) as ex:
         print("Gradle stopped: " + str(ex), file=sys.stderr)
