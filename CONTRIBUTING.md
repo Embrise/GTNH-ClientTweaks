@@ -20,7 +20,7 @@
 
 完整的[历史升级路径表与固定版本下载入口](docs/historical-debt.md#历史升级路径表)在维护记录中。此处保留入口，让已发布更新日志中的旧链接仍然有效；记录只在原表维护。
 
-日常成果看 [2.9 主线历史](https://github.com/Embrise/GTNH-ClientTweaks/commits/2.9)，开发过程、讨论、审查和检查结果看对应 PR。普通功能分支保留真实提交，外发审查后创建 PR，默认 Squash and merge；小修及其他合入方式按[实际交付目的和风险](docs/collaboration.md#从想法到独立交付)选择，不再默认另建历史标签。
+日常成果看 [2.9 主线历史](https://github.com/Embrise/GTNH-ClientTweaks/commits/2.9)，开发过程、讨论、审查和检查结果看对应 PR。日常默认在本地 `dev/2.9` 开发，明确独立功能用 `feature/2.9/<名称>`；交付分支保留真实提交，外发审查后创建 PR，默认 Squash and merge；小修及其他合入方式按[实际交付目的和风险](docs/collaboration.md#从想法到独立交付)选择，不再默认另建历史标签。
 
 旧开发体系的一次性归档（均非发行）：
 
