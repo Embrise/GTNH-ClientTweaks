@@ -255,26 +255,12 @@ def _build_artifact(root):
     return path, size, sha
 
 
-def resolve_jar(root=ROOT, jar_arg=None, version_arg=None, run_build=False):
-    root = Path(root)
-    if sum(bool(x) for x in (jar_arg, version_arg, run_build)) != 1:
-        raise ValueError("Choose exactly one of --build, --jar or --version; no implicit old JAR selection")
-    if run_build:
-        return _build_artifact(root)[0]
-    if jar_arg:
-        jar_path = _resolve_path(jar_arg, root)
-        if not _backup_io_path(jar_path).is_file():
-            raise ValueError(f"JAR file does not exist: {jar_path}")
-        return jar_path
-    from tools.version import parse_version
-    version = version_arg
-    parsed = parse_version(version, allow_dev=False)
-    if parsed is None and not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version):
-        raise ValueError("Development or ambiguous JAR aliases require an explicit --jar path")
-    jar_path = root / "build" / f"GTNH-ClientTweaks-{version}.jar"
+def resolve_jar(root=ROOT, jar_arg=None):
+    if not jar_arg:
+        raise ValueError("Choose --build or an exact --jar; no implicit old JAR selection")
+    jar_path = _resolve_path(jar_arg, Path(root))
     if not _backup_io_path(jar_path).is_file():
-        raise ValueError(f"Built JAR not found: {jar_path} (choose an exact --jar or --build)")
-    require_machine_version(jar_path, version)
+        raise ValueError(f"JAR file does not exist: {jar_path}")
     return jar_path
 
 
@@ -538,7 +524,6 @@ def build_parser():
     artifact = parser.add_mutually_exclusive_group()
     artifact.add_argument("--build", action="store_true", help="Build with Gradle and install only this call's verified artifact")
     artifact.add_argument("--jar", help="Explicit exact JAR path (including Gradle candidates and historical dev JARs)")
-    artifact.add_argument("--version", help="Explicit non-dev version in the historical build directory")
     parser.add_argument("--instances-dir", help="Override instances directory (defaults to GTNH_INSTANCES)")
     return parser
 
@@ -549,8 +534,8 @@ def main(argv=None):
     if not args.list and not args.targets:
         parser.error("Provide at least one target instance (e.g. 293) or --list.")
 
-    if not args.list and not (args.build or args.jar or args.version):
-        parser.error("Choose --build or --jar (or an explicit non-dev --version) before selecting instances.")
+    if not args.list and not (args.build or args.jar):
+        parser.error("Choose --build or --jar before selecting instances.")
 
     instances_dir = resolve_instances_dir(args.instances_dir, root=ROOT)
     instances = discover_instances(instances_dir)
@@ -583,7 +568,7 @@ def main(argv=None):
     if args.build:
         jar_path, jar_size, jar_sha256 = _build_artifact(ROOT)
     else:
-        jar_path = resolve_jar(root=ROOT, jar_arg=args.jar, version_arg=args.version)
+        jar_path = resolve_jar(root=ROOT, jar_arg=args.jar)
         jar_size, jar_sha256 = sha256_file(jar_path)
     for inst in selected:
         result = install_to_instance(jar_path, jar_size, jar_sha256, inst, ensure_stopped)

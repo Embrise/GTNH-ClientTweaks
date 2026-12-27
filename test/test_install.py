@@ -633,22 +633,13 @@ install.install_to_instance(jar, *install.sha256_file(jar), {'mods_dir': Path(sy
             (root / "build").mkdir()
             old = root / "build" / f"GTNH-ClientTweaks-{version}.jar"
             old.write_bytes(b"frozen")
-            with self.assertRaisesRegex(ValueError, "exactly one"):
+            with self.assertRaisesRegex(ValueError, "exact"):
                 install.resolve_jar(root)
-            with self.assertRaisesRegex(ValueError, "explicit"):
-                install.resolve_jar(root, version_arg=version)
             self.assertEqual(install.resolve_jar(root, jar_arg=str(old)), old)
-            for public_version in ("2.9-0.3.0", "0.1.0"):
-                public = root / "build" / f"GTNH-ClientTweaks-{public_version}.jar"
-                with zipfile.ZipFile(public, "w") as package:
-                    package.writestr("mcmod.info", json.dumps([{"version": public_version}]))
-                self.assertEqual(install.resolve_jar(root, version_arg=public_version), public)
-                with zipfile.ZipFile(public, "w") as package:
-                    package.writestr("mcmod.info", json.dumps([{"version": version}]))
-                with self.assertRaisesRegex(ValueError, "does not match"):
-                    install.resolve_jar(root, version_arg=public_version)
-            with self.assertRaises(ValueError):
-                install.resolve_jar(root, jar_arg=str(old), run_build=True)
+            with self.assertRaisesRegex(ValueError, "does not exist"):
+                install.resolve_jar(root, jar_arg=str(root / "missing.jar"))
+            with redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+                install.build_parser().parse_args(["--build", "--jar", str(old)])
             self.assertEqual(old.read_bytes(), b"frozen")
 
     def test_no_artifact_stops_before_instance_discovery(self):

@@ -62,7 +62,7 @@ def checkTree = {
         }
     })
 }
-checkTree()
+// Recursive inspection is needed before deletion, not on every ordinary build.
 gradle.beforeProject { p ->
     p.layout.buildDirectory.set(output.toFile())
     p.layout.buildDirectory.disallowChanges()

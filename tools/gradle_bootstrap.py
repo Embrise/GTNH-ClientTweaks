@@ -283,26 +283,20 @@ def workspace(root):
     return base
 
 
-def verify_distribution(root, directory):
-    manifest = json.loads((root / "gradle" / "distribution-files.json").read_text(encoding="utf8"))
-    entries = {}
-    size = 0
-    plain(directory, True)
-    for current, dirs, files in os.walk(directory, followlinks=False):
-        here = Path(current)
-        for name in dirs:
-            plain(here / name, True)
-        for name in files:
-            p = here / name
-            plain(p, False)
-            key = p.relative_to(directory).as_posix()
-            entries[key] = hashlib.sha256(p.read_bytes()).hexdigest()
-            size += p.stat().st_size
-    tree = hashlib.sha256()
-    for key, value in sorted(entries.items()):
-        tree.update((key + "\0" + value + "\n").encode("utf8"))
-    if (len(entries), size, tree.hexdigest()) != (manifest["fileCount"], manifest["totalBytes"], manifest["treeSha256"]):
-        raise ValueError("Unverified Gradle distribution tree")
+def require_cached_distribution(cache):
+    """Do not let Wrapper's pre-Gradle stage download an absent installation."""
+    for p in (cache.parent.parent.parent, cache.parent.parent, cache.parent, cache):
+        plain(p, True)
+    plain(cache / "gradle-9.7.1-bin.zip.ok", False)
+    distribution = cache / "gradle-9.7.1"
+    # Wrapper itself verifies the pinned ZIP at installation. Use its actual
+    # unpacked-cache contract rather than a second full distribution manifest.
+    if [p for p in cache.iterdir() if p.is_dir()] != [distribution]:
+        raise ValueError("Incomplete cached Gradle distribution")
+    plain(distribution, True)
+    plain(distribution / "lib", True)
+    plain(distribution / "lib/gradle-launcher-9.7.1.jar", False)
+
 
 def local_gradle(root, *tasks, preparing=False, result=None, candidate=False):
     """Invoke the native Wrapper for explicit setup, install or release only."""
@@ -340,10 +334,7 @@ def local_gradle(root, *tasks, preparing=False, result=None, candidate=False):
     # Explicit install/release must stop before Java if the pinned cache is missing.
     if not preparing or tasks != ("--version",):
         cache = user_home / "wrapper/dists/gradle-9.7.1-bin/1w1c7tv4s851m17nbqdsro2tv"
-        for p in (cache.parent.parent.parent, cache.parent.parent, cache.parent, cache, cache / "gradle-9.7.1"):
-            plain(p, True)
-        plain(cache / "gradle-9.7.1-bin.zip.ok", False)
-        verify_distribution(root, cache / "gradle-9.7.1")
+        require_cached_distribution(cache)
     executable = root / ("gradlew.bat" if os.name == "nt" else "gradlew")
     subprocess.run([str(executable), *([] if preparing else ["--offline"]), "--no-scan",
                     "--no-configuration-cache", "--console=plain",

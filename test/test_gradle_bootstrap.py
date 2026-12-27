@@ -175,7 +175,7 @@ class BootstrapTests(unittest.TestCase):
                 self.assertEqual((previous / "foreign").read_bytes(), b"unknown")
                 self.assertEqual((previous / "partial").read_bytes(), b"partial")
 
-    def test_distribution_tree_and_unowned_workspace_preserved(self):
+    def test_unowned_workspace_preserved(self):
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp).resolve()
             base = root / "build/gradle"
@@ -185,15 +185,40 @@ class BootstrapTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 b.workspace(root)
             self.assertEqual(sentinel.read_bytes(), b"unknown")
-            dist = root / "dist"
-            dist.mkdir()
-            file = dist / "bin.txt"
-            file.write_bytes(b"pinned")
-            (root / "gradle").mkdir()
-            sha = b.digest(("bin.txt\\0" + b.digest(b"pinned") + "\n").replace("\\0", chr(0)).encode())
-            (root / "gradle/distribution-files.json").write_text(json.dumps(
-                {"fileCount":1, "totalBytes":6, "treeSha256":sha}), encoding="utf8")
-            b.verify_distribution(root, dist)
-            file.write_bytes(b"wrong!")
-            with self.assertRaises(ValueError):
-                b.verify_distribution(root, dist)
+
+    def test_wrapper_would_download_if_cache_incomplete(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp).resolve()
+            base = b.workspace(root)
+            cache = base / "user-home/wrapper/dists/gradle-9.7.1-bin/1w1c7tv4s851m17nbqdsro2tv"
+            lib = cache / "gradle-9.7.1/lib"
+            lib.mkdir(parents=True)
+            wrapper = root / "gradle/wrapper/gradle-wrapper.jar"
+            wrapper.parent.mkdir(parents=True)
+            wrapper.write_bytes(b"fixture")
+            wrapper.with_name("gradle-wrapper.properties").write_bytes(
+                (b.ROOT / "gradle/wrapper/gradle-wrapper.properties").read_bytes())
+            marker = cache / "gradle-9.7.1-bin.zip.ok"
+            launcher = lib / "gradle-launcher-9.7.1.jar"
+            launcher.write_bytes(b"launcher")
+            with (
+                patch.object(privacy_check, "WRAPPER_SHA", b.digest(b"fixture")),
+                patch.dict(os.environ, {"JAVA_HOME":"jdk25", "JDK8_HOME":"jdk8"}, clear=True),
+                patch.object(b.subprocess, "run") as invoke,
+            ):
+                with self.assertRaises(OSError):
+                    b.local_gradle(root, "assemble")
+                marker.touch()
+                launcher.rename(lib / "other.jar")
+                with self.assertRaises(OSError):
+                    b.local_gradle(root, "assemble")
+                (lib / "other.jar").rename(launcher)
+                extra = cache / "unexpected"
+                extra.mkdir()
+                with self.assertRaisesRegex(ValueError, "Incomplete"):
+                    b.local_gradle(root, "assemble")
+                invoke.assert_not_called()
+                extra.rmdir()
+                b.local_gradle(root, "assemble")
+                invoke.assert_called_once()
+                self.assertIn("--offline", invoke.call_args.args[0])
