@@ -264,7 +264,14 @@ def migrationTest = registerJvm('verifyMigration', 'VerifyMigration', ['--after-
 def updaterTest = registerJvm('verifyUpdater', 'VerifyUpdater', [file('test/version-cases.tsv').absolutePath])
 coreTest.configure { mustRunAfter(pluginTests) }
 migrationTest.configure { dependsOn coreTest }
-updaterTest.configure { mustRunAfter(pluginTests + ['verifyFullProduct']) }
+updaterTest.configure {
+    mustRunAfter(pluginTests + ['verifyFullProduct', coreTest])
+    doFirst {
+        // An updater-only run keeps its two shared groups without running migration.
+        def core = coreTest.get().state
+        if (core.didWork && core.failure == null) args '--after-core'
+    }
+}
 tasks.register('verifyFullProduct', Exec) {
     group = 'verification'
     dependsOn pluginTests, coreTest

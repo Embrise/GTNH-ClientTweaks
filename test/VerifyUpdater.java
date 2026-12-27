@@ -36,6 +36,7 @@ public class VerifyUpdater {
             UpdateManager.initializeOnStartup(jar.getParent(), jar, args[2], null);
             return; // Exercise the actual shutdown hook and its standalone helper.
         }
+        boolean afterCore = args.length == 2 && "--after-core".equals(args[1]);
         if (args.length == 1) VerifyVersionCases.run(Paths.get(args[0]));
         testVersionAndCompat();
         testHistory();
@@ -48,7 +49,7 @@ public class VerifyUpdater {
         testStrictRecovery();
         testPendingOwnership();
         testApplyNowAndRollback();
-        VerifyUpdateFileSafety.run();
+        if (!afterCore) VerifyUpdateFileSafety.run();
         testSubprocessApplier("2.9-0.2.0-dev2", "2.9-0.2.0");
         testSubprocessApplier("2.9-0.4.2-preview2-dev1", "2.9-0.4.2-preview2");
         testSubprocessApplier("2.9-0.4.2-preview2", "2.9-0.4.2-preview3");
@@ -125,7 +126,7 @@ public class VerifyUpdater {
                     "Invalid preview must not disrupt stable update " + i);
             }
             UpdateManager.checkSync(url + "/v4", "2.9-0.2.0", null, true);
-            check(UpdateManager.view().conflict != null && !(UpdateManager.badge() == UpdateManager.Badge.AVAILABLE), "Independent compatibility");
+            check(UpdateManager.view().conflict != null && UpdateManager.badge() != UpdateManager.Badge.AVAILABLE, "Independent compatibility");
             UpdateManager.downloadAsync(UpdateManager.view().preview);
             check(UpdateManager.view().state == UpdateManager.State.UP_TO_DATE, "Block incompatible preview");
 
@@ -134,7 +135,7 @@ public class VerifyUpdater {
             UpdateManager.initializeOnStartup(dir, old, "2.9-0.2.1-beta2", null);
             UpdateManager.checkSync(url + "/v4", "2.9-0.2.1-beta2", null, true);
             check(UpdateManager.view().hasTrackedIncompatiblePrerelease() && !UpdateManager.view().hasTrackedPrereleaseUpdate()
-                && !(UpdateManager.badge() == UpdateManager.Badge.AVAILABLE), "Incompatible preview must not set badge");
+                && UpdateManager.badge() != UpdateManager.Badge.AVAILABLE, "Incompatible preview must not set badge");
 
             Files.write(old, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-rc1"));
 
@@ -210,7 +211,7 @@ public class VerifyUpdater {
             Files.write(old, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", target));
             UpdateManager.initializeOnStartup(dir, old, target, null);
             UpdateManager.checkSync(url + "/v6", target, null, true);
-            check(!UpdateManager.view().canOfferPreview() && !(UpdateManager.badge() == UpdateManager.Badge.AVAILABLE), "Hide installed preview");
+            check(!UpdateManager.view().canOfferPreview() && UpdateManager.badge() != UpdateManager.Badge.AVAILABLE, "Hide installed preview");
             gtnhclienttweaks.ui.VerifyPreview.checkTrackedUpToDate(target, "2.9-0.2.0");
         } finally {
             server.stop(0);
@@ -266,7 +267,7 @@ public class VerifyUpdater {
                     VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", current));
                 UpdateManager.initializeOnStartup(dir, old, current, null);
                 UpdateManager.checkSync(url + "/v1", current, null, true);
-                check(UpdateManager.view().preview == null && !(UpdateManager.badge() == UpdateManager.Badge.AVAILABLE),
+                check(UpdateManager.view().preview == null && UpdateManager.badge() != UpdateManager.Badge.AVAILABLE,
                     "Do not recommend installed or earlier stages");
             }
             System.out.println("Preview update selection/confirmation passed");
@@ -318,7 +319,7 @@ public class VerifyUpdater {
                 "Internal build suppresses automatic update checks");
             UpdateManager.checkSync(url + "/v1", current, null, true);
             check(checks.get() == 1 && UpdateManager.view().stable != null
-                && !(UpdateManager.badge() == UpdateManager.Badge.AVAILABLE) && !UpdateManager.view().canReplace,
+                && UpdateManager.badge() != UpdateManager.Badge.AVAILABLE && !UpdateManager.view().canReplace,
                 "Manual check shows public release read-only");
             UpdateManager.downloadAsync(UpdateManager.view().stable);
             UpdateManager.downloadAsync(UpdateManager.view().stable);
@@ -486,8 +487,9 @@ public class VerifyUpdater {
             Files.delete(blocked);
             UpdateManager.downloadSync(UpdateManager.view().stable, modsDir, oldJar);
             check(UpdateManager.view().state == UpdateManager.State.READY_TO_APPLY, "Expected READY_TO_APPLY after download");
-            check(UpdateManager.view().downloaded == UpdateManager.view().total
-                && UpdateManager.view().downloaded > 0, "Redirected download progress must match payload");
+            UpdateManager.View progress = UpdateManager.view();
+            check(progress.downloaded == progress.total && progress.downloaded > 0,
+                "Redirected download progress must match payload");
             UpdateManager.checkSync("http://127.0.0.1:" + port + "/missing.json", "2.9-0.2.0-beta3", null, true);
             check(UpdateManager.view().state == UpdateManager.State.READY_TO_APPLY,
                 "Rechecking must preserve a staged update");
@@ -1244,7 +1246,8 @@ public class VerifyUpdater {
             if (UpdateManager.view().state == target) return;
             Thread.sleep(10L);
         }
-        throw new AssertionError("Timed out waiting for state " + target + ", current=" + UpdateManager.view().state + " detail=" + UpdateManager.view().detail);
+        UpdateManager.View latest = UpdateManager.view();
+        throw new AssertionError("Timed out waiting for state " + target + ", current=" + latest.state + " detail=" + latest.detail);
     }
 
     private static HttpHandler sendBytesHandler(final int code, final byte[] bytes) {
