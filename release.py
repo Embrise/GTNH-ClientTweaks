@@ -157,12 +157,12 @@ def publish_jar(request, item, body, raw, preview, identity=None):
     require(len(assets) == 1 and assets[0]["name"] == item["fileName"]
             and assets[0]["size"] == len(raw) and assets[0]["state"] == "uploaded"
             and assets[0].get("digest") == "sha256:" + digest(raw)
-            and identity.matches_download_url(assets[0].get("browser_download_url")),
+            and assets[0].get("browser_download_url") == identity.download_url,
             "Asset conflict, URL or digest mismatch")
     if release["draft"]:
         release = request(path, dict(draft=False, prerelease=preview, make_latest=latest), "PATCH")
     require(not release["draft"] and release["tag_name"] == tag
-            and identity.matches_release_url(release["html_url"])
+            and release["html_url"] == identity.release_url
             and release["prerelease"] == preview, "Unexpected GitHub release state")
     wait_for(lambda: download(item["downloadUrl"], len(raw)), raw, 4)
     print("OK public JAR", digest(raw), flush=True)
@@ -218,8 +218,8 @@ def verify_files(version, before, manifest, raw, preview, identity=None):
             and 0 < len(raw) <= 20 * 1024 * 1024
             and item["version"] == version and item["fileName"] == identity.file_name
             and item["sha256"] == digest(raw) and type(item["size"]) is int and item["size"] == len(raw)
-            and identity.matches_release_url(item["releaseUrl"])
-            and identity.matches_download_url(item["downloadUrl"])
+            and item["releaseUrl"] == identity.release_url
+            and item["downloadUrl"] == identity.download_url
             and item["summary"].strip(), "Invalid release metadata")
     if preview:
         require(canonical_json(manifest) == canonical_json(dict(before, prerelease=item)), "Stable metadata changed")

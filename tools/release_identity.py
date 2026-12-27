@@ -21,12 +21,6 @@ class ReleaseIdentity:
     def download_url(self):
         return ORIGIN + "/releases/download/" + self.tag + "/" + self.file_name
 
-    def matches_release_url(self, url):
-        return url == self.release_url
-
-    def matches_download_url(self, url):
-        return url == self.download_url
-
     def tag_patterns(self):
         # A real Git file/directory ref conflict can block the selected flat tag.
         return self.tag, self.tag + "/*"
@@ -40,7 +34,7 @@ def release_identity(version):
 
 def identity_from_item(item):
     identity = release_identity(item["version"])
-    if (item.get("fileName") != identity.file_name or not identity.matches_release_url(item.get("releaseUrl"))
-            or not identity.matches_download_url(item.get("downloadUrl"))):
+    if (item.get("fileName") != identity.file_name or item.get("releaseUrl") != identity.release_url
+            or item.get("downloadUrl") != identity.download_url):
         raise ValueError("Manifest URLs do not match the release identity")
     return identity
