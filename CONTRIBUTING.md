@@ -20,15 +20,14 @@
 
 完整的[历史升级路径表与固定版本下载入口](docs/historical-debt.md#历史升级路径表)在维护记录中。此处保留入口，让已发布更新日志中的旧链接仍然有效；记录只在原表维护。
 
-日常改动可从 [2.9 主线历史](https://github.com/Embrise/GTNH-ClientTweaks/commits/2.9) 和实际关联 PR 查阅；本地用 `git log --first-parent 2.9` 查看主线记录。
+日常成果看 [2.9 主线历史](https://github.com/Embrise/GTNH-ClientTweaks/commits/2.9)，开发过程、讨论、审查和检查结果看对应 PR。普通功能分支保留真实提交，外发审查后创建 PR，默认 Squash and merge；不再默认另建历史标签。
 
-Beta2 的固定原始开发历史无需另建索引：[原始末点历史](https://github.com/Embrise/GTNH-ClientTweaks/commits/35dc5b6aa693f2403dcad65f9d7f143bae506532)、[整理末点历史](https://github.com/Embrise/GTNH-ClientTweaks/commits/8014f6ff820aff77b6bc6c4324c6e793f9aa1b1d)。本地查询：
+旧开发体系的一次性归档（均非发行）：
 
-- `git show 2.9/v0.4.1/beta2-history`：固定附注记录的映射。
-- `git log 6742e6d..2.9/v0.4.1/beta2-history`：70 笔原始开发提交。
-- `git log 6742e6d..8014f6f`：19 笔整理开发提交。
+- [Beta2 原始 70 笔提交与变更](https://github.com/Embrise/GTNH-ClientTweaks/compare/6742e6d...archive%2Fv2.9-0.4.1-beta2-history)，本地 `git log 6742e6d..archive/v2.9-0.4.1-beta2-history`。原始末点 `35dc5b6`，与整理末点 `8014f6f` 文件树相同；旧标签 `2.9/v0.4.1/beta2-history` 暂保留。
+- [PR #2 原始 64 笔提交与变更](https://github.com/Embrise/GTNH-ClientTweaks/compare/6fc1eed...archive%2Fpr-2-history)，本地 `git log 6fc1eed..archive/pr-2-history`。原始末点 `39e054e`，与 [PR #2](https://github.com/Embrise/GTNH-ClientTweaks/pull/2) 的整理结果和合入文件树相同。
 
-原始末点 `35dc5b6` 和整理末点 `8014f6f` 的文件树相同，发行点是 `6fc1eed`；文件树等价不代表保留相同的提交祖先关系。
+`git show archive/v2.9-0.4.1-beta2-history` 或 `git show archive/pr-2-history` 查附注对应关系。文件树等价不代表具有相同提交祖先。
 
 ## 本地构建与验证
 
