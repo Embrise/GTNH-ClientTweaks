@@ -145,17 +145,17 @@ class ReleaseTest(unittest.TestCase):
                         blobs.append(b"a"*40 + b" blob " + str(len(raw)).encode() + b"\n" + raw + b"\n")
                     return b"".join(blobs)
                 if cmd == "rev-list":
-                    self.assertEqual(args, ("--parents", "-n", "1", f.head))
+                    self.assertEqual(args, ("--parents", "-n", "1", f.approved_head))
                     return " ".join(f.release_parents).encode()
                 if cmd == "diff-tree":
                     if "-z" in args:
                         self.assertEqual(args, ("--no-commit-id", "--name-only", "-r", "--no-renames", "-z",
-                                                f.release_parents[1], f.head))
+                                                f.release_parents[1], f.approved_head))
                         return ("\0".join(f.release_files) + "\0").encode()
-                    self.assertEqual(args, ("--no-commit-id", "--name-only", "-r", f.head))
+                    self.assertEqual(args, ("--no-commit-id", "--name-only", "-r", f.approved_head))
                     return "\n".join(f.release_files).encode()
                 if cmd == "ls-tree":
-                    self.assertEqual(args[:4], ("-z", f.head, "--", args[3]))
+                    self.assertEqual(args[:4], ("-z", f.approved_head, "--", args[3]))
                     return ("100644 blob " + "0"*40 + "\t" + args[3] + "\0").encode()
                 if cmd == "show":
                     parent, file = args[0].split(":", 1)
@@ -188,7 +188,7 @@ class ReleaseTest(unittest.TestCase):
                     if args[:2] == ("--verify", "--end-of-options"):
                         candidate = args[2].removesuffix("^{commit}")
                         return candidate.encode() if candidate in f.source_commits or candidate in f.page_commits else b""
-                    if args[0] == "HEAD^{tree}":
+                    if args[0] in ("HEAD^{tree}", f.approved_head + "^{tree}"):
                         return f.tree.encode()
                     if args[0] == "origin/gh-pages":
                         return f.cached_pages.encode()
@@ -276,7 +276,7 @@ class ReleaseTest(unittest.TestCase):
                 file.write_bytes(blob)
             r.publish(f.version, f.approval, f.approval_sha)
             self.assertEqual(f.tags, [f.tag])
-            self.assertEqual(f.events, ["tag", "tag", "download", "pages"])
+            self.assertEqual(f.events, ["tag", "download", "pages"])
             r.check_build.assert_called_once()
             # Rebuilt scratch files are not the approved artifact on exact retries.
             f.jar.write_bytes(b"changed")
@@ -447,9 +447,9 @@ class ReleaseTest(unittest.TestCase):
                 self.assertEqual(f.events, ["tag"])
                 asset.side_effect = None
                 r.publish(f.version, f.approval, f.approval_sha)
-                self.assertEqual(f.events, ["tag", "tag", "pages"])
+                self.assertEqual(f.events, ["tag", "pages"])
                 r.publish(f.version, f.approval, f.approval_sha)
-                self.assertEqual(f.events, ["tag", "tag", "pages", "tag"])
+                self.assertEqual(f.events, ["tag", "pages"])
                 r.check_build.assert_called_once()
                 r.push_pages.assert_called_once()
                 self.assertTrue(all(call.args[3] == original for call in asset.call_args_list))
@@ -584,7 +584,7 @@ class ReleaseTest(unittest.TestCase):
             with self.subTest(version=version), self.publication(version) as f, patch.object(r, "publish_jar"):
                 r.publish(f.version, f.approval, f.approval_sha)
                 r.publish(f.version, f.approval, f.approval_sha)
-                self.assertEqual(f.events, ["tag", "pages", "tag"])
+                self.assertEqual(f.events, ["tag", "pages"])
                 self.assertEqual(f.tags, [f.tag])
                 r.check_build.assert_called_once()
                 r.push_pages.assert_called_once()
@@ -592,6 +592,34 @@ class ReleaseTest(unittest.TestCase):
                 with self.assertRaisesRegex(ValueError, "Approved Pages baseline changed"):
                     r.publish(f.version, f.approval, f.approval_sha)
                 r.push_pages.assert_called_once()
+
+    def test_public_tag_resumes_after_mainline_advances(self):
+        with self.publication() as f, patch.object(r, "publish_jar") as asset:
+            asset.side_effect = TimeoutError()
+            with self.assertRaises(TimeoutError):
+                r.publish(f.version, f.approval, f.approval_sha)
+            self.assertEqual(f.events, ["tag"])
+            f.head = f.remote_source = "c"*40
+            (f.root / "mcmod.info").write_text('[{"version":"2.9-0.2.2"}]', encoding="utf8")
+            f.note.write_text("later checkout", encoding="utf8")
+            asset.side_effect = None
+            r.publish(f.version, f.approval, f.approval_sha)
+            self.assertEqual(f.events, ["tag", "pages"])
+            self.assertEqual(f.tag_object, f.approved_head)
+            r.check_build.assert_called_once()
+            self.assertEqual(asset.call_args.args[3], f.raw)
+            self.assertIn(("merge-base", "--is-ancestor", f.approved_head, f.head), f.calls)
+
+    def test_unpublished_local_tag_cannot_resume_after_mainline_advances(self):
+        with self.publication() as f, patch.object(r, "publish_jar") as asset:
+            with patch.object(r, "push_refs", side_effect=TimeoutError):
+                with self.assertRaises(TimeoutError):
+                    r.publish(f.version, f.approval, f.approval_sha)
+            f.head = f.remote_source = "c"*40
+            with self.assertRaisesRegex(ValueError, "Approved mainline changed"):
+                r.publish(f.version, f.approval, f.approval_sha)
+            self.assertIsNone(f.remote_tag)
+            asset.assert_not_called()
 
     def test_remote_change_before_pages_leaves_verified_batch_for_retry(self):
         with self.publication() as f, patch.object(r, "publish_jar") as asset:
@@ -602,7 +630,7 @@ class ReleaseTest(unittest.TestCase):
             r.push_pages.assert_not_called()
             asset.side_effect = None
             r.publish(f.version, f.approval, f.approval_sha)
-            self.assertEqual(f.events, ["tag", "tag", "pages"])
+            self.assertEqual(f.events, ["tag", "pages"])
             r.check_build.assert_called_once()
 
     def test_changed_rebuilt_entry_before_tag(self):

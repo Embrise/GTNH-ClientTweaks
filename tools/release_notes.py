@@ -183,7 +183,6 @@ def write_candidate_materials(root, directory, pages_base, notes=None, read_git=
     track_directory = directory / "pages" / "update" / track
     track_directory.mkdir(parents=True)
     for path, raw in ((directory / (stem + "-release.md"), body.encode("utf8")),
-                      (directory / (stem + "-update.json"), emit(payload)),
                       (track_directory / "v1.json", emit(manifest))):
         with path.open("xb") as output:
             output.write(raw)

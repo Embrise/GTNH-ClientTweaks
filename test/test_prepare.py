@@ -58,11 +58,8 @@ def write_candidate_materials(root,directory,pages_base,notes=None,read_git=None
     result=_real_write_candidate_materials(root,directory,pages_base,notes,read_git=read_git)
     mode=os.environ.get("PREPARE_FIXTURE_MODE","")
     stem='GTNH-ClientTweaks-'+result['version']
-    single=directory/(stem+'-update.json')
     full=directory/'pages/update/2.9/v1.json'
-    if mode=="wrong-single":
-        single.write_text(json.dumps(dict(result,summary="wrong single")),encoding="utf8")
-    elif mode=="duplicate-json":
+    if mode=="duplicate-json":
         full.write_text('{"track":"2.9",'+full.read_text('utf8')[1:],encoding="utf8")
     elif mode in ("wrong-stable","wrong-history"):
         manifest=json.loads(full.read_bytes())
@@ -71,7 +68,6 @@ def write_candidate_materials(root,directory,pages_base,notes=None,read_git=None
         else:
             node=manifest["prerelease"]
             node["history"]={"unreviewed":"bad history"}
-            single.write_text(json.dumps(node),encoding="utf8")
         full.write_text(json.dumps(manifest),encoding="utf8")
     elif mode=="wrong-body":
         (directory/(stem+'-release.md')).write_bytes(b"bad")
@@ -213,8 +209,13 @@ class PrepareTest(unittest.TestCase):
                 self.assertEqual(m["cachedPagesCommit"], f.pages)
                 self.assertEqual(m["sourceCommit"], f.head)
                 self.assertEqual(m["releaseTag"], "v" + version)
-                self.assertFalse(m["verification"]["maintainerApprovedSnapshot"])
-                self.assertFalse(m["verification"]["livePagesVerified"])
+                # A local metadata file does not grant publication authority.
+                # Assert the actual publish boundary, not unused descriptive flags.
+                with patch.object(r, "git") as remote_git:
+                    with self.assertRaisesRegex(ValueError, "Publishing requires --approved"):
+                        r.publish(version, p, None)
+                    remote_git.assert_not_called()
+                self.assertNotIn("verification", m)
                 self.assertEqual(m["artifactContract"], "exact-v1")
                 self.assertEqual(len(m["files"]), 7 if f.preview else 8)
                 manifest = json.loads((f.target / "pages/update/2.9/v1.json").read_bytes())
@@ -424,7 +425,7 @@ class PrepareTest(unittest.TestCase):
             original = f.note.read_bytes()
             refs = f.refs()
             for mode in ("build-fail", "bad-jar", "wrong-jar-version", "duplicate-json",
-                         "wrong-single", "wrong-stable", "wrong-body", "wrong-history", "source-drift", "cache-drift"):
+                         "wrong-stable", "wrong-body", "wrong-history", "source-drift", "cache-drift"):
                 with self.subTest(mode=mode):
                     self.assert_rejected(f, f.prepare(mode=mode))
                     self.assertFalse(f.target.exists())
