@@ -19,6 +19,7 @@ import gtnhclienttweaks.migration.transfer.MigrationPreview;
 import gtnhclienttweaks.migration.model.MigrationReport;
 import gtnhclienttweaks.migration.pack.ModCheck;
 import gtnhclienttweaks.migration.source.DataSource;
+import gtnhclienttweaks.migration.source.ArchiveDiscovery;
 import gtnhclienttweaks.migration.source.SourceInfo;
 import gtnhclienttweaks.migration.transfer.BackupTransaction;
 import gtnhclienttweaks.migration.transfer.MigrationEngine;
@@ -2689,9 +2690,9 @@ public class VerifyMigration {
                 check(coverage.fileErrors(MigrationItem.Category.CUSTOM_CFG).containsKey(pollutionPath), "Broken config must not look unchanged");
                 MigrationItem rules = choices.stream().filter(it -> it.category == MigrationItem.Category.CUSTOM_CFG)
                     .findFirst().get();
-                check(rules.ruleChanges().size() == 2, "Both changed rules must be offered");
+                check(rules.filePreviews.get(rules.sourceRelDir).changes.size() == 2, "Both changed rules must be offered");
                 rules.choose(true);
-                rules.toggleRule("general.I:ultraRarity");
+                rules.toggleSetting(rules.sourceRelDir, "general.I:ultraRarity");
                 check(rules.selectedRuleCount() == 1, "Partial selection");
                 Path filtered = root.resolve("filtered.zip");
                 MigrationEngine.executeExport(partial, choices, filtered, "example", null);
@@ -2726,7 +2727,7 @@ public class VerifyMigration {
     }
 
     private static void testRecommendations() throws Exception {
-        Path root = Files.createTempDirectory("dev7-policy");
+        Path root = Files.createTempDirectory("data-policy");
         try {
             Path old = root.resolve("old"), target = root.resolve("target");
             String bm = "saves/NEI/global/bookmarks.ini";
@@ -3280,7 +3281,7 @@ public class VerifyMigration {
                     "line1\nline2\tbefore update", false, null);
             }
 
-            DiscoveredSource meta = DataSource.peekZipMeta(packZip);
+            DiscoveredSource meta = ArchiveDiscovery.peek(packZip);
             check(meta != null && "GTNH293".equals(meta.sourceInstance)
                 && "GTNH 2.9.3".equals(meta.modpackVersion)
                 && !meta.exportedAt.isEmpty()
@@ -3289,7 +3290,7 @@ public class VerifyMigration {
                 && meta.path.equals(packZip.toAbsolutePath().normalize()) && meta.isZip
                 && meta.personalCount >= 1 && meta.worldCount == 1
                 && meta.fileCount >= 2 && meta.worldNames.contains("Test World"),
-                "peekZipMeta must expose pack version, modVersion, normalized note and item breakdown");
+                "Archive metadata must expose pack version, modVersion, normalized note and item breakdown");
 
             List<DiscoveredSource> discovered = MigrationEngine.discoverSources(
                 Files.createDirectories(root.resolve("instances/Current/.minecraft")));
@@ -3350,7 +3351,7 @@ public class VerifyMigration {
                     .getBytes(StandardCharsets.UTF_8));
                 zos.closeEntry();
             }
-            DiscoveredSource legacyMeta = DataSource.peekZipMeta(legacyZip);
+            DiscoveredSource legacyMeta = ArchiveDiscovery.peek(legacyZip);
             check(legacyMeta != null && "OldInst".equals(legacyMeta.sourceInstance)
                 && legacyMeta.modpackVersion.isEmpty() && legacyMeta.note.isEmpty(),
                 "Legacy manifest without optional fields must parse cleanly");

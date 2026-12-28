@@ -196,7 +196,7 @@ public final class VerifyStartupRecoveryNotice {
             put(badStructure.resolve("manifest.sha256"), Base64.getEncoder().encodeToString(
                 java.security.MessageDigest.getInstance("SHA-256").digest(Files.readAllBytes(badStructure.resolve("manifest.json")))));
             for (Path damaged : Arrays.asList(interrupted, trace, badHash, badStructure)) {
-                check(BackupTransaction.interruptedRecord(damaged) == InterruptedRecord.DAMAGED
+                check(BackupTransaction.noticeSnapshot(damaged).kind == InterruptedRecord.DAMAGED
                     && BackupTransaction.inspect(damaged).invalid, "Damaged record is identifiable but not a restorable backup");
             }
             check(RecoveryStartupNotice.records(game).equals(EnumSet.of(InterruptedRecord.DAMAGED)), "Only damaged record class is present");
@@ -337,7 +337,7 @@ public final class VerifyStartupRecoveryNotice {
         Files.delete(game.resolve("screenshots/not-written.png"));
         Files.delete(game.resolve("screenshots/foreign.png"));
         Files.write(game.resolve("screenshots/foreign.png"), new byte[]{7}, StandardOpenOption.CREATE_NEW);
-        check(BackupTransaction.interruptedRecord(record) == InterruptedRecord.INCOMPLETE
+        check(BackupTransaction.noticeSnapshot(record).kind == InterruptedRecord.INCOMPLETE
             && !BackupTransaction.inspect(record).invalid, "Actual incomplete format2 record is structurally valid");
         return record;
     }
@@ -368,7 +368,7 @@ public final class VerifyStartupRecoveryNotice {
             }
             Files.delete(marker); // only the deliberately created empty fixture directory
         }
-        check(BackupTransaction.interruptedRecord(record) == InterruptedRecord.INCOMPLETE,
+        check(BackupTransaction.noticeSnapshot(record).kind == InterruptedRecord.INCOMPLETE,
             "A normal absent completion marker is still an incomplete record");
         put(record.resolve("complete"), "handled in fixture");
         check(RecoveryStartupNotice.records(game).isEmpty() && !BackupTransaction.inspect(record).invalid,
@@ -388,7 +388,7 @@ public final class VerifyStartupRecoveryNotice {
         }
         Path newer = actual.getParent().resolve("20990101-010102-v1");
         Files.move(actual, newer);
-        check(BackupTransaction.interruptedRecord(newer) == InterruptedRecord.NONE
+        check(BackupTransaction.noticeSnapshot(newer).kind == InterruptedRecord.NONE
             && !BackupTransaction.inspect(newer).invalid, "Real newer completed fixture remains valid");
         return newer;
     }

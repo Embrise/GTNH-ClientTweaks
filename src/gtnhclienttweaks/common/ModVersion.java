@@ -14,7 +14,7 @@ public final class ModVersion {
         "dev(?:\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.)?(?:0|[1-9]\\d*)\\.[0-9a-f]{7,64}(?:\\.dirty)?";
     private static final Pattern VERSION_PATTERN = Pattern.compile(
         "^(?:(\\d+\\.\\d+(?:\\.\\d+)?)-)?(\\d+)\\.(\\d+)\\.(\\d+)(?:-(preview|beta|rc)([1-9]\\d*))?"
-        + "(?:\\+(" + DEV + "|stage[1-9]\\d*(?:\\." + DEV + ")?))?$"
+        + "(?:\\+(" + DEV + "|stage[1-9]\\d*(?:\\+" + DEV + ")?))?$"
     );
 
     private static Matcher validMatch(String raw) {
@@ -41,9 +41,11 @@ public final class ModVersion {
     }
 
     public static String displayVersion(String raw) {
-        if (isDevelopment(raw)) return raw;
-        String track = extractTrack(raw);
-        return track.isEmpty() ? raw : raw.trim().substring(track.length() + 1);
+        Matcher m = validMatch(raw == null ? null : raw.trim());
+        if (m == null) return raw;
+        String track = m.group(1);
+        String version = track == null ? raw.trim() : raw.trim().substring(track.length() + 1);
+        return m.group(7) == null ? "v" + version : track + "-v" + version;
     }
 
     public static int compareVersion(String a, String b) {

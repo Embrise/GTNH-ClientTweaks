@@ -5,6 +5,7 @@ import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationPlan;
 import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.migration.source.DataSource;
+import gtnhclienttweaks.migration.source.ArchiveDiscovery;
 import gtnhclienttweaks.migration.source.SourceInfo;
 import gtnhclienttweaks.migration.transfer.ExportDestination;
 import gtnhclienttweaks.migration.transfer.MigrationPreview;
@@ -67,7 +68,7 @@ public final class VerifyArchiveBoundaries {
         }
         Thread.currentThread().interrupt();
         try {
-            DataSource.peekZipMeta(zip);
+            ArchiveDiscovery.peek(zip);
             throw new AssertionError("Cancelled ZIP enumeration must not look like malformed input");
         } catch (MigrationProgress.CancelledException expected) {
         } finally { Thread.interrupted(); }

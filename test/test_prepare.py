@@ -10,12 +10,13 @@ import unittest
 from unittest.mock import patch
 
 import release as r
+from tools.release_identity import ReleaseIdentity
 
 
 REPOSITORY = Path(__file__).resolve().parent.parent
 def item(version):
     raw = b"previous synthetic artifact"
-    identity = r.release_identity(version)
+    identity = ReleaseIdentity(version, "v" + version)
     return dict(track="2.9", schemaVersion=1, version=version, fileName=identity.file_name, size=len(raw),
                 sha256=r.digest(raw), releaseUrl=identity.release_url, downloadUrl=identity.download_url,
                 summary="previous", history={}, requiredMods={})
@@ -363,8 +364,12 @@ class PrepareTest(unittest.TestCase):
             self.assertEqual(marker.read_bytes(), b"keep untouched")
             marker.unlink()
             f.target.rmdir()
-            f.git("tag", "v" + f.version)
+            tag = r.release_identity(f.version).tag
+            f.git("tag", tag)
             self.assert_rejected(f, f.prepare(), "Release tag already exists")
+            f.git("tag", "-d", tag)
+            f.git("tag", "v" + f.version)
+            self.assert_rejected(f, f.prepare(), "Release tag path conflict")
             f.git("tag", "-d", "v" + f.version)
             f.git("update-ref", "-d", "refs/remotes/origin/gh-pages", f.pages)
             self.assert_rejected(f, f.prepare())

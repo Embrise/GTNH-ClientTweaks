@@ -48,6 +48,21 @@ public final class VerifyBackupOwnership {
             BackupTransaction.restore(game, normal);
             if (!read(game.resolve("options.txt")).equals("gamma:0.2")) throw new AssertionError("Format 1 restore broken");
 
+            Path dev7 = Files.createDirectory(parent.resolve("20250101-000006-v1"));
+            Path dev7Addition = screenshots.resolve("dev7.png");
+            put(dev7Addition, "owned by old development backup");
+            Path dev7Anchor = Files.createDirectories(dev7.resolve("added/screenshots")).resolve("dev7.png");
+            Files.createLink(dev7Anchor, dev7Addition);
+            manifest(dev7, 1, Collections.singletonList(row("screenshots/dev7.png", "-",
+                digest("owned by old development backup"))), Collections.singletonList("screenshots/dev7.png"));
+            if (!BackupTransaction.inspect(dev7).invalid) throw new AssertionError("Unpublished mixed format accepted");
+            try { BackupTransaction.restore(game, dev7); throw new AssertionError("Unpublished mixed format restored"); }
+            catch (IOException expected) { }
+            if (!Files.isSameFile(dev7Anchor, dev7Addition)
+                    || !read(dev7Addition).equals("owned by old development backup")
+                    || !Files.isRegularFile(dev7.resolve("manifest.json")))
+                throw new AssertionError("Rejected development format changed original data");
+
             Path legacy = Files.createDirectory(parent.resolve("20250101-000004"));
             put(legacy.resolve("screenshots/legacy.png"), "legacy");
             BackupTransaction.RestoreResult result = BackupTransaction.restoreResult(game.resolve("."), legacy, null);

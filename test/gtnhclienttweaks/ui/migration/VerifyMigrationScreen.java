@@ -2189,6 +2189,11 @@ public final class VerifyMigrationScreen {
         if (!originalInspect.equals(screen.list.inspectedKey) || screen.list.fullDetail)
             throw new AssertionError("Top identity summary does not open hover details");
         DetailRenderer.DetailCard identity = screen.frame.importReviewCard;
+        String newerWarning = "zh_CN".equals(I18n.getLanguage())
+            ? "该包由 GTNH-ClientTweaks v9.9.9 导出（当前 " + UiChrome.VERSION + "），部分项目可能无法完全兼容"
+            : "Exported by GTNH-ClientTweaks v9.9.9 (current " + UiChrome.VERSION + "); some data may not be fully supported";
+        if (identity.entries.stream().noneMatch(e -> e.value.equals(newerWarning)))
+            throw new AssertionError("Newer package warning must show each version exactly once");
         if (screen.list.rows.stream().anyMatch(r -> "review:identity".equals(r.inspectKey)))
             throw new AssertionError("Source and target must not be duplicated as a tree item");
         if (identity.entries.stream().noneMatch(e -> e.value.replace('\\', '/').contains("/opt/imports/custom.zip"))
@@ -2303,12 +2308,15 @@ public final class VerifyMigrationScreen {
                 throw new AssertionError("Backup card missing sourceLabel summary: " + rendered);
             }
             if (width >= 640) {
-                if (!rendered.contains("GTNH-ClientTweaks v2.9"))
-                    throw new AssertionError("Wide BACKUPS default-preview missing tool version");
+                ItemList.Row inspected = screen.list.inspectedRow;
+                // The compatibility font trims rather than wraps; verify the visible prefix and full card value.
+                if (!rendered.contains("GTNH-ClientTweaks 2.9-") || inspected == null
+                        || inspected.detailCard.entries.stream().noneMatch(e ->
+                            "GTNH-ClientTweaks 2.9-v0.3.0+dev13.abcdef0".equals(e.value)))
+                    throw new AssertionError("Wide BACKUPS default-preview missing tool version: " + rendered);
                 // A long temporary root can wrap the folder ID below the visible card.
                 if (!rendered.replace("\n", "").contains("4255635523699204764")) {
-                    ItemList.Row inspected = screen.list.inspectedRow;
-                    if (inspected == null || inspected.detailCard.maxScroll <= 0)
+                    if (inspected.detailCard.maxScroll <= 0)
                         throw new AssertionError("Backup folder ID must be reachable");
                     inspected.detailCard.drag(screen.field_146295_m);
                     screen.field_146289_q.lines.clear();
@@ -3143,7 +3151,7 @@ public final class VerifyMigrationScreen {
         preview.changes.put("zoomLevel", new SettingChange("0", "3"));
         rules.filePreviews.put(rules.sourceRelDir, preview);
         rules.choose(true);
-        rules.toggleRule("showGrid");
+        rules.toggleSetting(rules.sourceRelDir, "showGrid");
         bindFixture(screen, HomePage.Task.INSTANCE, java.util.Collections.singletonList(rules), fixtureSource(), null);
         pick(screen, L10n.tr("gtnhclienttweaks.migration.group.customCfg"), 0, true);
         ItemList.Row partial = rows.stream().filter(r -> r.name.contains("test.cfg")).findFirst().get();
@@ -3261,7 +3269,7 @@ public final class VerifyMigrationScreen {
         rulePreview.changes.put("zoomLevel", new SettingChange("0", "3"));
         rule.filePreviews.put(rule.sourceRelDir, rulePreview);
         rule.choose(true);
-        rule.toggleRule("showGrid");
+        rule.toggleSetting(rule.sourceRelDir, "showGrid");
         gtnhclienttweaks.migration.model.ScanCoverage coverage = new gtnhclienttweaks.migration.model.ScanCoverage();
         coverage.fileError(Category.CUSTOM_CFG, "config/unreadable.cfg", gtnhclienttweaks.migration.model.ScanCoverage.Status.READ);
 
@@ -3395,10 +3403,12 @@ public final class VerifyMigrationScreen {
                         throw new AssertionError("Toggling customCfg group must select items in " + lang);
                     }
                     MigrationItem ruleFile = items.stream().filter(i -> i.category == MigrationItem.Category.CUSTOM_CFG
-                        && !i.ruleChanges().isEmpty()).findFirst().get();
-                    String key = ruleFile.ruleChanges().keySet().iterator().next();
+                        && i.filePreviews.containsKey(i.sourceRelDir)
+                        && !i.filePreviews.get(i.sourceRelDir).changes.isEmpty()).findFirst().get();
+                    java.util.Map<String, SettingChange> changes = ruleFile.filePreviews.get(ruleFile.sourceRelDir).changes;
+                    String key = changes.keySet().iterator().next();
                     pick(screen, ruleFile.sourceRelDir.substring(ruleFile.sourceRelDir.lastIndexOf('/') + 1), 1, true);
-                    SettingChange pair = ruleFile.ruleChanges().get(key);
+                    SettingChange pair = changes.get(key);
                     clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.keep", pair.before));
                     if (ruleFile.includesRule(key)) throw new AssertionError("Rule must toggle off");
                     clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.use", pair.value));

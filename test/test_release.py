@@ -12,6 +12,7 @@ from unittest.mock import Mock, patch
 import zipfile
 
 import release as r
+from tools.release_identity import ReleaseIdentity
 
 
 class ReleaseTest(unittest.TestCase):
@@ -26,8 +27,10 @@ class ReleaseTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             r.verify_files(version, {}, dict(item, prerelease={}), b"test", False)
 
-    def item(self, version, raw):
+    def item(self, version, raw, *, historical=False):
         identity = r.release_identity(version)
+        if historical:
+            identity = ReleaseIdentity(version, "v" + version)
         return dict(track="2.9", schemaVersion=1, version=version, fileName=identity.file_name,
                     size=len(raw), sha256=r.digest(raw), releaseUrl=identity.release_url,
                     downloadUrl=identity.download_url, summary="ok")
@@ -63,7 +66,7 @@ class ReleaseTest(unittest.TestCase):
             inputs = jar.with_name(jar.stem + "-inputs.json")
             index = build / "pages/index.html"
             index.write_bytes(b"preview")
-            before = self.item("2.9-0.2.0", b"old synthetic artifact")
+            before = self.item("2.9-0.2.0", b"old synthetic artifact", historical=True)
             before.pop("summary")  # Legacy root with no display notes: preserve old resume fixture.
             identity = r.release_identity(version)
             tag = identity.tag
@@ -197,7 +200,8 @@ class ReleaseTest(unittest.TestCase):
                     return f.raw
                 return json.dumps(f.page_commits[f.remote_pages][0]).encode()
 
-            def upload_pages(parent, files):
+            def upload_pages(parent, files, version):
+                self.assertEqual(version, f.version)
                 self.assertEqual(parent, f.remote_pages)
                 f.events.append("pages")
                 f.remote_pages = "f"*40
@@ -559,6 +563,7 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(f.tag_object, f.approved_head)
             r.check_build.assert_called_once()
             self.assertEqual(asset.call_args.args[3], f.raw)
+            self.assertEqual(r.push_pages.call_args.args[2], f.version)
             self.assertIn(("merge-base", "--is-ancestor", f.approved_head, f.head), f.calls)
 
     def test_unpublished_local_tag_cannot_resume_after_mainline_advances(self):
@@ -815,21 +820,41 @@ class ReleaseTest(unittest.TestCase):
         raw = b"jar"
         item = self.item("2.9-0.2.1-rc1", raw)
         request = Mock(side_effect=[[], dict(id=1, draft=True, prerelease=True, body="ok", assets=[],
-                                         tag_name="v" + item["version"]),
+                                         tag_name=r.release_identity(item["version"]).tag),
                                     dict(name=item["fileName"], size=3, state="uploaded", digest="bad")])
         with self.assertRaises(ValueError):
             r.publish_jar(request, item, "ok", raw, True)
         self.assertEqual(request.call_count, 3)
+        self.assertEqual(request.call_args_list[1].args[1]["name"], "GTNH-ClientTweaks 2.9-v0.2.1-rc1")
+
+    def test_legacy_release_identity_is_read_only(self):
+        raw = b"jar"
+        item = self.item("2.9-0.2.1", raw, historical=True)
+        request = Mock()
+        with self.assertRaisesRegex(ValueError, "Release identity differs"):
+            r.publish_jar(request, item, "ok", raw, False)
+        request.assert_not_called()
+        with self.publication() as f:
+            f.local_extra_tags.add("v" + f.version)
+            with self.assertRaisesRegex(ValueError, "Release tag path conflict"):
+                r.publish(f.version, f.approval, f.approval_sha)
+            self.assert_not_exposed(f)
+        with self.publication() as f:
+            f.remote_extra_tags["refs/tags/v" + f.version] = "2" * 40
+            with self.assertRaisesRegex(ValueError, "Remote release tag path conflict"):
+                r.publish(f.version, f.approval, f.approval_sha)
+            self.assert_not_exposed(f)
 
     def test_publish_helper_cannot_push_source_history_or_layered_tags(self):
         with patch.object(r, "git") as git, patch.object(r, "check_push_target"):
             for target in ("refs/heads/2.9", "refs/heads/dev/2.9",
                            "refs/tags/2.9/v0.4.1/preview1", "refs/tags/2.9/v0.4.1/beta2-history",
-                           "refs/tags/v2.9-0.4.1-pre1", "refs/tags/v2.9-0.4.1-beta2-dev4"):
+                           "refs/tags/v2.9-0.4.1-preview1", "refs/tags/v2.9-0.4.1-beta2-dev4",
+                           "refs/tags/2.9-v0.4.1-pre1", "refs/tags/2.9-v0.4.1-beta2+stage1"):
                 with self.assertRaisesRegex(ValueError, "exact flat release"):
                     r.push_refs("a"*40+":"+target)
             git.assert_not_called()
-            for target in ("refs/tags/v2.9-0.4.1-preview1", "refs/heads/gh-pages"):
+            for target in ("refs/tags/2.9-v0.4.1-preview1", "refs/heads/gh-pages"):
                 r.push_refs("a"*40+":"+target)
                 git.assert_called_with("push","--no-follow-tags","--no-mirror","origin","a"*40+":"+target)
 
@@ -866,7 +891,10 @@ class ReleaseTest(unittest.TestCase):
                 tag_object = local("rev-parse", "refs/tags/fixture-tag").decode().strip()
                 with self.assertRaisesRegex(ValueError, "Baseline must be an exact commit"):
                     r.exact_commit(tag_object)
-                r.push_pages(parent, {"index.html": b"html", "update/2.9/v1.json": b"{}"})
+                approved_version = "2.9-0.4.1-rc1"
+                r.push_pages(parent, {"index.html": b"html", "update/2.9/v1.json": b"{}"}, approved_version)
+                self.assertEqual(local("show", "-s", "--format=%s", commits[0]).decode("utf8").strip(),
+                                 "chore(pages): 同步 " + approved_version + " 更新清单与预览")
                 self.assertEqual(local("show", commits[0] + ":index.html"), b"html")
                 self.assertEqual(local("show", commits[0] + ":update/2.9/v1.json"), b"{}")
                 self.assertEqual(local("write-tree").decode().strip(), tree)

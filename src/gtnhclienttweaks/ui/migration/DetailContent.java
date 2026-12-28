@@ -108,7 +108,7 @@ final class DetailContent {
         }
         if (!s.modVersion.isEmpty()) {
             card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.modTool"),
-                "GTNH-ClientTweaks v" + ModVersion.displayVersion(s.modVersion), UiChrome.TEXT_SUB, false, 2);
+                "GTNH-ClientTweaks " + ModVersion.displayVersion(s.modVersion), UiChrome.TEXT_SUB, false, 2);
         }
         card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.dir"), s.path.toString(), 0xa8a8a8, true, 2);
         return card;
@@ -166,7 +166,7 @@ final class DetailContent {
         }
         if (!info.modVersion.isEmpty()) {
             card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.backupTool"),
-                "GTNH-ClientTweaks v" + ModVersion.displayVersion(info.modVersion), 0xa8a8a8);
+                "GTNH-ClientTweaks " + ModVersion.displayVersion(info.modVersion), 0xa8a8a8);
         }
         for (String note : info.treeNotes) card.addText(note, UiChrome.TEXT_SUB);
         card.addPath(L10n.tr("gtnhclienttweaks.migration.detail.label.dir"), p.toString(), 0x8c8c8c);

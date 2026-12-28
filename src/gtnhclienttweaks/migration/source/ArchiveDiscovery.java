@@ -102,7 +102,7 @@ public final class ArchiveDiscovery {
         return Files.isDirectory(mc) ? mc : null;
     }
 
-    static DiscoveredSource peek(Path zipPath) {
+    public static DiscoveredSource peek(Path zipPath) {
         MigrationProgress.checkCancelled();
         if (zipPath == null || !Files.isRegularFile(zipPath)) return null;
         zipPath = zipPath.toAbsolutePath().normalize();

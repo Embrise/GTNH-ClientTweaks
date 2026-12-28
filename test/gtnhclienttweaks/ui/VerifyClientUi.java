@@ -103,7 +103,7 @@ public final class VerifyClientUi {
             updates.field_146289_q.lines.clear();
             updates.func_73863_a(0, 0, 0);
             if (!updates.field_146289_q.lines.containsValue("first")) throw new AssertionError("Missing notes");
-            if (textY(updates, L10n.tr("gtnhclienttweaks.update.latest", "1.0.0")) >= textY(updates, current))
+            if (textY(updates, L10n.tr("gtnhclienttweaks.update.latest", "v1.0.0")) >= textY(updates, current))
                 throw new AssertionError("Latest stable version must appear above the current version");
             int y = textY(updates, "first");
             Mouse.x = updates.field_146297_k.field_71443_c / 2;
@@ -129,8 +129,8 @@ public final class VerifyClientUi {
             state.set(null, UpdateManager.State.UPDATE_AVAILABLE);
             updates.field_146289_q.lines.clear();
             updates.func_73863_a(0, 0, 0);
-            if (textY(updates, "9.2.0") >= textY(updates, "newest")
-                    || textY(updates, "newest") >= textY(updates, "9.1.0"))
+            if (textY(updates, "v9.2.0") >= textY(updates, "newest")
+                    || textY(updates, "newest") >= textY(updates, "v9.1.0"))
                 throw new AssertionError("Version headings must precede notes in descending order");
         } finally {
             latest.set(null, null);
@@ -141,8 +141,7 @@ public final class VerifyClientUi {
 
     public static void checkEntry(GuiScreen screen, int count) {
         String header = String.join(" ", screen.field_146289_q.lines.values());
-        String version = ModVersion.isDevelopment(BuildVersion.VALUE)
-            ? BuildVersion.VALUE : "v" + ModVersion.displayVersion(BuildVersion.VALUE);
+        String version = ModVersion.displayVersion(BuildVersion.VALUE);
         if (screen.field_146292_n.size() != count || !header.contains("GTNH-ClientTweaks")
                 || !header.contains(version) || header.contains("vdev"))
             throw new AssertionError("Entry header: " + header);

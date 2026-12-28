@@ -7,7 +7,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import release
-from tools.version import internal_version, parse_version
+from tools.version import full_display_version, internal_version, parse_version, release_tag
+from tools import preview
 
 
 class VersionTests(unittest.TestCase):
@@ -42,6 +43,28 @@ class VersionTests(unittest.TestCase):
         self.assertNotEqual(parse_version("2.9-0.4.1")[0], parse_version("2.10-0.4.1")[0])
         self.assertEqual(parse_version("2.9-00.04.002-preview2")[3], parse_version("2.9-0.4.2-preview2")[3])
 
+
+    def test_full_display_in_generated_page(self):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            (work / "layouts.csv").write_text("320x240/2/0,1024,1,2\n320x240/2/10,1024,1,2\n", encoding="utf8")
+            (work / "metrics.csv").write_text("320x240/2,1,2\n", encoding="utf8")
+            output = work / "output"
+            output.mkdir()
+            for raw, display in (
+                ("2.9-0.4.1-rc1", "2.9-v0.4.1-rc1"),
+                ("2.9-0.4.1-beta2+stage1+dev2.abcdef0", "2.9-v0.4.1-beta2+stage1+dev2.abcdef0"),
+            ):
+                with self.subTest(raw=raw):
+                    self.assertEqual(full_display_version(raw), display)
+                    jar = output / ("GTNH-ClientTweaks-" + raw + ".jar")
+                    preview.generate(root, work, jar, output / "pages", raw)
+                    html = (output / "pages/index.html").read_text("utf8")
+                    self.assertEqual(html.count(display), 3)
+                    self.assertNotIn(raw, html)
+                    self.assertEqual((output / (jar.stem + "-preview.html")).read_text("utf8"), html)
+            self.assertEqual(full_display_version("unknown"), "unknown")
 
     def test_invalid_syntax_and_nondev_release_gate(self):
         invalid = ("", "0.0.1", "2-0.4.1", "2.9-0.4", "2.9-192.0.2.1", "2.9-0.4.1-beta",
@@ -92,30 +115,30 @@ class VersionTests(unittest.TestCase):
             git("tag", "v" + base)
             self.assertEqual(internal_version(source, root), base + "+dev0." + first)
             second = commit()
-            for unrelated in ("archive/old", "v2.10-1.0.0", "v2.9-0.4.1-dev5", "stage/2.9-0.4.0/1"):
+            for unrelated in ("archive/old", "v2.10-1.0.0", "v2.9-0.4.1-dev5", "stage/2.9-0.4.0/1", "2.10-v1.0.0", "2.9/v0.4.1/stable"):
                 git("tag", unrelated)
             self.assertEqual(internal_version(source, root), base + "+dev1." + second)
             git("switch", "-qc", "dev/2.9-ui2")
             self.assertEqual(internal_version(source, root), base + "+dev.ui2.1." + second)
             git("switch", "-q", "dev/2.9")
-            git("tag", "stage/" + base + "/1")
+            git("tag", release_tag(base) + "+stage1")
             self.assertEqual(internal_version(source, root), base + "+stage1")
             git("switch", "-q", "dev/2.9-ui2")
-            self.assertEqual(internal_version(source, root), base + "+stage1.dev.ui2.0." + second)
+            self.assertEqual(internal_version(source, root), base + "+stage1+dev.ui2.0." + second)
             git("switch", "-q", "dev/2.9")
             draft = root / "draft"
             draft.write_bytes(b"unfinished")
-            self.assertEqual(internal_version(source, root), base + "+stage1.dev0." + second + ".dirty")
+            self.assertEqual(internal_version(source, root), base + "+stage1+dev0." + second + ".dirty")
             draft.unlink()
             third = commit()
-            self.assertEqual(internal_version(source, root), base + "+stage1.dev1." + third)
+            self.assertEqual(internal_version(source, root), base + "+stage1+dev1." + third)
             git("switch", "-qc", "dev/2.9-config-editor")
-            self.assertEqual(internal_version(source, root), base + "+stage1.dev.config-editor.1." + third)
+            self.assertEqual(internal_version(source, root), base + "+stage1+dev.config-editor.1." + third)
             git("checkout", "-q", "--detach")
-            git("tag", "stage/" + base + "/2")
+            git("tag", release_tag(base) + "+stage2")
             self.assertEqual(internal_version(source, root), base + "+stage2")
             last = commit()
-            git("tag", "v" + source)
+            git("tag", release_tag(source))
             self.assertEqual(internal_version(source, root), source + "+dev0." + last)
             git("checkout", "-q", first)
             self.assertEqual(internal_version(source, root), base + "+dev0." + first)

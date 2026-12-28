@@ -72,29 +72,32 @@ def _find_clienttweaks_files(mods_dir):
     )
 
 
-def discover_instances(instances_dir):
-    base = Path(instances_dir)
-    if not base.is_dir():
-        raise ValueError(f"Instances directory does not exist: {base}")
-    instances = []
-    for entry in sorted(base.iterdir(), key=lambda p: p.name.lower()):
-        if not entry.is_dir():
-            continue
+def describe_instance(entry, *, include_mods):
+    if include_mods:
         mods_dir = next(
             (d for d in (entry / ".minecraft" / "mods", entry / "minecraft" / "mods") if d.is_dir()),
             None,
         )
         if mods_dir is None:
-            continue
-        instances.append(
-            {
-                "name": read_instance_name(entry),
-                "dir_name": entry.name,
-                "dir": entry,
-                "mods_dir": mods_dir,
-                "existing": [p.name for p in _find_clienttweaks_files(mods_dir)],
-            }
-        )
+            return None
+    instance = {"name": read_instance_name(entry), "dir_name": entry.name, "dir": entry}
+    if include_mods:
+        instance["mods_dir"] = mods_dir
+    return instance
+
+
+def discover_instances(instances_dir, *, include_mods=True):
+    base = Path(instances_dir)
+    if not base.is_dir():
+        raise ValueError(f"Instances directory does not exist: {base}")
+    instances = []
+    for entry in sorted(base.iterdir(), key=lambda p: p.name.lower()):
+        if entry.is_dir():
+            instance = describe_instance(entry, include_mods=include_mods)
+            if instance is not None:
+                if include_mods:
+                    instance["existing"] = [p.name for p in _find_clienttweaks_files(instance["mods_dir"])]
+                instances.append(instance)
     return instances
 
 
@@ -108,6 +111,25 @@ def match_instance(instances, query):
     if len(matches) == 1:
         return matches[0]
     raise ValueError(f"Choose an exact instance name or folder (--list): {query!r}")
+
+
+def resolve_instance(instances_dir, query):
+    query = query.strip()
+    base = Path(instances_dir)
+    # A requested directory is authoritative, even if another instance has
+    # the same display name. Only use name discovery when it is required.
+    if query and query not in (".", "..") and Path(query).name == query and "/" not in query and "\\" not in query:
+        entry = base / query
+        if entry.is_dir():
+            instance = describe_instance(entry, include_mods=True)
+            if instance is None:
+                raise ValueError(f"Target instance has no mods directory: {query}")
+            return instance
+    matched = match_instance(discover_instances(base, include_mods=False), query)
+    instance = describe_instance(matched["dir"], include_mods=True)
+    if instance is None:
+        raise ValueError(f"Target instance has no mods directory: {query}")
+    return instance
 
 
 def list_java_processes():
@@ -481,9 +503,9 @@ def main(argv=None):
         parser.error("Choose --build or --jar before selecting instances.")
 
     instances_dir = resolve_instances_dir(args.instances_dir, root=ROOT)
-    instances = discover_instances(instances_dir)
 
     if args.list:
+        instances = discover_instances(instances_dir)
         running = find_running_pids(instances, list_java_processes())
         _print_instance_list(instances, running)
         return 0
@@ -491,7 +513,7 @@ def main(argv=None):
     selected = []
     seen_dirs = set()
     for query in args.targets:
-        inst = match_instance(instances, query)
+        inst = resolve_instance(instances_dir, query)
         if inst["dir"] not in seen_dirs:
             seen_dirs.add(inst["dir"])
             selected.append(inst)

@@ -787,10 +787,6 @@ public final class BackupTransaction implements AutoCloseable {
         return observeNotice(backup, false).notice;
     }
 
-    public static InterruptedRecord interruptedRecord(Path backup) {
-        return noticeSnapshot(backup).kind;
-    }
-
     static final class NoticeObservation {
         final NoticeSnapshot notice;
         final ManifestMetadata metadata;
@@ -1049,6 +1045,7 @@ public final class BackupTransaction implements AutoCloseable {
         if (rows == null || (rows.isEmpty() && (planned == null || planned.isEmpty()))) throw invalid();
         Set<String> ownedAdds = new HashSet<>();
         if (meta.containsKey("ownedAdds")) {
+            if (!"2".equals(version)) throw invalid();
             List<Object> owned = MiniJson.asArray(meta.get("ownedAdds"));
             if (owned == null) throw invalid();
             for (Object path : owned)

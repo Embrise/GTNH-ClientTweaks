@@ -13,8 +13,8 @@ order	dev	2.9-0.4.2+stage1
 order	preview	2.9-0.4.3-preview1
 valid	dev	2.9-0.4.2-preview2+dev0.1234567
 valid	dev	2.9-0.4.2-rc1+dev.ui2.15.b782ed3
-valid	dev	2.9-0.4.2+stage1.dev2.abcdef12.dirty
-valid	dev	2.9-0.4.2-beta2+stage2.dev.config-editor.17.b782ed3
+valid	dev	2.9-0.4.2+stage1+dev2.abcdef12.dirty
+valid	dev	2.9-0.4.2-beta2+stage2+dev.config-editor.17.b782ed3
 invalid		2.9-0.4.2-dev1
 invalid		2.9-0.4.2-beta2-dev2
 invalid		2.9-0.4.2+stage0
@@ -24,7 +24,9 @@ invalid		2.9-0.4.2+dev1.abcdef
 invalid		2.9-0.4.2+dev.Upper.1.abcdef0
 invalid		2.9-0.4.2+dev1.abcdefg
 invalid		2.9-0.4.2+stage1.dirty
-invalid		2.9-0.4.2+stage1.dev.ui.1.1234567.extra
+invalid		2.9-0.4.2+stage1.dev2.abcdef0
+invalid		2.9-0.4.2+stage1+dev.ui.1.1234567.extra
+invalid		2.9-v0.4.2
 valid	stable	2.9.3-01.02.003
 valid	stable	2.9-2147483647.0.0
 valid	preview	2.10-0.4.2-preview2

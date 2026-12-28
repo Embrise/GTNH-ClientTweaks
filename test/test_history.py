@@ -27,8 +27,7 @@ class HistoryFixture:
         (self.root / ".gitignore").write_bytes(b"__pycache__/\n")
         (self.root / ".gitattributes").write_bytes(b"* text eol=lf\n")
         (self.root / "tools").mkdir()
-        for n in ("release_notes.py", "privacy_check.py", "version.py", "release_identity.py"):
-            shutil.copyfile(ROOT / "tools" / n, self.root / "tools" / n)
+        shutil.copyfile(ROOT / "tools/privacy_check.py", self.root / "tools/privacy_check.py")
         self.state = self.root / "state.txt"
         self.state.write_bytes(b"base\n")
         self.git("add", ".")

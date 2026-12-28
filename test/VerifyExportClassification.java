@@ -4,6 +4,7 @@ import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.MigrationItem.Category.SummaryGroup;
 import gtnhclienttweaks.migration.source.DataSource;
+import gtnhclienttweaks.migration.source.ArchiveDiscovery;
 import gtnhclienttweaks.migration.source.SourceInfo;
 import java.lang.reflect.Method;
 import java.nio.charset.StandardCharsets;
@@ -125,7 +126,7 @@ public final class VerifyExportClassification {
             for (boolean withHashes : new boolean[]{false, true}) {
                 Path zip = root.resolve(withHashes ? "hashes.zip" : "legacy.zip");
                 writeZip(zip, zipRows, withHashes);
-                DiscoveredSource source = DataSource.peekZipMeta(zip);
+                DiscoveredSource source = ArchiveDiscovery.peek(zip);
                 check(source != null && source.personalCount == 6 && source.multiplayerCount == 4
                     && source.worldCount == 3 && source.extraCount == 5 && source.customCfgCount == 1 && source.fileCount == 2,
                     "Both archive formats count known items and payload files, ignoring unknown categories");
