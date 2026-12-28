@@ -52,7 +52,7 @@ JAR 在 `build/gradle/project/product/`，普通构建自动派生[内部版本]
 
 完整的[历史升级路径表与固定版本下载入口](docs/historical-debt.md#历史升级路径表)在维护记录中。此处保留入口，让已发布更新日志中的旧链接仍然有效；记录只在原表维护。
 
-日常成果看 [2.9 主线历史](https://github.com/Embrise/GTNH-ClientTweaks/commits/2.9)，开发过程、讨论、审查和检查结果看对应 PR；交付方式见[本地协作](docs/collaboration.md#从想法到独立交付)。
+日常成果看 [2.9 主线历史](https://github.com/Embrise/GTNH-ClientTweaks/commits/2.9)。维护者直推的改动可从提交查看检查结果，经 PR 合入的改动还可查阅对应讨论和审查记录。交付方式见[本地协作](docs/collaboration.md#交付授权)。
 
 旧开发体系的一次性归档（均非发行）：
 
