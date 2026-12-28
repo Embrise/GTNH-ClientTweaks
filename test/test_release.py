@@ -229,7 +229,7 @@ class ReleaseTest(unittest.TestCase):
         with self.publication() as f:
             draft = dict(id=1, draft=True, prerelease=True, body="ok", tag_name=f.tag, assets=[],
                          name="GTNH-ClientTweaks " + f.tag, html_url=f.item["releaseUrl"])
-            asset = dict(name=f.jar.name, size=len(f.raw), digest="sha256:" + r.digest(f.raw), state="uploaded",
+            asset = dict(id=23, name=f.jar.name, size=len(f.raw), digest="sha256:" + r.digest(f.raw), state="uploaded",
                          browser_download_url=f.item["downloadUrl"])
             live = dict(draft, draft=False, html_url=f.item["releaseUrl"], assets=[asset])
             f.request.side_effect = [[], draft, TimeoutError(), [draft], asset, dict(draft, assets=[asset]), live, live,
@@ -822,7 +822,7 @@ class ReleaseTest(unittest.TestCase):
             tag = r.release_identity(version).tag
             preview = version.endswith("rc1")
             slug = "untagged-9fe731078514685f2b1a"
-            asset = dict(name=item["fileName"], size=len(raw), digest="sha256:" + r.digest(raw),
+            asset = dict(id=23, name=item["fileName"], size=len(raw), digest="sha256:" + r.digest(raw),
                          state="uploaded", browser_download_url=item["downloadUrl"])
             live = dict(id=42, name="GTNH-ClientTweaks " + tag, tag_name=tag, draft=False,
                         prerelease=preview, body="ok", html_url=item["releaseUrl"], assets=[asset])
@@ -830,21 +830,26 @@ class ReleaseTest(unittest.TestCase):
             draft = dict(live, draft=True, html_url=item["releaseUrl"].replace(tag, slug), assets=[temp])
             with patch.object(r, "download", return_value=raw) as download:
                 for responses in ([[], dict(draft, assets=[]), temp, draft, live, live],
-                                  [[draft], live, live], [[live]]):
+                                  [[draft], live, live], [[live]],
+                                  [[dict(draft, html_url=None, assets=[dict(temp, browser_download_url=None)])],
+                                   live, live]):
                     request = Mock(side_effect=responses)
                     r.publish_jar(request, item, "ok", raw, preview)
                     download.assert_called_with(item["downloadUrl"], len(raw))
                     self.assertEqual(request.call_count, len(responses))
                 download.reset_mock()
-                for bad in (dict(draft, html_url="https://example.org/" + slug),
-                            dict(draft, assets=[asset]), dict(draft, assets=[temp, temp]),
-                            dict(draft, assets=[dict(temp, browser_download_url=temp["browser_download_url"] + "1")]),
+                swapped = dict(draft, assets=[dict(temp, id=24)])
+                request = Mock(side_effect=[[], dict(draft, assets=[]), temp, swapped])
+                with self.assertRaisesRegex(ValueError, "changed before publication"):
+                    r.publish_jar(request, item, "ok", raw, preview)
+                for bad in (dict(draft, assets=[dict(temp, id=None)]), dict(draft, assets=[temp, temp]),
                             dict(draft, name="other"), dict(draft, assets=[dict(temp, digest="bad")])):
                     request = Mock(side_effect=[[bad]])
                     with self.assertRaises(ValueError):
                         r.publish_jar(request, item, "ok", raw, preview)
                     request.assert_called_once()
-                for bad in (dict(live, id=43), dict(live, assets=[temp]), dict(live, body="other"),
+                for bad in (dict(live, id=43), dict(live, assets=[dict(asset, id=24)]),
+                            dict(live, assets=[temp]), dict(live, body="other"),
                             dict(draft, draft=False), dict(live, assets=[dict(asset, digest="bad")])):
                     with self.assertRaises(ValueError):
                         r.publish_jar(Mock(side_effect=[[draft], live, bad]), item, "ok", raw, preview)
@@ -856,7 +861,7 @@ class ReleaseTest(unittest.TestCase):
         request = Mock(side_effect=[[], dict(id=1, draft=True, prerelease=True, body="ok", assets=[],
                                          tag_name=r.release_identity(item["version"]).tag, html_url=item["releaseUrl"],
                                          name="GTNH-ClientTweaks 2.9-v0.2.1-rc1"),
-                                    dict(name=item["fileName"], size=3, state="uploaded", digest="bad")])
+                                    dict(id=23, name=item["fileName"], size=3, state="uploaded", digest="bad")])
         with self.assertRaises(ValueError):
             r.publish_jar(request, item, "ok", raw, True)
         self.assertEqual(request.call_count, 3)

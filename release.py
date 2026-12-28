@@ -159,32 +159,36 @@ def publish_jar(request, item, body, raw, preview, identity=None):
                 and record["prerelease"] is preview
                 and (record["body"] or "").splitlines() == body.splitlines(),
                 "GitHub release identity or text differs")
-        if draft and record["html_url"] != identity.release_url:
-            # GitHub assigns a temporary, shared URL component until publication.
-            slug = record["html_url"].removeprefix(ORIGIN + "/releases/tag/")
-            require(record["html_url"] == ORIGIN + "/releases/tag/" + slug
-                    and re.fullmatch(r"untagged-[0-9a-f]+", slug), "Unexpected GitHub draft URL")
-            return ORIGIN + "/releases/download/" + slug + "/" + identity.file_name
-        require(record["html_url"] == identity.release_url, "Unexpected GitHub release URL")
-        return identity.download_url
+        if not draft:
+            require(record["html_url"] == identity.release_url, "Unexpected GitHub release URL")
 
-    def check_asset(assets, url):
-        require(len(assets) == 1 and assets[0]["name"] == identity.file_name
-                and assets[0]["size"] == len(raw) and assets[0]["state"] == "uploaded"
-                and assets[0].get("digest") == "sha256:" + digest(raw)
-                and assets[0].get("browser_download_url") == url,
-                "Asset conflict, URL or digest mismatch")
+    def check_asset(assets):
+        require(len(assets) == 1, "Expected exactly one GitHub release asset")
+        asset = assets[0]
+        require(type(asset.get("id")) is int and asset["id"] > 0
+                and asset["name"] == identity.file_name and asset["size"] == len(raw)
+                and asset["state"] == "uploaded" and asset.get("digest") == "sha256:" + digest(raw),
+                "Asset identity or digest mismatch")
+        return asset["id"]
 
+    # Draft browser URLs are opaque. Only use the repository API and numeric IDs.
+    asset_id = None
     if release["draft"]:
-        url = check_release(release, True)
+        check_release(release, True)
         if not release["assets"]:
-            check_asset([request(path + "/assets?name=" + identity.file_name, raw)], url)
+            asset_id = check_asset([request(path + "/assets?name=" + identity.file_name, raw)])
             release = request(path)
-            url = check_release(release, True)
-        check_asset(release["assets"], url)
+            check_release(release, True)
+        current_id = check_asset(release["assets"])
+        require(asset_id is None or current_id == asset_id, "Uploaded asset changed before publication")
+        asset_id = current_id
         request(path, dict(draft=False, prerelease=preview, make_latest="false" if preview else "true"), "PATCH")
         release = request(path)
-    check_asset(release["assets"], check_release(release, False))
+    check_release(release, False)
+    public_id = check_asset(release["assets"])
+    require(asset_id is None or public_id == asset_id, "Published asset ID changed")
+    require(release["assets"][0]["browser_download_url"] == identity.download_url,
+            "Unexpected public asset URL")
     wait_for(lambda: download(item["downloadUrl"], len(raw)), raw, 4)
     print("OK public JAR", digest(raw), flush=True)
 
