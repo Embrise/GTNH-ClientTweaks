@@ -92,17 +92,20 @@ def published_history(version, pages_base, read_git, decode_json=json.loads):
     return manifests[0], published_notes(version, manifests)
 
 
-def release_notes(text, stable_version=None):
-    if stable_version:
-        sections = re.split(r"^##[ \t]+(.+)$", text, flags=re.M)
-        titles = sections[1::2]
-        if any(re.search(r"-(dev|preview|beta|rc)\d+", title) for title in titles):
-            raise ValueError("CHANGELOG.md must contain releases only")
-        if not titles or not titles[0].startswith(stable_version + " "):
-            raise ValueError(f"Add the {stable_version} entry at the top of CHANGELOG.md")
-        text = sections[2]
+def announcement_path(version):
+    """The single path for a current public version's source announcement."""
+    parsed = parse_version(version, allow_dev=False)
+    if parsed is None:
+        raise ValueError("Expected an exact public version for release notes")
+    track, base, channel, order = parsed
+    stage = channel if channel == "stable" else channel + str(order[4])
+    return f"releases/{track}/v{base}/{stage}.md"
 
-    body = text.strip()
+
+def release_notes(text):
+    # A migrated historical release date is source metadata, not public announcement text.
+    body = re.sub(r"\A<!-- release-date: [0-9]{4}-[0-9]{2}-[0-9]{2} -->[ \t]*(?:\r?\n|$)",
+                  "", text.strip(), count=1).strip()
     # One public document: preserve the player's words and structure, rather than
     # deciding which topics are worth showing in the game by their headings.
     lines = []
@@ -126,7 +129,7 @@ def release_notes(text, stable_version=None):
     summary = re.sub(r"\*\*([^*\n]+)\*\*", r"\1", summary)
     return summary, body + "\n"
 
-def write_candidate_materials(root, directory, pages_base, notes=None, read_git=None):
+def write_candidate_materials(root, directory, pages_base, read_git=None):
     """Write public metadata beside an already built candidate, never build or publish.
 
     The caller owns a fresh candidate directory containing its tested JAR,
@@ -142,8 +145,6 @@ def write_candidate_materials(root, directory, pages_base, notes=None, read_git=
         raise ValueError("A public candidate requires an exact source version and cached Pages baseline")
     track, _, channel, order = parsed
     preview = channel != "stable"
-    if preview != bool(notes):
-        raise ValueError("Preview candidates require their exact release notes")
     identity = release_identity(version)
     baseline, history = published_history(version, pages_base, read_git)
     stable = parse_version(baseline["version"], allow_dev=False)
@@ -155,8 +156,7 @@ def write_candidate_materials(root, directory, pages_base, notes=None, read_git=
         prior = parse_version(baseline["prerelease"]["version"], allow_dev=False)
         if prior is None or prior[0] != track or prior[3] >= order:
             raise ValueError("Preview must advance beyond the published preview")
-    summary, body = release_notes((notes if preview else root / "CHANGELOG.md").read_text(encoding="utf8"),
-                                  None if preview else version)
+    summary, body = release_notes((root / announcement_path(version)).read_text(encoding="utf8"))
     jar = directory / identity.file_name
     data = jar.read_bytes()
     stem = identity.file_name.removesuffix(".jar")

@@ -1,9 +1,27 @@
 import unittest
 
-from tools.release_notes import published_notes, release_notes
+from tools.release_notes import announcement_path, published_notes, release_notes
 
 
 class ReleaseNotesTest(unittest.TestCase):
+    def test_announcement_paths(self):
+        for version, path in (
+            ("2.9-0.4.1", "releases/2.9/v0.4.1/stable.md"),
+            ("2.9-0.4.1-beta2", "releases/2.9/v0.4.1/beta2.md"),
+            ("2.9-0.4.1-rc1", "releases/2.9/v0.4.1/rc1.md"),
+            ("2.10-0.5.0-preview10", "releases/2.10/v0.5.0/preview10.md"),
+        ):
+            self.assertEqual(announcement_path(version), path)
+        with self.assertRaises(ValueError):
+            announcement_path("2.9-0.4.1-beta2+stage1+dev3.1234567")
+
+    def test_historical_date_is_source_only(self):
+        entry = "### Update\n- previous feature\n"
+        self.assertEqual(release_notes("<!-- release-date: 2026-12-25 -->\n\n" + entry),
+                         release_notes(entry))
+        with self.assertRaises(ValueError):
+            release_notes("<!-- release-date: 2026-12-25 -->\n")
+
     def test_published_history_filters_and_windows(self):
         def node(version, summary, **extra):
             return dict(version=version, summary=summary, **extra)
@@ -36,8 +54,6 @@ class ReleaseNotesTest(unittest.TestCase):
             published_notes("2.9-0.4.1-beta12", [later, *manifests])
         with self.assertRaisesRegex(ValueError, "advance beyond previously published"):
             published_notes("2.9-0.4.1-preview10", manifests)
-        with self.assertRaisesRegex(ValueError, "CHANGELOG.md must contain releases only"):
-            release_notes("## 2.9-0.4.1-preview2 - 2026-01-02\n### Updates\n- preview", "2.9-0.4.1")
 
 
     def test_preview_history_and_stage_order(self):
@@ -59,10 +75,10 @@ class ReleaseNotesTest(unittest.TestCase):
         self.assertEqual(list(published_notes("2.9-0.3.2-beta11",snapshots)),
                          [f"2.9-0.3.2-beta{n}" for n in range(10,0,-1)]+["2.9-0.3.1"])
 
-    def test_stable_keeps_all_changes_from_latest_release(self):
+    def test_complete_single_version_body(self):
         items = "\n".join(f"- 条目 {i}" for i in range(7))
         entry = f"### 新增\n{items}\n### 优化\n- 更快\n### 修复\n- 崩溃问题\n### 安装说明\n退出游戏\n"
-        summary, body = release_notes(f"## 2.9-1.0.0 — 日期\n{entry}\n## 旧版\n### 新增\n旧内容", "2.9-1.0.0")
+        summary, body = release_notes(entry)
         self.assertEqual(summary, f"【新增】\n{items}\n【优化】\n- 更快\n【修复】\n- 崩溃问题\n【安装说明】\n退出游戏")
         self.assertEqual(body, entry)
 
@@ -72,7 +88,7 @@ class ReleaseNotesTest(unittest.TestCase):
             "### 界面与合成站\n- 【新增】支持 **Beta** 切换\n- 【重要】已有前缀不重复\n"
             "### 数据迁移与备份\n* 兼容 `+` 路径\n  + 保留原件\n  1. 核对数据\n"
         )
-        summary, body = release_notes(f"## 2.9-1.0.0 — 日期\n{entry}", "2.9-1.0.0")
+        summary, body = release_notes(entry)
         self.assertEqual(summary, "本版重点提供 Beta 体验。\n\n【界面与合成站】\n- 【新增】支持 Beta 切换\n"
                          "- 【重要】已有前缀不重复\n【数据迁移与备份】\n- 兼容 + 路径\n  - 保留原件\n  1. 核对数据")
         self.assertEqual(body, entry)
@@ -99,9 +115,8 @@ class ReleaseNotesTest(unittest.TestCase):
         snapshot = dict(version="2.9-0.4.0", prerelease=dict(version="2.9-0.4.1-beta1", summary=legacy))
         self.assertEqual(published_notes("2.9-0.4.1-beta2", [snapshot]), {"2.9-0.4.1-beta1": legacy})
 
-    def test_reject_missing_or_wrong_notes(self):
-        for text, version in [("", None), ("## 更新内容\n## 安装说明\n", None),
-                              ("## 旧版 — 日期\n### 新增\n内容", "2.9-1.0.0")]:
+    def test_reject_missing_notes(self):
+        for text in ("", "## 更新内容\n## 安装说明\n"):
             with self.assertRaises(ValueError):
-                release_notes(text, version)
+                release_notes(text)
         self.assertEqual(release_notes("## 安装说明\n退出游戏")[0], "【安装说明】\n退出游戏")

@@ -1,10 +1,10 @@
 # GTNH-ClientTweaks
 
-[打开交互预览](https://embrise.github.io/GTNH-ClientTweaks/) · [正式版下载](https://github.com/Embrise/GTNH-ClientTweaks/releases/latest) · [更新日志](CHANGELOG.md) · [贡献指南](CONTRIBUTING.md) · [发布手册](docs/release.md)
+[打开交互预览](https://embrise.github.io/GTNH-ClientTweaks/) · [正式版下载](https://github.com/Embrise/GTNH-ClientTweaks/releases/latest) · [更新日志](releases/) · [贡献指南](CONTRIBUTING.md) · [发布手册](docs/release.md)
 
 当前正式版 **2.9-0.4.0**。面向 GT New Horizons 的非官方客户端辅助模组，提供 3.5× 界面缩放与渲染修正、合成站储物布局重构、零绑定数据迁移与备份恢复，以及游戏内检查更新。
 
-> 本项目与 GTNH 团队、Mojang 和 Microsoft 无隶属关系。在线预览由 `gh-pages` 分支托管，可能包含尚未正式发布的功能。下文同时介绍当前源码，标注 `0.4.1` 的缩放、布局和迁移界面改动不代表 `0.4.0` 已具备这些功能。正式版以[更新日志](CHANGELOG.md)为准，公开测试版以[对应发布说明](releases/)为准；开发版自动化测试不能代替实机验收。
+> 本项目与 GTNH 团队、Mojang 和 Microsoft 无隶属关系。在线预览由 `gh-pages` 分支托管，可能包含尚未正式发布的功能。下文同时介绍当前源码，标注 `0.4.1` 的缩放、布局和迁移界面改动不代表 `0.4.0` 已具备这些功能。正式版与公开测试版均以[对应版本的更新说明](releases/)为准；开发版自动化测试不能代替实机验收。
 
 ## 适用范围与安装
 

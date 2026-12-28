@@ -16,7 +16,7 @@ import urllib.request
 import zipfile
 
 from tools.privacy_check import issues
-from tools.release_notes import published_history, release_notes
+from tools.release_notes import announcement_path, published_history, release_notes
 from tools.release_identity import ORIGIN, REPO, identity_from_item, release_identity
 from tools.version import parse_version, release_version_from_tag
 
@@ -36,7 +36,7 @@ def git(*args, data=None, env=None):
                           stdout=subprocess.PIPE, env=env).stdout
 
 
-def check_build(*, pack_dir=None, pages_base=None, notes=None, env=None):
+def check_build(*, pack_dir=None, pages_base=None, env=None):
     from tools import gradle_bootstrap
     from tools.version import internal_version
     from tools.release_notes import write_candidate_materials
@@ -60,7 +60,7 @@ def check_build(*, pack_dir=None, pages_base=None, notes=None, env=None):
     # builds may only derive their version, not change other metadata.
     if pages_base:
         jar_entries(raw, source, version)
-        write_candidate_materials(ROOT, folder, pages_base, notes, read_git=local_git)
+        write_candidate_materials(ROOT, folder, pages_base, read_git=local_git)
     else:
         with zipfile.ZipFile(io.BytesIO(raw)) as jar:
             actual = jar.read("mcmod.info")
@@ -301,7 +301,12 @@ def load_reviewed(path, sha, version, track, preview, head, tree, *, review=None
             "Invalid approved Pages baseline")
     identity = release_identity(version)
     stem = identity.file_name.removesuffix(".jar")
-    note = "releases/" + version + ".md" if preview else "CHANGELOG.md"
+    note = announcement_path(version)
+    # A fixed pre-migration preview snapshot records its original flat source path.
+    # Its committed source and all hashes are still verified below; new preparation
+    # uses only announcement_path.
+    if preview and note not in review["files"] and "releases/" + version + ".md" in review["files"]:
+        note = "releases/" + version + ".md"
     sources = {"mcmod.info", note} | (set() if preview else {"README.md"})
     manifest_name = "pages/update/" + track + "/v1.json"
     jar_name, body_name, index_name = stem + ".jar", stem + "-release.md", "pages/index.html"
@@ -328,7 +333,7 @@ def load_reviewed(path, sha, version, track, preview, head, tree, *, review=None
     require(len(copies[manifest_name]) <= 2097152, "Manifest exceeds client download limit")
     item = verify_files(version, manifest, manifest, candidate, preview, identity)
     require((item["summary"], copies[body_name].decode("utf8")) ==
-            release_notes(copies[note].decode("utf8"), None if preview else version),
+            release_notes(copies[note].decode("utf8")),
             "Approved release notes differ from source")
     expected_history = published_history(version, pages_base, local_git, unique_json)[1]
     require(item.get("history") == expected_history, "Approved history differs from publication baseline")
@@ -458,7 +463,7 @@ def prepare(version, *, pack_dir=None):
     track, stage, _ = preparation_version(version)
     identity = release_identity(version)
     preview = bool(stage)
-    note = "releases/" + version + ".md" if preview else "CHANGELOG.md"
+    note = announcement_path(version)
     sources = {"mcmod.info", note} | (set() if preview else {"README.md"})
     release_path = "update/" + track + "/v1.json"
     manifest_name = "pages/" + release_path
@@ -499,13 +504,12 @@ def prepare(version, *, pack_dir=None):
     local_git("show", pages_base + ":index.html")  # The shared preview is also a publication boundary.
     cached_preparation_baseline(version, before)
     # Confirm the exact source notes before spending time building.
-    expected_notes = release_notes(sources_raw[note].decode("utf8"), None if preview else version)
+    expected_notes = release_notes(sources_raw[note].decode("utf8"))
     history_baseline, expected_history = published_history(version, pages_base, local_git, unique_json)
     require(canonical_json(history_baseline) == canonical_json(before), "Cached public history baseline differs")
     BUILD.mkdir(exist_ok=True)
     print("Using cached origin refs only; live GitHub/Pages not checked.", flush=True)
-    output = check_build(pack_dir=pack_dir, pages_base=pages_base,
-                         notes=ROOT / note if preview else None, env=local_git_env())
+    output = check_build(pack_dir=pack_dir, pages_base=pages_base, env=local_git_env())
 
     require(workspace_state() == initial, "Release source or cached baseline changed during build")
     copies = dict(sources_raw)
@@ -590,8 +594,8 @@ def publish(version, approved=None, approved_sha256=None, *, pack_dir=None):
     tag = identity.tag
     require(git("branch", "--show-current").decode().strip() == track, "Wrong source branch")
     check_push_target()
-    notes = "releases/" + version + ".md"
-    allowed = {"mcmod.info", notes} if preview else {"mcmod.info", "CHANGELOG.md", "README.md"}
+    notes = announcement_path(version)
+    allowed = {"mcmod.info", notes} | (set() if preview else {"README.md"})
 
     def workspace():
         return (git("rev-parse", "HEAD"), git("status", "--porcelain", "-uall"),
@@ -689,7 +693,7 @@ def publish(version, approved=None, approved_sha256=None, *, pack_dir=None):
         if not preview:
             require(tuple(map(int, base.split("."))) > tuple(map(int, before["version"].split("-")[1].split("."))),
                     "Stable release must advance")
-        output = check_build(pack_dir=pack_dir, pages_base=pages_base, notes=ROOT / notes if preview else None)
+        output = check_build(pack_dir=pack_dir, pages_base=pages_base)
         files = [output / (stem + ".jar"), output / (stem + "-release.md"),
                  output / "pages" / path, output / "pages/index.html"]
         raw, body_raw, update_raw, index_raw = (ordinary_file(p).read_bytes() for p in files)

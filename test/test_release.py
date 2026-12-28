@@ -51,18 +51,16 @@ class ReleaseTest(unittest.TestCase):
             build = root / "build"
             path = build / "pages/update/2.9/v1.json"
             path.parent.mkdir(parents=True)
-            (root / "releases").mkdir()
-            note = "releases/" + version + ".md" if preview else "CHANGELOG.md"
-            (root / "CHANGELOG.md").write_bytes(b"")
+            note = r.announcement_path(version)
+            (root / note).parent.mkdir(parents=True)
             (root / note).write_bytes(b"ok" if preview else
-                                     ("## " + version + " — 2025-01-01\n### 更新内容\nok\n").encode())
+                                     "### 更新内容\nok\n".encode())
             (root / "README.md").write_bytes(("当前正式版 **" + version + "**").encode())
             mcmod = json.dumps([dict(modid="gtnhclienttweaks", version=version)]).encode()
             (root / "mcmod.info").write_bytes(mcmod)
             jar = build / ("GTNH-ClientTweaks-" + version + ".jar")
             body = jar.with_name(jar.stem + "-release.md")
-            body.write_bytes(r.release_notes((root / note).read_text(encoding="utf8"),
-                                             None if preview else version)[1].encode())
+            body.write_bytes(r.release_notes((root / note).read_text(encoding="utf8"))[1].encode())
             inputs = jar.with_name(jar.stem + "-inputs.json")
             index = build / "pages/index.html"
             index.write_bytes(b"preview")
@@ -77,7 +75,7 @@ class ReleaseTest(unittest.TestCase):
                                 approved_head="a"*40, tag_object=None, after_tag=None, identity=identity,
                                 local_extra_tags=set(), remote_extra_tags={})
             f.release_files = {name: (root / name).read_bytes() for name in (
-                {"mcmod.info", note} if preview else {"mcmod.info", "CHANGELOG.md", "README.md"})}
+                {"mcmod.info", note} | (set() if preview else {"README.md"}))}
             f.source_base = "d"*40
             f.pages_base = "e"*40
             f.remote_source, f.remote_pages, f.remote_tag = f.head, f.pages_base, None
@@ -283,7 +281,7 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(f.request.call_args.args, ("/latest",))
             self.assertEqual(r.identity_from_item(f.before).tag, "v2.9-0.2.0")
             self.assertEqual({k:v for k,v in f.manifest.items() if k != "prerelease"}, f.before)
-            r.check_build.assert_called_once_with(pack_dir=None, pages_base=f.pages_base, notes=f.note)
+            r.check_build.assert_called_once_with(pack_dir=None, pages_base=f.pages_base)
 
     def test_child_ref_conflict_and_race(self):
         for place in ("local", "remote", "remote-during-build", "local-during-build"):
@@ -310,8 +308,7 @@ class ReleaseTest(unittest.TestCase):
                 r.check_build.side_effect = lambda *_, **kw: f.rebuild(date=(2025, 1, 1, 0, 0, 0))
                 r.publish(f.version, f.approval, f.approval_sha.upper())
                 self.assertNotEqual(prior, r.digest(f.raw))
-                r.check_build.assert_called_once_with(pack_dir=None, pages_base=f.pages_base,
-                                                      notes=f.note if len(version.split("-")) > 2 else None)
+                r.check_build.assert_called_once_with(pack_dir=None, pages_base=f.pages_base)
                 self.assertEqual(f.tags, [f.tag])
                 self.assertEqual(f.events, ["tag", "pages"])
                 self.assertEqual(expose.call_args.args[3], original)

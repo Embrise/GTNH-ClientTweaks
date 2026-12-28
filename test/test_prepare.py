@@ -55,8 +55,8 @@ def local_gradle(root,*tasks,result,candidate=False):
 FIXTURE_METADATA = """
 import os,subprocess
 _real_write_candidate_materials=write_candidate_materials
-def write_candidate_materials(root,directory,pages_base,notes=None,read_git=None):
-    result=_real_write_candidate_materials(root,directory,pages_base,notes,read_git=read_git)
+def write_candidate_materials(root,directory,pages_base,read_git=None):
+    result=_real_write_candidate_materials(root,directory,pages_base,read_git=read_git)
     mode=os.environ.get("PREPARE_FIXTURE_MODE","")
     stem='GTNH-ClientTweaks-'+result['version']
     full=directory/'pages/update/2.9/v1.json'
@@ -73,6 +73,7 @@ def write_candidate_materials(root,directory,pages_base,notes=None,read_git=None
     elif mode=="wrong-body":
         (directory/(stem+'-release.md')).write_bytes(b"bad")
     elif mode=="source-drift":
+        notes=root/announcement_path(result["version"])
         notes.write_bytes(notes.read_bytes()+b" changed")
     elif mode=="cache-drift":
         subprocess.run(['git','update-ref','refs/remotes/origin/gh-pages','refs/remotes/origin/2.9'],check=True)
@@ -88,7 +89,7 @@ class PreparedFixture:
         self.trace = Path(folder) / "git-trace.jsonl"
         self.version = version
         self.preview = "-" in version.removeprefix("2.9-")
-        self.note = self.root / ("releases/" + version + ".md" if self.preview else "CHANGELOG.md")
+        self.note = self.root / r.announcement_path(version)
         self.target = self.root / "build" / (version + "-prepared")
         guard = Path(folder) / "guard"
         guard.mkdir()
@@ -117,11 +118,12 @@ class PreparedFixture:
         (self.root / "tools/packs.py").write_text("def versions(): return ['2.9.0','2.9.3']\n", encoding="utf8")
         (self.root / "test").mkdir()
         (self.root / "test/preview.js").write_bytes(b"console.log('fixture preview pass');\n")
-        (self.root / "releases").mkdir()
-        (self.root / "releases/2.9-0.4.1-beta1.md").write_bytes("### 新增\n- earlier beta\n".encode("utf8"))
+        (self.root / "releases/2.9/v0.4.1").mkdir(parents=True)
+        (self.root / "releases/2.9/v0.4.0").mkdir(parents=True)
+        (self.root / "releases/2.9/v0.4.1/beta1.md").write_bytes("### 新增\n- earlier beta\n".encode("utf8"))
         (self.root / "mcmod.info").write_bytes(b'[{"version":"2.9-0.4.1-beta1"}]')
         (self.root / "README.md").write_bytes("当前正式版 **2.9-0.4.0**\n".encode("utf8"))
-        (self.root / "CHANGELOG.md").write_bytes("## 2.9-0.4.0 — 2026-01-01\n### 新增\n- earlier stable\n".encode("utf8"))
+        (self.root / "releases/2.9/v0.4.0/stable.md").write_bytes("### 新增\n- earlier stable\n".encode("utf8"))
         self.git("add", ".")
         self.git("commit", "-m", "fixture public base")
         self.base = self.git("rev-parse", "HEAD").decode().strip()
@@ -138,11 +140,11 @@ class PreparedFixture:
         self.git("update-ref", "refs/remotes/origin/gh-pages", self.pages)
         self.git("switch", "2.9")
         (self.root / "mcmod.info").write_bytes(json.dumps([dict(version=version)]).encode())
+        self.note.parent.mkdir(parents=True, exist_ok=True)
         if self.preview:
             self.note.write_bytes("### 修复\n- actual fixture note\n".encode("utf8"))
         else:
-            self.note.write_bytes(("## " + version + " — 2026-01-02\n### 新增\n- actual fixture note\n\n").encode("utf8")
-                                  + self.note.read_bytes())
+            self.note.write_bytes("### 新增\n- actual fixture note\n".encode("utf8"))
             (self.root / "README.md").write_bytes(("当前正式版 **" + version + "**\n").encode("utf8"))
         self.git("add", ".")
         self.git("commit", "-m", "fixture release")
@@ -193,6 +195,15 @@ class PrepareTest(unittest.TestCase):
             self.assertRegex(result.stdout, pattern)
         self.assertFalse((f.target / "metadata.json").exists())
 
+    def test_stable_requires_exact_version_file_not_legacy_changelog(self):
+        with self.fixture("2.9-0.4.1") as f:
+            f.note.unlink()
+            (f.root / "CHANGELOG.md").write_text("## 2.9-0.4.1 — 2026-01-02\n### 新增\n- legacy note\n", encoding="utf8")
+            f.git("add", ".")
+            f.git("commit", "-m", "old aggregate without required note")
+            f.git("update-ref", "refs/remotes/origin/2.9", f.git("rev-parse", "HEAD").decode().strip())
+            self.assert_rejected(f, f.prepare())
+
     def test_actual_cli_stable_and_preview(self):
         for version in ("2.9-0.4.1", "2.9-0.4.1-beta2", "2.9-0.4.1-rc1", "2.9-0.4.2-preview1"):
             with self.subTest(version=version), self.fixture(version) as f:
@@ -217,6 +228,9 @@ class PrepareTest(unittest.TestCase):
                 self.assertNotIn("verification", m)
                 self.assertEqual(m["artifactContract"], "exact-v1")
                 self.assertEqual(len(m["files"]), 7 if f.preview else 8)
+                self.assertIn(r.announcement_path(version), m["files"])
+                self.assertNotIn("CHANGELOG.md", m["files"])
+                self.assertEqual("README.md" in m["files"], not f.preview)
                 manifest = json.loads((f.target / "pages/update/2.9/v1.json").read_bytes())
                 selected = manifest["prerelease"] if f.preview else manifest
                 self.assertEqual(selected["history"],
@@ -282,11 +296,11 @@ class PrepareTest(unittest.TestCase):
             f.git("commit", "-m", "fixture withdrew preview")
             f.git("update-ref", "refs/remotes/origin/gh-pages", "HEAD")
             f.git("switch", "2.9")
-            (f.root / "releases/2.9-0.4.1-beta11.md").write_text("unpublished draft", encoding="utf8")
+            (f.root / "releases/2.9/v0.4.1/beta11.md").write_text("unpublished draft", encoding="utf8")
             # Put the draft before, not in, the independent release commit.
             f.git("reset", "--soft", "HEAD~1")
             f.git("restore", "--staged", str(f.note.relative_to(f.root)), "mcmod.info")
-            f.git("add", "releases/2.9-0.4.1-beta11.md")
+            f.git("add", "releases/2.9/v0.4.1/beta11.md")
             f.git("commit", "-m", "fixture unpublished draft")
             f.git("add", f.note.relative_to(f.root), "mcmod.info")
             f.git("commit", "-m", "fixture release after draft")
@@ -323,8 +337,13 @@ class PrepareTest(unittest.TestCase):
             f.assert_read_only_git(self)
 
     def test_pre_is_not_a_supported_release(self):
-        with self.fixture("2.9-0.4.2-pre1") as f:
-            self.assert_rejected(f, f.prepare(), "Expected a non-dev")
+        with self.fixture() as f:
+            invalid = "2.9-0.4.2-pre1"
+            (f.root / "mcmod.info").write_bytes(json.dumps([dict(version=invalid)]).encode())
+            f.git("add", "mcmod.info")
+            f.git("commit", "-m", "unsupported pre version")
+            f.git("update-ref", "refs/remotes/origin/2.9", "HEAD")
+            self.assert_rejected(f, f.execute("--prepare", invalid, "--pack-dir", "fixture"), "Expected a non-dev")
             self.assertFalse((f.root / "build/gradle/results").exists())
 
     def test_preparation_uses_complete_merged_mainline(self):

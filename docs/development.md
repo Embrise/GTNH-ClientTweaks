@@ -65,7 +65,7 @@ Gradle 将同一完整版本写入 BuildVersion、JAR 内 mcmod.info、manifest 
 ### 3.1 兼容线与兼容边界声明
 
 - 兼容线区分不能共用 JAR 的 GTNH 版本；`X.Y.Z` 跟踪模组功能及配置结构兼容窗口。仅实际断代才分出新线，并为已确认不兼容的旧线设上限。
-- README 和清单 `gtnhRange` 说明已核实范围；区别静态官包样例、合成与真实游戏。`requiredMods` 默认仅声明实际最低 `min`，不能凭未测试小版本猜填 `max`。确认兼容范围变化后同步 README、mcmod.info 与[官包基准](#官方客户端基准)；正式版 CHANGELOG 留到发行准备。
+- README 和清单 `gtnhRange` 说明已核实范围；区别静态官包样例、合成与真实游戏。`requiredMods` 默认仅声明实际最低 `min`，不能凭未测试小版本猜填 `max`。确认兼容范围变化后同步 README、mcmod.info 与[官包基准](#官方客户端基准)；正式版对应更新说明留到发行准备。
 
 #### 更新协议演进与跳板过渡
 
