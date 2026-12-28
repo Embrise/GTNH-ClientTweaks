@@ -103,29 +103,22 @@ def release_notes(text, stable_version=None):
         text = sections[2]
 
     body = text.strip()
-    # Keep supporting plain --notes files from previous preview builds.
-    headings = re.split(r"^#{1,6}[ \t]+(.+)$", body, flags=re.M)
-    if len(headings) == 1 and not stable_version:
-        summary = body
-    else:
-        lines = []
-        for title, content in zip(headings[1::2], headings[2::2]):
-            section = title.strip()
-            if section in ("更新内容", "新增", "优化", "修复"):
-                for raw in content.splitlines():
-                    stripped = raw.strip()
-                    if not stripped:
-                        continue
-                    if section == "更新内容":
-                        lines.append(stripped)
-                    else:
-                        item = re.sub(r"^[-*]\s+", "", stripped)
-                        if not item.startswith("【"):
-                            item = f"【{section}】{item}"
-                        lines.append("- " + item)
-        summary = "\n".join(lines)
-    if not summary:
-        raise ValueError("Missing release notes: add a non-empty 更新内容 / 新增 / 优化 / 修复 section")
+    # One public document: preserve the player's words and structure, rather than
+    # deciding which topics are worth showing in the game by their headings.
+    lines = []
+    has_content = False
+    for raw in body.splitlines():
+        line = re.sub(r"^>[ \t]+", "", raw.strip())
+        heading = re.fullmatch(r"#{1,6}[ \t]+(.+)", line)
+        if heading:
+            lines.append("【" + re.sub(r"[ \t]+#+$", "", heading[1]).strip() + "】")
+        else:
+            has_content |= bool(line)
+            indent = raw[:len(raw) - len(raw.lstrip(" \t"))] if re.match(r"^(?:[-*+]|\d+[.)])[ \t]+", line) else ""
+            lines.append(indent + re.sub(r"^[-*+][ \t]+", "- ", line))
+    if not has_content:
+        raise ValueError("Missing release notes: add player-facing content")
+    summary = "\n".join(lines)
 
     # Minecraft displays plain text, without Markdown links, inline code, or bold markers.
     summary = re.sub(r"\[([^\]\n]+)\]\([^)]+\)", r"\1", summary)
