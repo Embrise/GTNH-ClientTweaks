@@ -74,7 +74,7 @@ public final class VerifyPreview {
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
         checkInvariants(screen);
-        checkFooter(screen, false, footerY);
+        checkFooter(screen, false, button(screen, 3).field_146129_i);
         String text = String.join("\n", screen.field_146289_q.lines.values());
         assertTrue(text.contains(L10n.tr("gtnhclienttweaks.update.previewWarning", stage))
             && text.contains(L10n.tr("gtnhclienttweaks.update.previewTarget", stage, prevDisp)),

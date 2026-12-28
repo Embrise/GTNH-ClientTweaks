@@ -62,6 +62,22 @@ public final class VerifyUpdateSettingsLanguage {
         return field(UpdateScreen.class, name).getInt(screen);
     }
 
+    private static boolean shows(UpdateScreen screen, String text) {
+        return screen.field_146289_q.drawn.stream().anyMatch(line -> line.contains(text));
+    }
+
+    private static void centeredPage(UpdateScreen screen) throws Exception {
+        bounds(screen);
+        int top = noteField(screen, "top");
+        int bottom = screen.field_146292_n.stream().mapToInt(b -> b.field_146129_i + b.field_146121_g).max().getAsInt();
+        check(Math.abs(top - (screen.field_146295_m - bottom)) <= 1, "The entire content and controls are vertically centered");
+        if (noteField(screen, "capacity") > 0) {
+            int firstAction = screen.field_146292_n.stream().mapToInt(b -> b.field_146129_i).min().getAsInt();
+            check(firstAction - noteField(screen, "notesBottom") == 8,
+                "Actions follow the reader without a large empty area or overlap");
+        }
+    }
+
     private static int[] visibleThumb(UpdateScreen screen) {
         GuiScreen.rectangles = new java.util.ArrayList<>();
         try {
@@ -132,12 +148,12 @@ public final class VerifyUpdateSettingsLanguage {
         List<Integer> indents = (List<Integer>) field(UpdateScreen.class, "noteIndents").get(screen);
         BitSet topics = (BitSet) field(UpdateScreen.class, "topicRows").get(screen);
         BitSet versions = (BitSet) field(UpdateScreen.class, "versionRows").get(screen);
-        BitSet labels = (BitSet) field(UpdateScreen.class, "labelStarts").get(screen);
         int plain = rows.indexOf("Plain paragraph."), topic = rows.indexOf("界面与合成站");
-        check(indents.get(plain) == 0 && rows.get(plain + 1).isEmpty() && rows.get(topic - 1).equals("Second paragraph."),
-            "Paragraph gap is retained, but a topic does not need a full blank row before it");
-        check(topics.get(topic) && indents.get(topic) == 0 && labels.get(rows.indexOf("【新增】Historical change"))
-            && !topics.get(rows.indexOf("【新增】Historical change")), "Topic has no outer brackets; old classified note still has a short label");
+        check(indents.get(plain) == 0 && rows.get(plain + 1).isEmpty() && rows.get(topic - 1).isEmpty()
+            && rows.get(topic - 2).equals("Second paragraph."),
+            "Authored paragraph and topic spacing is retained");
+        check(topics.get(topic) && indents.get(topic) == 0 && rows.contains("【新增】Historical change")
+            && !topics.get(rows.indexOf("【新增】Historical change")), "Old classification is ordinary intact inline text, not a heading");
         check(indents.get(rows.indexOf("Nested item")) > indents.get(rows.indexOf("1. Numbered step"))
             && indents.get(rows.indexOf("1. Numbered step")) > indents.get(plain), "Nested and ordered lists retain structure by indentation");
         check(versions.get(rows.indexOf("v9.1.0")) && versions.get(rows.indexOf("v9.0.5")), "Actual cumulative version headings are retained");
@@ -149,11 +165,11 @@ public final class VerifyUpdateSettingsLanguage {
         int unlabelled = 0, tagged = 0;
         while (!rows.get(unlabelled).startsWith("Wide body")) unlabelled++;
         while (!rows.get(tagged).startsWith("【优化】Tagged body")) tagged++;
-        check(indents.get(unlabelled).equals(indents.get(unlabelled + 1)) && labels.get(tagged) && !labels.get(tagged + 1)
+        check(indents.get(unlabelled).equals(indents.get(unlabelled + 1))
             && indents.get(tagged).equals(indents.get(tagged + 1)) && indents.get(tagged).equals(indents.get(unlabelled))
-            && !labels.get(unlabelled) && !labels.get(unlabelled + 1) && !labels.get(plain)
-            && !labels.get(rows.indexOf("1. Numbered step")) && !labels.get(rows.indexOf("Old note")),
-            "Only explicit first-row labels are drawn and all list bodies share one column");
+            && indents.get(rows.indexOf("1. Numbered step")).equals(indents.get(unlabelled))
+            && indents.get(rows.indexOf("Old note")).equals(indents.get(unlabelled)),
+            "List items and their wrapped continuations use the same ordinary text indentation");
         int capacity = noteField(screen, "capacity"), max = Math.max(0, rows.size() - capacity);
         Map<String, Integer> colors = new LinkedHashMap<>();
         Map<String, int[]> positions = new LinkedHashMap<>();
@@ -169,15 +185,15 @@ public final class VerifyUpdateSettingsLanguage {
         check(colors.get("v9.1.0") == UiChrome.TEXT_PRIMARY && colors.get("v9.0.5") == UiChrome.TEXT_PRIMARY
             && colors.get("界面与合成站") == 0xffdb75 && colors.get(rows.get(heading + 1)) == 0xffdb75,
             "Actual drawing has bright version headings and warm unbracketed topics, including continuations");
-        int[] first = positions.get(rows.get(tagged).substring(4)), continuation = positions.get(rows.get(tagged + 1));
-        check(colors.get("新增") == 0x9bff8e && colors.get("优化") == 0x86d5ff && colors.get("修复") == 0xffd580
-            && colors.get("Fresh option") == 0xf7f7f7 && colors.get("Plain paragraph.") == 0xf7f7f7
-            && colors.get("Historical change") == 0xf7f7f7 && first[0] == continuation[0]
-            && first[0] == positions.get("Old note")[0] && first[0] == positions.get("Fresh option")[0]
-            && first[0] == positions.get("Safe backup")[0] && first[0] == positions.get(rows.get(unlabelled))[0]
+        int[] first = positions.get(rows.get(tagged)), continuation = positions.get(rows.get(tagged + 1));
+        check(!colors.containsKey("新增") && !colors.containsKey("优化") && !colors.containsKey("修复")
+            && colors.get("【新增】Fresh option") == 0xf7f7f7 && colors.get("Plain paragraph.") == 0xf7f7f7
+            && colors.get("【新增】Historical change") == 0xf7f7f7 && first[0] == continuation[0]
+            && first[0] == positions.get("Old note")[0] && first[0] == positions.get("【新增】Fresh option")[0]
+            && first[0] == positions.get("【修复】Safe backup")[0] && first[0] == positions.get(rows.get(unlabelled))[0]
             && positions.get(rows.get(unlabelled))[0] == positions.get(rows.get(unlabelled + 1))[0],
-            "Only unbracketed short labels are colored; all body text is bright and wraps to its actual text position");
-        bounds(screen);
+            "Historical labels stay in the original white body, and no separate color column is drawn");
+        centeredPage(screen);
     }
 
     private static void updates(int width, int height) throws Exception {
@@ -212,18 +228,13 @@ public final class VerifyUpdateSettingsLanguage {
                 ModVersion.displayVersion(stable.version))), "Stable button still directly offers download");
             check(button(screen, 5).field_146126_j.equals(L10n.tr(U + "btn.viewVersion",
                 ModVersion.displayVersion(preview.version))), "Preview candidate enters review, not download");
-            check(screen.field_146289_q.drawn.contains(L10n.tr(U + "notesVersion", ModVersion.displayVersion(stable.version)))
+            check(shows(screen, L10n.tr(U + "latest", ModVersion.displayVersion(stable.version)))
+                && shows(screen, L10n.tr(U + "current", "v9.0.0"))
                 && screen.field_146289_q.drawn.contains("stable note"), "Stable release notes identify the actual shown stable version");
-            bounds(screen);
+            centeredPage(screen);
             int footerY = button(screen, 2).field_146129_i;
-            check(footerY == height - 34 && noteField(screen, "notesBottom") < button(screen, 1).field_146129_i,
-                "Actual reader and fixed bottom controls do not overlap");
             check(noteField(screen, "notesBottom") == noteField(screen, "notesTop") + noteField(screen, "capacity") * 13 + 7,
                 "A short release does not leave a large empty reading panel");
-            String notesTitle = L10n.tr(U + "notesVersion", ModVersion.displayVersion(stable.version));
-            int titleX = screen.field_146289_q.positions.get(notesTitle)[0];
-            check(Math.abs(titleX + screen.field_146289_q.func_78256_a(notesTitle) / 2 - width / 2) <= 1,
-                "Reader heading aligns with the centered page and actions");
             // Single-line notes have no actionable track or navigation.
             int shortTrackX = noteField(screen, "center") + noteField(screen, "notesWidth") / 2 - 4;
             int shortTrackY = noteField(screen, "notesTop") + 4;
@@ -240,52 +251,75 @@ public final class VerifyUpdateSettingsLanguage {
                 && !button(screen, 1).field_146124_l
                 && button(screen, 1).field_146126_j.equals(L10n.tr(U + "btn.confirmPreview")),
                 "Opening a preview does not download; only guarded confirmation says confirm download");
-            check(screen.field_146289_q.drawn.contains(L10n.tr(U + "notesVersion", ModVersion.displayVersion(preview.version)))
-                && screen.field_146289_q.drawn.contains("preview note")
-                && button(screen, 2).field_146129_i == footerY, "Preview review identifies its notes without moving the footer");
+            check(shows(screen, L10n.tr(U + "previewTarget", ModVersion.stageName(preview.version), ModVersion.displayVersion(preview.version)))
+                && screen.field_146289_q.drawn.contains("preview note"), "Preview review identifies its true notes and target");
+            centeredPage(screen);
             for (int i = 0; i < 12; i++) screen.func_73876_c();
             check(button(screen, 1).field_146124_l, "Existing confirmation delay still enables the download action");
             // Cancel without pressing confirmation/download.
             screen.func_73869_a((char) 0, 1);
             draw(screen);
-            check(UpdateManager.view().state == UpdateManager.State.UPDATE_AVAILABLE && checks[0] == 0,
-                "Cancel is not a check or download");
+            check(UpdateManager.view().state == UpdateManager.State.UPDATE_AVAILABLE && checks[0] == 0
+                && button(screen, 2).field_146129_i == footerY,
+                "Cancel restores the original layout without checking or downloading");
 
             field(UpdateManager.class, "currentVersion").set(null, "2.9-9.2.0-beta1");
             field(UpdateManager.class, "state").set(null, UpdateManager.State.UP_TO_DATE);
             draw(screen);
             check(button(screen, 1).field_146126_j.equals(L10n.tr(U + "btn.viewVersion",
                 ModVersion.displayVersion(preview.version)))
-                && screen.field_146289_q.drawn.contains(L10n.tr(U + "notesVersion", ModVersion.displayVersion(preview.version))),
+                && shows(screen, L10n.tr(U + "state.previewAvailable", ModVersion.stageName(preview.version),
+                    ModVersion.displayVersion(preview.version))) && screen.field_146289_q.drawn.contains("preview note"),
                 "Tracked prerelease primary action is also a version review, with the matching log");
+            centeredPage(screen);
+            int previewFooter = button(screen, 2).field_146129_i;
+            field(UpdateManager.class, "state").set(null, UpdateManager.State.CHECKING);
+            field(UpdateManager.class, "latestManifest").set(null, null);
+            field(UpdateManager.class, "preview").set(null, null);
+            draw(screen);
+            check(shows(screen, L10n.tr(U + "state.checkingNotes", ModVersion.displayVersion(preview.version)))
+                && screen.field_146289_q.drawn.contains("preview note")
+                && button(screen, 2).field_146129_i == previewFooter
+                && screen.field_146292_n.stream().noneMatch(b -> b.field_146124_l && b.field_146127_k != 3 && b.field_146127_k != 4),
+                "Recheck retains the previously read preview version and disables stale actions");
+            field(UpdateManager.class, "latestManifest").set(null, stable);
+            field(UpdateManager.class, "preview").set(null, preview);
+            field(UpdateManager.class, "state").set(null, UpdateManager.State.UP_TO_DATE);
+            draw(screen);
             screen.clickCenter(button(screen, 1));
             check(UpdateManager.view().state == UpdateManager.State.UP_TO_DATE, "Tracked review never starts download");
             screen.func_73869_a((char) 0, 1);
             draw(screen);
 
+            field(UpdateManager.class, "previewConflict").set(null, "Fixture prerequisite");
+            draw(screen);
+            check(shows(screen, L10n.tr(U + "state.previewIncompatible", ModVersion.stageName(preview.version),
+                    ModVersion.displayVersion(preview.version))) && screen.field_146289_q.drawn.contains("preview note"),
+                "Incompatible preview notes still explicitly name their version");
+            centeredPage(screen);
+            field(UpdateManager.class, "previewConflict").set(null, null);
             field(UpdateManager.class, "activeManifest").set(null, preview);
             field(UpdateManager.class, "state").set(null, UpdateManager.State.DOWNLOADING);
             draw(screen);
             String target = L10n.tr(U + "target", ModVersion.stageName(preview.version), ModVersion.displayVersion(preview.version));
-            check(screen.field_146289_q.drawn.contains(target)
+            check(shows(screen, target)
                 && screen.field_146289_q.drawn.contains(L10n.tr(U + "state.downloading"))
                 && screen.field_146289_q.drawn.contains("preview note")
                 && screen.field_146292_n.stream().noneMatch(b -> b.field_146127_k == 1 || b.field_146127_k == 5)
-                && !button(screen, 2).field_146124_l && button(screen, 2).field_146129_i == footerY,
+                && !button(screen, 2).field_146124_l,
                 "Downloading shows the actual target and its notes, but offers no new download");
-            bounds(screen);
+            centeredPage(screen);
             field(UpdateManager.class, "state").set(null, UpdateManager.State.READY_TO_APPLY);
             field(UpdateManager.class, "pendingVersion").set(null, preview.version);
             draw(screen);
-            check(screen.field_146289_q.drawn.contains(target)
+            check(shows(screen, target)
                 && screen.field_146289_q.drawn.contains(L10n.tr(U + "state.ready"))
                 && screen.field_146289_q.drawn.contains("preview note")
-                && !button(screen, 1).field_146124_l && !button(screen, 2).field_146124_l
-                && button(screen, 2).field_146129_i == footerY,
-                "Ready view keeps its target and notes without moving the footer or skipping confirmation delay");
+                && !button(screen, 1).field_146124_l && !button(screen, 2).field_146124_l,
+                "Ready view keeps its target and notes without skipping confirmation delay");
             for (int i = 0; i < 12; i++) screen.func_73876_c();
             check(button(screen, 1).field_146124_l, "Existing apply confirmation delay still enables the action");
-            bounds(screen);
+            centeredPage(screen);
             field(UpdateManager.class, "pendingVersion").set(null, "");
             field(UpdateManager.class, "state").set(null, UpdateManager.State.ERROR);
             field(UpdateManager.class, "activeManifest").set(null, preview);
@@ -293,9 +327,9 @@ public final class VerifyUpdateSettingsLanguage {
             field(UpdateManager.class, "statusDetail").set(null, "Fixture download failure");
             draw(screen);
             check(screen.field_146292_n.stream().noneMatch(b -> b.field_146127_k == 1 || b.field_146127_k == 5)
-                && button(screen, 2).field_146126_j.equals(L10n.tr(U + "btn.recheck"))
-                && button(screen, 2).field_146129_i == footerY,
+                && button(screen, 2).field_146126_j.equals(L10n.tr(U + "btn.recheck")),
                 "Failed target is not a fresh download target; retry remains a recheck");
+            centeredPage(screen);
             screen.clickCenter(button(screen, 2));
             check(checks[0] == 1 && UpdateManager.view().state == UpdateManager.State.ERROR,
                 "Real retry control uses injected recheck callback only");
@@ -303,6 +337,7 @@ public final class VerifyUpdateSettingsLanguage {
             draw(screen);
             check(screen.field_146289_q.drawn.contains("Fixture download failure"),
                 "Explicit failure detail remains readable");
+            centeredPage(screen);
             screen.clickCenter(button(screen, 4));
             draw(screen);
             bounds(screen);
@@ -322,11 +357,9 @@ public final class VerifyUpdateSettingsLanguage {
             check(noteWidth <= width - 20 && noteWidth == Math.min(380, width - 20),
                 "Centered readable column is capped on wide viewports and keeps margins on small ones");
             check(height <= 300 || capacity > 12, "Tall viewports are not limited to twelve note rows");
-            check(noteField(screen, "notesTop") + capacity * 13 + 7 <= noteField(screen, "notesBottom")
-                && noteField(screen, "notesBottom") < button(screen, 1).field_146129_i,
-                "Read area remains above the actual update controls");
-            check(screen.field_146289_q.drawn.contains("1–" + capacity + " / " + ((List<?>) field(UpdateScreen.class, "notes").get(screen)).size()),
-                "The reader shows the actual visible line range separately from its title");
+            check(noteField(screen, "notesTop") + capacity * 13 + 7 == noteField(screen, "notesBottom"),
+                "Read area exactly fits visible rows");
+            centeredPage(screen);
             if (width > 380) {
                 screen.func_73869_a((char) 0, 207);
                 screen.field_146294_l = 320;

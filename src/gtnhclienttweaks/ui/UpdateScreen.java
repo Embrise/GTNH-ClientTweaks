@@ -50,21 +50,17 @@ public final class UpdateScreen extends SingleClickScreen {
     private static final int NOTE_INSET = 12;
     private static final int FAILURE_INSET = 18;
     private static final int LIST_INDENT = 8;
-    private static final int LABEL_GAP = 6;
-    private static final int FOOTER_MARGIN = 34;
+    private static final int PANEL_GAP = 8;
     private static final int TRACK_WIDTH = 4;
     private final List<Integer> noteIndents = new ArrayList<>();
     private final BitSet versionRows = new BitSet();
     private final BitSet topicRows = new BitSet();
-    private int labelWidth;
-    private final BitSet labelStarts = new BitSet();
     private List<String> notes = Collections.emptyList();
-    private String notesVersion = "";
     private int lastWidth, lastHeight;
     private int top, center, capacity, offset, notesTop, notesBottom, notesWidth;
     private int notesDrag = -1;
     private int statusY, progressY, detailY, feedbackY;
-    private boolean wheelHandled;
+    private boolean wheelHandled, combinedVersions;
     private String targetText = "", statusText = "", detailText = "";
     private List<String> detailLines = Collections.emptyList();
     private int targetColor, statusColor, detailColor;
@@ -108,11 +104,15 @@ public final class UpdateScreen extends SingleClickScreen {
         if (state == State.CHECKING && shown != null && shown != State.ERROR && !readingFailure && confirmation == null
                 && field_146294_l == lastWidth && field_146295_m == lastHeight) {
             if (shown != State.CHECKING) {
+                UpdateManifest retained = resolveNotesSource(shownStable, shownPreview, shownActive,
+                    view.hasTrackedPrereleaseUpdate(), view.hasTrackedIncompatiblePrerelease());
                 notesDrag = -1;
                 shown = state;
                 view = next;
                 localFeedback = detailText = "";
-                statusText = L10n.tr("gtnhclienttweaks.update.state.checking");
+                statusText = retained != null && capacity > 0
+                    ? L10n.tr("gtnhclienttweaks.update.state.checkingNotes", ModVersion.displayVersion(retained.version))
+                    : L10n.tr("gtnhclienttweaks.update.state.checking");
                 statusColor = UiChrome.TEXT_SUB;
                 for (Object entry : field_146292_n) {
                     GuiButton button = (GuiButton) entry;
@@ -161,8 +161,6 @@ public final class UpdateScreen extends SingleClickScreen {
         notesDrag = -1;
         center = field_146294_l / 2;
         notesWidth = Math.min(380, field_146294_l - 20);
-        labelWidth = 0;
-        for (String label : NOTE_LABELS) labelWidth = Math.max(labelWidth, field_146289_q.func_78256_a(label.substring(1, 3)));
         if (readingFailure && shown == State.ERROR) {
             rebuildFailureReader();
             return;
@@ -180,7 +178,6 @@ public final class UpdateScreen extends SingleClickScreen {
         resolveStatusAndDetail(stable, preview, trackedOk, trackedBad, upToDateMain);
 
         UpdateManifest notesSource = resolveNotesSource(stable, preview, active, trackedOk, trackedBad);
-        notesVersion = notesSource == null ? "" : ModVersion.displayVersion(notesSource.version);
         notes = notesSource != null && !notesSource.summary.isEmpty()
             ? wrapNotes(notesSource, notesWidth - NOTE_INSET - 12)
             : Collections.emptyList();
@@ -192,32 +189,54 @@ public final class UpdateScreen extends SingleClickScreen {
         detailLines = UiChrome.wrapText(field_146289_q, detailText, notesWidth - 12);
         int visibleDetails = Math.min(shown == State.ERROR ? 1 : 2, detailLines.size());
 
-        // The tools and main actions stay in the same place when results change.
-        int footerY = field_146295_m - FOOTER_MARGIN;
-        int actionY = footerY - 26;
-        notesBottom = (hasActionRow ? actionY : footerY) - 7;
-        int statusOffset = targetText.isEmpty() ? 28 : 42;
+        int statusOffset = headerHeight();
         int cursor = statusOffset + 14;
         int progressOffset = cursor;
         if (downloading) cursor += 24;
         int detailOffset = cursor;
         if (visibleDetails > 0) cursor += 12 * visibleDetails + 2;
 
-        // Short status-only views remain compact; actual reading takes the available height.
-        top = notes.isEmpty() ? Math.max(8, (notesBottom - cursor) / 2) : 8;
+        int footerY = layoutReader(cursor, hasActionRow);
         statusY = top + statusOffset;
         progressY = top + progressOffset;
         detailY = top + detailOffset;
-        notesTop = top + cursor + 14;
-        feedbackY = footerY + 24;
-        capacity = notes.isEmpty() ? 0
-            : Math.min(notes.size(), Math.max(0, (notesBottom - notesTop - 7) / NOTE_STEP));
-        if (capacity > 0) notesBottom = notesTop + capacity * NOTE_STEP + 7;
-        offset = Math.max(0, Math.min(offset, Math.max(0, notes.size() - capacity)));
 
         field_146292_n.clear();
-        buildActions(actionY, showPreviewEntry);
+        buildActions(footerY - 26, showPreviewEntry);
         buildFooter(footerY);
+    }
+
+    // Center the actual content and its actions together. Long notes use the available
+    // viewport instead; the action area stays immediately below the reader.
+    private int layoutReader(int header, boolean actionRow) {
+        int actionHeight = 20 + (actionRow ? 26 : 0);
+        int readerRoom = field_146295_m - 2 * PANEL_GAP - 13 - header - 2 * PANEL_GAP - actionHeight - 7;
+        capacity = Math.min(notes.size(), Math.max(0, readerRoom / NOTE_STEP));
+        offset = Math.max(0, Math.min(offset, Math.max(0, notes.size() - capacity)));
+        int readerOffset = header + PANEL_GAP;
+        int readerHeight = capacity > 0 ? capacity * NOTE_STEP + 7 : 0;
+        int beforeActions = capacity > 0 ? readerOffset + readerHeight : header;
+        int footerOffset = beforeActions + PANEL_GAP + (actionRow ? 26 : 0);
+        top = Math.max(PANEL_GAP, (field_146295_m - footerOffset - 20) / 2);
+        notesTop = top + readerOffset;
+        notesBottom = notesTop + readerHeight;
+        int footerY = top + footerOffset;
+        feedbackY = footerY + 24;
+        return footerY;
+    }
+
+    private String currentLabel() {
+        return L10n.tr("gtnhclienttweaks.update.current", ModVersion.displayVersion(view.current));
+    }
+
+    private String versionTransition() {
+        return currentLabel() + "  →  " + targetText;
+    }
+
+    private int headerHeight() {
+        combinedVersions = !targetText.isEmpty() && targetColor == UiChrome.TEXT_SUB
+            && field_146289_q.func_78256_a(versionTransition()) <= notesWidth;
+        return targetText.isEmpty() || combinedVersions ? 28 : 42;
     }
 
     /** A failed download's active manifest is display-only, never a new download action. */
@@ -252,14 +271,9 @@ public final class UpdateScreen extends SingleClickScreen {
     private void rebuildFailureReader() {
         primary = Action.NONE;
         resolveTargetLine(null, false);
-        top = 8;
-        notesTop = top + (targetText.isEmpty() ? 44 : 56);
-        int footerY = field_146295_m - FOOTER_MARGIN;
-        notesBottom = footerY - 7;
         noteIndents.clear();
         versionRows.clear();
         topicRows.clear();
-        labelStarts.clear();
         notes = new ArrayList<>();
         int maxWidth = notesWidth - FAILURE_INSET - 12;
         // Keep even unbroken paths/error tokens readable. Do not interpret the error as release notes.
@@ -268,9 +282,7 @@ public final class UpdateScreen extends SingleClickScreen {
                 for (String part : UiChrome.wrapPath(field_146289_q, line, maxWidth)) addNoteRow(notes, part, 0);
             } else addNoteRow(notes, line, 0);
         }
-        capacity = Math.min(notes.size(), Math.max(0, (notesBottom - notesTop - 7) / NOTE_STEP));
-        if (capacity > 0) notesBottom = notesTop + capacity * NOTE_STEP + 7;
-        offset = Math.max(0, Math.min(offset, Math.max(0, notes.size() - capacity)));
+        int footerY = layoutReader(headerHeight(), false);
         field_146292_n.clear();
         addBtn(BTN_BACK, center - 50, footerY, 100, L10n.tr("gtnhclienttweaks.update.btn.back"));
     }
@@ -291,7 +303,8 @@ public final class UpdateScreen extends SingleClickScreen {
             String stage = ModVersion.stageName(confirmation.version);
             String conflict = view.conflict;
             if (conflict != null) {
-                statusText = L10n.tr("gtnhclienttweaks.update.state.previewIncompatible", stage);
+                statusText = L10n.tr("gtnhclienttweaks.update.state.previewIncompatible",
+                    stage, ModVersion.displayVersion(confirmation.version));
                 statusColor = UiChrome.ACCENT_RED;
                 detailText = conflict;
                 detailColor = UiChrome.ACCENT_RED;
@@ -327,7 +340,7 @@ public final class UpdateScreen extends SingleClickScreen {
         }
         if (trackedBad) {
             statusText = L10n.tr("gtnhclienttweaks.update.state.previewIncompatible",
-                ModVersion.stageName(preview.version));
+                ModVersion.stageName(preview.version), ModVersion.displayVersion(preview.version));
             statusColor = UiChrome.ACCENT_RED;
             detailText = view.conflict != null ? view.conflict : "";
             detailColor = UiChrome.ACCENT_RED;
@@ -386,7 +399,8 @@ public final class UpdateScreen extends SingleClickScreen {
         if (confirmation != null) return confirmation;
         if (trackedOk || trackedBad) return preview;
         if (shown == State.UPDATE_AVAILABLE || shown == State.INCOMPATIBLE_UPDATE) return stable;
-        if (shown == State.DOWNLOADING || shown == State.READY_TO_APPLY) return active;
+        if (shown == State.DOWNLOADING || shown == State.READY_TO_APPLY)
+            return active != null && active.version.equals(view.getEffectiveTargetVersion()) ? active : null;
         return null;
     }
 
@@ -588,14 +602,6 @@ public final class UpdateScreen extends SingleClickScreen {
     private void drawNotes() {
         if (capacity > 0) {
             int left = center - notesWidth / 2;
-            String title = readingFailure ? L10n.tr("gtnhclienttweaks.update.failure.reason")
-                : L10n.tr("gtnhclienttweaks.update.notesVersion", notesVersion);
-            String range = notesMaxOffset() > 0 ? (offset + 1) + "–" + (offset + capacity) + " / " + notes.size() : "";
-            int rangeWidth = field_146289_q.func_78256_a(range);
-            int titleWidth = notesWidth - NOTE_INSET * 2 - (range.isEmpty() ? 0 : 2 * (rangeWidth + 8));
-            UiChrome.centered(field_146289_q, title, center, notesTop - 13, titleWidth, UiChrome.TEXT_PRIMARY);
-            if (!range.isEmpty()) UiChrome.drawTrimmed(field_146289_q, range, left + notesWidth - NOTE_INSET - rangeWidth,
-                notesTop - 13, rangeWidth, UiChrome.TEXT_SUB);
             UiChrome.drawFrame(left, notesTop, left + notesWidth, notesBottom,
                 UiChrome.LIST_EDGE, readingFailure ? UiChrome.CARD_BG : UiChrome.LIST_BG);
             for (int i = 0; i < capacity; i++) {
@@ -609,12 +615,6 @@ public final class UpdateScreen extends SingleClickScreen {
                         versionRows.get(row) ? UiChrome.TEXT_PRIMARY : 0xffdb75);
                     continue;
                 }
-                if (labelStarts.get(row)) {
-                    String label = text.substring(1, 3);
-                    int labelX = x - LABEL_GAP - labelWidth + (labelWidth - field_146289_q.func_78256_a(label)) / 2;
-                    UiChrome.drawTrimmed(field_146289_q, label, labelX, y, labelWidth, noteLabelColor(text));
-                    text = text.substring(4);
-                }
                 UiChrome.drawTrimmed(field_146289_q, text, x, y, width, readingFailure ? 0xeeeeee : 0xf7f7f7);
             }
             if (notesMaxOffset() > 0) {
@@ -627,8 +627,12 @@ public final class UpdateScreen extends SingleClickScreen {
     }
 
     private void drawHeader() {
+        if (combinedVersions) {
+            line(versionTransition(), 16, UiChrome.TEXT_SUB);
+            return;
+        }
         if (!targetText.isEmpty()) line(targetText, 16, targetColor);
-        UiChrome.versionLine(field_146289_q, L10n.tr("gtnhclienttweaks.update.current", ModVersion.displayVersion(view.current)),
+        UiChrome.versionLine(field_146289_q, currentLabel(),
             center, top + (targetText.isEmpty() ? 16 : 28), field_146294_l - 12);
     }
 
@@ -717,7 +721,6 @@ public final class UpdateScreen extends SingleClickScreen {
         noteIndents.clear();
         versionRows.clear();
         topicRows.clear();
-        labelStarts.clear();
         List<String> lines = new ArrayList<>();
         Map<String, String> groups = source.notesSince(view.current);
         for (Map.Entry<String, String> group : groups.entrySet()) {
@@ -729,16 +732,6 @@ public final class UpdateScreen extends SingleClickScreen {
             appendText(lines, field_146289_q, group.getValue(), maxWidth);
         }
         return lines;
-    }
-
-    // Tokens in actual published note text (【新增】, 【优化】, 【修复】), not localized UI labels.
-    private static final String[] NOTE_LABELS = {"\u3010\u65b0\u589e\u3011", "\u3010\u4f18\u5316\u3011", "\u3010\u4fee\u590d\u3011"};
-
-    private static int noteLabelColor(String line) {
-        if (line.startsWith(NOTE_LABELS[0])) return 0x9bff8e;
-        if (line.startsWith(NOTE_LABELS[1])) return 0x86d5ff;
-        if (line.startsWith(NOTE_LABELS[2])) return 0xffd580;
-        return 0;
     }
 
     private void addNoteRow(List<String> lines, String text, int indent) {
@@ -760,32 +753,23 @@ public final class UpdateScreen extends SingleClickScreen {
             boolean topic = !item && para.length() > 2 && para.startsWith("【")
                 && para.indexOf('】') == para.length() - 1;
             int previous = lines.size() - 1;
-            if (gap && !topic && previous >= 0 && !lines.get(previous).isEmpty()
+            if (gap && previous >= 0 && !lines.get(previous).isEmpty()
                     && !topicRows.get(previous) && !versionRows.get(previous)) addNoteRow(lines, "", 0);
             gap = false;
             int start = lines.size();
-            int indent = item && Character.isWhitespace(raw.charAt(0)) ? LIST_INDENT : 0;
-            String prefix = "";
+            int indent = item ? LIST_INDENT * (Character.isWhitespace(raw.charAt(0)) ? 2 : 1) : 0;
             if (topic) para = para.substring(1, para.length() - 1);
-            else if (noteLabelColor(para) != 0) {
-                prefix = para.substring(0, 4);
-                para = para.substring(prefix.length()).trim();
-            }
-            if (bullet || !prefix.isEmpty()) indent += labelWidth + LABEL_GAP;
-            else if (item) indent += LIST_INDENT;
-            if (!prefix.isEmpty()) labelStarts.set(start);
             int available = Math.max(1, maxWidth - indent);
             StringBuilder cur = new StringBuilder();
             for (int i = 0; i < para.length(); i++) {
                 char c = para.charAt(i);
                 if (fr.func_78256_a(cur.toString() + c) > available && cur.length() > 0) {
-                    addNoteRow(lines, prefix + cur, indent);
-                    prefix = "";
+                    addNoteRow(lines, cur.toString(), indent);
                     cur.setLength(0);
                 }
                 cur.append(c);
             }
-            if (cur.length() > 0 || !prefix.isEmpty()) addNoteRow(lines, prefix + cur, indent);
+            if (cur.length() > 0) addNoteRow(lines, cur.toString(), indent);
             if (topic) topicRows.set(start, lines.size());
         }
     }

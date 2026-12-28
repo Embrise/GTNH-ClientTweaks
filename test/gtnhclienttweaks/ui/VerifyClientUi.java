@@ -103,8 +103,12 @@ public final class VerifyClientUi {
             updates.field_146289_q.lines.clear();
             updates.func_73863_a(0, 0, 0);
             if (!updates.field_146289_q.lines.containsValue("first")) throw new AssertionError("Missing notes");
-            if (textY(updates, L10n.tr("gtnhclienttweaks.update.latest", "v1.0.0")) >= textY(updates, current))
-                throw new AssertionError("Latest stable version must appear above the current version");
+            String latestLabel = L10n.tr("gtnhclienttweaks.update.latest", "v1.0.0");
+            String transition = current + "  →  " + latestLabel;
+            if (updates.field_146289_q.func_78256_a(transition) <= Math.min(380, width - 20)) {
+                textY(updates, transition);
+            } else if (textY(updates, latestLabel) >= textY(updates, current))
+                throw new AssertionError("Narrow version display keeps both full identities");
             int y = textY(updates, "first");
             Mouse.x = updates.field_146297_k.field_71443_c / 2;
             Mouse.y = ((height - y - 1) * updates.field_146297_k.field_71440_d + height - 1) / height;
