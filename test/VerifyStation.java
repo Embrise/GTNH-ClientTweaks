@@ -21,7 +21,15 @@ public class VerifyStation extends ClassLoader {
         }
     }
     Class<?> load(byte[] b){return defineClass(null,b,0,b.length);}
-    public static void main(String[] args) throws Exception { verifyButtons(); new VerifyStation().test(false); new VerifyStation().test(true); }
+    public static void main(String[] args) throws Exception {
+        if (args.length == 1 && "--preview-only".equals(args[0])) {
+            new VerifyStation().test(false);
+            return;
+        }
+        verifyButtons();
+        new VerifyStation().test(false);
+        new VerifyStation().test(true);
+    }
     static void verifyButtons() throws Exception {
         check(Panel.plan(459,480,200,0)==null);
         check(Panel.plan(854,480,60,0)==null);

@@ -36,11 +36,13 @@ def git(*args, data=None, env=None):
                           stdout=subprocess.PIPE, env=env).stdout
 
 
-def check_build(*, pack_dir=None, pages_base=None, env=None):
+def check_build(*, pack_dir=None, pages_base=None, env=None, compare=False):
     from tools import gradle_bootstrap
     from tools.version import internal_version
     from tools.release_notes import write_candidate_materials
-    if pack_dir is None:
+    if compare:
+        require(pages_base, 'Comparison requires a release baseline')
+    elif pack_dir is None:
         raise ValueError("Gradle full verification requires --pack-dir with four official archives")
     if pages_base:
         subprocess.run([sys.executable, "-B", "tools/privacy_check.py", "worktree"],
@@ -50,9 +52,9 @@ def check_build(*, pack_dir=None, pages_base=None, env=None):
     version = metadata[0]["version"] if pages_base else internal_version(metadata[0]["version"], ROOT)
     base = gradle_bootstrap.workspace(ROOT)
     folder = Path(tempfile.mkdtemp(prefix="verified-", dir=base / "results"))
-    pack_dir = local_output(Path(pack_dir), directory=True)
-    gradle_bootstrap.local_gradle(ROOT, "fullVerification", "-PpackDir=" + str(pack_dir),
-                                  result=folder, candidate=bool(pages_base))
+    tasks = ("compareCandidate",) if compare else (
+        "fullVerification", "-PpackDir=" + str(local_output(Path(pack_dir), directory=True)))
+    gradle_bootstrap.local_gradle(ROOT, *tasks, result=folder, candidate=bool(pages_base))
     artifact = ordinary_file(folder / ("GTNH-ClientTweaks-" + version + ".jar"))
     raw = artifact.read_bytes()
     validate_inputs(ordinary_file(artifact.with_name(artifact.stem + "-inputs.json")).read_bytes(), raw)
@@ -69,7 +71,7 @@ def check_build(*, pack_dir=None, pages_base=None, env=None):
         jar_entries(raw, actual, version)
     require(artifact.read_bytes() == raw and (ROOT / "mcmod.info").read_bytes() == source,
             "Candidate or source metadata changed during full verification")
-    print("OK Gradle full verification + persistent preview", flush=True)
+    print("OK Gradle", tasks[0], "+ persistent preview", flush=True)
     return folder
 
 
@@ -142,29 +144,47 @@ def publish_jar(request, item, body, raw, preview, identity=None):
             "Release identity differs from approved tag")
     identity = actual
     tag = identity.tag
-    existing = request("?per_page=100")
-    release = next((r for r in existing if r["tag_name"] == tag), None)
-    latest = "false" if preview else "true"
-    if release is None:
-        release = request("", dict(tag_name=tag, name="GTNH-ClientTweaks " + tag,
-                                   draft=True, prerelease=preview, body=body, make_latest="false"))
-    require(release["tag_name"] == tag and release["prerelease"] == preview
-            and (release["body"] or "").splitlines() == body.splitlines(),
-            "Existing release differs. Inspect GitHub before continuing.")
-    path = "/" + str(release["id"])
-    assets = release["assets"]
-    if not assets and release["draft"]:
-        assets = [request(path + "/assets?name=" + item["fileName"], raw)]
-    require(len(assets) == 1 and assets[0]["name"] == item["fileName"]
-            and assets[0]["size"] == len(raw) and assets[0]["state"] == "uploaded"
-            and assets[0].get("digest") == "sha256:" + digest(raw)
-            and assets[0].get("browser_download_url") == identity.download_url,
-            "Asset conflict, URL or digest mismatch")
+    title = "GTNH-ClientTweaks " + tag
+    matches = [r for r in request("?per_page=100") if r["tag_name"] == tag]
+    require(len(matches) <= 1, "Multiple GitHub releases for this tag")
+    release = matches[0] if matches else request("", dict(
+        tag_name=tag, name=title, draft=True, prerelease=preview, body=body, make_latest="false"))
+    release_id = release["id"]
+    require(type(release_id) is int and release_id > 0, "Invalid GitHub release ID")
+    path = "/" + str(release_id)
+
+    def check_release(record, draft):
+        require(record["id"] == release_id and record["draft"] is draft
+                and record["tag_name"] == tag and record["name"] == title
+                and record["prerelease"] is preview
+                and (record["body"] or "").splitlines() == body.splitlines(),
+                "GitHub release identity or text differs")
+        if draft and record["html_url"] != identity.release_url:
+            # GitHub assigns a temporary, shared URL component until publication.
+            slug = record["html_url"].removeprefix(ORIGIN + "/releases/tag/")
+            require(record["html_url"] == ORIGIN + "/releases/tag/" + slug
+                    and re.fullmatch(r"untagged-[0-9a-f]+", slug), "Unexpected GitHub draft URL")
+            return ORIGIN + "/releases/download/" + slug + "/" + identity.file_name
+        require(record["html_url"] == identity.release_url, "Unexpected GitHub release URL")
+        return identity.download_url
+
+    def check_asset(assets, url):
+        require(len(assets) == 1 and assets[0]["name"] == identity.file_name
+                and assets[0]["size"] == len(raw) and assets[0]["state"] == "uploaded"
+                and assets[0].get("digest") == "sha256:" + digest(raw)
+                and assets[0].get("browser_download_url") == url,
+                "Asset conflict, URL or digest mismatch")
+
     if release["draft"]:
-        release = request(path, dict(draft=False, prerelease=preview, make_latest=latest), "PATCH")
-    require(not release["draft"] and release["tag_name"] == tag
-            and release["html_url"] == identity.release_url
-            and release["prerelease"] == preview, "Unexpected GitHub release state")
+        url = check_release(release, True)
+        if not release["assets"]:
+            check_asset([request(path + "/assets?name=" + identity.file_name, raw)], url)
+            release = request(path)
+            url = check_release(release, True)
+        check_asset(release["assets"], url)
+        request(path, dict(draft=False, prerelease=preview, make_latest="false" if preview else "true"), "PATCH")
+        release = request(path)
+    check_asset(release["assets"], check_release(release, False))
     wait_for(lambda: download(item["downloadUrl"], len(raw)), raw, 4)
     print("OK public JAR", digest(raw), flush=True)
 
@@ -459,7 +479,7 @@ def committed_source(head, name):
     return local_git("show", head + ":" + name)
 
 
-def prepare(version, *, pack_dir=None):
+def prepare(version, *, pack_dir=None, reuse=None, reuse_sha256=None):
     track, stage, _ = preparation_version(version)
     identity = release_identity(version)
     preview = bool(stage)
@@ -488,9 +508,17 @@ def prepare(version, *, pack_dir=None):
         return head, tree, source_base, pages_base, copies
 
     local_output(BUILD, directory=True)
-    require(not os.path.lexists(target), "Prepared candidate directory already exists; inspect it before replacing")
     initial = workspace_state()
     head, tree, source_base, pages_base, sources_raw = initial
+    if reuse or os.path.lexists(target):
+        # Preserve completed earlier attempts. Never silently skip a partial directory.
+        if not reuse:
+            previous_metadata = target / "metadata.json"
+            require(previous_metadata.is_file() and
+                    unique_json(ordinary_file(previous_metadata).read_bytes()).get("sourceCommit") != head,
+                    "Prepared candidate directory already exists; inspect it before replacing")
+        target = BUILD / (version + "-prepared-" + head)
+    require(not os.path.lexists(target), "Prepared candidate directory already exists; inspect it before replacing")
     require(all(committed_source(head, name) == data for name, data in sources_raw.items()),
             "Release source differs from committed bytes")
     mcmod = unique_json(sources_raw["mcmod.info"])
@@ -509,14 +537,31 @@ def prepare(version, *, pack_dir=None):
     require(canonical_json(history_baseline) == canonical_json(before), "Cached public history baseline differs")
     BUILD.mkdir(exist_ok=True)
     print("Using cached origin refs only; live GitHub/Pages not checked.", flush=True)
-    output = check_build(pack_dir=pack_dir, pages_base=pages_base, env=local_git_env())
+    if reuse:
+        prior = read_review(reuse, reuse_sha256)
+        previous = prior.get("sourceCommit")
+        require(isinstance(previous, str) and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", previous),
+                "Invalid prior source commit")
+        previous_tree = local_git("rev-parse", previous + "^{tree}").decode().strip()
+        _, _, _, payload, prior_inputs = load_reviewed(
+            reuse, reuse_sha256, version, track, preview, previous, previous_tree, review=prior)
+        local_git("merge-base", "--is-ancestor", previous, head)
+        changed = set(local_git("diff-tree", "-r", "--no-renames", "--no-commit-id", "--name-only",
+                                "-z", previous, head).decode().split("\0")) - {""}
+        require(changed and changed <= {"README.md", note},
+                "Reuse requires only README or current announcement changes; run full preparation")
+        print("Comparing against previously tested candidate", reuse_sha256, flush=True)
+    output = check_build(pack_dir=pack_dir, pages_base=pages_base, env=local_git_env(), compare=bool(reuse))
 
     require(workspace_state() == initial, "Release source or cached baseline changed during build")
     copies = dict(sources_raw)
     for name in outputs:
         copies[name] = ordinary_file(output / name).read_bytes()
     jar = copies[jar_name]
-    validate_inputs(copies[inputs_name], jar)
+    inputs = validate_inputs(copies[inputs_name], jar)
+    if reuse:
+        require(inputs == prior_inputs and jar == payload[0] and copies[index_name] == payload[3],
+                "Production inputs, tested JAR bytes or preview changed; run full preparation")
     manifest = unique_json(copies[manifest_name])
     item = verify_files(version, before, manifest, jar, preview, identity)
     require(len(copies[manifest_name]) <= 2097152, "Manifest exceeds client download limit")
@@ -537,6 +582,8 @@ def prepare(version, *, pack_dir=None):
     metadata = dict(artifactContract="exact-v1", sourceCommit=head, sourceTree=tree,
                     version=version, cachedPagesCommit=pages_base,
                     files={name: dict(size=len(data), sha256=digest(data)) for name, data in sorted(copies.items())})
+    if reuse:
+        metadata["reusedMetadataSha256"] = reuse_sha256.lower()
     payload = (json.dumps(metadata, ensure_ascii=False, indent=2) + "\n").encode("utf8")
     write_prepared(target, copies, payload, verify_current)
     print("Local candidate:", identity.tag, target)
@@ -693,7 +740,7 @@ def publish(version, approved=None, approved_sha256=None, *, pack_dir=None):
         if not preview:
             require(tuple(map(int, base.split("."))) > tuple(map(int, before["version"].split("-")[1].split("."))),
                     "Stable release must advance")
-        output = check_build(pack_dir=pack_dir, pages_base=pages_base)
+        output = check_build(pages_base=pages_base, compare=True)
         files = [output / (stem + ".jar"), output / (stem + "-release.md"),
                  output / "pages" / path, output / "pages/index.html"]
         raw, body_raw, update_raw, index_raw = (ordinary_file(p).read_bytes() for p in files)
@@ -767,10 +814,15 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--publish", metavar="VERSION", help="publish exact version from mcmod.info")
     mode.add_argument("--prepare", metavar="VERSION", help="prepare a local independent release candidate using cached refs")
-    parser.add_argument("--pack-dir", type=Path, help="Four official static packs; required for full verification (not an exact retry)")
+    parser.add_argument("--pack-dir", type=Path, help="Four official static packs for full verification only")
+    parser.add_argument("--reuse", type=Path, help="Prior tested metadata.json for a text-only preparation")
+    parser.add_argument("--reuse-sha256", help="Original preparation digest for --reuse")
     parser.add_argument("--approved", type=Path, help="Independent reviewed candidate metadata.json")
     parser.add_argument("--approved-sha256", help="Metadata SHA256 from the maintainer's approval")
     args = parser.parse_args()
+    if args.reuse is not None or args.reuse_sha256 is not None:
+        if not (args.prepare and args.reuse and args.reuse_sha256) or args.pack_dir:
+            parser.error("Use --prepare with --reuse and --reuse-sha256 only for text changes, without --pack-dir")
     if args.publish:
         if not args.approved or not args.approved_sha256:
             parser.error("--publish requires --approved and --approved-sha256")
@@ -778,10 +830,10 @@ def main():
     else:
         if args.approved or args.approved_sha256:
             parser.error("Approval options require --publish")
-        if args.pack_dir is None:
+        if args.pack_dir is None and not args.reuse:
             parser.error("Full verification requires --pack-dir")
         if args.prepare:
-            prepare(args.prepare, pack_dir=args.pack_dir)
+            prepare(args.prepare, pack_dir=args.pack_dir, reuse=args.reuse, reuse_sha256=args.reuse_sha256)
         else:
             check_build(pack_dir=args.pack_dir)
             print("Local checks only:", version_of_source())

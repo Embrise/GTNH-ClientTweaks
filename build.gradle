@@ -260,35 +260,41 @@ def updaterTest = registerJvm('verifyUpdater', 'VerifyUpdater', [file('test/vers
 coreTest.configure { mustRunAfter(pluginTests) }
 migrationTest.configure { dependsOn coreTest }
 updaterTest.configure { mustRunAfter(pluginTests + ['verifyFullProduct']) }
-tasks.register('verifyFullProduct', Exec) {
-    group = 'verification'
-    dependsOn pluginTests, coreTest
-    def result
-    doFirst {
-        isolate(delegate)
-        String packs = providers.gradleProperty('packDir').orNull
-        if (!packs) throw new GradleException('fullVerification requires -PpackDir=<four static official packs>')
-        def parent = layout.buildDirectory.get().asFile.parentFile.toPath().resolve('results')
-        Files.createDirectories(parent)
-        if (parent.toRealPath() != parent) throw new GradleException('Redirected result directory')
-        String selected = System.getenv('CLIENTTWEAKS_GRADLE_RESULT')
-        result = selected ? file(selected) : Files.createTempDirectory(parent, 'verified-').toFile()
-        commandLine python, '-B', '-m', 'tools.pack_checks', '--jar', candidate.singleFile.absolutePath,
-                    '--classes', sourceSets.compatibilityTest.output.classesDirs.singleFile.absolutePath,
-                    '--srg', srgFile.singleFile.absolutePath, '--classpath', configurations.productionDeps.asPath,
-                    '--java', launcher25.get().executablePath.asFile.absolutePath,
-                    '--work-root', layout.buildDirectory.get().asFile.absolutePath,
-                    '--pack-dir', packs, '--result-dir', result.absolutePath, '--after-core'
-    }
-    doLast {
-        def jar = new File(result, candidate.singleFile.name)
-        def digest = MessageDigest.getInstance('SHA-256').digest(jar.bytes).encodeHex().toString()
-        def report = new File(result, jar.name.replaceFirst(/\.jar$/, '-inputs.json'))
-        Files.writeString(report.toPath(), groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(
-            [artifactSha256: digest, inputs: evidenceInputs()])) + '\n', java.nio.file.StandardOpenOption.CREATE_NEW)
-        println "Verified result: " + result
+def registerProduct = { String name, boolean full ->
+    tasks.register(name, Exec) {
+        group = 'verification'
+        dependsOn tasks.named('compileCompatibilityTestJava')
+        if (full) dependsOn pluginTests, coreTest
+        def result
+        doFirst {
+            isolate(delegate)
+            String packs = providers.gradleProperty('packDir').orNull
+            if (full && !packs) throw new GradleException('fullVerification requires -PpackDir=<four static official packs>')
+            def parent = layout.buildDirectory.get().asFile.parentFile.toPath().resolve('results')
+            Files.createDirectories(parent)
+            if (parent.toRealPath() != parent) throw new GradleException('Redirected result directory')
+            String selected = System.getenv('CLIENTTWEAKS_GRADLE_RESULT')
+            result = selected ? file(selected) : Files.createTempDirectory(parent, 'verified-').toFile()
+            commandLine python, '-B', '-m', 'tools.pack_checks', '--jar', candidate.singleFile.absolutePath,
+                        '--classes', sourceSets.compatibilityTest.output.classesDirs.singleFile.absolutePath,
+                        '--srg', srgFile.singleFile.absolutePath, '--classpath', configurations.productionDeps.asPath,
+                        '--java', launcher25.get().executablePath.asFile.absolutePath,
+                        '--work-root', layout.buildDirectory.get().asFile.absolutePath,
+                        '--result-dir', result.absolutePath
+            args(full ? ['--pack-dir', packs, '--after-core'] : ['--compare'])
+        }
+        doLast {
+            def jar = new File(result, candidate.singleFile.name)
+            def digest = MessageDigest.getInstance('SHA-256').digest(jar.bytes).encodeHex().toString()
+            def report = new File(result, jar.name.replaceFirst(/\.jar$/, '-inputs.json'))
+            Files.writeString(report.toPath(), groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(
+                [artifactSha256: digest, inputs: evidenceInputs()])) + '\n', java.nio.file.StandardOpenOption.CREATE_NEW)
+            println "Verified result: " + result
+        }
     }
 }
+registerProduct('verifyFullProduct', true)
+registerProduct('compareCandidate', false)
 tasks.register('fullVerification') {
     group = 'verification'
     dependsOn 'verifyPython', 'verifyFullProduct', updaterTest
