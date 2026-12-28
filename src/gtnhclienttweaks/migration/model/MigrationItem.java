@@ -156,11 +156,6 @@ public final class MigrationItem {
 
     public boolean selected() { return selection.selected(); }
 
-    public Map<String,SettingChange> ruleChanges() {
-        FilePreview preview = filePreviews.get(sourceRelDir);
-        return preview == null ? java.util.Collections.emptyMap() : preview.changes;
-    }
-
     public boolean partial() { return selection.partial(); }
 
     public boolean includesSetting(String path, String key) {
@@ -282,7 +277,6 @@ public final class MigrationItem {
     }
 
     public boolean includesRule(String key) { return includesSetting(sourceRelDir, key); }
-    public void toggleRule(String key) { toggleSetting(sourceRelDir, key); }
     public int selectedRuleCount() { return selectedCount(sourceRelDir); }
 
     MigrationItem snapshot() {

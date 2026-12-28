@@ -4,7 +4,6 @@ import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.common.Sha256;
 import gtnhclienttweaks.migration.MigrationProgress;
-import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import java.io.ByteArrayOutputStream;
 import java.io.Closeable;
@@ -449,10 +448,6 @@ public interface DataSource extends Closeable {
     default String exportedAt() { return ""; }
     default String sourceNote() { return ""; }
     default String sourceModVersion() { return ""; }
-
-    static DiscoveredSource peekZipMeta(Path zipPath) {
-        return ArchiveDiscovery.peek(zipPath);
-    }
 
     final class DirDataSource implements DataSource {
         public final Path root;

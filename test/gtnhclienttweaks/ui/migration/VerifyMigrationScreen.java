@@ -3151,7 +3151,7 @@ public final class VerifyMigrationScreen {
         preview.changes.put("zoomLevel", new SettingChange("0", "3"));
         rules.filePreviews.put(rules.sourceRelDir, preview);
         rules.choose(true);
-        rules.toggleRule("showGrid");
+        rules.toggleSetting(rules.sourceRelDir, "showGrid");
         bindFixture(screen, HomePage.Task.INSTANCE, java.util.Collections.singletonList(rules), fixtureSource(), null);
         pick(screen, L10n.tr("gtnhclienttweaks.migration.group.customCfg"), 0, true);
         ItemList.Row partial = rows.stream().filter(r -> r.name.contains("test.cfg")).findFirst().get();
@@ -3269,7 +3269,7 @@ public final class VerifyMigrationScreen {
         rulePreview.changes.put("zoomLevel", new SettingChange("0", "3"));
         rule.filePreviews.put(rule.sourceRelDir, rulePreview);
         rule.choose(true);
-        rule.toggleRule("showGrid");
+        rule.toggleSetting(rule.sourceRelDir, "showGrid");
         gtnhclienttweaks.migration.model.ScanCoverage coverage = new gtnhclienttweaks.migration.model.ScanCoverage();
         coverage.fileError(Category.CUSTOM_CFG, "config/unreadable.cfg", gtnhclienttweaks.migration.model.ScanCoverage.Status.READ);
 
@@ -3403,10 +3403,12 @@ public final class VerifyMigrationScreen {
                         throw new AssertionError("Toggling customCfg group must select items in " + lang);
                     }
                     MigrationItem ruleFile = items.stream().filter(i -> i.category == MigrationItem.Category.CUSTOM_CFG
-                        && !i.ruleChanges().isEmpty()).findFirst().get();
-                    String key = ruleFile.ruleChanges().keySet().iterator().next();
+                        && i.filePreviews.containsKey(i.sourceRelDir)
+                        && !i.filePreviews.get(i.sourceRelDir).changes.isEmpty()).findFirst().get();
+                    java.util.Map<String, SettingChange> changes = ruleFile.filePreviews.get(ruleFile.sourceRelDir).changes;
+                    String key = changes.keySet().iterator().next();
                     pick(screen, ruleFile.sourceRelDir.substring(ruleFile.sourceRelDir.lastIndexOf('/') + 1), 1, true);
-                    SettingChange pair = ruleFile.ruleChanges().get(key);
+                    SettingChange pair = changes.get(key);
                     clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.keep", pair.before));
                     if (ruleFile.includesRule(key)) throw new AssertionError("Rule must toggle off");
                     clickDetail(screen, L10n.tr("gtnhclienttweaks.migration.diff.use", pair.value));

@@ -787,10 +787,6 @@ public final class BackupTransaction implements AutoCloseable {
         return observeNotice(backup, false).notice;
     }
 
-    public static InterruptedRecord interruptedRecord(Path backup) {
-        return noticeSnapshot(backup).kind;
-    }
-
     static final class NoticeObservation {
         final NoticeSnapshot notice;
         final ManifestMetadata metadata;
