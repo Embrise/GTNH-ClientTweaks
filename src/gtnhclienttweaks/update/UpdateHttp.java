@@ -7,8 +7,6 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.security.MessageDigest;
 
 /** Bounded HTTP transport. Only the manager publishes state to the client. */
@@ -63,7 +61,7 @@ final class UpdateHttp {
         throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.tooManyRedirects"));
     }
 
-    static void download(UpdateManifest m, Path tmp, Progress progress) throws IOException {
+    static void download(UpdateManifest m, OutputStream out, Progress progress) throws IOException {
         HttpURLConnection conn = openWithRedirects(m.downloadUrl, 5000, 15000);
         try {
             int code = conn.getResponseCode();
@@ -75,8 +73,7 @@ final class UpdateHttp {
 
             MessageDigest md = Sha256.sha256Digest();
             byte[] buf = new byte[8192];
-            try (InputStream in = conn.getInputStream();
-                 OutputStream out = Files.newOutputStream(tmp)) {
+            try (InputStream in = conn.getInputStream()) {
                 int n;
                 while ((n = in.read(buf)) >= 0) {
                     received += n;
@@ -88,9 +85,6 @@ final class UpdateHttp {
             }
             if (!Sha256.toHex(md.digest()).equalsIgnoreCase(m.sha256)) {
                 throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.shaMismatch"));
-            }
-            if (!UpdateFiles.verifyJar(tmp, m.version, m.sha256)) {
-                throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.verifyFailed"));
             }
         } finally {
             conn.disconnect();

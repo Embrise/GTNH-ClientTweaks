@@ -1049,6 +1049,7 @@ public final class BackupTransaction implements AutoCloseable {
         if (rows == null || (rows.isEmpty() && (planned == null || planned.isEmpty()))) throw invalid();
         Set<String> ownedAdds = new HashSet<>();
         if (meta.containsKey("ownedAdds")) {
+            if (!"2".equals(version)) throw invalid();
             List<Object> owned = MiniJson.asArray(meta.get("ownedAdds"));
             if (owned == null) throw invalid();
             for (Object path : owned)

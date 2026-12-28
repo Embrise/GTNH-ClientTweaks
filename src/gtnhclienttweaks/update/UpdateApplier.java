@@ -228,9 +228,6 @@ public final class UpdateApplier {
             if (count > 4096) return null;
             saved = new String(bytes, 0, count, java.nio.charset.StandardCharsets.UTF_8);
         }
-        // Recognize the earlier four-line record without depending on its obsolete active filename.
-        String[] lines = saved.split("\n", -1);
-        if (lines.length == 4) saved = lines[1] + "\n" + lines[2] + "\n" + lines[3];
         if (!saved.matches("[0-9a-f]{64}\nGTNH-ClientTweaks-[A-Za-z0-9._-]+[.]jar[.]pending\n[0-9a-f]{64}")
                 || saved.contains("..")) return null;
         return saved;

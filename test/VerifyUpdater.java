@@ -26,6 +26,7 @@ import java.util.zip.ZipOutputStream;
 import net.minecraft.client.resources.I18n;
 
 public class VerifyUpdater {
+    private static final String RETIRED_DOWNLOAD_NAME = ".gtnh-clienttweaks-update.tmp";
     private static void check(boolean cond, String msg) {
         if (!cond) throw new AssertionError(msg);
     }
@@ -312,7 +313,7 @@ public class VerifyUpdater {
             String sha = VerifyUpdateFileSafety.sha256(newer);
             Map<Path, byte[]> before = new LinkedHashMap<>();
             before.put(running, original);
-            before.put(dir.resolve(UpdateManager.TMP_NAME), new byte[]{1, 2});
+            before.put(dir.resolve(RETIRED_DOWNLOAD_NAME), new byte[]{1, 2});
             before.put(dir.resolve(UpdateManager.SIDECAR_NAME), new byte[]{3, 4});
             before.put(dir.resolve(UpdateManager.SIDECAR_NAME + ".attempt"), new byte[]{5, 6});
             before.put(dir.resolve(name + ".pending"), newer);
@@ -470,10 +471,15 @@ public class VerifyUpdater {
                 exchange.sendResponseHeaders(302, -1);
                 exchange.close();
             });
-            server.createContext("/jar/GTNH-ClientTweaks-2.9-0.2.0.jar", sendBytesHandler(200, newJarBytes));
+            Path modsDir = tmp.resolve("mods");
+            Path competingTemp = modsDir.resolve(RETIRED_DOWNLOAD_NAME);
+            byte[] independent = {4, 5, 6};
+            server.createContext("/jar/GTNH-ClientTweaks-2.9-0.2.0.jar", exchange -> {
+                Files.write(competingTemp, independent, java.nio.file.StandardOpenOption.CREATE_NEW);
+                sendBytesHandler(200, newJarBytes).handle(exchange);
+            });
             server.start();
 
-            Path modsDir = tmp.resolve("mods");
             Files.createDirectories(modsDir);
             Path oldJar = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0-beta3.jar");
             Files.write(oldJar, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-beta3"));
@@ -512,8 +518,8 @@ public class VerifyUpdater {
             Files.delete(blocked);
             UpdateManager.downloadSync(UpdateManager.view().stable, modsDir, oldJar);
             UpdateManager.View progress = UpdateManager.view();
-            check(progress.state == UpdateManager.State.READY_TO_APPLY && UpdateManager.badge() == UpdateManager.Badge.READY,
-                "Expected READY_TO_APPLY and its badge after download");
+            check(progress.state == UpdateManager.State.READY_TO_APPLY && UpdateManager.badge() == UpdateManager.Badge.READY
+                    && progress.detail.isEmpty(), "Expected READY_TO_APPLY and its badge after download");
             check(progress.downloaded == progress.total && progress.downloaded > 0,
                 "Redirected download progress must match payload");
             UpdateManager.checkSync("http://127.0.0.1:" + port + "/missing.json", "2.9-0.2.0-beta3", null, true);
@@ -527,7 +533,12 @@ public class VerifyUpdater {
             }
             check(Files.isRegularFile(modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0.jar.pending")), "Pending jar missing");
             check(Files.isRegularFile(modsDir.resolve(UpdateManager.SIDECAR_NAME)), "Sidecar missing");
-            check(!Files.exists(modsDir.resolve(UpdateManager.TMP_NAME)), "Temp download file must be gone");
+            check(java.util.Arrays.equals(independent, Files.readAllBytes(competingTemp)),
+                "Independently created old download path must survive the update");
+            try (java.util.stream.Stream<Path> entries = Files.list(modsDir)) {
+                check(entries.noneMatch(p -> p.getFileName().toString().startsWith("gtnh-update-download-")),
+                    "Successful download must clean its own staging directory");
+            }
         } finally {
             server.stop(0);
             VerifyUpdateFileSafety.deleteTree(tmp);
@@ -551,6 +562,7 @@ public class VerifyUpdater {
             Files.write(oldJar, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0-beta3"));
 
             UpdateManager.initializeOnStartup(modsDir, oldJar, "2.9-0.2.0-beta3", null);
+            Path independentTemp = Files.write(modsDir.resolve(RETIRED_DOWNLOAD_NAME), new byte[]{8, 9});
             String badShaJson = "{\"version\":\"2.9-0.2.0\",\"downloadUrl\":\"http://127.0.0.1:" + port + "/evil.jar\",\"fileName\":\"GTNH-ClientTweaks-2.9-0.2.0.jar\",\"sha256\":\"" + repeatChar('f', 64) + "\"}";
             boolean rejectedSha = false;
             try {
@@ -563,7 +575,12 @@ public class VerifyUpdater {
                         .equals(failed.detail), "Synchronous download error detail");
             }
             check(rejectedSha, "Wrong SHA-256 must fail");
-            check(!Files.exists(modsDir.resolve(UpdateManager.TMP_NAME)), "Tmp file must be deleted on SHA failure");
+            check(java.util.Arrays.equals(new byte[]{8, 9}, Files.readAllBytes(independentTemp)),
+                "Failed download must not remove the old shared-name file");
+            try (java.util.stream.Stream<Path> entries = Files.list(modsDir)) {
+                check(entries.noneMatch(p -> p.getFileName().toString().startsWith("gtnh-update-download-")),
+                    "SHA failure must clean its own staging directory");
+            }
             gtnhclienttweaks.ui.VerifyPreview.checkFailedDownload("2.9-0.2.0");
             server.createContext("/stable-recheck", sendBytesHandler(200,
                 badShaJson.replace("2.9-0.2.0", "2.9-0.2.1").getBytes(StandardCharsets.UTF_8)));
@@ -583,6 +600,12 @@ public class VerifyUpdater {
             }
             check(rejectedModid, "Foreign modid JAR must fail verification");
             check(!Files.exists(modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0.jar.pending")), "Pending jar must not be created for invalid modid");
+            check(java.util.Arrays.equals(new byte[]{8, 9}, Files.readAllBytes(independentTemp)),
+                "Invalid mod metadata must leave independent file intact");
+            try (java.util.stream.Stream<Path> entries = Files.list(modsDir)) {
+                check(entries.noneMatch(p -> p.getFileName().toString().startsWith("gtnh-update-download-")),
+                    "Metadata failure must clean its own staging directory");
+            }
         } finally {
             server.stop(0);
             VerifyUpdateFileSafety.deleteTree(tmp);
@@ -599,7 +622,7 @@ public class VerifyUpdater {
             byte[] validNew = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0");
             String newSha = VerifyUpdateFileSafety.sha256(validNew);
 
-            Path staleTmp = modsDir.resolve(UpdateManager.TMP_NAME);
+            Path staleTmp = modsDir.resolve(RETIRED_DOWNLOAD_NAME);
             Path staleOld = modsDir.resolve("GTNH-ClientTweaks-0.1.0.jar.old");
             Path pending = modsDir.resolve("GTNH-ClientTweaks-2.9-0.2.0.jar.pending");
             Path sidecar = modsDir.resolve(UpdateManager.SIDECAR_NAME);
@@ -609,7 +632,8 @@ public class VerifyUpdater {
             Files.write(sidecar, ("requiredMods={}\nversion=2.9-0.2.0\nfileName=GTNH-ClientTweaks-2.9-0.2.0.jar\nsha256=" + newSha + "\n").getBytes(StandardCharsets.UTF_8));
 
             UpdateManager.initializeOnStartup(modsDir, oldJar, "2.9-0.2.0-beta3", null);
-            check(!Files.exists(staleTmp), "Stale .tmp must be cleaned on startup");
+            check(java.util.Arrays.equals(new byte[]{1, 2, 3}, Files.readAllBytes(staleTmp)),
+                "Startup must retain unknown old download-path contents");
             check(Files.exists(staleOld), "Legacy backup must survive startup");
             check(UpdateManager.view().state == UpdateManager.State.READY_TO_APPLY, "Valid pending update must resume to READY_TO_APPLY");
 
@@ -618,12 +642,23 @@ public class VerifyUpdater {
             check(Files.isRegularFile(oldJar) && Files.isRegularFile(pending) && Files.isRegularFile(sidecar),
                 "Launch refusal must leave the prior JAR and staged state in place");
 
+            Path retiredAttempt = sidecar.resolveSibling(sidecar.getFileName() + ".attempt");
+            byte[] unpublished = (oldJar.getFileName() + "\n" + VerifyUpdateFileSafety.sha256(Files.readAllBytes(oldJar))
+                + "\n" + pending.getFileName() + "\n" + newSha).getBytes(StandardCharsets.UTF_8);
+            Files.write(retiredAttempt, unpublished);
+            UpdateManager.initializeOnStartup(modsDir, oldJar, "2.9-0.2.0-beta3", null);
+            check(UpdateManager.view().recoveryError && !UpdateManager.launchApplierOnce()
+                    && java.util.Arrays.equals(unpublished, Files.readAllBytes(retiredAttempt)),
+                "Unrecognized old four-line attempt still blocks automatic retry and remains untouched");
+
             // Upgraded bytes occupy the same load path. A leftover sidecar after
             // termination immediately after swap is obsolete even if the name did not change.
             Files.move(pending, oldJar, java.nio.file.StandardCopyOption.REPLACE_EXISTING);
             UpdateManager.initializeOnStartup(modsDir, oldJar, "2.9-0.2.0", null);
             check(UpdateManager.view().state == UpdateManager.State.IDLE, "Already upgraded version must return to IDLE");
             check(!Files.exists(pending) && !Files.exists(sidecar), "Obsolete pending files must be cleaned");
+            check(java.util.Arrays.equals(unpublished, Files.readAllBytes(retiredAttempt)),
+                "Unpublished attempt syntax must not authorize automatic record retirement");
         } finally {
             VerifyUpdateFileSafety.deleteTree(tmp);
         }

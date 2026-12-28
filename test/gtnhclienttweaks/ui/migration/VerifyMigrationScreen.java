@@ -2189,6 +2189,11 @@ public final class VerifyMigrationScreen {
         if (!originalInspect.equals(screen.list.inspectedKey) || screen.list.fullDetail)
             throw new AssertionError("Top identity summary does not open hover details");
         DetailRenderer.DetailCard identity = screen.frame.importReviewCard;
+        String newerWarning = "zh_CN".equals(I18n.getLanguage())
+            ? "该包由 GTNH-ClientTweaks v9.9.9 导出（当前 " + UiChrome.VERSION + "），部分项目可能无法完全兼容"
+            : "Exported by GTNH-ClientTweaks v9.9.9 (current " + UiChrome.VERSION + "); some data may not be fully supported";
+        if (identity.entries.stream().noneMatch(e -> e.value.equals(newerWarning)))
+            throw new AssertionError("Newer package warning must show each version exactly once");
         if (screen.list.rows.stream().anyMatch(r -> "review:identity".equals(r.inspectKey)))
             throw new AssertionError("Source and target must not be duplicated as a tree item");
         if (identity.entries.stream().noneMatch(e -> e.value.replace('\\', '/').contains("/opt/imports/custom.zip"))
