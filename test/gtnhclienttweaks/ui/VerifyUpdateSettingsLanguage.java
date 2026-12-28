@@ -7,11 +7,14 @@ import gtnhclienttweaks.common.ModVersion;
 import gtnhclienttweaks.config.ConfigStore;
 import gtnhclienttweaks.update.UpdateManager;
 import gtnhclienttweaks.update.UpdateManifest;
+import gtnhclienttweaks.ui.shared.UiChrome;
 import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.file.Paths;
+import java.util.BitSet;
 import java.util.Collections;
+import java.util.List;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Properties;
@@ -109,6 +112,63 @@ public final class VerifyUpdateSettingsLanguage {
         bounds(screen);
     }
 
+    @SuppressWarnings("unchecked")
+    private static void structuredNotes(UpdateScreen screen) throws Exception {
+        String longTopic = "【Long topic " + String.join("", Collections.nCopies(90, "x")) + "】";
+        String longItem = "Wide body " + String.join("", Collections.nCopies(90, "y"));
+        UpdateManifest rich = manifest("2.9-9.1.0", "Plain paragraph.\r\n\r\n【界面与合成站】\r\n"
+            + "- 【新增】Fresh option\r\n- 【优化】Cleaner layout\r\n- 【修复】Safe backup\r\n"
+            + "1. Numbered step\r\n" + longTopic + "\r\n- " + longItem);
+        ((Map<String, String>) field(UpdateManifest.class, "history").get(rich))
+            .put("2.9-9.0.5", "- 【新增】Historical change\n- Old note");
+        field(UpdateManager.class, "latestManifest").set(null, rich);
+        field(UpdateManager.class, "currentVersion").set(null, "2.9-9.0.0");
+        field(UpdateManager.class, "state").set(null, UpdateManager.State.UPDATE_AVAILABLE);
+        field(UpdateManager.class, "activeManifest").set(null, null);
+        field(UpdateManager.class, "downloadError").set(null, false);
+        draw(screen);
+        List<String> rows = (List<String>) field(UpdateScreen.class, "notes").get(screen);
+        BitSet items = (BitSet) field(UpdateScreen.class, "itemStarts").get(screen);
+        BitSet topics = (BitSet) field(UpdateScreen.class, "topicRows").get(screen);
+        BitSet versions = (BitSet) field(UpdateScreen.class, "versionRows").get(screen);
+        check(!items.get(rows.indexOf("Plain paragraph.")) && rows.contains("")
+            && !items.get(rows.indexOf("1. Numbered step")), "Paragraphs, blank lines and ordered lists retain their meaning");
+        check(topics.get(rows.indexOf("【界面与合成站】")) && !items.get(rows.indexOf("【界面与合成站】"))
+            && items.get(rows.indexOf("【新增】Historical change")) && !topics.get(rows.indexOf("【新增】Historical change")),
+            "Independent topic is not a bullet; historical classified item remains a bullet");
+        check(versions.get(rows.indexOf("v9.1.0")) && versions.get(rows.indexOf("v9.0.5")), "Actual cumulative version headings are retained");
+        int heading = 0;
+        while (!rows.get(heading).startsWith("【Long topic")) heading++;
+        int headingEnd = topics.nextClearBit(heading);
+        check(headingEnd > heading + 1 && String.join("", rows.subList(heading, headingEnd)).equals(longTopic),
+            "Long topics wrap completely with heading styling");
+        int body = 0;
+        while (!rows.get(body).startsWith("Wide body")) body++;
+        check(items.get(body) && !items.get(body + 1), "Wrapped list has one marker and aligned continuation");
+        int capacity = noteField(screen, "capacity"), max = Math.max(0, rows.size() - capacity);
+        Map<String, Integer> colors = new LinkedHashMap<>();
+        boolean aligned = false;
+        screen.func_73869_a((char) 0, 199);
+        while (true) {
+            draw(screen);
+            colors.putAll(screen.field_146289_q.colors);
+            int[] label = screen.field_146289_q.positions.get("【优化】"),
+                text = screen.field_146289_q.positions.get("Cleaner layout");
+            if (label != null && text != null) aligned |= label[1] == text[1]
+                && label[0] + screen.field_146289_q.func_78256_a("【优化】") == text[0];
+            if (noteField(screen, "offset") == max) break;
+            screen.func_73869_a((char) 0, 209);
+        }
+        check(colors.get("v9.1.0") == UiChrome.TEXT_PRIMARY && colors.get("v9.0.5") == UiChrome.TEXT_PRIMARY
+            && colors.get("【界面与合成站】") == 0xffdca0 && colors.get(rows.get(heading + 1)) == 0xffdca0,
+            "Actual drawing distinguishes bright version headings and warm topic headings, including continuations");
+        check(colors.get("【新增】") == 0xa8df9a && colors.get("【优化】") == 0x9bcaf5 && colors.get("【修复】") == 0xffd69a
+            && colors.get("Fresh option") == UiChrome.TEXT_SUB && colors.get("Plain paragraph.") == UiChrome.TEXT_SUB
+            && colors.get("Historical change") == UiChrome.TEXT_SUB && aligned,
+            "Only the short category label is colored; actual text stays aligned and readable");
+        bounds(screen);
+    }
+
     private static void updates(int width, int height) throws Exception {
         Map<Field, Object> original = new LinkedHashMap<>();
         String[] fields = {"state", "latestManifest", "preview", "activeManifest", "activeRunningJar", "activeModsDir", "runningSha",
@@ -201,6 +261,7 @@ public final class VerifyUpdateSettingsLanguage {
             draw(screen);
             bounds(screen);
 
+            structuredNotes(screen);
             StringBuilder lots = new StringBuilder();
             for (int n = 0; n < 80; n++) lots.append("- Long note number ").append(n).append("\n");
             field(UpdateManager.class, "latestManifest").set(null, manifest("2.9-9.1.0", lots.toString()));

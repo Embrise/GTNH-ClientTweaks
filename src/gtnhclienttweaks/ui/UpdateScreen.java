@@ -50,6 +50,8 @@ public final class UpdateScreen extends SingleClickScreen {
     private static final int NOTE_INSET = 18;
     private final BitSet itemStarts = new BitSet();
     private final BitSet versionRows = new BitSet();
+    private final BitSet topicRows = new BitSet();
+    private final BitSet labelStarts = new BitSet();
     private List<String> notes = Collections.emptyList();
     private String notesVersion = "";
     private int lastWidth, lastHeight;
@@ -238,6 +240,8 @@ public final class UpdateScreen extends SingleClickScreen {
         int footerY = field_146295_m - 30;
         itemStarts.clear();
         versionRows.clear();
+        topicRows.clear();
+        labelStarts.clear();
         notes = new ArrayList<>();
         int maxWidth = notesWidth - NOTE_INSET - 12;
         // Keep even unbroken paths/error tokens readable. Do not interpret the error as release notes.
@@ -575,16 +579,26 @@ public final class UpdateScreen extends SingleClickScreen {
             for (int i = 0; i < capacity; i++) {
                 int row = offset + i;
                 int y = notesTop + 5 + i * NOTE_STEP;
-                if (versionRows.get(row)) {
-                    UiChrome.drawTrimmed(field_146289_q, notes.get(row), left + 7, y,
-                        notesWidth - 19, UiChrome.ACCENT_GOLD);
+                String text = notes.get(row);
+                if (versionRows.get(row) || topicRows.get(row)) {
+                    UiChrome.drawTrimmed(field_146289_q, text, left + 7, y, notesWidth - 19,
+                        versionRows.get(row) ? UiChrome.TEXT_PRIMARY : 0xffdca0);
                     continue;
                 }
                 if (itemStarts.get(row)) {
                     field_146289_q.func_78261_a("-", left + 7, y, UiChrome.TEXT_MUTED);
                 }
-                UiChrome.drawTrimmed(field_146289_q, notes.get(row), left + NOTE_INSET, y,
-                    notesWidth - NOTE_INSET - 12, 0xeeeeee);
+                int x = left + NOTE_INSET, width = notesWidth - NOTE_INSET - 12;
+                int labelColor = labelStarts.get(row) ? noteLabelColor(text) : 0;
+                if (labelColor != 0) {
+                    String label = text.substring(0, 4);
+                    UiChrome.drawTrimmed(field_146289_q, label, x, y, width, labelColor);
+                    int labelWidth = field_146289_q.func_78256_a(label);
+                    text = text.substring(label.length());
+                    x += labelWidth;
+                    width -= labelWidth;
+                }
+                UiChrome.drawTrimmed(field_146289_q, text, x, y, width, readingFailure ? 0xeeeeee : UiChrome.TEXT_SUB);
             }
             if (notesMaxOffset() > 0) {
                 int y = notesThumbY();
@@ -697,10 +711,13 @@ public final class UpdateScreen extends SingleClickScreen {
     private List<String> wrapNotes(UpdateManifest source, int maxWidth) {
         itemStarts.clear();
         versionRows.clear();
+        topicRows.clear();
+        labelStarts.clear();
         List<String> lines = new ArrayList<>();
         Map<String, String> groups = source.notesSince(view.current);
         for (Map.Entry<String, String> group : groups.entrySet()) {
             if (groups.size() > 1) {
+                if (!lines.isEmpty()) lines.add("");
                 versionRows.set(lines.size());
                 lines.add(ModVersion.displayVersion(group.getKey()));
             }
@@ -709,11 +726,31 @@ public final class UpdateScreen extends SingleClickScreen {
         return lines;
     }
 
+    // Tokens in actual published note text (【新增】, 【优化】, 【修复】), not localized UI labels.
+    private static int noteLabelColor(String line) {
+        if (line.startsWith("\u3010\u65b0\u589e\u3011")) return 0xa8df9a;
+        if (line.startsWith("\u3010\u4f18\u5316\u3011")) return 0x9bcaf5;
+        if (line.startsWith("\u3010\u4fee\u590d\u3011")) return 0xffd69a;
+        return 0;
+    }
+
     private void appendText(List<String> lines, FontRenderer fr, String text, int maxWidth) {
-        for (String para : text.split("\\r?\\n")) {
-            para = para.trim().replaceFirst("^[-*\\u2022\\u00b7]\\s+", "");
-            if (para.isEmpty()) continue;
-            itemStarts.set(lines.size());
+        boolean gap = false;
+        for (String raw : text.split("\\r?\\n")) {
+            String line = raw.trim();
+            if (line.isEmpty()) {
+                gap = true;
+                continue;
+            }
+            String para = line.replaceFirst("^[-*+\\u2022\\u00b7]\\s+", "");
+            boolean item = !para.equals(line);
+            boolean topic = !item && para.length() > 2 && para.startsWith("【")
+                && para.indexOf('】') == para.length() - 1;
+            if (gap && !lines.isEmpty() && !lines.get(lines.size() - 1).isEmpty()) lines.add("");
+            gap = false;
+            int start = lines.size();
+            if (item) itemStarts.set(start);
+            if (!topic && noteLabelColor(para) != 0) labelStarts.set(start);
             StringBuilder cur = new StringBuilder();
             for (int i = 0; i < para.length(); i++) {
                 char c = para.charAt(i);
@@ -724,6 +761,7 @@ public final class UpdateScreen extends SingleClickScreen {
                 cur.append(c);
             }
             if (cur.length() > 0) lines.add(cur.toString());
+            if (topic) topicRows.set(start, lines.size());
         }
     }
 }
