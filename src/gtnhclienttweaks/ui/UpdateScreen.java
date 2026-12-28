@@ -54,7 +54,8 @@ public final class UpdateScreen extends SingleClickScreen {
     private final List<Integer> noteIndents = new ArrayList<>();
     private final BitSet versionRows = new BitSet();
     private final BitSet topicRows = new BitSet();
-    private final BitSet labelStarts = new BitSet();
+    private int labelWidth;
+    private final BitSet itemStarts = new BitSet();
     private List<String> notes = Collections.emptyList();
     private String notesVersion = "";
     private int lastWidth, lastHeight;
@@ -244,7 +245,7 @@ public final class UpdateScreen extends SingleClickScreen {
         noteIndents.clear();
         versionRows.clear();
         topicRows.clear();
-        labelStarts.clear();
+        itemStarts.clear();
         notes = new ArrayList<>();
         int maxWidth = notesWidth - FAILURE_INSET - 12;
         // Keep even unbroken paths/error tokens readable. Do not interpret the error as release notes.
@@ -587,16 +588,25 @@ public final class UpdateScreen extends SingleClickScreen {
                 int x = left + (readingFailure ? FAILURE_INSET : NOTE_INSET) + noteIndents.get(row);
                 int width = notesWidth - (x - left) - 12;
                 if (versionRows.get(row) || topicRows.get(row)) {
+                    if (topicRows.get(row)) {
+                        func_73734_a(x - 5, y - 2, x + width, y + NOTE_STEP - 2, 0x24ffdb75);
+                        func_73734_a(x - 5, y - 2, x - 3, y + NOTE_STEP - 2, 0xffffdb75);
+                    }
                     UiChrome.drawTrimmed(field_146289_q, text, x, y, width,
                         versionRows.get(row) ? UiChrome.TEXT_PRIMARY : 0xffdb75);
                     continue;
                 }
-                int labelColor = labelStarts.get(row) ? noteLabelColor(text) : 0;
-                if (labelColor != 0) {
-                    String label = text.substring(0, 4);
-                    int labelWidth = noteLabelWidth(field_146289_q, label);
-                    UiChrome.drawTrimmed(field_146289_q, label.substring(1, 3), x - labelWidth, y, labelWidth, labelColor);
-                    text = text.substring(label.length());
+                if (itemStarts.get(row)) {
+                    int color = noteLabelColor(text);
+                    int middle = x - LABEL_GAP - labelWidth / 2;
+                    if (color != 0) {
+                        String label = text.substring(1, 3);
+                        int labelX = middle - field_146289_q.func_78256_a(label) / 2;
+                        UiChrome.drawTrimmed(field_146289_q, label, labelX, y, labelWidth, color);
+                        text = text.substring(4);
+                    } else {
+                        func_73734_a(middle - 1, y + 3, middle + 2, y + 6, 0xffcdced2);
+                    }
                 }
                 UiChrome.drawTrimmed(field_146289_q, text, x, y, width, readingFailure ? 0xeeeeee : 0xf7f7f7);
             }
@@ -712,8 +722,10 @@ public final class UpdateScreen extends SingleClickScreen {
         noteIndents.clear();
         versionRows.clear();
         topicRows.clear();
-        labelStarts.clear();
+        itemStarts.clear();
         List<String> lines = new ArrayList<>();
+        labelWidth = 0;
+        for (String label : NOTE_LABELS) labelWidth = Math.max(labelWidth, field_146289_q.func_78256_a(label.substring(1, 3)));
         Map<String, String> groups = source.notesSince(view.current);
         for (Map.Entry<String, String> group : groups.entrySet()) {
             if (groups.size() > 1) {
@@ -727,15 +739,13 @@ public final class UpdateScreen extends SingleClickScreen {
     }
 
     // Tokens in actual published note text (【新增】, 【优化】, 【修复】), not localized UI labels.
-    private static int noteLabelColor(String line) {
-        if (line.startsWith("\u3010\u65b0\u589e\u3011")) return 0x9bff8e;
-        if (line.startsWith("\u3010\u4f18\u5316\u3011")) return 0x86d5ff;
-        if (line.startsWith("\u3010\u4fee\u590d\u3011")) return 0xffd580;
-        return 0;
-    }
+    private static final String[] NOTE_LABELS = {"\u3010\u65b0\u589e\u3011", "\u3010\u4f18\u5316\u3011", "\u3010\u4fee\u590d\u3011"};
 
-    private static int noteLabelWidth(FontRenderer fr, String label) {
-        return fr.func_78256_a(label.substring(1, 3)) + LABEL_GAP;
+    private static int noteLabelColor(String line) {
+        if (line.startsWith(NOTE_LABELS[0])) return 0x9bff8e;
+        if (line.startsWith(NOTE_LABELS[1])) return 0x86d5ff;
+        if (line.startsWith(NOTE_LABELS[2])) return 0xffd580;
+        return 0;
     }
 
     private void addNoteRow(List<String> lines, String text, int indent) {
@@ -752,7 +762,8 @@ public final class UpdateScreen extends SingleClickScreen {
                 continue;
             }
             String para = line.replaceFirst("^[-*+\\u2022\\u00b7]\\s+", "");
-            boolean item = !para.equals(line) || para.matches("^\\d+[.)]\\s+.*");
+            boolean bullet = !para.equals(line);
+            boolean item = bullet || para.matches("^\\d+[.)]\\s+.*");
             boolean topic = !item && para.length() > 2 && para.startsWith("【")
                 && para.indexOf('】') == para.length() - 1;
             int previous = lines.size() - 1;
@@ -760,15 +771,17 @@ public final class UpdateScreen extends SingleClickScreen {
                     && !topicRows.get(previous) && !versionRows.get(previous)) addNoteRow(lines, "", 0);
             gap = false;
             int start = lines.size();
-            int indent = item ? LIST_INDENT * (Character.isWhitespace(raw.charAt(0)) ? 2 : 1) : 0;
+            int indent = item && Character.isWhitespace(raw.charAt(0)) ? LIST_INDENT : 0;
             String prefix = "";
             if (topic) para = para.substring(1, para.length() - 1);
             else if (noteLabelColor(para) != 0) {
                 prefix = para.substring(0, 4);
                 para = para.substring(prefix.length()).trim();
-                indent += noteLabelWidth(fr, prefix);
-                labelStarts.set(start);
             }
+            if (bullet || !prefix.isEmpty()) {
+                indent += labelWidth + LABEL_GAP;
+                itemStarts.set(start);
+            } else if (item) indent += LIST_INDENT;
             int available = Math.max(1, maxWidth - indent);
             StringBuilder cur = new StringBuilder();
             for (int i = 0; i < para.length(); i++) {

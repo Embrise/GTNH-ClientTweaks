@@ -99,7 +99,7 @@ public final class VerifyClientUi {
             }
             state.set(null, UpdateManager.State.UPDATE_AVAILABLE);
             latest.set(null, new UpdateManifest("1.0.0", "", "", "", "", 0, "",
-                "- first\n" + String.join("\n", java.util.Collections.nCopies(20, "more")), java.util.Collections.emptyMap()));
+                "- first\n" + String.join("\n", java.util.Collections.nCopies(80, "more")), java.util.Collections.emptyMap()));
             updates.field_146289_q.lines.clear();
             updates.func_73863_a(0, 0, 0);
             if (!updates.field_146289_q.lines.containsValue("first")) throw new AssertionError("Missing notes");

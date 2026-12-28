@@ -132,11 +132,11 @@ public final class VerifyUpdateSettingsLanguage {
         List<Integer> indents = (List<Integer>) field(UpdateScreen.class, "noteIndents").get(screen);
         BitSet topics = (BitSet) field(UpdateScreen.class, "topicRows").get(screen);
         BitSet versions = (BitSet) field(UpdateScreen.class, "versionRows").get(screen);
-        BitSet labels = (BitSet) field(UpdateScreen.class, "labelStarts").get(screen);
+        BitSet items = (BitSet) field(UpdateScreen.class, "itemStarts").get(screen);
         int plain = rows.indexOf("Plain paragraph."), topic = rows.indexOf("界面与合成站");
         check(indents.get(plain) == 0 && rows.get(plain + 1).isEmpty() && rows.get(topic - 1).equals("Second paragraph."),
             "Paragraph gap is retained, but a topic does not need a full blank row before it");
-        check(topics.get(topic) && indents.get(topic) == 0 && labels.get(rows.indexOf("【新增】Historical change"))
+        check(topics.get(topic) && indents.get(topic) == 0 && items.get(rows.indexOf("【新增】Historical change"))
             && !topics.get(rows.indexOf("【新增】Historical change")), "Topic has no outer brackets; old classified note still has a short label");
         check(indents.get(rows.indexOf("Nested item")) > indents.get(rows.indexOf("1. Numbered step"))
             && indents.get(rows.indexOf("1. Numbered step")) > indents.get(plain), "Nested and ordered lists retain structure by indentation");
@@ -149,9 +149,11 @@ public final class VerifyUpdateSettingsLanguage {
         int unlabelled = 0, tagged = 0;
         while (!rows.get(unlabelled).startsWith("Wide body")) unlabelled++;
         while (!rows.get(tagged).startsWith("【优化】Tagged body")) tagged++;
-        check(indents.get(unlabelled).equals(indents.get(unlabelled + 1)) && labels.get(tagged) && !labels.get(tagged + 1)
-            && indents.get(tagged).equals(indents.get(tagged + 1)) && indents.get(tagged) > indents.get(unlabelled),
-            "List and labeled body wrap at their own exact continuing text indent");
+        check(indents.get(unlabelled).equals(indents.get(unlabelled + 1)) && items.get(tagged) && !items.get(tagged + 1)
+            && indents.get(tagged).equals(indents.get(tagged + 1)) && indents.get(tagged).equals(indents.get(unlabelled))
+            && items.get(unlabelled) && !items.get(unlabelled + 1) && !items.get(plain)
+            && !items.get(rows.indexOf("1. Numbered step")) && items.get(rows.indexOf("Old note")),
+            "Only the first row gets a marker and all list bodies share one column");
         int capacity = noteField(screen, "capacity"), max = Math.max(0, rows.size() - capacity);
         Map<String, Integer> colors = new LinkedHashMap<>();
         Map<String, int[]> positions = new LinkedHashMap<>();
@@ -171,6 +173,8 @@ public final class VerifyUpdateSettingsLanguage {
         check(colors.get("新增") == 0x9bff8e && colors.get("优化") == 0x86d5ff && colors.get("修复") == 0xffd580
             && colors.get("Fresh option") == 0xf7f7f7 && colors.get("Plain paragraph.") == 0xf7f7f7
             && colors.get("Historical change") == 0xf7f7f7 && first[0] == continuation[0]
+            && first[0] == positions.get("Old note")[0] && first[0] == positions.get("Fresh option")[0]
+            && first[0] == positions.get("Safe backup")[0] && first[0] == positions.get(rows.get(unlabelled))[0]
             && positions.get(rows.get(unlabelled))[0] == positions.get(rows.get(unlabelled + 1))[0],
             "Only unbracketed short labels are colored; all body text is bright and wraps to its actual text position");
         bounds(screen);
