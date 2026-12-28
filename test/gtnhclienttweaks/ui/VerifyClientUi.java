@@ -42,7 +42,7 @@ public final class VerifyClientUi {
         updates.field_146295_m = height;
         updates.func_73866_w_();
         updates.func_73863_a(0, 0, 0);
-        int buttonWidth = Math.min(100, (Math.min(380, width - 20) - 10) / 3);
+        int buttonWidth = (Math.min(380, width - 20) - 10) / 3;
         int footerLeft = width / 2 - (3 * buttonWidth + 10) / 2;
         if (updates.field_146292_n.size() != 3
                 || !updates.field_146292_n.get(0).field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.openRelease"))
@@ -58,7 +58,7 @@ public final class VerifyClientUi {
         detail.setAccessible(true);
         Object previousDetail = detail.get(null);
         try {
-            String title = L10n.tr("gtnhclienttweaks.update.title");
+            String title = "§l" + L10n.tr("gtnhclienttweaks.update.title");
             String current = L10n.tr("gtnhclienttweaks.update.current",
                 ModVersion.displayVersion(UpdateManager.getCurrentVersion()));
             int titleY = textY(updates, title), currentY = textY(updates, current);
@@ -114,7 +114,7 @@ public final class VerifyClientUi {
                 if (from == null || to == null || from[1] != to[1]
                     || updates.field_146289_q.colors.get(latestLabel) != UiChrome.TEXT_PRIMARY)
                     throw new AssertionError("Current and highlighted target share the version line");
-            } else if (textY(updates, latestLabel) >= textY(updates, current))
+            } else if (textY(updates, current) >= textY(updates, latestLabel))
                 throw new AssertionError("Narrow version display keeps both full identities");
             int y = textY(updates, "first");
             Mouse.x = updates.field_146297_k.field_71443_c / 2;

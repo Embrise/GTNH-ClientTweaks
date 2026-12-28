@@ -12,7 +12,6 @@ import java.lang.reflect.Constructor;
 import java.lang.reflect.Field;
 import java.lang.reflect.Method;
 import java.nio.file.Paths;
-import java.util.BitSet;
 import java.util.Collections;
 import java.util.List;
 import java.util.LinkedHashMap;
@@ -144,35 +143,40 @@ public final class VerifyUpdateSettingsLanguage {
         field(UpdateManager.class, "activeManifest").set(null, null);
         field(UpdateManager.class, "downloadError").set(null, false);
         draw(screen);
-        List<String> rows = (List<String>) field(UpdateScreen.class, "notes").get(screen);
-        List<Integer> indents = (List<Integer>) field(UpdateScreen.class, "noteIndents").get(screen);
-        BitSet topics = (BitSet) field(UpdateScreen.class, "topicRows").get(screen);
-        BitSet versions = (BitSet) field(UpdateScreen.class, "versionRows").get(screen);
+        List<UpdateScreen.NoteLine> lines = (List<UpdateScreen.NoteLine>) field(UpdateScreen.class, "notes").get(screen);
+        List<String> rows = new java.util.ArrayList<>();
+        for (UpdateScreen.NoteLine line : lines) rows.add(line.text);
         int plain = rows.indexOf("Plain paragraph."), topic = rows.indexOf("界面与合成站");
-        check(indents.get(plain) == 0 && rows.get(plain + 1).isEmpty() && rows.get(topic - 1).isEmpty()
-            && rows.get(topic - 2).equals("Second paragraph."),
-            "Authored paragraph and topic spacing is retained");
-        Map<Integer, String> badges = (Map<Integer, String>) field(UpdateScreen.class, "noteBadges").get(screen);
-        check(topics.get(topic) && indents.get(topic) == 0
-            && "新增".equals(badges.get(rows.indexOf("Historical change")))
-            && !topics.get(rows.indexOf("Historical change")), "Old classification remains intact as a badge, not a heading");
-        check(indents.get(rows.indexOf("Nested item")) > indents.get(rows.indexOf("1. Numbered step"))
-            && indents.get(rows.indexOf("1. Numbered step")) > indents.get(plain), "Nested and ordered lists retain structure by indentation");
-        check(versions.get(rows.indexOf("v9.1.0")) && versions.get(rows.indexOf("v9.0.5")), "Actual cumulative version headings are retained");
+        check(lines.get(plain).indent == 0 && lines.get(plain + 1).height == 5
+            && rows.get(plain + 1).isEmpty() && rows.get(topic - 1).isEmpty()
+            && lines.get(topic - 1).height == 8 && rows.get(topic - 2).equals("Second paragraph."),
+            "Paragraphs and module breaks have distinct spacing");
+        int historic = rows.indexOf("Historical change");
+        check(lines.get(topic).heading && lines.get(topic).indent == 0
+            && "新增".equals(lines.get(historic).label) && !lines.get(historic).heading,
+            "Historical classification remains authored text, not a topic");
+        check(lines.get(rows.indexOf("Nested item")).indent > lines.get(rows.indexOf("1. Numbered step")).indent
+            && lines.get(rows.indexOf("1. Numbered step")).indent > lines.get(plain).indent,
+            "Nested and ordered lists retain structure by indentation");
+        check(lines.get(rows.indexOf("v9.1.0")).heading && lines.get(rows.indexOf("v9.0.5")).heading,
+            "Actual cumulative version headings are retained");
         int heading = 0;
         while (!rows.get(heading).startsWith("Long topic")) heading++;
-        int headingEnd = topics.nextClearBit(heading);
+        int headingEnd = heading;
+        while (headingEnd < lines.size() && lines.get(headingEnd).heading) headingEnd++;
         check(headingEnd > heading + 1 && String.join("", rows.subList(heading, headingEnd)).equals(longTopic),
             "Long topic wraps completely without brackets");
         int unlabelled = 0, tagged = 0;
         while (!rows.get(unlabelled).startsWith("Wide body")) unlabelled++;
         while (!rows.get(tagged).startsWith("Tagged body")) tagged++;
-        check(indents.get(unlabelled).equals(indents.get(unlabelled + 1))
-            && indents.get(tagged).equals(indents.get(tagged + 1)) && indents.get(tagged) > indents.get(unlabelled)
-            && "优化".equals(badges.get(tagged)) && !badges.containsKey(tagged + 1)
-            && indents.get(rows.indexOf("1. Numbered step")).equals(indents.get(unlabelled))
-            && indents.get(rows.indexOf("Old note")).equals(indents.get(unlabelled)),
-            "A badge reserves the same body indentation for wrapped continuations but is drawn once");
+        check(lines.get(unlabelled).indent == lines.get(unlabelled + 1).indent
+            && lines.get(tagged).indent == lines.get(tagged + 1).indent
+            && lines.get(tagged).indent > lines.get(unlabelled).indent
+            && "优化".equals(lines.get(tagged).label) && lines.get(tagged + 1).label == null
+            && lines.get(rows.indexOf("Old note")).indent == lines.get(unlabelled).indent,
+            "Wrapped continuations retain the same body column while the category appears only once");
+        check(rows.get(tagged - 1).isEmpty() && lines.get(tagged - 1).height == 3,
+            "Separate list items have a smaller gap than paragraphs and topics");
         int max = noteField(screen, "maxOffset");
         Map<String, Integer> colors = new LinkedHashMap<>();
         Map<String, int[]> positions = new LinkedHashMap<>();
@@ -192,26 +196,26 @@ public final class VerifyUpdateSettingsLanguage {
             GuiScreen.rectangles = null;
         }
         check(colors.get("§lv9.1.0") == UiChrome.TEXT_PRIMARY && colors.get("§lv9.0.5") == UiChrome.TEXT_PRIMARY
-            && colors.get("§l界面与合成站") == 0xffe2aa
-            && colors.get("§l" + rows.get(heading + 1)) == 0xffe2aa,
-            "Every topic uses the same heading style, distinct from version titles");
+            && colors.get("§l界面与合成站") == 0xdddddd
+            && colors.get("§l" + rows.get(heading + 1)) == 0xdddddd,
+            "Version and module headings are distinguished without additional accent colours");
         for (String title : new String[]{"§l界面与合成站", "§lv9.1.0", "§l" + rows.get(heading + 1)}) {
-            check(positions.get(title)[0] == screen.field_146294_l / 2 - screen.field_146289_q.func_78256_a(title) / 2,
-                "All topic and version heading rows are centered: " + title);
+            check(positions.get(title)[0] == positions.get("Plain paragraph.")[0],
+                "All note headings share the reader's left margin: " + title);
         }
         int[] first = positions.get(rows.get(tagged)), continuation = positions.get(rows.get(tagged + 1));
-        check(colors.get("新增") == UiChrome.TEXT_PRIMARY && colors.get("优化") == UiChrome.TEXT_PRIMARY
-            && colors.get("修复") == UiChrome.TEXT_PRIMARY
+        check(colors.get("新增") == 0x9bd4aa && colors.get("优化") == 0x8fc5e3
+            && colors.get("修复") == 0xe8bf82
             && colors.get("Fresh option") == 0xf7f7f7 && colors.get("Plain paragraph.") == 0xf7f7f7
             && colors.get("Historical change") == 0xf7f7f7 && first[0] == continuation[0]
             && first[0] > positions.get("Old note")[0] && first[0] == positions.get("Fresh option")[0]
             && first[0] == positions.get("Safe backup")[0] && first[0] > positions.get(rows.get(unlabelled))[0]
-            && positions.get(rows.get(unlabelled))[0] == positions.get(rows.get(unlabelled + 1))[0],
-            "Solid badges leave the body bright white and align labelled continuations");
-        for (int color : new int[]{0xff287449, 0xff25698d, 0xff915d27}) {
-            check(rectangles.stream().anyMatch(r -> r[4] == color && r[3] - r[1] == 11
-                && r[2] < first[0]), "Actual solid badge is drawn before the body");
-        }
+            && positions.get(rows.get(unlabelled))[0] == positions.get(rows.get(unlabelled + 1))[0]
+            && positions.get("新增")[0] == positions.get("优化")[0] && positions.get("优化")[0] == positions.get("修复")[0],
+            "Native text labels are coloured in one aligned column; all body continuations stay aligned");
+        check(rectangles.stream().noneMatch(r -> r[4] == 0xff287449 || r[4] == 0xff25698d || r[4] == 0xff915d27
+                || r[4] == 0xff9bd4aa || r[4] == 0xff8fc5e3 || r[4] == 0xffe8bf82),
+            "No filled classification badges are drawn");
         centeredPage(screen);
     }
 
@@ -244,8 +248,8 @@ public final class VerifyUpdateSettingsLanguage {
             screen.func_73866_w_();
             draw(screen);
             check(button(screen, 1).field_146126_j.equals(L10n.tr(U + "btn.downloadVersion",
-                ModVersion.displayVersion(stable.version))) && button(screen, 1).lastDrawnLabel.equals("§a" + button(screen, 1).field_146126_j),
-                "Stable download retains its native control and is the highlighted main action");
+                ModVersion.displayVersion(stable.version))) && button(screen, 1).lastDrawnLabel.equals(button(screen, 1).field_146126_j),
+                "Stable download uses its native control and full action row");
             check(button(screen, 5).lastDrawnLabel.equals(button(screen, 5).field_146126_j)
                 && button(screen, 2).lastDrawnLabel.equals(button(screen, 2).field_146126_j)
                 && button(screen, 3).lastDrawnLabel.equals(button(screen, 3).field_146126_j),
@@ -259,7 +263,12 @@ public final class VerifyUpdateSettingsLanguage {
                 && screen.field_146289_q.drawn.contains("stable note"), "Stable release notes identify the actual shown stable version");
             centeredPage(screen);
             int footerY = button(screen, 2).field_146129_i;
-            check(noteField(screen, "notesBottom") == noteField(screen, "notesTop") + noteField(screen, "capacity") * 13 + 7,
+            int panelLeft = noteField(screen, "center") - noteField(screen, "notesWidth") / 2;
+            check(Math.abs(button(screen, 3).field_146128_h - panelLeft) <= 1
+                    && Math.abs(button(screen, 4).field_146128_h + button(screen, 4).field_146120_f
+                        - panelLeft - noteField(screen, "notesWidth")) <= 2,
+                "Reader and native footer controls form one visual column");
+            check(noteField(screen, "notesBottom") == noteField(screen, "notesTop") + noteField(screen, "capacity") * 12 + 7,
                 "A short release does not leave a large empty reading panel");
             // Single-line notes have no actionable track or navigation.
             int shortTrackX = noteField(screen, "center") + noteField(screen, "notesWidth") / 2 - 4;
@@ -282,8 +291,8 @@ public final class VerifyUpdateSettingsLanguage {
             centeredPage(screen);
             for (int i = 0; i < 12; i++) screen.func_73876_c();
             draw(screen);
-            check(button(screen, 1).field_146124_l && button(screen, 1).lastDrawnLabel.equals("§e" + button(screen, 1).field_146126_j),
-                "Preview confirmation delay still gates the highlighted action");
+            check(button(screen, 1).field_146124_l && button(screen, 1).lastDrawnLabel.equals(button(screen, 1).field_146126_j),
+                "Preview confirmation delay still gates the native action");
             // Cancel without pressing confirmation/download.
             screen.func_73869_a((char) 0, 1);
             draw(screen);
@@ -373,16 +382,18 @@ public final class VerifyUpdateSettingsLanguage {
             structuredNotes(screen);
 
             // Use precisely the real width: the period follows a full Chinese line.
-            int chars = (noteField(screen, "notesWidth") - 24) / screen.field_146289_q.func_78256_a("甲");
+            int chars = (noteField(screen, "notesWidth") - 28) / screen.field_146289_q.func_78256_a("甲");
             String paragraph = String.join("", Collections.nCopies(chars, "甲")) + "。";
             field(UpdateManager.class, "latestManifest").set(null, manifest("2.9-9.1.1", paragraph + "\n\nSecond"));
             draw(screen);
             List<?> punctuation = (List<?>) field(UpdateScreen.class, "notes").get(screen);
-            check(!punctuation.get(1).toString().startsWith("。") && String.join("", punctuation.stream()
-                    .map(Object::toString).toArray(String[]::new)).equals(paragraph + "Second"),
-                "CJK punctuation stays with the preceding character without losing text");
-            String prior = punctuation.get(punctuation.size() - 3).toString();
-            check(screen.field_146289_q.positions.get("Second")[1] - screen.field_146289_q.positions.get(prior)[1] == 18,
+            List<String> wrapped = new java.util.ArrayList<>();
+            for (Object row : punctuation) wrapped.add(((UpdateScreen.NoteLine) row).text);
+            check(!wrapped.get(1).startsWith("。") && wrapped.get(1).length() > 3
+                    && String.join("", wrapped).equals(paragraph + "Second"),
+                "CJK punctuation and the short trailing fragment stay with enough preceding text");
+            String prior = wrapped.get(wrapped.size() - 3);
+            check(screen.field_146289_q.positions.get("Second")[1] - screen.field_146289_q.positions.get(prior)[1] == 17,
                 "Paragraph spacing is five pixels rather than an entire additional line");
             centeredPage(screen);
             StringBuilder lots = new StringBuilder();
@@ -399,8 +410,12 @@ public final class VerifyUpdateSettingsLanguage {
             check(noteWidth <= width - 20 && noteWidth == Math.min(380, width - 20),
                 "Centered readable column is capped on wide viewports and keeps margins on small ones");
             check(height <= 300 || capacity > 12, "Tall viewports are not limited to twelve note rows");
-            int used = noteField(screen, "notesBottom") - noteField(screen, "notesTop") - 7 - capacity * 13;
-            check(used >= 0 && used < 13, "Viewport displays all complete rows without clipping");
+            List<?> longRows = (List<?>) field(UpdateScreen.class, "notes").get(screen);
+            int used = noteField(screen, "notesBottom") - noteField(screen, "notesTop") - 7;
+            int start = noteField(screen, "offset");
+            for (int i = start; i < start + capacity; i++) used -= ((UpdateScreen.NoteLine) longRows.get(i)).height;
+            check(used >= 0 && used < ((UpdateScreen.NoteLine) longRows.get(start + capacity)).height,
+                "Viewport displays all complete lines and gaps without clipping");
             centeredPage(screen);
             if (width > 380) {
                 screen.func_73869_a((char) 0, 207);
