@@ -260,6 +260,8 @@ public final class VerifyUpdateSettingsLanguage {
                 && button(screen, 2).lastDrawnLabel.equals(button(screen, 2).field_146126_j)
                 && button(screen, 3).lastDrawnLabel.equals(button(screen, 3).field_146126_j),
                 "Secondary and auxiliary controls keep their native foreground");
+            check(screen.field_146289_q.colors.get(L10n.tr(U + "state.available")) == UiChrome.ACCENT_GREEN,
+                "Available update status is green");
             check(screen.field_146289_q.colors.get(L10n.tr(U + "latest", ModVersion.displayVersion(stable.version))) == UiChrome.TEXT_PRIMARY,
                 "Actual target version stands out in the header");
             check(button(screen, 5).field_146126_j.equals(L10n.tr(U + "btn.viewVersion",

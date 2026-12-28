@@ -414,7 +414,7 @@ public final class UpdateScreen extends SingleClickScreen {
                 break;
             case UPDATE_AVAILABLE:
                 statusText = L10n.tr("gtnhclienttweaks.update.state.available");
-                statusColor = UiChrome.ACCENT_BLUE;
+                statusColor = UiChrome.ACCENT_GREEN;
                 if (!view.canReplace) {
                     detailText = L10n.tr("gtnhclienttweaks.update.manualDownloadHint");
                 }
