@@ -10,7 +10,7 @@ import net.minecraft.client.gui.FontRenderer;
 
 /** One measured footer for import review. It owns geometry, not permission or worker state. */
 final class ReviewFooter {
-    private static final int ROW = 10, GAP = 3, FEEDBACK = 18, LEGACY = 12, GROUP_NAV_GAP = 6;
+    private static final int ROW = 10, GAP = 3, FEEDBACK = 18, LEGACY = 12;
 
     static final class Consent {
         final boolean source;
@@ -29,11 +29,10 @@ final class ReviewFooter {
     }
 
     final List<Consent> consents;
-    final List<String> headingLines, summaryLines;
-    final int left, right, rangeRight, rangeY, headingX, headingY, headingWidth;
+    final List<String> summaryLines;
+    final int left, right, rangeRight, rangeY, buttonWidth;
     final int feedbackY, barY, legacyY, listEnd, cardTop, backY, nextY;
     final int statusRight, errorActionX, legacyActionX;
-    final boolean inline;
 
     ReviewFooter(FontRenderer font, int left, int right, int rangeRight, int panelTop, int initialCardTop,
                  int rowH, int footerY, int screenHeight, int backWidth, int nextWidth, boolean useSidePanel,
@@ -44,47 +43,38 @@ final class ReviewFooter {
         int room = right - left;
         boolean splitNav = !reading && backWidth + nextWidth + 6 > room;
         int navHeight = splitNav ? 23 : 0;
-        String heading = L10n.tr("gtnhclienttweaks.migration.review.confirmations");
         String source = L10n.tr("gtnhclienttweaks.migration.world.closed");
         String risk = L10n.tr("gtnhclienttweaks.mods.confirmRisk");
         needsSource &= !reading;
         needsRisk &= !reading;
         boolean permits = needsSource || needsRisk;
-        int labelsWidth = (needsSource ? font.func_78256_a(source) + 16 : 0)
-            + (needsRisk ? font.func_78256_a(risk) + 16 : 0) + (needsSource && needsRisk ? 8 : 0);
+        int sourceWidth = needsSource ? font.func_78256_a(source) + 16 : 0;
+        int riskWidth = needsRisk ? font.func_78256_a(risk) + 16 : 0;
+        int labelsWidth = sourceWidth + riskWidth + (needsSource && needsRisk ? 8 : 0);
         int centerRoom = room - backWidth - nextWidth - 12;
         int rightRoom = right - rangeRight - 6;
-        boolean wide = useSidePanel && !splitNav && rightRoom >= 100;
-        // A wide consent group is a right-aligned measured block, not the whole detail column.
-        // Its labels are left-aligned and may wrap inside the right lane if the font is wide.
-        int naturalWidth = Math.max(font.func_78256_a(heading), Math.max(
-            needsSource ? font.func_78256_a(source) + 16 : 0,
-            needsRisk ? font.func_78256_a(risk) + 16 : 0));
-        // Compact navigation is possible only when the complete controls and heading fit the center.
-        inline = permits && !wide && !splitNav && labelsWidth <= centerRoom
-            && font.func_78256_a(heading) <= centerRoom;
-        headingWidth = wide ? Math.min(naturalWidth, rightRoom) : inline ? centerRoom : room;
-        headingX = wide ? right - headingWidth : inline ? left + backWidth + 6 : left;
+        boolean wide = useSidePanel && !splitNav && rightRoom >= nextWidth;
+        // Let long labels widen Import within the detail lane. Wrap any excess.
+        buttonWidth = wide ? Math.max(nextWidth, Math.min(rightRoom, Math.max(sourceWidth, riskWidth))) : nextWidth;
+        boolean inline = permits && !wide && !splitNav && labelsWidth <= centerRoom;
+        int groupWidth = wide ? buttonWidth : inline ? centerRoom : room;
         statusRight = wide ? rangeRight : right;
-        headingLines = permits ? wrap(font, heading, headingWidth) : Collections.emptyList();
         summaryLines = reading ? wrap(font, summary, room) : Collections.emptyList();
-        boolean horizontal = permits && !wide && labelsWidth <= headingWidth;
+        boolean horizontal = permits && !wide && labelsWidth <= groupWidth;
         List<Consent> marks = new ArrayList<>();
         if (needsSource) marks.add(new Consent(font, true, source,
-            horizontal ? font.func_78256_a(source) + 16 : headingWidth));
+            Math.min(sourceWidth, groupWidth)));
         if (needsRisk) marks.add(new Consent(font, false, risk,
-            horizontal ? font.func_78256_a(risk) + 16 : headingWidth));
+            Math.min(riskWidth, groupWidth)));
         consents = Collections.unmodifiableList(marks);
         int markHeight = horizontal ? marks.stream().mapToInt(c -> c.height).max().orElse(0)
             : marks.stream().mapToInt(c -> c.height).sum();
-        int headingHeight = headingLines.size() * ROW;
-        int groupHeight = permits && !inline ? headingHeight + 2 + markHeight : 0;
+        int groupHeight = permits && !inline ? GAP + markHeight : 0;
         int countHeight = reading ? summaryLines.size() * ROW : ROW;
         // On wide review the left range/error/defaults lane and the right consent group
         // share one band. On compact review they are arranged in independent rows.
         int leftHeight = GAP + FEEDBACK + (hasLegacy ? LEGACY : 0) + GAP + countHeight;
-        int contentHeight = wide ? Math.max(leftHeight, permits ? GROUP_NAV_GAP + groupHeight : 0)
-            : leftHeight + (inline ? headingHeight + GAP : groupHeight > 0 ? GAP + groupHeight : 0);
+        int contentHeight = wide ? Math.max(leftHeight, groupHeight) : leftHeight + groupHeight;
         int reserved = navHeight + contentHeight + GAP;
         int required = initialCardTop + (reading ? rowH : 24 + 6 + rowH);
         // Small logical windows can use the outer bottom margin and the spare space below the header.
@@ -95,15 +85,13 @@ final class ReviewFooter {
         cardTop = Math.max(panelTop + 34, initialCardTop - remaining);
         backY = nextY - navHeight;
         int navTop = backY;
-        int feedbackEnd = navTop - GAP - (inline ? headingHeight + GAP : 0);
-        feedbackY = feedbackEnd - FEEDBACK;
+        feedbackY = navTop - GAP - FEEDBACK;
         barY = feedbackY + 11;
         legacyY = hasLegacy ? feedbackY - LEGACY : -1;
         int contentTop = navTop - contentHeight;
         rangeY = contentTop;
-        headingY = wide ? navTop - GROUP_NAV_GAP - groupHeight
-            : inline ? navTop - headingHeight - 1 : contentTop + countHeight + GAP;
-        int x = headingX, y = inline ? navTop + 4 : headingY + headingHeight + 2;
+        int x = wide ? right - buttonWidth : inline ? left + backWidth + 6 : left;
+        int y = wide ? navTop - groupHeight : inline ? navTop + 4 : contentTop + countHeight + GAP;
         for (Consent mark : marks) {
             mark.x = x;
             mark.y = y;
@@ -146,12 +134,9 @@ final class ReviewFooter {
             activity.drawImportProgress(font, left, feedbackY, barY, right - left);
             return;
         }
-        for (int i = 0; i < headingLines.size(); i++)
-            UiChrome.drawTrimmed(font, headingLines.get(i), headingX, headingY + i * ROW,
-                headingWidth, UiChrome.TEXT_PRIMARY);
         for (Consent mark : consents) {
             boolean checked = mark.source ? plan.sourceClosed : plan.modRiskAccepted;
-            UiChrome.drawChoiceMark(mark.x, mark.y, checked, false, mark.hit(mx, my));
+            UiChrome.drawChoiceMark(mark.x, mark.y + 1, checked, false, mark.hit(mx, my));
             for (int i = 0; i < mark.lines.size(); i++)
                 UiChrome.drawTrimmed(font, mark.lines.get(i), mark.x + 16, mark.y + 1 + i * ROW,
                     mark.width - 16, checked ? UiChrome.TEXT_PRIMARY : UiChrome.ACCENT_GOLD);

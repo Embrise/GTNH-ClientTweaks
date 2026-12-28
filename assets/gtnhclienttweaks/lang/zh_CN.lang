@@ -252,7 +252,6 @@ gtnhclienttweaks.migration.warning.tipTitle=操作提示
 gtnhclienttweaks.migration.warning.tipDesc=确认只勾选此项，不会立即迁移。取消不影响其他已选内容。
 
 gtnhclienttweaks.migration.review.exportTitle=第 2 步：确认导出
-gtnhclienttweaks.migration.review.confirmations=勾选以下项目后才能导入：
 gtnhclienttweaks.migration.review.importTitle=第 3 步：确认导入
 gtnhclienttweaks.migration.review.exportHint=确认保存位置和导出内容
 gtnhclienttweaks.migration.review.importHint=覆盖前会备份原文件，导入后请重启游戏

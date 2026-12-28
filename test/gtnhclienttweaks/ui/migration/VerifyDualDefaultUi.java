@@ -189,7 +189,7 @@ public final class VerifyDualDefaultUi {
             L10n.tr("gtnhclienttweaks.migration.diff.chosen", 1, 1)),
             "Review denominator excludes the other unselected change of defaults");
         ReviewFooter footer = screen.frame.reviewFooter;
-        check(footer.legacyY < 0 && footer.consents.isEmpty() && footer.headingLines.isEmpty()
+        check(footer.legacyY < 0 && footer.consents.isEmpty()
             && footer.summaryLines.isEmpty(), "Selected dual defaults do not create a legacy or permission footer");
         // Simulate a stale caller mutating the live model while the confirmation page is open.
         item.toggleSetting(PATH, second);

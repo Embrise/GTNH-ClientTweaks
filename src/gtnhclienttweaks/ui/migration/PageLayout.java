@@ -99,6 +99,7 @@ final class PageLayout {
         nextWidth = Math.min(room, Math.max(84, font.func_78256_a(next) + 10));
         reviewFooter = new ReviewFooter(font, left, actionRight, right, panelTop, cardTop, rowH,
             footerY, height, backWidth, nextWidth, useSidePanel, reading, source, risk, legacy, summary);
+        nextWidth = reviewFooter.buttonWidth;
         footerY = reviewFooter.nextY;
         cardTop = reviewFooter.cardTop;
         listY = cardTop;
