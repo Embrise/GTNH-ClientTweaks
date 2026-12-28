@@ -33,11 +33,16 @@ def parse_version(value, *, allow_dev=True):
     return track, base, "dev" if internal else phase or "stable", (*parts, rank, number, int(bool(internal)))
 
 
+def full_display_version(version):
+    """Display a recognized machine version without altering its identity."""
+    return version.replace("-", "-v", 1) if parse_version(version) else version
+
+
 def release_tag(version):
     """The sole tag format for new public releases and their internal stages."""
     if not parse_version(version, allow_dev=False):
         raise ValueError("Expected a non-dev version for release identity")
-    return version.replace("-", "-v", 1)
+    return full_display_version(version)
 
 
 def release_version_from_tag(tag):

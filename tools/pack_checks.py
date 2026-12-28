@@ -45,18 +45,17 @@ def collect_class_fixtures(pack, srg, work):
 
 def fresh_official_packs(pack, work):
     fresh_packs = []
-    if pack is not None:
-        for label in packs.versions():
-            archive = pack.with_name(f"GT_New_Horizons_{label}_Java_17-26.zip")
-            with zipfile.ZipFile(_real_path(archive, "official static archive")) as z:
-                prefix = f"GT New Horizons {label}/.minecraft/"
-                game = Path(tempfile.mkdtemp(prefix="新客户端 ", dir=work)) / ".minecraft"
-                sample = next(n for n in z.namelist() if n.startswith(prefix + "mods/AFSU-") and n.endswith(".jar"))
-                for rel in ("config/GTNewHorizons/dreamcraft.cfg", "config/DreamCoreMod.properties", "mods/sample.jar"):
-                    dest = game / rel
-                    dest.parent.mkdir(parents=True, exist_ok=True)
-                    dest.write_bytes(z.read(sample if rel.startswith("mods/") else prefix + rel))
-                fresh_packs.extend((label, str(game)))
+    for label in packs.versions():
+        archive = pack.with_name(f"GT_New_Horizons_{label}_Java_17-26.zip")
+        with zipfile.ZipFile(_real_path(archive, "official static archive")) as z:
+            prefix = f"GT New Horizons {label}/.minecraft/"
+            game = Path(tempfile.mkdtemp(prefix="新客户端 ", dir=work)) / ".minecraft"
+            sample = next(n for n in z.namelist() if n.startswith(prefix + "mods/AFSU-") and n.endswith(".jar"))
+            for rel in ("config/GTNewHorizons/dreamcraft.cfg", "config/DreamCoreMod.properties", "mods/sample.jar"):
+                dest = game / rel
+                dest.parent.mkdir(parents=True, exist_ok=True)
+                dest.write_bytes(z.read(sample if rel.startswith("mods/") else prefix + rel))
+            fresh_packs.extend((label, str(game)))
     return fresh_packs
 
 def verify_packs(work, java_tmp, test_env, cp, pack, srg, java, after_core):

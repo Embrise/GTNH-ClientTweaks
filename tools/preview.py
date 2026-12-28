@@ -2,6 +2,8 @@
 import csv
 import json
 
+from tools.version import full_display_version
+
 
 def generate(root, work, out, pages, version):
     layouts, pool, ids = {}, [], {}
@@ -22,7 +24,7 @@ def generate(root, work, out, pages, version):
     if not metrics or any(layouts[size][scale][h][-1][0] != 1024
                           for size in layouts for scale in layouts[size] for h in ("0", "10")):
         raise ValueError("Incomplete preview data")
-    html = (root / "template/preview.html").read_text(encoding="utf-8").replace("@VERSION@", version)
+    html = (root / "template/preview.html").read_text(encoding="utf-8").replace("@VERSION@", full_display_version(version))
     for token, payload in (("@DATA@", layouts), ("@POOL@", pool), ("@METRICS@", metrics)):
         html = html.replace(token, json.dumps(payload, separators=(",", ":")))
     preview = out.with_name(out.stem + "-preview.html")

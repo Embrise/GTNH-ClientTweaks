@@ -190,7 +190,7 @@ def push_refs(ref):
     git("push", "--no-follow-tags", "--no-mirror", "origin", ref)
 
 
-def push_pages(parent, files):
+def push_pages(parent, files, version):
     # Stage only the two generated files, without touching the source checkout.
     with tempfile.TemporaryDirectory(dir=BUILD) as temp:
         index = dict(os.environ, GIT_INDEX_FILE=str(Path(temp) / "index"))
@@ -200,7 +200,7 @@ def push_pages(parent, files):
             git("update-index", "--add", "--cacheinfo", "100644", blob, name, env=index)
         tree = git("write-tree", env=index).decode().strip()
     commit = git("commit-tree", tree, "-p", parent, "-m",
-                 "chore(pages): 同步 " + version_of_source() + " 更新清单与预览").decode().strip()
+                 "chore(pages): 同步 " + version + " 更新清单与预览").decode().strip()
     push_refs(commit + ":refs/heads/gh-pages")
 
 
@@ -749,7 +749,7 @@ def publish(version, approved=None, approved_sha256=None, *, pack_dir=None):
         check_push_target()
         require(publication_refs(track, identity) == (source, parent, tag_object),
                 "Remote publication refs changed before Pages; retry the verified batch")
-        push_pages(parent, pages)
+        push_pages(parent, pages, version)
     print("Checking Pages...", flush=True)
     wait_for(lambda: canonical_json(unique_json(download(SITE + path + "?check=" + str(time.time_ns()), 2097152))),
              canonical_json(manifest))

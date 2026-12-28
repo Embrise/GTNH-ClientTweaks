@@ -200,7 +200,8 @@ class ReleaseTest(unittest.TestCase):
                     return f.raw
                 return json.dumps(f.page_commits[f.remote_pages][0]).encode()
 
-            def upload_pages(parent, files):
+            def upload_pages(parent, files, version):
+                self.assertEqual(version, f.version)
                 self.assertEqual(parent, f.remote_pages)
                 f.events.append("pages")
                 f.remote_pages = "f"*40
@@ -562,6 +563,7 @@ class ReleaseTest(unittest.TestCase):
             self.assertEqual(f.tag_object, f.approved_head)
             r.check_build.assert_called_once()
             self.assertEqual(asset.call_args.args[3], f.raw)
+            self.assertEqual(r.push_pages.call_args.args[2], f.version)
             self.assertIn(("merge-base", "--is-ancestor", f.approved_head, f.head), f.calls)
 
     def test_unpublished_local_tag_cannot_resume_after_mainline_advances(self):
@@ -889,7 +891,10 @@ class ReleaseTest(unittest.TestCase):
                 tag_object = local("rev-parse", "refs/tags/fixture-tag").decode().strip()
                 with self.assertRaisesRegex(ValueError, "Baseline must be an exact commit"):
                     r.exact_commit(tag_object)
-                r.push_pages(parent, {"index.html": b"html", "update/2.9/v1.json": b"{}"})
+                approved_version = "2.9-0.4.1-rc1"
+                r.push_pages(parent, {"index.html": b"html", "update/2.9/v1.json": b"{}"}, approved_version)
+                self.assertEqual(local("show", "-s", "--format=%s", commits[0]).decode("utf8").strip(),
+                                 "chore(pages): 同步 " + approved_version + " 更新清单与预览")
                 self.assertEqual(local("show", commits[0] + ":index.html"), b"html")
                 self.assertEqual(local("show", commits[0] + ":update/2.9/v1.json"), b"{}")
                 self.assertEqual(local("write-tree").decode().strip(), tree)

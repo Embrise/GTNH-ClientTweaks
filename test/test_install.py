@@ -110,6 +110,38 @@ class InstallTests(unittest.TestCase):
             self.assertEqual(list(other_mods.iterdir()), [sentinel])
             self.assertEqual(sentinel.read_bytes(), b"unchanged")
 
+    def test_cli_reads_only_requested_instance_mods(self):
+        with _ordinary_install_temp() as tmp:
+            root = Path(tmp)
+            base, external = root / "instances", root / "external"
+            selected, selected_mods = _make_instance(base, "Exact", "Friendly")
+            other, other_mods = _make_instance(base, "Other", "Exact",
+                jars=("GTNH-ClientTweaks-7.0.0.jar",))
+            _, external_mods = _make_instance(external, "External", "Friendly")
+            jar = root / "GTNH-ClientTweaks-2.9-0.4.1.jar"
+            raw = _write_jar(jar)
+            read_name, find_files = install.read_instance_name, install._find_clienttweaks_files
+            def only_selected_mods(path):
+                self.assertEqual(path, selected_mods, "Must not list unselected mods")
+                return find_files(path)
+            def only_exact_name(path):
+                self.assertEqual(path, selected, "Exact directory must not read unrelated cfg")
+                return read_name(path)
+            with patch.dict(os.environ, {"GTNH_INSTANCES": str(external)}), \
+                    patch.object(install, "ROOT", root), \
+                    patch.object(install, "list_java_processes", return_value=[]), \
+                    patch.object(install, "_find_clienttweaks_files", side_effect=only_selected_mods), \
+                    redirect_stdout(io.StringIO()):
+                args = ["--instances-dir", str(base), "--jar", str(jar)]
+                with patch.object(install, "read_instance_name", side_effect=only_exact_name):
+                    self.assertEqual(install.main(["Exact", *args]), 0)
+                with patch.object(install, "read_instance_name", wraps=read_name) as names:
+                    self.assertEqual(install.main(["Friendly", *args]), 0)
+                    self.assertIn(other, [call.args[0] for call in names.call_args_list])
+            self.assertEqual((selected_mods / jar.name).read_bytes(), raw)
+            self.assertEqual([p.name for p in other_mods.iterdir()], ["GTNH-ClientTweaks-7.0.0.jar"])
+            self.assertEqual(list(external_mods.iterdir()), [])
+
     def test_discover_and_match_instances(self):
         with _ordinary_install_temp() as tmp:
             base = Path(tmp)

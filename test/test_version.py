@@ -7,7 +7,8 @@ from pathlib import Path
 from unittest.mock import patch
 
 import release
-from tools.version import internal_version, parse_version, release_tag
+from tools.version import full_display_version, internal_version, parse_version, release_tag
+from tools import preview
 
 
 class VersionTests(unittest.TestCase):
@@ -42,6 +43,28 @@ class VersionTests(unittest.TestCase):
         self.assertNotEqual(parse_version("2.9-0.4.1")[0], parse_version("2.10-0.4.1")[0])
         self.assertEqual(parse_version("2.9-00.04.002-preview2")[3], parse_version("2.9-0.4.2-preview2")[3])
 
+
+    def test_full_display_in_generated_page(self):
+        root = Path(__file__).resolve().parents[1]
+        with tempfile.TemporaryDirectory() as folder:
+            work = Path(folder)
+            (work / "layouts.csv").write_text("320x240/2/0,1024,1,2\n320x240/2/10,1024,1,2\n", encoding="utf8")
+            (work / "metrics.csv").write_text("320x240/2,1,2\n", encoding="utf8")
+            output = work / "output"
+            output.mkdir()
+            for raw, display in (
+                ("2.9-0.4.1-rc1", "2.9-v0.4.1-rc1"),
+                ("2.9-0.4.1-beta2+stage1+dev2.abcdef0", "2.9-v0.4.1-beta2+stage1+dev2.abcdef0"),
+            ):
+                with self.subTest(raw=raw):
+                    self.assertEqual(full_display_version(raw), display)
+                    jar = output / ("GTNH-ClientTweaks-" + raw + ".jar")
+                    preview.generate(root, work, jar, output / "pages", raw)
+                    html = (output / "pages/index.html").read_text("utf8")
+                    self.assertEqual(html.count(display), 3)
+                    self.assertNotIn(raw, html)
+                    self.assertEqual((output / (jar.stem + "-preview.html")).read_text("utf8"), html)
+            self.assertEqual(full_display_version("unknown"), "unknown")
 
     def test_invalid_syntax_and_nondev_release_gate(self):
         invalid = ("", "0.0.1", "2-0.4.1", "2.9-0.4", "2.9-192.0.2.1", "2.9-0.4.1-beta",
