@@ -103,13 +103,14 @@ public final class MigrationEngine {
             MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.ds.checking"));
             ((DataSource.ZipDataSource) src).verifyContents(progress);
         }
-        ConflictPolicy.verify(src, items, targetRoot, currentPlayerUuid);
+        Set<String> identicalTiles = ConflictPolicy.verify(src, items, targetRoot, currentPlayerUuid);
         WorldTargets.space(items, targetRoot);
         String backupSource = SourceInfo.formatPackOrigin(src.modpackVersion(), src.sourceInstance());
         if (backupSource.isEmpty()) backupSource = src.displayName();
         try (BackupTransaction backup = new BackupTransaction(targetRoot, "import", backupSource, src instanceof DataSource.DirDataSource)) {
             MigrationProgress.importProgress(progress, L10n.tr("gtnhclienttweaks.migration.worker.preparingImport"), 10);
-            return new ImportSession(src, items, targetRoot, progress, backup, snapshot).run(MigrationPlan.categories(items), currentPlayerUuid, sourceCheck);
+            return new ImportSession(src, items, targetRoot, progress, backup, snapshot)
+                .run(MigrationPlan.categories(items), currentPlayerUuid, sourceCheck, identicalTiles);
         }
     }
 

@@ -7,23 +7,15 @@ import org.gradle.jvm.toolchain.JavaLanguageVersion
 
 plugins { id 'com.gtnewhorizons.retrofuturagradle' version '2.0.5' }
 
-// Source metadata is authoritative. Ordinary compilation is always internal;
-// only explicit release preparation selects the public identity.
+def python = org.gradle.internal.os.OperatingSystem.current().isWindows() ? 'python' : 'python3'
 def sourceMetadata = file('mcmod.info')
 def sourceVersion = new JsonSlurper().parse(sourceMetadata, 'UTF-8')[0].version
-def validVersion = { value ->
-    value instanceof String && value.length() <= 100 &&
-            value ==~ /[0-9]+\.[0-9]+(\.[0-9]+)?-[0-9]+\.[0-9]+\.[0-9]+(-(preview|beta|rc)[1-9][0-9]*)?(-dev[1-9][0-9]*)?/ &&
-            !value.findAll(/[0-9]+/).any { new BigInteger(it) > Integer.MAX_VALUE }
-}
-if (!validVersion(sourceVersion)) throw new GradleException('Invalid source machine version')
-def sourceIsDev = sourceVersion ==~ /.*-dev[1-9][0-9]*/
 def candidateFlag = System.getenv('CLIENTTWEAKS_RELEASE_CANDIDATE')
 if (candidateFlag != null && candidateFlag != '1') throw new GradleException('Invalid release candidate mode')
-def releaseCandidate = candidateFlag == '1'
-if (releaseCandidate && sourceIsDev) throw new GradleException('Public candidate requires a public source machine version')
-def effectiveVersion = releaseCandidate || sourceIsDev ? sourceVersion : sourceVersion + '-dev1'
-if (!validVersion(effectiveVersion)) throw new GradleException('Derived internal machine version exceeds supported syntax')
+// The installer and release checks use this same resolver. Only reviewed candidates use source bytes.
+def effectiveVersion = providers.exec {
+    commandLine python, '-B', '-m', 'tools.version', candidateFlag == '1' ? 'candidate' : 'internal'
+}.standardOutput.asText.get().trim()
 version = effectiveVersion
 group = 'gtnhclienttweaks'
 java { toolchain { languageVersion = JavaLanguageVersion.of(8) } }
@@ -66,11 +58,15 @@ def generateVersion = tasks.register('clientTweaksVersion') {
     doLast {
         def target = generated.get().file('gtnhclienttweaks/common/BuildVersion.java').asFile
         target.parentFile.mkdirs()
-        target.setText('package gtnhclienttweaks.common; public final class BuildVersion { public static final String VALUE = "' + effectiveVersion + '"; }' + '\n', 'UTF-8')
+        target.setText("""package gtnhclienttweaks.common;
+public final class BuildVersion {
+    public static final String VALUE = "${effectiveVersion}";
+}
+""", 'UTF-8')
         def metadata = generatedMetadata.get().asFile
         metadata.parentFile.mkdirs()
         if (effectiveVersion == sourceVersion) {
-            // Existing dev and explicit public candidates preserve the exact source bytes.
+            // Explicit public candidates preserve the exact source bytes.
             metadata.bytes = sourceMetadata.bytes
         } else {
             def mods = new JsonSlurper().parse(sourceMetadata, 'UTF-8')
@@ -178,7 +174,6 @@ tasks.named('compileCompatibilityTestJava', JavaCompile) {
     dependsOn candidateTask
 }
 
-def python = org.gradle.internal.os.OperatingSystem.current().isWindows() ? 'python' : 'python3'
 def launcher25 = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
 def evidenceInputs = { ->
     def compile = tasks.named('compileProductionSrgJava', JavaCompile).get()

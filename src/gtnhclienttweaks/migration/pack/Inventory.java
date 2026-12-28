@@ -136,6 +136,7 @@ final class Inventory {
     static Inventory scan(Path root, String label, Listing listing,
                           MigrationItem.ProgressListener progress, int progressOffset, int progressTotal) {
         Inventory result = new Inventory(label);
+        DataSource.RootBoundary boundary = new DataSource.RootBoundary(root);
         result.complete = listing.complete;
         byte[] buffer = new byte[65536];
         int total = listing.files.size();
@@ -154,7 +155,7 @@ final class Inventory {
             entry.enabled = lower.endsWith(".jar");
             Path key = null;
             try {
-                DataSource.checkedPath(root, file);
+                boundary.check(file);
                 BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
                 if (!attrs.isRegularFile() || attrs.isSymbolicLink() || attrs.isOther()
                         || attrs.size() > JarMetadata.MAX_ARCHIVE_BYTES) throw new IOException();
@@ -187,7 +188,7 @@ final class Inventory {
                     entry.ids.putAll(cached.metaIds);
                     entry.declarations.putAll(cached.declarations);
                     entry.displayName = cached.displayName;
-                } else readMeta(DataSource.checkedPath(root, file), entry);
+                } else readMeta(boundary.check(file), entry);
                 if (cached == null) {
                     synchronized (CACHE) { CACHE.put(key, new CachedFile(entry, official)); }
                 }

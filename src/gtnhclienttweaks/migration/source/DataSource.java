@@ -265,8 +265,7 @@ public interface DataSource extends Closeable {
         public Path check(Path path) throws IOException {
             Path normalized = path.toAbsolutePath().normalize();
             if (!normalized.startsWith(root)) throw ZipDataSource.invalid();
-            if (ordinaryRoot && nativeWindows(root, normalized) && plainNames(root.relativize(normalized))
-                    && ordinaryPath(normalized)) {
+            if (ordinaryPath(normalized, true)) {
                 plainChecks++;
                 return normalized;
             }
@@ -281,9 +280,13 @@ public interface DataSource extends Closeable {
         private static boolean plainNames(Path path) {
             for (Path part : path) {
                 String name = part.toString();
-                // Auto-generated 8.3 aliases may name a different existing long path.
-                // Keep all suspected aliases, devices and unusual native names on real-path validation.
-                if (name.indexOf('~') >= 0 || !portablePathSegment(name)) return false;
+                // JourneyMap uses '~' in long directory names. An 8.3 alias has at most
+                // eight characters before its first dot, even with a numeric tail.
+                if (!portablePathSegment(name)) return false;
+                if (name.indexOf('~') >= 0) {
+                    int dot = name.indexOf('.');
+                    if ((dot < 0 ? name.length() : dot) <= 8) return false;
+                }
             }
             return true;
         }
@@ -293,14 +296,16 @@ public interface DataSource extends Closeable {
          * this ordinary local path no segment redirects traversal. Forward and reverse passes
          * also reject an observed inconsistent existing/missing boundary. Actual IO is still
          * separately guarded, and any special entry falls back to full real-path protection. */
-        private boolean ordinaryPath(Path path) throws IOException {
+        private boolean ordinaryPath(Path path, boolean allowMissing) throws IOException {
+            if (!ordinaryRoot || !nativeWindows(root, path) || !path.startsWith(root)
+                    || !plainNames(root.relativize(path))) return false;
             Path current = path.getRoot(), present = null;
             boolean absent = false;
             for (int i = -1; i < path.getNameCount(); i++) {
                 if (i >= 0) current = current.resolve(path.getName(i));
                 BasicFileAttributes attrs = pathAttributes(current);
                 if (attrs == null) {
-                    if (!current.startsWith(root) || current.equals(root)) return false;
+                    if (!allowMissing || !current.startsWith(root) || current.equals(root)) return false;
                     absent = true;
                 } else {
                     if (absent || !ordinaryEntry(current, path, attrs)) return false;
@@ -357,22 +362,33 @@ public interface DataSource extends Closeable {
 
     /** Short-lived metadata-only sweep. Its directory observations never authorize an actual read or write. */
     final class PathObservation {
+        private final RootBoundary boundary;
         private final Path root, base;
         private final Map<Path, BasicFileAttributes> directories = new java.util.HashMap<>();
-        private final boolean trustedLeaves;
+        private final boolean plainLocal;
         long checks, leafRealChecks;
 
         public PathObservation(Path root) throws IOException { this(root, false); }
 
-        PathObservation(Path root, boolean trustedLeaves) throws IOException {
-            this.root = root.toAbsolutePath().normalize();
-            this.trustedLeaves = trustedLeaves && nativeWindows(this.root, this.root);
+        public PathObservation(Path root, boolean localNames) throws IOException {
+            this(new RootBoundary(root), localNames);
+        }
+
+        private PathObservation(RootBoundary boundary, boolean localNames) throws IOException {
+            this.boundary = boundary;
+            this.root = boundary.root;
             Path ancestor = this.root;
             while (Files.notExists(ancestor, LinkOption.NOFOLLOW_LINKS)) {
                 ancestor = ancestor.getParent();
                 if (ancestor == null) throw ZipDataSource.invalid();
             }
             base = ancestor.toRealPath().resolve(ancestor.relativize(this.root));
+            plainLocal = localNames && boundary.ordinaryRoot && root.equals(base);
+        }
+
+        /** Always check the full path afresh before reading content. */
+        public Path checkForRead(Path file) throws IOException {
+            return plainLocal ? boundary.check(file) : boundary.strictCheck(file);
         }
 
         private BasicFileAttributes inspect(Path entry, boolean leaf) throws IOException {
@@ -384,12 +400,12 @@ public interface DataSource extends Closeable {
                 attrs = entry.equals(root) ? Files.readAttributes(entry, BasicFileAttributes.class)
                     : Files.readAttributes(entry, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             } catch (NoSuchFileException absent) { return null; }
-            boolean ordinaryLeaf = leaf && trustedLeaves && attrs.isRegularFile() && !attrs.isOther()
-                && !attrs.isSymbolicLink() && RootBoundary.plainNames(root.relativize(entry));
-            if (!ordinaryLeaf) {
-                if (leaf) leafRealChecks++;
-                checkWalkEntry(root, base, entry, attrs);
+            if (plainLocal && !attrs.isOther() && !attrs.isSymbolicLink()) {
+                if (leaf && attrs.isRegularFile() && RootBoundary.plainNames(root.relativize(entry))) return attrs;
+                if (attrs.isDirectory() && boundary.ordinaryPath(entry, false)) return attrs;
             }
+            if (leaf) leafRealChecks++;
+            checkWalkEntry(root, base, entry, attrs);
             return attrs;
         }
 
@@ -412,7 +428,7 @@ public interface DataSource extends Closeable {
         }
 
         /** Verify the directory observations before publishing a fresh metadata sweep. */
-        void finish() throws IOException {
+        public void finish() throws IOException {
             for (Map.Entry<Path, BasicFileAttributes> entry : directories.entrySet()) {
                 BasicFileAttributes actual = inspect(entry.getKey(), false);
                 if ((actual != null && (!actual.isDirectory() || actual.isOther()))
@@ -517,7 +533,7 @@ public interface DataSource extends Closeable {
 
         @Override public Map<String, String> freshStamps(Iterable<String> paths) throws IOException {
             boundary.verifyPinnedRoot();
-            PathObservation scan = new PathObservation(root, trustedPlainFiles());
+            PathObservation scan = new PathObservation(boundary, true);
             Map<String, String> result = new LinkedHashMap<>();
             try {
                 for (String path : paths) {
@@ -617,13 +633,6 @@ public interface DataSource extends Closeable {
             return walked;
         }
 
-        @Override public Map<String,List<Long>> previewTreeStamps(String dir) throws IOException {
-            Map<String,List<Long>> walked = new java.util.TreeMap<>();
-            previewWalk(dir, true, path -> {}, walked);
-            observed.putAll(walked);
-            return walked;
-        }
-
         /**
          * The standard Windows NOFOLLOW file attributes distinguish regular leaves from
          * symbolic links, devices and other reparse points. Unverified providers keep
@@ -693,7 +702,7 @@ public interface DataSource extends Closeable {
                 metadataChecks++;
                 BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
                 if (!attrs.isDirectory() || attrs.isOther() || attrs.isSymbolicLink()) throw ZipDataSource.invalid();
-                checkWalkEntry(walkRoot, base, path, attrs);
+                if (!trusted || !boundary.ordinaryPath(path, false)) checkWalkEntry(walkRoot, base, path, attrs);
                 return attrs;
             }
 

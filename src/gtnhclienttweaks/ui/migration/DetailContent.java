@@ -2,6 +2,7 @@ package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.common.BuildVersion;
 import gtnhclienttweaks.common.L10n;
+import gtnhclienttweaks.common.ModVersion;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationSelection;
@@ -42,7 +43,7 @@ final class DetailContent {
                 L10n.tr("gtnhclienttweaks.migration.source.notePrefix", source.note), 0xe6c87a);
         }
         if (newerMod) card.addText(L10n.tr("gtnhclienttweaks.migration.review.newerModDesc",
-            source.modVersion, BuildVersion.VALUE), UiChrome.ACCENT_GOLD);
+            ModVersion.displayVersion(source.modVersion), UiChrome.VERSION), UiChrome.ACCENT_GOLD);
         return card;
     }
 
@@ -77,7 +78,7 @@ final class DetailContent {
         if (newerMod) {
             card.accentBorder = UiChrome.WARNING_EDGE;
             card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.newerMod"),
-                L10n.tr("gtnhclienttweaks.migration.source.newerModWarn", BuildVersion.VALUE),
+                L10n.tr("gtnhclienttweaks.migration.source.newerModWarn", UiChrome.VERSION),
                 UiChrome.ACCENT_GOLD, false, 0);
         }
         card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.origin"),
@@ -107,7 +108,7 @@ final class DetailContent {
         }
         if (!s.modVersion.isEmpty()) {
             card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.modTool"),
-                "GTNH-ClientTweaks v" + s.modVersion, UiChrome.TEXT_SUB, false, 2);
+                "GTNH-ClientTweaks v" + ModVersion.displayVersion(s.modVersion), UiChrome.TEXT_SUB, false, 2);
         }
         card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.dir"), s.path.toString(), 0xa8a8a8, true, 2);
         return card;
@@ -165,7 +166,7 @@ final class DetailContent {
         }
         if (!info.modVersion.isEmpty()) {
             card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.backupTool"),
-                "GTNH-ClientTweaks v" + info.modVersion, 0xa8a8a8);
+                "GTNH-ClientTweaks v" + ModVersion.displayVersion(info.modVersion), 0xa8a8a8);
         }
         for (String note : info.treeNotes) card.addText(note, UiChrome.TEXT_SUB);
         card.addPath(L10n.tr("gtnhclienttweaks.migration.detail.label.dir"), p.toString(), 0x8c8c8c);

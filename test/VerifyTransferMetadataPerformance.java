@@ -38,13 +38,34 @@ public final class VerifyTransferMetadataPerformance {
             item.worldId = "known-world";
             item.files.addAll(Arrays.asList(same, added));
             item.choose(true);
+            Path tile = target.resolve(same);
+            for (boolean remove : new boolean[]{true, false}) {
+                Files.write(tile, existing);
+                FileTime stamp = Files.getLastModifiedTime(tile);
+                try (DataSource src = new DataSource.DirDataSource(source, "Test", "")) {
+                    MigrationEngine.executeImport(src, Collections.singletonList(item), target, "", new MigrationItem.ProgressListener() {
+                        public void onProgress(String message) {}
+                        public void onImportProgress(String message, int percent) {
+                            if (percent != (remove ? 10 : 82)) return;
+                            try {
+                                if (remove) Files.delete(tile);
+                                else Files.setLastModifiedTime(Files.write(tile, newlyCopied), stamp);
+                            } catch (IOException e) { throw new AssertionError(e); }
+                        }
+                    });
+                    throw new AssertionError("Missing or changed identical tile accepted");
+                } catch (IOException expected) { }
+                check((remove ? Files.notExists(tile) : Arrays.equals(Files.readAllBytes(tile), newlyCopied))
+                    && Files.notExists(target.resolve(added)), "Concurrent change must block publication");
+            }
+            Files.write(tile, existing);
             int[] opened = {0, 0}, redundant = {0};
             try (DataSource src = counted(source, same, added, opened, redundant)) {
                 MigrationReport report = MigrationEngine.executeImport(src, Collections.singletonList(item), target, "", m -> {});
                 check(report.filesWritten == 1 && Arrays.equals(Files.readAllBytes(target.resolve(added)), newlyCopied)
                     && Files.getLastModifiedTime(target.resolve(added)).toMillis() == modified, "Real copy and source date preserved");
-                check(opened[0] == 3 && opened[1] == 1 && redundant[0] == 0,
-                    "Existing file checked before and after staging, then read once; missing file read once without separate metadata requests: "
+                check(opened[0] == 2 && opened[1] == 1 && redundant[0] == 0,
+                    "Identical tile checked before and after staging only; missing file read once without separate metadata requests: "
                     + Arrays.toString(opened) + "/" + redundant[0]);
             }
             String existingShot = "screenshots/same.png", newShot = "screenshots/new.png";

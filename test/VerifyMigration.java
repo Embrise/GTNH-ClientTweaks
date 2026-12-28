@@ -3329,13 +3329,17 @@ public class VerifyMigration {
                     "DirDataSource import backup must record unified sourceLabel, got: " + bInfo.sourceLabel);
             }
 
-            check(SourceInfo.isNewerModVersion("2.9-9.9.9", "2.9-0.3.0-dev9"),
+            check(SourceInfo.isNewerModVersion("2.9-9.9.9", "2.9-0.3.0+dev9.abcdef0"),
                 "Newer stable version must be detected");
-            check(!SourceInfo.isNewerModVersion("2.9-0.3.0-dev9", "2.9-0.3.0-dev9"),
+            check(!SourceInfo.isNewerModVersion("2.9-0.3.0+dev9.abcdef0", "2.9-0.3.0+dev9.abcdef0"),
                 "Same version must not trigger newer warning");
-            check(!SourceInfo.isNewerModVersion("2.9-0.2.0", "2.9-0.3.0-dev9"),
+            check(!SourceInfo.isNewerModVersion("2.9-0.2.0", "2.9-0.3.0+dev9.abcdef0"),
                 "Older version must not trigger newer warning");
-            check(!SourceInfo.isNewerModVersion("", "2.9-0.3.0-dev9"),
+            check(SourceInfo.isNewerModVersion("2.9-0.3.0+stage1", "2.9-0.3.0"),
+                "A stage follows its own public baseline");
+            check(!SourceInfo.isNewerModVersion("2.9-0.3.0+dev.ui.14.1234567", "2.9-0.3.0+dev9.abcdef0"),
+                "Parallel task counts do not imply newer migration data");
+            check(!SourceInfo.isNewerModVersion("", "2.9-0.3.0+dev9.abcdef0"),
                 "Empty modVersion must not trigger newer warning");
 
             // Backward compatibility: legacy v1 manifest without modpackVersion or note.

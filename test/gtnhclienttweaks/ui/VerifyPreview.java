@@ -147,10 +147,10 @@ public final class VerifyPreview {
         button(screen, 1);
     }
 
-    public static void checkStableAndPreviewAvailable() {
+    public static void checkStableUpdate(boolean offerPreview) {
         UpdateScreen screen = openScreen();
         assertTrue(hasButton(screen, 1) && hasButton(screen, 2) && hasButton(screen, 3)
-            && hasButton(screen, 4) && hasButton(screen, 5), "Both download and preview buttons expected");
+            && hasButton(screen, 4) && hasButton(screen, 5) == offerPreview, "Unexpected stable update actions");
     }
 
     public static void checkTrackedUpToDate(String currentVer, String stableVer) {

@@ -176,7 +176,7 @@ def _build_artifact(root):
     base = gradle_bootstrap.workspace(root)
     result = Path(tempfile.mkdtemp(prefix="built-", dir=base / "results"))
     source = json.loads((root / "mcmod.info").read_bytes())
-    version = internal_version(source[0]["version"])
+    version = internal_version(source[0]["version"], root)
     gradle_bootstrap.local_gradle(root, "assemble", result=result)
     path = result / ("GTNH-ClientTweaks-" + version + ".jar")
     digest_path = result / (path.stem + ".sha256")
@@ -187,7 +187,7 @@ def _build_artifact(root):
     source[0]["version"] = version
     with zipfile.ZipFile(_backup_io_path(path)) as jar:
         actual = json.loads(jar.read("mcmod.info"))
-        manifest = jar.read("META-INF/MANIFEST.MF").splitlines()
+        manifest = re.sub(rb"\r?\n ", b"", jar.read("META-INF/MANIFEST.MF")).splitlines()
         if (json.dumps(source, sort_keys=True) != json.dumps(actual, sort_keys=True)
                 or ("Implementation-Version: " + version).encode("utf8") not in manifest):
             raise ValueError("Package metadata differs from the expected source")
@@ -277,7 +277,7 @@ def _retain_install_backups(backup, digest):
         if len(entries) != 1:
             continue
         path = entries[0]
-        match = re.fullmatch(r"GTNH-ClientTweaks-[\w.-]+\.jar\.([A-F0-9]{64})\.bak", path.name)
+        match = re.fullmatch(r"GTNH-ClientTweaks-[\w.+-]+\.jar\.([A-F0-9]{64})\.bak", path.name)
         stamp = folder.stat().st_mtime_ns
         if not match or stamp > now or not _plain_entry(path, stat.S_ISREG):
             continue

@@ -44,7 +44,7 @@ final class UpdateHttp {
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(connectTimeoutMs);
             conn.setReadTimeout(readTimeoutMs);
-            conn.setRequestProperty("User-Agent", "GTNH-ClientTweaks/" + UpdateManager.getCurrentVersion());
+            conn.setRequestProperty("User-Agent", "GTNH-ClientTweaks/" + UpdateManager.getCurrentVersion().split("[+]", 2)[0]);
             boolean handoff = false;
             try {
                 int code = conn.getResponseCode();

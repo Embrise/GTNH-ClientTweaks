@@ -11,7 +11,7 @@ import java.util.*;
 
 /** Metadata work must scale with the actual entries, not repeated ancestor walks. */
 public final class VerifyPathObservation {
-    private static final String MAP = "journeymap/data/mp/example/DIM0/day";
+    private static final String MAP = "journeymap/data/mp/Example~1/DIM0/day";
     private static void check(boolean ok, String message) {
         if (!ok) throw new AssertionError(message);
     }
@@ -175,6 +175,14 @@ public final class VerifyPathObservation {
             catch (IOException expected) { }
             check(boundary.plainChecks == 2 && boundary.strictChecks > 0, "Short alias must use real-path validation");
         } else System.out.println("Short-name alias fixture unavailable on this volume");
+
+        Path tile = Files.createDirectories(source.resolve(MAP)).resolve("0,0.png");
+        Files.write(tile, new byte[]{1});
+        check(boundary.check(tile).equals(tile) && boundary.plainChecks == 3,
+            "A nine-character JourneyMap directory cannot be an 8.3 alias");
+        long strict = boundary.strictChecks;
+        boundary.check(source.resolve("SAMPLE~1.png"));
+        check(boundary.strictChecks == strict + 1, "An eight-character stem with an extension still requires resolution");
 
         Path foreign = Files.createDirectories(temp.resolve("foreign-parent/game/ShortNameFixtureLong"));
         Files.write(foreign.resolve("tile.png"), new byte[]{9});

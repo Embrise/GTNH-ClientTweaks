@@ -602,7 +602,8 @@ public final class UpdateScreen extends SingleClickScreen {
             line(L10n.tr("gtnhclienttweaks.update.latest", ModVersion.displayVersion(shownStable.version)),
                 16, UiChrome.TEXT_SUB);
         }
-        line(L10n.tr("gtnhclienttweaks.update.current", current), showStable ? 28 : 16, UiChrome.TEXT_SUB);
+        UiChrome.versionLine(field_146289_q, L10n.tr("gtnhclienttweaks.update.current", current),
+            center, top + (showStable ? 28 : 16), field_146294_l - 12);
         if (confirmation != null) {
             line(L10n.tr("gtnhclienttweaks.update.previewTarget",
                 ModVersion.stageName(confirmation.version), ModVersion.displayVersion(confirmation.version)),

@@ -2,7 +2,7 @@ key.gtnhclienttweaks.settings=打开客户端增强设置
 
 gtnhclienttweaks.chrome.settings=客户端增强设置
 gtnhclienttweaks.chrome.migration=数据迁移与备份
-gtnhclienttweaks.chrome.credit=由 GTNH-ClientTweaks v%s 提供
+gtnhclienttweaks.chrome.credit=由 GTNH-ClientTweaks %s 提供
 gtnhclienttweaks.chrome.creditShort=由 GTNH-ClientTweaks 提供
 
 gtnhclienttweaks.menu.settings=客户端增强...
@@ -190,7 +190,7 @@ gtnhclienttweaks.migration.source.noneDirDesc=可扫描磁盘，也可直接粘�
 gtnhclienttweaks.migration.source.unknownPack=未知来源
 gtnhclienttweaks.migration.source.notePrefix=备注：%s
 gtnhclienttweaks.migration.source.newerModTag=由更新版本导出
-gtnhclienttweaks.migration.source.newerModWarn=该迁移包由更新版模组导出（当前为 v%s），部分内容可能不兼容
+gtnhclienttweaks.migration.source.newerModWarn=该迁移包由更新版模组导出（当前为 %s），部分内容可能不兼容
 gtnhclienttweaks.migration.source.scanLimited=有些位置还没查完。可刷新或扫描磁盘。
 gtnhclienttweaks.migration.source.scanNoDisks=没有可读取的本机固定盘
 gtnhclienttweaks.migration.source.scanDiskPartial=部分扫描：找到 %d 个，跳过 %d 处
@@ -283,7 +283,7 @@ gtnhclienttweaks.migration.review.locLabel=保存位置
 gtnhclienttweaks.migration.review.noteLabel=备注
 gtnhclienttweaks.migration.review.notePlaceholder=可选，导入时可见
 gtnhclienttweaks.migration.review.newerModTitle=注意：由更新版本导出
-gtnhclienttweaks.migration.review.newerModDesc=该包由 GTNH-ClientTweaks v%s 导出（当前 v%s），部分项目可能无法完全兼容
+gtnhclienttweaks.migration.review.newerModDesc=该包由 GTNH-ClientTweaks v%s 导出（当前 %s），部分项目可能无法完全兼容
 
 gtnhclienttweaks.migration.backups.title=恢复备份
 gtnhclienttweaks.migration.backups.hint=由新到旧；显示历史记录

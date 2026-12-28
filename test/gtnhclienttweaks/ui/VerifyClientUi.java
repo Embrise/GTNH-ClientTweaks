@@ -4,6 +4,7 @@ import gtnhclienttweaks.ui.shared.VerifySharedControls;
 
 import gtnhclienttweaks.common.BuildVersion;
 import gtnhclienttweaks.common.L10n;
+import gtnhclienttweaks.common.ModVersion;
 import gtnhclienttweaks.Plugin;
 import gtnhclienttweaks.config.ConfigStore;
 import gtnhclienttweaks.update.UpdateManager;
@@ -56,10 +57,10 @@ public final class VerifyClientUi {
         try {
             String title = L10n.tr("gtnhclienttweaks.update.title");
             String current = L10n.tr("gtnhclienttweaks.update.current",
-                gtnhclienttweaks.common.ModVersion.displayVersion(UpdateManager.getCurrentVersion()));
+                ModVersion.displayVersion(UpdateManager.getCurrentVersion()));
             int titleY = textY(updates, title), currentY = textY(updates, current);
             int currentX = updates.field_146289_q.lineX.get(currentY);
-            boolean internal = gtnhclienttweaks.common.ModVersion.isDevelopment(UpdateManager.getCurrentVersion());
+            boolean internal = ModVersion.isDevelopment(UpdateManager.getCurrentVersion());
             int statusY = textY(updates, L10n.tr(internal
                 ? "gtnhclienttweaks.update.mgr.internalReadOnly" : "gtnhclienttweaks.update.state.idle"));
             List<Integer> compact = buttonBounds(updates);
@@ -140,9 +141,11 @@ public final class VerifyClientUi {
 
     public static void checkEntry(GuiScreen screen, int count) {
         String header = String.join(" ", screen.field_146289_q.lines.values());
+        String version = ModVersion.isDevelopment(BuildVersion.VALUE)
+            ? BuildVersion.VALUE : "v" + ModVersion.displayVersion(BuildVersion.VALUE);
         if (screen.field_146292_n.size() != count || !header.contains("GTNH-ClientTweaks")
-                || !header.contains("v" + BuildVersion.VALUE))
-            throw new AssertionError("Entry header");
+                || !header.contains(version) || header.contains("vdev"))
+            throw new AssertionError("Entry header: " + header);
         for (String lineText : screen.field_146289_q.lines.values()) {
             if (lineText.contains("gtnhclienttweaks.") || lineText.contains("Format error:"))
                 throw new AssertionError("Untranslated text in line: " + lineText);

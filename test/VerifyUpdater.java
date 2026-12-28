@@ -51,8 +51,8 @@ public class VerifyUpdater {
         testPendingOwnership();
         testApplyNowAndRollback();
         VerifyUpdateFileSafety.run();
-        testSubprocessApplier("2.9-0.2.0-dev2", "2.9-0.2.0");
-        testSubprocessApplier("2.9-0.4.2-preview2-dev1", "2.9-0.4.2-preview2");
+        testSubprocessApplier("2.9-0.2.0-beta2", "2.9-0.2.0");
+        testSubprocessApplier("2.9-0.4.2-preview1", "2.9-0.4.2-preview2");
         testSubprocessApplier("2.9-0.4.2-preview2", "2.9-0.4.2-preview3");
         testExitRepair();
         testRollbackRetention();
@@ -66,11 +66,11 @@ public class VerifyUpdater {
         String json = "{\"version\":\"2.9-0.3.1-rc1\",\"downloadUrl\":\"url\",\"fileName\":\"file\","
             + "\"sha256\":\"hash\",\"summary\":\"target\",\"history\":{"
             + "\"2.9-0.3.1-beta2\":\"b2\",\"2.9-0.3.1-beta1\":\"b1\",\"2.9-0.3.0\":\"stable\","
-            + "\"2.9-0.3.0-beta2\":\"old\",\"2.10-0.3.0\":\"foreign\",\"2.9-0.3.1-dev2\":\"dev\","
+            + "\"2.9-0.3.0-beta2\":\"old\",\"2.10-0.3.0\":\"foreign\",\"2.9-0.3.1-beta2+stage2\":\"dev\","
             + "\"2.9-0.3.1-rc2\":\"future\",\"2.9-0.3.1-beta3\":{},\"2.9-0.999999999999.1\":\"bad\"}}";
         UpdateManifest rc = UpdateManifest.parse(json);
         check(String.join(",", rc.notesSince("2.9-0.2.1").values()).equals("target,b2,b1,stable"), "Cross-cycle preview");
-        check(String.join(",", rc.notesSince("2.9-0.3.1-dev1").values()).equals("target,b2,b1"), "Dev to RC");
+        check(String.join(",", rc.notesSince("2.9-0.3.1-preview1+stage1").values()).equals("target,b2,b1"), "Dev to RC");
         check(String.join(",", rc.notesSince("2.9-0.3.1-beta1").values()).equals("target,b2"), "Skip installed beta");
         UpdateManifest stable = UpdateManifest.parse(json.replace("0.3.1-rc1", "0.3.1"));
         check(String.join(",", stable.notesSince("2.9-0.2.1").values()).equals("target,stable"), "Stable releases only");
@@ -80,16 +80,16 @@ public class VerifyUpdater {
     }
 
     private static void testOptionalPreview() throws Exception {
-        String[] order = {"0.2.0", "0.2.1-dev10", "0.2.1-beta1", "0.2.1-beta2-dev1", "0.2.1-beta2",
+        String[] order = {"0.2.0", "0.2.0+dev10.abcdef0", "0.2.1-beta1", "0.2.1-beta2", "0.2.1-beta2+stage1",
             "0.2.1-beta10", "0.2.1-rc1", "0.2.1-rc2", "0.2.1-rc10", "0.2.1", "0.3.0-beta3"};
         for (int i = 1; i < order.length; i++) {
             check(ModVersion.compareVersion("2.9-" + order[i-1], "2.9-" + order[i]) < 0, order[i]);
         }
-        check(!ModVersion.isPrerelease("2.9-0.2.1-beta1-dev1"), "Internal build");
+        check(!ModVersion.isPrerelease("2.9-0.2.1-beta1+dev1.abcdef0"), "Internal build");
         check(UpdateManager.manifestUrlForVersion("2.9-0.2.1-rc1").endsWith("/2.9/v1.json"), "RC track");
         check("0.2.1-beta1".equals(ModVersion.displayVersion("2.9-0.2.1-beta1")), "Hide pack prefix");
         check("0.2.1-rc2".equals(ModVersion.displayVersion("0.2.1-rc2")), "Keep unprefixed RC");
-        String[] versions = {"0.2.1", "0.2.1-beta1", "0.2.1-rc2", "0.2.1-beta2-dev2"};
+        String[] versions = {"0.2.1", "0.2.1-beta1", "0.2.1-rc2", "0.2.1-beta2+dev2.abcdef0"};
         String[] stages = {"stable", "beta", "rc", "dev"};
         for (int i = 0; i < versions.length; i++)
             check(ModVersion.stageName("2.9-" + versions[i]).equals(
@@ -106,7 +106,7 @@ public class VerifyUpdater {
             String stable = preview.replace(target, "2.9-0.2.0");
             String start = stable.substring(0, stable.length()-1) + ",\"prerelease\":";
             String[] entries = {"{}", preview.replace(target, "2.10-0.3.0-rc1"),
-                preview.replace(target, "2.9-0.2.0-rc1"), preview.replace(target, "2.9-0.3.0-dev1"),
+                preview.replace(target, "2.9-0.2.0-rc1"), preview.replace(target, "2.9-0.3.0+dev1.abcdef0"),
                 preview.replace("{", "{\"requiredMods\":{\"missing\":{}},"),
                 preview.replace(target, "2.9-0.3.0-rc1"), preview};
             for (int i = 0; i < entries.length; i++)
@@ -146,10 +146,10 @@ public class VerifyUpdater {
             UpdateManager.initializeOnStartup(dir, old, "2.9-0.2.0-rc1", null);
             UpdateManager.checkSync(url + "/v5", "2.9-0.2.0-rc1", null, false);
             view = UpdateManager.view();
-            check(view.canOfferPreview() && view.state == UpdateManager.State.UPDATE_AVAILABLE
+            check(view.preview == null && view.state == UpdateManager.State.UPDATE_AVAILABLE
                 && UpdateManager.badge() == UpdateManager.Badge.AVAILABLE
-                && "2.9-0.2.0".equals(view.getEffectiveTargetVersion()), "Stable takes priority over RC");
-            gtnhclienttweaks.ui.VerifyPreview.checkStableAndPreviewAvailable();
+                && "2.9-0.2.0".equals(view.getEffectiveTargetVersion()), "RC must return to stable first");
+            gtnhclienttweaks.ui.VerifyPreview.checkStableUpdate(false);
 
             Files.write(old, VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", "2.9-0.2.0"));
 
@@ -246,13 +246,22 @@ public class VerifyUpdater {
             server.createContext("/v1", sendBytesHandler(200, full.getBytes(StandardCharsets.UTF_8)));
             server.createContext("/file", sendBytesHandler(200, bytes));
             server.start();
-            for (String current : new String[]{stable, "2.9-0.4.2-preview1"}) {
+            for (String current : new String[]{"2.9-0.4.0", "2.9-0.4.0-preview1", "2.9-0.4.1-beta3",
+                    stable, "2.9-0.4.2-preview1"}) {
                 Path dir = Files.createDirectory(root.resolve(current));
                 byte[] oldBytes = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", current);
                 Path old = Files.write(dir.resolve("GTNH-ClientTweaks-" + current + ".jar"), oldBytes);
                 UpdateManager.initializeOnStartup(dir, old, current, null);
                 UpdateManager.checkSync(url + "/v1", current, null, false);
                 UpdateManager.View view = UpdateManager.view();
+                if (ModVersion.compareVersion(current, stable) < 0) {
+                    boolean allowPreview = ModVersion.isStable(current);
+                    check(view.state == UpdateManager.State.UPDATE_AVAILABLE && stable.equals(view.getEffectiveTargetVersion())
+                        && view.canOfferPreview() == allowPreview
+                        && (view.preview != null) == allowPreview, "Stable release ends testing for " + current);
+                    gtnhclienttweaks.ui.VerifyPreview.checkStableUpdate(allowPreview);
+                    continue;
+                }
                 check(stable.equals(view.stable.version)
                     && target.equals(view.preview.version), "Preview optional on stable v1 " + current);
                 UpdateManager.downloadAsync(view.stable);
@@ -293,8 +302,8 @@ public class VerifyUpdater {
         Path dir = Files.createTempDirectory("internal-update-read-only");
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         try {
-            String current = "2.9-0.4.2-dev1", target = "2.9-0.4.2";
-            Path running = dir.resolve("GTNH-ClientTweaks-2.9-0.4.1.jar");
+            String current = "2.9-0.4.1+stage1.dev.ui.1.abcdef0", target = "2.9-0.4.2";
+            Path running = dir.resolve("GTNH-ClientTweaks-" + current + ".jar");
             byte[] original = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", current);
             Files.write(running, original);
             byte[] newer = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", target);
@@ -313,6 +322,8 @@ public class VerifyUpdater {
                 + ",\"sha256\":\"" + sha + "\",\"summary\":\"fixture\"}";
             AtomicInteger checks = new AtomicInteger(), downloads = new AtomicInteger();
             server.createContext("/v1", ex -> {
+                check("GTNH-ClientTweaks/2.9-0.4.1".equals(ex.getRequestHeaders().getFirst("User-Agent")),
+                    "Keep task names and hashes out of HTTP headers");
                 checks.incrementAndGet();
                 sendBytesHandler(200, manifest.getBytes(StandardCharsets.UTF_8)).handle(ex);
             });
@@ -360,13 +371,13 @@ public class VerifyUpdater {
 
     private static void testVersionAndCompat() throws Exception {
         check("2.9".equals(ModVersion.extractTrack("2.9-0.2.0")), "extractTrack 2.9 release");
-        check("2.9".equals(ModVersion.extractTrack("2.9-0.2.0-dev24")), "extractTrack 2.9 dev");
+        check("2.9".equals(ModVersion.extractTrack("2.9-0.2.0+dev24.abcdef0")), "extractTrack 2.9 dev");
         check("2.9.4".equals(ModVersion.extractTrack("2.9.4-0.3.0")), "extractTrack 2.9.4 escape track");
         check("2.10".equals(ModVersion.extractTrack("2.10-0.2.0")), "extractTrack 2.10");
         check("".equals(ModVersion.extractTrack("0.2.0")), "extractTrack legacy");
 
         check("https://embrise.github.io/GTNH-ClientTweaks/update/2.9/v1.json".equals(
-            UpdateManager.manifestUrlForVersion("2.9-0.2.0-dev25")), "manifestUrl 2.9");
+            UpdateManager.manifestUrlForVersion("2.9-0.2.0+dev25.abcdef0")), "manifestUrl 2.9");
         check("https://embrise.github.io/GTNH-ClientTweaks/update/2.9.4/v1.json".equals(
             UpdateManager.manifestUrlForVersion("2.9.4-0.3.0")), "manifestUrl 2.9.4");
         check("https://embrise.github.io/GTNH-ClientTweaks/update/2.10/v1.json".equals(
@@ -375,10 +386,10 @@ public class VerifyUpdater {
             check(UpdateManager.manifestUrlForVersion(invalid) == null, "Unexpected endpoint for " + invalid);
         }
 
-        check(ModVersion.compareVersion("0.1.0", "2.9-0.2.0-dev1") < 0, "0.1.0 < 2.9-0.2.0-dev1");
-        check(ModVersion.compareVersion("0.2.0-dev23", "2.9-0.2.0") < 0, "0.2.0-dev23 < 2.9-0.2.0");
-        check(ModVersion.compareVersion("2.9-0.2.0-dev1", "2.9-0.2.0-dev24") < 0, "dev1 < dev24");
-        check(ModVersion.compareVersion("2.9-0.2.0-dev24", "2.9-0.2.0") < 0, "dev24 < release");
+        check(ModVersion.compareVersion("0.1.0", "2.9-0.2.0+dev1.abcdef0") < 0, "0.1.0 < 2.9-0.2.0+dev1.abcdef0");
+        check(ModVersion.compareVersion("2.9-0.2.0+dev1.1234567", "2.9-0.2.0+dev.ui.24.abcdef0") == 0,
+            "Parallel builds do not have a global ordering");
+        check(ModVersion.compareVersion("2.9-0.2.0+stage1", "2.9-0.2.0") > 0, "Snapshot after release");
         check(ModVersion.compareVersion("2.9-0.2.0", "2.9-0.2.1") < 0, "2.9-0.2.0 < 2.9-0.2.1");
         check(ModVersion.compareVersion("2.9-0.2.0", "2.9-0.2.0") == 0, "2.9-0.2.0 == 2.9-0.2.0");
 
@@ -734,7 +745,7 @@ public class VerifyUpdater {
             Files.delete(target);
 
             // Name synchronization changes the path, not the installed content identity.
-            Path renamed = dir.resolve("GTNH-ClientTweaks-" + current + "-dev1.jar");
+            Path renamed = dir.resolve("GTNH-ClientTweaks-" + current + "-beta1.jar");
             java.lang.reflect.Method sync = UpdateApplier.class.getDeclaredMethod("syncName", Path.class, Path.class, String.class);
             sync.setAccessible(true);
             sync.invoke(null, old, renamed, VerifyUpdateFileSafety.sha256(oldBytes));

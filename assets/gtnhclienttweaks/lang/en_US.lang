@@ -2,7 +2,7 @@ key.gtnhclienttweaks.settings=Open Client Tweaks Settings
 
 gtnhclienttweaks.chrome.settings=Client Tweaks
 gtnhclienttweaks.chrome.migration=Migration & Backup
-gtnhclienttweaks.chrome.credit=Provided by GTNH-ClientTweaks v%s
+gtnhclienttweaks.chrome.credit=Provided by GTNH-ClientTweaks %s
 gtnhclienttweaks.chrome.creditShort=Provided by GTNH-ClientTweaks
 
 gtnhclienttweaks.menu.settings=Client Tweaks...
@@ -190,7 +190,7 @@ gtnhclienttweaks.migration.source.noneDirDesc=Scan drives or paste a path.
 gtnhclienttweaks.migration.source.unknownPack=Unknown source
 gtnhclienttweaks.migration.source.notePrefix=Note: %s
 gtnhclienttweaks.migration.source.newerModTag=Newer mod version
-gtnhclienttweaks.migration.source.newerModWarn=Exported by a newer mod version (current: v%s); some items may not be compatible
+gtnhclienttweaks.migration.source.newerModWarn=Exported by a newer mod version (current: %s); some items may not be compatible
 gtnhclienttweaks.migration.source.scanLimited=Partial list. Refresh or scan.
 gtnhclienttweaks.migration.source.scanNoDisks=No readable local fixed drive found
 gtnhclienttweaks.migration.source.scanDiskPartial=Partial scan: %d found, %d skipped
@@ -283,7 +283,7 @@ gtnhclienttweaks.migration.review.locLabel=Save location
 gtnhclienttweaks.migration.review.noteLabel=Note
 gtnhclienttweaks.migration.review.notePlaceholder=Optional, shown on import
 gtnhclienttweaks.migration.review.newerModTitle=Notice: Newer Mod Export
-gtnhclienttweaks.migration.review.newerModDesc=Exported by GTNH-ClientTweaks v%s (current v%s); some data may not be fully supported
+gtnhclienttweaks.migration.review.newerModDesc=Exported by GTNH-ClientTweaks v%s (current %s); some data may not be fully supported
 
 gtnhclienttweaks.migration.backups.title=Restore Backup
 gtnhclienttweaks.migration.backups.hint=Newest first; historical records

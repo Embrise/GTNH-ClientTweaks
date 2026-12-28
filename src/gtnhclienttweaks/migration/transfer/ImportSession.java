@@ -55,7 +55,8 @@ final class ImportSession {
         this.estimate = new MigrationProgress.ImportEstimate(progress, items);
     }
 
-    MigrationReport run(Set<MigrationItem.Category> chosen, String player, MigrationPreview.SourceCheck sourceCheck) throws IOException {
+    MigrationReport run(Set<MigrationItem.Category> chosen, String player, MigrationPreview.SourceCheck sourceCheck,
+                        Set<String> identicalTiles) throws IOException {
         Set<String> availablePacks = Collections.emptySet();
         for (MigrationItem order : items) {
             if (!order.selected() || order.category != MigrationItem.Category.PACK_ORDER) continue;
@@ -82,7 +83,7 @@ final class ImportSession {
             switch (item.category) {
                 case WORLD: world(item); break;
                 case VP_CLIENT: prospecting(item); break;
-                case JM_MP: journeyMap(item); break;
+                case JM_MP: journeyMap(item, identicalTiles); break;
                 case TC_NODES: nodes(item); break;
                 case NEI_GLOBAL: nei(item); break;
                 case SERVERS_DAT: servers(); break;
@@ -103,7 +104,8 @@ final class ImportSession {
         MigrationProgress.importProgress(progress, null, 80);
         sourceCheck.verify(src);
         MigrationProgress.importProgress(progress, null, 82);
-        ConflictPolicy.verify(src, items, targetRoot, player);
+        if (!ConflictPolicy.verify(src, items, targetRoot, player).containsAll(identicalTiles))
+            throw new IOException(L10n.tr("gtnhclienttweaks.migration.err.stale"));
         MigrationProgress.importProgress(progress, null, 85);
         backup.commit(progress, targets == null ? null : () -> targets.verifyIdentities(targetRoot));
         return new MigrationReport(
@@ -173,7 +175,7 @@ final class ImportSession {
             String fn = file.substring(item.sourceRelDir.length()+1);
             if (!fn.startsWith("DIM") || !fn.endsWith(".dat")) continue;
             MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeVp", item.category.tag(), fn));
-            Path dstFile = DataSource.checkedPath(targetRoot, dstDir.resolve(fn));
+            Path dstFile = backup.checkTarget(dstDir.resolve(fn));
             byte[] dstBytes = Files.isRegularFile(dstFile) ? gtnhclienttweaks.codec.BoundedInput.read(dstFile) : null;
             byte[] input;
             long modified;
@@ -194,7 +196,7 @@ final class ImportSession {
         }
     }
 
-    private void journeyMap(MigrationItem item) throws IOException {
+    private void journeyMap(MigrationItem item, Set<String> identicalTiles) throws IOException {
         Path dstDir = targetRoot.resolve(item.sourceRelDir);
         Set<String> existingWaypointKeys = collectTargetWaypointKeys(dstDir.resolve("waypoints"));
         List<String> srcFiles = item.files;
@@ -202,7 +204,8 @@ final class ImportSession {
         int idx = 0;
         for (String f : srcFiles) {
             idx++;
-            if (!f.startsWith(prefix)) {
+            // Preflight compared these bytes. Skip staging only; final verification reads them again.
+            if (!f.startsWith(prefix) || identicalTiles.contains(f)) {
                 estimate.advance();
                 continue;
             }
@@ -233,7 +236,7 @@ final class ImportSession {
                     filesWritten++;
                     mergedTiles++;
                 } else {
-                    byte[] current = gtnhclienttweaks.codec.BoundedInput.read(DataSource.checkedPath(targetRoot, dstFile));
+                    byte[] current = gtnhclienttweaks.codec.BoundedInput.read(backup.checkTarget(dstFile));
                     if (java.util.Arrays.equals(srcBytes, current)) {
                         estimate.advance();
                         continue;
@@ -252,7 +255,7 @@ final class ImportSession {
 
     private void nodes(MigrationItem item) throws IOException {
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeTc", item.displayName));
-        Path dstFile = DataSource.checkedPath(targetRoot, targetRoot.resolve(item.sourceRelDir).resolve("nodes.json"));
+        Path dstFile = backup.checkTarget(targetRoot.resolve(item.sourceRelDir).resolve("nodes.json"));
         byte[] dstBytes = Files.isRegularFile(dstFile) ? gtnhclienttweaks.codec.BoundedInput.read(dstFile) : null;
         MergeResult res = ThaumcraftNodes.mergeTcNodes(src.readFile(item.sourceRelDir + "/nodes.json"), dstBytes);
         if (res.warning != null) warnings.add(item.displayName + ": " + res.warning);
@@ -267,7 +270,7 @@ final class ImportSession {
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeNei"));
         for (String rel : item.files) {
             boolean isBookmarks = rel.endsWith("bookmarks.ini");
-            Path dst = DataSource.checkedPath(targetRoot, targetRoot.resolve(rel));
+            Path dst = backup.checkTarget(targetRoot.resolve(rel));
             byte[] dstBytes = Files.isRegularFile(dst) ? gtnhclienttweaks.codec.BoundedInput.read(dst) : null;
             byte[] original = src.readFile(rel);
             if (java.util.Arrays.equals(original, dstBytes)) continue;
@@ -297,12 +300,12 @@ final class ImportSession {
 
     private Set<String> collectTargetWaypointKeys(Path waypointsDir) throws IOException {
         Set<String> keys = new HashSet<>();
-        DataSource.checkedPath(targetRoot, waypointsDir);
+        backup.checkTarget(waypointsDir);
         if (Files.notExists(waypointsDir)) return keys;
         try (DirectoryStream<Path> ds = Files.newDirectoryStream(waypointsDir, "*.json")) {
             for (Path p : ds) {
-                DataSource.checkedPath(targetRoot, p);
-                keys.add(JourneyMap.waypointDedupKey(gtnhclienttweaks.codec.BoundedInput.read(p), p.getFileName().toString()));
+                keys.add(JourneyMap.waypointDedupKey(gtnhclienttweaks.codec.BoundedInput.read(backup.checkTarget(p)),
+                    p.getFileName().toString()));
             }
         } catch (java.nio.file.DirectoryIteratorException failure) {
             throw failure.getCause();
