@@ -10,19 +10,22 @@ import java.util.regex.Pattern;
 public final class ModVersion {
     private ModVersion() {}
 
+    private static final String DEV =
+        "dev(?:\\.[a-z][a-z0-9]*(?:-[a-z0-9]+)*\\.)?(?:0|[1-9]\\d*)\\.[0-9a-f]{7,64}(?:\\.dirty)?";
     private static final Pattern VERSION_PATTERN = Pattern.compile(
-        "^(?:(\\d+\\.\\d+(?:\\.\\d+)?)-)?(\\d+)\\.(\\d+)\\.(\\d+)(?:-(preview|beta|rc)([1-9]\\d*))?(?:-dev([1-9]\\d*))?$"
+        "^(?:(\\d+\\.\\d+(?:\\.\\d+)?)-)?(\\d+)\\.(\\d+)\\.(\\d+)(?:-(preview|beta|rc)([1-9]\\d*))?"
+        + "(?:\\+(" + DEV + "|stage[1-9]\\d*(?:\\." + DEV + ")?))?$"
     );
 
     private static Matcher validMatch(String raw) {
         if (raw == null || raw.length() > 100) return null;
         Matcher m = VERSION_PATTERN.matcher(raw);
-        if (!m.matches()) return null;
+        if (!m.matches() || (m.group(7) != null && m.group(1) == null)) return null;
         try {
             if (m.group(1) != null)
                 for (String part : m.group(1).split("\\."))
                     Integer.parseInt(part);
-            for (int i : new int[]{2, 3, 4, 6, 7})
+            for (int i : new int[]{2, 3, 4, 6})
                 if (m.group(i) != null) Integer.parseInt(m.group(i));
         } catch (NumberFormatException invalid) {
             return null;
@@ -38,19 +41,14 @@ public final class ModVersion {
     }
 
     public static String displayVersion(String raw) {
-        if (BuildVersion.VALUE.equals(raw) && !BuildVersion.DEV_BASE.isEmpty() && isDevelopment(raw))
-            return raw.substring(raw.lastIndexOf('-') + 1) + " (base: " + withoutTrack(BuildVersion.DEV_BASE) + ")";
-        return withoutTrack(raw);
-    }
-
-    private static String withoutTrack(String raw) {
+        if (isDevelopment(raw)) return raw;
         String track = extractTrack(raw);
         return track.isEmpty() ? raw : raw.trim().substring(track.length() + 1);
     }
 
     public static int compareVersion(String a, String b) {
-        int[] pa = parseSemVer(a);
-        int[] pb = parseSemVer(b);
+        int[] pa = orderKey(a);
+        int[] pb = orderKey(b);
         if (pa != null && pb != null) {
             for (int i = 0; i < pa.length; i++) {
                 if (pa[i] != pb[i]) return Integer.compare(pa[i], pb[i]);
@@ -62,24 +60,22 @@ public final class ModVersion {
 
     /** Numeric mod-version base only; callers select the compatibility track separately. */
     public static boolean sameReleaseBase(String a, String b) {
-        int[] first = parseSemVer(a), second = parseSemVer(b);
+        int[] first = orderKey(a), second = orderKey(b);
         return first != null && second != null
             && first[0] == second[0] && first[1] == second[1] && first[2] == second[2];
     }
 
-    private static int[] parseSemVer(String raw) {
+    private static int[] orderKey(String raw) {
         Matcher m = validMatch(raw == null ? null : raw.trim());
         if (m == null) return null;
         int major = Integer.parseInt(m.group(2));
         int minor = Integer.parseInt(m.group(3));
         int patch = Integer.parseInt(m.group(4));
         String stage = m.group(5);
-        int rank = "preview".equals(stage) ? 1 : "beta".equals(stage) ? 2 : "rc".equals(stage) ? 3
-            : m.group(7) == null ? 4 : 0;
+        int rank = "preview".equals(stage) ? 1 : "beta".equals(stage) ? 2 : "rc".equals(stage) ? 3 : 4;
         int number = m.group(6) == null ? 0 : Integer.parseInt(m.group(6));
-        int released = m.group(7) == null ? 1 : 0;
-        int dev = released == 1 ? 0 : Integer.parseInt(m.group(7));
-        return new int[]{major, minor, patch, rank, number, released, dev};
+        // An internal snapshot follows its public baseline. Counts on parallel branches cannot order builds.
+        return new int[]{major, minor, patch, rank, number, m.group(7) == null ? 0 : 1};
     }
 
     public static String stageName(String version) {
@@ -97,7 +93,7 @@ public final class ModVersion {
         return m != null && m.group(5) != null && m.group(7) == null;
     }
 
-    /** Existing dev grammar stays readable; development builds never self-update. */
+    /** Both stage and dev builds are read-only in the updater. */
     public static boolean isDevelopment(String version) {
         Matcher m = validMatch(version);
         return m != null && m.group(7) != null;

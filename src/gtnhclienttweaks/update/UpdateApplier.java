@@ -270,12 +270,12 @@ public final class UpdateApplier {
         if (name.length() > "GTNH-ClientTweaks-".length() + 100 + ".jar".length()) return null;
         java.util.regex.Matcher m = java.util.regex.Pattern.compile(
             "GTNH-ClientTweaks-(\\d+\\.\\d+(?:\\.\\d+)?)-(\\d+)\\.(\\d+)\\.(\\d+)"
-                + "(?:-(?:preview|beta|rc)([1-9]\\d*))?(?:-dev([1-9]\\d*))?\\.jar").matcher(name);
+                + "(?:-(?:preview|beta|rc)([1-9]\\d*))?\\.jar").matcher(name);
         if (!m.matches()) return null;
         try {
             for (String part : m.group(1).split("\\."))
                 Integer.parseInt(part);
-            for (int i = 2; i <= 6; i++)
+            for (int i = 2; i <= 5; i++)
                 if (m.group(i) != null) Integer.parseInt(m.group(i));
         } catch (NumberFormatException invalid) {
             return null;

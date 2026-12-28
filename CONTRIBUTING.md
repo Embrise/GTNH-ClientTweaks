@@ -10,9 +10,9 @@
 
 ## 本地构建与验证
 
-**日常 Java 构建只需 JDK25、JDK8 和已准备好的 Gradle 缓存。** Gradle Wrapper 9.7.1 / RFG 2.0.5 是唯一生产构建，目标 Java 8。不需要玩家实例、整合包或 Node.js。
+**日常构建需要 Git 完整历史及发行标签、Python 3.10+、JDK25、JDK8 和已准备好的 Gradle 缓存。** Gradle Wrapper 9.7.1 / RFG 2.0.5 是唯一生产构建，目标 Java 8。不需要玩家实例、整合包或 Node.js。
 
-首次准备需要 Python（工具使用 3.10+），设置 `JAVA_HOME`（JDK25）及 `JDK8_HOME`，仅在批准联网后运行 `python -m tools.gradle_bootstrap --prepare`。它准备 RFG 的固定原料及 Gradle 缓存；未准备缓存时不要直接运行 Wrapper（首次启动可能下载）。中断后保留旧缓存，以空的项目缓存重新准备。
+首次准备设置 `JAVA_HOME`（JDK25）及 `JDK8_HOME`，仅在批准联网后运行 `python -m tools.gradle_bootstrap --prepare`。它准备 RFG 的固定原料及 Gradle 缓存；未准备缓存时不要直接运行 Wrapper（首次启动可能下载）。中断后保留旧缓存，以空的项目缓存重新准备。
 
 Windows PowerShell（POSIX 使用 `./gradlew`，设置相同的绝对缓存路径）：
 
@@ -26,11 +26,11 @@ $env:GRADLE_USER_HOME = Join-Path $PWD 'build/gradle/user-home'
 | 目的 | 命令 |
 | --- | --- |
 | 编译 JAR | `gradlew assemble` |
-| 整体日常检查（另需 Python） | `gradlew build` |
+| 整体日常检查 | `gradlew build` |
 | 定向验证 | `gradlew verifyCore`、`verifyUpdater` 或 `verifyMigration` |
 | 无完整模组依赖的 Java 快检（单个 JDK17+） | `python -m tools.java_checks --quick` |
 
-JAR 在 `build/gradle/project/product/`，普通产物可增量重建，公开源版号自动派生内部 dev，不能当作发行原件。`gradlew clean` 只清本项目生成目录。
+JAR 在 `build/gradle/project/product/`，普通构建自动派生[内部版本](docs/development.md#21-开发与阶段收束)，不能当作发行原件。可用 `python -m tools.version` 查看当前版本。浅克隆或缺少可达的同线发行标签时需先补齐历史和标签。`gradlew clean` 只清本项目生成目录。
 
 ### 完整候选与本地安装
 

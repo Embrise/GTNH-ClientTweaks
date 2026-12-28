@@ -142,10 +142,7 @@ public final class VerifyClientUi {
     public static void checkEntry(GuiScreen screen, int count) {
         String header = String.join(" ", screen.field_146289_q.lines.values());
         String version = ModVersion.isDevelopment(BuildVersion.VALUE)
-            ? ModVersion.displayVersion(BuildVersion.VALUE) : "v" + BuildVersion.VALUE;
-        if (!BuildVersion.DEV_BASE.isEmpty() && !version.equals("dev" + BuildVersion.VALUE.split("-dev")[1]
-                + " (base: " + ModVersion.displayVersion(BuildVersion.DEV_BASE) + ")"))
-            throw new AssertionError("Development version: " + version);
+            ? BuildVersion.VALUE : "v" + ModVersion.displayVersion(BuildVersion.VALUE);
         if (screen.field_146292_n.size() != count || !header.contains("GTNH-ClientTweaks")
                 || !header.contains(version) || header.contains("vdev"))
             throw new AssertionError("Entry header: " + header);

@@ -778,9 +778,9 @@ class ReleaseTest(unittest.TestCase):
             build_dir.mkdir()
             old = build_dir / "release-check.log"
             old.write_bytes(b"historical")
-            version = "2.9-0.4.1-beta3-dev4"
+            version = "2.9-0.4.1-beta2+dev4.abcdef0"
             metadata = json.dumps([{"version":version}]).encode()
-            (root / "mcmod.info").write_bytes(metadata)
+            (root / "mcmod.info").write_bytes(metadata.replace(b"+dev4.abcdef0", b""))
             def verified(root, *tasks, result, candidate):
                 self.assertFalse(candidate)
                 self.assertEqual(tasks[0], "fullVerification")
@@ -794,7 +794,8 @@ class ReleaseTest(unittest.TestCase):
                      {"target":8,"javacVersion":"fixture","compiler":[rec],"classpath":[rec]}}), encoding="utf8")
                 (result / "pages").mkdir()
                 (result / "pages/index.html").write_bytes(b"checked page")
-            with patch.multiple(r, ROOT=root, BUILD=build_dir), patch.object(gradle_bootstrap, "local_gradle", side_effect=verified) as build:
+            with patch("tools.version.internal_version", return_value=version), \
+                    patch.multiple(r, ROOT=root, BUILD=build_dir), patch.object(gradle_bootstrap, "local_gradle", side_effect=verified) as build:
                 result = r.check_build(pack_dir="static-packs")
                 build.assert_called_once()
                 self.assertEqual(build.call_args.kwargs["result"], result)

@@ -8,10 +8,11 @@ import java.util.Collections;
 import java.util.List;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiScreen;
+import org.lwjgl.opengl.GL11;
 
 public final class UiChrome {
     public static final String VERSION = ModVersion.isDevelopment(BuildVersion.VALUE)
-        ? ModVersion.displayVersion(BuildVersion.VALUE) : "v" + BuildVersion.VALUE;
+        ? BuildVersion.VALUE : "v" + ModVersion.displayVersion(BuildVersion.VALUE);
     public static final int CARD_BG = 0x70000000;
     public static final int LIST_BG = 0x84000000;
     public static final int LIST_EDGE = 0xff3e3e3e;
@@ -75,7 +76,24 @@ public final class UiChrome {
             centered(fr, credit, width / 2, 30, width - 12, TEXT_SUB);
         } else {
             centered(fr, L10n.tr("gtnhclienttweaks.chrome.creditShort"), width / 2, 28, width - 12, TEXT_SUB);
-            centered(fr, VERSION, width / 2, 39, width - 12, TEXT_SUB);
+            versionLine(fr, VERSION, width / 2, 39, width - 12);
+        }
+    }
+
+    // Preserve the hash on narrow screens even for a long stage and task name.
+    public static void versionLine(FontRenderer fr, String text, int center, int y, int width) {
+        int length = fr.func_78256_a(text);
+        if (length <= width) {
+            centered(fr, text, center, y, width, TEXT_SUB);
+            return;
+        }
+        GL11.glPushMatrix();
+        try {
+            GL11.glTranslatef(center, 0, 0);
+            GL11.glScalef((float) Math.max(1, width) / length, 1, 1);
+            fr.func_78261_a(text, -length / 2, y, TEXT_SUB);
+        } finally {
+            GL11.glPopMatrix();
         }
     }
 

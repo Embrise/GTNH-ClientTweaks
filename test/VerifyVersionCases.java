@@ -1,11 +1,14 @@
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.common.ModVersion;
+import gtnhclienttweaks.ui.shared.UiChrome;
 import gtnhclienttweaks.update.UpdateApplier;
 import gtnhclienttweaks.update.UpdateManifest;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.resources.I18n;
+import org.lwjgl.opengl.GL11;
 
 /** The same release semantics and standalone filename grammar in both Java suites. */
 public final class VerifyVersionCases {
@@ -31,7 +34,10 @@ public final class VerifyVersionCases {
             check(ModVersion.isStable(value) == "stable".equals(channel), "Shared stable: " + value);
             check(ModVersion.isPrerelease(value) == (!invalid && !dev && !"stable".equals(channel)),
                 "Shared preview: " + value);
-            check((Boolean) names.invoke(null, sameLine, target) == !invalid, "Shared standard name: " + value);
+            check(ModVersion.isDevelopment(value) == dev, "Shared internal: " + value);
+            if (!invalid) check(ModVersion.displayVersion(value).equals(dev ? value : value.substring(track.length() + 1)),
+                "Display track: " + value);
+            check((Boolean) names.invoke(null, sameLine, target) == (!invalid && !dev), "Shared standard name: " + value);
             check(!(Boolean) names.invoke(null, Paths.get("custom.jar"), target), "Custom name: " + value);
             check(!(Boolean) names.invoke(null, Paths.get("GTNH-ClientTweaks-2.99-0.1.0.jar"), target),
                 "Foreign standard name: " + value);
@@ -60,6 +66,10 @@ public final class VerifyVersionCases {
         check(ModVersion.compareVersion("2.9-0.4.2-preview10", "2.9-0.4.2-beta1") < 0
             && ModVersion.compareVersion("2.9-0.4.3-preview1", "2.9-0.4.2") > 0,
             "Preview ordering and stage transition");
+        FontRenderer font = new FontRenderer();
+        String longVersion = "2.9-0.4.1-beta2+stage1.dev.config-editor.123.abcdef0.dirty";
+        UiChrome.versionLine(font, longVersion, 160, 39, 308);
+        check(longVersion.equals(font.lines.get(39)) && GL11.depth == 0, "Narrow header preserves the full identity");
         String lang = I18n.getLanguage();
         try {
             I18n.setLanguage("en_US");

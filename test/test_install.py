@@ -117,14 +117,14 @@ class InstallTests(unittest.TestCase):
                 base,
                 "GT_New_Horizons_2.9.0_Java_17-26",
                 "GTNH290",
-                jars=("GTNH-ClientTweaks-2.9-0.3.0-dev13.jar",),
+                jars=("GTNH-ClientTweaks-2.9-0.3.0+dev13.abcdef0.jar",),
             )
             _make_instance(base, "GT_New_Horizons_2.9.3_Java_17-26", "GTNH293")
             (base / "not_an_instance").mkdir()
 
             found = install.discover_instances(base)
             self.assertEqual([i["name"] for i in found], ["GTNH290", "GTNH293"])
-            self.assertEqual(found[0]["existing"], ["GTNH-ClientTweaks-2.9-0.3.0-dev13.jar"])
+            self.assertEqual(found[0]["existing"], ["GTNH-ClientTweaks-2.9-0.3.0+dev13.abcdef0.jar"])
 
             self.assertEqual(install.match_instance(found, "293")["name"], "GTNH293")
             self.assertEqual(install.match_instance(found, "2.9.3")["name"], "GTNH293")
@@ -157,7 +157,7 @@ class InstallTests(unittest.TestCase):
 
     def test_install_replaces_old_and_rejects_unexpected(self):
         with _ordinary_install_temp() as base:
-            src_jar = base / "GTNH-ClientTweaks-2.9-0.3.0-dev14.jar"
+            src_jar = base / "GTNH-ClientTweaks-2.9-0.3.0+dev14.abcdef0.jar"
             payload = _write_jar(src_jar)
             expected_sha = hashlib.sha256(payload).hexdigest().upper()
 
@@ -166,13 +166,13 @@ class InstallTests(unittest.TestCase):
                 base / "insts",
                 "InstOld",
                 "GTNH293",
-                jars=("GTNH-ClientTweaks-2.9-0.3.0-dev13.jar", "OtherMod-1.0.jar"),
+                jars=("GTNH-ClientTweaks-2.9-0.3.0+dev13.abcdef0.jar", "OtherMod-1.0.jar"),
             )
             _, mods_disabled = _make_instance(
                 base / "insts",
                 "InstDisabled",
                 "GTNH292",
-                jars=("GTNH-ClientTweaks-2.9-0.3.0-dev12.jar.disabled",),
+                jars=("GTNH-ClientTweaks-2.9-0.3.0+dev12.abcdef0.jar.disabled",),
             )
             instances = {i["name"]: i for i in install.discover_instances(base / "insts")}
 
@@ -181,7 +181,7 @@ class InstallTests(unittest.TestCase):
             self.assertEqual([p.name for p in mods_fresh.iterdir()], [src_jar.name])
 
             res_old = install.install_to_instance(src_jar, len(payload), expected_sha, instances["GTNH293"])
-            self.assertEqual(res_old["removed"], ["GTNH-ClientTweaks-2.9-0.3.0-dev13.jar"])
+            self.assertEqual(res_old["removed"], ["GTNH-ClientTweaks-2.9-0.3.0+dev13.abcdef0.jar"])
             self.assertEqual(res_old["sha256"], expected_sha)
             self.assertEqual(
                 sorted(p.name for p in mods_old.iterdir() if p.is_file()),
@@ -190,7 +190,7 @@ class InstallTests(unittest.TestCase):
 
             with self.assertRaises(ValueError):
                 install.install_to_instance(src_jar, len(payload), expected_sha, instances["GTNH292"])
-            self.assertTrue((mods_disabled / "GTNH-ClientTweaks-2.9-0.3.0-dev12.jar.disabled").is_file())
+            self.assertTrue((mods_disabled / "GTNH-ClientTweaks-2.9-0.3.0+dev12.abcdef0.jar.disabled").is_file())
 
             self.assertEqual(next(_fixture_io_path(res_old["backup"]).glob(res_old["removed"][0] + ".*.bak")).read_bytes(),
                              b"old-jar:" + res_old["removed"][0].encode())
@@ -209,7 +209,7 @@ class InstallTests(unittest.TestCase):
             _write_jar(legacy / "GTNH-ClientTweaks-old.jar.bak")
             folders = []
             for i in range(8):
-                src = base / f"GTNH-ClientTweaks-2.9-0.3.{i}.jar"
+                src = base / f"GTNH-ClientTweaks-2.9-0.3.0+dev{i}.abcdef0.jar"
                 _write_jar(src)
                 args = (src, *install.sha256_file(src), instance)
                 result = install.install_to_instance(*args)
@@ -280,7 +280,7 @@ class InstallTests(unittest.TestCase):
         # via Win32 extended syntax for assertions and fixture cleanup.
         parent = Path(__file__).resolve().parent
         with _ordinary_install_temp(parent) as base:
-            old_name = "GTNH-ClientTweaks-2.9-0.3.0.jar"
+            old_name = "GTNH-ClientTweaks-2.9-0.3.0+dev0.abcdef0.jar"
             digest_suffix = "." + "A" * 64 + ".bak"
             for limit in (259, 260, 261, 290):
                 with self.subTest(path_length=limit):
@@ -299,7 +299,7 @@ class InstallTests(unittest.TestCase):
                     instance = install.match_instance(instance, label)
                     retained = []
                     for i in range(1, 6):
-                        src = base / f"GTNH-ClientTweaks-2.9-0.3.{i}.jar"
+                        src = base / f"GTNH-ClientTweaks-2.9-0.3.0+dev{i}.abcdef0.jar"
                         with zipfile.ZipFile(src, "w") as jar:
                             jar.writestr("META-INF/MANIFEST.MF", "FMLCorePlugin: gtnhclienttweaks.Plugin\r\n")
                             jar.writestr("mcmod.info", '[{"modid":"gtnhclienttweaks"}]')
@@ -629,7 +629,7 @@ install.install_to_instance(jar, *install.sha256_file(jar), {'mods_dir': Path(sy
     def test_explicit_artifact_selection_never_uses_implicit_old_dev(self):
         with _ordinary_install_temp() as tmp:
             root = Path(tmp).resolve()
-            version = "2.9-0.3.0-dev14"
+            version = "2.9-0.3.0+dev14.abcdef0"
             (root / "mcmod.info").write_text(json.dumps([{"version": version}]), "utf8")
             (root / "build").mkdir()
             old = root / "build" / f"GTNH-ClientTweaks-{version}.jar"
@@ -657,19 +657,19 @@ install.install_to_instance(jar, *install.sha256_file(jar), {'mods_dir': Path(sy
                 insts,
                 "GT_New_Horizons_2.9.0_Java_17-26",
                 "GTNH290",
-                jars=("GTNH-ClientTweaks-2.9-0.3.0-dev13.jar",),
+                jars=("GTNH-ClientTweaks-2.9-0.3.0+dev13.abcdef0.jar",),
             )
             d293, mods293 = _make_instance(
                 insts,
                 "GT_New_Horizons_2.9.3_Java_17-26",
                 "GTNH293",
-                jars=("GTNH-ClientTweaks-2.9-0.3.0-dev13.jar",),
+                jars=("GTNH-ClientTweaks-2.9-0.3.0+dev13.abcdef0.jar",),
             )
             (root / "mcmod.info").write_text(
-                json.dumps([{"version": "2.9-0.3.0-dev14"}]), encoding="utf-8"
+                json.dumps([{"version": "2.9-0.3.0+dev14.abcdef0"}]), encoding="utf-8"
             )
             (root / "build").mkdir()
-            (root / "build" / "GTNH-ClientTweaks-2.9-0.3.0-dev14.jar").write_bytes(b"dev14")
+            (root / "build" / "GTNH-ClientTweaks-2.9-0.3.0+dev14.abcdef0.jar").write_bytes(b"dev14")
             (root / "build.local.json").write_text(
                 json.dumps({"GTNH_INSTANCES": str(insts)}), encoding="utf-8"
             )
@@ -689,12 +689,12 @@ install.install_to_instance(jar, *install.sha256_file(jar), {'mods_dir': Path(sy
                 self.assertIn("stopped", out)
 
                 with redirect_stderr(io.StringIO()) as errors:
-                    rc_blocked = install.main(["290", "293", "--jar", str(root / "build" / "GTNH-ClientTweaks-2.9-0.3.0-dev14.jar")])
+                    rc_blocked = install.main(["290", "293", "--jar", str(root / "build" / "GTNH-ClientTweaks-2.9-0.3.0+dev14.abcdef0.jar")])
                 self.assertIn("running", errors.getvalue())
                 self.assertEqual(rc_blocked, 1)
-                self.assertTrue(_fixture_io_path(mods290 / "GTNH-ClientTweaks-2.9-0.3.0-dev13.jar").is_file())
-                self.assertFalse(_fixture_io_path(mods290 / "GTNH-ClientTweaks-2.9-0.3.0-dev14.jar").exists())
-                self.assertTrue(_fixture_io_path(mods293 / "GTNH-ClientTweaks-2.9-0.3.0-dev13.jar").is_file())
+                self.assertTrue(_fixture_io_path(mods290 / "GTNH-ClientTweaks-2.9-0.3.0+dev13.abcdef0.jar").is_file())
+                self.assertFalse(_fixture_io_path(mods290 / "GTNH-ClientTweaks-2.9-0.3.0+dev14.abcdef0.jar").exists())
+                self.assertTrue(_fixture_io_path(mods293 / "GTNH-ClientTweaks-2.9-0.3.0+dev13.abcdef0.jar").is_file())
 
 
     def test_native_build_installs_current_verified_bytes_and_preserves_old_on_failure(self):
@@ -702,7 +702,7 @@ install.install_to_instance(jar, *install.sha256_file(jar), {'mods_dir': Path(sy
         with _ordinary_install_temp() as tmp:
             root = tmp.resolve()
             version = "2.9-0.4.1-beta3"
-            effective = version + "-dev1"
+            effective = version + "+stage2.dev.config-editor.15.abcdef0.dirty"
             meta = [{"version":version, "modid":"gtnhclienttweaks", "flag":True}]
             (root / "mcmod.info").write_text(json.dumps(meta), encoding="utf8")
             inst, mods = _make_instance(root / "instances", "Synthetic")
@@ -711,14 +711,15 @@ install.install_to_instance(jar, *install.sha256_file(jar), {'mods_dir': Path(sy
             def produced(root, *args, result, **kwargs):
                 jar = result / active.name
                 with zipfile.ZipFile(jar, "w") as z:
-                    z.writestr("META-INF/MANIFEST.MF", "FMLCorePlugin: gtnhclienttweaks.Plugin\nImplementation-Version: " + effective + "\n")
+                    z.writestr("META-INF/MANIFEST.MF", "FMLCorePlugin: gtnhclienttweaks.Plugin\nImplementation-Version: " + effective[:48] + "\r\n " + effective[48:] + "\n")
                     z.writestr("mcmod.info", json.dumps([dict(meta[0], version=effective)]))
                     for name in ("Plugin","ClientTweaks"):
                         z.writestr("gtnhclienttweaks/" + name + ".class", bytes.fromhex("cafebabe"))
                     z.writestr("fixture", payload[0])
                 (result / (jar.stem + ".sha256")).write_text(hashlib.sha256(jar.read_bytes()).hexdigest(), encoding="ascii")
             args = ["--instances-dir", str(root / "instances"), "--build", "Synthetic"]
-            with patch.object(install, "ROOT", root), patch.object(install, "list_java_processes", return_value=[]):
+            with patch("tools.version.internal_version", return_value=effective), \
+                    patch.object(install, "ROOT", root), patch.object(install, "list_java_processes", return_value=[]):
                 with patch.object(gradle_bootstrap, "local_gradle", side_effect=produced), redirect_stdout(io.StringIO()):
                     self.assertEqual(install.main(args), 0)
                 original = active.read_bytes()

@@ -1,17 +1,10 @@
 """Portable Java core check: actual source, existing synthetic tests, no game dependencies."""
 
-import json
 import shutil
 import subprocess
 import time
 from pathlib import Path
 from tools import test_environment
-
-
-def write_build_version(path, version, base):
-    path.write_text("package gtnhclienttweaks.common; public final class BuildVersion { "
-                    f'public static final String VALUE = "{version}"; '
-                    f'public static final String DEV_BASE = {json.dumps(base)}; }}\n', encoding="utf-8")
 
 
 def check_java(root, version, quick=False):
@@ -47,14 +40,15 @@ def check_java(root, version, quick=False):
         "VerifyImportReviewLayout", "VerifyBusyProgress", "VerifyImportProgress",
     )]
     fixtures += sorted((tests / "net/minecraft").rglob("*.java"))
+    fixtures.append(tests / "org/lwjgl/opengl/GL11.java")
     fixtures += sorted((tests / "org/lwjgl/input").glob("*.java"))
     with test_environment.sandbox(root, "java") as work:
         classes, temporary = (work / name for name in ("classes", "tmp"))
         for path in (classes, temporary):
             path.mkdir()
         generated = work / "BuildVersion.java"
-        metadata = json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]
-        write_build_version(generated, version, metadata.get("devBase", ""))
+        generated.write_text("package gtnhclienttweaks.common; public final class BuildVersion { "
+                             f'public static final String VALUE = "{version}"; }}\n', encoding="utf-8")
         for asset in (root / "assets").rglob("*"):
             if asset.is_file() and asset.suffix in (".json", ".lang", ".properties"):
                 output = classes / asset.relative_to(root)

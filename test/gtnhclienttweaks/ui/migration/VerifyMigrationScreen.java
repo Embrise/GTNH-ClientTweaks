@@ -2053,7 +2053,7 @@ public final class VerifyMigrationScreen {
                 throw new AssertionError("Missing export time in the package details: " + sideDrawn);
             if (screen.list.inspectedRow == null
                     || !sideDrawn.replace("\n", "").replace('\\', '/').contains("clienttweaks/packages")
-                    || !sideDrawn.contains("GTNH-ClientTweaks v2.9")
+                    || !sideDrawn.contains("GTNH-ClientTweaks v9.9")
                     || !sideDrawn.contains(L10n.tr("gtnhclienttweaks.migration.detail.label.newerMod"))
                     || !sideDrawn.contains(L10n.tr("gtnhclienttweaks.migration.detail.label.contents"))
                     || !sideDrawn.contains(L10n.tr("gtnhclienttweaks.migration.detail.contentsWithFiles", 5, 14))
@@ -2260,7 +2260,7 @@ public final class VerifyMigrationScreen {
         java.nio.file.Files.write(files.resolve("options.txt"), original);
         if (complete) java.nio.file.Files.write(backup.resolve("complete"), new byte[0]);
         String before = fixtureDigest(original), after = fixtureDigest(new byte[]{1});
-        String manifest = "{\"formatVersion\":1,\"modVersion\":\"2.9-0.3.0-dev13\","
+        String manifest = "{\"formatVersion\":1,\"modVersion\":\"2.9-0.3.0+dev13.abcdef0\","
             + "\"operation\":\"import\",\"source\":\"GTNH290 (GTNH 2.9.0)\","
             + "\"changes\":[[\"options.txt\",\"" + before + "\",\"" + after
             + "\"],[\"servers.dat\",\"-\",\"" + after + "\"]]}";

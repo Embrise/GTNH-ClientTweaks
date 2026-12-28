@@ -159,7 +159,7 @@ def checked_version(root):
     from tools.version import parse_version
 
     version = json.loads((root / "mcmod.info").read_text(encoding="utf-8"))[0]["version"]
-    parsed = parse_version(version)
+    parsed = parse_version(version, allow_dev=False)
     if parsed is None:
         raise SystemExit(f"Invalid version {version!r}")
     check_sources(root)

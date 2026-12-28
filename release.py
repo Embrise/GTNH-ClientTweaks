@@ -47,7 +47,7 @@ def check_build(*, pack_dir=None, pages_base=None, notes=None, env=None):
                        cwd=ROOT, env=env, check=True)
     source = (ROOT / "mcmod.info").read_bytes()
     metadata = unique_json(source)
-    version = metadata[0]["version"] if pages_base else internal_version(metadata[0]["version"])
+    version = metadata[0]["version"] if pages_base else internal_version(metadata[0]["version"], ROOT)
     base = gradle_bootstrap.workspace(ROOT)
     folder = Path(tempfile.mkdtemp(prefix="verified-", dir=base / "results"))
     pack_dir = local_output(Path(pack_dir), directory=True)

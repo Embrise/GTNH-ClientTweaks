@@ -1,41 +1,95 @@
-"""ClientTweaks version syntax and same-track ordering."""
+"""Public release ordering and Git-derived internal builds."""
 
+import json
+from pathlib import Path
 import re
+import subprocess
+import sys
 
 _MAX_COMPONENT = 2**31 - 1
+_TASK = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
+_DEV = rf"dev(?:\.{_TASK}\.)?(?:0|[1-9]\d*)\.[0-9a-f]{{7,64}}(?:\.dirty)?"
 _VERSION = re.compile(
-    r"(\d+\.\d+(?:\.\d+)?)-(\d+\.\d+\.\d+)(?:-(preview|beta|rc)([1-9]\d*))?(?:-dev([1-9]\d*))?",
-    re.ASCII,
+    r"(\d+\.\d+(?:\.\d+)?)-(\d+\.\d+\.\d+)(?:-(preview|beta|rc)([1-9]\d*))?"
+    rf"(?:\+({_DEV}|stage[1-9]\d*(?:\.{_DEV})?))?", re.ASCII,
 )
 
 
 def parse_version(value, *, allow_dev=True):
-    """Return (track, base, channel, same-track order), or None if invalid.
-
-    Development builds without a stage precede all previews. Within one
-    stage/number, development builds precede its public release; an explicit
-    release flag avoids conflating the largest dev number with the release.
-    """
+    """Return track, base, channel and ordering. Parallel snapshots of one public baseline tie."""
     if not isinstance(value, str) or len(value) > 100:
         return None
     match = _VERSION.fullmatch(value)
     if not match:
         return None
-    track, base, stage, number, dev = match.groups()
-    if dev and not allow_dev:
+    track, base, phase, number, internal = match.groups()
+    if internal and not allow_dev:
         return None
-    base_parts = tuple(map(int, base.split(".")))
-    number, dev_number = int(number or 0), int(dev or 0)
-    if any(part > _MAX_COMPONENT for part in (*map(int, track.split(".")), *base_parts, number, dev_number)):
+    parts = tuple(map(int, base.split(".")))
+    number = int(number or 0)
+    if any(part > _MAX_COMPONENT for part in (*map(int, track.split(".")), *parts, number)):
         return None
-    rank = {"preview": 1, "beta": 2, "rc": 3}.get(stage, 0 if dev else 4)
-    return track, base, "dev" if dev else stage or "stable", (*base_parts, rank, number, int(not dev), dev_number)
+    rank = {"preview": 1, "beta": 2, "rc": 3}.get(phase, 4)
+    return track, base, "dev" if internal else phase or "stable", (*parts, rank, number, int(bool(internal)))
 
-def internal_version(version):
-    parsed = parse_version(version)
-    if parsed is None:
-        raise ValueError("Invalid source machine version")
-    effective = version if parsed[2] == "dev" else version + "-dev1"
-    if parse_version(effective) is None:
-        raise ValueError("Invalid derived internal version")
-    return effective
+
+def internal_version(version, root):
+    """Use reachable release tags, not a possibly untagged release preparation in mcmod.info."""
+    source = parse_version(version, allow_dev=False)
+    if not source:
+        raise ValueError("Expected a public source version in mcmod.info")
+    track = source[0]
+
+    def git(*args):
+        return subprocess.check_output(["git", *args], cwd=root).decode("utf8", "replace").strip()
+
+    def describe(tags):
+        # Match only validated tag names, excluding archives and other compatibility lines.
+        match = [arg for tag in tags for arg in ("--match", tag)]
+        return git("describe", "--tags", "--long", "--abbrev=7", f"--candidates={len(tags)}",
+                   *match, "HEAD").rsplit("-", 2)
+
+    if git("rev-parse", "--is-shallow-repository") != "false":
+        raise ValueError("Internal builds require full Git history and release tags")
+    tags = git("tag", "--merged=HEAD", "--list", f"v{track}-*").splitlines()
+    releases = [tag for tag in tags if parse_version(tag[1:], allow_dev=False)]
+    if not releases:
+        raise ValueError(f"No reachable public release tag for {track}")
+    release, count, commit = describe(releases)
+    base = release[1:]
+    prefix = f"stage/{base}/"
+    stages = git("tag", "--merged=HEAD", "--contains=" + release, "--list", prefix + "*").splitlines()
+    stages = [tag for tag in stages if re.fullmatch("[1-9][0-9]*", tag[len(prefix):])]
+    stage = ""
+    if stages:
+        tag, count, commit = describe(stages)
+        stage = "stage" + tag[len(prefix):]
+
+    branch = git("branch", "--show-current")
+    task = ""
+    if branch.startswith(f"dev/{track}-"):
+        name = branch[len(f"dev/{track}-"):]
+        if not re.fullmatch(_TASK, name):
+            raise ValueError("Use a lowercase task name such as dev/" + track + "-config-editor")
+        task = f".{name}."
+    dirty = git("status", "--porcelain", "--untracked-files=normal")
+    suffix = stage
+    if not stage or count != "0" or dirty or task:
+        suffix += ("." if stage else "") + f"dev{task}{count}.{commit[1:]}"
+        if dirty:
+            suffix += ".dirty"
+    result = base + "+" + suffix
+    if not parse_version(result):
+        raise ValueError("Invalid or oversized Git version; check the task name and tags")
+    return result
+
+
+if __name__ == "__main__":
+    root = Path(__file__).resolve().parents[1]
+    version = json.loads((root / "mcmod.info").read_bytes())[0]["version"]
+    if sys.argv[1:] == ["candidate"]:
+        if not parse_version(version, allow_dev=False):
+            raise ValueError("Invalid public candidate version")
+        print(version)
+    else:
+        print(internal_version(version, root))
