@@ -134,7 +134,7 @@ public final class VerifyUpdateSettingsLanguage {
         String longLabeled = "Tagged body " + String.join("", Collections.nCopies(90, "z"));
         UpdateManifest rich = manifest("2.9-9.1.0", "Plain paragraph.\r\n\r\nSecond paragraph.\r\n\r\n【界面与合成站】\r\n"
             + "- 【新增】Fresh option\r\n- 【优化】Cleaner layout\r\n- 【修复】Safe backup\r\n"
-            + "- 【重要】Compatibility\r\n- 【改进】Layout\r\n- 【提示】Advice\r\n- 【New】Feature\r\n"
+            + "- 【重要】Compatibility\r\n- 【Improved】Layout\r\n【出发前】\r\n- 【其他】原文\r\n- 【提示】Advice\r\n- 【New】Feature\r\n"
             + "  - Nested item\r\n1. Numbered step\r\n\r\n【" + longTopic + "】\r\n- " + longItem + "\r\n- 【优化】" + longLabeled);
         ((Map<String, String>) field(UpdateManifest.class, "history").get(rich))
             .put("2.9-9.0.5", "- 【新增】Historical change\n- Old note");
@@ -152,6 +152,10 @@ public final class VerifyUpdateSettingsLanguage {
             && rows.get(plain + 1).isEmpty() && rows.get(topic - 1).isEmpty()
             && lines.get(topic - 1).height == 8 && rows.get(topic - 2).equals("Second paragraph."),
             "Paragraphs and module breaks have distinct spacing");
+        int custom = rows.indexOf("出发前");
+        check(custom > topic && lines.get(custom).heading && rows.get(custom + 1).equals("【其他】原文")
+            && lines.get(custom + 1).label == null && custom < rows.indexOf("Advice"),
+            "Custom headings keep authored order and unknown markers remain readable");
         int historic = rows.indexOf("Historical change");
         check(lines.get(topic).heading && lines.get(topic).indent == 0
             && "新增".equals(lines.get(historic).label) && !lines.get(historic).heading,
@@ -205,7 +209,7 @@ public final class VerifyUpdateSettingsLanguage {
                 "All note headings share the reader's left margin: " + title);
         }
         int[] first = positions.get(rows.get(tagged)), continuation = positions.get(rows.get(tagged + 1));
-        for (String marker : new String[]{"新增", "优化", "修复", "重要", "改进", "提示", "New"})
+        for (String marker : new String[]{"新增", "优化", "修复", "重要", "Improved", "提示", "New"})
             check(colors.containsKey(marker) && colors.get(marker) != UiChrome.TEXT_PRIMARY, "Tinted category text " + marker);
         check(first[0] == positions.get("Feature")[0]
             && colors.get("Fresh option") == 0xf7f7f7 && colors.get("Plain paragraph.") == 0xf7f7f7

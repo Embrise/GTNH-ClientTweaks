@@ -64,7 +64,7 @@ public final class UpdateScreen extends SingleClickScreen {
     private enum Badge {
         IMPORTANT(0xff293e59, 0xffadceff, 0x407e7e7c404040L, new String(new char[]{'重', '要'}), "Important"),
         NEW(0xff30452a, 0xffbce69e, 0x0008083e080800L, new String(new char[]{'新', '增'}), "New"),
-        IMPROVED(0xff1c404d, 0xff91ddf4, 0x000f0305091020L, new String(new char[]{'改', '进'}), "Improved", new String(new char[]{'优', '化'})),
+        IMPROVED(0xff1c404d, 0xff91ddf4, 0x000f0305091020L, new String(new char[]{'优', '化'}), "Improved"),
         FIXED(0xff1d443b, 0xff91e6c6, 0x00010244281000L, new String(new char[]{'修', '复'}), "Fixed"),
         TIP(0xff3e3356, 0xffd7bcff, 0x0800180808081cL, new String(new char[]{'提', '示'}), "Tip");
 
