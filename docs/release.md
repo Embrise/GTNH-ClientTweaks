@@ -14,11 +14,12 @@
 
 ## 发布前只准备这些文件
 
-功能合入和[开发阶段收束](development.md#21-开发与阶段收束)均不自动发行。维护者决定版号和文案后，单独提交发行准备并合入适用主线，便于核对发行范围。若需修复产品，先独立验证合入。发行准备只修改以下文件：
+维护者决定版号和文案后，单独提交发行准备并按[交付授权](collaboration.md#交付授权)合入适用主线，便于核对发行范围。若需修复产品，先独立验证合入。发行准备只修改以下文件。
 
 - Preview、Beta、RC：`mcmod.info`、`releases/<完整版本号>.md`。
 - 正式版：`mcmod.info`、README 当前正式版、CHANGELOG 顶部本版正文（`## <版本> — YYYY-MM-DD`）。按[升级决策](development.md#升级决策与交接)核对直升和回退。停止旧数据支持时，按[历史升级路径表](historical-debt.md#历史升级路径表)写清影响与恢复步骤。
-- 干净主线与已核缓存公开头一致后运行 `--prepare`，以实际 Pages 缓存生成 v1 及历史，完整验证后保留独立的 `build/<完整版本号>-prepared/`，不覆盖已有目录；失败现场保留，未完成者不生成审核 metadata.json。
+
+确认工作区干净、本地主线与已核实的远端跟踪引用一致后运行 `--prepare`。以实际 Pages 缓存生成 v1 及历史，完整验证后保留独立的 `build/<完整版本号>-prepared/`，不覆盖已有目录。失败时保留现场，未完成者不生成审核 metadata.json。
 
 ## 本地候选验收
 
@@ -40,7 +41,7 @@ v1 根始终为最新正式版。预发仅更新可选的 `prerelease` 节点，
 
 ## 推送预检
 
-源码已另行批准合入，发行器只推选定的 `v<完整版本号>` 标签及 Pages。即使指定了引用，Git 的 `push.followTags` 或 `remote.origin.mirror` 仍可能扩大推送范围。核唯一 origin、精确 refspec、有效配置及实际外发内容的隐私。发行涉及的线上操作须维护者逐项明确批准。
+发行器只推选定的 `v<完整版本号>` 标签及 Pages。即使指定了引用，Git 的 `push.followTags` 或 `remote.origin.mirror` 仍可能扩大推送范围。按[交付授权](collaboration.md#交付授权)逐项核对发行范围，检查唯一 origin、精确 refspec、有效配置和[实际外发内容](collaboration.md#对外提交前核查)。
 
 ## 脚本执行顺序
 

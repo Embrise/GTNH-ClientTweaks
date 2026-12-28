@@ -40,13 +40,13 @@ JAR 在 `build/gradle/project/product/`，普通构建自动派生[内部版本]
 
 ## 维护入口
 
-- [执行原则](AGENTS.md)、[本地协作与交付](docs/collaboration.md)：维护者的本地分支、并行、合入选择和线上授权。
+- [执行原则](AGENTS.md)、[分支与协作](docs/collaboration.md#从想法到独立交付)、[交付授权](docs/collaboration.md#交付授权)。
 - [开发与维护规范](docs/development.md)：仅按本次涉及的配置、迁移、界面及验证章节查阅。
 - [发布手册](docs/release.md)：正式发行、审核、历史和中断恢复。
 - [历史遗留与技术债务](docs/historical-debt.md)：真实兼容对象、延期理由和复查节点。
 - [README](README.md)、[CHANGELOG](CHANGELOG.md)、[预发说明](releases/) 面向玩家。
 
-CI 跑历史隐私、源码、Python 和可移植 Java；它不是完整产品或实机验证。
+[CI 检查范围与验收要求](docs/development.md#42-构建依赖与命令)区分日常检查、完整产品验证和实机验收。
 
 ## 历史升级路径表
 
