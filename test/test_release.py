@@ -55,7 +55,7 @@ class ReleaseTest(unittest.TestCase):
             (root / note).parent.mkdir(parents=True)
             (root / note).write_bytes(b"ok" if preview else
                                      "### 更新内容\nok\n".encode())
-            (root / "README.md").write_bytes(("当前正式版 **" + version + "**").encode())
+            (root / "README.md").write_bytes(("当前正式版 **" + r.release_identity(version).tag + "**").encode())
             mcmod = json.dumps([dict(modid="gtnhclienttweaks", version=version)]).encode()
             (root / "mcmod.info").write_bytes(mcmod)
             jar = build / ("GTNH-ClientTweaks-" + version + ".jar")

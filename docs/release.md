@@ -7,10 +7,10 @@
 | 目标 | 命令 |
 |---|---|
 | 本地完整验证 | `python release.py --pack-dir <官包目录>` |
-| 本地准备已合主线的发行候选 | `python release.py --prepare <完整版本号> --pack-dir <官包目录>` |
-| 维护者明确批准后发布 | `python release.py --publish <完整版本号> --pack-dir <官包目录> --approved <候选>/metadata.json --approved-sha256 <获审摘要>` |
+| 本地准备已合主线的发行候选 | `python release.py --prepare <机器版号> --pack-dir <官包目录>` |
+| 维护者明确批准后发布 | `python release.py --publish <机器版号> --pack-dir <官包目录> --approved <候选>/metadata.json --approved-sha256 <获审摘要>` |
 
-前两项不联网、不发布。公开发行只使用[新标签格式](development.md#2-版本号与发布规范)，如 `2.9-v0.4.1-beta3`，GitHub Release 标题直接为 `GTNH-ClientTweaks 2.9-v0.4.1-beta3`；实际发行始终使用获审原件，公开旧标签、附件及历史地址保持原样并按真实地址读取。不再生成旧格式标签，不创建阶段标签的 Release。
+前两项不联网、不发布。命令参数取自 `mcmod.info`，不带 `v`。公开发行只使用[新标签格式](development.md#2-版本号与发布规范)，如 `2.9-v0.4.1-beta3`，GitHub Release 标题直接为 `GTNH-ClientTweaks 2.9-v0.4.1-beta3`；实际发行始终使用获审原件，公开旧标签、附件及历史地址保持原样并按真实地址读取。不再生成旧格式标签，不创建阶段标签的 Release。
 
 ## 发行前收束
 
@@ -25,9 +25,9 @@
 维护者决定版号和文案后，发行准备提交只修改以下文件。可提前在本地起草文案，正式版备用稿留到正式发行时再写入对应公告。
 
 - Preview、Beta、RC：`mcmod.info`、`releases/<兼容线>/v<模组版本>/<阶段>.md`。
-- 正式版：`mcmod.info`、README 当前正式版、`releases/<兼容线>/v<模组版本>/<阶段>.md`。机器版号仍使用完整无 `v` 的真实身份，公告目录中的 `v` 仅标明模组版本，不改变发行身份。按[升级决策](development.md#升级决策与交接)核对直升和回退。停止旧数据支持时，按[历史升级路径表](historical-debt.md#历史升级路径表)写清影响与恢复步骤。
+- 正式版：`mcmod.info`、README 当前正式版（如 `当前正式版 **2.9-v0.4.1**`，准备和发布时均按标签校验）、`releases/<兼容线>/v<模组版本>/<阶段>.md`。机器版号仍使用完整无 `v` 的真实身份，公告目录中的 `v` 仅标明模组版本，不改变发行身份。按[升级决策](development.md#升级决策与交接)核对直升和回退。停止旧数据支持时，按[历史升级路径表](historical-debt.md#历史升级路径表)写清影响与恢复步骤。
 
-确认工作区干净、本地主线与已核实的远端跟踪引用一致后运行 `--prepare`。以实际 Pages 缓存生成 v1 及历史，完整验证后保留独立的 `build/<完整版本号>-prepared/`，不覆盖已有目录。失败时保留现场，未完成者不生成审核 metadata.json。
+确认工作区干净、本地主线与已核实的远端跟踪引用一致后运行 `--prepare`。以实际 Pages 缓存生成 v1 及历史，完整验证后保留独立的 `build/<机器版号>-prepared/`，不覆盖已有目录。失败时保留现场，未完成者不生成审核 metadata.json。
 
 ## 本地候选验收
 

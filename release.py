@@ -497,7 +497,7 @@ def prepare(version, *, pack_dir=None):
     require(isinstance(mcmod, list) and mcmod and isinstance(mcmod[0], dict)
             and mcmod[0].get("version") == version, "Expected exact release version from mcmod.info")
     if not preview:
-        require("当前正式版 **" + version + "**" in sources_raw["README.md"].decode("utf8"),
+        require("当前正式版 **" + identity.tag + "**" in sources_raw["README.md"].decode("utf8"),
                 "Update README.md stable version")
     baseline = local_git("show", pages_base + ":" + release_path)
     before = unique_json(baseline)
@@ -539,7 +539,7 @@ def prepare(version, *, pack_dir=None):
                     files={name: dict(size=len(data), sha256=digest(data)) for name, data in sorted(copies.items())})
     payload = (json.dumps(metadata, ensure_ascii=False, indent=2) + "\n").encode("utf8")
     write_prepared(target, copies, payload, verify_current)
-    print("Local candidate:", version, target)
+    print("Local candidate:", identity.tag, target)
     print("Source:", head, "tree:", tree)
     print("Release tag:", identity.tag, "download:", item["downloadUrl"])
     print("GTNH range:", item.get("gtnhRange", "not specified"), "JAR SHA256:", digest(jar))
@@ -614,7 +614,7 @@ def publish(version, approved=None, approved_sha256=None, *, pack_dir=None):
         require(initial[2] == {name: review["files"][name]["sha256"] for name in allowed},
                 "Approved source differs from checkout")
         if not preview:
-            require("当前正式版 **" + version + "**" in (ROOT / "README.md").read_text(encoding="utf8"),
+            require("当前正式版 **" + identity.tag + "**" in (ROOT / "README.md").read_text(encoding="utf8"),
                     "Update README.md stable version")
 
     if not tagged:

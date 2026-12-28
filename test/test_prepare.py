@@ -122,7 +122,7 @@ class PreparedFixture:
         (self.root / "releases/2.9/v0.4.0").mkdir(parents=True)
         (self.root / "releases/2.9/v0.4.1/beta1.md").write_bytes("### 新增\n- earlier beta\n".encode("utf8"))
         (self.root / "mcmod.info").write_bytes(b'[{"version":"2.9-0.4.1-beta1"}]')
-        (self.root / "README.md").write_bytes("当前正式版 **2.9-0.4.0**\n".encode("utf8"))
+        (self.root / "README.md").write_bytes("当前正式版 **2.9-v0.4.0**\n".encode("utf8"))
         (self.root / "releases/2.9/v0.4.0/stable.md").write_bytes("### 新增\n- earlier stable\n".encode("utf8"))
         self.git("add", ".")
         self.git("commit", "-m", "fixture public base")
@@ -145,7 +145,7 @@ class PreparedFixture:
             self.note.write_bytes("### 修复\n- actual fixture note\n".encode("utf8"))
         else:
             self.note.write_bytes("### 新增\n- actual fixture note\n".encode("utf8"))
-            (self.root / "README.md").write_bytes(("当前正式版 **" + version + "**\n").encode("utf8"))
+            (self.root / "README.md").write_bytes(("当前正式版 **" + r.release_identity(version).tag + "**\n").encode("utf8"))
         self.git("add", ".")
         self.git("commit", "-m", "fixture release")
         self.head = self.git("rev-parse", "HEAD").decode().strip()
@@ -194,6 +194,14 @@ class PrepareTest(unittest.TestCase):
         if pattern:
             self.assertRegex(result.stdout, pattern)
         self.assertFalse((f.target / "metadata.json").exists())
+
+    def test_stable_readme_rejects_machine_version(self):
+        with self.fixture("2.9-0.4.1") as f:
+            (f.root / "README.md").write_bytes("当前正式版 **2.9-0.4.1**".encode())
+            f.git("add", "README.md")
+            f.git("commit", "-m", "machine version in public text")
+            f.git("update-ref", "refs/remotes/origin/2.9", "HEAD")
+            self.assert_rejected(f, f.prepare(), "Update README.md stable version")
 
     def test_stable_requires_exact_version_file_not_legacy_changelog(self):
         with self.fixture("2.9-0.4.1") as f:
