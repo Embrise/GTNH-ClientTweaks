@@ -151,7 +151,7 @@ public final class UpdateScreen extends SingleClickScreen {
     private void rebuild() {
         notesDrag = -1;
         center = field_146294_l / 2;
-        notesWidth = Math.min(310, field_146294_l - 10);
+        notesWidth = Math.min(520, field_146294_l - 10);
         if (readingFailure && shown == State.ERROR) {
             rebuildFailureReader();
             return;
@@ -194,7 +194,7 @@ public final class UpdateScreen extends SingleClickScreen {
             offset = 0;
         } else {
             int avail = field_146295_m - 28 - (cursor + 28 + baseAfterNotes);
-            capacity = Math.min(notes.size(), Math.max(1, Math.min(12, avail / NOTE_STEP)));
+            capacity = Math.min(notes.size(), Math.max(1, avail / NOTE_STEP));
             offset = Math.max(0, Math.min(notes.size() - capacity, offset));
             cursor += 28 + capacity * NOTE_STEP;
         }

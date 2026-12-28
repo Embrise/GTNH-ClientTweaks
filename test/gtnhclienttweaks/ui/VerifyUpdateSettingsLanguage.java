@@ -210,6 +210,27 @@ public final class VerifyUpdateSettingsLanguage {
             field(UpdateManager.class, "activeManifest").set(null, null);
             field(UpdateManager.class, "downloadError").set(null, false);
             draw(screen);
+            int noteWidth = noteField(screen, "notesWidth");
+            int capacity = noteField(screen, "capacity");
+            check(noteWidth <= width - 10 && noteWidth == Math.min(520, width - 10),
+                "Read area uses the available width without extending off screen");
+            check(height <= 300 || capacity > 12, "Tall viewports are not limited to twelve note rows");
+            check(noteField(screen, "notesTop") + capacity * 13 + 7 < button(screen, 1).field_146129_i,
+                "Read area remains above the actual update controls");
+            if (width > 520) {
+                screen.func_73869_a((char) 0, 207);
+                screen.field_146294_l = 320;
+                screen.field_146295_m = 240;
+                draw(screen);
+                check(noteField(screen, "notesWidth") == 310 && noteField(screen, "capacity") < capacity,
+                    "Resizing to a small viewport reduces the read area");
+                bounds(screen);
+                screen.field_146294_l = width;
+                screen.field_146295_m = height;
+                draw(screen);
+                check(noteField(screen, "notesWidth") == noteWidth && noteField(screen, "capacity") == capacity,
+                    "Restoring viewport restores the read area");
+            }
             scrollReader(screen);
             int[] thumb = visibleThumb(screen);
             screen.func_73864_a(thumb[0] + 1, thumb[1], 0);
@@ -227,7 +248,8 @@ public final class VerifyUpdateSettingsLanguage {
             screen.func_73869_a((char) 0, 1);
             draw(screen);
             field(UpdateManager.class, "state").set(null, UpdateManager.State.ERROR);
-            field(UpdateManager.class, "statusDetail").set(null, lots.toString().replace('\n', ' '));
+            String longFailure = lots.toString().replace('\n', ' ');
+            field(UpdateManager.class, "statusDetail").set(null, longFailure + " " + longFailure);
             draw(screen);
             screen.clickCenter(button(screen, 6));
             scrollReader(screen);
