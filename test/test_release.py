@@ -92,7 +92,8 @@ class ReleaseTest(unittest.TestCase):
                 inputs.write_bytes(json.dumps(dict(artifactSha256=r.digest(f.raw), inputs=dict(
                     compiler=[record], classpath=[record], target=8, javacVersion="fixture"))).encode())
                 jar.write_bytes(f.raw)
-                f.item = dict(self.item(version, f.raw), history={}, **changes)
+                f.item = dict(self.item(version, f.raw), history={}, summary="ok" if preview else "【更新内容】\nok")
+                f.item.update(changes)
                 f.manifest = dict(before, prerelease=f.item) if preview else f.item
                 path.write_bytes(json.dumps(f.manifest).encode())
                 return build
