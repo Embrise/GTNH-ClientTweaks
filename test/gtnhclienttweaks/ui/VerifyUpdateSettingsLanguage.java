@@ -134,6 +134,7 @@ public final class VerifyUpdateSettingsLanguage {
         String longLabeled = "Tagged body " + String.join("", Collections.nCopies(90, "z"));
         UpdateManifest rich = manifest("2.9-9.1.0", "Plain paragraph.\r\n\r\nSecond paragraph.\r\n\r\n【界面与合成站】\r\n"
             + "- 【新增】Fresh option\r\n- 【优化】Cleaner layout\r\n- 【修复】Safe backup\r\n"
+            + "- 【重要】Compatibility\r\n- 【改进】Layout\r\n- 【提示】Advice\r\n- 【New】Feature\r\n"
             + "  - Nested item\r\n1. Numbered step\r\n\r\n【" + longTopic + "】\r\n- " + longItem + "\r\n- 【优化】" + longLabeled);
         ((Map<String, String>) field(UpdateManifest.class, "history").get(rich))
             .put("2.9-9.0.5", "- 【新增】Historical change\n- Old note");
@@ -204,18 +205,18 @@ public final class VerifyUpdateSettingsLanguage {
                 "All note headings share the reader's left margin: " + title);
         }
         int[] first = positions.get(rows.get(tagged)), continuation = positions.get(rows.get(tagged + 1));
-        check(colors.get("新增") == 0x9bd4aa && colors.get("优化") == 0x8fc5e3
-            && colors.get("修复") == 0xe8bf82
+        for (String marker : new String[]{"新增", "优化", "修复", "重要", "改进", "提示", "New"})
+            check(colors.get("§l" + marker) == UiChrome.TEXT_PRIMARY, "White category text " + marker);
+        check(first[0] == positions.get("Feature")[0]
             && colors.get("Fresh option") == 0xf7f7f7 && colors.get("Plain paragraph.") == 0xf7f7f7
             && colors.get("Historical change") == 0xf7f7f7 && first[0] == continuation[0]
             && first[0] > positions.get("Old note")[0] && first[0] == positions.get("Fresh option")[0]
             && first[0] == positions.get("Safe backup")[0] && first[0] > positions.get(rows.get(unlabelled))[0]
-            && positions.get(rows.get(unlabelled))[0] == positions.get(rows.get(unlabelled + 1))[0]
-            && positions.get("新增")[0] == positions.get("优化")[0] && positions.get("优化")[0] == positions.get("修复")[0],
-            "Native text labels are coloured in one aligned column; all body continuations stay aligned");
-        check(rectangles.stream().noneMatch(r -> r[4] == 0xff287449 || r[4] == 0xff25698d || r[4] == 0xff915d27
-                || r[4] == 0xff9bd4aa || r[4] == 0xff8fc5e3 || r[4] == 0xffe8bf82),
-            "No filled classification badges are drawn");
+            && positions.get(rows.get(unlabelled))[0] == positions.get(rows.get(unlabelled + 1))[0],
+            "Badge bodies and wrapped continuations align");
+        for (int color : new int[]{0xff4268a0, 0xff487313, 0xff087598, 0xff11785a, 0xff6350b4})
+            check(rectangles.stream().anyMatch(r -> r[4] == color && r[3] - r[1] == 12),
+                "Filled classification badge " + color);
         centeredPage(screen);
     }
 

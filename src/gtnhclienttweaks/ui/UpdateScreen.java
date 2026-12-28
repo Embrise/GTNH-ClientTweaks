@@ -59,10 +59,31 @@ public final class UpdateScreen extends SingleClickScreen {
     private static final int TRACK_WIDTH = 4;
     private static final int BODY_COLOR = 0xf7f7f7;
 
-    // Literal labels of authored historical notes, not translatable UI strings.
-    private static final String NEW = new String(new char[]{'新', '增'});
-    private static final String IMPROVED = new String(new char[]{'优', '化'});
-    private static final String FIXED = new String(new char[]{'修', '复'});
+    // Authored note markers. Draw small pixel icons without relying on font coverage.
+    private enum Badge {
+        IMPORTANT(0xff4268a0, 0x407e7e7c404040L, new String(new char[]{'重', '要'}), "Important"),
+        NEW(0xff487313, 0x0808087f080808L, new String(new char[]{'新', '增'}), "New"),
+        IMPROVED(0xff087598, 0x081c3e6b080808L, new String(new char[]{'改', '进'}), "Improved", new String(new char[]{'优', '化'})),
+        FIXED(0xff11785a, 0x000103264c3810L, new String(new char[]{'修', '复'}), "Fixed"),
+        TIP(0xff6350b4, 0x0808001808081cL, new String(new char[]{'提', '示'}), "Tip");
+
+        final int color;
+        final long icon;
+        final String[] markers;
+
+        Badge(int color, long icon, String... markers) {
+            this.color = color;
+            this.icon = icon;
+            this.markers = markers;
+        }
+
+        static Badge find(String marker) {
+            for (Badge badge : values())
+                for (String name : badge.markers)
+                    if (name.equals(marker)) return badge;
+            return null;
+        }
+    }
 
     // One line of the real reader (or a small vertical gap), including its own
     // layout. No parallel text/indent/heading arrays to keep synchronized.
@@ -648,8 +669,7 @@ public final class UpdateScreen extends SingleClickScreen {
             if (!row.text.isEmpty()) {
                 int x = left + NOTE_INSET + row.indent;
                 if (row.label != null) {
-                    UiChrome.drawTrimmed(field_146289_q, row.label, x - labelColumn, y,
-                        labelColumn - LABEL_GAP, labelColor(row.label));
+                    drawBadge(row.label, x - labelColumn, y);
                 }
                 UiChrome.drawTrimmed(field_146289_q, (row.heading ? BOLD : "") + row.text,
                     x, y, notesWidth - (x - left) - NOTE_INSET, row.color);
@@ -773,10 +793,18 @@ public final class UpdateScreen extends SingleClickScreen {
 
     private List<NoteLine> wrapNotes(UpdateManifest source, int maxWidth) {
         FontRenderer fr = field_146289_q;
-        labelColumn = Math.max(fr.func_78256_a(NEW),
-            Math.max(fr.func_78256_a(IMPROVED), fr.func_78256_a(FIXED))) + LABEL_GAP;
-        List<NoteLine> lines = new ArrayList<>();
         Map<String, String> groups = source.notesSince(view.current);
+        labelColumn = 0;
+        for (String text : groups.values()) {
+            for (Badge badge : Badge.values()) {
+                for (String marker : badge.markers) {
+                    if (text.contains("【" + marker + "】"))
+                        labelColumn = Math.max(labelColumn, fr.func_78256_a(BOLD + marker));
+                }
+            }
+        }
+        labelColumn += 15 + LABEL_GAP;
+        List<NoteLine> lines = new ArrayList<>();
         for (Map.Entry<String, String> group : groups.entrySet()) {
             if (groups.size() > 1) {
                 if (!lines.isEmpty()) lines.add(new NoteLine("", 0, TOPIC_GAP, 0, false, null));
@@ -788,11 +816,19 @@ public final class UpdateScreen extends SingleClickScreen {
         return lines;
     }
 
-    private static int labelColor(String text) {
-        if (NEW.equals(text)) return 0x9bd4aa;
-        if (IMPROVED.equals(text)) return 0x8fc5e3;
-        if (FIXED.equals(text)) return 0xe8bf82;
-        return 0;
+    private void drawBadge(String marker, int x, int y) {
+        Badge badge = Badge.find(marker);
+        int width = labelColumn - LABEL_GAP;
+        func_73734_a(x, y - 2, x + width, y + 10, badge.color);
+        for (int row = 0; row < 7; row++) {
+            int bits = (int) (badge.icon >> (8 * (6 - row)));
+            for (int col = 0; col < 7; col++) {
+                if ((bits & (64 >> col)) != 0)
+                    func_73734_a(x + 3 + col, y + 1 + row, x + 4 + col, y + 2 + row, 0xffffffff);
+            }
+        }
+        UiChrome.centered(field_146289_q, BOLD + marker, x + 12 + (width - 15) / 2, y,
+            width - 15, UiChrome.TEXT_PRIMARY);
     }
 
     private void appendText(List<NoteLine> lines, FontRenderer fr, String text, int maxWidth) {
@@ -823,7 +859,7 @@ public final class UpdateScreen extends SingleClickScreen {
                 if (close > 1 && close + 1 < para.length()) {
                     String marker = para.substring(1, close);
                     String body = para.substring(close + 1).trim();
-                    if (labelColor(marker) != 0 && !body.isEmpty()
+                    if (Badge.find(marker) != null && !body.isEmpty()
                             && maxWidth - indent - labelColumn >= fr.func_78256_a(marker)) {
                         label = marker;
                         indent += labelColumn;
