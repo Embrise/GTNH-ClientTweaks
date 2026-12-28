@@ -15,6 +15,11 @@ public final class VerifyCommitProgress {
             successful(temp.resolve("mixed"), true);
             successful(temp.resolve("world-only"), false);
             noChanges(temp.resolve("no-changes"));
+            if (java.io.File.separatorChar == '\\') {
+                windowsLockedBackup(temp.resolve("released-lock"), "release");
+                windowsLockedBackup(temp.resolve("persistent-lock"), "permanent");
+                windowsLockedBackup(temp.resolve("interrupted-lock"), "interrupt");
+            }
             failed(temp.resolve("rollback"), false);
             failed(temp.resolve("partial-world"), true);
         } finally {
@@ -113,6 +118,77 @@ public final class VerifyCommitProgress {
             ? Arrays.asList("T0/5", "T1/5", "L0/2", "T2/5", "L1/2", "T3/5", "L2/2", "T4/5", "L1/1")
             : Arrays.asList("T0/3", "T1/3", "T2/3", "L1/1");
         check(events.equals(expected), "Typed/legacy progress order changed: " + events);
+    }
+
+    // Actual Windows sharing violation on a file within the unpublished directory,
+    // not an injected exception or simulated filesystem. All data is synthetic.
+    private static void windowsLockedBackup(Path game, String scenario) throws Exception {
+        Files.createDirectories(game);
+        Path option = game.resolve("options.txt");
+        Files.write(option, "gamma:0.1".getBytes(StandardCharsets.UTF_8));
+        OpenOption noDelete = (OpenOption) Class.forName("com.sun.nio.file.ExtendedOpenOption")
+            .getField("NOSHARE_DELETE").get(null);
+        Path recovery;
+        try (BackupTransaction tx = transaction(game)) {
+            write(tx, option, "gamma:0.2");
+            Field work = BackupTransaction.class.getDeclaredField("work");
+            work.setAccessible(true);
+            Path staged = ((Path) work.get(tx)).resolve("backup/files/options.txt");
+            java.util.concurrent.atomic.AtomicReference<Throwable> failure = new java.util.concurrent.atomic.AtomicReference<>();
+            java.util.concurrent.atomic.AtomicBoolean interrupted = new java.util.concurrent.atomic.AtomicBoolean();
+            Thread worker = new Thread(() -> {
+                try { commit(tx, null); }
+                catch (Throwable e) {
+                    failure.set(e instanceof InvocationTargetException ? e.getCause() : e);
+                    interrupted.set(Thread.currentThread().isInterrupted());
+                }
+            });
+            try (java.nio.channels.FileChannel lock = java.nio.channels.FileChannel.open(staged,
+                    StandardOpenOption.READ, noDelete)) {
+                worker.start();
+                try {
+                    long deadline = System.nanoTime() + java.util.concurrent.TimeUnit.SECONDS.toNanos(3);
+                    while (worker.isAlive() && worker.getState() != Thread.State.TIMED_WAITING
+                            && System.nanoTime() < deadline) Thread.sleep(5);
+                    if (worker.getState() != Thread.State.TIMED_WAITING)
+                        throw new AssertionError("Windows backup publication did not wait on sharing violation", failure.get());
+                    check(read(option).equals("gamma:0.1") && published(tx) == null,
+                        "Game data changed before backup publication");
+                    if ("interrupt".equals(scenario)) worker.interrupt();
+                    if (!"release".equals(scenario)) {
+                        worker.join(5000);
+                        check(!worker.isAlive(), "Locked publication did not terminate");
+                    }
+                } finally {
+                    if (Thread.currentThread().isInterrupted()) worker.interrupt();
+                }
+            } finally {
+                worker.join(5000);
+                if (worker.isAlive()) {
+                    worker.interrupt();
+                    worker.join();
+                    throw new AssertionError("Publication worker did not terminate");
+                }
+            }
+            recovery = published(tx);
+            if ("release".equals(scenario)) {
+                if (failure.get() != null) throw new AssertionError("Released backup lock not recovered", failure.get());
+                check(read(option).equals("gamma:0.2") && recovery != null
+                    && Files.isRegularFile(recovery.resolve("complete")), "Released backup lock lost recovery data");
+            } else {
+                check(failure.get() instanceof IOException && recovery == null
+                    && read(option).equals("gamma:0.1") && BackupTransaction.list(game).isEmpty(),
+                    "Failed backup publication touched target or claimed success");
+                if ("interrupt".equals(scenario)) check(failure.get() instanceof java.io.InterruptedIOException
+                    && interrupted.get(), "Interrupted publication did not preserve interrupt");
+                else check(failure.get() instanceof AccessDeniedException, "Persistent lock concealed access failure");
+            }
+        }
+        if (recovery != null) {
+            BackupTransaction.restore(game, recovery);
+            check(read(option).equals("gamma:0.1"), "Restoration after released backup lock failed");
+        }
+        System.out.println("Windows backup directory sharing violation: " + scenario);
     }
 
     private static void noChanges(Path game) throws Exception {

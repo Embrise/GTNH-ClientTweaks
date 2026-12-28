@@ -500,7 +500,7 @@ public final class BackupTransaction implements AutoCloseable {
         StagingArea.managed(root, parent);
         String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"));
         Path published = parent.resolve(stamp + "-" + work.getFileName().toString().substring(4) + "-v1");
-        Files.move(boundary.check(folder), boundary.check(published), StandardCopyOption.ATOMIC_MOVE);
+        publishBackup(folder, published);
         dir = published;
         observeCommit(progress, commitStage, 1, total);
         List<Change> applied = new ArrayList<>();
@@ -553,6 +553,34 @@ public final class BackupTransaction implements AutoCloseable {
             if (publishedTrees) throw new IOException(L10n.tr("gtnhclienttweaks.migration.world.partial"), failure);
             throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.rolledBack",
                 failure.getMessage() == null ? "" : failure.getMessage()), failure);
+        }
+    }
+
+    private void publishBackup(Path folder, Path published) throws IOException {
+        BasicFileAttributes expected = null;
+        for (int attempt = 0; ; attempt++) {
+            if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+            Path from = boundary.check(folder), to = boundary.check(published);
+            BasicFileAttributes actual = Files.readAttributes(from, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!actual.isDirectory() || (expected != null && !DataSource.sameDirectoryIdentity(expected, actual)))
+                throw changed();
+            if (!Files.notExists(to, LinkOption.NOFOLLOW_LINKS)) throw new FileAlreadyExistsException(to.toString());
+            expected = actual;
+            try {
+                Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
+                return;
+            } catch (AccessDeniedException denied) {
+                // Windows may briefly deny renaming a directory while a child is open.
+                // Keep the atomic publish and fail closed on persistent denial.
+                if (!DataSource.nativeWindows(root, from) || attempt == 4) throw denied;
+                try { Thread.sleep(250L); }
+                catch (InterruptedException interrupted) {
+                    Thread.currentThread().interrupt();
+                    InterruptedIOException failure = new InterruptedIOException();
+                    failure.initCause(interrupted);
+                    throw failure;
+                }
+            }
         }
     }
 
