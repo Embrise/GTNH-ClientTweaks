@@ -42,7 +42,7 @@ public final class VerifyClientUi {
         updates.field_146295_m = height;
         updates.func_73866_w_();
         updates.func_73863_a(0, 0, 0);
-        int buttonWidth = (Math.min(380, width - 20) - 10) / 3;
+        int buttonWidth = Math.min(100, (width - 30) / 3);
         int footerLeft = width / 2 - (3 * buttonWidth + 10) / 2;
         if (updates.field_146292_n.size() != 3
                 || !updates.field_146292_n.get(0).field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.openRelease"))

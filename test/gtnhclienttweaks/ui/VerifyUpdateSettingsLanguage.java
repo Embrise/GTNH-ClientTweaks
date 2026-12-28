@@ -146,16 +146,6 @@ public final class VerifyUpdateSettingsLanguage {
         List<UpdateScreen.NoteLine> lines = (List<UpdateScreen.NoteLine>) field(UpdateScreen.class, "notes").get(screen);
         List<String> rows = new java.util.ArrayList<>();
         for (UpdateScreen.NoteLine line : lines) rows.add(line.text);
-        Map<String, Integer> groups = (Map<String, Integer>) field(UpdateScreen.class, "overview").get(screen);
-        check(noteField(screen, "overviewTotal") == 8
-            && groups.get("界面与合成站") == 4 && groups.get(longTopic) == 2
-            && groups.get(L10n.tr(U + "otherNotes")) == 2,
-            "The overview counts top-level authored entries across release history, not wrapped lines or nested points");
-        check(shows(screen, L10n.tr(U + "noteCount", 8))
-            && shows(screen, L10n.tr(U + "overview")) && shows(screen, "界面与合成站"),
-            "The module summary and total are visible immediately");
-        check(noteField(screen, "notesTop") > noteField(screen, "overviewY"),
-            "The summary is distinct from the scrollable details");
         int plain = rows.indexOf("Plain paragraph."), topic = rows.indexOf("界面与合成站");
         check(lines.get(plain).indent == 0 && lines.get(plain + 1).height == 5
             && rows.get(plain + 1).isEmpty() && rows.get(topic - 1).isEmpty()
@@ -196,8 +186,6 @@ public final class VerifyUpdateSettingsLanguage {
         try {
             while (true) {
                 draw(screen);
-                check(shows(screen, L10n.tr(U + "noteCount", 8)),
-                    "The total remains visible while browsing older notes");
                 check(!screen.field_146289_q.drawn.contains("-"), "No decorative hyphen is drawn for a note item");
                 colors.putAll(screen.field_146289_q.colors);
                 positions.putAll(screen.field_146289_q.positions);
@@ -208,9 +196,9 @@ public final class VerifyUpdateSettingsLanguage {
             GuiScreen.rectangles = null;
         }
         check(colors.get("§lv9.1.0") == UiChrome.TEXT_PRIMARY && colors.get("§lv9.0.5") == UiChrome.TEXT_PRIMARY
-            && colors.get("§l界面与合成站") == 0xdddddd
-            && colors.get("§l" + rows.get(heading + 1)) == 0xdddddd,
-            "Version and module headings are distinguished without additional accent colours");
+            && colors.get("§l界面与合成站") == UiChrome.ACCENT_BLUE
+            && colors.get("§l" + rows.get(heading + 1)) == UiChrome.ACCENT_BLUE,
+            "Version and module headings are distinguished by colour");
         for (String title : new String[]{"§l界面与合成站", "§lv9.1.0", "§l" + rows.get(heading + 1)}) {
             check(positions.get(title)[0] == positions.get("Plain paragraph.")[0],
                 "All note headings share the reader's left margin: " + title);
@@ -275,11 +263,12 @@ public final class VerifyUpdateSettingsLanguage {
                 && screen.field_146289_q.drawn.contains("stable note"), "Stable release notes identify the actual shown stable version");
             centeredPage(screen);
             int footerY = button(screen, 2).field_146129_i;
-            int panelLeft = noteField(screen, "center") - noteField(screen, "notesWidth") / 2;
-            check(Math.abs(button(screen, 3).field_146128_h - panelLeft) <= 1
-                    && Math.abs(button(screen, 4).field_146128_h + button(screen, 4).field_146120_f
-                        - panelLeft - noteField(screen, "notesWidth")) <= 2,
-                "Reader and native footer controls form one visual column");
+            int left = button(screen, 3).field_146128_h;
+            int right = button(screen, 4).field_146128_h + button(screen, 4).field_146120_f;
+            check(right - left <= 310 && Math.abs(left + right - width) <= 1,
+                "Native footer stays compact and centered under the reader");
+            check(noteField(screen, "notesTop") - noteField(screen, "statusY") == 22,
+                "Release notes follow the status directly");
             check(noteField(screen, "notesBottom") == noteField(screen, "notesTop") + noteField(screen, "capacity") * 12 + 7,
                 "A short release does not leave a large empty reading panel");
             // Single-line notes have no actionable track or navigation.
@@ -327,7 +316,6 @@ public final class VerifyUpdateSettingsLanguage {
             field(UpdateManager.class, "preview").set(null, null);
             draw(screen);
             check(shows(screen, L10n.tr(U + "state.checkingNotes", ModVersion.displayVersion(preview.version)))
-                && shows(screen, L10n.tr(U + "noteCount", 1))
                 && screen.field_146289_q.drawn.contains("preview note")
                 && button(screen, 2).field_146129_i == previewFooter
                 && screen.field_146292_n.stream().noneMatch(b -> b.field_146124_l && b.field_146127_k != 3 && b.field_146127_k != 4),
@@ -399,8 +387,6 @@ public final class VerifyUpdateSettingsLanguage {
             String paragraph = String.join("", Collections.nCopies(chars, "甲")) + "。";
             field(UpdateManager.class, "latestManifest").set(null, manifest("2.9-9.1.1", paragraph + "\n\nSecond"));
             draw(screen);
-            check(noteField(screen, "overviewTotal") == 0,
-                "Unstructured prose does not invent a number of updates");
             List<?> punctuation = (List<?>) field(UpdateScreen.class, "notes").get(screen);
             List<String> wrapped = new java.util.ArrayList<>();
             for (Object row : punctuation) wrapped.add(((UpdateScreen.NoteLine) row).text);
@@ -459,6 +445,7 @@ public final class VerifyUpdateSettingsLanguage {
             screen.clickCenter(button(screen, 5));
             draw(screen);
             scrollReader(screen);
+            check(button(screen, 1).field_146120_f == 200, "Single action uses standard button width");
             check(!button(screen, 1).field_146124_l, "Reading does not bypass preview confirmation delay");
             screen.func_73869_a((char) 0, 1);
             draw(screen);
