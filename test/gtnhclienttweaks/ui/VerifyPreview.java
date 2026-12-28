@@ -13,7 +13,7 @@ import java.util.List;
 public final class VerifyPreview {
     public static void checkStableMain(String stableVer, String previewVer, boolean accept) {
         UpdateScreen screen = openScreen();
-        String joined = String.join("\n", screen.field_146289_q.lines.values());
+        String joined = String.join("\n", screen.field_146289_q.drawn);
         String stableDisp = ModVersion.displayVersion(stableVer);
         assertTrue(joined.contains(L10n.tr("gtnhclienttweaks.update.current", stableDisp))
             && joined.contains(L10n.tr("gtnhclienttweaks.update.onLatestStable")),
@@ -31,7 +31,7 @@ public final class VerifyPreview {
         if (UpdateManager.view().state != UpdateManager.State.UP_TO_DATE)
             throw new AssertionError("First click must not download");
         String stage = ModVersion.stageName(previewVer);
-        String confirmText = String.join("\n", screen.field_146289_q.lines.values());
+        String confirmText = String.join("\n", screen.field_146289_q.drawn);
         assertTrue(confirmText.contains(L10n.tr("gtnhclienttweaks.update.previewTarget",
             stage, ModVersion.displayVersion(previewVer))), "Missing confirmation target: " + confirmText);
         assertTrue(confirmText.contains(L10n.tr("gtnhclienttweaks.update.previewWarning", stage)),
@@ -54,7 +54,7 @@ public final class VerifyPreview {
 
     public static void checkTrackedPreview(String currentVer, String stableVer, String previewVer, boolean accept) {
         UpdateScreen screen = openScreen();
-        String joined = String.join("\n", screen.field_146289_q.lines.values());
+        String joined = String.join("\n", screen.field_146289_q.drawn);
         String curDisp = ModVersion.displayVersion(currentVer);
         String stableDisp = ModVersion.displayVersion(stableVer);
         String prevDisp = ModVersion.displayVersion(previewVer);
@@ -75,7 +75,7 @@ public final class VerifyPreview {
         screen.func_73863_a(0, 0, 0);
         checkInvariants(screen);
         checkFooter(screen, false, button(screen, 3).field_146129_i);
-        String text = String.join("\n", screen.field_146289_q.lines.values());
+        String text = String.join("\n", screen.field_146289_q.drawn);
         assertTrue(text.contains(L10n.tr("gtnhclienttweaks.update.previewWarning", stage))
             && text.contains(L10n.tr("gtnhclienttweaks.update.previewTarget", stage, prevDisp)),
             "Expected warning and target on confirmation page");
@@ -123,11 +123,12 @@ public final class VerifyPreview {
         GuiButton release = button(screen, 3);
         GuiButton check = screen.field_146292_n.stream().filter(b -> b.field_146127_k == 2).findFirst().get();
         GuiButton back = button(screen, 4);
-        int x = screen.field_146294_l / 2 - 155;
+        int width = Math.min(100, (Math.min(380, screen.field_146294_l - 20) - 10) / 3);
+        int x = screen.field_146294_l / 2 - (3 * width + 10) / 2;
         for (GuiButton b : new GuiButton[]{release, check, back}) {
-            assertTrue(b.field_146128_h == x && b.field_146129_i == y && b.field_146120_f == 100,
-                "Footer moved: " + b.field_146126_j);
-            x += 105;
+            assertTrue(b.field_146128_h == x && b.field_146129_i == y && b.field_146120_f == width,
+                "Footer moved or lost its secondary native style: " + b.field_146126_j);
+            x += width + 5;
         }
         assertTrue(check.field_146124_l == enabled
             && check.field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.checkNow")), "Unexpected Check state");
@@ -155,7 +156,7 @@ public final class VerifyPreview {
 
     public static void checkTrackedUpToDate(String currentVer, String stableVer) {
         UpdateScreen screen = openScreen();
-        String joined = String.join("\n", screen.field_146289_q.lines.values());
+        String joined = String.join("\n", screen.field_146289_q.drawn);
         assertTrue(joined.contains(L10n.tr("gtnhclienttweaks.update.current",
             ModVersion.displayVersion(currentVer))), "Missing current version: " + joined);
         assertTrue(joined.contains(L10n.tr("gtnhclienttweaks.update.currentUpToDate",

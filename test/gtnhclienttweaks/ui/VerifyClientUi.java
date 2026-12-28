@@ -9,6 +9,7 @@ import gtnhclienttweaks.Plugin;
 import gtnhclienttweaks.config.ConfigStore;
 import gtnhclienttweaks.update.UpdateManager;
 import gtnhclienttweaks.update.UpdateManifest;
+import gtnhclienttweaks.ui.shared.UiChrome;
 import java.lang.reflect.Field;
 import java.nio.file.Paths;
 import java.util.List;
@@ -41,11 +42,13 @@ public final class VerifyClientUi {
         updates.field_146295_m = height;
         updates.func_73866_w_();
         updates.func_73863_a(0, 0, 0);
+        int buttonWidth = Math.min(100, (Math.min(380, width - 20) - 10) / 3);
+        int footerLeft = width / 2 - (3 * buttonWidth + 10) / 2;
         if (updates.field_146292_n.size() != 3
                 || !updates.field_146292_n.get(0).field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.openRelease"))
                 || !updates.field_146292_n.get(1).field_146126_j.equals(L10n.tr("gtnhclienttweaks.update.btn.checkNow"))
-                || updates.field_146292_n.get(0).field_146128_h != width / 2 - 155
-                || updates.field_146292_n.get(1).field_146128_h != width / 2 - 50)
+                || updates.field_146292_n.get(0).field_146128_h != footerLeft
+                || updates.field_146292_n.get(1).field_146128_h != footerLeft + buttonWidth + 5)
             throw new AssertionError("Compact update page");
         Field state = UpdateManager.class.getDeclaredField("state");
         Field latest = UpdateManager.class.getDeclaredField("latestManifest");
@@ -106,7 +109,11 @@ public final class VerifyClientUi {
             String latestLabel = L10n.tr("gtnhclienttweaks.update.latest", "v1.0.0");
             String transition = current + "  →  " + latestLabel;
             if (updates.field_146289_q.func_78256_a(transition) <= Math.min(380, width - 20)) {
-                textY(updates, transition);
+                int[] from = updates.field_146289_q.positions.get(current + "  →  ");
+                int[] to = updates.field_146289_q.positions.get(latestLabel);
+                if (from == null || to == null || from[1] != to[1]
+                    || updates.field_146289_q.colors.get(latestLabel) != UiChrome.TEXT_PRIMARY)
+                    throw new AssertionError("Current and highlighted target share the version line");
             } else if (textY(updates, latestLabel) >= textY(updates, current))
                 throw new AssertionError("Narrow version display keeps both full identities");
             int y = textY(updates, "first");
@@ -133,8 +140,8 @@ public final class VerifyClientUi {
             state.set(null, UpdateManager.State.UPDATE_AVAILABLE);
             updates.field_146289_q.lines.clear();
             updates.func_73863_a(0, 0, 0);
-            if (textY(updates, "v9.2.0") >= textY(updates, "newest")
-                    || textY(updates, "newest") >= textY(updates, "v9.1.0"))
+            if (textY(updates, "§lv9.2.0") >= textY(updates, "newest")
+                    || textY(updates, "newest") >= textY(updates, "§lv9.1.0"))
                 throw new AssertionError("Version headings must precede notes in descending order");
         } finally {
             latest.set(null, null);

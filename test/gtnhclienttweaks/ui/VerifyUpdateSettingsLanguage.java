@@ -94,8 +94,8 @@ public final class VerifyUpdateSettingsLanguage {
         int[] thumb = visibleThumb(screen);
         int top = noteField(screen, "notesTop") + 3;
         int capacity = noteField(screen, "capacity");
-        int bottom = top + capacity * 13;
-        int max = ((java.util.List<?>) field(UpdateScreen.class, "notes").get(screen)).size() - capacity;
+        int bottom = top + noteField(screen, "notesBottom") - noteField(screen, "notesTop") - 7;
+        int max = noteField(screen, "maxOffset");
         check(max > 0 && thumb[1] == top, "Home aligns rendered thumb to track");
         int x = thumb[0] + 1;
         screen.func_73864_a(x, bottom - 1, 1);
@@ -170,7 +170,7 @@ public final class VerifyUpdateSettingsLanguage {
             && indents.get(rows.indexOf("1. Numbered step")).equals(indents.get(unlabelled))
             && indents.get(rows.indexOf("Old note")).equals(indents.get(unlabelled)),
             "List items and their wrapped continuations use the same ordinary text indentation");
-        int capacity = noteField(screen, "capacity"), max = Math.max(0, rows.size() - capacity);
+        int max = noteField(screen, "maxOffset");
         Map<String, Integer> colors = new LinkedHashMap<>();
         Map<String, int[]> positions = new LinkedHashMap<>();
         screen.func_73869_a((char) 0, 199);
@@ -182,9 +182,10 @@ public final class VerifyUpdateSettingsLanguage {
             if (noteField(screen, "offset") == max) break;
             screen.func_73869_a((char) 0, 209);
         }
-        check(colors.get("v9.1.0") == UiChrome.TEXT_PRIMARY && colors.get("v9.0.5") == UiChrome.TEXT_PRIMARY
-            && colors.get("界面与合成站") == 0xffdb75 && colors.get(rows.get(heading + 1)) == 0xffdb75,
-            "Actual drawing has bright version headings and warm unbracketed topics, including continuations");
+        check(colors.get("§lv9.1.0") == UiChrome.TEXT_PRIMARY && colors.get("§lv9.0.5") == UiChrome.TEXT_PRIMARY
+            && colors.get("§l界面与合成站") == UiChrome.ACCENT_GOLD
+            && colors.get("§l" + rows.get(heading + 1)) == UiChrome.TEXT_PRIMARY,
+            "A single highlighted lead topic and subordinate bold headings establish hierarchy");
         int[] first = positions.get(rows.get(tagged)), continuation = positions.get(rows.get(tagged + 1));
         check(!colors.containsKey("新增") && !colors.containsKey("优化") && !colors.containsKey("修复")
             && colors.get("【新增】Fresh option") == 0xf7f7f7 && colors.get("Plain paragraph.") == 0xf7f7f7
@@ -225,7 +226,14 @@ public final class VerifyUpdateSettingsLanguage {
             screen.func_73866_w_();
             draw(screen);
             check(button(screen, 1).field_146126_j.equals(L10n.tr(U + "btn.downloadVersion",
-                ModVersion.displayVersion(stable.version))), "Stable button still directly offers download");
+                ModVersion.displayVersion(stable.version))) && button(screen, 1).lastDrawnLabel.equals("§a" + button(screen, 1).field_146126_j),
+                "Stable download retains its native control and is the highlighted main action");
+            check(button(screen, 5).lastDrawnLabel.equals(button(screen, 5).field_146126_j)
+                && button(screen, 2).lastDrawnLabel.equals(button(screen, 2).field_146126_j)
+                && button(screen, 3).lastDrawnLabel.equals(button(screen, 3).field_146126_j),
+                "Secondary and auxiliary controls keep their native foreground");
+            check(screen.field_146289_q.colors.get(L10n.tr(U + "latest", ModVersion.displayVersion(stable.version))) == UiChrome.TEXT_PRIMARY,
+                "Actual target version stands out in the header");
             check(button(screen, 5).field_146126_j.equals(L10n.tr(U + "btn.viewVersion",
                 ModVersion.displayVersion(preview.version))), "Preview candidate enters review, not download");
             check(shows(screen, L10n.tr(U + "latest", ModVersion.displayVersion(stable.version)))
@@ -248,14 +256,16 @@ public final class VerifyUpdateSettingsLanguage {
             screen.clickCenter(button(screen, 5));
             draw(screen);
             check(UpdateManager.view().state == UpdateManager.State.UPDATE_AVAILABLE
-                && !button(screen, 1).field_146124_l
+                && !button(screen, 1).field_146124_l && button(screen, 1).lastDrawnLabel.equals(button(screen, 1).field_146126_j)
                 && button(screen, 1).field_146126_j.equals(L10n.tr(U + "btn.confirmPreview")),
                 "Opening a preview does not download; only guarded confirmation says confirm download");
             check(shows(screen, L10n.tr(U + "previewTarget", ModVersion.stageName(preview.version), ModVersion.displayVersion(preview.version)))
                 && screen.field_146289_q.drawn.contains("preview note"), "Preview review identifies its true notes and target");
             centeredPage(screen);
             for (int i = 0; i < 12; i++) screen.func_73876_c();
-            check(button(screen, 1).field_146124_l, "Existing confirmation delay still enables the download action");
+            draw(screen);
+            check(button(screen, 1).field_146124_l && button(screen, 1).lastDrawnLabel.equals("§e" + button(screen, 1).field_146126_j),
+                "Preview confirmation delay still gates the highlighted action");
             // Cancel without pressing confirmation/download.
             screen.func_73869_a((char) 0, 1);
             draw(screen);
@@ -343,6 +353,20 @@ public final class VerifyUpdateSettingsLanguage {
             bounds(screen);
 
             structuredNotes(screen);
+
+            // Use precisely the real width: the period follows a full Chinese line.
+            int chars = (noteField(screen, "notesWidth") - 24) / screen.field_146289_q.func_78256_a("甲");
+            String paragraph = String.join("", Collections.nCopies(chars, "甲")) + "。";
+            field(UpdateManager.class, "latestManifest").set(null, manifest("2.9-9.1.1", paragraph + "\n\nSecond"));
+            draw(screen);
+            List<?> punctuation = (List<?>) field(UpdateScreen.class, "notes").get(screen);
+            check(!punctuation.get(1).toString().startsWith("。") && String.join("", punctuation.stream()
+                    .map(Object::toString).toArray(String[]::new)).equals(paragraph + "Second"),
+                "CJK punctuation stays with the preceding character without losing text");
+            String prior = punctuation.get(punctuation.size() - 3).toString();
+            check(screen.field_146289_q.positions.get("Second")[1] - screen.field_146289_q.positions.get(prior)[1] == 18,
+                "Paragraph spacing is five pixels rather than an entire additional line");
+            centeredPage(screen);
             StringBuilder lots = new StringBuilder();
             for (int n = 0; n < 80; n++) lots.append("- Long note number ").append(n).append("\n");
             field(UpdateManager.class, "latestManifest").set(null, manifest("2.9-9.1.0", lots.toString()));
@@ -357,8 +381,8 @@ public final class VerifyUpdateSettingsLanguage {
             check(noteWidth <= width - 20 && noteWidth == Math.min(380, width - 20),
                 "Centered readable column is capped on wide viewports and keeps margins on small ones");
             check(height <= 300 || capacity > 12, "Tall viewports are not limited to twelve note rows");
-            check(noteField(screen, "notesTop") + capacity * 13 + 7 == noteField(screen, "notesBottom"),
-                "Read area exactly fits visible rows");
+            int used = noteField(screen, "notesBottom") - noteField(screen, "notesTop") - 7 - capacity * 13;
+            check(used >= 0 && used < 13, "Viewport displays all complete rows without clipping");
             centeredPage(screen);
             if (width > 380) {
                 screen.func_73869_a((char) 0, 207);
