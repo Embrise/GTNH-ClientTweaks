@@ -13,6 +13,7 @@ import java.text.BreakIterator;
 import java.util.ArrayList;
 import java.util.BitSet;
 import java.util.Collections;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -53,11 +54,14 @@ public final class UpdateScreen extends SingleClickScreen {
     private static final int NOTE_INSET = 12;
     private static final int FAILURE_INSET = 18;
     private static final int LIST_INDENT = 8;
+    private static final int BADGE_PADDING = 8;
+    private static final int BADGE_GAP = 5;
     private static final int PANEL_GAP = 8;
     private static final int TRACK_WIDTH = 4;
     private final List<Integer> noteIndents = new ArrayList<>();
     private final BitSet versionRows = new BitSet();
     private final BitSet topicRows = new BitSet();
+    private final Map<Integer, String> noteBadges = new HashMap<>();
     private List<String> notes = Collections.emptyList();
     private int lastWidth, lastHeight;
     private int top, center, capacity, offset, notesTop, notesBottom, notesWidth;
@@ -287,6 +291,7 @@ public final class UpdateScreen extends SingleClickScreen {
         noteIndents.clear();
         versionRows.clear();
         topicRows.clear();
+        noteBadges.clear();
         notes = new ArrayList<>();
         int maxWidth = notesWidth - FAILURE_INSET - 12;
         // Keep even unbroken paths/error tokens readable. Do not interpret the error as release notes.
@@ -641,8 +646,6 @@ public final class UpdateScreen extends SingleClickScreen {
             int left = center - notesWidth / 2;
             UiChrome.drawFrame(left, notesTop, left + notesWidth, notesBottom,
                 UiChrome.LIST_EDGE, readingFailure ? UiChrome.CARD_BG : UiChrome.LIST_BG);
-            int firstTopic = topicRows.nextSetBit(0);
-            int firstTopicEnd = firstTopic < 0 ? 0 : topicRows.nextClearBit(firstTopic);
             int y = notesTop + 5;
             for (int i = 0; i < capacity; i++) {
                 int row = offset + i;
@@ -654,9 +657,16 @@ public final class UpdateScreen extends SingleClickScreen {
                 int x = left + (readingFailure ? FAILURE_INSET : NOTE_INSET) + noteIndents.get(row);
                 int width = notesWidth - (x - left) - 12;
                 if (versionRows.get(row) || topicRows.get(row)) {
-                    UiChrome.drawTrimmed(field_146289_q, BOLD + text, x, y, width,
-                        firstTopic >= 0 && row >= firstTopic && row < firstTopicEnd ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY);
+                    UiChrome.centered(field_146289_q, BOLD + text, center, y, notesWidth - 24,
+                        versionRows.get(row) ? UiChrome.TEXT_PRIMARY : 0xffe2aa);
                 } else {
+                    String badge = noteBadges.get(row);
+                    if (badge != null) {
+                        int badgeWidth = field_146289_q.func_78256_a(badge) + BADGE_PADDING;
+                        int bx = x - badgeWidth - BADGE_GAP;
+                        func_73734_a(bx, y - 1, bx + badgeWidth, y + 10, badgeColor(badge));
+                        UiChrome.centered(field_146289_q, badge, bx + badgeWidth / 2, y, badgeWidth, UiChrome.TEXT_PRIMARY);
+                    }
                     UiChrome.drawTrimmed(field_146289_q, text, x, y, width, readingFailure ? 0xeeeeee : 0xf7f7f7);
                 }
                 y += NOTE_STEP;
@@ -783,6 +793,7 @@ public final class UpdateScreen extends SingleClickScreen {
         noteIndents.clear();
         versionRows.clear();
         topicRows.clear();
+        noteBadges.clear();
         List<String> lines = new ArrayList<>();
         Map<String, String> groups = source.notesSince(view.current);
         for (Map.Entry<String, String> group : groups.entrySet()) {
@@ -801,6 +812,17 @@ public final class UpdateScreen extends SingleClickScreen {
         noteIndents.add(indent);
     }
 
+    private static int badgeColor(String text) {
+        // These are literal markers in the published Chinese notes, not localized UI copy.
+        // Render the author's own label, including when the game's language is English.
+        if (text.length() != 2) return 0;
+        char first = text.charAt(0), second = text.charAt(1);
+        if (first == '新' && second == '增') return 0xff287449;
+        if (first == '优' && second == '化') return 0xff25698d;
+        if (first == '修' && second == '复') return 0xff915d27;
+        return 0;
+    }
+
     private void appendText(List<String> lines, FontRenderer fr, String text, int maxWidth) {
         boolean gap = false;
         BreakIterator breaks = BreakIterator.getLineInstance(Locale.ROOT);
@@ -816,12 +838,27 @@ public final class UpdateScreen extends SingleClickScreen {
             boolean topic = !item && para.length() > 2 && para.startsWith("【")
                 && para.indexOf('】') == para.length() - 1;
             int previous = lines.size() - 1;
-            if (gap && previous >= 0 && !lines.get(previous).isEmpty()
+            if ((gap || topic) && previous >= 0 && !lines.get(previous).isEmpty()
                     && !topicRows.get(previous) && !versionRows.get(previous)) addNoteRow(lines, "", 0);
             gap = false;
             int start = lines.size();
             int indent = item ? LIST_INDENT * (Character.isWhitespace(raw.charAt(0)) ? 2 : 1) : 0;
             if (topic) para = para.substring(1, para.length() - 1);
+            // Recognize only existing authored change labels; unknown labels remain ordinary text.
+            if (!topic && para.startsWith("【")) {
+                int close = para.indexOf('】');
+                if (close > 1 && close + 1 < para.length()) {
+                    String badge = para.substring(1, close);
+                    int badgeSpace = fr.func_78256_a(badge) + BADGE_PADDING + BADGE_GAP;
+                    String body = para.substring(close + 1).trim();
+                    if (badgeColor(badge) != 0 && !body.isEmpty()
+                            && maxWidth - indent - badgeSpace >= fr.func_78256_a(badge)) {
+                        noteBadges.put(start, badge);
+                        indent += badgeSpace;
+                        para = body;
+                    }
+                }
+            }
             int available = Math.max(1, maxWidth - indent);
             // The JDK's Unicode line boundaries keep Chinese punctuation with its
             // word, and avoid splitting ordinary Latin words unless one exceeds the viewport.

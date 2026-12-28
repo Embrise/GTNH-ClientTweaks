@@ -152,8 +152,10 @@ public final class VerifyUpdateSettingsLanguage {
         check(indents.get(plain) == 0 && rows.get(plain + 1).isEmpty() && rows.get(topic - 1).isEmpty()
             && rows.get(topic - 2).equals("Second paragraph."),
             "Authored paragraph and topic spacing is retained");
-        check(topics.get(topic) && indents.get(topic) == 0 && rows.contains("【新增】Historical change")
-            && !topics.get(rows.indexOf("【新增】Historical change")), "Old classification is ordinary intact inline text, not a heading");
+        Map<Integer, String> badges = (Map<Integer, String>) field(UpdateScreen.class, "noteBadges").get(screen);
+        check(topics.get(topic) && indents.get(topic) == 0
+            && "新增".equals(badges.get(rows.indexOf("Historical change")))
+            && !topics.get(rows.indexOf("Historical change")), "Old classification remains intact as a badge, not a heading");
         check(indents.get(rows.indexOf("Nested item")) > indents.get(rows.indexOf("1. Numbered step"))
             && indents.get(rows.indexOf("1. Numbered step")) > indents.get(plain), "Nested and ordered lists retain structure by indentation");
         check(versions.get(rows.indexOf("v9.1.0")) && versions.get(rows.indexOf("v9.0.5")), "Actual cumulative version headings are retained");
@@ -164,36 +166,52 @@ public final class VerifyUpdateSettingsLanguage {
             "Long topic wraps completely without brackets");
         int unlabelled = 0, tagged = 0;
         while (!rows.get(unlabelled).startsWith("Wide body")) unlabelled++;
-        while (!rows.get(tagged).startsWith("【优化】Tagged body")) tagged++;
+        while (!rows.get(tagged).startsWith("Tagged body")) tagged++;
         check(indents.get(unlabelled).equals(indents.get(unlabelled + 1))
-            && indents.get(tagged).equals(indents.get(tagged + 1)) && indents.get(tagged).equals(indents.get(unlabelled))
+            && indents.get(tagged).equals(indents.get(tagged + 1)) && indents.get(tagged) > indents.get(unlabelled)
+            && "优化".equals(badges.get(tagged)) && !badges.containsKey(tagged + 1)
             && indents.get(rows.indexOf("1. Numbered step")).equals(indents.get(unlabelled))
             && indents.get(rows.indexOf("Old note")).equals(indents.get(unlabelled)),
-            "List items and their wrapped continuations use the same ordinary text indentation");
+            "A badge reserves the same body indentation for wrapped continuations but is drawn once");
         int max = noteField(screen, "maxOffset");
         Map<String, Integer> colors = new LinkedHashMap<>();
         Map<String, int[]> positions = new LinkedHashMap<>();
+        List<int[]> rectangles = new java.util.ArrayList<>();
         screen.func_73869_a((char) 0, 199);
-        while (true) {
-            draw(screen);
-            check(!screen.field_146289_q.drawn.contains("-"), "No decorative hyphen is drawn for a note item");
-            colors.putAll(screen.field_146289_q.colors);
-            positions.putAll(screen.field_146289_q.positions);
-            if (noteField(screen, "offset") == max) break;
-            screen.func_73869_a((char) 0, 209);
+        GuiScreen.rectangles = rectangles;
+        try {
+            while (true) {
+                draw(screen);
+                check(!screen.field_146289_q.drawn.contains("-"), "No decorative hyphen is drawn for a note item");
+                colors.putAll(screen.field_146289_q.colors);
+                positions.putAll(screen.field_146289_q.positions);
+                if (noteField(screen, "offset") == max) break;
+                screen.func_73869_a((char) 0, 209);
+            }
+        } finally {
+            GuiScreen.rectangles = null;
         }
         check(colors.get("§lv9.1.0") == UiChrome.TEXT_PRIMARY && colors.get("§lv9.0.5") == UiChrome.TEXT_PRIMARY
-            && colors.get("§l界面与合成站") == UiChrome.ACCENT_GOLD
-            && colors.get("§l" + rows.get(heading + 1)) == UiChrome.TEXT_PRIMARY,
-            "A single highlighted lead topic and subordinate bold headings establish hierarchy");
+            && colors.get("§l界面与合成站") == 0xffe2aa
+            && colors.get("§l" + rows.get(heading + 1)) == 0xffe2aa,
+            "Every topic uses the same heading style, distinct from version titles");
+        for (String title : new String[]{"§l界面与合成站", "§lv9.1.0", "§l" + rows.get(heading + 1)}) {
+            check(positions.get(title)[0] == screen.field_146294_l / 2 - screen.field_146289_q.func_78256_a(title) / 2,
+                "All topic and version heading rows are centered: " + title);
+        }
         int[] first = positions.get(rows.get(tagged)), continuation = positions.get(rows.get(tagged + 1));
-        check(!colors.containsKey("新增") && !colors.containsKey("优化") && !colors.containsKey("修复")
-            && colors.get("【新增】Fresh option") == 0xf7f7f7 && colors.get("Plain paragraph.") == 0xf7f7f7
-            && colors.get("【新增】Historical change") == 0xf7f7f7 && first[0] == continuation[0]
-            && first[0] == positions.get("Old note")[0] && first[0] == positions.get("【新增】Fresh option")[0]
-            && first[0] == positions.get("【修复】Safe backup")[0] && first[0] == positions.get(rows.get(unlabelled))[0]
+        check(colors.get("新增") == UiChrome.TEXT_PRIMARY && colors.get("优化") == UiChrome.TEXT_PRIMARY
+            && colors.get("修复") == UiChrome.TEXT_PRIMARY
+            && colors.get("Fresh option") == 0xf7f7f7 && colors.get("Plain paragraph.") == 0xf7f7f7
+            && colors.get("Historical change") == 0xf7f7f7 && first[0] == continuation[0]
+            && first[0] > positions.get("Old note")[0] && first[0] == positions.get("Fresh option")[0]
+            && first[0] == positions.get("Safe backup")[0] && first[0] > positions.get(rows.get(unlabelled))[0]
             && positions.get(rows.get(unlabelled))[0] == positions.get(rows.get(unlabelled + 1))[0],
-            "Historical labels stay in the original white body, and no separate color column is drawn");
+            "Solid badges leave the body bright white and align labelled continuations");
+        for (int color : new int[]{0xff287449, 0xff25698d, 0xff915d27}) {
+            check(rectangles.stream().anyMatch(r -> r[4] == color && r[3] - r[1] == 11
+                && r[2] < first[0]), "Actual solid badge is drawn before the body");
+        }
         centeredPage(screen);
     }
 
