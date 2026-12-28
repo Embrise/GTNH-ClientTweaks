@@ -218,6 +218,12 @@ public final class VerifyUpdateSettingsLanguage {
             int footerY = button(screen, 2).field_146129_i;
             check(footerY == height - 34 && noteField(screen, "notesBottom") < button(screen, 1).field_146129_i,
                 "Actual reader and fixed bottom controls do not overlap");
+            check(noteField(screen, "notesBottom") == noteField(screen, "notesTop") + noteField(screen, "capacity") * 13 + 7,
+                "A short release does not leave a large empty reading panel");
+            String notesTitle = L10n.tr(U + "notesVersion", ModVersion.displayVersion(stable.version));
+            int titleX = screen.field_146289_q.positions.get(notesTitle)[0];
+            check(Math.abs(titleX + screen.field_146289_q.func_78256_a(notesTitle) / 2 - width / 2) <= 1,
+                "Reader heading aligns with the centered page and actions");
             // Single-line notes have no actionable track or navigation.
             int shortTrackX = noteField(screen, "center") + noteField(screen, "notesWidth") / 2 - 4;
             int shortTrackY = noteField(screen, "notesTop") + 4;
@@ -313,20 +319,20 @@ public final class VerifyUpdateSettingsLanguage {
             draw(screen);
             int noteWidth = noteField(screen, "notesWidth");
             int capacity = noteField(screen, "capacity");
-            check(noteWidth <= width - 10 && noteWidth == Math.min(520, width - 10),
-                "Read area uses the available width without extending off screen");
+            check(noteWidth <= width - 20 && noteWidth == Math.min(380, width - 20),
+                "Centered readable column is capped on wide viewports and keeps margins on small ones");
             check(height <= 300 || capacity > 12, "Tall viewports are not limited to twelve note rows");
             check(noteField(screen, "notesTop") + capacity * 13 + 7 <= noteField(screen, "notesBottom")
                 && noteField(screen, "notesBottom") < button(screen, 1).field_146129_i,
                 "Read area remains above the actual update controls");
             check(screen.field_146289_q.drawn.contains("1–" + capacity + " / " + ((List<?>) field(UpdateScreen.class, "notes").get(screen)).size()),
                 "The reader shows the actual visible line range separately from its title");
-            if (width > 520) {
+            if (width > 380) {
                 screen.func_73869_a((char) 0, 207);
                 screen.field_146294_l = 320;
                 screen.field_146295_m = 240;
                 draw(screen);
-                check(noteField(screen, "notesWidth") == 310 && noteField(screen, "capacity") < capacity,
+                check(noteField(screen, "notesWidth") == 300 && noteField(screen, "capacity") < capacity,
                     "Resizing to a small viewport reduces the read area");
                 bounds(screen);
                 screen.field_146294_l = width;

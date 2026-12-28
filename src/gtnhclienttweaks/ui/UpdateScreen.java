@@ -47,7 +47,7 @@ public final class UpdateScreen extends SingleClickScreen {
     private int confirmDelay;
     private String localFeedback = "";
     private static final int NOTE_STEP = 13;
-    private static final int NOTE_INSET = 10;
+    private static final int NOTE_INSET = 12;
     private static final int FAILURE_INSET = 18;
     private static final int LIST_INDENT = 8;
     private static final int LABEL_GAP = 6;
@@ -160,7 +160,7 @@ public final class UpdateScreen extends SingleClickScreen {
     private void rebuild() {
         notesDrag = -1;
         center = field_146294_l / 2;
-        notesWidth = Math.min(520, field_146294_l - 10);
+        notesWidth = Math.min(380, field_146294_l - 20);
         labelWidth = 0;
         for (String label : NOTE_LABELS) labelWidth = Math.max(labelWidth, field_146289_q.func_78256_a(label.substring(1, 3)));
         if (readingFailure && shown == State.ERROR) {
@@ -212,6 +212,7 @@ public final class UpdateScreen extends SingleClickScreen {
         feedbackY = footerY + 24;
         capacity = notes.isEmpty() ? 0
             : Math.min(notes.size(), Math.max(0, (notesBottom - notesTop - 7) / NOTE_STEP));
+        if (capacity > 0) notesBottom = notesTop + capacity * NOTE_STEP + 7;
         offset = Math.max(0, Math.min(offset, Math.max(0, notes.size() - capacity)));
 
         field_146292_n.clear();
@@ -268,6 +269,7 @@ public final class UpdateScreen extends SingleClickScreen {
             } else addNoteRow(notes, line, 0);
         }
         capacity = Math.min(notes.size(), Math.max(0, (notesBottom - notesTop - 7) / NOTE_STEP));
+        if (capacity > 0) notesBottom = notesTop + capacity * NOTE_STEP + 7;
         offset = Math.max(0, Math.min(offset, Math.max(0, notes.size() - capacity)));
         field_146292_n.clear();
         addBtn(BTN_BACK, center - 50, footerY, 100, L10n.tr("gtnhclienttweaks.update.btn.back"));
@@ -590,9 +592,9 @@ public final class UpdateScreen extends SingleClickScreen {
                 : L10n.tr("gtnhclienttweaks.update.notesVersion", notesVersion);
             String range = notesMaxOffset() > 0 ? (offset + 1) + "–" + (offset + capacity) + " / " + notes.size() : "";
             int rangeWidth = field_146289_q.func_78256_a(range);
-            UiChrome.drawTrimmed(field_146289_q, title, left + NOTE_INSET, notesTop - 13,
-                notesWidth - NOTE_INSET * 2 - (range.isEmpty() ? 0 : rangeWidth + 8), UiChrome.TEXT_PRIMARY);
-            UiChrome.drawTrimmed(field_146289_q, range, left + notesWidth - NOTE_INSET - rangeWidth,
+            int titleWidth = notesWidth - NOTE_INSET * 2 - (range.isEmpty() ? 0 : 2 * (rangeWidth + 8));
+            UiChrome.centered(field_146289_q, title, center, notesTop - 13, titleWidth, UiChrome.TEXT_PRIMARY);
+            if (!range.isEmpty()) UiChrome.drawTrimmed(field_146289_q, range, left + notesWidth - NOTE_INSET - rangeWidth,
                 notesTop - 13, rangeWidth, UiChrome.TEXT_SUB);
             UiChrome.drawFrame(left, notesTop, left + notesWidth, notesBottom,
                 UiChrome.LIST_EDGE, readingFailure ? UiChrome.CARD_BG : UiChrome.LIST_BG);
@@ -603,7 +605,6 @@ public final class UpdateScreen extends SingleClickScreen {
                 int x = left + (readingFailure ? FAILURE_INSET : NOTE_INSET) + noteIndents.get(row);
                 int width = notesWidth - (x - left) - 12;
                 if (versionRows.get(row) || topicRows.get(row)) {
-                    if (topicRows.get(row)) func_73734_a(x - 4, y - 2, x + width, y + NOTE_STEP - 2, 0x1affdb75);
                     UiChrome.drawTrimmed(field_146289_q, text, x, y, width,
                         versionRows.get(row) ? UiChrome.TEXT_PRIMARY : 0xffdb75);
                     continue;
