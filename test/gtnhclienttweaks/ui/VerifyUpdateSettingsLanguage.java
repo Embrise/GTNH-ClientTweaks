@@ -114,11 +114,12 @@ public final class VerifyUpdateSettingsLanguage {
 
     @SuppressWarnings("unchecked")
     private static void structuredNotes(UpdateScreen screen) throws Exception {
-        String longTopic = "【Long topic " + String.join("", Collections.nCopies(90, "x")) + "】";
+        String longTopic = "Long topic " + String.join("", Collections.nCopies(90, "x"));
         String longItem = "Wide body " + String.join("", Collections.nCopies(90, "y"));
-        UpdateManifest rich = manifest("2.9-9.1.0", "Plain paragraph.\r\n\r\n【界面与合成站】\r\n"
+        String longLabeled = "Tagged body " + String.join("", Collections.nCopies(90, "z"));
+        UpdateManifest rich = manifest("2.9-9.1.0", "Plain paragraph.\r\n\r\nSecond paragraph.\r\n\r\n【界面与合成站】\r\n"
             + "- 【新增】Fresh option\r\n- 【优化】Cleaner layout\r\n- 【修复】Safe backup\r\n"
-            + "1. Numbered step\r\n" + longTopic + "\r\n- " + longItem);
+            + "  - Nested item\r\n1. Numbered step\r\n\r\n【" + longTopic + "】\r\n- " + longItem + "\r\n- 【优化】" + longLabeled);
         ((Map<String, String>) field(UpdateManifest.class, "history").get(rich))
             .put("2.9-9.0.5", "- 【新增】Historical change\n- Old note");
         field(UpdateManager.class, "latestManifest").set(null, rich);
@@ -128,44 +129,50 @@ public final class VerifyUpdateSettingsLanguage {
         field(UpdateManager.class, "downloadError").set(null, false);
         draw(screen);
         List<String> rows = (List<String>) field(UpdateScreen.class, "notes").get(screen);
-        BitSet items = (BitSet) field(UpdateScreen.class, "itemStarts").get(screen);
+        List<Integer> indents = (List<Integer>) field(UpdateScreen.class, "noteIndents").get(screen);
         BitSet topics = (BitSet) field(UpdateScreen.class, "topicRows").get(screen);
         BitSet versions = (BitSet) field(UpdateScreen.class, "versionRows").get(screen);
-        check(!items.get(rows.indexOf("Plain paragraph.")) && rows.contains("")
-            && !items.get(rows.indexOf("1. Numbered step")), "Paragraphs, blank lines and ordered lists retain their meaning");
-        check(topics.get(rows.indexOf("【界面与合成站】")) && !items.get(rows.indexOf("【界面与合成站】"))
-            && items.get(rows.indexOf("【新增】Historical change")) && !topics.get(rows.indexOf("【新增】Historical change")),
-            "Independent topic is not a bullet; historical classified item remains a bullet");
+        BitSet labels = (BitSet) field(UpdateScreen.class, "labelStarts").get(screen);
+        int plain = rows.indexOf("Plain paragraph."), topic = rows.indexOf("界面与合成站");
+        check(indents.get(plain) == 0 && rows.get(plain + 1).isEmpty() && rows.get(topic - 1).equals("Second paragraph."),
+            "Paragraph gap is retained, but a topic does not need a full blank row before it");
+        check(topics.get(topic) && indents.get(topic) == 0 && labels.get(rows.indexOf("【新增】Historical change"))
+            && !topics.get(rows.indexOf("【新增】Historical change")), "Topic has no outer brackets; old classified note still has a short label");
+        check(indents.get(rows.indexOf("Nested item")) > indents.get(rows.indexOf("1. Numbered step"))
+            && indents.get(rows.indexOf("1. Numbered step")) > indents.get(plain), "Nested and ordered lists retain structure by indentation");
         check(versions.get(rows.indexOf("v9.1.0")) && versions.get(rows.indexOf("v9.0.5")), "Actual cumulative version headings are retained");
         int heading = 0;
-        while (!rows.get(heading).startsWith("【Long topic")) heading++;
+        while (!rows.get(heading).startsWith("Long topic")) heading++;
         int headingEnd = topics.nextClearBit(heading);
         check(headingEnd > heading + 1 && String.join("", rows.subList(heading, headingEnd)).equals(longTopic),
-            "Long topics wrap completely with heading styling");
-        int body = 0;
-        while (!rows.get(body).startsWith("Wide body")) body++;
-        check(items.get(body) && !items.get(body + 1), "Wrapped list has one marker and aligned continuation");
+            "Long topic wraps completely without brackets");
+        int unlabelled = 0, tagged = 0;
+        while (!rows.get(unlabelled).startsWith("Wide body")) unlabelled++;
+        while (!rows.get(tagged).startsWith("【优化】Tagged body")) tagged++;
+        check(indents.get(unlabelled).equals(indents.get(unlabelled + 1)) && labels.get(tagged) && !labels.get(tagged + 1)
+            && indents.get(tagged).equals(indents.get(tagged + 1)) && indents.get(tagged) > indents.get(unlabelled),
+            "List and labeled body wrap at their own exact continuing text indent");
         int capacity = noteField(screen, "capacity"), max = Math.max(0, rows.size() - capacity);
         Map<String, Integer> colors = new LinkedHashMap<>();
-        boolean aligned = false;
+        Map<String, int[]> positions = new LinkedHashMap<>();
         screen.func_73869_a((char) 0, 199);
         while (true) {
             draw(screen);
+            check(!screen.field_146289_q.drawn.contains("-"), "No decorative hyphen is drawn for a note item");
             colors.putAll(screen.field_146289_q.colors);
-            int[] label = screen.field_146289_q.positions.get("【优化】"),
-                text = screen.field_146289_q.positions.get("Cleaner layout");
-            if (label != null && text != null) aligned |= label[1] == text[1]
-                && label[0] + screen.field_146289_q.func_78256_a("【优化】") == text[0];
+            positions.putAll(screen.field_146289_q.positions);
             if (noteField(screen, "offset") == max) break;
             screen.func_73869_a((char) 0, 209);
         }
         check(colors.get("v9.1.0") == UiChrome.TEXT_PRIMARY && colors.get("v9.0.5") == UiChrome.TEXT_PRIMARY
-            && colors.get("【界面与合成站】") == 0xffdca0 && colors.get(rows.get(heading + 1)) == 0xffdca0,
-            "Actual drawing distinguishes bright version headings and warm topic headings, including continuations");
-        check(colors.get("【新增】") == 0xa8df9a && colors.get("【优化】") == 0x9bcaf5 && colors.get("【修复】") == 0xffd69a
-            && colors.get("Fresh option") == UiChrome.TEXT_SUB && colors.get("Plain paragraph.") == UiChrome.TEXT_SUB
-            && colors.get("Historical change") == UiChrome.TEXT_SUB && aligned,
-            "Only the short category label is colored; actual text stays aligned and readable");
+            && colors.get("界面与合成站") == 0xffdb75 && colors.get(rows.get(heading + 1)) == 0xffdb75,
+            "Actual drawing has bright version headings and warm unbracketed topics, including continuations");
+        int[] first = positions.get(rows.get(tagged).substring(4)), continuation = positions.get(rows.get(tagged + 1));
+        check(colors.get("新增") == 0x9bff8e && colors.get("优化") == 0x86d5ff && colors.get("修复") == 0xffd580
+            && colors.get("Fresh option") == 0xf7f7f7 && colors.get("Plain paragraph.") == 0xf7f7f7
+            && colors.get("Historical change") == 0xf7f7f7 && first[0] == continuation[0]
+            && positions.get(rows.get(unlabelled))[0] == positions.get(rows.get(unlabelled + 1))[0],
+            "Only unbracketed short labels are colored; all body text is bright and wraps to its actual text position");
         bounds(screen);
     }
 

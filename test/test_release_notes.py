@@ -70,11 +70,11 @@ class ReleaseNotesTest(unittest.TestCase):
         entry = (
             "本版重点提供 **Beta 体验**。\n\n"
             "### 界面与合成站\n- 【新增】支持 **Beta** 切换\n- 【重要】已有前缀不重复\n"
-            "### 数据迁移与备份\n* 兼容 `+` 路径\n+ 保留原件\n1. 核对数据\n"
+            "### 数据迁移与备份\n* 兼容 `+` 路径\n  + 保留原件\n  1. 核对数据\n"
         )
         summary, body = release_notes(f"## 2.9-1.0.0 — 日期\n{entry}", "2.9-1.0.0")
         self.assertEqual(summary, "本版重点提供 Beta 体验。\n\n【界面与合成站】\n- 【新增】支持 Beta 切换\n"
-                         "- 【重要】已有前缀不重复\n【数据迁移与备份】\n- 兼容 + 路径\n- 保留原件\n1. 核对数据")
+                         "- 【重要】已有前缀不重复\n【数据迁移与备份】\n- 兼容 + 路径\n  - 保留原件\n  1. 核对数据")
         self.assertEqual(body, entry)
 
     def test_preview_and_notice_keep_full_readable_text(self):

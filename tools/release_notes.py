@@ -114,7 +114,8 @@ def release_notes(text, stable_version=None):
             lines.append("【" + re.sub(r"[ \t]+#+$", "", heading[1]).strip() + "】")
         else:
             has_content |= bool(line)
-            lines.append(re.sub(r"^[-*+][ \t]+", "- ", line))
+            indent = raw[:len(raw) - len(raw.lstrip(" \t"))] if re.match(r"^(?:[-*+]|\d+[.)])[ \t]+", line) else ""
+            lines.append(indent + re.sub(r"^[-*+][ \t]+", "- ", line))
     if not has_content:
         raise ValueError("Missing release notes: add player-facing content")
     summary = "\n".join(lines)

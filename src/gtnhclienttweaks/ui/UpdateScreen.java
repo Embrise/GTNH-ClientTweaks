@@ -47,8 +47,11 @@ public final class UpdateScreen extends SingleClickScreen {
     private int confirmDelay;
     private String localFeedback = "";
     private static final int NOTE_STEP = 13;
-    private static final int NOTE_INSET = 18;
-    private final BitSet itemStarts = new BitSet();
+    private static final int NOTE_INSET = 10;
+    private static final int FAILURE_INSET = 18;
+    private static final int LIST_INDENT = 8;
+    private static final int LABEL_GAP = 6;
+    private final List<Integer> noteIndents = new ArrayList<>();
     private final BitSet versionRows = new BitSet();
     private final BitSet topicRows = new BitSet();
     private final BitSet labelStarts = new BitSet();
@@ -238,17 +241,17 @@ public final class UpdateScreen extends SingleClickScreen {
         top = 10;
         notesTop = top + (hasHeader2 ? 60 : 46);
         int footerY = field_146295_m - 30;
-        itemStarts.clear();
+        noteIndents.clear();
         versionRows.clear();
         topicRows.clear();
         labelStarts.clear();
         notes = new ArrayList<>();
-        int maxWidth = notesWidth - NOTE_INSET - 12;
+        int maxWidth = notesWidth - FAILURE_INSET - 12;
         // Keep even unbroken paths/error tokens readable. Do not interpret the error as release notes.
         for (String line : UiChrome.wrapText(field_146289_q, detailText, maxWidth)) {
-            if (field_146289_q.func_78256_a(line) > maxWidth)
-                notes.addAll(UiChrome.wrapPath(field_146289_q, line, maxWidth));
-            else notes.add(line);
+            if (field_146289_q.func_78256_a(line) > maxWidth) {
+                for (String part : UiChrome.wrapPath(field_146289_q, line, maxWidth)) addNoteRow(notes, part, 0);
+            } else addNoteRow(notes, line, 0);
         }
         capacity = Math.min(notes.size(), Math.max(0, (footerY - notesTop - 13) / NOTE_STEP));
         offset = Math.max(0, Math.min(offset, Math.max(0, notes.size() - capacity)));
@@ -575,30 +578,27 @@ public final class UpdateScreen extends SingleClickScreen {
                 ? L10n.tr("gtnhclienttweaks.update.notesVersionRange", notesVersion, offset + 1, offset + capacity, notes.size())
                 : L10n.tr("gtnhclienttweaks.update.notesVersion", notesVersion);
             UiChrome.centered(field_146289_q, notesTitle, center, notesTop - 12, field_146294_l - 12, UiChrome.TEXT_PRIMARY);
-            func_73734_a(left, notesTop, left + notesWidth, notesTop + capacity * NOTE_STEP + 7, UiChrome.CARD_BG);
+            func_73734_a(left, notesTop, left + notesWidth, notesTop + capacity * NOTE_STEP + 7,
+                readingFailure ? UiChrome.CARD_BG : UiChrome.LIST_BG);
             for (int i = 0; i < capacity; i++) {
                 int row = offset + i;
                 int y = notesTop + 5 + i * NOTE_STEP;
                 String text = notes.get(row);
+                int x = left + (readingFailure ? FAILURE_INSET : NOTE_INSET) + noteIndents.get(row);
+                int width = notesWidth - (x - left) - 12;
                 if (versionRows.get(row) || topicRows.get(row)) {
-                    UiChrome.drawTrimmed(field_146289_q, text, left + 7, y, notesWidth - 19,
-                        versionRows.get(row) ? UiChrome.TEXT_PRIMARY : 0xffdca0);
+                    UiChrome.drawTrimmed(field_146289_q, text, x, y, width,
+                        versionRows.get(row) ? UiChrome.TEXT_PRIMARY : 0xffdb75);
                     continue;
                 }
-                if (itemStarts.get(row)) {
-                    field_146289_q.func_78261_a("-", left + 7, y, UiChrome.TEXT_MUTED);
-                }
-                int x = left + NOTE_INSET, width = notesWidth - NOTE_INSET - 12;
                 int labelColor = labelStarts.get(row) ? noteLabelColor(text) : 0;
                 if (labelColor != 0) {
                     String label = text.substring(0, 4);
-                    UiChrome.drawTrimmed(field_146289_q, label, x, y, width, labelColor);
-                    int labelWidth = field_146289_q.func_78256_a(label);
+                    int labelWidth = noteLabelWidth(field_146289_q, label);
+                    UiChrome.drawTrimmed(field_146289_q, label.substring(1, 3), x - labelWidth, y, labelWidth, labelColor);
                     text = text.substring(label.length());
-                    x += labelWidth;
-                    width -= labelWidth;
                 }
-                UiChrome.drawTrimmed(field_146289_q, text, x, y, width, readingFailure ? 0xeeeeee : UiChrome.TEXT_SUB);
+                UiChrome.drawTrimmed(field_146289_q, text, x, y, width, readingFailure ? 0xeeeeee : 0xf7f7f7);
             }
             if (notesMaxOffset() > 0) {
                 int y = notesThumbY();
@@ -709,7 +709,7 @@ public final class UpdateScreen extends SingleClickScreen {
     }
 
     private List<String> wrapNotes(UpdateManifest source, int maxWidth) {
-        itemStarts.clear();
+        noteIndents.clear();
         versionRows.clear();
         topicRows.clear();
         labelStarts.clear();
@@ -717,9 +717,9 @@ public final class UpdateScreen extends SingleClickScreen {
         Map<String, String> groups = source.notesSince(view.current);
         for (Map.Entry<String, String> group : groups.entrySet()) {
             if (groups.size() > 1) {
-                if (!lines.isEmpty()) lines.add("");
+                if (!lines.isEmpty()) addNoteRow(lines, "", 0);
                 versionRows.set(lines.size());
-                lines.add(ModVersion.displayVersion(group.getKey()));
+                addNoteRow(lines, ModVersion.displayVersion(group.getKey()), 0);
             }
             appendText(lines, field_146289_q, group.getValue(), maxWidth);
         }
@@ -728,10 +728,19 @@ public final class UpdateScreen extends SingleClickScreen {
 
     // Tokens in actual published note text (【新增】, 【优化】, 【修复】), not localized UI labels.
     private static int noteLabelColor(String line) {
-        if (line.startsWith("\u3010\u65b0\u589e\u3011")) return 0xa8df9a;
-        if (line.startsWith("\u3010\u4f18\u5316\u3011")) return 0x9bcaf5;
-        if (line.startsWith("\u3010\u4fee\u590d\u3011")) return 0xffd69a;
+        if (line.startsWith("\u3010\u65b0\u589e\u3011")) return 0x9bff8e;
+        if (line.startsWith("\u3010\u4f18\u5316\u3011")) return 0x86d5ff;
+        if (line.startsWith("\u3010\u4fee\u590d\u3011")) return 0xffd580;
         return 0;
+    }
+
+    private static int noteLabelWidth(FontRenderer fr, String label) {
+        return fr.func_78256_a(label.substring(1, 3)) + LABEL_GAP;
+    }
+
+    private void addNoteRow(List<String> lines, String text, int indent) {
+        lines.add(text);
+        noteIndents.add(indent);
     }
 
     private void appendText(List<String> lines, FontRenderer fr, String text, int maxWidth) {
@@ -743,24 +752,35 @@ public final class UpdateScreen extends SingleClickScreen {
                 continue;
             }
             String para = line.replaceFirst("^[-*+\\u2022\\u00b7]\\s+", "");
-            boolean item = !para.equals(line);
+            boolean item = !para.equals(line) || para.matches("^\\d+[.)]\\s+.*");
             boolean topic = !item && para.length() > 2 && para.startsWith("【")
                 && para.indexOf('】') == para.length() - 1;
-            if (gap && !lines.isEmpty() && !lines.get(lines.size() - 1).isEmpty()) lines.add("");
+            int previous = lines.size() - 1;
+            if (gap && !topic && previous >= 0 && !lines.get(previous).isEmpty()
+                    && !topicRows.get(previous) && !versionRows.get(previous)) addNoteRow(lines, "", 0);
             gap = false;
             int start = lines.size();
-            if (item) itemStarts.set(start);
-            if (!topic && noteLabelColor(para) != 0) labelStarts.set(start);
+            int indent = item ? LIST_INDENT * (Character.isWhitespace(raw.charAt(0)) ? 2 : 1) : 0;
+            String prefix = "";
+            if (topic) para = para.substring(1, para.length() - 1);
+            else if (noteLabelColor(para) != 0) {
+                prefix = para.substring(0, 4);
+                para = para.substring(prefix.length()).trim();
+                indent += noteLabelWidth(fr, prefix);
+                labelStarts.set(start);
+            }
+            int available = Math.max(1, maxWidth - indent);
             StringBuilder cur = new StringBuilder();
             for (int i = 0; i < para.length(); i++) {
                 char c = para.charAt(i);
-                if (fr.func_78256_a(cur.toString() + c) > maxWidth && cur.length() > 0) {
-                    lines.add(cur.toString());
+                if (fr.func_78256_a(cur.toString() + c) > available && cur.length() > 0) {
+                    addNoteRow(lines, prefix + cur, indent);
+                    prefix = "";
                     cur.setLength(0);
                 }
                 cur.append(c);
             }
-            if (cur.length() > 0) lines.add(cur.toString());
+            if (cur.length() > 0 || !prefix.isEmpty()) addNoteRow(lines, prefix + cur, indent);
             if (topic) topicRows.set(start, lines.size());
         }
     }
