@@ -11,7 +11,7 @@ _TASK = r"[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
 _DEV = rf"dev(?:\.{_TASK}\.)?(?:0|[1-9]\d*)\.[0-9a-f]{{7,64}}(?:\.dirty)?"
 _VERSION = re.compile(
     r"(\d+\.\d+(?:\.\d+)?)-(\d+\.\d+\.\d+)(?:-(preview|beta|rc)([1-9]\d*))?"
-    rf"(?:\+({_DEV}|stage[1-9]\d*(?:\.{_DEV})?))?", re.ASCII,
+    rf"(?:\+({_DEV}|stage[1-9]\d*(?:\+{_DEV})?))?", re.ASCII,
 )
 
 
@@ -33,6 +33,25 @@ def parse_version(value, *, allow_dev=True):
     return track, base, "dev" if internal else phase or "stable", (*parts, rank, number, int(bool(internal)))
 
 
+def release_tag(version):
+    """The sole tag format for new public releases and their internal stages."""
+    if not parse_version(version, allow_dev=False):
+        raise ValueError("Expected a non-dev version for release identity")
+    return version.replace("-", "-v", 1)
+
+
+def release_version_from_tag(tag):
+    """Read actual public tag identities, including the frozen old naming."""
+    if tag.startswith("v"):
+        version = tag[1:]
+    else:
+        track, sep, mod = tag.partition("-v")
+        if not sep:
+            return None
+        version = track + "-" + mod
+    return version if parse_version(version, allow_dev=False) else None
+
+
 def internal_version(version, root):
     """Use reachable release tags, not a possibly untagged release preparation in mcmod.info."""
     source = parse_version(version, allow_dev=False)
@@ -51,13 +70,14 @@ def internal_version(version, root):
 
     if git("rev-parse", "--is-shallow-repository") != "false":
         raise ValueError("Internal builds require full Git history and release tags")
-    tags = git("tag", "--merged=HEAD", "--list", f"v{track}-*").splitlines()
-    releases = [tag for tag in tags if parse_version(tag[1:], allow_dev=False)]
+    tags = git("tag", "--merged=HEAD", "--list", f"v{track}-*", f"{track}-v*").splitlines()
+    releases = {tag: base for tag in tags if (base := release_version_from_tag(tag))
+                and parse_version(base, allow_dev=False)[0] == track}
     if not releases:
         raise ValueError(f"No reachable public release tag for {track}")
     release, count, commit = describe(releases)
-    base = release[1:]
-    prefix = f"stage/{base}/"
+    base = releases[release]
+    prefix = release_tag(base) + "+stage"
     stages = git("tag", "--merged=HEAD", "--contains=" + release, "--list", prefix + "*").splitlines()
     stages = [tag for tag in stages if re.fullmatch("[1-9][0-9]*", tag[len(prefix):])]
     stage = ""
@@ -75,7 +95,7 @@ def internal_version(version, root):
     dirty = git("status", "--porcelain", "--untracked-files=normal")
     suffix = stage
     if not stage or count != "0" or dirty or task:
-        suffix += ("." if stage else "") + f"dev{task}{count}.{commit[1:]}"
+        suffix += ("+" if stage else "") + f"dev{task}{count}.{commit[1:]}"
         if dirty:
             suffix += ".dirty"
     result = base + "+" + suffix

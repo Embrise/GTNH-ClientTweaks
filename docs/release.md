@@ -10,14 +10,14 @@
 | 本地准备已合主线的发行候选 | `python release.py --prepare <完整版本号> --pack-dir <官包目录>` |
 | 维护者明确批准后发布 | `python release.py --publish <完整版本号> --pack-dir <官包目录> --approved <候选>/metadata.json --approved-sha256 <获审摘要>` |
 
-前两项不联网、不发布。实际发行始终使用获审原件；公开标签、附件及历史地址不移动、不覆盖。
+前两项不联网、不发布。公开发行只使用[新标签格式](development.md#2-版本号与发布规范)，如 `2.9-v0.4.1-beta3`，GitHub Release 标题直接为 `GTNH-ClientTweaks 2.9-v0.4.1-beta3`；实际发行始终使用获审原件，公开旧标签、附件及历史地址保持原样并按真实地址读取。不再生成旧格式标签，不创建阶段标签的 Release。
 
 ## 发布前只准备这些文件
 
 维护者决定版号和文案后，单独提交发行准备并按[交付授权](collaboration.md#交付授权)合入适用主线，便于核对发行范围。若需修复产品，先独立验证合入。发行准备只修改以下文件。
 
 - Preview、Beta、RC：`mcmod.info`、`releases/<完整版本号>.md`。
-- 正式版：`mcmod.info`、README 当前正式版、CHANGELOG 顶部本版正文（`## <版本> — YYYY-MM-DD`）。按[升级决策](development.md#升级决策与交接)核对直升和回退。停止旧数据支持时，按[历史升级路径表](historical-debt.md#历史升级路径表)写清影响与恢复步骤。
+- 正式版：`mcmod.info`、README 当前正式版、CHANGELOG 顶部本版正文（`## <版本> — YYYY-MM-DD`）。这些发行输入均沿用完整无 `v` 的真实版号，便于现有发行校验直接核对。按[升级决策](development.md#升级决策与交接)核对直升和回退。停止旧数据支持时，按[历史升级路径表](historical-debt.md#历史升级路径表)写清影响与恢复步骤。
 
 确认工作区干净、本地主线与已核实的远端跟踪引用一致后运行 `--prepare`。以实际 Pages 缓存生成 v1 及历史，完整验证后保留独立的 `build/<完整版本号>-prepared/`，不覆盖已有目录。失败时保留现场，未完成者不生成审核 metadata.json。
 
@@ -41,11 +41,11 @@ v1 根始终为最新正式版。预发仅更新可选的 `prerelease` 节点，
 
 ## 推送预检
 
-发行器只推选定的 `v<完整版本号>` 标签及 Pages。即使指定了引用，Git 的 `push.followTags` 或 `remote.origin.mirror` 仍可能扩大推送范围。按[交付授权](collaboration.md#交付授权)逐项核对发行范围，检查唯一 origin、精确 refspec、有效配置和[实际外发内容](collaboration.md#对外提交前核查)。
+发行器只推选定的 `<兼容线>-v<模组版本>` 公开标签及 Pages；旧格式仅查阅历史和检测同版冲突。即使指定了引用，Git 的 `push.followTags` 或 `remote.origin.mirror` 仍可能扩大推送范围。按[交付授权](collaboration.md#交付授权)逐项核对发行范围，检查唯一 origin、精确 refspec、有效配置和[实际外发内容](collaboration.md#对外提交前核查)。
 
 ## 脚本执行顺序
 
-1. 首次公开前核获审源、原件、平铺标签及冲突、实际远端主线/Pages/已公开历史基线；复建并核对。
+1. 首次公开前核获审源、原件、选定公开标签及冲突、实际远端主线/Pages/已公开历史基线；复建并核对。
 2. 固定审核标记及获审 commit，推选定标签；上传获审 JAR，确认公开后匿名下载摘要与原件一致。
 3. 匿名下载验证通过后才同步获审 v1 清单与 index.html，避免客户端看到更新却无法下载。回读公开清单及实际 GitHub Latest，未确认不报告成功。
 

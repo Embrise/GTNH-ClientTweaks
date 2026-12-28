@@ -35,7 +35,7 @@ public final class VerifyVersionCases {
             check(ModVersion.isPrerelease(value) == (!invalid && !dev && !"stable".equals(channel)),
                 "Shared preview: " + value);
             check(ModVersion.isDevelopment(value) == dev, "Shared internal: " + value);
-            if (!invalid) check(ModVersion.displayVersion(value).equals(dev ? value : value.substring(track.length() + 1)),
+            if (!invalid) check(ModVersion.displayVersion(value).equals((dev ? track + "-v" : "v") + value.substring(track.length() + 1)),
                 "Display track: " + value);
             check((Boolean) names.invoke(null, sameLine, target) == (!invalid && !dev), "Shared standard name: " + value);
             check(!(Boolean) names.invoke(null, Paths.get("custom.jar"), target), "Custom name: " + value);
@@ -59,6 +59,8 @@ public final class VerifyVersionCases {
         }
         check("2.9".equals(ModVersion.extractTrack(" 2.9-0.4.2-preview2 ")), "Legacy trim");
         check(ModVersion.isStable("0.1.0") && ModVersion.extractTrack("0.1.0").isEmpty(), "Legacy unprefixed version");
+        check("v0.1.0".equals(ModVersion.displayVersion("0.1.0")) && "unknown".equals(ModVersion.displayVersion("unknown")),
+            "Display known historical and unrecognized versions honestly");
         check(ModVersion.compareNumericVersion("1.10", "1.2") > 0, "Dependency comparison independent of release ordering");
         check(ModVersion.sameReleaseBase("2.9-00.04.002-preview1", "2.9-0.4.2-preview2")
             && ModVersion.compareVersion("2.9-00.04.002-preview2", "2.9-0.4.2-preview2") == 0,
@@ -67,9 +69,9 @@ public final class VerifyVersionCases {
             && ModVersion.compareVersion("2.9-0.4.3-preview1", "2.9-0.4.2") > 0,
             "Preview ordering and stage transition");
         FontRenderer font = new FontRenderer();
-        String longVersion = "2.9-0.4.1-beta2+stage1.dev.config-editor.123.abcdef0.dirty";
-        UiChrome.versionLine(font, longVersion, 160, 39, 308);
-        check(longVersion.equals(font.lines.get(39)) && GL11.depth == 0, "Narrow header preserves the full identity");
+        String longVersion = "2.9-0.4.1-beta2+stage1+dev.config-editor.123.abcdef0.dirty";
+        UiChrome.versionLine(font, ModVersion.displayVersion(longVersion), 160, 39, 308);
+        check("2.9-v0.4.1-beta2+stage1+dev.config-editor.123.abcdef0.dirty".equals(font.lines.get(39)) && GL11.depth == 0, "Narrow header preserves the full identity");
         String lang = I18n.getLanguage();
         try {
             I18n.setLanguage("en_US");

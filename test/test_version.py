@@ -7,7 +7,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import release
-from tools.version import internal_version, parse_version
+from tools.version import internal_version, parse_version, release_tag
 
 
 class VersionTests(unittest.TestCase):
@@ -92,30 +92,30 @@ class VersionTests(unittest.TestCase):
             git("tag", "v" + base)
             self.assertEqual(internal_version(source, root), base + "+dev0." + first)
             second = commit()
-            for unrelated in ("archive/old", "v2.10-1.0.0", "v2.9-0.4.1-dev5", "stage/2.9-0.4.0/1"):
+            for unrelated in ("archive/old", "v2.10-1.0.0", "v2.9-0.4.1-dev5", "stage/2.9-0.4.0/1", "2.10-v1.0.0", "2.9/v0.4.1/stable"):
                 git("tag", unrelated)
             self.assertEqual(internal_version(source, root), base + "+dev1." + second)
             git("switch", "-qc", "dev/2.9-ui2")
             self.assertEqual(internal_version(source, root), base + "+dev.ui2.1." + second)
             git("switch", "-q", "dev/2.9")
-            git("tag", "stage/" + base + "/1")
+            git("tag", release_tag(base) + "+stage1")
             self.assertEqual(internal_version(source, root), base + "+stage1")
             git("switch", "-q", "dev/2.9-ui2")
-            self.assertEqual(internal_version(source, root), base + "+stage1.dev.ui2.0." + second)
+            self.assertEqual(internal_version(source, root), base + "+stage1+dev.ui2.0." + second)
             git("switch", "-q", "dev/2.9")
             draft = root / "draft"
             draft.write_bytes(b"unfinished")
-            self.assertEqual(internal_version(source, root), base + "+stage1.dev0." + second + ".dirty")
+            self.assertEqual(internal_version(source, root), base + "+stage1+dev0." + second + ".dirty")
             draft.unlink()
             third = commit()
-            self.assertEqual(internal_version(source, root), base + "+stage1.dev1." + third)
+            self.assertEqual(internal_version(source, root), base + "+stage1+dev1." + third)
             git("switch", "-qc", "dev/2.9-config-editor")
-            self.assertEqual(internal_version(source, root), base + "+stage1.dev.config-editor.1." + third)
+            self.assertEqual(internal_version(source, root), base + "+stage1+dev.config-editor.1." + third)
             git("checkout", "-q", "--detach")
-            git("tag", "stage/" + base + "/2")
+            git("tag", release_tag(base) + "+stage2")
             self.assertEqual(internal_version(source, root), base + "+stage2")
             last = commit()
-            git("tag", "v" + source)
+            git("tag", release_tag(source))
             self.assertEqual(internal_version(source, root), source + "+dev0." + last)
             git("checkout", "-q", first)
             self.assertEqual(internal_version(source, root), base + "+dev0." + first)

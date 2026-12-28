@@ -18,7 +18,7 @@ import zipfile
 from tools.privacy_check import issues
 from tools.release_notes import published_history, release_notes
 from tools.release_identity import ORIGIN, REPO, identity_from_item, release_identity
-from tools.version import parse_version
+from tools.version import parse_version, release_version_from_tag
 
 ROOT = Path(__file__).resolve().parent
 BUILD = ROOT / "build"
@@ -138,14 +138,15 @@ def github():
 
 def publish_jar(request, item, body, raw, preview, identity=None):
     actual = identity_from_item(item)
-    require(identity is None or identity == actual, "Release identity differs from approved tag")
+    require(actual == release_identity(item["version"]) and (identity is None or identity == actual),
+            "Release identity differs from approved tag")
     identity = actual
     tag = identity.tag
     existing = request("?per_page=100")
     release = next((r for r in existing if r["tag_name"] == tag), None)
     latest = "false" if preview else "true"
     if release is None:
-        release = request("", dict(tag_name=tag, name="GTNH-ClientTweaks " + item["version"],
+        release = request("", dict(tag_name=tag, name="GTNH-ClientTweaks " + tag,
                                    draft=True, prerelease=preview, body=body, make_latest="false"))
     require(release["tag_name"] == tag and release["prerelease"] == preview
             and (release["body"] or "").splitlines() == body.splitlines(),
@@ -181,11 +182,9 @@ def push_refs(ref):
     obj, sep, target = ref.partition(":")
     require(sep and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", obj),
             "Publication requires an immutable Git object")
-    tag = target.removeprefix("refs/tags/v")
-    parsed = parse_version(tag, allow_dev=False)
+    version = release_version_from_tag(target.removeprefix("refs/tags/"))
     require(target == "refs/heads/gh-pages" or
-            (target.startswith("refs/tags/v") and parsed
-             and target == "refs/tags/" + release_identity(tag).tag),
+            (version and target == "refs/tags/" + release_identity(version).tag),
             "Publication may only push the exact flat release tag or Pages")
     check_push_target()
     git("push", "--no-follow-tags", "--no-mirror", "origin", ref)
@@ -569,7 +568,7 @@ def publication_refs(track, identity):
     refs = {}
     for line in git("ls-remote", "--refs", "origin", *names).decode().splitlines():
         obj, ref = line.split("\t")
-        require(ref in names[:-1] or ref.startswith(allowed[2] + "/"),
+        require(ref in names or ref.startswith(allowed[2] + "/"),
                 "Unexpected remote publication reference")
         require(ref in allowed, "Remote release tag path conflict")
         require(ref not in refs and re.fullmatch(r"[a-f0-9]{40}|[a-f0-9]{64}", obj),

@@ -702,7 +702,7 @@ install.install_to_instance(jar, *install.sha256_file(jar), {'mods_dir': Path(sy
         with _ordinary_install_temp() as tmp:
             root = tmp.resolve()
             version = "2.9-0.4.1-beta3"
-            effective = version + "+stage2.dev.config-editor.15.abcdef0.dirty"
+            effective = version + "+stage2+dev.config-editor.15.abcdef0.dirty"
             meta = [{"version":version, "modid":"gtnhclienttweaks", "flag":True}]
             (root / "mcmod.info").write_text(json.dumps(meta), encoding="utf8")
             inst, mods = _make_instance(root / "instances", "Synthetic")

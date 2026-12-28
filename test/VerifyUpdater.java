@@ -87,8 +87,8 @@ public class VerifyUpdater {
         }
         check(!ModVersion.isPrerelease("2.9-0.2.1-beta1+dev1.abcdef0"), "Internal build");
         check(UpdateManager.manifestUrlForVersion("2.9-0.2.1-rc1").endsWith("/2.9/v1.json"), "RC track");
-        check("0.2.1-beta1".equals(ModVersion.displayVersion("2.9-0.2.1-beta1")), "Hide pack prefix");
-        check("0.2.1-rc2".equals(ModVersion.displayVersion("0.2.1-rc2")), "Keep unprefixed RC");
+        check("v0.2.1-beta1".equals(ModVersion.displayVersion("2.9-0.2.1-beta1")), "Hide pack prefix");
+        check("v0.2.1-rc2".equals(ModVersion.displayVersion("0.2.1-rc2")), "Keep unprefixed RC");
         String[] versions = {"0.2.1", "0.2.1-beta1", "0.2.1-rc2", "0.2.1-beta2+dev2.abcdef0"};
         String[] stages = {"stable", "beta", "rc", "dev"};
         for (int i = 0; i < versions.length; i++)
@@ -302,7 +302,7 @@ public class VerifyUpdater {
         Path dir = Files.createTempDirectory("internal-update-read-only");
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         try {
-            String current = "2.9-0.4.1+stage1.dev.ui.1.abcdef0", target = "2.9-0.4.2";
+            String current = "2.9-0.4.1+stage1+dev.ui.1.abcdef0", target = "2.9-0.4.2";
             Path running = dir.resolve("GTNH-ClientTweaks-" + current + ".jar");
             byte[] original = VerifyUpdateFileSafety.buildDummyModJar("gtnhclienttweaks", current);
             Files.write(running, original);

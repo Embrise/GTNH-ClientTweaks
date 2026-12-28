@@ -2303,12 +2303,15 @@ public final class VerifyMigrationScreen {
                 throw new AssertionError("Backup card missing sourceLabel summary: " + rendered);
             }
             if (width >= 640) {
-                if (!rendered.contains("GTNH-ClientTweaks v2.9"))
-                    throw new AssertionError("Wide BACKUPS default-preview missing tool version");
+                ItemList.Row inspected = screen.list.inspectedRow;
+                // The compatibility font trims rather than wraps; verify the visible prefix and full card value.
+                if (!rendered.contains("GTNH-ClientTweaks 2.9-") || inspected == null
+                        || inspected.detailCard.entries.stream().noneMatch(e ->
+                            "GTNH-ClientTweaks 2.9-v0.3.0+dev13.abcdef0".equals(e.value)))
+                    throw new AssertionError("Wide BACKUPS default-preview missing tool version: " + rendered);
                 // A long temporary root can wrap the folder ID below the visible card.
                 if (!rendered.replace("\n", "").contains("4255635523699204764")) {
-                    ItemList.Row inspected = screen.list.inspectedRow;
-                    if (inspected == null || inspected.detailCard.maxScroll <= 0)
+                    if (inspected.detailCard.maxScroll <= 0)
                         throw new AssertionError("Backup folder ID must be reachable");
                     inspected.detailCard.drag(screen.field_146295_m);
                     screen.field_146289_q.lines.clear();

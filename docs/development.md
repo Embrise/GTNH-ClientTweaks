@@ -33,24 +33,24 @@ UTF-8 无 BOM、LF，遵循 [.gitignore](../.gitignore) 与 [.gitattributes](../
 
 ## 2. 版本号与发布规范
 
-[mcmod.info](../mcmod.info) 的 `version` 只记录公开版号，确定发行时才改。兼容线与模组版本独立，跨线不推荐更新。自 2.9-0.2.0 起公开版本为 `<兼容线>-<X.Y.Z>`，可加 `-previewN`、`-betaN` 或 `-rcN`，旧 0.0.1、0.0.2、0.1.0 不改。同线先比较 X.Y.Z，再按 Preview < Beta < RC < 正式排序。同阶段按数字递增，可跳过阶段，已公开的阶段与序号撤回后也不回退或重用。
+[mcmod.info](../mcmod.info) 的 `version` 只记录公开版号，确定发行时才改。兼容线与模组版本独立，跨线不推荐更新。自 2.9-0.2.0 起公开版本为 `<兼容线>-<X.Y.Z>`，可加 `-previewN`、`-betaN` 或 `-rcN`，旧 0.0.1、0.0.2、0.1.0 不改。同线先比较 X.Y.Z，再按 Preview < Beta < RC < 正式排序。同阶段按数字递增，可跳过阶段，已公开的阶段与序号撤回后也不回退或重用。公开标签统一为 `<兼容线>-v<模组版本>`，如 `2.9-v0.4.1-beta3`；`v` 是人类表达中的版本起点，之前的兼容线分隔符不参与时序，之后 `-` 表示在之前、`+` 表示在之后，从左往右理解。机器版本、JAR 名称与公开更新协议不带 `v`。
 
 ### 2.1 开发与阶段收束
 
-普通构建由 [tools/version.py](../tools/version.py) 从当前提交可达的最近同线公开标签 `v<完整版本号>` 推导，不预定下一版。若该公开版之后有对应的可达阶段标签，改从最近的阶段计数。以 `2.9-0.4.1-beta2` 为例，按[分支命名](collaboration.md#从想法到独立交付)追加以下后缀。
+普通构建由 [tools/version.py](../tools/version.py) 从当前提交可达的最近同线公开标签（新格式或真实历史旧标签）推导，不预定下一版。若该公开版之后有对应的可达阶段标签，改从最近的阶段计数。以 `2.9-0.4.1-beta2` 为例，按[分支命名](collaboration.md#从想法到独立交付)追加以下后缀。
 
 | 情形 | 后缀示例 |
 | --- | --- |
 | 日常开发 | `+dev14.1b2f367` |
 | 并行任务 | `+dev.ui.15.b782ed3` |
 | 主线或日常分支上的干净阶段提交 | `+stage1` |
-| 阶段后继续开发 | `+stage1.dev2.abcdef0` 或 `+stage1.dev.config-editor.2.abcdef0` |
+| 阶段后继续开发 | `+stage1+dev2.abcdef0` 或 `+stage1+dev.config-editor.2.abcdef0` |
 
 提交数取 `git rev-list --count <基线>..HEAD`，包含文档和合并历史，Squash 后可减少。公开标签处普通构建用 `dev0`。分离 HEAD 和主线不带任务名。任务分支从阶段原点开始也附加任务名和零计数。短哈希至少七位，工作区有未提交改动时追加 `.dirty`（阶段原点也带 `dev0.<哈希>`）。交付核对实际 JAR 路径和完整 SHA-256，构建失败不拿旧包顶替。
 
-**阶段标签**按[交付授权](collaboration.md#交付授权)创建，格式为 `stage/<完整公开版号>/<序号>`，如 `stage/2.9-0.4.1-beta2/1`。每个公开基线从 1 起递增，不移动既有标签，不生成 Release 或更新清单。其他工作副本需有相同标签才能复现。进入下一公开基线后不继承旧阶段。
+**阶段标签**按[交付授权](collaboration.md#交付授权)创建，格式为 `<兼容线>-v<模组版本>+stageN`，如 `2.9-v0.4.1-beta2+stage1`。每个公开基线从 1 起递增，不移动既有标签，不生成 Release 或更新清单。其他工作副本需有相同标签才能复现。进入下一公开基线后不继承旧阶段。
 
-Gradle 将同一完整版本写入 BuildVersion、JAR 内 mcmod.info、manifest 和文件名。界面仅对公开版隐藏兼容线。阶段包和开发包均属[内部试用包](#更新协议演进与跳板过渡)。迁移比较时内部包晚于对应公开基线，同一公开基线的内部包不按任务、阶段、提交数或哈希排先后。旧公开客户端可能无法从含 `+` 的迁移来源识别新版提示，版本号不决定数据格式。修改语法时用[共享样例](../test/version-cases.tsv)核对 Python、[运行时](../src/gtnhclienttweaks/common/ModVersion.java)和更新助手。
+Gradle 将同一完整版本写入 BuildVersion、JAR 内 mcmod.info、manifest 和文件名。界面公开版只显示模组号 `v0.4.1-beta2`，内部版完整显示 `2.9-v0.4.1-beta2+stage1+dev2.abcdef0`；通过 [ModVersion](../src/gtnhclienttweaks/common/ModVersion.java) 从机器身份统一派生。阶段包和开发包均属[内部试用包](#更新协议演进与跳板过渡)。迁移比较时内部包晚于对应公开基线，同一公开基线的内部包不按任务、阶段、提交数或哈希排先后。旧公开客户端可能无法从含 `+` 的迁移来源识别新版提示，版本号不决定数据格式。修改语法时用[共享样例](../test/version-cases.tsv)核对 Python、[运行时](../src/gtnhclienttweaks/common/ModVersion.java)和更新助手。
 
 ### 2.2 正式发布
 
