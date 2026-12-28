@@ -176,7 +176,7 @@ public final class VerifyUpdateSettingsLanguage {
             && "优化".equals(lines.get(tagged).label) && lines.get(tagged + 1).label == null
             && lines.get(rows.indexOf("Old note")).indent == lines.get(unlabelled).indent,
             "Wrapped continuations retain the same body column while the category appears only once");
-        check(rows.get(tagged - 1).isEmpty() && lines.get(tagged - 1).height == 3,
+        check(rows.get(tagged - 1).isEmpty() && lines.get(tagged - 1).height == 4,
             "Separate list items have a smaller gap than paragraphs and topics");
         int max = noteField(screen, "maxOffset");
         Map<String, Integer> colors = new LinkedHashMap<>();
@@ -206,7 +206,7 @@ public final class VerifyUpdateSettingsLanguage {
         }
         int[] first = positions.get(rows.get(tagged)), continuation = positions.get(rows.get(tagged + 1));
         for (String marker : new String[]{"新增", "优化", "修复", "重要", "改进", "提示", "New"})
-            check(colors.get("§l" + marker) == UiChrome.TEXT_PRIMARY, "White category text " + marker);
+            check(colors.containsKey(marker) && colors.get(marker) != UiChrome.TEXT_PRIMARY, "Tinted category text " + marker);
         check(first[0] == positions.get("Feature")[0]
             && colors.get("Fresh option") == 0xf7f7f7 && colors.get("Plain paragraph.") == 0xf7f7f7
             && colors.get("Historical change") == 0xf7f7f7 && first[0] == continuation[0]
@@ -214,8 +214,9 @@ public final class VerifyUpdateSettingsLanguage {
             && first[0] == positions.get("Safe backup")[0] && first[0] > positions.get(rows.get(unlabelled))[0]
             && positions.get(rows.get(unlabelled))[0] == positions.get(rows.get(unlabelled + 1))[0],
             "Badge bodies and wrapped continuations align");
-        for (int color : new int[]{0xff4268a0, 0xff487313, 0xff087598, 0xff11785a, 0xff6350b4})
-            check(rectangles.stream().anyMatch(r -> r[4] == color && r[3] - r[1] == 12),
+        for (int color : new int[]{0xff293e59, 0xff30452a, 0xff1c404d, 0xff1d443b, 0xff3e3356})
+            check(rectangles.stream().anyMatch(r -> r[4] == color && r[3] - r[1] == 10
+                    && r[0] == positions.get("Plain paragraph.")[0] && r[2] == first[0] - 5),
                 "Filled classification badge " + color);
         centeredPage(screen);
     }
@@ -391,7 +392,7 @@ public final class VerifyUpdateSettingsLanguage {
             List<?> punctuation = (List<?>) field(UpdateScreen.class, "notes").get(screen);
             List<String> wrapped = new java.util.ArrayList<>();
             for (Object row : punctuation) wrapped.add(((UpdateScreen.NoteLine) row).text);
-            check(!wrapped.get(1).startsWith("。") && wrapped.get(1).length() > 3
+            check(!wrapped.get(1).startsWith("。") && wrapped.get(1).length() == 4
                     && String.join("", wrapped).equals(paragraph + "Second"),
                 "CJK punctuation and the short trailing fragment stay with enough preceding text");
             String prior = wrapped.get(wrapped.size() - 3);

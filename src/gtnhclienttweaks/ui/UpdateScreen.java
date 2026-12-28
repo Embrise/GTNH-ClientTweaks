@@ -48,31 +48,33 @@ public final class UpdateScreen extends SingleClickScreen {
     private String localFeedback = "";
     private static final int NOTE_STEP = 12;
     private static final int HEADING_STEP = 15;
-    private static final int ITEM_GAP = 3;
+    private static final int ITEM_GAP = 4;
     private static final int PARAGRAPH_GAP = 5;
     private static final int TOPIC_GAP = 8;
     private static final String BOLD = "\u00a7l";
     private static final int NOTE_INSET = 14;
     private static final int LIST_INDENT = 5;
-    private static final int LABEL_GAP = 7;
+    private static final int LABEL_GAP = 5;
+    private static final int BADGE_PADDING = 17;
     private static final int PANEL_GAP = 8;
     private static final int TRACK_WIDTH = 4;
     private static final int BODY_COLOR = 0xf7f7f7;
 
     // Authored note markers. Draw small pixel icons without relying on font coverage.
     private enum Badge {
-        IMPORTANT(0xff4268a0, 0x407e7e7c404040L, new String(new char[]{'重', '要'}), "Important"),
-        NEW(0xff487313, 0x0808087f080808L, new String(new char[]{'新', '增'}), "New"),
-        IMPROVED(0xff087598, 0x081c3e6b080808L, new String(new char[]{'改', '进'}), "Improved", new String(new char[]{'优', '化'})),
-        FIXED(0xff11785a, 0x000103264c3810L, new String(new char[]{'修', '复'}), "Fixed"),
-        TIP(0xff6350b4, 0x0808001808081cL, new String(new char[]{'提', '示'}), "Tip");
+        IMPORTANT(0xff293e59, 0xffadceff, 0x407e7e7c404040L, new String(new char[]{'重', '要'}), "Important"),
+        NEW(0xff30452a, 0xffbce69e, 0x0008083e080800L, new String(new char[]{'新', '增'}), "New"),
+        IMPROVED(0xff1c404d, 0xff91ddf4, 0x000f0305091020L, new String(new char[]{'改', '进'}), "Improved", new String(new char[]{'优', '化'})),
+        FIXED(0xff1d443b, 0xff91e6c6, 0x00010244281000L, new String(new char[]{'修', '复'}), "Fixed"),
+        TIP(0xff3e3356, 0xffd7bcff, 0x0800180808081cL, new String(new char[]{'提', '示'}), "Tip");
 
-        final int color;
+        final int color, ink;
         final long icon;
         final String[] markers;
 
-        Badge(int color, long icon, String... markers) {
+        Badge(int color, int ink, long icon, String... markers) {
             this.color = color;
+            this.ink = ink;
             this.icon = icon;
             this.markers = markers;
         }
@@ -799,11 +801,11 @@ public final class UpdateScreen extends SingleClickScreen {
             for (Badge badge : Badge.values()) {
                 for (String marker : badge.markers) {
                     if (text.contains("【" + marker + "】"))
-                        labelColumn = Math.max(labelColumn, fr.func_78256_a(BOLD + marker));
+                        labelColumn = Math.max(labelColumn, fr.func_78256_a(marker));
                 }
             }
         }
-        labelColumn += 15 + LABEL_GAP;
+        labelColumn += BADGE_PADDING + LABEL_GAP;
         List<NoteLine> lines = new ArrayList<>();
         for (Map.Entry<String, String> group : groups.entrySet()) {
             if (groups.size() > 1) {
@@ -819,16 +821,16 @@ public final class UpdateScreen extends SingleClickScreen {
     private void drawBadge(String marker, int x, int y) {
         Badge badge = Badge.find(marker);
         int width = labelColumn - LABEL_GAP;
-        func_73734_a(x, y - 2, x + width, y + 10, badge.color);
+        func_73734_a(x, y - 1, x + width, y + 9, badge.color);
         for (int row = 0; row < 7; row++) {
             int bits = (int) (badge.icon >> (8 * (6 - row)));
             for (int col = 0; col < 7; col++) {
                 if ((bits & (64 >> col)) != 0)
-                    func_73734_a(x + 3 + col, y + 1 + row, x + 4 + col, y + 2 + row, 0xffffffff);
+                    func_73734_a(x + 3 + col, y + 1 + row, x + 4 + col, y + 2 + row, badge.ink);
             }
         }
-        UiChrome.centered(field_146289_q, BOLD + marker, x + 12 + (width - 15) / 2, y,
-            width - 15, UiChrome.TEXT_PRIMARY);
+        UiChrome.centered(field_146289_q, marker, x + 14 + (width - BADGE_PADDING) / 2, y,
+            width - BADGE_PADDING, badge.ink);
     }
 
     private void appendText(List<NoteLine> lines, FontRenderer fr, String text, int maxWidth) {
@@ -862,7 +864,7 @@ public final class UpdateScreen extends SingleClickScreen {
                     if (Badge.find(marker) != null && !body.isEmpty()
                             && maxWidth - indent - labelColumn >= fr.func_78256_a(marker)) {
                         label = marker;
-                        indent += labelColumn;
+                        indent = Math.max(0, indent - LIST_INDENT) + labelColumn;
                         para = body;
                     }
                 }
@@ -882,7 +884,7 @@ public final class UpdateScreen extends SingleClickScreen {
                 int end = fit == para.length() ? fit : breaks.preceding(fit + 1);
                 if (end <= from) end = fit;
                 while (end < para.length() && para.length() - end < available
-                        && fr.func_78256_a(style + para.substring(end)) < available / 4) {
+                        && fr.func_78256_a(style + para.substring(end)) < Math.min(36, available / 4)) {
                     int earlier = breaks.preceding(end);
                     if (earlier <= from || fr.func_78256_a(style + para.substring(from, earlier)) < available * 2 / 3
                             || fr.func_78256_a(style + para.substring(earlier)) > available) break;
