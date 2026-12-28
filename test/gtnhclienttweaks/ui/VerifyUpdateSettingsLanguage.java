@@ -146,6 +146,16 @@ public final class VerifyUpdateSettingsLanguage {
         List<UpdateScreen.NoteLine> lines = (List<UpdateScreen.NoteLine>) field(UpdateScreen.class, "notes").get(screen);
         List<String> rows = new java.util.ArrayList<>();
         for (UpdateScreen.NoteLine line : lines) rows.add(line.text);
+        Map<String, Integer> groups = (Map<String, Integer>) field(UpdateScreen.class, "overview").get(screen);
+        check(noteField(screen, "overviewTotal") == 8
+            && groups.get("界面与合成站") == 4 && groups.get(longTopic) == 2
+            && groups.get(L10n.tr(U + "otherNotes")) == 2,
+            "The overview counts top-level authored entries across release history, not wrapped lines or nested points");
+        check(shows(screen, L10n.tr(U + "noteCount", 8))
+            && shows(screen, L10n.tr(U + "overview")) && shows(screen, "界面与合成站"),
+            "The module summary and total are visible immediately");
+        check(noteField(screen, "notesTop") > noteField(screen, "overviewY"),
+            "The summary is distinct from the scrollable details");
         int plain = rows.indexOf("Plain paragraph."), topic = rows.indexOf("界面与合成站");
         check(lines.get(plain).indent == 0 && lines.get(plain + 1).height == 5
             && rows.get(plain + 1).isEmpty() && rows.get(topic - 1).isEmpty()
@@ -186,6 +196,8 @@ public final class VerifyUpdateSettingsLanguage {
         try {
             while (true) {
                 draw(screen);
+                check(shows(screen, L10n.tr(U + "noteCount", 8)),
+                    "The total remains visible while browsing older notes");
                 check(!screen.field_146289_q.drawn.contains("-"), "No decorative hyphen is drawn for a note item");
                 colors.putAll(screen.field_146289_q.colors);
                 positions.putAll(screen.field_146289_q.positions);
@@ -315,6 +327,7 @@ public final class VerifyUpdateSettingsLanguage {
             field(UpdateManager.class, "preview").set(null, null);
             draw(screen);
             check(shows(screen, L10n.tr(U + "state.checkingNotes", ModVersion.displayVersion(preview.version)))
+                && shows(screen, L10n.tr(U + "noteCount", 1))
                 && screen.field_146289_q.drawn.contains("preview note")
                 && button(screen, 2).field_146129_i == previewFooter
                 && screen.field_146292_n.stream().noneMatch(b -> b.field_146124_l && b.field_146127_k != 3 && b.field_146127_k != 4),
@@ -386,6 +399,8 @@ public final class VerifyUpdateSettingsLanguage {
             String paragraph = String.join("", Collections.nCopies(chars, "甲")) + "。";
             field(UpdateManager.class, "latestManifest").set(null, manifest("2.9-9.1.1", paragraph + "\n\nSecond"));
             draw(screen);
+            check(noteField(screen, "overviewTotal") == 0,
+                "Unstructured prose does not invent a number of updates");
             List<?> punctuation = (List<?>) field(UpdateScreen.class, "notes").get(screen);
             List<String> wrapped = new java.util.ArrayList<>();
             for (Object row : punctuation) wrapped.add(((UpdateScreen.NoteLine) row).text);

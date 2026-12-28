@@ -12,6 +12,7 @@ import gtnhclienttweaks.update.UpdateManifest;
 import java.text.BreakIterator;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -83,6 +84,11 @@ public final class UpdateScreen extends SingleClickScreen {
 
     private List<NoteLine> notes = Collections.emptyList();
     private int labelColumn;
+    // A count is a visible top-level bullet in the authored notes, not a
+    // claim about commit counts or individually implemented features.
+    private final Map<String, Integer> overview = new LinkedHashMap<>();
+    private int overviewY, overviewRows, overviewColumns, overviewTotal;
+    private static final int OVERVIEW_ROW = 13;
     private int lastWidth, lastHeight;
     private int top, center, capacity, offset, notesTop, notesBottom, notesWidth;
     private int notesPixels, maxOffset;
@@ -206,6 +212,8 @@ public final class UpdateScreen extends SingleClickScreen {
         resolveStatusAndDetail(stable, preview, trackedOk, trackedBad, upToDateMain);
 
         UpdateManifest notesSource = resolveNotesSource(stable, preview, active, trackedOk, trackedBad);
+        overview.clear();
+        overviewTotal = 0;
         notes = notesSource != null && !notesSource.summary.isEmpty()
             ? wrapNotes(notesSource, notesWidth - 2 * NOTE_INSET)
             : Collections.emptyList();
@@ -224,7 +232,14 @@ public final class UpdateScreen extends SingleClickScreen {
         int detailOffset = cursor;
         if (visibleDetails > 0) cursor += 12 * visibleDetails + 2;
 
+        int overviewOffset = cursor;
+        overviewColumns = notesWidth >= 260 ? 2 : 1;
+        int maxRows = Math.max(1, Math.min(3,
+            (field_146295_m - cursor - (hasActionRow ? 46 : 20) - 65) / OVERVIEW_ROW));
+        overviewRows = Math.min(maxRows, (overview.size() + overviewColumns - 1) / overviewColumns);
+        if (overviewTotal > 0) cursor += 22 + overviewRows * OVERVIEW_ROW;
         int footerY = layoutReader(cursor, hasActionRow);
+        overviewY = top + overviewOffset;
         statusY = top + statusOffset;
         progressY = top + progressOffset;
         detailY = top + detailOffset;
@@ -307,6 +322,8 @@ public final class UpdateScreen extends SingleClickScreen {
 
     private void rebuildFailureReader() {
         primary = Action.NONE;
+        overview.clear();
+        overviewTotal = 0;
         resolveTargetLine(null, false);
         notes = new ArrayList<>();
         int maxWidth = notesWidth - 2 * NOTE_INSET;
@@ -606,10 +623,12 @@ public final class UpdateScreen extends SingleClickScreen {
             super.func_73863_a(mx, my, dt);
             return;
         }
-        line(BOLD + L10n.tr("gtnhclienttweaks.update.title"), 0, UiChrome.TEXT_PRIMARY);
+        UiChrome.drawTrimmed(field_146289_q, BOLD + L10n.tr("gtnhclienttweaks.update.title"),
+            center - notesWidth / 2, top, notesWidth, UiChrome.TEXT_PRIMARY);
         drawHeader();
 
-        UiChrome.centered(field_146289_q, statusText, center, statusY, field_146294_l - 12, statusColor);
+        UiChrome.drawTrimmed(field_146289_q, statusText, center - notesWidth / 2,
+            statusY, notesWidth, statusColor);
 
         if (confirmation == null && shown == State.DOWNLOADING) {
             long dl = view.downloaded, total = view.total;
@@ -633,11 +652,47 @@ public final class UpdateScreen extends SingleClickScreen {
                     center, detailY + i * 12, notesWidth - 12, detailColor);
             }
         }
+        drawOverview();
         drawNotes();
         if (!localFeedback.isEmpty()) {
             UiChrome.centered(field_146289_q, localFeedback, center, feedbackY, field_146294_l - 12, UiChrome.ACCENT_GOLD);
         }
         super.func_73863_a(mx, my, dt);
+    }
+
+    private void drawOverview() {
+        if (overviewTotal == 0) return;
+        FontRenderer fr = field_146289_q;
+        int left = center - notesWidth / 2;
+        int x = left + NOTE_INSET;
+        int right = left + notesWidth - NOTE_INSET;
+        int bottom = overviewY + 17 + overviewRows * OVERVIEW_ROW;
+        UiChrome.drawFrame(left, overviewY, left + notesWidth, bottom,
+            UiChrome.LIST_EDGE, UiChrome.CARD_BG);
+        String total = L10n.tr("gtnhclienttweaks.update.noteCount", overviewTotal);
+        int totalWidth = fr.func_78256_a(total);
+        UiChrome.drawTrimmed(fr, BOLD + L10n.tr("gtnhclienttweaks.update.overview"), x,
+            overviewY + 4, right - x - totalWidth - 8, UiChrome.TEXT_PRIMARY);
+        UiChrome.drawTrimmed(fr, total, right - totalWidth, overviewY + 4,
+            totalWidth, UiChrome.ACCENT_BLUE);
+        int cellWidth = (right - x) / overviewColumns;
+        int slots = overviewRows * overviewColumns;
+        int index = 0;
+        for (Map.Entry<String, Integer> entry : overview.entrySet()) {
+            int cx = x + (index % overviewColumns) * cellWidth;
+            int y = overviewY + 16 + (index / overviewColumns) * OVERVIEW_ROW;
+            if (index == slots - 1 && overview.size() > slots) {
+                UiChrome.drawTrimmed(fr, L10n.tr("gtnhclienttweaks.update.moreGroups", overview.size() - index),
+                    cx, y, cellWidth - 5, UiChrome.TEXT_SUB);
+                break;
+            }
+            String count = Integer.toString(entry.getValue());
+            int countWidth = fr.func_78256_a(count);
+            UiChrome.drawTrimmed(fr, UiChrome.ellipsis(fr, entry.getKey(), cellWidth - countWidth - 12),
+                cx, y, cellWidth - countWidth - 12, UiChrome.TEXT_PRIMARY);
+            UiChrome.drawTrimmed(fr, count, cx + cellWidth - countWidth - 5, y, countWidth, UiChrome.ACCENT_BLUE);
+            if (++index == slots) break;
+        }
     }
 
     private void drawNotes() {
@@ -671,13 +726,18 @@ public final class UpdateScreen extends SingleClickScreen {
             String current = currentLabel() + "  →  ";
             int currentWidth = field_146289_q.func_78256_a(current);
             int targetWidth = field_146289_q.func_78256_a(targetText);
-            int x = center - (currentWidth + targetWidth) / 2;
+            int x = center - notesWidth / 2;
             UiChrome.drawTrimmed(field_146289_q, current, x, top + 16, currentWidth, 0xdddddd);
             UiChrome.drawTrimmed(field_146289_q, targetText, x + currentWidth, top + 16, targetWidth, UiChrome.TEXT_PRIMARY);
             return;
         }
-        UiChrome.versionLine(field_146289_q, currentLabel(), center, top + 16, field_146294_l - 12);
-        if (!targetText.isEmpty()) line(targetText, 28, targetColor == UiChrome.TEXT_SUB ? UiChrome.TEXT_PRIMARY : targetColor);
+        String current = currentLabel();
+        if (field_146289_q.func_78256_a(current) <= notesWidth) {
+            UiChrome.drawTrimmed(field_146289_q, current, center - notesWidth / 2,
+                top + 16, notesWidth, UiChrome.TEXT_SUB);
+        } else UiChrome.versionLine(field_146289_q, current, center, top + 16, notesWidth);
+        if (!targetText.isEmpty()) UiChrome.drawTrimmed(field_146289_q, targetText, center - notesWidth / 2,
+            top + 28, notesWidth, targetColor == UiChrome.TEXT_SUB ? UiChrome.TEXT_PRIMARY : targetColor);
     }
 
     private void line(String text, int dy, int color) {
@@ -786,9 +846,24 @@ public final class UpdateScreen extends SingleClickScreen {
                 lines.add(new NoteLine(ModVersion.displayVersion(group.getKey()), 0, HEADING_STEP,
                     UiChrome.TEXT_PRIMARY, true, null));
             }
+            countNotes(group.getValue());
             appendText(lines, fr, group.getValue(), maxWidth);
         }
         return lines;
+    }
+
+    private void countNotes(String text) {
+        String topic = L10n.tr("gtnhclienttweaks.update.otherNotes");
+        for (String raw : text.split("\\r?\\n")) {
+            String line = raw.trim();
+            if (line.length() > 2 && line.startsWith("【") && line.indexOf('】') == line.length() - 1) {
+                topic = line.substring(1, line.length() - 1);
+            } else if (!raw.isEmpty() && !Character.isWhitespace(raw.charAt(0))
+                    && line.matches("^(?:[-*+\\u2022\\u00b7]|\\d+[.)])\\s+.+")) {
+                overview.merge(topic, 1, Integer::sum);
+                overviewTotal++;
+            }
+        }
     }
 
     private static int labelColor(String text) {
