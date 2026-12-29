@@ -20,6 +20,7 @@ public final class VerifyUpdateFileSafety {
         testRollbackPublicationGuard();
         testStateRecordOwnership();
         testNamePublicationBoundary();
+        testLongNameFallback();
         testWindowsRenameRetry();
         testFinalSwapAndRecovery();
     }
@@ -359,7 +360,10 @@ public final class VerifyUpdateFileSafety {
     }
 
     static Path expectedInstalledName(Path old, Path target) throws IOException {
-        return nativeRenameFixture(old.getParent()) ? target : old;
+        if (!nativeRenameFixture(old.getParent())) return old;
+        if (Files.isRegularFile(old, java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                && !Files.getFileStore(old.getParent()).equals(Files.getFileStore(old))) return old;
+        return target;
     }
 
     static void assertInstalledName(Path old, Path target, byte[] bytes) throws IOException {
@@ -428,6 +432,39 @@ public final class VerifyUpdateFileSafety {
             }
         } finally { deleteTree(root); }
         System.out.println("Verified name publication, competing identity, restart guard and provider fallback");
+    }
+
+    private static void testLongNameFallback() throws Exception {
+        Path root = Files.createTempDirectory("ct-long-rename");
+        try {
+            if (!nativeRenameFixture(root)) return;
+            int padding = 235-root.toString().length()-1;
+            if (padding <= 0 || padding >= 255) return;
+            char[] name = new char[padding];
+            java.util.Arrays.fill(name, 'n');
+            Path mods = Files.createDirectory(root.resolve(new String(name)));
+            byte[] installed = buildDummyModJar("gtnhclienttweaks", "2.9-0.4.1");
+            Path active = Files.write(mods.resolve("GTNH-ClientTweaks-2.9-0.4.0.jar"), installed);
+            Path target = mods.resolve("GTNH-ClientTweaks-2.9-0.4.1.jar");
+            Path unknown = Files.write(mods.resolve("foreign.txt"), new byte[]{9});
+            boolean sameStore = Files.getFileStore(mods).equals(Files.getFileStore(active));
+            java.lang.reflect.Method move = UpdateApplier.class.getDeclaredMethod("moveNameIfSupported", Path.class, Path.class, String.class);
+            java.lang.reflect.Method restart = UpdateApplier.class.getDeclaredMethod("readyToRestart", Path.class, Path.class, String.class);
+            move.setAccessible(true);
+            restart.setAccessible(true);
+            check((Boolean)move.invoke(null, active, target, sha256(installed)) == sameStore,
+                "Optional long-path name correction must match strict native store proof");
+            Path loaded = sameStore ? target : active;
+            check(java.util.Arrays.equals(Files.readAllBytes(loaded),installed)
+                    && Files.notExists(sameStore ? active : target)
+                    && java.util.Arrays.equals(Files.readAllBytes(unknown),new byte[]{9})
+                    && (Boolean)restart.invoke(null,active,target,sha256(installed)),
+                "Long-path optional name fallback must preserve sole valid load path and unknown files");
+            try (java.nio.file.DirectoryStream<Path> entries = Files.newDirectoryStream(mods, ".clienttweaks-volume-*")) {
+                check(!entries.iterator().hasNext(), "Optional public name correction must not create volume probes");
+            }
+            System.out.println("Optional long-path name correction: raw store equals="+sameStore+"; verified sole safe load name");
+        } finally { deleteTree(root); }
     }
 
     private static void testWindowsRenameRetry() throws Exception {

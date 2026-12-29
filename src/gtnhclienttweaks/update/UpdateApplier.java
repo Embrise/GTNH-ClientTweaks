@@ -332,7 +332,7 @@ public final class UpdateApplier {
                 || !Files.isRegularFile(active, LinkOption.NOFOLLOW_LINKS)
                 || !active.toRealPath().equals(active)) return false;
         FileStore store = Files.getFileStore(parent);
-        if (!"NTFS".equalsIgnoreCase(store.type()) || !WindowsVolume.same(parent, active)) return false;
+        if (!"NTFS".equalsIgnoreCase(store.type()) || !store.equals(Files.getFileStore(active))) return false;
         // Same parent on the same real volume: no cross-volume copy/delete fallback.
         // Revalidate the active bytes after the real path/store checks. No replace
         // option: the native filesystem rejects an intervening target creator.

@@ -8,21 +8,16 @@ import java.util.Objects;
 public final class WindowsVolume {
     private WindowsVolume() {}
 
-    public static boolean same(Path probeDirectory, Path other) throws IOException {
-        FileStore first = Files.getFileStore(probeDirectory), second = Files.getFileStore(other);
+    public static boolean same(Path probeDirectory, Path targetDirectory) throws IOException {
+        FileStore first = Files.getFileStore(probeDirectory), second = Files.getFileStore(targetDirectory);
         if (first.equals(second)) return true;
         // OpenJDK Windows paths spanning the long-path threshold may report the
         // same actual drive as D: and \\?\D:. Never equate names alone.
         if (java.io.File.separatorChar != '\\'
-                || !nativePath(probeDirectory) || !nativePath(other)
-                || !ordinaryDirectory(probeDirectory)) return false;
-        Path targetDirectory = Files.isDirectory(other, LinkOption.NOFOLLOW_LINKS) ? other : other.getParent();
-        if (targetDirectory == null || !ordinaryDirectory(targetDirectory)
-                || !other.toRealPath().equals(other)
-                || (!Files.isDirectory(other, LinkOption.NOFOLLOW_LINKS)
-                    && !Files.isRegularFile(other, LinkOption.NOFOLLOW_LINKS))) return false;
+                || !nativePath(probeDirectory) || !nativePath(targetDirectory)
+                || !ordinaryDirectory(probeDirectory) || !ordinaryDirectory(targetDirectory)) return false;
         String drive = probeDirectory.getRoot().toString();
-        if (!drive.matches("[A-Za-z]:\\\\") || !probeDirectory.getRoot().equals(other.getRoot())
+        if (!drive.matches("[A-Za-z]:\\\\") || !probeDirectory.getRoot().equals(targetDirectory.getRoot())
                 || !"NTFS".equalsIgnoreCase(first.type()) || !"NTFS".equalsIgnoreCase(second.type())
                 || !first.name().equals(second.name()) || !alternateDriveRoots(drive, first.toString(), second.toString()))
             return false;
@@ -33,28 +28,42 @@ public final class WindowsVolume {
 
         // A native hard link is the decisive same-volume evidence: CREATE_LINK
         // cannot overwrite or link across separate volumes. Never link user data.
-        Path anchor = Files.createTempFile(probeDirectory, ".clienttweaks-volume-", ".tmp");
-        Path link = targetDirectory.resolve(anchor.getFileName().toString() + ".link");
+        // The caller supplies its already owned, private transaction workspace.
+        // Keep the source inode inside a newly created private subdirectory;
+        // the public parent receives only a no-replace link to that empty inode.
+        Path proofHome = Files.createTempDirectory(probeDirectory, ".clienttweaks-volume-");
+        Path anchor = proofHome.resolve("proof");
+        Path link = targetDirectory.resolve(proofHome.getFileName().toString() + ".link");
         boolean madeLink = false;
         try {
-            if (!ordinaryDirectory(probeDirectory) || !ordinaryDirectory(targetDirectory) || !emptyOrdinary(anchor))
+            if (!ordinaryDirectory(probeDirectory) || !ordinaryDirectory(proofHome) || !ordinaryDirectory(targetDirectory))
                 throw new IOException("Volume probe path changed");
+            Files.createFile(anchor);
+            if (!emptyOrdinary(anchor)) throw new IOException("Volume probe file changed");
             Files.createLink(link, anchor);
             madeLink = true;
-            if (!ownedLink(probeDirectory, targetDirectory, anchor, link))
+            if (!ownedLink(proofHome, targetDirectory, anchor, link))
                 throw new IOException("Volume link identity changed");
             Files.delete(link);
             madeLink = false;
-            if (!ordinaryDirectory(probeDirectory) || !emptyOrdinary(anchor))
+            if (!ordinaryDirectory(proofHome) || !emptyOrdinary(anchor))
                 throw new IOException("Volume probe path changed");
+            // The private subdirectory was created exclusively for this proof.
+            // Do not recursively clean it or guess what an extra entry belongs to.
+            try (DirectoryStream<Path> entries = Files.newDirectoryStream(proofHome)) {
+                java.util.Iterator<Path> iterator = entries.iterator();
+                if (!iterator.hasNext() || !iterator.next().equals(anchor) || iterator.hasNext())
+                    throw new IOException("Unrecognized private volume probe entry");
+            }
             Files.delete(anchor);
+            Files.delete(proofHome);
             return true;
         } catch (IOException | RuntimeException unavailable) {
             // If the link is still demonstrably ours, remove only that entry.
             // Any uncertain empty probe stays for manual inspection / owner cleanup.
             if (madeLink) {
                 try {
-                    if (ownedLink(probeDirectory, targetDirectory, anchor, link)) Files.delete(link);
+                    if (ownedLink(proofHome, targetDirectory, anchor, link)) Files.delete(link);
                 } catch (IOException | RuntimeException preserve) { }
             }
             System.err.println("[GTNH-ClientTweaks] Same-volume proof unavailable; an empty .clienttweaks-volume-* probe may remain.");
