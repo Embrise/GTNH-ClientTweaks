@@ -68,8 +68,8 @@ public final class RecoveryNoticeState {
         throw new IOException("Invalid recovery notice identity");
     }
 
-    public boolean acknowledged(Path backup, BackupTransaction.NoticeSnapshot snapshot) {
-        if (snapshot == null || snapshot.kind == BackupTransaction.InterruptedRecord.NONE || snapshot.fingerprint == null)
+    public boolean acknowledged(Path backup, BackupCatalog.NoticeSnapshot snapshot) {
+        if (snapshot == null || snapshot.kind == BackupCatalog.InterruptedRecord.NONE || snapshot.fingerprint == null)
             return false;
         try {
             return snapshot.fingerprint.equals(acknowledgements.get(key(game, backup)));
@@ -88,13 +88,13 @@ public final class RecoveryNoticeState {
     }
 
     public static synchronized RecoveryNoticeState acknowledge(Path game, Path backup,
-            BackupTransaction.NoticeSnapshot expected) throws IOException {
+            BackupCatalog.NoticeSnapshot expected) throws IOException {
         game = game.toAbsolutePath().normalize();
         Path expectedRoot = game.toRealPath();
         DataSource.RootBoundary boundary = new DataSource.RootBoundary(game);
         String id = key(game, backup);
         check(game, expectedRoot, boundary, backup);
-        if (expected == null || expected.kind == BackupTransaction.InterruptedRecord.NONE || expected.fingerprint == null)
+        if (expected == null || expected.kind == BackupCatalog.InterruptedRecord.NONE || expected.fingerprint == null)
             throw changed();
         check(game, expectedRoot, boundary, file(game));
         Map<String,String> entries = new TreeMap<>(readEntries(game));
@@ -117,7 +117,7 @@ public final class RecoveryNoticeState {
             // Never persist acknowledgement of a record that changed while being reviewed.
             if (!id.equals(key(game, backup))) throw changed();
             check(game, expectedRoot, boundary, backup);
-            BackupTransaction.NoticeSnapshot fresh = BackupTransaction.noticeSnapshot(backup);
+            BackupCatalog.NoticeSnapshot fresh = BackupCatalog.noticeSnapshot(backup);
             if (fresh.kind != expected.kind || !expected.fingerprint.equals(fresh.fingerprint)) throw changed();
             check(game, expectedRoot, boundary, staged);
             check(game, expectedRoot, boundary, destination);

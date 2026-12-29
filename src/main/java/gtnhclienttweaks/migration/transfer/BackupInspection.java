@@ -5,13 +5,13 @@ import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.migration.source.DataSource;
 import gtnhclienttweaks.migration.settings.CustomConfigs;
 import gtnhclienttweaks.migration.settings.PersonalSettings;
-import gtnhclienttweaks.migration.transfer.BackupTransaction.BackupInfo;
+import gtnhclienttweaks.migration.transfer.BackupCatalog.BackupInfo;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
-import static gtnhclienttweaks.migration.transfer.BackupTransaction.ABSENT;
-import static gtnhclienttweaks.migration.transfer.BackupTransaction.JOURNAL;
+import static gtnhclienttweaks.migration.transfer.BackupCatalog.ABSENT;
+import static gtnhclienttweaks.migration.transfer.BackupCatalog.JOURNAL;
 
 /** Read-only summaries for the backup list. Restore validates the original files separately. */
 final class BackupInspection {
@@ -44,18 +44,18 @@ final class BackupInspection {
     }
 
     BackupInfo inspect() {
-        boolean legacy = BackupTransaction.isLegacy(backup);
+        boolean legacy = BackupCatalog.isLegacy(backup);
         boolean interrupted = false;
-        BackupTransaction.NoticeSnapshot notice = null;
+        BackupCatalog.NoticeSnapshot notice = null;
         try {
             DataSource.checkedPath(backup.getParent(), backup);
             if (legacy) {
                 if (Files.isDirectory(backup, LinkOption.NOFOLLOW_LINKS)) readLegacy();
             } else {
-                BackupTransaction.NoticeObservation observation = BackupTransaction.observeNotice(backup, true);
-                interrupted = observation.complete != BackupTransaction.TerminalMarker.PRESENT;
+                BackupCatalog.NoticeObservation observation = BackupCatalog.observeNotice(backup, true);
+                interrupted = observation.complete != BackupCatalog.TerminalMarker.PRESENT;
                 invalid = observation.complete.invalid() || observation.rolledBack.invalid();
-                if (observation.notice.kind != BackupTransaction.InterruptedRecord.NONE) notice = observation.notice;
+                if (observation.notice.kind != BackupCatalog.InterruptedRecord.NONE) notice = observation.notice;
                 readManifest(observation.metadata);
                 Path files = DataSource.checkedPath(backup.getParent(), backup.resolve("files"));
                 if (Files.isDirectory(files, LinkOption.NOFOLLOW_LINKS)) bytes = directoryBytes(files);
@@ -70,7 +70,7 @@ final class BackupInspection {
             modVersion, sourceLabel, overwritten, added, bytes, tags, treeNotes, notice);
     }
 
-    private void readManifest(BackupTransaction.ManifestMetadata manifest) {
+    private void readManifest(BackupCatalog.ManifestMetadata manifest) {
         if (manifest == null) {
             invalid = true;
             return;
@@ -81,7 +81,7 @@ final class BackupInspection {
         sourceLabel = MiniJson.asString(meta.get("source"), "");
         readTrees(meta);
         readable = true;
-        for (BackupTransaction.Change change : manifest.changes) {
+        for (BackupCatalog.Change change : manifest.changes) {
             if (ABSENT.equals(change.before)) added++;
             else overwritten++;
             classifyScope(change.rel.toString().replace('\\', '/'), buckets);
@@ -106,7 +106,7 @@ final class BackupInspection {
         readable = true;
         Path journal = backup.resolve(JOURNAL);
         try {
-            BackupTransaction.walkOwnedFiles(backup.getParent(), backup, 16, (p, attrs) -> {
+            BackupCatalog.walkOwnedFiles(backup.getParent(), backup, 16, (p, attrs) -> {
                 if (p.equals(journal)) return;
                 overwritten++;
                 bytes += attrs.size();
@@ -135,7 +135,7 @@ final class BackupInspection {
     private static long directoryBytes(Path dir) {
         long[] total = {0L};
         try {
-            BackupTransaction.walkOwnedFiles(dir.getParent().getParent(), dir, 16,
+            BackupCatalog.walkOwnedFiles(dir.getParent().getParent(), dir, 16,
                 (p, attrs) -> total[0] += attrs.size());
         } catch (IOException | UncheckedIOException ignored) {
             // Partial directory totals must never be advertised as the complete backup size.

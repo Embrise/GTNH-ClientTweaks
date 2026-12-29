@@ -13,7 +13,8 @@ import gtnhclienttweaks.migration.model.MigrationPlan;
 import gtnhclienttweaks.migration.model.MigrationSelection;
 import gtnhclienttweaks.migration.model.MigrationReport;
 import gtnhclienttweaks.migration.source.SourceInfo;
-import gtnhclienttweaks.migration.transfer.BackupTransaction;
+import gtnhclienttweaks.migration.transfer.BackupCatalog;
+import gtnhclienttweaks.migration.transfer.BackupRestore;
 import gtnhclienttweaks.migration.transfer.RecoveryNoticeState;
 import gtnhclienttweaks.migration.transfer.MigrationEngine;
 import gtnhclienttweaks.ui.shared.DesktopActions;
@@ -57,7 +58,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private final Set<Path> selectedDisks = new LinkedHashSet<>();
     private int diskSourceOffset;
     private List<Path> backups = Collections.emptyList();
-    private Map<Path, BackupTransaction.BackupInfo> backupInfos = Collections.emptyMap();
+    private Map<Path, BackupCatalog.BackupInfo> backupInfos = Collections.emptyMap();
     private RecoveryNoticeState acknowledgedRecords;
 
     PageLayout frame;
@@ -520,7 +521,7 @@ public final class MigrationScreen extends SingleClickScreen {
             : "gtnhclienttweaks.migration.backups.hint");
         if (!backups.isEmpty()) frame.rowH = 42;
         for (Path p : backups) {
-            BackupTransaction.BackupInfo info = backupInfo(p);
+            BackupCatalog.BackupInfo info = backupInfo(p);
             Row r = PageCards.backupRow(p, info, () -> {
                 backupOffset = list.offset;
                 backup = p;
@@ -541,7 +542,7 @@ public final class MigrationScreen extends SingleClickScreen {
             button(30, frame.actionRight - 96, frame.footerY, 96, L10n.tr("gtnhclienttweaks.migration.btn.openBackups"), !activity.busy());
     }
 
-    private void acknowledgeBackup(Path selected, BackupTransaction.NoticeSnapshot snapshot) {
+    private void acknowledgeBackup(Path selected, BackupCatalog.NoticeSnapshot snapshot) {
         if (page != MigrationPage.BACKUPS || activity.busy() || this.mc.theWorld != null
                 || list.inspectedRow == null || !selected.toString().equals(list.inspectedRow.inspectKey)) return;
         Path game = gameDir();
@@ -565,7 +566,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private void restorePage() {
         title = L10n.tr("gtnhclienttweaks.migration.restore.title");
         hint = L10n.tr("gtnhclienttweaks.migration.restore.hint", stamp(backup), currentClientLabel());
-        BackupTransaction.BackupInfo restoreInfo = backupInfo(backup);
+        BackupCatalog.BackupInfo restoreInfo = backupInfo(backup);
         PageCards.restore(frame.pageCards, backup, restoreInfo);
         int restoreFooterY = frame.compact(this.fontRendererObj, list);
         button(0, frame.left, restoreFooterY, 76, frame.backLabel, !activity.busy());
@@ -595,9 +596,9 @@ public final class MigrationScreen extends SingleClickScreen {
         }
     }
 
-    private BackupTransaction.BackupInfo backupInfo(Path p) {
-        BackupTransaction.BackupInfo cached = backupInfos.get(p);
-        return cached != null ? cached : BackupTransaction.inspect(p);
+    private BackupCatalog.BackupInfo backupInfo(Path p) {
+        BackupCatalog.BackupInfo cached = backupInfos.get(p);
+        return cached != null ? cached : BackupCatalog.inspect(p);
     }
 
     private String pendingConfirmation() {
@@ -770,15 +771,15 @@ public final class MigrationScreen extends SingleClickScreen {
         if (task == Task.RESTORE) {
             String findingBackups = L10n.tr("gtnhclienttweaks.migration.worker.findingBackups");
             worker(findingBackups, findingBackups, true, false, listener -> {
-                List<Path> found = BackupTransaction.list(game);
+                List<Path> found = BackupCatalog.list(game);
                 RecoveryNoticeState known = RecoveryNoticeState.read(game);
-                Map<Path, BackupTransaction.BackupInfo> infoMap = new LinkedHashMap<>();
+                Map<Path, BackupCatalog.BackupInfo> infoMap = new LinkedHashMap<>();
                 int idx = 0;
                 for (Path p : found) {
                     MigrationProgress.checkCancelled();
                     idx++;
                     listener.onProgress(findingBackups, idx, found.size());
-                    infoMap.put(p, BackupTransaction.inspect(p));
+                    infoMap.put(p, BackupCatalog.inspect(p));
                 }
                 if (prioritize) found.sort(Comparator.comparingInt(p -> PageCards.backupAttentionRank(infoMap.get(p))));
                 return () -> {
@@ -864,7 +865,7 @@ public final class MigrationScreen extends SingleClickScreen {
             Path restoreFrom = backup;
             String restoring = L10n.tr("gtnhclienttweaks.migration.worker.restoring");
             worker(restoring, listener -> {
-                BackupTransaction.RestoreResult restored = BackupTransaction.restoreResult(game, restoreFrom, listener);
+                BackupRestore.RestoreResult restored = BackupRestore.restoreResult(game, restoreFrom, listener);
                 return () -> {
                     result = L10n.tr("gtnhclienttweaks.migration.done.restoredTitle");
                     restoreSourceDir = restoreFrom;

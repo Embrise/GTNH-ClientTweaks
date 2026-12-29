@@ -5,9 +5,9 @@ import gtnhclienttweaks.ui.shared.SingleClickScreen;
 
 import cpw.mods.fml.common.gameevent.TickEvent;
 import gtnhclienttweaks.common.L10n;
-import gtnhclienttweaks.migration.transfer.BackupTransaction;
-import gtnhclienttweaks.migration.transfer.BackupTransaction.InterruptedRecord;
-import gtnhclienttweaks.migration.transfer.BackupTransaction.NoticeSnapshot;
+import gtnhclienttweaks.migration.transfer.BackupCatalog;
+import gtnhclienttweaks.migration.transfer.BackupCatalog.InterruptedRecord;
+import gtnhclienttweaks.migration.transfer.BackupCatalog.NoticeSnapshot;
 import gtnhclienttweaks.migration.transfer.RecoveryNoticeState;
 import gtnhclienttweaks.ui.migration.MigrationScreen;
 import java.io.IOException;
@@ -33,8 +33,8 @@ final class RecoveryStartupNotice {
         // Classification reads candidate metadata, never original files or data payloads.
         EnumSet<InterruptedRecord> found = EnumSet.noneOf(InterruptedRecord.class);
         RecoveryNoticeState acknowledged = RecoveryNoticeState.read(game);
-        for (Path backup : BackupTransaction.list(game)) {
-            NoticeSnapshot record = BackupTransaction.noticeSnapshot(backup);
+        for (Path backup : BackupCatalog.list(game)) {
+            NoticeSnapshot record = BackupCatalog.noticeSnapshot(backup);
             if (record.kind != InterruptedRecord.NONE && !acknowledged.acknowledged(backup, record))
                 found.add(record.kind);
             if (found.contains(InterruptedRecord.INCOMPLETE) && found.contains(InterruptedRecord.DAMAGED)) break;

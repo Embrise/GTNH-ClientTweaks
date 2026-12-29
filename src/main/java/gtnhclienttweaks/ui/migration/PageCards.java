@@ -2,7 +2,7 @@ package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.model.MigrationItem;
-import gtnhclienttweaks.migration.transfer.BackupTransaction;
+import gtnhclienttweaks.migration.transfer.BackupCatalog;
 import gtnhclienttweaks.ui.shared.UiChrome;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
 import java.nio.file.Path;
@@ -44,7 +44,7 @@ final class PageCards {
         return warnCard;
     }
 
-    static void restore(List<DetailRenderer.DetailCard> cards, Path backup, BackupTransaction.BackupInfo restoreInfo) {
+    static void restore(List<DetailRenderer.DetailCard> cards, Path backup, BackupCatalog.BackupInfo restoreInfo) {
         DetailRenderer.DetailCard restoreDetailCard = backupDetail(backup, restoreInfo);
         DetailRenderer.DetailCard noticeCard = new DetailRenderer.DetailCard(
             L10n.tr("gtnhclienttweaks.migration.restore.noticeTitle"), UiChrome.ACCENT_GOLD);
@@ -95,12 +95,12 @@ final class PageCards {
     }
 
     // The startup list and its visible state share the same priority classification.
-    static int backupAttentionRank(BackupTransaction.BackupInfo info) {
+    static int backupAttentionRank(BackupCatalog.BackupInfo info) {
         if (info.invalid || !info.readable) return 1;
         return info.interrupted ? 0 : 2;
     }
 
-    static Row backupRow(Path p, BackupTransaction.BackupInfo info, Runnable open) {
+    static Row backupRow(Path p, BackupCatalog.BackupInfo info, Runnable open) {
         int rank = backupAttentionRank(info);
         String cardTitle = rank == 1
             ? L10n.tr("gtnhclienttweaks.migration.backup.unverified", stamp(p))

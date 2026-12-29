@@ -10,7 +10,7 @@ import gtnhclienttweaks.migration.model.MigrationPlan;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.MigrationItem.Category.SummaryGroup;
 import gtnhclienttweaks.migration.source.SourceInfo;
-import gtnhclienttweaks.migration.transfer.BackupTransaction;
+import gtnhclienttweaks.migration.transfer.BackupCatalog;
 import gtnhclienttweaks.ui.shared.UiChrome;
 import java.nio.file.Path;
 import java.text.SimpleDateFormat;
@@ -114,14 +114,14 @@ final class DetailContent {
         return card;
     }
 
-    static String backupOpLabel(BackupTransaction.BackupInfo info) {
+    static String backupOpLabel(BackupCatalog.BackupInfo info) {
         if (info.legacy) return L10n.tr("gtnhclienttweaks.migration.backup.opLegacy");
         if ("import".equals(info.operation)) return L10n.tr("gtnhclienttweaks.migration.backup.opImport");
         if ("restore".equals(info.operation)) return L10n.tr("gtnhclienttweaks.migration.backup.opRestore");
         return L10n.tr("gtnhclienttweaks.migration.backup.opAuto");
     }
 
-    static String backupCardDesc(BackupTransaction.BackupInfo info) {
+    static String backupCardDesc(BackupCatalog.BackupInfo info) {
         if (info.invalid || !info.readable) return L10n.tr(info.invalid
             ? "gtnhclienttweaks.migration.backup.invalidSummary" : "gtnhclienttweaks.migration.backup.summaryUnknown");
         String scopeStr = String.join(L10n.tr("gtnhclienttweaks.migration.listSep"), info.scopeTags);
@@ -139,7 +139,7 @@ final class DetailContent {
             : "gtnhclienttweaks.migration.backup.cardFallback");
     }
 
-    static DetailRenderer.DetailCard backupDetail(Path p, BackupTransaction.BackupInfo info) {
+    static DetailRenderer.DetailCard backupDetail(Path p, BackupCatalog.BackupInfo info) {
         DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(stamp(p) + " | " + backupOpLabel(info),
             info.interrupted ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY);
         if (info.invalid || !info.readable) {
