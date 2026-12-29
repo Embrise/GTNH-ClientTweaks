@@ -1166,40 +1166,50 @@ public class VerifyUpdater {
     private static void testPrismRestart() throws Exception {
         Path root = Files.createTempDirectory("prism test ");
         try {
-            Path instance = root.resolve("instances/GTNH test");
-            Path mods = Files.createDirectories(instance.resolve(".minecraft/mods"));
-            Files.createFile(instance.resolve("instance.cfg"));
-            Path config = Files.createFile(root.resolve("prismlauncher.cfg"));
-            Path binary = Files.createFile(root.resolve("prismlauncher.exe"));
-            binary.toFile().setExecutable(true);
-            Path active = Files.write(mods.resolve("old.jar"), new byte[]{1});
-            Path pending = Files.write(mods.resolve("new.jar.pending"), new byte[]{2});
-            String[] args = {"1", active.toString(), pending.toString(), mods.resolve("new.jar").toString(),
-                "bad", "", root.toString(), VerifyUpdateFileSafety.sha256(Files.readAllBytes(active)), "GTNH-ClientTweaks-2.9-0.3.3.jar",
-                binary.toString()};
-            java.lang.reflect.Method plan = UpdateApplier.class.getDeclaredMethod("applyAndPlanRestart", String[].class);
-            plan.setAccessible(true);
-            check(plan.invoke(null, (Object) args) == null && Files.exists(pending), "Never restart a failed update");
-            args[4] = VerifyUpdateFileSafety.sha256(Files.readAllBytes(pending));
-            ProcessBuilder restart = (ProcessBuilder) plan.invoke(null, (Object) args);
-            check(restart != null && restart.command().equals(java.util.Arrays.asList(binary.toString(),
-                "--dir", root.toString(), "--launch", "GTNH test")), "Restart only the current Prism instance");
-            Files.write(pending, new byte[]{2});
-            check(plan.invoke(null, (Object) args) == null && Files.exists(pending),
-                "Do not replace a JAR changed while waiting for the game to exit");
-            args[7] = VerifyUpdateFileSafety.sha256(Files.readAllBytes(active));
-            check(plan.invoke(null, (Object) java.util.Arrays.copyOf(args, 9)) == null && !Files.exists(pending),
-                "Normal exit installs without restart");
-            java.lang.reflect.Method command = UpdateApplier.class.getDeclaredMethod("prismCommand", Path.class, String.class);
-            command.setAccessible(true);
-            check(command.invoke(null, mods, active.toString()) == null, "Reject unknown launcher");
-            Files.write(config, "InstanceDir=another".getBytes(StandardCharsets.UTF_8));
-            check(command.invoke(null, mods, binary.toString()) == null, "Reject unrelated instance directory");
-            Files.delete(config);
-            check(command.invoke(null, mods, binary.toString()) == null, "Require Prism configuration");
+            testPrismRestartAt(root.resolve("ordinary"));
+            if (java.io.File.separatorChar == '\\' && "NTFS".equalsIgnoreCase(Files.getFileStore(root).type())) {
+                Path deep = root.resolve("deep");
+                while (deep.toString().length()<202) deep=deep.resolve("xxxxxxxx");
+                testPrismRestartAt(deep);
+                System.out.println("Deep-path Prism install and restart plan passed");
+            }
         } finally {
             VerifyUpdateFileSafety.deleteTree(root);
         }
+    }
+
+    private static void testPrismRestartAt(Path root) throws Exception {
+        Path instance = root.resolve("instances/GTNH test");
+        Path mods = Files.createDirectories(instance.resolve(".minecraft/mods"));
+        Files.createFile(instance.resolve("instance.cfg"));
+        Path config = Files.createFile(root.resolve("prismlauncher.cfg"));
+        Path binary = Files.createFile(root.resolve("prismlauncher.exe"));
+        binary.toFile().setExecutable(true);
+        Path active = Files.write(mods.resolve("old.jar"), new byte[]{1});
+        Path pending = Files.write(mods.resolve("new.jar.pending"), new byte[]{2});
+        String[] args = {"1", active.toString(), pending.toString(), mods.resolve("new.jar").toString(),
+            "bad", "", root.toString(), VerifyUpdateFileSafety.sha256(Files.readAllBytes(active)), "GTNH-ClientTweaks-2.9-0.3.3.jar",
+            binary.toString()};
+        java.lang.reflect.Method plan = UpdateApplier.class.getDeclaredMethod("applyAndPlanRestart", String[].class);
+        plan.setAccessible(true);
+        check(plan.invoke(null, (Object) args) == null && Files.exists(pending), "Never restart a failed update");
+        args[4] = VerifyUpdateFileSafety.sha256(Files.readAllBytes(pending));
+        ProcessBuilder restart = (ProcessBuilder) plan.invoke(null, (Object) args);
+        check(restart != null && restart.command().equals(java.util.Arrays.asList(binary.toString(),
+            "--dir", root.toString(), "--launch", "GTNH test")), "Restart only the current Prism instance");
+        Files.write(pending, new byte[]{2});
+        check(plan.invoke(null, (Object) args) == null && Files.exists(pending),
+            "Do not replace a JAR changed while waiting for the game to exit");
+        args[7] = VerifyUpdateFileSafety.sha256(Files.readAllBytes(active));
+        check(plan.invoke(null, (Object) java.util.Arrays.copyOf(args, 9)) == null && !Files.exists(pending),
+            "Normal exit installs without restart");
+        java.lang.reflect.Method command = UpdateApplier.class.getDeclaredMethod("prismCommand", Path.class, String.class);
+        command.setAccessible(true);
+        check(command.invoke(null, mods, active.toString()) == null, "Reject unknown launcher");
+        Files.write(config, "InstanceDir=another".getBytes(StandardCharsets.UTF_8));
+        check(command.invoke(null, mods, binary.toString()) == null, "Reject unrelated instance directory");
+        Files.delete(config);
+        check(command.invoke(null, mods, binary.toString()) == null, "Require Prism configuration");
     }
 
     private static void testConcurrentAsyncGuards() throws Exception {

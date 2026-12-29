@@ -2,6 +2,7 @@ package gtnhclienttweaks.migration.transfer;
 
 import gtnhclienttweaks.common.BuildVersion;
 import gtnhclienttweaks.common.L10n;
+import gtnhclienttweaks.common.WindowsVolume;
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.migration.ClientTweaksPaths;
 import gtnhclienttweaks.migration.MigrationProgress;
@@ -192,7 +193,13 @@ public final class BackupTransaction implements AutoCloseable {
                 if (!parent.toRealPath().equals(base.resolve(root.relativize(parent)))) throw invalid();
             }
             for (Path changed : changes.keySet()) if (root.resolve(changed).startsWith(target)) throw invalid();
-            if (!Files.getFileStore(parent).equals(Files.getFileStore(work))) throw invalid();
+            boolean sameVolume;
+            try {
+                sameVolume = WindowsVolume.same(work, parent);
+            } catch (IOException | RuntimeException unavailable) {
+                sameVolume = false;
+            }
+            if (!sameVolume) throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.volume"));
             if (!Files.notExists(target, LinkOption.NOFOLLOW_LINKS)
                     || !target.getParent().toRealPath().equals(boundary.realRoot().resolve(root.relativize(target.getParent()))))
                 throw invalid();

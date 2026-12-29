@@ -68,7 +68,7 @@ public class VerifyPlugin {
         }
         if (!names.containsAll(Arrays.asList("mcmod.info", "station.bin", "META-INF/MANIFEST.MF",
                 "gtnhclienttweaks/Plugin.class", "gtnhclienttweaks/common/BuildVersion.class",
-                "gtnhclienttweaks/update/UpdateApplier.class")) ||
+                "gtnhclienttweaks/update/UpdateApplier.class", "gtnhclienttweaks/common/WindowsVolume.class")) ||
                 !BuildVersion.VALUE.equals(jar.getManifest().getMainAttributes().getValue("Implementation-Version")))
             throw new AssertionError("Incomplete or wrong product identity");
     }

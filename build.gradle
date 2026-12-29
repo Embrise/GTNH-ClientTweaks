@@ -440,10 +440,12 @@ def modernPlugin = registerJvm('verifyJava17Plugin','VerifyPlugin',
     ['01',generatedMetadata.get().asFile.absolutePath],'01',launcher17)
 def modernUpdater = registerJvm('verifyJava17Updater','VerifyUpdater',
     [file('test/version-cases.tsv').absolutePath],null,launcher17)
+def legacyWorld = registerJvm('verifyJava8WorldIdentity','VerifyWorldTargetIdentity',[],null,launcher8)
+def modernWorld = registerJvm('verifyJava17WorldIdentity','VerifyWorldTargetIdentity',[],null,launcher17)
 tasks.register('verifyRuntimeCompatibility') {
     group = 'verification'
     description = 'Isolated actual Java 8 and 17 JVM tests of the same product JAR (not a real client).'
-    dependsOn verifiedProduct,legacyPlugin,legacyUpdater,modernPlugin,modernUpdater
+    dependsOn verifiedProduct,legacyPlugin,legacyUpdater,legacyWorld,modernPlugin,modernUpdater,modernWorld
 }
 
 tasks.register('fullVerification') {

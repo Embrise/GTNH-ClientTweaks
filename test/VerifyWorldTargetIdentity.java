@@ -1,5 +1,6 @@
 import gtnhclienttweaks.testing.LinkFixtures;
 import gtnhclienttweaks.common.L10n;
+import gtnhclienttweaks.common.WindowsVolume;
 import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationReport;
@@ -15,11 +16,14 @@ public final class VerifyWorldTargetIdentity {
     private static final String VP = "data/visualprospecting.dat";
     private static final String WARNING = "gtnhclienttweaks.migration.world.unknownTargetIdentity";
 
+    public static void main(String[] args) throws Exception { run(); }
+
     public static void run() throws Exception {
         gtnhclienttweaks.migration.transfer.VerifyStagedDate.run();
         Path root = Files.createTempDirectory("world-target-identity");
         try {
             unknownTargets(root.resolve("unknown"));
+            longPathVolumes(root);
             knownTargets(root.resolve("known"));
             lateIdentityChanges(root.resolve("late"));
             ordinaryCompanionCoexists(root.resolve("coexists"));
@@ -31,6 +35,38 @@ public final class VerifyWorldTargetIdentity {
                 for (Path p : (Iterable<Path>) paths.sorted(Comparator.reverseOrder())::iterator) Files.deleteIfExists(p);
             }
         }
+    }
+
+    private static void longPathVolumes(Path root) throws Exception {
+        if (java.io.File.separatorChar != '\\' || !"NTFS".equalsIgnoreCase(Files.getFileStore(root).type())) return;
+        Path shortParent = root.resolve("volume");
+        Files.createDirectories(shortParent);
+        int padding = 247-shortParent.toString().length()-1;
+        if (padding>0 && padding<255) {
+            char[] name = new char[padding];
+            Arrays.fill(name, 'v');
+            shortParent = Files.createDirectory(shortParent.resolve(new String(name)));
+            Path longParent = Files.createDirectory(shortParent.resolve("long"));
+            Path file = Files.write(shortParent.resolve("fixture.txt"), new byte[]{7});
+            boolean raw = Files.getFileStore(shortParent).equals(Files.getFileStore(longParent));
+            check(WindowsVolume.same(longParent, shortParent) && WindowsVolume.same(shortParent, file),
+                "Canonical directories and ordinary files on the same NTFS volume must permit safe moves");
+            check(Arrays.equals(Files.readAllBytes(file), new byte[]{7}), "Volume proof touched fixture data");
+            try (DirectoryStream<Path> entries = Files.newDirectoryStream(shortParent)) {
+                for (Path entry : entries) check(entry.equals(longParent) || entry.equals(file), "Volume probe left a public file");
+            }
+            try (DirectoryStream<Path> entries = Files.newDirectoryStream(longParent)) {
+                check(!entries.iterator().hasNext(), "Volume probe left a private file");
+            }
+            System.out.println("Windows volume boundary: "+shortParent.toString().length()+"/"
+                +longParent.toString().length()+" raw equals="+raw+"; safe proof passed");
+        }
+        // The transaction workspace is deeper than its target parents. Execute
+        // the actual world/companion publication with that real length mismatch.
+        Path deep = root.resolve("deep");
+        while (deep.toString().length()<218) deep=deep.resolve("xxxxxxxx");
+        unknownTargets(deep);
+        System.out.println("Deep-path world/companion publication passed");
     }
 
     private static void check(boolean condition, String message) {

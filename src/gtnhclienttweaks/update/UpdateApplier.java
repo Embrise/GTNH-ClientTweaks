@@ -1,5 +1,7 @@
 package gtnhclienttweaks.update;
 
+import gtnhclienttweaks.common.WindowsVolume;
+
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Method;
@@ -260,7 +262,7 @@ public final class UpdateApplier {
         return line != null && line.equals(standardTrack(target));
     }
 
-    // This helper is extracted as one class, so it deliberately has no mod
+    // This standalone helper deliberately has no client or Forge
     // dependencies. Its filename grammar is covered by the shared version tests.
     private static String standardTrack(Path file) {
         String name = file.getFileName().toString();
@@ -330,7 +332,7 @@ public final class UpdateApplier {
                 || !Files.isRegularFile(active, LinkOption.NOFOLLOW_LINKS)
                 || !active.toRealPath().equals(active)) return false;
         FileStore store = Files.getFileStore(parent);
-        if (!"NTFS".equalsIgnoreCase(store.type()) || !store.equals(Files.getFileStore(active))) return false;
+        if (!"NTFS".equalsIgnoreCase(store.type()) || !WindowsVolume.same(parent, active)) return false;
         // Same parent on the same real volume: no cross-volume copy/delete fallback.
         // Revalidate the active bytes after the real path/store checks. No replace
         // option: the native filesystem rejects an intervening target creator.
@@ -352,7 +354,7 @@ public final class UpdateApplier {
         }
     }
 
-    // This class is extracted alone. Recheck the same layout after the game has released its files.
+    // This standalone helper: recheck the same layout after the game has released its files.
     static ProcessBuilder prismCommand(Path mods, String executable) {
         if (mods == null || executable == null) return null;
         try {
@@ -586,7 +588,7 @@ public final class UpdateApplier {
         forceFile(instructions);
     }
 
-    private static boolean nativeNoReplace(Path source, Path destination) throws IOException {
+    private static boolean nativeNoReplace(Path source, Path destination, Path privateDirectory) throws IOException {
         return java.io.File.separatorChar == '\\'
             && source.getFileSystem() == FileSystems.getDefault() && destination.getFileSystem() == FileSystems.getDefault()
             && "sun.nio.fs.WindowsFileSystemProvider".equals(source.getFileSystem().provider().getClass().getName())
@@ -594,13 +596,13 @@ public final class UpdateApplier {
             && destination.getParent().toRealPath().equals(destination.getParent())
             && source.getRoot().toString().matches("[A-Za-z]:\\\\")
             && "NTFS".equalsIgnoreCase(Files.getFileStore(source.getParent()).type())
-            && Files.getFileStore(source.getParent()).equals(Files.getFileStore(destination.getParent()));
+            && WindowsVolume.same(privateDirectory, privateDirectory.equals(source.getParent()) ? destination.getParent() : source.getParent());
     }
 
     private static void moveToPrivate(Path source, Path destination) throws IOException {
         if (!Files.notExists(destination, LinkOption.NOFOLLOW_LINKS))
             throw new java.nio.file.FileAlreadyExistsException(destination.toString());
-        if (nativeNoReplace(source, destination)) Files.move(source, destination);
+        if (nativeNoReplace(source, destination, destination.getParent())) Files.move(source, destination);
         else if (java.io.File.separatorChar != '\\' && source.getFileSystem() == FileSystems.getDefault()
                 && destination.getFileSystem() == FileSystems.getDefault()) {
             // Atomic move only into an owned private path; never an external load name.
@@ -621,7 +623,7 @@ public final class UpdateApplier {
                 Files.delete(moved);
                 return true;
             }
-            if (nativeNoReplace(moved, original)) {
+            if (nativeNoReplace(moved, original, moved.getParent())) {
                 Files.move(moved, original);
                 return true;
             }
@@ -753,6 +755,9 @@ public final class UpdateApplier {
             Path updateDir = tempDir.resolve("gtnhclienttweaks/update");
             Files.deleteIfExists(updateDir.resolve("UpdateApplier.class"));
             Files.deleteIfExists(updateDir);
+            Path commonDir = tempDir.resolve("gtnhclienttweaks/common");
+            Files.deleteIfExists(commonDir.resolve("WindowsVolume.class"));
+            Files.deleteIfExists(commonDir);
             Files.deleteIfExists(tempDir.resolve("gtnhclienttweaks"));
             Files.deleteIfExists(tempDir.resolve("recovery-guide.txt"));
             Files.deleteIfExists(tempDir);

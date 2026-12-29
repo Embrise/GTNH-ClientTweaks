@@ -7,7 +7,6 @@ import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -62,13 +61,18 @@ final class ApplierLauncher {
 
     static Path extractApplierToTemp() throws IOException {
         Path tempDir = Files.createTempDirectory("gtnh-ct-updater");
-        Path pkgDir = tempDir.resolve("gtnhclienttweaks/update");
-        try (InputStream in = ApplierLauncher.class.getResourceAsStream("/gtnhclienttweaks/update/UpdateApplier.class")) {
-            Files.createDirectories(pkgDir);
-            if (in == null) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.missingApplier"));
-            Files.copy(in, pkgDir.resolve("UpdateApplier.class"), StandardCopyOption.REPLACE_EXISTING);
-            // The helper remains a single standalone class. Carry only explanatory
-            // localized text for manual recovery while the game is unavailable.
+        try {
+            // The standalone helper and its JDK-only volume proof have no client dependencies.
+            for (String resource : new String[]{"gtnhclienttweaks/update/UpdateApplier.class",
+                    "gtnhclienttweaks/common/WindowsVolume.class"}) {
+                Path output = tempDir.resolve(resource);
+                Files.createDirectories(output.getParent());
+                try (InputStream in = ApplierLauncher.class.getResourceAsStream("/" + resource)) {
+                    if (in == null) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.missingApplier"));
+                    Files.copy(in, output);
+                }
+            }
+            // Carry explanatory localized text for manual recovery while the game is unavailable.
             try {
                 Files.write(tempDir.resolve("recovery-guide.txt"),
                     L10n.tr("gtnhclienttweaks.update.recoveryGuide").getBytes(java.nio.charset.StandardCharsets.UTF_8),

@@ -501,6 +501,7 @@ gtnhclienttweaks.migration.ds.invalidPack=Invalid pack or missing manifest. Expo
 gtnhclienttweaks.migration.ds.version=Unsupported pack format. Check your mod version.
 gtnhclienttweaks.migration.ds.checking=Verifying migration pack...
 gtnhclienttweaks.migration.backup.invalid=Incomplete, damaged or unsupported backup
+gtnhclienttweaks.migration.backup.volume=Could not verify the same filesystem for a safe world move; no unknown files were overwritten
 gtnhclienttweaks.migration.backup.addLink=The filesystem could not add the file safely. The destination was not overwritten.
 gtnhclienttweaks.migration.backup.retainLink=Could not safely retain the original file for rollback. The replacement was stopped.
 gtnhclienttweaks.migration.backup.changed=A target file changed. Review and retry.
