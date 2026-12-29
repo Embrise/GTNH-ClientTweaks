@@ -71,7 +71,8 @@ public final class CommonTest {
         var override=new HashMap<>(Map.of("GIT_DIR","synthetic-parent","git_work_tree","synthetic-parent","GIT_COMMON_DIR","synthetic-parent","GIT_INDEX_FILE","selected-index"));
         Version.removeRepositoryOverrides(override);
         yes(override.equals(Map.of("GIT_INDEX_FILE","selected-index")),"repository overrides removed, selected index preserved");
-        Path shallow=work.resolve("shallow");git(work,"clone","-q","--depth","1",fixture.toUri().toString(),shallow.toString());rejects(()->Version.internalVersion(source,shallow),"shallow repo");
+        Path shallow=work.resolve("shallow");
+        git(work,"clone","-q","--depth","1",fixture.toUri().toString(),shallow.toString());rejects(()->Version.internalVersion(source,shallow),"shallow repo");
     }
     private static byte[] archive(String... names) throws Exception {
         var bytes=new ByteArrayOutputStream();try(var out=new ZipOutputStream(bytes)){for(String name:names){out.putNextEntry(new ZipEntry(name));out.write("fixture".getBytes(StandardCharsets.UTF_8));out.closeEntry();}}return bytes.toByteArray();
@@ -93,7 +94,8 @@ public final class CommonTest {
         for(String name:List.of("../outside","/outside","a/../outside","back\\slash","a:escape","NUL.txt","COM1/file","a/CON","a/ctrl"+((char)1)))rejects(()->RfgInputs.extract(archive(name),target,false),"unsafe ZIP name");
         rejects(()->RfgInputs.extract(linkArchive(),target,false),"link ZIP mode");rejects(()->RfgInputs.extract(archive("dupe","DUPE"),target,false),"case collision");
         rejects(()->RfgInputs.extract(archive("x.txt"),target,true),"unapproved duplicate exception");
-        Files.writeString(target.resolve("x.txt"),"other");rejects(()->RfgInputs.extract(archive("x.txt"),target,false),"conflicting existing member");yes(Files.readString(target.resolve("x.txt")).equals("other"),"original preserved");
+        Files.writeString(target.resolve("x.txt"),"other");
+        rejects(()->RfgInputs.extract(archive("x.txt"),target,false),"conflicting existing member");yes(Files.readString(target.resolve("x.txt")).equals("other"),"original preserved");
         yes(!Files.exists(work.resolve("outside")),"no escaping file");
         // Explicit preparation can reuse a verified input, but must not accept
         // a conflicting file or a partial/extra-member tree.
@@ -110,21 +112,35 @@ public final class CommonTest {
         Files.writeString(fixedTree.resolve("unknown"),"keep");
         rejects(()->RfgInputs.verifiedTree(fixedTree,treeEntry),"Unknown tree member cannot count as prepared");
         yes(Files.readString(fixedTree.resolve("unknown")).equals("keep"),"Unknown tree member retained");
-        Path foreign=Files.createDirectory(work.resolve("foreign"));Path base=foreign.resolve("build/gradle");Files.createDirectories(base);Files.writeString(base.resolve("keep"),"unknown");
+        Path foreign=Files.createDirectory(work.resolve("foreign"));
+        Path base=foreign.resolve("build/gradle");Files.createDirectories(base);Files.writeString(base.resolve("keep"),"unknown");
         rejects(()->Gradle.workspace(foreign),"unowned workspace");yes(Files.readString(base.resolve("keep")).equals("unknown"),"unknown preserved");
-        Path clean=Files.createDirectory(work.resolve("owned"));Path owned=Gradle.workspace(clean);Path cache=owned.resolve("user-home/wrapper/dists/gradle-9.7.1-bin/1w1c7tv4s851m17nbqdsro2tv");Path lib=cache.resolve("gradle-9.7.1/lib");Files.createDirectories(lib);
-        rejects(()->Gradle.requireCached(cache),"missing wrapper marker");Files.writeString(cache.resolve("gradle-9.7.1-bin.zip.ok"),"");rejects(()->Gradle.requireCached(cache),"missing launcher");Files.writeString(lib.resolve("gradle-launcher-9.7.1.jar"),"synthetic");
-        Files.createDirectory(cache.resolve("unexpected"));rejects(()->Gradle.requireCached(cache),"multiple distribution dirs");Files.delete(cache.resolve("unexpected"));Gradle.requireCached(cache);assertions++;
+        Path clean=Files.createDirectory(work.resolve("owned"));
+        Path owned=Gradle.workspace(clean);
+        Path cache=owned.resolve("user-home/wrapper/dists/gradle-9.7.1-bin/1w1c7tv4s851m17nbqdsro2tv");
+        Path lib=cache.resolve("gradle-9.7.1/lib");
+        Files.createDirectories(lib);
+        rejects(()->Gradle.requireCached(cache),"missing wrapper marker");
+        Files.writeString(cache.resolve("gradle-9.7.1-bin.zip.ok"),"");
+        rejects(()->Gradle.requireCached(cache),"missing launcher");
+        Files.writeString(lib.resolve("gradle-launcher-9.7.1.jar"),"synthetic");
+        Files.createDirectory(cache.resolve("unexpected"));
+        rejects(()->Gradle.requireCached(cache),"multiple distribution dirs");
+        Files.delete(cache.resolve("unexpected"));
+        Gradle.requireCached(cache);
+        assertions++;
         Path result=Gradle.newResult(clean);yes(result.getParent().equals(owned.resolve("results"))&&Gradle.empty(result),"unique result");
         rejects(()->Gradle.prepare(clean),"interrupted cache requires explicit rename");yes(Files.exists(lib.resolve("gradle-launcher-9.7.1.jar")),"interrupted cache preserved");
-        byte[] props=Files.readAllBytes(root.resolve("gradle/wrapper/gradle-wrapper.properties"));yes(Gradle.wrapperPropertiesOk(props),"approved props");yes(!Gradle.wrapperPropertiesOk("distributionUrl=invalid".getBytes(StandardCharsets.UTF_8)),"bad props");
+        byte[] props=Files.readAllBytes(root.resolve("gradle/wrapper/gradle-wrapper.properties"));
+        yes(Gradle.wrapperPropertiesOk(props),"approved props");yes(!Gradle.wrapperPropertiesOk("distributionUrl=invalid".getBytes(StandardCharsets.UTF_8)),"bad props");
     }
     private static void environment(Path work) throws Exception {
         Path standalone=JavaChecks.sandbox(Path.of("").toAbsolutePath().normalize(),"m-proof",false);
         yes(standalone.getParent().endsWith(Path.of("build/sandbox")),"maintenance scratch avoids candidate nesting");
         JavaChecks.cleanup(standalone);
         Path other=Files.createDirectory(work.resolve("previous"));Files.writeString(other.resolve("keep"),"synthetic");
-        Path scratch=Files.createDirectory(work.resolve("owned-scratch"));JavaChecks.cleanup(scratch);yes(!Files.exists(scratch)&&Files.exists(other.resolve("keep")),"only owned scratch cleaned");
+        Path scratch=Files.createDirectory(work.resolve("owned-scratch"));
+        JavaChecks.cleanup(scratch);yes(!Files.exists(scratch)&&Files.exists(other.resolve("keep")),"only owned scratch cleaned");
         Map<String,String> original=Map.of("Path","synthetic-bin","GTNH_INSTANCES","foreign","JDK8_HOME","jdk8","JDK17_HOME","jdk17","JAVA_HOME","jdk25");
         var retained=Gradle.retainedEnvironment(original,true);
         yes(retained.get("PATH").equals("synthetic-bin")&&!retained.containsKey("Path")&&!retained.containsKey("GTNH_INSTANCES"),"Windows PATH case preserved and normalized");

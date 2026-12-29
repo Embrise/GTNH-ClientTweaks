@@ -260,7 +260,13 @@ final class Install {
         checkTarget(target); stopped.run(); checkArtifact(a.path(),a); checkPending(target.mods());
         List<Path> existing=active(target.mods()); Path old=existing.isEmpty()?null:existing.get(0), dest=target.mods().resolve(a.path().getFileName());
         if(old!=null) validate(old,old.getFileName().toString());
-        if(dest.equals(old) && sha(old).equals(a.sha())) { stopped.run(); checkArtifact(a.path(),a); if(!active(target.mods()).equals(existing)||!sha(old).equals(a.sha())) throw problem("Instance changed during verification"); return new Result(dest,null,true); }
+        if(dest.equals(old) && sha(old).equals(a.sha())) {
+            stopped.run();
+            checkArtifact(a.path(),a);
+            if(!active(target.mods()).equals(existing)||!sha(old).equals(a.sha()))
+                throw problem("Instance changed during verification");
+            return new Result(dest,null,true);
+        }
         Path recovery=Files.createTempDirectory(target.mods(),".clienttweaks-install-v2-");
         Path stage=recovery.resolve("incoming.tmp"), anchor=recovery.resolve("original.anchor"), held=recovery.resolve("original.held"), rejected=recovery.resolve("rejected.held");
         Path backup=old==null?null:recovery.resolve(old.getFileName()+".bak");
@@ -274,8 +280,16 @@ final class Install {
                 if(!prior.equals(sha(backup))) throw problem("Original backup checksum mismatch");
             }
             Files.copy(a.path(),stage); remember(owned,stage); checkArtifact(stage,a); validate(stage,a.path().getFileName().toString());
-            hook.at("staged",recovery); stopped.run(); checkTarget(target); checkArtifact(a.path(),a); checkArtifact(stage,a); if(!same(stage,owned.get(stage).proof())) throw problem("Staged file replaced by another file");
-            if(!active(target.mods()).equals(existing)||old!=null && (!same(old,anchor)||!prior.equals(sha(old))||!prior.equals(sha(backup))||!same(backup,owned.get(backup).proof()))) throw problem("ClientTweaks files changed during staging");
+            hook.at("staged",recovery);
+            stopped.run();
+            checkTarget(target);
+            checkArtifact(a.path(),a);
+            checkArtifact(stage,a);
+            if(!same(stage,owned.get(stage).proof())) throw problem("Staged file replaced by another file");
+            if(!active(target.mods()).equals(existing)||old!=null && (
+                    !same(old,anchor)||!prior.equals(sha(old))||!prior.equals(sha(backup))
+                    ||!same(backup,owned.get(backup).proof())))
+                throw problem("ClientTweaks files changed during staging");
             if(old!=null) {
                 try { Files.move(old,held); acquired=true; retain=true; }
                 catch(IOException failure) {
@@ -288,7 +302,12 @@ final class Install {
                 if(!same(held,anchor)||!prior.equals(sha(held))) throw problem("Original changed during acquisition");
                 remember(owned,held);
             }
-            hook.at("acquired",recovery); stopped.run(); checkTarget(target); checkArtifact(a.path(),a); checkArtifact(stage,a); if(!same(stage,owned.get(stage).proof())) throw problem("Staged file replaced by another file");
+            hook.at("acquired",recovery);
+            stopped.run();
+            checkTarget(target);
+            checkArtifact(a.path(),a);
+            checkArtifact(stage,a);
+            if(!same(stage,owned.get(stage).proof())) throw problem("Staged file replaced by another file");
             if(!active(target.mods()).isEmpty()) throw problem("Active ClientTweaks name occupied during publication");
             Files.createLink(dest,stage); published=true; hook.at("published",recovery);
             if(!active(target.mods()).equals(List.of(dest))||!same(dest,stage)) throw problem("Installed JAR verification failed");

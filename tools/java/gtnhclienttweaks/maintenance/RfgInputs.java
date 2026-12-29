@@ -26,16 +26,34 @@ final class RfgInputs {
     static final byte[] INDEX=("{\"latest\":{\"release\":\"1.7.10\",\"snapshot\":\"1.7.10\"},\"versions\":[{\"id\":\"1.7.10\",\"releaseTime\":\"2014-05-14T17:29:23+00:00\",\"time\":\"2021-12-15T15:44:05+00:00\",\"type\":\"release\",\"url\":\""+VERSION_URL+"\"}]}").getBytes(StandardCharsets.UTF_8);
     private static final int DOWNLOAD_LIMIT=64*1024*1024, EXTRACT_LIMIT=128*1024*1024;
     private static final String FORGE_SHA="6ed364c0defdb481a41ef2d99c02d382f16fc42a6ea0ea1c2b849848d8466e91";
-    static boolean allowed(URI url) {return "https".equals(url.getScheme())&&url.getHost()!=null&&HOSTS.contains(url.getHost().toLowerCase(Locale.ROOT))&&(url.getPort()==-1||url.getPort()==443)&&url.getUserInfo()==null;}
+    static boolean allowed(URI url) {
+        return "https".equals(url.getScheme())&&url.getHost()!=null
+            &&HOSTS.contains(url.getHost().toLowerCase(Locale.ROOT))
+            &&(url.getPort()==-1||url.getPort()==443)&&url.getUserInfo()==null;
+    }
     private static byte[] download(String start) throws Exception {
         if(!URLS.contains(start))throw new IllegalArgumentException("Unpinned RFG download source"); URI uri=URI.create(start);
         for(int redirects=0;redirects<=5;redirects++) {
             if(!allowed(uri))throw new IllegalArgumentException("Unexpected RFG download redirect");
             var connection=(HttpURLConnection)uri.toURL().openConnection(Proxy.NO_PROXY);
-            connection.setInstanceFollowRedirects(false);connection.setConnectTimeout(60000);connection.setReadTimeout(60000);connection.setRequestProperty("User-Agent","GTNH-ClientTweaks-build-preparation/1.0");
-            try {int status=connection.getResponseCode();if(Set.of(301,302,303,307,308).contains(status)){String next=connection.getHeaderField("Location");if(next==null)throw new IOException("Missing download redirect");uri=uri.resolve(next);continue;}
+            connection.setInstanceFollowRedirects(false);
+            connection.setConnectTimeout(60000);
+            connection.setReadTimeout(60000);
+            connection.setRequestProperty("User-Agent","GTNH-ClientTweaks-build-preparation/1.0");
+            try {
+                int status=connection.getResponseCode();
+                if(Set.of(301,302,303,307,308).contains(status)){
+                    String next=connection.getHeaderField("Location");
+                    if(next==null)throw new IOException("Missing download redirect");
+                    uri=uri.resolve(next);
+                    continue;
+                }
                 if(status!=200)throw new IOException("RFG download HTTP "+status);
-                try(var in=connection.getInputStream()){byte[] raw=in.readNBytes(DOWNLOAD_LIMIT+1);if(raw.length==0||raw.length>DOWNLOAD_LIMIT)throw new IOException("Unexpected RFG download size");return raw;}
+                try(var in=connection.getInputStream()){
+                    byte[] raw=in.readNBytes(DOWNLOAD_LIMIT+1);
+                    if(raw.length==0||raw.length>DOWNLOAD_LIMIT)throw new IOException("Unexpected RFG download size");
+                    return raw;
+                }
             } finally{connection.disconnect();}
         }throw new IOException("Too many RFG download redirects");
     }

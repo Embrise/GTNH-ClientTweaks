@@ -114,15 +114,23 @@ Map.entry("gradle/wrapper/gradle-wrapper.properties",Map.ofEntries(Map.entry("di
         }
         var unsafe=issues(name);
         if(!unsafe.isEmpty()||BLOCKED.matcher(name).find()){
-            System.err.println(rev+" [restricted filename] "+(unsafe.isEmpty()?"private file":unsafe));return false;
+            System.err.println(rev+" [restricted filename] "+(unsafe.isEmpty()?"private file":unsafe));
+            return false;
         }
         String content;
         if(raw.length>=2&&((raw[0]==(byte)255&&raw[1]==(byte)254)||(raw[0]==(byte)254&&raw[1]==(byte)255)))content=new String(raw,StandardCharsets.UTF_16);
-        else {for(byte b:raw)if(b==0)return okay; content=utf(raw);}
+        else {
+            for(byte b:raw)if(b==0)return okay;
+            content=utf(raw);
+        }
         int n=0;
         for(String line:content.split("\\R",-1)){
-            n++;var found=textIssues(name,line);
-            if(!found.isEmpty()){System.err.println(rev+" "+name+":"+n+" "+found);okay=false;}
+            n++;
+            var found=textIssues(name,line);
+            if(!found.isEmpty()){
+                System.err.println(rev+" "+name+":"+n+" "+found);
+                okay=false;
+            }
         }
         return okay;
     }
@@ -185,16 +193,21 @@ Map.entry("gradle/wrapper/gradle-wrapper.properties",Map.ofEntries(Map.entry("di
         if(mode.equals("history"))
             System.out.println("Scanning file content and paths reachable from the selected revision (not a full author/committer, binary or submodule privacy review).");
         var changes=mode.equals("history")?historyChanges(root,revisions):Map.<String,List<String[]>>of();
-        var seen=new HashSet<String>(); boolean okay=true;
+        var seen=new HashSet<String>();
+        boolean okay=true;
         for(String rev:revisions){
-            var entries=new ArrayList<String[]>(); var input=new StringBuilder();
+            var entries=new ArrayList<String[]>();
+            var input=new StringBuilder();
             for(String[] entry:rev.isEmpty()?indexEntries(root):changes.getOrDefault(rev,List.of())){
                 String name=entry[0],oid=entry[1],kind=entry[2];
                 boolean audited=name.equals(WRAPPER)||name.equals(PROPERTIES);
                 if(kind.equals("160000")&&!audited)continue;
                 if(!seen.add(name+"\0"+oid+"\0"+kind))continue;
                 boolean ordinary=kind.equals("100644")||kind.equals("100755");
-                if(audited&&!ordinary){okay &= scan(name,new byte[0],rev,false);continue;}
+                if(audited&&!ordinary){
+                    okay &= scan(name,new byte[0],rev,false);
+                    continue;
+                }
                 entries.add(new String[]{name,oid,kind});input.append(oid).append('\n');
             }
             if(entries.isEmpty())continue;
