@@ -48,6 +48,30 @@ public final class Launcher {
         for(String name:List.of("user-home","home","tmp","results"))directory(base.resolve(name));
         return base;
     }
+    /** Validate only a designated, owned production result domain. */
+    public static void productOutput(Path root,Path output) throws Exception {
+        Path base=root.resolve("build/gradle");
+        plain(root,true);
+        plain(base,true);
+        Path owner=base.resolve("owner");
+        plain(owner,false);
+        if(!Files.readString(owner).equals(MARKER)
+                || !base.equals(output.getParent())
+                || !output.getFileName().toString().matches("project-25-[a-f0-9]{12}"))
+            throw new IllegalArgumentException("Unexpected production output domain");
+        plain(output,true);
+        Path marker=output.resolve(".owner");
+        plain(marker,false);
+        if(!Files.readString(marker).equals(MARKER))
+            throw new IllegalArgumentException("Unowned production output");
+    }
+
+    public static String currentProductDomain() throws Exception {
+        if(Runtime.version().feature()!=25)
+            throw new IllegalArgumentException("Production identity uses the selected JDK25");
+        return "project-25-"+digest(Files.readAllBytes(Path.of(System.getProperty("java.home"),"release"))).substring(0,12);
+    }
+
     public static void requireCached(Path cache) throws Exception {
         for(Path p:List.of(cache.getParent().getParent().getParent(),cache.getParent().getParent(),cache.getParent(),cache))plain(p,true);
         plain(cache.resolve(DIST+"-bin.zip.ok"),false); Path distribution=cache.resolve(DIST);
@@ -65,18 +89,20 @@ public final class Launcher {
         checkWrapper(root,user);
         if(result!=null) {plain(result,true);if(!result.getParent().equals(base.resolve("results"))||!empty(result))throw new IllegalArgumentException("Expected unique empty Gradle result directory");}
         String jdk=System.getenv("JAVA_HOME"),jdk17=System.getenv("JDK17_HOME");
+        if ((jdk==null||jdk.isBlank()) && Runtime.version().feature()==25)jdk=System.getProperty("java.home");
         if ((jdk17==null||jdk17.isBlank()) && Runtime.version().feature()==17)jdk17=System.getProperty("java.home");
         if(jdk==null||jdk.isBlank())
-            throw new IllegalArgumentException("Set JAVA_HOME (JDK25); RFG requires an installed Java 17 toolchain");
+            throw new IllegalArgumentException("Use JDK25 for production (JAVA_HOME or the current JDK25 launcher)");
         if(!preparing||!tasks.equals(List.of("--version"))) { try { requireCached(dist(user)); } catch(Exception ex) { throw new IllegalArgumentException("Production Gradle distribution missing or incomplete. Run prepare explicitly; preserve interrupted caches.",ex); } }
         boolean windows=System.getProperty("os.name").startsWith("Windows");
         Path executable=Path.of(jdk,"bin",windows?"java.exe":"java");
         var command=new ArrayList<>(List.of(executable.toString(),"-Duser.home="+base.resolve("home"),"-Djava.io.tmpdir="+base.resolve("tmp"),"-Dgradle.user.home="+user,"-classpath",wrapper.toString(),"org.gradle.wrapper.GradleWrapperMain"));
         // Explicit CI/toolchain selection is deterministic; otherwise let
-        // standard Gradle discover locally installed Java 17 (no auto-download).
+        // standard Gradle discover installed optional runtime JDKs (no auto-download).
         String paths=System.getProperty("org.gradle.java.installations.paths");
         if (paths!=null&&!paths.isBlank())command.add("-Dorg.gradle.java.installations.paths="+paths);
-        if ((jdk17!=null&&!jdk17.isBlank()) || (paths!=null&&!paths.isBlank()))
+        String discovery=System.getProperty("org.gradle.java.installations.auto-detect");
+        if ((jdk17!=null&&!jdk17.isBlank()) || (paths!=null&&!paths.isBlank()) || "false".equals(discovery))
             command.add("-Dorg.gradle.java.installations.auto-detect=false");
         if(!preparing)command.add("--offline");
         command.addAll(List.of("--no-scan","--no-configuration-cache","--console=plain"));
@@ -86,6 +112,7 @@ public final class Launcher {
         env.clear();
         env.putAll(retained);
         env.put("GRADLE_USER_HOME",user.toString());
+        env.put("JAVA_HOME",jdk);
         if(jdk17!=null&&!jdk17.isBlank())env.put("JDK17_HOME",jdk17);
         env.put("PATH",executable.getParent()+java.io.File.pathSeparator+retained.getOrDefault("PATH",""));
         for(String key:List.of("HOME","USERPROFILE","APPDATA","LOCALAPPDATA","XDG_DATA_HOME"))env.put(key,base.resolve("home").toString());
@@ -168,6 +195,8 @@ public final class Launcher {
         var command=new ArrayList<>(List.of(Path.of(System.getProperty("java.home"),"bin",windows?"java.exe":"java").toString(),"-cp",String.join(java.io.File.pathSeparator,paths),"gtnhclienttweaks.maintenance."+entry));
         String toolchainPaths=System.getProperty("org.gradle.java.installations.paths");
         if(toolchainPaths!=null&&!toolchainPaths.isBlank())command.add(1,"-Dorg.gradle.java.installations.paths="+toolchainPaths);
+        if("false".equals(System.getProperty("org.gradle.java.installations.auto-detect")))
+            command.add(1,"-Dorg.gradle.java.installations.auto-detect=false");
         command.addAll(args);
         // Preserve the caller's real Git index and explicitly selected transaction
         // environment. Production Gradle itself has its separate isolated guard.

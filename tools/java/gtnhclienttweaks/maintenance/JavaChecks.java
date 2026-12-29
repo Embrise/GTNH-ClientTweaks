@@ -1,6 +1,7 @@
 package gtnhclienttweaks.maintenance;
 
 import java.nio.file.*;
+import tools.Launcher;
 import java.util.*;
 import java.io.*;
 
@@ -15,12 +16,14 @@ final class JavaChecks {
     }
     static Path sandbox(Path root,String purpose,boolean useCandidate) throws Exception{
         Path base=root.resolve("build/sandbox");
-        Path candidate=root.resolve("build/gradle/project");
-        if(useCandidate&&candidate.resolve("sandbox").toString().equals(System.getenv("CLIENTTWEAKS_TEST_SANDBOX"))){
-            Path marker=candidate.resolve(".owner");
-            if(!Privacy.ordinary(marker)||!Files.readString(marker).equals("GTNH-ClientTweaks Gradle output v1\n"))
-                throw new IOException("Gradle candidate directory not owned");
-            base=candidate.resolve("sandbox");
+        String selected=System.getenv("CLIENTTWEAKS_TEST_SANDBOX");
+        if(useCandidate&&selected!=null){
+            Path sandbox=Path.of(selected).toAbsolutePath().normalize();
+            Path candidate=sandbox.getParent();
+            Launcher.productOutput(root,candidate);
+            if(!sandbox.equals(candidate.resolve("sandbox")))
+                throw new IOException("Unexpected Gradle verification sandbox");
+            base=sandbox;
         }
         for(Path path:List.of(root.resolve("build"),base.getParent(),base)){
             if(Files.exists(path,LinkOption.NOFOLLOW_LINKS)&&!Privacy.ordinary(path))throw new IOException("Redirected verification directory");

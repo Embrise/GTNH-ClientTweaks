@@ -1,5 +1,5 @@
 plugins {
-    id 'application'
+    id 'java'
 }
 
 group = 'gtnhclienttweaks'
@@ -50,8 +50,6 @@ tasks.withType(JavaCompile).configureEach {
 // The earlier unified compiler's main directory is not a valid transaction
 // classpath after partitioning. Never reuse its old classes across this cut.
 sourceSets.main.java.destinationDirectory.set(layout.buildDirectory.dir('classes/java/transactions'))
-application { mainClass = 'gtnhclienttweaks.maintenance.Main' }
-tasks.named('run',JavaExec) { workingDir = repo }
 tasks.named('jar',Jar) {
     from foundation.output,identity.output,privacy.output,checks.output
 }
@@ -133,11 +131,18 @@ fileTree('../test/gtnhclienttweaks/maintenance') { include '*Test.java' }.each {
     }
     maintenanceTest.configure { dependsOn testTask }
 }
-tasks.named('check') { dependsOn maintenanceTest }
+// These suites are standard Java main entry points rather than a fictitious
+// JUnit dependency. Conventional test/check invokes the actual discovered
+// suites; the framework scanner has no tests of its own.
+tasks.named('test',Test) {
+    dependsOn maintenanceTest
+    testClassesDirs = files()
+}
+tasks.named('check') { setDependsOn([maintenanceTest]) }
 
 // Preserve the owner marker and anything outside the generated output trees.
 tasks.named('clean',Delete) {
-    setDelete(['classes','generated','libs','reports','test-results','tmp','distributions','install','scripts'].collect {
+    setDelete(['classes','generated','libs','reports','test-results','tmp'].collect {
         layout.buildDirectory.dir(it)
     })
     doFirst {

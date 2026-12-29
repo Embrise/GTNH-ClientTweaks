@@ -1,0 +1,444 @@
+{
+  "format": 1,
+  "flavor": "Java_17-26",
+  "versions": [
+    "2.9.0",
+    "2.9.1",
+    "2.9.2",
+    "2.9.3"
+  ],
+  "archives": {
+    "2.9.0": {
+      "name": "GT_New_Horizons_2.9.0_Java_17-26.zip",
+      "sha256": "6d0ebe7e6be18fb74b4fc920916cc5710e142a3f885072d324da05244d398b16",
+      "size": 747848389
+    },
+    "2.9.1": {
+      "name": "GT_New_Horizons_2.9.1_Java_17-26.zip",
+      "sha256": "998875d413ed5d9b16fed9992844b61dcb82e819a15ea56e4eb868f68ea98327",
+      "size": 753304930
+    },
+    "2.9.2": {
+      "name": "GT_New_Horizons_2.9.2_Java_17-26.zip",
+      "sha256": "29b7df378d66c31eac220ddc1aa490e9c826f57c7b8538bece718e1957ae2997",
+      "size": 753694402
+    },
+    "2.9.3": {
+      "name": "GT_New_Horizons_2.9.3_Java_17-26.zip",
+      "sha256": "3569b55115c015daf6948247a06880b99debf8e3eaf130590ed2c650def923b1",
+      "size": 754596924
+    }
+  },
+  "files": {
+    "fresh/2.9.0/.minecraft/config/DreamCoreMod.properties": {
+      "sha256": "221029f4aba5953a68ac39e44134364fbd536b1385d6b7087eb016a89e00794a",
+      "size": 183,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/config/DreamCoreMod.properties"
+    },
+    "fresh/2.9.0/.minecraft/config/GTNewHorizons/dreamcraft.cfg": {
+      "sha256": "a78565a7d29dc9c9ebecc7c52e3dfddff18924cb1f769f0e20d15c0494ebf7a2",
+      "size": 6262,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/config/GTNewHorizons/dreamcraft.cfg"
+    },
+    "fresh/2.9.0/.minecraft/mods/sample.jar": {
+      "sha256": "197e591bbe05f5323d1304c70f98118c98dccf074184046ee9bf01eb61aa83da",
+      "size": 50030,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/AFSU-1.3.2-GTNH.jar"
+    },
+    "fresh/2.9.1/.minecraft/config/DreamCoreMod.properties": {
+      "sha256": "f08052c6eafcc4ae1a5555e7c31bef3c295e97732894cd450eb2ecce4fb817c0",
+      "size": 183,
+      "source": "GT_New_Horizons_2.9.1_Java_17-26.zip!GT New Horizons 2.9.1/.minecraft/config/DreamCoreMod.properties"
+    },
+    "fresh/2.9.1/.minecraft/config/GTNewHorizons/dreamcraft.cfg": {
+      "sha256": "b16315813cf79bf769c4745b9b920de046e224937d8cdb53c97b83588d06fc95",
+      "size": 6262,
+      "source": "GT_New_Horizons_2.9.1_Java_17-26.zip!GT New Horizons 2.9.1/.minecraft/config/GTNewHorizons/dreamcraft.cfg"
+    },
+    "fresh/2.9.1/.minecraft/mods/sample.jar": {
+      "sha256": "197e591bbe05f5323d1304c70f98118c98dccf074184046ee9bf01eb61aa83da",
+      "size": 50030,
+      "source": "GT_New_Horizons_2.9.1_Java_17-26.zip!GT New Horizons 2.9.1/.minecraft/mods/AFSU-1.3.2-GTNH.jar"
+    },
+    "fresh/2.9.2/.minecraft/config/DreamCoreMod.properties": {
+      "sha256": "0c419cb6ea98053e57afcf0de0aa0200d96653005446d1e6e6f5c0fddbd425b3",
+      "size": 183,
+      "source": "GT_New_Horizons_2.9.2_Java_17-26.zip!GT New Horizons 2.9.2/.minecraft/config/DreamCoreMod.properties"
+    },
+    "fresh/2.9.2/.minecraft/config/GTNewHorizons/dreamcraft.cfg": {
+      "sha256": "fc00aec44ef10e6276fc32c04a543a419362863a33e4817b8246107b51c5508b",
+      "size": 6262,
+      "source": "GT_New_Horizons_2.9.2_Java_17-26.zip!GT New Horizons 2.9.2/.minecraft/config/GTNewHorizons/dreamcraft.cfg"
+    },
+    "fresh/2.9.2/.minecraft/mods/sample.jar": {
+      "sha256": "197e591bbe05f5323d1304c70f98118c98dccf074184046ee9bf01eb61aa83da",
+      "size": 50030,
+      "source": "GT_New_Horizons_2.9.2_Java_17-26.zip!GT New Horizons 2.9.2/.minecraft/mods/AFSU-1.3.2-GTNH.jar"
+    },
+    "fresh/2.9.3/.minecraft/config/DreamCoreMod.properties": {
+      "sha256": "5596bd1a0b4c41960519f1aa7faa5e5be618a51866dc4e66999d9a7933485984",
+      "size": 183,
+      "source": "GT_New_Horizons_2.9.3_Java_17-26.zip!GT New Horizons 2.9.3/.minecraft/config/DreamCoreMod.properties"
+    },
+    "fresh/2.9.3/.minecraft/config/GTNewHorizons/dreamcraft.cfg": {
+      "sha256": "9096dda0a4d257081705061b171848556ff7602f09b52f3d0c883b32452cd7b8",
+      "size": 6262,
+      "source": "GT_New_Horizons_2.9.3_Java_17-26.zip!GT New Horizons 2.9.3/.minecraft/config/GTNewHorizons/dreamcraft.cfg"
+    },
+    "fresh/2.9.3/.minecraft/mods/sample.jar": {
+      "sha256": "197e591bbe05f5323d1304c70f98118c98dccf074184046ee9bf01eb61aa83da",
+      "size": 50030,
+      "source": "GT_New_Horizons_2.9.3_Java_17-26.zip!GT New Horizons 2.9.3/.minecraft/mods/AFSU-1.3.2-GTNH.jar"
+    },
+    "scale/META-INF_versions_17_com_gtnewhorizons_angelica_hudcaching_HUDCaching.class": {
+      "sha256": "8662ad685c71b56e74b5c3374a5237dabbb78800d8fdb234bdb188bd315622e4",
+      "size": 13359,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/angelica-2.2.43.jar!META-INF/versions/17/com/gtnewhorizons/angelica/hudcaching/HUDCaching.class"
+    },
+    "scale/META-INF_versions_17_me_jellysquid_mods_sodium_client_gui_SodiumGameOptionPages.class": {
+      "sha256": "5ea751642636d53cb5346f9ee276faaadf0cc956a2bab5eaf9743ca490ad2cdf",
+      "size": 68320,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/angelica-2.2.43.jar!META-INF/versions/17/me/jellysquid/mods/sodium/client/gui/SodiumGameOptionPages.class"
+    },
+    "scale/META-INF_versions_17_me_jellysquid_mods_sodium_client_gui_options_control_ControlValueFormatter.class": {
+      "sha256": "7e3b75d6d53296ca009fef701dcc903df2d80d095127f93c94c05195f9d21b79",
+      "size": 4601,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/angelica-2.2.43.jar!META-INF/versions/17/me/jellysquid/mods/sodium/client/gui/options/control/ControlValueFormatter.class"
+    },
+    "scale/META-INF_versions_17_net_coderbot_iris_gui_GuiUtil.class": {
+      "sha256": "dbc98b690c11a18db85e36cc12532773b368bf5f797d34eecab51356f1ef1906",
+      "size": 7010,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/angelica-2.2.43.jar!META-INF/versions/17/net/coderbot/iris/gui/GuiUtil.class"
+    },
+    "scale/META-INF_versions_17_org_taumc_celeritas_api_options_control_ControlValueFormatter.class": {
+      "sha256": "a642ea9a85f8c52ec2afd5283d1dfdc7fe658fa1308d099ec42370f9967586d7",
+      "size": 4025,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/angelica-2.2.43.jar!META-INF/versions/17/org/taumc/celeritas/api/options/control/ControlValueFormatter.class"
+    },
+    "scale/betterquesting_api2_client_gui_resources_textures_SlicedTexture.class": {
+      "sha256": "0e18fdb4b8a07458b44cd3be7777f0599049725d874f2ca232d0184c835adfd7",
+      "size": 10064,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/BetterQuesting-3.8.92-GTNH.jar!betterquesting/api2/client/gui/resources/textures/SlicedTexture.class"
+    },
+    "scale/betterquesting_api_utils_RenderUtils.class": {
+      "sha256": "e01905495ae8a68ba4e1cf88b364d91d67f51aedfb7901f53ecc2c497c9f585c",
+      "size": 27738,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/BetterQuesting-3.8.92-GTNH.jar!betterquesting/api/utils/RenderUtils.class"
+    },
+    "scale/clips/0b5609e2a35e27ef5925bb082d9bbe45eba1dca397715aa418236a364a080eb3.class": {
+      "sha256": "0b5609e2a35e27ef5925bb082d9bbe45eba1dca397715aa418236a364a080eb3",
+      "size": 3388,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/RandomThings-2.7.13.jar!lumien/randomthings/Client/GUI/Elements/GuiSlotPlayerList.class"
+    },
+    "scale/clips/0c68f9ca0fd4a4e45a8008882fe00c61b8cffa770d00f2949743151634408ef7.class": {
+      "sha256": "0c68f9ca0fd4a4e45a8008882fe00c61b8cffa770d00f2949743151634408ef7",
+      "size": 7778,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!META-INF/versions/17/com/hfstudio/guidenh/guide/internal/GuideScreenContextMenu.class"
+    },
+    "scale/clips/0f9c6e0e73b4eea5180b76a920f24a2a8761a809f8bafcf00d10924ce69a763d.class": {
+      "sha256": "0f9c6e0e73b4eea5180b76a920f24a2a8761a809f8bafcf00d10924ce69a763d",
+      "size": 16405,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!META-INF/versions/17/com/hfstudio/guidenh/guide/scene/outline/ScreenSpaceOutlineBackend.class"
+    },
+    "scale/clips/1c32769a1fe4ecddf997c847526a1bec07dce9d41373c6f2d6cef38ef5943f59.class": {
+      "sha256": "1c32769a1fe4ecddf997c847526a1bec07dce9d41373c6f2d6cef38ef5943f59",
+      "size": 2570,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/Waila-1.19.34.jar!mcp/mobius/waila/gui/widgets/LayoutCropping.class"
+    },
+    "scale/clips/2f8a55b8982bc808026cc8443b00091955903133b5a581e1795d2db2956b71c1.class": {
+      "sha256": "2f8a55b8982bc808026cc8443b00091955903133b5a581e1795d2db2956b71c1",
+      "size": 8036,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!com/hfstudio/guidenh/guide/internal/GuideScreenContextMenu.class"
+    },
+    "scale/clips/30e2681d3b194fc01e1a5f24c373237cb138fa437df23682667267a85e5c7b14.class": {
+      "sha256": "30e2681d3b194fc01e1a5f24c373237cb138fa437df23682667267a85e5c7b14",
+      "size": 18220,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!META-INF/versions/17/com/hfstudio/guidenh/integration/neicustomdiagram/NeiCustomDiagramBridge.class"
+    },
+    "scale/clips/3140e2a8f121e30eec843cfd0610d20084ac2a863d6c3f18d1de89af8142f6d3.class": {
+      "sha256": "3140e2a8f121e30eec843cfd0610d20084ac2a863d6c3f18d1de89af8142f6d3",
+      "size": 44937,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!com/hfstudio/guidenh/guide/internal/screen/GuideNavBar.class"
+    },
+    "scale/clips/31c942308ecde736dffe6a611f3480bf9f53f2479c8fbf2a9aa97f662a7da1af.class": {
+      "sha256": "31c942308ecde736dffe6a611f3480bf9f53f2479c8fbf2a9aa97f662a7da1af",
+      "size": 47970,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!META-INF/versions/17/com/hfstudio/guidenh/guide/scene/GuidebookLevelRenderer.class"
+    },
+    "scale/clips/3a7dd7c8542abaf21b27d06fbb4fd0938ad7d4e2c10acb974ea6e2690fd94b80.class": {
+      "sha256": "3a7dd7c8542abaf21b27d06fbb4fd0938ad7d4e2c10acb974ea6e2690fd94b80",
+      "size": 6126,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/littletiles-1.6.63.jar!com/creativemd/creativecore/common/gui/controls/GuiScrollBox.class"
+    },
+    "scale/clips/3e3c0cceb55479c7c36ea09050139741a36f4734f392da6876452f753333bfed.class": {
+      "sha256": "3e3c0cceb55479c7c36ea09050139741a36f4734f392da6876452f753333bfed",
+      "size": 13456,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/MrTJPCore-1.3.7.jar!mrtjp/core/gui/ClipNode.class"
+    },
+    "scale/clips/4392a6661dd6296abc22fdc66da50b6f7bfc37bf62ab489fa50b9760d711d17d.class": {
+      "sha256": "4392a6661dd6296abc22fdc66da50b6f7bfc37bf62ab489fa50b9760d711d17d",
+      "size": 230312,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!META-INF/versions/17/com/hfstudio/guidenh/guide/internal/GuideScreen.class"
+    },
+    "scale/clips/4418e9ffda06a1cb5507d6d78e73c006fbe91a3b1de0809857bed72bd5ebcf4f.class": {
+      "sha256": "4418e9ffda06a1cb5507d6d78e73c006fbe91a3b1de0809857bed72bd5ebcf4f",
+      "size": 21269,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!META-INF/versions/21/com/hfstudio/guidenh/guide/internal/home/HomePageController.class"
+    },
+    "scale/clips/45edef0e5c56e7080dd83188eac5a9782f14653f74cbeff6262a1658cf94e84e.class": {
+      "sha256": "45edef0e5c56e7080dd83188eac5a9782f14653f74cbeff6262a1658cf94e84e",
+      "size": 44384,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!META-INF/versions/21/com/hfstudio/guidenh/guide/internal/screen/GuideNavBar.class"
+    },
+    "scale/clips/55b2ec1ab1c61cf636b865de9cfca648673e8f9784dec2a1b8b1b9d7551a0d4b.class": {
+      "sha256": "55b2ec1ab1c61cf636b865de9cfca648673e8f9784dec2a1b8b1b9d7551a0d4b",
+      "size": 165595,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!META-INF/versions/17/com/hfstudio/guidenh/guide/internal/editor/SceneEditorScreen.class"
+    },
+    "scale/clips/58f1163f4cdbaf1b5b53a8dcd51162268671318f177b04fd5eecb5aae1a5a7bd.class": {
+      "sha256": "58f1163f4cdbaf1b5b53a8dcd51162268671318f177b04fd5eecb5aae1a5a7bd",
+      "size": 16511,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!com/hfstudio/guidenh/guide/scene/outline/ScreenSpaceOutlineBackend.class"
+    },
+    "scale/clips/5f7caf3d131ebec19845250fdad752477283718e58cfe16618a162e65daf02e8.class": {
+      "sha256": "5f7caf3d131ebec19845250fdad752477283718e58cfe16618a162e65daf02e8",
+      "size": 1724,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/ServerUtilities-2.4.22.jar!serverutils/lib/gui/GuiHelper$Scissor.class"
+    },
+    "scale/clips/611fa8399b189cc00aea5a48f90cab7c1e32346a1337d653ca3c52e3701ad2f9.class": {
+      "sha256": "611fa8399b189cc00aea5a48f90cab7c1e32346a1337d653ca3c52e3701ad2f9",
+      "size": 46536,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/appliedenergistics2-rv3-beta-1095-GTNH.jar!appeng/client/gui/implementations/GuiInterfaceTerminal.class"
+    },
+    "scale/clips/618ab458bf5774bfcc0e373f7d42010f5fc63e3cf1af05ce238da8e6485b772a.class": {
+      "sha256": "618ab458bf5774bfcc0e373f7d42010f5fc63e3cf1af05ce238da8e6485b772a",
+      "size": 34728,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/appliedenergistics2-rv3-beta-1095-GTNH.jar!appeng/client/gui/implementations/GuiStorageReshuffle.class"
+    },
+    "scale/clips/63095cf10e3e3a4ad64af1f7603b536d255cb4cb50618f35af8dfa66d44955e7.class": {
+      "sha256": "63095cf10e3e3a4ad64af1f7603b536d255cb4cb50618f35af8dfa66d44955e7",
+      "size": 10071,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/endercore-0.5.15.jar!com/enderio/core/client/gui/widget/GuiScrollableList.class"
+    },
+    "scale/clips/6314912b63d5773ec784b3871b26fab8abaaff01470de7f09e47f2f1892780f7.class": {
+      "sha256": "6314912b63d5773ec784b3871b26fab8abaaff01470de7f09e47f2f1892780f7",
+      "size": 30877,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/UniLib-1.2.1+1.7.10-forge.jar!com/gitlab/cdagaming/unilib/utils/gui/RenderUtils.class"
+    },
+    "scale/clips/63973a03b586ca9240ed7e932e5508870628ce80701cb1dbdfb9585656575d25.class": {
+      "sha256": "63973a03b586ca9240ed7e932e5508870628ce80701cb1dbdfb9585656575d25",
+      "size": 40590,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!META-INF/versions/21/com/hfstudio/guidenh/guide/internal/editor/gui/SceneEditorMultilineTextArea.class"
+    },
+    "scale/clips/67a5b5d6eb3e1b95916cd59784e8b5b1a03e99d3048c774ebc3a701d327e5ca4.class": {
+      "sha256": "67a5b5d6eb3e1b95916cd59784e8b5b1a03e99d3048c774ebc3a701d327e5ca4",
+      "size": 7214,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/IC2NuclearControl-2.7.17.jar!shedar/mods/ic2/nuclearcontrol/gui/controls/GuiHowlerAlarmListBox.class"
+    },
+    "scale/clips/71a0b36497953bb51c299bba61430417132f06199584ca0e2c0c706ad3b18b38.class": {
+      "sha256": "71a0b36497953bb51c299bba61430417132f06199584ca0e2c0c706ad3b18b38",
+      "size": 18372,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!com/hfstudio/guidenh/integration/neicustomdiagram/NeiCustomDiagramBridge.class"
+    },
+    "scale/clips/7786919ee3b0b17e7be4925b7ad78f3ffff6b0bb43a45151c732951928c96dc8.class": {
+      "sha256": "7786919ee3b0b17e7be4925b7ad78f3ffff6b0bb43a45151c732951928c96dc8",
+      "size": 230169,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!META-INF/versions/21/com/hfstudio/guidenh/guide/internal/GuideScreen.class"
+    },
+    "scale/clips/7b60e64f57bc3877e55ec550a86ec339ee95da10ebff508c0a17eed4a86b2ba0.class": {
+      "sha256": "7b60e64f57bc3877e55ec550a86ec339ee95da10ebff508c0a17eed4a86b2ba0",
+      "size": 11208,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!com/hfstudio/guidenh/guide/internal/editor/autocomplete/ui/AutocompletePopup.class"
+    },
+    "scale/clips/7ef17e62a62e9b0c445b0831533fd5c567557d1e5d403a75b2c912ad83a65bf8.class": {
+      "sha256": "7ef17e62a62e9b0c445b0831533fd5c567557d1e5d403a75b2c912ad83a65bf8",
+      "size": 14467,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/IC2NuclearControl-2.7.17.jar!shedar/mods/ic2/nuclearcontrol/gui/controls/GuiScrollableList.class"
+    },
+    "scale/clips/830cf46ef87825424383c7aabb00662c2799bb185c85ca66c3ef65682f8b57b1.class": {
+      "sha256": "830cf46ef87825424383c7aabb00662c2799bb185c85ca66c3ef65682f8b57b1",
+      "size": 16350,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!META-INF/versions/21/com/hfstudio/guidenh/guide/scene/outline/ScreenSpaceOutlineBackend.class"
+    },
+    "scale/clips/83719eaed21e887fb7edfecb64a025ea01f3d437a667994c09f0abe940a26f44.class": {
+      "sha256": "83719eaed21e887fb7edfecb64a025ea01f3d437a667994c09f0abe940a26f44",
+      "size": 21304,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!META-INF/versions/17/com/hfstudio/guidenh/guide/internal/home/HomePageController.class"
+    },
+    "scale/clips/947b81c4ec6d1b31411675e82832a9ecfd212c4049858f240fbf9f21c8e250bf.class": {
+      "sha256": "947b81c4ec6d1b31411675e82832a9ecfd212c4049858f240fbf9f21c8e250bf",
+      "size": 17333,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!META-INF/versions/17/com/hfstudio/guidenh/guide/internal/editor/guide/GuideScreenEditorContextMenu.class"
+    },
+    "scale/clips/94d08cea96221fbae35b06047d5f55d51ecf1467d35bf035ed6c8c149a01f63e.class": {
+      "sha256": "94d08cea96221fbae35b06047d5f55d51ecf1467d35bf035ed6c8c149a01f63e",
+      "size": 23396,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!com/hfstudio/guidenh/guide/internal/home/HomePageController.class"
+    },
+    "scale/clips/969450b666fd87925cf6ebd35bb87ff6bd27c8dcebd330ba0f31346e745ba25c.class": {
+      "sha256": "969450b666fd87925cf6ebd35bb87ff6bd27c8dcebd330ba0f31346e745ba25c",
+      "size": 165454,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!META-INF/versions/21/com/hfstudio/guidenh/guide/internal/editor/SceneEditorScreen.class"
+    },
+    "scale/clips/9940e082cc03430ee90886e5ccb6a19927b695cf3f5a30d9991a2698efb56d6b.class": {
+      "sha256": "9940e082cc03430ee90886e5ccb6a19927b695cf3f5a30d9991a2698efb56d6b",
+      "size": 17192,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!META-INF/versions/21/com/hfstudio/guidenh/guide/internal/editor/guide/GuideScreenEditorContextMenu.class"
+    },
+    "scale/clips/9d5c4efaab15e26f3277d98b8697b612745b74cd5eb79b5333193c431fe2d0dd.class": {
+      "sha256": "9d5c4efaab15e26f3277d98b8697b612745b74cd5eb79b5333193c431fe2d0dd",
+      "size": 7285,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/RandomThings-2.7.13.jar!lumien/randomthings/Client/RenderUtils.class"
+    },
+    "scale/clips/9e24debf15b4800ec35e9704d368532c4774d783f31ac27cdf457be42a3ff57a.class": {
+      "sha256": "9e24debf15b4800ec35e9704d368532c4774d783f31ac27cdf457be42a3ff57a",
+      "size": 40645,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!META-INF/versions/17/com/hfstudio/guidenh/guide/internal/editor/gui/SceneEditorMultilineTextArea.class"
+    },
+    "scale/clips/a89ef81572d7615734aa397da4b1db6028e9332e3bf73cdd7b4eccdd8a53594b.class": {
+      "sha256": "a89ef81572d7615734aa397da4b1db6028e9332e3bf73cdd7b4eccdd8a53594b",
+      "size": 18165,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!META-INF/versions/21/com/hfstudio/guidenh/integration/neicustomdiagram/NeiCustomDiagramBridge.class"
+    },
+    "scale/clips/b0acfe8b69c8263191904b705acdb90d930f1ae9ef9bd0d7cb5587c6f26dab22.class": {
+      "sha256": "b0acfe8b69c8263191904b705acdb90d930f1ae9ef9bd0d7cb5587c6f26dab22",
+      "size": 44439,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!META-INF/versions/17/com/hfstudio/guidenh/guide/internal/screen/GuideNavBar.class"
+    },
+    "scale/clips/b27198de7ac2170bf71e3c2a81cbc2043727e070b3700ff4513305b85ffa22bd.class": {
+      "sha256": "b27198de7ac2170bf71e3c2a81cbc2043727e070b3700ff4513305b85ffa22bd",
+      "size": 6910,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/structurelib-1.4.47.jar!com/gtnewhorizon/structurelib/GuiEditRegistryConfig$EntriesList.class"
+    },
+    "scale/clips/b4ceb9771805beb7556d34626644945061feea056859a2010ebd3616e77c94af.class": {
+      "sha256": "b4ceb9771805beb7556d34626644945061feea056859a2010ebd3616e77c94af",
+      "size": 235540,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!com/hfstudio/guidenh/guide/internal/GuideScreen.class"
+    },
+    "scale/clips/b78f64f3dda90904abf3dc95ae626b6b6b51d7522e30ec77d0adeebd63ff4e81.class": {
+      "sha256": "b78f64f3dda90904abf3dc95ae626b6b6b51d7522e30ec77d0adeebd63ff4e81",
+      "size": 11016,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/structurelib-1.4.47.jar!com/gtnewhorizon/structurelib/gui/GuiScrollableList.class"
+    },
+    "scale/clips/bead7aec866427ddfa5394334bfe5aa1e497d55d48081dc0fd4967d23efd1ae0.class": {
+      "sha256": "bead7aec866427ddfa5394334bfe5aa1e497d55d48081dc0fd4967d23efd1ae0",
+      "size": 19577,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!com/hfstudio/guidenh/guide/internal/editor/guide/GuideScreenEditorContextMenu.class"
+    },
+    "scale/clips/c113292c8da49a599436a2d35c0c37f0d5757e07439bdf64ee63ba57900e7a5f.class": {
+      "sha256": "c113292c8da49a599436a2d35c0c37f0d5757e07439bdf64ee63ba57900e7a5f",
+      "size": 9752,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/littletiles-1.6.63.jar!com/creativemd/littletiles/common/gui/controls/GuiTileViewer.class"
+    },
+    "scale/clips/c5687731fcd333db9da70a2e0bc896e0ed955afcc4053c88e9513885b945baeb.class": {
+      "sha256": "c5687731fcd333db9da70a2e0bc896e0ed955afcc4053c88e9513885b945baeb",
+      "size": 174582,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!com/hfstudio/guidenh/guide/internal/editor/SceneEditorScreen.class"
+    },
+    "scale/clips/c9b00b2e7f30bfc3fd40ef8b7ab202ea3cdc2d13d55d67ad8b6c166e7437e883.class": {
+      "sha256": "c9b00b2e7f30bfc3fd40ef8b7ab202ea3cdc2d13d55d67ad8b6c166e7437e883",
+      "size": 7723,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!META-INF/versions/21/com/hfstudio/guidenh/guide/internal/GuideScreenContextMenu.class"
+    },
+    "scale/clips/cfd3bf6f68c92cd39ae321d111e10019238204a85d0e46e1668b996bcf166f96.class": {
+      "sha256": "cfd3bf6f68c92cd39ae321d111e10019238204a85d0e46e1668b996bcf166f96",
+      "size": 1734,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!com/hfstudio/guidenh/guide/internal/util/DisplayScale.class"
+    },
+    "scale/clips/d792aba37a5330f36bc89fcd49bd822e5b26974798448fb95c21ce285d92c7fc.class": {
+      "sha256": "d792aba37a5330f36bc89fcd49bd822e5b26974798448fb95c21ce285d92c7fc",
+      "size": 41030,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!com/hfstudio/guidenh/guide/internal/editor/gui/SceneEditorMultilineTextArea.class"
+    },
+    "scale/clips/d9964f3050d8b522dcd2e99f5797f42b9ca9601bb35077acb08f655e711f7c49.class": {
+      "sha256": "d9964f3050d8b522dcd2e99f5797f42b9ca9601bb35077acb08f655e711f7c49",
+      "size": 11747,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/malisisdoors-1.19.13-GTNH.jar!net/malisis/core/client/gui/GuiRenderer.class"
+    },
+    "scale/clips/e47aaf0c3b8c25dc7d6e2d4ff1fbb78baf4df9c328a864e90701b51ea5313887.class": {
+      "sha256": "e47aaf0c3b8c25dc7d6e2d4ff1fbb78baf4df9c328a864e90701b51ea5313887",
+      "size": 20132,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/gregtech-5.09.54.265.jar!META-INF/versions/17/detrav/gui/DetravScannerGUI.class"
+    },
+    "scale/clips/e771ba6d8fe918051d3b46797b2447cda35f3893fc04e0a2d96260a4a2128e64.class": {
+      "sha256": "e771ba6d8fe918051d3b46797b2447cda35f3893fc04e0a2d96260a4a2128e64",
+      "size": 20178,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/gregtech-5.09.54.265.jar!detrav/gui/DetravScannerGUI.class"
+    },
+    "scale/clips/f294def05789fdac059dfb580bb1ec490a84cedc975df735cf87be2a2328bfff.class": {
+      "sha256": "f294def05789fdac059dfb580bb1ec490a84cedc975df735cf87be2a2328bfff",
+      "size": 19912,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!com/hfstudio/guidenh/guide/render/VanillaRenderContext.class"
+    },
+    "scale/clips/f30b80f18c784e754a65786a86625f5ffe584c7f308c4eabd043555ff7870f21.class": {
+      "sha256": "f30b80f18c784e754a65786a86625f5ffe584c7f308c4eabd043555ff7870f21",
+      "size": 25819,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/appliedenergistics2-rv3-beta-1095-GTNH.jar!appeng/client/gui/widgets/GuiCraftingTree.class"
+    },
+    "scale/clips/f45479269943c12086a17ca349aa7d52e13cb93ae8ec88ae10c94481247291d4.class": {
+      "sha256": "f45479269943c12086a17ca349aa7d52e13cb93ae8ec88ae10c94481247291d4",
+      "size": 2564,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/Opis-1.4.12-mapless.jar!mcp/mobius/opis/gui/widgets/LayoutCropping.class"
+    },
+    "scale/clips/f505b6b0fc6b40c0da0b6c0f0c73e29e9495bf62bdd7292ead1e9120a37fd295.class": {
+      "sha256": "f505b6b0fc6b40c0da0b6c0f0c73e29e9495bf62bdd7292ead1e9120a37fd295",
+      "size": 47915,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!META-INF/versions/21/com/hfstudio/guidenh/guide/scene/GuidebookLevelRenderer.class"
+    },
+    "scale/clips/f68b2fd5bf4eed0865b060333eaf00dabd262fafa737ce550cba3a13e0a39614.class": {
+      "sha256": "f68b2fd5bf4eed0865b060333eaf00dabd262fafa737ce550cba3a13e0a39614",
+      "size": 48581,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/guidenh-1.3.55.jar!com/hfstudio/guidenh/guide/scene/GuidebookLevelRenderer.class"
+    },
+    "scale/codechicken_nei_scroll_GuiHelper.class": {
+      "sha256": "421ab3de69ec01893aa4c3e232ee575ebc7b42b3ad7e368d9f28f0c35e1c5453",
+      "size": 3909,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/NotEnoughItems-2.8.171-GTNH.jar!codechicken/nei/scroll/GuiHelper.class"
+    },
+    "scale/com_cleanroommc_bogosorter_compat_DefaultCompat.class": {
+      "sha256": "f79fd6e01de17d5b7816c3f0fcfbaac2defb415a3a982243701907bf86ee8792",
+      "size": 23440,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/bogosorter-1.3.55-GTNH.jar!com/cleanroommc/bogosorter/compat/DefaultCompat.class"
+    },
+    "scale/com_gtnewhorizons_angelica_hudcaching_HUDCaching.class": {
+      "sha256": "095eb3746a2aa890ee038809e5819c5aa03c38b445ad33916f471a07c53b7cfc",
+      "size": 13502,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/angelica-2.2.43.jar!com/gtnewhorizons/angelica/hudcaching/HUDCaching.class"
+    },
+    "scale/com_gtnewhorizons_modularui_api_drawable_GuiHelper.class": {
+      "sha256": "bf0d4c9a7318da2d0d048c6470e82c96d2fddce417f9ad532d59607d7a327255",
+      "size": 19010,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/modularui-1.3.4.jar!com/gtnewhorizons/modularui/api/drawable/GuiHelper.class"
+    },
+    "scale/me_flashyreese_mods_reeses_sodium_options_client_gui_frame_AbstractFrame.class": {
+      "sha256": "065ac3ebbcc53b30ba15d9220d6ea78a8c3cba2a683e8f6f2d32c5fa298e7714",
+      "size": 5964,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/angelica-2.2.43.jar!me/flashyreese/mods/reeses_sodium_options/client/gui/frame/AbstractFrame.class"
+    },
+    "scale/me_jellysquid_mods_sodium_client_gui_SodiumGameOptionPages.class": {
+      "sha256": "28cdcda733ab7db6c7df4ec47b88d497ee5e43d9c0ba0d7ff8c49aab7489b232",
+      "size": 68806,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/angelica-2.2.43.jar!me/jellysquid/mods/sodium/client/gui/SodiumGameOptionPages.class"
+    },
+    "scale/me_jellysquid_mods_sodium_client_gui_options_control_ControlValueFormatter.class": {
+      "sha256": "92fda64b4b8d405f791b59c3fe4f3371a84e9464e51f37eafe2047b90442b337",
+      "size": 4830,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/angelica-2.2.43.jar!me/jellysquid/mods/sodium/client/gui/options/control/ControlValueFormatter.class"
+    },
+    "scale/net_coderbot_iris_gui_GuiUtil.class": {
+      "sha256": "3f1a3b309908f59ea12f5ae5c3bd6ce58ce45a58755783652bb3e578c8ec1532",
+      "size": 7069,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/angelica-2.2.43.jar!net/coderbot/iris/gui/GuiUtil.class"
+    },
+    "scale/org_embeddedt_embeddium_impl_gui_frame_AbstractFrame.class": {
+      "sha256": "1d79b63aa9c4f1c269dfc67df0570a01eb03adbabc3f968670900cfee3f7d6c0",
+      "size": 3464,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/angelica-2.2.43.jar!org/embeddedt/embeddium/impl/gui/frame/AbstractFrame.class"
+    },
+    "scale/org_taumc_celeritas_api_options_control_ControlValueFormatter.class": {
+      "sha256": "3b89561204ce2a1803651ce15a7ee52ec1e9212d0609d2b9dd1e16e2122e6af8",
+      "size": 4252,
+      "source": "GT_New_Horizons_2.9.0_Java_17-26.zip!GT New Horizons 2.9.0/.minecraft/mods/angelica-2.2.43.jar!org/taumc/celeritas/api/options/control/ControlValueFormatter.class"
+    }
+  }
+}

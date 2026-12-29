@@ -236,7 +236,7 @@ Map.entry("2.9.3","0"))));
         output.put("mods", mods);
         return output;
     }
-    private static String pretty(Object value,int indent){
+    static String pretty(Object value,int indent){
         String pad=" ".repeat(indent),next=pad+"  ";
         if(value instanceof Map<?,?> map&&!map.isEmpty()){
             var parts=new ArrayList<String>();

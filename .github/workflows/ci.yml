@@ -81,8 +81,16 @@ jobs:
         with:
           distribution: temurin
           java-version: '17.0.21+9'
-      - name: Record Java 17 decompiler toolchain
+      - name: Record Java 17 runtime verification toolchain
         run: echo "JDK17_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+      # Java 8 and 17 are installed solely for isolated product runtime tests;
+      # production compilation and preparation use Java 25.
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: '8.0.514+1'
+      - name: Record Java 8 runtime verification toolchain
+        run: echo "JDK8_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -90,4 +98,4 @@ jobs:
       - name: Prepare pinned production dependencies
         run: java tools/Launcher.java prepare
       - name: Verify actual production JAR offline
-        run: java tools/Launcher.java gradle verifyProductCI
+        run: java tools/Launcher.java gradle verifyProductCI verifyRuntimeCompatibility

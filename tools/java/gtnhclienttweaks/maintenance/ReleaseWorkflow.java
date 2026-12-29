@@ -70,9 +70,18 @@ class ReleaseWorkflow {
         return new History(snapshots.get(0),ReleaseNotes.history(n.version,snapshots),git("show",pages+":index.html"));
     }
     Path build(Names n,Path packs,boolean compare,boolean candidate) throws Exception {
+        return buildInput(n,packs,null,compare,candidate);
+    }
+    Path buildSamples(Names n,Path samples,boolean candidate) throws Exception {
+        return buildInput(n,null,samples,false,candidate);
+    }
+    private Path buildInput(Names n,Path packs,Path samples,boolean compare,boolean candidate) throws Exception {
         Path result=Gradle.newResult(root);
         var tasks=new ArrayList<String>(List.of(compare?"compareCandidate":"fullVerification"));
-        if(!compare){require(packs!=null,"Full verification requires --pack-dir");tasks.add("-PpackDir="+ordinary(packs,true,true));}
+        if(!compare){
+            require((packs!=null)!=(samples!=null),"Choose exactly one full verification input");
+            tasks.add(packs!=null?"-PpackDir="+ordinary(packs,true,true):"-PsampleDir="+ordinary(samples,true,true));
+        }
         if(candidate)require(Privacy.run(root,new String[]{"worktree"})==0,"Worktree privacy check failed");
         byte[] sourceBefore=read(root.resolve("mcmod.info"));
         String version=candidate?n.version:Version.internalVersion(n.version,root);
@@ -185,6 +194,9 @@ class ReleaseWorkflow {
         else require(eq(a.body(),b.body())&&effective(a.manifest,a.names.preview).equals(effective(b.manifest,b.names.preview)),"Release material changed");
     }
     void prepare(Names n,Path packs,Path reuse,String reuseSha) throws Exception {
+        prepare(n,packs,null,reuse,reuseSha);
+    }
+    void prepare(Names n,Path packs,Path samples,Path reuse,String reuseSha) throws Exception {
         State start=state(n);History h=history(n,start.pages);baseline(n.version,h.baseline);
         ReleaseNotes.notes(utf8(source(start.head,n.note)));
         Path target=root.resolve("build/"+n.version+"-prepared");
@@ -198,7 +210,7 @@ class ReleaseWorkflow {
         if(reuse!=null){prior=approved(n,reuse,reuseSha);git("merge-base","--is-ancestor",prior.head,start.head);
             var diff=new HashSet<>(Arrays.asList(utf8(git("diff-tree","-r","--no-renames","--no-commit-id","--name-only","-z",prior.head,start.head)).split("\\x00")));
             diff.remove("");require(!diff.isEmpty()&&Set.of("README.md",n.note).containsAll(diff),"Only text changes may reuse approval");}
-        Path result=build(n,packs,prior!=null,true);
+        Path result=samples!=null?buildSamples(n,samples,true):build(n,packs,prior!=null,true);
         var files=generate(n,start.head,h,result);var c=validate(n,start.head,start.tree,start.pages,files);
         if(prior!=null)compare(prior,c,true);
         require(start.equals(state(n)),"Source or cached baseline changed during build");
@@ -216,11 +228,11 @@ class ReleaseWorkflow {
     }
     static int run(Path root, String[] args) throws Exception {
         var options = new LinkedHashMap<String,String>();
-        var keys = Set.of("--prepare", "--publish", "--pack-dir", "--reuse", "--reuse-sha256",
+        var keys = Set.of("--prepare", "--publish", "--pack-dir", "--sample-dir", "--reuse", "--reuse-sha256",
                 "--approved", "--approved-sha256", "--authorize-tag", "--authorize-online");
         if (args.length == 1 && args[0].equals("--help")) {
-            System.out.println("java tools/Launcher.java release [--pack-dir DIRECTORY | "
-                    + "--prepare --pack-dir DIRECTORY | --prepare --reuse METADATA --reuse-sha256 SHA | "
+            System.out.println("java tools/Launcher.java release [--pack-dir DIRECTORY | --sample-dir REVIEWED | "
+                    + "--prepare --pack-dir DIRECTORY | --prepare --sample-dir REVIEWED | --prepare --reuse METADATA --reuse-sha256 SHA | "
                     + "--publish --approved METADATA --approved-sha256 SHA --authorize-tag TAG --authorize-online TAG]");
             return 0;
         }
@@ -243,6 +255,7 @@ class ReleaseWorkflow {
         var flow = new ReleaseWorkflow(root);
         require(prep == null || pub == null, "Select one mode");
         Path packs = path(options, "--pack-dir");
+        Path samples = path(options, "--sample-dir");
         Path reuse = path(options, "--reuse");
         if (pub != null) {
             require(options.keySet().equals(Set.of("--publish", "--approved", "--approved-sha256",
@@ -262,16 +275,18 @@ class ReleaseWorkflow {
                 && !options.containsKey("--authorize-tag") && !options.containsKey("--authorize-online"),
                 "Publication options require --publish");
         require((reuse == null) == !options.containsKey("--reuse-sha256")
-                && (reuse == null || prep != null && packs == null), "Invalid reuse options");
+                && (reuse == null || prep != null && packs == null && samples == null), "Invalid reuse options");
         if (prep != null) {
-            require((packs != null) != (reuse != null), "Choose pack verification or reviewed text-only reuse");
+            require((packs!=null?1:0)+(samples!=null?1:0)+(reuse!=null?1:0)==1,
+                    "Choose official ZIP verification, reviewed samples, or text-only candidate reuse");
             var n = flow.sourceNames();
             require(prep.isEmpty() || n.version.equals(prep), "Explicit version differs from committed source");
             System.out.println("Selected committed candidate identity: " + n.tag);
-            flow.prepare(n, packs, reuse, options.get("--reuse-sha256"));
+            flow.prepare(n, packs, samples, reuse, options.get("--reuse-sha256"));
         } else {
-            require(reuse == null && packs != null, "Full verification requires --pack-dir");
-            flow.build(Names.of(sourceVersion(read(root.resolve("mcmod.info")))), packs, false, false);
+            require(reuse == null && ((packs!=null)!=(samples!=null)), "Choose --pack-dir or --sample-dir");
+            var n=Names.of(sourceVersion(read(root.resolve("mcmod.info"))));
+            if(samples!=null)flow.buildSamples(n,samples,false);else flow.build(n,packs,false,false);
         }
         return 0;
     }

@@ -1,6 +1,7 @@
 package gtnhclienttweaks.maintenance;
 
 import java.nio.file.*;
+import tools.Launcher;
 import java.util.*;
 import java.util.zip.*;
 import java.io.*;
@@ -12,49 +13,93 @@ final class PackChecks {
             throw new IOException("Verification path is redirected");
         return absolute;
     }
-    static List<byte[]> modJars(Path archive,List<String> prefixes) throws Exception{
-        var result=new ArrayList<byte[]>();
-        try(var zip=new ZipFile(archive.toFile())){
-            for(String name:zip.stream().map(ZipEntry::getName).sorted().toList()){
+    static final List<String> FRESH_FILES=List.of("config/GTNewHorizons/dreamcraft.cfg","config/DreamCoreMod.properties","mods/sample.jar");
+    record ModJar(String path,byte[] bytes) {}
+
+    static List<ModJar> modJars(Path archive,List<String> prefixes) throws Exception {
+        var result=new ArrayList<ModJar>();
+        try(var zip=new ZipFile(archive.toFile())) {
+            for(String name:zip.stream().map(ZipEntry::getName).sorted().toList()) {
                 String leaf=name.substring(name.lastIndexOf('/')+1);
-                if((name.startsWith("mods/")||name.contains("/mods/"))&&prefixes.stream().anyMatch(leaf::startsWith)&&leaf.endsWith(".jar"))result.add(Packs.entry(zip,name));
-            }
-        }
-        return result;
-    }
-    static void collect(Path pack,Path srg,Path work) throws Exception{
-        try(var zip=new ZipFile(srg.toFile())){
-            for(String path:List.of("gui/ScaledResolution","LoadingScreenRenderer","renderer/EntityRenderer"))
-                Files.write(work.resolve(Path.of(path).getFileName()+".class"),Packs.entry(zip,"net/minecraft/client/"+path+".class"));
-        }
-        var names=Set.of("GuiHelper.class","RenderUtils.class","AbstractFrame.class","HUDCaching.class","SodiumGameOptionPages.class","ControlValueFormatter.class","GuiUtil.class","SlicedTexture.class","DefaultCompat.class");
-        for(byte[] raw:modJars(pack,List.of("bogosorter-","angelica-","NotEnoughItems-","BetterQuesting-","modularui-1."))){
-            for(var item:Packs.zipEntries(raw,n->names.contains(n.substring(n.lastIndexOf('/')+1))).entrySet())
-                Files.write(work.resolve(item.getKey().replace('/','_').replace('\\','_')),item.getValue());
-        }
-        Path clips=Files.createDirectory(work.resolve("clips"));
-        for(byte[] raw:modJars(pack,List.of("ServerUtilities-","appliedenergistics2-","endercore-","structurelib-","littletiles-","UniLib-","gregtech-","journeymap-","RandomThings-","Opis-","Waila-","MrTJPCore-","malisisdoors-","IC2NuclearControl-","guidenh-"))){
-            for(var item:Packs.zipEntries(raw,n->n.endsWith(".class")&&!n.contains("/shadow/")).entrySet()){
-                if(Privacy.utf(item.getValue()).contains("glScissor")||item.getKey().endsWith("/DisplayScale.class"))
-                    Files.write(clips.resolve(Privacy.sha(item.getValue())+".class"),item.getValue());
-            }
-        }
-    }
-    static List<String> fresh(Path root,List<Path> packs,Path work) throws Exception{
-        var labels=Packs.versions(root);var result=new ArrayList<String>();
-        for(int i=0;i<packs.size();i++){
-            String label=labels.get(i),prefix="GT New Horizons "+label+"/.minecraft/";
-            Path game=Files.createTempDirectory(work,"fresh-client-").resolve(".minecraft");
-            try(var zip=new ZipFile(packs.get(i).toFile())){
-                String sample=zip.stream().map(ZipEntry::getName).filter(n->n.startsWith(prefix+"mods/AFSU-")&&n.endsWith(".jar")).findFirst().orElseThrow();
-                for(String rel:List.of("config/GTNewHorizons/dreamcraft.cfg","config/DreamCoreMod.properties","mods/sample.jar")){
-                    Path dest=game.resolve(rel);Files.createDirectories(dest.getParent());Files.write(dest,Packs.entry(zip,rel.startsWith("mods/")?sample:prefix+rel));
+                if((name.startsWith("mods/")||name.contains("/mods/"))
+                        && prefixes.stream().anyMatch(leaf::startsWith)&&name.endsWith(".jar")) {
+                    result.add(new ModJar(name,Packs.entry(zip,name)));
                 }
             }
-            result.add(label);result.add(game.toString());
         }
         return result;
     }
+
+    static void collectSrg(Path srg,Path work) throws Exception {
+        try(var zip=new ZipFile(srg.toFile())) {
+            for(String path:List.of("gui/ScaledResolution","LoadingScreenRenderer","renderer/EntityRenderer")) {
+                Files.write(work.resolve(Path.of(path).getFileName()+".class"),
+                        Packs.entry(zip,"net/minecraft/client/"+path+".class"));
+            }
+        }
+    }
+
+    // This exact extraction is shared by direct official-pack integration
+    // and the independently reviewed, compact static regression materials.
+    static Map<String,String> collectOfficial(Path pack,Path work) throws Exception {
+        var source=new TreeMap<String,String>();
+        var names=Set.of("GuiHelper.class","RenderUtils.class","AbstractFrame.class","HUDCaching.class",
+                "SodiumGameOptionPages.class","ControlValueFormatter.class","GuiUtil.class",
+                "SlicedTexture.class","DefaultCompat.class");
+        for(ModJar jar:modJars(pack,List.of("bogosorter-","angelica-","NotEnoughItems-","BetterQuesting-","modularui-1."))) {
+            var selected=new TreeMap<>(Packs.zipEntries(jar.bytes(),n->names.contains(n.substring(n.lastIndexOf('/')+1))));
+            for(var item:selected.entrySet()) {
+                String name=item.getKey().replace('/','_').replace('\\','_');
+                Files.write(work.resolve(name),item.getValue());
+                source.put(name,jar.path()+"!"+item.getKey());
+            }
+        }
+        Path clips=Files.createDirectory(work.resolve("clips"));
+        for(ModJar jar:modJars(pack,List.of("ServerUtilities-","appliedenergistics2-","endercore-","structurelib-",
+                "littletiles-","UniLib-","gregtech-","journeymap-","RandomThings-","Opis-","Waila-","MrTJPCore-",
+                "malisisdoors-","IC2NuclearControl-","guidenh-"))) {
+            var selected=new TreeMap<>(Packs.zipEntries(jar.bytes(),n->n.endsWith(".class")&&!n.contains("/shadow/")));
+            for(var item:selected.entrySet()) {
+                if(Privacy.utf(item.getValue()).contains("glScissor")||item.getKey().endsWith("/DisplayScale.class")) {
+                    String name=Privacy.sha(item.getValue())+".class";
+                    Files.write(clips.resolve(name),item.getValue());
+                    source.put("clips/"+name,jar.path()+"!"+item.getKey());
+                }
+            }
+        }
+        return source;
+    }
+
+    static Map<String,String> extractFresh(Path archive,String label,Path game) throws Exception {
+        String prefix="GT New Horizons "+label+"/.minecraft/";
+        var source=new TreeMap<String,String>();
+        try(var zip=new ZipFile(archive.toFile())) {
+            String sample=zip.stream().map(ZipEntry::getName)
+                    .filter(n->n.startsWith(prefix+"mods/AFSU-")&&n.endsWith(".jar")).findFirst().orElseThrow();
+            for(String rel:FRESH_FILES) {
+                String entry=rel.startsWith("mods/")?sample:prefix+rel;
+                Path dest=game.resolve(rel);
+                Files.createDirectories(dest.getParent());
+                Files.write(dest,Packs.entry(zip,entry),StandardOpenOption.CREATE_NEW);
+                source.put(rel,entry);
+            }
+        }
+        return source;
+    }
+
+    static List<String> fresh(Path root,List<Path> packs,Path work) throws Exception {
+        var labels=Packs.versions(root);
+        var result=new ArrayList<String>();
+        for(int i=0;i<packs.size();i++) {
+            String label=labels.get(i);
+            Path game=Files.createTempDirectory(work,"fresh-client-").resolve(".minecraft");
+            extractFresh(packs.get(i),label,game);
+            result.add(label);
+            result.add(game.toString());
+        }
+        return result;
+    }
+
     static void verify(Path work,Path tmp,Map<String,String> env,String java,String cp,String... args) throws Exception{
         var command=new ArrayList<>(List.of(java,"-Xverify:all","-Duser.home="+work,"-Djava.io.tmpdir="+tmp,"-cp",cp));
         command.addAll(List.of(args));JavaChecks.execute(work,env,command);
@@ -94,16 +139,21 @@ final class PackChecks {
         for(int i=0;i<args.length;i++){
             String option=args[i];
             if(Set.of("--compare","--after-core").contains(option)){if(!flags.add(option))throw new IllegalArgumentException("Duplicate flag");}
-            else if(Set.of("--jar","--classes","--srg","--classpath","--java","--work-root","--result-dir","--pack-dir").contains(option)&&i+1<args.length){
+            else if(Set.of("--jar","--classes","--srg","--classpath","--java","--work-root","--result-dir","--pack-dir","--sample-dir").contains(option)&&i+1<args.length){
                 if(options.put(option,args[++i])!=null)throw new IllegalArgumentException("Duplicate option");
             }else throw new IllegalArgumentException("Unknown or incomplete verification option");
         }
         for(String key:List.of("--jar","--classes","--srg","--classpath","--java","--work-root","--result-dir"))
             if(!options.containsKey(key))throw new IllegalArgumentException("Missing "+key);
         boolean compare=flags.contains("--compare");
-        if(compare==options.containsKey("--pack-dir"))throw new IllegalArgumentException("Choose exactly one --compare or --pack-dir");
+        boolean direct=options.containsKey("--pack-dir"),sample=options.containsKey("--sample-dir");
+        if((compare?1:0)+(direct?1:0)+(sample?1:0)!=1)
+            throw new IllegalArgumentException("Choose exactly one --compare, --pack-dir or --sample-dir");
         Path owner=plain(Path.of(options.get("--work-root"))),expected=plain(root.resolve("build/gradle")),result=plain(Path.of(options.get("--result-dir")));
-        if(!owner.equals(expected.resolve("project"))||!result.getParent().equals(expected.resolve("results"))||!Files.isDirectory(result))throw new IOException("Use dedicated fresh Gradle verification directories");
+        Launcher.productOutput(root,owner);
+        if(!owner.getFileName().toString().equals(Launcher.currentProductDomain())
+            ||!result.getParent().equals(expected.resolve("results"))||!Files.isDirectory(result))
+            throw new IOException("Use dedicated fresh Gradle verification directories");
         try(var contents=Files.list(result)){if(contents.findAny().isPresent())throw new IOException("Result directory not empty");}
         Path jar=plain(Path.of(options.get("--jar"))),classes=plain(Path.of(options.get("--classes"))),srg=plain(Path.of(options.get("--srg")));
         if(!Files.isRegularFile(jar)||!jar.startsWith(owner)||!classes.startsWith(owner)||!Files.isRegularFile(srg)||!Files.isRegularFile(classes.resolve("VerifyScale.class")))throw new IOException("Missing candidate, SRG or compatibility test classes");
@@ -114,7 +164,7 @@ final class PackChecks {
             cp.add(value);
         }
         var selected=new ArrayList<Path>();
-        if(!compare){
+        if(direct){
             Path dir=plain(Path.of(options.get("--pack-dir")));
             for(String label:Packs.versions(root)){
                 Path archive=plain(dir.resolve("GT_New_Horizons_"+label+"_Java_17-26.zip"));
@@ -131,13 +181,16 @@ final class PackChecks {
             String path=String.join(File.pathSeparator,cp),java=options.get("--java");
             if(compare)verify(work,tmp,env,java,path,"VerifyStation","--preview-only");
             else{
-                collect(selected.get(0),srg,work);
+                collectSrg(srg,work);
+                List<String> freshInputs;
+                if(direct){collectOfficial(selected.get(0),work);freshInputs=fresh(root,selected,work);}
+                else freshInputs=PackSamples.copyVerified(root,Path.of(options.get("--sample-dir")),work);
                 verify(work,tmp,env,java,path,"VerifyScale","test");
                 verify(work,tmp,env,java,path,"VerifyScale","restart");
                 verify(work,tmp,env,java,path,"VerifyStation");
                 var migration=new ArrayList<String>(List.of("VerifyMigration"));if(flags.contains("--after-core"))migration.add("--after-core");
-                migration.addAll(fresh(root,selected,work));verify(work,tmp,env,java,path,migration.toArray(String[]::new));
-                System.out.println("Official pack samples actually tested: "+String.join(", ",Packs.versions(root)));
+                migration.addAll(freshInputs);verify(work,tmp,env,java,path,migration.toArray(String[]::new));
+                System.out.println("Official pack samples actually tested: "+String.join(", ",Packs.versions(root))+(direct?" (direct archives)":" (verified compact samples)"));
             }
             Path target=result.resolve(jar.getFileName());
             preview(root,work,target,result.resolve("pages"),version);

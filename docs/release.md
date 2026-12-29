@@ -2,7 +2,7 @@
 
 ## 快速入口
 
-按[贡献指南](../CONTRIBUTING.md#本地构建与验证)准备 Gradle、四版静态官包及 Node.js，在仓库根执行。
+按[贡献指南](../CONTRIBUTING.md#本地构建与验证)准备 Gradle、四版静态官包或受审原始小样本及 Node.js，在仓库根执行。
 
 | 目标 | 命令 |
 |---|---|
@@ -11,7 +11,7 @@
 | 仅修订同版文案后重新准备 | `java tools/Launcher.java release --prepare --reuse <原候选>/metadata.json --reuse-sha256 <原准备摘要>` |
 | 维护者明确批准标签创建及线上发行后发布 | `java tools/Launcher.java release --publish --approved <候选>/metadata.json --approved-sha256 <获审摘要> --authorize-tag <准确公开标签> --authorize-online <同准确标签>` |
 
-前三项不联网、不发布。首次准备直接跑完整验证，无需事先再跑一遍本地完整验证。发布无需官包目录，仍需本地离线 Gradle 环境。准备从干净已提交的 `mcmod.info` 派生身份；发布从明确选定且外部审核 SHA-256 一致的 metadata 派生身份，两项准确标签授权仍须分别给出。旧命令中的显式机器版号可继续使用，但必须与派生身份相同，不带 `v`。公开发行只使用[新标签格式](development.md#2-版本号与发布规范)，如 `2.9-v0.4.1-beta3`，GitHub Release 标题直接为 `GTNH-ClientTweaks 2.9-v0.4.1-beta3`；实际发行始终使用获审原件，公开旧标签、附件及历史地址保持原样并按真实地址读取。不再生成旧格式标签，不创建阶段标签的 Release。
+上述本地验证和候选准备不联网、不发布。完整验证或候选准备额外接受 `--sample-dir <已审原始小样本目录>` 代替 `--pack-dir`；不得混用或自动改写受管参考，样本与四版原 ZIP 的提取来源和 SHA 必须一致。首次准备直接跑完整验证，无需事先再跑一遍本地完整验证。发布无需官包目录，仍需本地离线 Gradle 环境。准备从干净已提交的 `mcmod.info` 派生身份；发布从明确选定且外部审核 SHA-256 一致的 metadata 派生身份，两项准确标签授权仍须分别给出。旧命令中的显式机器版号可继续使用，但必须与派生身份相同，不带 `v`。公开发行只使用[新标签格式](development.md#2-版本号与发布规范)，如 `2.9-v0.4.1-beta3`，GitHub Release 标题直接为 `GTNH-ClientTweaks 2.9-v0.4.1-beta3`；实际发行始终使用获审原件，公开旧标签、附件及历史地址保持原样并按真实地址读取。不再生成旧格式标签，不创建阶段标签的 Release。
 
 `--authorize-tag` 与 `--authorize-online` 分别记录维护者实际明确批准的准确公开标签及线上发行范围；参数本身不能授权任何行为。Windows 候选原件核验使用系统 `fsutil hardlink list` 检查指定普通文件是否存在额外硬链接，无法核实时停止；它不是日常构建依赖。
 

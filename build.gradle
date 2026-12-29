@@ -54,9 +54,9 @@ def resolveVersion = tasks.register('clientTweaksResolveVersion',JavaExec) {
 }
 def effectiveVersion = providers.fileContents(identity).asText.map { it.trim() }
 group = 'gtnhclienttweaks'
-java { toolchain { languageVersion = JavaLanguageVersion.of(17) } }
+java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }
 minecraft {
-    jvmLanguageVersion.set(JavaLanguageVersion.of(17))
+    jvmLanguageVersion.set(JavaLanguageVersion.of(25))
     mcVersion.set('1.7.10')
     mcpMappingChannel.set('stable')
     mcpMappingVersion.set('12')
@@ -114,17 +114,25 @@ public final class BuildVersion {
         }
     }
 }
-// RFG's Forge sources use Java 8 APIs (including Pack200). A Java 17
+// RFG's Forge sources use Java 8 APIs (including Pack200). A modern
 // compiler can supply that API contract through ct.sym; source/target alone
-// cannot. This removes JDK 8 as a production-build installation prerequisite.
-tasks.named('compilePatchedMcJava', JavaCompile) { options.release = 8 }
+// cannot. The actual target is still Java 8, independently of the JDK25 compiler.
 
 def srgTask = tasks.named('deobfuscateMergedJarToSrg')
 def srgFile = files(layout.buildDirectory.file('rfg/srg_merged_minecraft.jar')).builtBy(srgTask)
 // FML/Forge source-patched classes refer to named Minecraft types. Keep SRG first,
 // then RFG's recompiled game/Forge classes.
 def patchedMcFile = files(tasks.named('packagePatchedMc', Jar).flatMap { it.archiveFile })
-def compiler25 = javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(25) }
+def actualProductionJdk = new File(System.getProperty('java.home')).canonicalFile
+def compiler25 = javaToolchains.compilerFor { languageVersion = JavaLanguageVersion.of(25) }.map { tool ->
+    if (tool.metadata.installationPath.asFile.canonicalFile != actualProductionJdk)
+        throw new GradleException('Production compiler must be the Gradle JDK25 used to select the output domain')
+    tool
+}
+tasks.named('compilePatchedMcJava', JavaCompile) {
+    javaCompiler = compiler25
+    options.release = 8
+}
 // A change to actual compiler bytes must also
 // invalidate JavaCompile, even when the advertised toolchain version is unchanged.
 def compilerFiles = { JavaCompile task ->
@@ -237,7 +245,18 @@ tasks.named('compileCompatibilityTestJava', JavaCompile) {
     dependsOn candidateTask
 }
 
-def launcher25 = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+def launcher25 = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }.map { tool ->
+    if (tool.metadata.installationPath.asFile.canonicalFile != actualProductionJdk)
+        throw new GradleException('Production launcher must be the Gradle JDK25 used to select the output domain')
+    tool
+}
+// RFG names this property for its default, not a requirement. Independent
+// actual cold decompilation and product verification succeeded on JDK25.
+tasks.withType(com.gtnewhorizons.retrofuturagradle.mcp.DecompileTask).configureEach {
+    getJava17Launcher().set(launcher25)
+    getCacheDir().set(new File(gradle.gradleUserHomeDir,
+        "caches/retro_futura_gradle/fernflower-cache-"+layout.buildDirectory.get().asFile.name))
+}
 def evidenceInputs = { ->
     def compile = tasks.named('compileProductionSrgJava', JavaCompile).get()
     def compiler = compile.javaCompiler.get()
@@ -336,7 +355,9 @@ def registerProduct = { String name, boolean full ->
         doFirst {
             isolate(delegate)
             String packs = providers.gradleProperty('packDir').orNull
-            if (full && !packs) throw new GradleException('fullVerification requires -PpackDir=<four static official packs>')
+            String samples = providers.gradleProperty('sampleDir').orNull
+            if (full && ((!packs)==(!samples)))
+                throw new GradleException('fullVerification requires exactly one -PpackDir or -PsampleDir')
             def parent = layout.buildDirectory.get().asFile.parentFile.toPath().resolve('results')
             Files.createDirectories(parent)
             if (parent.toRealPath() != parent) throw new GradleException('Redirected result directory')
@@ -348,7 +369,7 @@ def registerProduct = { String name, boolean full ->
                         '--java', launcher25.get().executablePath.asFile.absolutePath,
                         '--work-root', layout.buildDirectory.get().asFile.absolutePath,
                         '--result-dir', result.absolutePath
-            args(full ? ['--pack-dir', packs, '--after-core'] : ['--compare'])
+            args(full ? (packs ? ['--pack-dir',packs,'--after-core'] : ['--sample-dir',samples,'--after-core']) : ['--compare'])
         }
         doLast {
             def jar = new File(result, candidate.singleFile.name)
@@ -433,6 +454,7 @@ tasks.named('assemble') {
     setDependsOn([candidateTask])
     doLast {
         String selected = System.getenv('CLIENTTWEAKS_GRADLE_RESULT')
+        println 'Product: ' + candidate.singleFile.absolutePath
         if (!selected) return
         def result = file(selected).toPath()
         def parent = layout.buildDirectory.get().asFile.parentFile.toPath().resolve('results')

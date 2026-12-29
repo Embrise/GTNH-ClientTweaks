@@ -9,8 +9,15 @@ rootProject.name = "GTNH-ClientTweaks"
 
 def root = rootDir.toPath().toAbsolutePath().normalize()
 def owned = root.resolve('build/gradle')
-def output = owned.resolve('project')
 def files = java.nio.file.Files
+// RFG 2.0.5's own JarChain fingerprints omit the decompiler JVM. Fresh
+// Java17 and Java25 output actually differs, so preserve the old project
+// result domain and never infer current intermediates from its old hashes.
+if (Runtime.version().feature()!=25) throw new GradleException('Production Gradle requires JDK25')
+def releaseFile = new File(System.getProperty('java.home'),'release').toPath()
+def runtimeKey = java.security.MessageDigest.getInstance('SHA-256')
+        .digest(files.readAllBytes(releaseFile)).encodeHex().toString().substring(0,12)
+def output = owned.resolve('project-25-'+runtimeKey)
 def nofollow = java.nio.file.LinkOption.NOFOLLOW_LINKS
 def markerText = 'GTNH-ClientTweaks Gradle output v1\n'
 def fail = { detail -> throw new GradleException("Gradle: " + detail) }
@@ -69,5 +76,7 @@ gradle.beforeProject { p ->
     p.extensions.extraProperties.set('checkOwnedOutput', checkTree)
 }
 apply from: 'gradle/verify-rfg-inputs.gradle'
+def decompilerCache = owned.resolve('user-home/caches/retro_futura_gradle/fernflower-cache-'+output.fileName)
+if (files.exists(decompilerCache,nofollow)) plain(decompilerCache)
 
 includeBuild('tools') { name = 'maintenance' }

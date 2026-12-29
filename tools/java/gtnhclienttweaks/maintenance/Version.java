@@ -27,7 +27,9 @@ public final class Version {
         if(args.length==1) System.out.println(resolved);
         else {
             Path output=Path.of(args[2]).toAbsolutePath().normalize();
-            Path allowed=root.resolve("build/gradle/project/generated/identity/version.txt");
+            Path project=root.resolve("build/gradle").resolve(Launcher.currentProductDomain());
+            Launcher.productOutput(root,project);
+            Path allowed=project.resolve("generated/identity/version.txt");
             if (!output.equals(allowed)) throw new IllegalArgumentException("Unexpected version output");
             Launcher.directory(output.getParent());
             if(Launcher.exists(output)) Launcher.plain(output,false);

@@ -21,15 +21,16 @@ public final class Main {
         }
         String[] rest=Arrays.copyOfRange(args,1,args.length);
         switch(args[0]) {
-            case "version": return Version.run(root,rest);
             case "prepare": {
                 if(rest.length!=0)throw new IllegalArgumentException("prepare takes no additional arguments");
                 Gradle.prepare(root);return 0;
             }
             case "verify-full": {
-                if(rest.length!=1)throw new IllegalArgumentException("verify-full <four static official pack directory>");
+                boolean samples=rest.length==2&&rest[0].equals("--samples");
+                if(!samples&&rest.length!=1)throw new IllegalArgumentException("verify-full <four static official ZIP directory> | --samples <reviewed material>");
+                String selected=(samples?"-PsampleDir=":"-PpackDir=")+Path.of(rest[samples?1:0]).toAbsolutePath().normalize();
                 Path result=Gradle.newResult(root);
-                Gradle.run(root,List.of("fullVerification","-PpackDir="+Path.of(rest[0]).toAbsolutePath().normalize()),result,true);
+                Gradle.run(root,List.of("fullVerification",selected),result,true);
                 System.out.println("Verified result: "+result);
                 return 0;
             }
@@ -42,10 +43,12 @@ public final class Main {
             }
             case "install": return Install.run(root,rest);
             case "release": return Release.run(root,rest);
-            case "privacy": return Privacy.run(root,rest);
-            case "checks": return Checks.run(root,rest);
-            case "java-checks": return JavaChecks.run(root,rest);
-            case "packs": return Packs.run(root,rest);
+            case "packs": {
+                if(rest.length==2&&rest[0].equals("--prepare-samples")) {
+                    PackSamples.create(root,Path.of(rest[1]));return 0;
+                }
+                return Packs.run(root,rest);
+            }
             case "pack-checks": return PackChecks.run(root,rest);
             default: throw new IllegalArgumentException("Unknown maintenance command: "+args[0]);
         }

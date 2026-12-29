@@ -10,9 +10,9 @@
 
 ## 本地构建与验证
 
-**轻量维护只需 Git、JDK17+ 与独立的 Gradle 分发。** 在仓库根运行 `java tools/Launcher.java --help`（无需准备任何依赖）；首次获准联网执行 `java tools/Launcher.java prepare-tools`，此后命令离线复用项目专属 `build/gradle/user-home/` 中同一固定 Wrapper 分发，不解析宿主插件，不需游戏或整合包；轻量与生产共享依赖缓存但各有独立工程输出。旧 `tools-home` 不自动删除。生产构建另需 Git 完整历史及发行标签、JDK25（Gradle/RFG插件及产品编译）与 JDK17（RFG反编译和宿主补丁编译），以及已准备好的 Gradle 缓存。当前生产构建使用 Gradle Wrapper 9.7.1 / RFG 2.0.5，产物目标为 Java 8 字节码及 API（`--release 8`）；不把静态或隔离 JVM 检查当成两类官包的实际游戏兼容声明。
+**轻量维护只需 Git、JDK17+ 与固定的 Gradle 分发。** 在仓库根运行 `java tools/Launcher.java --help`（无需准备任何依赖）；首次获准联网执行 `java tools/Launcher.java prepare-tools`，此后命令离线复用项目专属 `build/gradle/user-home/` 中同一固定 Wrapper 分发，不解析宿主插件，不需游戏或整合包；轻量与生产共享依赖缓存但各有独立工程输出。旧 `tools-home` 不自动删除。生产构建另需 Git 完整历史及发行标签、JDK25（Gradle、RFG插件、反编译、宿主和产品编译）以及已准备好的 Gradle 缓存；Java8/17只用于对应真实JVM运行验收。当前生产构建使用 Gradle Wrapper 9.7.1 / RFG 2.0.5，产物目标为 Java 8 字节码及 API（`--release 8`）；不把静态或隔离 JVM 检查当成两类官包的实际游戏兼容声明。
 
-首次准备设置 `JAVA_HOME`（JDK25）；常规安装的 JDK17 由 Gradle 自动发现，非标准安装目录可设 `JDK17_HOME` 或 Java 的标准 Gradle 属性 `-Dorg.gradle.java.installations.paths=<路径列表>`；如果通过 JDK17 启动 `java tools/Launcher.java`，可直接使用当前 JVM。不会自动下载未知工具链，CI 固定工具链版本。，仅在批准联网后运行 `java tools/Launcher.java prepare`。它准备轻量工具、生产 RFG 的固定原料及实际编译依赖，不生成玩家 JAR；首次生产编译在随后离线任务完成。不得直接运行未准备的 Wrapper（首次启动可能下载）。中断后重试会复用已校验的完整固定原料；缺失项可重新准备，冲突或未验证的局部树停止并提示具体路径，保留旧材料。日常入口先核缓存和 Wrapper 配置，再启动 Gradle 的离线任务；不依赖玩家实例、整合包或 Node.js。
+首次准备使用 JDK25（自身为 JDK25 时无需另设 JAVA_HOME，否则明确设为 JDK25）。Gradle 不自动下载工具链；额外的 Java8/17 仅用于对应运行验收，常规安装可由标准发现机制识别，非标准位置可设 JDK8_HOME/JDK17_HOME 或标准 Gradle 属性。CI 固定实际使用版本。仅在批准联网后运行 `java tools/Launcher.java prepare`。它准备轻量工具、生产 RFG 的固定原料及实际编译依赖，不生成玩家 JAR；首次生产编译在随后离线任务完成。不得直接运行未准备的 Wrapper（首次启动可能下载）。中断后重试会复用已校验的完整固定原料；缺失项可重新准备，冲突或未验证的局部树停止并提示具体路径，保留旧材料。日常入口先核缓存和 Wrapper 配置，再启动 Gradle 的离线任务；不依赖玩家实例、整合包或 Node.js。
 
 日常命令按需要选择，不必全部跑：
 
@@ -24,11 +24,11 @@
 | 无完整模组依赖的 Java 快检 | `java tools/Launcher.java java-checks --quick` |
 | 完整便携 Java 独立检查 | `java tools/Launcher.java java-checks` |
 | 检查维护工具与合成故障 | `java tools/Launcher.java test`，或定向 `java tools/Launcher.java test CommonTest` |
-| 标准 CI 生产验证（实际 JAR、身份、Java 8、产品快检） | `java tools/Launcher.java gradle verifyProductCI` |
-| 同一产品 JAR 的 Java 8 / 17 实际隔离 JVM 验证（另设 JDK8_HOME） | `java tools/Launcher.java gradle verifyRuntimeCompatibility` |
+| 生产快检（CI 的实际 JAR、身份和 Java 8 字节码检查） | `java tools/Launcher.java gradle verifyProductCI` |
+| 同一 JAR 的 Java 8 / 17 实际隔离 JVM 验证（CI 同任务图；本地另设或发现 JDK8_HOME/JDK17_HOME） | `java tools/Launcher.java gradle verifyRuntimeCompatibility` |
 | 清理项目生成目录 | `java tools/Launcher.java gradle clean` |
 
-JAR 在 `build/gradle/project/product/`，普通构建自动派生[内部版本](docs/development.md#21-开发与阶段收束)，不能当作发行原件。可用 `java tools/Launcher.java version internal` 查看当前版本。浅克隆或缺少可达的同线发行标签时需先补齐历史和标签。
+JAR 的实际路径由 assemble 输出（`build/gradle/project-25-<JDK发行描述摘要>/product/`）；RFG 反编译输入确有 JVM 版本差异，按当前 JDK 发行描述区分中间产物和内部缓存，旧产物域保留。普通 clean 只清当前域的自有生成目录。普通构建自动派生[内部版本](docs/development.md#21-开发与阶段收束)，不能当作发行原件。可用 `java tools/Launcher.java version internal` 查看当前版本。浅克隆或缺少可达的同线发行标签时需先补齐历史和标签。
 
 ### 工程模型与验证分级
 
@@ -39,14 +39,16 @@ JAR 在 `build/gradle/project/product/`，普通构建自动派生[内部版本]
 | 日常开发 | 按改动运行定向检查/测试 | 影响产品编译、共享规则或安全保护时补相应生产与异常测试 |
 | 本地提交 | 隐私钩子核实际暂存区；按风险完成相关测试 | 测试后相关输入变更时重验；不能用工作树隐私代替暂存隐私 |
 | 已授权直推 / PR | 同一质量门槛；外发前核实际提交链与身份、权限 | 复杂、高风险变更先独审，走 PR；主线与 PR 均由 CI 标准验收 |
-| CI | 完整历史隐私、源码检查、维护回归、独立便携 Java、干净环境真实生产 JAR 与产品快检 | 受影响的重型场景另行安排并留证，不以 CI 快检冒充完整候选 |
-| 正式发行 | 完整候选、四版官包、规模、产品验证、获审原件与实际外部状态核验 | 按发布手册复用同对象、同输入范围的有效证据；失败/变化必须重验 |
+| CI | 完整历史隐私、源码检查、维护回归、独立便携 Java、干净环境真实生产 JAR、产品快检及同一 JAR 的 Java 8/17 隔离运行边界检查（CI 额外准备 JDK8/17 只作运行验证） | 受影响的重型场景另行安排并留证，不以 CI 快检冒充完整候选 |
+| 正式发行 | 完整候选、四版真实集成（原 ZIP 或已审样本）、规模、产品验证、获审原件与实际外部状态核验 | 按发布手册复用同对象、同输入范围的有效证据；失败/变化必须重验 |
 
 对同对象、真实输入及验证规则均未变且覆盖当前风险的已有可信结果不机械重复计算；安全、权限、真实外部状态和候选原件身份必须实时确认。Gradle 自身按任务输入增量复用，不另建凭空的证据系统。CI 的快检不替代完整候选和实机验收。
 
 ### 完整候选与本地安装
 
-正式候选必须完整验证，内部试用按实际风险选择范围（Node.js、四版静态官包目录；不等同四版真实游戏）：`java tools/Launcher.java verify-full "<官包目录>"`。仅需检查当前正式候选的编译与布局比对时可用 `java tools/Launcher.java compare-candidate`，它不替代完整验证。实际产物保留在 `build/gradle/results/`，按路径及 SHA-256 核对。对生成的页面执行 `node test/preview.js "<结果目录>/pages/index.html"`；正式发行由维护者批准并按[发布手册](docs/release.md)执行。
+当实际支持的官方版本、默认值目录或集成提取范围变化时才重新准备原始基准。用 `java tools/Launcher.java packs --prepare-samples "<官包目录>"` 生成本地真实静态样本及来源和SHA清单；仅审核后更新受管 `test/pack-samples.json`，不提交第三方JAR或class。常规回归可选已经准备、与受管清单逐字节一致的样本，不需要每次保有完整ZIP。样本固定首版真实界面/裁剪类与每版两个配置和 AFSU 模组识别输入，当前 SRG 类仍从每次真实生产构建提取，不缓存为官包样本。提取规则变化时须更新其样本格式并重新审核参考。官包目录生成与声明变更仍执行 `packs --check` 或明确重生成。
+
+正式候选必须完整验证，内部试用按实际风险选择范围。仍可使用四版静态 ZIP：`java tools/Launcher.java verify-full "<官包目录>"`；也可使用已审核的原始精简样本：`java tools/Launcher.java verify-full --samples "<样本目录>"`。两者执行同样真实类/迁移输入及规模/页面验证，均需要 Node.js，不等同四版真实游戏。仅需检查当前正式候选的编译与布局比对时可用 `java tools/Launcher.java compare-candidate`，它不替代完整验证。实际产物保留在 `build/gradle/results/`，按路径及 SHA-256 核对。对生成的页面执行 `node test/preview.js "<结果目录>/pages/index.html"`；正式发行由维护者批准并按[发布手册](docs/release.md)执行。
 
 只有明确授权的实例才执行 `java tools/Launcher.java install <确切实例名> --build`（本次成功构建），或以 `--jar <明确原件路径>` 代替 `--build`。可通过 `--instances-dir` 或忽略的 `build.local.json`（[示例](build.example.json)）配置实例；普通编译不需要它，不自动安装。安装前须能确认目标游戏已退出；Windows 使用系统进程查询，状态不可确认即停止，不强制覆盖。
 
