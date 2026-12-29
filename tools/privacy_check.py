@@ -96,7 +96,18 @@ _RFG_PREPARE = {
     "MCP_STABLE_URL": _SCHEME + "maven.minecraftforge.net/de/oceanlabs/mcp/mcp_stable/12-1.7.10/mcp_stable-12-1.7.10.zip",
     "FORGE_URL": _SCHEME + "maven.minecraftforge.net/net/minecraftforge/forge/1.7.10-10.13.4.1614-1.7.10/forge-1.7.10-10.13.4.1614-1.7.10-userdev.jar",
 }
+_SHIELDS = _SCHEME + "img.shields.io/"
 _PUBLIC_LINES = {
+    "README.md": {
+        f"[![{label}]({_SHIELDS}{path})]({target})": _SHIELDS + path
+        for label, path, target in (
+            ("Release", "github/v/release/Embrise/GTNH-ClientTweaks?label=Release&color=2ea44f",
+             "https://github.com/Embrise/GTNH-ClientTweaks/releases/latest"),
+            ("Downloads", "github/downloads/Embrise/GTNH-ClientTweaks/total?label=Downloads&color=007ec6",
+             "https://github.com/Embrise/GTNH-ClientTweaks/releases"),
+            ("GTNH 2.9.0–2.9.3", "badge/GTNH-2.9.0--2.9.3-8a6e38", "docs/user-guide.md"),
+        )
+    },
     "tools/gradle_bootstrap.py": {name + ' = "' + url + '"': url for name, url in _RFG_PREPARE.items()},
     "build.gradle": {
         "maven { url = uri('" + u + "'); metadataSources { mavenPom(); artifact() } }": u
