@@ -1,0 +1,88 @@
+name: Build and test
+
+on:
+  push:
+    branches: [main, '2.9', 'dev/**', 'release/**']
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-java@v5
+        with:
+          distribution: temurin
+          java-version: |
+            8
+            25
+      - uses: gradle/actions/setup-gradle@v5
+      - name: Build and test
+        if: github.ref_type != 'tag'
+        run: bash ./gradlew --stacktrace build
+      - name: Verify installation in an isolated instance
+        if: github.ref_type != 'tag'
+        run: |
+          mods="$RUNNER_TEMP/client/mods"
+          mkdir -p "$mods"
+          touch "$mods/other.jar"
+          bash ./gradlew installMod "-PmodsDir=$mods"
+          bash ./gradlew installMod "-PmodsDir=$mods"
+          test -f "$mods/other.jar"
+          jar=$(find "$mods" -name 'GTNH-ClientTweaks-*.jar' -printf '%f\n')
+          cmp "build/libs/$jar" "$mods/$jar"
+          touch "$mods/GTNH-ClientTweaks-old.jar"
+          if bash ./gradlew installMod "-PmodsDir=$mods"; then
+            exit 1
+          fi
+          test -f "$mods/GTNH-ClientTweaks-old.jar"
+          cmp "build/libs/$jar" "$mods/$jar"
+      - name: Stage tagged release
+        if: github.ref_type == 'tag'
+        run: |
+          bash ./gradlew --stacktrace build prepareRelease "-PreleaseTag=$GITHUB_REF_NAME"
+          cd build/release
+          sha256sum --check -- *.sha256
+          jar=$(basename -- *.jar)
+          case "$(cat release-channel.txt)" in
+            internal) test ! -e release-entry.json && test ! -e notes.md ;;
+            prerelease|stable|fix)
+              jq -e --arg version "${jar#GTNH-ClientTweaks-}" --arg hash "$(cut -d' ' -f1 *.sha256)" \
+                --argjson bytes "$(stat -c%s *.jar)" --arg file "$jar" \
+                '.version + ".jar" == $version and .sha256 == $hash and .size == $bytes and .fileName == $file' release-entry.json
+              ;;
+            *) exit 1 ;;
+          esac
+          printf 'Release channel: **%s**\n' "$(cat release-channel.txt)" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: github.ref_type == 'tag'
+        with:
+          name: release
+          path: build/release/
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: github.ref_type != 'tag' && success()
+        with:
+          name: production
+          path: |
+            build/libs/*.jar
+            !build/libs/*-dev.jar
+            !build/libs/*-sources.jar
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: test-reports
+          path: |
+            build/reports/tests/
+            build/test-results/
+          if-no-files-found: ignore

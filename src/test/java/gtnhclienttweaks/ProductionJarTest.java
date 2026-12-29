@@ -1,0 +1,96 @@
+package gtnhclienttweaks;
+
+import gtnhclienttweaks.common.BuildVersion;
+import gtnhclienttweaks.common.VersionRules;
+import gtnhclienttweaks.station.StationPatch;
+import gtnhclienttweaks.update.UpdateFiles;
+import java.io.ByteArrayOutputStream;
+import java.io.File;
+import java.io.IOException;
+import java.io.InputStream;
+import java.util.Collections;
+import java.util.jar.Attributes;
+import java.util.jar.JarFile;
+import java.util.zip.ZipEntry;
+import org.junit.jupiter.api.Test;
+import org.objectweb.asm.ClassReader;
+import org.objectweb.asm.Opcodes;
+import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.MethodNode;
+import org.objectweb.asm.tree.analysis.Analyzer;
+import org.objectweb.asm.tree.analysis.BasicValue;
+import org.objectweb.asm.tree.analysis.BasicVerifier;
+import static org.junit.jupiter.api.Assertions.*;
+
+class ProductionJarTest {
+    private final File artifact = new File(System.getProperty("productionJar"));
+
+    @Test void forgeAndUpdaterCanFindTheMod() throws IOException {
+        VersionRules.Parsed version = VersionRules.parse(BuildVersion.VALUE);
+        assertNotNull(version, BuildVersion.VALUE);
+        assertEquals(version.jarFileName(), artifact.getName());
+        assertTrue(UpdateFiles.verifyJar(artifact.toPath(), BuildVersion.VALUE, null));
+        try (JarFile jar = new JarFile(artifact)) {
+            Attributes attrs = jar.getManifest().getMainAttributes();
+            assertEquals("gtnhclienttweaks.Plugin", attrs.getValue("FMLCorePlugin"));
+            assertEquals("true", attrs.getValue("FMLCorePluginContainsFMLMod"));
+            for (String entry : new String[]{"LICENSE", "gtnhclienttweaks/ClientTweaks.class",
+                    "gtnhclienttweaks/Plugin.class", "assets/gtnhclienttweaks/packs.json",
+                    "assets/gtnhclienttweaks/lang/zh_CN.lang", "assets/gtnhclienttweaks/lang/en_US.lang"}) {
+                assertNotNull(jar.getEntry(entry), entry);
+            }
+        }
+    }
+
+    @Test void productionClassesAreRemappedJava8Bytecode() throws Exception {
+        try (JarFile jar = new JarFile(artifact)) {
+            for (ZipEntry entry : Collections.list(jar.entries())) {
+                String name = entry.getName();
+                if (!name.endsWith(".class")) continue;
+                assertTrue(name.startsWith("gtnhclienttweaks/"), name);
+                ClassNode node = read(bytes(jar.getInputStream(entry)));
+                assertEquals(Opcodes.V1_8, node.version, name);
+                for (MethodNode method : node.methods) {
+                    new Analyzer<BasicValue>(new BasicVerifier()).analyze(node.name, method);
+                }
+            }
+            ClassNode screen = read(bytes(jar.getInputStream(jar.getEntry("gtnhclienttweaks/ui/UpdateScreen.class"))));
+            assertTrue(screen.methods.stream().anyMatch(m -> m.name.equals("func_146286_b") && m.desc.equals("(III)V")));
+        }
+    }
+
+    @Test void stationPatchAppliesToTinkersConstruct() throws Exception {
+        String target = "tconstruct.tools.gui.CraftingStationGui";
+        try (JarFile jar = new JarFile(artifact)) {
+            byte[] template = bytes(jar.getInputStream(jar.getEntry("station.bin")));
+            assertArrayEquals(template, bytes(StationPatch.class.getResourceAsStream("/station.bin")));
+            assertEquals(Opcodes.V1_8, read(template).version);
+        }
+        byte[] original = bytes(getClass().getResourceAsStream("/tconstruct/tools/gui/CraftingStationGui.class"));
+        byte[] patched = new StationPatch().transform(target, target, original);
+        assertNotSame(original, patched);
+        ClassNode node = read(patched);
+        assertEquals(7, node.methods.stream().filter(m -> m.name.startsWith("ct$")).count());
+        assertEquals(2, node.fields.stream().filter(f -> f.name.startsWith("ct$")).count());
+        for (MethodNode method : node.methods) {
+            if (method.name.startsWith("ct$")) new Analyzer<BasicValue>(new BasicVerifier()).analyze(node.name, method);
+        }
+    }
+
+    private static ClassNode read(byte[] data) {
+        ClassNode node = new ClassNode();
+        new ClassReader(data).accept(node, 0);
+        return node;
+    }
+
+    private static byte[] bytes(InputStream stream) throws IOException {
+        assertNotNull(stream);
+        try (InputStream in = stream) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int n;
+            while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
+            return out.toByteArray();
+        }
+    }
+}

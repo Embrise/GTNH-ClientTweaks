@@ -1,0 +1,8 @@
+plugins { id 'java' }
+
+// Compile the same JDK-only source used by the mod and its update helper.
+sourceSets.main.java {
+    srcDir '../src/main/java'
+    include 'gtnhclienttweaks/common/VersionRules.java'
+    include 'gtnhclienttweaks/gradle/GitVersion.java'
+}

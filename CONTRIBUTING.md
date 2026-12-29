@@ -1,0 +1,46 @@
+# 开发与发行
+
+## 环境和任务
+
+Windows 使用 `.\gradlew.bat`，Linux 和 macOS 使用 `bash ./gradlew`。JDK 25 运行 Gradle，Java 8 工具链用于产品代码。CI 同时准备这两个版本。若工具链下载受限，可在本机安装相应 JDK 并用 `javaToolchains` 确认发现结果。
+
+| Wrapper 任务 | 用途 |
+| --- | --- |
+| `setupDecompWorkspace` | 首次配置 IDE 时准备 Minecraft 和 Forge 源码 |
+| `test` | 执行 JUnit 5 测试，包含生产 JAR 验证 |
+| `check` | 执行项目检查 |
+| `clean build` | 清理后构建和检查，生产包由 `reobfJar` 生成 |
+| `installMod -PmodsDir=...` | 检查后安装到已有的客户端 mods 目录 |
+| `prepareRelease -PreleaseTag=...` | 从干净的带标签提交生成本地发行文件 |
+
+测试报告在 `build/reports/tests/test/index.html`。依赖已缓存后可以加 `--offline`。Windows 上若 `clean` 报告 Minecraft JAR 被锁定，先关闭正在使用该文件的程序，再运行 `.\gradlew.bat --stop` 并重试。
+
+使用官方 ExampleMod1.7.10 starter 的 Wrapper 和 GTNHGradle 约定插件。修改依赖用 `dependencies.gradle`，兼容线和 Forge 配置在 `gradle.properties`。构建从 Git 派生版本，由 GTNHGradle 写入 `BuildVersion.VALUE` 和 `mcmod.info`，并用于生产 JAR 的文件名。客户端、换包助手和 Gradle 共用 `VersionRules`。更新器只比较同轨道版本，归档迁移提示按模组自身版本比较，仍支持无轨道的旧归档。第三方依赖上下限仍按数字前缀比较。已有源码保留原格式，未启用自动风格检查。
+
+## 修改补丁
+
+普通 Java 代码使用 Forge 开发环境的映射名，ASM 匹配生产类的字符串保留 SRG 名称。`src/station/java` 中的同名模板独立编译，只有外部类以 `station.bin` 进入 JAR。不要把模板的占位类放入主源码。需要重混淆的 Minecraft 字段访问应留在主源码中。
+
+更换 TinkersConstruct 版本时，检查 `dependencies.gradle` 的坐标并运行 `test`。测试会在生产版目标类上执行注入。合并前还应在独立 GTNH 测试实例验证以下行为。
+
+- 打开主菜单和暂停菜单中的设置，切换整数与半级缩放，检查按钮点击和滚动裁剪。
+- 给合成站连接大容量储物容器，检查四种布局、滚动条、槽位点击和 NEI 遮挡。
+- 在临时实例导出个人设置和服务器列表，预览、导入、重复导入并恢复备份。
+- 核对模组列表中的显示版本、更新检查以及中英文界面。
+
+## 版本与发行
+
+- 2.9 兼容线的主线约定为 `2.9`，日常开发用 `dev/2.9`，任务分支用 `dev/2.9-config-editor`。现有 `main` 仍由 CI 检查。分离 HEAD（包括 CI 检出的 PR 合并提交）不加任务名。
+- 开发构建需要完整 Git 历史。同线可达标签按 `git rev-list --count <base>..HEAD` 选最近基准。距离相同时先选公开版本较高的基准，再选同一公开基准下序号较高的阶段标签。这项规则只用于选 Git 基准。没有可达的同线标签时，用 `bootstrapVersion` 和唯一的根提交。日常开发无需确定下一次发行版本。新仓库的首次正式版也应按发布计划选择版本，启动基准不视为已发布的 Git 标签。
+- 同一个版本派生标签 `2.9/v0.4.2`、机器版本 `2.9-0.4.2` 和游戏内显示 `v0.4.2`。公开顺序是 `previewN < betaN < rcN < 正式版 < fixN`。开发版附加提交数量、提交者时间（UTC+08:00）和短哈希，未提交改动会追加 `.dirty`。内部版只能在游戏里手动查看更新信息。
+
+1. 为新公开版本添加 `releases/<兼容线>/v<模组版本>/notes.md`。确认同一版本从未公开。预发行序号只能前进。正式修复版必须继承可达的普通正式版，且累计包含之前的修复。历史标签、资产和链接保留。
+2. 在分支上运行 `.\gradlew.bat clean build`，检查报告并完成独立 GTNH 实例验证。维护者授权后，在已通过检查的提交上建立并推送规范标签。要在本地复核标签构建，在干净且位于该标签的工作树运行 `.\gradlew.bat build prepareRelease "-PreleaseTag=2.9/v0.4.2"`。
+3. 标签 CI 测试生产包，复核 `build/release` 下的 JAR、SHA-256、发布说明和更新条目。阶段标签只保留内部 CI 产物。公开标签生成 GitHub 草稿，核对 GitHub 返回的资产名、字节数、摘要和实际下载链接后，保留 `verified-update-entry.json` 工作流产物。若核对失败，草稿保持未公开，不能用猜测的 URL 更新清单。
+4. 人工检查并公开草稿后，用实际公开链接重新下载，核对文件名、大小和 SHA-256。再由更新站点维护者审核 `update/<兼容线>/v1.json` 的变更。保留适用的 `history`、`prerelease` 和依赖限制。CI 无权写入更新站点。
+
+详见[过渡发布计划](releases/transition.md)。
+
+## 工程参考
+
+Tempora、TinkersConstruct、NotEnoughItems、Hodgepodge、GTNHLib、GT5-Unofficial 和 Angelica 的分支验证与标签发行分开。这里沿用这项约定和 GTNHLib、GT5 的 JUnit 5 配置，用仓库内可复用工作流处理本项目特有的安装检查、更新清单和草稿。

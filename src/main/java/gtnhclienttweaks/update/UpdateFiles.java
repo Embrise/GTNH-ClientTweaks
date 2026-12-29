@@ -1,6 +1,6 @@
 package gtnhclienttweaks.update;
 
-import gtnhclienttweaks.common.ModVersion;
+import gtnhclienttweaks.common.VersionRules;
 import gtnhclienttweaks.common.Sha256;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.codec.MiniJson;
@@ -25,12 +25,6 @@ import java.util.zip.ZipFile;
 /** Validates update artifacts and bounds reads of remote metadata. */
 public final class UpdateFiles {
     private UpdateFiles() {}
-
-    private static final Pattern SAFE_FILE_PATTERN = Pattern.compile("^GTNH-ClientTweaks-[A-Za-z0-9._-]+\\.jar$");
-
-    public static boolean isSafeJarName(String name) {
-        return name != null && name.length() <= 128 && SAFE_FILE_PATTERN.matcher(name).matches() && !name.contains("..");
-    }
 
     public static boolean isHttpUrl(String url) {
         if (url == null) return false;
@@ -66,18 +60,14 @@ public final class UpdateFiles {
         }
     }
 
-    static Path standardJar(Path mods, String version) {
-        return mods.resolve("GTNH-ClientTweaks-" + version + ".jar");
-    }
-
     private static final Pattern ROLLBACK = Pattern.compile("(GTNH-ClientTweaks-.+\\.jar)\\.([0-9a-f]{64})\\.rollback");
     private static final int BACKUP_LIMIT = 3;
 
     // Old updaters reused a filename across versions. Check the embedded track independently.
     static void pruneRollbacks(Path mods, String version) {
-        String track = ModVersion.extractTrack(version);
-        if (mods == null || track.isEmpty()) return;
-        Path standard = standardJar(mods, version);
+        VersionRules.Parsed release = VersionRules.parse(version);
+        if (mods == null || release == null || !release.isTrackedRelease()) return;
+        Path standard = mods.resolve(release.jarFileName());
         Map<Path, Long> times = new HashMap<>();
         long now = System.currentTimeMillis();
         try (DirectoryStream<Path> files = Files.newDirectoryStream(mods, "*.rollback")) {
@@ -99,7 +89,7 @@ public final class UpdateFiles {
         long cutoff = Long.MIN_VALUE;
         for (Path path : ordered) {
             java.util.regex.Matcher match = ROLLBACK.matcher(path.getFileName().toString());
-            if (!match.matches() || !track.equals(ModVersion.extractTrack(verifiedVersion(path, match.group(2))))) continue;
+            if (!match.matches() || !release.track().equals(VersionRules.extractTrack(verifiedVersion(path, match.group(2))))) continue;
             if (++kept <= BACKUP_LIMIT) {
                 cutoff = times.get(path);
             } else if (times.get(path) < cutoff) {

@@ -3,7 +3,8 @@ package gtnhclienttweaks.update;
 import gtnhclienttweaks.common.BuildVersion;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.Plugin;
-import gtnhclienttweaks.common.ModVersion;
+import gtnhclienttweaks.common.VersionRules;
+import gtnhclienttweaks.common.VersionRules.Parsed;
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.common.Sha256;
 import gtnhclienttweaks.config.ConfigStore;
@@ -109,7 +110,7 @@ public final class UpdateManager {
         }
 
         public boolean canOfferPreview() {
-            return UpdateManager.canOfferPreview(state, preview);
+            return !VersionRules.isDevelopment(current) && UpdateManager.canOfferPreview(state, preview);
         }
 
         public boolean hasTrackedPrereleaseUpdate() {
@@ -144,15 +145,15 @@ public final class UpdateManager {
     }
 
     private static boolean trackedPrerelease(String current, State state, UpdateManifest preview) {
-        return ModVersion.isPrerelease(current) && state == State.UP_TO_DATE && preview != null;
+        return VersionRules.isPrerelease(current) && state == State.UP_TO_DATE && preview != null;
     }
 
     public enum Badge { NONE, AVAILABLE, READY }
 
     public static Badge badge() {
+        if (VersionRules.isDevelopment(currentVersion)) return Badge.NONE;
         if (state == State.READY_TO_APPLY) return Badge.READY;
-        return !ModVersion.isDevelopment(currentVersion)
-            && (state == State.UPDATE_AVAILABLE
+        return (state == State.UPDATE_AVAILABLE
                 || (trackedPrerelease(currentVersion, state, preview) && previewConflict == null))
             ? Badge.AVAILABLE : Badge.NONE;
     }
@@ -178,7 +179,7 @@ public final class UpdateManager {
             autoCheck = ConfigStore.checkUpdatesEnabled(ConfigStore.load());
         } catch (IOException | IllegalArgumentException ignored) {
         }
-        if (autoCheck && !ModVersion.isDevelopment(currentVersion) && state != State.READY_TO_APPLY && state != State.ERROR) {
+        if (autoCheck && !VersionRules.isDevelopment(currentVersion) && state != State.READY_TO_APPLY && state != State.ERROR) {
             checkAsync(false);
         }
     }
@@ -195,7 +196,7 @@ public final class UpdateManager {
     }
 
     private static boolean replacementKnown(Path mods, Path jar) {
-        return !ModVersion.isDevelopment(currentVersion) && mods != null && jar != null && runningSha != null
+        return !VersionRules.isDevelopment(currentVersion) && mods != null && jar != null && runningSha != null
             && mods.equals(jar.getParent());
     }
 
@@ -233,8 +234,7 @@ public final class UpdateManager {
             String version = p.getProperty("version", "").trim();
             String name = p.getProperty("fileName", "").trim();
             String sha = p.getProperty("sha256", "").trim();
-            if (!UpdateManifest.validReleaseVersion(version) || !UpdateFiles.isSafeJarName(name)
-                || !name.equals("GTNH-ClientTweaks-" + version + ".jar") || !Sha256.isValidSha256(sha))
+            if (!VersionRules.matchesReleaseJarName(version, name) || !Sha256.isValidSha256(sha))
                 throw new IOException("Invalid update recovery identity");
             return new PendingRecord(bytes, p, sidecar.resolveSibling(name + ".pending"), version, sha);
         }
@@ -277,10 +277,8 @@ public final class UpdateManager {
         // An internal build is an isolated test target, not an update channel.
         // Leave all previous update records, payloads, temporary files and names
         // untouched. A public build can recover them on a later explicit launch.
-        if (ModVersion.isDevelopment(currentVersion)) {
-            return;
-        }
-        if (ModVersion.extractTrack(currentVersion).isEmpty()
+        Parsed running = VersionRules.parse(currentVersion);
+        if (running == null || !running.isTrackedRelease()
                 || activeModsDir == null || !Files.isDirectory(activeModsDir)) return;
         if (activeRunningJar != null && activeModsDir.equals(activeRunningJar.getParent())
                 && Files.isRegularFile(activeRunningJar, LinkOption.NOFOLLOW_LINKS)) {
@@ -288,7 +286,7 @@ public final class UpdateManager {
                 String digest = Sha256.computeSha256(activeRunningJar);
                 if (!UpdateFiles.verifyJar(activeRunningJar, currentVersion, digest)) throw new IOException("Unverified running JAR");
                 runningSha = digest;
-                Path target = UpdateFiles.standardJar(activeModsDir, currentVersion);
+                Path target = activeModsDir.resolve(running.jarFileName());
                 if (!target.equals(activeRunningJar) && UpdateApplier.standardNames(activeRunningJar, target)) {
                     correctedName = target;
                     ensureShutdownHook();
@@ -315,7 +313,7 @@ public final class UpdateManager {
         try { attemptBytes = UpdateApplier.recordBytes(attemptProof, 4096); } catch (IOException ignored) {}
         try { record = PendingRecord.read(sidecar, sideProof == null ? sidecar : sideProof); }
         catch (IOException | RuntimeException invalid) { record = null; }
-        if (record == null || !ModVersion.extractTrack(record.version).equals(ModVersion.extractTrack(currentVersion))) {
+        if (record == null || !VersionRules.extractTrack(record.version).equals(VersionRules.extractTrack(currentVersion))) {
             pendingUnverified();
             return;
         }
@@ -334,7 +332,7 @@ public final class UpdateManager {
             pendingUnverified();
             return;
         }
-        if (ModVersion.compareVersion(pVer, currentVersion) <= 0) {
+        if (!VersionRules.isNewerOnSameTrack(pVer, currentVersion)) {
             Path proof = UpdateApplier.captureRecord(pending);
             try {
                 if (proof != null && sideProof != null && Files.isSameFile(sidecar, sideProof)
@@ -401,7 +399,7 @@ public final class UpdateManager {
 
     /** Defer housekeeping until the game actually draws a screen. Never block the render thread. */
     public static void onFirstScreen() {
-        if (ModVersion.isDevelopment(currentVersion) || cleanupStarted.get() || runningSha == null || !cleanupStarted.compareAndSet(false, true)) return;
+        if (VersionRules.isDevelopment(currentVersion) || cleanupStarted.get() || runningSha == null || !cleanupStarted.compareAndSet(false, true)) return;
         Path mods = activeModsDir;
         String version = currentVersion;
         Thread worker = new Thread(() -> UpdateFiles.pruneRollbacks(mods, version), "GTNH-Update-Cleanup");
@@ -411,7 +409,7 @@ public final class UpdateManager {
 
     /** No update endpoint exists without a compatibility track. */
     public static String manifestUrlForVersion(String version) {
-        String track = ModVersion.extractTrack(version);
+        String track = VersionRules.extractTrack(version);
         return track.isEmpty() ? null : MANIFEST_BASE_URL + track + "/v" + SCHEMA_VERSION + ".json";
     }
 
@@ -421,12 +419,12 @@ public final class UpdateManager {
 
     private static boolean beginCheck(String version, boolean manual) {
         synchronized (WORK_LOCK) {
-            if (!manual && (ModVersion.isDevelopment(currentVersion) || ModVersion.isDevelopment(version))) return false;
+            if (!manual && (VersionRules.isDevelopment(currentVersion) || VersionRules.isDevelopment(version))) return false;
             if (workReserved()) return false;
             latestManifest = preview = activeManifest = null;
             previewConflict = null;
             downloadError = recoveryError = false;
-            if (ModVersion.extractTrack(version).isEmpty()) {
+            if (VersionRules.extractTrack(version).isEmpty()) {
                 statusDetail = "";
                 state = State.ERROR;
                 return false;
@@ -484,13 +482,13 @@ public final class UpdateManager {
                 return;
             }
             Map<String, Object> root = UpdateManifest.parseRoot(new String(res.body, StandardCharsets.UTF_8));
-            UpdateManifest m = UpdateManifest.parseEntry(root);
-            if (!ModVersion.isStable(m.version)
-                    || !ModVersion.extractTrack(curVer).equals(ModVersion.extractTrack(m.version)))
+            UpdateManifest m = UpdateManifest.stable(root);
+            Parsed published = VersionRules.parse(m.version), running = VersionRules.parse(curVer);
+            if (!VersionRules.sameTrack(published, running) || !published.isStable())
                 throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"));
-            boolean newerStable = ModVersion.compareVersion(m.version, curVer) > 0;
+            boolean newerStable = published.compareProductVersion(running) > 0;
             // A newer stable release ends the current prerelease cycle.
-            UpdateManifest candidate = newerStable && ModVersion.isPrerelease(curVer)
+            UpdateManifest candidate = running.isDevelopment() || (newerStable && running.isPrerelease())
                 ? null : UpdateManifest.preview(root, m.version, curVer);
             String candidateConflict = candidate == null ? null : candidate.checkCompatibility(installedMods);
             if (!newerStable) {
@@ -538,7 +536,7 @@ public final class UpdateManager {
 
     public static void downloadAsync(final UpdateManifest m) {
         synchronized (WORK_LOCK) {
-            if (ModVersion.isDevelopment(currentVersion) || m == null || !replacementKnown(activeModsDir, activeRunningJar)) return;
+            if (VersionRules.isDevelopment(currentVersion) || m == null || !replacementKnown(activeModsDir, activeRunningJar)) return;
             if (m == preview) {
                 if (previewConflict != null || !canOfferPreview(state, preview)) return;
             } else if (m != latestManifest || state != State.UPDATE_AVAILABLE) return;
@@ -563,7 +561,7 @@ public final class UpdateManager {
     public static void downloadSync(UpdateManifest m, Path modsDir, Path runningJar) throws IOException {
         if (m == null) throw new IllegalArgumentException(L10n.tr("gtnhclienttweaks.update.mgr.noManifestDownload"));
         synchronized (WORK_LOCK) {
-            if (ModVersion.isDevelopment(currentVersion))
+            if (VersionRules.isDevelopment(currentVersion))
                 throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.internalReadOnly"));
             if (workReserved()) throw new IllegalStateException("Update in progress or staged");
             beginDownload(m);
@@ -587,15 +585,16 @@ public final class UpdateManager {
     }
 
     private static void runDownload(UpdateManifest m, Path modsDir, Path runningJar) throws IOException {
-        if (ModVersion.isDevelopment(currentVersion))
+        if (VersionRules.isDevelopment(currentVersion))
             throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.internalReadOnly"));
         if (m == null) throw new IllegalArgumentException(L10n.tr("gtnhclienttweaks.update.mgr.noManifestDownload"));
-        if (!UpdateManifest.validReleaseVersion(m.version)
-                || !ModVersion.extractTrack(currentVersion).equals(ModVersion.extractTrack(m.version))
-                || ModVersion.compareVersion(m.version, currentVersion) <= 0)
+        Parsed release = VersionRules.parse(m.version), running = VersionRules.parse(currentVersion);
+        if (!VersionRules.sameTrack(release, running) || !release.isTrackedRelease()
+                || release.compareProductVersion(running) <= 0)
             throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.applyUnavailable"));
         if (modsDir == null) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.noModsDir"));
-        if (!UpdateFiles.isSafeJarName(m.fileName) || !m.fileName.equals("GTNH-ClientTweaks-" + m.version + ".jar")) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.invalidFileName", m.fileName));
+        if (!release.jarFileName().equals(m.fileName))
+            throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.invalidFileName", m.fileName));
         if (!Sha256.isValidSha256(m.sha256)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.invalidSha"));
         if (!UpdateFiles.isHttpUrl(m.downloadUrl)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.invalidUrl"));
 
@@ -729,7 +728,7 @@ public final class UpdateManager {
     }
 
     public static boolean canRestart() {
-        return !ModVersion.isDevelopment(currentVersion) && ApplierLauncher.prismParent(activeModsDir) != null;
+        return !VersionRules.isDevelopment(currentVersion) && ApplierLauncher.prismParent(activeModsDir) != null;
     }
 
     public static boolean launchApplierOnce() {
@@ -738,7 +737,9 @@ public final class UpdateManager {
 
     private static boolean launchApplierOnce(boolean restart) {
         synchronized (WORK_LOCK) {
-            if (ModVersion.isDevelopment(currentVersion) || state != State.READY_TO_APPLY || pendingJarPath == null
+            Parsed pending = VersionRules.parse(pendingVersion);
+            if (VersionRules.isDevelopment(currentVersion) || state != State.READY_TO_APPLY || pendingJarPath == null
+                || pending == null || !pending.isTrackedRelease()
                 || !UpdateFiles.verifyJar(pendingJarPath, pendingVersion, pendingSha256)) return false;
             if (activeModsDir == null) return false;
             long pid = ApplierLauncher.currentPid();
@@ -753,7 +754,7 @@ public final class UpdateManager {
                 UpdateApplier.recordAttempt(activeModsDir.resolve(SIDECAR_NAME), oldJar, runningSha,
                     pendingJarPath, pendingSha256);
                 ApplierLauncher.launch(pid, oldJar, runningSha, currentVersion, pendingJarPath, pendingSha256,
-                    UpdateFiles.standardJar(activeModsDir, pendingVersion), restart);
+                    activeModsDir.resolve(pending.jarFileName()), restart);
                 return true;
             } catch (IOException | SecurityException e) {
                 applierLaunched.set(false);
@@ -779,7 +780,7 @@ public final class UpdateManager {
     }
 
     private static void onShutdown() {
-        if (ModVersion.isDevelopment(currentVersion)) return;
+        if (VersionRules.isDevelopment(currentVersion)) return;
         if (state == State.READY_TO_APPLY) {
             launchApplierOnce();
             return;

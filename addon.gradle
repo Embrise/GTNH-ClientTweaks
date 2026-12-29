@@ -19,3 +19,15 @@ tasks.named("sourcesJar") {
     from("LICENSE")
     from(sourceSets.station.allSource)
 }
+
+def productionJar = tasks.named("reobfJar").map { it.outputs.files.singleFile }
+
+tasks.named("test") {
+    useJUnitPlatform()
+    workingDir = layout.buildDirectory.dir("test-instance").get().asFile
+    doFirst { workingDir.mkdirs() }
+    inputs.file(productionJar)
+    systemProperty "productionJar", productionJar.get().absolutePath
+}
+
+apply from: "gradle/distribution.gradle"

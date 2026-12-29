@@ -1,6 +1,6 @@
 package gtnhclienttweaks.migration.source;
 
-import gtnhclienttweaks.common.ModVersion;
+import gtnhclienttweaks.common.VersionRules;
 import java.nio.file.Path;
 import java.util.Locale;
 import java.util.regex.Matcher;
@@ -123,13 +123,9 @@ public final class SourceInfo {
     }
 
     public static boolean isNewerModVersion(String packModVersion, String currentModVersion) {
-        String pack = packModVersion == null ? "" : packModVersion.trim();
-        String current = currentModVersion == null ? "" : currentModVersion.trim();
-        if (pack.isEmpty() || current.isEmpty()) return false;
-        try {
-            return ModVersion.compareVersion(pack, current) > 0;
-        } catch (RuntimeException ignored) {
-            return false;
-        }
+        VersionRules.Parsed pack = VersionRules.parseHistorical(packModVersion == null ? null : packModVersion.trim());
+        VersionRules.Parsed current = VersionRules.parseHistorical(currentModVersion == null ? null : currentModVersion.trim());
+        // Archive warnings compare the producing mod, including legacy archives without a track.
+        return pack != null && current != null && pack.compareProductVersion(current) > 0;
     }
 }

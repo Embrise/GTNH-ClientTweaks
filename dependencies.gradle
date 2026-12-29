@@ -1,5 +1,13 @@
 dependencies {
-    compileOnly("com.github.GTNewHorizons:TinkersConstruct:1.14.123-GTNH:dev") {
+    testImplementation(platform("org.junit:junit-bom:5.14.1"))
+    testImplementation("org.junit.jupiter:junit-jupiter")
+    testRuntimeOnly("org.junit.platform:junit-platform-launcher")
+
+    def tinkers = "com.github.GTNewHorizons:TinkersConstruct:1.14.123-GTNH"
+    compileOnly("${tinkers}:dev") {
+        transitive = false
+    }
+    testRuntimeOnly(tinkers) {
         transitive = false
     }
 }

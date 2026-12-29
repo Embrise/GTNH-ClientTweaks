@@ -13,7 +13,7 @@ import java.security.MessageDigest;
 final class UpdateHttp {
     private UpdateHttp() {}
 
-    private static final long MAX_DOWNLOAD_BYTES = 20L * 1024L * 1024L;
+    static final long MAX_DOWNLOAD_BYTES = 20L * 1024L * 1024L;
 
     static final class HttpResult {
         final int code;

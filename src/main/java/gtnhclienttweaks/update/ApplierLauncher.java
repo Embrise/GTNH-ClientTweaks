@@ -1,6 +1,7 @@
 package gtnhclienttweaks.update;
 
 import gtnhclienttweaks.common.L10n;
+import gtnhclienttweaks.common.VersionRules;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.management.ManagementFactory;
@@ -32,6 +33,8 @@ final class ApplierLauncher {
 
     static void launch(long pid, Path oldJar, String runningSha, String currentVersion,
                        Path pending, String pendingSha, Path target, boolean restart) throws IOException {
+        VersionRules.Parsed current = VersionRules.parse(currentVersion);
+        if (current == null || !current.isTrackedRelease()) throw new IOException("Invalid running release version");
         Path mods = oldJar.getParent();
         List<String> cmd = new ArrayList<>();
         cmd.add(resolveJavaExecutable());
@@ -48,7 +51,7 @@ final class ApplierLauncher {
         cmd.add(pending == null ? "" : mods.resolve(UpdateManager.SIDECAR_NAME).toString());
         cmd.add(tempDir.toString());
         cmd.add(runningSha);
-        cmd.add(UpdateFiles.standardJar(mods, currentVersion).getFileName().toString());
+        cmd.add(current.jarFileName());
         String launcher = restart ? prismParent(mods) : null;
         if (launcher != null) cmd.add(launcher);
         try {
@@ -62,9 +65,7 @@ final class ApplierLauncher {
     static Path extractApplierToTemp() throws IOException {
         Path tempDir = Files.createTempDirectory("gtnh-ct-updater");
         try {
-            // The standalone helper and its JDK-only volume proof have no client dependencies.
-            for (String resource : new String[]{"gtnhclienttweaks/update/UpdateApplier.class",
-                    "gtnhclienttweaks/common/WindowsVolume.class"}) {
+            for (String resource : UpdateApplier.CLASS_RESOURCES) {
                 Path output = tempDir.resolve(resource);
                 Files.createDirectories(output.getParent());
                 try (InputStream in = ApplierLauncher.class.getResourceAsStream("/" + resource)) {

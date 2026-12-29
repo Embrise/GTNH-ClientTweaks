@@ -1,5 +1,6 @@
 package gtnhclienttweaks.update;
 
+import gtnhclienttweaks.common.VersionRules;
 import gtnhclienttweaks.common.WindowsVolume;
 
 import java.io.IOException;
@@ -22,6 +23,19 @@ import java.util.Locale;
  */
 public final class UpdateApplier {
     private UpdateApplier() {}
+
+    private static boolean standardPendingName(String name) {
+        String suffix = ".pending";
+        return name.endsWith(suffix)
+            && VersionRules.parseReleaseJarName(name.substring(0, name.length() - suffix.length())) != null;
+    }
+
+    static final String[] CLASS_RESOURCES = {
+        "gtnhclienttweaks/update/UpdateApplier.class",
+        "gtnhclienttweaks/common/WindowsVolume.class",
+        "gtnhclienttweaks/common/VersionRules.class",
+        "gtnhclienttweaks/common/VersionRules$Parsed.class"
+    };
 
     public static void main(String[] args) {
         run(args, 60_000L);
@@ -66,7 +80,7 @@ public final class UpdateApplier {
         if (!active.toAbsolutePath().normalize().getParent().equals(pending.toAbsolutePath().normalize().getParent()))
             return null;
         String pendingName = pending.getFileName().toString();
-        if (!pendingName.matches("GTNH-ClientTweaks-[A-Za-z0-9._-]+[.]jar[.]pending") || pendingName.contains(".."))
+        if (!standardPendingName(pendingName))
             return null;
         return runningSha.toLowerCase(Locale.ROOT) + "\n" + pendingName + "\n" + sha.toLowerCase(Locale.ROOT);
     }
@@ -214,9 +228,8 @@ public final class UpdateApplier {
         } catch (IllegalArgumentException invalid) { return null; }
         String name = metadata.getProperty("fileName", "").trim();
         String version = metadata.getProperty("version", "").trim();
-        return name.equals("GTNH-ClientTweaks-" + version + ".jar")
+        return VersionRules.matchesReleaseJarName(version, name)
                 && pending.getFileName().toString().equals(name + ".pending")
-                && standardTrack(pending.resolveSibling(name)) != null
                 && sha.equalsIgnoreCase(metadata.getProperty("sha256", "").trim()) ? bytes : null;
     }
 
@@ -230,8 +243,9 @@ public final class UpdateApplier {
             if (count > 4096) return null;
             saved = new String(bytes, 0, count, java.nio.charset.StandardCharsets.UTF_8);
         }
-        if (!saved.matches("[0-9a-f]{64}\nGTNH-ClientTweaks-[A-Za-z0-9._-]+[.]jar[.]pending\n[0-9a-f]{64}")
-                || saved.contains("..")) return null;
+        String[] fields = saved.split("\n", -1);
+        if (fields.length != 3 || !fields[0].matches("[0-9a-f]{64}")
+            || !standardPendingName(fields[1]) || !fields[2].matches("[0-9a-f]{64}")) return null;
         return saved;
     }
 
@@ -256,30 +270,10 @@ public final class UpdateApplier {
             ? prismCommand(oldJar.getParent(), args[9]) : null;
     }
 
-    // Extracted alone. A custom name or another compatibility track is never a rename candidate.
+    // A custom name or another compatibility track is never a rename candidate.
     static boolean standardNames(Path active, Path target) {
-        String line = standardTrack(active);
-        return line != null && line.equals(standardTrack(target));
-    }
-
-    // This standalone helper deliberately has no client or Forge
-    // dependencies. Its filename grammar is covered by the shared version tests.
-    private static String standardTrack(Path file) {
-        String name = file.getFileName().toString();
-        if (name.length() > "GTNH-ClientTweaks-".length() + 100 + ".jar".length()) return null;
-        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
-            "GTNH-ClientTweaks-(\\d+\\.\\d+(?:\\.\\d+)?)-(\\d+)\\.(\\d+)\\.(\\d+)"
-                + "(?:-(?:preview|beta|rc)([1-9]\\d*))?\\.jar").matcher(name);
-        if (!m.matches()) return null;
-        try {
-            for (String part : m.group(1).split("\\."))
-                Integer.parseInt(part);
-            for (int i = 2; i <= 5; i++)
-                if (m.group(i) != null) Integer.parseInt(m.group(i));
-        } catch (NumberFormatException invalid) {
-            return null;
-        }
-        return m.group(1);
+        return VersionRules.sameTrack(VersionRules.parseReleaseJarName(active.getFileName().toString()),
+            VersionRules.parseReleaseJarName(target.getFileName().toString()));
     }
 
     private static void syncName(Path active, Path target, String sha) {
@@ -458,7 +452,7 @@ public final class UpdateApplier {
 
             // Even a custom or stale active name gets a rollback labelled with the actual version.
             if (backupName == null) backupName = active.getFileName().toString();
-            else if (!backupName.matches("GTNH-ClientTweaks-[A-Za-z0-9._-]+[.]jar") || backupName.contains("..")) return false;
+            else if (VersionRules.parseReleaseJarName(backupName) == null) return false;
             backup = active.resolveSibling(backupName + "." + oldSha + ".rollback");
             boolean reuse = !Files.notExists(backup, LinkOption.NOFOLLOW_LINKS);
             if (!reuse) {
@@ -752,12 +746,9 @@ public final class UpdateApplier {
     static void cleanupTempDir(Path tempDir) {
         if (tempDir == null) return;
         try {
-            Path updateDir = tempDir.resolve("gtnhclienttweaks/update");
-            Files.deleteIfExists(updateDir.resolve("UpdateApplier.class"));
-            Files.deleteIfExists(updateDir);
-            Path commonDir = tempDir.resolve("gtnhclienttweaks/common");
-            Files.deleteIfExists(commonDir.resolve("WindowsVolume.class"));
-            Files.deleteIfExists(commonDir);
+            for (String resource : CLASS_RESOURCES) Files.deleteIfExists(tempDir.resolve(resource));
+            Files.deleteIfExists(tempDir.resolve("gtnhclienttweaks/update"));
+            Files.deleteIfExists(tempDir.resolve("gtnhclienttweaks/common"));
             Files.deleteIfExists(tempDir.resolve("gtnhclienttweaks"));
             Files.deleteIfExists(tempDir.resolve("recovery-guide.txt"));
             Files.deleteIfExists(tempDir);

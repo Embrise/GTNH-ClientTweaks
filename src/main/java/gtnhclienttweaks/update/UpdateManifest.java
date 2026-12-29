@@ -2,7 +2,8 @@ package gtnhclienttweaks.update;
 
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.codec.MiniJson;
-import gtnhclienttweaks.common.ModVersion;
+import gtnhclienttweaks.common.VersionRules;
+import gtnhclienttweaks.common.VersionRules.Parsed;
 import gtnhclienttweaks.common.Sha256;
 import java.io.IOException;
 import java.util.LinkedHashMap;
@@ -52,7 +53,7 @@ public final class UpdateManifest {
     }
 
     public static UpdateManifest parse(String jsonText) throws IOException {
-        return parseEntry(parseRoot(jsonText));
+        return stable(parseRoot(jsonText));
     }
 
     static Map<String, Object> parseRoot(String jsonText) throws IOException {
@@ -83,7 +84,8 @@ public final class UpdateManifest {
         // An absent declaration in a published v1 manifest means no extra dependencies.
         Map<String, String[]> reqMods = root.containsKey("requiredMods")
             ? parseRequiredMods(root.get("requiredMods")) : new LinkedHashMap<>();
-        if (!validReleaseVersion(version))
+        Parsed release = VersionRules.parse(version);
+        if (release == null || !release.isTrackedRelease())
             throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"));
         UpdateManifest manifest = new UpdateManifest(version, releaseUrl, downloadUrl, fileName, sha256, size, gtnhRange, summary, reqMods);
         Map<String, Object> entries = MiniJson.asObject(root.get("history"));
@@ -100,24 +102,52 @@ public final class UpdateManifest {
 
     /** Only the target has download metadata. Older entries are display text. */
     public Map<String, String> notesSince(String current) {
-        Map<String, String> notes = new TreeMap<>((a, b) -> ModVersion.compareVersion(b, a));
-        if (history.isEmpty()) return java.util.Collections.singletonMap(version, summary);
-        String track = ModVersion.extractTrack(version);
-        boolean preview = ModVersion.isPrerelease(version);
+        Parsed target = VersionRules.parse(version), running = VersionRules.parse(current);
+        if (history.isEmpty() || !VersionRules.sameTrack(target, running))
+            return java.util.Collections.singletonMap(version, summary);
+        Map<Parsed, String> sorted = new TreeMap<>((a, b) -> b.compareProductVersion(a));
         for (Map.Entry<String, String> entry : history.entrySet()) {
-            String key = entry.getKey();
-            if (!track.equals(ModVersion.extractTrack(key))) continue;
-            if (!ModVersion.isStable(key) && !(preview && ModVersion.isPrerelease(key)
-                    && ModVersion.sameReleaseBase(key, version))) continue;
-            try {
-                if (ModVersion.compareVersion(key, current) > 0 && ModVersion.compareVersion(key, version) < 0)
-                    notes.putIfAbsent(key, entry.getValue()); // Equal ordinal aliases retain the first published text.
-            } catch (NumberFormatException ignored) {
-                // An oversized optional version must not hide the update.
-            }
+            Parsed prior = VersionRules.parse(entry.getKey());
+            if (!VersionRules.sameTrack(target, prior)) continue;
+            if (!prior.isStable() && !(target.isPrerelease() && prior.isPrerelease()
+                    && prior.sameReleaseBase(target))) continue;
+            if (prior.compareProductVersion(running) > 0 && prior.compareProductVersion(target) < 0)
+                sorted.putIfAbsent(prior, entry.getValue()); // Equal ordinal aliases retain the first published text.
         }
-        notes.put(version, summary);
+        sorted.put(target, summary);
+        Map<String, String> notes = new LinkedHashMap<>();
+        sorted.forEach((release, text) -> notes.put(release.value(), text));
         return notes;
+    }
+
+    /** v1 keeps a legacy-readable ordinary release at the root. */
+    static UpdateManifest stable(Map<String, Object> root) throws IOException {
+        UpdateManifest fallback = parseEntry(root);
+        Parsed base = VersionRules.parse(fallback.version);
+        Map<String, Object> entry = MiniJson.asObject(root.get("stableFix"));
+        if (entry == null || !base.isStable() || base.isFix()) return fallback;
+        try {
+            UpdateManifest fix = parseEntry(entry);
+            Parsed candidate = VersionRules.parse(fix.version);
+            if (!candidate.isFix() || !VersionRules.sameTrack(candidate, base) || !candidate.sameReleaseBase(base)
+                || !Sha256.isValidSha256(fix.sha256) || !isDownloadUrl(fix.downloadUrl)
+                || !VersionRules.matchesReleaseJarName(fix.version, fix.fileName)
+                || fix.size <= 0 || fix.size > UpdateHttp.MAX_DOWNLOAD_BYTES) return fallback;
+            fallback.history.forEach(fix.history::putIfAbsent);
+            fix.history.putIfAbsent(fallback.version, fallback.summary);
+            return fix;
+        } catch (IOException invalid) {
+            return fallback;
+        }
+    }
+
+    private static boolean isDownloadUrl(String text) {
+        if (!UpdateFiles.isHttpUrl(text)) return false;
+        try {
+            return new java.net.URI(text).getHost() != null;
+        } catch (java.net.URISyntaxException malformed) {
+            return false;
+        }
     }
 
     // Optional metadata must never prevent a stable update.
@@ -126,15 +156,13 @@ public final class UpdateManifest {
         if (entry == null) return null;
         try {
             UpdateManifest p = parseEntry(entry);
-            if (!ModVersion.isPrerelease(p.version)
-                || !ModVersion.extractTrack(current).equals(ModVersion.extractTrack(p.version))
-                || ModVersion.compareVersion(p.version, stable) <= 0
-                || ModVersion.compareVersion(p.version, current) <= 0
+            if (!VersionRules.isPrerelease(p.version)
+                || !VersionRules.isNewerOnSameTrack(p.version, stable)
+                || !VersionRules.isNewerOnSameTrack(p.version, current)
                 || !Sha256.isValidSha256(p.sha256) || !UpdateFiles.isHttpUrl(p.downloadUrl)
-                || !UpdateFiles.isSafeJarName(p.fileName) || p.size <= 0
-                || !p.fileName.equals("GTNH-ClientTweaks-" + p.version + ".jar")) return null;
+                || !VersionRules.matchesReleaseJarName(p.version, p.fileName) || p.size <= 0) return null;
             return p;
-        } catch (IOException | NumberFormatException invalid) {
+        } catch (IOException invalid) {
             return null;
         }
     }
@@ -153,22 +181,11 @@ public final class UpdateManifest {
                 throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"));
             String min = MiniJson.asString(bounds.get("min"), "").trim();
             String max = MiniJson.asString(bounds.get("max"), "").trim();
-            if (!validBound(min) || !validBound(max))
+            if (!DependencyVersion.validBound(min) || !DependencyVersion.validBound(max))
                 throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"));
             result.put(id, new String[]{min, max});
         }
         return result;
-    }
-
-    private static boolean validBound(String bound) {
-        if (bound.isEmpty()) return true;
-        if (bound.length() > 128 || !bound.matches("[0-9]+(?:\\.[0-9]+)*")) return false;
-        try {
-            for (String part : bound.split("\\.")) Integer.parseInt(part);
-            return true;
-        } catch (NumberFormatException invalid) {
-            return false;
-        }
     }
 
     String requiredModsJson() {
@@ -180,17 +197,6 @@ public final class UpdateManifest {
             raw.put(id, entry);
         });
         return MiniJson.toJson(raw, false);
-    }
-
-    static boolean validReleaseVersion(String version) {
-        if (version == null || version.length() > 100 || ModVersion.extractTrack(version).isEmpty()
-                || (!ModVersion.isStable(version) && !ModVersion.isPrerelease(version))) return false;
-        try {
-            ModVersion.compareVersion(version, version);
-            return true;
-        } catch (NumberFormatException invalid) {
-            return false;
-        }
     }
 
     public String checkCompatibility(Map<String, String> installedMods) {
@@ -212,10 +218,10 @@ public final class UpdateManifest {
             if (actual == null || actual.isEmpty()) {
                 return L10n.tr("gtnhclienttweaks.update.manifest.missingMod", modId);
             }
-            if (!min.isEmpty() && ModVersion.compareNumericVersion(actual, min) < 0) {
+            if (!min.isEmpty() && DependencyVersion.compare(actual, min) < 0) {
                 return L10n.tr("gtnhclienttweaks.update.manifest.modTooOld", modId, actual, min);
             }
-            if (!max.isEmpty() && ModVersion.compareNumericVersion(actual, max) > 0) {
+            if (!max.isEmpty() && DependencyVersion.compare(actual, max) > 0) {
                 return L10n.tr("gtnhclienttweaks.update.manifest.modTooNew", modId, actual, max);
             }
         }

@@ -6,6 +6,7 @@ import gtnhclienttweaks.ui.shared.SingleClickScreen;
 
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.common.ModVersion;
+import gtnhclienttweaks.common.VersionRules;
 import gtnhclienttweaks.update.UpdateManager.State;
 import gtnhclienttweaks.update.UpdateManager;
 import gtnhclienttweaks.update.UpdateManifest;
@@ -379,7 +380,7 @@ public final class UpdateScreen extends SingleClickScreen {
 
         if (upToDateMain) {
             String current = view.current;
-            if (stable == null || (ModVersion.isStable(current) && ModVersion.compareVersion(stable.version, current) == 0)) {
+            if (stable == null || VersionRules.isSameStableRelease(stable.version, current)) {
                 statusText = L10n.tr("gtnhclienttweaks.update.onLatestStable");
                 statusColor = UiChrome.ACCENT_GREEN;
             } else {
@@ -416,7 +417,9 @@ public final class UpdateScreen extends SingleClickScreen {
             case UPDATE_AVAILABLE:
                 statusText = L10n.tr("gtnhclienttweaks.update.state.available");
                 statusColor = UiChrome.ACCENT_GREEN;
-                if (!view.canReplace) {
+                if (VersionRules.isDevelopment(view.current)) {
+                    detailText = L10n.tr("gtnhclienttweaks.update.mgr.internalReadOnly");
+                } else if (!view.canReplace) {
                     detailText = L10n.tr("gtnhclienttweaks.update.manualDownloadHint");
                 }
                 break;
@@ -447,7 +450,7 @@ public final class UpdateScreen extends SingleClickScreen {
                 detailColor = UiChrome.ACCENT_RED;
                 break;
             default:
-                statusText = L10n.tr(ModVersion.isDevelopment(view.current)
+                statusText = L10n.tr(VersionRules.isDevelopment(view.current)
                     ? "gtnhclienttweaks.update.mgr.internalReadOnly" : "gtnhclienttweaks.update.state.idle");
         }
     }
@@ -468,6 +471,7 @@ public final class UpdateScreen extends SingleClickScreen {
     }
 
     private Action primaryAction(boolean trackedPreview) {
+        if (VersionRules.isDevelopment(view.current)) return Action.NONE;
         if (confirmation != null) return Action.CONFIRM_PREVIEW;
         if (shown == State.READY_TO_APPLY) return view.automaticReplacementSupported && view.canReplace ? Action.APPLY : Action.NONE;
         if (trackedPreview) return Action.REVIEW_PREVIEW;

@@ -1,0 +1,54 @@
+name: Draft tagged release
+
+on:
+  push:
+    tags: ['[0-9]*/v*']
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    uses: ./.github/workflows/build-and-test.yml
+
+  draft:
+    if: "!contains(github.ref_name, '+stage')"
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: release
+          path: release
+      - name: Create draft from tested files and verify assets
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check -- *.sha256
+          args=(--verify-tag --draft --notes-file notes.md --title "$(cat release-title.txt)")
+          case "$(cat release-channel.txt)" in
+            prerelease) args+=(--prerelease) ;;
+            stable|fix) ;;
+            *) exit 1 ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${args[@]}" *.jar *.sha256
+          release_id=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)
+          release_json=$(gh api "repos/$GITHUB_REPOSITORY/releases/$release_id")
+          jq -e --arg tag "$GITHUB_REF_NAME" --arg title "$(cat release-title.txt)" \
+            '.draft and .tag_name == $tag and .name == $title' <<< "$release_json" >/dev/null
+          jar=$(basename -- *.jar)
+          hash=$(cut -d' ' -f1 -- *.sha256)
+          download_url=$(jq -er --arg jar "$jar" --arg hash "sha256:$hash" --argjson bytes "$(stat -c%s "$jar")" '
+            .assets[] | select(.name == $jar and .state == "uploaded" and .digest == $hash and .size == $bytes)
+            | .browser_download_url | select(startswith("https://"))' <<< "$release_json")
+          release_url=$(jq -er '.html_url | select(startswith("https://"))' <<< "$release_json")
+          jq --arg release "$release_url" --arg download "$download_url" \
+            '. + {releaseUrl:$release, downloadUrl:$download}' release-entry.json > verified-update-entry.json
+      - uses: actions/upload-artifact@v7
+        with:
+          name: verified-update-entry
+          path: release/verified-update-entry.json
+          if-no-files-found: error
