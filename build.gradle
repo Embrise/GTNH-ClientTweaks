@@ -7,15 +7,21 @@ import org.gradle.jvm.toolchain.JavaLanguageVersion
 
 plugins { id 'com.gtnewhorizons.retrofuturagradle' version '2.0.5' }
 
-def python = org.gradle.internal.os.OperatingSystem.current().isWindows() ? 'python' : 'python3'
+def maintenanceJava = new File(System.getProperty('java.home'), 'bin/' + (org.gradle.internal.os.OperatingSystem.current().isWindows() ? 'java.exe' : 'java'))
+def maintenanceLauncher = file('tools/Launcher.java')
 def sourceMetadata = file('mcmod.info')
 def sourceVersion = new JsonSlurper().parse(sourceMetadata, 'UTF-8')[0].version
 def candidateFlag = System.getenv('CLIENTTWEAKS_RELEASE_CANDIDATE')
 if (candidateFlag != null && candidateFlag != '1') throw new GradleException('Invalid release candidate mode')
 // The installer and release checks use this same resolver. Only reviewed candidates use source bytes.
-def effectiveVersion = providers.exec {
-    commandLine python, '-B', '-m', 'tools.version', candidateFlag == '1' ? 'candidate' : 'internal'
-}.standardOutput.asText.get().trim()
+def versionQuery = providers.exec {
+    workingDir rootDir
+    commandLine maintenanceJava, maintenanceLauncher, 'version', candidateFlag == '1' ? 'candidate' : 'internal'
+    ignoreExitValue = true
+}
+if (versionQuery.result.get().exitValue != 0)
+    throw new GradleException('Version resolution failed: ' + versionQuery.standardError.asText.get().trim())
+def effectiveVersion = versionQuery.standardOutput.asText.get().trim()
 version = effectiveVersion
 group = 'gtnhclienttweaks'
 java { toolchain { languageVersion = JavaLanguageVersion.of(8) } }
@@ -162,6 +168,7 @@ def candidate = files(candidateTask.flatMap { it.archiveFile })
 sourceSets {
     compatibilityTest {
         java.setSrcDirs(['test'])
+        java.exclude('gtnhclienttweaks/maintenance/**')
         resources.setSrcDirs([])
         compileClasspath = candidate + configurations.productionDeps
     }
@@ -216,9 +223,9 @@ def isolate = { task ->
         task.environment.remove(it)
     }
 }
-tasks.register('verifyPython', Exec) {
+tasks.register('verifyMaintenance', Exec) {
     doFirst { isolate(delegate) }
-    commandLine python, '-B', '-m', 'unittest', 'discover', '-s', 'test', '-p', 'test_*.py'
+    commandLine maintenanceJava, maintenanceLauncher, 'test'
 }
 def registerJvm = { String name, String main, List<String> arguments, String config = null ->
     tasks.register(name, JavaExec) {
@@ -275,7 +282,7 @@ def registerProduct = { String name, boolean full ->
             if (parent.toRealPath() != parent) throw new GradleException('Redirected result directory')
             String selected = System.getenv('CLIENTTWEAKS_GRADLE_RESULT')
             result = selected ? file(selected) : Files.createTempDirectory(parent, 'verified-').toFile()
-            commandLine python, '-B', '-m', 'tools.pack_checks', '--jar', candidate.singleFile.absolutePath,
+            commandLine maintenanceJava, maintenanceLauncher, 'pack-checks', '--jar', candidate.singleFile.absolutePath,
                         '--classes', sourceSets.compatibilityTest.output.classesDirs.singleFile.absolutePath,
                         '--srg', srgFile.singleFile.absolutePath, '--classpath', configurations.productionDeps.asPath,
                         '--java', launcher25.get().executablePath.asFile.absolutePath,
@@ -297,7 +304,7 @@ registerProduct('verifyFullProduct', true)
 registerProduct('compareCandidate', false)
 tasks.register('fullVerification') {
     group = 'verification'
-    dependsOn 'verifyPython', 'verifyFullProduct', updaterTest
+    dependsOn 'verifyMaintenance', 'verifyFullProduct', updaterTest
 }
 tasks.named('assemble') {
     setDependsOn([candidateTask])
@@ -318,7 +325,7 @@ tasks.named('assemble') {
                           java.nio.file.StandardOpenOption.CREATE_NEW)
     }
 }
-tasks.named('check') { setDependsOn(['verifyPython',migrationTest,updaterTest] + pluginTests) }
+tasks.named('check') { setDependsOn(['verifyMaintenance',migrationTest,updaterTest] + pluginTests) }
 tasks.named('build') { setDependsOn(['assemble','check']) }
 // Only these generated output trees belong to the candidate. Leave adjacent
 // evidence, the ownership file, and unrecognized top-level entries untouched.

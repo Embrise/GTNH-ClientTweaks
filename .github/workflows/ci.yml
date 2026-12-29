@@ -20,7 +20,11 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - run: python3 tools/privacy_check.py history
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: java tools/Launcher.java privacy history
 
   sources:
     name: Source checks
@@ -29,16 +33,24 @@ jobs:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - run: python3 -m tools.checks
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: java tools/Launcher.java checks
 
-  python:
-    name: Python tests
+  maintenance:
+    name: Java maintenance tests
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v6
         with:
           persist-credentials: false
-      - run: python3 -m unittest discover -s test -p "test_*.py" -v
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - run: java tools/Launcher.java test
 
   java-core:
     name: Portable Java core
@@ -51,4 +63,4 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
-      - run: python3 -m tools.java_checks
+      - run: java tools/Launcher.java java-checks

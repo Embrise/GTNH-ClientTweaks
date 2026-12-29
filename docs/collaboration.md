@@ -70,5 +70,5 @@ GitHub 仅为仓库所有者设置了必需检查例外，供上述直推使用�
 直推核查本地合成后的主线提交。提 PR 时 GitHub 在推送后才 Squash，须核查整个源分支的待发历史，包括中途提交又删除的文件。
 
 1. 核对实际外发对象、base/head/tree 和作者。用 `git log --format=fuller -p <base>..<head>` 审查逐笔改动，用 `git diff --stat <base> <head>` 核对净变化。
-2. 用 `python tools/privacy_check.py history --ref <完整引用或提交哈希>` 检查待发历史。分支写全名，如 `refs/heads/dev/2.9`。
+2. 用 `java tools/Launcher.java privacy history --ref <完整引用或提交哈希>` 检查待发历史。分支写全名，如 `refs/heads/dev/2.9`。
 3. 人工检查二进制、截图像素与元数据、真实数据、第三方自动外发及许可。未跟踪私人材料不外发。

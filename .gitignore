@@ -23,6 +23,7 @@
 *.7z
 *.log
 *.tmp
+# Retained only to exclude residue from historical local preparation
 __pycache__/
 *.py[cod]
 .venv/

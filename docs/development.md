@@ -6,7 +6,7 @@
 
 - 使用贡献者本人确认的 Git 身份。AI 助手沿用维护者指定的仓库级身份，缺失或不一致时先询问，禁止自行改用匿名占位身份或修改全局配置。
 - 测试使用虚构玩家、世界编号、示例域名和文档专用地址。真实样本须先脱敏，禁止提交原始账号标识、服务器地址、私人路径、密钥及游戏数据。
-- 首次克隆后先检查现有 Git 钩子与仓库脚本。没有自定义钩子时，在仓库根运行 `git config --local core.hooksPath .githooks`；有自定义钩子时将 `python tools/privacy_check.py index` 合入原流程，失败时终止提交。CI 另有完整历史隐私检查（见第 4.2 节）；推送后的告警不能撤回已公开数据。
+- 首次克隆后先检查现有 Git 钩子与仓库脚本。没有自定义钩子时，在仓库根运行 `git config --local core.hooksPath .githooks`；有自定义钩子时将 `java tools/Launcher.java privacy index` 合入原流程，失败时终止提交。CI 另有完整历史隐私检查（见第 4.2 节）；推送后的告警不能撤回已公开数据。
 - 检查覆盖常见凭据、私有文件、IPv4、UUID、个人路径、邮箱及部分服务器网址。公开链接误报时先审查再精确调整规则；禁止用真实凭据测试。提交前仍须人工检查暂存区、提交说明、截图与二进制文件；截图需检查聊天、玩家名、坐标、地址及元数据。
 
 ## 1. Git 提交与协作规范
@@ -36,13 +36,13 @@ UTF-8 无 BOM、LF，遵循 [.gitignore](../.gitignore) 与 [.gitattributes](../
 兼容线与模组版本独立，跨线不推荐更新。自 `2.9-v0.2.0` 起，按用途区分两种写法。
 
 - **对外展示**　新 Git 标签、GitHub Release 标题、README 动态发行徽章、公告、文档及预览页中的完整公开版号统一用 `<兼容线>-v<模组版本>`，如 `2.9-v0.4.1`、`2.9-v0.4.1-rc1`。游戏内简写为 `v0.4.1`。引用已发布的历史标签、链接及附件时保留原名。
-- **机器版号**　[mcmod.info](../mcmod.info) 的 `version`、构建版本、JAR 文件名中的版号、更新协议的版本字段和发行命令参数使用 `<兼容线>-<模组版本>`，不带 `v`。确定发行时才改 `mcmod.info`。展示版号由[发行身份](../tools/release_identity.py)的 `tag` 派生。
+- **机器版号**　[mcmod.info](../mcmod.info) 的 `version`、构建版本、JAR 文件名中的版号、更新协议的版本字段和发行命令参数使用 `<兼容线>-<模组版本>`，不带 `v`。确定发行时才改 `mcmod.info`。展示版号由[发行身份](../tools/java/gtnhclienttweaks/maintenance/Release.java)的 `tag` 派生。
 
 模组版本为 `X.Y.Z`，可加 `-previewN`、`-betaN` 或 `-rcN`。同线先比较 X.Y.Z，再按 Preview < Beta < RC < 正式排序。同阶段按数字递增，可跳过阶段，已公开的阶段与序号撤回后也不回退或重用。模组版本号中，`-` 表示之前，`+` 表示之后，按从左往右解释。旧 0.0.1、0.0.2、0.1.0 不改。
 
 ### 2.1 开发与阶段收束
 
-普通构建由 [tools/version.py](../tools/version.py) 从当前提交可达的最近同线公开标签（新格式或真实历史旧标签）推导，不预定下一版。若该公开版之后有对应的可达阶段标签，改从最近的阶段计数。以机器版号 `2.9-0.4.1-beta2` 为例，按[分支命名](collaboration.md#分支与标签授权)追加以下后缀。
+普通构建由 [Version.java](../tools/java/gtnhclienttweaks/maintenance/Version.java) 从当前提交可达的最近同线公开标签（新格式或真实历史旧标签）推导，不预定下一版。若该公开版之后有对应的可达阶段标签，改从最近的阶段计数。以机器版号 `2.9-0.4.1-beta2` 为例，按[分支命名](collaboration.md#分支与标签授权)追加以下后缀。
 
 | 情形 | 后缀示例 |
 | --- | --- |
@@ -55,7 +55,7 @@ UTF-8 无 BOM、LF，遵循 [.gitignore](../.gitignore) 与 [.gitattributes](../
 
 **阶段标签**按[分支与标签授权](collaboration.md#分支与标签授权)取得明确批准后创建，格式为 `<兼容线>-v<模组版本>+stageN`，如 `2.9-v0.4.1-beta2+stage1`。每个公开基线从 1 起递增，不移动既有标签，不生成 Release 或更新清单。其他工作副本需有相同标签才能复现。进入下一公开基线后不继承旧阶段。
 
-构建身份与产物元数据的完整版本必须一致；当前构建写入 BuildVersion、JAR 内 mcmod.info、manifest 和文件名。界面公开版只显示模组号 `v0.4.1-beta2`，内部版完整显示 `2.9-v0.4.1-beta2+stage1+dev2.abcdef0`；通过 [ModVersion](../src/gtnhclienttweaks/common/ModVersion.java) 从机器身份统一派生。阶段包和开发包均属[内部试用包](#更新协议演进与跳板过渡)。迁移比较时内部包晚于对应公开基线，同一公开基线的内部包不按任务、阶段、提交数或哈希排先后。旧公开客户端可能无法从含 `+` 的迁移来源识别新版提示，版本号不决定数据格式。修改语法时用[共享样例](../test/version-cases.tsv)核对现有 Python 工具、[运行时](../src/gtnhclienttweaks/common/ModVersion.java)和更新助手。
+构建身份与产物元数据的完整版本必须一致；当前构建写入 BuildVersion、JAR 内 mcmod.info、manifest 和文件名。界面公开版只显示模组号 `v0.4.1-beta2`，内部版完整显示 `2.9-v0.4.1-beta2+stage1+dev2.abcdef0`；通过 [ModVersion](../src/gtnhclienttweaks/common/ModVersion.java) 从机器身份统一派生。阶段包和开发包均属[内部试用包](#更新协议演进与跳板过渡)。迁移比较时内部包晚于对应公开基线，同一公开基线的内部包不按任务、阶段、提交数或哈希排先后。旧公开客户端可能无法从含 `+` 的迁移来源识别新版提示，版本号不决定数据格式。修改语法时用[共享样例](../test/version-cases.tsv)核对维护端的严格发行身份、[运行时](../src/gtnhclienttweaks/common/ModVersion.java)和更新助手。
 
 ### 2.2 正式发布
 
@@ -124,7 +124,7 @@ UTF-8 无 BOM、LF，遵循 [.gitignore](../.gitignore) 与 [.gitattributes](../
 - 进程极端中断可能短暂缺少活动 JAR，不能依赖模组下次启动自修。关闭游戏并等待更新助手退出；按 `mods/gtnh-update-recovery-*/RECOVERY.txt` 核对原加载名称与旧 SHA-256，只有确认没有其他活动 ClientTweaks JAR、原目标名不存在时，复制已核摘要的同目录 `.rollback` 到原加载名称，不覆盖并保留备份。若副本缺失，可核对私有 `original.held`/`original.proof` 的旧 SHA 后按同样方法恢复；任何冲突、校验失败先停止。验证恢复后只有一个有效活动 JAR。未确认的现场不自动清扫。
 - 首次加载发现同线标准名与实际版本不符时，正常退出后由独立进程修正；更新优先。仅真实同父、同卷、已复核 Windows NTFS provider 的无覆盖移动可改名；占用时每隔 250 ms 最多重试 12 次，紧邻实际移动核对原件。冲突、内容变化或其他不可证环境保留有效旧名，不复制再删除；不能确认两个相关装载路径仅有一份有效包且另一确实缺失时不自动重启。手动改名和跨线名称保持原样。
 - 三类自动备份分别保留最近 3 份，互不抵扣。配置升级见上文。游戏显示首个界面后按本实例同线、文件名、摘要和 JAR 身份核对 `.rollback`。本地安装仅在替换成功后整理 `mods/.clienttweaks-install-*/` 内唯一的带摘要 `.bak`，复核 JAR 和摘要。两类 JAR 备份保留截止时间并列或无法确认的文件。历史无摘要副本、失败现场和混有其他文件的目录不清扫。
-- `0.4.0` 的 [VerifyUpdater](../test/VerifyUpdater.java) 已覆盖独立 JVM 退出修名、Windows 文件占用、连续替换和冲突保护。[安装脚本测试](../test/test_install.py) 使用临时实例。待实机核对旧更新器直升、首次正常退出修名、连续更新、回退和自定义文件名。单独记录实机结果。
+- `0.4.0` 的 [VerifyUpdater](../test/VerifyUpdater.java) 已覆盖独立 JVM 退出修名、Windows 文件占用、连续替换和冲突保护。[安装脚本测试](../test/gtnhclienttweaks/maintenance/InstallTest.java) 使用临时实例。待实机核对旧更新器直升、首次正常退出修名、连续更新、回退和自定义文件名。单独记录实机结果。
 
 #### 单人存档迁移
 
@@ -200,7 +200,7 @@ UTF-8 无 BOM、LF，遵循 [.gitignore](../.gitignore) 与 [.gitattributes](../
 
 当前 Java 验证套件与编译桩以 [`test/`](../test/) 为源码根，路径匹配 package 声明；第三方桩仅供测试，不进入产品包。发行产物是包含游戏加载入口、必要资源与许可文件的单个 Java 8 兼容 JAR。交互式布局预览源码位于 [`template/`](../template/) 与 [`template/preview.html`](../template/preview.html)。
 
-当前依赖图中，迁移业务包不依赖界面包，共享控件和桌面动作不反向引用组合页；构建时由 [test_migration_packages.py](../test/test_migration_packages.py) 检查依赖方向和界面写入入口。界面负责交互，不绕过已复核的预览及冻结授权执行导入导出。
+当前依赖图中，迁移业务包不依赖界面包，共享控件和桌面动作不反向引用组合页；构建时由 [MigrationRulesTest.java](../test/gtnhclienttweaks/maintenance/MigrationRulesTest.java) 检查依赖方向和界面写入入口。界面负责交互，不绕过已复核的预览及冻结授权执行导入导出。
 
 额外模组检查独立于可勾选的迁移项，不能进入文件写入或恢复流程。直接读取实例时只检查 `mods/` 与 `mods/1.7.10/` 中的 JAR 和 `.jar.disabled`。按 SHA-256 识别原版文件，按 Mod ID 集合对比其他文件；无 `mcmod.info` 但双方哈希一致的文件标记为相同。`Inventory` 每次扫描重新计算 JAR 的 SHA-256 摘要，并按文件内容哈希校验进程内存中的有上限 LRU 元数据缓存（不落盘），防止大小与修改时间未变的替换返回旧结果。ZIP v1 可选的 `extraMods` 仅供展示，最多 256 个文件、1024 个 ID。来源版本未知时清单可能包含官方模组。清单缺失、无效、扫描不完整或存在待确认模组时不能视为兼容证明；导入单人存档前若存在缺失、禁用、扫描不完整或待确认的来源额外模组，均须单独确认风险。
 
@@ -208,24 +208,24 @@ UTF-8 无 BOM、LF，遵循 [.gitignore](../.gitignore) 与 [.gitattributes](../
 
 #### 官方客户端基准
 
-[tools/versions.txt](../tools/versions.txt) 按升序列出已确认的兼容范围，构建脚本从首尾版本生成更新清单的 `gtnhRange`。日常构建直接读取已提交的 [packs.json](../assets/gtnhclienttweaks/packs.json)。新增支持版本时先按 3.1 节验证，再将全部对应的 Java 17–26 原版 ZIP 放入同一目录，使用 Python 3.10+ 和 JDK 17+ 运行以下命令。
+[tools/versions.txt](../tools/versions.txt) 按升序列出已确认的兼容范围，构建脚本从首尾版本生成更新清单的 `gtnhRange`。日常构建直接读取已提交的 [packs.json](../assets/gtnhclienttweaks/packs.json)。新增支持版本时先按 3.1 节验证，再将全部对应的 Java 17–26 原版 ZIP 放入同一目录，使用 JDK 17+ 运行以下命令。
 
 ```bash
-python tools/packs.py "<官方客户端 ZIP 目录>"
-python release.py --pack-dir <四版静态官包目录>
+java tools/Launcher.java packs "<官方客户端 ZIP 目录>"
+java tools/Launcher.java release --pack-dir <四版静态官包目录>
 ```
 
 生成器完整读取所有指定版本后才替换资源。相同模组文件共享一份摘要记录，相同配置共用一个值，变化的值按版本记录。`packs.json` 统一记录 Forge 个人偏好默认值、Angelica 画质字段（`javap` 提取并核对基础与 Java 17 构造器）、模组摘要，以及「单人玩法规则」（`Category.CUSTOM_CFG`，默认不勾选）的 8 个常用整合包 `.cfg` 白名单键（28 项，避免扫描全量配置或误抓模组运行时回写的版本戳）。遇到未识别的结构应核实来源。审查资源差异时检查各版本 JAR 数、核心模组身份、配置字段和各版本间的变化。原包与客户端实例都不提交。
 
-迁移字段必须先通过原生格式、类型及允许范围检查。基准只过滤已允许的字段，不能扩大可写范围。对具备原包基准的模组设置，来源值等于默认值或版本无法核实时不作常规迁移；已知新旧官方默认变化且来源恰为旧默认时，存在可迁真实差异即保留明确选择；只有实例目标实际值也匹配其可靠官方默认时才标记双默认，不自动选择、不混入普通可迁数。显式 ZIP 载荷保持原有选择语义。三个 `options.txt` 模组键位的四版官方 JAR 注册证据由 tools/packs.py 显式记录并生成 packs.json 的逐版本值，PackCatalog 只读取已证条目，其他版本返回未知，不推断运行时默认；旧默认字段单独在选择、冻结确认与原生执行间核对。其它按键、原版选项、NEI、JourneyMap 和本模组的显式偏好独立处理。预览以实际合并函数在内存中的输出为准。新增设置时同时检查直导、ZIP、重复导入、目标缺失、字段类型变化及恢复行为。
+迁移字段必须先通过原生格式、类型及允许范围检查。基准只过滤已允许的字段，不能扩大可写范围。对具备原包基准的模组设置，来源值等于默认值或版本无法核实时不作常规迁移；已知新旧官方默认变化且来源恰为旧默认时，存在可迁真实差异即保留明确选择；只有实例目标实际值也匹配其可靠官方默认时才标记双默认，不自动选择、不混入普通可迁数。显式 ZIP 载荷保持原有选择语义。三个 `options.txt` 模组键位的四版官方 JAR 注册证据由 [Packs.java](../tools/java/gtnhclienttweaks/maintenance/Packs.java) 显式记录并生成 packs.json 的逐版本值，PackCatalog 只读取已证条目，其他版本返回未知，不推断运行时默认；旧默认字段单独在选择、冻结确认与原生执行间核对。其它按键、原版选项、NEI、JourneyMap 和本模组的显式偏好独立处理。预览以实际合并函数在内存中的输出为准。新增设置时同时检查直导、ZIP、重复导入、目标缺失、字段类型变化及恢复行为。
 
 ### 4.2 构建依赖与命令
 
-实际命令及依赖见[贡献指南](../CONTRIBUTING.md#本地构建与验证)。文档和工具改动按实际范围验证，内部试用包不一律跑四官包。普通编译不依赖安装配置。自动化只用合成数据，不读取玩家实例。测试须隔离目录和环境，防止子进程继承本机启动器或实例配置而误操作真实数据；当前由[测试环境工具](../tools/test_environment.py)处理。
+实际命令及依赖见[贡献指南](../CONTRIBUTING.md#本地构建与验证)。文档和工具改动按实际范围验证，内部试用包不一律跑四官包。普通编译不依赖安装配置。自动化只用合成数据，不读取玩家实例。测试须隔离目录和环境，防止子进程继承本机启动器或实例配置而误操作真实数据；当前由[维护验证工具](../tools/java/gtnhclienttweaks/maintenance/JavaChecks.java)处理。
 
 迁移性能比较要固定来源、目标初态和勾选范围，分开计时查找实例、打开预览和实际导入。小样本耗时不能代表含存档、地图的大实例。用阶段耗时定位瓶颈，用[路径检查次数](../test/gtnhclienttweaks/migration/source/VerifyPathObservation.java)和[批量备份恢复开销](../test/VerifyBackupPathPerformance.java)判断重复工作，避免把单台机器的秒数定为通用门槛。
 
-[CI](../.github/workflows/ci.yml) 保留历史隐私、源码与文档、工具及可移植 Java 的有效检查；当前工具测试采用 Python，便携 Java 使用 JDK17。便携快检跳过两组规模测试，不代替相关性能验收。高风险迁移、更新或安装须相关失败/竞争/回退独审；发行候选在[完整准备](release.md#本地候选验收)时一次验证产品、四版静态官包样例、20,000 文件、1 GiB ZIP 和公开布局页面。仅[修订同版文案](release.md#仅修订文案)可凭原摘要和一致性比对复用完整验证，须重新审核。批准后首次发布轻量复建比对，仍只上传获审原件，外发、草稿及公开回读守卫按手册执行。可复用未受影响的已验有效证据；合成、离线与实机分别记录，不冒称完整产品或异机验证。
+[CI](../.github/workflows/ci.yml) 保留历史隐私、源码与文档、工具及可移植 Java 的有效检查；轻量维护测试与便携 Java 均使用 JDK17+，生产工具链另行准备。便携快检跳过两组规模测试，不代替相关性能验收。高风险迁移、更新或安装须相关失败/竞争/回退独审；发行候选在[完整准备](release.md#本地候选验收)时一次验证产品、四版静态官包样例、20,000 文件、1 GiB ZIP 和公开布局页面。仅[修订同版文案](release.md#仅修订文案)可凭原摘要和一致性比对复用完整验证，须重新审核。批准后首次发布轻量复建比对，仍只上传获审原件，外发、草稿及公开回读守卫按手册执行。可复用未受影响的已验有效证据；合成、离线与实机分别记录，不冒称完整产品或异机验证。
 
 ### 4.3 实机验收与本地实例安装策略
 

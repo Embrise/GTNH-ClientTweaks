@@ -6,12 +6,14 @@
 
 | 目标 | 命令 |
 |---|---|
-| 本地完整验证 | `python release.py --pack-dir <官包目录>` |
-| 本地准备已合主线的发行候选 | `python release.py --prepare <机器版号> --pack-dir <官包目录>` |
-| 仅修订同版文案后重新准备 | `python release.py --prepare <机器版号> --reuse <原候选>/metadata.json --reuse-sha256 <原准备摘要>` |
-| 维护者明确批准标签创建及线上发行后发布 | `python release.py --publish <机器版号> --approved <候选>/metadata.json --approved-sha256 <获审摘要>` |
+| 本地完整验证 | `java tools/Launcher.java release --pack-dir <官包目录>` |
+| 本地准备已合主线的发行候选 | `java tools/Launcher.java release --prepare <机器版号> --pack-dir <官包目录>` |
+| 仅修订同版文案后重新准备 | `java tools/Launcher.java release --prepare <机器版号> --reuse <原候选>/metadata.json --reuse-sha256 <原准备摘要>` |
+| 维护者明确批准标签创建及线上发行后发布 | `java tools/Launcher.java release --publish <机器版号> --approved <候选>/metadata.json --approved-sha256 <获审摘要> --authorize-tag <准确公开标签> --authorize-online <同准确标签>` |
 
 前三项不联网、不发布。首次准备直接跑完整验证，无需事先再跑一遍本地完整验证。发布无需官包目录，仍需本地离线 Gradle 环境。命令参数取自 `mcmod.info`，不带 `v`。公开发行只使用[新标签格式](development.md#2-版本号与发布规范)，如 `2.9-v0.4.1-beta3`，GitHub Release 标题直接为 `GTNH-ClientTweaks 2.9-v0.4.1-beta3`；实际发行始终使用获审原件，公开旧标签、附件及历史地址保持原样并按真实地址读取。不再生成旧格式标签，不创建阶段标签的 Release。
+
+`--authorize-tag` 与 `--authorize-online` 分别记录维护者实际明确批准的准确公开标签及线上发行范围；参数本身不能授权任何行为。Windows 候选原件核验使用系统 `fsutil hardlink list` 检查指定普通文件是否存在额外硬链接，无法核实时停止；它不是日常构建依赖。
 
 ## 发行前收束
 
@@ -44,7 +46,7 @@
 
 `metadata.json` 固定源码 commit/tree、Pages 基点、版号和每份材料的路径/大小/SHA（含实际 JAR）。快照包含源版号与对应公告、正式版 README、实际 JAR、实际有序生产输入、GitHub 正文、完整 v1 清单及 index.html。维护者批准 metadata 的完整 SHA，不自行重取被修改材料的摘要当作批准。
 
-复建通过只能说明新包通过了检查，不能证明它与获审包一致。首次实际发布前须复建产品并重新生成布局页面（当前使用 `compareCandidate`），发行脚本比对有序编译输入、JAR 有效条目、文案、清单和页面。产品、官包、规模、工具和页面交互测试已在完整准备时执行（当前工具测试包含 Python），批准后不重复跑。轻量复建不能单独作为完整验收。ZIP 时间戳也会改变整包摘要，因此只上传获审原件。实质变化重新审核。批准摘要固定的是材料，实际发布仍须明确授权。
+复建通过只能说明新包通过了检查，不能证明它与获审包一致。首次实际发布前须复建产品并重新生成布局页面（当前使用 `compareCandidate`），发行脚本比对有序编译输入、JAR 有效条目、文案、清单和页面。产品、官包、规模、工具和页面交互测试已在完整准备时执行（维护工具测试使用 JDK17+），批准后不重复跑。轻量复建不能单独作为完整验收。ZIP 时间戳也会改变整包摘要，因此只上传获审原件。实质变化重新审核。批准摘要固定的是材料，实际发布仍须明确授权。
 
 ## 一份文案
 
@@ -61,7 +63,7 @@
 
 ### 游戏内累计日志
 
-v1 根始终为最新正式版。预发仅更新可选的 `prerelease` 节点，保留正式根和历史，正式发布移除预发节点。正式历史至多四条（含本版共五版），预发包含至多五个前序正式版及同数字版本已公开的预发。以[获审 Pages 基点的实际清单记录](../tools/release_notes.py)为准，草稿、标签和嵌套摘要都不能单独证明发布过。撤回保留历史说明，不再推荐下载。旧单版摘要仍可用。
+v1 根始终为最新正式版。预发仅更新可选的 `prerelease` 节点，保留正式根和历史，正式发布移除预发节点。正式历史至多四条（含本版共五版），预发包含至多五个前序正式版及同数字版本已公开的预发。以[获审 Pages 基点的实际清单记录](../tools/java/gtnhclienttweaks/maintenance/ReleaseNotes.java)为准，草稿、标签和嵌套摘要都不能单独证明发布过。撤回保留历史说明，不再推荐下载。旧单版摘要仍可用。
 
 ## 推送预检
 
