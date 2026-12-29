@@ -6,7 +6,12 @@
 
 为 GT New Horizons 打造的非官方客户端辅助模组
 
-当前正式版 **2.9-v0.4.1** ｜ GTNH **2.9.0–2.9.3** ｜ Java **17–26**
+[![Release](https://img.shields.io/github/v/release/Embrise/GTNH-ClientTweaks?label=Release&color=2ea44f)](https://github.com/Embrise/GTNH-ClientTweaks/releases/latest)
+[![CI](https://github.com/Embrise/GTNH-ClientTweaks/actions/workflows/ci.yml/badge.svg?branch=2.9)](https://github.com/Embrise/GTNH-ClientTweaks/actions/workflows/ci.yml)
+[![Downloads](https://img.shields.io/github/downloads/Embrise/GTNH-ClientTweaks/total?label=Downloads&color=007ec6)](https://github.com/Embrise/GTNH-ClientTweaks/releases)
+[![GTNH 2.9.0–2.9.3](https://img.shields.io/badge/GTNH-2.9.0--2.9.3-8a6e38)](docs/user-guide.md)
+
+Java **17–26**
 
 ### [⬇ 下载最新版](https://github.com/Embrise/GTNH-ClientTweaks/releases/latest)
 
