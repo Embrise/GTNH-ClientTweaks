@@ -9,14 +9,17 @@ const ctx = {
   scale(){}, drawImage(){}, fillText(s){ labels.push(s); }
 };
 function element() {
-  return {value:'',children:[],add(){},append(b){this.children.push(b)},setAttribute(){},getContext(){return ctx}};
+  return {value:'',children:[],add(){},append(...b){this.children.push(...b)},set innerHTML(value){this.children=[]},scrollIntoView(){},setAttribute(){},getContext(){return ctx}};
 }
 const all = {};
 const get = id => all[id] ??= element();
 get('modes').children = Array.from({length:4},element);
-get('range').value = 72;
+get('range').value = 200;
 const run = new Function('document','Option',html.split('<script>')[1].split('</script>')[0]);
 run({getElementById:get,createElement:element},class {});
+assert(get('selection').textContent.includes('200'));
+assert(get('result').textContent.includes('倒 U'));
+assert.equal(get('gallery').children.length,0);
 const groups = get('quick').children.map(row=>row.children[1].children);
 assert.deepEqual(groups.map(group=>group.length), [19,8,7]);
 const choices = groups.flat();
@@ -40,4 +43,31 @@ for (const size of ['2560x1351','2560x1440','2560x1600']) {
     assert(get('result').textContent.includes(expected));
   }
 }
+get('size').value='2560x1440';
+get('size').onchange();
+for (const scale of ['4','7','9']) {
+  get('scale').value=scale;
+  get('scale').onchange();
+  for (const count of ['200 格','木箱']) {
+    choices.find(b=>b.textContent===count).onclick();
+    for (const i of [0,3]) {
+      get('modes').children[i].onclick();
+      assert.equal(get('screen').width,2560);
+      assert.equal(get('screen').height,1440);
+      assert(get('result').textContent.includes('形'));
+      if (scale==='7' && count==='200 格') {
+        assert.equal(get('left').textContent,i===0?'左侧书签　7 列':'左侧书签　5 列');
+        assert.equal(get('right').textContent,i===0?'右侧物品　8 列':'右侧物品　15 列');
+      }
+    }
+  }
+}
+get('galleryBox').open=true;
+get('galleryBox').ontoggle();
+assert.equal(get('gallery').children.length,21);
+get('batch').value='1';
+get('batch').onchange();
+assert.equal(get('gallery').children.length,16);
+get('gallery').children[15].onclick();
+assert.equal(+get('range').value,16);
 console.log(choices.length,'presets, four modes and title rules passed');
