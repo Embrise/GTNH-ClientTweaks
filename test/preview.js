@@ -16,7 +16,7 @@ const get = id => all[id] ??= element();
 get('modes').children = Array.from({length:4},element);
 get('range').value = 200;
 const run = new Function('document','Option',html.split('<script>')[1].split('</script>')[0]);
-run({getElementById:get,createElement:element},class {});
+run({getElementById:get,createElement:element},class {constructor(text,value){this.textContent=text;this.value=value}});
 assert(get('selection').textContent.includes('200'));
 assert(get('result').textContent.includes('倒 U'));
 assert.equal(get('gallery').children.length,0);
@@ -24,6 +24,19 @@ const groups = get('quick').children.map(row=>row.children[1].children);
 assert.deepEqual(groups.map(group=>group.length), [19,8,7]);
 const choices = groups.flat();
 assert.equal(new Set(choices.map(b=>b.textContent)).size,34);
+const selectGroups=get('preset').children;
+assert.deepEqual(selectGroups.map(group=>group.children.length),[19,8,7]);
+assert.deepEqual(selectGroups.flatMap(group=>group.children.map(option=>option.value)),choices.map(b=>b.textContent));
+get('preset').value='木箱';
+get('preset').onchange();
+assert.equal(+get('range').value,27);
+assert.equal(get('count').value,27);
+assert(get('selection').textContent.includes('木箱'));
+choices.find(b=>b.textContent==='钢箱').onclick();
+assert.equal(get('preset').value,'钢箱');
+get('range').value=123;
+get('range').oninput();
+assert.equal(get('preset').value,'');
 for(const mode of get('modes').children) {
   mode.onclick();
   for(const b of choices) {
