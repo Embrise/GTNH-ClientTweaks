@@ -124,6 +124,21 @@ public final class CommonTest {
         rejects(()->RfgInputs.extract(archive("x.txt"),target,true),"unapproved duplicate exception");
         Files.writeString(target.resolve("x.txt"),"other");rejects(()->RfgInputs.extract(archive("x.txt"),target,false),"conflicting existing member");yes(Files.readString(target.resolve("x.txt")).equals("other"),"original preserved");
         yes(!Files.exists(work.resolve("outside")),"no escaping file");
+        // Explicit preparation can reuse a verified input, but must not accept
+        // a conflicting file or a partial/extra-member tree.
+        Path fixed=work.resolve("fixed-input");byte[] fixedBytes="fixture".getBytes(StandardCharsets.UTF_8);
+        Files.write(fixed,fixedBytes);
+        var fixedEntry=new HashMap<String,Object>(Map.of("path","synthetic","bytes",fixedBytes.length,"sha256",Gradle.digest(fixedBytes)));
+        yes(Arrays.equals(RfgInputs.verifiedFile(fixed,fixedEntry),fixedBytes),"Reuse exact prepared file");
+        Files.writeString(fixed,"changed");rejects(()->RfgInputs.verifiedFile(fixed,fixedEntry),"Conflicting fixed input retained");
+        yes(Files.readString(fixed).equals("changed"),"No overwrite of fixed input");
+        Path fixedTree=Files.createDirectory(work.resolve("fixed-tree"));Files.write(fixedTree.resolve("member"),fixedBytes);
+        String treeHash=Gradle.digest(("member\0"+Gradle.digest(fixedBytes)+"\n").getBytes(StandardCharsets.UTF_8));
+        var treeEntry=new HashMap<String,Object>(Map.of("path","synthetic-tree","files",1,"bytes",fixedBytes.length,"treeSha256",treeHash));
+        RfgInputs.verifiedTree(fixedTree,treeEntry);assertions++;
+        Files.writeString(fixedTree.resolve("unknown"),"keep");
+        rejects(()->RfgInputs.verifiedTree(fixedTree,treeEntry),"Unknown tree member cannot count as prepared");
+        yes(Files.readString(fixedTree.resolve("unknown")).equals("keep"),"Unknown tree member retained");
         Path foreign=Files.createDirectory(work.resolve("foreign"));Path base=foreign.resolve("build/gradle");Files.createDirectories(base);Files.writeString(base.resolve("keep"),"unknown");
         rejects(()->Gradle.workspace(foreign),"unowned workspace");yes(Files.readString(base.resolve("keep")).equals("unknown"),"unknown preserved");
         Path clean=Files.createDirectory(work.resolve("owned"));Path owned=Gradle.workspace(clean);Path cache=owned.resolve("user-home/wrapper/dists/gradle-9.7.1-bin/1w1c7tv4s851m17nbqdsro2tv");Path lib=cache.resolve("gradle-9.7.1/lib");Files.createDirectories(lib);

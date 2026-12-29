@@ -5,7 +5,7 @@ rootProject.name = 'maintenance'
 def repo = settingsDir.toPath().parent.toAbsolutePath().normalize()
 def owned = repo.resolve('build/gradle')
 def selectedHome = gradle.gradleUserHomeDir.toPath().toAbsolutePath().normalize()
-def standalone = selectedHome == owned.resolve('tools-home')
+def standalone = gradle.parent == null
 def output = owned.resolve(standalone ? 'maintenance-local' : 'maintenance')
 def files = java.nio.file.Files
 def nofollow = java.nio.file.LinkOption.NOFOLLOW_LINKS
@@ -20,7 +20,7 @@ plain(owned,true)
 plain(owned.resolve('owner'),false)
 if (files.readString(owned.resolve('owner')) != marker) throw new GradleException('Unowned Gradle workspace')
 plain(selectedHome,true)
-if (!standalone && selectedHome != owned.resolve('user-home'))
+if (selectedHome != owned.resolve('user-home'))
     throw new GradleException('Use the prepared project Gradle user home')
 // Direct IDE Gradle operations use the same standalone lock. The source
 // launcher owns it across its child Gradle build and subsequent Java call.

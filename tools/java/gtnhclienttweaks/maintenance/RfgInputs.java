@@ -5,6 +5,8 @@ import java.net.*;
 import java.nio.*;
 import java.nio.charset.*;
 import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.security.MessageDigest;
 import java.util.*;
 import java.util.zip.*;
 
@@ -91,18 +93,174 @@ final class RfgInputs {
             else write(out,entry.getValue());
         }
     }
+    private static Path locate(Path user,Map<String,Object> entry) throws Exception {
+        Path relative=Path.of((String)entry.get("path"));
+        Path target=user.resolve(relative).normalize();
+        if(relative.isAbsolute() || target.equals(user.resolve("caches"))
+                || !target.startsWith(user.resolve("caches"))) {
+            throw new IllegalArgumentException("Invalid pinned RFG cache path");
+        }
+        Path cursor=user;
+        Gradle.plain(cursor,true);
+        for(Path part:user.relativize(target.getParent())) {
+            cursor=cursor.resolve(part);
+            if(Gradle.exists(cursor))Gradle.plain(cursor,true);
+        }
+        return target;
+    }
+
+    private static boolean matches(byte[] raw,Map<String,Object> entry) throws Exception {
+        return raw.length==((Number)entry.get("bytes")).longValue()
+                && Gradle.digest(raw).equals(entry.get("sha256"));
+    }
+
+    static byte[] verifiedFile(Path path,Map<String,Object> entry) throws Exception {
+        Gradle.plain(path,false);
+        long size=Files.size(path);
+        Map<String,Object> alternative=entry.get("alternative")==null?null:Json.object(entry.get("alternative"));
+        if(size!=((Number)entry.get("bytes")).longValue()
+                && (alternative==null || size!=((Number)alternative.get("bytes")).longValue())) {
+            throw new IllegalArgumentException("Incomplete or conflicting pinned RFG input: "+entry.get("path"));
+        }
+        byte[] raw;
+        try(var in=Files.newInputStream(path)){raw=in.readNBytes(Math.toIntExact(size)+1);}
+        if(!matches(raw,entry) && (alternative==null || !matches(raw,alternative))) {
+            throw new IllegalArgumentException("Conflicting pinned RFG input: "+entry.get("path"));
+        }
+        return raw;
+    }
+
+    static void verifiedTree(Path path,Map<String,Object> entry) throws Exception {
+        Gradle.plain(path,true);
+        Map<String,String> records=new TreeMap<>();
+        long[] bytes={0L};
+        long maximum=((Number)entry.get("bytes")).longValue();
+        Files.walkFileTree(path,new SimpleFileVisitor<Path>() {
+            @Override
+            public FileVisitResult preVisitDirectory(Path p,BasicFileAttributes attrs) throws IOException {
+                if(attrs.isSymbolicLink() || attrs.isOther() || !p.toRealPath().equals(p))
+                    throw new IOException("Redirected pinned RFG tree");
+                return FileVisitResult.CONTINUE;
+            }
+            @Override
+            public FileVisitResult visitFile(Path p,BasicFileAttributes attrs) throws IOException {
+                if(!attrs.isRegularFile() || attrs.isSymbolicLink() || attrs.isOther() || !p.toRealPath().equals(p)
+                        || records.size()>=((Number)entry.get("files")).intValue()
+                        || (bytes[0]+=attrs.size())>maximum)
+                    throw new IOException("Conflicting pinned RFG tree entry");
+                try {
+                    records.put(path.relativize(p).toString().replace('\\','/'),Gradle.digest(Files.readAllBytes(p)));
+                } catch(Exception ex){throw new IOException("Cannot verify pinned RFG tree",ex);}
+                return FileVisitResult.CONTINUE;
+            }
+        });
+        var digest=MessageDigest.getInstance("SHA-256");
+        for(var item:records.entrySet()) {
+            digest.update((item.getKey()+"\0"+item.getValue()+"\n").getBytes(StandardCharsets.UTF_8));
+        }
+        String hash=HexFormat.of().formatHex(digest.digest());
+        if(!treeMatches(records.size(),bytes[0],hash,entry)
+                && (entry.get("preparation")==null
+                || !treeMatches(records.size(),bytes[0],hash,Json.object(entry.get("preparation"))))) {
+            throw new IllegalArgumentException("Incomplete or conflicting pinned RFG tree: "+entry.get("path"));
+        }
+    }
+
+    private static boolean treeMatches(int count,long bytes,String hash,Map<String,Object> expected) {
+        return count==((Number)expected.get("files")).intValue()
+                && bytes==((Number)expected.get("bytes")).longValue()
+                && hash.equals(expected.get("treeSha256"));
+    }
+
+    private static void publishFile(Path destination,byte[] raw) throws Exception {
+        Gradle.directory(destination.getParent());
+        Path temporary=Files.createTempFile(destination.getParent(),"rfg-input-",".part");
+        Files.write(temporary,raw,StandardOpenOption.TRUNCATE_EXISTING);
+        if(!Arrays.equals(raw,Files.readAllBytes(temporary)))
+            throw new IOException("Prepared RFG input changed before publication");
+        // Same filesystem; no replacement. An interrupted scratch file is not
+        // a valid target and never authorizes removing an unknown destination.
+        Files.move(temporary,destination);
+    }
+
+    private static byte[] ensureFile(Path destination,Map<String,Object> entry,String url) throws Exception {
+        if(Gradle.exists(destination))return verifiedFile(destination,entry);
+        byte[] raw=download(url);
+        verify(raw,entry);
+        publishFile(destination,raw);
+        return raw;
+    }
+
+    @FunctionalInterface
+    private interface TreePreparation {void run(Path staging) throws Exception;}
+
+    private static void ensureTree(Path destination,Map<String,Object> expected,TreePreparation prepare) throws Exception {
+        if(Gradle.exists(destination)){verifiedTree(destination,expected);return;}
+        Gradle.directory(destination.getParent());
+        Path staging=Files.createTempDirectory(destination.getParent(),"rfg-input-");
+        prepare.run(staging);
+        verifiedTree(staging,expected);
+        // Only a complete verified tree reaches its actual fixed cache name.
+        Files.move(staging,destination);
+    }
+
     static void prepare(Path root,Path user) throws Exception {
-        var manifest=Json.object(Json.read(root.resolve("gradle/rfg-offline-inputs.json")));var files=Json.array(manifest.get("files"));var trees=Json.array(manifest.get("trees"));
-        var first=Json.object(files.get(0));verify(INDEX,Json.object(first.get("alternative")));
-        byte[] raw=download(VERSION_URL);var second=Json.object(files.get(1));verify(raw,second);
-        var version=Json.object(Json.parse(new String(raw,StandardCharsets.UTF_8)));var downloads=Json.object(version.get("downloads"));
-        if(!"1.7.10".equals(version.get("id"))||!CLIENT_URL.equals(Json.object(downloads.get("client")).get("url"))||!SERVER_URL.equals(Json.object(downloads.get("server")).get("url")))throw new IllegalArgumentException("Unexpected pinned Minecraft version metadata");
-        write(user.resolve((String)first.get("path")),INDEX);write(user.resolve((String)second.get("path")),raw);
-        String[] urls={CLIENT_URL,SERVER_URL,FERNFLOWER_URL};for(int i=0;i<urls.length;i++){raw=download(urls[i]);var entry=Json.object(files.get(i+2));verify(raw,entry);write(user.resolve((String)entry.get("path")),raw);}
-        byte[] ff=unpack(raw,false).get("fernflower.jar");var ffEntry=Json.object(files.get(5));if(ff==null)throw new IllegalArgumentException("Missing fernflower JAR");verify(ff,ffEntry);write(user.resolve((String)ffEntry.get("path")),ff);
-        Path mcp=user.resolve((String)Json.object(trees.get(0)).get("path"));extract(download(MCP_SRG_URL),mcp,false);extract(download(MCP_STABLE_URL),mcp,false);
-        Path forge=user.resolve((String)Json.object(trees.get(1)).get("path"));extract(download(FORGE_URL),forge,true);
-        for(String name:List.of("sources","resources")){Path archive=forge.resolve(name+".zip");if(Gradle.exists(archive)){Gradle.plain(archive,false);extract(Files.readAllBytes(archive),forge.resolve("src/main/"+(name.equals("sources")?"java":"resources")),false);}}
-        System.out.println("RFG direct inputs prepared; Gradle will verify the pinned inputs.");
+        var manifest=Json.object(Json.read(root.resolve("gradle/rfg-offline-inputs.json")));
+        var files=Json.array(manifest.get("files"));
+        var trees=Json.array(manifest.get("trees"));
+        if(!Long.valueOf(1).equals(manifest.get("format")) || files.size()!=6 || trees.size()!=2)
+            throw new IllegalArgumentException("Unexpected pinned RFG preparation manifest");
+        var paths=new ArrayList<Path>();
+        int reused=0;
+        // Diagnose conflicts before downloading or writing any missing input.
+        for(Object item:files) {
+            var entry=Json.object(item);
+            Path path=locate(user,entry);
+            if(Gradle.exists(path)){verifiedFile(path,entry);reused++;}
+            paths.add(path);
+        }
+        var treePaths=new ArrayList<Path>();
+        for(Object item:trees) {
+            var entry=Json.object(item);
+            Path path=locate(user,entry);
+            if(Gradle.exists(path)){verifiedTree(path,entry);reused++;}
+            treePaths.add(path);
+        }
+
+        var first=Json.object(files.get(0));
+        verify(INDEX,Json.object(first.get("alternative")));
+        if(!Gradle.exists(paths.get(0)))publishFile(paths.get(0),INDEX);
+        byte[] raw=ensureFile(paths.get(1),Json.object(files.get(1)),VERSION_URL);
+        var version=Json.object(Json.parse(new String(raw,StandardCharsets.UTF_8)));
+        var downloads=Json.object(version.get("downloads"));
+        if(!"1.7.10".equals(version.get("id"))
+                || !CLIENT_URL.equals(Json.object(downloads.get("client")).get("url"))
+                || !SERVER_URL.equals(Json.object(downloads.get("server")).get("url")))
+            throw new IllegalArgumentException("Unexpected pinned Minecraft version metadata");
+
+        ensureFile(paths.get(2),Json.object(files.get(2)),CLIENT_URL);
+        ensureFile(paths.get(3),Json.object(files.get(3)),SERVER_URL);
+        byte[] archive=ensureFile(paths.get(4),Json.object(files.get(4)),FERNFLOWER_URL);
+        if(!Gradle.exists(paths.get(5))) {
+            byte[] ff=unpack(archive,false).get("fernflower.jar");
+            if(ff==null)throw new IllegalArgumentException("Missing fernflower JAR");
+            verify(ff,Json.object(files.get(5)));
+            publishFile(paths.get(5),ff);
+        }
+        ensureTree(treePaths.get(0),Json.object(trees.get(0)),staging->{
+            extract(download(MCP_SRG_URL),staging,false);
+            extract(download(MCP_STABLE_URL),staging,false);
+        });
+        ensureTree(treePaths.get(1),Json.object(trees.get(1)),staging->{
+            extract(download(FORGE_URL),staging,true);
+            for(String name:List.of("sources","resources")) {
+                Path member=staging.resolve(name+".zip");
+                if(Gradle.exists(member)) {
+                    Gradle.plain(member,false);
+                    extract(Files.readAllBytes(member),staging.resolve("src/main/"+(name.equals("sources")?"java":"resources")),false);
+                }
+            }
+        });
+        System.out.println("RFG fixed inputs prepared: "+reused+" reused, "+(8-reused)+" newly prepared; Gradle will independently verify them.");
     }
 }

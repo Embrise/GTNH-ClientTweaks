@@ -10,9 +10,9 @@
 
 ## 本地构建与验证
 
-**轻量维护只需 Git、JDK17+ 与独立的 Gradle 分发。** 在仓库根运行 `java tools/Launcher.java --help`（无需准备任何依赖）；首次获准联网执行 `java tools/Launcher.java prepare-tools`，此后命令离线复用 `build/gradle/tools-home/`，不解析宿主插件，不需游戏或整合包。生产构建另需 Git 完整历史及发行标签、JDK25（Gradle/RFG插件及产品编译）与 JDK17（RFG反编译和宿主补丁编译），以及已准备好的 Gradle 缓存。当前生产构建使用 Gradle Wrapper 9.7.1 / RFG 2.0.5，产物目标为 Java 8 字节码及 API（`--release 8`）；不把静态或隔离 JVM 检查当成两类官包的实际游戏兼容声明。
+**轻量维护只需 Git、JDK17+ 与独立的 Gradle 分发。** 在仓库根运行 `java tools/Launcher.java --help`（无需准备任何依赖）；首次获准联网执行 `java tools/Launcher.java prepare-tools`，此后命令离线复用项目专属 `build/gradle/user-home/` 中同一固定 Wrapper 分发，不解析宿主插件，不需游戏或整合包；轻量与生产共享依赖缓存但各有独立工程输出。旧 `tools-home` 不自动删除。生产构建另需 Git 完整历史及发行标签、JDK25（Gradle/RFG插件及产品编译）与 JDK17（RFG反编译和宿主补丁编译），以及已准备好的 Gradle 缓存。当前生产构建使用 Gradle Wrapper 9.7.1 / RFG 2.0.5，产物目标为 Java 8 字节码及 API（`--release 8`）；不把静态或隔离 JVM 检查当成两类官包的实际游戏兼容声明。
 
-首次准备设置 `JAVA_HOME`（JDK25）；常规安装的 JDK17 由 Gradle 自动发现，非标准安装目录可设 `JDK17_HOME` 或 Java 的标准 Gradle 属性 `-Dorg.gradle.java.installations.paths=<路径列表>`；如果通过 JDK17 启动 `java tools/Launcher.java`，可直接使用当前 JVM。不会自动下载未知工具链，CI 固定工具链版本。，仅在批准联网后运行 `java tools/Launcher.java prepare`。它准备轻量工具、生产 RFG 的固定原料及实际编译依赖，不生成玩家 JAR；首次生产编译在随后离线任务完成。不得直接运行未准备的 Wrapper（首次启动可能下载）。中断后保留旧缓存，以空的项目缓存重新准备。日常入口先核缓存和 Wrapper 配置，再启动 Gradle 的离线任务；不依赖玩家实例、整合包或 Node.js。
+首次准备设置 `JAVA_HOME`（JDK25）；常规安装的 JDK17 由 Gradle 自动发现，非标准安装目录可设 `JDK17_HOME` 或 Java 的标准 Gradle 属性 `-Dorg.gradle.java.installations.paths=<路径列表>`；如果通过 JDK17 启动 `java tools/Launcher.java`，可直接使用当前 JVM。不会自动下载未知工具链，CI 固定工具链版本。，仅在批准联网后运行 `java tools/Launcher.java prepare`。它准备轻量工具、生产 RFG 的固定原料及实际编译依赖，不生成玩家 JAR；首次生产编译在随后离线任务完成。不得直接运行未准备的 Wrapper（首次启动可能下载）。中断后重试会复用已校验的完整固定原料；缺失项可重新准备，冲突或未验证的局部树停止并提示具体路径，保留旧材料。日常入口先核缓存和 Wrapper 配置，再启动 Gradle 的离线任务；不依赖玩家实例、整合包或 Node.js。
 
 日常命令按需要选择，不必全部跑：
 
@@ -32,7 +32,7 @@ JAR 在 `build/gradle/project/product/`，普通构建自动派生[内部版本]
 
 ### 工程模型与验证分级
 
-维护工程在 [tools](tools/build.gradle)，可独立导入支持 Gradle 的 IDE（Gradle user home 设为已准备的 `build/gradle/tools-home/`）；同一独立输出域的并发命令由 OS 文件锁等待，避免两个 JDK/daemon 重写正在使用的维护类，生产复合工程仍有独立输出；Foundation、身份、隐私、源码检查及事务源码集分别编译，维护测试使用 Gradle JavaExec 的独立任务（例如 runCommonTest，可在 IDE 运行或调试）。生产工程单向消费维护工程，不需从 Gradle 回调动态编译程序。修改独立规则时只运行实际相关验证；共享规则仍核对所有实际消费者。
+维护工程在 [tools](tools/build.gradle)，可独立导入支持 Gradle 的 IDE（Gradle user home 设为已准备的 `build/gradle/user-home/`）；同一独立输出域的并发命令由 OS 文件锁等待，避免两个 JDK/daemon 重写正在使用的维护类，生产复合工程仍有独立输出；Foundation、身份、隐私、源码检查及事务源码集分别编译，维护测试使用 Gradle JavaExec 的独立任务（例如 runCommonTest，可在 IDE 运行或调试）。生产工程单向消费维护工程，不需从 Gradle 回调动态编译程序。修改独立规则时只运行实际相关验证；共享规则仍核对所有实际消费者。
 
 | 阶段 | 最低要求 | 何时扩大 |
 | --- | --- | --- |

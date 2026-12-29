@@ -61,10 +61,8 @@ public final class Launcher {
         invoke(root,tasks,result,candidate,false);
     }
     public static void invoke(Path root,List<String> tasks,Path result,boolean candidate,boolean preparing) throws Exception {
-        Path base=workspace(root),user=base.resolve("user-home"),wrapper=root.resolve("gradle/wrapper/gradle-wrapper.jar"),properties=wrapper.resolveSibling("gradle-wrapper.properties");
-        plain(wrapper,false);plain(properties,false);
-        if(!digest(Files.readAllBytes(wrapper)).equals(WRAPPER_SHA)||!wrapperPropertiesOk(Files.readAllBytes(properties)))throw new IllegalArgumentException("Unverified Gradle Wrapper distribution configuration");
-        for(String name:List.of("init.gradle","init.gradle.kts","init.d","gradle.properties"))if(exists(user.resolve(name)))throw new IllegalArgumentException("Unexpected Gradle user configuration: "+name);
+        Path base=workspace(root),user=base.resolve("user-home"),wrapper=root.resolve("gradle/wrapper/gradle-wrapper.jar");
+        checkWrapper(root,user);
         if(result!=null) {plain(result,true);if(!result.getParent().equals(base.resolve("results"))||!empty(result))throw new IllegalArgumentException("Expected unique empty Gradle result directory");}
         String jdk=System.getenv("JAVA_HOME"),jdk17=System.getenv("JDK17_HOME");
         if ((jdk17==null||jdk17.isBlank()) && Runtime.version().feature()==17)jdk17=System.getProperty("java.home");
@@ -105,8 +103,8 @@ public final class Launcher {
         return retained;
     }
     public static final List<String> PRODUCTION_TASKS=List.of("assemble","build","check","clean","help","verifyCore","verifyUpdater","verifyMigration","verifyPlugin","verifyMaintenance","verifyProductCI","verifyArtifactIdentity","prepareProductionDependencies","verifyRuntimeCompatibility");
-    public static Path toolsHome(Path root) throws Exception {
-        Path home=workspace(root).resolve("tools-home"); directory(home); return home;
+    public static Path userHome(Path root) throws Exception {
+        return workspace(root).resolve("user-home");
     }
     public static Path dist(Path user) {
         return user.resolve("wrapper/dists/gradle-9.7.1-bin/1w1c7tv4s851m17nbqdsro2tv");
@@ -119,11 +117,34 @@ public final class Launcher {
         for(String name:List.of("init.gradle","init.gradle.kts","init.d","gradle.properties"))
             if(exists(user.resolve(name)))throw new IllegalArgumentException("Unexpected Gradle user configuration: "+name);
     }
+    public static void prepareTools(Path root) throws Exception {
+        Path user=userHome(root);
+        checkWrapper(root,user);
+        Path distribution=dist(user);
+        // Neither ordinary light work nor an explicit first preparation needs
+        // a second identical wrapper distribution. Check existing parent paths
+        // before allowing the fixed Wrapper to create any missing directories.
+        for(Path path:List.of(distribution.getParent().getParent().getParent(),
+                distribution.getParent().getParent(),distribution.getParent())) {
+            if(exists(path))plain(path,true);
+        }
+        if(exists(distribution)) {
+            try {requireCached(distribution);}
+            catch(Exception ex) {
+                throw new IllegalArgumentException("Incomplete fixed Gradle distribution; preserve its specific cache subtree before retrying",ex);
+            }
+            System.out.println("Verified Gradle distribution already prepared");
+            return;
+        }
+        tools(root,List.of("--version"),true);
+        requireCached(distribution);
+    }
+
     public static void tools(Path root,List<String> tasks,boolean prepare) throws Exception {
-        Path base=workspace(root),user=toolsHome(root);checkWrapper(root,user);
+        Path base=workspace(root),user=userHome(root);checkWrapper(root,user);
         if(!prepare) {
             try {requireCached(dist(user));}
-            catch(Exception ex){throw new IllegalArgumentException("Maintenance Gradle distribution missing or incomplete. Run java tools/Launcher.java prepare-tools explicitly; preserve interrupted caches.",ex);}
+            catch(Exception ex){throw new IllegalArgumentException("Maintenance Gradle distribution missing or incomplete. Run java tools/Launcher.java prepare-tools explicitly; preserve the incomplete distribution subtree.",ex);}
         }
         boolean windows=System.getProperty("os.name").startsWith("Windows");
         Path executable=Path.of(System.getProperty("java.home"),"bin",windows?"java.exe":"java");
@@ -157,14 +178,12 @@ public final class Launcher {
         var rest=args.subList(1,args.size());
         if(action.equals("prepare-tools")) {
             if(!rest.isEmpty())throw new IllegalArgumentException("prepare-tools takes no arguments");
-            if(!empty(toolsHome(root)))throw new IllegalArgumentException("Use an empty maintenance cache; preserve interrupted cache before retrying");
-            tools(root,List.of("--version"),true);
-            requireCached(dist(toolsHome(root)));
+            prepareTools(root);
             return 0;
         }
         if(action.equals("prepare")) {
             if(!rest.isEmpty())throw new IllegalArgumentException("prepare takes no arguments");
-            if(empty(toolsHome(root)))tools(root,List.of("--version"),true);
+            prepareTools(root);
         }
         if(action.equals("test")) {
             if(rest.size()>1 || (!rest.isEmpty()&&!rest.get(0).matches("[A-Za-z][A-Za-z0-9]*Test")))
