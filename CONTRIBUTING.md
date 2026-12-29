@@ -23,7 +23,7 @@
 | 定向验证 | `java tools/Launcher.java gradle verifyCore`、`verifyUpdater` 或 `verifyMigration`（完整前缀相同） |
 | 无完整模组依赖的 Java 快检 | `java tools/Launcher.java java-checks --quick` |
 | 完整便携 Java 独立检查 | `java tools/Launcher.java java-checks` |
-| 检查维护工具与合成故障 | `java tools/Launcher.java test`，或定向 `java tools/Launcher.java test CommonTest` |
+| 检查维护工具与合成故障 | `java tools/Launcher.java test`，或定向 `java tools/Launcher.java test RulesTest` |
 | 生产快检（CI 的实际 JAR、身份和 Java 8 字节码检查） | `java tools/Launcher.java gradle verifyProductCI` |
 | 同一 JAR 的 Java 8 / 17 实际隔离 JVM 验证（CI 同任务图；本地另设或发现 JDK8_HOME/JDK17_HOME） | `java tools/Launcher.java gradle verifyRuntimeCompatibility` |
 | 清理项目生成目录 | `java tools/Launcher.java gradle clean` |
@@ -32,7 +32,7 @@ JAR 的实际路径由 assemble 输出（`build/gradle/project-25-<JDK发行描�
 
 ### 工程模型与验证分级
 
-维护工程在 [tools](tools/build.gradle)，可独立导入支持 Gradle 的 IDE（Gradle user home 设为已准备的 `build/gradle/user-home/`）；同一独立输出域的并发命令由 OS 文件锁等待，避免两个 JDK/daemon 重写正在使用的维护类，生产复合工程仍有独立输出；Foundation、身份、隐私、源码检查及事务源码集分别编译，维护测试使用 Gradle JavaExec 的独立任务（例如 runCommonTest，可在 IDE 运行或调试）。生产工程单向消费维护工程，不需从 Gradle 回调动态编译程序。修改独立规则时只运行实际相关验证；共享规则仍核对所有实际消费者。
+维护工程在 [tools](tools/build.gradle)，可独立导入支持 Gradle 的 IDE（Gradle user home 设为已准备的 `build/gradle/user-home/`）；同一独立输出域的并发命令由 OS 文件锁等待，避免两个 JDK/daemon 重写正在使用的维护类，生产复合工程仍有独立输出；Foundation、身份、隐私、源码检查及事务源码集分别编译，维护测试使用 Gradle JavaExec 的独立任务（例如 runRulesTest，可在 IDE 运行或调试）。生产工程单向消费维护工程，不需从 Gradle 回调动态编译程序。修改独立规则时只运行实际相关验证；共享规则仍核对所有实际消费者。 规则测试位于 `tools/src/rulesTest/java/`，`test RulesTest` 仅依赖共享版本/JSON；`test CommonTest` 实际跨发行、环境和 Git，必须编译相应维护代码。新增纯规则或无依赖测试放入该目录，其他维护回归仍位于 `test/gtnhclienttweaks/maintenance/`，两者自动发现。
 
 | 阶段 | 最低要求 | 何时扩大 |
 | --- | --- | --- |
@@ -46,7 +46,7 @@ JAR 的实际路径由 assemble 输出（`build/gradle/project-25-<JDK发行描�
 
 ### 完整候选与本地安装
 
-当实际支持的官方版本、默认值目录或集成提取范围变化时才重新准备原始基准。用 `java tools/Launcher.java packs --prepare-samples "<官包目录>"` 生成本地真实静态样本及来源和SHA清单；仅审核后更新受管 `test/pack-samples.json`，不提交第三方JAR或class。常规回归可选已经准备、与受管清单逐字节一致的样本，不需要每次保有完整ZIP。样本固定首版真实界面/裁剪类与每版两个配置和 AFSU 模组识别输入，当前 SRG 类仍从每次真实生产构建提取，不缓存为官包样本。提取规则变化时须更新其样本格式并重新审核参考。官包目录生成与声明变更仍执行 `packs --check` 或明确重生成。
+当实际支持的官方版本、默认值目录或集成提取范围变化时才重新准备原始基准。用 `java tools/Launcher.java packs --prepare-samples "<官包目录>"` 生成本地真实静态样本及来源和SHA清单；仅审核后更新受管 `test/pack-samples.json`，不提交第三方JAR或class。常规回归可选已经准备、与受管清单逐字节一致的样本，不需要每次保有完整ZIP。样本固定首版真实界面/裁剪类与每版两个配置和 AFSU 模组识别输入，当前 SRG 类仍从每次真实生产构建提取，不缓存为官包样本。提取规则变化时须更新其样本格式并重新审核参考。官包目录生成与声明变更仍执行 `packs --check "<官包目录>"` 或明确重生成。
 
 正式候选必须完整验证，内部试用按实际风险选择范围。仍可使用四版静态 ZIP：`java tools/Launcher.java verify-full "<官包目录>"`；也可使用已审核的原始精简样本：`java tools/Launcher.java verify-full --samples "<样本目录>"`。两者执行同样真实类/迁移输入及规模/页面验证，均需要 Node.js，不等同四版真实游戏。仅需检查当前正式候选的编译与布局比对时可用 `java tools/Launcher.java compare-candidate`，它不替代完整验证。实际产物保留在 `build/gradle/results/`，按路径及 SHA-256 核对。对生成的页面执行 `node test/preview.js "<结果目录>/pages/index.html"`；正式发行由维护者批准并按[发布手册](docs/release.md)执行。
 

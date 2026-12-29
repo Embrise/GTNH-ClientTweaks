@@ -13,6 +13,7 @@ public final class Launcher {
     private Launcher() {}
     public static final String WRAPPER_SHA="7a9ce74cff467ca1bf60a4fcd9f05185acceda4d0f382434d393e17864262c5d";
     public static final String MARKER="GTNH-ClientTweaks Gradle output v1\n";
+    public static final String PACKS_USAGE="packs [--check] <official static ZIP directory> | packs --prepare-samples <official static ZIP directory> (compact samples: use verify-full --samples)";
     private static final String DIST="gradle-9.7.1";
     private static final Map<String,String> PROPERTIES=Map.of(
         "distributionBase","GRADLE_USER_HOME","distributionPath","wrapper/dists",
@@ -247,6 +248,9 @@ public final class Launcher {
             if(args.isEmpty()||args.get(0).equals("--help")) {
                 System.out.println("java tools/Launcher.java <prepare-tools|prepare|gradle|version|privacy|checks|java-checks|test|install|release|verify-full|compare-candidate|packs> [options]");
                 status=args.isEmpty()?2:0;
+            } else if(args.equals(List.of("packs","--help"))) {
+                System.out.println("java tools/Launcher.java "+PACKS_USAGE);
+                status=0;
             } else if(args.get(0).equals("gradle")) {
                 var tasks=args.subList(1,args.size());
                 if(tasks.isEmpty()||!PRODUCTION_TASKS.containsAll(tasks))

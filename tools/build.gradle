@@ -6,8 +6,8 @@ group = 'gtnhclienttweaks'
 version = '1'
 def repo = projectDir.parentFile
 
-def foundationFiles = ['tools/Launcher.java','gtnhclienttweaks/maintenance/GitRoot.java','gtnhclienttweaks/maintenance/Json.java']
-def identityFiles = ['gtnhclienttweaks/maintenance/Version.java','gtnhclienttweaks/common/VersionRules.java']
+def foundationFiles = ['tools/Launcher.java','gtnhclienttweaks/maintenance/GitRoot.java']
+def identityFiles = ['gtnhclienttweaks/maintenance/Version.java','gtnhclienttweaks/common/VersionRules.java','gtnhclienttweaks/maintenance/Json.java']
 def privacyFiles = ['gtnhclienttweaks/maintenance/Privacy.java']
 def checkFiles = ['gtnhclienttweaks/maintenance/Checks.java','gtnhclienttweaks/maintenance/Packs.java','gtnhclienttweaks/maintenance/JavaChecks.java']
 def unit = { String name,List<String> paths ->
@@ -35,6 +35,7 @@ sourceSets {
         java.srcDirs = ['java']
         java.exclude(foundationFiles+identityFiles+privacyFiles+checkFiles)
     }
+    rulesTest {} // Conventional tools/src/rulesTest/java source root
     test {
         java.srcDirs = ['../test']
         java.include 'gtnhclienttweaks/maintenance/**'
@@ -42,6 +43,7 @@ sourceSets {
 }
 depend(sourceSets.main,[foundation,identity,privacy,checks])
 depend(sourceSets.test,[foundation,identity,privacy,checks])
+depend(sourceSets.rulesTest,[foundation,identity])
 tasks.withType(JavaCompile).configureEach {
     options.release = 17
     options.encoding = 'UTF-8'
@@ -75,14 +77,17 @@ def maintenanceTest = tasks.register('maintenanceTest') {
     group = 'verification'
     description = 'Run every maintenance regression suite in isolated JVMs.'
 }
-fileTree('../test/gtnhclienttweaks/maintenance') { include '*Test.java' }.each { source ->
+def suites = [sourceSets.rulesTest,sourceSets.test].collectEntries { suiteSources ->
+    suiteSources.allJava.matching { include '**/*Test.java' }.files.collectEntries { source -> [(source):suiteSources] }
+}
+suites.each { source,suiteSources ->
     def suite = source.name.replaceFirst(/\.java$/, '')
     def testTask = tasks.register('run'+suite,JavaExec) {
         group = 'verification'
         description = "Run the " + suite + " maintenance suite."
-        dependsOn tasks.named('testClasses')
+        dependsOn tasks.named(suiteSources.classesTaskName)
         mainClass = 'gtnhclienttweaks.maintenance.' + suite
-        classpath = sourceSets.test.runtimeClasspath
+        classpath = suiteSources.runtimeClasspath
         workingDir = repo
         args repo.absolutePath
         def scratch

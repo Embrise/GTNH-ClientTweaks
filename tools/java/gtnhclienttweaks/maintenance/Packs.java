@@ -1,5 +1,6 @@
 package gtnhclienttweaks.maintenance;
 
+import tools.Launcher;
 import java.nio.file.*;
 import java.nio.charset.StandardCharsets;
 import java.util.*;
@@ -266,7 +267,7 @@ Map.entry("2.9.3","0"))));
     }
     static int run(Path root,String[] args) throws Exception {
         boolean check=args.length==2&&args[0].equals("--check");
-        if(!check&&args.length!=1)throw new IllegalArgumentException("packs [--check] <official static ZIP directory>");
+        if((!check&&args.length!=1)||(args.length==1&&args[0].startsWith("--")))throw new IllegalArgumentException(Launcher.PACKS_USAGE);
         Path build=root.resolve("build");Files.createDirectories(build);
         if(!Privacy.ordinary(build))throw new IOException("Build root is redirected");
         var data=generate(root,Path.of(args[check?1:0]).toAbsolutePath().normalize());validate(root,data);
