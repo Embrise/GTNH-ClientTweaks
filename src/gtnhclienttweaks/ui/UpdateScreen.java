@@ -185,6 +185,7 @@ public final class UpdateScreen extends SingleClickScreen {
                 && java.util.Objects.equals(view.pending, next.pending)
                 && java.util.Objects.equals(view.current, next.current)
                 && view.canReplace == next.canReplace
+                && view.automaticReplacementSupported == next.automaticReplacementSupported
                 && view.downloadError == next.downloadError && view.recoveryError == next.recoveryError
                 && field_146294_l == lastWidth && field_146295_m == lastHeight) {
             view = next;
@@ -431,6 +432,11 @@ public final class UpdateScreen extends SingleClickScreen {
             case READY_TO_APPLY:
                 statusText = L10n.tr("gtnhclienttweaks.update.state.ready");
                 statusColor = UiChrome.ACCENT_GREEN;
+                if (!view.automaticReplacementSupported) {
+                    detailText = L10n.tr("gtnhclienttweaks.update.runtimeManualApply");
+                } else if (!view.canReplace) {
+                    detailText = L10n.tr("gtnhclienttweaks.update.mgr.applyUnavailable");
+                }
                 break;
             case ERROR:
                 statusText = L10n.tr(view.recoveryError ? "gtnhclienttweaks.update.state.recoveryError"
@@ -463,7 +469,7 @@ public final class UpdateScreen extends SingleClickScreen {
 
     private Action primaryAction(boolean trackedPreview) {
         if (confirmation != null) return Action.CONFIRM_PREVIEW;
-        if (shown == State.READY_TO_APPLY) return Action.APPLY;
+        if (shown == State.READY_TO_APPLY) return view.automaticReplacementSupported && view.canReplace ? Action.APPLY : Action.NONE;
         if (trackedPreview) return Action.REVIEW_PREVIEW;
         if (shown == State.UPDATE_AVAILABLE) return Action.DOWNLOAD_STABLE;
         return Action.NONE;
@@ -585,7 +591,7 @@ public final class UpdateScreen extends SingleClickScreen {
                 confirmation = null;
                 break;
             case APPLY:
-                if (confirmDelay > 0) return;
+                if (confirmDelay > 0 || !live.automaticReplacementSupported || !live.canReplace) return;
                 if (UpdateManager.applyAndShutdownMinecraft(restart)) {
                     b.field_146124_l = false;
                 } else {

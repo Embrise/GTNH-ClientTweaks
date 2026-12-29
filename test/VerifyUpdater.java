@@ -762,9 +762,23 @@ public class VerifyUpdater {
                 check(!gtnhclienttweaks.update.UpdateFiles.verifyJar(malicious, version, null), "Ambiguous or deep JAR metadata rejected");
             }
 
-            // A real standalone helper conflict must preserve the existing active and advertised files.
+            // Java 8 deliberately has no trusted parent ProcessHandle. A
+            // valid staged update is still readable, but automatic replacement
+            // and shutdown must remain unavailable and preserve all originals.
             try { Class.forName("java.lang.ProcessHandle"); }
-            catch (ClassNotFoundException unsupported) { return; }
+            catch (ClassNotFoundException unsupported) {
+                UpdateManager.initializeOnStartup(dir, old, current, compatible);
+                check(UpdateManager.view().state == UpdateManager.State.READY_TO_APPLY,
+                    "Java 8 can recover the validated pending package");
+                check(!UpdateManager.launchApplierOnce() && !UpdateManager.applyAndShutdownMinecraft(false),
+                    "Java 8 must not launch an unverifiable automatic replacement");
+                check(java.util.Arrays.equals(oldBytes, Files.readAllBytes(old))
+                    && java.util.Arrays.equals(update, Files.readAllBytes(pending))
+                    && java.util.Arrays.equals(verifiedRecord, Files.readAllBytes(sidecar)),
+                    "Java 8 fallback keeps installed and pending packages for manual recovery");
+                System.out.println("Java 8 manual-only update fallback preserves original and staged bytes");
+                return;
+            }
             byte[] blocker = {1, 3, 5};
             Files.write(target, blocker);
             Path helper = UpdateManager.extractApplierToTemp();

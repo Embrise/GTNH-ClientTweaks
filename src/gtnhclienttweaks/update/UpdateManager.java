@@ -87,7 +87,7 @@ public final class UpdateManager {
         public final State state;
         public final UpdateManifest stable, preview, active;
         public final String conflict, current, detail, pending, release;
-        public final boolean downloadError, recoveryError, canReplace;
+        public final boolean downloadError, recoveryError, canReplace, automaticReplacementSupported;
         public final long downloaded, total;
 
         private View() {
@@ -103,6 +103,7 @@ public final class UpdateManager {
             downloadError = UpdateManager.downloadError;
             recoveryError = UpdateManager.recoveryError;
             canReplace = replacementKnown(activeModsDir, activeRunningJar);
+            automaticReplacementSupported = ApplierLauncher.hasProcessHandle();
             downloaded = downloadedBytes;
             total = totalBytes;
         }

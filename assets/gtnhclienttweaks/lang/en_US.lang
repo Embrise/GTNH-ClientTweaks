@@ -97,6 +97,7 @@ gtnhclienttweaks.update.mgr.tooLarge=Update file exceeds size limit
 gtnhclienttweaks.update.mgr.tooLargeLimit=Download exceeded 20 MB safety limit
 gtnhclienttweaks.update.mgr.shaMismatch=SHA-256 verification failed
 gtnhclienttweaks.update.mgr.verifyFailed=Update package verification failed
+gtnhclienttweaks.update.runtimeManualApply=This Java runtime does not support safe automatic replacement. The update remains staged; close the game and install it manually.
 gtnhclienttweaks.update.mgr.applyUnavailable=Cannot safely identify the running game or mod file. The update remains staged; close the game and install it manually.
 gtnhclienttweaks.update.mgr.launchFailed=Failed to start updater: %s
 gtnhclienttweaks.update.mgr.missingApplier=Missing UpdateApplier.class resource

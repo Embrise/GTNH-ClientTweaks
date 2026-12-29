@@ -317,6 +317,40 @@ public final class VerifyPreview {
         try {
             mc.field_71441_e = new net.minecraft.client.multiplayer.WorldClient();
             screen.func_73863_a(0, 0, 0);
+            boolean hasProcessHandle;
+            try { Class.forName("java.lang.ProcessHandle"); hasProcessHandle = true; }
+            catch (ClassNotFoundException unsupported) { hasProcessHandle = false; }
+            if (!hasProcessHandle) {
+                assertTrue(!UpdateManager.view().automaticReplacementSupported && !hasButton(screen, 1),
+                    "Java 8 must not offer automatic quit or restart");
+                assertTrue(screenField(screen, "detailText").equals(L10n.tr("gtnhclienttweaks.update.runtimeManualApply")),
+                    "Java 8 shows explicit manual installation instructions");
+                checkFooter(screen, false, button(screen, 3).field_146129_i);
+                java.lang.reflect.Field pendingField = UpdateManager.class.getDeclaredField("pendingJarPath");
+                pendingField.setAccessible(true);
+                java.nio.file.Path pending = (java.nio.file.Path) pendingField.get(null);
+                java.nio.file.Path sidecar = oldJar.getParent().resolve(UpdateManager.SIDECAR_NAME);
+                byte[] original = java.nio.file.Files.readAllBytes(oldJar);
+                byte[] staged = java.nio.file.Files.readAllBytes(pending);
+                byte[] record = java.nio.file.Files.readAllBytes(sidecar);
+                assertTrue(!UpdateManager.launchApplierOnce() && !UpdateManager.applyAndShutdownMinecraft(false),
+                    "Java 8 direct apply must also fail closed");
+                assertTrue(mc.shutdowns == before && mc.field_71441_e.disconnects == 0,
+                    "Java 8 fallback does not quit or disconnect");
+                assertTrue(java.util.Arrays.equals(original, java.nio.file.Files.readAllBytes(oldJar))
+                    && java.util.Arrays.equals(staged, java.nio.file.Files.readAllBytes(pending))
+                    && java.util.Arrays.equals(record, java.nio.file.Files.readAllBytes(sidecar)),
+                    "Java 8 fallback keeps actual installed, staged and record bytes");
+                for (boolean restart : new boolean[]{false, true}) {
+                    UpdateScreen manual = new UpdateScreen(null, restart);
+                    manual.field_146294_l = 320;
+                    manual.field_146295_m = 240;
+                    manual.func_73866_w_();
+                    render(manual);
+                    assertTrue(!hasButton(manual, 1), "Manual fallback in menu and launcher mode");
+                }
+                return;
+            }
             assertTrue(screen.field_146292_n.stream().anyMatch(b -> b.field_146127_k == 1 && !b.field_146124_l),
                 "Guard download double click");
             for (int i = 0; i < 12; i++) screen.func_73876_c();
