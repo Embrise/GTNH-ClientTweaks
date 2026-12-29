@@ -33,6 +33,7 @@ class ReleaseWorkflow {
     byte[] git(byte[] input,Map<String,String> env,String... args) throws Exception {
         var cmd=new ArrayList<String>();cmd.add("git");cmd.addAll(List.of(args));
         var builder=new ProcessBuilder(cmd).directory(root.toFile()).redirectError(ProcessBuilder.Redirect.INHERIT);
+        Version.removeRepositoryOverrides(builder.environment());
         builder.environment().putAll(Map.of("GIT_NO_LAZY_FETCH","1","GIT_TERMINAL_PROMPT","0","GIT_OPTIONAL_LOCKS","0"));
         builder.environment().putAll(env);
         var p=builder.start(); try(var out=p.getOutputStream()){if(input!=null)out.write(input);}
@@ -174,6 +175,7 @@ class ReleaseWorkflow {
         var options=new LinkedHashMap<String,String>();var keys=Set.of("--prepare","--publish","--pack-dir","--reuse","--reuse-sha256","--approved","--approved-sha256","--authorize-tag","--authorize-online");
         if(args.length==1&&args[0].equals("--help")){System.out.println("java tools/Launcher.java release [--pack-dir DIRECTORY | --prepare VERSION --pack-dir DIRECTORY | --prepare VERSION --reuse METADATA --reuse-sha256 SHA | --publish VERSION --approved METADATA --approved-sha256 SHA --authorize-tag TAG --authorize-online TAG]");return 0;}
         for(int i=0;i<args.length;i+=2){require(i+1<args.length&&keys.contains(args[i])&&!options.containsKey(args[i]),"Unknown or duplicate release option");options.put(args[i],args[i+1]);}
+        Version.requireGitRoot(root);
         String prep=options.get("--prepare"),pub=options.get("--publish");var flow=new ReleaseWorkflow(root);
         require(prep==null||pub==null,"Select one mode");Path packs=path(options,"--pack-dir"),reuse=path(options,"--reuse");
         if(pub!=null){

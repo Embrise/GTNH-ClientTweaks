@@ -44,6 +44,7 @@ Map.entry("gradle/wrapper/gradle-wrapper.properties",Map.ofEntries(Map.entry("di
     static byte[] git(Path root, byte[] input, String... arguments) throws Exception {
         var command = new ArrayList<String>(); command.add("git"); command.addAll(List.of(arguments));
         var builder = new ProcessBuilder(command).directory(root.toFile()).redirectError(ProcessBuilder.Redirect.DISCARD);
+        Version.removeRepositoryOverrides(builder.environment());
         builder.environment().put("GIT_NO_LAZY_FETCH","1");
         builder.environment().put("GIT_TERMINAL_PROMPT","0");
         builder.environment().put("GIT_OPTIONAL_LOCKS","0");
@@ -135,9 +136,12 @@ Map.entry("gradle/wrapper/gradle-wrapper.properties",Map.ofEntries(Map.entry("di
         return oid;
     }
     static boolean history(Path root,String mode,String ref) throws Exception{
+        Version.requireGitRoot(root);
         if(mode.equals("history")&&!utf(git(root,"rev-parse","--is-shallow-repository")).strip().equals("false"))
             throw new IOException("History check requires a complete local Git repository.");
         List<String> revisions=mode.equals("history")?Arrays.asList(utf(git(root,"rev-list",resolve(root,ref))).strip().split("\\R")):List.of("");
+        if(mode.equals("history"))
+            System.out.println("Scanning file content and paths reachable from the selected revision (not a full author/committer, binary or submodule privacy review).");
         var seen=new HashSet<String>(); boolean okay=true;
         for(String rev:revisions){
             String listing=utf(rev.isEmpty()?git(root,"ls-files","-sz"):git(root,"ls-tree","-rz",rev));
@@ -174,7 +178,10 @@ Map.entry("gradle/wrapper/gradle-wrapper.properties",Map.ofEntries(Map.entry("di
         boolean okay=true;
         if(args[0].equals("worktree")){
             List<String> names;
-            if(Files.exists(root.resolve(".git")))names=Arrays.asList(utf(git(root,"ls-files","-z","--cached","--others","--exclude-standard")).split("\\x00"));
+            if(Files.exists(root.resolve(".git"),LinkOption.NOFOLLOW_LINKS)) {
+                Version.requireGitRoot(root);
+                names=Arrays.asList(utf(git(root,"ls-files","-z","--cached","--others","--exclude-standard")).split("\\x00"));
+            }
             else try(var paths=Files.walk(root)){names=paths.filter(p->Files.isRegularFile(p,LinkOption.NOFOLLOW_LINKS)).map(p->root.relativize(p).toString().replace('\\','/')).toList();}
             for(String name:names){
                 if(name.isEmpty()||name.equals("build.local.json")||List.of("build/","deps/","out/",".git/","__pycache__/").stream().anyMatch(name::startsWith))continue;

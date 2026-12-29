@@ -7,9 +7,12 @@ import java.io.*;
 final class JavaChecks {
     static final List<String> FIXTURES=List.of("VerifyPortableJava.java","VerifyVersionCases.java","VerifyUpdateFileSafety.java","gtnhclienttweaks/testing/LinkFixtures.java","VerifyBackupOwnership.java","VerifyWorldTargetIdentity.java","VerifyTransferGuards.java","VerifyArchiveBoundaries.java","gtnhclienttweaks/migration/transfer/VerifyObservedAddition.java","gtnhclienttweaks/migration/transfer/VerifyStagedDate.java","VerifyNativeBoundaries.java","VerifyInputBudgets.java","VerifyMigrationSelection.java","VerifyModRiskCoverage.java","gtnhclienttweaks/migration/source/VerifyPreviewWalkSafety.java","gtnhclienttweaks/migration/source/VerifyPathObservation.java","VerifyBackupPathPerformance.java","VerifyTransferMetadataPerformance.java","VerifyCommitProgress.java","VerifyImportEstimate.java","VerifyScanCoverage.java","VerifyLegacyDefaults.java","VerifyPersonalPreview.java","VerifyPackOrderCalculation.java","VerifySelectedPaths.java","VerifySettingDiff.java","VerifyGroupSummary.java","VerifyGroupDisplayUnits.java","VerifyExportClassification.java","VerifyModMetadata.java","gtnhclienttweaks/ui/migration/VerifyTreeState.java","gtnhclienttweaks/ui/migration/VerifyDetailConsistency.java","gtnhclienttweaks/ui/migration/VerifySettingPresentation.java","gtnhclienttweaks/ui/migration/VerifyFileSettingView.java","gtnhclienttweaks/ui/migration/VerifyCompareTable.java","gtnhclienttweaks/ui/migration/VerifyExplicitReading.java","gtnhclienttweaks/ui/migration/VerifyObservationHelp.java","gtnhclienttweaks/ui/migration/VerifyModMetadataRows.java","gtnhclienttweaks/ui/migration/VerifyMigrationDetailAdjustments.java","gtnhclienttweaks/ui/migration/VerifyImportReviewLayout.java","gtnhclienttweaks/ui/migration/VerifyBusyProgress.java","gtnhclienttweaks/ui/migration/VerifyImportProgress.java");
     static Path sandbox(Path root,String purpose) throws Exception{
+        return sandbox(root,purpose,true);
+    }
+    static Path sandbox(Path root,String purpose,boolean useCandidate) throws Exception{
         Path base=root.resolve("build/sandbox");
         Path candidate=root.resolve("build/gradle/project");
-        if(candidate.resolve("sandbox").toString().equals(System.getenv("CLIENTTWEAKS_TEST_SANDBOX"))){
+        if(useCandidate&&candidate.resolve("sandbox").toString().equals(System.getenv("CLIENTTWEAKS_TEST_SANDBOX"))){
             Path marker=candidate.resolve(".owner");
             if(!Privacy.ordinary(marker)||!Files.readString(marker).equals("GTNH-ClientTweaks Gradle output v1\n"))
                 throw new IOException("Gradle candidate directory not owned");

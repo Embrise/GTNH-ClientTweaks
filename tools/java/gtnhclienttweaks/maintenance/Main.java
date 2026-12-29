@@ -60,17 +60,21 @@ public final class Main {
     // cannot be mistaken for the regular suite invocation.
     private static int tests(Path root,String[] args) throws Exception {
         if(args.length!=0)throw new IllegalArgumentException("test takes no extra arguments");
-        Path workspace=JavaChecks.sandbox(root,"maintenance-suites");
+        // The maintenance suites are independent of the assembled product. Keep
+        // their owned scratch shallow: an extra Gradle candidate-directory level
+        // caused Git for Windows to reject valid synthetic bare-repository pushes.
+        Path workspace=JavaChecks.sandbox(root,"m",false);
         try {
             List<Path> suites;
             try(var files=Files.list(root.resolve("test/gtnhclienttweaks/maintenance"))) {
                 suites=files.filter(p->p.getFileName().toString().endsWith("Test.java")).sorted().toList();
             }
             if(suites.isEmpty())throw new IllegalStateException("No maintenance regression suites");
+            int suiteIndex=0;
             for(Path file:suites) {
                 String name=file.getFileName().toString().replaceFirst("\\.java$","");
-                Path home=Files.createDirectory(workspace.resolve(name));
-                Path tmp=Files.createDirectory(home.resolve("tmp"));
+                Path home=Files.createDirectory(workspace.resolve("s"+(++suiteIndex)));
+                Path tmp=Files.createDirectory(home.resolve("t"));
                 boolean windows=System.getProperty("os.name").startsWith("Windows");
                 String java=Path.of(System.getProperty("java.home"),"bin",windows?"java.exe":"java").toString();
                 var command=List.of(java,"-Duser.home="+home,"-Djava.io.tmpdir="+tmp,"-cp",System.getProperty("java.class.path"),"gtnhclienttweaks.maintenance."+name,root.toString());

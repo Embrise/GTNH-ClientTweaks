@@ -73,7 +73,8 @@ final class Checks {
     }
     static String decode(String value){return URLDecoder.decode(value.replace("+","%2B"),StandardCharsets.UTF_8);}
     static void checkDocs(Path root) throws Exception {
-        if(!Files.exists(root.resolve(".git")))return;
+        if(!Files.exists(root.resolve(".git"),LinkOption.NOFOLLOW_LINKS))return;
+        Version.requireGitRoot(root);
         var tracked=new TreeSet<>(Arrays.asList(Privacy.utf(Privacy.git(root,"ls-files","-z")).split("\\x00")));
         tracked.remove("");
         var dirs=new HashSet<String>();dirs.add("");

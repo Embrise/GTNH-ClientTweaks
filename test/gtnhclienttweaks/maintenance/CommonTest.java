@@ -84,6 +84,22 @@ public final class CommonTest {
         git(fixture,"checkout","-q","--detach");git(fixture,"tag",Version.releaseTag(base)+"+stage2");yes(Version.internalVersion(source,fixture).equals(base+"+stage2"),"detached stage");
         String last=commit(fixture);git(fixture,"tag",Version.releaseTag(source));yes(Version.internalVersion(source,fixture).equals(source+"+dev0."+last),"new release reset");
         git(fixture,"checkout","-q",first);yes(Version.internalVersion(source,fixture).equals(base+"+dev0."+first),"older point");
+        var output=new ByteArrayOutputStream();PrintStream previous=System.out;
+        try {System.setOut(new PrintStream(output,true,StandardCharsets.UTF_8));
+            yes(Privacy.history(fixture,"history","HEAD"),"ordinary Git history valid");
+        } finally {System.setOut(previous);}
+        yes(output.toString(StandardCharsets.UTF_8).contains("not a full author/committer, binary or submodule privacy review"),"history coverage boundary visible");
+        Path exported=Files.createDirectory(fixture.resolve("archive-export"));
+        Files.writeString(exported.resolve("README.md"),"[example](missing.md)");
+        rejects(()->Version.internalVersion(source,exported),"nested source export cannot derive parent Git identity");
+        rejects(()->Privacy.history(exported,"history","HEAD"),"nested source export cannot scan parent history");
+        rejects(()->Privacy.history(exported,"index","HEAD"),"nested source export cannot scan parent index");
+        rejects(()->ReleaseWorkflow.run(exported,new String[]{"--pack-dir",exported.toString()}),"nested export cannot prepare release from parent repository");
+        Checks.checkDocs(exported);assertions++;
+        yes(Privacy.run(exported,new String[]{"worktree"})==0,"source export may inspect only its own files");
+        var override=new HashMap<>(Map.of("GIT_DIR","synthetic-parent","git_work_tree","synthetic-parent","GIT_COMMON_DIR","synthetic-parent","GIT_INDEX_FILE","selected-index"));
+        Version.removeRepositoryOverrides(override);
+        yes(override.equals(Map.of("GIT_INDEX_FILE","selected-index")),"repository overrides removed, selected index preserved");
         Path shallow=work.resolve("shallow");git(work,"clone","-q","--depth","1",fixture.toUri().toString(),shallow.toString());rejects(()->Version.internalVersion(source,shallow),"shallow repo");
     }
     private static byte[] archive(String... names) throws Exception {
@@ -118,6 +134,9 @@ public final class CommonTest {
         byte[] props=Files.readAllBytes(root.resolve("gradle/wrapper/gradle-wrapper.properties"));yes(Gradle.wrapperPropertiesOk(props),"approved props");yes(!Gradle.wrapperPropertiesOk("distributionUrl=invalid".getBytes(StandardCharsets.UTF_8)),"bad props");
     }
     private static void environment(Path work) throws Exception {
+        Path standalone=JavaChecks.sandbox(Path.of("").toAbsolutePath().normalize(),"m-proof",false);
+        yes(standalone.getParent().endsWith(Path.of("build/sandbox")),"maintenance scratch avoids candidate nesting");
+        JavaChecks.cleanup(standalone);
         Path other=Files.createDirectory(work.resolve("previous"));Files.writeString(other.resolve("keep"),"synthetic");
         Path scratch=Files.createDirectory(work.resolve("owned-scratch"));JavaChecks.cleanup(scratch);yes(!Files.exists(scratch)&&Files.exists(other.resolve("keep")),"only owned scratch cleaned");
         Map<String,String> original=Map.of("Path","synthetic-bin","GTNH_INSTANCES","foreign","JDK8_HOME","jdk8","JAVA_HOME","jdk25");
