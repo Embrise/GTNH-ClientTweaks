@@ -7,7 +7,6 @@ import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category.SummaryGroup;
-import gtnhclienttweaks.migration.source.DataSource.ZipDataSource;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;

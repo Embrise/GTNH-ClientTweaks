@@ -6,7 +6,6 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.Locale;
 import java.util.regex.Pattern;
 
 public final class Sha256 {
@@ -27,18 +26,27 @@ public final class Sha256 {
     }
 
     public static String computeSha256(Path file) throws IOException {
+        return toHex(digestFile(file));
+    }
+
+    public static byte[] digestFile(Path file) throws IOException {
         MessageDigest md = sha256Digest();
-        byte[] buf = new byte[8192];
+        byte[] buf = new byte[65536];
         try (InputStream in = Files.newInputStream(file)) {
             int n;
             while ((n = in.read(buf)) >= 0) md.update(buf, 0, n);
         }
-        return toHex(md.digest());
+        return md.digest();
     }
 
     public static String toHex(byte[] bytes) {
-        StringBuilder sb = new StringBuilder(bytes.length * 2);
-        for (byte b : bytes) sb.append(String.format(Locale.ROOT, "%02x", b & 0xff));
-        return sb.toString();
+        String digits = "0123456789abcdef";
+        char[] hex = new char[bytes.length * 2];
+        int offset = 0;
+        for (byte b : bytes) {
+            hex[offset++] = digits.charAt((b & 0xff) >>> 4);
+            hex[offset++] = digits.charAt(b & 0xf);
+        }
+        return new String(hex);
     }
 }

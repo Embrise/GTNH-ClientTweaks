@@ -2,8 +2,8 @@ package gtnhclienttweaks.migration.transfer;
 
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.settings.SettingsSnapshot;
-import gtnhclienttweaks.migration.settings.PersonalSettings;
-import gtnhclienttweaks.migration.settings.PersonalSettings.PackOrderResult;
+import gtnhclienttweaks.migration.settings.ResourcePackOrder;
+import gtnhclienttweaks.migration.settings.ResourcePackOrder.PackOrderResult;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.discovery.InstanceDiscovery;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
@@ -66,7 +66,7 @@ public final class MigrationEngine {
     }
 
     public static PackOrderResult packOrderResult(MigrationItem order, List<MigrationItem> items) {
-        return PersonalSettings.resolvePackOrder(order.activePacks, ExtraFiles.availablePacks(order.targetExistingPacks, items));
+        return ResourcePackOrder.resolvePackOrder(order.activePacks, ExtraFiles.availablePacks(order.targetExistingPacks, items));
     }
 
     public static String previewPackOrder(MigrationItem order, List<MigrationItem> items) {
@@ -99,15 +99,15 @@ public final class MigrationEngine {
             String currentPlayerUuid, MigrationItem.ProgressListener progress, SettingsSnapshot snapshot,
             MigrationPreview.SourceCheck sourceCheck) throws IOException {
         Path targetRoot = targetGameDir.toAbsolutePath().normalize();
-        if (src instanceof DataSource.ZipDataSource) {
+        if (src.isArchive()) {
             MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.ds.checking"));
-            ((DataSource.ZipDataSource) src).verifyContents(progress);
+            src.verifyContents(progress);
         }
         Set<String> identicalTiles = ConflictPolicy.verify(src, items, targetRoot, currentPlayerUuid);
         WorldTargets.space(items, targetRoot);
         String backupSource = SourceInfo.formatPackOrigin(src.modpackVersion(), src.sourceInstance());
         if (backupSource.isEmpty()) backupSource = src.displayName();
-        try (BackupTransaction backup = new BackupTransaction(targetRoot, "import", backupSource, src instanceof DataSource.DirDataSource)) {
+        try (BackupTransaction backup = new BackupTransaction(targetRoot, "import", backupSource, src.localRoot() != null)) {
             MigrationProgress.importProgress(progress, L10n.tr("gtnhclienttweaks.migration.worker.preparingImport"), 10);
             return new ImportSession(src, items, targetRoot, progress, backup, snapshot)
                 .run(MigrationPlan.categories(items), currentPlayerUuid, sourceCheck, identicalTiles);

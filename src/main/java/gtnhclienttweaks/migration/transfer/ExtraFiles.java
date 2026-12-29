@@ -8,6 +8,7 @@ import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.migration.model.ScanCoverage.Status;
 import gtnhclienttweaks.migration.settings.PersonalSettings;
+import gtnhclienttweaks.migration.settings.ResourcePackOrder;
 import gtnhclienttweaks.migration.source.DataSource;
 import java.io.IOException;
 import java.nio.file.*;
@@ -44,7 +45,7 @@ final class ExtraFiles {
                             continue;
                         }
                         String name = child.getFileName().toString();
-                        if (PersonalSettings.isValidPackName(name)) names.add(name);
+                        if (ResourcePackOrder.isValidPackName(name)) names.add(name);
                     } catch (IOException | java.nio.file.DirectoryIteratorException | SecurityException failure) {
                         unreadable.accept("resourcepacks/" + child.getFileName());
                     }
@@ -80,7 +81,7 @@ final class ExtraFiles {
 
     static void scanPackOrder(DataSource src, List<MigrationItem> items, Path targetGameDir, SettingsSnapshot snapshot,
             ScanCoverage coverage) {
-        List<String> active = PersonalSettings.readResourcePacks(src, snapshot);
+        List<String> active = ResourcePackOrder.readResourcePacks(src, snapshot);
         if (active.isEmpty()) return;
         Map<String, Integer> priority = new HashMap<>();
         for (int i = 0; i < active.size(); i++) {
@@ -96,7 +97,7 @@ final class ExtraFiles {
         order.files.add(PersonalSettings.OPTIONS);
         order.activePacks.addAll(active);
         order.targetExistingPacks.addAll(listPackNames(targetGameDir, path -> coverage.fileError(Category.PACKS, path, Status.READ)));
-        order.targetActivePacks.addAll(PersonalSettings.readResourcePacks(targetGameDir, snapshot));
+        order.targetActivePacks.addAll(ResourcePackOrder.readResourcePacks(targetGameDir, snapshot));
         items.add(order);
     }
 

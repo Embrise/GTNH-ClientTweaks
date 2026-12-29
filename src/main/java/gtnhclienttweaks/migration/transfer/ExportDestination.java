@@ -108,18 +108,18 @@ public final class ExportDestination {
         Path parent = target.getParent();
         if (parent == null || target.getFileName() == null
                 || exportFileNameError(target.getFileName().toString()) != null)
-            throw DataSource.ZipDataSource.invalid();
+            throw DataSource.invalid();
         if (target.startsWith(source)) DataSource.checkedPath(source, target);
         DataSource.checkedPath(parent, target);
         Path realSource = source.toRealPath();
         Path ancestor = parent;
         while (Files.notExists(ancestor, LinkOption.NOFOLLOW_LINKS)) {
             ancestor = ancestor.getParent();
-            if (ancestor == null) throw DataSource.ZipDataSource.invalid();
+            if (ancestor == null) throw DataSource.invalid();
         }
         Path realParent = ancestor.toRealPath().resolve(ancestor.relativize(parent));
         if (target.startsWith(source.resolve("saves")) || realParent.startsWith(realSource.resolve("saves")))
-            throw DataSource.ZipDataSource.invalid();
+            throw DataSource.invalid();
         if (checkExisting(target, overwrite ? target : null) != null)
             throw new IOException(L10n.tr("gtnhclienttweaks.migration.exportExists"));
     }

@@ -1,5 +1,7 @@
 package gtnhclienttweaks.migration.transfer;
 
+import gtnhclienttweaks.migration.source.ZipDataSource;
+import gtnhclienttweaks.migration.source.DirDataSource;
 import gtnhclienttweaks.common.BuildVersion;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.settings.SettingsSnapshot;
@@ -81,7 +83,7 @@ final class ArchiveWriter {
         List<Map<String, Object>> manifestItems = new ArrayList<>();
         int itemsProcessed = 0;
 
-        try (DataSource.DirDataSource src = new DataSource.DirDataSource(srcRoot, instanceLabel, srcRoot.toString())) {
+        try (DirDataSource src = new DirDataSource(srcRoot, instanceLabel, srcRoot.toString())) {
             for (MigrationItem item : items) {
                 if (!item.selected()) continue;
                 boolean settings = item.category.personal() || item.category == MigrationItem.Category.PACK_ORDER;
@@ -159,12 +161,12 @@ final class ArchiveWriter {
                 if (count > 0) MigrationProgress.report(progress,
                     L10n.tr("gtnhclienttweaks.migration.progress.pack", count, count), count, count);
                 byte[] metadata = (MiniJson.toJson(manifest, false) + "\n").getBytes(StandardCharsets.UTF_8);
-                if (metadata.length > DataSource.ZipDataSource.MAX_MANIFEST) throw DataSource.ZipDataSource.invalid();
+                if (metadata.length > ZipDataSource.MAX_MANIFEST) throw DataSource.invalid();
                 zos.putNextEntry(new ZipEntry(SourceInfo.MANIFEST_ENTRY));
                 zos.write(metadata);
                 zos.closeEntry();
             }
-            try (DataSource.ZipDataSource validated = new DataSource.ZipDataSource(tmpZip)) {
+            try (ZipDataSource validated = new ZipDataSource(tmpZip)) {
                 validated.verifyContents(progress);
             }
             for (MigrationItem item : items) if (item.selected() && item.world() != null) WorldSave.verify(src, item.world());

@@ -202,7 +202,7 @@ public final class ModCheck {
                                    MigrationItem.ProgressListener progress) {
         Inventory old;
         Inventory dst;
-        boolean archive = src instanceof DataSource.ZipDataSource;
+        boolean archive = src.isArchive();
         if (archive) {
             old = Inventory.fromManifest(src.modpackVersion(), src.modSnapshot());
             if (old == null) return new ModCheck(null, null, true);

@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration.transfer;
 
+import gtnhclienttweaks.migration.source.DirDataSource;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.codec.NbtIo;
@@ -24,7 +25,7 @@ final class WorldTargets {
     private boolean reusedSourceIdentity;
 
     WorldTargets(Path root) throws IOException {
-        DataSource src = new DataSource.DirDataSource(root, "", "");
+        DataSource src = new DirDataSource(root, "", "");
         for (String dir : Arrays.asList("saves", "journeymap/data/sp", "TCNodeTracker"))
             folders.addAll(entries(src, dir, false));
         List<String> worlds = entries(src, "saves", true);
@@ -67,7 +68,7 @@ final class WorldTargets {
     /** Validate only native identities just before any of the staged trees are published. */
     void verifyIdentities(Path root) throws IOException {
         if (reservedIds.isEmpty()) return;
-        try (DataSource src = new DataSource.DirDataSource(root, "", "")) {
+        try (DataSource src = new DirDataSource(root, "", "")) {
             Set<String> current = new TreeSet<>(String.CASE_INSENSITIVE_ORDER);
             boolean unknown = readIdentities(src, entries(src, "saves", true), current);
             if ((unknown && reusedSourceIdentity) || !Collections.disjoint(current, reservedIds))
@@ -78,7 +79,7 @@ final class WorldTargets {
     private static List<String> entries(DataSource src, String path, boolean directoriesOnly) throws IOException {
         List<String> errors = new ArrayList<>();
         List<String> result = directoriesOnly ? src.listDirectories(path, errors::add) : src.listChildren(path, errors::add);
-        if (!errors.isEmpty()) throw DataSource.ZipDataSource.invalid();
+        if (!errors.isEmpty()) throw DataSource.invalid();
         return result;
     }
 
@@ -115,7 +116,7 @@ final class WorldTargets {
                     if (progress != null && n % 32 == 0)
                         progress.onProgress(L10n.tr("gtnhclienttweaks.migration.world.copy", save.folder, n + 1, total), n, total);
                     Path target = dest.resolve(file.substring(dir.length() + 1)).normalize();
-                    if (!target.startsWith(dest)) throw DataSource.ZipDataSource.invalid();
+                    if (!target.startsWith(dest)) throw DataSource.invalid();
                     Files.createDirectories(target.getParent());
                     try (DataSource.OpenedFile source = src.openObserved(file)) {
                         if (!source.matchesStamp(save.fileStamp(file)))
@@ -163,7 +164,7 @@ final class WorldTargets {
         if (needed == 0) return;
         Path existing = destination;
         while (existing != null && Files.notExists(existing)) existing = existing.getParent();
-        if (existing == null) throw DataSource.ZipDataSource.invalid();
+        if (existing == null) throw DataSource.invalid();
         if (Files.getFileStore(existing).getUsableSpace() < needed)
             throw new IOException(L10n.tr("gtnhclienttweaks.migration.world.space"));
     }

@@ -13,6 +13,7 @@ import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.migration.settings.CustomConfigs;
 import gtnhclienttweaks.migration.settings.PersonalSettings;
+import gtnhclienttweaks.migration.settings.ResourcePackOrder;
 import gtnhclienttweaks.migration.source.DataSource;
 import gtnhclienttweaks.migration.source.SourceInfo;
 import java.io.IOException;
@@ -115,7 +116,7 @@ final class SourceScanner {
         if (src.exists(PersonalSettings.OPTIONS, p -> coverage.fileError(Category.PACKS, p, Status.READ)))
             ExtraFiles.scanPackOrder(src, items, targetGameDir, snapshot, coverage);
         if (!exporting && items.stream().anyMatch(item -> item.category == Category.PACK_ORDER)
-                && !PersonalSettings.previewPackOrder(targetGameDir, snapshot, coverage))
+                && !ResourcePackOrder.previewPackOrder(targetGameDir, snapshot, coverage))
             items.removeIf(item -> item.category == Category.PACK_ORDER);
         MigrationProgress.checkCancelled();
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.scanStats"));

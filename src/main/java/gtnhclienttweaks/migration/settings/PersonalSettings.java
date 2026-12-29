@@ -19,10 +19,11 @@ import java.util.*;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import static gtnhclienttweaks.migration.settings.ResourcePackOrder.*;
+
 /** Native files, filtered on both sides. Never install an entire foreign config directory. */
 public final class PersonalSettings {
     public static final String OPTIONS = "options.txt";
-    static final String RESOURCE_PACKS = "resourcePacks";
     static final String TWEAKS = "config/GTNH-ClientTweaks.properties";
     static final String NEI = "config/NEI/client.cfg";
     static final String MAP = "journeymap/config/5.2/journeymap.";
@@ -80,7 +81,7 @@ public final class PersonalSettings {
         items.add(item);
     }
 
-    private static boolean invalidConfig(String path, byte[] data) {
+    static boolean invalidConfig(String path, byte[] data) {
         // A missing / empty target is handled by the native-file merger; corrupt bytes are not.
         if (data == null || data.length == 0) return false;
         try {
@@ -114,17 +115,6 @@ public final class PersonalSettings {
         } catch (IllegalArgumentException | IOException invalid) {
             return true;
         }
-    }
-
-    /** Pack order shares options.txt with preferences and must obey the same target check. */
-    public static boolean previewPackOrder(Path game, SettingsSnapshot snapshot, ScanCoverage coverage) {
-        try {
-            if (!invalidConfig(OPTIONS, snapshot.target(game, OPTIONS))) return true;
-            coverage.fileError(Category.PACKS, OPTIONS, Status.PARSE);
-        } catch (IOException failure) {
-            coverage.fileError(Category.PACKS, OPTIONS, Status.READ);
-        }
-        return false;
     }
 
     public static String preview(DataSource src, MigrationItem item, Path game, SettingsSnapshot snapshot,
@@ -171,7 +161,7 @@ public final class PersonalSettings {
                 // Matching unchanged official baselines remain uninteresting. When the pack
                 // deliberately changed a default, offer it only as a manual choice; ZIP payloads
                 // retain the original explicit-export comparison policy.
-                if (!(src instanceof DataSource.ZipDataSource)) {
+                if (!src.isArchive()) {
                     boolean suppressed = from.entrySet().removeIf(entry -> defaultPair(path, entry.getKey(),
                         entry.getValue(), current.get(entry.getKey()), src.modpackVersion(), targetVersion)
                         && legacyDefault(path, entry.getKey(), entry.getValue(), src.modpackVersion(), targetVersion) == null);
@@ -187,7 +177,7 @@ public final class PersonalSettings {
                 from.forEach((key, value) -> {
                     DefaultChange defaults = legacyDefault(path, key, value, src.modpackVersion(), targetVersion);
                     if (defaults != null) {
-                        boolean both = !(src instanceof DataSource.ZipDataSource)
+                        boolean both = !src.isArchive()
                             && defaultValueEquals(path, key, defaults.targetDefault, current.get(key));
                         oldDefaults.put(key, both
                             ? new DefaultChange(defaults.sourceDefault, defaults.targetDefault, true) : defaults);
@@ -269,95 +259,6 @@ public final class PersonalSettings {
         return value;
     }
 
-    public static boolean isValidPackName(String name) {
-        return name != null && !name.isEmpty() && !name.equals(".") && !name.equals("..")
-            && name.indexOf('/') < 0 && name.indexOf('\\') < 0
-            && name.indexOf('\0') < 0 && name.indexOf('\r') < 0 && name.indexOf('\n') < 0;
-    }
-
-    static List<String> parseResourcePacks(String raw) {
-        if (raw == null) return null;
-        try {
-            List<Object> arr = MiniJson.asArray(MiniJson.parse(raw));
-            if (arr == null) return null;
-            Set<String> unique = new LinkedHashSet<>();
-            for (Object entry : arr) {
-                if (entry instanceof String) {
-                    String name = (String) entry;
-                    if (isValidPackName(name)) unique.add(name);
-                }
-            }
-            return new ArrayList<>(unique);
-        } catch (IllegalArgumentException e) {
-            return null;
-        }
-    }
-
-    /** Filter a parsed native order by packs actually available after the selected import. */
-    public static final class PackOrderResult {
-        public final List<String> kept;
-        public final int missing;
-        public final List<String> missingNames;
-
-        private PackOrderResult(List<String> kept, List<String> missingNames) {
-            this.kept = Collections.unmodifiableList(kept);
-            this.missingNames = Collections.unmodifiableList(missingNames);
-            this.missing = missingNames.size();
-        }
-
-        public int requested() { return kept.size() + missing; }
-        public boolean canApply() { return !kept.isEmpty(); }
-        public boolean matchesTarget(List<String> current) { return canApply() && kept.equals(current); }
-    }
-
-    public static PackOrderResult resolvePackOrder(List<String> sourceOrder, Set<String> available) {
-        List<String> kept = new ArrayList<>(), missing = new ArrayList<>();
-        for (String name : sourceOrder) {
-            if (available != null && available.contains(name)) kept.add(name);
-            else missing.add(name);
-        }
-        return new PackOrderResult(kept, missing);
-    }
-
-    static String formatResourcePacks(List<String> packs) {
-        return MiniJson.toJson(packs, false);
-    }
-
-    static List<String> readResourcePacks(byte[] data) {
-        if (data == null || data.length == 0 || invalidConfig(OPTIONS, data)) return Collections.emptyList();
-        String text = new String(data, StandardCharsets.UTF_8);
-        for (String raw : text.split("\n", -1)) {
-            String line = raw.endsWith("\r") ? raw.substring(0, raw.length() - 1) : raw;
-            String trimmed = line.trim();
-            if (trimmed.startsWith("#")) continue;
-            int sep = line.indexOf(':');
-            if (sep < 1) continue;
-            if (RESOURCE_PACKS.equals(line.substring(0, sep).trim())) {
-                List<String> parsed = parseResourcePacks(line.substring(sep + 1).trim());
-                return parsed != null ? parsed : Collections.emptyList();
-            }
-        }
-        return Collections.emptyList();
-    }
-
-    public static List<String> readResourcePacks(DataSource src, SettingsSnapshot snapshot) {
-        if (src == null || !src.exists(OPTIONS)) return Collections.emptyList();
-        try {
-            return readResourcePacks(snapshot.source(src, OPTIONS));
-        } catch (IOException e) {
-            return Collections.emptyList();
-        }
-    }
-
-    public static List<String> readResourcePacks(Path gameDir, SettingsSnapshot snapshot) {
-        if (gameDir == null) return Collections.emptyList();
-        try {
-            return readResourcePacks(snapshot.target(gameDir, OPTIONS));
-        } catch (IOException e) {
-            return Collections.emptyList();
-        }
-    }
-
     private static boolean allowed(String path, String key, String value, Set<Category> chosen) {
         if (OPTIONS.equals(path)) {
             if (RESOURCE_PACKS.equals(key)) {
@@ -415,7 +316,7 @@ public final class PersonalSettings {
         Map<String,String> raw = read(path, data, chosen);
         for (Map.Entry<String,String> entry : raw.entrySet()) {
             if (legacyDefault(path, entry.getKey(), entry.getValue(), src.modpackVersion(), targetVersion) != null
-                    || src instanceof DataSource.ZipDataSource)
+                    || src.isArchive())
                 values.putIfAbsent(entry.getKey(), entry.getValue());
         }
         return values;

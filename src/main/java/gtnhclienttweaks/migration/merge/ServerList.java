@@ -15,17 +15,11 @@ public final class ServerList {
     }
 
     public static MergeResult mergeServersDat(byte[] srcBytes, byte[] dstBytes) throws IOException {
-        int srcCount = countServers(srcBytes);
-        if (dstBytes == null) {
-            return new MergeResult(srcBytes, true, srcCount, 0, null);
-        }
         NbtIo.Compound srcRoot = NbtIo.readAuto(srcBytes);
-        NbtIo.Compound dstRoot = NbtIo.readAuto(dstBytes);
         NbtIo.ListTag srcList = srcRoot.getList("servers");
-        NbtIo.ListTag dstList = dstRoot.getList("servers");
-        if (dstList.items.isEmpty() && dstList.elementType == NbtIo.TAG_END) {
-            dstList = new NbtIo.ListTag((byte) NbtIo.TAG_COMPOUND);
-        }
+        // Keep the source's other root tags on first import, but filter the list just as on merge.
+        NbtIo.Compound dstRoot = dstBytes == null ? srcRoot : NbtIo.readAuto(dstBytes);
+        NbtIo.ListTag dstList = dstBytes == null ? new NbtIo.ListTag() : dstRoot.getList("servers");
 
         Set<String> seenIps = new HashSet<>();
         for (NbtIo.Tag tag : dstList.items) {
@@ -41,11 +35,14 @@ public final class ServerList {
             NbtIo.Compound server = (NbtIo.Compound) tag;
             String ip = normalizeIp(server.getString("ip", ""));
             if (ip.isEmpty() || !seenIps.add(ip)) continue;
-            dstList.add(server.copy());
+            dstList.add(server);
             added++;
         }
 
-        if (added == 0) {
+        if (dstBytes == null && added == srcList.size()) {
+            return new MergeResult(srcBytes, true, added, 0, null);
+        }
+        if (added == 0 && dstBytes != null) {
             return new MergeResult(dstBytes, false, 0, 0, null);
         }
         dstRoot.put("servers", dstList);

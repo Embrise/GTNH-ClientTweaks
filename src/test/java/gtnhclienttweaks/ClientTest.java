@@ -34,6 +34,15 @@ class ClientTest {
         assertArrayEquals(first.data, again.data);
     }
 
+    @Test void firstImportDeduplicatesLikeAnEmptyDestination() throws IOException {
+        byte[] source = servers("LOCALHOST", " localhost ", "example.org");
+        MergeResult first = ServerList.mergeServersDat(source, null);
+        assertEquals(2, first.addedCount);
+        assertArrayEquals(servers("LOCALHOST", "example.org"), first.data);
+        assertArrayEquals(ServerList.mergeServersDat(source, servers()).data, first.data);
+        assertFalse(ServerList.mergeServersDat(source, first.data).changed);
+    }
+
     private static byte[] servers(String... addresses) throws IOException {
         NbtIo.Compound root = new NbtIo.Compound();
         NbtIo.ListTag servers = new NbtIo.ListTag();

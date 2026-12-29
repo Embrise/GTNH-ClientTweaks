@@ -18,7 +18,7 @@ final class WorldSave {
     private static void link(DataSource src, Map<String, List<Long>> stamps, Map<String, Companion> parts,
                              String dir, Companion part, boolean preview) throws IOException {
         if (!exists(src, dir)) return;
-        if (!DataSource.validateZipPath(dir).equals(dir)) throw DataSource.ZipDataSource.invalid();
+        if (!DataSource.validateZipPath(dir).equals(dir)) throw DataSource.invalid();
         Map<String,List<Long>> files = preview ? src.previewTreeStamps(dir) : src.completeTreeStamps(dir);
         if (part == Companion.NODES) files.keySet().removeIf(file -> !file.equals(dir + "/nodes.json"));
         if (files.isEmpty()) return;
@@ -29,13 +29,13 @@ final class WorldSave {
     static boolean exists(DataSource src, String path) throws IOException {
         List<String> errors = new ArrayList<>();
         boolean present = src.exists(path, errors::add);
-        if (!errors.isEmpty()) throw DataSource.ZipDataSource.invalid();
+        if (!errors.isEmpty()) throw DataSource.invalid();
         return present;
     }
 
     static NbtIo.Compound metadata(DataSource src, String path) throws IOException {
         try (DataSource.OpenedFile opened = src.openObserved(path)) {
-            if (opened.size > 16777216) throw DataSource.ZipDataSource.invalid();
+            if (opened.size > 16777216) throw DataSource.invalid();
             return NbtIo.readAuto(opened.read());
         }
     }
@@ -43,25 +43,25 @@ final class WorldSave {
     /** A missing VP file is handled by the caller; an existing identity must be explicit. */
     static String prospectingId(DataSource src, String path) throws IOException {
         NbtIo.Tag group = metadata(src, path).get("data");
-        if (!(group instanceof NbtIo.Compound)) throw DataSource.ZipDataSource.invalid();
+        if (!(group instanceof NbtIo.Compound)) throw DataSource.invalid();
         NbtIo.Tag field = ((NbtIo.Compound) group).get("wId");
-        if (!(field instanceof NbtIo.StringTag)) throw DataSource.ZipDataSource.invalid();
+        if (!(field instanceof NbtIo.StringTag)) throw DataSource.invalid();
         String id = ((NbtIo.StringTag) field).value;
         if (!id.isEmpty() && (id.contains("/") || !DataSource.validateZipPath(id).equals(id)))
-            throw DataSource.ZipDataSource.invalid();
+            throw DataSource.invalid();
         return id;
     }
 
     private static WorldSnapshot read(DataSource src, String folder, boolean preview) throws IOException {
         Map<String, List<Long>> stamps = new LinkedHashMap<>();
         String root = "saves/" + folder;
-        if (!DataSource.validateZipPath(root).equals(root)) throw DataSource.ZipDataSource.invalid();
+        if (!DataSource.validateZipPath(root).equals(root)) throw DataSource.invalid();
         stamps.putAll(preview ? src.previewTreeStamps(root) : src.completeTreeStamps(root));
         byte[] session = readSession(src, root, folder);
         String level = root + "/level.dat";
-        if (!stamps.containsKey(level)) throw DataSource.ZipDataSource.invalid();
+        if (!stamps.containsKey(level)) throw DataSource.invalid();
         NbtIo.Compound data = metadata(src, level).getCompound("Data");
-        if (data.isEmpty()) throw DataSource.ZipDataSource.invalid();
+        if (data.isEmpty()) throw DataSource.invalid();
         String label = data.getString("LevelName", folder);
         NbtIo.Tag time = data.get("LastPlayed");
         long played = time instanceof NbtIo.LongTag ? ((NbtIo.LongTag) time).value : stamps.get(level).get(1);
@@ -77,7 +77,7 @@ final class WorldSave {
             link(src, stamps, parts, server, Companion.PROSPECTING, preview);
             List<String> errors = new ArrayList<>();
             List<String> players = src.listDirectories("visualprospecting/client", errors::add);
-            if (!errors.isEmpty()) throw DataSource.ZipDataSource.invalid();
+            if (!errors.isEmpty()) throw DataSource.invalid();
             for (String player : players) {
                 String client = "visualprospecting/client/" + player + "/" + id;
                 link(src, stamps, parts, client, Companion.PROSPECTING, preview);
@@ -88,10 +88,10 @@ final class WorldSave {
 
     private static byte[] readSession(DataSource src, String root, String folder) throws IOException {
         String path = root + "/session.lock";
-        if (!(src instanceof DataSource.DirDataSource) || !exists(src, path)) return null;
-        Path base = ((DataSource.DirDataSource) src).root;
+        if (src.localRoot() == null || !exists(src, path)) return null;
+        Path base = src.localRoot();
         Path file = DataSource.checkedPath(base, base.resolve(path));
-        if (Files.size(file) > 4096) throw DataSource.ZipDataSource.invalid();
+        if (Files.size(file) > 4096) throw DataSource.invalid();
         try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(file, StandardOpenOption.READ);
              java.nio.channels.FileLock lock = channel.tryLock(0, Long.MAX_VALUE, true)) {
             if (lock != null) return gtnhclienttweaks.codec.BoundedInput.read(file);

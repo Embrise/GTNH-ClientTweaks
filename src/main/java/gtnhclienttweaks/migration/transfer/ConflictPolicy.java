@@ -71,7 +71,7 @@ final class ConflictPolicy {
         boolean export = src.isSameRoot(target);
         DataSource.PathObservation observed = null;
         if (!export) {
-            try { observed = new DataSource.PathObservation(target, src instanceof DataSource.DirDataSource); }
+            try { observed = new DataSource.PathObservation(target, src.localRoot() != null); }
             catch (IOException unreadable) { /* Relevant categories report READ_ERROR below. */ }
         }
         for (MigrationItem it : items) {
@@ -86,7 +86,7 @@ final class ConflictPolicy {
     static Set<String> verify(DataSource src, List<MigrationItem> items, Path target, String player) throws IOException {
         boolean hasServers = false;
         Set<String> identicalTiles = new HashSet<>();
-        DataSource.PathObservation observed = new DataSource.PathObservation(target, src instanceof DataSource.DirDataSource);
+        DataSource.PathObservation observed = new DataSource.PathObservation(target, src.localRoot() != null);
         for (MigrationItem it : items) {
             if (!it.selected()) continue;
             if (it.category == Category.SERVERS_DAT) hasServers = true;
@@ -113,7 +113,7 @@ final class ConflictPolicy {
             default:
                 return null;
         }
-        if (observed == null) throw DataSource.ZipDataSource.invalid();
+        if (observed == null) throw DataSource.invalid();
         java.nio.file.attribute.BasicFileAttributes world = it.category == Category.JM_MP && it.worldId == null
             ? observed.attributes(target.resolve(it.sourceRelDir)) : null;
         boolean unknownWorld = world != null && world.isDirectory();
@@ -129,7 +129,7 @@ final class ConflictPolicy {
                     // A metadata sweep cannot authorize a later actual content read.
                     if (attrs.size() == opened.size && streamsEqual(observed.checkForRead(file), opened.input, bufA, bufB)) {
                         if (identicalTiles != null && it.category == Category.JM_MP && !it.hasRisk()
-                                && path.endsWith(".png") && !(src instanceof DataSource.ZipDataSource)
+                                && path.endsWith(".png") && !src.isArchive()
                                 && opened.size <= gtnhclienttweaks.codec.BoundedInput.MAX_BYTES)
                             identicalTiles.add(path);
                         continue;
