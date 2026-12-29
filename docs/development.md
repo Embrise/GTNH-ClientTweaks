@@ -55,7 +55,7 @@ UTF-8 无 BOM、LF，遵循 [.gitignore](../.gitignore) 与 [.gitattributes](../
 
 **阶段标签**按[分支与标签授权](collaboration.md#分支与标签授权)取得明确批准后创建，格式为 `<兼容线>-v<模组版本>+stageN`，如 `2.9-v0.4.1-beta2+stage1`。每个公开基线从 1 起递增，不移动既有标签，不生成 Release 或更新清单。其他工作副本需有相同标签才能复现。进入下一公开基线后不继承旧阶段。
 
-Gradle 将同一完整版本写入 BuildVersion、JAR 内 mcmod.info、manifest 和文件名。界面公开版只显示模组号 `v0.4.1-beta2`，内部版完整显示 `2.9-v0.4.1-beta2+stage1+dev2.abcdef0`；通过 [ModVersion](../src/gtnhclienttweaks/common/ModVersion.java) 从机器身份统一派生。阶段包和开发包均属[内部试用包](#更新协议演进与跳板过渡)。迁移比较时内部包晚于对应公开基线，同一公开基线的内部包不按任务、阶段、提交数或哈希排先后。旧公开客户端可能无法从含 `+` 的迁移来源识别新版提示，版本号不决定数据格式。修改语法时用[共享样例](../test/version-cases.tsv)核对 Python、[运行时](../src/gtnhclienttweaks/common/ModVersion.java)和更新助手。
+构建身份与产物元数据的完整版本必须一致；当前构建写入 BuildVersion、JAR 内 mcmod.info、manifest 和文件名。界面公开版只显示模组号 `v0.4.1-beta2`，内部版完整显示 `2.9-v0.4.1-beta2+stage1+dev2.abcdef0`；通过 [ModVersion](../src/gtnhclienttweaks/common/ModVersion.java) 从机器身份统一派生。阶段包和开发包均属[内部试用包](#更新协议演进与跳板过渡)。迁移比较时内部包晚于对应公开基线，同一公开基线的内部包不按任务、阶段、提交数或哈希排先后。旧公开客户端可能无法从含 `+` 的迁移来源识别新版提示，版本号不决定数据格式。修改语法时用[共享样例](../test/version-cases.tsv)核对现有 Python 工具、[运行时](../src/gtnhclienttweaks/common/ModVersion.java)和更新助手。
 
 ### 2.2 正式发布
 
@@ -82,20 +82,20 @@ Gradle 将同一完整版本写入 BuildVersion、JAR 内 mcmod.info、manifest 
 
 ### 3.2 配置集中迁移（`ConfigStore`）
 
-`config/GTNH-ClientTweaks.properties` 的版本判定、结构迁移、容错和原子写盘统一由 [`ConfigStore`](../src/gtnhclienttweaks/config/ConfigStore.java) 负责：
+`config/GTNH-ClientTweaks.properties` 的版本判定、结构迁移、容错和原子写盘须保持一致；当前由 [`ConfigStore`](../src/gtnhclienttweaks/config/ConfigStore.java) 负责：
 
-- 配置层用 [StorageLayout](../src/gtnhclienttweaks/config/StorageLayout.java) 读写布局枚举，合成站补丁从 [Layout.current](../src/gtnhclienttweaks/station/Layout.java) 获取运行时布局。业务类只处理当前版本的配置，旧键兼容逻辑统一放在 `ConfigStore`。
+- 当前配置层用 [StorageLayout](../src/gtnhclienttweaks/config/StorageLayout.java) 读写布局枚举，合成站补丁从 [Layout.current](../src/gtnhclienttweaks/station/Layout.java) 获取运行时布局。业务处理只消费规范化后的配置；旧键兼容逻辑目前集中于 `ConfigStore`。
 - 新增配置键时提供合理默认值，并在启动加载时自动补齐写盘。
-- 配置键改名或语义拆分时递增 `ConfigStore.CURRENT_VERSION`，在 `ConfigStore` 中新增对应迁移分支并清理废弃旧键。
+- 配置键改名或语义拆分需要区别真实数据格式时，更新结构版本并提供对应迁移，清理废弃旧键；当前版本及转换分支在 `ConfigStore` 中维护。
 - 单个键解析失败仅回退该键默认值，不能破坏其余配置；遇到高于当前版本的 `configVersion` 时只读使用、禁止覆盖或降级磁盘文件。
-- 仅在本机加载时补全默认值。旧实例直导、ZIP 导出及导入统一复用 `ConfigStore.preferences`，仅传递来源明确保存且有效的偏好，禁止用来源缺失项的默认值覆盖目标。
+- 仅在本机加载时补全默认值。旧实例直导、ZIP 导出及导入使用一致的偏好读取语义（当前复用 `ConfigStore.preferences`），仅传递来源明确保存且有效的偏好，禁止用来源缺失项的默认值覆盖目标。
 - 升级前在配置目录备份原文件，成功写入后保留最近 3 份由当前机制生成的 `.upgrade-<UUID>.bak`。手动备份、旧命名备份、模组 JAR 及数据迁移备份独立管理。
 
 #### 升级决策与交接
 
 配置可被单独复制，旧备份可与新目录并存，删过配置也可能留下旧数据。按实际路径、字段和各自的文件格式判断，不能从 JAR 名或发行号推断。只有现有信息确实无法区分两种需要不同处理的数据时，才增加持久标记。
 
-保留整数 `configVersion=2`。公开 0.2.0、0.3.3、0.4.0 共用结构 2。[0.3.3](https://github.com/Embrise/GTNH-ClientTweaks/blob/v2.9-0.3.3/src/gtnhclienttweaks/config/ConfigStore.java) 将缺失或非法版本当作旧结构，重写时会丢弃未知键，只有大于 2 的整数才触发只读。无故升到 3 会让回退玩家无法保存设置。转换旧键要在白名单过滤前完成，新旧共存优先新键。必要步骤全部成功后才记录升级，重复执行结果应一致。
+当前结构版本为整数 `configVersion=2`，没有实际格式区别时不递增。公开 0.2.0、0.3.3、0.4.0 共用结构 2。[0.3.3](https://github.com/Embrise/GTNH-ClientTweaks/blob/v2.9-0.3.3/src/gtnhclienttweaks/config/ConfigStore.java) 将缺失或非法版本当作旧结构，重写时会丢弃未知键，只有大于 2 的整数才触发只读。无故升到 3 会让回退玩家无法保存设置。转换旧键要在白名单过滤前完成，新旧共存优先新键。必要步骤全部成功后才记录升级，重复执行结果应一致。
 
 #### 兼容代码的复查与淘汰
 
@@ -145,7 +145,7 @@ Gradle 将同一完整版本写入 BuildVersion、JAR 内 mcmod.info、manifest 
 
 ### 3.4 客户端实例与整合包版本显示规范
 
-统一使用 [SourceInfo.formatPackOrigin](../src/gtnhclienttweaks/migration/source/SourceInfo.java)：`实例名 (GTNH x.y.z)`，两者相同（忽略大小写或多余空白）只显示一次；有版本时隐藏通用 `.minecraft`/`minecraft` 目录名。仅一方非空则显示该项，均为空由调用方回退未知来源或文件名。首页、选择、确认、导出及备份来源使用同一格式；已有独立路径栏时不重复。
+统一的来源显示格式（当前由 [SourceInfo.formatPackOrigin](../src/gtnhclienttweaks/migration/source/SourceInfo.java) 生成）：`实例名 (GTNH x.y.z)`，两者相同（忽略大小写或多余空白）只显示一次；有版本时隐藏通用 `.minecraft`/`minecraft` 目录名。仅一方非空则显示该项，均为空由调用方回退未知来源或文件名。首页、选择、确认、导出及备份来源使用同一格式；已有独立路径栏时不重复。
 
 ### 3.5 界面文案与分隔符规范
 
@@ -194,13 +194,13 @@ Gradle 将同一完整版本写入 BuildVersion、JAR 内 mcmod.info、manifest 
 维护时注意以下几处跨功能行为：
 
 - **保存设置**：更改单个开关或布局时，先读最新配置再写入改动，避免覆盖视频设置刚保存的缩放档位。布局在写入成功后保存偏好；本次已加载补丁时重开合成站应用，否则待重启。恢复默认设置时保留缩放档位，新版不可写配置及保存失败不得改变运行状态。
-- **迁移导入**：新增数据类型时，沿用 [BackupTransaction](../src/gtnhclienttweaks/migration/transfer/BackupTransaction.java) 的暂存与提交机制。各类数据共用一次导入事务，完成存档复核后再统一提交。
-- **扫描与取消**：在读取大量文件的循环中调用 [MigrationProgress.checkCancelled](../src/gtnhclienttweaks/migration/MigrationProgress.java)，让后台任务及时响应取消。界面在主线程处理当前任务的结果。
-- **版本与校验**：迁移和更新共用 [ModVersion](../src/gtnhclienttweaks/common/ModVersion.java) 和 [Sha256](../src/gtnhclienttweaks/common/Sha256.java)。改动版本比较或摘要规则时，同时验证迁移包和更新文件。
+- **迁移导入**：各类数据共用一次导入事务，完成存档复核后再统一提交；当前暂存与提交由 [BackupTransaction](../src/gtnhclienttweaks/migration/transfer/BackupTransaction.java) 负责。
+- **扫描与取消**：读取大量文件时须及时响应取消，界面只在主线程处理当前任务的结果；当前循环通过 [MigrationProgress.checkCancelled](../src/gtnhclienttweaks/migration/MigrationProgress.java) 检查取消。
+- **版本与校验**：当前迁移和更新共用 [ModVersion](../src/gtnhclienttweaks/common/ModVersion.java) 和 [Sha256](../src/gtnhclienttweaks/common/Sha256.java)。改动版本比较或摘要规则时，同时验证迁移包和更新文件。
 
-Java 验证套件与编译桩统一以 [`test/`](../test/) 为源码根，路径匹配 package 声明；第三方桩仅供测试，不进入产品包，交互式布局预览源码位于 [`template/`](../template/) 与 [`template/preview.html`](../template/preview.html)。
+当前 Java 验证套件与编译桩以 [`test/`](../test/) 为源码根，路径匹配 package 声明；第三方桩仅供测试，不进入产品包。发行产物是包含游戏加载入口、必要资源与许可文件的单个 Java 8 兼容 JAR。交互式布局预览源码位于 [`template/`](../template/) 与 [`template/preview.html`](../template/preview.html)。
 
-迁移业务包不依赖界面包；共享控件和桌面动作不反向引用组合页。界面负责交互，导入导出统一通过已复核的预览执行。构建时由 [test_migration_packages.py](../test/test_migration_packages.py) 检查依赖方向和界面写入入口。
+当前依赖图中，迁移业务包不依赖界面包，共享控件和桌面动作不反向引用组合页；构建时由 [test_migration_packages.py](../test/test_migration_packages.py) 检查依赖方向和界面写入入口。界面负责交互，不绕过已复核的预览及冻结授权执行导入导出。
 
 额外模组检查独立于可勾选的迁移项，不能进入文件写入或恢复流程。直接读取实例时只检查 `mods/` 与 `mods/1.7.10/` 中的 JAR 和 `.jar.disabled`。按 SHA-256 识别原版文件，按 Mod ID 集合对比其他文件；无 `mcmod.info` 但双方哈希一致的文件标记为相同。`Inventory` 每次扫描重新计算 JAR 的 SHA-256 摘要，并按文件内容哈希校验进程内存中的有上限 LRU 元数据缓存（不落盘），防止大小与修改时间未变的替换返回旧结果。ZIP v1 可选的 `extraMods` 仅供展示，最多 256 个文件、1024 个 ID。来源版本未知时清单可能包含官方模组。清单缺失、无效、扫描不完整或存在待确认模组时不能视为兼容证明；导入单人存档前若存在缺失、禁用、扫描不完整或待确认的来源额外模组，均须单独确认风险。
 
@@ -221,18 +221,18 @@ python release.py --pack-dir <四版静态官包目录>
 
 ### 4.2 构建依赖与命令
 
-实际命令及依赖见[贡献指南](../CONTRIBUTING.md#本地构建与验证)。文档和工具改动按实际范围验证，内部试用包不一律跑四官包。普通编译不依赖安装配置。自动化只用合成数据，不读取玩家实例。使用[隔离目录和环境](../tools/test_environment.py)，防止子进程继承本机启动器或实例配置而误操作真实数据。
+实际命令及依赖见[贡献指南](../CONTRIBUTING.md#本地构建与验证)。文档和工具改动按实际范围验证，内部试用包不一律跑四官包。普通编译不依赖安装配置。自动化只用合成数据，不读取玩家实例。测试须隔离目录和环境，防止子进程继承本机启动器或实例配置而误操作真实数据；当前由[测试环境工具](../tools/test_environment.py)处理。
 
 迁移性能比较要固定来源、目标初态和勾选范围，分开计时查找实例、打开预览和实际导入。小样本耗时不能代表含存档、地图的大实例。用阶段耗时定位瓶颈，用[路径检查次数](../test/gtnhclienttweaks/migration/source/VerifyPathObservation.java)和[批量备份恢复开销](../test/VerifyBackupPathPerformance.java)判断重复工作，避免把单台机器的秒数定为通用门槛。
 
-[CI](../.github/workflows/ci.yml) 保留历史隐私、源码、Python、JDK17 可移植 Java。便携快检跳过两组规模测试，不代替相关性能验收。高风险迁移、更新或安装须相关失败/竞争/回退独审；发行候选在[完整准备](release.md#本地候选验收)时一次验证产品、四版静态官包样例、20,000 文件、1 GiB ZIP 和公开布局页面。仅[修订同版文案](release.md#仅修订文案)可凭原摘要和一致性比对复用完整验证，须重新审核。批准后首次发布轻量复建比对，仍只上传获审原件，外发、草稿及公开回读守卫按手册执行。可复用未受影响的已验有效证据；合成、离线与实机分别记录，不冒称完整产品或异机验证。
+[CI](../.github/workflows/ci.yml) 保留历史隐私、源码与文档、工具及可移植 Java 的有效检查；当前工具测试采用 Python，便携 Java 使用 JDK17。便携快检跳过两组规模测试，不代替相关性能验收。高风险迁移、更新或安装须相关失败/竞争/回退独审；发行候选在[完整准备](release.md#本地候选验收)时一次验证产品、四版静态官包样例、20,000 文件、1 GiB ZIP 和公开布局页面。仅[修订同版文案](release.md#仅修订文案)可凭原摘要和一致性比对复用完整验证，须重新审核。批准后首次发布轻量复建比对，仍只上传获审原件，外发、草稿及公开回读守卫按手册执行。可复用未受影响的已验有效证据；合成、离线与实机分别记录，不冒称完整产品或异机验证。
 
 ### 4.3 实机验收与本地实例安装策略
 
 - **缩放与渲染实机验收**：涉及全局缩放、通用裁剪或共享渲染机制时，应在游戏中切换 `3×`、`3.5×`、`4×` 及窗口分辨率，实际核对世界加载画面、箱子标题栏、槽位格线、NEI/ModularUI 裁剪区与 Angelica HUD。局部页面布局或交互改动核对其实际影响的界面、尺寸与状态，不强制复验无关全局组合。
 - **迁移与更新实机验收**：按实际受影响的功能在明确指定的测试副本核对相关项：迁移的表单、文件选择、恢复提示、实际进入世界、任务和维度、重名副本隔离，以及地图、矿脉、节点、混合恢复；更新的旧更新器下载、正常退出换包和重启。局部界面改动不强制重复无关世界或更新验收，相关数据安全/兼容性必须充分验证。发布前的旧更新器离线验证与实际游戏验收按[发布手册](release.md#本地候选验收)分别记录。未经授权不扫描玩家真实磁盘、不装入实例、不启动游戏。
 - **安装入口**：按[贡献指南](../CONTRIBUTING.md#完整候选与本地安装)明确产物与实例；只用确切名称/目录或 GTNH 数字简称，`--list` 供核对。不猜旧包、不探测无关目录。目标游戏完全退出，替换前复查进程；同名同摘要跳过，多份或异常名停止。成功后核唯一活动 JAR 和 SHA。
-- **中断恢复**：同卷私有暂存、身份核验、无覆盖硬链接发布，失败不强制覆盖。旧包独立 `.bak` 保留，`original.held` 是实际取得的旧文件；极端中断后先勿启动游戏，检查 `mods/.clienttweaks-install-*`（含可能的 `rejected.held`）。归属冲突先停止，确认无其他活动包且原名缺失后用核验过的 .bak 恢复原名，仍保备份。私有暂存不由其他程序修改；备份规则见[玩家实例文件管理](#玩家实例文件管理)。
+- **中断恢复**：同卷私有暂存、身份核验、无覆盖发布（当前使用硬链接），失败不强制覆盖。旧包独立 `.bak` 保留，`original.held` 是实际取得的旧文件；极端中断后先勿启动游戏，检查 `mods/.clienttweaks-install-*`（含可能的 `rejected.held`）。归属冲突先停止，确认无其他活动包且原名缺失后用核验过的 .bak 恢复原名，仍保备份。私有暂存不由其他程序修改；备份规则见[玩家实例文件管理](#玩家实例文件管理)。
 
 ### 4.4 代码审查与文档维护
 
