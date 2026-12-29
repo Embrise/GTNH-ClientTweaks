@@ -34,7 +34,11 @@ summary{list-style:none;cursor:pointer}summary::-webkit-details-marker{display:n
 .pixel{margin-top:9px}.pixel summary{display:inline-flex;align-items:center;gap:7px;padding:5px 9px;font-size:12px;font-weight:550}.pixel summary::after{font-size:15px;margin-left:8px}.pixel #physical{margin-top:7px;padding:8px 0;font-size:12px}
 .utilities{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}.utilities:has(details[open]){grid-template-columns:minmax(0,1fr)}
 .utility{min-width:0}.utility>div{margin:10px 13px}.utility p{font-size:13px;margin:10px 13px}
-#gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:10px}#gallery button{display:grid;gap:7px;text-align:left}#gallery canvas{width:100%}#gallery small{white-space:normal}
+#gallery{display:flex;flex-wrap:wrap;gap:10px;container:gallery / inline-size}
+#gallery button{display:grid;flex:1 1 min(100%,max(290px,calc((100% - 50px)/6)));gap:7px;min-width:0;text-align:left}
+#gallery canvas{width:100%}#gallery small{white-space:normal}
+/* Nine samples: avoid a 4+4+1 row split and an oversized lone final thumbnail. */
+@container gallery (width >= 1190px) and (width < 1490px){#gallery button{flex-basis:calc((100% - 20px)/3)}}
 @media(min-width:1000px) and (min-height:650px){.desk-picks{display:block}.control-grid{grid-template-areas:"size scale" "preset count" "range range" "modes modes"}.presets-scroll{max-height:max(160px,calc(100dvh - 460px))}}
 @media(min-width:1600px){.workspace{grid-template-columns:minmax(330px,420px) minmax(0,1fr)}#quick .options{grid-template-columns:repeat(3,minmax(0,1fr))}#quick .capacity{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:900px) and (orientation:portrait){header>.heading{display:grid;gap:3px}header small{order:0}header{margin-bottom:10px}.workspace{grid-template-columns:minmax(0,1fr)}.panel{padding:10px}.control-title{display:none}.control-grid{grid-template-columns:minmax(0,1fr) minmax(0,.55fr);gap:7px}.range-field{margin-top:-3px}label input,label select{font-size:16px}nav button{min-height:42px}.preview{padding:10px}#screen{width:100%;max-height:none}.status{font-size:12px}.utilities{grid-template-columns:minmax(0,1fr);gap:8px}}
