@@ -6,17 +6,19 @@ group = 'gtnhclienttweaks'
 version = '1'
 def repo = projectDir.parentFile
 
-def foundationFiles = ['tools/Launcher.java','gtnhclienttweaks/maintenance/GitRoot.java']
+def bootstrapFiles = ['tools/Launcher.java','gtnhclienttweaks/maintenance/GitRoot.java']
 def identityFiles = ['gtnhclienttweaks/maintenance/Version.java','gtnhclienttweaks/common/VersionRules.java','gtnhclienttweaks/maintenance/Json.java']
 def privacyFiles = ['gtnhclienttweaks/maintenance/Privacy.java']
 def checkFiles = ['gtnhclienttweaks/maintenance/Checks.java','gtnhclienttweaks/maintenance/Packs.java','gtnhclienttweaks/maintenance/JavaChecks.java']
 def unit = { String name,List<String> paths ->
     sourceSets.create(name) {
-        java.srcDirs = name == 'foundation' ? ['java','../src','..'] : ['java','../src']
+        java.srcDirs = name == 'bootstrap' ? ['java','../src','..'] : ['java','../src']
         java.include(paths)
     }
 }
-def foundation = unit('foundation',foundationFiles)
+// Old foundation output may retain moved JSON classes after an incremental compile.
+// A new responsibility/output name makes that historical class directory unreachable.
+def bootstrap = unit('bootstrap',bootstrapFiles)
 def identity = unit('identity',identityFiles)
 def privacy = unit('privacy',privacyFiles)
 def checks = unit('checks',checkFiles)
@@ -26,14 +28,14 @@ def depend = { consumer, producers ->
         consumer.runtimeClasspath += producer.output
     }
 }
-depend(identity,[foundation])
-depend(privacy,[foundation])
-depend(checks,[foundation,identity,privacy])
+depend(identity,[bootstrap])
+depend(privacy,[bootstrap])
+depend(checks,[bootstrap,identity,privacy])
 
 sourceSets {
     main {
         java.srcDirs = ['java']
-        java.exclude(foundationFiles+identityFiles+privacyFiles+checkFiles)
+        java.exclude(bootstrapFiles+identityFiles+privacyFiles+checkFiles)
     }
     rulesTest {} // Conventional tools/src/rulesTest/java source root
     test {
@@ -41,9 +43,9 @@ sourceSets {
         java.include 'gtnhclienttweaks/maintenance/**'
     }
 }
-depend(sourceSets.main,[foundation,identity,privacy,checks])
-depend(sourceSets.test,[foundation,identity,privacy,checks])
-depend(sourceSets.rulesTest,[foundation,identity])
+depend(sourceSets.main,[bootstrap,identity,privacy,checks])
+depend(sourceSets.test,[bootstrap,identity,privacy,checks])
+depend(sourceSets.rulesTest,[bootstrap,identity])
 tasks.withType(JavaCompile).configureEach {
     options.release = 17
     options.encoding = 'UTF-8'
@@ -53,11 +55,11 @@ tasks.withType(JavaCompile).configureEach {
 // classpath after partitioning. Never reuse its old classes across this cut.
 sourceSets.main.java.destinationDirectory.set(layout.buildDirectory.dir('classes/java/transactions'))
 tasks.named('jar',Jar) {
-    from foundation.output,identity.output,privacy.output,checks.output
+    from bootstrap.output,identity.output,privacy.output,checks.output
 }
 def identityJar = tasks.register('identityJar',Jar) {
     archiveClassifier = 'identity'
-    from foundation.output,identity.output
+    from bootstrap.output,identity.output
 }
 configurations.create('identityElements') {
     canBeConsumed = true

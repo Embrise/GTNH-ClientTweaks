@@ -223,19 +223,19 @@ public final class Launcher {
         }
         if(action.equals("privacy")) {
             tools(root,List.of("privacyClasses"),false);
-            return launch(root,"Privacy",List.of("foundation","privacy"),rest);
+            return launch(root,"Privacy",List.of("bootstrap","privacy"),rest);
         }
         if(action.equals("version")) {
             tools(root,List.of("identityClasses"),false);
-            return launch(root,"Version",List.of("foundation","identity"),rest);
+            return launch(root,"Version",List.of("bootstrap","identity"),rest);
         }
         if(action.equals("checks")||action.equals("java-checks")) {
             tools(root,List.of("checksClasses"),false);
             return launch(root,action.equals("checks")?"Checks":"JavaChecks",
-                    List.of("foundation","identity","privacy","checks"),rest);
+                    List.of("bootstrap","identity","privacy","checks"),rest);
         }
         tools(root,List.of("classes"),false);
-        return launch(root,"Main",List.of("foundation","identity","privacy","checks","transactions"),args);
+        return launch(root,"Main",List.of("bootstrap","identity","privacy","checks","transactions"),args);
     }
 
     public static void main(String[] argv) {
