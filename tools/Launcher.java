@@ -66,19 +66,29 @@ public final class Launcher {
         if(!digest(Files.readAllBytes(wrapper)).equals(WRAPPER_SHA)||!wrapperPropertiesOk(Files.readAllBytes(properties)))throw new IllegalArgumentException("Unverified Gradle Wrapper distribution configuration");
         for(String name:List.of("init.gradle","init.gradle.kts","init.d","gradle.properties"))if(exists(user.resolve(name)))throw new IllegalArgumentException("Unexpected Gradle user configuration: "+name);
         if(result!=null) {plain(result,true);if(!result.getParent().equals(base.resolve("results"))||!empty(result))throw new IllegalArgumentException("Expected unique empty Gradle result directory");}
-        String jdk=System.getenv("JAVA_HOME"),jdk8=System.getenv("JDK8_HOME"),jdk17=System.getenv("JDK17_HOME");
-        if(jdk==null||jdk.isBlank()||jdk8==null||jdk8.isBlank()||jdk17==null||jdk17.isBlank())
-            throw new IllegalArgumentException("Set JAVA_HOME (JDK25), JDK8_HOME and JDK17_HOME (RFG decompiler)");
+        String jdk=System.getenv("JAVA_HOME"),jdk17=System.getenv("JDK17_HOME");
+        if ((jdk17==null||jdk17.isBlank()) && Runtime.version().feature()==17)jdk17=System.getProperty("java.home");
+        if(jdk==null||jdk.isBlank())
+            throw new IllegalArgumentException("Set JAVA_HOME (JDK25); RFG requires an installed Java 17 toolchain");
         if(!preparing||!tasks.equals(List.of("--version"))) { try { requireCached(dist(user)); } catch(Exception ex) { throw new IllegalArgumentException("Production Gradle distribution missing or incomplete. Run prepare explicitly; preserve interrupted caches.",ex); } }
         boolean windows=System.getProperty("os.name").startsWith("Windows");
         Path executable=Path.of(jdk,"bin",windows?"java.exe":"java");
         var command=new ArrayList<>(List.of(executable.toString(),"-Duser.home="+base.resolve("home"),"-Djava.io.tmpdir="+base.resolve("tmp"),"-Dgradle.user.home="+user,"-classpath",wrapper.toString(),"org.gradle.wrapper.GradleWrapperMain"));
-        if(!preparing)command.add("--offline");command.addAll(List.of("--no-scan","--no-configuration-cache","--console=plain"));command.addAll(tasks);
+        // Explicit CI/toolchain selection is deterministic; otherwise let
+        // standard Gradle discover locally installed Java 17 (no auto-download).
+        String paths=System.getProperty("org.gradle.java.installations.paths");
+        if (paths!=null&&!paths.isBlank())command.add("-Dorg.gradle.java.installations.paths="+paths);
+        if ((jdk17!=null&&!jdk17.isBlank()) || (paths!=null&&!paths.isBlank()))
+            command.add("-Dorg.gradle.java.installations.auto-detect=false");
+        if(!preparing)command.add("--offline");
+        command.addAll(List.of("--no-scan","--no-configuration-cache","--console=plain"));
+        command.addAll(tasks);
         var p=new ProcessBuilder(command).directory(root.toFile()).inheritIO();var env=p.environment();
         var retained=retainedEnvironment(env,windows);
         env.clear();
         env.putAll(retained);
         env.put("GRADLE_USER_HOME",user.toString());
+        if(jdk17!=null&&!jdk17.isBlank())env.put("JDK17_HOME",jdk17);
         env.put("PATH",executable.getParent()+java.io.File.pathSeparator+retained.getOrDefault("PATH",""));
         for(String key:List.of("HOME","USERPROFILE","APPDATA","LOCALAPPDATA","XDG_DATA_HOME"))env.put(key,base.resolve("home").toString());
         for(String key:List.of("TEMP","TMP","TMPDIR"))env.put(key,base.resolve("tmp").toString());
@@ -94,7 +104,7 @@ public final class Launcher {
         }
         return retained;
     }
-    public static final List<String> PRODUCTION_TASKS=List.of("assemble","build","check","clean","help","verifyCore","verifyUpdater","verifyMigration","verifyPlugin","verifyMaintenance","verifyProductCI","verifyArtifactIdentity","prepareProductionDependencies");
+    public static final List<String> PRODUCTION_TASKS=List.of("assemble","build","check","clean","help","verifyCore","verifyUpdater","verifyMigration","verifyPlugin","verifyMaintenance","verifyProductCI","verifyArtifactIdentity","prepareProductionDependencies","verifyRuntimeCompatibility");
     public static Path toolsHome(Path root) throws Exception {
         Path home=workspace(root).resolve("tools-home"); directory(home); return home;
     }
@@ -135,6 +145,8 @@ public final class Launcher {
         for(String set:sets){Path p=classes.resolve(set);plain(p,true);paths.add(p.toString());}
         boolean windows=System.getProperty("os.name").startsWith("Windows");
         var command=new ArrayList<>(List.of(Path.of(System.getProperty("java.home"),"bin",windows?"java.exe":"java").toString(),"-cp",String.join(java.io.File.pathSeparator,paths),"gtnhclienttweaks.maintenance."+entry));
+        String toolchainPaths=System.getProperty("org.gradle.java.installations.paths");
+        if(toolchainPaths!=null&&!toolchainPaths.isBlank())command.add(1,"-Dorg.gradle.java.installations.paths="+toolchainPaths);
         command.addAll(args);
         // Preserve the caller's real Git index and explicitly selected transaction
         // environment. Production Gradle itself has its separate isolated guard.

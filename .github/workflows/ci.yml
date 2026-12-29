@@ -86,12 +86,6 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: '8.0.514+1'
-      - name: Record Java 8 toolchain
-        run: echo "JDK8_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
           java-version: '25.0.5.1+2'
       - name: Prepare pinned production dependencies
         run: java tools/Launcher.java prepare

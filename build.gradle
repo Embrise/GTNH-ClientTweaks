@@ -54,8 +54,9 @@ def resolveVersion = tasks.register('clientTweaksResolveVersion',JavaExec) {
 }
 def effectiveVersion = providers.fileContents(identity).asText.map { it.trim() }
 group = 'gtnhclienttweaks'
-java { toolchain { languageVersion = JavaLanguageVersion.of(8) } }
+java { toolchain { languageVersion = JavaLanguageVersion.of(17) } }
 minecraft {
+    jvmLanguageVersion.set(JavaLanguageVersion.of(17))
     mcVersion.set('1.7.10')
     mcpMappingChannel.set('stable')
     mcpMappingVersion.set('12')
@@ -113,6 +114,11 @@ public final class BuildVersion {
         }
     }
 }
+// RFG's Forge sources use Java 8 APIs (including Pack200). A Java 17
+// compiler can supply that API contract through ct.sym; source/target alone
+// cannot. This removes JDK 8 as a production-build installation prerequisite.
+tasks.named('compilePatchedMcJava', JavaCompile) { options.release = 8 }
+
 def srgTask = tasks.named('deobfuscateMergedJarToSrg')
 def srgFile = files(layout.buildDirectory.file('rfg/srg_merged_minecraft.jar')).builtBy(srgTask)
 // FML/Forge source-patched classes refer to named Minecraft types. Keep SRG first,
@@ -266,7 +272,8 @@ def isolate = { task ->
         task.environment environmentKey, home.absolutePath
     }
     task.environment 'CLIENTTWEAKS_TEST_SANDBOX', home.absolutePath
-    task.environment 'PATH', launcher25.get().metadata.installationPath.file('bin').asFile.absolutePath +
+    def selectedRuntime = task instanceof JavaExec ? task.javaLauncher.get() : launcher25.get()
+    task.environment 'PATH', selectedRuntime.metadata.installationPath.file('bin').asFile.absolutePath +
             File.pathSeparator + (System.getenv('PATH') ?: '')
     task.environment.findAll { key, ignored -> key.toUpperCase().startsWith('GTNH_') ||
         key.toUpperCase() in ['JAVA_TOOL_OPTIONS','JDK_JAVA_OPTIONS','_JAVA_OPTIONS','PRISMLAUNCHER_DATA_DIR','MULTIMC_DATA_DIR'] }.keySet().toList().each {
@@ -276,14 +283,14 @@ def isolate = { task ->
 tasks.register('verifyMaintenance') {
     dependsOn gradle.includedBuild('maintenance').task(':maintenanceTest')
 }
-def registerJvm = { String name, String main, List<String> arguments, String config = null ->
+def registerJvm = { String name, String main, List<String> arguments, String config = null, def runtime = launcher25 ->
     tasks.register(name, JavaExec) {
         group = 'verification'
         dependsOn tasks.named('compileCompatibilityTestJava')
         classpath = candidate + sourceSets.compatibilityTest.output.classesDirs + configurations.productionDeps
         mainClass = main
         args arguments
-        javaLauncher = launcher25
+        javaLauncher = runtime
         def scratch
         doFirst {
             isolate(delegate)
@@ -399,6 +406,25 @@ tasks.register('verifyProductCI') {
     description = 'Real production build, identity and fast product-specific checks for CI.'
     dependsOn verifiedProduct, pluginTests, coreQuick, updaterTest
 }
+// Actual JVM compatibility tests use one selected product JAR. The ordinary
+// build does not need a Java 8 installation; this explicit verification does.
+// These simulated product tests do not replace loading either official client.
+def launcher8 = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(8) }
+def launcher17 = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+def legacyPlugin = registerJvm('verifyJava8Plugin','VerifyPlugin',
+    ['01',generatedMetadata.get().asFile.absolutePath],'01',launcher8)
+def legacyUpdater = registerJvm('verifyJava8Updater','VerifyUpdater',
+    [file('test/version-cases.tsv').absolutePath],null,launcher8)
+def modernPlugin = registerJvm('verifyJava17Plugin','VerifyPlugin',
+    ['01',generatedMetadata.get().asFile.absolutePath],'01',launcher17)
+def modernUpdater = registerJvm('verifyJava17Updater','VerifyUpdater',
+    [file('test/version-cases.tsv').absolutePath],null,launcher17)
+tasks.register('verifyRuntimeCompatibility') {
+    group = 'verification'
+    description = 'Isolated actual Java 8 and 17 JVM tests of the same product JAR (not a real client).'
+    dependsOn verifiedProduct,legacyPlugin,legacyUpdater,modernPlugin,modernUpdater
+}
+
 tasks.register('fullVerification') {
     group = 'verification'
     dependsOn 'verifyMaintenance', 'verifyFullProduct', updaterTest, verifiedProduct

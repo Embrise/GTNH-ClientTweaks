@@ -10,9 +10,9 @@
 
 ## 本地构建与验证
 
-**轻量维护只需 Git、JDK17+ 与独立的 Gradle 分发。** 在仓库根运行 `java tools/Launcher.java --help`（无需准备任何依赖）；首次获准联网执行 `java tools/Launcher.java prepare-tools`，此后命令离线复用 `build/gradle/tools-home/`，不解析宿主插件，不需游戏或整合包。生产构建另需 Git 完整历史及发行标签、JDK25、JDK8、JDK17（RFG 反编译）和已准备好的 Gradle 缓存。当前生产构建使用 Gradle Wrapper 9.7.1 / RFG 2.0.5，产物兼容 Java 8。
+**轻量维护只需 Git、JDK17+ 与独立的 Gradle 分发。** 在仓库根运行 `java tools/Launcher.java --help`（无需准备任何依赖）；首次获准联网执行 `java tools/Launcher.java prepare-tools`，此后命令离线复用 `build/gradle/tools-home/`，不解析宿主插件，不需游戏或整合包。生产构建另需 Git 完整历史及发行标签、JDK25（Gradle/RFG插件及产品编译）与 JDK17（RFG反编译和宿主补丁编译），以及已准备好的 Gradle 缓存。当前生产构建使用 Gradle Wrapper 9.7.1 / RFG 2.0.5，产物目标为 Java 8 字节码及 API（`--release 8`）；不把静态或隔离 JVM 检查当成两类官包的实际游戏兼容声明。
 
-首次准备设置 `JAVA_HOME`（JDK25）、`JDK8_HOME` 和 `JDK17_HOME`（RFG 冷准备反编译），仅在批准联网后运行 `java tools/Launcher.java prepare`。它准备轻量工具、生产 RFG 的固定原料及实际编译依赖，不生成玩家 JAR；首次生产编译在随后离线任务完成。不得直接运行未准备的 Wrapper（首次启动可能下载）。中断后保留旧缓存，以空的项目缓存重新准备。日常入口先核缓存和 Wrapper 配置，再启动 Gradle 的离线任务；不依赖玩家实例、整合包或 Node.js。
+首次准备设置 `JAVA_HOME`（JDK25）；常规安装的 JDK17 由 Gradle 自动发现，非标准安装目录可设 `JDK17_HOME` 或 Java 的标准 Gradle 属性 `-Dorg.gradle.java.installations.paths=<路径列表>`；如果通过 JDK17 启动 `java tools/Launcher.java`，可直接使用当前 JVM。不会自动下载未知工具链，CI 固定工具链版本。，仅在批准联网后运行 `java tools/Launcher.java prepare`。它准备轻量工具、生产 RFG 的固定原料及实际编译依赖，不生成玩家 JAR；首次生产编译在随后离线任务完成。不得直接运行未准备的 Wrapper（首次启动可能下载）。中断后保留旧缓存，以空的项目缓存重新准备。日常入口先核缓存和 Wrapper 配置，再启动 Gradle 的离线任务；不依赖玩家实例、整合包或 Node.js。
 
 日常命令按需要选择，不必全部跑：
 
@@ -25,6 +25,7 @@
 | 完整便携 Java 独立检查 | `java tools/Launcher.java java-checks` |
 | 检查维护工具与合成故障 | `java tools/Launcher.java test`，或定向 `java tools/Launcher.java test CommonTest` |
 | 标准 CI 生产验证（实际 JAR、身份、Java 8、产品快检） | `java tools/Launcher.java gradle verifyProductCI` |
+| 同一产品 JAR 的 Java 8 / 17 实际隔离 JVM 验证（另设 JDK8_HOME） | `java tools/Launcher.java gradle verifyRuntimeCompatibility` |
 | 清理项目生成目录 | `java tools/Launcher.java gradle clean` |
 
 JAR 在 `build/gradle/project/product/`，普通构建自动派生[内部版本](docs/development.md#21-开发与阶段收束)，不能当作发行原件。可用 `java tools/Launcher.java version internal` 查看当前版本。浅克隆或缺少可达的同线发行标签时需先补齐历史和标签。
