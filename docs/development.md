@@ -42,7 +42,7 @@ UTF-8 无 BOM、LF，遵循 [.gitignore](../.gitignore) 与 [.gitattributes](../
 
 ### 2.1 开发与阶段收束
 
-普通构建由 [tools/version.py](../tools/version.py) 从当前提交可达的最近同线公开标签（新格式或真实历史旧标签）推导，不预定下一版。若该公开版之后有对应的可达阶段标签，改从最近的阶段计数。以机器版号 `2.9-0.4.1-beta2` 为例，按[分支命名](collaboration.md#从想法到独立交付)追加以下后缀。
+普通构建由 [tools/version.py](../tools/version.py) 从当前提交可达的最近同线公开标签（新格式或真实历史旧标签）推导，不预定下一版。若该公开版之后有对应的可达阶段标签，改从最近的阶段计数。以机器版号 `2.9-0.4.1-beta2` 为例，按[分支命名](collaboration.md#分支与标签授权)追加以下后缀。
 
 | 情形 | 后缀示例 |
 | --- | --- |
@@ -53,7 +53,7 @@ UTF-8 无 BOM、LF，遵循 [.gitignore](../.gitignore) 与 [.gitattributes](../
 
 提交数取 `git rev-list --count <基线>..HEAD`，包含文档和合并历史，Squash 后可减少。公开标签处普通构建用 `dev0`。分离 HEAD 和主线不带任务名。任务分支从阶段原点开始也附加任务名和零计数。短哈希至少七位，工作区有未提交改动时追加 `.dirty`（阶段原点也带 `dev0.<哈希>`）。交付核对实际 JAR 路径和完整 SHA-256，构建失败不拿旧包顶替。 日常本地构建、验证和安装试用使用自动派生的内部开发身份，不占用 Preview、Beta、RC 或正式版发行身份；只有按[发布手册](release.md)准备真实发行候选时才使用对应发行身份。
 
-**阶段标签**按[标签创建授权](collaboration.md#标签创建授权)取得明确批准后创建，格式为 `<兼容线>-v<模组版本>+stageN`，如 `2.9-v0.4.1-beta2+stage1`。每个公开基线从 1 起递增，不移动既有标签，不生成 Release 或更新清单。其他工作副本需有相同标签才能复现。进入下一公开基线后不继承旧阶段。
+**阶段标签**按[分支与标签授权](collaboration.md#分支与标签授权)取得明确批准后创建，格式为 `<兼容线>-v<模组版本>+stageN`，如 `2.9-v0.4.1-beta2+stage1`。每个公开基线从 1 起递增，不移动既有标签，不生成 Release 或更新清单。其他工作副本需有相同标签才能复现。进入下一公开基线后不继承旧阶段。
 
 Gradle 将同一完整版本写入 BuildVersion、JAR 内 mcmod.info、manifest 和文件名。界面公开版只显示模组号 `v0.4.1-beta2`，内部版完整显示 `2.9-v0.4.1-beta2+stage1+dev2.abcdef0`；通过 [ModVersion](../src/gtnhclienttweaks/common/ModVersion.java) 从机器身份统一派生。阶段包和开发包均属[内部试用包](#更新协议演进与跳板过渡)。迁移比较时内部包晚于对应公开基线，同一公开基线的内部包不按任务、阶段、提交数或哈希排先后。旧公开客户端可能无法从含 `+` 的迁移来源识别新版提示，版本号不决定数据格式。修改语法时用[共享样例](../test/version-cases.tsv)核对 Python、[运行时](../src/gtnhclienttweaks/common/ModVersion.java)和更新助手。
 

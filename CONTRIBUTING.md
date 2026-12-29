@@ -40,7 +40,7 @@ JAR 在 `build/gradle/project/product/`，普通构建自动派生[内部版本]
 
 ## 维护入口
 
-- [执行原则](AGENTS.md)、[分支与协作](docs/collaboration.md#从想法到独立交付)、[交付授权](docs/collaboration.md#交付授权)。
+- [执行原则](AGENTS.md)、[分支与标签授权](docs/collaboration.md#分支与标签授权)、[交付授权](docs/collaboration.md#交付授权)。
 - [开发与维护规范](docs/development.md)：仅按本次涉及的配置、迁移、界面及验证章节查阅。
 - [发布手册](docs/release.md)：正式发行、审核、历史和中断恢复。
 - [历史遗留与技术债务](docs/historical-debt.md)：真实兼容对象、延期理由和复查节点。
