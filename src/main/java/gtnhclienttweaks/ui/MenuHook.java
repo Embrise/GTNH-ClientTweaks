@@ -30,6 +30,7 @@ public final class MenuHook {
 
     @SubscribeEvent
     public void onTick(TickEvent.ClientTickEvent event) {
+        if (event.phase == TickEvent.Phase.END) UpdateManager.finishApplyOnClientThread();
         recoveryNotice.tick(Minecraft.getMinecraft(), event.phase);
     }
 

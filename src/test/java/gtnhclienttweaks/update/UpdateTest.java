@@ -210,6 +210,37 @@ class UpdateTest {
         }
     }
 
+    @Test void changedPendingJarStopsAsyncApply(@TempDir Path mods) throws Exception {
+        String current = "2.9-0.4.1", next = "2.9-0.4.2";
+        Path old = writeUpdateJar(mods, current);
+        byte[] original = Files.readAllBytes(old);
+        Path fixture = writeUpdateJar(Files.createDirectory(mods.resolve("fixture")), next);
+        String name = fixture.getFileName().toString();
+        HttpServer server = serve("/" + name, Files.readAllBytes(fixture));
+        try {
+            UpdateManager.initializeOnStartup(mods, old, current, Collections.emptyMap());
+            UpdateManifest release = new UpdateManifest(next, baseUrl(server), baseUrl(server) + "/" + name,
+                name, Sha256.computeSha256(fixture), Files.size(fixture), "2.9", "", Collections.emptyMap());
+            UpdateManager.downloadSync(release, mods, old);
+            Path pending = mods.resolve(name + ".pending");
+            assertEquals(next, UpdateManager.view().pending);
+            Files.write(pending, new byte[]{1});
+            UpdateManager.applyAsync(false);
+            long deadline = System.nanoTime() + 5_000_000_000L;
+            while (UpdateManager.view().applying && System.nanoTime() < deadline) {
+                UpdateManager.finishApplyOnClientThread();
+                Thread.sleep(5);
+            }
+            assertEquals(UpdateManager.State.ERROR, UpdateManager.view().state);
+            assertTrue(UpdateManager.view().recoveryError);
+            assertArrayEquals(original, Files.readAllBytes(old));
+            assertFalse(Files.exists(UpdateApplier.failurePath(mods.resolve(UpdateManager.SIDECAR_NAME))));
+        } finally {
+            server.stop(0);
+            UpdateManager.initializeOnStartup(null, null, "", Collections.emptyMap());
+        }
+    }
+
     private static Path writeUpdateJar(Path folder, String version) throws IOException {
         Path file = folder.resolve(VersionRules.parse(version).jarFileName());
         try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(file))) {
