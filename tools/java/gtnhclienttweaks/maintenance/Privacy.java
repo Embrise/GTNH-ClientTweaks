@@ -141,6 +141,42 @@ Map.entry("gradle/wrapper/gradle-wrapper.properties",Map.ofEntries(Map.entry("di
         if(!oid.matches("[a-f0-9]{40}|[a-f0-9]{64}"))throw new IOException("Invalid resolved commit ID");
         return oid;
     }
+    // Every reachable tree entry starts in a root or differs from at least one
+    // parent. Include every merge parent, and report the commit where the
+    // path/blob/mode appears or changes. Deletions are already covered in parents.
+    static Map<String,List<String[]>> historyChanges(Path root,List<String> revisions) throws Exception {
+        byte[] request=(String.join("\n",revisions)+"\n").getBytes(StandardCharsets.UTF_8);
+        String[] fields=utf(git(root,request,"diff-tree","--stdin","--root","-m","-r",
+            "--no-renames","--raw","-z","--no-abbrev","--ignore-submodules=none")).split("\\x00",-1);
+        if(!fields[fields.length-1].isEmpty())throw new IOException("Truncated Git history change listing");
+        var expected=new HashSet<>(revisions);
+        var changes=new LinkedHashMap<String,List<String[]>>();
+        String revision=null;
+        for(int i=0;i<fields.length;i++){
+            String field=fields[i];
+            if(i==fields.length-1&&field.isEmpty())break;
+            if(expected.contains(field)){revision=field;continue;}
+            String[] meta=field.split(" ");
+            if(revision==null||meta.length!=5||!meta[0].matches(":[0-7]{6}")||
+                !meta[1].matches("[0-7]{6}")||!meta[2].matches("[0-9a-f]{40}|[0-9a-f]{64}")||
+                !meta[3].matches("[0-9a-f]{40}|[0-9a-f]{64}")||!meta[4].matches("[AMDT]")||
+                ++i>=fields.length||fields[i].isEmpty())
+                throw new IOException("Malformed Git history change listing");
+            if(!meta[1].equals("000000"))
+                changes.computeIfAbsent(revision,key->new ArrayList<>()).add(new String[]{fields[i],meta[3],meta[1]});
+        }
+        return changes;
+    }
+    static List<String[]> indexEntries(Path root) throws Exception {
+        var entries=new ArrayList<String[]>();
+        for(String line:utf(git(root,"ls-files","-sz")).split("\\x00")){
+            if(line.isEmpty())continue;
+            int tab=line.indexOf('\t');
+            String[] meta=line.substring(0,tab).split(" ");
+            entries.add(new String[]{line.substring(tab+1),meta[1],meta[0]});
+        }
+        return entries;
+    }
     static boolean history(Path root,String mode,String ref) throws Exception{
         GitRoot.requireGitRoot(root);
         if(mode.equals("history")&&!utf(git(root,"rev-parse","--is-shallow-repository")).strip().equals("false"))
@@ -148,14 +184,12 @@ Map.entry("gradle/wrapper/gradle-wrapper.properties",Map.ofEntries(Map.entry("di
         List<String> revisions=mode.equals("history")?Arrays.asList(utf(git(root,"rev-list",resolve(root,ref))).strip().split("\\R")):List.of("");
         if(mode.equals("history"))
             System.out.println("Scanning file content and paths reachable from the selected revision (not a full author/committer, binary or submodule privacy review).");
+        var changes=mode.equals("history")?historyChanges(root,revisions):Map.<String,List<String[]>>of();
         var seen=new HashSet<String>(); boolean okay=true;
         for(String rev:revisions){
-            String listing=utf(rev.isEmpty()?git(root,"ls-files","-sz"):git(root,"ls-tree","-rz",rev));
             var entries=new ArrayList<String[]>(); var input=new StringBuilder();
-            for(String line:listing.split("\\x00")){
-                if(line.isEmpty())continue;
-                int tab=line.indexOf('\t'); String[] meta=line.substring(0,tab).split(" ");String name=line.substring(tab+1);
-                String kind=meta[0], oid=meta[rev.isEmpty()?1:2];
+            for(String[] entry:rev.isEmpty()?indexEntries(root):changes.getOrDefault(rev,List.of())){
+                String name=entry[0],oid=entry[1],kind=entry[2];
                 boolean audited=name.equals(WRAPPER)||name.equals(PROPERTIES);
                 if(kind.equals("160000")&&!audited)continue;
                 if(!seen.add(name+"\0"+oid+"\0"+kind))continue;

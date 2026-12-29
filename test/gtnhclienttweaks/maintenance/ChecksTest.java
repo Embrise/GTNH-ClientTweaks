@@ -100,6 +100,55 @@ public final class ChecksTest {
         Files.writeString(props,Privacy.utf(properties)+"distributionUrl=another\n");
         yes(Privacy.run(repo,new String[]{"worktree"})==1);
     }
+    static void historyCoverage(Path temp) throws Exception {
+        Path repo=Files.createDirectory(temp.resolve("history-fixture"));init(repo);
+        Path first=repo.resolve("first.txt");
+        Files.writeString(first,"root");git(repo,"add","first.txt");git(repo,"commit","-qm","root");
+        String base=Privacy.utf(Privacy.git(repo,"rev-parse","HEAD")).strip();
+        String blob=Privacy.utf(Privacy.git(repo,"rev-parse","HEAD:first.txt")).strip();
+        git(repo,"checkout","-qb","left");
+        git(repo,"mv","first.txt","renamed.txt");git(repo,"commit","-qm","rename");
+        git(repo,"update-index","--chmod=+x","renamed.txt");git(repo,"commit","-qm","mode");
+        git(repo,"checkout","-qb","right",base);
+        Files.writeString(repo.resolve("right.txt"),"right");git(repo,"add","right.txt");git(repo,"commit","-qm","right");
+        git(repo,"merge","--no-ff","--no-commit","left");
+        Path mergeFile=repo.resolve("merge-only.txt");
+        Files.writeString(mergeFile,"ghp_"+"x".repeat(36));git(repo,"add","merge-only.txt");git(repo,"commit","-qm","merge");
+        String merge=Privacy.utf(Privacy.git(repo,"rev-parse","HEAD")).strip();
+        git(repo,"rm","merge-only.txt");git(repo,"commit","-qm","remove merge-only value");
+        git(repo,"update-index","--add","--cacheinfo","120000,"+blob+",gradle/wrapper/gradle-wrapper.jar");
+        git(repo,"commit","-qm","audited link mode");
+        String link=Privacy.utf(Privacy.git(repo,"rev-parse","HEAD")).strip();
+        git(repo,"update-index","--add","--cacheinfo","160000,"+base+",gradle/wrapper/gradle-wrapper.jar");
+        git(repo,"update-index","--add","--cacheinfo","160000,"+base+",ordinary-gitlink");
+        git(repo,"commit","-qm","gitlink modes");
+        git(repo,"update-index","--force-remove","gradle/wrapper/gradle-wrapper.jar","ordinary-gitlink");
+        git(repo,"commit","-qm","remove gitlinks");
+
+        var revisions=Arrays.asList(Privacy.utf(Privacy.git(repo,"rev-list","HEAD")).strip().split("\\R"));
+        var old=new HashSet<String>();
+        for(String rev:revisions){
+            for(String line:Privacy.utf(Privacy.git(repo,"ls-tree","-rz",rev)).split("\\x00")){
+                if(line.isEmpty())continue;
+                int tab=line.indexOf('\t');String[] meta=line.substring(0,tab).split(" ");
+                old.add(line.substring(tab+1)+"\0"+meta[2]+"\0"+meta[0]);
+            }
+        }
+        var batch=new HashSet<String>();
+        for(var entries:Privacy.historyChanges(repo,revisions).values())
+            for(String[] entry:entries)batch.add(String.join("\0",entry));
+        yes(old.equals(batch));
+        PrintStream original=System.err;var capture=new ByteArrayOutputStream();
+        try{
+            System.setErr(new PrintStream(capture));
+            yes(Privacy.run(repo,new String[]{"index"})==0);
+            yes(Privacy.run(repo,new String[]{"history"})==1);
+        }finally{System.setErr(original);}
+        String report=Privacy.utf(capture.toByteArray());
+        yes(report.contains(merge.substring(0,8)+" merge-only.txt:1")&&report.contains("credential"));
+        yes(report.contains(link+" [restricted wrapper]"));
+        System.out.println("History batch and full trees match for roots, merge, rename, mode, deletion and gitlinks");
+    }
     static void packs(Path root,Path temp) throws Exception{
         var catalog=Json.object(Json.read(root.resolve(Packs.OUTPUT)));Packs.validate(root,catalog);
         yes(Json.parse(Packs.catalogText(catalog)).equals(catalog));
@@ -137,7 +186,7 @@ public final class ChecksTest {
     public static void main(String[] args) throws Exception{
         Path root=Path.of(args[0]).toAbsolutePath().normalize();
         Path temp=JavaChecks.sandbox(root,"maintenance-checks");
-        try{docs(temp);privacy(root,temp);packs(root,temp);preview(root,temp);System.out.println("Checks regression fixtures passed");}
+        try{docs(temp);privacy(root,temp);historyCoverage(temp);packs(root,temp);preview(root,temp);System.out.println("Checks regression fixtures passed");}
         finally{JavaChecks.cleanup(temp);}
     }
 }
