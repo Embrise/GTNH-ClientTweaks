@@ -22,13 +22,29 @@ configurations {
         }
     }
 }
-dependencies { maintenanceTools 'gtnhclienttweaks:maintenance:1' }
+configurations {
+    maintenanceIdentity {
+        canBeResolved = true
+        canBeConsumed = false
+        attributes {
+            attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+            attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.LIBRARY))
+            attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements, LibraryElements.JAR))
+        }
+    }
+}
+dependencies {
+    maintenanceTools 'gtnhclienttweaks:maintenance:1'
+    maintenanceIdentity('gtnhclienttweaks:maintenance:1') {
+        capabilities { requireCapability('gtnhclienttweaks:maintenance-identity') }
+    }
+}
 
 // Version resolution deliberately executes on every product request: Git
 // state can change outside the Gradle file inputs. No configuration-time Git.
 def identity = layout.buildDirectory.file('generated/identity/version.txt')
 def resolveVersion = tasks.register('clientTweaksResolveVersion',JavaExec) {
-    classpath = configurations.maintenanceTools
+    classpath = configurations.maintenanceIdentity
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
     mainClass = 'gtnhclienttweaks.maintenance.Version'
     workingDir = rootDir
@@ -288,6 +304,10 @@ def registerProduct = { String name, boolean full ->
         group = 'verification'
         dependsOn tasks.named('compileCompatibilityTestJava')
         if (full) dependsOn pluginTests, coreTest
+        classpath = configurations.maintenanceTools
+        javaLauncher = launcher25
+        mainClass = 'gtnhclienttweaks.maintenance.Main'
+        workingDir = rootDir
         def result
         doFirst {
             isolate(delegate)
@@ -298,10 +318,6 @@ def registerProduct = { String name, boolean full ->
             if (parent.toRealPath() != parent) throw new GradleException('Redirected result directory')
             String selected = System.getenv('CLIENTTWEAKS_GRADLE_RESULT')
             result = selected ? file(selected) : Files.createTempDirectory(parent, 'verified-').toFile()
-            classpath = configurations.maintenanceTools
-            javaLauncher = launcher25
-            mainClass = 'gtnhclienttweaks.maintenance.Main'
-            workingDir = rootDir
             args 'pack-checks', '--jar', candidate.singleFile.absolutePath,
                         '--classes', sourceSets.compatibilityTest.output.classesDirs.singleFile.absolutePath,
                         '--srg', srgFile.singleFile.absolutePath, '--classpath', configurations.productionDeps.asPath,
@@ -322,9 +338,52 @@ def registerProduct = { String name, boolean full ->
 }
 registerProduct('verifyFullProduct', true)
 registerProduct('compareCandidate', false)
+def verifiedProduct = tasks.register('verifyArtifactIdentity') {
+    group = 'verification'
+    description = 'Verify the actual selected product identity, bytecode and production inputs.'
+    dependsOn candidateTask
+    inputs.files(candidate)
+    inputs.property('resolvedIdentity',effectiveVersion)
+    doLast {
+        def jar = candidate.singleFile
+        def expected = effectiveVersion.get()
+        if (jar.name != "GTNH-ClientTweaks-${expected}.jar")
+            throw new GradleException('Product filename identity differs')
+        new java.util.jar.JarFile(jar).withCloseable { archive ->
+            if (archive.manifest.mainAttributes.getValue('Implementation-Version') != expected)
+                throw new GradleException('Product manifest identity differs')
+            def metadata = archive.getJarEntry('mcmod.info')
+            if (metadata == null || new JsonSlurper().parse(archive.getInputStream(metadata), 'UTF-8')[0].version != expected)
+                throw new GradleException('Product metadata identity differs')
+            def entries = archive.entries().toList()
+            def classes = entries.findAll { it.name.endsWith('.class') || it.name == 'station.bin' }
+            if (classes.isEmpty() || archive.getJarEntry('station.bin') == null || archive.getJarEntry('gtnhclienttweaks/common/BuildVersion.class') == null)
+                throw new GradleException('Required product classes are missing')
+            if (entries.any { it.name.startsWith('gtnhclienttweaks/maintenance/') || it.name.startsWith('tools/') || it.name.endsWith('Test.class') })
+                throw new GradleException('Maintenance or test code leaked into the product')
+            classes.each { entry ->
+                archive.getInputStream(entry).withCloseable { input ->
+                    def data = new DataInputStream(input)
+                    if (data.readInt() != (int)0xCAFEBABE || data.readUnsignedShort() != 0 || data.readUnsignedShort() != 52)
+                        throw new GradleException('Not a Java 8 class: '+entry.name)
+                }
+            }
+        }
+        // Existing ordered compiler and classpath verification remains authoritative.
+        def actualInputs = evidenceInputs()
+        def sha = MessageDigest.getInstance('SHA-256').digest(jar.bytes).encodeHex().toString()
+        println "Verified product: ${jar.name} SHA-256 ${sha}; Java 8; ${actualInputs.classpath.size()} ordered production inputs"
+    }
+}
+def coreQuick = registerJvm('verifyProductCoreQuick','VerifyPortableJava',[file('test/version-cases.tsv').absolutePath,'--quick'])
+tasks.register('verifyProductCI') {
+    group = 'verification'
+    description = 'Real production build, identity and fast product-specific checks for CI.'
+    dependsOn verifiedProduct, pluginTests, coreQuick, updaterTest
+}
 tasks.register('fullVerification') {
     group = 'verification'
-    dependsOn 'verifyMaintenance', 'verifyFullProduct', updaterTest
+    dependsOn 'verifyMaintenance', 'verifyFullProduct', updaterTest, verifiedProduct
 }
 tasks.named('assemble') {
     setDependsOn([candidateTask])
@@ -345,7 +404,7 @@ tasks.named('assemble') {
                           java.nio.file.StandardOpenOption.CREATE_NEW)
     }
 }
-tasks.named('check') { setDependsOn(['verifyMaintenance',migrationTest,updaterTest] + pluginTests) }
+tasks.named('check') { setDependsOn(['verifyMaintenance',migrationTest,updaterTest,verifiedProduct] + pluginTests) }
 tasks.named('build') { setDependsOn(['assemble','check']) }
 // Only these generated output trees belong to the candidate. Leave adjacent
 // evidence, the ownership file, and unrecognized top-level entries untouched.

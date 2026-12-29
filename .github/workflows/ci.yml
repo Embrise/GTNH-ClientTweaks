@@ -24,6 +24,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - run: java tools/Launcher.java prepare-tools
       - run: java tools/Launcher.java privacy history
 
   sources:
@@ -37,6 +38,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - run: java tools/Launcher.java prepare-tools
       - run: java tools/Launcher.java checks
 
   maintenance:
@@ -50,6 +52,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - run: java tools/Launcher.java prepare-tools
       - run: java tools/Launcher.java test
 
   java-core:
@@ -63,4 +66,28 @@ jobs:
         with:
           distribution: temurin
           java-version: '17'
+      - run: java tools/Launcher.java prepare-tools
       - run: java tools/Launcher.java java-checks
+
+  production:
+    name: Production JAR
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '8'
+      - name: Record Java 8 toolchain
+        run: echo "JDK8_HOME=$JAVA_HOME" >> "$GITHUB_ENV"
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+      - name: Prepare pinned production dependencies
+        run: java tools/Launcher.java prepare
+      - name: Verify actual production JAR offline
+        run: java tools/Launcher.java gradle verifyProductCI

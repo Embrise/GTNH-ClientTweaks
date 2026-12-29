@@ -5,14 +5,14 @@
 ## 开始贡献
 
 1. 从适用主线做独立修改。[源码入口与测试](docs/development.md#41-代码目录结构) 可帮助定位功能。
-2. 按实际改动验证即可：文案、文档只需 JDK17+，无需游戏或 Gradle 环境，运行 `java tools/Launcher.java checks`；Java 修改按下节编译或选择相关测试。
+2. 按实际改动验证即可：文案、文档只需 JDK17+ 与已准备的轻量 Gradle 分发，无需游戏或生产环境，运行 `java tools/Launcher.java checks`；Java 修改按下节编译或选择相关测试。
 3. 验证后及时提交真实、清晰的改动及测试结果。外发前检查[身份与隐私](docs/development.md#提交身份与隐私)，首次贡献启用现有隐私钩子，不覆盖自己的钩子。普通 PR 不需要维护者专用安装配置、发行材料或历史整理。PR [模板](.github/pull_request_template.md) 只需交代改动、验证和实际风险。
 
 ## 本地构建与验证
 
-**轻量维护只需 Git 与 JDK17+。** 在仓库根运行 `java tools/Launcher.java --help`；无需准备 Gradle、游戏或整合包。生产构建另需 Git 完整历史及发行标签、JDK25、JDK8 和已准备好的 Gradle 缓存。当前生产构建使用 Gradle Wrapper 9.7.1 / RFG 2.0.5，产物兼容 Java 8。
+**轻量维护只需 Git、JDK17+ 与独立的 Gradle 分发。** 在仓库根运行 `java tools/Launcher.java --help`（无需准备任何依赖）；首次获准联网执行 `java tools/Launcher.java prepare-tools`，此后命令离线复用 `build/gradle/tools-home/`，不解析宿主插件，不需游戏或整合包。生产构建另需 Git 完整历史及发行标签、JDK25、JDK8 和已准备好的 Gradle 缓存。当前生产构建使用 Gradle Wrapper 9.7.1 / RFG 2.0.5，产物兼容 Java 8。
 
-首次准备设置 `JAVA_HOME`（JDK25）及 `JDK8_HOME`，仅在批准联网后运行 `java tools/Launcher.java prepare`。它准备 RFG 的固定原料及 Gradle 缓存；不得直接运行未准备的 Wrapper（首次启动可能下载）。中断后保留旧缓存，以空的项目缓存重新准备。日常入口先核缓存和 Wrapper 配置，再启动 Gradle 的离线任务；不依赖玩家实例、整合包或 Node.js。
+首次准备设置 `JAVA_HOME`（JDK25）及 `JDK8_HOME`，仅在批准联网后运行 `java tools/Launcher.java prepare`。它准备轻量工具与生产 RFG 的固定原料及各自缓存；不得直接运行未准备的 Wrapper（首次启动可能下载）。中断后保留旧缓存，以空的项目缓存重新准备。日常入口先核缓存和 Wrapper 配置，再启动 Gradle 的离线任务；不依赖玩家实例、整合包或 Node.js。
 
 日常命令按需要选择，不必全部跑：
 
@@ -23,10 +23,25 @@
 | 定向验证 | `java tools/Launcher.java gradle verifyCore`、`verifyUpdater` 或 `verifyMigration`（完整前缀相同） |
 | 无完整模组依赖的 Java 快检 | `java tools/Launcher.java java-checks --quick` |
 | 完整便携 Java 独立检查 | `java tools/Launcher.java java-checks` |
-| 检查维护工具与合成故障 | `java tools/Launcher.java test` |
+| 检查维护工具与合成故障 | `java tools/Launcher.java test`，或定向 `java tools/Launcher.java test CommonTest` |
+| 标准 CI 生产验证（实际 JAR、身份、Java 8、产品快检） | `java tools/Launcher.java gradle verifyProductCI` |
 | 清理项目生成目录 | `java tools/Launcher.java gradle clean` |
 
 JAR 在 `build/gradle/project/product/`，普通构建自动派生[内部版本](docs/development.md#21-开发与阶段收束)，不能当作发行原件。可用 `java tools/Launcher.java version internal` 查看当前版本。浅克隆或缺少可达的同线发行标签时需先补齐历史和标签。
+
+### 工程模型与验证分级
+
+维护工程在 [tools](tools/build.gradle)，可独立导入支持 Gradle 的 IDE；Foundation、身份、隐私、源码检查及事务源码集分别编译，维护测试使用 Gradle JavaExec 的独立任务（例如 runCommonTest，可在 IDE 运行或调试）。生产工程单向消费维护工程，不需从 Gradle 回调动态编译程序。修改独立规则时只运行实际相关验证；共享规则仍核对所有实际消费者。
+
+| 阶段 | 最低要求 | 何时扩大 |
+| --- | --- | --- |
+| 日常开发 | 按改动运行定向检查/测试 | 影响产品编译、共享规则或安全保护时补相应生产与异常测试 |
+| 本地提交 | 隐私钩子核实际暂存区；按风险完成相关测试 | 测试后相关输入变更时重验；不能用工作树隐私代替暂存隐私 |
+| 已授权直推 / PR | 同一质量门槛；外发前核实际提交链与身份、权限 | 复杂、高风险变更先独审，走 PR；主线与 PR 均由 CI 标准验收 |
+| CI | 完整历史隐私、源码检查、维护回归、独立便携 Java、干净环境真实生产 JAR 与产品快检 | 受影响的重型场景另行安排并留证，不以 CI 快检冒充完整候选 |
+| 正式发行 | 完整候选、四版官包、规模、产品验证、获审原件与实际外部状态核验 | 按发布手册复用同对象、同输入范围的有效证据；失败/变化必须重验 |
+
+对同对象、真实输入及验证规则均未变且覆盖当前风险的已有可信结果不机械重复计算；安全、权限、真实外部状态和候选原件身份必须实时确认。Gradle 自身按任务输入增量复用，不另建凭空的证据系统。CI 的快检不替代完整候选和实机验收。
 
 ### 完整候选与本地安装
 

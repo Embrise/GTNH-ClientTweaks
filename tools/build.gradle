@@ -6,36 +6,134 @@ group = 'gtnhclienttweaks'
 version = '1'
 def repo = projectDir.parentFile
 
+def foundationFiles = ['tools/Launcher.java','gtnhclienttweaks/maintenance/GitRoot.java','gtnhclienttweaks/maintenance/Json.java']
+def identityFiles = ['gtnhclienttweaks/maintenance/Version.java','gtnhclienttweaks/common/VersionRules.java']
+def privacyFiles = ['gtnhclienttweaks/maintenance/Privacy.java']
+def checkFiles = ['gtnhclienttweaks/maintenance/Checks.java','gtnhclienttweaks/maintenance/Packs.java','gtnhclienttweaks/maintenance/JavaChecks.java']
+def unit = { String name,List<String> paths ->
+    sourceSets.create(name) {
+        java.srcDirs = name == 'foundation' ? ['java','../src','..'] : ['java','../src']
+        java.include(paths)
+    }
+}
+def foundation = unit('foundation',foundationFiles)
+def identity = unit('identity',identityFiles)
+def privacy = unit('privacy',privacyFiles)
+def checks = unit('checks',checkFiles)
+def depend = { consumer, producers ->
+    producers.each { producer ->
+        consumer.compileClasspath += producer.output
+        consumer.runtimeClasspath += producer.output
+    }
+}
+depend(identity,[foundation])
+depend(privacy,[foundation])
+depend(checks,[foundation,identity,privacy])
+
 sourceSets {
     main {
-        java.srcDirs = ['java', '../src']
-        java.include 'gtnhclienttweaks/maintenance/**', 'gtnhclienttweaks/common/VersionRules.java'
+        java.srcDirs = ['java']
+        java.exclude(foundationFiles+identityFiles+privacyFiles+checkFiles)
     }
     test {
         java.srcDirs = ['../test']
         java.include 'gtnhclienttweaks/maintenance/**'
     }
 }
+depend(sourceSets.main,[foundation,identity,privacy,checks])
+depend(sourceSets.test,[foundation,identity,privacy,checks])
 tasks.withType(JavaCompile).configureEach {
     options.release = 17
     options.encoding = 'UTF-8'
     options.compilerArgs.add('-proc:none')
 }
+// The earlier unified compiler's main directory is not a valid transaction
+// classpath after partitioning. Never reuse its old classes across this cut.
+sourceSets.main.java.destinationDirectory.set(layout.buildDirectory.dir('classes/java/transactions'))
 application { mainClass = 'gtnhclienttweaks.maintenance.Main' }
 tasks.named('run',JavaExec) { workingDir = repo }
-
-// The existing maintenance suites deliberately use their own isolated child
-// JVMs and homes, not a test framework dependency.
-tasks.register('maintenanceTest',JavaExec) {
-    group = 'verification'
-    description = 'Run maintenance regression suites in isolated JVMs.'
-    dependsOn tasks.named('testClasses')
-    mainClass = application.mainClass
-    classpath = sourceSets.test.runtimeClasspath
-    workingDir = repo
-    args 'test'
+tasks.named('jar',Jar) {
+    from foundation.output,identity.output,privacy.output,checks.output
 }
-tasks.named('check') { dependsOn 'maintenanceTest' }
+def identityJar = tasks.register('identityJar',Jar) {
+    archiveClassifier = 'identity'
+    from foundation.output,identity.output
+}
+configurations.create('identityElements') {
+    canBeConsumed = true
+    canBeResolved = false
+    attributes {
+        attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+        attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.LIBRARY))
+        attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements, LibraryElements.JAR))
+    }
+    outgoing.capability("gtnhclienttweaks:maintenance-identity:1")
+    outgoing.artifact(identityJar)
+}
+
+// Existing standalone Java regression suites have no framework dependency.
+// Discover a task per suite, so no consumer-specific test list is maintained.
+def maintenanceTest = tasks.register('maintenanceTest') {
+    group = 'verification'
+    description = 'Run every maintenance regression suite in isolated JVMs.'
+}
+fileTree('../test/gtnhclienttweaks/maintenance') { include '*Test.java' }.each { source ->
+    def suite = source.name.replaceFirst(/\.java$/, '')
+    def testTask = tasks.register('run'+suite,JavaExec) {
+        group = 'verification'
+        description = "Run the " + suite + " maintenance suite."
+        dependsOn tasks.named('testClasses')
+        mainClass = 'gtnhclienttweaks.maintenance.' + suite
+        classpath = sourceSets.test.runtimeClasspath
+        workingDir = repo
+        args repo.absolutePath
+        def scratch
+        doFirst {
+            // Keep the isolated homes shallow for Windows synthetic Git tests.
+            def base = repo.toPath().resolve('build/sandbox')
+            java.nio.file.Files.createDirectories(base)
+            if (base.toRealPath() != base) throw new GradleException('Redirected maintenance test workspace')
+            scratch = java.nio.file.Files.createTempDirectory(base,'mt-')
+            def tmp = java.nio.file.Files.createDirectory(scratch.resolve('t'))
+            ['HOME','USERPROFILE','APPDATA','LOCALAPPDATA','XDG_DATA_HOME'].each { environment it,scratch.toString() }
+            ['TEMP','TMP','TMPDIR'].each { environment it,tmp.toString() }
+            environment.findAll { key, ignored ->
+                key.toUpperCase().startsWith('GTNH_') || key.toUpperCase().startsWith('GIT_') ||
+                    key.toUpperCase() in ['JAVA_TOOL_OPTIONS','JDK_JAVA_OPTIONS','_JAVA_OPTIONS','PRISMLAUNCHER_DATA_DIR','MULTIMC_DATA_DIR']
+            }.keySet().toList().each { environment.remove(it) }
+            environment 'GIT_CONFIG_NOSYSTEM','1'
+            environment 'GIT_CONFIG_GLOBAL', System.getProperty('os.name').startsWith('Windows')?'NUL':'/dev/null'
+            jvmArgs '-Duser.home='+scratch,'-Djava.io.tmpdir='+tmp
+        }
+        doLast {
+            // Only a uniquely created home; failed runs remain available for
+            // diagnosis. Do not follow fixture symlinks during cleanup.
+            if(scratch.toRealPath()!=scratch) throw new GradleException('Maintenance test home changed')
+            java.nio.file.Files.walkFileTree(scratch,new java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+                @Override
+                java.nio.file.FileVisitResult preVisitDirectory(java.nio.file.Path p,java.nio.file.attribute.BasicFileAttributes a) {
+                    if (a.isSymbolicLink() || a.isOther() || p.toRealPath()!=p) {
+                        java.nio.file.Files.delete(p);return java.nio.file.FileVisitResult.SKIP_SUBTREE
+                    }
+                    java.nio.file.FileVisitResult.CONTINUE
+                }
+                @Override
+                java.nio.file.FileVisitResult visitFile(java.nio.file.Path p,java.nio.file.attribute.BasicFileAttributes a) {
+                    if (!a.isSymbolicLink() && a.isRegularFile() && p.fileSystem.supportedFileAttributeViews().contains('dos'))
+                        java.nio.file.Files.setAttribute(p,'dos:readonly',false,java.nio.file.LinkOption.NOFOLLOW_LINKS)
+                    java.nio.file.Files.delete(p);java.nio.file.FileVisitResult.CONTINUE
+                }
+                @Override
+                java.nio.file.FileVisitResult postVisitDirectory(java.nio.file.Path p,IOException e) {
+                    if(e!=null)throw e
+                    java.nio.file.Files.delete(p);java.nio.file.FileVisitResult.CONTINUE
+                }
+            })
+        }
+    }
+    maintenanceTest.configure { dependsOn testTask }
+}
+tasks.named('check') { dependsOn maintenanceTest }
 
 // Preserve the owner marker and anything outside the generated output trees.
 tasks.named('clean',Delete) {

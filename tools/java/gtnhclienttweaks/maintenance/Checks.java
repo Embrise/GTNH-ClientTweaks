@@ -8,6 +8,10 @@ import java.util.regex.*;
 import java.util.stream.*;
 
 final class Checks {
+    public static void main(String[] args) {
+        try {System.exit(run(Path.of("").toAbsolutePath().normalize(),args));}
+        catch(Exception ex){System.err.println("Maintenance stopped: "+ex.getMessage());System.exit(1);}
+    }
     static Map<String,String> lang(Path path) throws Exception {
         var values=new LinkedHashMap<String,String>();int line=0;
         for(String raw:Files.readAllLines(path)){

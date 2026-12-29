@@ -1,61 +1,184 @@
-import java.nio.file.*;
-import java.io.IOException;
-import java.util.*;
-import javax.tools.ToolProvider;
+package tools;
 
-/** Source-file launcher for JDK 17+: no Gradle or game dependencies are needed. */
-class Launcher {
-    public static void main(String[] args) throws Exception {
-        Path root=Path.of("").toAbsolutePath().normalize();
-        Path source=root.resolve("tools/java/gtnhclienttweaks/maintenance");
-        Path rules=root.resolve("src/gtnhclienttweaks/common/VersionRules.java");
-        if(!Files.isDirectory(source)||!Files.isRegularFile(rules)) {
-            System.err.println("Run from the ClientTweaks repository root.");
-            System.exit(2);
+import java.nio.charset.StandardCharsets;
+import java.nio.file.*;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.security.MessageDigest;
+import java.util.*;
+
+/** The wrapper may download before Gradle settings; gate explicit delivery before starting it. */
+public final class Launcher {
+    private Launcher() {}
+    public static final String WRAPPER_SHA="7a9ce74cff467ca1bf60a4fcd9f05185acceda4d0f382434d393e17864262c5d";
+    public static final String MARKER="GTNH-ClientTweaks Gradle output v1\n";
+    private static final String DIST="gradle-9.7.1";
+    private static final Map<String,String> PROPERTIES=Map.of(
+        "distributionBase","GRADLE_USER_HOME","distributionPath","wrapper/dists",
+        "distributionSha256Sum","acd53f1edaf02f1a8ff99879f8a34b302661a057d9b063ae9e35b552f804d20a",
+        "distributionUrl","https\\://"+"services.gradle.org/distributions/gradle-9.7.1-bin.zip",
+        "networkTimeout","10000","retries","0","retryBackOffMs","500","validateDistributionUrl","true",
+        "zipStoreBase","GRADLE_USER_HOME","zipStorePath","wrapper/dists");
+    public static boolean wrapperPropertiesOk(byte[] bytes) {
+        var found=new HashMap<String,String>();
+        for(String line:new String(bytes,StandardCharsets.UTF_8).split("\\R")) {
+            if(line.isEmpty())continue; int at=line.indexOf('=');
+            if(at<1 || found.put(line.substring(0,at),line.substring(at+1))!=null)return false;
+        } return found.equals(PROPERTIES);
+    }
+    public static String digest(byte[] bytes) throws Exception { return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256").digest(bytes)); }
+    public static boolean exists(Path p){return Files.exists(p,LinkOption.NOFOLLOW_LINKS);}
+    public static void plain(Path p, boolean directory) throws Exception {
+        BasicFileAttributes a=Files.readAttributes(p,BasicFileAttributes.class,LinkOption.NOFOLLOW_LINKS);
+        if(a.isSymbolicLink()||a.isOther()||!(directory?a.isDirectory():a.isRegularFile())||!p.toRealPath().equals(p))
+            throw new IllegalArgumentException("Redirected or nonordinary Gradle path: "+p.getFileName());
+    }
+    public static void directory(Path p) throws Exception {
+        if(p.getParent()!=null) directory(p.getParent());
+        if(!exists(p)) {try{Files.createDirectory(p);}catch(FileAlreadyExistsException ignored){}}
+        plain(p,true);
+    }
+    public static boolean empty(Path p) throws Exception { try(var stream=Files.list(p)){return stream.findAny().isEmpty();} }
+    public static Path workspace(Path root) throws Exception {
+        plain(root,true);Path base=root.resolve("build/gradle");directory(base);
+        Path owner=base.resolve("owner");
+        if(!exists(owner)) {if(!empty(base))throw new IllegalArgumentException("Unowned Gradle workspace");Files.writeString(owner,MARKER,StandardOpenOption.CREATE_NEW);}
+        plain(owner,false);if(!Files.readString(owner).equals(MARKER))throw new IllegalArgumentException("Incorrect Gradle workspace marker");
+        for(String name:List.of("user-home","home","tmp","results"))directory(base.resolve(name));
+        return base;
+    }
+    public static void requireCached(Path cache) throws Exception {
+        for(Path p:List.of(cache.getParent().getParent().getParent(),cache.getParent().getParent(),cache.getParent(),cache))plain(p,true);
+        plain(cache.resolve(DIST+"-bin.zip.ok"),false); Path distribution=cache.resolve(DIST);
+        try(var dirs=Files.list(cache)) {if(!dirs.filter(p->Files.isDirectory(p)).toList().equals(List.of(distribution)))throw new IllegalArgumentException("Incomplete cached Gradle distribution");}
+        plain(distribution,true);plain(distribution.resolve("lib"),true);plain(distribution.resolve("lib/gradle-launcher-9.7.1.jar"),false);
+    }
+    public static Path newResult(Path root) throws Exception {
+        return Files.createTempDirectory(workspace(root).resolve("results"),"verified-");
+    }
+    public static void run(Path root,List<String> tasks,Path result,boolean candidate) throws Exception {
+        invoke(root,tasks,result,candidate,false);
+    }
+    public static void invoke(Path root,List<String> tasks,Path result,boolean candidate,boolean preparing) throws Exception {
+        Path base=workspace(root),user=base.resolve("user-home"),wrapper=root.resolve("gradle/wrapper/gradle-wrapper.jar"),properties=wrapper.resolveSibling("gradle-wrapper.properties");
+        plain(wrapper,false);plain(properties,false);
+        if(!digest(Files.readAllBytes(wrapper)).equals(WRAPPER_SHA)||!wrapperPropertiesOk(Files.readAllBytes(properties)))throw new IllegalArgumentException("Unverified Gradle Wrapper distribution configuration");
+        for(String name:List.of("init.gradle","init.gradle.kts","init.d","gradle.properties"))if(exists(user.resolve(name)))throw new IllegalArgumentException("Unexpected Gradle user configuration: "+name);
+        if(result!=null) {plain(result,true);if(!result.getParent().equals(base.resolve("results"))||!empty(result))throw new IllegalArgumentException("Expected unique empty Gradle result directory");}
+        String jdk=System.getenv("JAVA_HOME"),jdk8=System.getenv("JDK8_HOME");
+        if(jdk==null||jdk.isBlank()||jdk8==null||jdk8.isBlank())throw new IllegalArgumentException("Set JAVA_HOME (JDK25) and JDK8_HOME");
+        if(!preparing||!tasks.equals(List.of("--version"))) { try { requireCached(dist(user)); } catch(Exception ex) { throw new IllegalArgumentException("Production Gradle distribution missing or incomplete. Run prepare explicitly; preserve interrupted caches.",ex); } }
+        boolean windows=System.getProperty("os.name").startsWith("Windows");
+        Path executable=Path.of(jdk,"bin",windows?"java.exe":"java");
+        var command=new ArrayList<>(List.of(executable.toString(),"-Duser.home="+base.resolve("home"),"-Djava.io.tmpdir="+base.resolve("tmp"),"-Dgradle.user.home="+user,"-classpath",wrapper.toString(),"org.gradle.wrapper.GradleWrapperMain"));
+        if(!preparing)command.add("--offline");command.addAll(List.of("--no-scan","--no-configuration-cache","--console=plain"));command.addAll(tasks);
+        var p=new ProcessBuilder(command).directory(root.toFile()).inheritIO();var env=p.environment();
+        var retained=retainedEnvironment(env,windows);
+        env.clear();
+        env.putAll(retained);
+        env.put("GRADLE_USER_HOME",user.toString());
+        env.put("PATH",executable.getParent()+java.io.File.pathSeparator+retained.getOrDefault("PATH",""));
+        for(String key:List.of("HOME","USERPROFILE","APPDATA","LOCALAPPDATA","XDG_DATA_HOME"))env.put(key,base.resolve("home").toString());
+        for(String key:List.of("TEMP","TMP","TMPDIR"))env.put(key,base.resolve("tmp").toString());
+        if(preparing)env.put("CLIENTTWEAKS_GRADLE_PREPARE","1");if(result!=null)env.put("CLIENTTWEAKS_GRADLE_RESULT",result.toString());if(candidate)env.put("CLIENTTWEAKS_RELEASE_CANDIDATE","1");
+        if(p.start().waitFor()!=0)throw new IllegalStateException("Gradle stopped: "+String.join(" ",tasks));
+    }
+    public static Map<String,String> retainedEnvironment(Map<String,String> source,boolean windows) {
+        Set<String> keys=Set.of("SYSTEMROOT","WINDIR","COMSPEC","PATHEXT","PATH","OS","PROCESSOR_ARCHITECTURE","NUMBER_OF_PROCESSORS","LANG","LC_ALL","JAVA_HOME","JDK8_HOME");
+        var retained=new LinkedHashMap<String,String>();
+        for(var entry:source.entrySet()) {
+            String name=windows?entry.getKey().toUpperCase(Locale.ROOT):entry.getKey();
+            if(keys.contains(name))retained.put(name,entry.getValue());
         }
-        var compiler=ToolProvider.getSystemJavaCompiler();
-        if(compiler==null)throw new IllegalStateException("Use a JDK 17 or newer, not a JRE");
-        // An exclusive OS temporary directory; no persistent shared class cache or
-        // risk of loading a previous invocation's class files. Only its own files are removed.
-        Path classes=Files.createTempDirectory("clienttweaks-maintenance-").toRealPath();
-        int status=1;
+        return retained;
+    }
+    public static final List<String> PRODUCTION_TASKS=List.of("assemble","build","check","clean","help","verifyCore","verifyUpdater","verifyMigration","verifyPlugin","verifyMaintenance","verifyProductCI","verifyArtifactIdentity");
+    public static Path toolsHome(Path root) throws Exception {
+        Path home=workspace(root).resolve("tools-home"); directory(home); return home;
+    }
+    public static Path dist(Path user) {
+        return user.resolve("wrapper/dists/gradle-9.7.1-bin/1w1c7tv4s851m17nbqdsro2tv");
+    }
+    public static void checkWrapper(Path root,Path user) throws Exception {
+        Path wrapper=root.resolve("gradle/wrapper/gradle-wrapper.jar"),props=wrapper.resolveSibling("gradle-wrapper.properties");
+        plain(wrapper,false);plain(props,false);
+        if(!digest(Files.readAllBytes(wrapper)).equals(WRAPPER_SHA)||!wrapperPropertiesOk(Files.readAllBytes(props)))
+            throw new IllegalArgumentException("Unverified Gradle Wrapper distribution configuration");
+        for(String name:List.of("init.gradle","init.gradle.kts","init.d","gradle.properties"))
+            if(exists(user.resolve(name)))throw new IllegalArgumentException("Unexpected Gradle user configuration: "+name);
+    }
+    public static void tools(Path root,List<String> tasks,boolean prepare) throws Exception {
+        Path base=workspace(root),user=toolsHome(root);checkWrapper(root,user);
+        if(!prepare) {
+            try {requireCached(dist(user));}
+            catch(Exception ex){throw new IllegalArgumentException("Maintenance Gradle distribution missing or incomplete. Run java tools/Launcher.java prepare-tools explicitly; preserve interrupted caches.",ex);}
+        }
+        boolean windows=System.getProperty("os.name").startsWith("Windows");
+        Path executable=Path.of(System.getProperty("java.home"),"bin",windows?"java.exe":"java");
+        var command=new ArrayList<>(List.of(executable.toString(),"-Duser.home="+base.resolve("home"),"-Djava.io.tmpdir="+base.resolve("tmp"),"-Dgradle.user.home="+user,"-classpath",root.resolve("gradle/wrapper/gradle-wrapper.jar").toString(),"org.gradle.wrapper.GradleWrapperMain"));
+        if(!prepare)command.add("--offline");
+        command.addAll(List.of("--no-scan","--no-configuration-cache","--console=plain","-p","tools"));command.addAll(tasks);
+        var process=new ProcessBuilder(command).directory(root.toFile()).inheritIO();
+        var env=process.environment();var retained=retainedEnvironment(env,windows);env.clear();env.putAll(retained);
+        env.put("GRADLE_USER_HOME",user.toString());env.put("JAVA_HOME",executable.getParent().getParent().toString());
+        env.put("PATH",executable.getParent()+java.io.File.pathSeparator+retained.getOrDefault("PATH",""));
+        for(String key:List.of("HOME","USERPROFILE","APPDATA","LOCALAPPDATA","XDG_DATA_HOME"))env.put(key,base.resolve("home").toString());
+        for(String key:List.of("TEMP","TMP","TMPDIR"))env.put(key,base.resolve("tmp").toString());
+        if(process.start().waitFor()!=0)throw new IllegalStateException("Maintenance Gradle stopped: "+String.join(" ",tasks));
+    }
+    public static int launch(Path root,String entry,List<String> sets,List<String> args) throws Exception {
+        Path classes=workspace(root).resolve("maintenance-local/classes/java");
+        var paths=new ArrayList<String>();
+        for(String set:sets){Path p=classes.resolve(set);plain(p,true);paths.add(p.toString());}
+        boolean windows=System.getProperty("os.name").startsWith("Windows");
+        var command=new ArrayList<>(List.of(Path.of(System.getProperty("java.home"),"bin",windows?"java.exe":"java").toString(),"-cp",String.join(java.io.File.pathSeparator,paths),"gtnhclienttweaks.maintenance."+entry));
+        command.addAll(args);
+        // Preserve the caller's real Git index and explicitly selected transaction
+        // environment. Production Gradle itself has its separate isolated guard.
+        return new ProcessBuilder(command).directory(root.toFile()).inheritIO().start().waitFor();
+    }
+    public static void main(String[] argv) {
         try {
-            // The version query is a build prerequisite, and the privacy hook
-            // must be able to inspect an index while unrelated maintenance code
-            // is under construction. Compile those actual dependency closures.
-            String entry=args.length==0?"Main":switch(args[0]) {
-                case "privacy" -> "Privacy";
-                case "version" -> "Version";
-                default -> "Main";
-            };
-            var command=new ArrayList<>(List.of("--release","17","-encoding","UTF-8","-proc:none","-classpath",classes.toString(),"-d",classes.toString(),"-sourcepath",root.resolve("tools/java")+java.io.File.pathSeparator+root.resolve("src")));
-            if(entry.equals("Main")) {
-                command.add(rules.toString());
-                try(var files=Files.list(source)) {
-                    files.filter(p->p.getFileName().toString().endsWith(".java")).sorted().forEach(p->command.add(p.toString()));
-                }
-            } else command.add(source.resolve(entry+".java").toString());
-            // Only the explicitly requested test command needs maintenance test sources.
-            if(args.length>0&&args[0].equals("test")) {
-                Path tests=root.resolve("test/gtnhclienttweaks/maintenance");
-                try(var files=Files.list(tests)) {
-                    files.filter(p->p.getFileName().toString().endsWith(".java")).sorted().forEach(p->command.add(p.toString()));
-                }
+            Path root=Path.of("").toAbsolutePath().normalize();
+            if(!Files.isRegularFile(root.resolve("tools/Launcher.java"))||!Files.isRegularFile(root.resolve("tools/settings.gradle")))
+                throw new IllegalArgumentException("Run from the ClientTweaks repository root");
+            var args=List.of(argv);
+            if(args.isEmpty()||args.get(0).equals("--help")) {
+                System.out.println("java tools/Launcher.java <prepare-tools|prepare|gradle|version|privacy|checks|java-checks|test|install|release|verify-full|compare-candidate|packs> [options]");
+                System.exit(args.isEmpty()?2:0);
             }
-            if(compiler.run(null,System.out,System.err,command.toArray(String[]::new))==0) {
-                String exe=System.getProperty("os.name").startsWith("Windows")?"java.exe":"java";
-                var launch=new ArrayList<>(List.of(Path.of(System.getProperty("java.home"),"bin",exe).toString(),"-cp",classes.toString(),"gtnhclienttweaks.maintenance."+entry));
-                launch.addAll(List.of(entry.equals("Main")?args:Arrays.copyOfRange(args,1,args.length)));
-                status=new ProcessBuilder(launch).directory(root.toFile()).inheritIO().start().waitFor();
+            String action=args.get(0);var rest=args.subList(1,args.size());
+            if(action.equals("prepare-tools")) {
+                if(!rest.isEmpty())throw new IllegalArgumentException("prepare-tools takes no arguments");
+                if(!empty(toolsHome(root)))throw new IllegalArgumentException("Use an empty maintenance cache; preserve interrupted cache before retrying");
+                tools(root,List.of("--version"),true);
+                requireCached(dist(toolsHome(root)));return;
             }
-        } finally {
-            try(var paths=Files.walk(classes)) {
-                for(Path p:paths.sorted(Comparator.reverseOrder()).toList())Files.delete(p);
-            } catch(IOException ex) {
-                System.err.println("Maintenance compilation scratch cleanup stopped: "+ex.getClass().getSimpleName());
-                status=1;
+            if(action.equals("gradle")) {
+                if(rest.isEmpty()||!PRODUCTION_TASKS.containsAll(rest))throw new IllegalArgumentException("Choose an ordinary production task");
+                run(root,rest,null,false);return;
             }
-        }
-        System.exit(status);
+            if(action.equals("prepare")) {
+                if(!rest.isEmpty())throw new IllegalArgumentException("prepare takes no arguments");
+                if(empty(toolsHome(root)))tools(root,List.of("--version"),true);
+            }
+            if(action.equals("test")) {
+                if(rest.size()>1 || (!rest.isEmpty()&&!rest.get(0).matches("[A-Za-z][A-Za-z0-9]*Test")))throw new IllegalArgumentException("test [SuiteTest]");
+                tools(root,List.of(rest.isEmpty()?"maintenanceTest":"run"+rest.get(0)),false);return;
+            }
+            if(action.equals("privacy")) {
+                tools(root,List.of("privacyClasses"),false);
+                System.exit(launch(root,"Privacy",List.of("foundation","privacy"),rest));
+            }
+            if(action.equals("version")) {
+                tools(root,List.of("identityClasses"),false);
+                System.exit(launch(root,"Version",List.of("foundation","identity"),rest));
+            }
+            if(action.equals("checks")||action.equals("java-checks")) {
+                tools(root,List.of("checksClasses"),false);
+                System.exit(launch(root,action.equals("checks")?"Checks":"JavaChecks",List.of("foundation","identity","privacy","checks"),rest));
+            }
+            tools(root,List.of("classes"),false);
+            System.exit(launch(root,"Main",List.of("foundation","identity","privacy","checks","transactions"),args));
+        } catch(Exception ex){System.err.println("Maintenance stopped: "+ex.getMessage());System.exit(1);}
     }
 }
