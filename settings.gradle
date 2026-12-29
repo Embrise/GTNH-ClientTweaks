@@ -69,3 +69,5 @@ gradle.beforeProject { p ->
     p.extensions.extraProperties.set('checkOwnedOutput', checkTree)
 }
 apply from: 'gradle/verify-rfg-inputs.gradle'
+
+includeBuild('tools') { name = 'maintenance' }

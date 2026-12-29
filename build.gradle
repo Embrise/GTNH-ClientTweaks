@@ -7,22 +7,36 @@ import org.gradle.jvm.toolchain.JavaLanguageVersion
 
 plugins { id 'com.gtnewhorizons.retrofuturagradle' version '2.0.5' }
 
-def maintenanceJava = new File(System.getProperty('java.home'), 'bin/' + (org.gradle.internal.os.OperatingSystem.current().isWindows() ? 'java.exe' : 'java'))
-def maintenanceLauncher = file('tools/Launcher.java')
 def sourceMetadata = file('mcmod.info')
 def sourceVersion = new JsonSlurper().parse(sourceMetadata, 'UTF-8')[0].version
 def candidateFlag = System.getenv('CLIENTTWEAKS_RELEASE_CANDIDATE')
 if (candidateFlag != null && candidateFlag != '1') throw new GradleException('Invalid release candidate mode')
-// The installer and release checks use this same resolver. Only reviewed candidates use source bytes.
-def versionQuery = providers.exec {
-    workingDir rootDir
-    commandLine maintenanceJava, maintenanceLauncher, 'version', candidateFlag == '1' ? 'candidate' : 'internal'
-    ignoreExitValue = true
+configurations {
+    maintenanceTools {
+        canBeResolved = true
+        canBeConsumed = false
+        attributes {
+            attribute(Usage.USAGE_ATTRIBUTE, objects.named(Usage, Usage.JAVA_RUNTIME))
+            attribute(Category.CATEGORY_ATTRIBUTE, objects.named(Category, Category.LIBRARY))
+            attribute(LibraryElements.LIBRARY_ELEMENTS_ATTRIBUTE, objects.named(LibraryElements, LibraryElements.JAR))
+        }
+    }
 }
-if (versionQuery.result.get().exitValue != 0)
-    throw new GradleException('Version resolution failed: ' + versionQuery.standardError.asText.get().trim())
-def effectiveVersion = versionQuery.standardOutput.asText.get().trim()
-version = effectiveVersion
+dependencies { maintenanceTools 'gtnhclienttweaks:maintenance:1' }
+
+// Version resolution deliberately executes on every product request: Git
+// state can change outside the Gradle file inputs. No configuration-time Git.
+def identity = layout.buildDirectory.file('generated/identity/version.txt')
+def resolveVersion = tasks.register('clientTweaksResolveVersion',JavaExec) {
+    classpath = configurations.maintenanceTools
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(25) }
+    mainClass = 'gtnhclienttweaks.maintenance.Version'
+    workingDir = rootDir
+    args candidateFlag == '1' ? 'candidate' : 'internal', '--output', identity.get().asFile.absolutePath
+    outputs.file(identity)
+    outputs.upToDateWhen { false }
+}
+def effectiveVersion = providers.fileContents(identity).asText.map { it.trim() }
 group = 'gtnhclienttweaks'
 java { toolchain { languageVersion = JavaLanguageVersion.of(8) } }
 minecraft {
@@ -58,25 +72,27 @@ def generated = layout.buildDirectory.dir('generated/production-version')
 def generatedMetadata = layout.buildDirectory.file('generated/production-metadata/mcmod.info')
 def generateVersion = tasks.register('clientTweaksVersion') {
     inputs.file(sourceMetadata)
+    dependsOn resolveVersion
     inputs.property('effectiveVersion', effectiveVersion)
     outputs.dir(generated)
     outputs.file(generatedMetadata)
     doLast {
+        def currentVersion = effectiveVersion.get()
         def target = generated.get().file('gtnhclienttweaks/common/BuildVersion.java').asFile
         target.parentFile.mkdirs()
         target.setText("""package gtnhclienttweaks.common;
 public final class BuildVersion {
-    public static final String VALUE = "${effectiveVersion}";
+    public static final String VALUE = "${currentVersion}";
 }
 """, 'UTF-8')
         def metadata = generatedMetadata.get().asFile
         metadata.parentFile.mkdirs()
-        if (effectiveVersion == sourceVersion) {
+        if (currentVersion == sourceVersion) {
             // Explicit public candidates preserve the exact source bytes.
             metadata.bytes = sourceMetadata.bytes
         } else {
             def mods = new JsonSlurper().parse(sourceMetadata, 'UTF-8')
-            mods[0].version = effectiveVersion
+            mods[0].version = currentVersion
             metadata.setText(groovy.json.JsonOutput.prettyPrint(groovy.json.JsonOutput.toJson(mods)) + '\n','UTF-8')
         }
     }
@@ -136,7 +152,7 @@ tasks.register('clientTweaksJar', Jar) {
     description = 'Build the selected local internal package or explicitly prepared public candidate.'
     dependsOn tasks.named('compileProductionSrgJava'), compileStation
     archiveBaseName = 'GTNH-ClientTweaks'
-    archiveVersion = project.version.toString()
+    archiveVersion.set(effectiveVersion)
     destinationDirectory = layout.buildDirectory.dir('product')
     preserveFileTimestamps = false
     reproducibleFileOrder = true
@@ -148,8 +164,9 @@ tasks.register('clientTweaksJar', Jar) {
     from(generatedMetadata)
     from('assets') { into 'assets'; include '**/*.json', '**/*.lang', '**/*.properties' }
     from('LICENSE') { into 'META-INF' }
-    manifest {
-        attributes('Implementation-Version': project.version.toString(),
+    inputs.property('resolvedIdentity', effectiveVersion)
+    doFirst {
+        manifest.attributes('Implementation-Version': effectiveVersion.get(),
                    'FMLCorePlugin': 'gtnhclienttweaks.Plugin',
                    'FMLCorePluginContainsFMLMod': 'true')
     }
@@ -223,9 +240,8 @@ def isolate = { task ->
         task.environment.remove(it)
     }
 }
-tasks.register('verifyMaintenance', Exec) {
-    doFirst { isolate(delegate) }
-    commandLine maintenanceJava, maintenanceLauncher, 'test'
+tasks.register('verifyMaintenance') {
+    dependsOn gradle.includedBuild('maintenance').task(':maintenanceTest')
 }
 def registerJvm = { String name, String main, List<String> arguments, String config = null ->
     tasks.register(name, JavaExec) {
@@ -268,7 +284,7 @@ coreTest.configure { mustRunAfter(pluginTests) }
 migrationTest.configure { dependsOn coreTest }
 updaterTest.configure { mustRunAfter(pluginTests + ['verifyFullProduct']) }
 def registerProduct = { String name, boolean full ->
-    tasks.register(name, Exec) {
+    tasks.register(name, JavaExec) {
         group = 'verification'
         dependsOn tasks.named('compileCompatibilityTestJava')
         if (full) dependsOn pluginTests, coreTest
@@ -282,7 +298,11 @@ def registerProduct = { String name, boolean full ->
             if (parent.toRealPath() != parent) throw new GradleException('Redirected result directory')
             String selected = System.getenv('CLIENTTWEAKS_GRADLE_RESULT')
             result = selected ? file(selected) : Files.createTempDirectory(parent, 'verified-').toFile()
-            commandLine maintenanceJava, maintenanceLauncher, 'pack-checks', '--jar', candidate.singleFile.absolutePath,
+            classpath = configurations.maintenanceTools
+            javaLauncher = launcher25
+            mainClass = 'gtnhclienttweaks.maintenance.Main'
+            workingDir = rootDir
+            args 'pack-checks', '--jar', candidate.singleFile.absolutePath,
                         '--classes', sourceSets.compatibilityTest.output.classesDirs.singleFile.absolutePath,
                         '--srg', srgFile.singleFile.absolutePath, '--classpath', configurations.productionDeps.asPath,
                         '--java', launcher25.get().executablePath.asFile.absolutePath,

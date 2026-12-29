@@ -1,0 +1,37 @@
+rootProject.name = 'maintenance'
+
+// This independent Java build never includes the game build. The product may
+// consume this build as a composite dependency.
+def repo = settingsDir.toPath().parent.toAbsolutePath().normalize()
+def owned = repo.resolve('build/gradle')
+def output = owned.resolve('maintenance')
+def files = java.nio.file.Files
+def nofollow = java.nio.file.LinkOption.NOFOLLOW_LINKS
+def marker = 'GTNH-ClientTweaks Gradle output v1\n'
+def plain = { p, directory ->
+    if (!(directory ? files.isDirectory(p,nofollow) : files.isRegularFile(p,nofollow)) || p.toRealPath() != p)
+        throw new GradleException('Redirected or missing maintenance path: ' + p.fileName)
+}
+plain(repo,true)
+plain(repo.resolve('build'),true)
+plain(owned,true)
+plain(owned.resolve('owner'),false)
+if (files.readString(owned.resolve('owner')) != marker) throw new GradleException('Unowned Gradle workspace')
+plain(owned.resolve('user-home'),true)
+if (gradle.gradleUserHomeDir.toPath().toAbsolutePath().normalize() != owned.resolve('user-home'))
+    throw new GradleException('Use the prepared project Gradle user home')
+if (!files.exists(output,nofollow)) files.createDirectory(output)
+plain(output,true)
+def owner = output.resolve('.owner')
+if (!files.exists(owner,nofollow)) {
+    files.list(output).withCloseable { entries ->
+        if (entries.findAny().isPresent()) throw new GradleException('Existing maintenance output has no owner marker')
+    }
+    files.writeString(owner,marker,java.nio.file.StandardOpenOption.CREATE_NEW)
+}
+plain(owner,false)
+if (files.readString(owner) != marker) throw new GradleException('Unowned maintenance output')
+gradle.beforeProject { p ->
+    p.layout.buildDirectory.set(output.toFile())
+    p.layout.buildDirectory.disallowChanges()
+}

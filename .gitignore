@@ -19,6 +19,7 @@
 *.jar
 !/gradle/wrapper/gradle-wrapper.jar
 /.gradle/
+/tools/.gradle/
 *.zip
 *.7z
 *.log

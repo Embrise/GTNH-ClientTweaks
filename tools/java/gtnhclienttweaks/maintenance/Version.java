@@ -17,11 +17,20 @@ public final class Version {
         }
     }
     static int run(Path root,String[] args) throws Exception {
-        if(args.length!=1||!Set.of("candidate","internal").contains(args[0]))throw new IllegalArgumentException("version candidate|internal");
+        if((args.length!=1 && (args.length!=3 || !args[1].equals("--output"))) || !Set.of("candidate","internal").contains(args[0]))throw new IllegalArgumentException("version candidate|internal [--output file]");
         var metadata=Json.object(Json.array(Json.read(root.resolve("mcmod.info"))).get(0));
         String version=(String)metadata.get("version");
         if(parse(version,false)==null)throw new IllegalArgumentException("Invalid public source version");
-        System.out.println(args[0].equals("candidate")?version:internalVersion(version,root));
+        String resolved=args[0].equals("candidate")?version:internalVersion(version,root);
+        if(args.length==1) System.out.println(resolved);
+        else {
+            Path output=Path.of(args[2]).toAbsolutePath().normalize();
+            Path allowed=root.resolve("build/gradle/project/generated/identity/version.txt");
+            if (!output.equals(allowed)) throw new IllegalArgumentException("Unexpected version output");
+            Gradle.directory(output.getParent());
+            if(Gradle.exists(output)) Gradle.plain(output,false);
+            Files.writeString(output,resolved+"\n",StandardCharsets.UTF_8);
+        }
         return 0;
     }
     public record Parsed(String track, String base, String channel, int[] order) {}

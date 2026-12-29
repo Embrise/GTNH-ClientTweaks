@@ -1,0 +1,62 @@
+plugins {
+    id 'application'
+}
+
+group = 'gtnhclienttweaks'
+version = '1'
+def repo = projectDir.parentFile
+
+sourceSets {
+    main {
+        java.srcDirs = ['java', '../src']
+        java.include 'gtnhclienttweaks/maintenance/**', 'gtnhclienttweaks/common/VersionRules.java'
+    }
+    test {
+        java.srcDirs = ['../test']
+        java.include 'gtnhclienttweaks/maintenance/**'
+    }
+}
+tasks.withType(JavaCompile).configureEach {
+    options.release = 17
+    options.encoding = 'UTF-8'
+    options.compilerArgs.add('-proc:none')
+}
+application { mainClass = 'gtnhclienttweaks.maintenance.Main' }
+tasks.named('run',JavaExec) { workingDir = repo }
+
+// The existing maintenance suites deliberately use their own isolated child
+// JVMs and homes, not a test framework dependency.
+tasks.register('maintenanceTest',JavaExec) {
+    group = 'verification'
+    description = 'Run maintenance regression suites in isolated JVMs.'
+    dependsOn tasks.named('testClasses')
+    mainClass = application.mainClass
+    classpath = sourceSets.test.runtimeClasspath
+    workingDir = repo
+    args 'test'
+}
+tasks.named('check') { dependsOn 'maintenanceTest' }
+
+// Preserve the owner marker and anything outside the generated output trees.
+tasks.named('clean',Delete) {
+    setDelete(['classes','generated','libs','reports','test-results','tmp','distributions','install','scripts'].collect {
+        layout.buildDirectory.dir(it)
+    })
+    doFirst {
+        def root = layout.buildDirectory.get().asFile.toPath()
+        java.nio.file.Files.walkFileTree(root,new java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+            @Override
+            java.nio.file.FileVisitResult preVisitDirectory(java.nio.file.Path p,java.nio.file.attribute.BasicFileAttributes a) {
+                if (a.isSymbolicLink() || a.isOther() || p.toRealPath()!=p)
+                    throw new GradleException('Redirected maintenance output')
+                java.nio.file.FileVisitResult.CONTINUE
+            }
+            @Override
+            java.nio.file.FileVisitResult visitFile(java.nio.file.Path p,java.nio.file.attribute.BasicFileAttributes a) {
+                if (!a.isRegularFile() || a.isSymbolicLink() || a.isOther())
+                    throw new GradleException('Redirected maintenance output entry')
+                java.nio.file.FileVisitResult.CONTINUE
+            }
+        })
+    }
+}
