@@ -8,29 +8,31 @@ import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.common.Sha256;
 import java.io.IOException;
 import java.io.OutputStream;
-import java.io.Reader;
 import gtnhclienttweaks.common.PropertyFiles;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Properties;
 
-import static gtnhclienttweaks.update.UpdateManager.SIDECAR_NAME;
+import static gtnhclienttweaks.update.PendingRecord.SIDECAR_NAME;
 
 /** Files and update records for a single running installation. */
 final class UpdateInstallation {
     final Path activeModsDir, activeRunningJar, correctedName;
     final String currentVersion, runningSha;
+    final Map<String, String> installedMods;
     private final boolean tracked;
 
-    UpdateInstallation(Path modsDir, Path runningJar, String curVer) {
+    UpdateInstallation(Path modsDir, Path runningJar, String curVer, Map<String, String> installedMods) {
         activeModsDir = modsDir != null ? modsDir.toAbsolutePath().normalize() : null;
         activeRunningJar = runningJar != null ? runningJar.toAbsolutePath().normalize() : null;
         currentVersion = curVer != null ? curVer : BuildVersion.VALUE;
+        this.installedMods = installedMods == null ? Collections.emptyMap() : Collections.unmodifiableMap(new LinkedHashMap<>(installedMods));
         Parsed running = VersionRules.parse(currentVersion);
         tracked = running != null && running.isTrackedRelease() && activeModsDir != null && Files.isDirectory(activeModsDir);
         runningSha = tracked ? identifyJar() : null;
@@ -52,9 +54,8 @@ final class UpdateInstallation {
 
     boolean canReplace() { return runningSha != null; }
 
-    private boolean replacementVerified(Path mods, Path jar) {
-        return canReplace() && activeRunningJar.equals(jar) && activeModsDir.equals(mods)
-            && UpdateFiles.verifyJar(jar, currentVersion, runningSha);
+    private boolean replacementVerified() {
+        return canReplace() && UpdateFiles.verifyJar(activeRunningJar, currentVersion, runningSha);
     }
 
     static final class StagedUpdate {
@@ -69,54 +70,13 @@ final class UpdateInstallation {
         }
     }
 
-    /** Only a standard name, matching version and digest can establish pending-file ownership. */
-    private static final class PendingRecord {
-        final byte[] bytes;
-        final Properties props;
-        final Path file;
-        final String version, sha;
-
-        private PendingRecord(byte[] bytes, Properties props, Path file, String version, String sha) {
-            this.bytes = bytes;
-            this.props = props;
-            this.file = file;
-            this.version = version;
-            this.sha = sha;
-        }
-
-        static PendingRecord read(Path sidecar) throws IOException {
-            return read(sidecar, sidecar);
-        }
-
-        static PendingRecord read(Path sidecar, Path input) throws IOException {
-            byte[] bytes = UpdateApplier.recordBytes(input, 2 * 1024 * 1024);
-            if (bytes == null) throw new IOException("Invalid update recovery record");
-            Properties p = new Properties();
-            try (Reader r = new java.io.StringReader(new String(bytes, StandardCharsets.UTF_8))) {
-                p.load(r);
-            }
-            String version = p.getProperty("version", "").trim();
-            String name = p.getProperty("fileName", "").trim();
-            String sha = p.getProperty("sha256", "").trim();
-            if (!VersionRules.matchesReleaseJarName(version, name) || !Sha256.isValidSha256(sha))
-                throw new IOException("Invalid update recovery identity");
-            return new PendingRecord(bytes, p, sidecar.resolveSibling(name + ".pending"), version, sha);
-        }
-
-        boolean owned() { return UpdateFiles.verifyJar(file, version, sha); }
-
-        boolean unchanged(Path sidecar) throws IOException {
-            return java.util.Arrays.equals(bytes, read(sidecar).bytes);
-        }
-    }
-
     private static void clearOwnedRecord(Path sidecar, PendingRecord record, Path proof,
                                          Path attemptProof, byte[] attemptBytes) {
         if (UpdateApplier.retireRecord(sidecar, proof, record.bytes))
             UpdateApplier.clearMatchingAttempt(sidecar, record.file, record.sha, attemptProof, attemptBytes);
     }
 
-    StagedUpdate recover(Map<String, String> installedMods) throws IOException {
+    StagedUpdate recover() throws IOException {
         // Internal builds must leave all release files and records untouched.
         if (!tracked) return null;
         Path sidecar = activeModsDir.resolve(SIDECAR_NAME);
@@ -125,15 +85,14 @@ final class UpdateInstallation {
         Path sideProof = UpdateApplier.captureRecord(sidecar);
         Path attemptProof = UpdateApplier.captureRecord(UpdateApplier.failurePath(sidecar));
         try {
-            return recoverPendingRecord(sidecar, sideProof, attemptProof, installedMods);
+            return recoverPendingRecord(sidecar, sideProof, attemptProof);
         } finally {
             UpdateApplier.releaseRecord(sideProof);
             UpdateApplier.releaseRecord(attemptProof);
         }
     }
 
-    private StagedUpdate recoverPendingRecord(Path sidecar, Path sideProof, Path attemptProof,
-            Map<String, String> installedMods) throws IOException {
+    private StagedUpdate recoverPendingRecord(Path sidecar, Path sideProof, Path attemptProof) throws IOException {
         PendingRecord record;
         byte[] attemptBytes = null;
         try { attemptBytes = UpdateApplier.recordBytes(attemptProof, 4096); } catch (IOException ignored) {}
@@ -153,7 +112,7 @@ final class UpdateInstallation {
             clearOwnedRecord(sidecar, record, sideProof, attemptProof, attemptBytes);
             return null;
         }
-        if (!record.owned()) {
+        if (!UpdateFiles.verifyJar(record.file, record.version, record.sha)) {
             throw unverified();
         }
         if (!VersionRules.isNewerOnSameTrack(pVer, currentVersion)) {
@@ -182,7 +141,7 @@ final class UpdateInstallation {
             throw unverified();
         }
         if (conflict != null) throw new IOException(conflict);
-        if (UpdateApplier.previousFailure(sidecar, activeRunningJar, runningSha, pending, pSha))
+        if (UpdateApplier.hasPreviousAttempt(sidecar))
             throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.applyFailed"));
         return new StagedUpdate(pending, pVer, pSha, pUrl);
     }
@@ -191,7 +150,7 @@ final class UpdateInstallation {
         return new IOException(L10n.tr("gtnhclienttweaks.update.mgr.pendingUnverified"));
     }
 
-    StagedUpdate download(UpdateManifest m, Path modsDir, Path runningJar, UpdateHttp.Progress progress) throws IOException {
+    StagedUpdate download(UpdateManifest m, UpdateHttp.Progress progress) throws IOException {
         if (VersionRules.isDevelopment(currentVersion))
             throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.internalReadOnly"));
         if (m == null) throw new IllegalArgumentException(L10n.tr("gtnhclienttweaks.update.mgr.noManifestDownload"));
@@ -199,20 +158,17 @@ final class UpdateInstallation {
         if (!VersionRules.sameTrack(release, running) || !release.isTrackedRelease()
                 || release.compareProductVersion(running) <= 0)
             throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.applyUnavailable"));
-        if (modsDir == null) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.noModsDir"));
         if (!release.jarFileName().equals(m.fileName))
             throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.invalidFileName", m.fileName));
         if (!Sha256.isValidSha256(m.sha256)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.invalidSha"));
         if (!UpdateFiles.isHttpUrl(m.downloadUrl)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.invalidUrl"));
 
-        modsDir = modsDir.toAbsolutePath().normalize();
-        runningJar = runningJar == null ? null : runningJar.toAbsolutePath().normalize();
-        if (!replacementVerified(modsDir, runningJar))
+        if (!replacementVerified())
             throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.applyUnavailable"));
         Path downloadDir = null, tmp = null;
         boolean ownsTmp = false;
-        Path sidecar = modsDir.resolve(SIDECAR_NAME);
-        Path pending = modsDir.resolve(m.fileName + ".pending");
+        Path sidecar = activeModsDir.resolve(SIDECAR_NAME);
+        Path pending = activeModsDir.resolve(m.fileName + ".pending");
         Path attempt = UpdateApplier.failurePath(sidecar);
         Path attemptProof = UpdateApplier.captureRecord(attempt);
         Path oldProof = UpdateApplier.captureRecord(sidecar), oldPendingProof = null;
@@ -222,24 +178,24 @@ final class UpdateInstallation {
             previousAttempt = UpdateApplier.recordBytes(attemptProof, 4096);
         } catch (IOException ignored) {}
         try {
-            byte[] oldBytes = UpdateApplier.recordBytes(oldProof, 2 * 1024 * 1024);
+            byte[] oldBytes = UpdateApplier.recordBytes(oldProof, PendingRecord.MAX_BYTES);
             if (oldBytes == null && !Files.notExists(sidecar, LinkOption.NOFOLLOW_LINKS))
                 throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.pendingUnverified"));
             PendingRecord old = null;
-            try { if (oldProof != null) old = PendingRecord.read(sidecar, oldProof); }
+            try { old = PendingRecord.parse(sidecar, oldBytes); }
             catch (IOException | RuntimeException invalid) {}
             if (old != null && !old.file.equals(pending)) oldPendingProof = UpdateApplier.captureRecord(old.file);
-            downloadDir = Files.createTempDirectory(modsDir, "gtnh-update-download-");
+            downloadDir = Files.createTempDirectory(activeModsDir, "gtnh-update-download-");
             tmp = downloadDir.resolve("payload.tmp");
             try (OutputStream output = Files.newOutputStream(tmp, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE)) {
                 ownsTmp = true;
-                UpdateHttp.download(m, output, progress);
+                UpdateHttp.download(m, currentVersion, output, progress);
             }
             if (!UpdateFiles.verifyJar(tmp, m.version, m.sha256))
                 throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.verifyFailed"));
 
             staging = true;
-            stageDownload(m, modsDir, runningJar, tmp, pending, sidecar, old, oldProof, oldBytes, oldPendingProof);
+            stageDownload(m, tmp, pending, sidecar, old, oldProof, oldBytes, oldPendingProof);
             UpdateApplier.retireRecord(attempt, attemptProof, previousAttempt);
         } finally {
             UpdateApplier.releaseRecord(attemptProof);
@@ -257,8 +213,7 @@ final class UpdateInstallation {
     }
 
     /** Publish recovery state without replacing an intervening independent record. */
-    private void stageDownload(UpdateManifest m, Path modsDir, Path runningJar, Path tmp,
-                                      Path pending, Path sidecar, PendingRecord old, Path oldProof,
+    private void stageDownload(UpdateManifest m, Path tmp, Path pending, Path sidecar, PendingRecord old, Path oldProof,
                                       byte[] oldBytes, Path oldPendingProof) throws IOException {
         Path publishedProof = null;
         boolean retired = false, published = false, completed = false;
@@ -270,7 +225,7 @@ final class UpdateInstallation {
                 && UpdateFiles.verifyJar(pending, m.version, m.sha256);
             if (!reuse && !Files.notExists(pending, LinkOption.NOFOLLOW_LINKS))
                 throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.verifyFailed"));
-            if (!replacementVerified(modsDir, runningJar))
+            if (!replacementVerified())
                 throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.applyUnavailable"));
             Properties sidecarProps = new Properties();
             sidecarProps.setProperty("requiredMods", m.requiredModsJson());
@@ -278,9 +233,9 @@ final class UpdateInstallation {
             sidecarProps.setProperty("fileName", m.fileName);
             sidecarProps.setProperty("sha256", m.sha256.toLowerCase(Locale.ROOT));
             sidecarProps.setProperty("releaseUrl", m.releaseUrl != null ? m.releaseUrl : UpdateManifest.FALLBACK_RELEASE_URL);
-            publishedProof = Files.createTempDirectory(modsDir, "gtnh-update-state-").resolve("proof");
+            publishedProof = Files.createTempDirectory(activeModsDir, "gtnh-update-state-").resolve("proof");
             PropertyFiles.store(publishedProof, sidecarProps, "GTNH-ClientTweaks pending update");
-            publishedBytes = UpdateApplier.recordBytes(publishedProof, 2 * 1024 * 1024);
+            publishedBytes = UpdateApplier.recordBytes(publishedProof, PendingRecord.MAX_BYTES);
             if (oldBytes != null) {
                 if (!UpdateApplier.retireRecord(sidecar, oldProof, oldBytes))
                     throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.pendingUnverified"));
@@ -297,7 +252,7 @@ final class UpdateInstallation {
                     throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.stageUnavailable"), unavailable);
                 }
             }
-            if (!next.owned() || !Files.isSameFile(sidecar, publishedProof) || !next.unchanged(sidecar))
+            if (!UpdateFiles.verifyJar(next.file, next.version, next.sha) || !Files.isSameFile(sidecar, publishedProof) || !next.unchanged(sidecar))
                 throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.verifyFailed"));
             if (old != null && oldPendingProof != null && UpdateFiles.verifyJar(oldPendingProof, old.version, old.sha))
                 UpdateApplier.retireVerifiedFile(old.file, oldPendingProof, old.sha);
@@ -324,9 +279,9 @@ final class UpdateInstallation {
         Parsed pending = VersionRules.parse(update.version);
         Path oldJar = activeRunningJar;
         long pid = ApplierLauncher.currentPid();
-        if (pending == null || !pending.isTrackedRelease() || pid <= 0L || !ApplierLauncher.hasProcessHandle()
+        if (pending == null || !pending.isTrackedRelease() || pid <= 0L || !ApplierLauncher.HAS_PROCESS_HANDLE
                 || !UpdateFiles.verifyJar(update.file, update.version, update.sha)
-                || !replacementVerified(activeModsDir, oldJar)) return false;
+                || !replacementVerified()) return false;
         UpdateApplier.recordAttempt(activeModsDir.resolve(SIDECAR_NAME), oldJar, runningSha, update.file, update.sha);
         ApplierLauncher.launch(pid, oldJar, runningSha, currentVersion, update.file, update.sha,
             activeModsDir.resolve(pending.jarFileName()), restart);

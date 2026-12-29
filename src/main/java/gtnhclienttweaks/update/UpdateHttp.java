@@ -21,8 +21,8 @@ final class UpdateHttp {
         HttpResult(int code, byte[] body) { this.code = code; this.body = body; }
     }
 
-    static HttpResult manifest(String url) throws IOException {
-        HttpURLConnection conn = openWithRedirects(url, 5000, 10000);
+    static HttpResult manifest(String url, String currentVersion) throws IOException {
+        HttpURLConnection conn = openWithRedirects(url, currentVersion, 5000, 10000);
         try {
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) return new HttpResult(code, new byte[0]);
@@ -34,15 +34,16 @@ final class UpdateHttp {
         }
     }
 
-    private static HttpURLConnection openWithRedirects(String rawUrl, int connectTimeoutMs, int readTimeoutMs) throws IOException {
+    private static HttpURLConnection openWithRedirects(String rawUrl, String currentVersion, int connectTimeoutMs, int readTimeoutMs) throws IOException {
         String current = rawUrl;
+        String userAgent = "GTNH-ClientTweaks/" + currentVersion.split("[+]", 2)[0];
         for (int i = 0; i <= 5; i++) {
             if (!UpdateFiles.isHttpUrl(current)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.unsupportedProtocol", current));
             HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(connectTimeoutMs);
             conn.setReadTimeout(readTimeoutMs);
-            conn.setRequestProperty("User-Agent", "GTNH-ClientTweaks/" + UpdateManager.getCurrentVersion().split("[+]", 2)[0]);
+            conn.setRequestProperty("User-Agent", userAgent);
             boolean handoff = false;
             try {
                 int code = conn.getResponseCode();
@@ -61,8 +62,8 @@ final class UpdateHttp {
         throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.tooManyRedirects"));
     }
 
-    static void download(UpdateManifest m, OutputStream out, Progress progress) throws IOException {
-        HttpURLConnection conn = openWithRedirects(m.downloadUrl, 5000, 15000);
+    static void download(UpdateManifest m, String currentVersion, OutputStream out, Progress progress) throws IOException {
+        HttpURLConnection conn = openWithRedirects(m.downloadUrl, currentVersion, 5000, 15000);
         try {
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.downloadHttpError", code));

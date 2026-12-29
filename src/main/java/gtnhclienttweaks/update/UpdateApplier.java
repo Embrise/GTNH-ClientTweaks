@@ -2,6 +2,7 @@ package gtnhclienttweaks.update;
 
 import gtnhclienttweaks.common.VersionRules;
 import gtnhclienttweaks.common.WindowsVolume;
+import gtnhclienttweaks.common.Sha256;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -13,8 +14,6 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.nio.file.StandardCopyOption;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.Locale;
 
 /**
@@ -32,6 +31,8 @@ public final class UpdateApplier {
 
     static final String[] CLASS_RESOURCES = {
         "gtnhclienttweaks/update/UpdateApplier.class",
+        "gtnhclienttweaks/update/PendingRecord.class",
+        "gtnhclienttweaks/common/Sha256.class",
         "gtnhclienttweaks/common/WindowsVolume.class",
         "gtnhclienttweaks/common/VersionRules.class",
         "gtnhclienttweaks/common/VersionRules$Parsed.class"
@@ -114,7 +115,7 @@ public final class UpdateApplier {
         }
     }
 
-    static boolean previousFailure(Path sidecar, Path active, String runningSha, Path pending, String sha) {
+    static boolean hasPreviousAttempt(Path sidecar) {
         // An existing attempt, even a different valid one, cannot authorize
         // another automatic exit. Explicit download can retire its captured state.
         try { return !Files.notExists(failurePath(sidecar), LinkOption.NOFOLLOW_LINKS); }
@@ -219,30 +220,19 @@ public final class UpdateApplier {
         } catch (IOException | RuntimeException preserve) {}
     }
 
-    private static byte[] installRecord(Path proof, Path pending, String sha) throws IOException {
-        byte[] bytes = recordBytes(proof, 2 * 1024 * 1024);
-        if (bytes == null) return null;
-        java.util.Properties metadata = new java.util.Properties();
+    private static byte[] installRecord(Path sidecar, Path proof, Path pending, String sha) throws IOException {
+        PendingRecord record;
         try {
-            metadata.load(new java.io.StringReader(new String(bytes, java.nio.charset.StandardCharsets.UTF_8)));
+            record = PendingRecord.parse(sidecar, recordBytes(proof, PendingRecord.MAX_BYTES));
         } catch (IllegalArgumentException invalid) { return null; }
-        String name = metadata.getProperty("fileName", "").trim();
-        String version = metadata.getProperty("version", "").trim();
-        return VersionRules.matchesReleaseJarName(version, name)
-                && pending.getFileName().toString().equals(name + ".pending")
-                && sha.equalsIgnoreCase(metadata.getProperty("sha256", "").trim()) ? bytes : null;
+        return record != null && pending.getFileName().toString().equals(record.file.getFileName().toString())
+                && sha.equalsIgnoreCase(record.sha) ? record.bytes : null;
     }
 
     private static String readAttempt(Path record) throws IOException {
-        if (!Files.isRegularFile(record, LinkOption.NOFOLLOW_LINKS) || Files.size(record) > 4096) return null;
-        String saved;
-        try (InputStream in = Files.newInputStream(record)) {
-            byte[] bytes = new byte[4097];
-            int count = 0, n;
-            while (count < bytes.length && (n = in.read(bytes, count, bytes.length - count)) > 0) count += n;
-            if (count > 4096) return null;
-            saved = new String(bytes, 0, count, java.nio.charset.StandardCharsets.UTF_8);
-        }
+        byte[] bytes = recordBytes(record, 4096);
+        if (bytes == null) return null;
+        String saved = new String(bytes, java.nio.charset.StandardCharsets.UTF_8);
         String[] fields = saved.split("\n", -1);
         if (fields.length != 3 || !fields[0].matches("[0-9a-f]{64}")
             || !standardPendingName(fields[1]) || !fields[2].matches("[0-9a-f]{64}")) return null;
@@ -430,7 +420,7 @@ public final class UpdateApplier {
             transaction = Files.createTempDirectory(active.getParent(), "gtnh-update-recovery-");
             oldProof = Files.createLink(transaction.resolve("original.proof"), active);
             pendingProof = Files.createLink(transaction.resolve("pending.proof"), pending);
-            oldSha = sha256Hex(oldProof);
+            oldSha = Sha256.computeSha256(oldProof);
             if (runningSha != null && !oldSha.equalsIgnoreCase(runningSha)) return false;
             if (!sameVerified(active, oldProof, oldSha) || !sameVerified(pending, pendingProof, expected)) return false;
             incoming = transaction.resolve("incoming.held");
@@ -443,7 +433,7 @@ public final class UpdateApplier {
                 sideProof = captureRecord(record);
                 attemptProof = captureRecord(failurePath(record));
                 try {
-                    sideBytes = installRecord(sideProof, pending, expected);
+                    sideBytes = installRecord(record, sideProof, pending, expected);
                     String expectedAttempt = attemptIdentity(active, oldSha, pending, expected);
                     if (attemptProof != null && expectedAttempt != null && expectedAttempt.equals(readAttempt(attemptProof)))
                         attemptBytes = recordBytes(attemptProof, 4096);
@@ -687,7 +677,7 @@ public final class UpdateApplier {
 
     private static boolean matchesSha256(Path file, String sha) throws IOException {
         return sha != null && Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)
-            && sha256Hex(file).equalsIgnoreCase(sha.trim());
+            && Sha256.computeSha256(file).equalsIgnoreCase(sha.trim());
     }
 
     private static long parseLongSafe(String s) {
@@ -719,28 +709,6 @@ public final class UpdateApplier {
         } catch (ReflectiveOperationException | RuntimeException | LinkageError ignored) {
         }
         return false;
-    }
-
-    private static String sha256Hex(Path file) throws IOException {
-        MessageDigest md;
-        try {
-            md = MessageDigest.getInstance("SHA-256");
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
-        byte[] buf = new byte[8192];
-        try (InputStream in = Files.newInputStream(file)) {
-            int n;
-            while ((n = in.read(buf)) >= 0) {
-                md.update(buf, 0, n);
-            }
-        }
-        byte[] digest = md.digest();
-        StringBuilder sb = new StringBuilder(digest.length * 2);
-        for (byte b : digest) {
-            sb.append(String.format(Locale.ROOT, "%02x", b & 0xff));
-        }
-        return sb.toString();
     }
 
     static void cleanupTempDir(Path tempDir) {

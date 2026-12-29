@@ -19,6 +19,11 @@ import java.nio.file.Paths;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -101,7 +106,7 @@ class UpdateTest {
         assertFalse(SourceInfo.isNewerModVersion("2147483648.0.0", "2.9-0.4.1"));
     }
 
-    @Test void standaloneApplierLoadsItsReleaseRulesWithoutForge() throws Exception {
+    @Test void standaloneApplierLoadsItsReleaseRulesWithoutForge(@TempDir Path records) throws Exception {
         Path dir = ApplierLauncher.extractApplierToTemp();
         try (URLClassLoader loader = new URLClassLoader(new URL[]{dir.toUri().toURL()}, null)) {
             Class<?> helper = Class.forName("gtnhclienttweaks.update.UpdateApplier", true, loader);
@@ -117,6 +122,21 @@ class UpdateTest {
             pendingName.setAccessible(true);
             assertEquals(true, pendingName.invoke(null, "GTNH-ClientTweaks-2.9-0.4.1+fix1.jar.pending"));
             assertEquals(false, pendingName.invoke(null, "GTNH-ClientTweaks-2.9-0.4.1+stage1.jar.pending"));
+            Method matchesSha = helper.getDeclaredMethod("matchesSha256", Path.class, String.class);
+            matchesSha.setAccessible(true);
+            Path helperClass = dir.resolve("gtnhclienttweaks/update/UpdateApplier.class");
+            assertEquals(true, matchesSha.invoke(null, helperClass, Sha256.computeSha256(helperClass)));
+            assertEquals(false, matchesSha.invoke(null, helperClass, String.join("", Collections.nCopies(64, "0"))));
+            String version = "2.9-0.4.2", sha = String.join("", Collections.nCopies(64, "a"));
+            Path sidecar = records.resolve("pending.properties"), proof = records.resolve("proof");
+            Path pending = records.resolve(VersionRules.parse(version).jarFileName() + ".pending");
+            byte[] identity = pendingRecord(version, sha);
+            Files.write(proof, identity);
+            Method installRecord = helper.getDeclaredMethod("installRecord", Path.class, Path.class, Path.class, String.class);
+            installRecord.setAccessible(true);
+            assertArrayEquals(identity, (byte[]) installRecord.invoke(null, sidecar, proof, pending, sha));
+            assertNull(installRecord.invoke(null, sidecar, proof, current, sha));
+            assertNull(installRecord.invoke(null, sidecar, proof, pending, String.join("", Collections.nCopies(64, "b"))));
             Method cleanup = helper.getDeclaredMethod("cleanupTempDir", Path.class);
             cleanup.setAccessible(true);
             cleanup.invoke(null, dir);
@@ -124,6 +144,72 @@ class UpdateTest {
         } finally {
             UpdateApplier.cleanupTempDir(dir);
         }
+    }
+
+    @Test void unverifiedRecoveryRecordsAreRetainedByClientAndApplier(@TempDir Path root) throws Exception {
+        String current = "2.9-0.4.1", next = "2.9-0.4.2";
+        for (String defect : Arrays.asList("mismatch", "sha", "malformed", "oversize")) {
+            Path mods = Files.createDirectory(root.resolve(defect));
+            Path old = writeUpdateJar(mods, current), target = mods.resolve(VersionRules.parse(next).jarFileName());
+            Path pending = Files.move(writeUpdateJar(mods, next), target.resolveSibling(target.getFileName() + ".pending"));
+            String oldSha = Sha256.computeSha256(old), sha = Sha256.computeSha256(pending);
+            byte[] invalid = defect.equals("mismatch") ? pendingRecord("2.9-0.4.3", sha)
+                : defect.equals("sha") ? pendingRecord(next, String.join("", Collections.nCopies(64, "0")))
+                : defect.equals("malformed") ? "version=\\uZZZZ".getBytes(StandardCharsets.UTF_8)
+                : new byte[2 * 1024 * 1024 + 1];
+            Path sidecar = Files.write(mods.resolve(PendingRecord.SIDECAR_NAME), invalid);
+            try {
+                // A record referring to another valid file may be retired as stale if that file
+                // is absent. Keep its payload present but unverified to exercise the mismatch.
+                if (defect.equals("mismatch")) Files.write(mods.resolve(VersionRules.parse("2.9-0.4.3").jarFileName() + ".pending"), new byte[]{1});
+                UpdateManager.initializeOnStartup(mods, old, current, Collections.emptyMap());
+                assertEquals(UpdateManager.State.RECOVERY_FAILED, UpdateManager.view().state, defect);
+                assertTrue(UpdateManager.view().state.isError());
+                UpdateManager.onShutdown();
+                assertEquals(UpdateManager.State.RECOVERY_FAILED, UpdateManager.view().state, defect);
+                assertFalse(Files.exists(UpdateApplier.failurePath(sidecar)), defect);
+                assertArrayEquals(invalid, Files.readAllBytes(sidecar), defect);
+                assertTrue(UpdateFiles.verifyJar(pending, next, sha), defect);
+                UpdateApplier.recordAttempt(sidecar, old, oldSha, pending, sha);
+                // The helper's actual swap has independent authorization. A corrupt or unrelated
+                // record must neither authorize deleting that record nor suppress the rollback.
+                assertTrue(UpdateApplier.applyNow(old, pending, target, sha, sidecar, 0L), defect);
+                assertArrayEquals(invalid, Files.readAllBytes(sidecar), defect);
+                assertTrue(UpdateFiles.verifyJar(target, next, sha) || UpdateFiles.verifyJar(old, next, sha), defect);
+                assertTrue(UpdateFiles.verifyJar(mods.resolve(old.getFileName() + "." + oldSha + ".rollback"), current, oldSha), defect);
+                assertFalse(Files.exists(UpdateApplier.failurePath(sidecar)), defect);
+            } finally {
+                UpdateManager.initializeOnStartup(null, null, "", Collections.emptyMap());
+            }
+        }
+    }
+
+    @Test void pendingRecoveryStillRequiresCompatibleDeclaration(@TempDir Path mods) throws Exception {
+        String current = "2.9-0.4.1", next = "2.9-0.4.2";
+        Path old = writeUpdateJar(mods, current), target = writeUpdateJar(mods, next);
+        Path pending = Files.move(target, target.resolveSibling(target.getFileName() + ".pending"));
+        String identity = new String(pendingRecord(next, Sha256.computeSha256(pending)), StandardCharsets.UTF_8);
+        Path sidecar = mods.resolve(PendingRecord.SIDECAR_NAME);
+        try {
+            for (String declaration : Arrays.asList("", "requiredMods=not-json\n",
+                    "requiredMods={\"TConstruct\":{\"min\":\"1.14.123\"}}\n")) {
+                byte[] bytes = identity.replace("requiredMods={}\n", declaration).getBytes(StandardCharsets.UTF_8);
+                Files.write(sidecar, bytes);
+                UpdateManager.initializeOnStartup(mods, old, current, Collections.emptyMap());
+                assertEquals(UpdateManager.State.RECOVERY_FAILED, UpdateManager.view().state, declaration);
+                assertArrayEquals(bytes, Files.readAllBytes(sidecar));
+                assertTrue(Files.isRegularFile(pending));
+            }
+            UpdateManager.initializeOnStartup(mods, old, current, Collections.singletonMap("TConstruct", "1.14.123"));
+            assertEquals(UpdateManager.State.READY_TO_APPLY, UpdateManager.view().state);
+        } finally {
+            UpdateManager.initializeOnStartup(null, null, "", Collections.emptyMap());
+        }
+    }
+
+    private static byte[] pendingRecord(String version, String sha) {
+        return ("version=" + version + "\nfileName=" + VersionRules.parse(version).jarFileName()
+            + "\nsha256=" + sha + "\nrequiredMods={}\n").getBytes(StandardCharsets.UTF_8);
     }
 
 
@@ -148,30 +234,33 @@ class UpdateTest {
     @Test void internalCheckLeavesPendingUpdateAndShowsOnlyStableInformation(@TempDir Path mods) throws Exception {
         Path untouched = Files.write(mods.resolve("GTNH-ClientTweaks-2.9-0.4.1+fix1.jar.pending"), new byte[]{1});
         String internal = "2.9-0.4.0+stage1+dev0.UTC8.202612292230.a1b2c3d";
-        String json = ENTRY + ",\"prerelease\":" + ENTRY.replace("2.9-0.4.1", "2.9-0.4.2-rc1") + "}}";
-        HttpServer server = serve("/manifest", json.getBytes(StandardCharsets.UTF_8));
+        HttpServer server = serve("/unexpected-download", new byte[]{1});
         try {
+            String entry = ENTRY.replace("https://example.org/download", baseUrl(server) + "/unexpected-download");
+            String json = entry + ",\"prerelease\":" + entry.replace("2.9-0.4.1", "2.9-0.4.2-rc1") + "}}";
+            serve(server, "/manifest", json.getBytes(StandardCharsets.UTF_8));
             UpdateManager.initializeOnStartup(mods, null, internal, Collections.emptyMap());
             String url = baseUrl(server) + "/manifest";
-            UpdateManager.checkSync(url, internal, Collections.emptyMap(), false);
+            UpdateManager.checkAsync(url, false);
             assertEquals(UpdateManager.State.IDLE, UpdateManager.view().state);
-            UpdateManager.checkSync(url, internal, Collections.emptyMap(), true);
-            UpdateManager.View view = UpdateManager.view();
+            UpdateManager.checkAsync(url, true);
+            UpdateManager.View view = awaitUpdateWork();
             assertEquals("2.9-0.4.1", view.stable.version);
             assertNull(view.preview);
             assertFalse(view.canOfferPreview());
             assertFalse(view.canReplace);
             assertEquals(UpdateManager.Badge.NONE, UpdateManager.badge());
-            assertThrows(IOException.class, () -> UpdateManager.downloadSync(view.stable, mods, null));
-            assertFalse(UpdateManager.launchApplierOnce());
+            UpdateManager.downloadAsync(view.stable);
+            assertEquals(view.state, UpdateManager.view().state);
+            UpdateManager.onShutdown();
+            assertEquals(view.state, UpdateManager.view().state);
             assertArrayEquals(new byte[]{1}, Files.readAllBytes(untouched));
         } finally {
-            server.stop(0);
-            UpdateManager.initializeOnStartup(null, null, "", Collections.emptyMap());
+            stopUpdateFixture(server);
         }
     }
 
-    @Test void cumulativeFixDownloadsAppliesAndKeepsVerifiedRollback(@TempDir Path mods) throws Exception {
+    @Test void cumulativeFixChecksAndDownloadsOnceAndKeepsVerifiedRollback(@TempDir Path mods) throws Exception {
         String oldVersion = "2.9-0.4.1+fix1", fix = "2.9-0.4.1+fix10";
         Path old = writeUpdateJar(mods, oldVersion);
         String oldSha = Sha256.computeSha256(old);
@@ -179,24 +268,48 @@ class UpdateTest {
         byte[] bytes = Files.readAllBytes(fixture);
         String sha = Sha256.computeSha256(fixture);
         String fileName = fixture.getFileName().toString();
-        HttpServer server = serve("/releases/download/2.9/v0.4.1+fix10/" + fileName, bytes);
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        ExecutorService executor = Executors.newFixedThreadPool(2);
+        server.setExecutor(executor);
+        String downloadUrl = baseUrl(server) + "/releases/download/2.9%2Fv0.4.1%2Bfix10/" + fileName.replace("+", "%2B");
+        String manifest = ENTRY.replace("https://example.org/download", baseUrl(server) + "/ordinary-release")
+            + ",\"stableFix\":" + manifestEntry(fix, downloadUrl, sha, bytes.length) + "}";
+        GatedResponse check = new GatedResponse(server, "/manifest", manifest.getBytes(StandardCharsets.UTF_8));
+        GatedResponse download = new GatedResponse(server, "/releases/download/2.9/v0.4.1+fix10/" + fileName, bytes);
+        server.start();
         try {
             UpdateManager.initializeOnStartup(mods, old, oldVersion, Collections.emptyMap());
-            String downloadUrl = baseUrl(server) + "/releases/download/2.9%2Fv0.4.1%2Bfix10/"
-                + fileName.replace("+", "%2B");
-            UpdateManifest update = new UpdateManifest(fix, baseUrl(server), downloadUrl, fileName, sha, bytes.length,
-                "2.9", "cumulative update", Collections.emptyMap());
-            UpdateManager.downloadSync(update, mods, old);
-            assertEquals(UpdateManager.State.READY_TO_APPLY, UpdateManager.view().state);
+            String manifestUrl = baseUrl(server) + "/manifest";
+            UpdateManager.checkAsync(manifestUrl, true);
+            assertTrue(check.started.await(5, TimeUnit.SECONDS));
+            assertEquals(UpdateManager.State.CHECKING, UpdateManager.view().state);
+            UpdateManager.checkAsync(manifestUrl, true);
+            assertFalse(check.duplicate.await(200, TimeUnit.MILLISECONDS));
+            check.release.countDown();
+            UpdateManager.View available = awaitUpdateWork();
+            assertEquals(UpdateManager.State.UPDATE_AVAILABLE, available.state, available.detail);
+            assertEquals(fix, available.stable.version);
+            UpdateManager.downloadAsync(available.stable);
+            assertTrue(download.started.await(5, TimeUnit.SECONDS));
+            assertEquals(UpdateManager.State.DOWNLOADING, UpdateManager.view().state);
+            UpdateManager.downloadAsync(available.stable);
+            UpdateManager.checkAsync(manifestUrl, true);
+            assertFalse(download.duplicate.await(200, TimeUnit.MILLISECONDS));
+            assertFalse(check.duplicate.await(200, TimeUnit.MILLISECONDS));
+            download.release.countDown();
+            UpdateManager.View ready = awaitUpdateWork();
+            assertEquals(UpdateManager.State.READY_TO_APPLY, ready.state, ready.detail);
+            assertEquals(1, check.requests.get());
+            assertEquals(1, download.requests.get());
             Path pending = mods.resolve(fileName + ".pending");
             assertTrue(UpdateFiles.verifyJar(pending, fix, sha));
             Path target = mods.resolve(fileName);
-            Path sidecar = mods.resolve(UpdateManager.SIDECAR_NAME);
+            Path sidecar = mods.resolve(PendingRecord.SIDECAR_NAME);
             UpdateManager.initializeOnStartup(mods, old, oldVersion, Collections.emptyMap());
             assertEquals(UpdateManager.State.READY_TO_APPLY, UpdateManager.view().state);
             UpdateApplier.recordAttempt(sidecar, old, oldSha, pending, sha);
             UpdateApplier.recordAttempt(sidecar, old, oldSha, pending, sha);
-            assertTrue(UpdateApplier.previousFailure(sidecar, old, oldSha, pending, sha));
+            assertTrue(UpdateApplier.hasPreviousAttempt(sidecar));
             // The replacement helper may retain the old pathname on a filesystem that cannot rename it safely.
             assertTrue(UpdateApplier.applyNow(old, pending, target, sha, sidecar, 0L));
             assertFalse(Files.exists(sidecar));
@@ -205,39 +318,110 @@ class UpdateTest {
             Path rollback = mods.resolve(old.getFileName() + "." + oldSha + ".rollback");
             assertTrue(UpdateFiles.verifyJar(rollback, oldVersion, oldSha));
         } finally {
-            server.stop(0);
-            UpdateManager.initializeOnStartup(null, null, "", Collections.emptyMap());
+            check.release.countDown();
+            download.release.countDown();
+            try { stopUpdateFixture(server); }
+            finally {
+                executor.shutdownNow();
+                assertTrue(executor.awaitTermination(5, TimeUnit.SECONDS));
+            }
         }
     }
 
-    @Test void changedPendingJarStopsAsyncApply(@TempDir Path mods) throws Exception {
+    @Test void updateFailuresAllowRecheckAndKeepInstalledJarSafe(@TempDir Path mods) throws Exception {
         String current = "2.9-0.4.1", next = "2.9-0.4.2";
         Path old = writeUpdateJar(mods, current);
         byte[] original = Files.readAllBytes(old);
         Path fixture = writeUpdateJar(Files.createDirectory(mods.resolve("fixture")), next);
         String name = fixture.getFileName().toString();
-        HttpServer server = serve("/" + name, Files.readAllBytes(fixture));
+        HttpServer server = serve("/" + name, new byte[]{1});
         try {
             UpdateManager.initializeOnStartup(mods, old, current, Collections.emptyMap());
-            UpdateManifest release = new UpdateManifest(next, baseUrl(server), baseUrl(server) + "/" + name,
-                name, Sha256.computeSha256(fixture), Files.size(fixture), "2.9", "", Collections.emptyMap());
-            UpdateManager.downloadSync(release, mods, old);
+            String releaseUrl = baseUrl(server) + "/release";
+            String manifest = manifestEntry(next, baseUrl(server) + "/" + name, Sha256.computeSha256(fixture), Files.size(fixture))
+                .replace("\"requiredMods\":{}", "\"requiredMods\":{\"TConstruct\":{\"min\":\"1.14.123\"}},\"releaseUrl\":\"" + releaseUrl + "\"");
+            serve(server, "/bad-manifest", "not-json".getBytes(StandardCharsets.UTF_8));
+            serve(server, "/manifest", manifest.getBytes(StandardCharsets.UTF_8));
+            UpdateManager.checkAsync(baseUrl(server) + "/bad-manifest", true);
+            UpdateManager.View badCheck = awaitUpdateWork();
+            assertEquals(UpdateManager.State.CHECK_FAILED, badCheck.state);
+            assertTrue(badCheck.state.isError());
+            assertTrue(badCheck.getEffectiveTargetVersion().isEmpty());
+            UpdateManager.checkAsync(baseUrl(server) + "/manifest", true);
+            UpdateManager.View incompatible = awaitUpdateWork();
+            assertEquals(UpdateManager.State.INCOMPATIBLE_UPDATE, incompatible.state, incompatible.detail);
+            UpdateManager.downloadAsync(incompatible.stable);
+            assertEquals(UpdateManager.State.INCOMPATIBLE_UPDATE, UpdateManager.view().state);
+            assertFalse(Files.exists(mods.resolve(name + ".pending")));
+            UpdateManager.initializeOnStartup(mods, old, current, Collections.singletonMap("TConstruct", "1.14.123"));
+            UpdateManager.checkAsync(baseUrl(server) + "/manifest", true);
+            UpdateManager.View badAvailable = awaitUpdateWork();
+            assertEquals(UpdateManager.State.UPDATE_AVAILABLE, badAvailable.state, badAvailable.detail);
+            UpdateManager.downloadAsync(badAvailable.stable);
+            UpdateManager.View badDownload = awaitUpdateWork();
+            assertEquals(UpdateManager.State.DOWNLOAD_FAILED, badDownload.state);
+            assertTrue(badDownload.state.isError());
+            assertSame(badAvailable.stable, badDownload.active);
+            assertEquals(next, badDownload.getEffectiveTargetVersion());
+            assertEquals(releaseUrl, badDownload.getEffectiveReleaseUrl());
+            assertFalse(Files.exists(mods.resolve(name + ".pending")));
+            assertArrayEquals(original, Files.readAllBytes(old));
+
+            server.removeContext("/" + name);
+            serve(server, "/" + name, Files.readAllBytes(fixture));
+            UpdateManager.checkAsync(baseUrl(server) + "/manifest", true);
+            UpdateManager.View available = awaitUpdateWork();
+            assertEquals(UpdateManager.State.UPDATE_AVAILABLE, available.state, available.detail);
+            assertNull(available.active);
+            // Parsing equivalent metadata outside the checked result cannot bypass download eligibility.
+            UpdateManager.downloadAsync(UpdateManifest.parse(manifest));
+            assertEquals(UpdateManager.State.UPDATE_AVAILABLE, UpdateManager.view().state);
+            UpdateManager.downloadAsync(available.stable);
+            UpdateManager.View ready = awaitUpdateWork();
+            assertEquals(UpdateManager.State.READY_TO_APPLY, ready.state, ready.detail);
             Path pending = mods.resolve(name + ".pending");
             assertEquals(next, UpdateManager.view().pending);
             Files.write(pending, new byte[]{1});
             UpdateManager.applyAsync(false);
-            long deadline = System.nanoTime() + 5_000_000_000L;
-            while (UpdateManager.view().applying && System.nanoTime() < deadline) {
-                UpdateManager.finishApplyOnClientThread();
-                Thread.sleep(5);
+            // A simultaneous ordinary shutdown shares the click's task. The pending hash was
+            // deliberately invalidated, so neither observer can launch an external process.
+            Thread exit = new Thread(UpdateManager::onShutdown, "test-shutdown");
+            exit.start();
+            try {
+                long deadline = System.nanoTime() + 5_000_000_000L;
+                while (UpdateManager.view().applying && System.nanoTime() < deadline) {
+                    UpdateManager.finishApplyOnClientThread();
+                    Thread.sleep(5);
+                }
+                assertFalse(UpdateManager.view().applying);
+            } finally {
+                exit.join(5000);
+                assertFalse(exit.isAlive(), "Shutdown observer must finish");
             }
-            assertEquals(UpdateManager.State.ERROR, UpdateManager.view().state);
-            assertTrue(UpdateManager.view().recoveryError);
+            assertEquals(UpdateManager.State.RECOVERY_FAILED, UpdateManager.view().state);
             assertArrayEquals(original, Files.readAllBytes(old));
-            assertFalse(Files.exists(UpdateApplier.failurePath(mods.resolve(UpdateManager.SIDECAR_NAME))));
+            assertFalse(Files.exists(UpdateApplier.failurePath(mods.resolve(PendingRecord.SIDECAR_NAME))));
         } finally {
-            server.stop(0);
-            UpdateManager.initializeOnStartup(null, null, "", Collections.emptyMap());
+            stopUpdateFixture(server);
+        }
+    }
+
+    private static final class GatedResponse {
+        final AtomicInteger requests = new AtomicInteger();
+        final CountDownLatch started = new CountDownLatch(1), release = new CountDownLatch(1), duplicate = new CountDownLatch(1);
+
+        GatedResponse(HttpServer server, String path, byte[] bytes) {
+            server.createContext(path, exchange -> {
+                if (requests.incrementAndGet() > 1) duplicate.countDown();
+                started.countDown();
+                try {
+                    if (!release.await(5, TimeUnit.SECONDS)) throw new IOException("Test response gate timed out");
+                    exchange.sendResponseHeaders(200, bytes.length);
+                    try (java.io.OutputStream out = exchange.getResponseBody()) { out.write(bytes); }
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                } finally { exchange.close(); }
+            });
         }
     }
 
@@ -252,16 +436,45 @@ class UpdateTest {
 
     private static HttpServer serve(String path, byte[] bytes) throws IOException {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-        server.createContext(path, exchange -> {
-            exchange.sendResponseHeaders(200, bytes.length);
-            try (java.io.OutputStream out = exchange.getResponseBody()) { out.write(bytes); }
-        });
+        serve(server, path, bytes);
         server.start();
         return server;
     }
 
+    private static void serve(HttpServer server, String path, byte[] bytes) {
+        server.createContext(path, exchange -> {
+            exchange.sendResponseHeaders(200, bytes.length);
+            try (java.io.OutputStream out = exchange.getResponseBody()) { out.write(bytes); }
+        });
+    }
+
     private static String baseUrl(HttpServer server) {
         return "http://127.0.0.1:" + server.getAddress().getPort();
+    }
+
+    private static String manifestEntry(String version, String url, String sha, long size) {
+        return "{\"version\":\"" + version + "\",\"downloadUrl\":\"" + url + "\",\"fileName\":\""
+            + VersionRules.parse(version).jarFileName() + "\",\"sha256\":\"" + sha + "\",\"size\":" + size
+            + ",\"requiredMods\":{}}";
+    }
+
+    private static UpdateManager.View awaitUpdateWork() throws InterruptedException {
+        long deadline = System.nanoTime() + 20_000_000_000L;
+        UpdateManager.View view = UpdateManager.view();
+        while (view.state == UpdateManager.State.CHECKING || view.state == UpdateManager.State.DOWNLOADING) {
+            if (System.nanoTime() >= deadline) fail("Update worker did not finish: " + view.state);
+            Thread.sleep(5);
+            view = UpdateManager.view();
+        }
+        return view;
+    }
+
+    private static void stopUpdateFixture(HttpServer server) throws InterruptedException {
+        server.stop(0);
+        // Closing the network fixture unblocks failed requests. Wait for terminal publication
+        // before resetting the shared client state, including when a preceding assertion fails.
+        awaitUpdateWork();
+        UpdateManager.initializeOnStartup(null, null, "", Collections.emptyMap());
     }
 
     @Test void dependencyBoundsAreInclusive() throws IOException {

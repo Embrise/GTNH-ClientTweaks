@@ -13,6 +13,8 @@ import java.util.List;
 
 /** Locates Prism and launches the standalone replacement process without client UI dependencies. */
 final class ApplierLauncher {
+    static final boolean HAS_PROCESS_HANDLE = detectProcessHandle();
+
     private ApplierLauncher() {}
 
     // Trust only the actual parent executable. Never search PATH or run a launcher from instance metadata.
@@ -48,7 +50,7 @@ final class ApplierLauncher {
         cmd.add(pending == null ? "" : pending.toString());
         cmd.add(target.toString());
         cmd.add(pendingSha);
-        cmd.add(pending == null ? "" : mods.resolve(UpdateManager.SIDECAR_NAME).toString());
+        cmd.add(pending == null ? "" : mods.resolve(PendingRecord.SIDECAR_NAME).toString());
         cmd.add(tempDir.toString());
         cmd.add(runningSha);
         cmd.add(current.jarFileName());
@@ -88,7 +90,7 @@ final class ApplierLauncher {
         return tempDir;
     }
 
-    static boolean hasProcessHandle() {
+    private static boolean detectProcessHandle() {
         try {
             Class.forName("java.lang.ProcessHandle", false, null);
             return true;

@@ -22,7 +22,6 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.FutureTask;
-import java.util.concurrent.atomic.AtomicBoolean;
 import net.minecraft.client.Minecraft;
 
 /**
@@ -32,7 +31,6 @@ import net.minecraft.client.Minecraft;
 public final class UpdateManager {
     public static final int SCHEMA_VERSION = 1;
     public static final String MANIFEST_BASE_URL = "https://embrise.github.io/GTNH-ClientTweaks/update/";
-    public static final String SIDECAR_NAME = ".gtnh-clienttweaks-pending.properties";
 
     public enum State {
         IDLE,
@@ -44,40 +42,42 @@ public final class UpdateManager {
         DOWNLOADING,
         READY_TO_APPLY,
         EXITING,
-        ERROR
+        CHECK_FAILED,
+        DOWNLOAD_FAILED,
+        RECOVERY_FAILED;
+
+        public boolean isError() {
+            return this == CHECK_FAILED || this == DOWNLOAD_FAILED || this == RECOVERY_FAILED;
+        }
     }
 
+    // Lifecycle state is read or changed only while holding this lock. Workers do I/O outside it.
     private static final Object WORK_LOCK = new Object();
-    private static volatile boolean shutdownHookRegistered = false;
+    private static boolean shutdownHookRegistered = false;
 
-    private static volatile State state = State.IDLE;
-    private static volatile UpdateManifest latestManifest;
-    private static volatile UpdateManifest preview;
-    private static volatile UpdateManifest activeManifest;
-    private static volatile String previewConflict;
-    private enum Failure { NONE, DOWNLOAD, RECOVERY }
-    private static volatile Failure failure = Failure.NONE;
-    private static volatile String statusDetail = "";
-    private static volatile long downloadedBytes = 0L;
-    private static volatile long totalBytes = 0L;
+    private static State state = State.IDLE;
+    private static UpdateManifest latestManifest;
+    private static UpdateManifest preview;
+    private static UpdateManifest activeManifest;
+    private static String previewConflict;
+    private static String statusDetail = "";
+    private static long downloadedBytes = 0L;
+    private static long totalBytes = 0L;
 
-    private static volatile UpdateInstallation installation = new UpdateInstallation(null, null, BuildVersion.VALUE);
-    private static final AtomicBoolean cleanupStarted = new AtomicBoolean();
-    private static volatile Map<String, String> installedModsSnapshot = Collections.emptyMap();
+    private static UpdateInstallation installation = new UpdateInstallation(null, null, BuildVersion.VALUE, Collections.emptyMap());
+    private static boolean cleanupStarted;
 
-    private static volatile StagedUpdate staged;
-    private static volatile FutureTask<Boolean> applyTask;
+    private static StagedUpdate staged;
+    private static FutureTask<Boolean> applyTask;
 
     private UpdateManager() {}
-
-    public static String getCurrentVersion() { return installation.currentVersion; }
 
     /** All display fields in a single observation; authorization remains in the manager. */
     public static final class View {
         public final State state;
         public final UpdateManifest stable, preview, active;
         public final String conflict, current, detail, pending, release;
-        public final boolean downloadError, recoveryError, canReplace, automaticReplacementSupported, applying;
+        public final boolean canReplace, automaticReplacementSupported, applying;
         public final long downloaded, total;
 
         private View() {
@@ -91,10 +91,8 @@ public final class UpdateManager {
             pending = staged == null ? "" : staged.version;
             release = staged == null ? UpdateManifest.FALLBACK_RELEASE_URL : staged.release;
             applying = applyTask != null;
-            downloadError = failure == Failure.DOWNLOAD;
-            recoveryError = failure == Failure.RECOVERY;
             canReplace = installation.canReplace();
-            automaticReplacementSupported = ApplierLauncher.hasProcessHandle();
+            automaticReplacementSupported = ApplierLauncher.HAS_PROCESS_HANDLE;
             downloaded = downloadedBytes;
             total = totalBytes;
         }
@@ -112,7 +110,7 @@ public final class UpdateManager {
         }
 
         private UpdateManifest effectiveManifest() {
-            if ((state == State.DOWNLOADING || (state == State.ERROR && downloadError)) && active != null)
+            if ((state == State.DOWNLOADING || state == State.DOWNLOAD_FAILED) && active != null)
                 return active;
             return trackedPrerelease(current, state, preview) ? preview : stable;
         }
@@ -141,11 +139,13 @@ public final class UpdateManager {
     public enum Badge { NONE, AVAILABLE, READY }
 
     public static Badge badge() {
-        if (VersionRules.isDevelopment(installation.currentVersion)) return Badge.NONE;
-        if (state == State.READY_TO_APPLY) return Badge.READY;
-        return (state == State.UPDATE_AVAILABLE
-                || (trackedPrerelease(installation.currentVersion, state, preview) && previewConflict == null))
-            ? Badge.AVAILABLE : Badge.NONE;
+        synchronized (WORK_LOCK) {
+            if (VersionRules.isDevelopment(installation.currentVersion)) return Badge.NONE;
+            if (state == State.READY_TO_APPLY) return Badge.READY;
+            return (state == State.UPDATE_AVAILABLE
+                    || (trackedPrerelease(installation.currentVersion, state, preview) && previewConflict == null))
+                ? Badge.AVAILABLE : Badge.NONE;
+        }
     }
 
     public static void initClient() {
@@ -169,9 +169,12 @@ public final class UpdateManager {
             autoCheck = ConfigStore.checkUpdatesEnabled(ConfigStore.load());
         } catch (IOException | IllegalArgumentException ignored) {
         }
-        if (autoCheck && !VersionRules.isDevelopment(installation.currentVersion) && state != State.READY_TO_APPLY && state != State.ERROR) {
-            checkAsync(false);
+        boolean shouldCheck;
+        synchronized (WORK_LOCK) {
+            shouldCheck = autoCheck && !VersionRules.isDevelopment(installation.currentVersion)
+                && state != State.READY_TO_APPLY && !state.isError();
         }
+        if (shouldCheck) checkAsync(false);
     }
 
     public static void initializeOnStartup(
@@ -187,12 +190,10 @@ public final class UpdateManager {
 
     private static void recoverOnStartup(Path modsDir, Path runningJar, String curVer,
                                          Map<String, String> installedMods) {
-        installation = new UpdateInstallation(modsDir, runningJar, curVer);
-        installedModsSnapshot = installedMods != null ? Collections.unmodifiableMap(new LinkedHashMap<>(installedMods)) : Collections.<String, String>emptyMap();
+        installation = new UpdateInstallation(modsDir, runningJar, curVer, installedMods);
 
         latestManifest = preview = activeManifest = null;
         previewConflict = null;
-        failure = Failure.NONE;
         downloadedBytes = 0L;
         totalBytes = 0L;
         staged = null;
@@ -202,12 +203,11 @@ public final class UpdateManager {
 
         if (installation.correctedName != null) ensureShutdownHook();
         try {
-            StagedUpdate update = installation.recover(installedModsSnapshot);
+            StagedUpdate update = installation.recover();
             if (update != null) markReady(update);
         } catch (IOException unavailable) {
-            failure = Failure.RECOVERY;
             statusDetail = unavailable.getMessage();
-            state = State.ERROR;
+            state = State.RECOVERY_FAILED;
         }
     }
 
@@ -220,9 +220,14 @@ public final class UpdateManager {
 
     /** Defer housekeeping until the game actually draws a screen. Never block the render thread. */
     public static void onFirstScreen() {
-        if (VersionRules.isDevelopment(installation.currentVersion) || cleanupStarted.get() || installation.runningSha == null || !cleanupStarted.compareAndSet(false, true)) return;
-        Path mods = installation.activeModsDir;
-        String version = installation.currentVersion;
+        Path mods;
+        String version;
+        synchronized (WORK_LOCK) {
+            if (VersionRules.isDevelopment(installation.currentVersion) || installation.runningSha == null || cleanupStarted) return;
+            cleanupStarted = true;
+            mods = installation.activeModsDir;
+            version = installation.currentVersion;
+        }
         Thread worker = new Thread(() -> UpdateFiles.pruneRollbacks(mods, version), "GTNH-Update-Cleanup");
         worker.setDaemon(true);
         worker.start();
@@ -234,98 +239,69 @@ public final class UpdateManager {
         return track.isEmpty() ? null : MANIFEST_BASE_URL + track + "/v" + SCHEMA_VERSION + ".json";
     }
 
-    private static boolean workReserved() {
-        return state == State.CHECKING || state == State.DOWNLOADING || state == State.READY_TO_APPLY
-            || state == State.EXITING;
+    public static void checkAsync(final boolean manual) {
+        checkAsync(null, manual);
     }
 
-    private static boolean beginCheck(String version, boolean manual) {
+    static void checkAsync(final String manifestUrl, final boolean manual) {
+        UpdateInstallation current;
         synchronized (WORK_LOCK) {
-            if (!manual && (VersionRules.isDevelopment(installation.currentVersion) || VersionRules.isDevelopment(version))) return false;
-            if (workReserved()) return false;
+            current = installation;
+            if (!manual && VersionRules.isDevelopment(current.currentVersion)) return;
+            if (state == State.CHECKING || state == State.DOWNLOADING || state == State.READY_TO_APPLY
+                    || state == State.EXITING) return;
             latestManifest = preview = activeManifest = null;
             previewConflict = null;
-            failure = Failure.NONE;
-            if (VersionRules.extractTrack(version).isEmpty()) {
-                statusDetail = "";
-                state = State.ERROR;
-                return false;
-            }
             statusDetail = "";
+            if (VersionRules.extractTrack(current.currentVersion).isEmpty()) {
+                state = State.CHECK_FAILED;
+                return;
+            }
             state = State.CHECKING;
-            return true;
         }
-    }
-
-    public static void checkAsync(final boolean manual) {
-        checkAsync(manifestUrlForVersion(installation.currentVersion), manual);
-    }
-
-    public static void checkAsync(final String manifestUrl, final boolean manual) {
-        String version = installation.currentVersion;
-        if (!beginCheck(version, manual)) return;
-        Thread t = new Thread(() -> runCheck(manifestUrl, version, installedModsSnapshot), "GTNH-Update-Checker");
+        String url = manifestUrl == null ? manifestUrlForVersion(current.currentVersion) : manifestUrl;
+        Thread t = new Thread(() -> runCheck(url, current), "GTNH-Update-Checker");
         t.setDaemon(true);
         try {
             t.start();
         } catch (RuntimeException | Error err) {
             synchronized (WORK_LOCK) {
                 statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.checkFailed", err.toString());
-                state = State.ERROR;
+                state = State.CHECK_FAILED;
             }
             throw err;
         }
     }
 
-    public static void checkSync(
-        String manifestUrl,
-        String curVer,
-        Map<String, String> installedMods,
-        boolean manual
-    ) {
-        if (!beginCheck(curVer, manual)) return;
-        runCheck(manifestUrl, curVer, installedMods);
-    }
-
-    private static void runCheck(
-        String manifestUrl,
-        String curVer,
-        Map<String, String> installedMods
-    ) {
+    private static void runCheck(String manifestUrl, UpdateInstallation current) {
         try {
-            UpdateHttp.HttpResult res = UpdateHttp.manifest(manifestUrl);
+            UpdateHttp.HttpResult res = UpdateHttp.manifest(manifestUrl, current.currentVersion);
             if (res.code == 404) {
                 finishCheck(State.NO_MANIFEST, null, null, null, "");
                 return;
             }
             if (res.code < 200 || res.code >= 300) {
-                finishCheck(State.ERROR, null, null, null,
+                finishCheck(State.CHECK_FAILED, null, null, null,
                     L10n.tr("gtnhclienttweaks.update.mgr.httpError", res.code));
                 return;
             }
             Map<String, Object> root = UpdateManifest.parseRoot(new String(res.body, StandardCharsets.UTF_8));
             UpdateManifest m = UpdateManifest.stable(root);
-            Parsed published = VersionRules.parse(m.version), running = VersionRules.parse(curVer);
+            Parsed published = VersionRules.parse(m.version), running = VersionRules.parse(current.currentVersion);
             if (!VersionRules.sameTrack(published, running) || !published.isStable())
                 throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"));
             boolean newerStable = published.compareProductVersion(running) > 0;
             // A newer stable release ends the current prerelease cycle.
             UpdateManifest candidate = running.isDevelopment() || (newerStable && running.isPrerelease())
-                ? null : UpdateManifest.preview(root, m.version, curVer);
-            String candidateConflict = candidate == null ? null : candidate.checkCompatibility(installedMods);
-            if (!newerStable) {
-                finishCheck(State.UP_TO_DATE, m, candidate, candidateConflict, "");
-                return;
-            }
-            String incompat = m.checkCompatibility(installedMods);
-            if (incompat != null) {
-                finishCheck(State.INCOMPATIBLE_UPDATE, m, candidate, candidateConflict, incompat);
-                return;
-            }
-            finishCheck(State.UPDATE_AVAILABLE, m, candidate, candidateConflict, "");
+                ? null : UpdateManifest.preview(root, m.version, current.currentVersion);
+            String candidateConflict = candidate == null ? null : candidate.checkCompatibility(current.installedMods);
+            String incompat = newerStable ? m.checkCompatibility(current.installedMods) : null;
+            State result = !newerStable ? State.UP_TO_DATE
+                : incompat == null ? State.UPDATE_AVAILABLE : State.INCOMPATIBLE_UPDATE;
+            finishCheck(result, m, candidate, candidateConflict, incompat == null ? "" : incompat);
         } catch (Exception e) {
             String msg = e.getMessage() != null ? e.getMessage() : e.getClass().getSimpleName();
-            finishCheck(State.ERROR, null, null, null, L10n.tr("gtnhclienttweaks.update.mgr.checkFailed", msg));
+            finishCheck(State.CHECK_FAILED, null, null, null, L10n.tr("gtnhclienttweaks.update.mgr.checkFailed", msg));
         }
     }
 
@@ -336,7 +312,6 @@ public final class UpdateManager {
             preview = candidate;
             previewConflict = conflict;
             statusDetail = detail;
-            failure = Failure.NONE;
             state = result;
         }
     }
@@ -346,27 +321,23 @@ public final class UpdateManager {
             || state == State.INCOMPATIBLE_UPDATE);
     }
 
-    // Called under WORK_LOCK after checking the caller's eligibility.
-    private static void beginDownload(UpdateManifest m) {
-        activeManifest = m;
-        failure = Failure.NONE;
-        downloadedBytes = 0L;
-        totalBytes = Math.max(0L, m.size);
-        statusDetail = "";
-        state = State.DOWNLOADING;
-    }
-
     public static void downloadAsync(final UpdateManifest m) {
+        UpdateInstallation current;
         synchronized (WORK_LOCK) {
             if (VersionRules.isDevelopment(installation.currentVersion) || m == null || !installation.canReplace()) return;
             if (m == preview) {
                 if (previewConflict != null || !canOfferPreview(state, preview)) return;
             } else if (m != latestManifest || state != State.UPDATE_AVAILABLE) return;
-            beginDownload(m);
+            current = installation;
+            activeManifest = m;
+            downloadedBytes = 0L;
+            totalBytes = Math.max(0L, m.size);
+            statusDetail = "";
+            state = State.DOWNLOADING;
         }
         Thread t = new Thread(() -> {
             try {
-                runDownload(m, installation.activeModsDir, installation.activeRunningJar);
+                runDownload(current, m);
             } catch (Exception e) {
                 downloadFailed(e);
             }
@@ -380,34 +351,16 @@ public final class UpdateManager {
         }
     }
 
-    public static void downloadSync(UpdateManifest m, Path modsDir, Path runningJar) throws IOException {
-        if (m == null) throw new IllegalArgumentException(L10n.tr("gtnhclienttweaks.update.mgr.noManifestDownload"));
-        synchronized (WORK_LOCK) {
-            if (VersionRules.isDevelopment(installation.currentVersion))
-                throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.internalReadOnly"));
-            if (workReserved()) throw new IllegalStateException("Update in progress or staged");
-            beginDownload(m);
-        }
-        try {
-            runDownload(m, modsDir, runningJar);
-        } catch (IOException | RuntimeException e) {
-            downloadFailed(e);
-            throw e;
-        }
-    }
-
     private static void downloadFailed(Throwable error) {
         synchronized (WORK_LOCK) {
             String msg = error.getMessage() != null ? error.getMessage() : error.getClass().getSimpleName();
-            failure = Failure.DOWNLOAD;
             statusDetail = L10n.tr("gtnhclienttweaks.update.mgr.downloadFailed", msg);
-            // Publish the terminal state last. The screen caches details on transition.
-            state = State.ERROR;
+            state = State.DOWNLOAD_FAILED;
         }
     }
 
-    private static void runDownload(UpdateManifest m, Path modsDir, Path runningJar) throws IOException {
-        StagedUpdate update = installation.download(m, modsDir, runningJar, (received, length) -> {
+    private static void runDownload(UpdateInstallation current, UpdateManifest m) throws IOException {
+        StagedUpdate update = current.download(m, (received, length) -> {
             synchronized (WORK_LOCK) {
                 if (length > 0L && totalBytes <= 0L) totalBytes = length;
                 downloadedBytes = received;
@@ -419,7 +372,9 @@ public final class UpdateManager {
     }
 
     public static boolean canRestart() {
-        return !VersionRules.isDevelopment(installation.currentVersion) && ApplierLauncher.prismParent(installation.activeModsDir) != null;
+        UpdateInstallation current;
+        synchronized (WORK_LOCK) { current = installation; }
+        return !VersionRules.isDevelopment(current.currentVersion) && ApplierLauncher.prismParent(current.activeModsDir) != null;
     }
 
     private static FutureTask<Boolean> reserveApply(boolean restart) {
@@ -440,46 +395,36 @@ public final class UpdateManager {
                 worker.setDaemon(true);
                 worker.start();
             } catch (RuntimeException e) {
-                applyFailed(e);
+                applyFailed(task, e);
             }
         }
-    }
-
-    // JVM shutdown can overlap a click. FutureTask runs the launch once, whichever thread gets there first.
-    public static boolean launchApplierOnce() {
-        FutureTask<Boolean> task;
-        synchronized (WORK_LOCK) {
-            task = applyTask != null ? applyTask : reserveApply(false);
-        }
-        if (task == null) return false;
-        task.run();
-        return awaitLaunch(task);
     }
 
     private static boolean awaitLaunch(FutureTask<Boolean> task) {
         try {
             if (task.get()) return true;
-            applyFailed(null);
+            applyFailed(task, null);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         } catch (ExecutionException e) {
-            applyFailed(e.getCause());
+            applyFailed(task, e.getCause());
         }
         return false;
     }
 
-    private static void applyFailed(Throwable error) {
+    private static void applyFailed(FutureTask<Boolean> task, Throwable error) {
         synchronized (WORK_LOCK) {
+            if (task != applyTask) return;
             applyTask = null;
-            failure = Failure.RECOVERY;
             statusDetail = error == null ? L10n.tr("gtnhclienttweaks.update.mgr.applyUnavailable")
                 : L10n.tr("gtnhclienttweaks.update.mgr.launchFailed", error.getMessage());
-            state = State.ERROR;
+            state = State.RECOVERY_FAILED;
         }
     }
 
     public static void finishApplyOnClientThread() {
-        FutureTask<Boolean> task = applyTask;
+        FutureTask<Boolean> task;
+        synchronized (WORK_LOCK) { task = applyTask; }
         if (task == null || !task.isDone() || !awaitLaunch(task)) return;
         synchronized (WORK_LOCK) {
             if (task != applyTask) return;
@@ -493,21 +438,28 @@ public final class UpdateManager {
         mc.shutdown();
     }
 
-    public static Path extractApplierToTemp() throws IOException {
-        return ApplierLauncher.extractApplierToTemp();
-    }
-
-    private static void onShutdown() {
-        if (VersionRules.isDevelopment(installation.currentVersion) || state == State.EXITING) return;
-        if (state == State.READY_TO_APPLY) {
-            launchApplierOnce();
+    static void onShutdown() {
+        FutureTask<Boolean> task = null;
+        UpdateInstallation current;
+        synchronized (WORK_LOCK) {
+            current = installation;
+            if (VersionRules.isDevelopment(current.currentVersion) || state == State.EXITING) return;
+            if (state == State.READY_TO_APPLY) {
+                task = applyTask != null ? applyTask : reserveApply(false);
+                if (task == null) return;
+            }
+        }
+        if (task != null) {
+            // A simultaneous client-click worker and shutdown hook execute the same task once.
+            task.run();
+            awaitLaunch(task);
             return;
         }
-        Path target = installation.correctedName;
+        Path target = current.correctedName;
         long pid = ApplierLauncher.currentPid();
-        if (target == null || pid <= 0L || !ApplierLauncher.hasProcessHandle()) return;
+        if (target == null || pid <= 0L || !ApplierLauncher.HAS_PROCESS_HANDLE) return;
         try {
-            ApplierLauncher.launch(pid, installation.activeRunningJar, installation.runningSha, installation.currentVersion, null, "", target, false);
+            ApplierLauncher.launch(pid, current.activeRunningJar, current.runningSha, current.currentVersion, null, "", target, false);
         } catch (IOException | SecurityException ignored) {
             // Nothing was changed. Retry on a later normal exit.
         }
@@ -515,11 +467,8 @@ public final class UpdateManager {
 
     private static void ensureShutdownHook() {
         if (shutdownHookRegistered) return;
-        synchronized (UpdateManager.class) {
-            if (shutdownHookRegistered) return;
-            shutdownHookRegistered = true;
-            Runtime.getRuntime().addShutdownHook(new Thread(UpdateManager::onShutdown, "GTNH-Update-ShutdownHook"));
-        }
+        shutdownHookRegistered = true;
+        Runtime.getRuntime().addShutdownHook(new Thread(UpdateManager::onShutdown, "GTNH-Update-ShutdownHook"));
     }
 
     static Path locateRunningJar() {
