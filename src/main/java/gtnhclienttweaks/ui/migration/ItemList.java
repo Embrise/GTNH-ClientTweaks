@@ -321,15 +321,12 @@ final class ItemList {
 
     int rowY(int index) { return listY + top(index) - (interaction == Interaction.INSTANCE ? offset : top(offset)); }
 
+    private int rowAtPixel(int pixel) {
+        return RowLookup.at(rows.size(), i -> top(i + 1), pixel);
+    }
+
     int firstVisibleIndex() {
-        if (interaction != Interaction.INSTANCE) return offset;
-        int lo = 0, hi = rows.size();
-        while (lo < hi) {
-            int mid = (lo + hi) >>> 1;
-            if (top(mid + 1) <= offset) lo = mid + 1;
-            else hi = mid;
-        }
-        return lo;
+        return interaction == Interaction.INSTANCE ? rowAtPixel(offset) : offset;
     }
 
     private int firstVisible(int end) {
@@ -449,12 +446,12 @@ final class ItemList {
     private int rowAt(int x, int y) {
         if (rows.isEmpty() || x < left || x >= listRight() || y < listY || y >= listY + viewport) return -1;
         int first = firstVisibleIndex();
-        for (int i = first; i < first + capacity; i++) {
-            Row row = rows.get(i);
-            int bottom = rowY(i + 1);
-            if (y < bottom) return x >= rowLeft(row) && y < bottom - (row.framed ? 5 : 2) ? i : -1;
-        }
-        return -1;
+        int pixel = y - listY + (interaction == Interaction.INSTANCE ? offset : top(offset));
+        int index = rowAtPixel(pixel);
+        if (index < first || index >= first + capacity || index >= rows.size()) return -1;
+        Row row = rows.get(index);
+        int bottom = top(index + 1) - (row.framed ? 5 : 2);
+        return x >= rowLeft(row) && pixel < bottom ? index : -1;
     }
 
     private boolean hasDetail(Row row) {
