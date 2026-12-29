@@ -122,7 +122,7 @@ class PreparedFixture:
         (self.root / "releases/2.9/v0.4.0").mkdir(parents=True)
         (self.root / "releases/2.9/v0.4.1/beta1.md").write_bytes("### 新增\n- earlier beta\n".encode("utf8"))
         (self.root / "mcmod.info").write_bytes(b'[{"version":"2.9-0.4.1-beta1"}]')
-        (self.root / "README.md").write_bytes("当前正式版 **2.9-v0.4.0**\n".encode("utf8"))
+        (self.root / "README.md").write_bytes(("Latest release: " + r.ORIGIN + "/releases/latest\n").encode("utf8"))
         (self.root / "releases/2.9/v0.4.0/stable.md").write_bytes("### 新增\n- earlier stable\n".encode("utf8"))
         self.git("add", ".")
         self.git("commit", "-m", "fixture public base")
@@ -145,7 +145,6 @@ class PreparedFixture:
             self.note.write_bytes("### 修复\n- actual fixture note\n".encode("utf8"))
         else:
             self.note.write_bytes("### 新增\n- actual fixture note\n".encode("utf8"))
-            (self.root / "README.md").write_bytes(("当前正式版 **" + r.release_identity(version).tag + "**\n").encode("utf8"))
         self.git("add", ".")
         self.git("commit", "-m", "fixture release")
         self.head = self.git("rev-parse", "HEAD").decode().strip()
@@ -195,13 +194,18 @@ class PrepareTest(unittest.TestCase):
             self.assertRegex(result.stdout, pattern)
         self.assertFalse((f.target / "metadata.json").exists())
 
-    def test_stable_readme_rejects_machine_version(self):
+    def test_stable_readme_without_fixed_version_is_bound(self):
         with self.fixture("2.9-0.4.1") as f:
-            (f.root / "README.md").write_bytes("当前正式版 **2.9-0.4.1**".encode())
+            readme = (f.root / "README.md").read_bytes() + b"Version follows the public release.\n"
+            (f.root / "README.md").write_bytes(readme)
             f.git("add", "README.md")
-            f.git("commit", "-m", "machine version in public text")
+            f.git("commit", "-m", "dynamic release entry")
             f.git("update-ref", "refs/remotes/origin/2.9", "HEAD")
-            self.assert_rejected(f, f.prepare(), "Update README.md stable version")
+            result = f.prepare()
+            self.assertEqual(result.returncode, 0, result.stdout)
+            self.assertEqual((f.target / "README.md").read_bytes(), readme)
+            metadata = json.loads((f.target / "metadata.json").read_bytes())
+            self.assertEqual(metadata["files"]["README.md"]["sha256"], r.digest(readme))
 
     def test_stable_requires_exact_version_file_not_legacy_changelog(self):
         with self.fixture("2.9-0.4.1") as f:

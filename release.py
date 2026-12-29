@@ -528,9 +528,6 @@ def prepare(version, *, pack_dir=None, reuse=None, reuse_sha256=None):
     mcmod = unique_json(sources_raw["mcmod.info"])
     require(isinstance(mcmod, list) and mcmod and isinstance(mcmod[0], dict)
             and mcmod[0].get("version") == version, "Expected exact release version from mcmod.info")
-    if not preview:
-        require("当前正式版 **" + identity.tag + "**" in sources_raw["README.md"].decode("utf8"),
-                "Update README.md stable version")
     baseline = local_git("show", pages_base + ":" + release_path)
     before = unique_json(baseline)
     local_git("show", pages_base + ":index.html")  # The shared preview is also a publication boundary.
@@ -664,9 +661,6 @@ def publish(version, approved=None, approved_sha256=None, *, pack_dir=None):
                 "Approved mainline changed; re-review")
         require(initial[2] == {name: review["files"][name]["sha256"] for name in allowed},
                 "Approved source differs from checkout")
-        if not preview:
-            require("当前正式版 **" + identity.tag + "**" in (ROOT / "README.md").read_text(encoding="utf8"),
-                    "Update README.md stable version")
 
     if not tagged:
         require_first_source()
