@@ -64,8 +64,9 @@ public final class Launcher {
         if(!digest(Files.readAllBytes(wrapper)).equals(WRAPPER_SHA)||!wrapperPropertiesOk(Files.readAllBytes(properties)))throw new IllegalArgumentException("Unverified Gradle Wrapper distribution configuration");
         for(String name:List.of("init.gradle","init.gradle.kts","init.d","gradle.properties"))if(exists(user.resolve(name)))throw new IllegalArgumentException("Unexpected Gradle user configuration: "+name);
         if(result!=null) {plain(result,true);if(!result.getParent().equals(base.resolve("results"))||!empty(result))throw new IllegalArgumentException("Expected unique empty Gradle result directory");}
-        String jdk=System.getenv("JAVA_HOME"),jdk8=System.getenv("JDK8_HOME");
-        if(jdk==null||jdk.isBlank()||jdk8==null||jdk8.isBlank())throw new IllegalArgumentException("Set JAVA_HOME (JDK25) and JDK8_HOME");
+        String jdk=System.getenv("JAVA_HOME"),jdk8=System.getenv("JDK8_HOME"),jdk17=System.getenv("JDK17_HOME");
+        if(jdk==null||jdk.isBlank()||jdk8==null||jdk8.isBlank()||jdk17==null||jdk17.isBlank())
+            throw new IllegalArgumentException("Set JAVA_HOME (JDK25), JDK8_HOME and JDK17_HOME (RFG decompiler)");
         if(!preparing||!tasks.equals(List.of("--version"))) { try { requireCached(dist(user)); } catch(Exception ex) { throw new IllegalArgumentException("Production Gradle distribution missing or incomplete. Run prepare explicitly; preserve interrupted caches.",ex); } }
         boolean windows=System.getProperty("os.name").startsWith("Windows");
         Path executable=Path.of(jdk,"bin",windows?"java.exe":"java");
@@ -83,7 +84,7 @@ public final class Launcher {
         if(p.start().waitFor()!=0)throw new IllegalStateException("Gradle stopped: "+String.join(" ",tasks));
     }
     public static Map<String,String> retainedEnvironment(Map<String,String> source,boolean windows) {
-        Set<String> keys=Set.of("SYSTEMROOT","WINDIR","COMSPEC","PATHEXT","PATH","OS","PROCESSOR_ARCHITECTURE","NUMBER_OF_PROCESSORS","LANG","LC_ALL","JAVA_HOME","JDK8_HOME");
+        Set<String> keys=Set.of("SYSTEMROOT","WINDIR","COMSPEC","PATHEXT","PATH","OS","PROCESSOR_ARCHITECTURE","NUMBER_OF_PROCESSORS","LANG","LC_ALL","JAVA_HOME","JDK8_HOME","JDK17_HOME");
         var retained=new LinkedHashMap<String,String>();
         for(var entry:source.entrySet()) {
             String name=windows?entry.getKey().toUpperCase(Locale.ROOT):entry.getKey();
@@ -91,7 +92,7 @@ public final class Launcher {
         }
         return retained;
     }
-    public static final List<String> PRODUCTION_TASKS=List.of("assemble","build","check","clean","help","verifyCore","verifyUpdater","verifyMigration","verifyPlugin","verifyMaintenance","verifyProductCI","verifyArtifactIdentity");
+    public static final List<String> PRODUCTION_TASKS=List.of("assemble","build","check","clean","help","verifyCore","verifyUpdater","verifyMigration","verifyPlugin","verifyMaintenance","verifyProductCI","verifyArtifactIdentity","prepareProductionDependencies");
     public static Path toolsHome(Path root) throws Exception {
         Path home=workspace(root).resolve("tools-home"); directory(home); return home;
     }

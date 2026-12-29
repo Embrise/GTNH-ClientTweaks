@@ -37,7 +37,7 @@ def ownedDir = { p, String marker ->
 // Evaluate the project offline by default. The Wrapper itself may download its
 // pinned distribution on an unprepared machine, before Gradle evaluates settings.
 def preparing = System.getenv('CLIENTTWEAKS_GRADLE_PREPARE') == '1' &&
-        gradle.startParameter.taskNames == ['assemble'] && !gradle.startParameter.offline
+        gradle.startParameter.taskNames == ['prepareProductionDependencies'] && !gradle.startParameter.offline
 if (!preparing) gradle.startParameter.offline = true
 if (gradle.gradleUserHomeDir.toPath().toAbsolutePath().normalize() != owned.resolve('user-home'))
     fail("Set GRADLE_USER_HOME to this project's build/gradle/user-home")

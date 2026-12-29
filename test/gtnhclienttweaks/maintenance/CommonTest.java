@@ -139,10 +139,11 @@ public final class CommonTest {
         JavaChecks.cleanup(standalone);
         Path other=Files.createDirectory(work.resolve("previous"));Files.writeString(other.resolve("keep"),"synthetic");
         Path scratch=Files.createDirectory(work.resolve("owned-scratch"));JavaChecks.cleanup(scratch);yes(!Files.exists(scratch)&&Files.exists(other.resolve("keep")),"only owned scratch cleaned");
-        Map<String,String> original=Map.of("Path","synthetic-bin","GTNH_INSTANCES","foreign","JDK8_HOME","jdk8","JAVA_HOME","jdk25");
+        Map<String,String> original=Map.of("Path","synthetic-bin","GTNH_INSTANCES","foreign","JDK8_HOME","jdk8","JDK17_HOME","jdk17","JAVA_HOME","jdk25");
         var retained=Gradle.retainedEnvironment(original,true);
         yes(retained.get("PATH").equals("synthetic-bin")&&!retained.containsKey("Path")&&!retained.containsKey("GTNH_INSTANCES"),"Windows PATH case preserved and normalized");
         yes(!Gradle.retainedEnvironment(original,false).containsKey("Path"),"POSIX exact environment key");
+        yes(retained.get("JDK17_HOME").equals("jdk17"),"Required cold RFG decompiler toolchain retained");
         Map<String,String> env=JavaChecks.environment(work);
         yes(env.keySet().stream().noneMatch(key->key.toUpperCase(Locale.ROOT).startsWith("GTNH_")||List.of("JAVA_TOOL_OPTIONS","JDK_JAVA_OPTIONS","_JAVA_OPTIONS","APPDATA","PRISMLAUNCHER_DATA_DIR","MULTIMC_DATA_DIR","XDG_DATA_HOME").contains(key.toUpperCase(Locale.ROOT))),"isolated env");
         yes(env.get("TEMP").equals(work.toString()),"isolated temp");
@@ -153,6 +154,10 @@ public final class CommonTest {
         Checks.checkDocs(exported);assertions++;
         byte[] wrapper=Files.readAllBytes(root.resolve("gradle/wrapper/gradle-wrapper.jar"));
         yes(!Privacy.scan("other.jar",wrapper,"",true),"audited wrapper hash does not authorize another path");
+        String pinnedJdk="java-version: '25.0.5."+"1+2'";
+        yes(Privacy.textIssues(".github/workflows/ci.yml",pinnedJdk).isEmpty(),"Pinned JEP 322 version is not an IP");
+        yes(Privacy.textIssues("unrelated.txt",pinnedJdk).contains("IPv4"),"Exact path exemption only");
+        yes(Privacy.textIssues(".github/workflows/ci.yml",pinnedJdk+" # extra").contains("IPv4"),"Exact line exemption only");
         for(var byFile:Privacy.PUBLIC.entrySet())for(String line:byFile.getValue().keySet()) {
             yes(Privacy.textIssues(byFile.getKey(),line).isEmpty(),"approved exact source address");
             yes(Privacy.textIssues("other/"+byFile.getKey(),line).contains("server"),"address exception bound to actual path");

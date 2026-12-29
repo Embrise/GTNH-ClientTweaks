@@ -163,6 +163,23 @@ def compileStation = tasks.register('compileStation', JavaCompile) { task ->
     options.compilerArgs.addAll(['-proc:none','-Xlint:-options'])
     dependsOn tasks.named('compileProductionSrgJava')
 }
+// First preparation resolves and verifies the actual production classpath,
+// including the RFG game/Forge intermediates, but never compiles or packages
+// player code. The subsequent offline product task performs that work once.
+tasks.register('prepareProductionDependencies') {
+    group = 'build setup'
+    description = 'Explicitly prepare fixed production dependencies before offline builds.'
+    dependsOn srgTask,tasks.named('packagePatchedMc')
+    doLast {
+        def compile = tasks.named('compileProductionSrgJava',JavaCompile).get()
+        def deps = compile.classpath.files
+        if (deps.isEmpty() || deps.any { !it.isFile() })
+            throw new GradleException('Incomplete actual production classpath')
+        if (compilerFiles(compile).values().any { !it.isFile() })
+            throw new GradleException('Incomplete declared production compiler')
+        println "Prepared ${deps.size()} production classpath inputs; no player JAR built"
+    }
+}
 tasks.register('clientTweaksJar', Jar) {
     group = 'build'
     description = 'Build the selected local internal package or explicitly prepared public candidate.'
@@ -373,6 +390,7 @@ def verifiedProduct = tasks.register('verifyArtifactIdentity') {
         def actualInputs = evidenceInputs()
         def sha = MessageDigest.getInstance('SHA-256').digest(jar.bytes).encodeHex().toString()
         println "Verified product: ${jar.name} SHA-256 ${sha}; Java 8; ${actualInputs.classpath.size()} ordered production inputs"
+        println "Production inputs: " + groovy.json.JsonOutput.toJson(actualInputs)
     }
 }
 def coreQuick = registerJvm('verifyProductCoreQuick','VerifyPortableJava',[file('test/version-cases.tsv').absolutePath,'--quick'])

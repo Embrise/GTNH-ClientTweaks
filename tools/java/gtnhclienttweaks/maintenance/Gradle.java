@@ -26,6 +26,6 @@ public final class Gradle {
         Path user=workspace(root).resolve("user-home");
         if(!empty(user))throw new IllegalArgumentException("Use an empty project Gradle cache; preserve interrupted cache by renaming it before retrying.");
         Launcher.invoke(root,List.of("--version"),null,false,true);RfgInputs.prepare(root,user);
-        Launcher.invoke(root,List.of("assemble"),null,false,true);run(root,List.of("help"),null,false);
+        Launcher.invoke(root,List.of("prepareProductionDependencies"),null,false,true);run(root,List.of("help"),null,false);
     }
 }

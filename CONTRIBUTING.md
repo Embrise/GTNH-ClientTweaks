@@ -10,9 +10,9 @@
 
 ## 本地构建与验证
 
-**轻量维护只需 Git、JDK17+ 与独立的 Gradle 分发。** 在仓库根运行 `java tools/Launcher.java --help`（无需准备任何依赖）；首次获准联网执行 `java tools/Launcher.java prepare-tools`，此后命令离线复用 `build/gradle/tools-home/`，不解析宿主插件，不需游戏或整合包。生产构建另需 Git 完整历史及发行标签、JDK25、JDK8 和已准备好的 Gradle 缓存。当前生产构建使用 Gradle Wrapper 9.7.1 / RFG 2.0.5，产物兼容 Java 8。
+**轻量维护只需 Git、JDK17+ 与独立的 Gradle 分发。** 在仓库根运行 `java tools/Launcher.java --help`（无需准备任何依赖）；首次获准联网执行 `java tools/Launcher.java prepare-tools`，此后命令离线复用 `build/gradle/tools-home/`，不解析宿主插件，不需游戏或整合包。生产构建另需 Git 完整历史及发行标签、JDK25、JDK8、JDK17（RFG 反编译）和已准备好的 Gradle 缓存。当前生产构建使用 Gradle Wrapper 9.7.1 / RFG 2.0.5，产物兼容 Java 8。
 
-首次准备设置 `JAVA_HOME`（JDK25）及 `JDK8_HOME`，仅在批准联网后运行 `java tools/Launcher.java prepare`。它准备轻量工具与生产 RFG 的固定原料及各自缓存；不得直接运行未准备的 Wrapper（首次启动可能下载）。中断后保留旧缓存，以空的项目缓存重新准备。日常入口先核缓存和 Wrapper 配置，再启动 Gradle 的离线任务；不依赖玩家实例、整合包或 Node.js。
+首次准备设置 `JAVA_HOME`（JDK25）、`JDK8_HOME` 和 `JDK17_HOME`（RFG 冷准备反编译），仅在批准联网后运行 `java tools/Launcher.java prepare`。它准备轻量工具、生产 RFG 的固定原料及实际编译依赖，不生成玩家 JAR；首次生产编译在随后离线任务完成。不得直接运行未准备的 Wrapper（首次启动可能下载）。中断后保留旧缓存，以空的项目缓存重新准备。日常入口先核缓存和 Wrapper 配置，再启动 Gradle 的离线任务；不依赖玩家实例、整合包或 Node.js。
 
 日常命令按需要选择，不必全部跑：
 

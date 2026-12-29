@@ -11,7 +11,7 @@ import java.security.MessageDigest
 import java.nio.charset.StandardCharsets
 
 if (!gradle.startParameter.offline &&
-        !(System.getenv('CLIENTTWEAKS_GRADLE_PREPARE') == '1' && gradle.startParameter.taskNames == ['assemble'])) {
+        !(System.getenv('CLIENTTWEAKS_GRADLE_PREPARE') == '1' && gradle.startParameter.taskNames == ['prepareProductionDependencies'])) {
     throw new GradleException('Gradle uses verified offline inputs except the explicit first preparation.')
 }
 if (gradle.startParameter.dependencyVerificationMode.toString() != 'STRICT' ||
@@ -103,7 +103,7 @@ manifest.trees.each { entry ->
         // Fixed original userdev tree is allowed only during first preparation.
         // The final ordinary offline invocation requires the full pinned tree.
         boolean initial = !gradle.startParameter.offline &&
-                System.getenv('CLIENTTWEAKS_GRADLE_PREPARE') == '1' && gradle.startParameter.taskNames == ['assemble'] &&
+                System.getenv('CLIENTTWEAKS_GRADLE_PREPARE') == '1' && gradle.startParameter.taskNames == ['prepareProductionDependencies'] &&
                 entry.path == 'caches/minecraft/net/minecraftforge/forge/1.7.10-10.13.4.1614-1.7.10/unpacked' &&
                 entry.preparation != null && files.size() == (entry.preparation.files as int) &&
                 total == (entry.preparation.bytes as long) && hash == entry.preparation.treeSha256
