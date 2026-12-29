@@ -1,0 +1,21 @@
+// StationPatch reads the outer class as bytecode. Its compile-only declarations
+// must never appear as loadable classes alongside TinkersConstruct.
+sourceSets {
+    station {
+        compileClasspath += sourceSets.main.output.classesDirs + sourceSets.main.compileClasspath
+    }
+}
+
+tasks.named("processResources") {
+    from("LICENSE")
+    from(sourceSets.station.output.classesDirs) {
+        include "tconstruct/tools/gui/CraftingStationGui.class"
+        eachFile { path = "station.bin" }
+        includeEmptyDirs = false
+    }
+}
+
+tasks.named("sourcesJar") {
+    from("LICENSE")
+    from(sourceSets.station.allSource)
+}

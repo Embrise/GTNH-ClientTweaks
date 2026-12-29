@@ -1,0 +1,5 @@
+dependencies {
+    compileOnly("com.github.GTNewHorizons:TinkersConstruct:1.14.123-GTNH:dev") {
+        transitive = false
+    }
+}
