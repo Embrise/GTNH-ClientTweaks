@@ -30,23 +30,23 @@ def workspace(root):
     (base/'results').mkdir(parents=True,exist_ok=True)
     return base
 def local_gradle(root,*tasks,result,candidate=False):
-    assert tasks[0]=='fullVerification' and candidate
     mode=os.environ.get("PREPARE_FIXTURE_MODE","")
+    assert tasks[0]==('compareCandidate' if mode.startswith('reuse') else 'fullVerification') and candidate
     if mode=="build-fail":
         raise ValueError("fixture verified build failure")
     version=json.loads((root/'mcmod.info').read_bytes())[0]['version']
     jar=result/('GTNH-ClientTweaks-'+version+'.jar')
     with zipfile.ZipFile(jar,'w') as z:
-        z.writestr('mcmod.info',(ROOT/'mcmod.info').read_bytes() if mode!="wrong-jar-version" else b'[{"version":"2.9-0.4.0"}]')
-        z.writestr('fixture.class',b'fixture payload')
+        z.writestr(zipfile.ZipInfo('mcmod.info'),(ROOT/'mcmod.info').read_bytes() if mode!="wrong-jar-version" else b'[{"version":"2.9-0.4.0"}]')
+        z.writestr(zipfile.ZipInfo('fixture.class'),b'changed' if mode=='reuse-jar' else b'fixture payload')
     if mode=="bad-jar":
         jar.write_bytes(b"not a jar")
     raw=jar.read_bytes()
     sha=hashlib.sha256(raw).hexdigest()
-    rec=dict(name='fixture.bin',size=1,sha256='1'*64)
+    rec=dict(name='fixture.bin',size=2 if mode=='reuse-input' else 1,sha256='1'*64)
     jar.with_name(jar.stem+'-inputs.json').write_text(json.dumps(dict(artifactSha256=sha,inputs=dict(compiler=[rec],classpath=[rec],target=8,javacVersion='fixture'))),encoding='utf8')
     (result/'pages').mkdir()
-    html=b'<html>fixture page</html>'
+    html=b'changed' if mode=='reuse-page' else b'<html>fixture page</html>'
     jar.with_name(jar.stem+'-preview.html').write_bytes(html)
     (result/'pages/index.html').write_bytes(html)
 """
@@ -261,6 +261,40 @@ class PrepareTest(unittest.TestCase):
                 self.assertNotEqual(again.returncode, 0)
                 self.assertIn("already exists", again.stdout)
                 self.assertEqual(p.read_bytes(), prior)
+
+    def test_text_only_reprepare(self):
+        with self.fixture("2.9-0.4.1") as f:
+            first = f.prepare()
+            self.assertEqual(first.returncode, 0, first.stdout)
+            prior = f.target / "metadata.json"
+            sha = r.digest(prior.read_bytes())
+            args = ("--prepare", f.version, "--reuse", str(prior), "--reuse-sha256")
+            f.note.write_bytes(f.note.read_bytes() + b"- revised text\n")
+            f.git("commit", "-am", "edit notes")
+            f.git("update-ref", "refs/remotes/origin/2.9", "HEAD")
+            self.assertIn("metadata SHA differs", f.execute(*args, "0"*64).stdout)
+            for mode in ("reuse-jar", "reuse-input", "reuse-page"):
+                result = f.execute(*args, sha, mode=mode)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("run full preparation", result.stdout)
+            result = f.execute(*args, sha, mode="reuse")
+            self.assertEqual(result.returncode, 0, result.stdout)
+            f.assert_read_only_git(self)
+            head = f.git("rev-parse", "HEAD").decode().strip()
+            target = f.target.with_name(f.target.name + "-" + head)
+            current = json.loads((target / "metadata.json").read_bytes())
+            self.assertEqual(current["sourceCommit"], head)
+            self.assertEqual(current["reusedMetadataSha256"], sha)
+            self.assertIn(b"revised text", (target / "pages/update/2.9/v1.json").read_bytes())
+            self.assertEqual(r.digest(prior.read_bytes()), sha)
+            (f.root / "product.java").write_bytes(b"changed")
+            f.git("add", "product.java")
+            f.git("commit", "-m", "edit product")
+            f.git("update-ref", "refs/remotes/origin/2.9", "HEAD")
+            result = f.execute(*args, sha, mode="reuse")
+            self.assertIn("Reuse requires only", result.stdout)
+            full = f.prepare()
+            self.assertEqual(full.returncode, 0, full.stdout)
 
     def test_flat_candidates_and_actual_ref_conflicts(self):
         for version in ("2.9-0.4.1", "2.9-0.4.1-beta2", "2.9-0.4.2-preview1"):
