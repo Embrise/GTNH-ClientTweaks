@@ -3,24 +3,24 @@ const assert = require('node:assert/strict');
 if (process.argv.length !== 3) throw new Error('Specify the exact verified pages/index.html path');
 const html = require('node:fs').readFileSync(process.argv[2], 'utf8');
 assert(!/titleMode|0[.]0[.]2 对照|@VERSION@/.test(html));
-const labels = [], colors = new Set();
+const labels = [], colors = new Set(), scrollEvents=[];
 const ctx = {
   fillRect(...a) { assert(a.every(Number.isFinite)); colors.add(this.fillStyle); },
   scale(){}, drawImage(){}, fillText(s){ labels.push(s); }
 };
-function element() {
-  return {value:'',children:[],add(){},append(...b){this.children.push(...b)},set innerHTML(value){this.children=[]},scrollIntoView(){},setAttribute(){},getContext(){return ctx}};
+function element(id) {
+  return {id,value:'',children:[],add(){},append(...b){this.children.push(...b)},set innerHTML(value){this.children=[]},scrollIntoView(options){scrollEvents.push({id,...options})},setAttribute(){},getContext(){return ctx}};
 }
 const all = {},attrs={},props={};
 const root={setAttribute(name,value){attrs[name]=value},style:{setProperty(name,value){props[name]=value}}};
-const get = id => all[id] ??= element();
+const get = id => all[id] ??= element(id);
 get('modes').children = Array.from({length:4},element);
 get('range').value = 200;
 // Track logical slot rectangles independently of colors or pixel rounding.
 const slots = [];
 const code=html.split('<script>')[1].split('</script>')[0];
-const run = new Function('document','Option','slots',code.replace('function slot(a,b,d,e){','function slot(a,b,d,e){slots.push([a,b,d,e]);'));
-run({getElementById:get,createElement:element,documentElement:root},class {constructor(text,value){this.textContent=text;this.value=value}},slots);
+const run = new Function('document','Option','slots','requestAnimationFrame','matchMedia','window',code.replace('function slot(a,b,d,e){','function slot(a,b,d,e){slots.push([a,b,d,e]);'));
+run({getElementById:get,createElement:element,documentElement:root},class {constructor(text,value){this.textContent=text;this.value=value}},slots,callback=>callback(),()=>({matches:true}),{scrollTo(options){scrollEvents.push({id:'window',...options})}});
 function assertSlotCount(storage) {
   const ordinary=slots.filter(([, ,w,h])=>w===18&&h===18);
   assert.equal(ordinary.length,storage+45); // Storage, 3×3 crafting, 27 inventory, 9 hotbar.
@@ -115,6 +115,7 @@ get('scale').onchange();
 get('modes').children[0].onclick();
 get('galleryBox').open=true;
 get('galleryBox').ontoggle();
+assert.deepEqual(scrollEvents,[{id:'galleryBox',block:'start',behavior:'auto'}]);
 const galleryNames=['木箱 · 27 格','铜箱 · 45 格','铁箱 · 54 格','钢箱 · 72 格','金箱 · 81 格','钻石箱 · 108 格','暗钢箱 · 135 格','200 格','400 格'];
 assert.deepEqual(get('gallery').children.map(tile=>tile.children[0]),galleryNames);
 assert(!/id="batch"|id="prev"|id="next"/.test(html));
@@ -129,18 +130,24 @@ assert(colors.has(lightCanvas) && !colors.has(darkCanvas));
 assert.deepEqual(get('gallery').children.map(tile=>tile.children[0]),galleryNames);
 assert.notEqual(get('gallery').children[0],oldTile);
 assert.equal(get('selection').textContent,selected);
+assert.equal(scrollEvents.length,1); // Theme changes do not navigate.
 const lightTile=get('gallery').children[0];
 get('galleryBox').open=false;
+get('galleryBox').ontoggle();
+assert.deepEqual(scrollEvents.at(-1),{id:'window',top:0,behavior:'auto'});
 get('themeToggle').onclick();
 assert.equal(get('gallery').children[0],lightTile); // Hidden gallery regenerates when opened.
 get('galleryBox').open=true;
 get('galleryBox').ontoggle();
+assert.deepEqual(scrollEvents.at(-1),{id:'galleryBox',block:'start',behavior:'auto'});
+assert.equal(scrollEvents.length,3);
 assert.notEqual(get('gallery').children[0],lightTile);
 assert.equal(attrs['data-theme'],'dark');
 // Clicking a named sample must retain its exact container, not another with the same capacity.
 labels.length=0;
 get('gallery').children[2].onclick();
 assert.equal(get('preset').value,'铁箱');
+assert.deepEqual(scrollEvents.at(-1),{id:'previewPanel',block:'start'});
 assert.equal(+get('range').value,54);
 assert(labels.includes('Iron Chest'));
 get('gallery').children[8].onclick();
