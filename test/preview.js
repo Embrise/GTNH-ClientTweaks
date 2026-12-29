@@ -110,15 +110,23 @@ for (const scale of ['4','7','9']) {
     }
   }
 }
+get('scale').value='7';
+get('scale').onchange();
+get('modes').children[0].onclick();
 get('galleryBox').open=true;
 get('galleryBox').ontoggle();
-assert.equal(get('gallery').children.length,21);
+const galleryNames=['木箱 · 27 格','铜箱 · 45 格','铁箱 · 54 格','钢箱 · 72 格','金箱 · 81 格','钻石箱 · 108 格','暗钢箱 · 135 格','200 格','400 格'];
+assert.deepEqual(get('gallery').children.map(tile=>tile.children[0]),galleryNames);
+assert(!/id="batch"|id="prev"|id="next"/.test(html));
+assert(get('gallery').children[3].children[2].textContent.includes('钢箱 L 形'));
+assert(get('gallery').children[7].children[2].textContent.includes('倒 U 形 · 全部可见'));
+assert(get('gallery').children[8].children[2].textContent.includes('可滚动'));
 const oldTile=get('gallery').children[0], selected=get('selection').textContent;
 colors.clear();
 get('themeToggle').onclick();
 assert.equal(attrs['data-theme'],'light');
 assert(colors.has(lightCanvas) && !colors.has(darkCanvas));
-assert.equal(get('gallery').children.length,21);
+assert.deepEqual(get('gallery').children.map(tile=>tile.children[0]),galleryNames);
 assert.notEqual(get('gallery').children[0],oldTile);
 assert.equal(get('selection').textContent,selected);
 const lightTile=get('gallery').children[0];
@@ -129,9 +137,14 @@ get('galleryBox').open=true;
 get('galleryBox').ontoggle();
 assert.notEqual(get('gallery').children[0],lightTile);
 assert.equal(attrs['data-theme'],'dark');
-get('batch').value='1';
-get('batch').onchange();
-assert.equal(get('gallery').children.length,16);
-get('gallery').children[15].onclick();
-assert.equal(+get('range').value,16);
+// Clicking a named sample must retain its exact container, not another with the same capacity.
+labels.length=0;
+get('gallery').children[2].onclick();
+assert.equal(get('preset').value,'铁箱');
+assert.equal(+get('range').value,54);
+assert(labels.includes('Iron Chest'));
+get('gallery').children[8].onclick();
+assert.equal(+get('range').value,400);
+assert.equal(get('preset').value,'400 格');
+assert.equal(get('pageBox').hidden,false);
 console.log(choices.length,'presets, four modes, title rules and theme regression passed');

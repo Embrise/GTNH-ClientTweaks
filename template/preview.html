@@ -34,7 +34,7 @@ summary{list-style:none;cursor:pointer}summary::-webkit-details-marker{display:n
 .pixel{margin-top:9px}.pixel summary{display:inline-flex;align-items:center;gap:7px;padding:5px 9px;font-size:12px;font-weight:550}.pixel summary::after{font-size:15px;margin-left:8px}.pixel #physical{margin-top:7px;padding:8px 0;font-size:12px}
 .utilities{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;margin-top:12px}.utilities:has(details[open]){grid-template-columns:minmax(0,1fr)}
 .utility{min-width:0}.utility>div{margin:10px 13px}.utility p{font-size:13px;margin:10px 13px}
-.gallery-controls{display:flex;align-items:center;gap:8px;flex-wrap:wrap}#gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:10px}#gallery button{display:grid;gap:7px;text-align:left}#gallery canvas{width:100%}#gallery small{white-space:normal}
+#gallery{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(290px,100%),1fr));gap:10px}#gallery button{display:grid;gap:7px;text-align:left}#gallery canvas{width:100%}#gallery small{white-space:normal}
 @media(min-width:1000px) and (min-height:650px){.desk-picks{display:block}.control-grid{grid-template-areas:"size scale" "preset count" "range range" "modes modes"}.presets-scroll{max-height:max(160px,calc(100dvh - 460px))}}
 @media(min-width:1600px){.workspace{grid-template-columns:minmax(330px,420px) minmax(0,1fr)}#quick .options{grid-template-columns:repeat(3,minmax(0,1fr))}#quick .capacity{grid-template-columns:repeat(4,minmax(0,1fr))}}
 @media(max-width:900px) and (orientation:portrait){header>.heading{display:grid;gap:3px}header small{order:0}header{margin-bottom:10px}.workspace{grid-template-columns:minmax(0,1fr)}.panel{padding:10px}.control-title{display:none}.control-grid{grid-template-columns:minmax(0,1fr) minmax(0,.55fr);gap:7px}.range-field{margin-top:-3px}label input,label select{font-size:16px}nav button{min-height:42px}.preview{padding:10px}#screen{width:100%;max-height:none}.status{font-size:12px}.utilities{grid-template-columns:minmax(0,1fr);gap:8px}}
@@ -139,8 +139,8 @@ nav button[aria-pressed=true]{background:var(--segment-selected);color:var(--seg
 <div class="preview-footer"><div class="preview-description"><p id="reason"></p><div class="preview-links"><a href="https://github.com/Embrise/GTNH-ClientTweaks/blob/2.9/docs/images/crafting-station.png">查看实机截图 ↗</a><span>200 格倒 U 布局（GTNH 2.9.0）</span></div></div>
 <details class="pixel"><summary><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="7" width="18" height="10" rx="1"/><path d="M7 7v4M11 7v3M15 7v4M19 7v3"/></svg><span>尺寸与像素信息</span></summary><div id="physical"><span id="dim"></span> · <span id="output"></span> · <b id="pitch"></b></div></details></div></section>
 </main>
-<section class="utilities" aria-label="扩展工具"><details class="utility" id="galleryBox"><summary><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span class="utility-copy"><strong>批量浏览</strong><small>比较不同容器与容量</small></span></summary><div class="gallery-controls"><select id="batch" aria-label="批量浏览范围"><option value="0">常用容器与容量</option></select><button id="prev">上一批</button><button id="next">下一批</button></div><div id="gallery"></div></details>
-<details class="utility notes"><summary><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg><span class="utility-copy"><strong>布局说明</strong><small>数据来源、适用范围</small></span></summary><p>调整窗口、缩放和储物容量，对比四种布局。只重排，不增容。</p><p>布局数据取自 @VERSION@ 实际加载画面代码，随窗口和缩放变化；缩放仅在网页中等比例展示。网页示意无法复现游戏中 OpenGL 纹理、抗锯齿、半像素或 HUD 等细节。</p><p>预设容器按默认库存名显示标题，纯容量示例没有库存名。译名和自定义名称以游戏为准。缩略图按容量合并展示。按接触面开放的槽位模拟，可输入 1～1024 格。容器名称为容量参考，实际能否关联取决于方块实现、方向和配置。无限箱、IC2 个人箱在整合包黑名单内。熔炉、模具箱和工具站由匠魂单独处理，不计入普通储物格。</p><p>数据来自匠魂 1.14.123 与模组的布局选择器，书签最小列数采用默认值 4。左右色块表示按面板最宽处估算的可用整列，实际 NEI 会随内容和设置变化。图中槽位、边框和按钮仅为结构示意，不代表真实纹理或可操作的游戏界面。</p></details></section>
+<section class="utilities" aria-label="扩展工具"><details class="utility" id="galleryBox"><summary><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg><span class="utility-copy"><strong>批量浏览</strong><small>常用箱子与大容量对照</small></span></summary><div id="gallery"></div></details>
+<details class="utility notes"><summary><svg class="icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7h.01"/></svg><span class="utility-copy"><strong>布局说明</strong><small>数据来源、适用范围</small></span></summary><p>调整窗口、缩放和储物容量，对比四种布局。只重排，不增容。</p><p>布局数据取自 @VERSION@ 实际加载画面代码，随窗口和缩放变化；缩放仅在网页中等比例展示。网页示意无法复现游戏中 OpenGL 纹理、抗锯齿、半像素或 HUD 等细节。</p><p>预设容器按默认库存名显示标题，纯容量示例没有库存名。译名和自定义名称以游戏为准。批量浏览展示常用箱子与代表性大容量，全部容器仍可在预设中选择。按接触面开放的槽位模拟，可输入 1～1024 格。容器名称为容量参考，实际能否关联取决于方块实现、方向和配置。无限箱、IC2 个人箱在整合包黑名单内。熔炉、模具箱和工具站由匠魂单独处理，不计入普通储物格。</p><p>数据来自匠魂 1.14.123 与模组的布局选择器，书签最小列数采用默认值 4。左右色块表示按面板最宽处估算的可用整列，实际 NEI 会随内容和设置变化。图中槽位、边框和按钮仅为结构示意，不代表真实纹理或可操作的游戏界面。</p></details></section>
 <script>
 const data=@DATA@,pool=@POOL@,metrics=@METRICS@;
 const $=id=>document.getElementById(id),size=$('size'),scale=$('scale'),num=$('count'),range=$('range'),canvas=$('screen'),page=$('page'),buttons=[...$('modes').children];
@@ -159,11 +159,6 @@ function applyTheme(){
 themeToggle.onclick=()=>{theme=theme==='dark'?'light':'dark';applyTheme();draw(true)};
 let mode=0;
 const types={1:'泥土箱 9000 · 迷你箱 · 宝宝箱',5:'漏斗',9:'发射器 · 投掷器',10:'植物魔法合成箱',27:'木箱 · 陷阱箱 · 饕餮箱 · 真空箱 · 宝藏箱',36:'AE2 陨石箱',45:'铜箱',54:'双箱 · 双陷阱箱 · 铁箱',72:'钢箱 · 银箱',81:'金箱',108:'钻石箱 · 水晶箱 · 黑曜石箱',135:'下界合金箱 · 暗钢箱',150:'容量示例',200:'容量示例',234:'龙之研究龙箱',243:'压缩箱',260:'容量示例',300:'容量示例',400:'容量示例',512:'容量示例',1024:'容量示例'};
-const batch=$('batch');
-for(let i=1;i<=1024;i+=16)batch.add(new Option(i+' – '+(i+15)+' 格',i));
-batch.value='0';batch.onchange=()=>draw();
-$('prev').onclick=()=>{batch.selectedIndex--;draw()};
-$('next').onclick=()=>{batch.selectedIndex++;draw()};
 let active='200 格';
 const preset=$('preset'),picks=[];
 function selectPreset(p){active=p.key;num.value=range.value=p.slots;draw()}
@@ -186,6 +181,7 @@ for(const [group,list] of [['箱子',[27,45,54,72,81,108,135,234,243]],['其他'
  }
  $('quick').append(row);preset.append(groupOptions)
 }
+const galleryPicks=['木箱','铜箱','铁箱','钢箱','金箱','钻石箱','暗钢箱','200 格','400 格'].map(key=>picks.find(p=>p.key===key));
 for(const k of Object.keys(data))size.add(new Option(k.replace('x','×'),k));
 size.value='2560x1440';
 function scales(){let prev=scale.value||'7';scale.innerHTML='';for(let s of Object.keys(data[size.value]))scale.add(new Option('×'+s/2,s));scale.value=data[size.value][prev]?prev:'6'}
@@ -207,7 +203,7 @@ function draw(keep=false,mini=false){
  const metal=auto===3 && mode===0;
  if(metal)[lower,pw,off,craft,c,tc,t,v,fixed,cap,ph,sep]=[86,266,0,50+H,4,14,2,11,28,72,248+H,0];
  if(!mini){active=choice?.key||'';preset.value=active;$('selection').textContent=(active.endsWith(' 格')||!active?n+' 格':active+' · '+n+' 格');for(const p of picks)p.b.setAttribute('aria-pressed',p===choice)}
- const kind=n===72?(mini?'钢箱 / 银箱':active):n===81?'金箱':n+' 格';
+ const kind=n===72?(choice?.key||'72 格'):n===81?'金箱':n+' 格';
  const custom=mode===0 && auto===1;
  let middle=11;
  if(custom)[u,ut,ur,scroll,middle]=adaptive;
@@ -299,20 +295,18 @@ function draw(keep=false,mini=false){
  box(x+91,y+41,15,3,p.arrow);for(let i=0;i<7;i++)box(x+105+i,y+35+i,1,15-2*i,p.arrow);
  slot(x+119,y+29,26,26);
  label('物品栏',x+7,y+79);grid(x+7,y+84,9,27);grid(x+7,y+142,9,9)
- const key=[theme,size.value,scale.value,H,mode,batch.value].join('/');
+ const key=[theme,size.value,scale.value,mode].join('/');
  if(!mini&&galleryBox.open&&cached!==key){
-  cached=key;const selectedPage=page.value;const gal=$('gallery');gal.innerHTML='';
-  const first=Number(batch.value);
-  $('prev').disabled=!first;$('next').disabled=first===1009;
-  const samples=first?Array.from({length:16},(_,j)=>[first+j,types[first+j]||'自定义容量']):Object.entries(types);
-  for(const [q,name] of samples){
-   range.value=q;draw(false,true);
+  cached=key;const selectedPage=page.value,selected=active,gal=$('gallery');gal.innerHTML='';
+  for(const sample of galleryPicks){
+   active=sample.key;range.value=sample.slots;draw(false,true);
    const tile=document.createElement('button'),thumb=document.createElement('canvas'),desc=document.createElement('small');
    thumb.width=640;thumb.height=Math.round(640*h/w);thumb.getContext('2d').drawImage(canvas,0,0,640,thumb.height);
    desc.textContent=$('result').textContent+'　'+$('left').textContent.replace('左侧书签　','左')+' / '+$('right').textContent.replace('右侧物品　','右');
-   tile.append(q+' 格　'+name,thumb,desc);tile.onclick=()=>{num.value=range.value=q;draw();$('previewPanel').scrollIntoView({block:'start'})};gal.append(tile)
+   const name=sample.key.endsWith(' 格')?sample.key:sample.key+' · '+sample.slots+' 格';
+   tile.append(name,thumb,desc);tile.onclick=()=>{selectPreset(sample);$('previewPanel').scrollIntoView({block:'start'})};gal.append(tile)
   }
-  range.value=n;page.value=selectedPage;cached=key;draw(keep,false)
+  range.value=n;active=selected;page.value=selectedPage;cached=key;draw(keep,false)
  }
 }
 applyTheme();draw()
