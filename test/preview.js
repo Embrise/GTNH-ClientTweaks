@@ -15,8 +15,18 @@ const all = {};
 const get = id => all[id] ??= element();
 get('modes').children = Array.from({length:4},element);
 get('range').value = 200;
-const run = new Function('document','Option',html.split('<script>')[1].split('</script>')[0]);
-run({getElementById:get,createElement:element},class {constructor(text,value){this.textContent=text;this.value=value}});
+// Track logical slot rectangles independently of colors or pixel rounding.
+const slots = [];
+const code=html.split('<script>')[1].split('</script>')[0];
+const run = new Function('document','Option','slots',code.replace('function slot(a,b,d,e){','function slot(a,b,d,e){slots.push([a,b,d,e]);'));
+run({getElementById:get,createElement:element},class {constructor(text,value){this.textContent=text;this.value=value}},slots);
+function assertSlotCount(storage) {
+  const ordinary=slots.filter(([, ,w,h])=>w===18&&h===18);
+  assert.equal(ordinary.length,storage+45); // Storage, 3×3 crafting, 27 inventory, 9 hotbar.
+  assert.equal(new Set(ordinary.map(r=>r.join(','))).size,ordinary.length);
+  assert.equal(slots.filter(([, ,w,h])=>w===26&&h===26).length,1); // Output.
+}
+assertSlotCount(200);
 assert(get('selection').textContent.includes('200'));
 assert(get('result').textContent.includes('倒 U'));
 assert.equal(get('gallery').children.length,0);
@@ -28,7 +38,9 @@ const selectGroups=get('preset').children;
 assert.deepEqual(selectGroups.map(group=>group.children.length),[19,8,7]);
 assert.deepEqual(selectGroups.flatMap(group=>group.children.map(option=>option.value)),choices.map(b=>b.textContent));
 get('preset').value='木箱';
+slots.length=0;
 get('preset').onchange();
+assertSlotCount(27);
 assert.equal(+get('range').value,27);
 assert.equal(get('count').value,27);
 assert(get('selection').textContent.includes('木箱'));
