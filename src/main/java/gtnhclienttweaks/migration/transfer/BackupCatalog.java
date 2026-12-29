@@ -272,23 +272,36 @@ public final class BackupCatalog {
         game = game.toAbsolutePath().normalize();
         List<Path> result = new ArrayList<>();
         for (Path parent : ClientTweaksPaths.backupRoots(game)) {
-            if (!Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)
-                    || !parent.toRealPath().equals(game.toRealPath().resolve(game.relativize(parent)))) continue;
+            if (!ownedBackupRoot(game, parent)) continue;
             try (DirectoryStream<Path> ds = Files.newDirectoryStream(parent)) {
-                for (Path p : ds) {
-                    try {
-                        DataSource.checkedPath(game, p);
-                        if (Files.isDirectory(p, LinkOption.NOFOLLOW_LINKS)
-                            && p.getFileName().toString().matches("\\d{8}-\\d{6}(-\\d+-\\d+)?(-v1)?")
-                            && (isLegacy(p)
-                                ? !Files.exists(DataSource.checkedPath(game, p.resolve("rolled-back")), LinkOption.NOFOLLOW_LINKS)
-                                : terminalMarker(p, "rolled-back") != TerminalMarker.PRESENT)) result.add(p);
-                    } catch (IOException unsafe) { /* Not a managed, directly owned backup directory. */ }
-                }
+                for (Path p : ds) if (listedCandidate(game, p)) result.add(p);
             }
         }
         result.sort(Comparator.comparing(Path::getFileName).reversed());
         return result;
+    }
+
+    /** Validate the selected direct child without enumerating or sorting unrelated backups. */
+    static boolean contains(Path game, Path backup) throws IOException {
+        Path parent = backup.getParent();
+        return ClientTweaksPaths.backupRoots(game).contains(parent)
+            && ownedBackupRoot(game, parent) && listedCandidate(game, backup);
+    }
+
+    private static boolean ownedBackupRoot(Path game, Path parent) throws IOException {
+        return Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)
+            && parent.toRealPath().equals(game.toRealPath().resolve(game.relativize(parent)));
+    }
+
+    private static boolean listedCandidate(Path game, Path backup) {
+        try {
+            DataSource.checkedPath(game, backup);
+            return Files.isDirectory(backup, LinkOption.NOFOLLOW_LINKS)
+                && backup.getFileName().toString().matches("\\d{8}-\\d{6}(-\\d+-\\d+)?(-v1)?")
+                && (isLegacy(backup)
+                    ? !Files.exists(DataSource.checkedPath(game, backup.resolve("rolled-back")), LinkOption.NOFOLLOW_LINKS)
+                    : terminalMarker(backup, "rolled-back") != TerminalMarker.PRESENT);
+        } catch (IOException unsafe) { return false; }
     }
 
     // A 0.2.x backup can survive in either root. Review its reader separately from directory discovery.

@@ -39,11 +39,11 @@ public final class BackupRestore {
     public static RestoreResult restoreResult(Path game, Path backup, MigrationItem.ProgressListener progress) throws IOException {
         game = game.toAbsolutePath().normalize();
         backup = backup.toAbsolutePath().normalize();
-        if (!list(game).contains(backup)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.missing"));
+        if (!contains(game, backup)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.missing"));
         verifyTerminalMarkers(backup);
         try (BackupTransaction undo = new BackupTransaction(game, "restore")) {
             undo.begin();
-            if (!list(game).contains(backup)) throw invalid();
+            if (!contains(game, backup)) throw invalid();
             verifyTerminalMarkers(backup);
             if (isLegacy(backup)) {
                 String summary = restoreLegacy(game, backup, undo, progress);
@@ -55,15 +55,17 @@ public final class BackupRestore {
                 int done = kept + restored + removed;
                 if (progress != null && done % 32 == 0)
                     progress.onProgress(L10n.tr("gtnhclienttweaks.migration.worker.restoring"), done, original.size());
-                if (protectedSave(c.rel) || !undo.stageInverse(backup, c)) kept++;
-                else if (ABSENT.equals(c.before)) removed++;
+                if (protectedSave(c.rel) || !undo.stageInverse(backup, c)) {
+                    undo.verifyKeptOriginal(backup, c);
+                    kept++;
+                } else if (ABSENT.equals(c.before)) removed++;
                 else restored++;
             }
             boolean recovery = interrupted(backup);
             undo.commit(progress);
             if (recovery) Files.createFile(undo.checkTarget(backup.resolve("complete")));
             String result = L10n.tr("gtnhclienttweaks.migration.backup.restored", restored, removed, kept);
-            List<String> treeNotes = inspect(backup).treeNotes;
+            List<String> treeNotes = BackupInspection.treeNotes(backup);
             return new RestoreResult(treeNotes.isEmpty() ? result : result + " " + String.join(" ", treeNotes), undo.dir);
         }
     }

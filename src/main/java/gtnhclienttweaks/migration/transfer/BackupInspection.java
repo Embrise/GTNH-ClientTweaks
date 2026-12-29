@@ -79,7 +79,7 @@ final class BackupInspection {
         operation = MiniJson.asString(meta.get("operation"), "");
         modVersion = MiniJson.asString(meta.get("modVersion"), "");
         sourceLabel = MiniJson.asString(meta.get("source"), "");
-        readTrees(meta);
+        readTrees(backup, meta, treeNotes);
         readable = true;
         for (BackupCatalog.Change change : manifest.changes) {
             if (ABSENT.equals(change.before)) added++;
@@ -88,7 +88,20 @@ final class BackupInspection {
         }
     }
 
-    private void readTrees(Map<String, Object> meta) {
+    /** Fresh completion notes only, without walking saved file payloads for display totals. */
+    static List<String> treeNotes(Path backup) {
+        List<String> notes = new ArrayList<>();
+        try {
+            DataSource.checkedPath(backup.getParent(), backup);
+            BackupCatalog.ManifestMetadata manifest = BackupCatalog.observeNotice(backup, true).metadata;
+            if (manifest != null) readTrees(backup, manifest.fields, notes);
+        } catch (IOException | SecurityException unavailable) {
+            // Match inspection: an unreadable manifest has no further display notes.
+        }
+        return notes;
+    }
+
+    private static void readTrees(Path backup, Map<String, Object> meta, List<String> treeNotes) {
         List<Object> planned = MiniJson.asArray(meta.get("worldTrees"));
         if (planned != null) {
             for (int i = 0; i < planned.size(); i++) {
