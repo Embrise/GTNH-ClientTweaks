@@ -19,6 +19,7 @@ import java.util.Collections;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 /** One worker result. Labels, selectable data and mod differences come from the same opened source. */
 public final class MigrationPreview {
@@ -33,7 +34,7 @@ public final class MigrationPreview {
     private final String diskVersion;
     private final Mode mode;
     private final Path targetRoot;
-    private final Map<String,String> stamps = new HashMap<>();
+    private final Map<String,List<Long>> stamps = new HashMap<>();
 
     // WorldSave verifies its own trees and session locks. Compare actual setting bytes even on coarse timestamp filesystems.
     private void checkFiles(DataSource src, Path game, List<MigrationItem> records, boolean verify) throws IOException {
@@ -52,14 +53,14 @@ public final class MigrationPreview {
                     continue;
                 }
                 if (verify) ordinary.add(path);
-                else stamps.put(path, src.observedCurrentStamp(path));
+                else stamps.put(path, src.observedFileStamp(path));
             }
         }
         if (verify && !ordinary.isEmpty()) verifyFreshStamps(src, ordinary);
     }
 
     private void verifyFreshStamps(DataSource src, Iterable<String> paths) throws IOException {
-        for (Map.Entry<String,String> entry : src.freshStamps(paths).entrySet())
+        for (Map.Entry<String,List<Long>> entry : src.freshStamps(paths).entrySet())
             if (!entry.getValue().equals(stamps.get(entry.getKey()))) throw stale();
     }
 
@@ -76,10 +77,6 @@ public final class MigrationPreview {
 
     private static IOException stale() {
         return new IOException(L10n.tr("gtnhclienttweaks.migration.err.stale"));
-    }
-
-    public void verify(DataSource src, Path game, String version, MigrationItem.ProgressListener listener) throws IOException {
-        verify(src, game, version, listener, items);
     }
 
     private void verify(DataSource src, Path game, String version, MigrationItem.ProgressListener listener,
@@ -140,7 +137,19 @@ public final class MigrationPreview {
             List<MigrationItem> records = plan.selection();
             verifyBeforeExecution(src, game, version, listener, records);
             MigrationProgress.importProgress(listener, null, 5);
-            return MigrationEngine.executeImport(src, records, game, uuid, listener, snapshot, s -> verifyStamps(s, records));
+            if (src.isArchive()) {
+                MigrationProgress.report(listener, L10n.tr("gtnhclienttweaks.migration.ds.checking"));
+                src.verifyContents(listener);
+            }
+            Set<String> identicalTiles = ConflictPolicy.verify(src, records, targetRoot, uuid);
+            WorldTargets.space(records, targetRoot);
+            String backupSource = SourceInfo.formatPackOrigin(src.modpackVersion(), src.sourceInstance());
+            if (backupSource.isEmpty()) backupSource = src.displayName();
+            try (BackupTransaction backup = new BackupTransaction(targetRoot, "import", backupSource, src.localRoot() != null)) {
+                MigrationProgress.importProgress(listener, L10n.tr("gtnhclienttweaks.migration.worker.preparingImport"), 10);
+                return new ImportSession(src, records, targetRoot, listener, backup, snapshot)
+                    .run(MigrationPlan.categories(records), uuid, s -> verifyStamps(s, records), identicalTiles);
+            }
         }
     }
 

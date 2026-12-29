@@ -5,7 +5,7 @@ import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationSelection;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.ScanCoverage;
-import gtnhclienttweaks.migration.transfer.MigrationEngine;
+import gtnhclienttweaks.migration.settings.ResourcePackOrder;
 import gtnhclienttweaks.ui.shared.UiChrome;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
 import gtnhclienttweaks.ui.migration.PreferenceRows.Observations;
@@ -310,7 +310,7 @@ final class SelectionTree {
             }
             String desc = !exporting && it.importSummary != null ? it.importSummary : it.detailSummary;
             if (it.category == Category.PACK_ORDER && !risk) {
-                desc = exporting ? it.detailSummary : MigrationEngine.previewPackOrder(it, items);
+                desc = exporting ? it.detailSummary : ResourcePackOrder.previewPackOrder(it, items);
             }
             boolean file = it.category.extra() || it.category == Category.JM_MP
                 || it.category == Category.VP_CLIENT || it.category == Category.TC_NODES;
@@ -363,7 +363,7 @@ final class SelectionTree {
                     card.add(L10n.tr("gtnhclienttweaks.migration.detail.label.packOrder"), orderList.toString(), 0xd0d0d0);
                 }
                 if (!exporting && !risk) {
-                    List<String> missing = MigrationEngine.packOrderResult(it, items).missingNames;
+                    List<String> missing = ResourcePackOrder.packOrderResult(it, items).missingNames;
                     if (!missing.isEmpty()) card.divide().add(
                         L10n.tr("gtnhclienttweaks.migration.packOrder.missingNames", missing.size()),
                         String.join("\n", missing), UiChrome.ACCENT_GOLD);

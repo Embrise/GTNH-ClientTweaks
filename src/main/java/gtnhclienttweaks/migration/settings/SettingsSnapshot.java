@@ -47,7 +47,6 @@ public final class SettingsSnapshot {
 
     private boolean reviewed;
     public void seal() { reviewed = true; }
-    public boolean reviewed() { return reviewed; }
 
     public boolean contains(String path) { return originals.containsKey(path); }
 

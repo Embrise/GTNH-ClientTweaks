@@ -33,6 +33,7 @@ public final class ArchiveDiscovery {
     private ArchiveDiscovery() {}
 
     public static List<DiscoveredSource> find(Path current, MigrationItem.ProgressListener progress) {
+        current = current.toAbsolutePath().normalize();
         Path currentInstance = current.getParent();
         Path instancesRoot = currentInstance != null ? currentInstance.getParent() : null;
 

@@ -2,7 +2,6 @@ package gtnhclienttweaks.migration.source;
 
 import gtnhclienttweaks.migration.MigrationProgress;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.DirectoryStream;
 import java.nio.file.Files;
 import java.nio.file.FileSystems;
@@ -48,8 +47,6 @@ public final class DirDataSource implements DataSource {
     @Override public String sourceInstance() { return name == null ? "" : name; }
     @Override public String modpackVersion() { return modpackVersion; }
 
-    public InputStream stream(String path) throws IOException { return Files.newInputStream(boundary.check(resolveSafe(path))); }
-
     @Override public OpenedFile openObserved(String path) throws IOException {
         Path file = boundary.check(resolveSafe(path));
         BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
@@ -57,9 +54,6 @@ public final class DirDataSource implements DataSource {
         return new OpenedFile(Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS), attrs.size(), attrs.lastModifiedTime().toMillis());
     }
 
-    public long size(String path) {
-        try { return fileStamp(path).get(0); } catch (IOException e) { return 0L; }
-    }
     public long lastModified(String path) {
         try { return fileStamp(path).get(1); } catch (IOException e) { return 0L; }
     }
@@ -93,39 +87,27 @@ public final class DirDataSource implements DataSource {
         return cached;
     }
 
-    @Override public String currentStamp(String path) throws IOException { return "true:" + fileStamp(path); }
-    @Override public String observedCurrentStamp(String path) throws IOException { return "true:" + observedFileStamp(path); }
-
-    @Override public Map<String, String> freshStamps(Iterable<String> paths) throws IOException {
+    @Override public Map<String, List<Long>> freshStamps(Iterable<String> paths) throws IOException {
         boundary.verifyPinnedRoot();
         PathObservation scan = new PathObservation(boundary, true);
-        Map<String, String> result = new LinkedHashMap<>();
+        Map<String, List<Long>> result = new LinkedHashMap<>();
         for (String path : paths) {
             MigrationProgress.checkCancelled();
-            result.put(path, "true:" + stamp(scan.attributes(resolveSafe(path))));
+            result.put(path, stamp(scan.attributes(resolveSafe(path))));
         }
         scan.finish();
         boundary.verifyPinnedRoot();
         return result;
     }
 
-    public boolean exists(String relPath) { return exists(relPath, path -> {}); }
-
     @Override public boolean exists(String relPath, Consumer<String> unreadable) {
         try {
             Path file = boundary.check(resolveSafe(relPath));
-            if (Files.notExists(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return false;
-            if (Files.exists(file, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return true;
-            unreadable.accept(relPath);
-            return false;
+            return DataSource.pathAttributes(file) != null;
         } catch (IOException | SecurityException e) {
             unreadable.accept(relPath);
             return false;
         }
-    }
-
-    public List<String> listChildren(String relDir) {
-        return listChildren(relDir, path -> {});
     }
 
     @Override public List<String> listChildren(String relDir, Consumer<String> unreadable) {
@@ -167,8 +149,6 @@ public final class DirDataSource implements DataSource {
         return out;
     }
 
-    public List<String> listFilesRecursive(String relDir) { return listFilesRecursive(relDir, path -> {}); }
-
     @Override public List<String> listFilesRecursive(String relDir, Consumer<String> unreadable) {
         Map<String,List<Long>> files = new LinkedHashMap<>();
         try { previewWalk(relDir, false, unreadable, files); }
@@ -177,14 +157,6 @@ public final class DirDataSource implements DataSource {
         List<String> out = new ArrayList<>(files.keySet());
         Collections.sort(out);
         return out;
-    }
-
-    public byte[] readFile(String relPath) throws IOException {
-        return gtnhclienttweaks.codec.BoundedInput.read(boundary.check(resolveSafe(relPath)));
-    }
-
-    @Override public List<String> completeTree(String dir) throws IOException {
-        return new ArrayList<>(completeTreeStamps(dir).keySet());
     }
 
     @Override public Map<String,List<Long>> completeTreeStamps(String dir) throws IOException {

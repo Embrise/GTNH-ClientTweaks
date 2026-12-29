@@ -22,7 +22,7 @@ final class ExtraFiles {
         add(src, items, coverage, Category.SHADERS, "shaderpacks");
     }
 
-    static Set<String> listPackNames(Path gameDir) {
+    private static Set<String> listPackNames(Path gameDir) {
         return listPackNames(gameDir, path -> {});
     }
 
@@ -57,14 +57,6 @@ final class ExtraFiles {
         return names;
     }
 
-    static Set<String> availablePacks(Set<String> existing, List<MigrationItem> items) {
-        Set<String> available = new HashSet<>(existing);
-        for (MigrationItem it : items) {
-            if (it.selected() && it.category == Category.PACKS) available.add(MigrationItem.packName(it.sourceKey));
-        }
-        return available;
-    }
-
     static void verifyPackOrder(List<MigrationItem> items, Path game) throws IOException {
         for (MigrationItem order : items) if (order.selected() && order.category == Category.PACK_ORDER) {
             Set<String> available = listPackNames(game);
@@ -73,10 +65,6 @@ final class ExtraFiles {
                     throw new IOException(L10n.tr("gtnhclienttweaks.migration.err.stale"));
             }
         }
-    }
-
-    static void scanPackOrder(DataSource src, List<MigrationItem> items, Path targetGameDir, SettingsSnapshot snapshot) {
-        scanPackOrder(src, items, targetGameDir, snapshot, new ScanCoverage());
     }
 
     static void scanPackOrder(DataSource src, List<MigrationItem> items, Path targetGameDir, SettingsSnapshot snapshot,

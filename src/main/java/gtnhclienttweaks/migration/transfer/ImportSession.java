@@ -14,6 +14,7 @@ import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationReport;
 import gtnhclienttweaks.migration.settings.CustomConfigs;
 import gtnhclienttweaks.migration.settings.PersonalSettings;
+import gtnhclienttweaks.migration.settings.ResourcePackOrder;
 import gtnhclienttweaks.migration.source.DataSource;
 import java.io.IOException;
 import java.nio.file.DirectoryStream;
@@ -60,8 +61,7 @@ final class ImportSession {
         Set<String> availablePacks = Collections.emptySet();
         for (MigrationItem order : items) {
             if (!order.selected() || order.category != MigrationItem.Category.PACK_ORDER) continue;
-            Set<String> existing = snapshot.reviewed() ? order.targetExistingPacks : ExtraFiles.listPackNames(targetRoot);
-            availablePacks = ExtraFiles.availablePacks(existing, items);
+            availablePacks = ResourcePackOrder.availablePacks(order.targetExistingPacks, items);
             break;
         }
         Map<MigrationItem.Category, List<String>> extras = new EnumMap<>(MigrationItem.Category.class);
@@ -100,7 +100,7 @@ final class ImportSession {
         for (MigrationItem item : items) if (item.selected() && item.world() != null) WorldSave.verify(src, item.world());
         MigrationProgress.importProgress(progress, null, 78);
         for (String path : processed) snapshot.verify(src, targetRoot, path, true);
-        if (snapshot.reviewed()) ExtraFiles.verifyPackOrder(items, targetRoot);
+        ExtraFiles.verifyPackOrder(items, targetRoot);
         MigrationProgress.importProgress(progress, null, 80);
         sourceCheck.verify(src);
         MigrationProgress.importProgress(progress, null, 82);

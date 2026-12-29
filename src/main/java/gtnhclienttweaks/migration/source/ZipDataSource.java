@@ -166,7 +166,7 @@ public final class ZipDataSource implements DataSource {
     @Override public String sourceNote() { return note; }
     @Override public String sourceModVersion() { return modVersion; }
 
-    public boolean exists(String relPath) {
+    @Override public boolean exists(String relPath, Consumer<String> unreadable) {
         String p = normalizeRel(relPath);
         if (entries.containsKey(p)) return true;
         String prefix = p + "/";
@@ -176,23 +176,15 @@ public final class ZipDataSource implements DataSource {
         return false;
     }
 
-    public List<String> listChildren(String relDir) {
-        String prefix = normalizeRel(relDir);
-        if (!prefix.isEmpty()) prefix += "/";
-        Set<String> children = new LinkedHashSet<>();
-        for (String k : entries.keySet()) {
-            if (k.startsWith(prefix)) {
-                String rest = k.substring(prefix.length());
-                int slash = rest.indexOf('/');
-                children.add(slash >= 0 ? rest.substring(0, slash) : rest);
-            }
-        }
-        List<String> out = new ArrayList<>(children);
-        Collections.sort(out);
-        return out;
+    @Override public List<String> listChildren(String relDir, Consumer<String> unreadable) {
+        return listChildren(relDir, false);
     }
 
     @Override public List<String> listDirectories(String relDir, Consumer<String> unreadable) {
+        return listChildren(relDir, true);
+    }
+
+    private List<String> listChildren(String relDir, boolean directoriesOnly) {
         String prefix = normalizeRel(relDir);
         if (!prefix.isEmpty()) prefix += "/";
         Set<String> children = new LinkedHashSet<>();
@@ -202,6 +194,7 @@ public final class ZipDataSource implements DataSource {
                 String rest = k.substring(prefix.length());
                 int slash = rest.indexOf('/');
                 if (slash >= 0) children.add(rest.substring(0, slash));
+                else if (!directoriesOnly) children.add(rest);
             }
         }
         List<String> out = new ArrayList<>(children);
@@ -209,7 +202,7 @@ public final class ZipDataSource implements DataSource {
         return out;
     }
 
-    public List<String> listFilesRecursive(String relDir) {
+    @Override public List<String> listFilesRecursive(String relDir, Consumer<String> unreadable) {
         String prefix = normalizeRel(relDir);
         if (!prefix.isEmpty()) prefix += "/";
         List<String> out = new ArrayList<>();
@@ -220,25 +213,10 @@ public final class ZipDataSource implements DataSource {
         return out;
     }
 
-    public byte[] readFile(String relPath) throws IOException {
-        ZipEntry e = entries.get(normalizeRel(relPath));
-        if (e == null) throw new IOException("Missing zip entry: " + relPath);
-        return readEntry(e);
-    }
-
-    public InputStream stream(String path) throws IOException {
-        ZipEntry entry = entries.get(normalizeRel(path));
-        if (entry == null) throw new IOException(L10n.tr("gtnhclienttweaks.migration.ds.missingZipEntry", path));
-        return zip.getInputStream(entry);
-    }
-
-    public long size(String path) {
-        ZipEntry entry = entries.get(normalizeRel(path));
-        return entry == null ? 0 : Math.max(0, entry.getSize());
-    }
-    public long lastModified(String path) {
-        ZipEntry entry = entries.get(normalizeRel(path));
-        return entry == null ? 0L : Math.max(0L, entry.getTime());
+    @Override public Map<String, List<Long>> completeTreeStamps(String dir) throws IOException {
+        Map<String, List<Long>> result = new LinkedHashMap<>();
+        for (String path : listFilesRecursive(dir, ignored -> {})) result.put(path, fileStamp(path));
+        return result;
     }
 
     @Override public List<Long> fileStamp(String path) throws IOException {
@@ -247,11 +225,10 @@ public final class ZipDataSource implements DataSource {
         return java.util.Arrays.asList(Math.max(0, entry.getSize()), Math.max(0L, entry.getTime()), entry.getCrc());
     }
 
-    @Override public String currentStamp(String path) throws IOException { return "true:" + fileStamp(path); }
-
     @Override public OpenedFile openObserved(String path) throws IOException {
         ZipEntry entry = entries.get(normalizeRel(path));
-        if (entry == null || entry.getSize() < 0 || entry.getCrc() < 0) throw invalid();
+        if (entry == null) throw new IOException("Missing zip entry: " + path);
+        if (entry.getSize() < 0 || entry.getCrc() < 0) throw invalid();
         return new OpenedFile(zip.getInputStream(entry), entry.getSize(), Math.max(0L, entry.getTime()), entry.getCrc());
     }
 
@@ -260,12 +237,9 @@ public final class ZipDataSource implements DataSource {
     }
 
     static byte[] readEntry(ZipFile zipFile, ZipEntry e) throws IOException {
-        try (InputStream in = zipFile.getInputStream(e)) {
-            byte[] bytes = gtnhclienttweaks.codec.BoundedInput.read(in, e.getSize());
-            CRC32 crc = new CRC32();
-            crc.update(bytes);
-            if (crc.getValue() != e.getCrc()) throw invalid();
-            return bytes;
+        if (e.getSize() < 0 || e.getCrc() < 0) throw invalid();
+        try (OpenedFile file = new OpenedFile(zipFile.getInputStream(e), e.getSize(), Math.max(0L, e.getTime()), e.getCrc())) {
+            return file.read();
         }
     }
 

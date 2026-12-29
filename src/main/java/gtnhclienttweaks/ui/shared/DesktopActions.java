@@ -101,7 +101,7 @@ public final class DesktopActions {
         if (os.contains("win")) {
             try {
                 Path chosen = chooseZipViaWindowsPowerShell(true, L10n.tr("gtnhclienttweaks.dialog.saveTitle"), fileName, initialDir);
-                return chosen == null ? null : chosen.toAbsolutePath().normalize();
+                return chosen;
             } catch (IOException ignored) {
             }
         } else {
@@ -148,11 +148,9 @@ public final class DesktopActions {
         return swingDirectoryDialog(title, initialDir);
     }
 
-    static String buildWindowsFolderDialogScript(String title, Path initialDir) {
+    static String buildWindowsDialogScript(boolean save, boolean folder, String title,
+            String suggestedFileName, Path initialDir) {
         String safeTitle = title == null ? "" : title;
-        String folderLabel = L10n.tr("gtnhclienttweaks.dialog.selectFolderLabel");
-        if (folderLabel.trim().isEmpty()) folderLabel = "Select Folder";
-
         StringBuilder ps = new StringBuilder();
         ps.append("$ErrorActionPreference = 'Stop'\n");
         ps.append("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n");
@@ -167,14 +165,39 @@ public final class DesktopActions {
         ps.append("$owner.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedSingle\n");
         ps.append("$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen\n");
         ps.append("$owner.Size = New-Object System.Drawing.Size(1, 1)\n");
-        ps.append("$d = New-Object System.Windows.Forms.OpenFileDialog\n");
-        ps.append("$d.AutoUpgradeEnabled = $true\n");
-        ps.append("$d.Title = '").append(escapePowerShellSingleQuoted(safeTitle)).append("'\n");
-        ps.append("$d.ValidateNames = $false\n");
-        ps.append("$d.CheckFileExists = $false\n");
-        ps.append("$d.CheckPathExists = $true\n");
-        ps.append("$d.RestoreDirectory = $true\n");
-        ps.append("$d.FileName = '").append(escapePowerShellSingleQuoted(folderLabel)).append("'\n");
+        if (folder) {
+            String folderLabel = L10n.tr("gtnhclienttweaks.dialog.selectFolderLabel");
+            if (folderLabel.trim().isEmpty()) folderLabel = "Select Folder";
+            ps.append("$d = New-Object System.Windows.Forms.OpenFileDialog\n");
+            ps.append("$d.AutoUpgradeEnabled = $true\n");
+            ps.append("$d.Title = '").append(escapePowerShellSingleQuoted(safeTitle)).append("'\n");
+            ps.append("$d.ValidateNames = $false\n");
+            ps.append("$d.CheckFileExists = $false\n");
+            ps.append("$d.CheckPathExists = $true\n");
+            ps.append("$d.RestoreDirectory = $true\n");
+            ps.append("$d.FileName = '").append(escapePowerShellSingleQuoted(folderLabel)).append("'\n");
+        } else {
+            String zipLabel = sanitizeFilterLabel(L10n.tr("gtnhclienttweaks.dialog.zipFilterLabel"));
+            String allLabel = sanitizeFilterLabel(L10n.tr("gtnhclienttweaks.dialog.allFilesLabel"));
+            String filter = zipLabel + " (*.zip)|*.zip|" + allLabel + " (*.*)|*.*";
+            ps.append("$d = New-Object ").append(save
+                ? "System.Windows.Forms.SaveFileDialog" : "System.Windows.Forms.OpenFileDialog").append('\n');
+            ps.append("$d.AutoUpgradeEnabled = $true\n");
+            ps.append("$d.Title = '").append(escapePowerShellSingleQuoted(safeTitle)).append("'\n");
+            ps.append("$d.Filter = '").append(escapePowerShellSingleQuoted(filter)).append("'\n");
+            ps.append("$d.DefaultExt = 'zip'\n");
+            ps.append("$d.RestoreDirectory = $true\n");
+            if (save) {
+                ps.append("$d.AddExtension = $true\n");
+                ps.append("$d.OverwritePrompt = $true\n");
+                if (suggestedFileName != null && !suggestedFileName.isEmpty()) {
+                    ps.append("$d.FileName = '").append(escapePowerShellSingleQuoted(suggestedFileName)).append("'\n");
+                }
+            } else {
+                ps.append("$d.CheckFileExists = $true\n");
+                ps.append("$d.Multiselect = $false\n");
+            }
+        }
         if (initialDir != null && Files.isDirectory(initialDir)) {
             ps.append("$d.InitialDirectory = '")
                 .append(escapePowerShellSingleQuoted(initialDir.toAbsolutePath().normalize().toString()))
@@ -186,14 +209,19 @@ public final class DesktopActions {
         ps.append("  $owner.BringToFront()\n");
         ps.append("  $res = $d.ShowDialog($owner)\n");
         ps.append("  if ($res -eq [System.Windows.Forms.DialogResult]::OK -and -not [string]::IsNullOrWhiteSpace($d.FileName)) {\n");
-        ps.append("    $picked = $d.FileName\n");
-        ps.append("    if (-not [System.IO.Directory]::Exists($picked)) {\n");
-        ps.append("      $picked = [System.IO.Path]::GetDirectoryName($picked)\n");
-        ps.append("    }\n");
-        ps.append("    if (-not [string]::IsNullOrWhiteSpace($picked)) {\n");
-        ps.append("      [Console]::Out.Write($picked)\n");
-        ps.append("      exit 0\n");
-        ps.append("    }\n");
+        if (folder) {
+            ps.append("    $picked = $d.FileName\n");
+            ps.append("    if (-not [System.IO.Directory]::Exists($picked)) {\n");
+            ps.append("      $picked = [System.IO.Path]::GetDirectoryName($picked)\n");
+            ps.append("    }\n");
+            ps.append("    if (-not [string]::IsNullOrWhiteSpace($picked)) {\n");
+            ps.append("      [Console]::Out.Write($picked)\n");
+            ps.append("      exit 0\n");
+            ps.append("    }\n");
+        } else {
+            ps.append("    [Console]::Out.Write($d.FileName)\n");
+            ps.append("    exit 0\n");
+        }
         ps.append("  }\n");
         ps.append("  exit 2\n");
         ps.append("} catch {\n");
@@ -207,74 +235,12 @@ public final class DesktopActions {
     }
 
     private static Path chooseDirectoryViaWindowsPowerShell(String title, Path initialDir) throws IOException {
-        return runWindowsPowerShellDialog(buildWindowsFolderDialogScript(title, initialDir));
-    }
-
-    static String buildWindowsDialogScript(boolean save, String title, String suggestedFileName, Path initialDir) {
-        String zipLabel = sanitizeFilterLabel(L10n.tr("gtnhclienttweaks.dialog.zipFilterLabel"));
-        String allLabel = sanitizeFilterLabel(L10n.tr("gtnhclienttweaks.dialog.allFilesLabel"));
-        String filter = zipLabel + " (*.zip)|*.zip|" + allLabel + " (*.*)|*.*";
-        String safeTitle = title == null ? "" : title;
-
-        StringBuilder ps = new StringBuilder();
-        ps.append("$ErrorActionPreference = 'Stop'\n");
-        ps.append("[Console]::OutputEncoding = [System.Text.Encoding]::UTF8\n");
-        ps.append("Add-Type -AssemblyName System.Windows.Forms\n");
-        ps.append("Add-Type -AssemblyName System.Drawing\n");
-        ps.append("[System.Windows.Forms.Application]::EnableVisualStyles()\n");
-        ps.append("$owner = New-Object System.Windows.Forms.Form\n");
-        ps.append("$owner.Text = '").append(escapePowerShellSingleQuoted(safeTitle)).append("'\n");
-        ps.append("$owner.ShowInTaskbar = $true\n");
-        ps.append("$owner.TopMost = $true\n");
-        ps.append("$owner.Opacity = 0\n");
-        ps.append("$owner.FormBorderStyle = [System.Windows.Forms.FormBorderStyle]::FixedSingle\n");
-        ps.append("$owner.StartPosition = [System.Windows.Forms.FormStartPosition]::CenterScreen\n");
-        ps.append("$owner.Size = New-Object System.Drawing.Size(1, 1)\n");
-        ps.append("$d = New-Object ").append(save
-            ? "System.Windows.Forms.SaveFileDialog" : "System.Windows.Forms.OpenFileDialog").append('\n');
-        ps.append("$d.AutoUpgradeEnabled = $true\n");
-        ps.append("$d.Title = '").append(escapePowerShellSingleQuoted(safeTitle)).append("'\n");
-        ps.append("$d.Filter = '").append(escapePowerShellSingleQuoted(filter)).append("'\n");
-        ps.append("$d.DefaultExt = 'zip'\n");
-        ps.append("$d.RestoreDirectory = $true\n");
-        if (save) {
-            ps.append("$d.AddExtension = $true\n");
-            ps.append("$d.OverwritePrompt = $true\n");
-            if (suggestedFileName != null && !suggestedFileName.isEmpty()) {
-                ps.append("$d.FileName = '").append(escapePowerShellSingleQuoted(suggestedFileName)).append("'\n");
-            }
-        } else {
-            ps.append("$d.CheckFileExists = $true\n");
-            ps.append("$d.Multiselect = $false\n");
-        }
-        if (initialDir != null && Files.isDirectory(initialDir)) {
-            ps.append("$d.InitialDirectory = '")
-                .append(escapePowerShellSingleQuoted(initialDir.toAbsolutePath().normalize().toString()))
-                .append("'\n");
-        }
-        ps.append("try {\n");
-        ps.append("  $owner.Show()\n");
-        ps.append("  $owner.Activate()\n");
-        ps.append("  $owner.BringToFront()\n");
-        ps.append("  $res = $d.ShowDialog($owner)\n");
-        ps.append("  if ($res -eq [System.Windows.Forms.DialogResult]::OK -and -not [string]::IsNullOrWhiteSpace($d.FileName)) {\n");
-        ps.append("    [Console]::Out.Write($d.FileName)\n");
-        ps.append("    exit 0\n");
-        ps.append("  }\n");
-        ps.append("  exit 2\n");
-        ps.append("} catch {\n");
-        ps.append("  [Console]::Error.Write($_.Exception.Message)\n");
-        ps.append("  exit 3\n");
-        ps.append("} finally {\n");
-        ps.append("  if ($d -ne $null) { $d.Dispose() }\n");
-        ps.append("  if ($owner -ne $null) { $owner.Dispose() }\n");
-        ps.append("}\n");
-        return ps.toString();
+        return runWindowsPowerShellDialog(buildWindowsDialogScript(false, true, title, null, initialDir));
     }
 
     private static Path chooseZipViaWindowsPowerShell(boolean save, String title, String suggestedFileName, Path initialDir)
             throws IOException {
-        return runWindowsPowerShellDialog(buildWindowsDialogScript(save, title, suggestedFileName, initialDir));
+        return runWindowsPowerShellDialog(buildWindowsDialogScript(save, false, title, suggestedFileName, initialDir));
     }
 
     private static Path runWindowsPowerShellDialog(String script) throws IOException {
@@ -340,7 +306,7 @@ public final class DesktopActions {
             return Paths.get(dir, file).toAbsolutePath().normalize();
         } catch (UnsupportedOperationException e) {
             throw e;
-        } catch (Throwable t) {
+        } catch (RuntimeException | LinkageError | java.awt.AWTError t) {
             throw new UnsupportedOperationException(L10n.tr("gtnhclienttweaks.dialog.unavailable"), t);
         } finally {
             if (dialog != null) dialog.dispose();
@@ -380,7 +346,7 @@ public final class DesktopActions {
             return null;
         } catch (UnsupportedOperationException e) {
             throw e;
-        } catch (Throwable t) {
+        } catch (RuntimeException | LinkageError | java.awt.AWTError t) {
             throw new UnsupportedOperationException(L10n.tr("gtnhclienttweaks.dialog.unavailable"), t);
         } finally {
             if (owner != null) owner.dispose();
@@ -394,17 +360,7 @@ public final class DesktopActions {
             script.append(" default location POSIX file \"").append(escapeAppleScript(initialDir.toString())).append("\"");
         }
         script.append(")");
-        try {
-            ProcessResult res = runProcess("osascript", "-e", script.toString());
-            if (res.exitCode == 0 && !res.stdout.isEmpty()) {
-                return Paths.get(res.stdout).toAbsolutePath().normalize();
-            }
-            if (res.stderr.contains("-128") || res.stderr.toLowerCase(Locale.ROOT).contains("canceled")) {
-                return null;
-            }
-        } catch (IOException ignored) {
-        }
-        throw new UnsupportedOperationException(L10n.tr("gtnhclienttweaks.dialog.unavailable"));
+        return runMacDialog(script.toString());
     }
 
     private static Path chooseDirectoryViaLinuxTool(String title, Path initialDir) {
@@ -412,17 +368,7 @@ public final class DesktopActions {
         List<String[]> commands = new ArrayList<>();
         commands.add(new String[]{"zenity", "--file-selection", "--directory", "--title=" + title, "--filename=" + init});
         commands.add(new String[]{"kdialog", "--getexistingdirectory", init.isEmpty() ? "." : init});
-        for (String[] cmd : commands) {
-            try {
-                ProcessResult res = runProcess(cmd);
-                if (res.exitCode == 0 && !res.stdout.isEmpty()) {
-                    return Paths.get(res.stdout).toAbsolutePath().normalize();
-                }
-                if (res.exitCode == 1) return null;
-            } catch (IOException ignored) {
-            }
-        }
-        return null;
+        return chooseViaLinuxTools(commands);
     }
 
     private static Path chooseZipViaMacScript(boolean save, String suggestedFileName, Path initialDir) {
@@ -445,11 +391,14 @@ public final class DesktopActions {
             }
             script.append(")");
         }
+        return runMacDialog(script.toString());
+    }
+
+    private static Path runMacDialog(String script) {
         try {
-            ProcessResult res = runProcess("osascript", "-e", script.toString());
+            ProcessResult res = runProcess("osascript", "-e", script);
             if (res.exitCode == 0 && !res.stdout.isEmpty()) {
-                String path = res.stdout;
-                return Paths.get(path).toAbsolutePath().normalize();
+                return Paths.get(res.stdout).toAbsolutePath().normalize();
             }
             if (res.stderr.contains("-128") || res.stderr.toLowerCase(Locale.ROOT).contains("canceled")) {
                 return null;
@@ -477,12 +426,15 @@ public final class DesktopActions {
                 "--title=" + openTitle, "--filename=" + init, "--file-filter=" + filter});
             commands.add(new String[]{"kdialog", "--getopenfilename", init.isEmpty() ? "." : init, "*.zip"});
         }
+        return chooseViaLinuxTools(commands);
+    }
+
+    private static Path chooseViaLinuxTools(List<String[]> commands) {
         for (String[] cmd : commands) {
             try {
                 ProcessResult res = runProcess(cmd);
                 if (res.exitCode == 0 && !res.stdout.isEmpty()) {
-                    String path = res.stdout;
-                    return Paths.get(path).toAbsolutePath().normalize();
+                    return Paths.get(res.stdout).toAbsolutePath().normalize();
                 }
                 if (res.exitCode == 1) return null;
             } catch (IOException ignored) {

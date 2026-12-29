@@ -26,33 +26,16 @@ import java.util.zip.CRC32;
 public interface DataSource extends Closeable {
     String displayName();
     String subtitle();
-    boolean exists(String relPath);
-    default boolean exists(String path, Consumer<String> unreadable) { return exists(path); }
-    List<String> listChildren(String relDir);
-    List<String> listFilesRecursive(String relDir);
-    default List<String> listChildren(String dir, Consumer<String> unreadable) {
-        return listChildren(dir);
-    }
-    default List<String> listFilesRecursive(String dir, Consumer<String> unreadable) {
-        return listFilesRecursive(dir);
-    }
+    default boolean exists(String path) { return exists(path, ignored -> {}); }
+    boolean exists(String path, Consumer<String> unreadable);
+    List<String> listChildren(String dir, Consumer<String> unreadable);
+    List<String> listFilesRecursive(String dir, Consumer<String> unreadable);
     /** Enumerate directory children only; regular files are not malformed directories. */
-    default List<String> listDirectories(String dir, Consumer<String> unreadable) {
-        return listChildren(dir, unreadable);
-    }
-    // Whole-world copies must fail on unreadable subtrees instead of silently losing chunks.
-    default List<String> completeTree(String dir) throws IOException {
-        return listFilesRecursive(dir);
-    }
+    List<String> listDirectories(String dir, Consumer<String> unreadable);
 
     default void transfer(String path, java.io.OutputStream out, byte[] buffer) throws IOException {
-        transfer(path, out, buffer, null);
-    }
-
-    default void transfer(String path, java.io.OutputStream out, byte[] buffer,
-            MigrationItem.ProgressListener progress) throws IOException {
         try (OpenedFile file = openObserved(path)) {
-            file.transfer(path, out, buffer, progress);
+            file.transfer(path, out, buffer, null);
         }
     }
 
@@ -115,51 +98,32 @@ public interface DataSource extends Closeable {
         public void close() throws IOException { input.close(); }
     }
 
-    default OpenedFile openObserved(String path) throws IOException {
-        List<Long> stamp = fileStamp(path);
-        return new OpenedFile(stream(path), stamp.get(0), stamp.get(1));
-    }
+    OpenedFile openObserved(String path) throws IOException;
 
     /** Only for the current read-only scan. Execution uses fresh file stamps instead. */
     default List<Long> observedFileStamp(String path) throws IOException { return fileStamp(path); }
 
-    default String observedCurrentStamp(String path) throws IOException { return currentStamp(path); }
-
-    default Map<String, List<Long>> completeTreeStamps(String dir) throws IOException {
-        Map<String, List<Long>> result = new LinkedHashMap<>();
-        for (String file : completeTree(dir)) result.put(file, fileStamp(file));
-        return result;
-    }
-
-    /** Read-only world preview. Directory sources may use trusted enumeration attributes. */
-    default Map<String, List<Long>> previewTreeStamps(String dir) throws IOException {
-        return completeTreeStamps(dir);
-    }
+    /** Complete source metadata; a directory source must fail on unreadable subtrees. */
+    Map<String, List<Long>> completeTreeStamps(String dir) throws IOException;
 
     /** A fresh metadata sweep, not a read/write permission or a reusable preview cache. */
-    default Map<String, String> freshStamps(Iterable<String> paths) throws IOException {
-        Map<String, String> result = new LinkedHashMap<>();
+    default Map<String, List<Long>> freshStamps(Iterable<String> paths) throws IOException {
+        Map<String, List<Long>> result = new LinkedHashMap<>();
         for (String path : paths) {
             MigrationProgress.checkCancelled();
-            result.put(path, currentStamp(path));
+            result.put(path, fileStamp(path));
         }
         return result;
     }
 
     /** Stamp the observed file; archive entries additionally carry their CRC. */
-    default List<Long> fileStamp(String path) throws IOException {
-        return java.util.Arrays.asList(size(path), lastModified(path));
-    }
-
-    default String currentStamp(String path) throws IOException {
-        return exists(path) + ":" + fileStamp(path);
-    }
+    List<Long> fileStamp(String path) throws IOException;
 
     /** Follow the explicitly selected root itself, never an internal link or junction. */
     static Path checkedPath(Path root, Path path) throws IOException {
         // The native Windows provider reports ordinary entries reliably with NOFOLLOW and resolves
         // junctions in toRealPath. Keep other providers on complete per-segment real-path checks.
-        return checkedPath(root, path, true);
+        return checkedPath(root, path, true, null);
     }
 
     static boolean nativeWindows(Path root, Path path) {
@@ -167,10 +131,6 @@ public interface DataSource extends Closeable {
             && root.getFileSystem() == FileSystems.getDefault()
             && path.getFileSystem() == FileSystems.getDefault()
             && "sun.nio.fs.WindowsFileSystemProvider".equals(root.getFileSystem().provider().getClass().getName());
-    }
-
-    static Path checkedPath(Path root, Path path, boolean deepest) throws IOException {
-        return checkedPath(root, path, deepest, null);
     }
 
     static Path checkedPath(Path root, Path path, boolean deepest, Path expectedRoot) throws IOException {
@@ -229,7 +189,6 @@ public interface DataSource extends Closeable {
     final class RootBoundary {
         private final Path root, expectedReal;
         private final boolean ordinaryRoot;
-        long plainChecks, strictChecks;
 
         public RootBoundary(Path root) {
             this.root = root.toAbsolutePath().normalize();
@@ -252,14 +211,12 @@ public interface DataSource extends Closeable {
             Path normalized = path.toAbsolutePath().normalize();
             if (!normalized.startsWith(root)) throw DataSource.invalid();
             if (ordinaryPath(normalized, true)) {
-                plainChecks++;
                 return normalized;
             }
             return strictCheck(normalized);
         }
 
         public Path strictCheck(Path path) throws IOException {
-            strictChecks++;
             return checkedPath(root, path, expectedReal != null, expectedReal);
         }
 
@@ -353,8 +310,6 @@ public interface DataSource extends Closeable {
         private final Map<Path, BasicFileAttributes> directories = new java.util.HashMap<>();
         private final boolean plainLocal;
 
-        public PathObservation(Path root) throws IOException { this(root, false); }
-
         public PathObservation(Path root, boolean localNames) throws IOException {
             this(new RootBoundary(root), localNames);
         }
@@ -420,10 +375,11 @@ public interface DataSource extends Closeable {
         }
     }
 
-    byte[] readFile(String relPath) throws IOException;
-    InputStream stream(String path) throws IOException;
-    long size(String path);
-    long lastModified(String path);
+    default byte[] readFile(String path) throws IOException {
+        try (OpenedFile file = openObserved(path)) {
+            return file.read();
+        }
+    }
 
     default boolean isSameRoot(Path target) { return false; }
     default Object modSnapshot() { return null; }
@@ -468,10 +424,6 @@ public interface DataSource extends Closeable {
             clean.add(part);
         }
         return String.join("/", clean);
-    }
-
-    static DataSource open(Path rawInput) throws IOException {
-        return openResolved(resolveSourcePath(rawInput));
     }
 
     /** Open exactly the path already checked by the preview, even for nested launcher layouts. */

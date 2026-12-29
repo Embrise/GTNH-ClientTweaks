@@ -12,7 +12,7 @@ import gtnhclienttweaks.migration.model.MigrationSelection;
 import gtnhclienttweaks.migration.source.SourceInfo;
 import gtnhclienttweaks.migration.transfer.BackupCatalog;
 import gtnhclienttweaks.migration.transfer.RecoveryNoticeState;
-import gtnhclienttweaks.migration.transfer.MigrationEngine;
+import gtnhclienttweaks.migration.source.ArchiveDiscovery;
 import gtnhclienttweaks.ui.shared.DesktopActions;
 import gtnhclienttweaks.ui.shared.SingleClickScreen;
 import gtnhclienttweaks.ui.shared.UiChrome;
@@ -747,7 +747,7 @@ public final class MigrationScreen extends SingleClickScreen {
         worker(findTitle, findTitle, true, false, listener -> {
             InstanceDiscovery.Result instances = wantZips ? null : InstanceDiscovery.quick(game);
             List<DiscoveredSource> found = wantZips
-                ? MigrationEngine.discoverSources(game, false, true, listener) : instances.sources;
+                ? ArchiveDiscovery.find(game, listener) : instances.sources;
             return () -> {
                 browser.replace(found, instances);
                 go(MigrationPage.SOURCE, page == MigrationPage.SOURCE ? list.offset : 0);
@@ -1019,10 +1019,9 @@ public final class MigrationScreen extends SingleClickScreen {
 
     private static String currentWindowTitle() {
         try {
-            Class<?> display = Class.forName("org.lwjgl.opengl.Display");
-            Object winTitle = display.getMethod("getTitle").invoke(null);
-            return winTitle != null ? winTitle.toString() : "";
-        } catch (Throwable ignored) {
+            String title = org.lwjgl.opengl.Display.getTitle();
+            return title != null ? title : "";
+        } catch (RuntimeException | LinkageError ignored) {
             return "";
         }
     }

@@ -42,12 +42,6 @@ final class ArchiveWriter {
 
     static MigrationReport write(Path sourceGameDir, List<MigrationItem> items,
             Path outputZip, String instanceLabel, String modpackVersion, String note, boolean overwrite,
-            MigrationItem.ProgressListener progress, boolean includeMods, SettingsSnapshot snapshot) throws IOException {
-        return write(sourceGameDir, items, outputZip, instanceLabel, modpackVersion, note, overwrite, progress, includeMods, snapshot, s -> {});
-    }
-
-    static MigrationReport write(Path sourceGameDir, List<MigrationItem> items,
-            Path outputZip, String instanceLabel, String modpackVersion, String note, boolean overwrite,
             MigrationItem.ProgressListener progress, boolean includeMods, SettingsSnapshot snapshot,
             MigrationPreview.SourceCheck sourceCheck) throws IOException {
         Path srcRoot = sourceGameDir.toAbsolutePath().normalize();

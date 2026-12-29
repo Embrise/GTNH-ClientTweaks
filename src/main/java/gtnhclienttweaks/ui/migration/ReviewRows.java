@@ -7,7 +7,7 @@ import gtnhclienttweaks.migration.model.MigrationPlan;
 import gtnhclienttweaks.migration.model.MigrationSelection;
 import gtnhclienttweaks.migration.model.MigrationSelection.GroupSummary;
 import gtnhclienttweaks.migration.model.MigrationSelection.CountUnit;
-import gtnhclienttweaks.migration.transfer.MigrationEngine;
+import gtnhclienttweaks.migration.settings.ResourcePackOrder;
 import gtnhclienttweaks.ui.shared.UiChrome;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
 import java.util.ArrayList;
@@ -143,7 +143,7 @@ final class ReviewRows {
     private static String tr(String key, Object... args) { return L10n.tr("gtnhclienttweaks.migration." + key, args); }
 
     private static String policy(MigrationItem it, List<MigrationItem> items) {
-        if (it.category == Category.PACK_ORDER) return MigrationEngine.previewPackOrder(it, items);
+        if (it.category == Category.PACK_ORDER) return ResourcePackOrder.previewPackOrder(it, items);
         if (it.importSummary != null) return it.importSummary;
         if (it.category == Category.NEI_GLOBAL) return tr("policy.neiGlobal");
         return tr("policy.default");

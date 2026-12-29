@@ -16,10 +16,10 @@ final class WorldSave {
     private WorldSave() {}
 
     private static void link(DataSource src, Map<String, List<Long>> stamps, Map<String, Companion> parts,
-                             String dir, Companion part, boolean preview) throws IOException {
+                             String dir, Companion part) throws IOException {
         if (!exists(src, dir)) return;
         if (!DataSource.validateZipPath(dir).equals(dir)) throw DataSource.invalid();
-        Map<String,List<Long>> files = preview ? src.previewTreeStamps(dir) : src.completeTreeStamps(dir);
+        Map<String,List<Long>> files = src.completeTreeStamps(dir);
         if (part == Companion.NODES) files.keySet().removeIf(file -> !file.equals(dir + "/nodes.json"));
         if (files.isEmpty()) return;
         parts.put(dir, part);
@@ -52,11 +52,11 @@ final class WorldSave {
         return id;
     }
 
-    private static WorldSnapshot read(DataSource src, String folder, boolean preview) throws IOException {
+    private static WorldSnapshot read(DataSource src, String folder) throws IOException {
         Map<String, List<Long>> stamps = new LinkedHashMap<>();
         String root = "saves/" + folder;
         if (!DataSource.validateZipPath(root).equals(root)) throw DataSource.invalid();
-        stamps.putAll(preview ? src.previewTreeStamps(root) : src.completeTreeStamps(root));
+        stamps.putAll(src.completeTreeStamps(root));
         byte[] session = readSession(src, root, folder);
         String level = root + "/level.dat";
         if (!stamps.containsKey(level)) throw DataSource.invalid();
@@ -69,18 +69,18 @@ final class WorldSave {
         String id = stamps.containsKey(vp) ? prospectingId(src, vp) : "";
         Map<String, Companion> parts = new LinkedHashMap<>();
         String map = "journeymap/data/sp/" + folder;
-        link(src, stamps, parts, map, Companion.MAP, preview);
+        link(src, stamps, parts, map, Companion.MAP);
         String nodes = "TCNodeTracker/" + folder;
-        if (!folder.equalsIgnoreCase("sp_world") && exists(src, nodes + "/nodes.json")) link(src, stamps, parts, nodes, Companion.NODES, preview);
+        if (!folder.equalsIgnoreCase("sp_world") && exists(src, nodes + "/nodes.json")) link(src, stamps, parts, nodes, Companion.NODES);
         if (!id.isEmpty()) {
             String server = "visualprospecting/server/" + id;
-            link(src, stamps, parts, server, Companion.PROSPECTING, preview);
+            link(src, stamps, parts, server, Companion.PROSPECTING);
             List<String> errors = new ArrayList<>();
             List<String> players = src.listDirectories("visualprospecting/client", errors::add);
             if (!errors.isEmpty()) throw DataSource.invalid();
             for (String player : players) {
                 String client = "visualprospecting/client/" + player + "/" + id;
-                link(src, stamps, parts, client, Companion.PROSPECTING, preview);
+                link(src, stamps, parts, client, Companion.PROSPECTING);
             }
         }
         return new WorldSnapshot(folder, label, id, played, session, stamps, parts);
@@ -102,7 +102,7 @@ final class WorldSave {
     }
 
     static void verify(DataSource src, WorldSnapshot save) throws IOException {
-        WorldSnapshot now = read(src, save.folder, false);
+        WorldSnapshot now = read(src, save.folder);
         if (!save.sameSource(now))
             throw new IOException(L10n.tr("gtnhclienttweaks.migration.world.changed", save.folder));
     }
@@ -110,7 +110,7 @@ final class WorldSave {
     static void scan(DataSource src, String folder, List<MigrationItem> items, Set<String> vpIds,
                      ScanCoverage coverage) {
         try {
-            WorldSnapshot save = read(src, folder, true);
+            WorldSnapshot save = read(src, folder);
             if (!save.id.isEmpty()) vpIds.add(save.id);
             items.add(MigrationItem.world(save));
         } catch (IOException | IllegalArgumentException invalid) {

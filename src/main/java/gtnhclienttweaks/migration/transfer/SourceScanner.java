@@ -29,11 +29,6 @@ final class SourceScanner {
     private SourceScanner() {}
 
     static List<MigrationItem> scan(DataSource src, Path targetGameDir, String currentPlayerUuid,
-            MigrationItem.ProgressListener progress, ScanCoverage coverage, SettingsSnapshot snapshot) {
-        return scan(src, targetGameDir, currentPlayerUuid, progress, coverage, snapshot, null);
-    }
-
-    static List<MigrationItem> scan(DataSource src, Path targetGameDir, String currentPlayerUuid,
             MigrationItem.ProgressListener progress, ScanCoverage coverage, SettingsSnapshot snapshot, String targetVersion) {
         List<MigrationItem> items = new ArrayList<>();
         MigrationProgress.checkCancelled();

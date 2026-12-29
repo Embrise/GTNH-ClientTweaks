@@ -42,10 +42,6 @@ public final class PersonalSettings {
             || MAP_FILES.contains(path) || ModPreferences.supports(path);
     }
 
-    public static void scan(DataSource src, List<MigrationItem> items, ScanCoverage coverage, SettingsSnapshot snapshot) {
-        scan(src, items, coverage, snapshot, null);
-    }
-
     public static void scan(DataSource src, List<MigrationItem> items, ScanCoverage coverage, SettingsSnapshot snapshot,
                             String targetVersion) {
         add(src, items, coverage, snapshot, targetVersion, Category.GAME, "gtnhclienttweaks.migration.personal.gameDesc", ModPreferences.GAME);
@@ -115,11 +111,6 @@ public final class PersonalSettings {
         } catch (IllegalArgumentException | IOException invalid) {
             return true;
         }
-    }
-
-    public static String preview(DataSource src, MigrationItem item, Path game, SettingsSnapshot snapshot,
-            boolean exporting, ScanCoverage coverage) {
-        return preview(src, item, game, snapshot, exporting, coverage, null);
     }
 
     public static String preview(DataSource src, MigrationItem item, Path game, SettingsSnapshot snapshot,
@@ -419,7 +410,6 @@ public final class PersonalSettings {
 
     /** A file shared by categories only receives choices that actually include that file. */
     private static Set<Category> pathCategories(String path, Set<Category> chosen, List<MigrationItem> items) {
-        if (items.isEmpty()) return chosen;
         Set<Category> result = EnumSet.noneOf(Category.class);
         for (MigrationItem item : items)
             if (chosen.contains(item.category) && item.includesFile(path)) result.add(item.category);
@@ -454,10 +444,6 @@ public final class PersonalSettings {
             });
         }
         return values;
-    }
-
-    public static byte[] filter(String path, byte[] source, Set<Category> chosen, String version) {
-        return filter(path, source, chosen, version, Collections.emptyList());
     }
 
     public static byte[] filter(String path, byte[] source, Set<Category> chosen, String version,
@@ -505,11 +491,6 @@ public final class PersonalSettings {
         } catch (IOException | IllegalArgumentException e) {
             return true;
         }
-    }
-
-    public static byte[] merge(String path, byte[] source, byte[] target, Set<Category> chosen,
-                        Set<String> availablePacks, List<String> warnings, String version) {
-        return merge(path, source, target, chosen, availablePacks, warnings, version, Collections.emptyList());
     }
 
     public static byte[] merge(String path, byte[] source, byte[] target, Set<Category> chosen,

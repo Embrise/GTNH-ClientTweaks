@@ -24,7 +24,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
-import java.util.function.LongConsumer;
 
 /** Discover or recheck local clients without opening worlds; only explicit scans save verified paths. */
 public final class InstanceDiscovery {
@@ -151,11 +150,6 @@ public final class InstanceDiscovery {
         if (progress != null) progress.accept(new DiskProgress(phase, disk, processed, completed, total, directories, found));
     }
 
-    /** With an explicit folder, only that tree is searched (never launcher pointers outside it). */
-    public static Result find(Path currentGame, Path folder) {
-        return new InstanceSearch(currentGame, folder != null).find(folder);
-    }
-
     /** Lists drive choices without walking their contents or reading the cache. */
     public static List<Path> fixedDisks() throws IOException {
         return LocalScanVolumes.fixedRoots();
@@ -163,7 +157,7 @@ public final class InstanceDiscovery {
 
     public static Result quick(Path currentGame) {
         MigrationProgress.checkCancelled();
-        Result fresh = find(currentGame, null);
+        Result fresh = new InstanceSearch(currentGame, false).find(null);
         Map<Path, DiscoveredSource> combined = new LinkedHashMap<>();
         for (DiscoveredSource source : fresh.sources) combined.put(source.path, source);
         // Recheck the saved path hints separately. Only a match from this same refresh can
@@ -173,11 +167,6 @@ public final class InstanceDiscovery {
         return new Result(new ArrayList<>(combined.values()), fresh.limited || remembered.limited,
             remembered.folderUnavailable, fresh.checkedDirectories + remembered.checkedDirectories,
             remembered.skipped, remembered.saveFailed, remembered.cacheUnusable);
-    }
-
-    /** Checks only persisted paths; the quick source page also runs its separate launcher pass. */
-    public static Result recall(Path currentGame) {
-        return recall(currentGame, Collections.emptyMap());
     }
 
     private static Result recall(Path currentGame, Map<Path, DiscoveredSource> alreadyChecked) {
@@ -222,16 +211,7 @@ public final class InstanceDiscovery {
         return new Result(new ArrayList<>(verified.values()), limited, hasUnavailablePath, checked, skipped, saveFailed, !old.writable);
     }
 
-    /** Lightweight count callback used by command-line callers and fixtures. */
-    public static Result scanDisks(Path currentGame, List<Path> roots, LongConsumer progress) {
-        return scanSelectedDisks(currentGame, roots, progress == null ? null : p -> progress.accept(p.checkedDirectories));
-    }
-
-    /** The UI passes its explicitly selected fixed-drive roots; fixtures may pass small local trees. */
-    public static Result scanSelectedDisks(Path currentGame, List<Path> roots, Consumer<DiskProgress> progress) {
-        return scanSelectedDisks(currentGame, roots, progress, null);
-    }
-
+    /** Search only the selected fixed-drive roots, or small roots in isolated tests. */
     public static Result scanSelectedDisks(Path currentGame, List<Path> roots, Consumer<DiskProgress> progress, LiveScan live) {
         Path game = currentGame.toAbsolutePath().normalize();
         Set<Path> selected = new LinkedHashSet<>();

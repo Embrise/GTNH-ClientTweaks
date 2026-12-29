@@ -1,6 +1,8 @@
 package gtnhclienttweaks.migration.settings;
 
 import gtnhclienttweaks.codec.MiniJson;
+import gtnhclienttweaks.common.L10n;
+import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.migration.model.ScanCoverage.Status;
@@ -78,6 +80,26 @@ public final class ResourcePackOrder {
             else missing.add(name);
         }
         return new PackOrderResult(kept, missing);
+    }
+
+    public static Set<String> availablePacks(Set<String> existing, List<MigrationItem> items) {
+        Set<String> available = new HashSet<>(existing);
+        for (MigrationItem item : items)
+            if (item.selected() && item.category == Category.PACKS) available.add(MigrationItem.packName(item.sourceKey));
+        return available;
+    }
+
+    public static PackOrderResult packOrderResult(MigrationItem order, List<MigrationItem> items) {
+        return resolvePackOrder(order.activePacks, availablePacks(order.targetExistingPacks, items));
+    }
+
+    public static String previewPackOrder(MigrationItem order, List<MigrationItem> items) {
+        PackOrderResult result = packOrderResult(order, items);
+        if (!result.canApply()) return L10n.tr("gtnhclienttweaks.migration.packOrder.previewNone", result.missing);
+        if (result.missing != 0)
+            return L10n.tr("gtnhclienttweaks.migration.packOrder.previewPartial", result.kept.size(), result.requested(), result.missing);
+        return L10n.tr(result.matchesTarget(order.targetActivePacks) ? "gtnhclienttweaks.migration.packOrder.previewSame"
+            : "gtnhclienttweaks.migration.packOrder.previewAll", result.kept.size());
     }
 
     static String formatResourcePacks(List<String> packs) {

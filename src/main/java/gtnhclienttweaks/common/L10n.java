@@ -27,7 +27,7 @@ public final class L10n {
             if (localized != null && !localized.equals(key) && !localized.startsWith("Format error: ")) {
                 return localized;
             }
-        } catch (Throwable ignored) {
+        } catch (RuntimeException | LinkageError ignored) {
         }
         String pattern = fallbackMap().get(key);
         if (pattern == null) return key;
