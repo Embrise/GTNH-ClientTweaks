@@ -182,7 +182,7 @@ public final class Launcher {
         var process=new ProcessBuilder(command).directory(root.toFile()).inheritIO();
         var env=process.environment();var retained=retainedEnvironment(env,windows);env.clear();env.putAll(retained);
         env.put("GRADLE_USER_HOME",user.toString());env.put("JAVA_HOME",executable.getParent().getParent().toString());
-        env.put("CLIENTTWEAKS_TOOL_LOCK_OWNER",Long.toString(ProcessHandle.current().pid()));
+        env.put("CLIENTTWEAKS_TOOL_LOCK_OWNER",ownerIdentity());
         env.put("PATH",executable.getParent()+java.io.File.pathSeparator+retained.getOrDefault("PATH",""));
         for(String key:List.of("HOME","USERPROFILE","APPDATA","LOCALAPPDATA","XDG_DATA_HOME"))env.put(key,base.resolve("home").toString());
         for(String key:List.of("TEMP","TMP","TMPDIR"))env.put(key,base.resolve("tmp").toString());
@@ -193,7 +193,7 @@ public final class Launcher {
         var paths=new ArrayList<String>();
         for(String set:sets){Path p=classes.resolve(set);plain(p,true);paths.add(p.toString());}
         boolean windows=System.getProperty("os.name").startsWith("Windows");
-        var command=new ArrayList<>(List.of(Path.of(System.getProperty("java.home"),"bin",windows?"java.exe":"java").toString(),"-cp",String.join(java.io.File.pathSeparator,paths),"gtnhclienttweaks.maintenance."+entry));
+        var command=new ArrayList<>(List.of(Path.of(System.getProperty("java.home"),"bin",windows?"java.exe":"java").toString(),"-cp",String.join(java.io.File.pathSeparator,paths),"tools.Launcher","--compiled-consumer",entry));
         String toolchainPaths=System.getProperty("org.gradle.java.installations.paths");
         if(toolchainPaths!=null&&!toolchainPaths.isBlank())command.add(1,"-Dorg.gradle.java.installations.paths="+toolchainPaths);
         if("false".equals(System.getProperty("org.gradle.java.installations.auto-detect")))
@@ -201,7 +201,48 @@ public final class Launcher {
         command.addAll(args);
         // Preserve the caller's real Git index and explicitly selected transaction
         // environment. Production Gradle itself has its separate isolated guard.
-        return new ProcessBuilder(command).directory(root.toFile()).inheritIO().start().waitFor();
+        var consumer=new ProcessBuilder(command).directory(root.toFile()).inheritIO();
+        consumer.environment().put("CLIENTTWEAKS_TOOL_LOCK_OWNER",ownerIdentity());
+        return consumer.start().waitFor();
+    }
+    static String ownerIdentity() {
+        var owner=ProcessHandle.current();
+        return owner.pid()+":"+owner.info().startInstant().orElseThrow(()->new IllegalStateException("Cannot determine maintenance parent start time")).toEpochMilli();
+    }
+    static boolean liveOwner(String identity) {
+        if(identity==null||!identity.matches("[1-9][0-9]*:[1-9][0-9]*"))return false;
+        try {
+            String[] fields=identity.split(":");
+            return ProcessHandle.of(Long.parseLong(fields[0])).filter(ProcessHandle::isAlive)
+                .flatMap(p->p.info().startInstant()).map(t->t.toEpochMilli()==Long.parseLong(fields[1])).orElse(false);
+        } catch(RuntimeException unavailable){return false;}
+    }
+    static FileChannel childChannel(Path root) throws Exception {
+        Path path=workspace(root).resolve("maintenance.child.lock");
+        if(exists(path))plain(path,false);
+        return FileChannel.open(path,StandardOpenOption.CREATE,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS);
+    }
+    static FileLock awaitChild(FileChannel channel) throws Exception {
+        FileLock held=channel.tryLock();
+        if(held==null) {
+            System.out.println("Waiting for an active maintenance child to finish...");
+            held=channel.lock();
+        }
+        return held;
+    }
+    private static int compiledConsumer(Path root,List<String> args) throws Exception {
+        if(args.size()<2||!List.of("Privacy","Version","Checks","JavaChecks","Main").contains(args.get(1)))
+            throw new IllegalArgumentException("Unknown compiled maintenance consumer");
+        String owner=System.getenv("CLIENTTWEAKS_TOOL_LOCK_OWNER");
+        if(!liveOwner(owner))throw new IllegalStateException("Maintenance parent ended before child startup; retry");
+        try(var channel=childChannel(root); var held=awaitChild(channel)) {
+            // A late child from an ended parent must not enter a newer operation output domain.
+            if(!liveOwner(owner))throw new IllegalStateException("Maintenance parent ended before child startup; retry");
+            var method=Class.forName("gtnhclienttweaks.maintenance."+args.get(1)).getDeclaredMethod("main",String[].class);
+            method.setAccessible(true);
+            method.invoke(null,(Object)args.subList(2,args.size()).toArray(String[]::new));
+            return 0;
+        }
     }
     public static int dispatch(Path root,List<String> args) throws Exception {
         String action=args.get(0);
@@ -245,7 +286,9 @@ public final class Launcher {
             if(!Files.isRegularFile(root.resolve("tools/Launcher.java"))||!Files.isRegularFile(root.resolve("tools/settings.gradle")))
                 throw new IllegalArgumentException("Run from the ClientTweaks repository root");
             var args=List.of(argv);
-            if(args.isEmpty()||args.get(0).equals("--help")) {
+            if(!args.isEmpty()&&args.get(0).equals("--compiled-consumer")) {
+                status=compiledConsumer(root,args);
+            } else if(args.isEmpty()||args.get(0).equals("--help")) {
                 System.out.println("java tools/Launcher.java <prepare-tools|prepare|gradle|version|privacy|checks|java-checks|test|install|release|verify-full|compare-candidate|packs> [options]");
                 status=args.isEmpty()?2:0;
             } else if(args.equals(List.of("packs","--help"))) {
@@ -271,6 +314,8 @@ public final class Launcher {
                         held=channel.lock();
                     }
                     try(FileLock ignored=held) {
+                        // Drain a child that survived termination of its former parent.
+                        try(var child=childChannel(root); var drained=awaitChild(child)) {}
                         status=dispatch(root,args);
                     }
                 }

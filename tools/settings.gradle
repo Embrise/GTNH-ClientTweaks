@@ -22,25 +22,43 @@ if (files.readString(owned.resolve('owner')) != marker) throw new GradleExceptio
 plain(selectedHome,true)
 if (selectedHome != owned.resolve('user-home'))
     throw new GradleException('Use the prepared project Gradle user home')
-// Direct IDE Gradle operations use the same standalone lock. The source
-// launcher owns it across its child Gradle build and subsequent Java call.
+// A launcher holds the operation lock through compilation and consumption.
+// The live child separately owns this lease until it actually finishes, even
+// if the launcher is killed. Direct IDE builds acquire locks in the same order.
 def lockOwner = System.getenv('CLIENTTWEAKS_TOOL_LOCK_OWNER')
-if (standalone && lockOwner && (!(lockOwner ==~ /[1-9][0-9]*/) || !ProcessHandle.of(Long.parseLong(lockOwner)).filter { it.isAlive() }.isPresent()))
-    throw new GradleException('Standalone maintenance lock owner is no longer running; retry the command')
-if (standalone) gradle.startParameter.offline = true
-if (standalone && !lockOwner) {
-    def lockPath = owned.resolve('maintenance.execution.lock')
+def liveOwner = {
+    if (!(lockOwner ==~ /[1-9][0-9]*:[1-9][0-9]*/)) return false
+    def identity = lockOwner.split(':')
+    try {
+        return ProcessHandle.of(Long.parseLong(identity[0])).filter { it.isAlive() }
+            .flatMap { it.info().startInstant() }.map { it.toEpochMilli() == Long.parseLong(identity[1]) }.orElse(false)
+    } catch (RuntimeException unavailable) { return false }
+}
+def hold = { String name ->
+    def lockPath = owned.resolve(name)
     if (files.exists(lockPath,nofollow)) plain(lockPath,false)
     def channel = java.nio.channels.FileChannel.open(lockPath,java.nio.file.StandardOpenOption.CREATE,
         java.nio.file.StandardOpenOption.WRITE,nofollow)
-    def held = channel.tryLock()
-    if (held == null) {
-        logger.lifecycle('Waiting for another standalone maintenance operation to finish...')
-        held = channel.lock()
+    try {
+        def held = channel.tryLock()
+        if (held == null) {
+            logger.lifecycle('Waiting for another standalone maintenance operation to finish...')
+            held = channel.lock()
+        }
+        gradle.buildFinished {
+            try { held.release() } finally { channel.close() }
+        }
+    } catch (Throwable failure) {
+        channel.close()
+        throw failure
     }
-    gradle.buildFinished {
-        try { held.release() } finally { channel.close() }
-    }
+}
+if (standalone) {
+    gradle.startParameter.offline = true
+    if (lockOwner && !liveOwner()) throw new GradleException('Maintenance parent ended before child startup; retry')
+    if (!lockOwner) hold('maintenance.execution.lock')
+    hold('maintenance.child.lock')
+    if (lockOwner && !liveOwner()) throw new GradleException('Maintenance parent ended before child startup; retry')
 }
 if (!files.exists(output,nofollow)) files.createDirectory(output)
 plain(output,true)
