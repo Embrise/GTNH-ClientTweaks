@@ -99,6 +99,29 @@ nav button[aria-pressed=true]{background:var(--segment-selected);color:var(--seg
 }
 @media(max-height:550px) and (orientation:landscape){.preview-footer{display:block}.preview-footer .pixel{margin-top:6px}.theme-button{min-height:30px;padding:4px 7px}}
 @media(max-width:520px) and (orientation:landscape){.controls{border-right:0;border-bottom:1px solid var(--line)}}
+
+/* On roomy desktop windows, the collapsed workspace fits the actual browser viewport.
+   Opening any detail returns to the normal, scrollable document. */
+@media(min-width:1000px) and (min-height:680px) and (orientation:landscape){
+ body:not(:has(details[open])){
+  height:100dvh;display:grid;grid-template-rows:auto minmax(0,1fr) auto;gap:10px;
+  padding-block:clamp(10px,1.2vh,18px)
+ }
+ body:not(:has(details[open])) header{margin-bottom:0;padding:0}
+ body:not(:has(details[open])) .workspace{min-height:0;grid-template-rows:minmax(0,1fr)}
+ body:not(:has(details[open])) .panel{min-height:0;padding:12px}
+ body:not(:has(details[open])) .controls{display:flex;flex-direction:column}
+ body:not(:has(details[open])) .control-title,body:not(:has(details[open])) .control-grid{flex:none}
+ body:not(:has(details[open])) .desk-picks{display:flex;flex-direction:column;flex:1;min-height:0}
+ body:not(:has(details[open])) .desk-picks h2{flex:none}
+ body:not(:has(details[open])) .presets-scroll{min-height:0;max-height:none;flex:1}
+ body:not(:has(details[open])) .preview{display:flex;flex-direction:column}
+ body:not(:has(details[open])) .preview-top,body:not(:has(details[open])) .status,body:not(:has(details[open])) #pageBox,body:not(:has(details[open])) .preview-footer{flex:none}
+ body:not(:has(details[open])) .stage{flex:1;min-height:0}
+ body:not(:has(details[open])) #screen{flex:none;width:auto;height:auto;max-width:100%;max-height:100%}
+ body:not(:has(details[open])) .utilities{margin-top:0}
+ body:not(:has(details[open])) .utility summary{min-height:60px;padding:10px 14px}
+}
 </style>
 <header><div class="heading"><small>GTNH-ClientTweaks · @VERSION@</small><h1>合成站布局预览</h1></div><div class="header-actions"><button class="theme-button" id="themeToggle" type="button" aria-label="切换到亮色主题"><svg class="icon theme-sun" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg><svg class="icon theme-moon" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 15a8.5 8.5 0 0 1-11-11A8.6 8.6 0 1 0 20 15Z"/></svg><span id="themeLabel">亮色</span></button><a href="https://github.com/Embrise/GTNH-ClientTweaks">GitHub ↗</a></div></header>
 <main class="workspace">
