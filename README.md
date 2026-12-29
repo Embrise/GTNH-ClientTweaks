@@ -28,10 +28,13 @@
 
 ### 实机展示
 
-| 数据迁移与备份 | 合成站布局 |
-| :---: | :---: |
-| [![选择迁移内容并查看导入后的设置](docs/images/第2步选择迁移内容.png)](docs/images/第2步选择迁移内容.png) | [![合成站连接 200 格容器的倒 U 形布局](docs/images/crafting-station.png)](docs/images/crafting-station.png) |
-| 逐项选择迁移内容、预览差异 | 倒 U 形布局为两侧 NEI 留出空间 |
+**数据迁移与备份**
+
+![逐项选择迁移内容并查看导入后的设置](docs/images/第2步选择迁移内容.png)
+
+**合成站布局**
+
+![合成站连接 200 格容器时的倒 U 形布局](docs/images/crafting-station.png)
 
 ## 安装
 
