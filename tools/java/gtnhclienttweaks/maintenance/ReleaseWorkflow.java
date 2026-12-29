@@ -116,25 +116,68 @@ class ReleaseWorkflow {
         return new Candidate(n,head,tree,pages,files,manifest,inputs(files.get(n.inputs()),files.get(n.jar())),
             jarEntries(files.get(n.jar()),files.get("mcmod.info"),n.version));
     }
-    Candidate approved(Names n,Path file,String digest) throws Exception {
-        require(validSha(digest),"Requires exact approval digest");byte[] raw=read(file);
-        require(sha(raw).equalsIgnoreCase(digest),"Approved metadata digest differs");
-        var review=map(json(raw));require("exact-v1".equals(review.get("artifactContract"))&&n.version.equals(review.get("version")),"Invalid approval");
-        String head=exact(string(review.get("sourceCommit"))),tree=g("rev-parse",head+"^{tree}"),pages=exact(string(review.get("cachedPagesCommit")));
-        require(tree.equals(review.get("sourceTree")),"Wrong approved tree");
-        var records=map(review.get("files"));require(records.keySet().equals(n.all()),"Wrong approval file set");
-        var files=new TreeMap<String,byte[]>();for(String name:n.all()){
-            Path p=ordinary(file.toAbsolutePath().getParent().resolve(name),false,true);
-            Path live=root.resolve(n.sources().contains(name)?name:"build/"+name);
-            require(!p.equals(live.toAbsolutePath().normalize())&&(!Files.exists(live)||!Files.isSameFile(p,live)),"Approval must be independent of outputs");
-            var record=map(records.get(name));byte[] data=read(p);
-            require(exactNumber(record.get("size"),data.length)&&sha(data).equals(record.get("sha256")),"Approval file changed: "+name);files.put(name,data);
-        }
-        return validate(n,head,tree,pages,files);
+    record ApprovalFiles(String head, String tree, String pages, Map<String,byte[]> files) {}
+
+    static Map<String,Object> approvalMetadata(Path file, String digest) throws Exception {
+        require(validSha(digest), "Requires exact approval digest");
+        byte[] raw = read(file);
+        require(sha(raw).equalsIgnoreCase(digest), "Approved metadata digest differs");
+        var review = map(json(raw));
+        require("exact-v1".equals(review.get("artifactContract")), "Invalid approval contract");
+        return review;
     }
-    void unchanged(Candidate c,Path approved,String digest) throws Exception {
-        var rebuilt=approved(c.names,approved,digest);require(c.head.equals(rebuilt.head)&&c.pages.equals(rebuilt.pages),"Review identity changed");
-        for(String name:c.names.all())same(c.files.get(name),rebuilt.files.get(name),"Review bytes changed");
+
+    static Names approvedNames(Path file, String digest) throws Exception {
+        return Names.of(string(approvalMetadata(file, digest).get("version")));
+    }
+
+    Names sourceNames() throws Exception {
+        return Names.of(sourceVersion(source(g("rev-parse", "HEAD"), "mcmod.info")));
+    }
+
+    private ApprovalFiles readApproval(Names n, Path file, String digest) throws Exception {
+        var review = approvalMetadata(file, digest);
+        require(n.version.equals(review.get("version")), "Invalid approval identity");
+        String head = exact(string(review.get("sourceCommit")));
+        String tree = g("rev-parse", head + "^{tree}");
+        String pages = exact(string(review.get("cachedPagesCommit")));
+        require(tree.equals(review.get("sourceTree")), "Wrong approved tree");
+        var records = map(review.get("files"));
+        require(records.keySet().equals(n.all()), "Wrong approval file set");
+
+        var files = new TreeMap<String,byte[]>();
+        for (String name : n.all()) {
+            Path p = ordinary(file.toAbsolutePath().getParent().resolve(name), false, true);
+            Path live = root.resolve(n.sources().contains(name) ? name : "build/" + name);
+            require(!p.equals(live.toAbsolutePath().normalize())
+                    && (!Files.exists(live) || !Files.isSameFile(p, live)),
+                    "Approval must be independent of outputs");
+            var record = map(records.get(name));
+            byte[] data = read(p);
+            require(exactNumber(record.get("size"), data.length)
+                    && sha(data).equals(record.get("sha256")), "Approval file changed: " + name);
+            files.put(name, data);
+        }
+        return new ApprovalFiles(head, tree, pages, files);
+    }
+
+    Candidate approved(Names n, Path file, String digest) throws Exception {
+        var current = readApproval(n, file, digest);
+        return validate(n, current.head, current.tree, current.pages, current.files);
+    }
+
+    void unchanged(Candidate c, Path approved, String digest) throws Exception {
+        // Recheck the exact digest, independent ordinary paths, file identities,
+        // bytes and Git objects before each sensitive action. The original
+        // candidate already passed semantic validation of these very bytes;
+        // reparsing its historical commits and decompressing its JAR would not
+        // establish any additional fact if the inputs are still identical.
+        var current = readApproval(c.names, approved, digest);
+        require(c.head.equals(current.head) && c.tree.equals(current.tree)
+                && c.pages.equals(current.pages), "Review identity changed");
+        for (String name : c.names.all()) {
+            same(c.files.get(name), current.files.get(name), "Review bytes changed: " + name);
+        }
     }
     void compare(Candidate a,Candidate b,boolean exactJar) {
         require(a.inputs.equals(b.inputs)&&a.entries.equals(b.entries)&&eq(a.index(),b.index()),"Rebuilt product differs");
@@ -171,23 +214,65 @@ class ReleaseWorkflow {
         byte[] data=encode(metadata);writeNew(target.resolve("metadata.json"),data);
         System.out.println("Local candidate: "+target+"\nReview metadata SHA256: "+sha(data)+"\nNo remote publication. Independent review and actual game acceptance remain.");
     }
-    static int run(Path root,String[] args) throws Exception {
-        var options=new LinkedHashMap<String,String>();var keys=Set.of("--prepare","--publish","--pack-dir","--reuse","--reuse-sha256","--approved","--approved-sha256","--authorize-tag","--authorize-online");
-        if(args.length==1&&args[0].equals("--help")){System.out.println("java tools/Launcher.java release [--pack-dir DIRECTORY | --prepare VERSION --pack-dir DIRECTORY | --prepare VERSION --reuse METADATA --reuse-sha256 SHA | --publish VERSION --approved METADATA --approved-sha256 SHA --authorize-tag TAG --authorize-online TAG]");return 0;}
-        for(int i=0;i<args.length;i+=2){require(i+1<args.length&&keys.contains(args[i])&&!options.containsKey(args[i]),"Unknown or duplicate release option");options.put(args[i],args[i+1]);}
-        Version.requireGitRoot(root);
-        String prep=options.get("--prepare"),pub=options.get("--publish");var flow=new ReleaseWorkflow(root);
-        require(prep==null||pub==null,"Select one mode");Path packs=path(options,"--pack-dir"),reuse=path(options,"--reuse");
-        if(pub!=null){
-            var n=Names.of(pub);
-            require(options.keySet().equals(Set.of("--publish","--approved","--approved-sha256","--authorize-tag","--authorize-online"))
-                &&n.tag.equals(options.get("--authorize-tag"))&&n.tag.equals(options.get("--authorize-online")),"Publication requires separately authorized exact tag and online scope");
-            new ReleasePublication(flow).publish(n,path(options,"--approved"),options.get("--approved-sha256"));return 0;
+    static int run(Path root, String[] args) throws Exception {
+        var options = new LinkedHashMap<String,String>();
+        var keys = Set.of("--prepare", "--publish", "--pack-dir", "--reuse", "--reuse-sha256",
+                "--approved", "--approved-sha256", "--authorize-tag", "--authorize-online");
+        if (args.length == 1 && args[0].equals("--help")) {
+            System.out.println("java tools/Launcher.java release [--pack-dir DIRECTORY | "
+                    + "--prepare --pack-dir DIRECTORY | --prepare --reuse METADATA --reuse-sha256 SHA | "
+                    + "--publish --approved METADATA --approved-sha256 SHA --authorize-tag TAG --authorize-online TAG]");
+            return 0;
         }
-        require(!options.containsKey("--approved")&&!options.containsKey("--approved-sha256")&&!options.containsKey("--authorize-tag")&&!options.containsKey("--authorize-online"),"Publication options require --publish");
-        require((reuse==null)==(!options.containsKey("--reuse-sha256"))&&(reuse==null||prep!=null&&packs==null),"Invalid reuse options");
-        if(prep!=null)flow.prepare(Names.of(prep),packs,reuse,options.get("--reuse-sha256"));
-        else {require(reuse==null&&packs!=null,"Full verification requires --pack-dir");flow.build(Names.of(sourceVersion(read(root.resolve("mcmod.info")))),packs,false,false);}
+        for (int i = 0; i < args.length;) {
+            String key = args[i++];
+            require(keys.contains(key) && !options.containsKey(key), "Unknown or duplicate release option");
+            boolean mode = key.equals("--prepare") || key.equals("--publish");
+            // Keep the historical explicit VERSION form as a checked override.
+            if (mode && (i == args.length || keys.contains(args[i]))) {
+                options.put(key, "");
+            } else {
+                require(i < args.length && !keys.contains(args[i]), "Missing release option value: " + key);
+                options.put(key, args[i++]);
+            }
+        }
+
+        Version.requireGitRoot(root);
+        String prep = options.get("--prepare");
+        String pub = options.get("--publish");
+        var flow = new ReleaseWorkflow(root);
+        require(prep == null || pub == null, "Select one mode");
+        Path packs = path(options, "--pack-dir");
+        Path reuse = path(options, "--reuse");
+        if (pub != null) {
+            require(options.keySet().equals(Set.of("--publish", "--approved", "--approved-sha256",
+                    "--authorize-tag", "--authorize-online")), "Publication requires both exact authorizations");
+            Path approved = path(options, "--approved");
+            String digest = options.get("--approved-sha256");
+            var n = approvedNames(approved, digest);
+            require(pub.isEmpty() || n.version.equals(pub), "Explicit publish version differs from approval");
+            require(n.tag.equals(options.get("--authorize-tag"))
+                    && n.tag.equals(options.get("--authorize-online")),
+                    "Publication requires separately authorized exact tag and online scope");
+            System.out.println("Selected approved identity: " + n.tag);
+            new ReleasePublication(flow).publish(n, approved, digest);
+            return 0;
+        }
+        require(!options.containsKey("--approved") && !options.containsKey("--approved-sha256")
+                && !options.containsKey("--authorize-tag") && !options.containsKey("--authorize-online"),
+                "Publication options require --publish");
+        require((reuse == null) == !options.containsKey("--reuse-sha256")
+                && (reuse == null || prep != null && packs == null), "Invalid reuse options");
+        if (prep != null) {
+            require((packs != null) != (reuse != null), "Choose pack verification or reviewed text-only reuse");
+            var n = flow.sourceNames();
+            require(prep.isEmpty() || n.version.equals(prep), "Explicit version differs from committed source");
+            System.out.println("Selected committed candidate identity: " + n.tag);
+            flow.prepare(n, packs, reuse, options.get("--reuse-sha256"));
+        } else {
+            require(reuse == null && packs != null, "Full verification requires --pack-dir");
+            flow.build(Names.of(sourceVersion(read(root.resolve("mcmod.info")))), packs, false, false);
+        }
         return 0;
     }
     static Path path(Map<String,String> options,String key){return options.containsKey(key)?Path.of(options.get(key)):null;}

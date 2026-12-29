@@ -38,8 +38,12 @@ public final class ReleaseCandidateTest {
         for(var e:files.entrySet()){writeNew(candidate.resolve(e.getKey()),e.getValue());records.put(e.getKey(),obj("size",(long)e.getValue().length,"sha256",sha(e.getValue())));}
         Path review=candidate.resolve("metadata.json");var meta=obj("artifactContract","exact-v1","sourceCommit",head,"sourceTree",tree,"cachedPagesCommit",pages,"version",version,"files",records);
         byte[] raw=encode(meta);writeNew(review,raw);var reviewed=flow.approved(n,review,sha(raw));check(eq(c.jar(),reviewed.jar()),"Approval reads actual original");
+        check(flow.sourceNames().equals(n) && approvedNames(review,sha(raw)).equals(n),"Derived committed and approved identities");
+        reject(()->approvedNames(review,sha(bytes("wrong"))),"Do not derive identity from unapproved metadata");
         reject(()->flow.approved(n,review,sha(bytes("wrong"))),"Wrong approval digest accepted");
-        put(candidate.resolve(n.body()),bytes("Tampered"));reject(()->flow.approved(n,review,sha(raw)),"Tampered approved material");
+        put(candidate.resolve(n.body()),bytes("Tampered"));
+        reject(()->flow.approved(n,review,sha(raw)),"Tampered approved material");
+        reject(()->flow.unchanged(reviewed,review,sha(raw)),"Changed approved bytes must be rechecked before side effect");
         put(candidate.resolve(n.body()),c.body());flow.unchanged(c,review,sha(raw));
         var bad=new TreeMap<>(files);bad.put("mcmod.info",bytes("[]"));reject(()->flow.validate(n,head,tree,pages,bad),"Source detached from commit");
         var badInputs=new TreeMap<>(files);badInputs.put(n.inputs(),bytes("{}"));reject(()->flow.validate(n,head,tree,pages,badInputs),"Candidate inputs detached");
@@ -48,6 +52,7 @@ public final class ReleaseCandidateTest {
         Path shared=root.resolve("build/shared.md");
         Files.createLink(shared,candidate.resolve(n.body()));
         reject(()->flow.approved(n,review,sha(raw)),"Arbitrary extra hardlink must invalidate reviewed file");
+        reject(()->flow.unchanged(reviewed,review,sha(raw)),"Reused semantic proof must still reject changed link ownership");
         Files.delete(shared);flow.unchanged(c,review,sha(raw));
         // Production effective URL/config check is entirely local, not a remote query.
         flow.git("remote","add","origin",ORIGIN);

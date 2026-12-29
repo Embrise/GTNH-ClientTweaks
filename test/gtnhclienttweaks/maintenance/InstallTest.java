@@ -21,7 +21,7 @@ public final class InstallTest {
     static Path jar(Path path,String version) throws IOException {
         Files.createDirectories(path.getParent());
         try(var out=new ZipOutputStream(Files.newOutputStream(path))) {
-            put(out,"META-INF/MANIFEST.MF","Manifest-Version: 1.0\r\nFMLCorePlugin: gtnhclienttweaks.Plugin\r\n".getBytes(StandardCharsets.UTF_8));
+            put(out,"META-INF/MANIFEST.MF",("Manifest-Version: 1.0\r\nFMLCorePlugin: gtnhclienttweaks.Plugin\r\nImplementation-Version: "+version+"\r\n").getBytes(StandardCharsets.UTF_8));
             put(out,"mcmod.info",("[{\"modid\":\"gtnhclienttweaks\",\"version\":\""+version+"\"}]").getBytes(StandardCharsets.UTF_8));
             byte[] body={(byte)0xca,(byte)0xfe,(byte)0xba,(byte)0xbe};
             put(out,"gtnhclienttweaks/Plugin.class",body); put(out,"gtnhclienttweaks/ClientTweaks.class",body);
@@ -36,6 +36,28 @@ public final class InstallTest {
     static Install.Artifact incoming(Path root) throws Exception { return Install.artifact(jar(root.resolve(NEW),"2.9-0.4.1")); }
     static Path old(Install.Target t) throws IOException { return jar(t.mods().resolve(OLD),"2.9-0.4.0"); }
     static long count(Path path) throws IOException { try(var files=Files.list(path)) { return files.count(); } }
+    static void builtResults(Path base) throws Exception {
+        String version = "2.9-0.4.1+dev1.abcdef0";
+        Path result = Files.createDirectory(base.resolve("build-result"));
+        Path product = jar(result.resolve("GTNH-ClientTweaks-"+version+".jar"),version);
+        Path digest = result.resolve("GTNH-ClientTweaks-"+version+".sha256");
+        byte[] source = "[{\"modid\":\"gtnhclienttweaks\",\"version\":\"2.9-0.4.1\"}]".getBytes(StandardCharsets.UTF_8);
+        Files.writeString(digest,Install.sha(product)+"\n");
+        check(Install.builtArtifact(result,source).path().equals(product),"Only this build's explicit product selected");
+        Path unknown = result.resolve("keep");
+        Files.writeString(unknown,"unknown");
+        fails(()->Install.builtArtifact(result,source),"Unknown output must not be ignored");
+        check(Files.readString(unknown).equals("unknown"),"Unknown result remains untouched");
+        Files.delete(unknown);
+        Files.writeString(digest,"wrong");
+        fails(()->Install.builtArtifact(result,source),"Result digest mismatch");
+        Files.writeString(digest,Install.sha(product)+"\n");
+        byte[] wrong = "[{\"modid\":\"gtnhclienttweaks\",\"version\":\"2.10-0.4.1\"}]".getBytes(StandardCharsets.UTF_8);
+        fails(()->Install.builtArtifact(result,wrong),"Wrong compatibility identity");
+        Path stale = jar(result.resolve(OLD),"2.9-0.4.0");
+        fails(()->Install.builtArtifact(result,source),"Old product cannot substitute for current result");
+        check(Files.exists(stale),"No stale product deletion");
+    }
     public static void main(String[] args) throws Exception {
         if(args.length==2&&args[0].equals("hold")) {
             // JDK Windows provider supports an actual no-delete-sharing handle.
@@ -57,6 +79,7 @@ public final class InstallTest {
         }
         Path root=Files.createTempDirectory("ct-install-test-").toRealPath();
         try {
+            builtResults(root);
             config(root); normal(root); rejects(root); staging(root); race(root); sameBytes(root); independent(root); retention(root); interruption(root); longPath(root);
             System.out.println("Install synthetic tests passed: "+checks+" checks");
         } finally {

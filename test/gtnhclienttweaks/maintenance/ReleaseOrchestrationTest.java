@@ -80,6 +80,7 @@ public final class ReleaseOrchestrationTest {
     public static void main(String[] args)throws Exception{
         var a=new Fixture();
         reject(()->ReleaseWorkflow.run(a.root,new String[]{"--publish",a.n.version(),"--approved",a.approval.toString(),"--approved-sha256",a.digest}),"No explicit authorization");
+        reject(()->ReleaseWorkflow.run(a.root,new String[]{"--publish","--approved",a.approval.toString(),"--approved-sha256",a.digest,"--authorize-tag",a.n.tag()}),"Derived identity still requires online scope");
         check(a.tagPush==0&&a.pagesPush==0&&a.builds==0,"No authorization means no side effects");
         reject(()->a.pub.publish(a.n,a.approval,sha(bytes("Wrong digest"))),"Wrong approval accepted");
         check(a.tagPush==0&&a.pagesPush==0,"Wrong approval must stop");

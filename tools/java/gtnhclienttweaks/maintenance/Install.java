@@ -62,25 +62,64 @@ final class Install {
     }
 
     private static Artifact build(Path root) throws Exception {
-        List<Object> source=Json.array(Json.read(root.resolve("mcmod.info")));
-        Map<String,Object> product=Json.object(source.get(0));
-        String expected=Version.internalVersion((String)product.get("version"),root);
-        Path result=Gradle.newResult(root);
-        Gradle.run(root,List.of("assemble"),result,false);
-        Path jar=result.resolve(PREFIX+expected+".jar"), digest=result.resolve(PREFIX+expected+".sha256");
-        requirePlain(digest,false); Artifact selected=artifact(jar);
-        if(!selected.sha().equalsIgnoreCase(Files.readString(digest).strip())) throw problem("Retained JAR differs from this Gradle result");
-        product.put("version",expected);
-        try(ZipFile zip=new ZipFile(jar.toFile())) {
-            Object packaged;
-            try(var in=zip.getInputStream(zip.getEntry("mcmod.info"))) { packaged=Json.parse(new String(in.readAllBytes(),StandardCharsets.UTF_8)); }
-            try(var in=zip.getInputStream(zip.getEntry("META-INF/MANIFEST.MF"))) {
-                var mf=new java.util.jar.Manifest(in);
-                if(!expected.equals(mf.getMainAttributes().getValue("Implementation-Version"))) throw problem("Built manifest version differs from expected source");
-            }
-            if(!source.equals(packaged)) throw problem("Built metadata differs from expected source");
+        // The build owns version resolution. Capture source identity around the
+        // explicit build, but do not repeat its full Git describe/tag query.
+        GitRoot.requireGitRoot(root);
+        byte[] source = Files.readAllBytes(root.resolve("mcmod.info"));
+        String head = GitRoot.git(root, "rev-parse", "HEAD");
+        String status = GitRoot.git(root, "status", "--porcelain", "--untracked-files=normal");
+        Path result = Gradle.newResult(root);
+        Gradle.run(root, List.of("assemble"), result, false);
+        if (!Arrays.equals(source, Files.readAllBytes(root.resolve("mcmod.info")))
+                || !head.equals(GitRoot.git(root, "rev-parse", "HEAD"))
+                || !status.equals(GitRoot.git(root, "status", "--porcelain", "--untracked-files=normal"))) {
+            throw problem("Source changed during the build");
         }
-        checkArtifact(jar,selected); return selected;
+        return builtArtifact(result, source);
+    }
+
+    static Artifact builtArtifact(Path result, byte[] sourceBytes) throws Exception {
+        List<Path> outputs = entries(result);
+        List<Path> jars = outputs.stream().filter(p -> p.getFileName().toString().endsWith(".jar")).toList();
+        if (outputs.size() != 2 || jars.size() != 1) {
+            throw problem("Expected exactly this build's JAR and digest");
+        }
+        Path jar = jars.get(0);
+        Artifact selected = artifact(jar);
+        String name = jar.getFileName().toString();
+        String expected = name.substring(PREFIX.length(), name.length() - 4);
+        Path digest = result.resolve(PREFIX + expected + ".sha256");
+        requirePlain(digest, false);
+        if (!selected.sha().equalsIgnoreCase(Files.readString(digest).strip())) {
+            throw problem("Retained JAR differs from this Gradle result");
+        }
+
+        List<Object> source = Json.array(Json.parse(new String(sourceBytes, StandardCharsets.UTF_8)));
+        Map<String,Object> product = Json.object(source.get(0));
+        var original = Version.parse((String) product.get("version"), false);
+        var built = Version.parse(expected, true);
+        if (original == null || built == null || !built.channel().equals("dev")
+                || !original.track().equals(built.track())) {
+            throw problem("This build must have an internal compatible identity");
+        }
+        product.put("version", expected);
+        try (ZipFile zip = new ZipFile(jar.toFile())) {
+            Object packaged;
+            try (var in = zip.getInputStream(zip.getEntry("mcmod.info"))) {
+                packaged = Json.parse(new String(in.readAllBytes(), StandardCharsets.UTF_8));
+            }
+            try (var in = zip.getInputStream(zip.getEntry("META-INF/MANIFEST.MF"))) {
+                var mf = new java.util.jar.Manifest(in);
+                if (!expected.equals(mf.getMainAttributes().getValue("Implementation-Version"))) {
+                    throw problem("Built manifest version differs from expected source");
+                }
+            }
+            if (!source.equals(packaged)) {
+                throw problem("Built metadata differs from expected source");
+            }
+        }
+        checkArtifact(jar, selected);
+        return selected;
     }
     static Path instances(Path root,String cli,Map<String,String> env) throws Exception {
         String value=cli;

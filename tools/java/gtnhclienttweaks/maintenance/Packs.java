@@ -177,7 +177,8 @@ Map.entry("2.9.3","0"))));
             Path archive=directory.resolve("GT_New_Horizons_"+version+"_Java_17-26.zip");
             if(!Privacy.ordinary(archive)||!Files.isRegularFile(archive))throw new IOException("Missing official client ZIP for "+version);
         }
-        var defaults=new TreeMap<String,Map<String,Map<String,String>>>();var mods=new TreeMap<String,Object>();
+        var defaults = new TreeMap<String,Map<String,Map<String,String>>>();
+        var mods = new TreeMap<String,Map<String,List<String>>>();
         Path scratch=Files.createTempDirectory(root.resolve("build"),"catalog-");
         try{
             for(String version:supported){
@@ -205,11 +206,16 @@ Map.entry("2.9.3","0"))));
                         if(!name.startsWith(prefix)||!name.substring(prefix.length()).matches("(?i)mods/(?:1\\.7\\.10/)?[^/]+\\.jar(?:\\.disabled)?"))continue;
                         byte[] raw=entry(pack,name);String digest=Privacy.sha(raw);
                         if(!mods.containsKey(digest)){
-                            var record=new TreeMap<String,Object>();record.put("ids",identities(raw));record.put("versions",new ArrayList<String>());mods.put(digest,record);
+                            var record = new TreeMap<String,List<String>>();
+                            record.put("ids", identities(raw));
+                            record.put("versions", new ArrayList<>());
+                            mods.put(digest, record);
                         }
-                        var mod=Json.object(mods.get(digest));
-                        ((List<String>)mod.get("versions")).add(version);
-                        if(name.toLowerCase(Locale.ROOT).endsWith(".disabled"))((List<String>)mod.computeIfAbsent("disabled",k->new ArrayList<String>())).add(version);
+                        var mod = mods.get(digest);
+                        mod.get("versions").add(version);
+                        if (name.toLowerCase(Locale.ROOT).endsWith(".disabled")) {
+                            mod.computeIfAbsent("disabled", k -> new ArrayList<>()).add(version);
+                        }
                         count++;
                     }
                     if(count==0)throw new IllegalArgumentException("No mods in "+version);
@@ -224,7 +230,11 @@ Map.entry("2.9.3","0"))));
             compressed.put(path,values);
         });
         compressed.put("options.txt",registered(supported));
-        var output=new LinkedHashMap<String,Object>();output.put("versions",supported);output.put("defaults",compressed);output.put("mods",mods);return output;
+        var output = new LinkedHashMap<String,Object>();
+        output.put("versions", supported);
+        output.put("defaults", compressed);
+        output.put("mods", mods);
+        return output;
     }
     private static String pretty(Object value,int indent){
         String pad=" ".repeat(indent),next=pad+"  ";
