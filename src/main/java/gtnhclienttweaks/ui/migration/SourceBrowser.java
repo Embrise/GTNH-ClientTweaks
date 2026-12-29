@@ -174,11 +174,7 @@ final class SourceBrowser {
     List<String> wrapDiskNotes(FontRenderer font, int width) {
         List<String> lines = new ArrayList<>();
         for (String note : diskReportNotes) {
-            for (String line : UiChrome.wrapText(font, note, width)) {
-                // Some resource fonts cannot find a word boundary in a long localized label.
-                if (font.getStringWidth(line) > width) lines.addAll(UiChrome.wrapPath(font, line, width));
-                else lines.add(line);
-            }
+            lines.addAll(UiChrome.wrapTextWithPathFallback(font, note, width));
         }
         return lines;
     }

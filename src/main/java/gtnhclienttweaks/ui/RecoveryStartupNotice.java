@@ -112,12 +112,7 @@ final class RecoveryStartupNotice {
         }
 
         private List<String> lines(String key) {
-            List<String> result = new ArrayList<>();
-            for (String line : UiChrome.wrapText(this.fontRendererObj, L10n.tr(key), width)) {
-                if (this.fontRendererObj.getStringWidth(line) <= width) result.add(line);
-                else result.addAll(UiChrome.wrapPath(this.fontRendererObj, line, width));
-            }
-            return result;
+            return UiChrome.wrapTextWithPathFallback(this.fontRendererObj, L10n.tr(key), width);
         }
 
         @SuppressWarnings("unchecked")

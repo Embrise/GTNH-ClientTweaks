@@ -1,17 +1,19 @@
 package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.ui.migration.ItemList.Row;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.function.LongSupplier;
 import net.minecraft.client.gui.FontRenderer;
 import static gtnhclienttweaks.ui.shared.UiChrome.*;
 
 /** Keep the whole selection visible. Only disclosure keys, never old rows, survive a refresh. */
-final class SelectionView implements ItemList.RowView {
+final class SelectionView {
     private static final int END_INSET = 7, CHECK_SIZE = 11;
     static final int TITLE_INSET = ItemList.TREE_NODE_INSET;
     static final int CHECK_WIDTH = 22, DISCLOSURE_WIDTH = 20;
-    private final ItemList.TreeState tree = new ItemList.TreeState();
+    private final Map<String, Boolean> expandedOverrides = new HashMap<>();
     private final Runnable refresh;
     static final long DOUBLE_CLICK_NANOS = 300_000_000L;
     private final LongSupplier clock;
@@ -21,10 +23,6 @@ final class SelectionView implements ItemList.RowView {
     private boolean pendingDetail;
     private String resumeKey;
     private int resumeOffset, resumeScroll;
-
-    SelectionView(Runnable refresh) {
-        this(refresh, System::nanoTime);
-    }
 
     SelectionView(Runnable refresh, LongSupplier clock) {
         this(refresh, clock, false);
@@ -47,31 +45,44 @@ final class SelectionView implements ItemList.RowView {
         String key = clickKey;
         boolean open = pendingDetail;
         cancelClick();
-        if (!open || list.rowView != this || list.useSidePanel || list.fullDetail) return;
+        if (!open || list.selectionView != this || list.useSidePanel || list.fullDetail) return;
         for (Row row : list.rows) {
-            if (key.equals(row.inspectKey) && inspect(list, row)) {
+            if (key.equals(row.inspectKey) && list.openDetail(row)) {
                 refresh.run();
                 return;
             }
         }
     }
 
-    private boolean inspect(ItemList list, Row row) {
-        if (row.detailCard == null || row.detailCard.isEmpty()) return false;
-        list.inspect(row);
-        list.fullDetail = !list.useSidePanel;
-        return true;
-    }
-
     void reset() {
-        tree.clear();
+        expandedOverrides.clear();
         resumeKey = null;
         cancelClick();
     }
 
-    boolean hasExpanded() { return tree.hasExpanded(); }
+    boolean isExpanded(Row row) {
+        if (row.children == null) return false;
+        if (row.disclosure == ItemList.Disclosure.FIXED) return true;
+        return expandedOverrides.getOrDefault(row.inspectKey, row.disclosure == ItemList.Disclosure.OPEN);
+    }
 
-    void collapseAll(ItemList list) { cancelClick(); list.collapseAll(); }
+    // Selection's branches default closed; this includes nested opens hidden by a closed ancestor.
+    boolean hasExpanded() { return expandedOverrides.containsValue(Boolean.TRUE); }
+
+    private void toggleBranch(ItemList list, Row row) {
+        boolean closing = isExpanded(row);
+        expandedOverrides.put(row.inspectKey, !closing);
+        list.branchChanged(row, closing);
+        refresh.run();
+    }
+
+    void collapseAll(ItemList list) {
+        cancelClick();
+        if (!hasExpanded()) return;
+        list.collapseTree();
+        expandedOverrides.clear();
+        refresh.run();
+    }
 
     void remember(ItemList list) {
         Row row = list.inspectedRow;
@@ -81,8 +92,7 @@ final class SelectionView implements ItemList.RowView {
     }
 
     void bind(ItemList list, List<Row> roots) {
-        list.rowView = this;
-        list.bindTree(roots, tree, !readOnly, refresh);
+        list.bindTree(roots, this, !readOnly);
         if (resumeKey != null) {
             list.restoreInspection(resumeKey, resumeScroll);
             list.offset = resumeOffset;
@@ -102,8 +112,7 @@ final class SelectionView implements ItemList.RowView {
 
     static int textRight(ItemList list, Row row) { return bodyRight(list, row) - END_INSET; }
 
-    @Override
-    public void click(ItemList list, int index, int x, int button) {
+    void click(ItemList list, int index, int x, int button) {
         Row row = list.rows.get(index);
         if (readOnly && button == 1) { cancelClick(); return; }
         if (button == 1 || row.mark != null && x >= checkboxStart(list) && x < disclosureStart(list)) {
@@ -114,7 +123,7 @@ final class SelectionView implements ItemList.RowView {
         }
         if (row.disclosable() && x >= disclosureStart(list)) {
             cancelClick();
-            list.toggleBranch(index);
+            toggleBranch(list, row);
             return;
         }
         // Only actual controls reserve click targets. Empty arrow/checkbox columns are ordinary row body.
@@ -123,8 +132,8 @@ final class SelectionView implements ItemList.RowView {
             boolean twice = row.inspectKey.equals(clickKey) && now - clickAt < DOUBLE_CLICK_NANOS;
             cancelClick();
             if (twice) {
-                if (row.disclosable()) list.toggleBranch(index);
-                else inspect(list, row);
+                if (row.disclosable()) toggleBranch(list, row);
+                else list.openDetail(row);
                 return;
             }
             clickKey = row.inspectKey;
@@ -134,7 +143,7 @@ final class SelectionView implements ItemList.RowView {
                 return;
             }
         } else cancelClick();
-        inspect(list, row);
+        list.openDetail(row);
     }
 
     private static boolean hasSecondary(Row row) { return !row.description.isEmpty() || !row.extra.isEmpty(); }
@@ -144,8 +153,7 @@ final class SelectionView implements ItemList.RowView {
             && font.getStringWidth(row.description + " | " + row.extra) > textRight(list, row) - list.rowLeft(row) - TITLE_INSET;
     }
 
-    @Override
-    public int height(ItemList list, FontRenderer font, Row row) {
+    int height(ItemList list, FontRenderer font, Row row) {
         if (!hasSecondary(row)) return CHOICE_HEIGHT;
         return list.rowH + (wrapExtra(list, font, row) ? 12 : 0);
     }
@@ -154,8 +162,7 @@ final class SelectionView implements ItemList.RowView {
         return row.inactive || !hasSecondary(row) ? (y + bottom - 8) / 2 : y + 3;
     }
 
-    @Override
-    public void draw(ItemList list, FontRenderer fr, Row row, int y, int bottom, boolean hover, int mx) {
+    void draw(ItemList list, FontRenderer fr, Row row, int y, int bottom, boolean hover, int mx) {
         int x = list.rowLeft(row) + TITLE_INSET, right = textRight(list, row);
         int check = checkboxStart(list), disclosure = disclosureStart(list);
         boolean checkHover = hover && row.mark != null && mx >= check && mx < disclosure;
@@ -193,7 +200,7 @@ final class SelectionView implements ItemList.RowView {
             }
         }
         if (row.disclosable()) {
-            ItemList.drawDisclosure((disclosure + list.right) / 2, middle, list.isExpanded(row),
+            ItemList.drawDisclosure((disclosure + list.right) / 2, middle, isExpanded(row),
                 disclosureHover ? 0xff000000 | ACCENT_GOLD : 0xffb8b8b8);
         }
     }

@@ -31,7 +31,7 @@ import static gtnhclienttweaks.ui.migration.DetailContent.*;
  * Unified migration and backup flow built on UiChrome. Only final confirmation writes files.
  */
 public final class MigrationScreen extends SingleClickScreen {
-    private boolean wheelHandled, mouseReady;
+    private boolean mouseReady;
 
     private final GuiScreen parent;
     private MigrationPage page = MigrationPage.HOME;
@@ -97,6 +97,7 @@ public final class MigrationScreen extends SingleClickScreen {
     public boolean recoveryRequested() { return pendingRecoveryOpen || task == Task.RESTORE; }
 
     MigrationScreen(GuiScreen parent, java.util.function.LongSupplier clock) {
+        super(true);
         this.parent = parent;
         this.selection = new SelectionView(this::refresh, clock);
         this.reviewView = new SelectionView(this::refresh, clock, true);
@@ -426,7 +427,6 @@ public final class MigrationScreen extends SingleClickScreen {
         hint = L10n.tr(exporting()
             ? "gtnhclienttweaks.migration.review.exportHint"
             : "gtnhclienttweaks.migration.review.importHint");
-        list.interaction = ItemList.Interaction.REVIEW;
         boolean reading = list.fullDetail && !frame.useSidePanel;
         MigrationPlan current = Objects.requireNonNull(review.plan, "Review must begin with a frozen plan");
         frame.next = L10n.tr(exporting()
@@ -891,33 +891,10 @@ public final class MigrationScreen extends SingleClickScreen {
         }
     }
 
-    // Some input hooks consume individual events. Use the accumulated delta only
-    // when no wheel event was delivered during this input pass.
     @Override
-    public void handleInput() {
-        int accumulated = Mouse.getDWheel();
-        wheelHandled = false;
-        super.handleInput();
-        if (!wheelHandled) wheel(accumulated, Mouse.getX(), Mouse.getY());
-    }
-
-    @Override
-    public void handleMouseInput() {
-        int delta = Mouse.getEventDWheel();
-        super.handleMouseInput();
-        if (delta != 0) {
-            wheelHandled = true;
-            wheel(delta, Mouse.getEventX(), Mouse.getEventY());
-        }
-    }
-
-    private void wheel(int delta, int nativeX, int nativeY) {
-        if (delta == 0) return;
+    protected void onWheel(int delta, int x, int y) {
         cancelTreeClick();
-        int dw = this.mc.displayWidth, dh = this.mc.displayHeight;
-        if (dw <= 0 || dh <= 0 || nativeX < 0 || nativeY < 0 || nativeX >= dw || nativeY >= dh) return;
-        int x = nativeX * this.width / dw;
-        int y = this.height - nativeY * this.height / dh - 1;
+        if (x < 0 || y < 0) return;
         if (canBrowseRows() && !frame.wheel(delta, x, y)) list.wheel(delta, x, y, true);
     }
 
@@ -1053,7 +1030,7 @@ public final class MigrationScreen extends SingleClickScreen {
         }
 
         frame.drawListNote(this.fontRendererObj);
-        list.draw(this.fontRendererObj, mx, my, canBrowseRows(), page == MigrationPage.REVIEW);
+        list.draw(this.fontRendererObj, mx, my, canBrowseRows());
 
         if (field != null) {
             field.drawTextBox();
@@ -1086,10 +1063,7 @@ public final class MigrationScreen extends SingleClickScreen {
                         || my >= b.yPosition + b.height) continue;
                 int width = Math.min(196, this.width - 32);
                 String hint = L10n.tr("gtnhclienttweaks.migration.select.allRegularHint");
-                List<String> lines = new ArrayList<>();
-                for (String line : UiChrome.wrapText(this.fontRendererObj, hint, width))
-                    if (this.fontRendererObj.getStringWidth(line) <= width) lines.add(line);
-                    else lines.addAll(UiChrome.wrapPath(this.fontRendererObj, line, width));
+                List<String> lines = UiChrome.wrapTextWithPathFallback(this.fontRendererObj, hint, width);
                 func_146283_a(lines, mx, my);
                 return;
             }
@@ -1103,12 +1077,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private void layoutCountFooter(FooterStats totals) {
         if (totals == null || (page == MigrationPage.SELECT && totals.count == 0)) return;
         int width = frame.actionRight - frame.left;
-        List<String> lines = new ArrayList<>();
-        for (String line : UiChrome.wrapText(this.fontRendererObj, totals.counts.label(false), width)) {
-            if (this.fontRendererObj.getStringWidth(line) <= width) lines.add(line);
-            else lines.addAll(UiChrome.wrapPath(this.fontRendererObj, line, width));
-        }
-        countFooterLines = lines;
+        countFooterLines = UiChrome.wrapTextWithPathFallback(this.fontRendererObj, totals.counts.label(false), width);
         frame.listEnd -= countFooterExtra();
     }
 

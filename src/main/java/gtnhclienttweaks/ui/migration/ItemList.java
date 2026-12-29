@@ -4,9 +4,7 @@ import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.ui.shared.UiChrome;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.function.Consumer;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiScreen;
@@ -14,7 +12,7 @@ import net.minecraft.client.gui.GuiScreen;
 /** Scrollable row list, scrollbar, and detail-panel inspection state. */
 final class ItemList {
     enum Mark { NONE, SOME, ALL }
-    enum Interaction { DEFAULT, ENTRY, REVIEW, INSTANCE }
+    enum Interaction { DEFAULT, ENTRY, INSTANCE }
     Interaction interaction = Interaction.DEFAULT;
     private static final int DETAIL_CONTROL_WIDTH = 60;
     // Match the actual source-card text metrics. The five-pixel gap is outside the visible card.
@@ -22,33 +20,7 @@ final class ItemList {
     /** Fixed groups expose their children without adding a disclosure action. */
     enum Disclosure { CLOSED, OPEN, FIXED }
 
-    /** Transient rows are rebuilt from current data; only explicit choices survive a refresh. */
-    static final class TreeState {
-        private final Map<String, Boolean> overrides = new HashMap<>();
-
-        boolean isOpen(Row row) {
-            if (row.children == null) return false;
-            if (row.disclosure == Disclosure.FIXED) return true;
-            return overrides.getOrDefault(row.inspectKey, row.disclosure == Disclosure.OPEN);
-        }
-
-        void toggle(Row row) {
-            if (row.disclosable()) overrides.put(row.inspectKey, !isOpen(row));
-        }
-
-        // Selection's branches default closed; this includes nested opens hidden by a closed ancestor.
-        boolean hasExpanded() { return overrides.containsValue(Boolean.TRUE); }
-
-        void clear() { overrides.clear(); }
-    }
-
-    /** A custom row view owns its surfaces and click targets, and keeps inspection pinned until a click. */
-    interface RowView {
-        int height(ItemList list, FontRenderer font, Row row);
-        void click(ItemList list, int index, int x, int button);
-        void draw(ItemList list, FontRenderer fr, Row row, int y, int bottom, boolean hover, int mx);
-    }
-    RowView rowView;
+    SelectionView selectionView;
 
     static final class SourceLine {
         final String left, right;
@@ -115,16 +87,12 @@ final class ItemList {
     private int viewport, contentHeight, lastOffset;
     private String revealKey;
     private boolean revealChild;
-    private TreeState tree;
-    private Runnable treeRefresh;
 
     void clearForInit() {
         draggingDetail = false;
         dragging = false;
         interaction = Interaction.DEFAULT;
-        rowView = null;
-        tree = null;
-        treeRefresh = null;
+        selectionView = null;
         savedDetailScroll = inspectedRow != null && inspectedRow.detailCard != null ? inspectedRow.detailCard.scrollY : 0;
         inspectedRow = null;
         lastOffset = capacity = contentHeight = 0;
@@ -132,11 +100,10 @@ final class ItemList {
     }
 
     /** Flatten only visible branches, assigning their actual relationship and ordering in one pass. */
-    void bindTree(List<Row> roots, TreeState state, boolean sortInactive, Runnable refresh) {
+    void bindTree(List<Row> roots, SelectionView view, boolean sortInactive) {
         List<Row> rootRows = new ArrayList<>(roots);
         rows.clear();
-        tree = state;
-        treeRefresh = refresh;
+        selectionView = view;
         appendTree(rootRows, null, sortInactive);
     }
 
@@ -151,14 +118,12 @@ final class ItemList {
             row.depth = parent == null ? 0 : parent.depth + 1;
             row.hasNextSibling = i + 1 < siblings.size();
             rows.add(row);
-            if (!isExpanded(row)) continue;
+            if (!selectionView.isExpanded(row)) continue;
             List<Row> children = new ArrayList<>();
             row.children.accept(children);
             appendTree(children, row, sortInactive);
         }
     }
-
-    boolean isExpanded(Row row) { return tree != null && tree.isOpen(row); }
 
     private Row findRow(String key) {
         if (key == null || key.isEmpty()) return null;
@@ -166,37 +131,27 @@ final class ItemList {
         return null;
     }
 
-    void toggleBranch(int index) {
-        Row row = rows.get(index);
-        if (tree == null || !row.disclosable()) return;
-        boolean closing = isExpanded(row);
-        tree.toggle(row);
+    void branchChanged(Row row, boolean closing) {
         if (closing) {
             // A pinned selection detail must not refer to a now-hidden descendant.
-            if (rowView != null || interaction == Interaction.REVIEW) {
-                Row focus = findRow(inspectedKey);
-                for (Row parent = focus == null ? null : focus.parent; parent != null; parent = parent.parent) {
-                    if (parent == row) {
-                        inspect(row);
-                        break;
-                    }
+            Row focus = findRow(inspectedKey);
+            for (Row parent = focus == null ? null : focus.parent; parent != null; parent = parent.parent) {
+                if (parent == row) {
+                    inspect(row);
+                    break;
                 }
             }
         } else reveal(row, true);
-        treeRefresh.run();
     }
 
-    void collapseAll() {
-        if (tree == null || !tree.hasExpanded()) return;
+    void collapseTree() {
         Row focus = findRow(inspectedKey);
         if (focus != null) {
             while (focus.parent != null) focus = focus.parent;
             if (!focus.inspectKey.equals(inspectedKey)) inspect(focus);
             reveal(focus, false);
         }
-        tree.clear();
         offset = 0;
-        treeRefresh.run();
     }
 
     void inspect(Row row) {
@@ -279,8 +234,6 @@ final class ItemList {
         scroll(offset);
     }
 
-    int listRight() { return right; }
-
     static final int TREE_NODE_INSET = 7;
 
     int rowLeft(Row row) { return left + 16 * row.depth; }
@@ -298,12 +251,8 @@ final class ItemList {
 
     // Render disclosure triangles independently of the active resource pack's glyph coverage.
     static void drawDisclosure(int x, int y, boolean open, int color) {
-        drawDisclosure(x, y, 4, open, color);
-    }
-
-    static void drawDisclosure(int x, int y, int depth, boolean open, int color) {
-        for (int i = 0; i < depth; i++) {
-            int span = depth - 1 - i, step = i - depth / 2;
+        for (int i = 0; i < 4; i++) {
+            int span = 3 - i, step = i - 2;
             if (open) GuiScreen.drawRect(x - span, y + step, x + span + 1, y + step + 1, color);
             else GuiScreen.drawRect(x + step, y - span, x + step + 1, y + span + 1, color);
         }
@@ -314,12 +263,16 @@ final class ItemList {
             return 2 * INSTANCE_PADDING + INSTANCE_GLYPH + INSTANCE_GAP
                 + INSTANCE_LINE * (row.instanceLines.size() - 1);
         if (row.inactive) return 17;
-        return rowView == null ? rowH : rowView.height(this, font, row);
+        return selectionView == null ? rowH : selectionView.height(this, font, row);
     }
 
     private int top(int index) { return index == rows.size() ? contentHeight : rows.get(index).top; }
 
     int rowY(int index) { return listY + top(index) - (interaction == Interaction.INSTANCE ? offset : top(offset)); }
+
+    private static int rowGap(Row row) { return row.framed ? INSTANCE_GAP : 2; }
+
+    private int rowBottom(int index) { return rowY(index + 1) - rowGap(rows.get(index)); }
 
     private int rowAtPixel(int pixel) {
         return RowLookup.at(rows.size(), i -> top(i + 1), pixel);
@@ -385,8 +338,12 @@ final class ItemList {
             scroll(offset - Integer.signum(delta) * (interaction == Interaction.INSTANCE ? 12 : 1));
     }
 
-    private int listBottomGap() { return !rows.isEmpty() && rows.get(0).framed ? 5 : 2; }
-    private int track() { return viewport - listBottomGap(); }
+    private int track() { return viewport - (rows.isEmpty() ? 2 : rowGap(rows.get(0))); }
+
+    private boolean listScrollbarHit(int x, int y) {
+        return lastOffset > 0 && track() > 8 && x >= right + 2 && x <= right + 12
+            && y >= listY && y < listY + track();
+    }
     private int thumb() { return Math.max(12, (int) ((long) track() * viewport / contentHeight)); }
 
     private void drag(int y) {
@@ -433,9 +390,7 @@ final class ItemList {
         }
         if (fullDetail) return false;
         // Scrollbar, wheel and hover are read-only even while the source list is growing.
-        if (canBrowse && button == 0 && lastOffset > 0 && track() > 8
-                && x >= right + 2 && x <= right + 12
-                && y >= listY && y < listY + track()) {
+        if (canBrowse && button == 0 && listScrollbarHit(x, y)) {
             dragging = true;
             drag(y);
             return true;
@@ -444,23 +399,24 @@ final class ItemList {
     }
 
     private int rowAt(int x, int y) {
-        if (rows.isEmpty() || x < left || x >= listRight() || y < listY || y >= listY + viewport) return -1;
+        if (rows.isEmpty() || x < left || x >= right || y < listY || y >= listY + viewport) return -1;
         int first = firstVisibleIndex();
         int pixel = y - listY + (interaction == Interaction.INSTANCE ? offset : top(offset));
         int index = rowAtPixel(pixel);
         if (index < first || index >= first + capacity || index >= rows.size()) return -1;
         Row row = rows.get(index);
-        int bottom = top(index + 1) - (row.framed ? 5 : 2);
-        return x >= rowLeft(row) && pixel < bottom ? index : -1;
+        return x >= rowLeft(row) && y < rowBottom(index) ? index : -1;
     }
 
     private boolean hasDetail(Row row) {
         return row.detailCard != null && !row.detailCard.isEmpty();
     }
 
-    private void openDetail(Row row) {
+    boolean openDetail(Row row) {
+        if (!hasDetail(row)) return false;
         inspect(row);
-        if (!useSidePanel) fullDetail = true;
+        fullDetail = !useSidePanel;
+        return true;
     }
 
     private int textY(Row row, int y, int bottom) {
@@ -471,6 +427,10 @@ final class ItemList {
     }
 
     private int entryControlLeft() { return right - DETAIL_CONTROL_WIDTH + 2; }
+
+    private boolean entryControlHit(int x, int y, int cy) {
+        return x >= entryControlLeft() && x < right - 4 && y >= cy - 7 && y < cy + 7;
+    }
 
     boolean handleRowClick(int x, int y, int button) {
         return handleRowClick(x, y, button, true);
@@ -488,20 +448,18 @@ final class ItemList {
         int index = rowAt(x, y);
         if (index < 0) return false;
         Row r = rows.get(index);
-        if (rowView != null) {
+        if (selectionView != null) {
             if (!allowActions) return false;
-            rowView.click(this, index, x, button);
+            selectionView.click(this, index, x, button);
             return true;
         }
-        int top = rowY(index), bottom = rowY(index + 1) - (r.framed ? 5 : 2);
         if (interaction == Interaction.INSTANCE) {
             if (button != 0 || !allowActions || r.click == null) return false;
             r.click.run();
             return true;
         }
         if (interaction == Interaction.ENTRY) {
-            int cy = (top + bottom) / 2;
-            boolean control = x >= entryControlLeft() && x < right - 4 && y >= cy - 7 && y < cy + 7;
+            boolean control = entryControlHit(x, y, (rowY(index) + rowBottom(index)) / 2);
             if (hasDetail(r) && (button == 1 || control || r.click == null)) {
                 openDetail(r);
                 return true;
@@ -513,65 +471,47 @@ final class ItemList {
             }
             return false;
         }
-        if (interaction == Interaction.REVIEW) {
-            if (button != 0) return false;
-            int mx = rowLeft(r) + 10, my = textY(r, top, bottom);
-            if (r.mark != null && x >= mx && x < mx + 11 && y >= my - 1 && y < my + 10) {
-                if (allowActions && r.click != null) r.click.run();
-                return true;
-            }
-            if (tree != null && r.disclosable() && x >= right - 24) {
-                toggleBranch(index);
-                return true;
-            }
-            if (hasDetail(r)) {
-                openDetail(r);
-                return true;
-            }
-            return false;
-        }
         if (button != 0 || !allowActions) return false;
         if (hasDetail(r)) inspect(r);
-        if (r.disclosable() && tree != null) toggleBranch(index);
-        else if (r.click != null) r.click.run();
+        if (r.click != null) r.click.run();
         return true;
     }
 
-    Row draw(FontRenderer fr, int mx, int my, boolean canBrowse, boolean reviewPage) {
+    Row draw(FontRenderer fr, int mx, int my, boolean canBrowse) {
         if (interaction == Interaction.INSTANCE) return drawInstances(fr, mx, my, canBrowse);
         if (fullDetail) {
             drawPanel(fr, mx, my);
             return null;
         }
-        int end = listRight();
+        int end = right;
         int hoveredIndex = canBrowse ? rowAt(mx, my) : -1;
         Row hoveredRow = hoveredIndex < 0 ? null : rows.get(hoveredIndex);
-        if (viewport > 0 && rowView == null && !rows.isEmpty() && !rows.get(0).framed)
+        if (viewport > 0 && selectionView == null && !rows.isEmpty() && !rows.get(0).framed)
             UiChrome.drawFrame(left, listY, right, listY + viewport, UiChrome.LIST_EDGE, UiChrome.LIST_BG);
         for (int i = 0; i < capacity && i + offset < rows.size(); i++) {
             int idx = i + offset;
             Row row = rows.get(idx);
             int y = rowY(idx);
             int startX = rowLeft(row);
-            int cardBottom = rowY(idx + 1) - (row.framed ? 5 : 2);
+            int cardBottom = rowBottom(idx);
             boolean overRow = (row == hoveredRow);
-            boolean hover = overRow && (row.click != null || hasDetail(row) || tree != null && row.disclosable());
+            boolean hover = overRow && (row.click != null || hasDetail(row) || selectionView != null && row.disclosable());
             drawBranches(row, y, cardBottom);
             if (useSidePanel && row == inspectedRow) {
                 int edge = row.frameBorder == UiChrome.WARNING_EDGE ? UiChrome.WARNING_EDGE : UiChrome.FOCUS_EDGE;
                 UiChrome.drawFrame(startX, y, end, cardBottom, edge, UiChrome.FOCUS_BG);
             } else if (row.framed) {
                 UiChrome.drawFrame(startX, y, end, cardBottom, row.frameBorder, hover ? 0xcc222222 : UiChrome.LIST_BG);
-            } else if (rowView != null) {
+            } else if (selectionView != null) {
                 GuiScreen.drawRect(startX, y, end, cardBottom, overRow ? 0xc0303030 : UiChrome.CARD_BG);
             } else if (hover) {
                 GuiScreen.drawRect(startX, y, end, cardBottom, UiChrome.CARD_HOVER);
             }
-            if (rowView != null) {
-                rowView.draw(this, fr, row, y, cardBottom, overRow, mx);
+            if (selectionView != null) {
+                selectionView.draw(this, fr, row, y, cardBottom, overRow, mx);
                 continue;
             }
-            int padX = row.framed || reviewPage || interaction == Interaction.REVIEW ? 10 : 8;
+            int padX = row.framed ? 10 : 8;
             boolean multiLine = !row.detail.isEmpty() || !row.extra.isEmpty();
             int pitch = row.framed ? 12 : 11;
             int ty = textY(row, y, cardBottom);
@@ -580,7 +520,7 @@ final class ItemList {
                 startX += 16;
             }
             boolean entryControl = interaction == Interaction.ENTRY && hasDetail(row);
-            int controls = entryControl ? DETAIL_CONTROL_WIDTH : row.disclosable() ? 24 : 10;
+            int controls = entryControl ? DETAIL_CONTROL_WIDTH : 10;
             int tw = end - startX - padX - controls;
             int titleWidth = tw;
             if (!row.rightMeta.isEmpty()) {
@@ -614,16 +554,15 @@ final class ItemList {
 
             if (entryControl) {
                 int cy = (y + cardBottom) / 2;
-                int cx = entryControlLeft(), cr = end - 4;
-                boolean controlHover = mx >= cx && mx < cr && my >= cy - 7 && my < cy + 7;
+                int cx = entryControlLeft(), cr = right - 4;
+                boolean controlHover = entryControlHit(mx, my, cy);
                 UiChrome.drawFrame(cx, cy - 7, cr, cy + 7,
                     controlHover ? UiChrome.FOCUS_EDGE : UiChrome.LIST_EDGE, UiChrome.LIST_BG);
                 String label = L10n.tr("gtnhclienttweaks.migration.btn.detail");
                 int labelWidth = fr.getStringWidth(label);
                 UiChrome.drawTrimmed(fr, label, cx + Math.max(3, (cr - cx - labelWidth) / 2),
                     cy - 4, cr - cx - 6, controlHover ? UiChrome.TEXT_HOVER : UiChrome.TEXT_SECONDARY);
-            } else if (row.disclosable())
-                drawDisclosure(end - 12, (y + cardBottom) / 2, isExpanded(row), hover ? 0xffffffff : 0xffb8b8b8);
+            }
         }
 
         if (useSidePanel) drawPanel(fr, mx, my);
@@ -640,8 +579,7 @@ final class ItemList {
             int pos = interaction == Interaction.INSTANCE ? offset : top(offset);
             int limit = interaction == Interaction.INSTANCE ? lastOffset : top(lastOffset);
             int tyBar = listY + (int) ((long) pos * (sh - th) / Math.max(1, limit));
-            boolean barHover = canBrowse && mx >= right + 2 && mx <= right + 12
-                && my >= listY && my < listY + sh;
+            boolean barHover = canBrowse && listScrollbarHit(mx, my);
             GuiScreen.drawRect(sx, listY, sx + 6, listY + sh, 0x66000000);
             int thumbColor = dragging ? 0xffffffff : barHover ? 0xffd8d8d8 : 0xff9a9a9a;
             GuiScreen.drawRect(sx + 1, tyBar, sx + 5, tyBar + th, thumbColor);
@@ -653,7 +591,7 @@ final class ItemList {
         int viewportBottom = listY + viewport;
         for (int i = first; i < first + capacity; i++) {
             Row row = rows.get(i);
-            int y = rowY(i), bottom = rowY(i + 1) - INSTANCE_GAP;
+            int y = rowY(i), bottom = rowBottom(i);
             int clippedTop = Math.max(listY, y), clippedBottom = Math.min(viewportBottom, bottom);
             if (clippedTop >= clippedBottom) continue;
             int bg = i == hovered && row.click != null ? 0xcc222222 : UiChrome.LIST_BG;

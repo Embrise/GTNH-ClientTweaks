@@ -19,8 +19,7 @@ final class PageLayout {
     DetailRenderer.DetailCard importReviewCard;
     ReviewFooter reviewFooter;
     int importPathTop;
-    private int[] pageCardHeights;
-    private int compactTop;
+    private int[] pageCardTops;
     private DetailRenderer.DetailCard dragging;
     final List<String> listNoteLines = new ArrayList<>();
     int listNoteY, listNoteWidth;
@@ -29,10 +28,7 @@ final class PageLayout {
         listNoteLines.clear();
         listNoteY = y;
         listNoteWidth = width;
-        for (String line : UiChrome.wrapText(font, text, width)) {
-            if (font.getStringWidth(line) <= width) listNoteLines.add(line);
-            else listNoteLines.addAll(UiChrome.wrapPath(font, line, width));
-        }
+        listNoteLines.addAll(UiChrome.wrapTextWithPathFallback(font, text, width));
         return y + 10 * listNoteLines.size() + 4;
     }
 
@@ -143,7 +139,6 @@ final class PageLayout {
                 fittedSum += heights[i];
             }
         }
-        pageCardHeights = heights;
         int cardsBlockH = fittedSum + gaps;
         compactLayout = true;
         int blockH = headerH + cardsBlockH + footerH;
@@ -153,7 +148,11 @@ final class PageLayout {
         panelRight = panelLeft + cardW;
         left = panelLeft;
         right = panelRight;
-        compactTop = panelTop + headerH;
+        int compactTop = panelTop + headerH;
+        pageCardTops = new int[count + 1];
+        pageCardTops[0] = compactTop;
+        for (int i = 0; i < count; i++)
+            pageCardTops[i + 1] = pageCardTops[i] + heights[i] + GAP;
         list.capacity = 1;
         list.offset = 0;
         return compactTop + cardsBlockH + 12;
@@ -162,32 +161,27 @@ final class PageLayout {
     void drawCards(FontRenderer font, int mx, int my) {
         boolean overflow = false;
         if (compactLayout) {
-            int y = compactTop;
             for (int i = 0; i < pageCards.size(); i++) {
-                drawCard(font, pageCards.get(i), y, pageCardHeights[i], right);
-                overflow |= pageCards.get(i).maxScroll > 0;
-                y += pageCardHeights[i] + GAP;
+                DetailRenderer.DetailCard card = pageCards.get(i);
+                DetailRenderer.drawStaticDetailCard(font, card, left, pageCardTops[i], right, pageCardBottom(i));
+                overflow |= card.maxScroll > 0;
             }
         } else if (importReviewCard != null && importCardHeight > 0) {
             DetailRenderer.drawStaticDetailCard(font, importReviewCard, left, importPathTop,
                 actionRight, importPathTop + importCardHeight, true);
         }
         if (overflow && compactLayout) UiChrome.drawTrimmed(font, L10n.tr("gtnhclienttweaks.migration.diff.scroll"),
-            left, compactTop - 11, right - left, 0x9ebacc);
+            left, pageCardTops[0] - 11, right - left, 0x9ebacc);
     }
 
-    private void drawCard(FontRenderer font, DetailRenderer.DetailCard card, int y, int h, int end) {
-        DetailRenderer.drawStaticDetailCard(font, card, left, y, end, y + h);
-    }
+    private int pageCardBottom(int index) { return pageCardTops[index + 1] - GAP; }
 
     private DetailRenderer.DetailCard cardAt(int x, int y, boolean scrollbar) {
         int end = compactLayout ? right : actionRight;
         if (x < (scrollbar ? end - 10 : left) || x >= end) return null;
-        if (compactLayout && pageCardHeights != null) {
-            int top = compactTop;
+        if (compactLayout && pageCardTops != null) {
             for (int i = 0; i < pageCards.size(); i++) {
-                if (y >= top && y < top + pageCardHeights[i]) return pageCards.get(i);
-                top += pageCardHeights[i] + GAP;
+                if (y >= pageCardTops[i] && y < pageCardBottom(i)) return pageCards.get(i);
             }
         } else if (importReviewCard != null && y >= importPathTop && y < importPathTop + importCardHeight) return importReviewCard;
         return null;

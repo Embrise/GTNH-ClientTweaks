@@ -301,6 +301,17 @@ public final class UiChrome {
         return lines;
     }
 
+    /** Use normal text wrapping first, then split any still-overwide line.
+     * Some resource fonts cannot find a word boundary in long localized labels or paths. */
+    public static List<String> wrapTextWithPathFallback(FontRenderer fr, String text, int width) {
+        List<String> lines = new ArrayList<>();
+        for (String line : wrapText(fr, text, width)) {
+            if (fr.getStringWidth(line) <= width) lines.add(line);
+            else lines.addAll(wrapPath(fr, line, width));
+        }
+        return lines;
+    }
+
     public static void drawProgressBar(int left, int top, int right, int bottom, int current, int total) {
         if (total <= 0 || current < 0 || right - left < 8 || bottom - top < 4) return;
         drawFrame(left, top, right, bottom, 0xff171717, 0xff555555);

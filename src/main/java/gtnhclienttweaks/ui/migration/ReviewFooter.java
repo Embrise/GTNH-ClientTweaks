@@ -104,12 +104,7 @@ final class ReviewFooter {
     }
 
     private static List<String> wrap(FontRenderer font, String text, int width) {
-        List<String> lines = new ArrayList<>();
-        for (String line : UiChrome.wrapText(font, text, width)) {
-            if (font.getStringWidth(line) <= width) lines.add(line);
-            else lines.addAll(UiChrome.wrapPath(font, line, width));
-        }
-        return Collections.unmodifiableList(lines);
+        return Collections.unmodifiableList(UiChrome.wrapTextWithPathFallback(font, text, width));
     }
 
     private static boolean actionHit(int x, int y, int left, int right, int top) {
