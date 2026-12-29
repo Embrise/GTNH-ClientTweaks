@@ -31,7 +31,7 @@ JAR 在 `build/gradle/project/product/`，普通构建自动派生[内部版本]
 
 ### 工程模型与验证分级
 
-维护工程在 [tools](tools/build.gradle)，可独立导入支持 Gradle 的 IDE；Foundation、身份、隐私、源码检查及事务源码集分别编译，维护测试使用 Gradle JavaExec 的独立任务（例如 runCommonTest，可在 IDE 运行或调试）。生产工程单向消费维护工程，不需从 Gradle 回调动态编译程序。修改独立规则时只运行实际相关验证；共享规则仍核对所有实际消费者。
+维护工程在 [tools](tools/build.gradle)，可独立导入支持 Gradle 的 IDE（Gradle user home 设为已准备的 `build/gradle/tools-home/`）；同一独立输出域的并发命令由 OS 文件锁等待，避免两个 JDK/daemon 重写正在使用的维护类，生产复合工程仍有独立输出；Foundation、身份、隐私、源码检查及事务源码集分别编译，维护测试使用 Gradle JavaExec 的独立任务（例如 runCommonTest，可在 IDE 运行或调试）。生产工程单向消费维护工程，不需从 Gradle 回调动态编译程序。修改独立规则时只运行实际相关验证；共享规则仍核对所有实际消费者。
 
 | 阶段 | 最低要求 | 何时扩大 |
 | --- | --- | --- |

@@ -1,6 +1,8 @@
 package tools;
 
 import java.nio.charset.StandardCharsets;
+import java.nio.channels.FileChannel;
+import java.nio.channels.FileLock;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.security.MessageDigest;
@@ -121,6 +123,7 @@ public final class Launcher {
         var process=new ProcessBuilder(command).directory(root.toFile()).inheritIO();
         var env=process.environment();var retained=retainedEnvironment(env,windows);env.clear();env.putAll(retained);
         env.put("GRADLE_USER_HOME",user.toString());env.put("JAVA_HOME",executable.getParent().getParent().toString());
+        env.put("CLIENTTWEAKS_TOOL_LOCK_OWNER",Long.toString(ProcessHandle.current().pid()));
         env.put("PATH",executable.getParent()+java.io.File.pathSeparator+retained.getOrDefault("PATH",""));
         for(String key:List.of("HOME","USERPROFILE","APPDATA","LOCALAPPDATA","XDG_DATA_HOME"))env.put(key,base.resolve("home").toString());
         for(String key:List.of("TEMP","TMP","TMPDIR"))env.put(key,base.resolve("tmp").toString());
@@ -137,7 +140,45 @@ public final class Launcher {
         // environment. Production Gradle itself has its separate isolated guard.
         return new ProcessBuilder(command).directory(root.toFile()).inheritIO().start().waitFor();
     }
+    public static int dispatch(Path root,List<String> args) throws Exception {
+        String action=args.get(0);
+        var rest=args.subList(1,args.size());
+        if(action.equals("prepare-tools")) {
+            if(!rest.isEmpty())throw new IllegalArgumentException("prepare-tools takes no arguments");
+            if(!empty(toolsHome(root)))throw new IllegalArgumentException("Use an empty maintenance cache; preserve interrupted cache before retrying");
+            tools(root,List.of("--version"),true);
+            requireCached(dist(toolsHome(root)));
+            return 0;
+        }
+        if(action.equals("prepare")) {
+            if(!rest.isEmpty())throw new IllegalArgumentException("prepare takes no arguments");
+            if(empty(toolsHome(root)))tools(root,List.of("--version"),true);
+        }
+        if(action.equals("test")) {
+            if(rest.size()>1 || (!rest.isEmpty()&&!rest.get(0).matches("[A-Za-z][A-Za-z0-9]*Test")))
+                throw new IllegalArgumentException("test [SuiteTest]");
+            tools(root,List.of(rest.isEmpty()?"maintenanceTest":"run"+rest.get(0)),false);
+            return 0;
+        }
+        if(action.equals("privacy")) {
+            tools(root,List.of("privacyClasses"),false);
+            return launch(root,"Privacy",List.of("foundation","privacy"),rest);
+        }
+        if(action.equals("version")) {
+            tools(root,List.of("identityClasses"),false);
+            return launch(root,"Version",List.of("foundation","identity"),rest);
+        }
+        if(action.equals("checks")||action.equals("java-checks")) {
+            tools(root,List.of("checksClasses"),false);
+            return launch(root,action.equals("checks")?"Checks":"JavaChecks",
+                    List.of("foundation","identity","privacy","checks"),rest);
+        }
+        tools(root,List.of("classes"),false);
+        return launch(root,"Main",List.of("foundation","identity","privacy","checks","transactions"),args);
+    }
+
     public static void main(String[] argv) {
+        int status = 1;
         try {
             Path root=Path.of("").toAbsolutePath().normalize();
             if(!Files.isRegularFile(root.resolve("tools/Launcher.java"))||!Files.isRegularFile(root.resolve("tools/settings.gradle")))
@@ -145,41 +186,34 @@ public final class Launcher {
             var args=List.of(argv);
             if(args.isEmpty()||args.get(0).equals("--help")) {
                 System.out.println("java tools/Launcher.java <prepare-tools|prepare|gradle|version|privacy|checks|java-checks|test|install|release|verify-full|compare-candidate|packs> [options]");
-                System.exit(args.isEmpty()?2:0);
+                status=args.isEmpty()?2:0;
+            } else if(args.get(0).equals("gradle")) {
+                var tasks=args.subList(1,args.size());
+                if(tasks.isEmpty()||!PRODUCTION_TASKS.containsAll(tasks))
+                    throw new IllegalArgumentException("Choose an ordinary production task");
+                run(root,tasks,null,false);
+                status=0;
+            } else {
+                // A second daemon/JDK can otherwise replace standalone classes
+                // between compile and consumption, including inside a running
+                // test. Hold one local OS lock through the whole CLI operation.
+                // Production composite outputs are separate; never lock them here.
+                Path path=workspace(root).resolve("maintenance.execution.lock");
+                if(exists(path))plain(path,false);
+                try(var channel=FileChannel.open(path,StandardOpenOption.CREATE,StandardOpenOption.WRITE,LinkOption.NOFOLLOW_LINKS)) {
+                    FileLock held=channel.tryLock();
+                    if(held==null) {
+                        System.out.println("Waiting for another standalone maintenance operation to finish...");
+                        held=channel.lock();
+                    }
+                    try(FileLock ignored=held) {
+                        status=dispatch(root,args);
+                    }
+                }
             }
-            String action=args.get(0);var rest=args.subList(1,args.size());
-            if(action.equals("prepare-tools")) {
-                if(!rest.isEmpty())throw new IllegalArgumentException("prepare-tools takes no arguments");
-                if(!empty(toolsHome(root)))throw new IllegalArgumentException("Use an empty maintenance cache; preserve interrupted cache before retrying");
-                tools(root,List.of("--version"),true);
-                requireCached(dist(toolsHome(root)));return;
-            }
-            if(action.equals("gradle")) {
-                if(rest.isEmpty()||!PRODUCTION_TASKS.containsAll(rest))throw new IllegalArgumentException("Choose an ordinary production task");
-                run(root,rest,null,false);return;
-            }
-            if(action.equals("prepare")) {
-                if(!rest.isEmpty())throw new IllegalArgumentException("prepare takes no arguments");
-                if(empty(toolsHome(root)))tools(root,List.of("--version"),true);
-            }
-            if(action.equals("test")) {
-                if(rest.size()>1 || (!rest.isEmpty()&&!rest.get(0).matches("[A-Za-z][A-Za-z0-9]*Test")))throw new IllegalArgumentException("test [SuiteTest]");
-                tools(root,List.of(rest.isEmpty()?"maintenanceTest":"run"+rest.get(0)),false);return;
-            }
-            if(action.equals("privacy")) {
-                tools(root,List.of("privacyClasses"),false);
-                System.exit(launch(root,"Privacy",List.of("foundation","privacy"),rest));
-            }
-            if(action.equals("version")) {
-                tools(root,List.of("identityClasses"),false);
-                System.exit(launch(root,"Version",List.of("foundation","identity"),rest));
-            }
-            if(action.equals("checks")||action.equals("java-checks")) {
-                tools(root,List.of("checksClasses"),false);
-                System.exit(launch(root,action.equals("checks")?"Checks":"JavaChecks",List.of("foundation","identity","privacy","checks"),rest));
-            }
-            tools(root,List.of("classes"),false);
-            System.exit(launch(root,"Main",List.of("foundation","identity","privacy","checks","transactions"),args));
-        } catch(Exception ex){System.err.println("Maintenance stopped: "+ex.getMessage());System.exit(1);}
+        } catch(Exception ex) {
+            System.err.println("Maintenance stopped: "+ex.getMessage());
+        }
+        System.exit(status);
     }
 }

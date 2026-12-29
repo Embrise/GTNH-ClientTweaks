@@ -22,6 +22,26 @@ if (files.readString(owned.resolve('owner')) != marker) throw new GradleExceptio
 plain(selectedHome,true)
 if (!standalone && selectedHome != owned.resolve('user-home'))
     throw new GradleException('Use the prepared project Gradle user home')
+// Direct IDE Gradle operations use the same standalone lock. The source
+// launcher owns it across its child Gradle build and subsequent Java call.
+def lockOwner = System.getenv('CLIENTTWEAKS_TOOL_LOCK_OWNER')
+if (standalone && lockOwner && (!(lockOwner ==~ /[1-9][0-9]*/) || !ProcessHandle.of(Long.parseLong(lockOwner)).filter { it.isAlive() }.isPresent()))
+    throw new GradleException('Standalone maintenance lock owner is no longer running; retry the command')
+if (standalone) gradle.startParameter.offline = true
+if (standalone && !lockOwner) {
+    def lockPath = owned.resolve('maintenance.execution.lock')
+    if (files.exists(lockPath,nofollow)) plain(lockPath,false)
+    def channel = java.nio.channels.FileChannel.open(lockPath,java.nio.file.StandardOpenOption.CREATE,
+        java.nio.file.StandardOpenOption.WRITE,nofollow)
+    def held = channel.tryLock()
+    if (held == null) {
+        logger.lifecycle('Waiting for another standalone maintenance operation to finish...')
+        held = channel.lock()
+    }
+    gradle.buildFinished {
+        try { held.release() } finally { channel.close() }
+    }
+}
 if (!files.exists(output,nofollow)) files.createDirectory(output)
 plain(output,true)
 def owner = output.resolve('.owner')
