@@ -68,7 +68,7 @@ public interface DataSource extends Closeable {
             byte[] bytes = gtnhclienttweaks.codec.BoundedInput.read(input, size);
             if (crc >= 0) {
                 CRC32 actual = new CRC32();
-                actual.update(bytes);
+                actual.update(bytes, 0, bytes.length);
                 if (actual.getValue() != crc) throw DataSource.invalid();
             }
             return bytes;

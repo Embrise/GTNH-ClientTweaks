@@ -2,7 +2,11 @@
 
 ## 环境和任务
 
-Windows 使用 `.\gradlew.bat`，Linux 和 macOS 使用 `bash ./gradlew`。JDK 25 运行 Gradle，Java 8 工具链用于产品代码。CI 同时准备这两个版本。若工具链下载受限，可在本机安装相应 JDK 并用 `javaToolchains` 确认发现结果。
+Windows 使用 `.\gradlew.bat`，Linux 和 macOS 使用 `bash ./gradlew`。JDK 25 运行 Gradle，CI 同时准备 JDK 8 和 25。若工具链下载受限，可在本机安装相应 JDK 并用 `javaToolchains` 确认发现结果。
+
+主代码按 Java 17 编译。GTNHGradle 使用 JVM Downgrader 生成一个多版本 JAR，包含 Java 8 基础类和 Java 17 覆盖类。降级调用所需的兼容实现由 GTNHLib 提供。新增 JDK API 时需验证目标整合包中的 GTNHLib 支持该调用。仅发布重混淆后的正式产物，`-predowngrade.jar` 是中间文件。
+
+合成站的 `station.bin` 作为资源打包，独立更新助手在游戏外运行。二者均单独按 Java 8 编译。调整助手依赖时同步检查 `addon.gradle` 的 `standalone` 和 `UpdateApplier.CLASS_RESOURCES`，确保助手只需要 JRE。
 
 | Wrapper 任务 | 用途 |
 | --- | --- |

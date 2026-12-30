@@ -15,7 +15,7 @@
 
 ## 从源码构建
 
-完整克隆 Git 仓库，在根目录使用 JDK 25 启动 Gradle Wrapper。首次执行需要联网下载依赖和工具链，模组输出为 Java 8 字节码。
+完整克隆 Git 仓库，在根目录使用 JDK 25 启动 Gradle Wrapper。首次执行需要联网下载依赖和工具链。主代码使用 Java 17，构建时将 Java 8 基础类和 Java 17 覆盖类打进同一个模组 JAR。请勿安装带 `-predowngrade` 后缀的中间文件。
 
 ```powershell
 .\gradlew.bat build

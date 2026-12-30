@@ -8,6 +8,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.ByteBuffer;
 import java.util.Collections;
 import java.util.jar.Attributes;
 import java.util.jar.JarFile;
@@ -42,13 +43,27 @@ class ProductionJarTest {
         }
     }
 
-    @Test void productionClassesAreRemappedJava8Bytecode() throws Exception {
+    @Test void productionJarHasRemappedJava8BaseAndJava17Overrides() throws Exception {
+        String overlay = "META-INF/versions/17/";
         try (JarFile jar = new JarFile(artifact)) {
+            assertEquals("true", jar.getManifest().getMainAttributes().getValue("Multi-Release"));
+            assertNotNull(jar.getEntry(overlay + "gtnhclienttweaks/ui/UpdateScreen.class"));
             for (ZipEntry entry : Collections.list(jar.entries())) {
                 String name = entry.getName();
                 if (!name.endsWith(".class")) continue;
+                byte[] data = bytes(jar.getInputStream(entry));
+                if (name.startsWith(overlay)) {
+                    // Forge's ASM 5 only understands the base layer.
+                    String base = name.substring(overlay.length());
+                    assertTrue(base.startsWith("gtnhclienttweaks/"), name);
+                    assertNotNull(jar.getEntry(base), name);
+                    ByteBuffer header = ByteBuffer.wrap(data);
+                    assertEquals(0xCAFEBABE, header.getInt(), name);
+                    assertEquals(61, header.getInt(), name);
+                    continue;
+                }
                 assertTrue(name.startsWith("gtnhclienttweaks/"), name);
-                ClassNode node = read(bytes(jar.getInputStream(entry)));
+                ClassNode node = read(data);
                 assertEquals(Opcodes.V1_8, node.version, name);
                 for (MethodNode method : node.methods) {
                     new Analyzer<BasicValue>(new BasicVerifier()).analyze(node.name, method);

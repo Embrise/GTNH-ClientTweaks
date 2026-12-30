@@ -1,10 +1,26 @@
-// StationPatch reads the outer class as bytecode. Its compile-only declarations
-// must never appear as loadable classes alongside TinkersConstruct.
+// The extracted updater runs with only the JRE. Never link its classes to GTNHLib stubs.
+def standalone = ["update/UpdateApplier", "update/PendingRecord",
+                  "common/VersionRules", "common/Sha256", "common/WindowsVolume"]
+    .collect { "gtnhclienttweaks/${it}.java".toString() }
 sourceSets {
+    applier {
+        java.srcDir("src/main/java")
+        java.include(standalone)
+    }
+    main {
+        java.exclude(standalone)
+        compileClasspath += sourceSets.applier.output
+        output.dir(sourceSets.applier.output.classesDirs.singleFile, builtBy: "compileApplierJava")
+    }
     station {
         compileClasspath += sourceSets.main.output.classesDirs + sourceSets.main.compileClasspath
     }
 }
+
+tasks.named("compileJava") { options.release = 17 }
+// station.bin is copied as a resource, so the downgrader never sees it.
+tasks.named("compileStationJava") { options.release = 8 }
+tasks.named("compileApplierJava") { options.release = 8 }
 
 tasks.named("processResources") {
     from("LICENSE")
@@ -17,6 +33,7 @@ tasks.named("processResources") {
 
 tasks.named("sourcesJar") {
     from("LICENSE")
+    from(sourceSets.applier.allJava)
     from(sourceSets.station.allSource)
 }
 
@@ -28,6 +45,23 @@ tasks.named("test") {
     doFirst { workingDir.mkdirs() }
     inputs.file(productionJar)
     systemProperty "productionJar", productionJar.get().absolutePath
+}
+
+// The plugin captures the output list when source sets are still being configured.
+// Refresh its own public output map after configuration; no assumptions about its temp path.
+gradle.projectsEvaluated {
+    def mainDowngrade = tasks.named("downgradeMainClasses")
+    def testDowngrade = tasks.named("downgradeTestClasses")
+    [mainDowngrade, testDowngrade].each { task ->
+        task.configure { outputs.dirs(outputMap.values()) }
+    }
+    tasks.named("test") {
+        def downgradedTests = files(testDowngrade.map { it.outputCollection })
+        def downgradedMain = files(mainDowngrade.map { it.outputCollection })
+        testClassesDirs = downgradedTests
+        classpath = downgradedTests + downgradedMain + classpath
+        javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(8) }
+    }
 }
 
 apply from: "gradle/distribution.gradle"
