@@ -3,12 +3,16 @@ package tconstruct.tools.gui;
 import gtnhclienttweaks.config.StorageLayout;
 import gtnhclienttweaks.station.Layout;
 import gtnhclienttweaks.station.Panel;
+import gtnhclienttweaks.station.StorageButtons;
+import net.minecraft.client.gui.FontRenderer;
+import net.minecraft.inventory.IInventory;
+import net.minecraft.util.StatCollector;
 import java.awt.Rectangle;
 import tconstruct.tools.logic.CraftingStationLogic;
 import tconstruct.util.config.PHConstruct;
 
-// Compile-only declarations. The transformer copies only the ct$ methods and panel field.
-public class CraftingStationGui {
+// Compile-only declarations. The transformer copies the host interface and ct$ members.
+public class CraftingStationGui implements StorageButtons.Host {
     private static class ChestLayout {
         // TConstruct 1.14.123 synthetic accessors used by updateChest and the border.
         static native int access$200(ChestLayout layout);
@@ -41,10 +45,34 @@ public class CraftingStationGui {
     private ChestLayout chestLayout;
     private native void drawSlotRows(int x,int y,int columns,int count);
     private Panel ct$panel;
+    private int craftingTop;
+    private FontRenderer field_146289_q;
+    private StorageButtons ct$buttons;
+    private boolean ct$requested;
+
+    public StorageButtons ct$storageButtons() {
+        if (chestLayout == null || logic.tinkerTable || PHConstruct.classicCraftingStationLayout) return null;
+        ct$requested = true;
+        if (ct$buttons != null) return ct$buttons;
+        int header = getHeaderHeight();
+        int text = 0;
+        if (header > 0) {
+            IInventory chest = (IInventory)logic.chest.get();
+            if (chest != null)
+                text = field_146289_q.func_78256_a(StatCollector.func_74838_a(chest.func_145825_b()));
+        }
+        int right = chestLeft + border.width - 7;
+        if (ChestLayout.access$400(chestLayout)) right = Math.min(right, slider.xPos - 6);
+        ct$buttons = new StorageButtons(chestLeft,chestTop,right,header,text,
+            craftingLeft,craftingTop,field_146294_l);
+        return ct$buttons;
+    }
     // Displacement of the lower rows relative to the top in a mirrored L.
     private int ct$mirror;
 
     private ChestLayout ct$selectChestLayout() {
+        ct$buttons = null;
+        ct$requested = false;
         ct$panel = null;
         ChestLayout original = selectChestLayout();
         ct$mirror = -1;
@@ -118,6 +146,10 @@ public class CraftingStationGui {
     }
 
     private void ct$drawChestSlots(int x,int y) {
+        // Keep the bounds for NEI hit tests after the background has rendered.
+        if (ct$requested) ct$buttons.draw(border);
+        else ct$buttons = null;
+        ct$requested = false;
         if (ct$mirror>0) {
             int fixed=ChestLayout.access$200(chestLayout);
             drawSlotRows(x,y,ChestLayout.access$900(chestLayout),Math.min(fixed,chestSlotCount));
@@ -136,6 +168,7 @@ public class CraftingStationGui {
     }
 
     private boolean ct$intersectsChest(Rectangle area) {
+        if (ct$buttons != null && ct$buttons.intersects(area)) return true;
         if (ct$mirror>0) area=new Rectangle(2*chestLeft+border.width-area.x-area.width,area.y,area.width,area.height);
         if (ct$panel == null) return intersectsChest(area);
         return hasChest() && ct$panel.hit(area,chestLeft,chestTop,getHeaderHeight(),slider.width);

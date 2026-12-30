@@ -7,8 +7,4 @@ public final class Layout {
     private Layout() {}
 
     public static volatile StorageLayout current = StorageLayout.ADAPTIVE;
-
-    public static Object storageButtons(Object setter) {
-        return current == StorageLayout.ORIGINAL ? setter : null;
-    }
 }

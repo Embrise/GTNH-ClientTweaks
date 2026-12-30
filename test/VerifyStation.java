@@ -1,7 +1,9 @@
 import gtnhclienttweaks.config.StorageLayout;
 import gtnhclienttweaks.station.*;
 import java.awt.Rectangle;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Gui;
+import net.minecraft.client.gui.GuiScreen;
 import java.lang.reflect.*;
 import org.objectweb.asm.*;
 import org.objectweb.asm.tree.*;
@@ -31,6 +33,22 @@ public class VerifyStation extends ClassLoader {
         new VerifyStation().test(true);
     }
     static void verifyButtons() throws Exception {
+        // 2.5x diamond chest: absolute right edge 605, slider starts at 611.
+        StorageButtons tab=new StorageButtons(138,30,605,0,0,296,127,768);
+        check(tab.enabled && tab.x==309 && tab.y==-97);
+        check(tab.intersects(new Rectangle(585,20,20,10)));
+        check(!tab.intersects(new Rectangle(611,16,12,320)));
+        check(!tab.intersects(new Rectangle(138,37,467,18)));
+        Gui.atlas=new int[37][611];
+        tab.draw(new GuiBorderWidget());
+        for(int y=16;y<33;y++) for(int x=581;x<609;x++) check(Gui.atlas[y][x]!=0);
+        Gui.atlas=null;
+        StorageButtons named=new StorageButtons(10,4,110,10,40,128,80,320);
+        check(named.enabled && named.x==-18 && named.y==-60);
+        check(!named.intersects(new Rectangle(0,0,320,240)));
+        check(!new StorageButtons(10,4,110,10,81,128,80,320).enabled);
+        check(!new StorageButtons(10,13,110,0,0,128,80,320).enabled);
+        check(new StorageButtons(10,14,110,0,0,128,80,320).enabled);
         check(Panel.plan(459,480,200,0)==null);
         check(Panel.plan(854,480,60,0)==null);
         for(int[] size:new int[][]{{460,320},{552,320},{600,410},{480,300},{640,338},
@@ -86,8 +104,9 @@ public class VerifyStation extends ClassLoader {
         for(MethodNode m:c.methods) {
             new Analyzer<>(new BasicVerifier()).analyze(c.name,m);
             for(AbstractInsnNode n:m.instructions.toArray()) if(n instanceof MethodInsnNode
-                    && ((MethodInsnNode)n).name.equals("buttonPosSetter") && n.getPrevious().getOpcode()==CHECKCAST) {
-                check(m.desc.contains("tconstruct/tools/inventory/CraftingStationContainer;"));
+                    && ((MethodInsnNode)n).owner.equals("gtnhclienttweaks/station/StorageButtons")
+                    && ((MethodInsnNode)n).name.equals("current")) {
+                check(m.desc.contains("IButtonPos;"));
                 changes++;
             }
         }
@@ -115,19 +134,20 @@ public class VerifyStation extends ClassLoader {
 
         // Execute the patched slot and hit-test methods without starting the GL client.
         ClassWriter w=new ClassWriter(ClassWriter.COMPUTE_FRAMES);
-        w.visit(V1_8,ACC_PUBLIC,c.name,null,"java/lang/Object",null);
-        for(FieldNode f:c.fields) if(f.name.matches("logic|MIN_BOOKMARK_COLUMNS|chestLayout|chestLeft|chestTop|border|slotElement|firstSlotId|slider|ct[$]panel|ct[$]mirror|craftingLeft|chestSlotCount"))
+        String host=org.objectweb.asm.Type.getInternalName(StorageButtons.Host.class);
+        check(c.interfaces.contains(host));
+        String screen=org.objectweb.asm.Type.getInternalName(GuiScreen.class);
+        w.visit(V1_8,ACC_PUBLIC,c.name,null,screen,new String[]{host});
+        for(FieldNode f:c.fields) if(f.name.matches("logic|MIN_BOOKMARK_COLUMNS|chestLayout|chestLeft|chestTop|border|slotElement|firstSlotId|slider|ct[$].*|craftingLeft|craftingTop|chestSlotCount"))
             w.visitField(ACC_PUBLIC|(f.access&ACC_STATIC),f.name,f.desc,null,null).visitEnd();
-        w.visitField(ACC_PUBLIC,"field_146294_l","I",null,null).visitEnd();
         w.visitField(ACC_PUBLIC,"header","I",null,null).visitEnd();
-        w.visitField(ACC_PUBLIC,"field_146295_m","I",null,null).visitEnd();
-        for(MethodNode m:c.methods) if(m.name.matches("(ct[$])?(positionChestSlot|intersectsChest|configureChestWidgets)|selectChestLayout|ct[$]selectChestLayout|createRectangularLayout|createLShapedLayout|selectBetterCompleteLayout|selectBetterScrollingLayout|ct[$]create|score|ceilDiv|fitsVertically")){
+        for(MethodNode m:c.methods) if(m.name.matches("(ct[$])?(positionChestSlot|intersectsChest|configureChestWidgets)|selectChestLayout|ct[$]selectChestLayout|createRectangularLayout|createLShapedLayout|selectBetterCompleteLayout|selectBetterScrollingLayout|ct[$]create|ct[$]storageButtons|score|ceilDiv|fitsVertically")){
             m.access=ACC_PUBLIC|(m.access&ACC_STATIC);
             m.accept(w);
         }
         MethodVisitor init=w.visitMethod(ACC_PUBLIC,"<init>","()V",null,null);
         init.visitCode(); init.visitVarInsn(ALOAD,0);
-        init.visitMethodInsn(INVOKESPECIAL,"java/lang/Object","<init>","()V",false);
+        init.visitMethodInsn(INVOKESPECIAL,screen,"<init>","()V",false);
         init.visitInsn(RETURN); init.visitMaxs(0,0); init.visitEnd();
         for(String s:new String[]{"hasChest","getHeaderHeight"}){
             boolean yes=s.equals("hasChest");
@@ -138,7 +158,7 @@ public class VerifyStation extends ClassLoader {
         }
         w.visitEnd();
         Class<?> layout=load(read(GUI+"$ChestLayout")), gui=load(w.toByteArray());
-        Object g=gui.getConstructor().newInstance();
+        GuiScreen g=(GuiScreen)gui.getConstructor().newInstance();
         gui.getField("border").set(g,new GuiBorderWidget());
         gui.getField("slotElement").set(null,new GuiElementScalable(0,0,18,18,64,64));
         Method pos=gui.getMethod("ct$positionChestSlot",ChestSlot.class,int.class,int.class);
@@ -162,7 +182,6 @@ public class VerifyStation extends ClassLoader {
                 java.util.Properties settings=new java.util.Properties();
                 settings.setProperty("storageLayout",mode.name());
                 check(StorageLayout.read(settings)==mode);
-                check((Layout.storageButtons(g)==g)==(mode==StorageLayout.ORIGINAL));
                 for (int count : new int[]{27,72,81,108,200,512}) {
                     gui.getField("chestSlotCount").set(g,count);
                     Object selected=select.invoke(g);
@@ -189,6 +208,13 @@ public class VerifyStation extends ClassLoader {
                         if (i>=prefix) check(slot.field_75223_e>=462);
                         check((boolean)hit.invoke(g,new Rectangle(slot.field_75223_e,slot.field_75221_f,16,16)));
                     }
+                    gui.getField("header").set(g,0);
+                    gui.getField("chestTop").set(g,36);
+                    StorageButtons mirrored=((StorageButtons.Host)g).ct$storageButtons();
+                    check(mirrored.enabled && mirrored.x>=176+20 && mirrored.y==36);
+                    check((boolean)hit.invoke(g,new Rectangle(278+mirrored.x-20,26,20,10)));
+                    gui.getField("header").set(g,10);
+                    gui.getField("chestTop").set(g,0);
                 }
             }
             gui.getField("firstSlotId").set(g,0);
@@ -248,6 +274,7 @@ public class VerifyStation extends ClassLoader {
                 gui.getField("craftingLeft").set(g,center-88);
                 Panel p=Panel.plan(2*center,height,total,0);
                 if (adaptive) {
+                    Layout.current=StorageLayout.ADAPTIVE;
                     gui.getField("field_146294_l").set(g,2*center+(total==140?1:0));
                     gui.getField("chestSlotCount").set(g,total);
                     select.invoke(g);
@@ -269,6 +296,21 @@ public class VerifyStation extends ClassLoader {
                 GuiSliderWidget slider=(GuiSliderWidget)gui.getField("slider").get(g);
                 check(((GuiBorderWidget)gui.getField("border").get(g)).width==p.width+(p.scroll?slider.width:0));
                 GuiBorderWidget frame=(GuiBorderWidget)gui.getField("border").get(g);
+                gui.getField("chestTop").set(g,30);
+                gui.getField("ct$buttons").set(g,null);
+                Minecraft mc=Minecraft.func_71410_x();
+                mc.field_71462_r=g;
+                Layout.current=StorageLayout.ORIGINAL;
+                check(StorageButtons.current()==null);
+                Layout.current=adaptive?StorageLayout.ADAPTIVE:StorageLayout.SYMMETRIC;
+                StorageButtons placed=StorageButtons.current();
+                mc.field_71462_r=null;
+                int buttonRight=left+frame.width-7-(p.scroll?slider.width+6:0);
+                check(placed.enabled && placed.x+center-88==buttonRight && placed.y==30);
+                check((boolean)hit.invoke(g,new Rectangle(buttonRight-20,20,20,10)));
+                gui.getField("chestTop").set(g,0);
+                gui.getField("ct$buttons").set(g,null);
+                gui.getField("ct$requested").set(g,false);
                 int sideTop=14+p.step, bottom=sideTop+(!adaptive && p.rows==9?166:p.rows*18);
                 int half=adaptive && p.middle==11 ? 92 : 88;
                 int a=center-half, b=center+half;
