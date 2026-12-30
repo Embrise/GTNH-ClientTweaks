@@ -49,7 +49,7 @@ public final class MigrationSelection {
             item.chooseOrdinary(!item.ordinarySelected() || item.ordinaryPartial());
         }
         if (item.category == Category.PACK_ORDER) packOrderManualOff = !item.selected();
-        else if (item.category == Category.PACKS && item.selected() && item.packOrder > 0
+        else if (item.category == Category.PACKS && item.selected() && item.resourcePack().rank() > 0
                 && !packOrderManualOff && packOrder != null) packOrder.choose(true);
         revision++;
         return ToggleResult.CHANGED;
@@ -107,13 +107,15 @@ public final class MigrationSelection {
         CountUnit unit = null;
         boolean partial = false;
         for (MigrationItem item : group) {
-            legacyTotal += item.summaryLegacyCount();
-            legacySelected += item.selectedSummaryLegacyCount();
-            bothDefaultTotal += item.bothDefaultSettingCount();
-            bothDefaultSelected += item.selectedBothDefaultSettingCount();
-            if (item.settingCount() > 0 && item.settingCount() == item.bothDefaultSettingCount()) {
-                bothDefaultOnlyTotal++;
-                if (item.selectedBothDefaultSettingCount() > 0) bothDefaultOnlySelected++;
+            if (item.data() instanceof MigrationData.Settings) {
+                legacyTotal += item.settings().summaryLegacyCount();
+                legacySelected += item.settings().selectedSummaryLegacyCount();
+                bothDefaultTotal += item.settings().bothDefaultSettingCount();
+                bothDefaultSelected += item.settings().selectedBothDefaultSettingCount();
+                if (item.settings().settingCount() > 0 && item.settings().settingCount() == item.settings().bothDefaultSettingCount()) {
+                    bothDefaultOnlyTotal++;
+                    if (item.settings().selectedBothDefaultSettingCount() > 0) bothDefaultOnlySelected++;
+                }
             }
             if (item.selected()) selectedItems++;
             // Only a homogeneous group of available, genuinely previewed changes has a field denominator.
@@ -121,12 +123,12 @@ public final class MigrationSelection {
                 CountUnit itemUnit = item.empty || item.hasRisk() ? CountUnit.ITEMS
                     : item.category.personal() ? CountUnit.SETTINGS
                     : item.category == Category.CUSTOM_CFG ? CountUnit.RULES : CountUnit.ITEMS;
-                int available = itemUnit == CountUnit.ITEMS ? 0 : item.settingCount();
+                int available = itemUnit == CountUnit.ITEMS ? 0 : item.settings().settingCount();
                 if (available == 0 || unit != null && itemUnit != unit) unit = CountUnit.ITEMS;
                 else {
                     unit = itemUnit;
-                    fieldsTotal += item.offeredSettingCount();
-                    fieldsSelected += item.selectedSettingCount();
+                    fieldsTotal += item.settings().offeredSettingCount();
+                    fieldsSelected += item.settings().selectedSettingCount();
                 }
             }
             // Unavailable rows may count in a total, but cannot be toggled or require manual approval.
@@ -138,7 +140,7 @@ public final class MigrationSelection {
                 ordinary++;
                 if (item.ordinarySelected()) selected++;
                 partial |= item.ordinaryPartial();
-            } else if (item.legacyDefaultCount() > 0) legacyOnly++;
+            } else if (item.data() instanceof MigrationData.Settings settings && settings.review().legacyDefaultCount() > 0) legacyOnly++;
 
         }
         return new GroupSummary(group.size(), ordinary, selected, confirmedRisk, pendingRisk, partial,
@@ -165,9 +167,9 @@ public final class MigrationSelection {
 
     public boolean toggleSetting(MigrationItem item, String path, String key) {
         if (!members.contains(item) || item.empty || item.hasRisk()
-                || (!item.category.personal() && item.category != Category.CUSTOM_CFG)) return false;
-        MigrationItem.FilePreview file = item.filePreviews.get(path);
-        if (file == null || file.changes.isEmpty() || (key == null ? item.ordinaryCount(path) == 0 : !file.changes.containsKey(key))) return false;
+                || !(item.data() instanceof MigrationData.Settings)) return false;
+        SettingsReview.FilePreview file = item.settings().comparisons().get(path);
+        if (file == null || file.changes.isEmpty() || (key == null ? item.settings().ordinaryCount(path) == 0 : !file.changes.containsKey(key))) return false;
         cancelPendingRisk();
         item.toggleSetting(path, key);
         revision++;

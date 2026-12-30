@@ -1,8 +1,10 @@
 package gtnhclienttweaks.ui.migration;
 
+import gtnhclienttweaks.migration.model.SettingsReview;
+
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.codec.MiniJson;
-import gtnhclienttweaks.migration.model.MigrationItem.SettingChange;
+import gtnhclienttweaks.migration.model.SettingsReview.SettingChange;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import java.util.ArrayList;
 import java.util.List;
@@ -95,7 +97,15 @@ final class PreferenceNames {
                 return new SettingChange(before, after);
             }
         }
-        return change;
+        String before = displayRaw(change.before), value = displayRaw(change.value);
+        return java.util.Objects.equals(before, change.before) && java.util.Objects.equals(value, change.value)
+            ? change : new SettingChange(before, value);
+    }
+
+    private static String displayRaw(String raw) {
+        if ("true".equals(raw)) return L10n.tr("gtnhclienttweaks.migration.diff.on");
+        if ("false".equals(raw)) return L10n.tr("gtnhclienttweaks.migration.diff.off");
+        return raw;
     }
 
     private static String sliderValue(String value, boolean volume) {

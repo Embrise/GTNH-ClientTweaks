@@ -199,7 +199,7 @@ public final class ModCheck {
     }
 
     public static ModCheck compare(DataSource src, Path source, Path target, String version,
-                                   MigrationItem.ProgressListener progress) {
+                                   MigrationProgress.Listener progress) {
         Inventory old;
         Inventory dst;
         boolean archive = src.isArchive();
@@ -226,7 +226,7 @@ public final class ModCheck {
     }
 
     public static Map<String,Object> snapshot(Path source, String version,
-                                              MigrationItem.ProgressListener progress) {
+                                              MigrationProgress.Listener progress) {
         Inventory.Listing files = Inventory.listFiles(source);
         return Inventory.scan(source, version, files, progress, 0, files.files.size()).manifest();
     }

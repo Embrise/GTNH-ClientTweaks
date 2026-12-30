@@ -58,7 +58,7 @@ class BackupTransactionTest {
                 Files.write(tx.newTree("saves/first").resolve("level.dat"), new byte[]{3});
                 Files.write(tx.newTree("saves/second").resolve("level.dat"), new byte[]{4});
                 java.util.concurrent.atomic.AtomicBoolean notified = new java.util.concurrent.atomic.AtomicBoolean();
-                var progress = new gtnhclienttweaks.migration.model.MigrationItem.ProgressListener() {
+                var progress = new gtnhclienttweaks.migration.MigrationProgress.Listener() {
                     @Override public void onProgress(String message) {
                         if (Files.exists(game.resolve("saves/first/level.dat")) && notified.compareAndSet(false, true)) {
                             if (interrupt) Thread.currentThread().interrupt();

@@ -1,11 +1,93 @@
 package gtnhclienttweaks.ui.migration;
 
+import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.transfer.MigrationPreview;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import org.junit.jupiter.api.io.TempDir;
 import java.util.Collections;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
+import net.minecraft.client.gui.GuiButton;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class SelectionViewTest {
+    @Test void controlsBindToVisiblePageCommandsAndSourceInputUsesItsOwnAction(@TempDir Path game) {
+        List<GuiButton> buttons = new ArrayList<>();
+        AtomicInteger calls = new AtomicInteger();
+        PageControls controls = new PageControls(buttons, new TaskActivity(), calls::incrementAndGet);
+        GuiButton active = controls.add(0, 0, 50, "active", true, calls::incrementAndGet);
+        GuiButton disabled = controls.add(0, 20, 50, "disabled", false, calls::incrementAndGet);
+        assertTrue(controls.activate(active));
+        assertFalse(controls.activate(disabled));
+        buttons.clear();
+        assertFalse(controls.activate(active));
+        assertEquals(1, calls.get());
+
+        AtomicReference<Path> chosen = new AtomicReference<>();
+        AtomicReference<String> failure = new AtomicReference<>();
+        SourceBrowser source = new SourceBrowser(new SourceBrowser.Commands() {
+            public void choose(Path path, String label) { chosen.set(path); }
+            public void browse() {}
+            public void refreshSources() {}
+            public void pickDisks() {}
+            public void redraw() {}
+            public void error(String message) { failure.set(message); }
+        });
+        source.setInput("\"" + game + "\"");
+        source.loadEntered();
+        assertEquals(game.toAbsolutePath().normalize(), chosen.get());
+        source.setInput(" ");
+        source.loadEntered();
+        assertNotNull(failure.get());
+    }
+    @Test void navigationKeepsOnlyTheActivePreviewAndClearsAReviewWhenReturning(@TempDir Path root) throws Exception {
+        Path game = Files.createDirectory(root.resolve("game"));
+        Files.write(game.resolve("options.txt"), "fov:0.35\nkey_key.forward:42\n".getBytes(StandardCharsets.UTF_8));
+        MigrationPreview preview = MigrationPreview.read(MigrationPreview.Mode.EXPORT, game, game, "", "2.9.3", null);
+        MigrationFlow flow = new MigrationFlow(() -> {}, System::nanoTime);
+        assertThrows(IllegalStateException.class, () -> flow.navigate(MigrationPage.REVIEW));
+        flow.start(HomePage.Task.EXPORT);
+        flow.navigate(MigrationPage.HOME); // Cancel while the startup task is still showing Home.
+        assertNull(flow.task());
+        assertThrows(IllegalArgumentException.class, () -> flow.bindPreview(preview));
+        flow.start(HomePage.Task.EXPORT);
+        flow.bindPreview(preview);
+        flow.navigate(MigrationPage.SELECT);
+        MigrationReview review = flow.review();
+        review.preview.items.forEach(item -> item.choose(true));
+        assertTrue(review.preview.items.stream().anyMatch(MigrationItem::selected));
+        review.freeze(false);
+        flow.navigate(MigrationPage.REVIEW);
+        var first = review.plan;
+        flow.navigate(MigrationPage.SELECT);
+        assertSame(review, flow.review());
+        assertNull(review.plan);
+        assertTrue(review.preview.items.stream().anyMatch(MigrationItem::selected));
+        review.freeze(false);
+        assertNotSame(first, review.plan);
+        flow.navigate(MigrationPage.REVIEW);
+        Path archive = root.resolve("export.zip");
+        var completed = new AtomicReference<MigrationJobs.Outcome>();
+        MigrationJobs.export(preview, review.plan, game, "Fixture", archive, "", false, "note", completed::set).run(null).run();
+        MigrationJobs.Outcome result = completed.get();
+        assertNotNull(result.export);
+        assertEquals(archive, result.export.file);
+        assertEquals(Files.size(archive), result.export.bytes);
+        assertEquals("note", result.export.note);
+        flow.complete(result);
+        flow.navigate(MigrationPage.DONE);
+        assertNull(flow.review());
+        assertSame(result, flow.outcome());
+        assertTrue(flow.exporting());
+        flow.navigate(MigrationPage.HOME);
+        assertNull(flow.task());
+        assertNull(flow.outcome());
+    }
     @Test void reviewExpandsAndInspectsWithoutChangingChoices() {
         AtomicInteger actions = new AtomicInteger();
         SelectionView view = new SelectionView(() -> {}, () -> 0L, true);

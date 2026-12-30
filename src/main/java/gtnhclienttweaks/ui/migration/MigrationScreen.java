@@ -23,7 +23,6 @@ import java.nio.file.*;
 import java.util.*;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
-import net.minecraft.client.gui.GuiTextField;
 import org.lwjgl.input.Mouse;
 import static gtnhclienttweaks.ui.migration.DetailContent.*;
 
@@ -34,55 +33,23 @@ public final class MigrationScreen extends SingleClickScreen {
     private boolean mouseReady;
 
     private final GuiScreen parent;
-    private MigrationPage page = MigrationPage.HOME;
-    private Task task;
+    private final MigrationFlow flow;
     private HomePage home;
-    private MigrationReview review;
-    private MigrationJobs.Outcome outcome;
 
-    private static final int BTN_BACK = 0;
-    private static final int BTN_NEXT = 3;
-    private static final int BTN_LOAD = 10;
-    private static final int BTN_REFRESH = 11;
-    private static final int BTN_BROWSE = 12;
-    private static final int BTN_PICK_DISKS = 13;
-    private static final int BTN_TOGGLE_DISKS = 14;
-    private static final int BTN_CANCEL_SCAN = 16;
-    private static final int BTN_RECOMMENDED = 20;
-    private static final int BTN_COLLAPSE = 21;
-    private static final int BTN_CLEAR = 22;
-    private static final int BTN_ALL = 23;
-    private static final int BTN_WORLDS = 24;
-    private static final int BTN_OPEN_DIRECTORY = 30;
-    private static final int BTN_EXPORT_DESTINATION = 31;
-    private static final int BTN_QUIT = 32;
-    private static final int BTN_HOME = 33;
     final ItemList list = new ItemList();
-    final ExportForm exportForm = new ExportForm();
-    private final SourceBrowser browser = new SourceBrowser();
+    private final SourceBrowser browser;
     private boolean screenClosed;
-    private List<String> diskFooterLines = Collections.emptyList();
-    private int sourceOffset;
-    private List<Path> diskOptions = Collections.emptyList();
-    private final Set<Path> selectedDisks = new LinkedHashSet<>();
-    private int diskSourceOffset;
-    private BackupBrowser backups;
 
     PageLayout frame;
-    private GuiButton confirmBtn, loadBtn;
-    private String instance, currentPackVersion, title, hint, input = "";
-    private final SelectionView selection, reviewView;
-    private int importPathScroll;
-    private List<String> countFooterLines = Collections.emptyList();
-    private GuiTextField field;
+    private PageControls controls;
+    private String instance, currentPackVersion;
     final TaskActivity activity = new TaskActivity();
-    private int fieldX, fieldY, fieldW;
     private String error = "";
-    private boolean readingError, readingLegacy;
+    private enum Overlay { NONE, ERROR, LEGACY }
+    private Overlay overlay = Overlay.NONE;
     private int legacyDetailScroll;
-    private int errorOffset, readingOffset;
+    private int overlayOffset, readingOffset;
 
-    private ModCheckRows modRows;
     private boolean pendingRecoveryOpen;
 
     public MigrationScreen(GuiScreen parent) { this(parent, System::nanoTime); }
@@ -94,13 +61,23 @@ public final class MigrationScreen extends SingleClickScreen {
         return screen;
     }
 
-    public boolean recoveryRequested() { return pendingRecoveryOpen || task == Task.RESTORE; }
+    public boolean recoveryRequested() { return pendingRecoveryOpen || flow.task() == Task.RESTORE; }
 
     MigrationScreen(GuiScreen parent, java.util.function.LongSupplier clock) {
         super(true);
         this.parent = parent;
-        this.selection = new SelectionView(this::refresh, clock);
-        this.reviewView = new SelectionView(this::refresh, clock, true);
+        this.flow = new MigrationFlow(this::refresh, clock);
+        this.browser = new SourceBrowser(new SourceBrowser.Commands() {
+            public void choose(Path path, String label) {
+                if (flow.task() == Task.INSTANCE) chooseFoundInstance(path, label);
+                else scan(path, label);
+            }
+            public void browse() { pickSource(); }
+            public void refreshSources() { start(flow.task()); }
+            public void pickDisks() { openDiskPicker(); }
+            public void redraw() { refresh(); }
+            public void error(String message) { error = message; }
+        });
     }
 
     private Path gameDir() { return this.mc.mcDataDir.toPath().toAbsolutePath().normalize(); }
@@ -110,81 +87,51 @@ public final class MigrationScreen extends SingleClickScreen {
         catch (RuntimeException e) { return ""; }
     }
 
-    private boolean exporting() { return task == Task.EXPORT; }
+    private boolean exporting() { return flow.exporting(); }
 
     /** One successful scan is the only entry point into a new selection session. */
     void bindPreview(MigrationPreview preview) {
-        if (task == null || task == Task.RESTORE || task.mode() != preview.mode())
-            throw new IllegalArgumentException("Preview mode differs from the current task");
-        if (review != null) review.choices.cancelPendingRisk();
-        review = new MigrationReview(preview);
-        importPathScroll = 0;
-        modRows = new ModCheckRows(preview.mods);
-        selection.reset();
-        reviewView.reset();
         list.clearInspected();
-        if (exporting()) {
-            input = "";
-            exportForm.reset();
-        }
-        go(MigrationPage.SELECT);
+        if (exporting()) browser.setInput("");
+        go(MigrationPage.SELECT, 0, () -> flow.bindPreview(preview));
     }
 
     private boolean currentSelection(MigrationSelection session) {
-        return page == MigrationPage.SELECT && review.choices == session;
+        return flow.page() == MigrationPage.SELECT && flow.review().choices == session;
     }
 
     private void beginReview() {
-        importPathScroll = 0;
-        review.freeze(exporting() && modRows.include);
-        if (exporting()) exportForm.ensureDefault(gameDir());
+        MigrationReview review = flow.review();
+        review.freeze(exporting() && review.mods.include);
+        if (exporting()) review.form.ensureDefault(gameDir());
         go(MigrationPage.REVIEW);
     }
 
     private void toggleConfirmation(MigrationPlan expected, boolean source) {
-        if (page == MigrationPage.REVIEW && review.toggleConfirmation(expected, source)) refresh();
+        if (flow.page() == MigrationPage.REVIEW && flow.review().toggleConfirmation(expected, source)) refresh();
     }
 
     private void cancelTreeClick() {
-        selection.cancelClick();
-        reviewView.cancelClick();
+        if (flow.review() != null) flow.review().cancelClicks();
     }
 
     private void go(MigrationPage next) { go(next, 0); }
 
     private void go(MigrationPage next, int scroll) {
-        if (page == MigrationPage.SELECT && (next == MigrationPage.WARNING || next == MigrationPage.REVIEW)) selection.remember(list);
-        if (page == MigrationPage.REVIEW && next != page) {
-            review.clearPlan();
-            importPathScroll = 0;
+        go(next, scroll, () -> flow.navigate(next));
+    }
+
+    private void go(MigrationPage next, int scroll, Runnable transition) {
+        MigrationPage previous = flow.page();
+        if (previous == MigrationPage.SELECT && (next == MigrationPage.WARNING || next == MigrationPage.REVIEW)) flow.review().selection.remember(list);
+        if (next != previous) {
+            list.clearInspected();
+            overlay = Overlay.NONE;
         }
-        if (next != page) list.clearInspected();
-        page = next;
+        transition.run();
         list.offset = scroll;
         error = "";
         initGui();
-    }
-
-    @SuppressWarnings("unchecked")
-    private GuiButton button(int id, int x, int y, int width, String text, boolean enabled) {
-        GuiButton b = new GuiButton(id, x, y, width, 20, text);
-        b.enabled = enabled;
-        if (id == BTN_BACK && activity.cancellable()) activity.cancelBusyBtn = b;
-        this.buttonList.add(b);
-        return b;
-    }
-
-    private void info(String name, String desc) {
-        list.rows.add(new Row(name, desc, UiChrome.TEXT_PRIMARY, null));
-    }
-
-    private void textField(int boxX, int boxY, int boxW) {
-        fieldX = boxX + 2;
-        fieldY = boxY + 2;
-        fieldW = Math.max(16, boxW - 4);
-        field = new GuiTextField(this.fontRendererObj, fieldX, fieldY, fieldW, 16);
-        field.setMaxStringLength(1024);
-        field.setText(input);
     }
 
     private String currentClientLabel() {
@@ -192,29 +139,21 @@ public final class MigrationScreen extends SingleClickScreen {
         return !label.isEmpty() ? label : (instance == null ? "" : instance);
     }
 
-    private String selectSourceLabel() {
-        DiscoveredSource source = review.preview.source;
-        String label = SourceInfo.formatPackOrigin(source.modpackVersion, source.sourceInstance);
-        return label.isEmpty() ? source.displayName : label;
-    }
-
     @SuppressWarnings("unchecked")
     public void initGui() {
+        MigrationPage page = flow.page();
         cancelTreeClick();
-        if (page == MigrationPage.REVIEW && frame != null && frame.importReviewCard != null)
-            importPathScroll = frame.importReviewCard.scrollY;
-        countFooterLines = Collections.emptyList();
+        if (page == MigrationPage.REVIEW) flow.review().captureScroll(frame);
         screenClosed = false;
         if (!mouseReady) {
             Mouse.getDWheel();
             mouseReady = true;
         }
         list.clearForInit();
-        exportForm.clearWidgets();
+        if (flow.review() != null && flow.review().form != null) flow.review().form.clearWidgets();
         this.buttonList.clear();
-        field = null;
-        confirmBtn = null;
-        loadBtn = null;
+        controls = new PageControls(this.buttonList, activity, this::back);
+        browser.clearWidgets();
         activity.cancelBusyBtn = null;
         home = null;
 
@@ -227,288 +166,100 @@ public final class MigrationScreen extends SingleClickScreen {
             currentPackVersion = SourceInfo.detectModpackVersion(gameDir(), currentWindowTitle());
         }
         if (this.mc.theWorld != null) {
-            title = L10n.tr("gtnhclienttweaks.migration.inWorld.title");
-            hint = L10n.tr("gtnhclienttweaks.migration.inWorld.hint");
+            frame.title = L10n.tr("gtnhclienttweaks.migration.inWorld.title");
+            frame.hint = L10n.tr("gtnhclienttweaks.migration.inWorld.hint");
             DetailRenderer.DetailCard card = PageCards.inWorld();
             frame.pageCards.add(card);
             int compactFooterY = frame.compact(this.fontRendererObj, list);
-            button(BTN_BACK, frame.left, compactFooterY, 76, L10n.tr("gtnhclienttweaks.migration.btn.back"), true);
+            controls.back(frame.left, compactFooterY, 76, L10n.tr("gtnhclienttweaks.migration.btn.back"), true);
             return;
         }
 
-        if (readingError || readingLegacy) {
-            title = L10n.tr(readingError ? "gtnhclienttweaks.migration.err.details"
+        if (overlay != Overlay.NONE) {
+            frame.title = L10n.tr(overlay == Overlay.ERROR ? "gtnhclienttweaks.migration.err.details"
                 : "gtnhclienttweaks.migration.legacy.title");
-            hint = "";
-            if (readingError) frame.pageCards.add(new DetailRenderer.DetailCard("", UiChrome.ACCENT_RED)
+            frame.hint = "";
+            if (overlay == Overlay.ERROR) frame.pageCards.add(new DetailRenderer.DetailCard("", UiChrome.ACCENT_RED)
                 .addText(currentError(), UiChrome.ACCENT_RED));
-            else frame.pageCards.add(legacyDetails(page == MigrationPage.REVIEW ? review.plan.legacyDefaults
-                : MigrationPlan.defaultChoices(review.preview.items)));
+            else frame.pageCards.add(legacyDetails(page == MigrationPage.REVIEW ? flow.review().plan.legacyDefaults
+                : MigrationPlan.defaultChoices(flow.review().preview.items)));
             int footer = frame.compact(this.fontRendererObj, list);
-            button(BTN_BACK, frame.left, footer, 76, frame.backLabel, true);
+            controls.back(frame.left, footer, 76, frame.backLabel, true);
             return;
         }
         switch (page) {
             case HOME: homePage(); return;
-            case SOURCE: sourcePage(); break;
-            case DISKS: disksPage(); break;
+            case SOURCE: browser.renderSources(frame, list, this.fontRendererObj, controls, flow.task() == Task.ZIP); break;
+            case DISKS: browser.renderDisks(frame, list, this.fontRendererObj, controls); break;
             case SELECT: selectPage(); break;
-            case WARNING: warningPage(); return;
-            case REVIEW: reviewPage(); break;
-            case BACKUPS: backupsPage(); break;
-            case RESTORE: restorePage(); return;
-            case DONE: donePage(); return;
+            case WARNING: flow.review().renderWarning(frame, list, this.fontRendererObj, controls, this::back); return;
+            case REVIEW: flow.review().renderReview(frame, list, this.fontRendererObj, controls, gameDir(), currentClientLabel(), this::pickExportDestination); break;
+            case BACKUPS: flow.backups().renderList(frame, list, controls, () -> go(MigrationPage.RESTORE),
+                this::acknowledgeBackup, () -> openDirectory(ClientTweaksPaths.backups(gameDir()))); break;
+            case RESTORE: flow.backups().renderRestore(frame, list, this.fontRendererObj, controls, currentClientLabel(), this::confirm); return;
+            case DONE: PageCards.renderResult(frame, list, this.fontRendererObj, controls, flow.task(), flow.outcome(),
+                this::openDirectory, () -> go(MigrationPage.HOME), this.mc::shutdown); return;
             default: throw new AssertionError(page);
         }
         finishListPage();
     }
 
     private void finishListPage() {
-        int detailTop = page == MigrationPage.SELECT ? frame.panelTop + (exporting() ? 46 : 42) : frame.listY;
+        int detailTop = flow.page() == MigrationPage.SELECT ? frame.panelTop + (exporting() ? 46 : 42) : frame.listY;
         list.setBounds(frame.left, frame.right, frame.listY, frame.rowH, frame.useSidePanel, frame.detailLeft, frame.detailRight, detailTop, frame.listEnd);
         list.finishInit(frame.listEnd, this.fontRendererObj);
-        boolean scanningDetail = page == MigrationPage.SOURCE && list.fullDetail && browser.scanning();
+        boolean scanningDetail = flow.page() == MigrationPage.SOURCE && list.fullDetail && browser.scanning();
         int backY = frame.reviewFooter == null ? frame.footerY : frame.reviewFooter.backY;
         int nextY = frame.reviewFooter == null ? frame.footerY : frame.reviewFooter.nextY;
-        button(BTN_BACK, frame.left, backY, frame.backWidth, frame.backLabel, !activity.busy() || scanningDetail);
+        controls.back(frame.left, backY, frame.backWidth, frame.backLabel, !activity.busy() || scanningDetail);
         if (scanningDetail && activity.cancellable())
-            activity.cancelBusyBtn = button(BTN_CANCEL_SCAN, frame.actionRight - 94, frame.footerY, 94,
-                L10n.tr("gtnhclienttweaks.migration.btn.stopDiskScan"), true);
+            activity.cancelBusyBtn = controls.add(frame.actionRight - 94, frame.footerY, 94,
+                L10n.tr("gtnhclienttweaks.migration.btn.stopDiskScan"), true, this::cancelBusy);
         if (!frame.next.isEmpty() && !list.fullDetail) {
-            boolean nextEnabled = !activity.busy() && (page != MigrationPage.SELECT || review.selectionStats().count > 0)
-                && (page != MigrationPage.DISKS || !selectedDisks.isEmpty());
-            if (page == MigrationPage.REVIEW && exporting()) {
-                nextEnabled = exportForm.canConfirm(activity.busy());
+            boolean nextEnabled = !activity.busy() && (flow.page() != MigrationPage.SELECT || flow.review().selectionStats().count > 0)
+                && (flow.page() != MigrationPage.DISKS || browser.hasSelectedDisks());
+            if (flow.page() == MigrationPage.REVIEW && exporting()) {
+                nextEnabled = flow.review().form.canConfirm(activity.busy());
             }
-            if (page == MigrationPage.REVIEW && pendingConfirmation() != null) nextEnabled = false;
-            confirmBtn = button(BTN_NEXT, frame.actionRight - frame.nextWidth, nextY, frame.nextWidth, frame.next, nextEnabled);
+            if (flow.page() == MigrationPage.REVIEW && pendingConfirmation() != null) nextEnabled = false;
+            Runnable next = switch (flow.page()) {
+                case DISKS -> this::startSelectedDisks;
+                case SELECT -> this::beginReview;
+                default -> this::confirm;
+            };
+            controls.next(frame.actionRight - frame.nextWidth, nextY, frame.nextWidth, frame.next, nextEnabled, next);
         }
     }
 
     @SuppressWarnings("unchecked")
     private void homePage() {
         home = new HomePage(this.width, this.height);
-        home.addActions(this.buttonList, this.fontRendererObj, activity.busy(), task);
-        button(BTN_BACK, home.left, home.footerY, UiChrome.ENTRY_WIDTH,
+        home.addActions(this.buttonList, this.fontRendererObj, activity.busy(), flow.task());
+        controls.back(home.left, home.footerY, UiChrome.ENTRY_WIDTH,
             L10n.tr("gtnhclienttweaks.migration.home.done"), !activity.busy());
         list.capacity = 1;
         list.offset = 0;
     }
 
-    private void sourcePage() {
-        title = L10n.tr(task == Task.ZIP
-            ? "gtnhclienttweaks.migration.source.zipTitle"
-            : "gtnhclienttweaks.migration.source.dirTitle");
-        hint = browser.hint(task == Task.ZIP);
-        if (task == Task.INSTANCE) {
-            frame.instanceSourceList();
-            list.fullDetail = false;
-        }
-        list.interaction = task == Task.INSTANCE && !browser.sources.isEmpty()
-            ? ItemList.Interaction.INSTANCE : ItemList.Interaction.ENTRY;
-        if (!browser.sources.isEmpty()) {
-            frame.rowH = task == Task.ZIP ? browser.zipRows(list.rows, frame.useSidePanel, this::scan)
-                : browser.instanceRows(list.rows, this.fontRendererObj, frame.innerW, this::chooseFoundInstance);
-        }
-        if (list.rows.isEmpty()) info(L10n.tr("gtnhclienttweaks.migration.source.noneTitle"),
-            L10n.tr(task == Task.ZIP
-                ? "gtnhclienttweaks.migration.source.noneZipDesc"
-                : "gtnhclienttweaks.migration.source.noneDirDesc"));
-        if (list.fullDetail && !frame.useSidePanel) {
-            if (browser.scanning()) frame.listEnd -= 10;
-            return;
-        }
-        // Both source modes use an independent path row, including at 320 px.
-        boolean oldClient = task == Task.INSTANCE;
-        int pathY = frame.footerY - 24;
-        int srcFieldX = frame.left;
-        // Both rows share their actual column edges; the instance scan label needs the wider first column.
-        int primaryWidth = oldClient ? 96 : 56, secondaryWidth = 48;
-        int refreshX = frame.actionRight - secondaryWidth;
-        int srcBrowseX = refreshX - 6 - primaryWidth;
-        frame.listEnd -= 24;
-        textField(srcFieldX, pathY, srcBrowseX - 6 - srcFieldX);
-        button(BTN_BROWSE, srcBrowseX, pathY, primaryWidth, L10n.tr("gtnhclienttweaks.migration.btn.browse"), !activity.busy());
-        loadBtn = button(BTN_LOAD, refreshX, pathY, secondaryWidth,
-            L10n.tr("gtnhclienttweaks.migration.btn.load"), !activity.busy() && !input.trim().isEmpty());
-        button(BTN_REFRESH, refreshX, frame.footerY, secondaryWidth, L10n.tr("gtnhclienttweaks.migration.btn.refresh"), !activity.busy());
-        if (oldClient) {
-            button(BTN_PICK_DISKS, srcBrowseX, frame.footerY, primaryWidth,
-                L10n.tr("gtnhclienttweaks.migration.btn.scanDisks"), !activity.busy());
-            diskFooterLines = browser.wrapDiskNotes(this.fontRendererObj, frame.actionRight - frame.left);
-            frame.listEnd -= 10 * (browser.scanning() ? 1 : diskFooterLines.size());
-        }
-    }
-
-    private void disksPage() {
-        title = L10n.tr("gtnhclienttweaks.migration.disks.title");
-        hint = L10n.tr("gtnhclienttweaks.migration.disks.hint", selectedDisks.size(), diskOptions.size());
-        frame.rowH = 24;
-        frame.listY = frame.layoutListNote(this.fontRendererObj, L10n.tr("gtnhclienttweaks.migration.disks.readOnly"),
-            frame.listY, frame.innerW);
-        for (Path root : diskOptions) {
-            boolean selected = selectedDisks.contains(root);
-            list.rows.add(new Row(root.toString(), "",
-                selected ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY, () -> {
-                    if (!selectedDisks.remove(root)) selectedDisks.add(root);
-                    refresh();
-                }).mark(selected, false));
-        }
-        frame.backWidth = frame.nextWidth = Math.min(94, (frame.innerW - 12) / 3);
-        button(BTN_TOGGLE_DISKS, frame.left + (frame.innerW - frame.backWidth) / 2, frame.footerY, frame.backWidth,
-            L10n.tr(selectedDisks.size() == diskOptions.size()
-                ? "gtnhclienttweaks.migration.preset.clear" : "gtnhclienttweaks.migration.preset.selectAll"), !activity.busy());
-        frame.backLabel = L10n.tr("gtnhclienttweaks.migration.btn.cancel");
-        frame.next = L10n.tr("gtnhclienttweaks.migration.btn.startDiskScan");
-    }
-
-    private String importHint() {
-        String from = selectSourceLabel(), to = currentClientLabel();
-        String key = "gtnhclienttweaks.migration.select.importHint";
-        int room = frame.panelRight - frame.panelLeft - 16 - this.fontRendererObj.getStringWidth(L10n.tr(key, "", ""));
-        int left = this.fontRendererObj.getStringWidth(from), right = this.fontRendererObj.getStringWidth(to);
-        if (left + right <= room) return L10n.tr(key, from, to);
-        int share = Math.min(left, Math.max(room / 2, room - right));
-        return L10n.tr(key, UiChrome.shortenFileName(this.fontRendererObj, from, share),
-            UiChrome.shortenFileName(this.fontRendererObj, to, room - share));
-    }
-
     private void selectPage() {
-        title = L10n.tr(exporting()
-            ? "gtnhclienttweaks.migration.select.exportTitle"
-            : "gtnhclienttweaks.migration.select.importTitle");
-        hint = exporting()
-            ? L10n.tr("gtnhclienttweaks.migration.select.exportHint", currentClientLabel())
-            : importHint();
-        boolean editing = list.fullDetail && !frame.useSidePanel;
-        if (legacyTotal() > 0) frame.listEnd -= 13;
-        layoutCountFooter(review.selectionStats());
-        List<Row> roots = new ArrayList<>();
-        MigrationSelection session = review.choices;
-        Runnable refreshSelection = () -> { if (currentSelection(session)) refresh(); };
-        SelectionTree.render(session, roots, exporting(), review.preview.coverage,
-            refreshSelection, it -> {
-                if (currentSelection(session) && session.pendingRisk() == it) go(MigrationPage.WARNING);
-            });
-        modRows.select(roots, exporting(), refreshSelection);
-        selection.bind(list, roots);
-        if (!editing) {
-            String controls = L10n.tr("gtnhclienttweaks.migration.select.controls");
-            String guided = hint + "  |  " + controls;
-            boolean combined = this.fontRendererObj.getStringWidth(guided) <= frame.panelRight - frame.panelLeft - 16;
-            if (combined) hint = guided;
-            presetBar(frame.listY, frame.innerW);
-            frame.next = L10n.tr("gtnhclienttweaks.migration.btn.next");
-            frame.listY += 24;
-            if (!combined) {
-                int afterNote = frame.layoutListNote(this.fontRendererObj, controls, frame.listY, frame.innerW);
-                if (afterNote + frame.rowH <= frame.listEnd) frame.listY = afterNote;
-                else frame.listNoteLines.clear();
-            }
-        } else frame.listY += 24;
-    }
-
-    private void warningPage() {
-        title = L10n.tr("gtnhclienttweaks.migration.warning.title");
-        MigrationItem detail = Objects.requireNonNull(review.choices.pendingRisk(), "No pending selection risk");
-        hint = detail.category.tag();
-        DetailRenderer.DetailCard warnCard = PageCards.warning(detail, exporting());
-        frame.pageCards.add(warnCard);
-        int warnFooterY = frame.compact(this.fontRendererObj, list);
-        button(BTN_BACK, frame.left, warnFooterY, 76, L10n.tr("gtnhclienttweaks.migration.btn.cancel"), !activity.busy());
-        confirmBtn = button(BTN_NEXT, frame.right - frame.nextWidth, warnFooterY, frame.nextWidth,
-            L10n.tr("gtnhclienttweaks.migration.btn.confirmPick"), !activity.busy());
-    }
-
-    private void reviewPage() {
-        title = L10n.tr(exporting()
-            ? "gtnhclienttweaks.migration.review.exportTitle"
-            : "gtnhclienttweaks.migration.review.importTitle");
-        hint = L10n.tr(exporting()
-            ? "gtnhclienttweaks.migration.review.exportHint"
-            : "gtnhclienttweaks.migration.review.importHint");
-        boolean reading = list.fullDetail && !frame.useSidePanel;
-        MigrationPlan current = Objects.requireNonNull(review.plan, "Review must begin with a frozen plan");
-        frame.next = L10n.tr(exporting()
-            ? "gtnhclienttweaks.migration.btn.confirmExport"
-            : "gtnhclienttweaks.migration.btn.confirmImport");
-        if (!exporting()) {
-            frame.layoutImportReviewFooter(this.fontRendererObj, reading, review.preview.requiresClosedSource(current),
-                review.preview.requiresModRisk(current), legacyTotal() > 0, reading ? review.frozenStats.counts.label(false) : "");
-        } else {
-            if (legacyTotal() > 0) frame.listEnd -= 13;
-            if (reading || pendingConfirmation() == null) layoutCountFooter(review.frozenStats);
-        }
-        if (exporting()) {
-            if (!reading) {
-                button(BTN_EXPORT_DESTINATION, frame.actionRight - 8 - ExportForm.PICK_WIDTH, frame.cardTop + 7, ExportForm.PICK_WIDTH,
-                    L10n.tr(exportForm.destination == null ? "gtnhclienttweaks.migration.btn.chooseLoc"
-                        : "gtnhclienttweaks.migration.btn.changeLoc"), !activity.busy());
-                frame.listY = exportForm.layoutReview(this.fontRendererObj, frame.left, frame.actionRight, frame.cardTop,
-                    frame.listEnd - 30);
-            }
-            Row destination = new Row(L10n.tr("gtnhclienttweaks.migration.review.locLabel"),
-                L10n.tr("gtnhclienttweaks.migration.review.destinationHint"), UiChrome.TEXT_PRIMARY, null);
-            destination.inspectKey = "review:destination";
-            destination.detailCard = exportForm.destinationDetail();
-            list.rows.add(destination);
-        } else if (!reading) {
-            DetailRenderer.DetailCard paths = importPaths(review.preview.source, gameDir(),
-                selectSourceLabel(), currentClientLabel());
-            paths.scrollY = importPathScroll;
-            frame.layoutImportPaths(this.fontRendererObj, paths);
-        }
-        // The review plan and its display copy exist only within the review lifecycle.
-        List<Row> roots = new ArrayList<>(list.rows);
-        List<Row> modNotices = new ArrayList<>();
-        modRows.review(modNotices, exporting(), current);
-        list.rows.clear();
-        if (exporting()) roots.addAll(modNotices);
-        new ReviewRows(roots).render(review.preview.items, review.frozenItems, current, exporting(), review.frozenStats.counts);
-        if (!exporting()) roots.addAll(Math.min(1, roots.size()), modNotices);
-        reviewView.bind(list, roots);
+        MigrationReview review = flow.review();
+        Runnable redraw = () -> { if (currentSelection(review.choices)) refresh(); };
+        review.renderSelection(frame, list, this.fontRendererObj, controls, currentClientLabel(), redraw,
+            item -> { if (currentSelection(review.choices) && review.choices.pendingRisk() == item) go(MigrationPage.WARNING); });
     }
 
     /** Route only actual marks to the frozen permission plan. */
     private boolean clickReviewConsent(int x, int y, int button) {
         if (button != 0 || frame.reviewFooter == null || activity.busy() || list.fullDetail) return false;
         for (ReviewFooter.Consent c : frame.reviewFooter.consents) if (c.hit(x, y)) {
-            toggleConfirmation(review.plan, c.source);
+            toggleConfirmation(flow.review().plan, c.source);
             return true;
         }
         return false;
     }
 
-    private void backupsPage() {
-        list.interaction = ItemList.Interaction.ENTRY;
-        title = L10n.tr("gtnhclienttweaks.migration.backups.title");
-        hint = L10n.tr(backups.prioritize ? "gtnhclienttweaks.migration.backups.hintAttention"
-            : "gtnhclienttweaks.migration.backups.hint");
-        if (!backups.entries.isEmpty()) frame.rowH = 42;
-        for (BackupCatalog.BackupInfo info : backups.entries) {
-            Path p = info.path;
-            Row r = PageCards.backupRow(p, info, () -> {
-                backups.offset = list.offset;
-                backups.selected = info;
-                go(MigrationPage.RESTORE);
-            });
-            if (info.notice != null && info.notice.fingerprint != null) {
-                String prefix = "gtnhclienttweaks.migration.recoveryNotice.";
-                if (backups.acknowledged != null && backups.acknowledged.acknowledged(p, info.notice))
-                    r.detailCard.addText(L10n.tr(prefix + "acknowledged"), UiChrome.TEXT_SUB);
-                else r.detailCard.addLink("", L10n.tr(prefix + "acknowledge"), UiChrome.ACCENT_BLUE,
-                    () -> acknowledgeBackup(p, info.notice));
-            }
-            list.rows.add(r);
-        }
-        if (list.rows.isEmpty()) info(L10n.tr("gtnhclienttweaks.migration.backups.emptyTitle"),
-            L10n.tr("gtnhclienttweaks.migration.backups.emptyDesc"));
-        if (!list.fullDetail || frame.useSidePanel)
-            button(BTN_OPEN_DIRECTORY, frame.actionRight - 96, frame.footerY, 96, L10n.tr("gtnhclienttweaks.migration.btn.openBackups"), !activity.busy());
-    }
-
     private void acknowledgeBackup(Path selected, BackupCatalog.NoticeSnapshot snapshot) {
-        if (page != MigrationPage.BACKUPS || activity.busy() || this.mc.theWorld != null
+        if (flow.page() != MigrationPage.BACKUPS || activity.busy() || this.mc.theWorld != null
                 || list.inspectedRow == null || !selected.toString().equals(list.inspectedRow.inspectKey)) return;
         Path game = gameDir();
         String label = L10n.tr("gtnhclienttweaks.migration.recoveryNotice.savingAck");
@@ -522,85 +273,13 @@ public final class MigrationScreen extends SingleClickScreen {
                 throw new java.io.IOException(L10n.tr("gtnhclienttweaks.migration.recoveryNotice.ackFailed"), failure);
             }
             return () -> {
-                backups.acknowledged = state;
+                flow.backups().acknowledged = state;
                 refresh();
             };
         });
     }
 
-    private void restorePage() {
-        title = L10n.tr("gtnhclienttweaks.migration.restore.title");
-        BackupCatalog.BackupInfo restoreInfo = backups.selected;
-        Path backup = restoreInfo.path;
-        hint = L10n.tr("gtnhclienttweaks.migration.restore.hint", stamp(backup), currentClientLabel());
-        PageCards.restore(frame.pageCards, backup, restoreInfo);
-        int restoreFooterY = frame.compact(this.fontRendererObj, list);
-        button(BTN_BACK, frame.left, restoreFooterY, 76, frame.backLabel, !activity.busy());
-        confirmBtn = button(BTN_NEXT, frame.right - frame.nextWidth, restoreFooterY, frame.nextWidth,
-            L10n.tr("gtnhclienttweaks.migration.btn.confirmRestore"), !activity.busy() && !restoreInfo.invalid);
-    }
-
-    private void donePage() {
-        title = outcome.title;
-        boolean restart = !exporting() && (task == Task.RESTORE ? outcome.undo != null : outcome.directory != null);
-        hint = L10n.tr(exporting() ? "gtnhclienttweaks.migration.done.exportHint"
-            : restart ? "gtnhclienttweaks.migration.done.importHint"
-            : "gtnhclienttweaks.migration.done.noRestartHint");
-        DetailRenderer.DetailCard doneCard = PageCards.done(exporting(), exportForm, outcome.warnings, outcome.notes, outcome.directory,
-            task == Task.RESTORE ? outcome.source : null, task == Task.RESTORE ? outcome.undo : null);
-        frame.pageCards.add(doneCard);
-        int doneFooterY = frame.compact(this.fontRendererObj, list);
-        button(BTN_BACK, frame.left, doneFooterY, 76, frame.backLabel, true);
-        if (outcome.directory != null) {
-            button(BTN_OPEN_DIRECTORY, frame.right - 84 - 6 - 96, doneFooterY, 96,
-                L10n.tr("gtnhclienttweaks.migration.btn.openResultDir"), true);
-        }
-        if (!restart) {
-            button(BTN_HOME, frame.right - 84, doneFooterY, 84, L10n.tr("gtnhclienttweaks.migration.btn.home"), true);
-        } else {
-            button(BTN_QUIT, frame.right - 84, doneFooterY, 84, L10n.tr("gtnhclienttweaks.migration.btn.quitGame"), true);
-        }
-    }
-
-    private String pendingConfirmation() {
-        MigrationPlan.PendingConfirmation pending = review.preview.pendingConfirmation(review.plan);
-        if (pending == MigrationPlan.PendingConfirmation.SOURCE_CLOSED) return "gtnhclienttweaks.migration.status.closeSource";
-        if (pending == MigrationPlan.PendingConfirmation.MOD_RISK) return "gtnhclienttweaks.migration.status.modRisk";
-        return null;
-    }
-
-    private void presetBar(int y, int width) {
-        int[] ids = {BTN_RECOMMENDED, BTN_WORLDS, BTN_ALL, BTN_CLEAR, BTN_COLLAPSE};
-        String[] keys = {"recommended", "worlds", "all", "none", "collapseAll"};
-        boolean[] enabled = {review.recommendAvailable, review.worldsAvailable, review.ordinaryAvailable,
-            review.selectionStats().count > 0 || modRows.include, selection.hasExpanded()};
-        int gap = 4;
-        int available = width - (keys.length - 1) * gap;
-        int[] widths = new int[keys.length];
-        int spare = available, widest = 0;
-        for (int i = 0; i < keys.length; i++) {
-            keys[i] = L10n.tr("gtnhclienttweaks.migration.preset." + keys[i]);
-            widths[i] = this.fontRendererObj.getStringWidth(keys[i]) + 6;
-            widest = Math.max(widest, widths[i]);
-            spare -= widths[i];
-        }
-        // Prefer equal widths. Reserve more space for longer translations when necessary.
-        int x = frame.left;
-        for (int i = 0; i < keys.length; i++) {
-            int w = available * (i + 1) / keys.length - available * i / keys.length;
-            if (widest > available / keys.length) {
-                w = widths[i] + spare * (i + 1) / keys.length - spare * i / keys.length;
-            }
-            button(ids[i], x, y, w, keys[i], !activity.busy() && enabled[i]);
-            x += w + gap;
-        }
-    }
-
-    private void preset(MigrationPlan.Preset preset) {
-        if (preset != MigrationPlan.Preset.ALL) modRows.include = false;
-        review.choices.apply(preset);
-        refresh();
-    }
+    private String pendingConfirmation() { return flow.review().pendingConfirmation(); }
 
     private void refresh() {
         // Repaint the current page without triggering a navigation transition or replacing its business state.
@@ -610,16 +289,16 @@ public final class MigrationScreen extends SingleClickScreen {
 
     private void closeListDetail() {
         list.fullDetail = false;
-        if (page != MigrationPage.SELECT) list.offset = readingOffset;
+        if (flow.page() != MigrationPage.SELECT) list.offset = readingOffset;
         initGui();
     }
 
     private void back() {
         if (activity.busy()) return;
-        if (readingError || readingLegacy) {
-            boolean wasLegacy = readingLegacy;
-            readingError = readingLegacy = false;
-            list.offset = errorOffset;
+        if (overlay != Overlay.NONE) {
+            boolean wasLegacy = overlay == Overlay.LEGACY;
+            overlay = Overlay.NONE;
+            list.offset = overlayOffset;
             initGui();
             if (wasLegacy && list.inspectedRow != null && list.inspectedRow.detailCard != null)
                 list.inspectedRow.detailCard.scrollY = legacyDetailScroll;
@@ -629,27 +308,27 @@ public final class MigrationScreen extends SingleClickScreen {
             closeListDetail();
             return;
         }
-        switch (page) {
+        switch (flow.page()) {
             case HOME:
             case DONE:
                 this.mc.displayGuiScreen(parent);
                 break;
             case SELECT:
                 if (exporting()) go(MigrationPage.HOME);
-                else go(MigrationPage.SOURCE, sourceOffset);
+                else go(MigrationPage.SOURCE, browser.sourceOffset());
                 break;
             case DISKS:
                 returnToSources();
                 break;
             case WARNING:
-                review.choices.cancelPendingRisk();
+                flow.review().choices.cancelPendingRisk();
                 go(MigrationPage.SELECT);
                 break;
             case REVIEW:
                 go(MigrationPage.SELECT);
                 break;
             case RESTORE:
-                go(MigrationPage.BACKUPS, backups.offset);
+                go(MigrationPage.BACKUPS, flow.backups().offset);
                 break;
             default:
                 go(MigrationPage.HOME);
@@ -664,6 +343,7 @@ public final class MigrationScreen extends SingleClickScreen {
         if (activity.busy() || screenClosed) return;
         BackgroundJob job = new BackgroundJob(initialProgress, work, failure -> {
             if (browser.scanning()) browser.failed();
+            if (flow.page() == MigrationPage.HOME) flow.navigate(MigrationPage.HOME);
             refresh();
             String message = failure.getMessage();
             if (message == null || message.trim().isEmpty()) message = failure.getClass().getSimpleName();
@@ -696,12 +376,13 @@ public final class MigrationScreen extends SingleClickScreen {
         if (!activity.busy() || !activity.cancellable()) return;
         if (browser.scanning()) browser.stop(gameDir(), closing);
         activity.detach();
+        if (flow.page() == MigrationPage.HOME) flow.navigate(MigrationPage.HOME);
         if (!closing) refresh();
     }
 
     private void drawBusyStatus(int x, int y, int width) {
         activity.draw(this.fontRendererObj, x, y, width, browser.scanning(),
-            page == MigrationPage.HOME && task == Task.INSTANCE);
+            flow.page() == MigrationPage.HOME && flow.task() == Task.INSTANCE);
     }
 
     @Override
@@ -711,36 +392,35 @@ public final class MigrationScreen extends SingleClickScreen {
             pendingRecoveryOpen = false;
             if (this.mc.theWorld == null) start(Task.RESTORE, true);
         }
-        if (page == MigrationPage.SELECT && !activity.busy()) selection.tick(list);
-        if (page == MigrationPage.REVIEW && !activity.busy()) {
+        if (flow.page() == MigrationPage.SELECT && !activity.busy()) flow.review().selection.tick(list);
+        if (flow.page() == MigrationPage.REVIEW && !activity.busy()) {
             int previous = list.offset;
             boolean wasDetail = list.fullDetail;
-            reviewView.tick(list);
+            flow.review().inspection.tick(list);
             if (!wasDetail && list.fullDetail) readingOffset = previous;
         }
-        if (browser.tick() && page == MigrationPage.SOURCE) refresh();
+        if (browser.tick() && flow.page() == MigrationPage.SOURCE) refresh();
         activity.tick();
     }
 
     private void start(Task action) { start(action, false); }
 
     private void start(Task action, boolean prioritize) {
-        task = action;
-        if (page != MigrationPage.SOURCE) input = "";
+        flow.start(action);
+        if (flow.page() != MigrationPage.SOURCE) browser.setInput("");
         Path game = gameDir();
         if (exporting()) { scan(game); return; }
-        if (task == Task.RESTORE) {
+        if (flow.task() == Task.RESTORE) {
             String findingBackups = L10n.tr("gtnhclienttweaks.migration.worker.findingBackups");
             worker(findingBackups, findingBackups, true, false, listener -> {
                 BackupBrowser found = BackupBrowser.scan(game, prioritize, findingBackups, listener);
                 return () -> {
-                    backups = found;
-                    go(MigrationPage.BACKUPS);
+                    go(MigrationPage.BACKUPS, 0, () -> flow.bindBackups(found));
                 };
             });
             return;
         }
-        final boolean wantZips = task == Task.ZIP;
+        final boolean wantZips = flow.task() == Task.ZIP;
         String findTitle = L10n.tr(wantZips
             ? "gtnhclienttweaks.migration.worker.findingZips"
             : "gtnhclienttweaks.migration.worker.recheckingClients");
@@ -750,7 +430,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 ? ArchiveDiscovery.find(game, listener) : instances.sources;
             return () -> {
                 browser.replace(found, instances);
-                go(MigrationPage.SOURCE, page == MigrationPage.SOURCE ? list.offset : 0);
+                go(MigrationPage.SOURCE, flow.page() == MigrationPage.SOURCE ? list.offset : 0);
             };
         });
     }
@@ -760,7 +440,7 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private boolean canChooseDuringScan() {
-        return page == MigrationPage.SOURCE && task == Task.INSTANCE && browser.scanning() && activity.cancellable();
+        return flow.page() == MigrationPage.SOURCE && flow.task() == Task.INSTANCE && browser.scanning() && activity.cancellable();
     }
 
     private void chooseFoundInstance(Path path, String label) {
@@ -776,7 +456,7 @@ public final class MigrationScreen extends SingleClickScreen {
         Path game = gameDir();
         String uuid = playerUuid();
         final String targetVersion = currentPackVersion;
-        final Task scanTask = task;
+        final Task scanTask = flow.task();
         String scanTitle;
         if (exporting()) {
             scanTitle = L10n.tr("gtnhclienttweaks.migration.worker.scanningCurrent");
@@ -789,106 +469,59 @@ public final class MigrationScreen extends SingleClickScreen {
         worker(scanTitle, L10n.tr("gtnhclienttweaks.migration.worker.scanning"), true, false, listener -> {
             MigrationPreview preview = MigrationPreview.read(scanTask.mode(), path, game, uuid, targetVersion, listener);
             return () -> {
-                sourceOffset = list.offset;
+                browser.rememberOffset(list.offset);
                 bindPreview(preview);
             };
         });
     }
 
-    private Path enteredPath() {
-        String text = input.trim().replaceAll("^\"|\"$", "");
-        if (text.isEmpty()) { error = L10n.tr("gtnhclienttweaks.migration.err.emptyPath"); return null; }
-        try { return Paths.get(text).toAbsolutePath().normalize(); }
-        catch (InvalidPathException e) { error = L10n.tr("gtnhclienttweaks.migration.err.invalidPath"); return null; }
-    }
-
     private void confirm() {
-        if (readingError || readingLegacy || list.fullDetail) return;
+        if (overlay != Overlay.NONE || list.fullDetail) return;
         Path game = gameDir();
-        if (page == MigrationPage.RESTORE) {
-            BackupCatalog.BackupInfo backup = backups.selected;
+        if (flow.page() == MigrationPage.RESTORE) {
+            BackupCatalog.BackupInfo backup = flow.backups().selected;
             if (!backup.invalid)
                 worker(L10n.tr("gtnhclienttweaks.migration.worker.restoring"),
                     MigrationJobs.restore(game, backup.path, this::finish));
             return;
         }
-        if (page != MigrationPage.REVIEW || pendingConfirmation() != null) return;
+        if (flow.page() != MigrationPage.REVIEW || pendingConfirmation() != null) return;
         if (exporting()) {
-            Path target = exportForm.resolveDestination(msg -> error = msg);
+            ExportForm form = flow.review().form;
+            Path target = form.resolveDestination(msg -> error = msg);
             if (target == null) return;
             worker(L10n.tr("gtnhclienttweaks.migration.worker.exporting"),
-                MigrationJobs.export(review.preview, review.plan, game, instance, target, currentWindowTitle(), exportForm, this::finish));
+                MigrationJobs.export(flow.review().preview, flow.review().plan, game, instance, target, currentWindowTitle(),
+                    target.equals(form.approvedOverwrite), form.exportNote, this::finish));
         } else {
             worker(L10n.tr("gtnhclienttweaks.migration.worker.importing"),
-                MigrationJobs.importData(review.preview, review.plan, game, playerUuid(), currentPackVersion, this::finish));
+                MigrationJobs.importData(flow.review().preview, flow.review().plan, game, playerUuid(), currentPackVersion, this::finish));
         }
     }
 
     private void finish(MigrationJobs.Outcome completed) {
-        outcome = completed;
-        go(MigrationPage.DONE);
+        go(MigrationPage.DONE, 0, () -> flow.complete(completed));
     }
 
     @Override
     protected void onButton(GuiButton b) {
         if (activity.busy()) {
             if (b == activity.cancelBusyBtn && b.enabled) cancelBusy();
-            else if (b.id == BTN_BACK && page == MigrationPage.SOURCE && browser.scanning() && list.fullDetail)
+            else if (b == controls.back && flow.page() == MigrationPage.SOURCE && browser.scanning() && list.fullDetail)
                 closeListDetail();
             return;
         }
         if (this.mc.theWorld != null) { this.mc.displayGuiScreen(parent); return; }
-        if (b instanceof HomePage.Action) {
-            start(((HomePage.Action) b).task);
+        if (b instanceof HomePage.Action action) {
+            if (this.buttonList.contains(action)) start(action.task);
             return;
         }
-        int id = b.id;
-        if ((readingError || readingLegacy) && id != BTN_BACK) return;
-        switch (id) {
-            case BTN_BACK: back(); break;
-            case BTN_NEXT:
-                if (page == MigrationPage.DISKS) {
-                    startSelectedDisks();
-                } else if (page == MigrationPage.SELECT) {
-                    beginReview();
-                } else if (page == MigrationPage.WARNING) {
-                    review.choices.acceptPendingRisk();
-                    back();
-                } else {
-                    confirm();
-                }
-                break;
-            case BTN_LOAD:
-                Path path = enteredPath();
-                if (path != null) scan(path);
-                break;
-            case BTN_REFRESH: start(task); break;
-            case BTN_BROWSE:
-                pickSource();
-                break;
-            case BTN_PICK_DISKS:
-                if (page == MigrationPage.SOURCE && task == Task.INSTANCE) openDiskPicker();
-                break;
-            case BTN_TOGGLE_DISKS:
-                if (page == MigrationPage.DISKS) {
-                    if (selectedDisks.size() == diskOptions.size()) selectedDisks.clear();
-                    else selectedDisks.addAll(diskOptions);
-                    refresh();
-                }
-                break;
-            case BTN_RECOMMENDED: preset(MigrationPlan.Preset.RECOMMENDED); break;
-            case BTN_COLLAPSE: selection.collapseAll(list); break;
-            case BTN_CLEAR: preset(MigrationPlan.Preset.CLEAR); break;
-            case BTN_WORLDS: preset(MigrationPlan.Preset.WORLDS); break;
-            case BTN_ALL: preset(MigrationPlan.Preset.ALL); break;
-            case BTN_EXPORT_DESTINATION: pickExportDestination(); break;
-            case BTN_QUIT: this.mc.shutdown(); break;
-            case BTN_HOME: go(MigrationPage.HOME); break;
-            case BTN_OPEN_DIRECTORY:
-                Path dir = page == MigrationPage.BACKUPS ? ClientTweaksPaths.backups(gameDir()) : outcome.directory;
-                if (!DesktopActions.openDirectory(dir)) error = dir.toString();
-                break;
-        }
+        if (overlay != Overlay.NONE && b != controls.back) return;
+        controls.activate(b);
+    }
+
+    private void openDirectory(Path dir) {
+        if (!DesktopActions.openDirectory(dir)) error = dir.toString();
     }
 
     @Override
@@ -912,16 +545,16 @@ public final class MigrationScreen extends SingleClickScreen {
 
     protected void mouseClicked(int x, int y, int button) {
         if (!activity.busy() && button == 0 && legacyActionHit(x, y)) {
-            readingLegacy = true;
-            errorOffset = list.offset;
+            overlay = Overlay.LEGACY;
+            overlayOffset = list.offset;
             legacyDetailScroll = list.inspectedRow == null || list.inspectedRow.detailCard == null
                 ? 0 : list.inspectedRow.detailCard.scrollY;
             initGui();
             return;
         }
         if (!activity.busy() && button == 0 && errorActionHit(x, y)) {
-            readingError = true;
-            errorOffset = list.offset;
+            overlay = Overlay.ERROR;
+            overlayOffset = list.offset;
             initGui();
             return;
         }
@@ -941,13 +574,13 @@ public final class MigrationScreen extends SingleClickScreen {
             if (activity.cancellable()) super.mouseClicked(x, y, button); // onButton allows only the existing Stop/Cancel control.
             return;
         }
-        if (field != null) field.mouseClicked(x, y, button);
-        if (page == MigrationPage.REVIEW && exporting() && !list.fullDetail && !readingError && !readingLegacy
-                && exportForm.mouseClicked(x, y, button, frame.left, frame.actionRight, frame.cardTop, this::pickExportDestination)) {
+        browser.mouseClicked(x, y, button);
+        if (flow.page() == MigrationPage.REVIEW && exporting() && !list.fullDetail && overlay == Overlay.NONE
+                && flow.review().form.mouseClicked(x, y, button, frame.left, frame.actionRight, frame.cardTop, this::pickExportDestination)) {
             cancelTreeClick();
             return;
         }
-        if (readingError || readingLegacy) { super.mouseClicked(x, y, button); return; }
+        if (overlay != Overlay.NONE) { super.mouseClicked(x, y, button); return; }
         if (clickReviewConsent(x, y, button)) { cancelTreeClick(); return; }
         boolean editing = list.fullDetail;
         int priorOffset = list.offset;
@@ -971,26 +604,18 @@ public final class MigrationScreen extends SingleClickScreen {
             return;
         }
         if (code == 1) { back(); return; }
-        if (readingError || readingLegacy) {
+        if (overlay != Overlay.NONE) {
             if (code == 200 || code == 201) frame.pageCards.get(0).scroll(1);
             if (code == 208 || code == 209) frame.pageCards.get(0).scroll(-1);
             return;
         }
-        if (exportForm.keyTyped(key, code, activity.busy(), confirmBtn, () -> error = "")) {
+        if (flow.page() == MigrationPage.REVIEW && exporting()
+                && flow.review().form.keyTyped(key, code, activity.busy(), controls.next, () -> error = "")) {
             for (Row row : list.rows) if ("review:destination".equals(row.inspectKey))
-                row.detailCard = exportForm.destinationDetail();
+                row.detailCard = flow.review().form.destinationDetail();
             return;
         }
-        if (field != null && field.isFocused()) {
-            field.textboxKeyTyped(key, code);
-            input = field.getText();
-            if (loadBtn != null) loadBtn.enabled = !activity.busy() && !input.trim().isEmpty();
-            if (page == MigrationPage.SOURCE && (code == 28 || code == 156)) {
-                Path path = enteredPath();
-                if (path != null) scan(path);
-            }
-            return;
-        }
+        if (browser.keyTyped(key, code)) return;
         list.scrollKey(code);
     }
 
@@ -1004,6 +629,7 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     public void drawScreen(int mx, int my, float dt) {
+        MigrationPage page = flow.page();
         drawDefaultBackground();
         if (home != null) {
             home.draw(this.fontRendererObj, currentClientLabel(), "");
@@ -1012,13 +638,13 @@ public final class MigrationScreen extends SingleClickScreen {
             super.drawScreen(mx, my, dt);
             return;
         }
-        UiChrome.drawHeader(this.fontRendererObj, frame.panelLeft, frame.panelTop, frame.panelRight, title, hint);
+        UiChrome.drawHeader(this.fontRendererObj, frame.panelLeft, frame.panelTop, frame.panelRight, frame.title, frame.hint);
         frame.drawCards(this.fontRendererObj, mx, my);
         if (frame.compactLayout) {
             int statusY = Math.min(this.height - 10, frame.panelBottom + 4);
             if (activity.busy()) {
                 drawBusyStatus(frame.left, statusY, frame.right - frame.left);
-            } else if (!readingError && !readingLegacy && !currentError().isEmpty()) {
+            } else if (overlay == Overlay.NONE && !currentError().isEmpty()) {
                 drawErrorStatus(frame.left, statusY, frame.right);
             }
             super.drawScreen(mx, my, dt);
@@ -1026,39 +652,24 @@ public final class MigrationScreen extends SingleClickScreen {
         }
 
         if (page == MigrationPage.REVIEW && exporting() && !list.fullDetail) {
-            exportForm.drawReview(this.fontRendererObj, frame.left, frame.actionRight, frame.cardTop);
+            flow.review().form.drawReview(this.fontRendererObj, frame.left, frame.actionRight, frame.cardTop);
         }
 
         frame.drawListNote(this.fontRendererObj);
         list.draw(this.fontRendererObj, mx, my, canBrowseRows());
 
-        if (field != null) {
-            field.drawTextBox();
-            if (input.isEmpty() && !field.isFocused()) {
-                String ph = "";
-                if (page == MigrationPage.SOURCE) {
-                    ph = L10n.tr(task == Task.ZIP
-                        ? "gtnhclienttweaks.migration.source.zipPlaceholder"
-                        : "gtnhclienttweaks.migration.source.dirPlaceholder");
-                }
-                if (!ph.isEmpty()) {
-                    int phW = Math.max(12, fieldW - 8);
-                    UiChrome.drawTrimmed(this.fontRendererObj, UiChrome.ellipsis(this.fontRendererObj, ph, phW),
-                        fieldX + 4, fieldY + 4, phW, 0x6e6e6e);
-                }
-            }
-        }
+        browser.drawInput(this.fontRendererObj, flow.task() == Task.ZIP);
 
         if (frame.reviewFooter != null) {
-            frame.reviewFooter.draw(this.fontRendererObj, mx, my, list.rangeText(), review.plan, activity,
+            frame.reviewFooter.draw(this.fontRendererObj, mx, my, list.rangeText(), flow.review().plan, activity,
                 legacyTotal() > 0 ? legacyStatus(legacySelected(), legacyTotal()) : "", currentError());
         } else drawListFooter();
         super.drawScreen(mx, my, dt);
-        if (page == MigrationPage.SELECT && review.ordinaryExclusions && !activity.busy()) {
+        if (page == MigrationPage.SELECT && flow.review().ordinaryExclusions && !activity.busy()) {
             // A disabled regular-all button can still explain why optional choices are not automatic.
             for (Object obj : this.buttonList) {
                 GuiButton b = (GuiButton) obj;
-                if (b.id != BTN_ALL || !b.visible || mx < b.xPosition
+                if (b != controls.regularAll || !b.visible || mx < b.xPosition
                         || mx >= b.xPosition + b.width || my < b.yPosition
                         || my >= b.yPosition + b.height) continue;
                 int width = Math.min(196, this.width - 32);
@@ -1074,20 +685,11 @@ public final class MigrationScreen extends SingleClickScreen {
         }
     }
 
-    private void layoutCountFooter(FooterStats totals) {
-        if (totals == null || (page == MigrationPage.SELECT && totals.count == 0)) return;
-        int width = frame.actionRight - frame.left;
-        countFooterLines = UiChrome.wrapTextWithPathFallback(this.fontRendererObj, totals.counts.label(false), width);
-        frame.listEnd -= countFooterExtra();
-    }
-
-    private int countFooterExtra() { return Math.max(0, countFooterLines.size() - 1) * 10; }
-
     private void drawListFooter() {
         int statusRight = list.useSidePanel ? list.detailRight : frame.right;
-        boolean oldClientSources = page == MigrationPage.SOURCE && task == Task.INSTANCE && !list.fullDetail;
+        boolean oldClientSources = flow.page() == MigrationPage.SOURCE && flow.task() == Task.INSTANCE && !list.fullDetail;
         int statusY = statusY();
-        if (!activity.busy() && legacyTotal() > 0) drawLegacyStatus(statusY - countFooterExtra() - 12, statusRight);
+        if (!activity.busy() && legacyTotal() > 0) drawLegacyStatus(statusY - frame.countFooterExtra() - 12, statusRight);
         if (!activity.busy() && !currentError().isEmpty()) {
             drawErrorStatus(frame.left, statusY, statusRight);
             return;
@@ -1097,38 +699,38 @@ public final class MigrationScreen extends SingleClickScreen {
         } else {
             String status = oldClientSources ? browser.diskSearchNotice : "";
             int selected = 0;
-            if (page == MigrationPage.SELECT || (page == MigrationPage.REVIEW && !countFooterLines.isEmpty())) {
-                FooterStats totals = page == MigrationPage.SELECT ? review.selectionStats() : review.frozenStats;
+            if (flow.page() == MigrationPage.SELECT || (flow.page() == MigrationPage.REVIEW && !frame.countFooterLines.isEmpty())) {
+                FooterStats totals = flow.page() == MigrationPage.SELECT ? flow.review().selectionStats() : flow.review().frozenStats;
                 selected = totals.count;
                 status = totals.counts.label(false);
             }
             // Narrow full-page reading hides the consent controls. Show the frozen totals
             // until the player returns to the actual confirmation screen, not a hidden-box instruction.
-            String pending = page == MigrationPage.REVIEW && !(list.fullDetail && !frame.useSidePanel)
+            String pending = flow.page() == MigrationPage.REVIEW && !(list.fullDetail && !frame.useSidePanel)
                 ? pendingConfirmation() : null;
             if (pending != null) status = L10n.tr(pending);
-            if (page == MigrationPage.SELECT && selected == 0)
-                status = L10n.tr(review.preview.items.isEmpty() ? "gtnhclienttweaks.migration.status.noChanges"
+            if (flow.page() == MigrationPage.SELECT && selected == 0)
+                status = L10n.tr(flow.review().preview.items.isEmpty() ? "gtnhclienttweaks.migration.status.noChanges"
                     : "gtnhclienttweaks.migration.status.choose");
-            if ((page == MigrationPage.SELECT || page == MigrationPage.REVIEW) && pending == null && !countFooterLines.isEmpty()) {
-                int firstY = statusY - countFooterExtra();
-                for (int i = 0; i < countFooterLines.size(); i++)
-                    UiChrome.drawTrimmed(this.fontRendererObj, countFooterLines.get(i), frame.left, firstY + i * 10,
+            if ((flow.page() == MigrationPage.SELECT || flow.page() == MigrationPage.REVIEW) && pending == null && !frame.countFooterLines.isEmpty()) {
+                int firstY = statusY - frame.countFooterExtra();
+                for (int i = 0; i < frame.countFooterLines.size(); i++)
+                    UiChrome.drawTrimmed(this.fontRendererObj, frame.countFooterLines.get(i), frame.left, firstY + i * 10,
                         statusRight - frame.left, UiChrome.TEXT_SUB);
-                String range = page == MigrationPage.SELECT ? "" : list.rangeText();
+                String range = flow.page() == MigrationPage.SELECT ? "" : list.rangeText();
                 int rangeX = statusRight - this.fontRendererObj.getStringWidth(range);
-                if (countFooterLines.size() == 1 && !range.isEmpty()
-                        && rangeX >= frame.left + this.fontRendererObj.getStringWidth(countFooterLines.get(0)) + 10)
+                if (frame.countFooterLines.size() == 1 && !range.isEmpty()
+                        && rangeX >= frame.left + this.fontRendererObj.getStringWidth(frame.countFooterLines.get(0)) + 10)
                     this.fontRendererObj.drawStringWithShadow(range, rangeX, firstY, UiChrome.TEXT_MUTED);
                 return;
             }
-            String range = page == MigrationPage.SELECT ? "" : list.rangeText();
+            String range = flow.page() == MigrationPage.SELECT ? "" : list.rangeText();
             boolean onlyRange = status.isEmpty();
             if (onlyRange) status = range;
             int statusColor = onlyRange ? UiChrome.TEXT_MUTED
                 : oldClientSources && browser.diskSearchHasResults
                 ? UiChrome.TEXT_PRIMARY : UiChrome.ACCENT_GOLD;
-            List<String> footerNotes = oldClientSources && error.isEmpty() ? diskFooterLines : Collections.emptyList();
+            List<String> footerNotes = oldClientSources && error.isEmpty() ? browser.footerLines() : Collections.emptyList();
             int primaryY = statusY - footerNotes.size() * 10;
             int rangeX = statusRight - this.fontRendererObj.getStringWidth(range);
             if (!onlyRange && !oldClientSources && !range.isEmpty() && error.isEmpty()
@@ -1144,14 +746,14 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private int legacyTotal() {
-        if (page == MigrationPage.SELECT) return review.selectionStats().legacyTotal;
-        if (page == MigrationPage.REVIEW && review.plan != null) return review.plan.legacyTotal;
+        if (flow.page() == MigrationPage.SELECT) return flow.review().selectionStats().legacyTotal;
+        if (flow.page() == MigrationPage.REVIEW && flow.review().plan != null) return flow.review().plan.legacyTotal;
         return 0;
     }
 
     private int legacySelected() {
-        if (page == MigrationPage.SELECT) return review.selectionStats().legacySelected;
-        return page == MigrationPage.REVIEW && review.plan != null ? review.plan.legacySelected : 0;
+        if (flow.page() == MigrationPage.SELECT) return flow.review().selectionStats().legacySelected;
+        return flow.page() == MigrationPage.REVIEW && flow.review().plan != null ? flow.review().plan.legacySelected : 0;
     }
 
     private int legacyActionX(int right) {
@@ -1159,10 +761,10 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private boolean legacyActionHit(int x, int y) {
-        if (readingError || readingLegacy || legacyTotal() == 0 || frame.compactLayout) return false;
+        if (overlay != Overlay.NONE || legacyTotal() == 0 || frame.compactLayout) return false;
         if (frame.reviewFooter != null) return frame.reviewFooter.legacyHit(x, y);
         int right = frame.actionRight;
-        int top = statusY() - countFooterExtra() - 12;
+        int top = statusY() - frame.countFooterExtra() - 12;
         return x >= legacyActionX(right) && x < right && y >= top && y < top + 10;
     }
 
@@ -1175,7 +777,7 @@ public final class MigrationScreen extends SingleClickScreen {
 
     private String currentError() {
         if (!error.isEmpty()) return error;
-        if (page == MigrationPage.REVIEW && exporting()) return exportForm.exportNameError;
+        if (flow.page() == MigrationPage.REVIEW && exporting()) return flow.review().form.exportNameError;
         return "";
     }
 
@@ -1183,7 +785,7 @@ public final class MigrationScreen extends SingleClickScreen {
         if (home != null) return home.statusY;
         if (frame.compactLayout) return Math.min(this.height - 10, frame.panelBottom + 4);
         if (frame.reviewFooter != null) return frame.reviewFooter.feedbackY;
-        return frame.panelBottom - (page == MigrationPage.SOURCE && !list.fullDetail ? 73 : 49);
+        return frame.panelBottom - (flow.page() == MigrationPage.SOURCE && !list.fullDetail ? 73 : 49);
     }
 
     private int errorRight() { return home != null ? home.left + UiChrome.ENTRY_WIDTH : frame.compactLayout ? frame.right : frame.actionRight; }
@@ -1193,7 +795,7 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private boolean errorActionHit(int x, int y) {
-        if (readingError || readingLegacy || currentError().isEmpty()) return false;
+        if (overlay != Overlay.NONE || currentError().isEmpty()) return false;
         if (frame.reviewFooter != null) return frame.reviewFooter.errorHit(x, y);
         return x >= errorActionX(errorRight()) && x < errorRight() && y >= statusY() && y < statusY() + 10;
     }
@@ -1205,8 +807,9 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private void pickExportDestination() {
-        String suggested = exportForm.suggestedFileName(gameDir());
-        Path initialDir = exportForm.destination != null ? exportForm.destination.getParent() : null;
+        ExportForm form = flow.review().form;
+        String suggested = form.suggestedFileName(gameDir());
+        Path initialDir = form.destination != null ? form.destination.getParent() : null;
         worker(L10n.tr("gtnhclienttweaks.migration.worker.pickingSave"), listener -> {
             try {
                 Path chosen = DesktopActions.chooseSaveZip(suggested, initialDir);
@@ -1215,13 +818,13 @@ public final class MigrationScreen extends SingleClickScreen {
                 Path approved = exact == null ? null : ExportDestination.approvedReplacement(exact, normalized);
                 String pickedError = normalized == null ? null : ExportDestination.validatePicked(normalized, approved);
                 return () -> {
-                    if (exact != null) exportForm.applyPicked(exact, approved);
+                    if (exact != null) form.applyPicked(exact, approved);
                     refresh();
                     if (pickedError != null) error = pickedError;
                 };
             } catch (UnsupportedOperationException ex) {
                 return () -> {
-                    exportForm.enterManualFallback();
+                    form.enterManualFallback();
                     refresh();
                     error = L10n.tr("gtnhclienttweaks.migration.err.saveDialogUnavailable");
                 };
@@ -1230,14 +833,14 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private void pickSource() {
-        boolean archive = task == Task.ZIP;
+        boolean archive = flow.task() == Task.ZIP;
         worker(L10n.tr(archive ? "gtnhclienttweaks.migration.worker.pickingOpen"
             : "gtnhclienttweaks.migration.worker.pickingDir"), listener -> {
             try {
                 Path chosen = archive ? DesktopActions.chooseOpenZip(null) : DesktopActions.chooseDirectory(null);
                 return () -> {
                     if (chosen != null) {
-                        input = chosen.toString();
+                        browser.setInput(chosen.toString());
                         scan(chosen);
                     } else {
                         refresh();
@@ -1267,26 +870,16 @@ public final class MigrationScreen extends SingleClickScreen {
             error = L10n.tr("gtnhclienttweaks.migration.source.scanNoDisks");
             return;
         }
-        diskSourceOffset = list.offset;
-        diskOptions = new ArrayList<>(drives);
-        selectedDisks.clear();
+        browser.openDisks(drives, list.offset);
         go(MigrationPage.DISKS);
     }
 
     private void returnToSources() {
-        diskOptions = Collections.emptyList();
-        selectedDisks.clear();
-        go(MigrationPage.SOURCE, diskSourceOffset);
-    }
-
-    private List<Path> selectedDriveRoots() {
-        List<Path> roots = new ArrayList<>();
-        for (Path disk : diskOptions) if (selectedDisks.contains(disk)) roots.add(disk);
-        return roots;
+        go(MigrationPage.SOURCE, browser.leaveDisks());
     }
 
     private void startSelectedDisks() {
-        List<Path> selected = selectedDriveRoots();
+        List<Path> selected = browser.selectedDriveRoots();
         if (selected.isEmpty()) return;
         returnToSources();
         scanFixedDisks(selected);

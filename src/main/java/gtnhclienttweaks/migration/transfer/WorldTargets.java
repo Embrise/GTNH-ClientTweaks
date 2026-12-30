@@ -105,7 +105,7 @@ final class WorldTargets {
             id = key;
         }
 
-        int stage(DataSource src, BackupTransaction backup, MigrationItem.ProgressListener progress,
+        int stage(DataSource src, BackupTransaction backup, MigrationProgress.Listener progress,
                   MigrationProgress.ImportEstimate estimate, List<String> warnings) throws IOException {
             WorldSave.verify(src, save);
             int total = save.payloadSize(), n = 0;
@@ -160,7 +160,7 @@ final class WorldTargets {
     static void space(List<MigrationItem> list, Path destination) throws IOException {
         long needed = 0;
         for (MigrationItem it : list) if (it.selected() && it.world() != null)
-            needed = Math.addExact(needed, it.bytes);
+            needed = Math.addExact(needed, it.bytes());
         if (needed == 0) return;
         Path existing = destination;
         while (existing != null && Files.notExists(existing)) existing = existing.getParent();

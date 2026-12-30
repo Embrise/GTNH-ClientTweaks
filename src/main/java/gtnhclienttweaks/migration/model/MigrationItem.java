@@ -3,10 +3,7 @@ package gtnhclienttweaks.migration.model;
 import gtnhclienttweaks.common.L10n;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashSet;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 /**
@@ -76,236 +73,135 @@ public final class MigrationItem {
         }
     }
 
-    public interface ProgressListener {
-        void onProgress(String message);
-
-        default void onProgress(String message, int current, int total) {
-            onProgress(message);
-        }
-
-        /** Optional transaction-only feedback, independent of per-stage counts. A negative
-         * current indicates recovery; success is reported only by the enclosing worker. */
-        default void onCommitProgress(String message, int current, int total) { }
-
-        /** Optional import-only estimate; null message retains the current actual stage text. */
-        default void onImportProgress(String message, int percent) { }
-    }
-
     public final Category category;
-    public final String sourceRelDir;
-    public final String sourceKey;
-    public final String playerUuid;
-    public final String displayName;
-    public final String detailSummary;
+    public final String sourceRelDir, sourceKey, detailSummary;
     public final boolean empty;
+    private final Observation observation;
     private final ItemSelection selection;
-    public final List<String> files = new ArrayList<>();
-    public long bytes;
-    public long optionsBytes;
-    public long lastModified;
-    public String importSummary;
-    public final Map<String,FilePreview> filePreviews = new LinkedHashMap<>();
+    private final boolean frozen;
+    private MigrationData data;
 
-    /** Display values kept separate: null means no prior value, never a placeholder or delimiter. */
-    public static final class SettingChange {
-        public final String before, value;
+    /**
+     * The scanner owns facts until it publishes the preview. Thereafter every plan and
+     * review shares the same immutable observation; only the live item's choices can vary.
+     */
+    private static final class Observation {
+        boolean sealed;
+        List<String> files = new ArrayList<>();
+        long bytes, optionsBytes, lastModified;
+        Risk risk;
 
-        public SettingChange(String before, String value) {
-            this.before = before;
-            this.value = value;
+        void requireDraft() {
+            if (sealed) throw new IllegalStateException("Migration observation is sealed");
+        }
+
+        void seal() {
+            files = List.copyOf(files);
+            sealed = true;
         }
     }
 
-    /** Reasons describe an actual failed native comparison, never an inferred mod removal. */
-    public enum SkipReason { TARGET_FILE_MISSING, TARGET_KEY_MISSING, TARGET_VALUE_UNSUPPORTED, INCOMPATIBLE_TYPE, NO_COMPATIBLE_VALUE }
-
-    public static final class DefaultChange {
-        public final String sourceDefault, targetDefault;
-        public final boolean bothOfficialDefaults;
-        public DefaultChange(String sourceDefault, String targetDefault) {
-            this(sourceDefault, targetDefault, false);
-        }
-        public DefaultChange(String sourceDefault, String targetDefault, boolean bothOfficialDefaults) {
-            this.sourceDefault = sourceDefault;
-            this.targetDefault = targetDefault;
-            this.bothOfficialDefaults = bothOfficialDefaults;
-        }
+    /** Finalize the observation, including the exact data of its feature. */
+    public void sealObservation() {
+        if (observation.sealed) return;
+        if (data instanceof MigrationData.Settings settings) settings.review().seal();
+        observation.seal();
     }
 
-    public static final class FilePreview {
-        public int same;
-        public final Map<String,SkipReason> skippedSettings = new LinkedHashMap<>();
-        public int skipped() { return skippedSettings.size(); }
-        public final Map<String,SettingChange> changes = new LinkedHashMap<>();
-        public final Map<String,String> notes = new LinkedHashMap<>();
-        public final Map<String,DefaultChange> legacyDefaults = new LinkedHashMap<>();
-        public int bothDefaultCount() {
-            return (int) legacyDefaults.values().stream().filter(defaults -> defaults.bothOfficialDefaults).count();
-        }
+    public MigrationData data() { return data; }
+    public List<String> files() { return data instanceof MigrationData.World w ? w.files() : observation.files; }
+    public SettingsReview settings() { return ((MigrationData.Settings) data).review(); }
+    public long bytes() { return data instanceof MigrationData.World w ? w.save().payloadBytes() : observation.bytes; }
+    public long optionsBytes() { return observation.optionsBytes; }
+    public long lastModified() { return data instanceof MigrationData.World w ? w.save().played : observation.lastModified; }
+    public String importSummary() { return data instanceof MigrationData.Settings settings ? settings.summary() : null; }
 
-        FilePreview snapshot() {
-            FilePreview copy = new FilePreview();
-            copy.same = same;
-            copy.skippedSettings.putAll(skippedSettings);
-            copy.changes.putAll(changes);
-            copy.notes.putAll(notes);
-            copy.legacyDefaults.putAll(legacyDefaults);
-            return copy;
-        }
+    public void recordFileMetric(long size, long modified, boolean optionsFile) {
+        observation.requireDraft();
+        observation.bytes += size;
+        if (optionsFile) observation.optionsBytes = size;
+        observation.lastModified = Math.max(observation.lastModified, modified);
     }
+
+    public void setImportSummary(String summary) {
+        observation.requireDraft();
+        var settings = (MigrationData.Settings) data;
+        data = new MigrationData.Settings(settings.review(), summary);
+    }
+
+    public void setPackOrder(int rank) {
+        observation.requireDraft();
+        if (!(data instanceof MigrationData.ResourcePack)) throw new IllegalStateException("Not a resource pack");
+        data = new MigrationData.ResourcePack(rank);
+    }
+
+    public MigrationData.Server server() { return (MigrationData.Server) data; }
+    public MigrationData.PackSequence packSequence() { return (MigrationData.PackSequence) data; }
+    public MigrationData.ResourcePack resourcePack() { return (MigrationData.ResourcePack) data; }
+    public MigrationData.Prospecting prospecting() { return (MigrationData.Prospecting) data; }
+    public MigrationData.Journey journey() { return (MigrationData.Journey) data; }
 
     public boolean selected() { return selection.selected(); }
 
     public boolean partial() { return selection.partial(); }
 
-    public boolean includesSetting(String path, String key) {
-        if (!filePreviews.isEmpty()) {
-            FilePreview preview = filePreviews.get(path);
-            if (preview == null || !preview.changes.containsKey(key)) return false;
-        }
-        return selection.includes(path, key);
-    }
-
-    // For a reviewed setting, even a complete selection only contains actual changes.
-    // Low-level callers without previews and independent data (including PACK_ORDER) retain native scope.
-    private boolean limitedFiles() { return partial() || !filePreviews.isEmpty(); }
-
-    /** Membership query for an arbitrary path (e.g. settings shared by more than one category). */
+    /** Exact reviewed paths for settings; full native scope for all other features. */
     public boolean includesFile(String path) {
-        return selected() && files.contains(path) && (!limitedFiles() || selectedCount(path) > 0);
+        return selected() && files().contains(path)
+            && (!(data instanceof MigrationData.Settings settings)
+                || settings.review().selectedCount(path) > 0);
     }
 
-    /** Enumerate this item's selected paths once, without rechecking list membership on each path. */
     public List<String> selectedFiles() {
-        if (!selected()) return Collections.emptyList();
-        if (!limitedFiles()) return Collections.unmodifiableList(files);
-        List<String> result = new ArrayList<>();
-        for (String path : files) if (selectedCount(path) > 0) result.add(path);
-        return Collections.unmodifiableList(result);
+        if (!selected()) return List.of();
+        if (!(data instanceof MigrationData.Settings settings)) return List.copyOf(files());
+        return files().stream().filter(path -> settings.review().selectedCount(path) > 0).toList();
     }
 
-    public void toggleFile(String path) {
-        toggleSetting(path, null);
-    }
+    public void toggleFile(String path) { toggleSetting(path, null); }
 
     public void toggleSetting(String path, String key) {
-        if ((category.personal() || category == Category.CUSTOM_CFG) && !hasRisk() && !empty) {
-            selection.toggle(path, key, filePreviews);
-        }
+        requireMutableChoice();
+        if (data instanceof MigrationData.Settings settings && !hasRisk() && !empty)
+            settings.review().toggle(path, key);
     }
 
-    public int selectedCount(String path) {
-        FilePreview file = filePreviews.get(path);
-        return file == null ? 0 : selection.count(path, file.changes.size());
+    public boolean ordinaryAvailable() {
+        return !empty && !hasRisk()
+            && (!(data instanceof MigrationData.Settings settings) || settings.review().ordinaryAvailable());
     }
 
-    public int settingCount() {
-        return filePreviews.values().stream().mapToInt(p -> p.changes.size()).sum();
-    }
-
-    public boolean reportsSkipped(String path) {
-        return selected() && filePreviews.containsKey(path) && (selectedCount(path) > 0 || allOrdinarySelected());
-    }
-
-    public int selectedSettingCount() {
-        return filePreviews.keySet().stream().mapToInt(this::selectedCount).sum();
-    }
-
-    public int legacyCount(String path) {
-        FilePreview p = filePreviews.get(path);
-        return p == null ? 0 : p.legacyDefaults.size();
-    }
-
-    public int selectedLegacyCount(String path) {
-        FilePreview p = filePreviews.get(path);
-        return p == null ? 0 : (int) p.legacyDefaults.keySet().stream().filter(key -> includesSetting(path, key)).count();
-    }
-
-    public int ordinaryCount(String path) {
-        FilePreview p = filePreviews.get(path);
-        return p == null ? 0 : p.changes.size() - legacyCount(path);
-    }
-
-    public int selectedOrdinaryCount(String path) { return selectedCount(path) - selectedLegacyCount(path); }
-    public int legacyDefaultCount() { return filePreviews.keySet().stream().mapToInt(this::legacyCount).sum(); }
-    public int selectedLegacyDefaultCount() { return filePreviews.keySet().stream().mapToInt(this::selectedLegacyCount).sum(); }
-    public int ordinarySettingCount() { return settingCount() - legacyDefaultCount(); }
-    public int selectedOrdinarySettingCount() { return selectedSettingCount() - selectedLegacyDefaultCount(); }
-
-    public int bothDefaultCount(String path) {
-        FilePreview p = filePreviews.get(path);
-        return p == null ? 0 : p.bothDefaultCount();
-    }
-
-    public int selectedBothDefaultCount(String path) {
-        FilePreview p = filePreviews.get(path);
-        return p == null ? 0 : (int) p.legacyDefaults.entrySet().stream()
-            .filter(e -> e.getValue().bothOfficialDefaults && includesSetting(path, e.getKey())).count();
-    }
-
-    public int bothDefaultSettingCount() { return filePreviews.keySet().stream().mapToInt(this::bothDefaultCount).sum(); }
-    public int selectedBothDefaultSettingCount() { return filePreviews.keySet().stream().mapToInt(this::selectedBothDefaultCount).sum(); }
-
-    /** Both untouched baselines enter displayed migration totals only when explicitly selected. */
-    public int offeredCount(String path) {
-        FilePreview p = filePreviews.get(path);
-        return p == null ? 0 : p.changes.size() - bothDefaultCount(path) + selectedBothDefaultCount(path);
-    }
-
-    public int offeredSettingCount() { return settingCount() - bothDefaultSettingCount() + selectedBothDefaultSettingCount(); }
-    public int summaryLegacyCount() { return legacyDefaultCount() - bothDefaultSettingCount(); }
-    public int selectedSummaryLegacyCount() { return selectedLegacyDefaultCount() - selectedBothDefaultSettingCount(); }
-
-    public boolean ordinaryAvailable() { return !empty && !hasRisk() && (legacyDefaultCount() == 0 || ordinarySettingCount() > 0); }
-    public boolean ordinarySelected() { return ordinaryAvailable() && (legacyDefaultCount() == 0 ? selected() : selectedOrdinarySettingCount() > 0); }
-    /** Whether known skipped fields belong to an ordinary whole-category selection. */
-    public boolean allOrdinarySelected() {
-        return legacyDefaultCount() == 0 ? selected() && !partial()
-            : ordinarySettingCount() > 0 && selectedOrdinarySettingCount() == ordinarySettingCount();
+    public boolean ordinarySelected() {
+        return ordinaryAvailable() && (data instanceof MigrationData.Settings settings
+            ? settings.review().ordinarySelected() : selected());
     }
 
     public boolean ordinaryPartial() {
-        return legacyDefaultCount() == 0 ? partial()
-            : selectedOrdinarySettingCount() > 0 && selectedOrdinarySettingCount() < ordinarySettingCount();
+        return data instanceof MigrationData.Settings settings ? settings.review().ordinaryPartial() : partial();
     }
 
     /** Bulk selection never changes the manually chosen old defaults. */
     public void chooseOrdinary(boolean value) {
+        requireMutableChoice();
         if (!ordinaryAvailable()) return;
-        if (legacyDefaultCount() == 0) choose(value);
-        else selection.chooseOrdinary(value, filePreviews, false);
+        if (data instanceof MigrationData.Settings settings && settings.review().legacyDefaultCount() > 0)
+            settings.review().chooseOrdinary(value);
+        else choose(value);
     }
 
-    public boolean includesRule(String key) { return includesSetting(sourceRelDir, key); }
-    public int selectedRuleCount() { return selectedCount(sourceRelDir); }
+    private void requireMutableChoice() {
+        if (frozen) throw new IllegalStateException("Reviewed migration item is immutable");
+    }
 
     MigrationItem snapshot() {
-        MigrationItem copy = new MigrationItem(category, sourceRelDir, sourceKey, playerUuid, detailSummary, empty,
-            selection.snapshot());
-        copy.files.addAll(files);
-        copy.bytes = bytes;
-        copy.optionsBytes = optionsBytes;
-        copy.lastModified = lastModified;
-        copy.importSummary = importSummary;
-        filePreviews.forEach((path, preview) -> copy.filePreviews.put(path, preview.snapshot()));
-        copy.world = world == null ? null : world.snapshot();
-        copy.worldId = worldId;
-        copy.serverLabel = serverLabel;
-        copy.serverIndex = serverIndex;
-        copy.packOrder = packOrder;
-        copy.activePacks.addAll(activePacks);
-        copy.targetExistingPacks.addAll(targetExistingPacks);
-        copy.targetActivePacks.addAll(targetActivePacks);
-        copy.riskKind = riskKind;
-        return copy;
+        if (!observation.sealed) throw new IllegalStateException("Migration observation must be sealed before review");
+        MigrationData frozenData = data instanceof MigrationData.World w ? w.freeze()
+            : data instanceof MigrationData.Settings s ? new MigrationData.Settings(s.review().snapshot(), s.summary()) : data;
+        ItemSelection chosen = frozenData instanceof MigrationData.Settings s ? s.review().selection : selection.snapshot();
+        return new MigrationItem(category, sourceRelDir, sourceKey, detailSummary, empty,
+            observation, chosen, true, frozenData);
     }
 
-    public String worldId;
-    public String serverLabel;
-    public int packOrder = -1;
-    public final List<String> activePacks = new ArrayList<>();
-    public final Set<String> targetExistingPacks = new HashSet<>();
-    public final List<String> targetActivePacks = new ArrayList<>();
     public enum Companion { MAP, PROSPECTING, NODES }
 
     public static String packName(String sourceKey) {
@@ -313,46 +209,55 @@ public final class MigrationItem {
             ? sourceKey.substring("resourcepacks/".length()) : sourceKey;
     }
 
-    private WorldSnapshot world;
-
-    public WorldSnapshot world() { return world; }
+    public WorldSnapshot world() { return data instanceof MigrationData.World w ? w.save() : null; }
 
     public static MigrationItem world(WorldSnapshot save) {
-        MigrationItem item = new MigrationItem(Category.WORLD, save.root, save.folder, null, save.label, false);
-        item.world = save;
-        item.worldId = save.id;
-        item.files.addAll(save.payload());
-        return item;
+        return create(Category.WORLD, save.root, save.folder, save.label, false, new MigrationData.World(save));
     }
 
     public boolean available(Companion part) {
-        return world != null && world.parts.containsValue(part);
+        return data instanceof MigrationData.World w && w.save().parts.containsValue(part);
     }
 
     public boolean includes(Companion part) {
-        return available(part) && world.selected.contains(part);
+        return available(part) && world().selected.contains(part);
     }
 
     public void include(Companion part, boolean enabled) {
+        requireMutableChoice();
         if (!available(part)) return;
-        if (enabled) world.selected.add(part);
-        else world.selected.remove(part);
-        files.clear();
-        files.addAll(world.payload());
-        bytes = world.payloadBytes();
+        WorldSnapshot save = world();
+        if (enabled) save.selected.add(part);
+        else save.selected.remove(part);
+        data = new MigrationData.World(save);
     }
 
-    private int serverIndex = -1;
-
-    public int serverIndex() { return serverIndex; }
-
     public static MigrationItem server(int index, String address, String label) {
-        MigrationItem row = new MigrationItem(Category.SERVERS_DAT, "servers.dat", address,
-            null, L10n.tr("gtnhclienttweaks.migration.item.server", address), false);
-        row.serverIndex = index;
-        row.serverLabel = label.isEmpty() ? address : label;
-        row.files.add("servers.dat");
+        var row = create(Category.SERVERS_DAT, "servers.dat", address,
+            L10n.tr("gtnhclienttweaks.migration.item.server", address), false,
+            new MigrationData.Server(index, label.isEmpty() ? address : label));
+        row.files().add("servers.dat");
         return row;
+    }
+
+    public static MigrationItem packSequence(String path, String detail, List<String> active,
+                                             List<String> targetActive, Set<String> targetExisting) {
+        var row = create(Category.PACK_ORDER, path, path, detail, false,
+            new MigrationData.PackSequence(active, targetActive, targetExisting));
+        row.files().add(path);
+        return row;
+    }
+
+    public static MigrationItem prospecting(String dir, String key, String player, String detail, boolean empty) {
+        return create(Category.VP_CLIENT, dir, key, detail, empty, new MigrationData.Prospecting(player));
+    }
+
+    public static MigrationItem journey(String dir, String key, String worldId, String detail, boolean empty) {
+        return create(Category.JM_MP, dir, key, detail, empty, new MigrationData.Journey(worldId));
+    }
+
+    public static MigrationItem nodes(String dir, String key, String detail, boolean empty) {
+        return create(Category.TC_NODES, dir, key, detail, empty, new MigrationData.Files());
     }
 
     /** Stable business reasons. Translation belongs only to the display of a warning. */
@@ -366,57 +271,70 @@ public final class MigrationItem {
         private String message() { return L10n.tr("gtnhclienttweaks.migration." + key); }
     }
 
-    private Risk riskKind;
-
     public boolean recommended() {
-        return ordinaryAvailable()
-            && (category.preference() || category.online() && category != Category.TC_NODES);
+        return ordinaryAvailable() && (category.preference() || category.online() && category != Category.TC_NODES);
     }
 
-    public Risk riskKind() { return riskKind; }
-    public boolean hasRisk() { return riskKind != null; }
-    public String risk() { return riskKind == null ? null : riskKind.message(); }
+    public Risk riskKind() { return observation.risk; }
+    public boolean hasRisk() { return observation.risk != null; }
+    public String risk() { return observation.risk == null ? null : observation.risk.message(); }
 
     public void assessRisk(Risk warning) {
-        riskKind = warning;
+        observation.requireDraft();
+        observation.risk = warning;
         choose(recommended());
     }
 
     public void choose(boolean value) {
-        selection.choose(value && !empty && !hasRisk());
-        if (value && !empty && !hasRisk() && legacyDefaultCount() > 0)
-            selection.chooseOrdinary(true, filePreviews, true);
+        requireMutableChoice();
+        boolean allowed = value && !empty && !hasRisk()
+            && (!(data instanceof MigrationData.Settings settings) || settings.review().settingCount() > 0);
+        if (!allowed) {
+            selection.choose(false);
+            return;
+        }
+        boolean hasLegacy = data instanceof MigrationData.Settings settings && settings.review().legacyDefaultCount() > 0;
+        selection.choose(!hasLegacy);
+        if (hasLegacy) settings().chooseOrdinary(true);
     }
 
     public void acceptRisk() {
-        if (!empty && hasRisk()) selection.accept(riskKind);
+        requireMutableChoice();
+        if (!empty && hasRisk()) selection.accept(observation.risk);
     }
 
-    public boolean approvedRisk(Risk warning) {
-        return selection.approved(warning);
-    }
+    public boolean approvedRisk(Risk warning) { return selection.approved(warning); }
 
     public static MigrationItem simple(Category cat, String key, String detail) {
-        return new MigrationItem(cat, key, key, null, detail, false);
+        MigrationData feature;
+        if (cat.personal()) feature = new MigrationData.Settings(new SettingsReview(), null);
+        else if (cat == Category.PACKS) feature = new MigrationData.ResourcePack(-1);
+        else if (cat.extra() || cat == Category.NEI_GLOBAL) feature = new MigrationData.Files();
+        else throw new IllegalArgumentException("Category needs its native observation: " + cat);
+        return create(cat, key, key, detail, false, feature);
     }
 
     public static MigrationItem customCfg(String relPath, String displayKey, String detail) {
-        return new MigrationItem(Category.CUSTOM_CFG, relPath, displayKey, null, detail, false);
+        return create(Category.CUSTOM_CFG, relPath, displayKey, detail, false,
+            new MigrationData.Settings(new SettingsReview(), null));
     }
 
-    public MigrationItem(Category category, String dir, String key, String player, String summary, boolean empty) {
-        this(category, dir, key, player, summary, empty, new ItemSelection());
+    private static MigrationItem create(Category category, String dir, String key, String summary,
+                                        boolean empty, MigrationData data) {
+        return new MigrationItem(category, dir, key, summary, empty,
+            new Observation(), data instanceof MigrationData.Settings s ? s.review().selection : new ItemSelection(), false, data);
     }
 
-    private MigrationItem(Category category, String dir, String key, String player, String summary,
-                          boolean empty, ItemSelection selection) {
-        this.selection = selection;
+    private MigrationItem(Category category, String dir, String key, String summary, boolean empty,
+                          Observation observation, ItemSelection selection, boolean frozen, MigrationData data) {
         this.category = category;
         sourceRelDir = dir;
         sourceKey = key;
-        playerUuid = player;
-        displayName = key;
         detailSummary = summary;
         this.empty = empty;
+        this.observation = observation;
+        this.selection = selection;
+        this.frozen = frozen;
+        this.data = data;
     }
 }

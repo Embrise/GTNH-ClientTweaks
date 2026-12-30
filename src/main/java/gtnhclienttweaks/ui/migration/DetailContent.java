@@ -1,5 +1,9 @@
 package gtnhclienttweaks.ui.migration;
 
+import gtnhclienttweaks.migration.model.MigrationData;
+
+import gtnhclienttweaks.migration.model.SettingsReview;
+
 import gtnhclienttweaks.common.BuildVersion;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.common.ModVersion;
@@ -207,14 +211,14 @@ final class DetailContent {
         for (MigrationItem it : list) {
             if (onlySelected && !it.selected()) continue;
             if (it.category == Category.GAME || it.category == Category.KEYS || it.category == Category.PACK_ORDER) {
-                if (options) bytes -= it.optionsBytes;
-                if (it.optionsBytes > 0) options = true;
+                if (options) bytes -= it.optionsBytes();
+                if (it.optionsBytes() > 0) options = true;
             }
             if (it.category == Category.SERVERS_DAT) {
                 if (servers) continue;
                 servers = true;
             }
-            bytes += it.bytes;
+            bytes += it.bytes();
         }
         return bytes;
     }
@@ -226,7 +230,7 @@ final class DetailContent {
     }
 
     static String name(MigrationItem it) {
-        if (it.category == Category.SERVERS_DAT) return it.serverLabel;
+        if (it.category == Category.SERVERS_DAT) return it.server().label();
         if (it.category == Category.NEI_GLOBAL) {
             return L10n.tr(it.sourceKey.endsWith("bookmarks.ini")
                 ? "gtnhclienttweaks.migration.nei.bookmarks"
@@ -266,8 +270,8 @@ final class DetailContent {
                 if (!item.selected()) continue;
                 selected++;
                 if (item.category == Category.WORLD) worlds++;
-                else if (item.category.personal()) settings += item.selectedSettingCount();
-                else if (item.category == Category.CUSTOM_CFG) rules += item.selectedSettingCount();
+                else if (item.category.personal()) settings += item.settings().selectedSettingCount();
+                else if (item.category == Category.CUSTOM_CFG) rules += item.settings().selectedSettingCount();
                 else data++;
             }
             return new SelectionCounts(selected, settings, rules, worlds, data);
@@ -311,14 +315,14 @@ final class DetailContent {
     }
 
     static boolean hasSettingChanges(MigrationItem item) {
-        return !item.hasRisk() && (item.category.personal() || item.category == Category.CUSTOM_CFG)
-            && item.settingCount() > 0;
+        return !item.hasRisk() && item.data() instanceof MigrationData.Settings
+            && item.settings().settingCount() > 0;
     }
 
     static String settingSummary(MigrationItem item) {
-        int total = item.offeredSettingCount();
-        if (total == 0 && item.bothDefaultSettingCount() > 0) return "";
-        return settingSummary(item, item.selectedSettingCount(), total);
+        int total = item.settings().offeredSettingCount();
+        if (total == 0 && item.settings().bothDefaultSettingCount() > 0) return "";
+        return settingSummary(item, item.settings().selectedSettingCount(), total);
     }
 
     static String settingSummary(MigrationItem item, int selected, int total) {
@@ -333,7 +337,7 @@ final class DetailContent {
     private static String displayDefault(String path, String key, String value) {
         if ("true".equals(value)) return L10n.tr("gtnhclienttweaks.migration.diff.on");
         if ("false".equals(value)) return L10n.tr("gtnhclienttweaks.migration.diff.off");
-        return PreferenceNames.displayChange(path, key, new MigrationItem.SettingChange(null, value)).value;
+        return PreferenceNames.displayChange(path, key, new SettingsReview.SettingChange(null, value)).value;
     }
 
     static String legacyNote(String path, String key, String source, String target) {
@@ -354,7 +358,7 @@ final class DetailContent {
                 card.divide().addPath(choice.category.tag(), choice.path, UiChrome.TEXT_SUB);
             }
             String label = PreferenceNames.resolve(choice.key);
-            MigrationItem.SettingChange values = PreferenceNames.displayChange(choice.path, choice.key, choice.change);
+            SettingsReview.SettingChange values = PreferenceNames.displayChange(choice.path, choice.key, choice.change);
             String result = choice.selected ? values.value : values.before == null
                 ? L10n.tr("gtnhclienttweaks.migration.diff.noCurrentValue") : values.before;
             card.add(label.isEmpty() ? choice.key : label,
@@ -380,10 +384,10 @@ final class DetailContent {
     /** One interpreted setting per file view; its identity is never replaced by a translated label. */
     static final class SettingPresentation {
         final String key, label, rawKey, note;
-        final MigrationItem.SettingChange displayed;
+        final SettingsReview.SettingChange displayed;
         final boolean bothOfficialDefaults;
 
-        private SettingPresentation(String path, String key, MigrationItem.SettingChange change, String note,
+        private SettingPresentation(String path, String key, SettingsReview.SettingChange change, String note,
                                     boolean bothOfficialDefaults) {
             this.key = key;
             String name = PreferenceNames.resolve(key);
@@ -403,12 +407,12 @@ final class DetailContent {
     }
 
     static List<SettingPresentation> settingPresentations(MigrationItem item, String path, boolean selectedOnly) {
-        MigrationItem.FilePreview preview = item.filePreviews.get(path);
+        SettingsReview.FilePreview preview = item.settings().comparisons().get(path);
         List<SettingPresentation> settings = new ArrayList<>();
         preview.changes.forEach((key, values) -> {
-            if (!selectedOnly || item.includesSetting(path, key)) {
+            if (!selectedOnly || item.settings().includesSetting(path, key)) {
                 String note = preview.notes.get(key);
-                MigrationItem.DefaultChange legacy = preview.legacyDefaults.get(key);
+                SettingsReview.DefaultChange legacy = preview.legacyDefaults.get(key);
                 boolean bothDefaults = legacy != null && legacy.bothOfficialDefaults;
                 if (legacy != null && !bothDefaults) {
                     String defaults = L10n.tr("gtnhclienttweaks.migration.legacy.notice");
@@ -428,7 +432,7 @@ final class DetailContent {
     static void addSettings(DetailRenderer.DetailCard card, MigrationSelection choices,
                             MigrationItem item, String path, boolean exporting, Runnable refresh,
                             List<SettingPresentation> settings) {
-        int selected = item.selectedCount(path), total = item.offeredCount(path);
+        int selected = item.settings().selectedCount(path), total = item.settings().offeredCount(path);
         boolean partial = selected > 0 && selected < total;
         card.selection = total == 0 ? null : selectionLabel(selected > 0, partial);
         if (total > 0) card.addText(settingSummary(item, selected, total), selectionColor(selected > 0, partial));
@@ -442,7 +446,7 @@ final class DetailContent {
                                   List<SettingPresentation> settings) {
         for (SettingPresentation setting : settings) {
             DetailRenderer.DetailEntry entry = setting.addTo(card);
-            entry.selectable(item.includesSetting(path, setting.key), () -> {
+            entry.selectable(item.settings().includesSetting(path, setting.key), () -> {
                 if (choices.toggleSetting(item, path, setting.key)) refresh.run();
             });
         }

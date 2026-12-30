@@ -122,8 +122,8 @@ final class SelectionGroup {
                     || item.category.extra() && item.category != Category.PACK_ORDER
                     || item.category == Category.JM_MP || item.category == Category.VP_CLIENT || item.category == Category.TC_NODES;
                 boolean settings = hasSettingChanges(item);
-                boolean partial = settings ? item.selectedSettingCount() > 0
-                    && item.selectedSettingCount() < item.offeredSettingCount() : item.partial();
+                boolean partial = settings ? item.settings().selectedSettingCount() > 0
+                    && item.settings().selectedSettingCount() < item.settings().offeredSettingCount() : item.partial();
                 String status = itemSelection(item);
                 if (summary.countUnit == CountUnit.ITEMS && settings && partial)
                     status += " | " + selectionLabel(true, true);

@@ -75,7 +75,7 @@ public interface DataSource extends Closeable {
         }
 
         public void transfer(String path, java.io.OutputStream out, byte[] buffer,
-                MigrationItem.ProgressListener progress) throws IOException {
+                MigrationProgress.Listener progress) throws IOException {
             long count = 0, next = 16L << 20;
             CRC32 actual = crc >= 0 ? new CRC32() : null;
             int totalKb = (int) Math.max(1L, Math.min(Integer.MAX_VALUE, size >> 10));
@@ -391,7 +391,7 @@ public interface DataSource extends Closeable {
 
     default boolean isArchive() { return false; }
     default Path localRoot() { return null; }
-    default void verifyContents(MigrationItem.ProgressListener progress) throws IOException {}
+    default void verifyContents(MigrationProgress.Listener progress) throws IOException {}
 
     static IOException invalid() {
         return new IOException(L10n.tr("gtnhclienttweaks.migration.ds.invalidPack"));

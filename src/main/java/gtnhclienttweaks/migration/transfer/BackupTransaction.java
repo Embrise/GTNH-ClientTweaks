@@ -179,7 +179,7 @@ final class BackupTransaction implements AutoCloseable {
 
     // Report only after the complete marker. An optional observer cannot turn a completed
     // operation into a failed one or interrupt the remaining directory publications.
-    private void reportPublishedTrees(MigrationItem.ProgressListener progress, String stage, int total) {
+    private void reportPublishedTrees(MigrationProgress.Listener progress, String stage, int total) {
         if (progress == null || trees.isEmpty()) return;
         observeCommit(progress, stage, 1 + changes.size() + trees.size(), total);
         try {
@@ -427,7 +427,7 @@ final class BackupTransaction implements AutoCloseable {
 
     // The typed observer is only UI feedback. Unlike the established stage callback it
     // cannot interrupt publication or rollback, even when the observer itself fails.
-    private static void observeCommit(MigrationItem.ProgressListener progress, String message, int current, int total) {
+    private static void observeCommit(MigrationProgress.Listener progress, String message, int current, int total) {
         if (progress == null) return;
         try { progress.onCommitProgress(message, current, total); }
         catch (RuntimeException ignored) { }
@@ -438,7 +438,7 @@ final class BackupTransaction implements AutoCloseable {
         void verify() throws IOException;
     }
 
-    void commit(MigrationItem.ProgressListener progress) throws IOException {
+    void commit(MigrationProgress.Listener progress) throws IOException {
         commit(progress, null);
     }
 
@@ -463,7 +463,7 @@ final class BackupTransaction implements AutoCloseable {
         }
     }
 
-    void commit(MigrationItem.ProgressListener progress, BeforeTrees beforeTrees) throws IOException {
+    void commit(MigrationProgress.Listener progress, BeforeTrees beforeTrees) throws IOException {
         if (stagingInvalid) throw changed();
         if (changes.isEmpty() && trees.isEmpty()) return;
         // One backup publication, one per planned file/tree, and one completion step.

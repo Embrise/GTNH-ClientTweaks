@@ -90,7 +90,7 @@ public final class ResourcePackOrder {
     }
 
     public static PackOrderResult packOrderResult(MigrationItem order, List<MigrationItem> items) {
-        return resolvePackOrder(order.activePacks, availablePacks(order.targetExistingPacks, items));
+        return resolvePackOrder(order.packSequence().active(), availablePacks(order.packSequence().targetExisting(), items));
     }
 
     public static String previewPackOrder(MigrationItem order, List<MigrationItem> items) {
@@ -98,7 +98,7 @@ public final class ResourcePackOrder {
         if (!result.canApply()) return L10n.tr("gtnhclienttweaks.migration.packOrder.previewNone", result.missing);
         if (result.missing != 0)
             return L10n.tr("gtnhclienttweaks.migration.packOrder.previewPartial", result.kept.size(), result.requested(), result.missing);
-        return L10n.tr(result.matchesTarget(order.targetActivePacks) ? "gtnhclienttweaks.migration.packOrder.previewSame"
+        return L10n.tr(result.matchesTarget(order.packSequence().targetActive()) ? "gtnhclienttweaks.migration.packOrder.previewSame"
             : "gtnhclienttweaks.migration.packOrder.previewAll", result.kept.size());
     }
 

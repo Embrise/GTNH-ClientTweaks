@@ -1,10 +1,14 @@
 package gtnhclienttweaks.ui.migration;
 
+import gtnhclienttweaks.migration.model.MigrationData;
+
+import gtnhclienttweaks.migration.model.SettingsReview;
+
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
-import gtnhclienttweaks.migration.model.MigrationItem.FilePreview;
-import gtnhclienttweaks.migration.model.MigrationItem.SkipReason;
+import gtnhclienttweaks.migration.model.SettingsReview.FilePreview;
+import gtnhclienttweaks.migration.model.SettingsReview.SkipReason;
 import gtnhclienttweaks.migration.model.MigrationSelection;
 import gtnhclienttweaks.ui.migration.DetailRenderer.DetailCard;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
@@ -35,7 +39,7 @@ final class PreferenceRows {
     private List<FileView> files(MigrationItem item) {
         Map<String, FileView> owned = views.computeIfAbsent(item, ignored -> new LinkedHashMap<>());
         List<FileView> result = new ArrayList<>();
-        item.filePreviews.forEach((path, preview) ->
+        item.settings().comparisons().forEach((path, preview) ->
             result.add(owned.computeIfAbsent(path, key -> new FileView(item, key, preview))));
         // Sort by available changes, never by choice. Toggling a file must not move it.
         result.sort(Comparator.comparing(file -> file.total() == 0));
@@ -46,7 +50,7 @@ final class PreferenceRows {
         List<FileView> files = files(item);
         if (files.size() == 1) return files.get(0).row(title);
         Observations observations = Observations.of(item);
-        int selected = item.selectedSettingCount(), total = item.offeredSettingCount();
+        int selected = item.settings().selectedSettingCount(), total = item.settings().offeredSettingCount();
         String summary = PreferenceNames.categoryPurpose(item.category);
         boolean partial = selected > 0 && selected < total;
         Row parent = new Row(title, summary, TEXT_PRIMARY, item.ordinaryAvailable() ? choose : null);
@@ -73,7 +77,7 @@ final class PreferenceRows {
     void appendFiles(DetailCard card, List<MigrationItem> items) {
         List<FileView> files = new ArrayList<>();
         for (MigrationItem item : items) {
-            if (!item.hasRisk() && (item.category.personal() || item.category == Category.CUSTOM_CFG))
+            if (!item.hasRisk() && item.data() instanceof MigrationData.Settings)
                 files.addAll(files(item));
         }
         if (files.isEmpty()) return;
@@ -110,12 +114,13 @@ final class PreferenceRows {
 
         static Observations of(MigrationItem item) {
             Observations result = new Observations();
-            item.filePreviews.values().forEach(result::add);
+            if (item.data() instanceof gtnhclienttweaks.migration.model.MigrationData.Settings)
+                item.settings().comparisons().values().forEach(result::add);
             return result;
         }
 
         void add(FilePreview preview) {
-            same += preview.same;
+            same += preview.same();
             skipped += preview.skipped();
             defaults += preview.bothDefaultCount();
         }
@@ -194,10 +199,10 @@ final class PreferenceRows {
         }
 
         int total() { return preview.changes.size(); }
-        int offered() { return item.offeredCount(path); }
-        int selected() { return item.selectedCount(path); }
-        int ordinary() { return item.ordinaryCount(path); }
-        int selectedOrdinary() { return item.selectedOrdinaryCount(path); }
+        int offered() { return item.settings().offeredCount(path); }
+        int selected() { return item.settings().selectedCount(path); }
+        int ordinary() { return item.settings().ordinaryCount(path); }
+        int selectedOrdinary() { return item.settings().selectedOrdinaryCount(path); }
         boolean partial() { return selected() > 0 && selected() < offered(); }
         int statusColor() { return selectionColor(selected() > 0, partial()); }
 
@@ -209,7 +214,7 @@ final class PreferenceRows {
         void append(DetailCard card) {
             Observations observations = new Observations(preview);
             String counts = offered() > 0 ? selected() + "/" + offered() : observations.shortAttention();
-            if (counts.isEmpty() && preview.same > 0) counts = L10n.tr("gtnhclienttweaks.migration.scope.SAME");
+            if (counts.isEmpty() && preview.same() > 0) counts = L10n.tr("gtnhclienttweaks.migration.scope.SAME");
             int nameColor = total() > 0 ? TEXT_PRIMARY : TEXT_MUTED;
             int countColor = offered() == 0 && !observations.shortAttention().isEmpty() ? ACCENT_GOLD : statusColor();
             card.addFile(path, counts, nameColor, countColor);
@@ -240,7 +245,7 @@ final class PreferenceRows {
             }
             appendSkipped(row.detailCard, preview);
             // Only this single-file root represents the entire source-file payload of its owner.
-            if (item.filePreviews.size() == 1) sourceSize(row.detailCard, item);
+            if (item.settings().comparisons().size() == 1) sourceSize(row.detailCard, item);
             return row;
         }
     }

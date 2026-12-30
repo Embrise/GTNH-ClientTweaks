@@ -13,6 +13,7 @@ final class PageLayout {
     int panelLeft, panelTop, panelRight, panelBottom, cardTop, importCardHeight, left, right;
     int actionRight, listY, rowH, innerW, footerY, listEnd, detailLeft, detailRight;
     int backWidth = 76, nextWidth = 84;
+    String title = "", hint = "";
     String backLabel = L10n.tr("gtnhclienttweaks.migration.btn.back"), next = "";
     boolean useSidePanel, compactLayout;
     final List<DetailRenderer.DetailCard> pageCards = new ArrayList<>();
@@ -22,8 +23,15 @@ final class PageLayout {
     private int[] pageCardTops;
     private DetailRenderer.DetailCard dragging;
     final List<String> listNoteLines = new ArrayList<>();
+    List<String> countFooterLines = java.util.Collections.emptyList();
     int listNoteY, listNoteWidth;
 
+    void layoutCountFooter(FontRenderer font, String text) {
+        countFooterLines = UiChrome.wrapTextWithPathFallback(font, text, actionRight - left);
+        listEnd -= countFooterExtra();
+    }
+
+    int countFooterExtra() { return Math.max(0, countFooterLines.size() - 1) * 10; }
     int layoutListNote(FontRenderer font, String text, int y, int width) {
         listNoteLines.clear();
         listNoteY = y;
