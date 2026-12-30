@@ -9,7 +9,7 @@ public final class Layout {
     private Layout() {}
 
     public static volatile StorageLayout current = StorageLayout.ADAPTIVE;
-    public static volatile boolean verticalSort;
+    public static volatile boolean verticalSort = true;
 
     public static void apply(Properties settings) {
         current = StorageLayout.read(settings);

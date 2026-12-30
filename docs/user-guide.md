@@ -200,6 +200,6 @@ Windows 可在列表底部点「扫描磁盘」，勾选本机固定盘并确认
 | `fractionalGuiScale` | 是否启用「更精细的界面缩放」，默认 `false`，已有开关值保留 |
 | `storageLayoutEnabled` | 是否启用合成站布局增强，默认 `true` |
 | `storageLayout` | 合成站布局模式（见上表），默认 `ADAPTIVE` |
-| `verticalStorageButtons` | 关联库存整理按钮的排列方式，默认 `false`（顶部横排），`true` 为右侧竖排 |
+| `verticalStorageButtons` | 关联库存整理按钮默认右侧竖排（`true`），右侧空间不足时自动回退到顶部横排。设为 `false` 可固定使用顶部横排。 |
 | `scale` | 非整数倍率与 `options.txt` 中对应的整数部分配合使用，例如 `4.5` 配合 `4`，`3.0` 表示沿用原生档位 |
 | `checkUpdates` | 启动时是否后台检查新版本，默认 `true` |

@@ -254,16 +254,16 @@ public final class VerifyClientUi {
                 if (b.field_146126_j.contains("✓")) checkedCount++;
             }
             if (checkedCount != 1) throw new AssertionError("Expected exactly one checked layout button");
-            if (gtnhclienttweaks.station.Layout.verticalSort) throw new AssertionError("Expected top placement");
+            if (!gtnhclienttweaks.station.Layout.verticalSort) throw new AssertionError("Expected side placement");
             settingsClick(settings, 8);
-            if (!gtnhclienttweaks.station.Layout.verticalSort
-                    || !ConfigStore.enabled(ConfigStore.load(), ConfigStore.VERTICAL_SORT))
-                throw new AssertionError("Side placement not applied and saved");
-            gtnhclienttweaks.station.Layout.verticalSort=false;
+            if (gtnhclienttweaks.station.Layout.verticalSort
+                    || ConfigStore.enabled(ConfigStore.load(), ConfigStore.VERTICAL_SORT))
+                throw new AssertionError("Top placement not applied and saved");
+            gtnhclienttweaks.station.Layout.verticalSort=true;
             new Plugin().getASMTransformerClass();
-            if (!gtnhclienttweaks.station.Layout.verticalSort) throw new AssertionError("Side placement lost on restart");
+            if (gtnhclienttweaks.station.Layout.verticalSort) throw new AssertionError("Top placement lost on restart");
             settingsClick(settings, 8);
-            if (gtnhclienttweaks.station.Layout.verticalSort) throw new AssertionError("Cannot return to top placement");
+            if (!gtnhclienttweaks.station.Layout.verticalSort) throw new AssertionError("Cannot return to side placement");
             settingsClick(settings, 8);
             settingsClick(settings, 13);
             if (settingsButton(settings, 8).field_146124_l) throw new AssertionError("Original uses native buttons");
@@ -320,8 +320,8 @@ public final class VerifyClientUi {
             settingsButton(settings, 4);
             settingsClick(settings, 4);
             settingsClick(settings, 7);
-            if (gtnhclienttweaks.station.Layout.verticalSort || ConfigStore.enabled(ConfigStore.load(), ConfigStore.VERTICAL_SORT))
-                throw new AssertionError("Reset did not restore top placement");
+            if (!gtnhclienttweaks.station.Layout.verticalSort || !ConfigStore.enabled(ConfigStore.load(), ConfigStore.VERTICAL_SORT))
+                throw new AssertionError("Reset did not restore side placement");
             if (!ConfigStore.checkUpdatesEnabled(ConfigStore.load())
                     || !ConfigStore.enabled(ConfigStore.load(), ConfigStore.STATION_PATCH)
                     || ConfigStore.enabled(ConfigStore.load(), ConfigStore.SCALE_PATCH)

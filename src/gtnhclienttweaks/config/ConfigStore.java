@@ -38,7 +38,7 @@ public final class ConfigStore {
         p.setProperty(KEY_VERSION, Integer.toString(CURRENT_VERSION));
         p.setProperty(SCALE_PATCH, "false");
         p.setProperty(STATION_PATCH, "true");
-        p.setProperty(VERTICAL_SORT, "false");
+        p.setProperty(VERTICAL_SORT, "true");
         p.setProperty(UPDATES, "true");
         StorageLayout.ADAPTIVE.store(p);
         p.setProperty(SCALE, "3.0");

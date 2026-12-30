@@ -120,6 +120,7 @@ public class VerifyStation extends ClassLoader {
         check(changes==1);
     }
     void test(boolean renumber) throws Exception {
+        Layout.verticalSort=false;
         byte[] orig=read(GUI);
         if (renumber) {
             ClassNode input=new ClassNode();
@@ -321,6 +322,14 @@ public class VerifyStation extends ClassLoader {
                 check(vertical.vertical && vertical.y==57);
                 check(vertical.x+center-88==left+frame.width+4);
                 if (p.scroll) check(!vertical.intersects(new Rectangle(slider.xPos,37,slider.width,20)));
+                // A narrow right margin must fall back without changing the saved preference.
+                int windowWidth=g.field_146294_l;
+                g.field_146294_l=left+frame.width+3;
+                gui.getField("ct$buttons").set(g,null);
+                StorageButtons fallback=((StorageButtons.Host)g).ct$storageButtons();
+                check(fallback.enabled && !fallback.vertical && Layout.verticalSort);
+                check(fallback.x==placed.x && fallback.y==placed.y);
+                g.field_146294_l=windowWidth;
                 Layout.verticalSort=false;
                 gui.getField("chestTop").set(g,0);
                 gui.getField("ct$buttons").set(g,null);
