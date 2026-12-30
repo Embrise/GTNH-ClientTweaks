@@ -55,6 +55,11 @@ public class CraftingStationGui implements StorageButtons.Host {
         ct$requested = true;
         if (ct$buttons != null) return ct$buttons;
         int header = getHeaderHeight();
+        if (Layout.verticalSort) {
+            ct$buttons = StorageButtons.side(chestLeft + border.width, chestTop + 7 + header,
+                craftingLeft, craftingTop, field_146294_l, field_146295_m);
+            if (ct$buttons != null) return ct$buttons;
+        }
         int text = 0;
         if (header > 0) {
             IInventory chest = (IInventory)logic.chest.get();

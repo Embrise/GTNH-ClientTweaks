@@ -49,6 +49,13 @@ public class VerifyStation extends ClassLoader {
         check(!new StorageButtons(10,4,110,10,81,128,80,320).enabled);
         check(!new StorageButtons(10,13,110,0,0,128,80,320).enabled);
         check(new StorageButtons(10,14,110,0,0,128,80,320).enabled);
+        StorageButtons side=StorageButtons.side(630,37,296,127,768,432);
+        check(side.vertical && side.x==338 && side.y==-70);
+        check(side.intersects(new Rectangle(633,56,1,1)));
+        check(!side.intersects(new Rectangle(611,37,12,320)));
+        check(StorageButtons.side(765,37,296,127,768,432)==null);
+        check(StorageButtons.side(296,127,296,127,768,432)==null);
+        check(StorageButtons.side(630,413,296,127,768,432)==null);
         check(Panel.plan(459,480,200,0)==null);
         check(Panel.plan(854,480,60,0)==null);
         for(int[] size:new int[][]{{460,320},{552,320},{600,410},{480,300},{640,338},
@@ -308,6 +315,13 @@ public class VerifyStation extends ClassLoader {
                 int buttonRight=left+frame.width-7-(p.scroll?slider.width+6:0);
                 check(placed.enabled && placed.x+center-88==buttonRight && placed.y==30);
                 check((boolean)hit.invoke(g,new Rectangle(buttonRight-20,20,20,10)));
+                Layout.verticalSort=true;
+                gui.getField("ct$buttons").set(g,null);
+                StorageButtons vertical=((StorageButtons.Host)g).ct$storageButtons();
+                check(vertical.vertical && vertical.y==57);
+                check(vertical.x+center-88==left+frame.width+4);
+                if (p.scroll) check(!vertical.intersects(new Rectangle(slider.xPos,37,slider.width,20)));
+                Layout.verticalSort=false;
                 gui.getField("chestTop").set(g,0);
                 gui.getField("ct$buttons").set(g,null);
                 gui.getField("ct$requested").set(g,false);

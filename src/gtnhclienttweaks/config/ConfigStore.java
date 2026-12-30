@@ -27,6 +27,7 @@ public final class ConfigStore {
     private static final String SCALE = "scale";
     public static final String SCALE_PATCH = "fractionalGuiScale";
     public static final String STATION_PATCH = "storageLayoutEnabled";
+    public static final String VERTICAL_SORT = "verticalStorageButtons";
     public static final String UPDATES = "checkUpdates";
 
     private static final int BACKUP_LIMIT = 3;
@@ -37,6 +38,7 @@ public final class ConfigStore {
         p.setProperty(KEY_VERSION, Integer.toString(CURRENT_VERSION));
         p.setProperty(SCALE_PATCH, "false");
         p.setProperty(STATION_PATCH, "true");
+        p.setProperty(VERTICAL_SORT, "false");
         p.setProperty(UPDATES, "true");
         StorageLayout.ADAPTIVE.store(p);
         p.setProperty(SCALE, "3.0");
@@ -103,6 +105,8 @@ public final class ConfigStore {
         }
         Properties raw = read(file);
         if (newer(raw)) return raw;
+        // A missing placement key in a clean v2 file needs no write or backup.
+        raw.putIfAbsent(VERTICAL_SORT, DEFAULTS.getProperty(VERTICAL_SORT));
         Properties p = normalized(raw);
         if (!raw.equals(p)) write(file, p);
         return p;

@@ -970,3 +970,6 @@ gtnhclienttweaks.migration.pref.storageLayout=Station Layout
 gtnhclienttweaks.update.recoveryGuide=Recovery: close the game and wait for the updater to exit. If a working ClientTweaks JAR is present, do not add another. If no active JAR remains, verify the previous SHA-256 and copy the backup to the original name without replacing anything. Keep the backup; stop on conflicts or an invalid digest.
 
 gtnhclienttweaks.update.mgr.internalReadOnly=Dev: read-only; replace manually
+gtnhclienttweaks.settings.sortTop=Sort buttons: Top
+gtnhclienttweaks.settings.sortSide=Sort buttons: Side
+gtnhclienttweaks.settings.tip.sortPlacement=Click to switch, then reopen the station.

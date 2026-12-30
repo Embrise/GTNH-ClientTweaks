@@ -56,6 +56,14 @@ public final class StationPatch implements IClassTransformer {
         hook.visitVarInsn(ASTORE,2);
         hook.visitVarInsn(ALOAD,2);
         hook.visitJumpInsn(IFNULL,original);
+        Label positioned = new Label();
+        hook.visitVarInsn(ALOAD,2);
+        hook.visitFieldInsn(GETFIELD,buttons,"vertical","Z");
+        hook.visitJumpInsn(IFEQ,positioned);
+        hook.visitVarInsn(ALOAD,1);
+        hook.visitMethodInsn(INVOKEINTERFACE,pos,"setVertical","()V",true);
+        hook.visitLabel(positioned);
+        hook.visitFrame(F_APPEND,1,new Object[]{buttons},0,null);
         hook.visitVarInsn(ALOAD,1);
         hook.visitVarInsn(ALOAD,2);
         hook.visitFieldInsn(GETFIELD,buttons,"enabled","Z");
@@ -68,7 +76,7 @@ public final class StationPatch implements IClassTransformer {
         hook.visitMethodInsn(INVOKEINTERFACE,pos,"setPos","(II)V",true);
         hook.visitInsn(RETURN);
         hook.visitLabel(original);
-        hook.visitFrame(F_SAME,0,null,0,null);
+        hook.visitFrame(F_CHOP,1,null,0,null);
         setter.instructions.insert(hook.instructions);
     }
 

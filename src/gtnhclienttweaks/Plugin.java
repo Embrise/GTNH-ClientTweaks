@@ -1,7 +1,6 @@
 package gtnhclienttweaks;
 
 import gtnhclienttweaks.config.ConfigStore;
-import gtnhclienttweaks.config.StorageLayout;
 import gtnhclienttweaks.station.Layout;
 import cpw.mods.fml.relauncher.IFMLLoadingPlugin;
 import java.io.*;
@@ -26,7 +25,7 @@ public final class Plugin implements IFMLLoadingPlugin {
         scaleLoaded = ConfigStore.enabled(settings, ConfigStore.SCALE_PATCH);
         stationLoaded = ConfigStore.enabled(settings, ConfigStore.STATION_PATCH);
         if (scaleLoaded) patches.add("gtnhclienttweaks.scale.ScalePatch");
-        Layout.current = StorageLayout.read(settings);
+        Layout.apply(settings);
         if (stationLoaded) patches.add("gtnhclienttweaks.station.StationPatch");
         System.out.println("[GTNH-ClientTweaks] Enabled: " + patches);
         return patches.toArray(new String[0]);
