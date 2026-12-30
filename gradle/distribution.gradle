@@ -47,7 +47,7 @@ tasks.register("installMod") {
 def releaseVersion = version.toString()
 def tag = providers.gradleProperty("releaseTag").getOrElse("")
 def release = VersionRules.parse(releaseVersion)
-def channel = release.isStage() ? "internal" : release.isFix() ? "fix" : release.isStable() ? "stable" : "prerelease"
+def channel = release.isStage() ? "internal" : release.isRevision() ? "rev" : release.isStable() ? "stable" : "prerelease"
 def title = "GTNH-ClientTweaks " + release.fullDisplay()
 def notes = release.tag() == null ? null : layout.projectDirectory.file("releases/${release.tag()}/notes.md").asFile
 def releaseDirectory = layout.buildDirectory.dir("release")

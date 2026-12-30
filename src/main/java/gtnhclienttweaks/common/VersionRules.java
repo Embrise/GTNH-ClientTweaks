@@ -25,7 +25,7 @@ public final class VersionRules {
         .withResolverStyle(ResolverStyle.STRICT);
     private static final Pattern VERSION = Pattern.compile(
         "(?:(?<track>" + TRACK + ")-)?(?<major>" + NUMBER + ")\\.(?<minor>" + NUMBER + ")\\.(?<patch>" + NUMBER + ")"
-        + "(?:(?:-(?<pre>preview|beta|rc)(?<preNumber>" + POSITIVE + "))|(?:\\+fix(?<fix>" + POSITIVE + ")))?"
+        + "(?:(?:-(?<pre>pre|beta|rc)(?<preNumber>" + POSITIVE + "))|(?:\\+rev(?<revision>" + POSITIVE + ")))?"
         + "(?<stage>\\+stage(?<stageNumber>" + POSITIVE + "))?(?<dev>\\+" + DEV + ")?"
     );
     private static final Pattern TAG = Pattern.compile("(" + TRACK + ")/v(.+)");
@@ -54,7 +54,7 @@ public final class VersionRules {
         public String channel() { return channel; }
         public String publicBase() { return publicBase; }
         public boolean isStable() { return "stable".equals(channel); }
-        public boolean isFix() { return isStable() && order[5] != 0; }
+        public boolean isRevision() { return isStable() && order[5] != 0; }
         public boolean isDevelopment() { return stage > 0 || dev; }
         public boolean isStage() { return stage > 0 && !dev; }
         public int stageNumber() { return stage; }
@@ -86,14 +86,14 @@ public final class VersionRules {
         if (!m.matches()) return null;
         String track = m.group("track"), pre = m.group("pre"), time = m.group("time");
         boolean stage = m.group("stage") != null, dev = m.group("dev") != null;
-        if (track == null && (stage || dev || m.group("fix") != null)) return null;
-        int rank = "preview".equals(pre) ? 1 : "beta".equals(pre) ? 2 : "rc".equals(pre) ? 3 : 4;
+        if (track == null && (stage || dev || m.group("revision") != null)) return null;
+        int rank = "pre".equals(pre) ? 1 : "beta".equals(pre) ? 2 : "rc".equals(pre) ? 3 : 4;
         int baseEnd = stage ? m.start("stage") : dev ? m.start("dev") : raw.length();
         try {
             if (track != null) for (String part : track.split("\\.")) Integer.parseInt(part);
             if (time != null) LocalDateTime.parse(time, DEV_TIME);
             int[] order = {number(m, "major"), number(m, "minor"), number(m, "patch"), rank,
-                number(m, "preNumber"), number(m, "fix"), stage || dev ? 1 : 0};
+                number(m, "preNumber"), number(m, "revision"), stage || dev ? 1 : 0};
             return new Parsed(raw, track == null ? "" : track, stage || dev ? "dev" : pre == null ? "stable" : pre,
                 raw.substring(0, baseEnd), order, number(m, "stageNumber"), dev, !dev || time != null);
         } catch (NumberFormatException | java.time.DateTimeException invalid) {

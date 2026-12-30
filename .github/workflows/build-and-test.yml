@@ -55,7 +55,7 @@ jobs:
           jar=$(basename -- *.jar)
           case "$(cat release-channel.txt)" in
             internal) test ! -e release-entry.json && test ! -e notes.md ;;
-            prerelease|stable|fix)
+            prerelease|stable|rev)
               jq -e --arg version "${jar#GTNH-ClientTweaks-}" --arg hash "$(cut -d' ' -f1 *.sha256)" \
                 --argjson bytes "$(stat -c%s *.jar)" --arg file "$jar" \
                 '.version + ".jar" == $version and .sha256 == $hash and .size == $bytes and .fileName == $file' release-entry.json

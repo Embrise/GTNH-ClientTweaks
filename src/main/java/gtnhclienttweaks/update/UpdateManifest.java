@@ -124,18 +124,18 @@ public final class UpdateManifest {
     static UpdateManifest stable(Map<String, Object> root) throws IOException {
         UpdateManifest fallback = parseEntry(root);
         Parsed base = VersionRules.parse(fallback.version);
-        Map<String, Object> entry = MiniJson.asObject(root.get("stableFix"));
-        if (entry == null || !base.isStable() || base.isFix()) return fallback;
+        Map<String, Object> entry = MiniJson.asObject(root.get("stableRev"));
+        if (entry == null || !base.isStable() || base.isRevision()) return fallback;
         try {
-            UpdateManifest fix = parseEntry(entry);
-            Parsed candidate = VersionRules.parse(fix.version);
-            if (!candidate.isFix() || !VersionRules.sameTrack(candidate, base) || !candidate.sameReleaseBase(base)
-                || !Sha256.isValidSha256(fix.sha256) || !isDownloadUrl(fix.downloadUrl)
-                || !VersionRules.matchesReleaseJarName(fix.version, fix.fileName)
-                || fix.size <= 0 || fix.size > UpdateHttp.MAX_DOWNLOAD_BYTES) return fallback;
-            fallback.history.forEach(fix.history::putIfAbsent);
-            fix.history.putIfAbsent(fallback.version, fallback.summary);
-            return fix;
+            UpdateManifest revision = parseEntry(entry);
+            Parsed candidate = VersionRules.parse(revision.version);
+            if (!candidate.isRevision() || !VersionRules.sameTrack(candidate, base) || !candidate.sameReleaseBase(base)
+                || !Sha256.isValidSha256(revision.sha256) || !isDownloadUrl(revision.downloadUrl)
+                || !VersionRules.matchesReleaseJarName(revision.version, revision.fileName)
+                || revision.size <= 0 || revision.size > UpdateHttp.MAX_DOWNLOAD_BYTES) return fallback;
+            fallback.history.forEach(revision.history::putIfAbsent);
+            revision.history.putIfAbsent(fallback.version, fallback.summary);
+            return revision;
         } catch (IOException invalid) {
             return fallback;
         }

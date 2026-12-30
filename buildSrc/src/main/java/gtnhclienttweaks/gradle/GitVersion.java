@@ -28,7 +28,7 @@ public abstract class GitVersion implements ValueSource<String, GitVersion.Param
 
     public static String resolve(File directory, String bootstrapVersion, String releaseTag) {
         Parsed bootstrap = VersionRules.parse(bootstrapVersion);
-        if (bootstrap == null || bootstrap.tag() == null || !bootstrap.isStable() || bootstrap.isFix())
+        if (bootstrap == null || bootstrap.tag() == null || !bootstrap.isStable() || bootstrap.isRevision())
             throw new GradleException("bootstrapVersion must be a tracked ordinary stable machine version");
         Git git = new Git(directory);
         String head = git.run("rev-parse", "--verify", "HEAD");
@@ -101,11 +101,11 @@ public abstract class GitVersion implements ValueSource<String, GitVersion.Param
         }
         if (version.isStage() && !baseFound && !version.publicBase().equals(bootstrap.value()))
             throw new GradleException("A stage requires its reachable public baseline: " + tag);
-        if (version.isFix()) {
+        if (version.isRevision()) {
             String stable = version.value().substring(0, version.value().lastIndexOf('+'));
             boolean releasedBase = Arrays.stream(tags.split("\n")).map(GitVersion::readTag)
                 .anyMatch(prior -> prior != null && prior.isStable() && stable.equals(prior.value()));
-            if (!releasedBase) throw new GradleException("A fix requires its reachable ordinary stable tag: " + tag);
+            if (!releasedBase) throw new GradleException("A revision requires its reachable ordinary stable tag: " + tag);
         }
         return version.value();
     }

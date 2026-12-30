@@ -31,7 +31,7 @@ jobs:
           args=(--verify-tag --draft --notes-file notes.md --title "$(cat release-title.txt)")
           case "$(cat release-channel.txt)" in
             prerelease) args+=(--prerelease) ;;
-            stable|fix) ;;
+            stable|rev) ;;
             *) exit 1 ;;
           esac
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${args[@]}" *.jar *.sha256
