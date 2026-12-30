@@ -16,6 +16,72 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 class BackupTransactionTest {
+    @Test void cancellationBeforePublicationAndRealMarkerFailureHaveDistinctRecovery(@TempDir Path root) throws IOException {
+        for (boolean cancel : new boolean[]{true, false}) {
+            Path game = Files.createDirectory(root.resolve(Boolean.toString(cancel)));
+            Path options = Files.write(game.resolve("options.txt"), new byte[]{1});
+            Path backup;
+            try (BackupTransaction tx = new BackupTransaction(game, "import")) {
+                tx.write(options, new byte[]{2});
+                Files.write(tx.newTree("saves/first").resolve("level.dat"), new byte[]{3});
+                Files.write(tx.newTree("saves/second").resolve("level.dat"), new byte[]{4});
+                try {
+                    assertThrows(IOException.class, () -> tx.commit(null, () -> {
+                        if (cancel) Thread.currentThread().interrupt();
+                        else Files.createFile(tx.dir.resolve("tree-1.starting"));
+                    }));
+                } finally {
+                    Thread.interrupted();
+                }
+                assertFalse(Files.exists(tx.dir.resolve("complete")));
+                assertFalse(Files.exists(game.resolve("saves/second")));
+                assertEquals(cancel, Files.exists(tx.dir.resolve("rolled-back")));
+                assertEquals(!cancel, Files.exists(game.resolve("saves/first/level.dat")));
+                assertArrayEquals(new byte[]{(byte)(cancel ? 1 : 2)}, Files.readAllBytes(options));
+                backup = tx.dir;
+            }
+            if (!cancel) {
+                assertTrue(BackupCatalog.list(game).contains(backup));
+                BackupRestore.restore(game, backup);
+                assertArrayEquals(new byte[]{1}, Files.readAllBytes(options));
+                assertArrayEquals(new byte[]{3}, Files.readAllBytes(game.resolve("saves/first/level.dat")));
+            }
+        }
+    }
+
+    @Test void publicationFinishesBundleDespiteLateFeedback(@TempDir Path root) throws IOException {
+        for (boolean interrupt : new boolean[]{false, true}) {
+            Path game = Files.createDirectory(root.resolve(Boolean.toString(interrupt)));
+            Path options = Files.write(game.resolve("options.txt"), new byte[]{1});
+            try (BackupTransaction tx = new BackupTransaction(game, "import")) {
+                tx.write(options, new byte[]{2});
+                Files.write(tx.newTree("saves/first").resolve("level.dat"), new byte[]{3});
+                Files.write(tx.newTree("saves/second").resolve("level.dat"), new byte[]{4});
+                java.util.concurrent.atomic.AtomicBoolean notified = new java.util.concurrent.atomic.AtomicBoolean();
+                var progress = new gtnhclienttweaks.migration.model.MigrationItem.ProgressListener() {
+                    @Override public void onProgress(String message) {
+                        if (Files.exists(game.resolve("saves/first/level.dat")) && notified.compareAndSet(false, true)) {
+                            if (interrupt) Thread.currentThread().interrupt();
+                            else throw new IllegalStateException("observer failed");
+                        }
+                    }
+                };
+                try {
+                    tx.commit(progress);
+                    assertEquals(interrupt, Thread.interrupted());
+                    assertTrue(notified.get());
+                    assertArrayEquals(new byte[]{2}, Files.readAllBytes(options));
+                    assertArrayEquals(new byte[]{3}, Files.readAllBytes(game.resolve("saves/first/level.dat")));
+                    assertArrayEquals(new byte[]{4}, Files.readAllBytes(game.resolve("saves/second/level.dat")));
+                    assertTrue(Files.exists(tx.dir.resolve("complete")));
+                    assertFalse(Files.exists(tx.dir.resolve("rolled-back")));
+                } finally {
+                    Thread.interrupted();
+                }
+            }
+        }
+    }
+
     @Test void restoreKeepsLaterEditsAndCanItselfBeUndone(@TempDir Path game) throws IOException {
         Path first = Files.write(game.resolve("servers.dat"), new byte[]{1});
         Path second = Files.write(game.resolve("options.txt"), new byte[]{2});
