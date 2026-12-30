@@ -6,7 +6,7 @@ import gtnhclienttweaks.ui.shared.SingleClickScreen;
 import gtnhclienttweaks.ClientSettings;
 import gtnhclienttweaks.ClientSettings.StationState;
 import gtnhclienttweaks.common.L10n;
-import gtnhclienttweaks.config.ConfigStore;
+import gtnhclienttweaks.config.ConfigStore.Toggle;
 import gtnhclienttweaks.config.StorageLayout;
 import gtnhclienttweaks.update.UpdateManager;
 import java.io.IOException;
@@ -51,11 +51,11 @@ public final class SettingsScreen extends SingleClickScreen {
         rebuild();
     }
 
-    private boolean on(String key) {
+    private boolean on(Toggle key) {
         return settings.enabled(key);
     }
 
-    private String toggle(String titleKey, String key) {
+    private String toggle(String titleKey, Toggle key) {
         String stateKey = on(key) ? "gtnhclienttweaks.settings.toggleOn" : "gtnhclienttweaks.settings.toggleOff";
         String label = L10n.tr(stateKey, L10n.tr(titleKey));
         // Only a desired patch state that differs from the actually loaded patch is pending.
@@ -63,7 +63,7 @@ public final class SettingsScreen extends SingleClickScreen {
         if (!pending || !editable) return label;
         String suffix = " §e" + L10n.tr("gtnhclienttweaks.settings.pendingRestart");
         if (this.fontRendererObj.getStringWidth(label + suffix) > UiChrome.COLUMN_WIDTH - 8) {
-            String shortTitle = ConfigStore.SCALE_PATCH.equals(key)
+            String shortTitle = Toggle.SCALE_PATCH == key
                 ? "gtnhclienttweaks.settings.scalePatchShort" : "gtnhclienttweaks.settings.stationPatchShort";
             label = L10n.tr(stateKey, L10n.tr(shortTitle));
         }
@@ -98,8 +98,8 @@ public final class SettingsScreen extends SingleClickScreen {
 
         int left = layout.left, right = layout.right;
         int column = UiChrome.COLUMN_WIDTH;
-        addBtn(1, left, patchRow, column, toggle("gtnhclienttweaks.settings.scalePatch", ConfigStore.SCALE_PATCH)).enabled = editable;
-        addBtn(2, right, patchRow, column, toggle("gtnhclienttweaks.settings.stationPatch", ConfigStore.STATION_PATCH)).enabled = editable;
+        addBtn(1, left, patchRow, column, toggle("gtnhclienttweaks.settings.scalePatch", Toggle.SCALE_PATCH)).enabled = editable;
+        addBtn(2, right, patchRow, column, toggle("gtnhclienttweaks.settings.stationPatch", Toggle.STATION_PATCH)).enabled = editable;
 
         boolean station = settings.stationState().allowsLayoutPreference();
         for (StorageLayout mode : StorageLayout.values()) {
@@ -110,7 +110,7 @@ public final class SettingsScreen extends SingleClickScreen {
                 .enabled = editable && station;
         }
 
-        addBtn(3, left, updateRow, column, toggle("gtnhclienttweaks.settings.autoCheck", ConfigStore.UPDATES)).enabled = editable;
+        addBtn(3, left, updateRow, column, toggle("gtnhclienttweaks.settings.autoCheck", Toggle.UPDATES)).enabled = editable;
         btnUpdate = addBtn(6, right, updateRow, column, updateButtonLabel());
 
         if (confirmReset) {
@@ -172,9 +172,9 @@ public final class SettingsScreen extends SingleClickScreen {
         try {
             if (id >= 10 && id < 10 + StorageLayout.values().length) settings.selectLayout(StorageLayout.values()[id - 10]);
             else if (id == 7) settings.reset();
-            else if (id == 1) settings.toggle(ConfigStore.SCALE_PATCH);
-            else if (id == 2) settings.toggle(ConfigStore.STATION_PATCH);
-            else if (id == 3) settings.toggle(ConfigStore.UPDATES);
+            else if (id == 1) settings.toggle(Toggle.SCALE_PATCH);
+            else if (id == 2) settings.toggle(Toggle.STATION_PATCH);
+            else if (id == 3) settings.toggle(Toggle.UPDATES);
             else return;
             error = "";
             rebuild();

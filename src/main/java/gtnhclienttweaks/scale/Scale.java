@@ -1,21 +1,14 @@
 package gtnhclienttweaks.scale;
 
 import gtnhclienttweaks.config.ConfigStore;
+import gtnhclienttweaks.Plugin;
 import java.io.IOException;
 
 public final class Scale {
     // Zero means integer scaling. Otherwise store the integer below the selected half step.
-    private static volatile int halfBase = read();
-
-    private static int read() {
-        try {
-            String value = ConfigStore.scale(ConfigStore.load());
-            if (value.endsWith(".5")) return Integer.parseInt(value.substring(0, value.length() - 2));
-        } catch (IOException | IllegalArgumentException e) {
-            System.err.println("[GTNH-ClientTweaks] " + e);
-        }
-        return 0;
-    }
+    // The core plugin has already read and normalized the startup configuration.
+    // Keep Minecraft class loading lazy and do not read or write the same configuration again.
+    private static volatile int halfBase = Plugin.initialHalfBase();
 
     // Slider: Auto, 1, 2, 2.5, 3, 3.5, 4, ...
     public static int position(int base) {
@@ -35,7 +28,7 @@ public final class Scale {
         int next = halfStep(position) ? base : 0;
         if (next != halfBase) {
             try {
-                ConfigStore.saveScale(next == 0 ? "3.0" : next + ".5");
+                ConfigStore.edit(current -> current.withHalfBase(next));
                 halfBase = next;
             } catch (IOException | IllegalArgumentException e) {
                 System.err.println("[GTNH-ClientTweaks] Cannot save scale: " + e);

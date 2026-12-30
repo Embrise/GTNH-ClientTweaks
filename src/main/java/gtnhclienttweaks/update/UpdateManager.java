@@ -166,7 +166,7 @@ public final class UpdateManager {
 
         boolean autoCheck = true;
         try {
-            autoCheck = ConfigStore.checkUpdatesEnabled(ConfigStore.load());
+            autoCheck = ConfigStore.load().enabled(ConfigStore.Toggle.UPDATES);
         } catch (IOException | IllegalArgumentException ignored) {
         }
         boolean shouldCheck;

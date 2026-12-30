@@ -3,6 +3,8 @@ package gtnhclienttweaks;
 import gtnhclienttweaks.common.BuildVersion;
 import gtnhclienttweaks.common.VersionRules;
 import gtnhclienttweaks.station.StationPatch;
+import gtnhclienttweaks.scale.ScalePatch;
+import org.objectweb.asm.tree.MethodInsnNode;
 import gtnhclienttweaks.update.UpdateFiles;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
@@ -74,6 +76,25 @@ class ProductionJarTest {
         }
     }
 
+    @Test void scalePatchRewritesActualMinecraftResolutionWithoutChangingOtherClasses() throws Exception {
+        String target = "net.minecraft.client.gui.ScaledResolution";
+        byte[] original = bytes(getClass().getResourceAsStream("/net/minecraft/client/gui/ScaledResolution.class"));
+        ScalePatch patch = new ScalePatch();
+        assertSame(original, patch.transform("untouched", "unrelated", original));
+        byte[] patched = patch.transform(target, target, original);
+        assertNotSame(original, patched);
+        ClassNode node = read(patched);
+        assertEquals(1, node.fields.stream().filter(f -> f.name.equals("fractionalGui$quarters") && f.desc.equals("I")).count());
+        int hooks = 0;
+        for (MethodNode method : node.methods) {
+            new Analyzer<BasicValue>(new BasicVerifier()).analyze(node.name, method);
+            for (var instruction : method.instructions.toArray()) {
+                if (instruction instanceof MethodInsnNode call && call.owner.equals("gtnhclienttweaks/scale/Scale")
+                        && call.name.equals("quarters")) hooks++;
+            }
+        }
+        assertEquals(1, hooks);
+    }
     @Test void stationPatchAppliesToTinkersConstruct() throws Exception {
         String target = "tconstruct.tools.gui.CraftingStationGui";
         try (JarFile jar = new JarFile(artifact)) {

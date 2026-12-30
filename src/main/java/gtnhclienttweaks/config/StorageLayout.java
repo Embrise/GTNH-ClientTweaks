@@ -1,7 +1,7 @@
 package gtnhclienttweaks.config;
 
 import gtnhclienttweaks.common.L10n;
-import java.util.Properties;
+
 
 public enum StorageLayout {
     ADAPTIVE("gtnhclienttweaks.layout.adaptive.title", "gtnhclienttweaks.layout.adaptive.hint"),
@@ -24,13 +24,10 @@ public enum StorageLayout {
         return L10n.tr(hintKey);
     }
 
-    public static StorageLayout read(Properties p) {
-        String key = p.getProperty("storageLayout", "").trim();
-        for (StorageLayout mode : values()) if (mode.name().equalsIgnoreCase(key)) return mode;
-        return ADAPTIVE;
-    }
-
-    public void store(Properties p) {
-        p.setProperty("storageLayout", name());
+    static StorageLayout parse(String value) {
+        if (value != null) {
+            for (StorageLayout mode : values()) if (mode.name().equalsIgnoreCase(value.trim())) return mode;
+        }
+        return null;
     }
 }

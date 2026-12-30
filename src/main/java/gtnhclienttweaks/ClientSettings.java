@@ -1,17 +1,18 @@
 package gtnhclienttweaks;
 
 import gtnhclienttweaks.config.ConfigStore;
+import gtnhclienttweaks.config.ConfigStore.Options;
+import gtnhclienttweaks.config.ConfigStore.Toggle;
 import gtnhclienttweaks.config.StorageLayout;
 import gtnhclienttweaks.station.Layout;
 import java.io.IOException;
-import java.util.Properties;
 
-/** Editable preferences and their effect on this running client. */
+/** A settings screen edits the disk snapshot; loaded patches still reflect startup state. */
 public final class ClientSettings {
-    private Properties values;
+    private Options options;
 
-    private ClientSettings(Properties values) {
-        this.values = values;
+    private ClientSettings(Options options) {
+        this.options = options;
     }
 
     public static ClientSettings load() throws IOException {
@@ -22,17 +23,9 @@ public final class ClientSettings {
         return new ClientSettings(ConfigStore.defaults());
     }
 
-    public boolean editable() {
-        return !ConfigStore.newer(values);
-    }
-
-    public boolean enabled(String key) {
-        return ConfigStore.enabled(values, key);
-    }
-
-    public StorageLayout layout() {
-        return StorageLayout.read(values);
-    }
+    public boolean editable() { return options.editable(); }
+    public boolean enabled(Toggle toggle) { return options.enabled(toggle); }
+    public StorageLayout layout() { return options.layout; }
 
     public enum StationState {
         ACTIVE, STOP_PENDING, START_PENDING, OFF;
@@ -41,42 +34,34 @@ public final class ClientSettings {
     }
 
     public StationState stationState() {
-        boolean desired = enabled(ConfigStore.STATION_PATCH);
-        if (Plugin.stationLoaded) return desired ? StationState.ACTIVE : StationState.STOP_PENDING;
+        boolean desired = enabled(Toggle.STATION_PATCH);
+        if (Plugin.stationLoaded()) return desired ? StationState.ACTIVE : StationState.STOP_PENDING;
         return desired ? StationState.START_PENDING : StationState.OFF;
     }
 
     public boolean needsRestart() {
-        return needsRestart(ConfigStore.STATION_PATCH) || needsRestart(ConfigStore.SCALE_PATCH);
+        return needsRestart(Toggle.STATION_PATCH) || needsRestart(Toggle.SCALE_PATCH);
     }
 
-    public boolean needsRestart(String key) {
-        return ConfigStore.STATION_PATCH.equals(key) && enabled(key) != Plugin.stationLoaded
-            || ConfigStore.SCALE_PATCH.equals(key) && enabled(key) != Plugin.scaleLoaded;
+    public boolean needsRestart(Toggle toggle) {
+        return switch (toggle) {
+            case STATION_PATCH -> enabled(toggle) != Plugin.stationLoaded();
+            case SCALE_PATCH -> enabled(toggle) != Plugin.scaleLoaded();
+            case UPDATES -> false;
+        };
     }
 
-    public void toggle(String key) throws IOException {
-        if (!ConfigStore.SCALE_PATCH.equals(key) && !ConfigStore.STATION_PATCH.equals(key)
-                && !ConfigStore.UPDATES.equals(key)) throw new IllegalArgumentException(key);
-        Properties next = ConfigStore.load();
-        next.setProperty(key, Boolean.toString(!enabled(key)));
-        save(next, false);
+    public void toggle(Toggle toggle) throws IOException {
+        options = ConfigStore.edit(current -> current.toggle(toggle));
     }
 
     public void selectLayout(StorageLayout mode) throws IOException {
-        Properties next = ConfigStore.load();
-        mode.store(next);
-        save(next, true);
+        options = ConfigStore.edit(current -> current.withLayout(mode));
+        Layout.current = options.layout;
     }
 
     public void reset() throws IOException {
-        save(ConfigStore.resetPreferences(ConfigStore.load()), true);
-    }
-
-    private void save(Properties next, boolean applyLayout) throws IOException {
-        if (!editable()) throw new IOException("Newer configuration is read-only");
-        ConfigStore.write(next);
-        values = next;
-        if (applyLayout) Layout.current = layout();
+        options = ConfigStore.edit(Options::resetPreferences);
+        Layout.current = options.layout;
     }
 }
