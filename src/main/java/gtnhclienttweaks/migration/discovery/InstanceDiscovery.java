@@ -78,6 +78,11 @@ public final class InstanceDiscovery {
         }
 
         public synchronized Counts counts() { return new Counts(confirmed.size(), added); }
+
+        private synchronized boolean contains(Path path) { return confirmed.containsKey(path); }
+        private synchronized int size() { return confirmed.size(); }
+        private synchronized List<DiscoveredSource> snapshot() { return new ArrayList<>(confirmed.values()); }
+        private synchronized Set<Path> paths() { return new LinkedHashSet<>(confirmed.keySet()); }
     }
 
     /** Publish the sealed list immediately; save only the confirmed paths on a different worker. */
@@ -231,12 +236,11 @@ public final class InstanceDiscovery {
             walkable.removeIf(path -> path.getNameCount() == 0 && !ready.contains(path));
         }
         KnownClients.Snapshot old = KnownClients.load(game);
-        Map<Path, DiscoveredSource> combined = new LinkedHashMap<>();
+        // The live handoff is also the authoritative accepted set used for the result and cache.
+        LiveScan accepted = live == null ? new LiveScan(Collections.emptyList()) : live;
         Consumer<DiscoveredSource> accept = source -> {
-            if (!within(source.path, walkable) || combined.containsKey(source.path)) return;
-            if (live == null || live.record(source)) combined.put(source.path, source);
+            if (within(source.path, walkable)) accepted.record(source);
         };
-        Map<Path, DiscoveredSource> walkedDonors = new LinkedHashMap<>();
         Set<Path> availableScopes = new LinkedHashSet<>();
         long checked = 0, excluded = 0, links = 0, unreadable = 0;
         int unavailableDrives = total - walkable.size(), processed = unavailableDrives, completed = 0;
@@ -248,10 +252,10 @@ public final class InstanceDiscovery {
             MigrationProgress.checkCancelled();
             final long prior = checked;
             final int finishedBefore = completed, processedBefore = processed;
-            report(progress, ScanPhase.WALK, root, processedBefore, finishedBefore, total, prior, combined.size());
+            report(progress, ScanPhase.WALK, root, processedBefore, finishedBefore, total, prior, accepted.size());
             InstanceSearch scan = new InstanceSearch(game, true, true, progress == null ? null : partial ->
                 report(progress, ScanPhase.WALK, root, processedBefore, finishedBefore, total,
-                    prior + partial.probes, combined.size()));
+                    prior + partial.probes, accepted.size()));
             scan.onCandidate = accept;
             Result single = scan.find(root);
             checked += single.checkedDirectories;
@@ -263,24 +267,25 @@ public final class InstanceDiscovery {
             if (!single.limited && !single.folderUnavailable) completed++;
             processed++;
             unavailable &= single.folderUnavailable;
-            for (DiscoveredSource candidate : single.sources) {
-                if (combined.containsKey(candidate.path)) walkedDonors.putIfAbsent(candidate.path, candidate);
-            }
-            report(progress, ScanPhase.WALK, root, processed, completed, total, checked, combined.size());
+
+            report(progress, ScanPhase.WALK, root, processed, completed, total, checked, accepted.size());
         }
 
         if (!unavailable) {
-            report(progress, ScanPhase.BORROW, null, processed, completed, total, checked, combined.size());
+            report(progress, ScanPhase.BORROW, null, processed, completed, total, checked, accepted.size());
             // Only actual visits in this scan can lend records. Reused paths, including ones
             // borrowed on an earlier scan, cannot turn into donors just by being rechecked.
             // Bound only the history of unsuccessful borrowed probes, not the scan itself.
             // Evicting one entry permits rechecking it; it does not suppress any discovery.
             Set<Path> recent = new LinkedHashSet<>();
-            for (DiscoveredSource donor : walkedDonors.values()) {
+            // Snapshot before borrowing: a borrowed hit can never become another donor.
+            List<DiscoveredSource> donors = accepted.snapshot();
+            donors.sort(ORDER);
+            for (DiscoveredSource donor : donors) {
                 MigrationProgress.checkCancelled();
                 for (Path path : KnownClients.load(donor.path).paths) {
                     MigrationProgress.checkCancelled();
-                    if (!within(path, availableScopes) || combined.containsKey(path) || !recent.add(path)) continue;
+                    if (!within(path, availableScopes) || accepted.contains(path) || !recent.add(path)) continue;
                     if (recent.size() > BORROW_RECENT_PATHS) {
                         Iterator<Path> retained = recent.iterator();
                         retained.next();
@@ -290,7 +295,7 @@ public final class InstanceDiscovery {
                     DiscoveredSource client = pathState(path) == PathState.PRESENT
                         ? verifyPresent(game, path, true) : null;
                     if (client != null) accept.accept(client);
-                    if (checked % 32 == 0) report(progress, ScanPhase.BORROW, null, processed, completed, total, checked, combined.size());
+                    if (checked % 32 == 0) report(progress, ScanPhase.BORROW, null, processed, completed, total, checked, accepted.size());
                 }
             }
         }
@@ -305,18 +310,18 @@ public final class InstanceDiscovery {
                 MigrationProgress.checkCancelled();
                 if (within(path, availableScopes) && pathState(path) == PathState.MISSING) missing.add(path);
             }
-            if (!combined.isEmpty() || !missing.isEmpty() || cacheUnusable) {
-                report(progress, ScanPhase.SAVE, null, processed, completed, total, checked, combined.size());
+            if (accepted.size() > 0 || !missing.isEmpty() || cacheUnusable) {
+                report(progress, ScanPhase.SAVE, null, processed, completed, total, checked, accepted.size());
                 missing.removeIf(path -> pathState(path) != PathState.MISSING);
                 MigrationProgress.checkCancelled();
                 try {
-                    KnownClients.merge(game, combined.keySet(), missing);
+                    KnownClients.merge(game, accepted.paths(), missing);
                     cacheUnusable = false;
                 } catch (IOException | SecurityException e) { saveFailed = true; }
             }
         }
         MigrationProgress.checkCancelled();
-        return new Result(new ArrayList<>(combined.values()), unavailableDrives > 0, unavailable, checked,
+        return new Result(accepted.snapshot(), unavailableDrives > 0, unavailable, checked,
             excluded + links + unreadable + unavailableDrives, saveFailed, cacheUnusable,
             excluded, links, unreadable, unavailableDrives, completed, total);
     }
