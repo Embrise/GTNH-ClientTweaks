@@ -163,10 +163,10 @@ class UpdateTest {
                 // is absent. Keep its payload present but unverified to exercise the mismatch.
                 if (defect.equals("mismatch")) Files.write(mods.resolve(VersionRules.parse("2.9-0.4.3").jarFileName() + ".pending"), new byte[]{1});
                 UpdateManager.initializeOnStartup(mods, old, current, Collections.emptyMap());
-                assertEquals(UpdateManager.State.RECOVERY_FAILED, UpdateManager.view().state, defect);
-                assertTrue(UpdateManager.view().state.isError());
+                assertEquals(UpdateManager.State.RECOVERY_FAILED, UpdateManager.view().state(), defect);
+                assertTrue(UpdateManager.view().state().isError());
                 UpdateManager.onShutdown();
-                assertEquals(UpdateManager.State.RECOVERY_FAILED, UpdateManager.view().state, defect);
+                assertEquals(UpdateManager.State.RECOVERY_FAILED, UpdateManager.view().state(), defect);
                 assertFalse(Files.exists(UpdateApplier.failurePath(sidecar)), defect);
                 assertArrayEquals(invalid, Files.readAllBytes(sidecar), defect);
                 assertTrue(UpdateFiles.verifyJar(pending, next, sha), defect);
@@ -196,12 +196,12 @@ class UpdateTest {
                 byte[] bytes = identity.replace("requiredMods={}\n", declaration).getBytes(StandardCharsets.UTF_8);
                 Files.write(sidecar, bytes);
                 UpdateManager.initializeOnStartup(mods, old, current, Collections.emptyMap());
-                assertEquals(UpdateManager.State.RECOVERY_FAILED, UpdateManager.view().state, declaration);
+                assertEquals(UpdateManager.State.RECOVERY_FAILED, UpdateManager.view().state(), declaration);
                 assertArrayEquals(bytes, Files.readAllBytes(sidecar));
                 assertTrue(Files.isRegularFile(pending));
             }
             UpdateManager.initializeOnStartup(mods, old, current, Collections.singletonMap("TConstruct", "1.14.123"));
-            assertEquals(UpdateManager.State.READY_TO_APPLY, UpdateManager.view().state);
+            assertEquals(UpdateManager.State.READY_TO_APPLY, UpdateManager.view().state());
         } finally {
             UpdateManager.initializeOnStartup(null, null, "", Collections.emptyMap());
         }
@@ -242,18 +242,21 @@ class UpdateTest {
             UpdateManager.initializeOnStartup(mods, null, internal, Collections.emptyMap());
             String url = baseUrl(server) + "/manifest";
             UpdateManager.checkAsync(url, false);
-            assertEquals(UpdateManager.State.IDLE, UpdateManager.view().state);
+            assertEquals(UpdateManager.State.IDLE, UpdateManager.view().state());
             UpdateManager.checkAsync(url, true);
             UpdateManager.View view = awaitUpdateWork();
-            assertEquals("2.9-0.4.1", view.stable.version);
-            assertNull(view.preview);
+            assertEquals(view, UpdateManager.view());
+            assertEquals(view.hashCode(), UpdateManager.view().hashCode());
+            assertTrue(view.toString().contains("state="));
+            assertEquals("2.9-0.4.1", view.stable().version);
+            assertNull(view.preview());
             assertFalse(view.canOfferPreview());
-            assertFalse(view.canReplace);
+            assertFalse(view.canReplace());
             assertEquals(UpdateManager.Badge.NONE, UpdateManager.badge());
-            UpdateManager.downloadAsync(view.stable);
-            assertEquals(view.state, UpdateManager.view().state);
+            UpdateManager.downloadAsync(view.stable());
+            assertEquals(view.state(), UpdateManager.view().state());
             UpdateManager.onShutdown();
-            assertEquals(view.state, UpdateManager.view().state);
+            assertEquals(view.state(), UpdateManager.view().state());
             assertArrayEquals(new byte[]{1}, Files.readAllBytes(untouched));
         } finally {
             stopUpdateFixture(server);
@@ -282,23 +285,23 @@ class UpdateTest {
             String manifestUrl = baseUrl(server) + "/manifest";
             UpdateManager.checkAsync(manifestUrl, true);
             assertTrue(check.started.await(5, TimeUnit.SECONDS));
-            assertEquals(UpdateManager.State.CHECKING, UpdateManager.view().state);
+            assertEquals(UpdateManager.State.CHECKING, UpdateManager.view().state());
             UpdateManager.checkAsync(manifestUrl, true);
             assertFalse(check.duplicate.await(200, TimeUnit.MILLISECONDS));
             check.release.countDown();
             UpdateManager.View available = awaitUpdateWork();
-            assertEquals(UpdateManager.State.UPDATE_AVAILABLE, available.state, available.detail);
-            assertEquals(fix, available.stable.version);
-            UpdateManager.downloadAsync(available.stable);
+            assertEquals(UpdateManager.State.UPDATE_AVAILABLE, available.state(), available.detail());
+            assertEquals(fix, available.stable().version);
+            UpdateManager.downloadAsync(available.stable());
             assertTrue(download.started.await(5, TimeUnit.SECONDS));
-            assertEquals(UpdateManager.State.DOWNLOADING, UpdateManager.view().state);
-            UpdateManager.downloadAsync(available.stable);
+            assertEquals(UpdateManager.State.DOWNLOADING, UpdateManager.view().state());
+            UpdateManager.downloadAsync(available.stable());
             UpdateManager.checkAsync(manifestUrl, true);
             assertFalse(download.duplicate.await(200, TimeUnit.MILLISECONDS));
             assertFalse(check.duplicate.await(200, TimeUnit.MILLISECONDS));
             download.release.countDown();
             UpdateManager.View ready = awaitUpdateWork();
-            assertEquals(UpdateManager.State.READY_TO_APPLY, ready.state, ready.detail);
+            assertEquals(UpdateManager.State.READY_TO_APPLY, ready.state(), ready.detail());
             assertEquals(1, check.requests.get());
             assertEquals(1, download.requests.get());
             Path pending = mods.resolve(fileName + ".pending");
@@ -306,7 +309,7 @@ class UpdateTest {
             Path target = mods.resolve(fileName);
             Path sidecar = mods.resolve(PendingRecord.SIDECAR_NAME);
             UpdateManager.initializeOnStartup(mods, old, oldVersion, Collections.emptyMap());
-            assertEquals(UpdateManager.State.READY_TO_APPLY, UpdateManager.view().state);
+            assertEquals(UpdateManager.State.READY_TO_APPLY, UpdateManager.view().state());
             UpdateApplier.recordAttempt(sidecar, old, oldSha, pending, sha);
             UpdateApplier.recordAttempt(sidecar, old, oldSha, pending, sha);
             assertTrue(UpdateApplier.hasPreviousAttempt(sidecar));
@@ -328,6 +331,32 @@ class UpdateTest {
         }
     }
 
+    @Test void retiredSessionCannotPublishAResponseIntoTheNewSession() throws Exception {
+        HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        GatedResponse stale = new GatedResponse(server, "/manifest", (ENTRY + "}").getBytes(StandardCharsets.UTF_8));
+        server.start();
+        Thread oldWorker = null;
+        try {
+            UpdateManager.initializeOnStartup(null, null, "2.9-0.4.0", Collections.emptyMap());
+            oldWorker = UpdateManager.checkAsync(baseUrl(server) + "/manifest", true);
+            assertNotNull(oldWorker);
+            assertTrue(stale.started.await(5, TimeUnit.SECONDS));
+            assertEquals(UpdateManager.State.CHECKING, UpdateManager.view().state());
+            UpdateManager.initializeOnStartup(null, null, "2.10-0.4.0", Collections.emptyMap());
+            stale.release.countDown();
+            oldWorker.join(5000L);
+            assertFalse(oldWorker.isAlive());
+            var fresh = UpdateManager.view();
+            assertEquals("2.10-0.4.0", fresh.current());
+            assertEquals(UpdateManager.State.IDLE, fresh.state());
+            assertNull(fresh.stable());
+        } finally {
+            stale.release.countDown();
+            server.stop(0);
+            if (oldWorker != null) oldWorker.join(5000L);
+            UpdateManager.initializeOnStartup(null, null, "", Collections.emptyMap());
+        }
+    }
     @Test void updateFailuresAllowRecheckAndKeepInstalledJarSafe(@TempDir Path mods) throws Exception {
         String current = "2.9-0.4.1", next = "2.9-0.4.2";
         Path old = writeUpdateJar(mods, current);
@@ -344,24 +373,24 @@ class UpdateTest {
             serve(server, "/manifest", manifest.getBytes(StandardCharsets.UTF_8));
             UpdateManager.checkAsync(baseUrl(server) + "/bad-manifest", true);
             UpdateManager.View badCheck = awaitUpdateWork();
-            assertEquals(UpdateManager.State.CHECK_FAILED, badCheck.state);
-            assertTrue(badCheck.state.isError());
+            assertEquals(UpdateManager.State.CHECK_FAILED, badCheck.state());
+            assertTrue(badCheck.state().isError());
             assertTrue(badCheck.getEffectiveTargetVersion().isEmpty());
             UpdateManager.checkAsync(baseUrl(server) + "/manifest", true);
             UpdateManager.View incompatible = awaitUpdateWork();
-            assertEquals(UpdateManager.State.INCOMPATIBLE_UPDATE, incompatible.state, incompatible.detail);
-            UpdateManager.downloadAsync(incompatible.stable);
-            assertEquals(UpdateManager.State.INCOMPATIBLE_UPDATE, UpdateManager.view().state);
+            assertEquals(UpdateManager.State.INCOMPATIBLE_UPDATE, incompatible.state(), incompatible.detail());
+            UpdateManager.downloadAsync(incompatible.stable());
+            assertEquals(UpdateManager.State.INCOMPATIBLE_UPDATE, UpdateManager.view().state());
             assertFalse(Files.exists(mods.resolve(name + ".pending")));
             UpdateManager.initializeOnStartup(mods, old, current, Collections.singletonMap("TConstruct", "1.14.123"));
             UpdateManager.checkAsync(baseUrl(server) + "/manifest", true);
             UpdateManager.View badAvailable = awaitUpdateWork();
-            assertEquals(UpdateManager.State.UPDATE_AVAILABLE, badAvailable.state, badAvailable.detail);
-            UpdateManager.downloadAsync(badAvailable.stable);
+            assertEquals(UpdateManager.State.UPDATE_AVAILABLE, badAvailable.state(), badAvailable.detail());
+            UpdateManager.downloadAsync(badAvailable.stable());
             UpdateManager.View badDownload = awaitUpdateWork();
-            assertEquals(UpdateManager.State.DOWNLOAD_FAILED, badDownload.state);
-            assertTrue(badDownload.state.isError());
-            assertSame(badAvailable.stable, badDownload.active);
+            assertEquals(UpdateManager.State.DOWNLOAD_FAILED, badDownload.state());
+            assertTrue(badDownload.state().isError());
+            assertSame(badAvailable.stable(), badDownload.active());
             assertEquals(next, badDownload.getEffectiveTargetVersion());
             assertEquals(releaseUrl, badDownload.getEffectiveReleaseUrl());
             assertFalse(Files.exists(mods.resolve(name + ".pending")));
@@ -371,16 +400,16 @@ class UpdateTest {
             serve(server, "/" + name, Files.readAllBytes(fixture));
             UpdateManager.checkAsync(baseUrl(server) + "/manifest", true);
             UpdateManager.View available = awaitUpdateWork();
-            assertEquals(UpdateManager.State.UPDATE_AVAILABLE, available.state, available.detail);
-            assertNull(available.active);
+            assertEquals(UpdateManager.State.UPDATE_AVAILABLE, available.state(), available.detail());
+            assertNull(available.active());
             // Parsing equivalent metadata outside the checked result cannot bypass download eligibility.
             UpdateManager.downloadAsync(UpdateManifest.parse(manifest));
-            assertEquals(UpdateManager.State.UPDATE_AVAILABLE, UpdateManager.view().state);
-            UpdateManager.downloadAsync(available.stable);
+            assertEquals(UpdateManager.State.UPDATE_AVAILABLE, UpdateManager.view().state());
+            UpdateManager.downloadAsync(available.stable());
             UpdateManager.View ready = awaitUpdateWork();
-            assertEquals(UpdateManager.State.READY_TO_APPLY, ready.state, ready.detail);
+            assertEquals(UpdateManager.State.READY_TO_APPLY, ready.state(), ready.detail());
             Path pending = mods.resolve(name + ".pending");
-            assertEquals(next, UpdateManager.view().pending);
+            assertEquals(next, UpdateManager.view().pending());
             Files.write(pending, new byte[]{1});
             UpdateManager.applyAsync(false);
             // A simultaneous ordinary shutdown shares the click's task. The pending hash was
@@ -389,16 +418,16 @@ class UpdateTest {
             exit.start();
             try {
                 long deadline = System.nanoTime() + 5_000_000_000L;
-                while (UpdateManager.view().applying && System.nanoTime() < deadline) {
+                while (UpdateManager.view().applying() && System.nanoTime() < deadline) {
                     UpdateManager.finishApplyOnClientThread();
                     Thread.sleep(5);
                 }
-                assertFalse(UpdateManager.view().applying);
+                assertFalse(UpdateManager.view().applying());
             } finally {
                 exit.join(5000);
                 assertFalse(exit.isAlive(), "Shutdown observer must finish");
             }
-            assertEquals(UpdateManager.State.RECOVERY_FAILED, UpdateManager.view().state);
+            assertEquals(UpdateManager.State.RECOVERY_FAILED, UpdateManager.view().state());
             assertArrayEquals(original, Files.readAllBytes(old));
             assertFalse(Files.exists(UpdateApplier.failurePath(mods.resolve(PendingRecord.SIDECAR_NAME))));
         } finally {
@@ -461,8 +490,8 @@ class UpdateTest {
     private static UpdateManager.View awaitUpdateWork() throws InterruptedException {
         long deadline = System.nanoTime() + 20_000_000_000L;
         UpdateManager.View view = UpdateManager.view();
-        while (view.state == UpdateManager.State.CHECKING || view.state == UpdateManager.State.DOWNLOADING) {
-            if (System.nanoTime() >= deadline) fail("Update worker did not finish: " + view.state);
+        while (view.state() == UpdateManager.State.CHECKING || view.state() == UpdateManager.State.DOWNLOADING) {
+            if (System.nanoTime() >= deadline) fail("Update worker did not finish: " + view.state());
             Thread.sleep(5);
             view = UpdateManager.view();
         }
