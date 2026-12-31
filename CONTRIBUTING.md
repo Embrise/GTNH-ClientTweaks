@@ -66,7 +66,7 @@
 
 用 `git log --first-parent --oneline 2.9` 查主线。旧提交中 `Archive:` 指向的标签可能已改名或清理，现存归档以 `git tag -l 'archive/*'` 为准。
 
-用 `git log --oneline archive/2.9/2026-12/rebuild/main-834486d` 查 Rebuild 原主线，`git tag -l 'archive/*/rebuild/*'` 列出它的归档。
+用 `git log --oneline archive/2.9/2026-12/rebuild-main-834486d` 查 Rebuild 原主线，`git tag -l 'archive/*/rebuild-*'` 列出它的归档。
 
 扩展整合包支持范围时，参考 `2.9-v0.4.2-beta1` 的 `tools/packs.py`，用官方原包核对默认值和模组摘要。合成站在线预览保留在 `gh-pages`，布局变化时可从同一标签查阅 `template/preview.html` 和 `tools/preview.py`。两者均独立于日常构建。
 
