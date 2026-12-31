@@ -75,7 +75,7 @@ jobs:
           sha256sum --check -- *.sha256
           jar=$(basename -- *.jar)
           case "$(cat release-channel.txt)" in
-            internal)
+            internal|snapshot)
               test ! -e release-entry.json
               test ! -e notes.md
               ;;

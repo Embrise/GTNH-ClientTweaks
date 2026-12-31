@@ -84,6 +84,7 @@ gtnhclienttweaks.update.manualDownloadHint=Automatic install unavailable. Downlo
 gtnhclienttweaks.update.state.applying=Verifying update before quitting...
 gtnhclienttweaks.update.openedRelease=Opened Releases page in browser
 gtnhclienttweaks.update.releaseUrlFallback=Releases: %s
+gtnhclienttweaks.update.stage.dev=dev
 gtnhclienttweaks.update.stage.snapshot=Snapshot
 gtnhclienttweaks.update.stage.stage=Stage
 gtnhclienttweaks.update.stage.pre=Preview
@@ -971,4 +972,5 @@ gtnhclienttweaks.migration.pref.verticalStorageButtons=Vertical station sort but
 gtnhclienttweaks.migration.pref.storageLayout=Station Layout
 gtnhclienttweaks.update.recoveryGuide=Recovery: close the game and wait for the updater to exit. If a working ClientTweaks JAR is present, do not add another. If no active JAR remains, verify the previous SHA-256 and copy the backup to the original name without replacing anything. Keep the backup; stop on conflicts or an invalid digest.
 
-gtnhclienttweaks.update.mgr.internalReadOnly=Dev: read-only; replace manually
+gtnhclienttweaks.update.manualOnly=Update checks unavailable. Use the releases page.
+gtnhclienttweaks.update.mgr.internalReadOnly=Stage builds can only view updates. Install manually.

@@ -6,6 +6,7 @@ import gtnhclienttweaks.ui.shared.SingleClickScreen;
 import gtnhclienttweaks.ClientSettings;
 import gtnhclienttweaks.ClientSettings.StationState;
 import gtnhclienttweaks.common.L10n;
+import gtnhclienttweaks.common.VersionRules;
 import gtnhclienttweaks.config.ConfigStore.Toggle;
 import gtnhclienttweaks.config.StorageLayout;
 import gtnhclienttweaks.update.UpdateManager;
@@ -132,8 +133,10 @@ public final class SettingsScreen extends SingleClickScreen {
             () -> settings.toggle(Toggle.VERTICAL_SORT)).enabled =
             editable && station && settings.layout() != StorageLayout.ORIGINAL;
 
-        toggleButton(left, updateRow, Toggle.UPDATES, "autoCheck", "autoCheck");
-        btnUpdate = button(right, updateRow, column, updateButtonLabel(), tip("updates"),
+        boolean tracked = VersionRules.isTrackedRelease(UpdateManager.view().updateBase());
+        if (tracked) toggleButton(left, updateRow, Toggle.UPDATES, "autoCheck", "autoCheck");
+        btnUpdate = button(tracked ? right : center - column / 2, updateRow, column, updateButtonLabel(),
+            tracked ? tip("updates") : null,
             () -> mc.displayGuiScreen(new UpdateScreen(this)));
 
         if (confirmReset) {

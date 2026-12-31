@@ -52,7 +52,7 @@ public final class UpdateScreen extends SingleClickScreen {
     private int notesDrag = -1;
     private int statusY, progressY, detailY, rangeY, feedbackY;
     private boolean combinedVersions;
-    private String currentLabel, snapshotInfo;
+    private String currentLabel, devInfo;
     private String displayedRelease;
     private String targetText = "", statusText = "", detailText = "", rangeText = "";
     private List<String> detailLines = Collections.emptyList();
@@ -165,7 +165,7 @@ public final class UpdateScreen extends SingleClickScreen {
             notes.plainText(this.fontRendererObj, L10n.tr("gtnhclienttweaks.update.runtimeManualApply"),
                 notesWidth - 2 * NOTE_INSET);
         } else {
-            notes.release(this.fontRendererObj, notesSource, view.current(), notesWidth - 2 * NOTE_INSET);
+            notes.release(this.fontRendererObj, notesSource, view.updateBase(), notesWidth - 2 * NOTE_INSET);
         }
 
         primary = primaryAction();
@@ -219,10 +219,10 @@ public final class UpdateScreen extends SingleClickScreen {
 
     private int headerHeight() {
         currentLabel = L10n.tr("gtnhclienttweaks.update.current", ModVersion.displayVersion(view.current()));
-        snapshotInfo = ModVersion.snapshotInfo(view.current());
-        combinedVersions = snapshotInfo.isEmpty() && !targetText.isEmpty() && targetColor == UiChrome.TEXT_SUB
+        devInfo = ModVersion.devInfo(view.current());
+        combinedVersions = devInfo.isEmpty() && !targetText.isEmpty() && targetColor == UiChrome.TEXT_SUB
             && this.fontRendererObj.getStringWidth(currentLabel + "  →  " + targetText) <= notesWidth;
-        return (targetText.isEmpty() || combinedVersions ? 28 : 42) + (snapshotInfo.isEmpty() ? 0 : 12);
+        return (targetText.isEmpty() || combinedVersions ? 28 : 42) + (devInfo.isEmpty() ? 0 : 12);
     }
 
     /** A failed download's active manifest is display-only, never a new download action. */
@@ -368,13 +368,14 @@ public final class UpdateScreen extends SingleClickScreen {
                 detailColor = UiChrome.ACCENT_RED;
                 break;
             default:
-                statusText = L10n.tr(VersionRules.isDevelopment(view.current())
-                    ? "gtnhclienttweaks.update.mgr.internalReadOnly" : "gtnhclienttweaks.update.state.idle");
+                statusText = L10n.tr(!view.canCheck(true) ? "gtnhclienttweaks.update.manualOnly"
+                    : VersionRules.isTrackedRelease(view.updateBase()) ? "gtnhclienttweaks.update.state.idle"
+                    : "gtnhclienttweaks.update.mgr.internalReadOnly");
         }
     }
 
     private String downloadHint(UpdateManifest target) {
-        if (VersionRules.isDevelopment(view.current())) return L10n.tr("gtnhclienttweaks.update.mgr.internalReadOnly");
+        if (!VersionRules.isTrackedRelease(view.updateBase())) return L10n.tr("gtnhclienttweaks.update.mgr.internalReadOnly");
         return L10n.tr(view.canDownload(target) ? "gtnhclienttweaks.update.installOnExit"
             : "gtnhclienttweaks.update.manualDownloadHint");
     }
@@ -617,9 +618,9 @@ public final class UpdateScreen extends SingleClickScreen {
             return;
         }
         UiChrome.versionLine(this.fontRendererObj, currentLabel, center, top + 16, this.width - 12, UiChrome.TEXT_SUB);
-        if (!snapshotInfo.isEmpty())
-            UiChrome.versionLine(this.fontRendererObj, snapshotInfo, center, top + 28, this.width - 12, UiChrome.TEXT_MUTED);
-        if (!targetText.isEmpty()) line(targetText, snapshotInfo.isEmpty() ? 28 : 40,
+        if (!devInfo.isEmpty())
+            UiChrome.versionLine(this.fontRendererObj, devInfo, center, top + 28, this.width - 12, UiChrome.TEXT_MUTED);
+        if (!targetText.isEmpty()) line(targetText, devInfo.isEmpty() ? 28 : 40,
             targetColor == UiChrome.TEXT_SUB ? UiChrome.TEXT_PRIMARY : targetColor);
     }
 

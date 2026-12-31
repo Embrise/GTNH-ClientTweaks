@@ -77,7 +77,7 @@ class DataSourceTest {
 
     @Test void malformedIndexNeverReachesImport(@TempDir Path game) throws IOException {
         Path path = game.resolve("incomplete.zip");
-        String listing = "{\"producer\":\"2.9-0.5.0\",\"instance\":\"local\",\"pack\":\"GTNH 2.9.3\","
+        String listing = "{\"producer\":\"2.9-0.4.2-beta1\",\"instance\":\"local\",\"pack\":\"GTNH 2.9.3\","
             + "\"created\":\"2026-01-01 12:00:00\",\"note\":\"\",\"categories\":[\"GAME\"],\"worlds\":[]";
         String entry = ",\"files\":{\"options.txt\":{\"size\":3,\"sha256\":\"" + ABC_SHA + "\"}}";
         for (String bad : List.of("", entry.replace(ABC_SHA, " " + ABC_SHA), entry.replace("3,", "-1,"),

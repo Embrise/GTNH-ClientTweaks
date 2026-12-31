@@ -9,10 +9,10 @@ public final class ModVersion {
         return version == null ? raw : version.displayVersion();
     }
 
-    public static String snapshotInfo(String raw) {
+    public static String devInfo(String raw) {
         VersionRules.Parsed version = VersionRules.parse(raw);
-        if (version == null || !version.isSnapshot()) return "";
-        return version.snapshotInfo() + (version.isDirty() ? " · §6Dirty" : "");
+        if (version == null || !version.isDev()) return "";
+        return version.devInfo() + (version.isDirty() ? " · §6Dirty" : "");
     }
 
     public static String stageName(String raw) {

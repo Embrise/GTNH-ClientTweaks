@@ -32,7 +32,8 @@ class ReleaseCheckTest {
                 () -> ReleaseCheck.check(TARGET, List.of(tag), "", 200, LIVE));
             assertTrue(conflict.getMessage().contains("public tag"));
         }
-        List<String> tags = List.of("2.9-v0.4.2-beta1", "2.9.3-0.4.2", "2.9-0.5.0", "2.9/v0.4.2+stage1", "legacy");
+        List<String> tags = List.of("2.9-v0.4.2-beta1", "2.9.3-0.4.2", "2.9-0.4.3", "2.9/v0.4.2+stage1",
+            "2.9/snapshot-20261231", "legacy");
         ReleaseCheck.check(TARGET, tags, "", 200, LIVE);
         ReleaseCheck.check(VersionRules.parseTag("2.9/v0.4.2"), tags, "", 200, LIVE);
     }
@@ -50,9 +51,9 @@ class ReleaseCheckTest {
         String live = MiniJson.toJson(Map.of(
             "stable", ManifestCandidateTest.entry("0.4.1+rev10"),
             "prerelease", ManifestCandidateTest.entry("0.4.2-beta1"),
-            "history", Map.of("2.9-0.4.0", "notes", "2.9-0.5.0-pre1", "withdrawn")), false);
+            "history", Map.of("2.9-0.4.0", "notes", "2.9-0.4.3-pre1", "withdrawn")), false);
         for (String suffix : List.of("0.4.1", "0.4.1+rev2", "0.4.1+rev10", "0.4.2-beta1", "0.4.2-pre9",
-                "0.4.0", "0.3.0", "0.5.0-pre1")) {
+                "0.4.0", "0.3.0", "0.4.3-pre1")) {
             Parsed tag = VersionRules.parseTag("2.9/v" + suffix);
             assertThrows(GradleException.class, () -> ReleaseCheck.check(tag, List.of(), "", 200, live), suffix);
         }

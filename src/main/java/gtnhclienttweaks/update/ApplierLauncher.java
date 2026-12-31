@@ -33,7 +33,7 @@ final class ApplierLauncher {
     static void launch(long pid, Path oldJar, String runningSha, String currentVersion,
                        Path pending, String pendingSha, Path target, boolean restart) throws IOException {
         VersionRules.Parsed current = VersionRules.parse(currentVersion);
-        if (current == null || !current.isTrackedRelease()) throw new IOException("Invalid running release version");
+        if (current == null || !current.isPublicBuild()) throw new IOException("Invalid running release version");
         Path mods = oldJar.getParent();
         List<String> cmd = new ArrayList<>();
         cmd.add(resolveJavaExecutable());

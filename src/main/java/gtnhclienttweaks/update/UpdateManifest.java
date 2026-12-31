@@ -13,7 +13,8 @@ import java.util.TreeMap;
 
 /** A single selectable release and the notes visible from that release. */
 public final class UpdateManifest {
-    public static final String FALLBACK_RELEASE_URL = "https://github.com/Embrise/GTNH-ClientTweaks/releases/latest";
+    public static final String RELEASES_URL = "https://github.com/Embrise/GTNH-ClientTweaks/releases";
+    public static final String FALLBACK_RELEASE_URL = RELEASES_URL + "/latest";
 
     public final String version, releaseUrl, downloadUrl, fileName, sha256, gtnhRange, summary;
     public final long size;
@@ -40,13 +41,13 @@ public final class UpdateManifest {
     static Offers offers(String json, String current, URI origin) throws IOException {
         try {
             Parsed running = VersionRules.parse(current);
-            if (running == null || running.track().isEmpty()) throw new IllegalArgumentException("Missing update track");
+            if (running == null || !running.canReadUpdates()) throw new IllegalArgumentException("Missing update track");
             ReleaseFeed feed = ReleaseFeed.read(json, running.track(), ReleaseFeed.MINECRAFT, origin);
             UpdateManifest stable = feed.stable() == null ? null : new UpdateManifest(feed.stable(), feed.history());
             // A prerelease installation completes its current cycle before offering the next one.
             boolean finishCycle = running.isPrerelease() && stable != null && VersionRules.isNewerOnSameTrack(stable.version, current);
             Map<String, Object> preview = feed.prerelease();
-            boolean offer = !running.isDevelopment() && !finishCycle && preview != null
+            boolean offer = running.isTrackedRelease() && !finishCycle && preview != null
                 && VersionRules.isNewerOnSameTrack((String) preview.get("version"), current);
             if (!offer) return new Offers(stable, null, stable != null || preview != null);
             Map<String, Object> notes = new LinkedHashMap<>(feed.history());

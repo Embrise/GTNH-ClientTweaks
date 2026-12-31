@@ -1,53 +1,51 @@
 # 版本与发行
 
-日常开发直接[构建快照](../CONTRIBUTING.md#环境和任务)，不用改版本号。准备公开发布时再[选版本、打标签](#发行步骤)。
+日常开发直接[构建 dev 包](../CONTRIBUTING.md#环境和任务)。版本号由维护者指定，确定前将发行说明写在[未发布草稿](2.9/unreleased.md)中。
 
 ## 版本从哪里来
 
-以 `2.9/v0.5.0` 为例，`2.9` 是 GTNH 兼容线，`0.5.0` 是模组版本。Git 标签用 `2.9/v0.5.0`，JAR 文件名和模组信息用 `2.9-0.5.0`，游戏内显示 `v0.5.0`。
+以 `2.9-0.4.2-beta1` 为例，`2.9` 是 GTNH 兼容线，`0.4.2-beta1` 是模组版本。JAR 文件名和模组信息使用完整版本，游戏内显示 `v0.4.2-beta1`。
 
-读模组版本时，**减号表示早于左侧版本，加号表示晚于左侧版本**。例如 `0.5.0-beta1+snapshot3` 在 Beta 1 之后、正式版之前。
+### 日常开发
 
-### 开发快照
+[普通构建](../buildSrc/src/main/java/gtnhclienttweaks/gradle/GitVersion.java)从本线最近可追溯的常规发布标签（含预发行和修订）开始计数。标签所在提交为 `+dev0`，之后多出 3 笔提交就是 `+dev3`。快照和内部阶段标签不重置计数。dev 不打标签、不发布、不参与更新。
 
-[普通构建](../buildSrc/src/main/java/gtnhclienttweaks/gradle/GitVersion.java)从当前提交往回找同一兼容线最近的 `<兼容线>/v<版本>` 标签。
+例如 `2.9-0.4.2-beta1+dev3_rebuild3_UTC8_20261231_2056_ac10f3c`。下划线后依次是任务名（仅任务分支）、提交时间和短哈希。有未提交改动时追加 `_dirty`。
 
-| 最近的标签 | 快照示例 | 计数起点 |
-| --- | --- | --- |
-| 暂无，目标是 `0.5.0` | `0.5.0-snapshot3` | 仓库根提交 |
-| `2.9/v0.5.0-beta1` | `0.5.0-beta1+snapshot3` | Beta 1 标签 |
-| `2.9/v0.5.0` | `0.5.0+snapshot3` | 正式版标签 |
+找不到标签时先检查 Git 历史和标签是否完整。只有新兼容线还没有发布记录、维护者已指定起点时，才用 `-PbootstrapVersion=<兼容线>-<起点版本>` 从根提交计数，仍用 `+devN`。
 
-`snapshotN` 中的 `N` 是从起点到当前提交新增的提交数，起点为 `0`。快照不打标签、不进入更新清单，编号不参与版本比较。
+### Snapshot
 
-完整版本示例为 `2.9-0.5.0-snapshot3_rebuild3_UTC8_20261231_2056_ac10f3c`。下划线后依次是任务名（仅任务分支）、提交时间和短哈希。工作树有未提交改动时追加 `_dirty`。
+快照供玩家从 GitHub 主动下载。按发布日期命名，如 `2.9-snapshot-20261231`，同日第二次起追加 `.2`、`.3`。日期只用于识别快照。
 
-### 选发行版本
+快照包在 JAR 清单的 `GTNH-Update-Base` 中记录本线最近的常规发布版本。更新器沿用该版本的清单和比较规则，只接受更高的常规版本。快照本身不进入更新清单。请从持续向前发布的主线选取快照，版本号不能保证某项实验改动会保留。
 
-- 常规修复递增补丁号。同一版本按 `-preN` → `-betaN` → `-rcN` → 正式版发布。可以跳过预发行阶段，序号从 1 递增。
+### 发行版本
+
+- 同一版本按 `-preN` → `-betaN` → `-rcN` → 正式版发布。可以跳过预发行阶段，序号从 1 递增。
 - 需要保留正式版号时，用 `+rev1`、`+rev2` 依次发布累计修订。每次必须包含原正式版和所有前序修订。
-- 需要固定内部测试节点时，在已有公开版本标签上追加 `+stageN`。同一基准下序号递增。阶段版可作为快照起点，不进入公开更新清单。
+- 需要固定内部测试节点时，在已有公开版本标签上追加 `+stageN`。同一基准下序号递增。阶段版只能手动查看正式版信息。
 
 [版本规则](../src/main/java/gtnhclienttweaks/common/VersionRules.java)由构建、客户端和换包助手共用。旧格式标签和未合并分支上的公开版本标签仍参与查重。
 
 ## 兼容线
 
-新建兼容线时，在 [gradle.properties](../gradle.properties) 中设置首个目标版本，如 `bootstrapVersion = 2.9-0.5.0`。主线、开发分支和发行目录使用同一兼容线，如 `2.9`、`dev/2.9` 和 `releases/2.9/`。
+[gradle.properties](../gradle.properties) 只指定兼容线 `versionTrack = 2.9`。对应的主线、开发分支和发行目录分别为 `2.9`、`dev/2.9` 和 `releases/2.9/`。
 
 - [compatibility.json](2.9/compatibility.json) 声明支持的整合包版本 `gtnhRange` 和模组依赖 `requiredMods`。整合包范围用单个版本或 `–` 连接的区间，依赖按版本数字前缀比较，`min`、`max` 均含端点。
 - 客户端只检查本线更新，核对依赖，不自动识别整合包小版本。迁移时用 [packs.json](../src/main/resources/assets/gtnhclienttweaks/packs.json) 比对整合包，迁移包的新旧提示只比较同线模组版本。
 
 ## 发行步骤
 
-在仓库根目录执行。以下用 `2.9/v0.5.0` 举例。按[项目约定](../AGENTS.md)分别取得合入、推送和发行授权。
+按[项目约定](../AGENTS.md)分别取得合入、推送和发行授权。常规版本和阶段版标签用 `2.9/v<版本>`，快照用 `2.9/snapshot-20261231` 或 `2.9/snapshot-20261231.2`。以下命令用实际标签替换 `<标签>`。
 
-1. 打标签前运行 `.\gradlew.bat verifyReleaseAvailable "-PcandidateTag=2.9/v0.5.0"`。[发行检查](../buildSrc/src/main/java/gtnhclienttweaks/gradle/ReleaseCheck.java)核对本地和远端标签、线上清单及历史。只有本线还没有规范公开版本标签时，清单地址才允许返回 HTTP 404。
-2. 在任务分支写好 `releases/2.9/v0.5.0/notes.md`，运行 `.\gradlew.bat :buildSrc:test clean build`，完成[实机验收](../CONTRIBUTING.md#本地开发与验收)。只在已验证的主线提交上打标签并按授权推送。
-3. [标签 CI](../.github/workflows/build-and-test.yml) 复查同名标签和提交，检查 JAR、SHA-256、发行说明和更新条目。内部阶段版跳过联网查重，无需发行说明，到此结束。
-4. [发行工作流](../.github/workflows/release-tags.yml) 创建草稿并记录发行和附件 ID。记下运行 ID，人工核对标签、发行类型和附件后公开。
+1. 打标签前运行 `.\gradlew.bat verifyReleaseAvailable "-PcandidateTag=<标签>"`。[发行检查](../buildSrc/src/main/java/gtnhclienttweaks/gradle/ReleaseCheck.java)核对本地和远端标签。常规版本另查线上清单及历史，只有本线还没有规范常规版本标签时才允许 HTTP 404。内部阶段版跳过联网查重。
+2. 常规版本先在任务分支将草稿定稿为 `releases/2.9/v<版本>/notes.md`。运行 `.\gradlew.bat :buildSrc:test clean build`，完成[实机验收](../CONTRIBUTING.md#实机验收)。只在已验证的主线提交上打标签并按授权推送。
+3. [标签 CI](../.github/workflows/build-and-test.yml) 检查标签、提交、JAR 和 SHA-256，常规版本另查发行说明和更新条目。内部阶段版到此结束。
+4. [发行工作流](../.github/workflows/release-tags.yml) 创建 GitHub 草稿。核对标签、发行类型和附件后公开。**快照标记为 Pre-release，补充体验说明后公开即可。** 常规版本记下运行 ID，继续下一步。
 5. 手动运行同一工作流，将上一步的运行 ID 填入 `draft_run_id`。工作流按原 ID 核对公开发行，匿名下载并检查大小和 SHA-256。成功后用 `verified-update-entry` 产物[生成候选清单](#离线生成候选清单)。失败时保留原清单，修正后可单独重跑。
 
-如需本地复核，在标签指向当前提交的干净工作树运行 `.\gradlew.bat --offline build prepareRelease "-PreleaseTag=2.9/v0.5.0"`，查看 `build/release/`。此命令不做联网查重。
+如需本地复核，在标签指向当前提交的干净工作树运行 `.\gradlew.bat --offline build prepareRelease "-PreleaseTag=<标签>"`，查看 `build/release/`。此命令不做联网查重。
 
 ## 更新清单
 

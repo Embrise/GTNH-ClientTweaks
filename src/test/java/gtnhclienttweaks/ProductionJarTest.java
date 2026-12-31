@@ -55,6 +55,11 @@ class ProductionJarTest {
                 assertTrue(info.contains("GTNH " + System.getProperty("gtnhRange")), info);
             }
             Attributes attrs = jar.getManifest().getMainAttributes();
+            String base = attrs.getValue("GTNH-Update-Base");
+            if (version.isSnapshot()) {
+                assertTrue(VersionRules.isTrackedRelease(base));
+                assertEquals(version.track(), VersionRules.extractTrack(base));
+            } else assertNull(base);
             assertEquals("gtnhclienttweaks.Plugin", attrs.getValue("FMLCorePlugin"));
             assertEquals("true", attrs.getValue("FMLCorePluginContainsFMLMod"));
             for (String entry : new String[]{"LICENSE", "gtnhclienttweaks/ClientTweaks.class",
@@ -76,9 +81,9 @@ class ProductionJarTest {
                 }
                 if (previous != null) assertEquals(previous.stringPropertyNames(), labels.stringPropertyNames());
                 previous = labels;
-                for (String suffix : new String[]{"-pre1", "-beta1", "-rc1", "", "+rev1", "+stage1",
-                        "+snapshot0_UTC8_20261229_2230_a1b2c3d"}) {
-                    String channel = VersionRules.parse("2.9-0.4.2" + suffix).channel();
+                for (String version : new String[]{"0.4.2-pre1", "0.4.2-beta1", "0.4.2-rc1", "0.4.2", "0.4.2+rev1",
+                        "0.4.2+stage1", "0.4.2+dev0_UTC8_20261229_2230_a1b2c3d", "snapshot-20261231"}) {
+                    String channel = VersionRules.parse("2.9-" + version).channel();
                     String key = "gtnhclienttweaks.update.stage." + channel;
                     assertFalse(labels.getProperty(key, "").trim().isEmpty(), locale + " " + key);
                 }

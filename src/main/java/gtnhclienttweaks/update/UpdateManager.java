@@ -41,12 +41,12 @@ public final class UpdateManager {
 
     /** The UI and the synchronized session use the same rules. Each command checks a fresh view. */
     public record View(State state, UpdateManifest stable, UpdateManifest preview, UpdateManifest active,
-                       String conflict, String current, String detail, String pending, String release,
+                       String conflict, String current, String updateBase, String detail, String pending, String release,
                        boolean canReplace, boolean automaticReplacementSupported, boolean applying,
                        long downloaded, long total) {
         private View(Session session) {
             this(session.state, session.stable, session.preview, session.active,
-                session.previewConflict, session.installation.currentVersion, session.detail,
+                session.previewConflict, session.installation.currentVersion, session.installation.updateBase, session.detail,
                 session.staged == null ? "" : session.staged.version,
                 session.staged == null ? UpdateManifest.FALLBACK_RELEASE_URL : session.staged.release,
                 session.installation.canReplace(), session.installation.automaticReplacementSupported, session.applyTask != null,
@@ -54,19 +54,19 @@ public final class UpdateManager {
         }
 
         public boolean canCheck(boolean manual) {
-            if (!manual) return state == State.IDLE && !VersionRules.isDevelopment(current);
-            return state != State.CHECKING && state != State.DOWNLOADING && state != State.READY_TO_APPLY
-                && state != State.EXITING;
+            if (!manual) return state == State.IDLE && VersionRules.isTrackedRelease(updateBase);
+            return VersionRules.manifestUrlForVersion(updateBase) != null && state != State.CHECKING
+                && state != State.DOWNLOADING && state != State.READY_TO_APPLY && state != State.EXITING;
         }
 
         public boolean canOfferPreview() {
-            return preview != null && !VersionRules.isDevelopment(current) && (state == State.UP_TO_DATE
+            return preview != null && VersionRules.isTrackedRelease(updateBase) && (state == State.UP_TO_DATE
                 || state == State.UPDATE_AVAILABLE || state == State.INCOMPATIBLE_UPDATE);
         }
 
         /** Accept only the exact offer from this check, never a previous result for the same version. */
         public boolean canDownload(UpdateManifest target) {
-            if (target == null || !canReplace || VersionRules.isDevelopment(current)) return false;
+            if (target == null || !canReplace || !VersionRules.isTrackedRelease(updateBase)) return false;
             if (target == preview) return canOfferPreview() && conflict == null;
             return target == stable && state == State.UPDATE_AVAILABLE;
         }
@@ -76,7 +76,8 @@ public final class UpdateManager {
         }
 
         private boolean tracksPreview() {
-            return VersionRules.isPrerelease(current) && state == State.UP_TO_DATE && preview != null;
+            return state == State.UP_TO_DATE && preview != null
+                && (VersionRules.isPrerelease(current) || !current.equals(updateBase));
         }
 
         public boolean hasTrackedPrereleaseUpdate() { return tracksPreview() && conflict == null; }
@@ -109,7 +110,8 @@ public final class UpdateManager {
             UpdateManifest target = effectiveManifest();
             String url = state == State.READY_TO_APPLY || showManualInstall()
                 ? release : target == null ? null : target.releaseUrl;
-            return url == null || url.isEmpty() ? UpdateManifest.FALLBACK_RELEASE_URL : url;
+            if (url != null && !url.isEmpty()) return url;
+            return VersionRules.isTrackedRelease(current) ? UpdateManifest.FALLBACK_RELEASE_URL : UpdateManifest.RELEASES_URL;
         }
     }
 
@@ -119,7 +121,7 @@ public final class UpdateManager {
 
     public static Badge badge() {
         View view = view();
-        if (VersionRules.isDevelopment(view.current)) return Badge.NONE;
+        if (!VersionRules.isTrackedRelease(view.updateBase)) return Badge.NONE;
         if (view.state == State.READY_TO_APPLY) return Badge.READY;
         return view.state == State.UPDATE_AVAILABLE || view.state == State.MANUAL_INSTALL || view.hasTrackedPrereleaseUpdate()
             ? Badge.AVAILABLE : Badge.NONE;
@@ -229,8 +231,7 @@ public final class UpdateManager {
 
         void cleanup() {
             synchronized (this) {
-                if (cleanupStarted || VersionRules.isDevelopment(installation.currentVersion)
-                        || installation.runningSha == null) return;
+                if (cleanupStarted || installation.runningSha == null) return;
                 cleanupStarted = true;
             }
             startWorker("GTNH-Update-Cleanup",
@@ -244,13 +245,9 @@ public final class UpdateManager {
                 previewConflict = null;
                 detail = "";
                 received = total = 0L;
-                if (VersionRules.extractTrack(installation.currentVersion).isEmpty()) {
-                    state = State.CHECK_FAILED;
-                    return null;
-                }
                 state = State.CHECKING;
             }
-            String url = endpoint == null ? VersionRules.manifestUrlForVersion(installation.currentVersion) : endpoint;
+            String url = endpoint == null ? VersionRules.manifestUrlForVersion(installation.updateBase) : endpoint;
             try {
                 return startWorker("GTNH-Update-Checker", () -> fetch(url));
             } catch (RuntimeException | Error failure) {
@@ -261,13 +258,14 @@ public final class UpdateManager {
 
         private void fetch(String endpoint) {
             try {
-                UpdateManifest.Offers offers = UpdateHttp.check(endpoint, installation.currentVersion);
+                UpdateManifest.Offers offers = UpdateHttp.check(endpoint, installation.updateBase);
                 boolean newer = offers.stable() != null && VersionRules.isNewerOnSameTrack(
-                    offers.stable().version, installation.currentVersion);
+                    offers.stable().version, installation.updateBase);
                 String blocked = newer ? offers.stable().checkCompatibility(installation.installedMods) : null;
                 String previewBlocked = offers.preview() == null ? null : offers.preview().checkCompatibility(installation.installedMods);
                 synchronized (this) {
-                    stable = offers.stable();
+                    // A snapshot must not present its own baseline (or an older stable) as a target.
+                    stable = newer || installation.currentVersion.equals(installation.updateBase) ? offers.stable() : null;
                     preview = offers.preview();
                     previewConflict = previewBlocked;
                     detail = blocked == null ? "" : blocked;

@@ -1,5 +1,6 @@
 package gtnhclienttweaks.common;
 
+import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -25,34 +26,37 @@ public final class VersionRules {
     private static final String TRACK = NUMBER + "\\." + NUMBER + "(?:\\." + NUMBER + ")?";
     private static final String TASK = "[a-z][a-z0-9]*(?:-[a-z0-9]+)*";
     private static final String HASH = "[0-9a-f]{7,64}";
-    private static final String SNAPSHOT = "(?<sign>[-+])snapshot(?<count>" + NUMBER + ")(?:_(?<task>" + TASK
+    private static final String DEV = "\\+dev(?<count>" + NUMBER + ")(?:_(?<task>" + TASK
         + "))?_UTC8_(?<time>[0-9]{8}_[0-9]{4})_(?<hash>" + HASH + ")(?<dirty>_dirty)?";
-    private static final DateTimeFormatter SNAPSHOT_TIME = DateTimeFormatter.ofPattern("uuuuMMdd_HHmm", Locale.ROOT)
+    private static final DateTimeFormatter DEV_TIME = DateTimeFormatter.ofPattern("uuuuMMdd_HHmm", Locale.ROOT)
         .withResolverStyle(ResolverStyle.STRICT);
     private static final DateTimeFormatter DISPLAY_TIME = DateTimeFormatter.ofPattern("uuuu/MM/dd HH:mm", Locale.ROOT);
     private static final Pattern VERSION = Pattern.compile(
         "(?<track>" + TRACK + ")-(?<major>" + NUMBER + ")\\.(?<minor>" + NUMBER + ")\\.(?<patch>" + NUMBER + ")"
         + "(?:(?:-(?<pre>pre|beta|rc)(?<preNumber>" + POSITIVE + "))|(?:\\+rev(?<revision>" + POSITIVE + ")))?"
-        + "(?<stage>\\+stage(?<stageNumber>" + POSITIVE + "))?(?<snapshot>" + SNAPSHOT + ")?"
+        + "(?:(?<stage>\\+stage(?<stageNumber>" + POSITIVE + "))|(?<dev>" + DEV + "))?"
     );
-    private static final Pattern TAG = Pattern.compile("(" + TRACK + ")/v(.+)");
+    private static final Pattern SNAPSHOT = Pattern.compile(
+        "(" + TRACK + ")-snapshot-([1-9][0-9]{7})(?:\\.([2-9]|[1-9][0-9]+))?"
+    );
+    private static final Pattern TAG = Pattern.compile("(" + TRACK + ")/v?(.+)");
 
     public static final class Parsed {
         private final String value, track, channel, publicBase;
         private final int[] order;
-        private final String snapshotInfo;
+        private final String devInfo;
         private final boolean dirty;
         private final int stage;
 
         Parsed(String value, String track, String channel, String publicBase, int[] order,
-               int stage, String snapshotInfo, boolean dirty) {
+               int stage, String devInfo, boolean dirty) {
             this.value = value;
             this.track = track;
             this.channel = channel;
             this.publicBase = publicBase;
             this.order = order;
             this.stage = stage;
-            this.snapshotInfo = snapshotInfo;
+            this.devInfo = devInfo;
             this.dirty = dirty;
         }
 
@@ -61,27 +65,32 @@ public final class VersionRules {
         public String channel() { return channel; }
         public String publicBase() { return publicBase; }
         public boolean isStable() { return "stable".equals(channel); }
-        public int revisionNumber() { return order[5]; }
+        public int revisionNumber() { return isSnapshot() ? 0 : order[5]; }
         public boolean isRevision() { return isStable() && revisionNumber() != 0; }
-        public boolean isDevelopment() { return isStage() || isSnapshot(); }
+        public boolean isDevelopment() { return isStage() || isDev(); }
+        public boolean isDev() { return "dev".equals(channel); }
         public boolean isSnapshot() { return "snapshot".equals(channel); }
         public boolean isStage() { return "stage".equals(channel); }
-        public String snapshotInfo() { return snapshotInfo; }
+        public String devInfo() { return devInfo; }
         public boolean isDirty() { return dirty; }
         public int stageNumber() { return stage; }
-        public boolean isPrerelease() { return !isStable() && !isDevelopment(); }
-        public boolean isTrackedRelease() { return !isDevelopment(); }
+        public boolean isPrerelease() { return isTrackedRelease() && !isStable(); }
+        public boolean isTrackedRelease() { return isPublicBuild() && !isSnapshot(); }
+        public boolean canReadUpdates() { return isTrackedRelease() || isStage(); }
+        public boolean isPublicBuild() { return !isDevelopment(); }
         public String jarFileName() { return JAR_PREFIX + value + JAR_SUFFIX; }
-        public String shortDisplay() { return "v" + value.substring(track.length() + 1); }
+        public String shortDisplay() { return (isSnapshot() ? "" : "v") + value.substring(track.length() + 1); }
         public String fullDisplay() { return track + "/" + shortDisplay(); }
         public String displayVersion() {
-            if (isSnapshot()) return track + "/v" + value.substring(track.length() + 1, value.indexOf('_'));
-            return isStage() ? fullDisplay() : shortDisplay();
+            if (isDev()) return track + "/v" + value.substring(track.length() + 1, value.indexOf('_'));
+            return isStage() || isSnapshot() ? fullDisplay() : shortDisplay();
         }
-        public String tag() { return !isSnapshot() ? fullDisplay() : null; }
+        public String tag() { return isDev() ? null : fullDisplay(); }
 
         /** Compares product versions for archive hints. Callers choose the compatibility-line policy. */
         public int compareProductVersion(Parsed other) {
+            // A calendar date cannot establish which product versions a snapshot contains.
+            if (isSnapshot() || other.isSnapshot()) return 0;
             for (int i = 0; i < order.length; i++) {
                 if (order[i] != other.order[i]) return Integer.compare(order[i], other.order[i]);
             }
@@ -89,39 +98,49 @@ public final class VersionRules {
         }
 
         public boolean sameReleaseBase(Parsed other) {
-            return order[0] == other.order[0] && order[1] == other.order[1] && order[2] == other.order[2];
+            return !isSnapshot() && !other.isSnapshot() && order[0] == other.order[0]
+                && order[1] == other.order[1] && order[2] == other.order[2];
         }
     }
 
     /** Machine identities always include a track. Git tags are parsed separately. */
     public static Parsed parse(String raw) {
         if (raw == null || raw.length() > 200) return null;
-        Matcher m = VERSION.matcher(raw);
-        if (!m.matches()) return null;
-        String track = m.group("track"), pre = m.group("pre");
-        boolean stage = m.group("stage") != null, snapshot = m.group("snapshot") != null;
-        boolean beforeRelease = "-".equals(m.group("sign"));
-        if (beforeRelease && (pre != null || m.group("revision") != null || stage)) return null;
-        // The first tagged preview follows the untagged development snapshots.
-        int rank = beforeRelease ? 0 : "pre".equals(pre) ? 1 : "beta".equals(pre) ? 2 : "rc".equals(pre) ? 3 : 4;
-        int baseEnd = stage ? m.start("stage") : snapshot ? m.start("snapshot") : raw.length();
         try {
-            for (String part : track.split("\\.")) Integer.parseInt(part);
+            Matcher date = SNAPSHOT.matcher(raw);
+            if (date.matches()) {
+                String track = date.group(1);
+                validateTrack(track);
+                LocalDate.parse(date.group(2), DateTimeFormatter.BASIC_ISO_DATE);
+                if (date.group(3) != null) Integer.parseInt(date.group(3));
+                return new Parsed(raw, track, "snapshot", null, null, 0, "", false);
+            }
+            Matcher m = VERSION.matcher(raw);
+            if (!m.matches()) return null;
+            String track = m.group("track"), pre = m.group("pre");
+            validateTrack(track);
+            boolean stage = m.group("stage") != null, dev = m.group("dev") != null;
+            int rank = "pre".equals(pre) ? 1 : "beta".equals(pre) ? 2 : "rc".equals(pre) ? 3 : 4;
+            int baseEnd = stage ? m.start("stage") : dev ? m.start("dev") : raw.length();
             String info = "";
-            if (snapshot) {
+            if (dev) {
                 Long.parseLong(m.group("count"));
-                LocalDateTime time = LocalDateTime.parse(m.group("time"), SNAPSHOT_TIME);
+                LocalDateTime time = LocalDateTime.parse(m.group("time"), DEV_TIME);
                 info = DISPLAY_TIME.format(time) + " (UTC+8) · " + m.group("hash");
                 if (m.group("task") != null) info += " · " + m.group("task");
             }
             int[] order = {number(m, "major"), number(m, "minor"), number(m, "patch"), rank,
-                number(m, "preNumber"), number(m, "revision"), stage || snapshot ? 1 : 0};
-            String channel = snapshot ? "snapshot" : stage ? "stage" : pre == null ? "stable" : pre;
+                number(m, "preNumber"), number(m, "revision"), stage || dev ? 1 : 0};
+            String channel = dev ? "dev" : stage ? "stage" : pre == null ? "stable" : pre;
             return new Parsed(raw, track, channel, raw.substring(0, baseEnd),
                 order, number(m, "stageNumber"), info, m.group("dirty") != null);
         } catch (NumberFormatException | java.time.DateTimeException invalid) {
             return null;
         }
+    }
+
+    private static void validateTrack(String track) {
+        for (String part : track.split("\\.")) Integer.parseInt(part);
     }
 
     private static int number(Matcher matcher, String group) {
@@ -148,22 +167,26 @@ public final class VersionRules {
         return parts[1];
     }
 
-    public static Parsed developmentVersion(Parsed base, boolean fromTag, String task, long count,
+    public static Parsed developmentVersion(Parsed base, String task, long count,
                                             String committerDate, String hash, boolean dirty) {
-        if (base == null || base.tag() == null || count < 0 || task == null || (!task.isEmpty() && !task.matches(TASK))
+        if (base == null || !base.isTrackedRelease() || count < 0 || task == null || (!task.isEmpty() && !task.matches(TASK))
                 || hash == null || !hash.matches(HASH))
             throw new IllegalArgumentException("Invalid development version inputs");
-        String time = SNAPSHOT_TIME.format(OffsetDateTime.parse(committerDate).withOffsetSameInstant(ZoneOffset.ofHours(8)));
-        String suffix = fromTag ? "+snapshot" : "-snapshot";
-        Parsed version = parse(base.value() + suffix + count + (task.isEmpty() ? "" : "_" + task)
+        String time = DEV_TIME.format(OffsetDateTime.parse(committerDate).withOffsetSameInstant(ZoneOffset.ofHours(8)));
+        Parsed version = parse(base.value() + "+dev" + count + (task.isEmpty() ? "" : "_" + task)
             + "_UTC8_" + time + "_" + hash + (dirty ? "_dirty" : ""));
         if (version == null) throw new IllegalArgumentException("Invalid generated version");
         return version;
     }
 
-    public static Parsed parseReleaseJarName(String name) {
+    public static Parsed parseInstalledJarName(String name) {
         if (name == null || !name.startsWith(JAR_PREFIX) || !name.endsWith(JAR_SUFFIX)) return null;
         Parsed version = parse(name.substring(JAR_PREFIX.length(), name.length() - JAR_SUFFIX.length()));
+        return version != null && version.isPublicBuild() ? version : null;
+    }
+
+    public static Parsed parseReleaseJarName(String name) {
+        Parsed version = parseInstalledJarName(name);
         return version != null && version.isTrackedRelease() ? version : null;
     }
 
@@ -179,8 +202,9 @@ public final class VersionRules {
 
     /** Both release checks and the installed client must resolve the same update feed. */
     public static String manifestUrlForVersion(String version) {
-        String track = extractTrack(version);
-        return track.isEmpty() ? null : MANIFEST_BASE_URL + track + "/" + MANIFEST_NAME;
+        Parsed parsed = parse(version);
+        return parsed == null || !parsed.canReadUpdates() ? null
+            : MANIFEST_BASE_URL + parsed.track() + "/" + MANIFEST_NAME;
     }
 
     public static boolean isPrerelease(String raw) {
@@ -188,9 +212,9 @@ public final class VersionRules {
         return version != null && version.isPrerelease();
     }
 
-    public static boolean isDevelopment(String raw) {
+    public static boolean isTrackedRelease(String raw) {
         Parsed version = parse(raw);
-        return version != null && version.isDevelopment();
+        return version != null && version.isTrackedRelease();
     }
 
     public static boolean sameTrack(Parsed first, Parsed second) {

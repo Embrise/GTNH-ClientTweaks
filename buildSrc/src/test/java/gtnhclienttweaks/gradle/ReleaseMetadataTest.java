@@ -26,7 +26,7 @@ class ReleaseMetadataTest {
             assertEquals(Map.of("example", Map.of("min", "1.2", "max", "1.10")), entry.get("requiredMods"));
         }
         for (String wrong : new String[]{"2.10-1.2.3+stage1",
-                "2.10-1.2.3+snapshot0_UTC8_20261229_2230_abcdef0", "2.9-1.2.3"})
+                "2.10-snapshot-20261231", "2.10-1.2.3+dev0_UTC8_20261229_2230_abcdef0", "2.9-1.2.3"})
             assertThrows(IllegalArgumentException.class,
                 () -> metadata.entry(VersionRules.parse(wrong), "1.7.10", "a".repeat(64), 123, "notes"));
     }

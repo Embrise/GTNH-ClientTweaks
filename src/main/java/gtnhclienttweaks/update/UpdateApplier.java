@@ -263,10 +263,25 @@ public final class UpdateApplier {
             ? prismCommand(oldJar.getParent(), args[9]) : null;
     }
 
+    // The client and the standalone installer must use exactly the same comparison baseline.
+    static String updateBase(VersionRules.Parsed running, Path jar) {
+        if (running == null) return null;
+        if (!running.isSnapshot()) return running.value();
+        if (jar == null || !Files.isRegularFile(jar, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return null;
+        try (java.util.jar.JarFile file = new java.util.jar.JarFile(jar.toFile(), false)) {
+            java.util.jar.Manifest manifest = file.getManifest();
+            if (manifest == null) return null;
+            VersionRules.Parsed base = VersionRules.parse(manifest.getMainAttributes().getValue("GTNH-Update-Base"));
+            return VersionRules.sameTrack(running, base) && base.isTrackedRelease() ? base.value() : null;
+        } catch (IOException | RuntimeException unreadable) {
+            return null;
+        }
+    }
+
     // A custom name or another compatibility track is never a rename candidate.
     static boolean standardNames(Path active, Path target) {
-        return VersionRules.sameTrack(VersionRules.parseReleaseJarName(active.getFileName().toString()),
-            VersionRules.parseReleaseJarName(target.getFileName().toString()));
+        return VersionRules.sameTrack(VersionRules.parseInstalledJarName(active.getFileName().toString()),
+            VersionRules.parseInstalledJarName(target.getFileName().toString()));
     }
 
     // A client preflight is only a hint. Recheck in the helper after the game has exited.
@@ -418,9 +433,9 @@ public final class UpdateApplier {
                 || !availableName(active, advertised)) return false;
         // The launcher supplies the embedded identity even when the active path differs from the release name.
         if (backupName == null) backupName = active.getFileName().toString();
-        VersionRules.Parsed current = VersionRules.parseReleaseJarName(backupName);
+        VersionRules.Parsed current = VersionRules.parseInstalledJarName(backupName);
         VersionRules.Parsed target = VersionRules.parseReleaseJarName(advertised.getFileName().toString());
-        if (!VersionRules.sameTrack(current, target) || target.compareProductVersion(current) <= 0
+        if (!VersionRules.sameTrack(current, target)
                 || !pending.getFileName().toString().equals(target.jarFileName() + PendingRecord.SUFFIX)) return false;
 
         Path transaction = null, oldProof = null, pendingProof = null, incoming = null, held = null, backup = null;
@@ -436,6 +451,7 @@ public final class UpdateApplier {
             pendingProof = Files.createLink(transaction.resolve("pending.proof"), pending);
             oldSha = Sha256.computeSha256(oldProof);
             if (runningSha != null && !oldSha.equalsIgnoreCase(runningSha)) return false;
+            if (!VersionRules.isNewerOnSameTrack(target.value(), updateBase(current, oldProof))) return false;
             if (!sameVerified(active, oldProof, oldSha) || !sameVerified(pending, pendingProof, expected)) return false;
             incoming = transaction.resolve("incoming.held");
             Files.copy(pendingProof, incoming);

@@ -78,11 +78,12 @@ class ManifestCandidateTest {
     }
 
     @Test void refusesReusedOrBackwardsVersionsAndInvalidHistory() {
-        var old = publish(feed("0.4.1+rev10"), "0.5.0-rc2");
-        old.put("history", Map.of("2.9-0.5.0-beta1", "Previously offered"));
-        for (String bad : List.of("0.4.0", "0.4.1", "0.4.1+rev2", "0.4.2-beta1", "0.5.0-beta1", "0.5.0-rc2", "0.5.0-rc1"))
+        var old = publish(feed("0.4.1+rev10"), "0.4.3-rc2");
+        old.put("history", Map.of("2.9-0.4.3-beta1", "Previously offered"));
+        for (String bad : List.of("0.4.0", "0.4.1", "0.4.1+rev2", "0.4.2-beta1", "0.4.3-beta1", "0.4.3-rc2", "0.4.3-rc1"))
             assertThrows(GradleException.class, () -> publish(old, bad), bad);
-        for (String key : List.of("2.9/v0.4.0", "2.9-v0.4.0", "2.8-0.4.0", "2.9-0.4.0+stage1", "2.9-0.4.1+rev10")) {
+        for (String key : List.of("2.9/v0.4.0", "2.9-v0.4.0", "2.8-0.4.0", "2.9-0.4.0+stage1",
+                "2.9-snapshot-20261231", "2.9-0.4.1+rev10")) {
             old.put("history", Map.of(key, "Old notes"));
             assertThrows(GradleException.class, () -> publish(old, "0.4.2"), key);
         }

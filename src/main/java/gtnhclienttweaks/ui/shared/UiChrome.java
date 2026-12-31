@@ -12,7 +12,7 @@ import org.lwjgl.opengl.GL11;
 
 public final class UiChrome {
     public static final String VERSION = ModVersion.displayVersion(BuildVersion.VALUE);
-    private static final String SNAPSHOT_INFO = ModVersion.snapshotInfo(BuildVersion.VALUE);
+    private static final String DEV_INFO = ModVersion.devInfo(BuildVersion.VALUE);
     public static final int CARD_BG = 0x70000000;
     public static final int LIST_BG = 0x84000000;
     public static final int LIST_EDGE = 0xff3e3e3e;
@@ -72,8 +72,8 @@ public final class UiChrome {
     public static void entryTitle(FontRenderer fr, int width, String title) {
         centered(fr, title, width / 2, 15, width - 12, TEXT_PRIMARY);
         String credit = L10n.tr("gtnhclienttweaks.chrome.credit", VERSION);
-        versionLine(fr, credit, width / 2, SNAPSHOT_INFO.isEmpty() ? 30 : 28, width - 12, TEXT_SUB);
-        if (!SNAPSHOT_INFO.isEmpty()) versionLine(fr, SNAPSHOT_INFO, width / 2, 39, width - 12, TEXT_MUTED);
+        versionLine(fr, credit, width / 2, DEV_INFO.isEmpty() ? 30 : 28, width - 12, TEXT_SUB);
+        if (!DEV_INFO.isEmpty()) versionLine(fr, DEV_INFO, width / 2, 39, width - 12, TEXT_MUTED);
     }
 
     // Preserve the hash on narrow screens even for a long stage and task name.

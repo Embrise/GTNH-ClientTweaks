@@ -31,7 +31,7 @@
 
 公开候选按改动范围核对以下操作。
 
-- **界面**　在中英文、窄宽屏、整数和 2.5× 缩放下检查设置、复核、滚动、取消与双确认。核对[快照双行显示](docs/user-guide.md#如何看版本号)中的哈希和 `Dirty`。合成站四种布局各测 54、72、81 格及滚动容器，检查按钮、裁剪与 NEI 遮挡。
+- **界面**　在中英文、窄宽屏、整数和 2.5× 缩放下检查设置、复核、滚动、取消与双确认。核对[开发包双行显示](docs/user-guide.md#如何看版本号)中的哈希和 `Dirty`。合成站四种布局各测 54、72、81 格及滚动容器，检查按钮、裁剪与 NEI 遮挡。
 - **迁移与恢复**　用脱敏副本测试目录和 ZIP 导入、存档及附属数据、中断恢复与撤销。在不同文件系统核对后续修改、文件归属和不支持硬链接时的行为。
 
 改动合成站按钮或半档缩放时，可将同一版 GTNH 官方包中的 `bogosorter-*.jar` 和 `angelica-*.jar` 各一份放在单独目录，运行 `.\gradlew.bat --offline productionJarTest "-PpatchTargets=D:\Review\mods"`。测试按 [packs.json](src/main/resources/assets/gtnhclienttweaks/packs.json) 核对原包摘要，再检查整理按钮、滑块和标签的字节码。省略参数时只跳过这一项。

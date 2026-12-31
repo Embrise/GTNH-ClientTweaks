@@ -51,12 +51,13 @@ tasks.register("installMod") {
 def releaseVersion = version.toString()
 def tag = providers.gradleProperty("releaseTag").getOrElse("")
 def release = VersionRules.parse(releaseVersion)
-def channel = release.isDevelopment() ? "internal" : release.isStable() ? "stable" : "prerelease"
+def channel = release.isSnapshot() ? "snapshot" : release.isDevelopment() ? "internal" :
+    release.isStable() ? "stable" : "prerelease"
 def compatibility = layout.projectDirectory.file("releases/${release.track()}/compatibility.json")
 def metadata = new ReleaseMetadata(release.track(), providers.fileContents(compatibility).asText.get())
 def packRange = metadata.range()
 def title = "GTNH-ClientTweaks " + release.fullDisplay()
-def notes = release.tag() == null ? null : layout.projectDirectory.file("releases/${release.tag()}/notes.md").asFile
+def notes = release.isTrackedRelease() ? layout.projectDirectory.file("releases/${release.tag()}/notes.md").asFile : null
 def releaseDirectory = layout.buildDirectory.dir("release")
 def fileOperations = objects.newInstance(DistributionFiles).operations
 
@@ -81,7 +82,7 @@ tasks.register("verifyReleaseAvailable") {
     doLast {
         def proposed = VersionRules.parseTag(candidate)
         if (!VersionRules.sameTrack(release, proposed) || (tag && tag != candidate)) {
-            throw new GradleException("Expected a matching -PcandidateTag=${release.track()}/v<version>.")
+            throw new GradleException("Expected a matching -PcandidateTag for ${release.track()}.")
         }
         if (offline && !proposed.isStage()) throw new GradleException("Public release checks require online access.")
         ReleaseCheck.verify(candidate, checkout, !tag.isEmpty())
@@ -121,31 +122,31 @@ tasks.register("prepareRelease") {
     inputs.property("minecraftVersion", mcVersion)
     inputs.file(compatibility)
     inputs.file(productionJar)
-    if (notes != null && channel != "internal") inputs.files(notes)
+    if (notes != null) inputs.files(notes)
     outputs.dir(releaseDirectory)
 
     doLast {
         if (tag.isEmpty() || tag != release.tag()) {
-            throw new GradleException("Check out the intended tag and pass -PreleaseTag=<line>/v<version>.")
+            throw new GradleException("Check out the intended tag and pass -PreleaseTag=<tag>.")
         }
         File jar = productionJar.get()
         if (jar.name != release.jarFileName() || jar.length() == 0 || jar.length() > VersionRules.MAX_DOWNLOAD_BYTES) {
             throw new GradleException("Invalid release JAR name or download size: $jar")
         }
-        if (channel != "internal" && (!notes.isFile() || !notes.getText("UTF-8").trim())) {
+        if (notes != null && (!notes.isFile() || !notes.getText("UTF-8").trim())) {
             throw new GradleException("Missing release notes: $notes")
         }
         def digest = MessageDigest.getInstance("SHA-256").digest(jar.bytes).encodeHex().toString()
         File destination = releaseDirectory.get().asFile
         fileOperations.sync {
             from(jar)
-            if (channel != "internal") from(notes)
+            if (notes != null) from(notes)
             into(destination)
         }
         new File(destination, jar.name + ".sha256").setText("$digest  ${jar.name}\n", "UTF-8")
         new File(destination, "release-channel.txt").setText(channel + "\n", "UTF-8")
         new File(destination, "release-title.txt").setText(title + "\n", "UTF-8")
-        if (channel != "internal") {
+        if (notes != null) {
             def json = metadata.entry(release, mcVersion, digest, jar.length(), notes.getText("UTF-8").trim())
             if (json.getBytes("UTF-8").length > VersionRules.MAX_MANIFEST_BYTES) {
                 throw new GradleException("Update metadata exceeds the client limit")

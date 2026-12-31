@@ -66,7 +66,7 @@ public final class UpdateFiles {
     // Only retire verified backups from our own update transactions.
     static void pruneRollbacks(Path mods, String version) {
         VersionRules.Parsed release = VersionRules.parse(version);
-        if (mods == null || release == null || !release.isTrackedRelease()) return;
+        if (mods == null || release == null || !release.isPublicBuild()) return;
         Path standard = mods.resolve(release.jarFileName());
         List<Rollback> backups = new ArrayList<>();
         long now = System.currentTimeMillis();
@@ -95,7 +95,7 @@ public final class UpdateFiles {
                 Path file = prune ? proof : backup.file;
                 if (file == null || Files.getLastModifiedTime(file, LinkOption.NOFOLLOW_LINKS).toMillis() != backup.time) continue;
                 VersionRules.Parsed embedded = VersionRules.parse(verifiedVersion(file, backup.sha));
-                if (!VersionRules.sameTrack(release, embedded) || !embedded.isTrackedRelease()
+                if (!VersionRules.sameTrack(release, embedded) || !embedded.isPublicBuild()
                         || !embedded.jarFileName().equals(backup.name)) continue;
                 if (prune) UpdateApplier.retireVerifiedFile(backup.file, proof, backup.sha);
                 else {

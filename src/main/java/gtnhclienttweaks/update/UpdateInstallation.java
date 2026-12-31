@@ -21,7 +21,7 @@ import static gtnhclienttweaks.update.PendingRecord.SIDECAR_NAME;
 /** Files and update records for a single running installation. */
 final class UpdateInstallation {
     final Path activeModsDir, activeRunningJar, correctedName;
-    final String currentVersion, runningSha;
+    final String currentVersion, updateBase, runningSha;
     final Map<String, String> installedMods;
     final boolean automaticReplacementSupported;
     private final boolean tracked;
@@ -38,7 +38,8 @@ final class UpdateInstallation {
         currentVersion = curVer != null ? curVer : BuildVersion.VALUE;
         this.installedMods = installedMods == null ? Collections.emptyMap() : Collections.unmodifiableMap(new LinkedHashMap<>(installedMods));
         Parsed running = VersionRules.parse(currentVersion);
-        tracked = running != null && running.isTrackedRelease() && activeModsDir != null && Files.isDirectory(activeModsDir);
+        updateBase = UpdateApplier.updateBase(running, activeRunningJar);
+        tracked = VersionRules.isTrackedRelease(updateBase) && activeModsDir != null && Files.isDirectory(activeModsDir);
         runningSha = tracked ? identifyJar() : null;
         Path target = canReplace() ? activeModsDir.resolve(running.jarFileName()) : null;
         correctedName = target != null && !target.equals(activeRunningJar) && UpdateApplier.canSyncName(activeRunningJar, target)
@@ -103,7 +104,7 @@ final class UpdateInstallation {
         if (!UpdateFiles.verifyJar(record.file, record.version, record.sha)) {
             throw unverified();
         }
-        if (!VersionRules.isNewerOnSameTrack(record.version, currentVersion)) {
+        if (!VersionRules.isNewerOnSameTrack(record.version, updateBase)) {
             Path proof = UpdateApplier.captureRecord(pending);
             try {
                 if (proof != null && sideProof != null && Files.isSameFile(sidecar, sideProof)
@@ -137,10 +138,10 @@ final class UpdateInstallation {
     }
 
     PendingRecord download(UpdateManifest m, UpdateHttp.Progress progress) throws IOException {
-        if (VersionRules.isDevelopment(currentVersion))
+        if (!VersionRules.isTrackedRelease(updateBase))
             throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.internalReadOnly"));
         if (m == null) throw new IllegalArgumentException(L10n.tr("gtnhclienttweaks.update.mgr.noManifestDownload"));
-        Parsed release = VersionRules.parse(m.version), running = VersionRules.parse(currentVersion);
+        Parsed release = VersionRules.parse(m.version), running = VersionRules.parse(updateBase);
         if (!VersionRules.sameTrack(release, running) || !release.isTrackedRelease()
                 || release.compareProductVersion(running) <= 0)
             throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.applyUnavailable"));

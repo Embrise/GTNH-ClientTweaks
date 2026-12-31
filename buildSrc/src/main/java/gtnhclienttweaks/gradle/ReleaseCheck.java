@@ -20,15 +20,19 @@ public final class ReleaseCheck {
 
     public static void verify(String tag, File directory, boolean buildingTag) {
         Parsed candidate = VersionRules.parseTag(tag);
-        if (candidate == null) throw new GradleException("Expected a canonical tag: <track>/v<version>");
+        if (candidate == null) throw new GradleException("Invalid release tag: " + tag);
         if (candidate.isStage()) return;
 
         String localTags = GitVersion.localTags(directory);
         if (!buildingTag && localTags.lines().anyMatch(tag::equals))
             throw new GradleException("Local tag already exists: " + tag);
-        String url = VersionRules.manifestUrlForVersion(candidate.value());
         try {
             List<String> tags = otherPublicTags(directory, tag, buildingTag, publicTagRefs(directory));
+            if (candidate.isSnapshot()) {
+                if (tags.contains(tag)) throw new GradleException("Public tag already exists: " + tag);
+                return;
+            }
+            String url = VersionRules.manifestUrlForVersion(candidate.value());
             HttpURLConnection connection = (HttpURLConnection) URI.create(url).toURL().openConnection();
             connection.setConnectTimeout(5000);
             connection.setReadTimeout(10000);
@@ -42,7 +46,7 @@ public final class ReleaseCheck {
                 connection.disconnect();
             }
         } catch (IOException e) {
-            throw new GradleException("Unable to verify the public tags and " + url, e);
+            throw new GradleException("Unable to verify publication of " + tag, e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new GradleException("Interrupted while checking published releases", e);
@@ -132,9 +136,7 @@ public final class ReleaseCheck {
         boolean established = false;
         for (String tag : tags) {
             // Older tags still reserve a version. They did not publish this feed.
-            Parsed prior = VersionRules.parseTag(tag);
-            if (prior == null && tag.length() <= 200)
-                prior = VersionRules.parse(tag.replaceFirst("^v?([0-9.]+)-v?", "$1-"));
+            Parsed prior = GitVersion.existingTag(tag);
             if (!VersionRules.sameTrack(candidate, prior) || !prior.isTrackedRelease()) continue;
             established |= tag.equals(prior.tag());
             requireAdvance(candidate, prior, source);

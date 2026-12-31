@@ -2,7 +2,7 @@ name: Draft and verify release
 
 on:
   push:
-    tags: ['[0-9]*/v*']
+    tags: ['[0-9]*/v*', '[0-9]*/snapshot-*']
   workflow_dispatch:
     inputs:
       draft_run_id:
@@ -19,7 +19,7 @@ jobs:
     uses: ./.github/workflows/build-and-test.yml
 
   draft:
-    if: contains(fromJSON('["stable", "prerelease"]'), needs.verify.outputs.channel)
+    if: contains(fromJSON('["stable", "prerelease", "snapshot"]'), needs.verify.outputs.channel)
     needs: verify
     runs-on: ubuntu-24.04
     permissions:
@@ -35,15 +35,25 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           sha256sum --check -- *.sha256
-          args=(--verify-tag --draft --notes-file notes.md --title "$(cat release-title.txt)")
-          case "$(cat release-channel.txt)" in
-            prerelease) args+=(--prerelease) ;;
-            stable) ;;
+          args=(--verify-tag --draft --title "$(cat release-title.txt)")
+          channel=$(cat release-channel.txt)
+          case "$channel" in
+            snapshot) args+=(--prerelease --notes "开发快照，仅供手动下载。游戏内可更新到后续常规版本。") ;;
+            prerelease) args+=(--prerelease --notes-file notes.md) ;;
+            stable) args+=(--notes-file notes.md) ;;
             *) exit 1 ;;
           esac
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${args[@]}" *.jar *.sha256
           release_id=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)
           release_json=$(gh api "repos/$GITHUB_REPOSITORY/releases/$release_id")
+          if [[ "$channel" == snapshot ]]; then
+            jq -e --arg tag "$GITHUB_REF_NAME" --arg file "$(basename -- *.jar)" \
+              --arg hash "$(cut -d' ' -f1 *.sha256)" --argjson size "$(stat -c%s *.jar)" '
+              .draft and .prerelease and .tag_name == $tag and
+              any(.assets[]; .name == $file and .state == "uploaded" and .size == $size and .digest == ("sha256:" + $hash))
+            ' <<< "$release_json"
+            exit 0
+          fi
           # Draft URLs may be temporary. Carry only the identities and tested metadata across publication.
           jq -e --arg tag "$GITHUB_REF_NAME" --arg title "$(cat release-title.txt)" \
             --arg channel "$(cat release-channel.txt)" --slurpfile meta release-entry.json '
@@ -56,6 +66,7 @@ jobs:
           ' <<< "$release_json" > draft.json
           echo "After publishing, run this workflow manually with draft run ID **$GITHUB_RUN_ID**." >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7
+        if: needs.verify.outputs.channel != 'snapshot'
         with:
           name: draft
           path: release/draft.json

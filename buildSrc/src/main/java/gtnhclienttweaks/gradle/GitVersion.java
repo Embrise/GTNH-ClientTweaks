@@ -18,22 +18,23 @@ import org.gradle.api.provider.ValueSource;
 import org.gradle.api.provider.ValueSourceParameters;
 
 /** The resolved identity is tracked by Gradle as a configuration input. */
-public abstract class GitVersion implements ValueSource<String, GitVersion.Parameters> {
+public abstract class GitVersion implements ValueSource<GitVersion.Identity, GitVersion.Parameters> {
+    public record Identity(String version, String snapshotBase) implements java.io.Serializable {}
+
     public interface Parameters extends ValueSourceParameters {
         Property<File> getDirectory();
+        Property<String> getTrack();
         Property<String> getBootstrapVersion();
         Property<String> getReleaseTag();
     }
 
-    @Override public String obtain() {
-        return resolve(getParameters().getDirectory().get(), getParameters().getBootstrapVersion().get(),
-            getParameters().getReleaseTag().getOrElse(""));
+    @Override public Identity obtain() {
+        Parameters p = getParameters();
+        return resolve(p.getDirectory().get(), p.getTrack().get(), p.getBootstrapVersion().getOrElse(""),
+            p.getReleaseTag().getOrElse(""));
     }
 
-    public static String resolve(File directory, String bootstrapVersion, String releaseTag) {
-        Parsed bootstrap = VersionRules.parse(bootstrapVersion);
-        if (bootstrap == null || bootstrap.tag() == null || !bootstrap.isStable() || bootstrap.isRevision())
-            throw new GradleException("bootstrapVersion must be a release target in track-major.minor.patch format");
+    static Identity resolve(File directory, String track, String bootstrapVersion, String releaseTag) {
         Git git = new Git(directory);
         String head = git.run("rev-parse", "--verify", "HEAD");
         if (!git.run("rev-parse", "--show-prefix").isEmpty())
@@ -42,7 +43,7 @@ public abstract class GitVersion implements ValueSource<String, GitVersion.Param
             throw new GradleException("Full Git history is required to derive the version. Fetch with --unshallow.");
         String task;
         try {
-            task = VersionRules.taskForBranch(bootstrap.track(), git.run("rev-parse", "--abbrev-ref", "HEAD"));
+            task = VersionRules.taskForBranch(track, git.run("rev-parse", "--abbrev-ref", "HEAD"));
         } catch (IllegalArgumentException invalid) {
             throw new GradleException(invalid.getMessage(), invalid);
         }
@@ -50,35 +51,47 @@ public abstract class GitVersion implements ValueSource<String, GitVersion.Param
         Map<String, Parsed> reachable = new HashMap<>();
         Parsed base = null;
         long bestDistance = Long.MAX_VALUE;
-        // Commit distance comes first. Resolve ties within the same public base by its stage number.
-        // This only selects a Git baseline and does not order client builds.
         String tags = git.run("for-each-ref", "--merged=" + head,
             "--format=%(refname:strip=2) %(ahead-behind:" + head + ")", "refs/tags");
         for (String row : tags.lines().toList()) {
             String[] fields = row.split(" ");
-            Parsed candidate = VersionRules.parseTag(fields[0]);
-            if (!VersionRules.sameTrack(candidate, bootstrap)) continue;
+            Parsed candidate = existingTag(fields[0]);
+            if (candidate == null || !track.equals(candidate.track())) continue;
             reachable.put(candidate.value(), candidate);
+            if (!candidate.isTrackedRelease()) continue;
             // A merged tag is zero commits ahead. Its behind count is exactly tag..HEAD, including merges.
             long distance = Long.parseLong(fields[2]);
-            if (distance < bestDistance || distance == bestDistance && prefer(candidate, base)) {
+            if (distance < bestDistance || distance == bestDistance && candidate.compareProductVersion(base) > 0) {
                 base = candidate;
                 bestDistance = distance;
             }
         }
-        if (!releaseTag.isEmpty()) return tagged(git, reachable, head, bootstrap, releaseTag, dirty);
-        boolean fromTag = base != null;
-        if (fromTag) {
-            checkStageBase(base, reachable);
-        } else {
-            base = bootstrap;
+        if (!releaseTag.isEmpty()) {
+            Parsed release = tagged(git, reachable, head, track, releaseTag, dirty);
+            if (!release.isSnapshot()) return new Identity(release.value(), null);
+            if (base == null) throw new GradleException("A snapshot requires a reachable release on " + track);
+            return new Identity(release.value(), base.value());
+        }
+        if (base == null) {
+            base = VersionRules.parse(bootstrapVersion);
+            if (base == null || !track.equals(base.track()) || !base.isStable() || base.isRevision())
+                throw new GradleException("No reachable tag for " + track
+                    + ". Fetch the release tags or specify an approved first release with -PbootstrapVersion.");
             String root = git.run("rev-list", "--max-parents=0", head);
             if (root.isEmpty() || root.contains("\n")) throw new GradleException("Tag a baseline for this multi-root history");
             bestDistance = Long.parseLong(git.run("rev-list", "--count", root + ".." + head));
         }
         String hash = git.run("rev-parse", "--short=7", head);
         String timestamp = git.run("show", "-s", "--format=%cI", head);
-        return VersionRules.developmentVersion(base, fromTag, task, bestDistance, timestamp, hash, dirty).value();
+        return new Identity(VersionRules.developmentVersion(base, task, bestDistance, timestamp, hash, dirty).value(), null);
+    }
+
+    // Accept historical release names only when reading existing Git history.
+    static Parsed existingTag(String tag) {
+        Parsed version = VersionRules.parseTag(tag);
+        if (version != null || tag.length() > 200) return version;
+        Parsed legacy = VersionRules.parse(tag.replaceFirst("^v?([0-9.]+)-v?", "$1-"));
+        return legacy != null && legacy.isTrackedRelease() ? legacy : null;
     }
 
     static String localTags(File directory) {
@@ -94,20 +107,14 @@ public abstract class GitVersion implements ValueSource<String, GitVersion.Param
         return object;
     }
 
-    private static boolean prefer(Parsed first, Parsed second) {
-        int order = first.compareProductVersion(second);
-        if (order != 0) return order > 0;
-        return first.stageNumber() > second.stageNumber();
-    }
-
     private static void checkStageBase(Parsed version, Map<String, Parsed> reachable) {
         if (version.isStage() && !reachable.containsKey(version.publicBase()))
             throw new GradleException("A stage requires its reachable public baseline: " + version.tag());
     }
 
-    private static String tagged(Git git, Map<String, Parsed> reachable, String head, Parsed bootstrap, String tag, boolean dirty) {
+    private static Parsed tagged(Git git, Map<String, Parsed> reachable, String head, String track, String tag, boolean dirty) {
         Parsed version = VersionRules.parseTag(tag);
-        if (!VersionRules.sameTrack(bootstrap, version)) throw new GradleException("Invalid release or stage tag: " + tag);
+        if (version == null || !track.equals(version.track())) throw new GradleException("Invalid release tag: " + tag);
         if (dirty) throw new GradleException("A tagged build requires a clean worktree");
         if (!reachable.containsKey(version.value())
                 || !head.equals(git.run("rev-parse", "refs/tags/" + tag + "^{commit}")))
@@ -132,7 +139,7 @@ public abstract class GitVersion implements ValueSource<String, GitVersion.Param
             if (inherited.size() != version.revisionNumber())
                 throw new GradleException("A revision must inherit every preceding revision starting with +rev1: " + tag);
         }
-        return version.value();
+        return version;
     }
 
     private static final class Git {
