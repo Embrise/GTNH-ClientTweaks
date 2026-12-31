@@ -2,6 +2,8 @@
 
 2.9 的主线是本地 `main`。禁止在主线上直接开发、修改项目文件或提交。主线只接收获准的压缩合并，不改写历史。开发授权含任务分支上的本地提交。合入、推送、发行分别需要明确授权。默认不联网同步、不推送、不开 PR、不操作远程分支或发行标签。
 
+Rebuild 只做 GTNH 客户端增强。改动前[按任务找代码](CONTRIBUTING.md#按任务找代码)，读对应模块的约束和测试。玩家操作见 [README](README.md)，构建命令见[环境和任务](CONTRIBUTING.md#环境和任务)。
+
 ## 开始任务
 
 先看 `git status -sb`、`git branch -vv`、`git worktree list` 和 [本地开发与验收](CONTRIBUTING.md#本地开发与验收)。

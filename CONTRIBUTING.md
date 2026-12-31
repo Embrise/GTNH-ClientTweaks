@@ -1,4 +1,6 @@
-# 开发与发行
+# 开发与验收
+
+[开始任务](#本地开发与验收) · [源码、测试和人工验收](#按任务找代码) · [构建与安装](#环境和任务) · [版本与发行](releases/README.md) · [归档与合入](#归档与合入)
 
 ## 本地开发与验收
 
@@ -29,11 +31,79 @@ git status -sb
 
 在任务工作树内开发、测试、提交和验收，无需占位。只清理本次产生且不再需要的临时文件，确认 `git status --porcelain -uall` 无输出后做最终验证。
 
-- 用 `git diff main...HEAD` 审阅全部改动，运行 `git diff --check main...HEAD`。文档核对示例和链接，代码运行相关测试，构建或版本规则变更运行 `.\gradlew.bat :buildSrc:test build`。
-- 用中文报告工作树路径、分支、`git rev-parse HEAD` 的完整提交号、效果、验证结果、风险、未验证项及人工验收步骤和预期。涉及客户端时附生产 JAR 路径，在独立实例验收。
-- 检查通过后主动询问是否将该分支的本次提交合入 `main`。未获同意前保留分支和工作树。授权已覆盖本次合入时不重复询问。返工或整合主线后重新验证并更新报告，旧提交的验收和授权不自动沿用。
+- 用 `git diff main...HEAD` 审阅全部改动，运行 `git diff --check main...HEAD`。改文档时[核对示例和链接](#文档维护)，改代码时运行[相关测试](#按任务找代码)，改构建或版本规则时运行[完整检查](#环境和任务)。
+- 按[交付约定](AGENTS.md#交付与收尾)用中文报告，提交号取 `git rev-parse HEAD` 的完整输出。人工步骤写清预期。涉及客户端时附生产 JAR 路径，在独立实例验收。
+- 未获合入授权前保留分支和工作树。获准后按[归档与合入](#归档与合入)执行。返工或整合主线后重新验证并更新报告，旧提交的验收和授权不自动沿用。
 
-### 归档与合入
+## 按任务找代码
+
+Rebuild 关注 GTNH 客户端的界面、跨实例迁移和本模组更新。新增行为优先扩展已有入口。各功能维护自己的数据规则，公共代码统一校验文件、备份和判断版本。遇到无法确认的输入，保留原件并说明原因。保持周边代码格式，项目未启用自动风格检查。
+
+源码在 [src/main/java/gtnhclienttweaks](src/main/java/gtnhclienttweaks/)，测试在 [src/test/java/gtnhclienttweaks](src/test/java/gtnhclienttweaks/)。`Plugin` 在启动时选择补丁，`ClientTweaks.init` 注册菜单、快捷键和更新服务。改动界面文案时同步[中英文资源](src/main/resources/assets/gtnhclienttweaks/lang/)，用独立 GTNH 实例的副本验证。
+
+| 要改的行为 | 源码入口 | 相关测试 | 人工验收 |
+| --- | --- | --- | --- |
+| 配置与菜单 | [ConfigStore](src/main/java/gtnhclienttweaks/config/ConfigStore.java)、`ClientSettings`、`ui/MenuHook` | `ClientTest` | 主菜单和暂停菜单都能进设置。重启后补丁状态与偏好一致。 |
+| 半级缩放、合成站 | [scale](src/main/java/gtnhclienttweaks/scale/)、[station](src/main/java/gtnhclienttweaks/station/) | `ClientTest`、`ProductionJarTest` | 切换整数和半档，检查点击与裁剪。接大容量容器，逐个验证四种布局、滚动、槽位和 NEI 遮挡。 |
+| 页面、列表与弹窗 | [ui/migration](src/main/java/gtnhclienttweaks/ui/migration/)、`ui/shared` | `SelectionViewTest`、`RowLookupTest`、`DesktopActionsTest` | 点击半露的行与行间空白，滚动长列表，确认没有误选或重复触发。 |
+| 实例发现与 ZIP 读取 | [discovery](src/main/java/gtnhclienttweaks/migration/discovery/)、[source](src/main/java/gtnhclienttweaks/migration/source/) | `KnownClientsTest`、`DataSourceTest` | 核对目录与 ZIP 的来源和内容。扫描不完整应提示，损坏包应拒绝导入。 |
+| 选择、合并与导出 | [MigrationPreview](src/main/java/gtnhclienttweaks/migration/transfer/MigrationPreview.java)、`migration/model`、`settings`、`merge` | `MigrationPreviewTest`、`SelectionSummaryTest`、`ClientTest` | 导出设置与服务器列表，按字段导入并重复导入。未选项不变，服务器不重复。 |
+| 模组差异与存档确认 | [PreviewFiles](src/main/java/gtnhclienttweaks/migration/transfer/PreviewFiles.java)、`ModCheck`、`MigrationReview` | `DeferredModCheckTest`、`ModComparisonTest` | 只选按键时无需比对。选中存档后可取消比对并重试，复核页只读，返回后须重新确认。 |
+| 存档、写入与恢复 | [BackupTransaction](src/main/java/gtnhclienttweaks/migration/transfer/BackupTransaction.java)、`WorldTargets`、`BackupRestore` | `BackupTransactionTest`、`RecoveryStartupNoticeTest` | 导入同名测试存档后恢复，检查原世界、独立副本和导入后修改过的文件都保留。 |
+| 版本、下载与换包 | [update](src/main/java/gtnhclienttweaks/update/)、`ui/UpdateScreen` | `UpdateTest`、`NameSyncTest`、`ProductionJarTest` | 核对模组列表和更新页版本、中英文提示。检查更新，确认开发版只能手动查看正式版信息。 |
+
+### 修改补丁
+
+- `Plugin` 保留启动快照，设置页编辑磁盘偏好。二者都通过 `ConfigStore` 读配置。写入前重读，升级旧格式先备份，更高版本只读。`Scale` 的半档与原版整数值配对，保存失败时保留原倍率。
+- 普通 Java 代码用 Forge 开发映射名，ASM 匹配生产类的字符串保留 SRG 名。合成站[同名模板](src/station/java/tconstruct/tools/gui/CraftingStationGui.java)只有外部类作为 `station.bin` 打包。占位类留在模板中，依赖重混淆的 Minecraft 字段访问留在主源码。
+- 更换 TinkersConstruct 时核对 [dependencies.gradle](dependencies.gradle) 并运行 `productionJarTest`。编译使用开发包，测试从 RetroFuturaGradle 的 SRG 输出和 TinkersConstruct 的 SRG 发行包读取生产目标类。槽位、裁剪和其他模组的交互仍需进游戏确认。
+
+### 页面与输入
+
+`MigrationFlow` 只持有当前页面的数据，避免返回后沿用旧预览。`MigrationJobs` 将读写交给后台任务，客户端线程接收结果。通过 `SingleClickScreen` 统一分发点击和滚轮，避免重建按钮后重复触发。列表的绘制与命中使用同一行边界。
+
+### 迁移代码的职责
+
+1. **读取。** `migration/discovery` 复查本实例记住的路径，磁盘扫描只查选定范围，不借用其他实例的缓存。目录和 ZIP 经 `DataSource` 校验路径，使用 `codec` 的有界读取。`MigrationPreview.read` 只扫描迁移数据。`PreviewFiles` 按导入或导出模式记录文件，在执行和发布前复核所选内容。
+2. **选择。** `MigrationData` 保存各功能的扫描结果，`SettingsReview` 比较字段，预设、编辑与风险确认统一经过 `MigrationSelection`。`SelectionSummary` 记录可选数、已选数和旧默认值选择。两页共用 `MigrationSection` 的分类顺序，新增类别时检查计数单位和资源包加载顺序等嵌套项，避免重复计数。
+3. **比对与复核。** 查看差异或导入单机存档时在后台执行 `compareMods`。取消后保留原选择，成功后用返回的预览创建 `MigrationPlan`。复核页和执行过程共用冻结的选择与统计。确认只对当次比对有效，返回选择页后丢弃计划。缺少有效清单时仍须确认存档风险，执行前重新比对，清单变化时拒绝写入。导出只在勾选时附带清单。
+4. **执行。** 导入 ZIP 前校验整个包，包括未选内容。矿脉、地图、节点、书签和服务器各自实现 [NativeFeature](src/main/java/gtnhclienttweaks/migration/transfer/NativeFeature.java) 的扫描、冲突判断与暂存。`ImportSession` 汇集到同一个事务，`ArchiveWriter` 负责导出协议。`pack` 对比额外模组，不安装模组。
+5. **提交与恢复。** `BackupTransaction` 先发布恢复记录，再改普通文件，最后移入存档目录。移入前失败可尝试回滚。首个目录开始移入后结果可能已对外可见，禁止取消。部分失败要保留已写数据和中断记录。`BackupCatalog` 列出备份，`BackupRestore` 核验所选记录。修改备份格式时验证[新旧备份的恢复行为](README.md#恢复备份)及旧目录识别。
+
+### 更新与换包
+
+`UpdateManager.View` 统一界面与后台的操作条件。应用更新时传入用户看到的快照，过期请求不能改变新会话。自动换包须能校验运行 JAR 和进程。独立改名还要求受支持的 Windows NTFS 路径且标准名称未占用。`UpdateManifest` 解析清单，`UpdateInstallation` 暂存并复核运行包。客户端和独立助手 `UpdateApplier` 共用 `PendingRecord`。点击应用与退出钩子共用一次启动任务，避免并发换包。后台校验后由客户端线程退出。文件归属或内容无法确认时保留现场，见[更新失败与回退](README.md#更新失败与回退)。
+
+## 环境和任务
+
+在有完整 Git 历史的仓库根目录，用 JDK 25 启动 Gradle Wrapper，同时准备 JDK 8 和 17。Windows 使用 `.\gradlew.bat`，Linux 和 macOS 使用 `bash ./gradlew`。首次构建可能需要下载依赖和工具链。缓存齐全可加 `--offline`，用 `javaToolchains` 检查本机 JDK。
+
+| 目的 | Windows 命令 |
+| --- | --- |
+| 为 IDE 准备 Minecraft 和 Forge 源码 | `.\gradlew.bat setupDecompWorkspace` |
+| 运行单个行为测试类，按上表替换类名 | `.\gradlew.bat test --tests '*MigrationPreviewTest'` |
+| 用 Java 8 运行行为测试，无需生成生产包 | `.\gradlew.bat test` |
+| 用 Java 17 运行 `ProductionJarTest`，检查基础类、覆盖类和生产补丁 | `.\gradlew.bat productionJarTest` |
+| 运行[构建逻辑测试](buildSrc/src/test/java/gtnhclienttweaks/gradle/)，验证版本、发行条目、占用规则与候选清单 | `.\gradlew.bat :buildSrc:test` |
+| 执行行为测试和生产包检查 | `.\gradlew.bat check` |
+| 构建生产包并执行项目检查 | `.\gradlew.bat build` |
+| 完整检查，[分支 CI](.github/workflows/build-and-test.yml) 还会验证安装 | `.\gradlew.bat :buildSrc:test build` |
+| 通过 `check` 后安装到已有的测试实例 | `.\gradlew.bat installMod "-PmodsDir=D:\Games\GTNH\.minecraft\mods"` |
+
+- 生产 JAR 由 `reobfJar` 生成，位于 `build/libs/`。[installMod](gradle/distribution.gradle) 跳过内容相同的目标文件，遇到标准命名的其他本模组 JAR 或待更新包就停止。安装前仍需[手动检查改名副本](README.md#安装与升级)。
+- 行为测试和生产包报告分别在 `build/reports/tests/test/index.html`、`build/reports/tests/productionJarTest/index.html`，构建逻辑报告在 `buildSrc/build/reports/tests/test/index.html`。套件没有执行用例或全部跳过时，结果检查会失败。需从头构建用 `clean build`。Windows 若提示 Minecraft JAR 被占用，关闭占用程序，执行 `.\gradlew.bat --stop` 后重试。
+- 主代码按 Java 17 编译。GTNHGradle 通过 JVM Downgrader 生成 Java 8 基础类和 Java 17 覆盖类。新增 JDK API 或更换兼容线时，核对目标 GTNHLib 提供的降级实现与测试运行库是否一致。
+- 合成站模板作为资源跳过降级，换包助手在游戏外仅依赖 JRE，两者均独立按 Java 8 编译。修改助手依赖时同步检查 [addon.gradle](addon.gradle) 的 `standalone` 和 `UpdateApplier.CLASS_RESOURCES`。
+
+## 版本与发行
+
+日常构建从 Git 推导版本。修改兼容线、版本规则、更新清单或准备发布时参阅[发行指南](releases/README.md)。候选清单可用 [`prepareUpdateManifest` 离线生成](releases/README.md#离线生成候选清单)。任务归档与发行分开。
+
+## 文档维护
+
+[AGENTS.md](AGENTS.md) 管协作与授权，[玩家指南](README.md) 管使用与恢复，本页管开发与验收，发行指南管版本与发布。行为变化时就地更新对应段落，其他位置只链接。兼容范围、默认值和命令以对应配置、源码和构建任务为准。保留能解释约束或防止复发的原因与验证办法，任务过程留在 Git，临时计划达成后移除。提交前核对路径、标题锚点、示例和界面用语。
+
+## 归档与合入
 
 明确获准后一次只合入一个任务。以下 PowerShell 7 示例沿用同一会话，按任务替换名称、提交号、路径、对话 ID、摘要和验证结果。任一步失败即停，保留分支、已有归档、合并占位和现场，报告路径、分支及原因。
 
@@ -125,93 +195,3 @@ if ($LASTEXITCODE) { throw '合入提交失败' }
 | 撤销已合入的任务 | 从最新主线开新任务分支，执行 `git revert <主线提交>`，照常验收 |
 
 归档仅保存在本地仓库。备份时须包含 Git 历史和标签，单独复制源码无法恢复中间提交。
-
-## 环境和任务
-
-Windows 使用 `.\gradlew.bat`，Linux 和 macOS 使用 `bash ./gradlew`。JDK 25 运行 Gradle，CI 准备 JDK 8、17 和 25。若工具链下载受限，可在本机安装相应 JDK 并用 `javaToolchains` 确认发现结果。
-
-主代码按 Java 17 编译。GTNHGradle 使用 JVM Downgrader 生成一个多版本 JAR，包含 Java 8 基础类和 Java 17 覆盖类。降级调用所需的兼容实现由 GTNHLib 提供。新增 JDK API 时需验证目标整合包中的 GTNHLib 支持该调用。仅发布重混淆后的正式产物，`-predowngrade.jar` 是中间文件。
-
-合成站的 `station.bin` 作为资源打包，独立更新助手在游戏外运行。二者均单独按 Java 8 编译。调整助手依赖时同步检查 `addon.gradle` 的 `standalone` 和 `UpdateApplier.CLASS_RESOURCES`，确保助手只需要 JRE。
-
-| Wrapper 任务 | 用途 |
-| --- | --- |
-| `setupDecompWorkspace` | 首次配置 IDE 时准备 Minecraft 和 Forge 源码 |
-| `test` | 用 Java 8 跑行为测试，无需生成生产包。可用 `test --tests "*BackupTransactionTest"` 定向验证 |
-| `productionJarTest` | 用 Java 17 加载生产包的覆盖类，检查 Java 8 基础层及生产映射的补丁目标 |
-| `:buildSrc:test` | 在独立临时仓库验证标签、修订继承、发行条目及版本冲突规则 |
-| `check` | 运行行为测试和生产包验证。完整验收用 `:buildSrc:test build`，另含构建逻辑测试 |
-| `clean build` | 清理后构建和检查，生产包由 `reobfJar` 生成 |
-| `installMod -PmodsDir=...` | 检查后安装到已有的客户端 mods 目录 |
-| `verifyReleaseAvailable -PcandidateTag=...` | 只读核对候选版本与已占用版本，无需先打标签。公开版本需要联网 |
-| `prepareRelease -PreleaseTag=...` | 从干净的带标签提交生成本地发行文件 |
-| `prepareUpdateManifest` | 从现有清单和已核对的发行条目离线生成[候选清单](#离线生成候选清单) |
-
-各套件报告在 `build/reports/tests/<任务名>/index.html`，构建逻辑报告在 `buildSrc/build/reports/tests/test/index.html`。没有执行任何用例或全部跳过时，结果检查会失败。依赖已缓存后可以加 `--offline`。Windows 上若 `clean` 报告 Minecraft JAR 被锁定，先关闭正在使用该文件的程序，再运行 `.\gradlew.bat --stop` 并重试。
-
-使用官方 ExampleMod1.7.10 starter 的 Wrapper 和 GTNHGradle 约定插件。修改依赖用 `dependencies.gradle`，兼容线和 Forge 配置在 `gradle.properties`。构建从 Git 派生版本，由 GTNHGradle 写入 `BuildVersion.VALUE` 和 `mcmod.info`，并用于生产 JAR 的文件名。客户端、换包助手和 Gradle 共用 `VersionRules`。更新器只比较同轨道版本，归档迁移提示按模组自身版本比较，仍支持无轨道的旧归档。第三方依赖上下限仍按数字前缀比较。已有源码保留原格式，未启用自动风格检查。
-
-## 修改补丁
-
-普通 Java 代码使用 Forge 开发环境的映射名，ASM 匹配生产类的字符串保留 SRG 名称。`src/station/java` 中的同名模板独立编译，只有外部类以 `station.bin` 进入 JAR。不要把模板的占位类放入主源码。需要重混淆的 Minecraft 字段访问应留在主源码中。
-
-更换 TinkersConstruct 版本时，检查 `dependencies.gradle` 的坐标并运行 `productionJarTest`。编译使用开发包，补丁测试从 RetroFuturaGradle 的 SRG 输出和 TinkersConstruct 的 SRG 发行包直接读取目标类。更换兼容线时还要核对 GTNHLib 提供的 JVM Downgrader API 版本与测试运行时一致。合并前还应在独立 GTNH 测试实例验证以下行为。
-
-- 打开主菜单和暂停菜单中的设置，切换整数与半级缩放，检查按钮点击和滚动裁剪。
-- 给合成站连接大容量储物容器，检查四种布局、滚动条、槽位点击和 NEI 遮挡。
-- 在临时实例导出个人设置和服务器列表，预览、导入、重复导入并恢复备份。
-- 核对模组列表中的显示版本、更新检查以及中英文界面。
-
-## 迁移代码的职责
-
-- `MigrationPreview.read` 只扫描迁移数据。`PreviewFiles` 根据导入或导出模式记录文件，执行前与发布前复核所选文件。查看差异或准备导入单机存档时，在后台调用 `compareMods`，完成后以返回的预览冻结计划。新旧预览共享选择项，但旧计划中的确认仅适用于当时的比对结果。取消后保留原预览。
-- 存档导入必须先比对，缺少清单也要显示结果并确认风险。执行前重新计算清单，若已变化则拒绝写入。导出只在明确勾选时附带模组清单。
-- `MigrationData` 只保存对应功能的原生观察。设置字段比较与精确选择由 `SettingsReview` 负责。同一份预览的编辑命令统一经过一个 `MigrationSelection`，包括预设和风险确认。
-- `SelectionSummary` 记录各分类的可选数、已选数和旧默认值决定。`MigrationSection` 定义选择页和复核页共用的分类顺序。新增分类时同步检查两页的计数单位，以及资源包顺序等嵌套项是否只统计一次。
-- `MigrationPlan` 冻结本次选择和统计后才允许写入。复核行和页脚只读取计划里的数据。更改存档确认时复用同一份快照，返回选择页后丢弃旧计划。
-- 矿脉、地图、节点、书签和服务器各在自己的 NativeFeature 实现中负责扫描、风险和迁入。共用的文件检查、事务、归档协议仍由公共入口负责。增加新功能时不要把规则复制到多个入口。
-- BackupTransaction 在工作区先备妥恢复数据；普通文件可回滚，首个存档目录开始公开写入后不可取消。真实部分失败保留恢复记录和已写入数据，不能假装整组回滚。
-- MigrationFlow 的封闭状态持有相应页面唯一的数据，页面动作不得依赖不属于自己的历史预览。
-
-## 版本与发行
-
-日常开发使用自动派生的开发版。需要公开试用时按需选择 Beta 或 RC，普通修复优先提升补丁号。仅在需要固定内部快照时使用阶段标签，需要维持同一基础版本并提供累计更新时使用修订标签。已有版本、历史标签与旧版读取规则保持兼容。
-
-客户端、换包助手及构建共享 `VersionRules`。客户端和构建使用同一套清单与下载大小上限。`UpdateManager.View` 提供按钮和后台共用的操作条件，应用更新时传入用户看到的视图。适用范围来自清单声明，兼容判断仍按轨道与 `requiredMods` 执行。仅当能够校验运行 JAR 和进程时才提供自动换包，独立改名还要求受支持的 Windows NTFS 路径和未占用的标准名称。
-
-- 当前从 `main` 开出 `dev/2.9-<任务名>`。将来分线维护时，使用对应的兼容线分支（如 `2.9`）替代上述流程中的 `main`。分支中声明的兼容线须与 `bootstrapVersion` 一致。构建仍识别 `dev/<兼容线>`，无需额外创建集成分支。CI 支持两段和三段兼容线，也检查 `main`。分离 HEAD 不加任务名。
-- 新兼容线在 `gradle.properties` 设置起始机器版本，在 `releases/<兼容线>/compatibility.json` 声明 `gtnhRange` 和 `requiredMods`。参见 [2.9 配置](releases/2.9/compatibility.json)。范围使用同线的单个完整版本或以 `–` 连接的起止版本。依赖按模组 ID 设置可选的数字上下限 `min`、`max`，均含端点。构建把范围写入 `mcmod.info`，公开发行条目同时带上范围和依赖。迁移用的精确整合包基准另见 `packs.json`。
-- 开发构建需要完整 Git 历史。同线可达标签按 `git rev-list --count <base>..HEAD` 选最近基准。距离相同时先选公开版本较高的基准，再选同一公开基准下序号较高的阶段标签。这项规则只用于选 Git 基准。没有可达的同线标签时，用 `bootstrapVersion` 和唯一的根提交。日常开发无需确定下一次发行版本。新仓库的首次正式版也应按发布计划选择版本，启动基准不视为已发布的 Git 标签。
-- 同一个版本派生标签 `2.9/v0.4.2`、机器版本 `2.9-0.4.2` 和游戏内显示 `v0.4.2`。同一基础版本的公开顺序是 `-preN < -betaN < -rcN < 普通正式版 < +revN`。阶段版在公开基准后附加 `+stageN`。普通构建即使在标签提交也会附加 `+dev`、可选任务名、提交距离、提交者时间（UTC+08:00）和短哈希。未提交改动会追加 `.dirty`。内部版只能在游戏里手动查看正式更新信息。
-
-以下联网核查和发布操作仅在维护者另行授权发行时执行。发行标签打在已验证的主线提交上，保证后续修订可以追溯基准版本。
-
-1. 运行 `.\gradlew.bat verifyReleaseAvailable "-PcandidateTag=2.9/v0.4.2"`。核对本地标签、原项目公开标签及线上清单（包括历史记录）。同一基础版本的公开顺序只能前进。已有发布记录的兼容线若无法读取清单，核查会失败。该任务只检查版本占用，不代替标签构建的提交和继承校验。
-2. 添加 `releases/<兼容线>/v<模组版本>/notes.md`。修订版可包含问题修复、功能优化和小规模功能追加。序号从 1 开始连续递增，普通正式标签及每个前序修订标签必须对当前提交可达。维护者还需确认内容累计。保留历史标签、资产和链接。
-3. 运行 `.\gradlew.bat :buildSrc:test clean build`，检查报告并完成独立 GTNH 实例验证。维护者授权后，在已通过检查的提交上建立并推送规范标签。要在本地复核标签构建，在干净且位于该标签的工作树运行 `.\gradlew.bat build prepareRelease "-PreleaseTag=2.9/v0.4.2"`。本地准备文件可离线完成。
-4. 标签 CI 复查版本占用，测试生产包，核对 `build/release` 下的 JAR、SHA-256、发行说明及更新条目。阶段标签跳过联网查重，只保留内部 CI 产物。公开标签生成 GitHub 草稿，核对 GitHub 返回的资产名、字节数、摘要和实际下载链接后，保留 `verified-update-entry.json` 工作流产物。若核对失败，草稿保持未公开，不能用猜测的 URL 更新清单。
-5. 人工检查并公开草稿后，用实际公开链接重新下载，核对文件名、大小和 SHA-256。按下文生成本地候选，再由更新站点维护者审核 `update/<兼容线>/v1.json` 的变更。保留适用的 `history`、`prerelease` 和依赖限制。CI 无权写入更新站点。
-
-详见[过渡发布计划](releases/transition.md)。
-
-### 离线生成候选清单
-
-取更新站点当前版本的 `v1.json` 和标签 CI 核对过实际链接的 `verified-update-entry.json`，将示例中的路径改为本地文件。任务只在 `build/update-candidate/v1.json` 输出候选，不改输入，不访问或写入站点。
-
-```powershell
-.\gradlew.bat --offline prepareUpdateManifest "-PcurrentManifest=D:\Review\v1.json" "-PverifiedEntry=D:\Review\verified-update-entry.json"
-if ($LASTEXITCODE -ne 0) { throw '清单生成失败，请勿沿用上次候选' }
-git diff --no-index -- D:\Review\v1.json build/update-candidate/v1.json
-```
-
-`git diff --no-index` 返回 1 表示文件有差异。先核对目标版本、依赖、文件名、实际链接、大小及 SHA-256，再核对下列选版结果。
-
-- 普通正式版替换根条目，清除旧基准修订。只读根的旧端应能获取普通正式版。
-- 同基准累计修订写入 `stableRev`。新版应选中修订，根条目保持普通正式版。
-- 预发行写入 `prerelease`，保留该通道的旧说明。正式版追上预发行时，已过期的预发行和被替换的正式说明转入根历史。
-
-历史键使用机器版本，如 `2.9-0.4.1`。检查失败时按提示核对历史键、重复或冲突的说明、版本顺序及整份文件的 2 MiB UTF-8 上限。不得静默丢弃旧记录。任务只处理已有兼容线的新增发行，首次建站、撤回与正式发布仍由维护者处理。离线生成无法确认资产已公开或站点未变动，审核时若输入已变化，重新生成并复查差异。
-
-## 工程参考
-
-Tempora、TinkersConstruct、NotEnoughItems、Hodgepodge、GTNHLib、GT5-Unofficial 和 Angelica 的分支验证与标签发行分开。这里沿用这项约定和 GTNHLib、GT5 的 JUnit 5 配置，用仓库内可复用工作流处理本项目特有的安装检查、更新清单和草稿。
