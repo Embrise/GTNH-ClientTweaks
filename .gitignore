@@ -58,6 +58,10 @@ tags
 user.properties
 
 # Artifacts #
+## Understand Anything ##
+/.ua/
+/.understand-anything/
+
 ## Gradle ##
 bin/
 build/
