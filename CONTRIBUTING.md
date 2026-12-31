@@ -2,45 +2,90 @@
 
 ## 本地开发与验收
 
-当前 2.9 的主线是本地 `main`。每个任务独立开分支，验收后压缩为一条主线提交。无需 PR，日常开发不推送分支或标签。AI 协作规则见 [AGENTS.md](AGENTS.md)。
+当前 2.9 的主线是本地 `main`。一个任务包含可以一起验收和回退的实现、测试和必要文档。任务分支可多次提交，验收后压缩为一条主线提交。日常开发无需联网同步或开 PR。合入、推送和发行分别授权，详见 [AGENTS.md](AGENTS.md)。
 
 ### 开始一个任务
 
-先用 `git status -sb` 检查工作区。在干净的工作区从本地主线开分支，例如 `git switch -c dev/2.9-config-editor main`。任务名以小写字母开头，使用小写字母、数字和单个连字符分词。返工继续使用原分支。
+先运行 `git status -sb`、`git branch -vv` 和 `git worktree list`，确认当前改动、分支和各工作树的位置。主工作树通常检出 `main`，供查阅、验收和已授权的合入。仓库旁固定保留 `GTNH-ClientTweaks-Rebuild-worktrees`，每个任务使用一个子目录。
 
-按能否单独验收和回退划分任务。功能、对应测试和使用说明可以一起提交。顺手发现的独立问题另开任务。分支内允许多次提交，主线只保留最终结果。
+```text
+D:\Review\
+├── GTNH-ClientTweaks-Rebuild\                    main
+└── GTNH-ClientTweaks-Rebuild-worktrees\
+    ├── 2.9-config-editor\                        dev/2.9-config-editor
+    └── 2.9-menu-scale\                           dev/2.9-menu-scale
+```
+
+新任务从本地 `main` 创建 `dev/2.9-<任务名>`。任务名以小写字母开头，使用小写字母、数字和单个连字符分词。以下示例使用 PowerShell 7。按实际路径和任务名调整变量，后续步骤沿用这些变量。
+
+```powershell
+$repo = 'D:\Review\GTNH-ClientTweaks-Rebuild'
+$name = 'config-editor'
+$task = "${repo}-worktrees\2.9-$name"
+$branch = "dev/2.9-$name"
+git -C $repo worktree add -b $branch $task main &&
+git -C $task status -sb
+```
+
+返工时直接进入原工作树。分支仍在但没有检出时，用 `git -C $repo worktree add $task $branch` 重新关联。遇到目录冲突、已有改动或其他任务占用时，先核对归属，不强制检出、不覆盖、不替用户暂存或丢弃改动。
 
 ### 提交验收
 
-在任务分支提交完本次工作后，用 `git diff main...HEAD` 检查完整改动，用 `git diff --check main...HEAD` 检查空白错误。文档改动核对示例和链接，代码改动运行相关测试，涉及构建或版本规则时运行 `.\gradlew.bat :buildSrc:test build`。在对话里给出一份简短的验收说明。
+在任务工作树内开发、测试和提交。只清理本次产生且不再需要的临时文件，保留交付物和用户文件。提交后用 `git diff main...HEAD` 审阅完整改动，用 `git diff --check main...HEAD` 检查空白错误。文档改动核对示例和链接，代码改动运行相关测试，涉及构建或版本规则时运行 `.\gradlew.bat :buildSrc:test build`。
 
-- **验收对象**　分支名、`git rev-parse HEAD` 的提交号，涉及客户端时附生产 JAR 路径。
+用中文给出简短的验收说明。
+
+- **验收对象**　任务工作树路径、分支名、`git rev-parse HEAD` 的提交号，涉及客户端时附生产 JAR 路径。
 - **变更摘要**　解决了什么问题、用户可见的效果、关键实现及影响范围。
-- **验证结果**　执行过的检查、未验证项、已知风险，以及可以在独立实例复现的步骤和预期结果。
+- **验证结果**　执行过的检查、未验证项、已知风险，以及可复现的人工验收步骤和预期结果。客户端行为在独立实例验收。
 
-维护者明确同意合入后再继续。返工或整合新的主线改动后，重新验证并交付新的提交号。不能把旧提交的验收结果直接套用到新提交。
+检查通过后主动询问，例如“是否将 `dev/2.9-config-editor` 的提交 `<提交号>` 合入本地 `main`？”未获明确同意时保留任务工作树和分支。已有明确授权且覆盖本次合入时无需重复询问。返工或整合主线后重新验证，更新报告和提交号。仅针对旧提交的同意不适用于新提交。
 
 ### 归档与合入
 
-以下步骤以 `dev/2.9-config-editor` 为例。逐步执行，任何一步失败都保留任务分支和已有标签，先排查原因。
+获准合入后，用 `git worktree list` 找到检出 `main` 的工作树，将 `$repo` 指向它。若主工作树仍被旧任务占用且 `main` 尚未检出，可用 `git worktree add <空目录> main` 在固定父目录下单独检出主线，保留旧任务原状。
 
-1. **核对基线。** 在任务分支确认工作区干净、`HEAD` 等于验收的提交号，且 `git merge-base --is-ancestor main HEAD` 退出码为 0。若主线已前进，先在任务分支整合主线，再走验收流程。
-2. **保留原始历史。** 给任务分支末端打本地附注标签 `archive/<兼容线>/<任务名>-<短哈希>`。短哈希取自 `git rev-parse --short=7 HEAD`。附注记录分支、基线和变更摘要。禁止覆盖已有标签。归档标签不参与版本推导，也不触发发行。
-3. **压缩合并。** 切回主线，压缩已经归档的提交，检查暂存差异。标题沿用 `类型(范围): 中文摘要`，正文写清行为变化、必要的限制和归档标签，省略中间提交列表。
-4. **核验与清理。** 确认归档的 `^{commit}` 仍等于任务分支末端，主线与归档的 `^{tree}` 相同，工作区干净且相关检查通过。Squash 不保留原分支的父子关系，只有以上核验全部通过时才可用 `git branch -D dev/2.9-config-editor` 删除本地任务分支。保留标签和远程分支。
+1. **核对基线。** 确认 `$task` 检出 `$branch`，`$repo` 检出 `main`，两处 `git status -sb` 都干净。核对任务末端等于验收提交。若 `git -C $task merge-base --is-ancestor main HEAD` 返回 1，先在任务分支整合主线，再走验收流程。
+2. **归档原始历史。** 在任务工作树给验收提交打本地附注标签 `archive/<兼容线>/<任务名>-<短哈希>`。短哈希取自 `git rev-parse --short=7 HEAD`。附注记录分支、基线和变更摘要。禁止覆盖已有标签。归档不参与版本推导，也不触发发行。
+3. **压缩合并。** 在检出 `main` 的工作树合入归档，审阅暂存差异，确认暂存内容与归档完全一致。标题用 `类型(范围): 中文摘要`，正文写清行为变化、必要的限制和 `Archive: <标签>`，省略中间提交列表。
 
-下面是第 2、3 步的 PowerShell 7 示例。在已验收的任务分支上开始，按实际任务修改名称和说明。提交前核对暂存内容与归档完全一致。
+任何一步失败即停止，保留任务分支和已有归档。重试前查明主线和归档状态。已有归档指向验收提交时，从未完成的步骤继续，避免重复合入。
+
+把 `<验收提交号>` 换成报告中的完整提交号，按任务修改摘要。以下命令在提交前停下，供审阅差异。
 
 ```powershell
-$tag = "archive/2.9/config-editor-$(git rev-parse --short=7 HEAD)"
-git tag -a $tag HEAD -m "dev/2.9-config-editor，基线 main@$(git rev-parse --short main)，支持编辑客户端配置" &&
-git switch main &&
-git merge --squash $tag &&
-git diff --cached --stat &&
-git diff --cached --check &&
-git diff --cached --exit-code $tag &&
-git commit -m "feat(config): 支持在游戏内编辑客户端配置" -m "保存后提示哪些设置需要重启生效。" -m "Archive: $tag"
+$accepted = '<验收提交号>'
+if ((git -C $repo branch --show-current) -ne 'main') { throw '主线工作树不正确' }
+if ((git -C $task branch --show-current) -ne $branch) { throw '任务工作树不正确' }
+if ((git -C $task rev-parse HEAD) -ne $accepted) { throw '任务末端与验收提交不符' }
+foreach ($dir in $repo, $task) {
+    $changes = git -C $dir status --porcelain
+    if ($LASTEXITCODE -ne 0 -or $changes) { throw "请检查工作树 $dir" }
+}
+$tag = "archive/2.9/$name-$(git -C $task rev-parse --short=7 HEAD)"
+git -C $task merge-base --is-ancestor main HEAD &&
+git -C $task tag -a $tag $accepted -m "$branch，基线 main@$(git -C $task rev-parse --short main)，支持编辑客户端配置" &&
+git -C $repo merge --squash $tag &&
+git -C $repo diff --cached --check &&
+git -C $repo diff --cached
 ```
+
+确认差异符合预期后，核对暂存内容再提交。
+
+```powershell
+git -C $repo diff --cached --exit-code $tag &&
+git -C $repo commit -m "feat(config): 支持在游戏内编辑客户端配置" -m "保存后提示哪些设置需要重启生效。" -m "Archive: $tag"
+```
+
+### 核验与清理
+
+确认归档的 `^{commit}`、任务分支末端和验收提交三者相同，`main` 与归档的 `^{tree}` 相同，两处工作树干净且相关检查通过。用 `git -C $task status --short --ignored` 检查未跟踪和被忽略的文件。工作树移除时这些文件也可能被删除。有需保留的文件或归属不明时，保留工作树和分支并说明原因。
+
+只移除本任务的关联工作树。若旧任务仍在主工作树中，保留该工作树和分支，报告原因。
+
+1. 确认安全后，在任务目录外执行 `git -C $repo worktree remove $task`，不加 `--force`。
+2. 移除成功后，再次确认 `$branch` 仍指向验收提交，才可执行 `git -C $repo branch -D $branch`。压缩合并不保留原分支的父子关系，因此需要 `-D`。
+3. 保留固定父目录、本地归档和远程分支。报告主线提交、归档标签和工作区状态。
 
 ### 查阅与恢复
 
