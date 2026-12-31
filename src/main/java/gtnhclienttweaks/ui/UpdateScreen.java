@@ -79,14 +79,14 @@ public final class UpdateScreen extends SingleClickScreen {
 
     private void refresh() {
         UpdateManager.View next = UpdateManager.view();
-        State state = next.state;
-        State previous = view == null ? null : view.state;
+        State state = next.state();
+        State previous = view == null ? null : view.state();
         // A recheck clears the manager's manifests. Keep the last layout and scroll position
         // until the result arrives, but never let a stale action use the previous manifest.
         if (state == State.CHECKING && previous != null && !previous.isError() && !readingFailure && confirmation == null
                 && this.width == lastWidth && this.height == lastHeight) {
             if (previous != State.CHECKING) {
-                UpdateManifest retained = resolveNotesSource(view.stable, view.preview, view.active,
+                UpdateManifest retained = resolveNotesSource(view.stable(), view.preview(), view.active(),
                     view.hasTrackedPrereleaseUpdate(), view.hasTrackedIncompatiblePrerelease());
                 notesDrag = -1;
                 view = next;
@@ -103,20 +103,20 @@ public final class UpdateScreen extends SingleClickScreen {
             }
             return;
         }
-        UpdateManifest stable = next.stable;
-        UpdateManifest preview = next.preview;
-        UpdateManifest active = next.active;
+        UpdateManifest stable = next.stable();
+        UpdateManifest preview = next.preview();
+        UpdateManifest active = next.active();
         if (confirmation != null && (!next.canOfferPreview() || confirmation != preview)) {
             confirmation = null;
         }
-        boolean sameRelease = state == previous && stable == view.stable
-            && preview == view.preview && active == view.active;
-        if (sameRelease && java.util.Objects.equals(view.detail, next.detail)
-                && java.util.Objects.equals(view.conflict, next.conflict)
-                && java.util.Objects.equals(view.pending, next.pending)
-                && java.util.Objects.equals(view.current, next.current)
-                && view.canReplace == next.canReplace
-                && view.applying == next.applying
+        boolean sameRelease = state == previous && stable == view.stable()
+            && preview == view.preview() && active == view.active();
+        if (sameRelease && java.util.Objects.equals(view.detail(), next.detail())
+                && java.util.Objects.equals(view.conflict(), next.conflict())
+                && java.util.Objects.equals(view.pending(), next.pending())
+                && java.util.Objects.equals(view.current(), next.current())
+                && view.canReplace() == next.canReplace()
+                && view.applying() == next.applying()
                 && this.width == lastWidth && this.height == lastHeight) {
             view = next;
             return;
@@ -139,31 +139,31 @@ public final class UpdateScreen extends SingleClickScreen {
         notesDrag = -1;
         center = this.width / 2;
         notesWidth = Math.min(380, this.width - 20);
-        if (readingFailure && view.state.isError()) {
+        if (readingFailure && view.state().isError()) {
             rebuildFailureReader();
             return;
         }
-        UpdateManifest stable = view.stable;
-        UpdateManifest preview = view.preview;
-        UpdateManifest active = view.active;
+        UpdateManifest stable = view.stable();
+        UpdateManifest preview = view.preview();
+        UpdateManifest active = view.active();
         boolean trackedOk = confirmation == null && view.hasTrackedPrereleaseUpdate();
         boolean trackedBad = confirmation == null && view.hasTrackedIncompatiblePrerelease();
-        boolean upToDateMain = confirmation == null && view.state == State.UP_TO_DATE && !trackedOk && !trackedBad;
+        boolean upToDateMain = confirmation == null && view.state() == State.UP_TO_DATE && !trackedOk && !trackedBad;
         boolean showStableLine = confirmation == null && !upToDateMain && stable != null
-            && view.state != State.CHECKING && view.state != State.NO_MANIFEST && view.state != State.IDLE
-            && !view.state.isError();
+            && view.state() != State.CHECKING && view.state() != State.NO_MANIFEST && view.state() != State.IDLE
+            && !view.state().isError();
         resolveTargetLine(stable, showStableLine);
         resolveStatusAndDetail(stable, preview, trackedOk, trackedBad, upToDateMain);
 
         UpdateManifest notesSource = resolveNotesSource(stable, preview, active, trackedOk, trackedBad);
-        notes.release(this.fontRendererObj, notesSource, view.current, notesWidth - 2 * NOTE_INSET);
+        notes.release(this.fontRendererObj, notesSource, view.current(), notesWidth - 2 * NOTE_INSET);
 
         primary = primaryAction(trackedOk);
         boolean showPreviewEntry = confirmation == null && view.canOfferPreview() && !trackedOk && !trackedBad;
-        boolean hasActionRow = primary != Action.NONE || showPreviewEntry || view.state.isError();
-        boolean downloading = confirmation == null && view.state == State.DOWNLOADING;
+        boolean hasActionRow = primary != Action.NONE || showPreviewEntry || view.state().isError();
+        boolean downloading = confirmation == null && view.state() == State.DOWNLOADING;
         detailLines = UiChrome.wrapText(this.fontRendererObj, detailText, notesWidth - 12);
-        int visibleDetails = Math.min(view.state.isError() ? 1 : 2, detailLines.size());
+        int visibleDetails = Math.min(view.state().isError() ? 1 : 2, detailLines.size());
 
         int statusOffset = headerHeight();
         int cursor = statusOffset + 14;
@@ -211,7 +211,7 @@ public final class UpdateScreen extends SingleClickScreen {
     }
 
     private String currentLabel() {
-        return L10n.tr("gtnhclienttweaks.update.current", ModVersion.displayVersion(view.current));
+        return L10n.tr("gtnhclienttweaks.update.current", ModVersion.displayVersion(view.current()));
     }
 
     private String versionTransition() {
@@ -226,7 +226,7 @@ public final class UpdateScreen extends SingleClickScreen {
 
     /** A failed download's active manifest is display-only, never a new download action. */
     private UpdateManifest failedTarget() {
-        return view.state == State.DOWNLOAD_FAILED ? view.active : null;
+        return view.state() == State.DOWNLOAD_FAILED ? view.active() : null;
     }
 
     private String failedTargetLabel() {
@@ -244,7 +244,7 @@ public final class UpdateScreen extends SingleClickScreen {
         } else if (failedTarget() != null) {
             targetText = failedTargetLabel();
             targetColor = UiChrome.ACCENT_GOLD;
-        } else if (view.state == State.DOWNLOADING || view.state == State.READY_TO_APPLY) {
+        } else if (view.state() == State.DOWNLOADING || view.state() == State.READY_TO_APPLY) {
             String version = view.getEffectiveTargetVersion();
             if (version != null && !version.isEmpty()) targetText = L10n.tr("gtnhclienttweaks.update.target",
                 ModVersion.stageName(version), ModVersion.displayVersion(version));
@@ -276,7 +276,7 @@ public final class UpdateScreen extends SingleClickScreen {
 
         if (confirmation != null) {
             String stage = ModVersion.stageName(confirmation.version);
-            String conflict = view.conflict;
+            String conflict = view.conflict();
             if (conflict != null) {
                 statusText = L10n.tr("gtnhclienttweaks.update.state.previewIncompatible",
                     stage, ModVersion.displayVersion(confirmation.version));
@@ -286,7 +286,7 @@ public final class UpdateScreen extends SingleClickScreen {
             } else {
                 statusText = L10n.tr("gtnhclienttweaks.update.previewWarning", stage);
                 statusColor = UiChrome.ACCENT_GOLD;
-                if (!view.canReplace) {
+                if (!view.canReplace()) {
                     detailText = L10n.tr("gtnhclienttweaks.update.manualDownloadHint");
                 }
             }
@@ -294,7 +294,7 @@ public final class UpdateScreen extends SingleClickScreen {
         }
 
         if (upToDateMain) {
-            String current = view.current;
+            String current = view.current();
             if (stable == null || VersionRules.isSameStableRelease(stable.version, current)) {
                 statusText = L10n.tr("gtnhclienttweaks.update.onLatestStable");
                 statusColor = UiChrome.ACCENT_GREEN;
@@ -308,7 +308,7 @@ public final class UpdateScreen extends SingleClickScreen {
             statusText = L10n.tr("gtnhclienttweaks.update.state.previewAvailable", stage,
                 ModVersion.displayVersion(preview.version));
             statusColor = UiChrome.ACCENT_GOLD;
-            if (!view.canReplace) {
+            if (!view.canReplace()) {
                 detailText = L10n.tr("gtnhclienttweaks.update.manualDownloadHint");
             }
             return;
@@ -317,12 +317,12 @@ public final class UpdateScreen extends SingleClickScreen {
             statusText = L10n.tr("gtnhclienttweaks.update.state.previewIncompatible",
                 ModVersion.stageName(preview.version), ModVersion.displayVersion(preview.version));
             statusColor = UiChrome.ACCENT_RED;
-            detailText = view.conflict != null ? view.conflict : "";
+            detailText = view.conflict() != null ? view.conflict() : "";
             detailColor = UiChrome.ACCENT_RED;
             return;
         }
 
-        switch (view.state) {
+        switch (view.state()) {
             case CHECKING:
                 statusText = L10n.tr("gtnhclienttweaks.update.state.checking");
                 break;
@@ -332,43 +332,43 @@ public final class UpdateScreen extends SingleClickScreen {
             case UPDATE_AVAILABLE:
                 statusText = L10n.tr("gtnhclienttweaks.update.state.available");
                 statusColor = UiChrome.ACCENT_GREEN;
-                if (VersionRules.isDevelopment(view.current)) {
+                if (VersionRules.isDevelopment(view.current())) {
                     detailText = L10n.tr("gtnhclienttweaks.update.mgr.internalReadOnly");
-                } else if (!view.canReplace) {
+                } else if (!view.canReplace()) {
                     detailText = L10n.tr("gtnhclienttweaks.update.manualDownloadHint");
                 }
                 break;
             case INCOMPATIBLE_UPDATE:
                 statusText = L10n.tr("gtnhclienttweaks.update.state.incompatible");
                 statusColor = UiChrome.ACCENT_RED;
-                detailText = view.detail;
+                detailText = view.detail();
                 detailColor = UiChrome.ACCENT_RED;
                 break;
             case DOWNLOADING:
                 statusText = L10n.tr("gtnhclienttweaks.update.state.downloading");
                 break;
             case READY_TO_APPLY:
-                statusText = L10n.tr(view.applying ? "gtnhclienttweaks.update.state.applying"
+                statusText = L10n.tr(view.applying() ? "gtnhclienttweaks.update.state.applying"
                     : "gtnhclienttweaks.update.state.ready");
                 statusColor = UiChrome.ACCENT_GREEN;
-                if (!view.automaticReplacementSupported) {
+                if (!view.automaticReplacementSupported()) {
                     detailText = L10n.tr("gtnhclienttweaks.update.runtimeManualApply");
-                } else if (!view.canReplace) {
+                } else if (!view.canReplace()) {
                     detailText = L10n.tr("gtnhclienttweaks.update.mgr.applyUnavailable");
                 }
                 break;
             case CHECK_FAILED:
             case DOWNLOAD_FAILED:
             case RECOVERY_FAILED:
-                statusText = L10n.tr(view.state == State.RECOVERY_FAILED ? "gtnhclienttweaks.update.state.recoveryError"
-                    : view.state == State.DOWNLOAD_FAILED ? "gtnhclienttweaks.update.state.downloadError"
+                statusText = L10n.tr(view.state() == State.RECOVERY_FAILED ? "gtnhclienttweaks.update.state.recoveryError"
+                    : view.state() == State.DOWNLOAD_FAILED ? "gtnhclienttweaks.update.state.downloadError"
                     : "gtnhclienttweaks.update.state.checkError");
                 statusColor = UiChrome.ACCENT_RED;
-                detailText = view.detail;
+                detailText = view.detail();
                 detailColor = UiChrome.ACCENT_RED;
                 break;
             default:
-                statusText = L10n.tr(VersionRules.isDevelopment(view.current)
+                statusText = L10n.tr(VersionRules.isDevelopment(view.current())
                     ? "gtnhclienttweaks.update.mgr.internalReadOnly" : "gtnhclienttweaks.update.state.idle");
         }
     }
@@ -382,39 +382,39 @@ public final class UpdateScreen extends SingleClickScreen {
     ) {
         if (confirmation != null) return confirmation;
         if (trackedOk || trackedBad) return preview;
-        if (view.state == State.UPDATE_AVAILABLE || view.state == State.INCOMPATIBLE_UPDATE) return stable;
-        if (view.state == State.DOWNLOADING || view.state == State.READY_TO_APPLY)
+        if (view.state() == State.UPDATE_AVAILABLE || view.state() == State.INCOMPATIBLE_UPDATE) return stable;
+        if (view.state() == State.DOWNLOADING || view.state() == State.READY_TO_APPLY)
             return active != null && active.version.equals(view.getEffectiveTargetVersion()) ? active : null;
         return null;
     }
 
     private Action primaryAction(boolean trackedPreview) {
-        if (VersionRules.isDevelopment(view.current)) return Action.NONE;
+        if (VersionRules.isDevelopment(view.current())) return Action.NONE;
         if (confirmation != null) return Action.CONFIRM_PREVIEW;
-        if (view.state == State.READY_TO_APPLY) return view.automaticReplacementSupported && view.canReplace ? Action.APPLY : Action.NONE;
+        if (view.state() == State.READY_TO_APPLY) return view.automaticReplacementSupported() && view.canReplace() ? Action.APPLY : Action.NONE;
         if (trackedPreview) return Action.REVIEW_PREVIEW;
-        if (view.state == State.UPDATE_AVAILABLE) return Action.DOWNLOAD_STABLE;
+        if (view.state() == State.UPDATE_AVAILABLE) return Action.DOWNLOAD_STABLE;
         return Action.NONE;
     }
 
     private boolean canCheck() {
-        return confirmation == null && view.state != State.CHECKING
-            && view.state != State.DOWNLOADING && view.state != State.READY_TO_APPLY;
+        return confirmation == null && view.state() != State.CHECKING
+            && view.state() != State.DOWNLOADING && view.state() != State.READY_TO_APPLY;
     }
 
     private void buildFooter(int y) {
         int width = Math.min(100, (notesWidth - 10) / 3);
         int left = center - (3 * width + 10) / 2;
         addBtn(BTN_RELEASE, left, y, width, L10n.tr("gtnhclienttweaks.update.btn.openRelease"));
-        addBtn(BTN_CHECK, left + width + 5, y, width, L10n.tr(view.state.isError()
+        addBtn(BTN_CHECK, left + width + 5, y, width, L10n.tr(view.state().isError()
             ? "gtnhclienttweaks.update.btn.recheck" : "gtnhclienttweaks.update.btn.checkNow"))
             .enabled = canCheck();
         addBtn(BTN_BACK, left + 2 * (width + 5), y, width, L10n.tr("gtnhclienttweaks.update.btn.back"))
-            .enabled = !view.applying;
+            .enabled = !view.applying();
     }
 
     private void buildActions(int y, boolean offerPreview) {
-        if (view.state.isError()) {
+        if (view.state().isError()) {
             addBtn(BTN_FAILURE_DETAIL, center - 100, y, 200,
                 L10n.tr("gtnhclienttweaks.update.btn.failureDetail")).enabled = !detailText.isEmpty();
             return;
@@ -427,27 +427,27 @@ public final class UpdateScreen extends SingleClickScreen {
             switch (primary) {
                 case CONFIRM_PREVIEW:
                     label = L10n.tr("gtnhclienttweaks.update.btn.confirmPreview");
-                    enabled = confirmDelay == 0 && view.conflict == null
-                        && view.canReplace;
+                    enabled = confirmDelay == 0 && view.conflict() == null
+                        && view.canReplace();
                     break;
                 case APPLY:
                     label = L10n.tr(restart ? "gtnhclienttweaks.update.btn.restart"
                         : "gtnhclienttweaks.update.btn.apply");
-                    enabled = confirmDelay == 0 && !view.applying;
+                    enabled = confirmDelay == 0 && !view.applying();
                     break;
                 default:
-                    UpdateManifest target = primary == Action.REVIEW_PREVIEW ? view.preview : view.stable;
+                    UpdateManifest target = primary == Action.REVIEW_PREVIEW ? view.preview() : view.stable();
                     label = L10n.tr(primary == Action.REVIEW_PREVIEW
                         ? "gtnhclienttweaks.update.btn.viewVersion" : "gtnhclienttweaks.update.btn.downloadVersion",
                         ModVersion.displayVersion(target.version));
-                    enabled = view.canReplace;
+                    enabled = view.canReplace();
             }
             GuiButton action = addBtn(BTN_DOWNLOAD, center - (pair ? width + 5 : width / 2), y, width, label);
             action.enabled = enabled;
         }
         if (offerPreview) {
             addBtn(BTN_PREVIEW, center + (pair ? 5 : -width / 2), y, width,
-                L10n.tr("gtnhclienttweaks.update.btn.viewVersion", ModVersion.displayVersion(view.preview.version)));
+                L10n.tr("gtnhclienttweaks.update.btn.viewVersion", ModVersion.displayVersion(view.preview().version)));
         }
     }
 
@@ -457,7 +457,7 @@ public final class UpdateScreen extends SingleClickScreen {
     }
 
     private void back() {
-        if (view.applying) return;
+        if (view.applying()) return;
         if (readingFailure) {
             readingFailure = false;
             offset = 0;
@@ -486,8 +486,8 @@ public final class UpdateScreen extends SingleClickScreen {
         }
         // Dispatch only the action the player saw, even if a background check just finished.
         UpdateManager.View live = UpdateManager.view();
-        if (view.state != live.state || !this.buttonList.contains(b)) return;
-        if (id == BTN_FAILURE_DETAIL && view.state.isError() && !detailText.isEmpty()) {
+        if (view.state() != live.state() || !this.buttonList.contains(b)) return;
+        if (id == BTN_FAILURE_DETAIL && view.state().isError() && !detailText.isEmpty()) {
             readingFailure = true;
             offset = 0;
             rebuild();
@@ -503,24 +503,24 @@ public final class UpdateScreen extends SingleClickScreen {
         localFeedback = "";
         switch (id == BTN_PREVIEW ? Action.REVIEW_PREVIEW : primary) {
             case REVIEW_PREVIEW:
-                if (!live.canOfferPreview() || view.preview != live.preview) return;
-                confirmation = view.preview;
+                if (!live.canOfferPreview() || view.preview() != live.preview()) return;
+                confirmation = view.preview();
                 confirmDelay = CONFIRM_DELAY_TICKS;
                 offset = 0;
                 rebuild();
                 break;
             case CONFIRM_PREVIEW:
-                if (confirmDelay > 0 || confirmation != live.preview) return;
+                if (confirmDelay > 0 || confirmation != live.preview()) return;
                 UpdateManager.downloadAsync(confirmation);
                 confirmation = null;
                 break;
             case APPLY:
-                if (confirmDelay > 0 || !live.automaticReplacementSupported || !live.canReplace) return;
+                if (confirmDelay > 0 || !live.automaticReplacementSupported() || !live.canReplace()) return;
                 UpdateManager.applyAsync(restart);
                 refresh();
                 break;
             case DOWNLOAD_STABLE:
-                UpdateManager.downloadAsync(view.stable);
+                UpdateManager.downloadAsync(view.stable());
                 break;
         }
     }
@@ -558,8 +558,8 @@ public final class UpdateScreen extends SingleClickScreen {
 
         UiChrome.centered(this.fontRendererObj, statusText, center, statusY, this.width - 12, statusColor);
 
-        if (confirmation == null && view.state == State.DOWNLOADING) {
-            long dl = view.downloaded, total = view.total;
+        if (confirmation == null && view.state() == State.DOWNLOADING) {
+            long dl = view.downloaded(), total = view.total();
             int cur = total > 0 ? (int) Math.min(1000L, 1000L * dl / total) : -1;
             UiChrome.drawActivityBar(center - notesWidth / 2 + NOTE_INSET, progressY,
                 center + notesWidth / 2 - NOTE_INSET, progressY + 6,
@@ -572,7 +572,7 @@ public final class UpdateScreen extends SingleClickScreen {
         }
 
         if (!detailText.isEmpty()) {
-            int visibleDetails = Math.min(view.state.isError() ? 1 : 2, detailLines.size());
+            int visibleDetails = Math.min(view.state().isError() ? 1 : 2, detailLines.size());
             for (int i = 0; i < visibleDetails; i++) {
                 String text = detailLines.get(i);
                 if (i + 1 == visibleDetails && detailLines.size() > visibleDetails) text += "...";

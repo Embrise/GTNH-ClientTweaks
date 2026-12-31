@@ -10,8 +10,11 @@ import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.Collections;
+import java.util.Properties;
 import java.util.jar.Attributes;
 import java.util.jar.JarFile;
 import java.util.zip.ZipEntry;
@@ -34,6 +37,10 @@ class ProductionJarTest {
         assertEquals(version.jarFileName(), artifact.getName());
         assertTrue(UpdateFiles.verifyJar(artifact.toPath(), BuildVersion.VALUE, null));
         try (JarFile jar = new JarFile(artifact)) {
+            try (InputStream in = jar.getInputStream(jar.getEntry("mcmod.info"))) {
+                String info = new String(bytes(in), StandardCharsets.UTF_8);
+                assertTrue(info.contains("GTNH " + System.getProperty("gtnhRange")), info);
+            }
             Attributes attrs = jar.getManifest().getMainAttributes();
             assertEquals("gtnhclienttweaks.Plugin", attrs.getValue("FMLCorePlugin"));
             assertEquals("true", attrs.getValue("FMLCorePluginContainsFMLMod"));
@@ -41,6 +48,23 @@ class ProductionJarTest {
                     "gtnhclienttweaks/Plugin.class", "assets/gtnhclienttweaks/packs.json",
                     "assets/gtnhclienttweaks/lang/zh_CN.lang", "assets/gtnhclienttweaks/lang/en_US.lang"}) {
                 assertNotNull(jar.getEntry(entry), entry);
+            }
+        }
+    }
+
+    @Test void bothLanguagesCoverEveryReleaseStage() throws IOException {
+        try (JarFile jar = new JarFile(artifact)) {
+            for (String locale : new String[]{"zh_CN", "en_US"}) {
+                String entry = "assets/gtnhclienttweaks/lang/" + locale + ".lang";
+                Properties labels = new Properties();
+                try (InputStream in = jar.getInputStream(jar.getEntry(entry))) {
+                    labels.load(new InputStreamReader(in, StandardCharsets.UTF_8));
+                }
+                for (String suffix : new String[]{"-pre1", "-beta1", "-rc1", "", "+rev1", "+stage1", "+dev0.UTC8.202612292230.a1b2c3d"}) {
+                    String channel = VersionRules.parse("2.9-0.4.2" + suffix).channel();
+                    String key = "gtnhclienttweaks.update.stage." + channel;
+                    assertFalse(labels.getProperty(key, "").trim().isEmpty(), locale + " " + key);
+                }
             }
         }
     }
