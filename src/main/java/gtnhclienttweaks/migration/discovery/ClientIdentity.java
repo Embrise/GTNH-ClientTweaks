@@ -78,7 +78,7 @@ final class ClientIdentity {
         boolean wrapped = isWrappedGame(game);
         if (current) return new ClientProbe(ClientVerdict.INSUFFICIENT, wrapped && options);
         boolean clientEvidence = options || client.regular(game.resolve("servers.dat"))
-            || (config && client.regular(game.resolve(ConfigStore.PATH)))
+            || (config && client.regular(game.resolve(ConfigStore.FILE)))
             || (client.directory(game.resolve("saves")) && client.directory(game.resolve("saves/NEI"))
                 && client.directory(game.resolve("saves/NEI/global"))
                 && (client.regular(game.resolve("saves/NEI/global/bookmarks.ini"))
@@ -181,8 +181,8 @@ final class ClientIdentity {
         List<Path> roots = new ArrayList<>(2);
         roots.add(mods);
         MarkerReads reads = new MarkerReads();
-        Path versioned = mods.resolve("1.7.10");
-        if (reads.directory(versioned)) roots.add(versioned);
+        Path legacy = mods.resolve("1.7.10");
+        if (reads.directory(legacy)) roots.add(legacy);
         int opened = 0;
         for (Path root : roots) {
             try (DirectoryStream<Path> files = Files.newDirectoryStream(root)) {

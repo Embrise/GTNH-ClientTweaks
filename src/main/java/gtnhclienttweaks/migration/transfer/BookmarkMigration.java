@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration.transfer;
 
+import gtnhclienttweaks.migration.model.MigrationReport.Change;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.merge.NeiBookmarks;
@@ -13,6 +14,7 @@ import gtnhclienttweaks.migration.source.DataSource;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
+import java.util.*;
 
 final class BookmarkMigration implements NativeFeature {
     @Override public Category category() { return Category.NEI_GLOBAL; }
@@ -51,7 +53,7 @@ final class BookmarkMigration implements NativeFeature {
             if (res.changed) {
                 session.writeMerged(dst, dstBytes, res.data);
             }
-            session.addedNeiLines += res.addedCount;
+            session.count(Change.BOOKMARKS, res.addedCount);
         }
         session.estimate.advance();
     }

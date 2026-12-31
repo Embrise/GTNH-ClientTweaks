@@ -20,7 +20,7 @@ public final class ClientTweaks {
             MinecraftForge.EVENT_BUS.register(menus);
             ClientRegistry.registerKeyBinding(menus.openSettings);
             FMLCommonHandler.instance().bus().register(menus);
-            UpdateManager.initClient(Plugin.class);
+            UpdateManager.initClient();
         }
     }
 }

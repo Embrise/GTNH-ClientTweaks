@@ -3,14 +3,11 @@ package gtnhclienttweaks.ui;
 import gtnhclienttweaks.ui.shared.UiChrome;
 import gtnhclienttweaks.ui.shared.SingleClickScreen;
 
+import gtnhclienttweaks.ClientSettings;
+import gtnhclienttweaks.ClientSettings.StationState;
 import gtnhclienttweaks.common.L10n;
-import gtnhclienttweaks.config.ConfigStore;
-import gtnhclienttweaks.config.ConfigStore.Options;
 import gtnhclienttweaks.config.ConfigStore.Toggle;
-import gtnhclienttweaks.config.LoadedPatches;
-import gtnhclienttweaks.config.LoadedPatches.StationState;
 import gtnhclienttweaks.config.StorageLayout;
-import gtnhclienttweaks.station.Layout;
 import gtnhclienttweaks.update.UpdateManager;
 import java.io.IOException;
 import net.minecraft.client.gui.GuiButton;
@@ -22,7 +19,7 @@ import net.minecraft.client.gui.GuiScreen;
 public final class SettingsScreen extends SingleClickScreen {
     private final GuiScreen parent;
     private GuiButton btnUpdate;
-    private Options settings;
+    private ClientSettings settings;
     private boolean editable, confirmReset;
     private String error = "";
     private int center, first;
@@ -32,32 +29,43 @@ public final class SettingsScreen extends SingleClickScreen {
         this.parent = parent;
     }
 
-    @SuppressWarnings("unchecked")
-    private GuiButton addBtn(int id, int bx, int by, int bw, String text) {
-        GuiButton b = new GuiButton(id, bx, by, bw, 20, text);
-        b.enabled = true;
-        this.buttonList.add(b);
-        return b;
+    @FunctionalInterface
+    private interface Action {
+        void run() throws IOException;
     }
+
+    private static final class Control extends GuiButton {
+        final Action action;
+        final String hint;
+
+        Control(int id, int x, int y, int width, String title, String hint, Action action) {
+            super(id, x, y, width, 20, title);
+            this.hint = hint;
+            this.action = action;
+        }
+    }
+
+    @SuppressWarnings("unchecked")
+    private Control button(int x, int y, int width, String title, String hint, Action action) {
+        Control control = new Control(buttonList.size(), x, y, width, title, hint, action);
+        buttonList.add(control);
+        return control;
+    }
+
+    private static String tip(String key) { return L10n.tr("gtnhclienttweaks.settings.tip." + key); }
 
     public void initGui() {
         confirmReset = false;
-        readSettings(false);
-        rebuild();
-    }
-
-    // A failed write may mean another process replaced the file since this screen opened.
-    private void readSettings(boolean saveFailed) {
         try {
-            settings = ConfigStore.load();
-            editable = settings.editable();
-            error = editable ? "" : L10n.tr("gtnhclienttweaks.settings.readonly");
-            if (editable && saveFailed) error = L10n.tr("gtnhclienttweaks.settings.saveError");
+            settings = ClientSettings.load();
+            editable = true;
+            error = "";
         } catch (IOException | IllegalArgumentException ex) {
-            if (settings == null) settings = ConfigStore.defaults();
+            settings = ClientSettings.defaults();
             editable = false;
             error = L10n.tr("gtnhclienttweaks.settings.readError");
         }
+        rebuild();
     }
 
     private boolean on(Toggle key) {
@@ -68,7 +76,7 @@ public final class SettingsScreen extends SingleClickScreen {
         String stateKey = on(key) ? "gtnhclienttweaks.settings.toggleOn" : "gtnhclienttweaks.settings.toggleOff";
         String label = L10n.tr(stateKey, L10n.tr(titleKey));
         // Only a desired patch state that differs from the actually loaded patch is pending.
-        boolean pending = LoadedPatches.current().needsRestart(settings, key);
+        boolean pending = settings.needsRestart(key);
         if (!pending || !editable) return label;
         String suffix = " §e" + L10n.tr("gtnhclienttweaks.settings.pendingRestart");
         if (this.fontRendererObj.getStringWidth(label + suffix) > UiChrome.COLUMN_WIDTH - 8) {
@@ -107,10 +115,10 @@ public final class SettingsScreen extends SingleClickScreen {
 
         int left = layout.left, right = layout.right;
         int column = UiChrome.COLUMN_WIDTH;
-        addBtn(1, left, patchRow, column, toggle("gtnhclienttweaks.settings.scalePatch", Toggle.SCALE_PATCH)).enabled = editable;
-        addBtn(2, right, patchRow, column, toggle("gtnhclienttweaks.settings.stationPatch", Toggle.STATION_PATCH)).enabled = editable;
+        toggleButton(left, patchRow, Toggle.SCALE_PATCH, "scalePatch", "scale");
+        toggleButton(right, patchRow, Toggle.STATION_PATCH, "stationPatch", "station");
 
-        boolean station = LoadedPatches.current().stationState(settings).allowsLayoutPreference();
+        boolean station = settings.stationState().allowsLayoutPreference();
         // Share the second row with the two shorter layout names.
         int mirrorWidth = 106, originalWidth = 76, gap = 5;
         int originalX = left + mirrorWidth + gap, placementX = originalX + originalWidth + gap;
@@ -119,41 +127,38 @@ public final class SettingsScreen extends SingleClickScreen {
         layoutButton(StorageLayout.MIRROR, left, layoutRow2, mirrorWidth, station);
         layoutButton(StorageLayout.ORIGINAL, originalX, layoutRow2, originalWidth, station);
         String placement = on(Toggle.VERTICAL_SORT) ? "sortSide" : "sortTop";
-        addBtn(8, placementX, layoutRow2, right + column - placementX,
-            L10n.tr("gtnhclienttweaks.settings." + placement)).enabled =
-            editable && station && settings.layout != StorageLayout.ORIGINAL;
+        button(placementX, layoutRow2, right + column - placementX,
+            L10n.tr("gtnhclienttweaks.settings." + placement), tip("sortPlacement"),
+            () -> settings.toggle(Toggle.VERTICAL_SORT)).enabled =
+            editable && station && settings.layout() != StorageLayout.ORIGINAL;
 
-        addBtn(3, left, updateRow, column, toggle("gtnhclienttweaks.settings.autoCheck", Toggle.UPDATES)).enabled = editable;
-        btnUpdate = addBtn(6, right, updateRow, column, updateButtonLabel());
+        toggleButton(left, updateRow, Toggle.UPDATES, "autoCheck", "autoCheck");
+        btnUpdate = button(right, updateRow, column, updateButtonLabel(), tip("updates"),
+            () -> mc.displayGuiScreen(new UpdateScreen(this)));
 
         if (confirmReset) {
-            addBtn(5, left, actionRow, column, L10n.tr("gtnhclienttweaks.settings.resetCancel"));
-            addBtn(7, right, actionRow, column, L10n.tr("gtnhclienttweaks.settings.resetConfirm"))
-                .enabled = editable;
+            button(left, actionRow, column, L10n.tr("gtnhclienttweaks.settings.resetCancel"), null,
+                () -> confirmReset = false);
+            button(right, actionRow, column, L10n.tr("gtnhclienttweaks.settings.resetConfirm"), null,
+                settings::reset).enabled = editable;
         } else {
-            addBtn(4, left, actionRow, column, L10n.tr("gtnhclienttweaks.settings.reset"))
-                .enabled = editable;
-            addBtn(0, right, actionRow, column, L10n.tr("gtnhclienttweaks.settings.done"));
+            button(left, actionRow, column, L10n.tr("gtnhclienttweaks.settings.reset"), tip("reset"),
+                () -> confirmReset = true).enabled = editable;
+            button(right, actionRow, column, L10n.tr("gtnhclienttweaks.settings.done"), null,
+                () -> mc.displayGuiScreen(parent));
         }
     }
 
-    static final class LayoutButton extends GuiButton {
-        final StorageLayout mode;
-
-        LayoutButton(StorageLayout mode, int x, int y, int width, String marker) {
-            super(10 + mode.ordinal(), x, y, width, 20, marker + mode.title());
-            this.mode = mode;
-        }
-
-        Options select(Options current) { return current.withLayout(mode); }
+    private void toggleButton(int x, int y, Toggle key, String title, String hint) {
+        button(x, y, UiChrome.COLUMN_WIDTH, toggle("gtnhclienttweaks.settings." + title, key), tip(hint),
+            () -> settings.toggle(key)).enabled = editable;
     }
 
-    @SuppressWarnings("unchecked")
     private void layoutButton(StorageLayout mode, int x, int y, int width, boolean station) {
-        String marker = mode == settings.layout ? (station ? "§a✓ §f" : "✓ ") : "";
-        LayoutButton button = new LayoutButton(mode, x, y, width, marker);
-        button.enabled = editable && station;
-        this.buttonList.add(button);
+        String marker = mode == settings.layout() ? (station ? "§a✓ §f" : "✓ ") : "";
+        button(x, y, width, marker + mode.title(), mode.hint(), () -> {
+            if (mode != settings.layout()) settings.selectLayout(mode);
+        }).enabled = editable && station;
     }
 
     private static String updateButtonLabel() {
@@ -169,73 +174,34 @@ public final class SettingsScreen extends SingleClickScreen {
 
     @Override
     protected void onButton(GuiButton b) {
-        int id = b.id;
-        if (id == 0) {
-            confirmReset = false;
-            this.mc.displayGuiScreen(parent);
-            return;
-        }
-        if (id == 6) {
-            confirmReset = false;
-            this.mc.displayGuiScreen(new UpdateScreen(this));
-            return;
-        }
-        if (!editable || !b.enabled) return;
-
-        if (id == 4) {
-            confirmReset = true;
-            rebuild();
-            return;
-        }
-        if (id == 5) {
-            confirmReset = false;
-            rebuild();
-            return;
-        }
-        if (id == 7 && !confirmReset) return;
-        boolean wasConfirming = confirmReset;
+        if (!(b instanceof Control control) || !control.enabled || !buttonList.contains(b)) return;
         confirmReset = false;
-        if (b instanceof LayoutButton layout && layout.mode == settings.layout) {
-            if (wasConfirming) rebuild();
-            return;
-        }
-
         try {
-            if (b instanceof LayoutButton layout) {
-                settings = ConfigStore.edit(layout::select);
-            } else if (id == 7) {
-                settings = ConfigStore.edit(Options::resetPreferences);
-            } else {
-                Toggle key = switch (id) {
-                    case 1 -> Toggle.SCALE_PATCH;
-                    case 2 -> Toggle.STATION_PATCH;
-                    case 3 -> Toggle.UPDATES;
-                    case 8 -> Toggle.VERTICAL_SORT;
-                    default -> null;
-                };
-                if (key == null) return;
-                settings = ConfigStore.edit(current -> current.toggle(key));
-            }
-            if (b instanceof LayoutButton || id == 7 || id == 8) Layout.apply(settings);
+            control.action.run();
             error = "";
-        } catch (IOException | IllegalArgumentException ex) {
-            readSettings(true);
+        } catch (IOException | IllegalArgumentException failure) {
+            error = L10n.tr("gtnhclienttweaks.settings.saveError");
+            try {
+                settings = ClientSettings.load();
+            } catch (IOException unreadable) {
+                editable = false;
+            }
         }
-        rebuild();
+        if (mc.currentScreen == this) rebuild();
     }
 
     public void drawScreen(int mx, int my, float dt) {
         drawDefaultBackground();
         UiChrome.entryTitle(this.fontRendererObj, this.width, UiChrome.settingsTitle());
 
-        StationState station = LoadedPatches.current().stationState(settings);
+        StationState station = settings.stationState();
         lineAt(L10n.tr("gtnhclienttweaks.settings.section.patches"), first, UiChrome.TEXT_PRIMARY);
 
         String headerKey, layoutHint;
         switch (station) {
             case ACTIVE:
                 headerKey = "layout";
-                layoutHint = settings.layout.hint();
+                layoutHint = settings.layout().hint();
                 break;
             case STOP_PENDING:
                 headerKey = "layoutStopping";
@@ -259,7 +225,7 @@ public final class SettingsScreen extends SingleClickScreen {
 
         super.drawScreen(mx, my, dt);
 
-        String hoverTip = confirmReset ? L10n.tr("gtnhclienttweaks.settings.tip.resetConfirm") : hoverHint(mx, my);
+        String hoverTip = confirmReset ? tip("resetConfirm") : hoverHint(mx, my);
         int barLeft = Math.max(4, center - UiChrome.ENTRY_WIDTH / 2);
         int barRight = Math.min(this.width - 4, center + UiChrome.ENTRY_WIDTH / 2);
         int tipW = Math.max(40, barRight - barLeft - 8);
@@ -274,28 +240,11 @@ public final class SettingsScreen extends SingleClickScreen {
     }
 
     private String hoverHint(int mx, int my) {
-        for (Object obj : this.buttonList) {
-            GuiButton b = (GuiButton) obj;
-            if (!b.visible) continue;
-            if (mx >= b.xPosition && mx < b.xPosition + b.width
-                    && my >= b.yPosition && my < b.yPosition + b.height) {
-                return hoverHint(b);
-            }
+        for (Object obj : buttonList) {
+            if (obj instanceof Control b && b.visible && mx >= b.xPosition && mx < b.xPosition + b.width
+                    && my >= b.yPosition && my < b.yPosition + b.height) return b.hint;
         }
         return null;
-    }
-
-    private static String hoverHint(GuiButton button) {
-        if (button instanceof LayoutButton layout) return layout.mode.hint();
-        switch (button.id) {
-            case 1: return L10n.tr("gtnhclienttweaks.settings.tip.scale");
-            case 2: return L10n.tr("gtnhclienttweaks.settings.tip.station");
-            case 3: return L10n.tr("gtnhclienttweaks.settings.tip.autoCheck");
-            case 4: return L10n.tr("gtnhclienttweaks.settings.tip.reset");
-            case 6: return L10n.tr("gtnhclienttweaks.settings.tip.updates");
-            case 8: return L10n.tr("gtnhclienttweaks.settings.tip.sortPlacement");
-            default: return null;
-        }
     }
 
     private void lineAt(String text, int y, int color) {

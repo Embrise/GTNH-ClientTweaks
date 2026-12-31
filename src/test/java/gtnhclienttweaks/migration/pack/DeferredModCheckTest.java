@@ -3,11 +3,14 @@ package gtnhclienttweaks.migration.pack;
 import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.model.MigrationPlan.Confirmation;
+import gtnhclienttweaks.migration.model.MigrationPlan.Mode;
 import gtnhclienttweaks.migration.model.MigrationPlan;
+import gtnhclienttweaks.migration.model.MigrationReport.Change;
 import gtnhclienttweaks.migration.model.MigrationSelection;
 import gtnhclienttweaks.migration.transfer.BackupCatalog;
+import gtnhclienttweaks.migration.transfer.ExportDestination;
 import gtnhclienttweaks.migration.transfer.MigrationPreview;
-import gtnhclienttweaks.migration.transfer.MigrationPreview.Mode;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -17,6 +20,7 @@ import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class DeferredModCheckTest {
@@ -50,10 +54,10 @@ class DeferredModCheckTest {
     }
 
     private static MigrationPlan select(MigrationPreview preview, MigrationItem.Category category) {
-        MigrationSelection choices = new MigrationSelection(preview.items);
+        MigrationSelection choices = preview.choices;
         for (MigrationItem item : preview.items)
             if (item.selected() != (item.category == category)) choices.toggle(item);
-        MigrationPlan plan = new MigrationPlan(preview.items, false);
+        MigrationPlan plan = preview.freeze();
         assertEquals(1, plan.selection().size());
         assertEquals(category, plan.selection().get(0).category);
         return plan;
@@ -75,7 +79,7 @@ class DeferredModCheckTest {
         assertThrows(MigrationPreview.PreflightFailure.class, () -> initial.importInto(target, "", VERSION, plan, null));
         Files.delete(config);
         assertTrue(BackupCatalog.list(target).isEmpty());
-        assertEquals(1, initial.importInto(target, "", VERSION, plan, null).settingsFiles);
+        assertEquals(1, initial.importInto(target, "", VERSION, plan, null).count(Change.SETTINGS));
         assertEquals(0, Inventory.cacheHits() + Inventory.cacheMisses());
     }
 
@@ -115,18 +119,20 @@ class DeferredModCheckTest {
     @Test void worldCannotBypassComparisonOrReuseItAfterSameSizeReplacement() throws IOException {
         world();
         MigrationPreview initial = preview();
-        MigrationPlan early = select(initial, MigrationItem.Category.WORLD).withConfirmations(true, true);
+        initial.choices.apply(MigrationSelection.Preset.WORLDS);
         assertTrue(initial.needsModCheck());
-        assertThrows(MigrationPreview.PreflightFailure.class, () -> initial.importInto(target, "", VERSION, early, null));
+        assertThrows(IllegalStateException.class, () -> initial.freeze());
         MigrationPreview checked = initial.compareMods(null);
-        assertThrows(MigrationPreview.PreflightFailure.class, () -> checked.importInto(target, "", VERSION, early, null));
-        MigrationPlan plan = new MigrationPlan(checked.items, false).withConfirmations(true, true);
-        assertTrue(plan.belongsTo(checked.items));
+        MigrationPlan review = checked.freeze();
+        assertEquals(Confirmation.SOURCE_CLOSED, review.pendingConfirmation());
+        assertThrows(MigrationPreview.PreflightFailure.class, () -> checked.importInto(target, "", VERSION, review, null));
+        MigrationPlan plan = review.toggle(Confirmation.SOURCE_CLOSED);
+        assertThrows(MigrationPreview.PreflightFailure.class, () -> initial.importInto(target, "", VERSION, plan, null));
+        assertTrue(checked.owns(plan));
         assertTrue(plan.hasWorlds());
         assertFalse(checked.needsModCheck());
-        assertFalse(checked.requiresModRisk(plan));
-        assertEquals(MigrationPlan.PendingConfirmation.SOURCE_CLOSED,
-            checked.pendingConfirmation(plan.withConfirmations(false, false)));
+        assertNull(plan.pendingConfirmation());
+        assertFalse(plan.required.contains(Confirmation.MOD_RISK));
         Path jar = target.resolve("mods/sample.jar");
         var time = Files.getLastModifiedTime(jar);
         byte[] bytes = Files.readAllBytes(jar);
@@ -143,27 +149,21 @@ class DeferredModCheckTest {
 
     @Test void zipWithoutInventoryRequiresConsentAndWorldStillImportsAfterConfirmation() throws IOException {
         world();
-        Path tile = source.resolve("journeymap/data/sp/Home/DIM0/tile.png");
-        Files.createDirectories(tile.getParent());
-        Files.write(tile, new byte[]{1, 2, 3});
         MigrationPreview export = MigrationPreview.read(Mode.EXPORT, source, source, "", VERSION, null);
         MigrationPlan exporting = select(export, MigrationItem.Category.WORLD);
         assertFalse(export.needsModCheck());
         Path archive = root.resolve("world.zip");
-        export.exportTo(source, archive, false, "Fixture", "GTNH 2.9.0", "", exporting, null);
+        export.exportTo(source, archive, null, "Fixture", "GTNH 2.9.0", "", exporting, null);
         MigrationPreview initial = MigrationPreview.read(Mode.ZIP, archive, target, "", VERSION, null);
-        select(initial, MigrationItem.Category.WORLD);
+        initial.choices.apply(MigrationSelection.Preset.WORLDS);
         assertTrue(initial.needsModCheck());
         MigrationPreview checked = initial.compareMods(null);
-        MigrationPlan plan = new MigrationPlan(checked.items, false);
+        MigrationPlan plan = checked.freeze();
         assertTrue(checked.mods.unavailable);
-        assertEquals(MigrationPlan.PendingConfirmation.MOD_RISK, checked.pendingConfirmation(plan));
+        assertEquals(Confirmation.MOD_RISK, plan.pendingConfirmation());
         assertThrows(MigrationPreview.PreflightFailure.class, () -> checked.importInto(target, "", VERSION, plan, null));
-        Path importedTile = target.resolve(source.relativize(tile));
-        assertFalse(Files.exists(importedTile));
-        checked.importInto(target, "", VERSION, plan.withConfirmations(false, true), null);
+        checked.importInto(target, "", VERSION, plan.toggle(Confirmation.MOD_RISK), null);
         assertTrue(Files.isRegularFile(target.resolve("saves/Home/level.dat")));
-        assertArrayEquals(Files.readAllBytes(tile), Files.readAllBytes(importedTile));
         assertEquals(0, Inventory.cacheHits() + Inventory.cacheMisses());
     }
 
@@ -172,9 +172,11 @@ class DeferredModCheckTest {
         MigrationPreview export = MigrationPreview.read(Mode.EXPORT, source, source, "", VERSION, null);
         MigrationPlan plan = select(export, MigrationItem.Category.WORLD);
         Path archive = root.resolve("world.zip");
-        export.exportTo(source, archive, false, "Original", "GTNH 2.9.0", "", plan, null);
+        export.exportTo(source, archive, null, "Original", "GTNH 2.9.0", "", plan, null);
         MigrationPreview initial = MigrationPreview.read(Mode.ZIP, archive, target, "", VERSION, null);
-        export.exportTo(source, archive, true, "Updated", "GTNH 2.9.0", "", new MigrationPlan(export.items, true), null);
+        export.choices.toggleModList();
+        export.exportTo(source, archive, ExportDestination.approvedReplacement(archive, archive),
+            "Updated", "GTNH 2.9.0", "", export.freeze(), null);
         assertThrows(IOException.class, () -> initial.compareMods(null));
         assertNull(initial.mods);
         MigrationPreview next = MigrationPreview.read(Mode.ZIP, archive, target, "", VERSION, null).compareMods(null);

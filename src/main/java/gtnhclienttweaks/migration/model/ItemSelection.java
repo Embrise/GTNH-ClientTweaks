@@ -59,7 +59,7 @@ final class ItemSelection {
 
     private static Set<String> ordinary(SettingsReview.FilePreview preview) {
         Set<String> keys = new HashSet<>(preview.changes.keySet());
-        keys.removeAll(preview.legacyDefaults.keySet());
+        keys.removeAll(preview.changedDefaults.keySet());
         return keys;
     }
 

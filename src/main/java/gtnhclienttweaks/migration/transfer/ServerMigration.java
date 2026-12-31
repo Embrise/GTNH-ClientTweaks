@@ -1,15 +1,16 @@
 package gtnhclienttweaks.migration.transfer;
 
+import gtnhclienttweaks.migration.model.MigrationReport.Change;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.merge.ServerList;
 import gtnhclienttweaks.migration.merge.MergeResult;
-import gtnhclienttweaks.migration.model.MigrationData;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.MigrationItem.Risk;
 import gtnhclienttweaks.migration.model.ScanCoverage;
+import gtnhclienttweaks.migration.model.ScanCoverage.Status;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
@@ -69,7 +70,7 @@ final class ServerMigration implements NativeFeature {
         if (res.changed) {
             session.writeMerged(dst, dstBytes, res.data);
         }
-        session.addedServers += res.addedCount;
+        session.count(Change.SERVERS, res.addedCount);
         session.estimate.advance();
     }
 
@@ -78,7 +79,7 @@ final class ServerMigration implements NativeFeature {
         NbtIo.ListTag servers = root.getList("servers");
         Set<Integer> selected = new HashSet<>();
         for (MigrationItem item : items) {
-            if (!(item.data() instanceof MigrationData.Server server) || !item.selected()) continue;
+            if (!(item.data() instanceof gtnhclienttweaks.migration.model.MigrationData.Server server) || !item.selected()) continue;
             int i = server.index();
             if (i < 0 || i >= servers.size() || !(servers.items.get(i) instanceof NbtIo.Compound)
                 || !item.sourceKey.equals(((NbtIo.Compound)servers.items.get(i)).getString("ip", "").trim()))

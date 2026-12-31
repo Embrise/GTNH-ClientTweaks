@@ -5,12 +5,9 @@ import gtnhclienttweaks.ui.shared.SingleClickScreen;
 
 import cpw.mods.fml.common.gameevent.TickEvent;
 import gtnhclienttweaks.common.L10n;
-import gtnhclienttweaks.migration.transfer.BackupCatalog;
 import gtnhclienttweaks.migration.transfer.BackupCatalog.InterruptedRecord;
-import gtnhclienttweaks.migration.transfer.BackupCatalog.NoticeSnapshot;
 import gtnhclienttweaks.migration.transfer.RecoveryNoticeState;
 import gtnhclienttweaks.ui.migration.MigrationScreen;
-import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.EnumSet;
@@ -27,20 +24,6 @@ final class RecoveryStartupNotice {
     private static final String CMM = "lumien.custommainmenu.gui.GuiCustom";
     private FutureTask<EnumSet<InterruptedRecord>> check;
     private boolean consumed;
-
-    static EnumSet<InterruptedRecord> records(Path game) throws IOException {
-        // Only plausible published records in the existing directly owned backup roots.
-        // Classification reads candidate metadata, never original files or data payloads.
-        EnumSet<InterruptedRecord> found = EnumSet.noneOf(InterruptedRecord.class);
-        RecoveryNoticeState acknowledged = RecoveryNoticeState.read(game);
-        for (Path backup : BackupCatalog.list(game)) {
-            NoticeSnapshot record = BackupCatalog.noticeSnapshot(backup);
-            if (record.kind != InterruptedRecord.NONE && !acknowledged.acknowledged(backup, record))
-                found.add(record.kind);
-            if (found.contains(InterruptedRecord.INCOMPLETE) && found.contains(InterruptedRecord.DAMAGED)) break;
-        }
-        return found;
-    }
 
     static boolean isMainMenu(GuiScreen screen) {
         if (screen == null) return false;
@@ -74,7 +57,7 @@ final class RecoveryStartupNotice {
             if (mc.mcDataDir == null) return;
             try {
                 Path game = mc.mcDataDir.toPath().toAbsolutePath().normalize();
-                check = new FutureTask<>(() -> records(game));
+                check = new FutureTask<>(() -> RecoveryNoticeState.pending(game));
                 Thread worker = new Thread(check, "GTNH-Recovery-Startup");
                 worker.setDaemon(true);
                 worker.start();

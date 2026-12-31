@@ -182,7 +182,7 @@ public final class MigrationItem {
     void chooseOrdinary(boolean value) {
         requireMutableChoice();
         if (!ordinaryAvailable()) return;
-        if (data instanceof MigrationData.Settings settings && settings.review().legacyDefaultCount() > 0)
+        if (data instanceof MigrationData.Settings settings && settings.review().changedDefaultCount() > 0)
             settings.review().chooseOrdinary(value);
         else choose(value);
     }
@@ -291,9 +291,9 @@ public final class MigrationItem {
             selection.choose(false);
             return;
         }
-        boolean hasLegacy = data instanceof MigrationData.Settings settings && settings.review().legacyDefaultCount() > 0;
-        selection.choose(!hasLegacy);
-        if (hasLegacy) settings().chooseOrdinary(true);
+        boolean hasDefaultChanges = data instanceof MigrationData.Settings settings && settings.review().changedDefaultCount() > 0;
+        selection.choose(!hasDefaultChanges);
+        if (hasDefaultChanges) settings().chooseOrdinary(true);
     }
 
     void acceptRisk() {

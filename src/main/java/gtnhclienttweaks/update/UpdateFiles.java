@@ -15,6 +15,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 import java.util.zip.ZipEntry;
@@ -23,6 +24,12 @@ import java.util.zip.ZipFile;
 /** Validates update artifacts and bounds reads of remote metadata. */
 public final class UpdateFiles {
     private UpdateFiles() {}
+
+    public static boolean isHttpUrl(String url) {
+        if (url == null) return false;
+        String lower = url.trim().toLowerCase(Locale.ROOT);
+        return lower.startsWith("https://") || lower.startsWith("http://");
+    }
 
     public static boolean verifyJar(Path jarFile, String expectedVersion, String expectedSha256) {
         String version = verifiedVersion(jarFile, expectedSha256);
@@ -52,7 +59,7 @@ public final class UpdateFiles {
         }
     }
 
-    private static final Pattern ROLLBACK = Pattern.compile("(GTNH-ClientTweaks-.+\\.jar)\\.([0-9a-f]{64})\\.ct-rollback");
+    private static final Pattern ROLLBACK = Pattern.compile("(GTNH-ClientTweaks-.+\\.jar)\\.([0-9a-f]{64})" + Pattern.quote(UpdateApplier.ROLLBACK_SUFFIX));
     private static final int BACKUP_LIMIT = 3;
     private record Rollback(Path file, long time, String name, String sha) {}
 
@@ -63,7 +70,7 @@ public final class UpdateFiles {
         Path standard = mods.resolve(release.jarFileName());
         List<Rollback> backups = new ArrayList<>();
         long now = System.currentTimeMillis();
-        try (DirectoryStream<Path> files = Files.newDirectoryStream(mods, "*.ct-rollback")) {
+        try (DirectoryStream<Path> files = Files.newDirectoryStream(mods, "*" + UpdateApplier.ROLLBACK_SUFFIX)) {
             for (Path path : files) {
                 java.util.regex.Matcher match = ROLLBACK.matcher(path.getFileName().toString());
                 if (match.matches() && UpdateApplier.standardNames(mods.resolve(match.group(1)), standard)

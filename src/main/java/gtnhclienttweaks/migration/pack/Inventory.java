@@ -28,10 +28,10 @@ final class Inventory {
         final Map<String,String> metaIds;
         final Map<String,JarMetadata.Declaration> declarations;
 
-        CachedFile(Entry entry) {
+        CachedFile(Entry entry, boolean official) {
             hash = entry.hash;
             displayName = entry.displayName;
-            metaIds = Collections.unmodifiableMap(new TreeMap<>(entry.ids));
+            metaIds = official ? null : Collections.unmodifiableMap(new TreeMap<>(entry.ids));
             declarations = Collections.unmodifiableMap(new TreeMap<>(entry.declarations));
         }
     }
@@ -129,6 +129,10 @@ final class Inventory {
         }
     }
 
+    static Inventory scan(Path root, String label) {
+        return scan(root, label, listFiles(root), null, 0, 0);
+    }
+
     static Inventory scan(Path root, String label, Listing listing,
                           MigrationProgress.Listener progress, int progressOffset, int progressTotal) {
         Inventory result = new Inventory(label);
@@ -149,6 +153,7 @@ final class Inventory {
             Entry entry = new Entry();
             entry.name = clean(name);
             entry.enabled = lower.endsWith(".jar");
+            Path key = null;
             try {
                 boundary.check(file);
                 BasicFileAttributes attrs = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
@@ -164,17 +169,37 @@ final class Inventory {
                     }
                 }
                 entry.hash = Sha256.toHex(digest.digest());
+                key = file.toAbsolutePath().normalize();
                 Map<String,Object> known = PackCatalog.MODS == null ? null :
                     MiniJson.asObject(PackCatalog.MODS.get(entry.hash));
-                if (result.includes(known, "versions")) {
+                boolean official = result.includes(known, "versions");
+                CachedFile cached;
+                synchronized (CACHE) {
+                    cached = CACHE.get(key);
+                    if (cached == null || !entry.hash.equals(cached.hash) || !official && cached.metaIds == null) {
+                        cached = null;
+                        cacheMisses++;
+                    } else cacheHits++;
+                }
+                if (official) {
                     entry.bundled = entry.enabled != result.includes(known, "disabled");
                     for (Object id : MiniJson.asArray(known.get("ids"))) entry.ids.put((String) id, "");
-                } else {
-                    loadMetadata(boundary, file, entry);
+                } else if (cached != null) {
+                    entry.ids.putAll(cached.metaIds);
+                    entry.declarations.putAll(cached.declarations);
+                    entry.displayName = cached.displayName;
+                } else readMeta(boundary.check(file), entry);
+                if (cached == null) {
+                    synchronized (CACHE) { CACHE.put(key, new CachedFile(entry, official)); }
+                }
+                if (!official) {
                     if (entry.ids.size() == 1 && entry.ids.containsKey("gtnhclienttweaks")) continue;
                     entry.replacement = !Collections.disjoint(result.officialIds, entry.ids.keySet());
                 }
             } catch (IOException | IllegalArgumentException | SecurityException unreadable) {
+                if (key != null) {
+                    synchronized (CACHE) { CACHE.remove(key); }
+                }
                 result.complete = false;
                 entry.ids.clear();
                 entry.declarations.clear();
@@ -185,24 +210,8 @@ final class Inventory {
         return result;
     }
 
-    // Official IDs already come from the catalog. Only parsed JAR metadata needs a cache.
-    private static void loadMetadata(DataSource.RootBoundary boundary, Path file, Entry entry) throws IOException {
-        Path key = file.toAbsolutePath().normalize();
-        CachedFile cached;
-        synchronized (CACHE) {
-            cached = CACHE.get(key);
-            if (cached == null || !entry.hash.equals(cached.hash)) {
-                cached = null;
-                cacheMisses++;
-            } else cacheHits++;
-        }
-        if (cached != null) {
-            entry.ids.putAll(cached.metaIds);
-            entry.declarations.putAll(cached.declarations);
-            entry.displayName = cached.displayName;
-            return;
-        }
-        List<Object> meta = JarMetadata.read(boundary.check(file));
+    private static void readMeta(Path file, Entry entry) throws IOException {
+        List<Object> meta = JarMetadata.read(file);
         if (meta == null || meta.size() > 64) throw new IOException();
         for (Object raw : meta) {
             Map<String,Object> mod = MiniJson.asObject(raw);
@@ -214,7 +223,6 @@ final class Inventory {
             entry.declarations.put(id, new JarMetadata.Declaration(id, mod));
             if (meta.size() == 1) entry.displayName = clean(MiniJson.asString(mod.get("name"), ""));
         }
-        synchronized (CACHE) { CACHE.put(key, new CachedFile(entry)); }
     }
 
     static boolean validId(String id) {
@@ -251,7 +259,7 @@ final class Inventory {
 
     static Inventory fromManifest(String label, Object raw) {
         Map<String,Object> section = MiniJson.asObject(raw);
-        if (section == null || !(section.get("complete") instanceof Boolean)) return null;
+        if (section == null) return null;
         List<Object> mods = MiniJson.asArray(section.get("entries"));
         if (mods == null || mods.size() > 256) return null;
         Inventory result = new Inventory(label);

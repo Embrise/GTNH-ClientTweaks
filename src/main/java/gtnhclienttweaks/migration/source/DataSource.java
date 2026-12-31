@@ -1,17 +1,17 @@
 package gtnhclienttweaks.migration.source;
 
-import gtnhclienttweaks.config.ConfigStore;
 import gtnhclienttweaks.common.L10n;
+import gtnhclienttweaks.config.ConfigStore;
 import gtnhclienttweaks.migration.MigrationProgress;
-import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.model.DiscoveredSource;
 import java.io.Closeable;
 import java.io.IOException;
 import java.io.InputStream;
-import java.nio.file.Files;
 import java.nio.file.FileSystems;
-import java.nio.file.Path;
+import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -386,9 +386,9 @@ public interface DataSource extends Closeable {
     default Object modSnapshot() { return null; }
     default String sourceInstance() { return ""; }
     default String modpackVersion() { return ""; }
-    default String exportedAt() { return ""; }
-    default String sourceNote() { return ""; }
-    default String sourceModVersion() { return ""; }
+    default DiscoveredSource description() {
+        return DiscoveredSource.directory(localRoot(), displayName(), subtitle(), modpackVersion(), 0);
+    }
 
     default boolean isArchive() { return false; }
     default Path localRoot() { return null; }
@@ -452,7 +452,7 @@ public interface DataSource extends Closeable {
 
     static boolean hasMigratableMarker(Path dir) {
         return Files.isRegularFile(dir.resolve("options.txt"))
-            || Files.isRegularFile(dir.resolve(ConfigStore.PATH))
+            || Files.isRegularFile(dir.resolve(ConfigStore.FILE))
             || Files.isDirectory(dir.resolve("visualprospecting"))
             || Files.isDirectory(dir.resolve("journeymap/data"))
             || Files.isDirectory(dir.resolve("TCNodeTracker"))

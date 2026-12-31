@@ -16,6 +16,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.util.Collections;
 import java.util.List;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.Map;
 import java.util.Properties;
 import java.util.jar.Attributes;
@@ -123,8 +125,8 @@ class ProductionJarTest {
         ScalePatch patch = new ScalePatch();
         assertSame(original, patch.transform("untouched", "unrelated", original));
         ClassNode node = verifiedPatch(patch, target, original);
-        assertEquals(1, node.fields.stream().filter(f -> f.name.equals("fractionalGui$quarters") && f.desc.equals("I")).count());
-        assertEquals(List.of("quarters(DIII)I"), hooks(node, SCALE));
+        assertEquals(1, node.fields.stream().filter(f -> f.name.equals("ct$scaleHalves") && f.desc.equals("I")).count());
+        assertEquals(List.of("halves(DIII)I"), hooks(node, SCALE));
     }
 
     @Test void stationPatchAppliesToTinkersConstruct() throws Exception {
@@ -139,8 +141,19 @@ class ProductionJarTest {
             .anyMatch(i -> i instanceof FieldInsnNode field && field.name.equals("field_146294_l")),
             "Expected SRG references in the production TConstruct GUI");
         ClassNode node = verifiedPatch(new StationPatch(), target, original);
-        assertEquals(8, node.methods.stream().filter(m -> m.name.startsWith("ct$")).count());
-        assertEquals(4, node.fields.stream().filter(f -> f.name.startsWith("ct$")).count());
+        Set<String> redirected = new HashSet<>();
+        for (MethodNode method : node.methods) {
+            if (method.name.startsWith("ct$")) continue;
+            for (var instruction : method.instructions.toArray()) {
+                if (instruction instanceof MethodInsnNode call && call.owner.equals(node.name)
+                        && call.name.startsWith("ct$")) {
+                    redirected.add(call.name);
+                    assertTrue(node.methods.stream().anyMatch(m -> m.name.equals(call.name) && m.desc.equals(call.desc)));
+                }
+            }
+        }
+        assertEquals(Set.of("ct$selectChestLayout", "ct$configureChestWidgets",
+            "ct$positionChestSlot", "ct$drawChestSlots", "ct$drawLShapedBorder", "ct$intersectsChest"), redirected);
         assertTrue(node.interfaces.contains(BUTTONS + "$Host"));
         assertTrue(node.methods.stream().anyMatch(m -> m.name.equals("ct$storageButtons")
             && m.desc.equals("()L" + BUTTONS + ";") && (m.access & Opcodes.ACC_PUBLIC) != 0));

@@ -1,128 +1,55 @@
 package gtnhclienttweaks.migration.model;
 
+import gtnhclienttweaks.migration.model.MigrationItem.Category.SummaryGroup;
 import java.nio.file.Path;
-import java.util.ArrayList;
-import java.util.Collections;
 import java.util.List;
+import java.util.Map;
 
+/** Display metadata only. Never use a listed name or count to choose the files to import. */
 public final class DiscoveredSource {
     public final Path path;
     public final boolean isZip;
-    public final String displayName;
-    public final String subtitle;
-    public final String sourceInstance;
-    public final String modpackVersion;
-    public final String exportedAt;
-    public final String note;
-    public final String modVersion;
-    public final long fileSize;
-    public final long lastModified;
-    public final int personalCount;
-    public final int multiplayerCount;
-    public final int worldCount;
-    public final int extraCount;
-    public final int customCfgCount;
+    public final String displayName, subtitle, sourceInstance, modpackVersion;
+    public final String exportedAt, note, modVersion;
+    public final long fileSize, lastModified;
+    public final Map<SummaryGroup, Integer> counts;
     public final int fileCount;
     public final List<String> worldNames;
 
-    public DiscoveredSource(Path path, boolean isZip, String displayName, String subtitle) {
-        this(path, isZip, displayName, subtitle, "", "", "", "", "", 0L, 0L);
+    public static DiscoveredSource directory(Path path, String name, String subtitle, String pack, long modified) {
+        return new DiscoveredSource(path, false, name, subtitle, name, pack, "", "", "", 0, modified,
+            Map.of(), 0, List.of());
     }
 
-    public DiscoveredSource(
-        Path path,
-        boolean isZip,
-        String displayName,
-        String subtitle,
-        String sourceInstance,
-        String modpackVersion,
-        String exportedAt,
-        String note,
-        long fileSize,
-        long lastModified
-    ) {
-        this(path, isZip, displayName, subtitle, sourceInstance, modpackVersion, exportedAt, note, "", fileSize, lastModified);
+    public static DiscoveredSource archive(Path path, String instance, String pack, String time, String note,
+            String producer, long size, long modified, Map<SummaryGroup, Integer> counts, int files, List<String> worlds) {
+        return new DiscoveredSource(path, true, path.getFileName().toString(), path.getParent().toString(),
+            instance, pack, time, note, producer, size, modified, counts, files, worlds);
     }
 
-    public DiscoveredSource(
-        Path path,
-        boolean isZip,
-        String displayName,
-        String subtitle,
-        String sourceInstance,
-        String modpackVersion,
-        String exportedAt,
-        String note,
-        String modVersion,
-        long fileSize,
-        long lastModified
-    ) {
-        this(path, isZip, displayName, subtitle, sourceInstance, modpackVersion, exportedAt, note, modVersion,
-            fileSize, lastModified, 0, 0, 0, 0, 0, Collections.<String>emptyList());
+    /** The temporary archive was verified before publication. Only its location changes. */
+    public DiscoveredSource publishedAt(Path target) {
+        if (!isZip) throw new IllegalStateException("Only archives can be published");
+        return archive(target, sourceInstance, modpackVersion, exportedAt, note, modVersion,
+            fileSize, lastModified, counts, fileCount, worldNames);
     }
 
-    public DiscoveredSource(
-        Path path,
-        boolean isZip,
-        String displayName,
-        String subtitle,
-        String sourceInstance,
-        String modpackVersion,
-        String exportedAt,
-        String note,
-        String modVersion,
-        long fileSize,
-        long lastModified,
-        int personalCount,
-        int multiplayerCount,
-        int worldCount,
-        int extraCount,
-        int fileCount,
-        List<String> worldNames
-    ) {
-        this(path, isZip, displayName, subtitle, sourceInstance, modpackVersion, exportedAt, note, modVersion,
-            fileSize, lastModified, personalCount, multiplayerCount, worldCount, extraCount, 0, fileCount, worldNames);
-    }
-
-    public DiscoveredSource(
-        Path path,
-        boolean isZip,
-        String displayName,
-        String subtitle,
-        String sourceInstance,
-        String modpackVersion,
-        String exportedAt,
-        String note,
-        String modVersion,
-        long fileSize,
-        long lastModified,
-        int personalCount,
-        int multiplayerCount,
-        int worldCount,
-        int extraCount,
-        int customCfgCount,
-        int fileCount,
-        List<String> worldNames
-    ) {
+    private DiscoveredSource(Path path, boolean zip, String name, String subtitle, String instance, String pack,
+            String time, String note, String producer, long size, long modified,
+            Map<SummaryGroup, Integer> counts, int files, List<String> worlds) {
         this.path = path;
-        this.isZip = isZip;
-        this.displayName = displayName;
+        isZip = zip;
+        displayName = name;
         this.subtitle = subtitle;
-        this.sourceInstance = sourceInstance == null ? "" : sourceInstance;
-        this.modpackVersion = modpackVersion == null ? "" : modpackVersion;
-        this.exportedAt = exportedAt == null ? "" : exportedAt;
-        this.note = note == null ? "" : note;
-        this.modVersion = modVersion == null ? "" : modVersion;
-        this.fileSize = fileSize;
-        this.lastModified = lastModified;
-        this.personalCount = personalCount;
-        this.multiplayerCount = multiplayerCount;
-        this.worldCount = worldCount;
-        this.extraCount = extraCount;
-        this.customCfgCount = customCfgCount;
-        this.fileCount = fileCount;
-        this.worldNames = worldNames == null || worldNames.isEmpty()
-            ? Collections.<String>emptyList()
-            : Collections.unmodifiableList(new ArrayList<>(worldNames));
+        sourceInstance = instance;
+        modpackVersion = pack;
+        exportedAt = time;
+        this.note = note;
+        modVersion = producer;
+        fileSize = size;
+        lastModified = modified;
+        this.counts = Map.copyOf(counts);
+        fileCount = files;
+        worldNames = List.copyOf(worlds);
     }
 }

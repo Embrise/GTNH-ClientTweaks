@@ -21,10 +21,12 @@ import java.util.Locale;
  * Minecraft JVM to exit and safely swap the mod JAR without holding any lock inside mods/.
  */
 public final class UpdateApplier {
+    static final String ROLLBACK_SUFFIX = ".ct-update-backup";
+
     private UpdateApplier() {}
 
     private static boolean standardPendingName(String name) {
-        String suffix = ".pending";
+        String suffix = PendingRecord.SUFFIX;
         return name.endsWith(suffix)
             && VersionRules.parseReleaseJarName(name.substring(0, name.length() - suffix.length())) != null;
     }
@@ -39,6 +41,11 @@ public final class UpdateApplier {
     };
 
     public static void main(String[] args) {
+        run(args, 60_000L);
+    }
+
+    // The wait budget is independently testable without waiting a minute.
+    private static void run(String[] args, long parentWaitMs) {
         if (args == null || args.length < 9) return;
         Path tempDir = Paths.get(args[6]);
         try {
@@ -51,7 +58,7 @@ public final class UpdateApplier {
                     return;
                 }
             }
-            if (pid <= 0L || !waitForParentExit(pid, 60_000L)) return;
+            if (pid <= 0L || !waitForParentExit(pid, parentWaitMs)) return;
             ProcessBuilder launcher = applyAndPlanRestart(args);
             if (launcher != null) {
                 try {
@@ -85,6 +92,7 @@ public final class UpdateApplier {
             throws IOException {
         String identity = attemptIdentity(active, runningSha, pending, sha);
         if (identity == null || identity.length() > 1024 || sidecar == null
+            || !PendingRecord.SIDECAR_NAME.equals(sidecar.getFileName().toString())
             || !sidecar.toAbsolutePath().normalize().getParent().equals(active.toAbsolutePath().normalize().getParent()))
             throw new IOException("Invalid update attempt identity");
         Path record = failurePath(sidecar);
@@ -237,7 +245,7 @@ public final class UpdateApplier {
     private static ProcessBuilder applyAndPlanRestart(String[] args) {
         Path oldJar = Paths.get(args[1]);
         if (args[2].isEmpty()) {
-            // A previous updater already installed the bytes at the old path.
+            // The active JAR has already been installed under its original name.
             syncName(oldJar, Paths.get(args[3]), args[7]);
             return null;
         }
@@ -372,9 +380,20 @@ public final class UpdateApplier {
         }
     }
 
+    public static boolean applyNow(
+        Path oldJar,
+        Path pendingJar,
+        Path newJar,
+        String expectedSha256,
+        Path sidecar,
+        long lockWaitMs
+    ) {
+        return applyNow(oldJar, pendingJar, newJar, expectedSha256, sidecar, lockWaitMs, () -> {});
+    }
+
     static boolean applyNow(Path oldJar, Path pendingJar, Path newJar, String expectedSha256,
-                            Path sidecar, long lockWaitMs) {
-        return applyNow(oldJar, pendingJar, newJar, expectedSha256, sidecar, lockWaitMs, () -> {}, () -> {});
+                            Path sidecar, long lockWaitMs, Runnable afterBackup) {
+        return applyNow(oldJar, pendingJar, newJar, expectedSha256, sidecar, lockWaitMs, afterBackup, () -> {});
     }
 
     // A deterministic seam for the two native operations, including interrupted recovery.
@@ -397,12 +416,12 @@ public final class UpdateApplier {
                 || !Files.isRegularFile(active, LinkOption.NOFOLLOW_LINKS)
                 || !Files.isRegularFile(pending, LinkOption.NOFOLLOW_LINKS)
                 || !availableName(active, advertised)) return false;
-        // The launcher supplies the verified embedded identity independently of the file name.
+        // The launcher supplies the embedded identity even when the active path differs from the release name.
         if (backupName == null) backupName = active.getFileName().toString();
         VersionRules.Parsed current = VersionRules.parseReleaseJarName(backupName);
         VersionRules.Parsed target = VersionRules.parseReleaseJarName(advertised.getFileName().toString());
         if (!VersionRules.sameTrack(current, target) || target.compareProductVersion(current) <= 0
-                || !pending.getFileName().toString().equals(target.jarFileName() + ".pending")) return false;
+                || !pending.getFileName().toString().equals(target.jarFileName() + PendingRecord.SUFFIX)) return false;
 
         Path transaction = null, oldProof = null, pendingProof = null, incoming = null, held = null, backup = null;
         Path sideProof = null, attemptProof = null, record = null;
@@ -423,7 +442,8 @@ public final class UpdateApplier {
             if (!matchesSha256(incoming, expected)) return false;
             forceFile(incoming);
 
-            if (sidecar != null && active.getParent().equals(sidecar.toAbsolutePath().normalize().getParent())) {
+            if (sidecar != null && PendingRecord.SIDECAR_NAME.equals(sidecar.getFileName().toString())
+                    && active.getParent().equals(sidecar.toAbsolutePath().normalize().getParent())) {
                 record = sidecar.toAbsolutePath().normalize();
                 sideProof = captureRecord(record);
                 attemptProof = captureRecord(failurePath(record));
@@ -435,7 +455,7 @@ public final class UpdateApplier {
                 } catch (IOException | RuntimeException preserve) {}
             }
 
-            backup = active.resolveSibling(backupName + "." + oldSha + ".ct-rollback");
+            backup = active.resolveSibling(backupName + "." + oldSha + ROLLBACK_SUFFIX);
             boolean reuse = !Files.notExists(backup, LinkOption.NOFOLLOW_LINKS);
             if (!reuse) {
                 Path staged = transaction.resolve("rollback.copy");
@@ -683,8 +703,12 @@ public final class UpdateApplier {
     private static boolean waitForParentExit(long pid, long timeoutMs) {
         try {
             Class<?> phClass = Class.forName("java.lang.ProcessHandle");
-            Object handle = ((java.util.Optional<?>) phClass.getMethod("of", long.class).invoke(null, pid)).orElse(null);
-            if (handle == null) return true;
+            Method ofMethod = phClass.getMethod("of", long.class);
+            Object opt = ofMethod.invoke(null, pid);
+            Class<?> optClass = Class.forName("java.util.Optional");
+            boolean present = ((Boolean) optClass.getMethod("isPresent").invoke(opt)).booleanValue();
+            if (!present) return true;
+            Object handle = optClass.getMethod("get").invoke(opt);
             Method isAlive = phClass.getMethod("isAlive");
             long deadline = System.currentTimeMillis() + timeoutMs;
             while (System.currentTimeMillis() < deadline) {

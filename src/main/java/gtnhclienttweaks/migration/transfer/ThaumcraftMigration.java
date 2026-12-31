@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration.transfer;
 
+import gtnhclienttweaks.migration.model.MigrationReport.Change;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.merge.ThaumcraftNodes;
@@ -10,6 +11,7 @@ import gtnhclienttweaks.migration.model.MigrationItem.Risk;
 import gtnhclienttweaks.migration.model.ScanCoverage.Status;
 import java.io.IOException;
 import java.nio.file.*;
+import java.util.*;
 
 final class ThaumcraftMigration implements NativeFeature {
     @Override public Category category() { return Category.TC_NODES; }
@@ -47,7 +49,7 @@ final class ThaumcraftMigration implements NativeFeature {
         if (res.changed) {
             session.writeMerged(dstFile, dstBytes, res.data);
         }
-        session.addedNodes += res.addedCount;
+        session.count(Change.NODES, res.addedCount);
         session.estimate.advance();
     }
 

@@ -2,6 +2,7 @@ package gtnhclienttweaks.config;
 
 import gtnhclienttweaks.common.L10n;
 
+
 public enum StorageLayout {
     ADAPTIVE("gtnhclienttweaks.layout.adaptive.title", "gtnhclienttweaks.layout.adaptive.hint"),
     SYMMETRIC("gtnhclienttweaks.layout.symmetric.title", "gtnhclienttweaks.layout.symmetric.hint"),
@@ -21,12 +22,5 @@ public enum StorageLayout {
 
     public String hint() {
         return L10n.tr(hintKey);
-    }
-
-    static StorageLayout parse(String value) {
-        if (value != null) {
-            for (StorageLayout mode : values()) if (mode.name().equalsIgnoreCase(value.trim())) return mode;
-        }
-        return null;
     }
 }

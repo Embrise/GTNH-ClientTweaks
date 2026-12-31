@@ -21,7 +21,6 @@ public final class SourceInfo {
         return trimmed;
     }
 
-    public static final String MANIFEST_ENTRY = "gtnh-migration-manifest.json";
     public static final int MAX_NOTE_LENGTH = 160;
     private static final Pattern PACK_TITLE_VER = Pattern.compile(
         "(?i)(?:GT\\s*:?\\s*New\\s+Horizons|GTNH)\\s+v?(\\d+\\.\\d+(?:\\.\\d+)?(?:-[A-Za-z0-9.]+)?)");

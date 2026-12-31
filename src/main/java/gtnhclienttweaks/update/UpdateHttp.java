@@ -8,25 +8,23 @@ import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.net.URI;
+import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 
 /** Bounded HTTP transport. Only the manager publishes state to the client. */
 final class UpdateHttp {
     private UpdateHttp() {}
 
-    static final class HttpResult {
-        final int code;
-        final byte[] body;
-        HttpResult(int code, byte[] body) { this.code = code; this.body = body; }
-    }
-
-    static HttpResult manifest(String url, String currentVersion) throws IOException {
+    static UpdateManifest.Offers check(String url, String currentVersion) throws IOException {
         HttpURLConnection conn = openWithRedirects(url, currentVersion, 5000, 10000);
         try {
             int code = conn.getResponseCode();
-            if (code < 200 || code >= 300) return new HttpResult(code, new byte[0]);
+            if (code == 404) return new UpdateManifest.Offers(null, null, false);
+            if (code != 200) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.httpError", code));
             try (InputStream in = conn.getInputStream()) {
-                return new HttpResult(code, UpdateFiles.readStream(in, VersionRules.MAX_MANIFEST_BYTES));
+                byte[] body = UpdateFiles.readStream(in, VersionRules.MAX_MANIFEST_BYTES);
+                return UpdateManifest.offers(new String(body, StandardCharsets.UTF_8), currentVersion, URI.create(url));
             }
         } finally {
             conn.disconnect();
@@ -37,7 +35,7 @@ final class UpdateHttp {
         String current = rawUrl;
         String userAgent = "GTNH-ClientTweaks/" + currentVersion.split("[+]", 2)[0];
         for (int i = 0; i <= 5; i++) {
-            if (!UpdateFeed.acceptsUrl(current)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.unsupportedProtocol", current));
+            if (!UpdateFiles.isHttpUrl(current)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.unsupportedProtocol", current));
             HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(connectTimeoutMs);
@@ -53,7 +51,10 @@ final class UpdateHttp {
                 String location = conn.getHeaderField("Location");
                 if (location == null || location.trim().isEmpty())
                     throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.missingRedirect"));
-                current = new URL(conn.getURL(), location.trim()).toString();
+                URL redirect = new URL(conn.getURL(), location.trim());
+                if ("https".equals(conn.getURL().getProtocol()) && !"https".equals(redirect.getProtocol()))
+                    throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.invalidUrl"));
+                current = redirect.toString();
             } finally {
                 if (!handoff) conn.disconnect();
             }
@@ -61,13 +62,15 @@ final class UpdateHttp {
         throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.tooManyRedirects"));
     }
 
-    static void download(UpdateOffer m, String currentVersion, OutputStream out, Progress progress) throws IOException {
+    static void download(UpdateManifest m, String currentVersion, OutputStream out, Progress progress) throws IOException {
         HttpURLConnection conn = openWithRedirects(m.downloadUrl, currentVersion, 5000, 15000);
         try {
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.downloadHttpError", code));
             long contentLen = conn.getContentLengthLong();
             if (contentLen > VersionRules.MAX_DOWNLOAD_BYTES) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.tooLarge"));
+            if (contentLen >= 0 && contentLen != m.size)
+                throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.verifyFailed"));
             long received = 0;
             progress.accept(0, m.size);
 
@@ -83,9 +86,7 @@ final class UpdateHttp {
                     out.write(buf, 0, n);
                 }
             }
-            if (received != m.size)
-                throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.verifyFailed"));
-            if (!Sha256.toHex(md.digest()).equalsIgnoreCase(m.sha256)) {
+            if (received != m.size || !Sha256.toHex(md.digest()).equalsIgnoreCase(m.sha256)) {
                 throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.shaMismatch"));
             }
         } finally {

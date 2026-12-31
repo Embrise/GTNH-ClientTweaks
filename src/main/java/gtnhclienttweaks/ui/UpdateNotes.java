@@ -3,7 +3,7 @@ package gtnhclienttweaks.ui;
 import gtnhclienttweaks.ui.shared.UiChrome;
 
 import gtnhclienttweaks.common.ModVersion;
-import gtnhclienttweaks.update.UpdateOffer;
+import gtnhclienttweaks.update.UpdateManifest;
 import java.text.BreakIterator;
 import java.util.ArrayList;
 import java.util.List;
@@ -83,7 +83,7 @@ final class UpdateNotes extends Gui {
             rows.add(new NoteLine(line, 0, NOTE_STEP, BODY_COLOR, false, null));
     }
 
-    void release(FontRenderer fr, UpdateOffer source, String current, int maxWidth) {
+    void release(FontRenderer fr, UpdateManifest source, String current, int maxWidth) {
         rows.clear();
         if (source == null || source.summary.isEmpty()) return;
         Map<String, String> groups = source.notesSince(current);

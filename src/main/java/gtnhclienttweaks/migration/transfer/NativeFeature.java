@@ -43,7 +43,7 @@ sealed interface NativeFeature permits ProspectingMigration, JourneyMapMigration
     }
 
     record Check(DataSource src, Path target, String player, DataSource.PathObservation observed,
-                 Set<String> identicalFiles) {
+                 Set<String> unchanged) {
         Risk compare(MigrationItem item, Risk conflict) throws IOException {
             return ConflictPolicy.compareExisting(this, item, conflict, false, null);
         }

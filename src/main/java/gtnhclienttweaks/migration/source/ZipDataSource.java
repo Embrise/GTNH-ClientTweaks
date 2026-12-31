@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration.source;
 
+import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.common.Sha256;
 import gtnhclienttweaks.migration.MigrationProgress;
@@ -24,16 +25,15 @@ import java.util.zip.ZipFile;
 import static gtnhclienttweaks.migration.source.DataSource.*;
 
 public final class ZipDataSource implements DataSource {
-    public final Path zipPath;
     private final ZipFile zip;
     private final Map<String, ZipEntry> entries = new LinkedHashMap<>();
-    private final ArchiveManifest manifest;
+    private final TransferManifest manifest;
 
-    public ZipDataSource(Path zipPath) throws IOException {
-        this.zipPath = zipPath.toAbsolutePath().normalize();
-        zip = new ZipFile(this.zipPath.toFile(), StandardCharsets.UTF_8);
+    public ZipDataSource(Path path) throws IOException {
+        path = path.toAbsolutePath().normalize();
+        zip = new ZipFile(path.toFile(), StandardCharsets.UTF_8);
         try {
-            manifest = ArchiveManifest.read(zip);
+            manifest = TransferManifest.read(zip, path);
             indexEntries();
         } catch (IOException | RuntimeException e) {
             zip.close();
@@ -48,15 +48,15 @@ public final class ZipDataSource implements DataSource {
             MigrationProgress.checkCancelled();
             ZipEntry e = en.nextElement();
             String path = validateZipPath(e.getName());
-            if (e.isDirectory() || !path.equals(e.getName()) || e.getCrc() < 0) throw invalid();
             String key = path.toLowerCase(Locale.ROOT);
             for (int slash = key.indexOf('/'); slash >= 0; slash = key.indexOf('/', slash + 1)) {
                 String parent = key.substring(0, slash);
                 if (files.contains(parent)) throw invalid();
                 dirs.add(parent);
             }
-            if (key.isEmpty() || dirs.contains(key) || !files.add(key)) throw invalid();
-            if (!SourceInfo.MANIFEST_ENTRY.equals(path)) {
+            if (e.isDirectory() || !path.equals(e.getName()) || key.isEmpty() || dirs.contains(key) || !files.add(key))
+                throw invalid();
+            if (!TransferManifest.ENTRY.equals(path)) {
                 var info = manifest.files.get(path);
                 if (info == null || info.size() != e.getSize()) throw invalid();
             }
@@ -73,7 +73,7 @@ public final class ZipDataSource implements DataSource {
         byte[] buf = new byte[65536];
         java.security.MessageDigest sha = Sha256.sha256Digest();
         for (Map.Entry<String, ZipEntry> entry : entries.entrySet()) {
-            if (entry.getKey().equals(SourceInfo.MANIFEST_ENTRY)) continue;
+            if (entry.getKey().equals(TransferManifest.ENTRY)) continue;
             if (progress != null && count % 64 == 0)
                 progress.onProgress(L10n.tr("gtnhclienttweaks.migration.world.check", count + 1, total),
                     count, total);
@@ -98,20 +98,12 @@ public final class ZipDataSource implements DataSource {
             progress.onProgress(L10n.tr("gtnhclienttweaks.migration.world.check", count, total), count, total);
     }
 
-    @Override public String displayName() {
-        String origin = SourceInfo.formatPackOrigin(modpackVersion(), sourceInstance());
-        String name = zipPath.getFileName().toString();
-        if (origin.isEmpty()) return name;
-        return origin.contains("(") ? origin + " | " + name : origin + " (" + name + ")";
-    }
-
-    @Override public String subtitle() { return L10n.tr("gtnhclienttweaks.migration.ds.exportedAt", exportedAt()); }
-    @Override public String sourceInstance() { return manifest.sourceInstance; }
-    @Override public String modpackVersion() { return manifest.modpackVersion; }
-    @Override public String exportedAt() { return manifest.exportedAt; }
-    @Override public String sourceNote() { return manifest.note; }
-    @Override public String sourceModVersion() { return manifest.modVersion; }
-    @Override public Object modSnapshot() { return manifest.extraMods; }
+    @Override public DiscoveredSource description() { return manifest.source; }
+    @Override public Object modSnapshot() { return manifest.mods; }
+    @Override public String displayName() { return manifest.source.displayName; }
+    @Override public String subtitle() { return manifest.source.subtitle; }
+    @Override public String sourceInstance() { return manifest.source.sourceInstance; }
+    @Override public String modpackVersion() { return manifest.source.modpackVersion; }
 
     @Override public boolean exists(String relPath, Consumer<String> unreadable) {
         String p = normalizeRel(relPath);

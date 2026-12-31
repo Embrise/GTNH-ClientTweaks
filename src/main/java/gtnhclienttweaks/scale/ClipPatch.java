@@ -27,7 +27,7 @@ final class ClipPatch {
         }
         if (end == null) return 0;
         AbstractInsnNode store = next(get);
-        l.set(get, new FieldInsnNode(GETFIELD, SR, Q, "I"));
+        l.set(get, readScale());
         if (store.getOpcode() == I2D) {
             l.insertBefore(store, pixels("factor", "(I)F"));
             l.set(store, new InsnNode(F2D));

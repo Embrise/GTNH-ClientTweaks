@@ -9,7 +9,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
-import java.util.function.ObjLongConsumer;
 
 /** Plan and recheck the same native paths. A display name is never a destination. */
 final class ConflictPolicy {
@@ -22,10 +21,9 @@ final class ConflictPolicy {
             try { observed = new DataSource.PathObservation(target, src.localRoot() != null); }
             catch (IOException unreadable) { /* Relevant categories report READ_ERROR below. */ }
         }
-        NativeFeature.Check check = new NativeFeature.Check(src, target, player, observed, null);
         for (MigrationItem it : items) {
             try {
-                it.assessRisk(export ? null : risk(check, it));
+                it.assessRisk(export ? null : risk(new NativeFeature.Check(src, target, player, observed, null), it));
             } catch (IOException ex) {
                 it.assessRisk(Risk.READ_ERROR);
             }
@@ -33,16 +31,15 @@ final class ConflictPolicy {
     }
 
     static Set<String> verify(DataSource src, List<MigrationItem> items, Path target, String player) throws IOException {
-        Set<String> identicalFiles = new HashSet<>();
+        Set<String> unchanged = new HashSet<>();
         DataSource.PathObservation observed = new DataSource.PathObservation(target, src.localRoot() != null);
-        NativeFeature.Check check = new NativeFeature.Check(src, target, player, observed, identicalFiles);
+        var check = new NativeFeature.Check(src, target, player, observed, unchanged);
         for (MigrationItem it : items) {
-            if (!it.selected()) continue;
             if (!it.approvedRisk(risk(check, it)))
                 throw new IOException(L10n.tr("gtnhclienttweaks.migration.policy.needsConfirm", it.category.tag()));
         }
         observed.finish();
-        return identicalFiles;
+        return unchanged;
     }
 
     private static Risk risk(NativeFeature.Check check, MigrationItem item) throws IOException {
@@ -51,7 +48,7 @@ final class ConflictPolicy {
     }
 
     static Risk compareExisting(NativeFeature.Check check, MigrationItem it, Risk conflict,
-                                boolean requireExisting, ObjLongConsumer<String> onMatch) throws IOException {
+                                boolean requireExisting, java.util.function.BiConsumer<String, Long> onEqual) throws IOException {
         var observed = check.observed();
         if (observed == null) throw DataSource.invalid();
         var src = check.src();
@@ -67,7 +64,7 @@ final class ConflictPolicy {
                 try (DataSource.OpenedFile opened = src.openObserved(path)) {
                     // A metadata sweep cannot authorize a later actual content read.
                     if (attrs.size() == opened.size && streamsEqual(observed.checkForRead(file), opened.input, bufA, bufB)) {
-                        if (onMatch != null) onMatch.accept(path, opened.size);
+                        if (onEqual != null) onEqual.accept(path, opened.size);
                         continue;
                     }
                 }

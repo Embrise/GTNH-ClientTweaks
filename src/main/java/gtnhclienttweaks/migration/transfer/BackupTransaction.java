@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration.transfer;
 
+import gtnhclienttweaks.common.BuildVersion;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.common.Sha256;
 import gtnhclienttweaks.common.WindowsVolume;
@@ -18,7 +19,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.*;
 
-import static gtnhclienttweaks.migration.transfer.BackupManifest.*;
+import static gtnhclienttweaks.migration.transfer.BackupCatalog.*;
 
 /** Stage a whole operation, then publish its recovery data before touching the game. */
 final class BackupTransaction implements AutoCloseable {
@@ -27,17 +28,8 @@ final class BackupTransaction implements AutoCloseable {
     private final boolean plainTargets;
     private final String operation;
     private final String sourceLabel;
-    private final Map<Path, StagedChange> changes = new LinkedHashMap<>();
-
-    // Keep live file identity evidence out of the persisted change record.
-    private static final class StagedChange extends Change {
-        Path removalOwner;
-        BasicFileAttributes retainedOriginal, replacementKey;
-
-        StagedChange(Path rel, String before, String after) {
-            super(rel, before, after);
-        }
-    }
+    private record Prepared(Change change, String priorIdentity, Path removalOwner) {}
+    private final Map<Path, Prepared> changes = new LinkedHashMap<>();
 
     // A copied world is a new, independent save. File-level restore must never prune it.
     private final Map<Path, Path> trees = new LinkedHashMap<>();
@@ -76,14 +68,14 @@ final class BackupTransaction implements AutoCloseable {
         Path path = file.toAbsolutePath().normalize();
         if (!path.startsWith(root) || path.equals(root)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.invalidTarget"));
         Path rel = root.relativize(path);
-        String name = rel.toString().replace(File.separatorChar, '/');
+        String name = slash(rel);
         if (!validNativeName(name, File.separatorChar == (char) 92))
             throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.invalidPath", name));
         return rel;
     }
 
     static String digest(Path p) throws IOException {
-        return Sha256.computeSha256(p);
+        return Base64.getEncoder().encodeToString(Sha256.digestFile(p));
     }
 
     private static String state(Path file) throws IOException {
@@ -92,13 +84,12 @@ final class BackupTransaction implements AutoCloseable {
         return digest(file);
     }
 
-    private Path prepare(Path file) throws IOException {
-        // Staging only prepares transaction-owned output. recordExisting checks the
-        // actual target afresh when capturing original bytes.
-        Path rel = relativeName(file);
-        if (changes.containsKey(rel)) throw invalid();
-        begin();
-        return rel;
+    private static String identity(Path file) throws IOException {
+        BasicFileAttributes a = Files.readAttributes(file, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+        if (!a.isRegularFile()) throw changed();
+        // Supplement content comparison even on providers which omit the native file key.
+        String stamp = a.creationTime() + "|" + a.lastModifiedTime() + "|" + a.size() + "|" + a.fileKey();
+        return Sha256.toHex(Sha256.sha256Digest().digest(stamp.getBytes(StandardCharsets.UTF_8)));
     }
 
     void begin() throws IOException {
@@ -107,18 +98,15 @@ final class BackupTransaction implements AutoCloseable {
         session = new StagingArea(root);
         work = session.dir;
         Files.createDirectory(work.resolve("backup"));
-    }
-
-    boolean taken(String name) {
-        Path target = root.resolve(name);
-        return trees.containsKey(target) || !Files.notExists(target, LinkOption.NOFOLLOW_LINKS);
+        Files.createDirectory(work.resolve("backup/proof"));
     }
 
     Path newTree(String name) throws IOException {
         begin();
         Path target = root.resolve(name);
         relative(target);
-        if (taken(name)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.world.conflict", name));
+        if (trees.containsKey(target) || reserved(target) || !Files.notExists(target, LinkOption.NOFOLLOW_LINKS))
+            throw new IOException(L10n.tr("gtnhclienttweaks.migration.world.conflict", name));
         Path staging = Files.createTempDirectory(work, "tree-");
         trees.put(target, staging);
         return staging;
@@ -161,10 +149,11 @@ final class BackupTransaction implements AutoCloseable {
         for (Map.Entry<Path, Path> entry : trees.entrySet()) {
             checkTarget(entry.getKey());
             if (!Files.notExists(entry.getKey(), LinkOption.NOFOLLOW_LINKS)) throw invalid();
-            worldPublicationStarted = true;
             treeMarker("starting", index);
-            Files.move(boundary.check(entry.getValue()),
-                checkTarget(entry.getKey()), StandardCopyOption.ATOMIC_MOVE);
+            Path from = boundary.check(entry.getValue());
+            Path to = checkTarget(entry.getKey());
+            worldPublicationStarted = true;
+            Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
             treeMarker("moved", index++);
         }
     }
@@ -189,10 +178,10 @@ final class BackupTransaction implements AutoCloseable {
     void preserveAdditionDate(Path file, long modified, List<String> warnings) throws IOException {
         if (modified <= 0) return;
         Path rel = relativeName(file);
-        StagedChange change = changes.get(rel);
-        if (change == null || !change.added()) throw invalid();
-        // The same private anchor, not a second copy. Its content SHA is already recorded.
-        preserveStagedDate(stagedAnchor(rel), modified, change.after, -1, warnings);
+        Prepared prepared = changes.get(rel);
+        if (prepared == null || !prepared.change.addition()) throw invalid();
+        Change change = prepared.change;
+        preserveStagedDate(change.proof(work.resolve("backup")), modified, change.after(), -1, warnings);
     }
 
     // Only an optional metadata failure is recoverable. Real data/path failures remain
@@ -238,98 +227,94 @@ final class BackupTransaction implements AutoCloseable {
             && before.creationTime().equals(after.creationTime());
     }
 
-    private Path stagedAnchor(Path rel) {
-        return work.resolve("backup/added").resolve(rel);
-    }
+    private Path next(int number) { return work.resolve("next-" + number); }
+    private Path retained(Change change) { return work.resolve("previous-" + change.number()); }
 
-    private Path stagedRelative(Path rel) {
-        return work.resolve("next").resolve(rel);
+    private Path available(Path target) throws IOException {
+        Path path = relative(target);
+        if (changes.containsKey(path) || trees.containsKey(root.resolve(path)) || dir != null) throw invalid();
+        return path;
     }
 
     void writeMerged(Path file, byte[] input, byte[] output) throws IOException {
-        if (input == null) { writeNew(file, new ByteArrayInputStream(output)); return; }
-        write(file, output);
-        String expected = Sha256.toHex(Sha256.sha256Digest().digest(input));
-        if (!changes.get(relativeName(file)).before.equals(expected))
+        if (input == null) {
+            writeNew(file, new ByteArrayInputStream(output));
+            return;
+        }
+        Change change = replaceExisting(file, new ByteArrayInputStream(output), null);
+        String expected = Base64.getEncoder().encodeToString(Sha256.sha256Digest().digest(input));
+        if (!change.before().equals(expected)) {
+            stagingInvalid = true;
             throw new IOException(L10n.tr("gtnhclienttweaks.migration.err.stale"));
+        }
     }
 
     void write(Path file, byte[] bytes) throws IOException {
-        write(file, new ByteArrayInputStream(bytes));
+        replaceExisting(file, new ByteArrayInputStream(bytes), null);
     }
 
-    void write(Path file, InputStream in) throws IOException {
-        Path rel = prepare(file);
-        Path next = stagedRelative(rel);
-        Files.createDirectories(boundary.check(next.getParent()));
-        Files.copy(in, boundary.check(next));
-        recordExisting(rel, digest(next));
+    // Originals are independent byte copies. Only a proven removal may omit its replacement.
+    private Change replaceExisting(Path target, InputStream replacement, Path removalOwner) throws IOException {
+        Path rel = available(target);
+        Path file = checkTarget(root.resolve(rel));
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw changed();
+        begin();
+        int number = changes.size();
+        String prior = identity(file);
+        Path original = boundary.check(work.resolve("backup/files").resolve(rel));
+        Files.createDirectories(original.getParent());
+        try (InputStream in = Files.newInputStream(checkTarget(file), LinkOption.NOFOLLOW_LINKS)) {
+            Files.copy(in, boundary.check(original));
+        }
+        String before = digest(original);
+        String after = ABSENT, stamp = ABSENT;
+        if (removalOwner == null) {
+            Path next = boundary.check(next(number));
+            Files.copy(replacement, next);
+            after = digest(next);
+            stamp = identity(next);
+        }
+        Change change = new Change(number, rel, before, after, stamp, Files.size(original));
+        changes.put(rel, new Prepared(change, prior, removalOwner));
+        return change;
     }
 
-    // Extra files are additions only. Never capture a file that appeared during staging as an original.
-    void writeNew(Path file, InputStream in) throws IOException {
-        if (!writeNewIfAbsent(file, in)) throw changed();
+    void writeNew(Path file, InputStream input) throws IOException {
+        if (!writeNewIfAbsent(file, input)) throw changed();
     }
 
-    /** Test for an addition and stage it at the same boundary; an existing file is never written here. */
-    boolean writeNewIfAbsent(Path file, InputStream in) throws IOException {
-        Path rel = newRelativeIfAbsent(file);
-        if (rel == null) return false;
-        stageOwnedAddition(rel, out -> {
+    boolean writeNewIfAbsent(Path file, InputStream input) throws IOException {
+        return add(file, out -> {
             byte[] buffer = new byte[65536];
             int count;
-            while ((count = in.read(buffer)) != -1) out.write(buffer, 0, count);
+            while ((count = input.read(buffer)) != -1) out.write(buffer, 0, count);
         });
-        return true;
     }
 
-    /** Extra-file copies avoid opening their source if the target already exists. */
     boolean copyNewIfAbsent(Path file, DataSource source, String path) throws IOException {
-        Path rel = newRelativeIfAbsent(file);
-        if (rel == null) return false;
-        // Use the newly observed source opening: its actual length and ZIP CRC must
-        // still be checked while copying the one private anchor, not just at preflight.
-        stageOwnedAddition(rel, out -> source.transfer(path, out, new byte[65536]));
-        return true;
-    }
-
-    private Path newRelativeIfAbsent(Path file) throws IOException {
-        Path rel = relative(file);
-        if (changes.containsKey(rel)) throw invalid();
-        return Files.notExists(root.resolve(rel), LinkOption.NOFOLLOW_LINKS) ? rel : null;
+        return add(file, out -> source.transfer(path, out, new byte[65536]));
     }
 
     @FunctionalInterface
     private interface AdditionWriter { void write(OutputStream out) throws IOException; }
 
-    private void stageOwnedAddition(Path rel, AdditionWriter writer) throws IOException {
+    private boolean add(Path target, AdditionWriter writer) throws IOException {
+        Path rel = available(target);
+        if (!Files.notExists(root.resolve(rel), LinkOption.NOFOLLOW_LINKS)) return false;
         begin();
-        // The target will be a hard link to this private file. No second copy is needed.
-        Path anchor = stagedAnchor(rel);
-        Path parent = anchor.getParent();
-        if (!Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS))
-            Files.createDirectories(boundary.check(parent));
-        String after = copyNewDigest(writer, boundary.check(anchor));
-        changes.put(rel, new StagedChange(rel, ABSENT, after));
-    }
-
-    private String copyNewDigest(AdditionWriter writer, Path anchor) throws IOException {
+        int number = changes.size();
+        // An addition uses a private, numbered link. It is never an original file backup.
+        Path proof = boundary.check(work.resolve("backup/proof").resolve(Integer.toString(number)));
         MessageDigest md = Sha256.sha256Digest();
-        OutputStream created = Files.newOutputStream(anchor, StandardOpenOption.CREATE_NEW, StandardOpenOption.WRITE);
-        try (OutputStream out = new DigestOutputStream(created, md)) {
+        try (OutputStream out = new DigestOutputStream(Files.newOutputStream(proof, StandardOpenOption.CREATE_NEW), md)) {
             writer.write(out);
-        } catch (IOException | RuntimeException failure) {
-            // Never put a partially copied anchor into a published backup. If the owned
-            // directory changed, leave it alone and refuse to publish this transaction.
-            try { Files.delete(boundary.check(anchor)); }
-            catch (IOException | RuntimeException cleanup) {
-                stagingInvalid = true;
-                failure.addSuppressed(cleanup);
-            }
-            throw failure;
+        } catch (IOException | RuntimeException failed) {
+            stagingInvalid = true;
+            throw failed;
         }
-        // The published anchor is independently hashed at commit after callbacks.
-        return Sha256.toHex(md.digest());
+        Change change = new Change(number, rel, ABSENT, Base64.getEncoder().encodeToString(md.digest()), ABSENT, 0);
+        changes.put(rel, new Prepared(change, ABSENT, null));
+        return true;
     }
 
     private static IOException changed() {
@@ -360,33 +345,27 @@ final class BackupTransaction implements AutoCloseable {
         } catch (IOException failure) { return false; }
     }
 
-    /** Ordinary changes always have an original. New files must use the owned-addition path. */
-    private StagedChange recordExisting(Path rel, String after) throws IOException {
-        Path file = checkTarget(root.resolve(rel));
-        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw changed();
-        Path copy = work.resolve("backup/files").resolve(rel);
-        Files.createDirectories(boundary.check(copy.getParent()));
-        Files.copy(checkTarget(file), boundary.check(copy));
-        StagedChange change = new StagedChange(rel, digest(copy), after);
-        changes.put(rel, change);
-        return change;
-    }
-
-    private void saveManifest(Path folder) throws IOException {
-        List<String> planned = new ArrayList<>(trees.size());
-        for (Path target : trees.keySet()) planned.add(relativeName(target).toString().replace(File.separatorChar, '/'));
-        byte[] metadata = BackupManifest.encode(operation, sourceLabel, changes.values(), planned);
-        Path manifest = boundary.check(folder.resolve(MANIFEST));
-        Files.write(manifest, metadata, StandardOpenOption.CREATE_NEW);
-        byte[] hash = Sha256.toHex(Sha256.sha256Digest().digest(metadata)).getBytes(StandardCharsets.US_ASCII);
-        Files.write(boundary.check(folder.resolve(CHECKSUM)), hash, StandardOpenOption.CREATE_NEW);
-        // Fail before replacing any files if this filesystem cannot publish additions.
-        for (StagedChange c : changes.values()) if (c.added()) {
+    private void publishPlan() throws IOException {
+        Path folder = boundary.check(work.resolve("backup"));
+        Path parent = ClientTweaksPaths.backups(root);
+        StagingArea.managed(root, parent);
+        String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"));
+        Path point = parent.resolve(stamp + "-" + work.getFileName().toString().substring(4) + ".point");
+        List<Change> rows = new ArrayList<>();
+        for (Prepared prepared : changes.values()) rows.add(prepared.change);
+        // A volume without hard links must reject the entire batch before the first overwrite.
+        for (Change row : rows) {
+            if (!row.addition()) continue;
             Path probe = boundary.check(work.resolve("link-check"));
-            linkNew(probe, boundary.check(stagedAnchor(c.rel)));
-            Files.delete(boundary.check(probe));
+            linkNew(probe, boundary.check(row.proof(folder)));
+            Files.delete(probe);
             break;
         }
+        List<Path> worlds = new ArrayList<>();
+        for (Path target : trees.keySet()) worlds.add(relativeName(target));
+        new Journal(operation, sourceLabel, BuildVersion.VALUE, rows, worlds).save(folder, point);
+        publishBackup(folder, point);
+        dir = point;
     }
 
     // The typed observer is only UI feedback. Unlike the established stage callback it
@@ -406,20 +385,53 @@ final class BackupTransaction implements AutoCloseable {
         commit(progress, null);
     }
 
-    private void publishChange(StagedChange c) throws IOException {
-        Path file = root.resolve(c.rel);
-        // The recovery copy and staged replacement must both match the published metadata.
-        verifyOriginal(dir, c);
-        if (c.added()) {
-            publishOwnedAddition(c, file);
-        } else if (c.removalOwner != null) {
-            if (!state(checkTarget(file)).equals(c.before) || !sameOwner(c.removalOwner, file)) throw changed();
+    private void publishChange(Prepared prepared) throws IOException {
+        Change change = prepared.change;
+        Path file = root.resolve(change.path());
+        if (change.addition()) {
+            Path proof = boundary.check(change.proof(dir));
+            if (!state(proof).equals(change.after())) throw changed();
+            if (!Files.isDirectory(file.getParent(), LinkOption.NOFOLLOW_LINKS))
+                Files.createDirectories(checkTarget(file.getParent()));
+            linkNew(checkTarget(file), boundary.check(proof));
+            return;
+        }
+
+        verifyOriginal(dir, change);
+        if (!change.deletion()) {
+            Path next = boundary.check(next(change.number()));
+            if (!state(next).equals(change.after()) || !identity(next).equals(change.identity())) throw changed();
+            preserveForRollback(file, change);
+        }
+        if (!state(checkTarget(file)).equals(change.before())
+                || !identity(checkTarget(file)).equals(prepared.priorIdentity)) throw changed();
+        if (change.deletion()) {
+            if (!sameOwner(prepared.removalOwner, file)) throw changed();
             Files.delete(checkTarget(file));
         } else {
-            if (!state(boundary.check(stagedRelative(c.rel))).equals(c.after)) throw changed();
-            if (!retainOriginal(c, file) && !state(checkTarget(file)).equals(c.before)) throw changed();
-            publishReplacement(c, file);
+            Path candidate = boundary.check(next(change.number()));
+            if (Files.isRegularFile(retained(change), LinkOption.NOFOLLOW_LINKS)) {
+                // Keep the staged file as temporary proof for rollback only.
+                Path link = boundary.check(work.resolve("replacement"));
+                linkNew(link, candidate);
+                candidate = link;
+            }
+            replace(boundary.check(candidate), checkTarget(file));
         }
+    }
+
+    // Keep earlier addition proofs valid if an overwrite must be rolled back. Volumes
+    // without hard links can still restore the independent byte copy.
+    private void preserveForRollback(Path file, Change change) throws IOException {
+        Path previous = boundary.check(retained(change));
+        try {
+            Files.createLink(previous, checkTarget(file));
+        } catch (IOException | UnsupportedOperationException unavailable) {
+            if (Files.notExists(boundary.check(previous), LinkOption.NOFOLLOW_LINKS)
+                    && noEarlierOwner(checkTarget(file))) return;
+            throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.retainLink"), unavailable);
+        }
+        if (!sameOwner(previous, file)) throw changed();
     }
 
     void commit(MigrationProgress.Listener progress, BeforeTrees beforeTrees) throws IOException {
@@ -431,23 +443,18 @@ final class BackupTransaction implements AutoCloseable {
         String commitStage = L10n.tr("gtnhclienttweaks.migration.worker.commitStage");
         String rollbackStage = L10n.tr("gtnhclienttweaks.migration.worker.rollingBack");
         observeCommit(progress, commitStage, 0, total);
-        Path folder = boundary.check(work.resolve("backup"));
-        saveManifest(folder);
-        Path parent = ClientTweaksPaths.backups(root);
-        StagingArea.managed(root, parent);
-        String stamp = LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyyMMdd-HHmmss-SSS"));
-        Path published = parent.resolve(stamp + "-" + work.getFileName().toString().substring(4));
-        publishBackup(folder, published);
-        dir = published;
+        publishPlan();
         observeCommit(progress, commitStage, 1, total);
-        List<StagedChange> applied = new ArrayList<>();
+        List<Prepared> applied = new ArrayList<>();
         try {
-            for (StagedChange c : changes.values()) {
+            for (Prepared c : changes.values()) {
                 if (progress != null) progress.onProgress(L10n.tr("gtnhclienttweaks.migration.backup.applying",
                     applied.size() + 1, changes.size()), applied.size(), changes.size());
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
                 publishChange(c);
                 applied.add(c);
+                // An absent target alone cannot prove a delete in an interrupted restore.
+                if (c.change.deletion()) Files.createFile(boundary.check(dir.resolve(c.change.removedMarker())));
                 observeCommit(progress, commitStage, 1 + applied.size(), total);
             }
             if (progress != null && !applied.isEmpty())
@@ -508,24 +515,6 @@ final class BackupTransaction implements AutoCloseable {
         }
     }
 
-    private void publishOwnedAddition(StagedChange c, Path file) throws IOException {
-        Path anchor = boundary.check(dir.resolve("added").resolve(c.rel));
-        if (!state(anchor).equals(c.after)) throw changed();
-
-        // Do no target-directory IO before the potentially slow digest. Existing folders need
-        // no creation, but this is NOT proof of ownership (junctions can also be directories).
-        Path parent = file.getParent();
-        if (!Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS))
-            Files.createDirectories(checkTarget(parent));
-        // After the content read, recheck the actual anchor and target. Atomic create-if-absent
-        // refuses a competing target even when its bytes are identical to our staged content.
-        linkNew(checkTarget(file), boundary.check(anchor));
-    }
-
-    private Path retainedPath(Path rel) {
-        return work.resolve("retained-originals").resolve(rel);
-    }
-
     private static boolean knownNoHardLinks(String store) {
         String kind = store.toLowerCase(Locale.ROOT);
         return kind.equals("fat") || kind.equals("fat32") || kind.equals("exfat");
@@ -543,119 +532,49 @@ final class BackupTransaction implements AutoCloseable {
         } catch (IOException | RuntimeException unavailable) { return false; }
     }
 
-    private static IOException retainFailure(Throwable failure) {
-        return new IOException(L10n.tr("gtnhclienttweaks.migration.backup.retainLink"), failure);
-    }
-
-    private boolean retainOriginal(StagedChange c, Path file) throws IOException {
-        Path retained = retainedPath(c.rel);
-        if (!Files.isDirectory(retained.getParent(), LinkOption.NOFOLLOW_LINKS))
-            Files.createDirectories(boundary.check(retained.getParent()));
-        Path destination = checkTarget(file), link = boundary.check(retained);
-        if (!Files.isRegularFile(destination, LinkOption.NOFOLLOW_LINKS)
-                || !Files.notExists(link, LinkOption.NOFOLLOW_LINKS)) throw changed();
-        try {
-            Files.createLink(link, destination);
-        } catch (FileAlreadyExistsException conflict) {
-            throw changed();
-        } catch (UnsupportedOperationException | IOException unavailable) {
-            if (Files.notExists(boundary.check(link), LinkOption.NOFOLLOW_LINKS)
-                    && noEarlierOwner(checkTarget(file))) return false;
-            throw retainFailure(unavailable);
-        } catch (SecurityException unavailable) {
-            throw retainFailure(unavailable);
-        }
-        Path saved = boundary.check(link);
-        BasicFileAttributes attrs = Files.readAttributes(saved, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-        if (!attrs.isRegularFile()) throw changed();
-        c.retainedOriginal = attrs;
-        // Hash the preserved inode instead of the destination (one content check);
-        // after the potentially slow read, revalidate the actual destination's ownership.
-        if (!digest(saved).equals(c.before) || !sameOwner(link, file)) throw changed();
-        return true;
-    }
-
-    private Path checkedRetained(StagedChange c) throws IOException {
-        Path link = boundary.check(retainedPath(c.rel));
-        BasicFileAttributes expected = c.retainedOriginal;
-        BasicFileAttributes now = Files.readAttributes(link, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-        if (!now.isRegularFile() || !Objects.equals(expected.fileKey(), now.fileKey())
-                || !expected.creationTime().equals(now.creationTime())
-                || !expected.lastModifiedTime().equals(now.lastModifiedTime()) || expected.size() != now.size())
-            throw changed();
-        return link;
-    }
-
-    private void publishReplacement(StagedChange c, Path file) throws IOException {
-        Path next = boundary.check(stagedRelative(c.rel));
-        if (c.retainedOriginal != null) {
-            // Keep the already-staged inode as evidence until this live operation finishes.
-            // A single private scratch name is moved away on each successful replacement.
-            Path scratch = boundary.check(work.resolve("replacement"));
-            linkNew(scratch, next);
-            replace(boundary.check(scratch), checkTarget(file));
-        } else {
-            BasicFileAttributes attrs = Files.readAttributes(next, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            if (attrs.fileKey() != null) c.replacementKey = attrs;
-            replace(next, checkTarget(file));
-        }
-    }
-
-    private boolean stillOwnReplacement(StagedChange c, Path file) throws IOException {
-        if (c.retainedOriginal != null) return sameOwner(stagedRelative(c.rel), file);
-        BasicFileAttributes expected = c.replacementKey;
-        if (expected == null) return false;
-        BasicFileAttributes now = Files.readAttributes(checkTarget(file), BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-        return now.isRegularFile() && expected.fileKey().equals(now.fileKey())
-            && expected.creationTime().equals(now.creationTime()) && expected.lastModifiedTime().equals(now.lastModifiedTime())
-            && expected.size() == now.size();
-    }
-
     private static void replace(Path from, Path to) throws IOException {
         // Fail closed if the destination cannot be replaced atomically on this filesystem.
         Files.move(from, to, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }
 
-    private void rollback(List<StagedChange> applied) throws IOException {
+    private boolean matches(Path point, Change row, boolean rollingBack) throws IOException {
+        Path target = checkTarget(root.resolve(row.path()));
+        if (row.deletion()) return Files.notExists(target, LinkOption.NOFOLLOW_LINKS)
+            && (rollingBack || marker(point, row.removedMarker()) == Marker.PRESENT);
+        if (!Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS) || !digest(target).equals(row.after())) return false;
+        if (row.addition()) return sameOwner(row.proof(point), target);
+        if (rollingBack && Files.isRegularFile(retained(row), LinkOption.NOFOLLOW_LINKS)
+                && !sameOwner(next(row.number()), target)) return false;
+        return identity(checkTarget(target)).equals(row.identity());
+    }
+
+    private void rollback(List<Prepared> applied) throws IOException {
         Collections.reverse(applied);
         boolean conflict = false;
-        for (StagedChange c : applied) {
-            Path file = root.resolve(c.rel);
-            if (!state(checkTarget(file)).equals(c.after)
-                    || (c.added() && !sameOwner(dir.resolve("added").resolve(c.rel), file))) {
+        for (Prepared prepared : applied) {
+            Change row = prepared.change;
+            Path file = root.resolve(row.path());
+            if (!matches(dir, row, true)) {
                 conflict = true;
                 continue;
             }
-            if (c.added()) Files.delete(checkTarget(file));
-            else if (c.removalOwner != null) {
-                // Restore a previously removed owned addition to its original inode. A byte copy
-                // would break the existing backup's ownership proof and prevent a retry.
-                Path anchor = boundary.check(c.removalOwner);
-                if (!state(anchor).equals(c.before)) throw changed();
-                linkNew(checkTarget(file), boundary.check(anchor));
-            } else if (c.retainedOriginal != null) {
-                // The ordinary operation replaced a live inode. Restore that inode, not
-                // another byte-identical copy, so any earlier backup keeps its proof.
-                if (!state(checkedRetained(c)).equals(c.before)) throw changed();
-                if (!state(checkTarget(file)).equals(c.after) || !stillOwnReplacement(c, file)) {
-                    conflict = true;
-                    continue;
-                }
-                replace(checkedRetained(c), checkTarget(file));
-            } else {
-                Path copy = work.resolve("rollback");
-                Path original = boundary.check(dir.resolve("files").resolve(c.rel));
-                Files.copy(original, copy);
-                if (!digest(copy).equals(c.before)) throw invalid();
-                if (!state(checkTarget(file)).equals(c.after) || !stillOwnReplacement(c, file)) {
-                    conflict = true;
-                    Files.delete(boundary.check(copy));
-                    continue;
-                }
-                replace(boundary.check(copy), checkTarget(file));
+            if (row.addition()) {
+                Files.delete(checkTarget(file));
+                continue;
             }
+            if (row.deletion()) {
+                Path proof = boundary.check(prepared.removalOwner);
+                if (!state(proof).equals(row.before())) throw changed();
+                linkNew(checkTarget(file), boundary.check(proof));
+                continue;
+            }
+            Path original = boundary.check(retained(row));
+            if (Files.notExists(original, LinkOption.NOFOLLOW_LINKS))
+                Files.copy(boundary.check(row.original(dir)), original);
+            if (!state(original).equals(row.before()) || !matches(dir, row, true)) throw changed();
+            replace(boundary.check(original), checkTarget(file));
         }
-        if (conflict) throw invalid();
+        if (conflict) throw changed();
         Files.createFile(boundary.check(dir.resolve("rolled-back")));
     }
 
@@ -663,35 +582,29 @@ final class BackupTransaction implements AutoCloseable {
         if (session != null) session.close();
     }
 
-    BackupManifest readManifest(Path backup) throws IOException {
-        Path manifest = boundary.check(backup.resolve(MANIFEST));
-        Path hash = boundary.check(backup.resolve(CHECKSUM));
-        return BackupCatalog.readBackupManifest(manifest, hash);
+    void verifyOriginal(Path point, Change row) throws IOException {
+        if (row.addition()) return;
+        Path original = boundary.check(row.original(point));
+        if (!state(original).equals(row.before()) || Files.size(original) != row.bytes()) throw invalid();
     }
 
-    void verifyOriginal(Path backup, Change c) throws IOException {
-        if (!c.added() && !state(boundary.check(backup.resolve("files").resolve(c.rel))).equals(c.before))
-            throw invalid();
-    }
-
-    boolean stageInverse(Path backup, Change c) throws IOException {
-        Path file = checkTarget(root.resolve(c.rel));
-        if (Files.isDirectory(file, LinkOption.NOFOLLOW_LINKS) || !state(file).equals(c.after)) return false;
-        if (c.added()) {
-            // An identical replacement is still a different file. Require the live anchor.
-            Path owner = backup.resolve("added").resolve(c.rel);
-            if (!sameOwner(owner, file)) return false;
-            recordExisting(prepare(file), ABSENT).removalOwner = owner;
+    boolean stageInverse(Path point, Change row) throws IOException {
+        if (!matches(point, row, false)) return false;
+        Path file = root.resolve(row.path());
+        if (row.addition()) {
+            replaceExisting(file, null, row.proof(point));
         } else {
-            Path original = boundary.check(backup.resolve("files").resolve(c.rel));
-            if (!Files.isRegularFile(original, LinkOption.NOFOLLOW_LINKS)) throw invalid();
+            Path original = boundary.check(row.original(point));
+            if (!Files.isRegularFile(original, LinkOption.NOFOLLOW_LINKS) || Files.size(original) != row.bytes())
+                throw invalid();
             try (InputStream in = Files.newInputStream(original, LinkOption.NOFOLLOW_LINKS)) {
-                if (ABSENT.equals(c.after)) writeNew(file, in);
-                else write(file, in);
+                if (row.deletion()) writeNew(file, in);
+                else replaceExisting(file, in, null);
             }
         }
-        StagedChange inverse = changes.get(c.rel);
-        if (!inverse.before.equals(c.after) || !inverse.after.equals(c.before)) throw invalid();
+        Prepared inverse = changes.get(row.path());
+        if (!inverse.change.before().equals(row.after()) || !inverse.change.after().equals(row.before())) throw invalid();
+        if (!row.addition() && !row.deletion() && !row.identity().equals(inverse.priorIdentity)) throw changed();
         return true;
     }
 }

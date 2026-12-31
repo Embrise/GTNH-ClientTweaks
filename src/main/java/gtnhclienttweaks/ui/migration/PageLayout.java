@@ -1,6 +1,7 @@
 package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.common.L10n;
+import gtnhclienttweaks.migration.model.MigrationPlan.Confirmation;
 import gtnhclienttweaks.ui.shared.UiChrome;
 import java.util.ArrayList;
 import java.util.List;
@@ -96,14 +97,13 @@ final class PageLayout {
     }
 
     /** Measure the entire import footer before fitting the identity card and tree. */
-    void layoutImportReviewFooter(FontRenderer font, boolean reading, boolean source, boolean risk,
-                                 boolean legacy, String summary) {
+    void layoutImportReviewFooter(FontRenderer font, boolean reading, List<Confirmation> required,
+                                 boolean hasDefaultChanges, String summary) {
         int room = actionRight - left;
         backWidth = Math.min(room, Math.max(76, font.getStringWidth(backLabel) + 10));
         nextWidth = Math.min(room, Math.max(84, font.getStringWidth(next) + 10));
-        var columns = new ReviewFooter.Columns(left, right, actionRight, backWidth, nextWidth);
-        var rows = new ReviewFooter.Rows(panelTop, cardTop, rowH, footerY, height);
-        reviewFooter = new ReviewFooter(font, columns, rows, reading, source, risk, legacy, summary);
+        reviewFooter = new ReviewFooter(font, left, actionRight, right, panelTop, cardTop, rowH,
+            footerY, height, backWidth, nextWidth, useSidePanel, reading, required, hasDefaultChanges, summary);
         nextWidth = reviewFooter.buttonWidth;
         footerY = reviewFooter.nextY;
         cardTop = reviewFooter.cardTop;
@@ -167,7 +167,7 @@ final class PageLayout {
         return compactTop + cardsBlockH + 12;
     }
 
-    void drawCards(FontRenderer font) {
+    void drawCards(FontRenderer font, int mx, int my) {
         boolean overflow = false;
         if (compactLayout) {
             for (int i = 0; i < pageCards.size(); i++) {

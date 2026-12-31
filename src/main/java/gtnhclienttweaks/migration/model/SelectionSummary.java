@@ -19,8 +19,8 @@ public final class SelectionSummary {
     public record DefaultChoice(Category category, String path, String key, SettingsReview.SettingChange change,
                                 SettingsReview.DefaultChange defaults, boolean selected) {}
 
-    public final int selectedItems, settings, rules, worlds, dataItems, legacySelected;
-    public final List<DefaultChoice> legacyDefaults;
+    public final int selectedItems, settings, rules, worlds, dataItems, selectedDefaults;
+    public final List<DefaultChoice> changedDefaults;
     private final Map<Category, Counts> byCategory = new EnumMap<>(Category.class);
 
     /** Keep both units. Adding a bookmark to a group of preferences switches the whole group to items. */
@@ -48,7 +48,7 @@ public final class SelectionSummary {
             offeredFields += offered;
             // An item made entirely of untouched defaults enters a mixed group only on explicit selection.
             if (fields > 0 && offered == 0) offeredItems--;
-            review.comparisons().forEach((path, file) -> file.legacyDefaults.forEach((key, change) -> {
+            review.comparisons().forEach((path, file) -> file.changedDefaults.forEach((key, change) -> {
                 if (change.bothOfficialDefaults) bothDefaults++;
                 else defaults.add(new DefaultChoice(item.category, path, key, file.changes.get(key), change,
                     review.includesSetting(path, key)));
@@ -60,8 +60,8 @@ public final class SelectionSummary {
         List<DefaultChoice> defaults = new ArrayList<>();
         for (MigrationItem item : items)
             byCategory.computeIfAbsent(item.category, ignored -> new Counts()).add(item, defaults);
-        legacyDefaults = List.copyOf(defaults);
-        legacySelected = (int) defaults.stream().filter(DefaultChoice::selected).count();
+        changedDefaults = List.copyOf(defaults);
+        selectedDefaults = (int) defaults.stream().filter(DefaultChoice::selected).count();
         int selected = 0, preferences = 0, custom = 0, saves = 0, data = 0;
         for (var entry : byCategory.entrySet()) {
             Category category = entry.getKey();

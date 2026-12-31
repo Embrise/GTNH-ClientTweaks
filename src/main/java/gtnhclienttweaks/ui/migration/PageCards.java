@@ -1,12 +1,15 @@
 package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.common.L10n;
+import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.source.SourceInfo;
 import gtnhclienttweaks.migration.transfer.BackupCatalog;
-import gtnhclienttweaks.ui.shared.UiChrome;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
+import gtnhclienttweaks.ui.shared.UiChrome;
 import java.nio.file.Path;
 import java.util.List;
+
 import static gtnhclienttweaks.ui.migration.DetailContent.*;
 
 /** Content for warning, backup and completion views, independent of screen geometry. */
@@ -51,10 +54,8 @@ final class PageCards {
         noticeCard.accentBorder = UiChrome.WARNING_EDGE;
         noticeCard.add(L10n.tr("gtnhclienttweaks.migration.restore.overwriteTitle"),
             L10n.tr("gtnhclienttweaks.migration.restore.overwriteDesc"), UiChrome.TEXT_SUB);
-        if (restoreInfo.addedCount > 0) {
-            noticeCard.add(L10n.tr("gtnhclienttweaks.migration.restore.cleanupTitle"),
-                L10n.tr("gtnhclienttweaks.migration.restore.cleanupDesc"), UiChrome.TEXT_SUB);
-        }
+        noticeCard.add(L10n.tr("gtnhclienttweaks.migration.restore.cleanupTitle"),
+            L10n.tr("gtnhclienttweaks.migration.restore.cleanupDesc"), UiChrome.TEXT_SUB);
         noticeCard.add(L10n.tr("gtnhclienttweaks.migration.restore.undoTitle"),
             L10n.tr("gtnhclienttweaks.migration.restore.undoDesc"), UiChrome.TEXT_SUB);
         noticeCard.add(L10n.tr("gtnhclienttweaks.migration.restore.restartTitle"),
@@ -63,34 +64,32 @@ final class PageCards {
         cards.add(noticeCard);
     }
 
-    static DetailRenderer.DetailCard done(boolean exporting, MigrationJobs.ExportReceipt receipt, boolean importHadWarnings,
-                                    List<String> notes, Path resultDir, Path restoreSource, Path restoreUndo) {
-        DetailRenderer.DetailCard doneCard = new DetailRenderer.DetailCard("", UiChrome.TEXT_PRIMARY);
-        doneCard.accentBorder = (!exporting && importHadWarnings) ? UiChrome.WARNING_EDGE : 0xff4f9a4f;
-        if (exporting) {
-            fillExportReceipt(doneCard, receipt);
-        } else {
-            if (notes != null && !notes.isEmpty()) {
-                doneCard.add(L10n.tr("gtnhclienttweaks.migration.done.result"), notes.get(0), UiChrome.TEXT_PRIMARY);
-                String dirStr = resultDir != null ? resultDir.toString() : "";
-                for (int i = 1; i < notes.size(); i++) {
-                    String noteLine = notes.get(i);
-                    if (noteLine == null || noteLine.isEmpty() || noteLine.equals(dirStr)) continue;
-                    doneCard.addSpaced("", noteLine, importHadWarnings ? 0xe6c87a : UiChrome.TEXT_SUB, false, 3);
-                }
-            }
-            if (restoreSource != null) {
-                doneCard.addPath(L10n.tr("gtnhclienttweaks.migration.done.restoreSourceDir"),
-                    restoreSource.toString(), 0xa8a8a8);
-                if (restoreUndo != null) doneCard.addPath(L10n.tr("gtnhclienttweaks.migration.done.restoreUndoDir"),
-                    restoreUndo.toString(), 0xa8a8a8);
-                else doneCard.addText(L10n.tr("gtnhclienttweaks.migration.done.restoreNoUndo"), UiChrome.TEXT_SUB);
-            } else if (resultDir != null) {
-                doneCard.addPath(L10n.tr("gtnhclienttweaks.migration.done.backupDir"),
-                    resultDir.toString(), 0xa8a8a8);
-            }
+    private static void showResult(PageLayout frame, MigrationJobs.Outcome outcome) {
+        DetailRenderer.DetailCard card = new DetailRenderer.DetailCard("", UiChrome.TEXT_PRIMARY);
+        card.accentBorder = 0xff4f9a4f;
+        String prefix = "gtnhclienttweaks.migration.done.";
+        if (outcome instanceof MigrationJobs.Exported exported) {
+            frame.title = L10n.tr(prefix + "exportTitle", exported.archive().fileCount);
+            fillExportReceipt(card, exported.archive());
+        } else if (outcome instanceof MigrationJobs.Imported imported) {
+            var report = imported.report();
+            boolean warnings = !report.warnings().isEmpty();
+            if (warnings) card.accentBorder = UiChrome.WARNING_EDGE;
+            String title = warnings ? "importWarnTitle" : report.filesWritten() == 0 ? "noChangeTitle" : "importTitle";
+            frame.title = L10n.tr(prefix + title, report.filesWritten());
+            card.add(L10n.tr(prefix + "result"), report.toSummaryText(), UiChrome.TEXT_PRIMARY);
+            for (String world : report.importedWorlds()) card.addSpaced("", world, UiChrome.TEXT_SUB, false, 3);
+            for (String warning : report.warnings()) card.addSpaced("", warning, 0xe6c87a, false, 3);
+            if (report.backupDir() != null) card.addPath(L10n.tr(prefix + "backupDir"), report.backupDir().toString(), 0xa8a8a8);
+        } else if (outcome instanceof MigrationJobs.Restored restored) {
+            frame.title = L10n.tr(prefix + "restoredTitle");
+            card.add(L10n.tr(prefix + "result"), restored.result().summary(), UiChrome.TEXT_PRIMARY);
+            card.addPath(L10n.tr(prefix + "restoreSourceDir"), restored.source().toString(), 0xa8a8a8);
+            Path undo = restored.result().undoBackup();
+            if (undo != null) card.addPath(L10n.tr(prefix + "restoreUndoDir"), undo.toString(), 0xa8a8a8);
+            else card.addText(L10n.tr(prefix + "restoreNoUndo"), UiChrome.TEXT_SUB);
         }
-        return doneCard;
+        frame.pageCards.add(card);
     }
 
     // The startup list and its visible state share the same priority classification.
@@ -119,35 +118,34 @@ final class PageCards {
         r.detailCard = backupDetail(p, info);
         return r;
     }
-    private static void fillExportReceipt(DetailRenderer.DetailCard card, MigrationJobs.ExportReceipt receipt) {
-        Path file = receipt.file;
-        String fileLine = file.getFileName().toString() + (receipt.bytes > 0L ? " (" + size(receipt.bytes) + ")" : "");
+    private static void fillExportReceipt(DetailRenderer.DetailCard card, DiscoveredSource receipt) {
+        Path file = receipt.path;
+        String fileLine = file.getFileName().toString() + (receipt.fileSize > 0L ? " (" + size(receipt.fileSize) + ")" : "");
         card.add(L10n.tr("gtnhclienttweaks.migration.done.exportFile"), fileLine, UiChrome.TEXT_PRIMARY);
         if (file.getParent() != null)
             card.addPath(L10n.tr("gtnhclienttweaks.migration.done.saveDir"), file.getParent().toString(), 0xb8b8b8);
-        String originTime = receipt.time.isEmpty() ? receipt.origin
-            : receipt.origin.isEmpty() ? receipt.time : receipt.time + " | " + receipt.origin;
+        String origin = SourceInfo.formatPackOrigin(receipt.modpackVersion, receipt.sourceInstance);
+        String time = DetailContent.formatSourceTime(receipt);
+        String originTime = origin.isEmpty() ? time : time + " | " + origin;
         if (!originTime.isEmpty()) card.add(L10n.tr("gtnhclienttweaks.migration.done.originTime"), originTime, UiChrome.ACCENT_BLUE);
         if (!receipt.note.isEmpty())
             card.add(L10n.tr("gtnhclienttweaks.migration.review.noteLabel"), receipt.note, 0xe6c87a);
-        if (!receipt.summary.isEmpty())
-            card.add(L10n.tr("gtnhclienttweaks.migration.done.contents"), receipt.summary, UiChrome.TEXT_SUB);
+        String summary = DetailContent.formatCategoryCounts(receipt.counts, 0);
+        if (!summary.isEmpty())
+            card.add(L10n.tr("gtnhclienttweaks.migration.done.contents"), summary, UiChrome.TEXT_SUB);
     }
     static void renderResult(PageLayout frame, ItemList list, net.minecraft.client.gui.FontRenderer font,
-            PageControls controls, HomePage.Task task, MigrationJobs.Outcome outcome,
+            PageControls controls, MigrationJobs.Outcome outcome,
             java.util.function.Consumer<Path> openDirectory, Runnable home, Runnable quit) {
-        boolean exporting = task == HomePage.Task.EXPORT, restoring = task == HomePage.Task.RESTORE;
-        boolean restart = !exporting && (restoring ? outcome.undo != null : outcome.directory != null);
-        frame.title = outcome.title;
-        frame.hint = L10n.tr(exporting ? "gtnhclienttweaks.migration.done.exportHint"
+        boolean restart = outcome.restart();
+        frame.hint = L10n.tr(outcome instanceof MigrationJobs.Exported ? "gtnhclienttweaks.migration.done.exportHint"
             : restart ? "gtnhclienttweaks.migration.done.importHint" : "gtnhclienttweaks.migration.done.noRestartHint");
-        frame.pageCards.add(done(exporting, outcome.export, outcome.warnings, outcome.notes, outcome.directory,
-            restoring ? outcome.source : null, restoring ? outcome.undo : null));
+        showResult(frame, outcome);
         int footer = frame.compact(font, list);
         controls.back(frame.left, footer, 76, frame.backLabel, true);
-        if (outcome.directory != null)
+        if (outcome.directory() != null)
             controls.add(frame.right - 84 - 6 - 96, footer, 96, L10n.tr("gtnhclienttweaks.migration.btn.openResultDir"),
-                true, () -> openDirectory.accept(outcome.directory));
+                true, () -> openDirectory.accept(outcome.directory()));
         controls.add(frame.right - 84, footer, 84,
             L10n.tr(restart ? "gtnhclienttweaks.migration.btn.quitGame" : "gtnhclienttweaks.migration.btn.home"),
             true, restart ? quit : home);

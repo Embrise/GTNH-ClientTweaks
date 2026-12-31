@@ -14,9 +14,9 @@ public final class StationPatch implements IClassTransformer {
     private static final String SETTER = "(Lcom/cleanroommc/bogosorter/api/ISlotGroup;L" + POS + ";)V";
 
     public byte[] transform(String raw, String target, byte[] bytes) {
-        if (bytes==null || (!GUI.equals(target) && !SORT.equals(target))) return bytes;
+        if (bytes == null || (!GUI.equals(target) && !SORT.equals(target))) return bytes;
         ClassNode c = new ClassNode();
-        new ClassReader(bytes).accept(c,0);
+        new ClassReader(bytes).accept(c, 0);
         boolean ok = SORT.equals(target) ? positionStorageButtons(c) : installPanel(c);
         if (!ok) {
             System.err.println("[GTNH-ClientTweaks] Unsupported class " + target);
@@ -30,14 +30,14 @@ public final class StationPatch implements IClassTransformer {
 
     // Follow only the station's setter lambda. Keep the original body for vanilla layouts.
     private static boolean positionStorageButtons(ClassNode c) {
-        for (MethodNode m:c.methods) {
+        for (MethodNode m : c.methods) {
             if (!m.desc.startsWith("(Ltconstruct/tools/inventory/CraftingStationContainer;")) continue;
-            for (AbstractInsnNode n:m.instructions.toArray()) {
+            for (AbstractInsnNode n : m.instructions.toArray()) {
                 if (!(n instanceof InvokeDynamicInsnNode factory) || !factory.name.equals("setButtonPos")
                         || factory.bsmArgs.length < 2 || !(factory.bsmArgs[1] instanceof Handle target)) continue;
                 if (!target.getOwner().equals(c.name) || target.getTag() != H_INVOKESTATIC
                         || !target.getDesc().equals(SETTER)) continue;
-                for (MethodNode setter:c.methods) if (setter.name.equals(target.getName())
+                for (MethodNode setter : c.methods) if (setter.name.equals(target.getName())
                         && setter.desc.equals(target.getDesc()) && (setter.access & ACC_STATIC) != 0) {
                     installSetter(setter);
                     return true;
@@ -51,77 +51,82 @@ public final class StationPatch implements IClassTransformer {
         String buttons = "gtnhclienttweaks/station/StorageButtons";
         MethodNode hook = new MethodNode();
         Label original = new Label();
-        hook.visitMethodInsn(INVOKESTATIC,buttons,"current","()L"+buttons+";",false);
-        hook.visitVarInsn(ASTORE,2);
-        hook.visitVarInsn(ALOAD,2);
-        hook.visitJumpInsn(IFNULL,original);
+        hook.visitMethodInsn(INVOKESTATIC, buttons, "current", "()L"+buttons+";", false);
+        hook.visitVarInsn(ASTORE, 2);
+        hook.visitVarInsn(ALOAD, 2);
+        hook.visitJumpInsn(IFNULL, original);
         Label positioned = new Label();
-        hook.visitVarInsn(ALOAD,2);
-        hook.visitFieldInsn(GETFIELD,buttons,"vertical","Z");
-        hook.visitJumpInsn(IFEQ,positioned);
-        hook.visitVarInsn(ALOAD,1);
-        hook.visitMethodInsn(INVOKEINTERFACE,POS,"setVertical","()V",true);
+        hook.visitVarInsn(ALOAD, 2);
+        hook.visitFieldInsn(GETFIELD, buttons, "vertical", "Z");
+        hook.visitJumpInsn(IFEQ, positioned);
+        hook.visitVarInsn(ALOAD, 1);
+        hook.visitMethodInsn(INVOKEINTERFACE, POS, "setVertical", "()V", true);
         hook.visitLabel(positioned);
-        hook.visitFrame(F_APPEND,1,new Object[]{buttons},0,null);
-        hook.visitVarInsn(ALOAD,1);
-        hook.visitVarInsn(ALOAD,2);
-        hook.visitFieldInsn(GETFIELD,buttons,"enabled","Z");
-        hook.visitMethodInsn(INVOKEINTERFACE,POS,"setEnabled","(Z)V",true);
-        hook.visitVarInsn(ALOAD,1);
-        hook.visitVarInsn(ALOAD,2);
-        hook.visitFieldInsn(GETFIELD,buttons,"x","I");
-        hook.visitVarInsn(ALOAD,2);
-        hook.visitFieldInsn(GETFIELD,buttons,"y","I");
-        hook.visitMethodInsn(INVOKEINTERFACE,POS,"setPos","(II)V",true);
+        hook.visitFrame(F_APPEND, 1, new Object[]{buttons}, 0, null);
+        hook.visitVarInsn(ALOAD, 1);
+        hook.visitVarInsn(ALOAD, 2);
+        hook.visitFieldInsn(GETFIELD, buttons, "enabled", "Z");
+        hook.visitMethodInsn(INVOKEINTERFACE, POS, "setEnabled", "(Z)V", true);
+        hook.visitVarInsn(ALOAD, 1);
+        hook.visitVarInsn(ALOAD, 2);
+        hook.visitFieldInsn(GETFIELD, buttons, "x", "I");
+        hook.visitVarInsn(ALOAD, 2);
+        hook.visitFieldInsn(GETFIELD, buttons, "y", "I");
+        hook.visitMethodInsn(INVOKEINTERFACE, POS, "setPos", "(II)V", true);
         hook.visitInsn(RETURN);
         hook.visitLabel(original);
-        hook.visitFrame(F_CHOP,1,null,0,null);
+        hook.visitFrame(F_CHOP, 1, null, 0, null);
         setter.instructions.insert(hook.instructions);
     }
 
-    private static boolean installPanel(ClassNode c) {
+    private static boolean installPanel(ClassNode target) {
         ClassNode template = new ClassNode();
-        try (InputStream in=StationPatch.class.getResourceAsStream("/station.bin")) {
-            if (in==null) return false;
-            new ClassReader(in).accept(template,ClassReader.SKIP_DEBUG);
-        } catch (IOException e) { throw new IllegalStateException(e); }
-        Set<String> names = new HashSet<>();
-        c.interfaces.addAll(template.interfaces);
-        for (MethodNode m:template.methods) if (m.name.startsWith("ct$") && !m.name.equals("ct$create")
-                && !m.name.equals("ct$storageButtons")) names.add(m.name.substring(3)+m.desc);
+        try (InputStream in = StationPatch.class.getResourceAsStream("/station.bin")) {
+            if (in == null) return false;
+            new ClassReader(in).accept(template, ClassReader.SKIP_DEBUG);
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+
+        // A hook is a ct$ method paired with a native declaration in the template.
+        // Redirect only the original GUI's calls, so the hook can still delegate to TConstruct.
+        Set<String> hooks = new HashSet<>();
+        for (MethodNode method : template.methods) {
+            if ((method.access & ACC_NATIVE) == 0) continue;
+            if (template.methods.stream().anyMatch(hook -> hook.name.equals("ct$" + method.name)
+                    && hook.desc.equals(method.desc))) hooks.add(method.name + method.desc);
+        }
         Set<String> matched = new HashSet<>();
-        MethodNode create = null;
-        for (MethodNode m:c.methods) {
-            if (m.name.equals("createLShapedLayout")) create=m;
-            for (AbstractInsnNode n:m.instructions.toArray()) {
-                if (!(n instanceof MethodInsnNode)) continue;
-                MethodInsnNode call=(MethodInsnNode)n;
-                if (call.owner.equals(c.name) && names.contains(call.name+call.desc)) {
-                    matched.add(call.name+call.desc);
-                    call.name="ct$"+call.name;
-                    call.setOpcode(INVOKESPECIAL);
-                }
+        String layout = target.name + "$ChestLayout";
+        String constructor = null;
+        for (MethodNode method : target.methods) {
+            for (AbstractInsnNode instruction : method.instructions.toArray()) {
+                if (!(instruction instanceof MethodInsnNode call)) continue;
+                if (call.owner.equals(layout) && call.name.equals("<init>")) constructor = call.desc;
+                if (!call.owner.equals(target.name) || !hooks.contains(call.name + call.desc)) continue;
+                matched.add(call.name + call.desc);
+                call.name = "ct$" + call.name;
+                call.setOpcode(INVOKESPECIAL);
             }
         }
-        if (create==null || names.size()!=6 || !matched.equals(names)) return false;
-        // Use TConstruct's synthetic constructor so its visibility and slider logic
-        // see both fixed zones as one prefix and the full right wing as the viewport.
-        String ctor=null;
-        for (AbstractInsnNode n:create.instructions.toArray()) if (n instanceof MethodInsnNode) {
-            MethodInsnNode call=(MethodInsnNode)n;
-            if (call.owner.equals(c.name+"$ChestLayout") && call.name.equals("<init>")) ctor=call.desc;
-        }
-        if (ctor==null || !ctor.endsWith("L"+c.name+"$1;)V")) return false;
-        for (FieldNode f:template.fields) if (f.name.startsWith("ct$")) c.fields.add(f);
-        for (MethodNode m:template.methods) if (m.name.startsWith("ct$")) {
-            for (AbstractInsnNode n:m.instructions.toArray()) if (n instanceof MethodInsnNode) {
-                MethodInsnNode call=(MethodInsnNode)n;
-                if (call.owner.equals(c.name+"$ChestLayout") && call.name.equals("<init>")) {
-                    if (!call.desc.equals(ctor.replace("L"+c.name+"$1;","Ljava/lang/Object;"))) return false;
-                    call.desc=ctor;
-                }
+        if (hooks.isEmpty() || !matched.equals(hooks) || constructor == null) return false;
+
+        // javac adds an inaccessible marker parameter to ChestLayout's constructor.
+        // Check the entire signature before replacing the template's Object placeholder.
+        String marker = "L" + target.name + "$1;";
+        if (!constructor.endsWith(marker + ")V")) return false;
+        String expected = constructor.replace(marker, "Ljava/lang/Object;");
+        target.interfaces.addAll(template.interfaces);
+        for (FieldNode field : template.fields) if (field.name.startsWith("ct$")) target.fields.add(field);
+        for (MethodNode method : template.methods) {
+            if (!method.name.startsWith("ct$")) continue;
+            for (AbstractInsnNode instruction : method.instructions.toArray()) {
+                if (!(instruction instanceof MethodInsnNode call)
+                        || !call.owner.equals(layout) || !call.name.equals("<init>")) continue;
+                if (!call.desc.equals(expected)) return false;
+                call.desc = constructor;
             }
-            c.methods.add(m);
+            target.methods.add(method);
         }
         return true;
     }

@@ -20,7 +20,7 @@ final class ExportForm {
     Path destination;
     String exportName = "", exportNote = "", exportNameError = "", manualPath = "";
     boolean editPath, exportNameEdited;
-    Path approvedOverwrite;
+    ExportDestination.Replacement approvedOverwrite;
     GuiTextField nameField, pathField, noteField;
     int nameFieldX, nameFieldW, noteFieldX, noteFieldW;
     int cardHeight = EXPORT_CARD_HEIGHT;
@@ -177,12 +177,12 @@ final class ExportForm {
         return false;
     }
 
-    void applyPicked(Path chosen, Path approved) {
+    void applyPicked(Path chosen, ExportDestination.Replacement approved) {
         chosen = chosen.toAbsolutePath().normalize();
         destination = ExportDestination.fromDialog(chosen);
         exportName = ExportDestination.stripZipSuffix(destination.getFileName().toString());
         exportNameEdited = false;
-        approvedOverwrite = chosen.equals(destination) && destination.equals(approved) ? approved : null;
+        approvedOverwrite = chosen.equals(destination) ? approved : null;
         editPath = false;
         manualPath = "";
         refreshError();

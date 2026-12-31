@@ -1,5 +1,7 @@
 package gtnhclienttweaks.ui.migration;
 
+import gtnhclienttweaks.migration.model.SettingsReview;
+
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.model.SettingsReview.SettingChange;
 import java.util.ArrayList;
@@ -102,7 +104,7 @@ final class DetailRenderer {
         final int headingColor;
         int accentBorder;
         String selection;
-        String hoveredKey = "";
+        String hoveredKey = "", hoveredHelp = "";
         Comparison comparison = Comparison.IMPORT;
         private int viewX, viewTop, viewRight, viewBottom, viewClipTop;
         private CompareTable compareTable;
@@ -179,16 +181,20 @@ final class DetailRenderer {
 
         private void clearViewport() {
             viewX = viewRight = viewTop = viewBottom = viewClipTop = maxScroll = 0;
-            hoveredKey = "";
+            hoveredKey = hoveredHelp = "";
         }
 
-        void scroll(int delta) {
+        boolean scroll(int delta) {
+            int before = scrollY;
             scrollY = Math.max(0, Math.min(maxScroll, scrollY - Integer.signum(delta) * scrollStep));
+            if (before != scrollY) hoveredHelp = "";
+            return before != scrollY;
         }
 
         void drag(int y) {
             scrollY = Math.max(0, Math.min(maxScroll, Math.round(
                 (y - trackTop - thumbHeight / 2f) * maxScroll / Math.max(1, travel))));
+            hoveredHelp = "";
         }
 
         private void line(String value, int color, int height) {
@@ -520,6 +526,11 @@ final class DetailRenderer {
     }
 
     static void drawDetailPanel(FontRenderer fr, DetailCard card, int x1, int y1, int x2, int y2,
+            String panelTitle, String emptyHint) {
+        drawDetailPanel(fr, card, x1, y1, x2, y2, panelTitle, emptyHint, -1, -1);
+    }
+
+    static void drawDetailPanel(FontRenderer fr, DetailCard card, int x1, int y1, int x2, int y2,
             String panelTitle, String emptyHint, int mx, int my) {
         if (x2 - x1 < 40 || y2 - y1 < 30) {
             if (card != null) card.clearViewport();
@@ -563,7 +574,7 @@ final class DetailRenderer {
         card.viewTop = top;
         card.viewRight = x + width;
         card.viewBottom = bottom;
-        card.hoveredKey = "";
+        card.hoveredKey = card.hoveredHelp = "";
         if (height < 10 || width < 1) {
             card.clearViewport();
             return;
@@ -687,6 +698,7 @@ final class DetailRenderer {
             drawTrimmed(fr, line, tipX + TIP_PAD, y, maxWidth - 2 * TIP_PAD, TEXT_PRIMARY);
             y += PITCH;
         }
+        card.hoveredHelp = text;
     }
 
     /** Preserve every raw identifier character, preferring section boundaries and avoiding orphan tails. */

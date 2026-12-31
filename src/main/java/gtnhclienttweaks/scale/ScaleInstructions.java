@@ -8,7 +8,11 @@ final class ScaleInstructions {
     private ScaleInstructions() {}
 
     static final String SR = "net/minecraft/client/gui/ScaledResolution";
-    static final String Q = "fractionalGui$quarters";
+    static final String HALVES = "ct$scaleHalves";
+
+    static FieldInsnNode readScale() {
+        return new FieldInsnNode(GETFIELD, SR, HALVES, "I");
+    }
 
     static MethodInsnNode pixels(String name, String desc) {
         return new MethodInsnNode(INVOKESTATIC, "gtnhclienttweaks/scale/GuiPixels", name, desc, false);

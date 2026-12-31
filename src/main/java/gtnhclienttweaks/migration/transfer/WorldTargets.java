@@ -127,7 +127,7 @@ final class WorldTargets {
                             source.transfer(file, out, buffer, progress);
                         }
                         if (md != null) backup.preserveStagedDate(target, source.modified,
-                            gtnhclienttweaks.common.Sha256.toHex(md.digest()), source.size, warnings);
+                            Base64.getEncoder().encodeToString(md.digest()), source.size, warnings);
                     }
                     n++;
                     estimate.advance();

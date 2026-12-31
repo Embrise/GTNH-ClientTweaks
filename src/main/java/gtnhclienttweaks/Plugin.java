@@ -1,7 +1,7 @@
 package gtnhclienttweaks;
 
 import gtnhclienttweaks.config.ConfigStore;
-import gtnhclienttweaks.config.LoadedPatches;
+import gtnhclienttweaks.config.ConfigStore.Toggle;
 import gtnhclienttweaks.station.Layout;
 import cpw.mods.fml.relauncher.IFMLLoadingPlugin;
 import java.io.*;
@@ -11,6 +11,20 @@ import java.util.*;
 @IFMLLoadingPlugin.SortingIndex(1100)
 @IFMLLoadingPlugin.TransformerExclusions("gtnhclienttweaks.")
 public final class Plugin implements IFMLLoadingPlugin {
+    private static volatile ConfigStore.Options startup;
+
+    public static boolean scaleLoaded() {
+        return startup != null && startup.enabled(Toggle.SCALE_PATCH);
+    }
+
+    public static boolean stationLoaded() {
+        return startup != null && startup.enabled(Toggle.STATION_PATCH);
+    }
+
+    public static int initialHalfBase() {
+        return startup == null ? 0 : startup.halfBase;
+    }
+
     public String[] getASMTransformerClass() {
         ConfigStore.Options settings;
         try {
@@ -20,10 +34,10 @@ public final class Plugin implements IFMLLoadingPlugin {
             settings = ConfigStore.defaults();
         }
         List<String> patches = new ArrayList<>();
-        LoadedPatches loaded = LoadedPatches.capture(settings);
-        if (loaded.scale) patches.add("gtnhclienttweaks.scale.ScalePatch");
+        startup = settings;
+        if (scaleLoaded()) patches.add("gtnhclienttweaks.scale.ScalePatch");
         Layout.apply(settings);
-        if (loaded.station) patches.add("gtnhclienttweaks.station.StationPatch");
+        if (stationLoaded()) patches.add("gtnhclienttweaks.station.StationPatch");
         System.out.println("[GTNH-ClientTweaks] Enabled: " + patches);
         return patches.toArray(new String[0]);
     }

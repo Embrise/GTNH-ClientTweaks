@@ -4,7 +4,6 @@ import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.ClientTweaksPaths;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
-import gtnhclienttweaks.migration.model.MigrationItem.Category.SummaryGroup;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.DirectoryStream;
@@ -12,12 +11,10 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.EnumMap;
 import java.util.HashSet;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
-import java.util.Map;
 import java.util.Set;
 import java.util.zip.ZipFile;
 
@@ -46,8 +43,8 @@ public final class ArchiveDiscovery {
         List<DiscoveredSource> zips = new ArrayList<>();
         Set<Path> seenZips = new HashSet<>();
         for (Path exportDir : exportDirs) collectZips(exportDir, seenZips, zips);
-        // Canonical local date/time strings sort in chronological order.
-        zips.sort(Comparator.comparing((DiscoveredSource zip) -> zip.exportedAt).reversed());
+        zips.sort(Comparator.comparing((DiscoveredSource zip) -> zip.exportedAt)
+            .thenComparingLong(zip -> zip.lastModified).reversed());
         return zips;
     }
 
@@ -62,11 +59,12 @@ public final class ArchiveDiscovery {
                 Path norm = p.toAbsolutePath().normalize();
                 if (seen.add(norm)) {
                     DiscoveredSource source = peek(norm);
-                    if (source != null) out.add(source);
+                    // Keep damaged archives visible so the player can open them for a precise error.
+                    out.add(source != null ? source : DiscoveredSource.archive(norm, "", "", "", "", "",
+                        sizeSafe(norm), lastModifiedSafe(norm), java.util.Map.of(), 0, List.of()));
                 }
             }
-        } catch (IOException ignored) {
-        }
+        } catch (IOException ignored) {}
     }
 
     private static Path findInstanceMcDir(Path instanceDir) {
@@ -81,20 +79,7 @@ public final class ArchiveDiscovery {
         if (zipPath == null || !Files.isRegularFile(zipPath)) return null;
         zipPath = zipPath.toAbsolutePath().normalize();
         try (ZipFile zip = new ZipFile(zipPath.toFile(), StandardCharsets.UTF_8)) {
-            ArchiveManifest manifest = ArchiveManifest.read(zip);
-            Map<SummaryGroup, Integer> counts = new EnumMap<>(SummaryGroup.class);
-            List<String> worlds = new ArrayList<>();
-            for (var item : manifest.items) {
-                SummaryGroup group = item.category().summaryGroup();
-                counts.merge(group, 1, Integer::sum);
-                if (group == SummaryGroup.WORLD) worlds.add(item.world());
-            }
-            return new DiscoveredSource(zipPath, true, zipPath.getFileName().toString(), zipPath.getParent().toString(),
-                manifest.sourceInstance, manifest.modpackVersion, manifest.exportedAt, manifest.note, manifest.modVersion,
-                sizeSafe(zipPath), lastModifiedSafe(zipPath),
-                counts.getOrDefault(SummaryGroup.PERSONAL, 0), counts.getOrDefault(SummaryGroup.MULTIPLAYER, 0),
-                counts.getOrDefault(SummaryGroup.WORLD, 0), counts.getOrDefault(SummaryGroup.EXTRAS, 0),
-                counts.getOrDefault(SummaryGroup.CUSTOM_CFG, 0), manifest.files.size(), worlds);
+            return TransferManifest.read(zip, zipPath).source;
         } catch (MigrationProgress.CancelledException cancelled) {
             throw cancelled;
         } catch (java.io.InterruptedIOException cancelled) {

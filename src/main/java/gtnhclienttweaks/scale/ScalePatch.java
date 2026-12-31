@@ -1,5 +1,6 @@
 package gtnhclienttweaks.scale;
 
+import java.util.function.Predicate;
 import net.minecraft.launchwrapper.IClassTransformer;
 import org.objectweb.asm.*;
 import org.objectweb.asm.tree.*;
@@ -18,26 +19,8 @@ public final class ScalePatch implements IClassTransformer {
     @Override
     public byte[] transform(String name, String target, byte[] bytes) {
         if (bytes == null || target == null) return bytes;
-        java.util.function.Predicate<ClassNode> patch;
-        switch (target) {
-            case "net.minecraft.client.gui.ScaledResolution": patch = ScalePatch::resolutionClass; break;
-            case OPTIONS + "SodiumGameOptionPages": patch = ScalePatch::options; break;
-            case OPTIONS + "options.control.ControlValueFormatter": patch = ScalePatch::formatter; break;
-            case "net.minecraft.client.LoadingScreenRenderer": patch = RenderPatch::loadingScreen; break;
-            case "net.minecraft.client.renderer.EntityRenderer":
-                patch = c -> RenderPatch.overlay(c, "func_78478_c"); break;
-            case "com.gtnewhorizons.angelica.hudcaching.HUDCaching": patch = ScalePatch::hud; break;
-            case "betterquesting.api2.client.gui.resources.textures.SlicedTexture":
-                patch = ScalePatch::texture; break;
-            case "me.flashyreese.mods.reeses_sodium_options.client.gui.frame.AbstractFrame":
-            case "com.gtnewhorizons.modularui.api.drawable.GuiHelper":
-            case "codechicken.nei.scroll.GuiHelper":
-            case "betterquesting.api.utils.RenderUtils":
-            case "net.coderbot.iris.gui.GuiUtil": patch = ClipPatch::apply; break;
-            default:
-                if (!ModClipPatch.targets(target)) return bytes;
-                patch = ModClipPatch::apply;
-        }
+        Predicate<ClassNode> patch = findPatch(target);
+        if (patch == null) return bytes;
         ClassNode c = new ClassNode();
         new ClassReader(bytes).accept(c, 0);
         if (!patch.test(c)) {
@@ -50,11 +33,29 @@ public final class ScalePatch implements IClassTransformer {
         return writer.toByteArray();
     }
 
+    private static Predicate<ClassNode> findPatch(String target) {
+        return switch (target) {
+            case "net.minecraft.client.gui.ScaledResolution" -> ScalePatch::resolutionClass;
+            case OPTIONS + "SodiumGameOptionPages" -> ScalePatch::options;
+            case OPTIONS + "options.control.ControlValueFormatter" -> ScalePatch::formatter;
+            case "net.minecraft.client.LoadingScreenRenderer" -> RenderPatch::loadingScreen;
+            case "net.minecraft.client.renderer.EntityRenderer" -> c -> RenderPatch.overlay(c, "func_78478_c");
+            case "com.gtnewhorizons.angelica.hudcaching.HUDCaching" -> ScalePatch::hud;
+            case "betterquesting.api2.client.gui.resources.textures.SlicedTexture" -> ScalePatch::texture;
+            case "me.flashyreese.mods.reeses_sodium_options.client.gui.frame.AbstractFrame",
+                 "com.gtnewhorizons.modularui.api.drawable.GuiHelper",
+                 "codechicken.nei.scroll.GuiHelper",
+                 "betterquesting.api.utils.RenderUtils",
+                 "net.coderbot.iris.gui.GuiUtil" -> ClipPatch::apply;
+            default -> ModClipPatch.targets(target) ? ModClipPatch::apply : null;
+        };
+    }
+
     // A missing synthetic field would break every consumer. Fail early for core wiring.
     private static boolean resolutionClass(ClassNode c) {
         for (MethodNode m : c.methods) {
             if (!m.name.equals("<init>") || !m.desc.equals("(L" + MC + ";II)V")) continue;
-            c.fields.add(new FieldNode(ACC_PUBLIC | ACC_FINAL | ACC_SYNTHETIC, Q, "I", null, null));
+            c.fields.add(new FieldNode(ACC_PUBLIC | ACC_FINAL | ACC_SYNTHETIC, HALVES, "I", null, null));
             if (resolution(m) == 2) return true;
         }
         throw new IllegalStateException("Unsupported ScaledResolution constructor");
@@ -122,13 +123,13 @@ public final class ScalePatch implements IClassTransformer {
                 l.add(new FieldInsnNode(GETFIELD, "net/minecraft/client/settings/GameSettings", FIELD, "I"));
                 l.add(new VarInsnNode(ILOAD, 2));
                 l.add(new VarInsnNode(ILOAD, 3));
-                l.add(hook("quarters", "(DIII)I"));
+                l.add(hook("halves", "(DIII)I"));
                 l.add(new VarInsnNode(ALOAD, 0));
                 l.add(new InsnNode(SWAP));
-                l.add(new FieldInsnNode(PUTFIELD, SR, Q, "I"));
+                l.add(new FieldInsnNode(PUTFIELD, SR, HALVES, "I"));
             } else l.add(new InsnNode(POP2));
             l.add(new VarInsnNode(ALOAD, 0));
-            l.add(new FieldInsnNode(GETFIELD, SR, Q, "I"));
+            l.add(readScale());
             l.add(pixels("factor", "(I)F"));
             l.add(new InsnNode(F2D));
             m.instructions.insertBefore(n, l);

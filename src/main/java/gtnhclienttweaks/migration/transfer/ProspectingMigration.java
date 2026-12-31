@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration.transfer;
 
+import gtnhclienttweaks.migration.model.MigrationReport.Change;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.merge.Prospecting;
@@ -60,8 +61,8 @@ final class ProspectingMigration implements NativeFeature {
                 session.writeMerged(dstFile, dstBytes, res.data);
                 if (dstBytes == null) session.backup.preserveAdditionDate(dstFile, modified, session.warnings);
             }
-            session.addedVeins += res.addedCount;
-            session.addedFluids += res.secondaryAddedCount;
+            session.count(Change.VEINS, res.addedCount);
+            session.count(Change.FLUIDS, res.secondaryAddedCount);
         }
         session.estimate.advance();
     }

@@ -180,7 +180,7 @@ final class ItemList {
     }
 
     void setBounds(int left, int right, int listY, int rowH, boolean useSidePanel,
-                   int detailLeft, int detailRight, int detailTop) {
+                   int detailLeft, int detailRight, int detailTop, int detailBottom) {
         this.left = left;
         this.right = right;
         this.listY = listY;
@@ -190,6 +190,7 @@ final class ItemList {
         this.detailLeft = fullDetail ? left : detailLeft;
         this.detailRight = fullDetail ? right : detailRight;
         this.detailTop = detailTop;
+        this.detailBottom = detailBottom;
     }
 
     void finishInit(int listEnd, FontRenderer font) {
@@ -332,8 +333,8 @@ final class ItemList {
         else if (code == 209) scroll(offset + capacity);
     }
 
-    void wheel(int delta, int x, int y) {
-        if (delta == 0) return;
+    void wheel(int delta, int x, int y, boolean canBrowse) {
+        if (!canBrowse || delta == 0) return;
         if ((fullDetail || useSidePanel) && x >= detailLeft && x < detailRight
                 && y >= detailTop && y < detailBottom) {
             if (inspectedRow != null) inspectedRow.detailCard.scroll(delta);
@@ -483,14 +484,11 @@ final class ItemList {
         return true;
     }
 
-    void draw(FontRenderer fr, int mx, int my, boolean canBrowse) {
-        if (interaction == Interaction.INSTANCE) {
-            drawInstances(fr, mx, my, canBrowse);
-            return;
-        }
+    Row draw(FontRenderer fr, int mx, int my, boolean canBrowse) {
+        if (interaction == Interaction.INSTANCE) return drawInstances(fr, mx, my, canBrowse);
         if (fullDetail) {
             drawPanel(fr, mx, my);
-            return;
+            return null;
         }
         int end = right;
         int hoveredIndex = canBrowse ? rowAt(mx, my) : -1;
@@ -577,6 +575,7 @@ final class ItemList {
         if (useSidePanel) drawPanel(fr, mx, my);
 
         drawScrollbar(mx, my, canBrowse);
+        return hoveredRow;
     }
 
     private void drawScrollbar(int mx, int my, boolean canBrowse) {
@@ -594,7 +593,7 @@ final class ItemList {
         }
     }
 
-    private void drawInstances(FontRenderer fr, int mx, int my, boolean canBrowse) {
+    private Row drawInstances(FontRenderer fr, int mx, int my, boolean canBrowse) {
         int first = firstVisibleIndex(), hovered = canBrowse ? rowAt(mx, my) : -1;
         int viewportBottom = listY + viewport;
         for (int i = first; i < first + capacity; i++) {
@@ -618,6 +617,7 @@ final class ItemList {
             }
         }
         drawScrollbar(mx, my, canBrowse);
+        return hovered < 0 ? null : rows.get(hovered);
     }
 
     private void drawPanel(FontRenderer fr, int mx, int my) {

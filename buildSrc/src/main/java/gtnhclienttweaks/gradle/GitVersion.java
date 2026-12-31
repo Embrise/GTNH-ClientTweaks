@@ -7,8 +7,10 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import org.gradle.api.GradleException;
 import org.gradle.api.provider.Property;
@@ -31,7 +33,7 @@ public abstract class GitVersion implements ValueSource<String, GitVersion.Param
     public static String resolve(File directory, String bootstrapVersion, String releaseTag) {
         Parsed bootstrap = VersionRules.parse(bootstrapVersion);
         if (bootstrap == null || bootstrap.tag() == null || !bootstrap.isStable() || bootstrap.isRevision())
-            throw new GradleException("bootstrapVersion must be a tracked ordinary stable machine version");
+            throw new GradleException("bootstrapVersion must be a release target in track-major.minor.patch format");
         Git git = new Git(directory);
         String head = git.run("rev-parse", "--verify", "HEAD");
         if (!git.run("rev-parse", "--show-prefix").isEmpty())
@@ -45,11 +47,7 @@ public abstract class GitVersion implements ValueSource<String, GitVersion.Param
             throw new GradleException(invalid.getMessage(), invalid);
         }
         boolean dirty = !git.run("status", "--porcelain", "--untracked-files=normal").isEmpty();
-        if (!releaseTag.isEmpty()) {
-            Set<String> reachable = Set.copyOf(git.run("tag", "--merged", head).lines().toList());
-            return tagged(git, reachable, head, bootstrap, releaseTag, dirty);
-        }
-
+        Map<String, Parsed> reachable = new HashMap<>();
         Parsed base = null;
         long bestDistance = Long.MAX_VALUE;
         // Commit distance comes first. Resolve ties within the same public base by its stage number.
@@ -60,6 +58,7 @@ public abstract class GitVersion implements ValueSource<String, GitVersion.Param
             String[] fields = row.split(" ");
             Parsed candidate = VersionRules.parseTag(fields[0]);
             if (!VersionRules.sameTrack(candidate, bootstrap)) continue;
+            reachable.put(candidate.value(), candidate);
             // A merged tag is zero commits ahead. Its behind count is exactly tag..HEAD, including merges.
             long distance = Long.parseLong(fields[2]);
             if (distance < bestDistance || distance == bestDistance && prefer(candidate, base)) {
@@ -67,7 +66,11 @@ public abstract class GitVersion implements ValueSource<String, GitVersion.Param
                 bestDistance = distance;
             }
         }
-        if (base == null) {
+        if (!releaseTag.isEmpty()) return tagged(git, reachable, head, bootstrap, releaseTag, dirty);
+        boolean fromTag = base != null;
+        if (fromTag) {
+            checkStageBase(base, reachable);
+        } else {
             base = bootstrap;
             String root = git.run("rev-list", "--max-parents=0", head);
             if (root.isEmpty() || root.contains("\n")) throw new GradleException("Tag a baseline for this multi-root history");
@@ -75,7 +78,7 @@ public abstract class GitVersion implements ValueSource<String, GitVersion.Param
         }
         String hash = git.run("rev-parse", "--short=7", head);
         String timestamp = git.run("show", "-s", "--format=%cI", head);
-        return VersionRules.developmentVersion(base, task, bestDistance, timestamp, hash, dirty).value();
+        return VersionRules.developmentVersion(base, fromTag, task, bestDistance, timestamp, hash, dirty).value();
     }
 
     static String localTags(File directory) {
@@ -92,37 +95,36 @@ public abstract class GitVersion implements ValueSource<String, GitVersion.Param
     }
 
     private static boolean prefer(Parsed first, Parsed second) {
-        int order = VersionRules.parse(first.publicBase()).compareProductVersion(VersionRules.parse(second.publicBase()));
+        int order = first.compareProductVersion(second);
         if (order != 0) return order > 0;
         return first.stageNumber() > second.stageNumber();
     }
 
-    private static String tagged(Git git, Set<String> reachable, String head, Parsed bootstrap, String tag, boolean dirty) {
+    private static void checkStageBase(Parsed version, Map<String, Parsed> reachable) {
+        if (version.isStage() && !reachable.containsKey(version.publicBase()))
+            throw new GradleException("A stage requires its reachable public baseline: " + version.tag());
+    }
+
+    private static String tagged(Git git, Map<String, Parsed> reachable, String head, Parsed bootstrap, String tag, boolean dirty) {
         Parsed version = VersionRules.parseTag(tag);
         if (!VersionRules.sameTrack(bootstrap, version)) throw new GradleException("Invalid release or stage tag: " + tag);
         if (dirty) throw new GradleException("A tagged build requires a clean worktree");
-        if (!reachable.contains(tag)
+        if (!reachable.containsKey(version.value())
                 || !head.equals(git.run("rev-parse", "refs/tags/" + tag + "^{commit}")))
             throw new GradleException("Tag must exist and point to HEAD: " + tag);
-        boolean baseFound = false;
+        checkStageBase(version, reachable);
         Set<Integer> inherited = new HashSet<>();
-        for (String priorTag : localTags(git.directory).lines().toList()) {
-            if (priorTag.equals(tag)) continue;
-            Parsed prior = VersionRules.parseTag(priorTag);
-            if (!VersionRules.sameTrack(version, prior)) continue;
-            if (!reachable.contains(priorTag)) continue;
-            if (prior.isTrackedRelease() && prior.value().equals(version.publicBase())) baseFound = true;
+        for (Parsed prior : reachable.values()) {
+            if (prior.value().equals(version.value())) continue;
             if (version.isStage() && version.publicBase().equals(prior.publicBase())
                     && version.stageNumber() <= prior.stageNumber())
-                throw new GradleException("Stage number must advance within its public base: " + priorTag);
+                throw new GradleException("Stage number must advance within its public base: " + prior.tag());
             if (version.isTrackedRelease() && prior.isTrackedRelease() && version.sameReleaseBase(prior)
                     && version.compareProductVersion(prior) <= 0)
-                throw new GradleException("Release would move backwards within its base version: " + priorTag);
+                throw new GradleException("Release would move backwards within its base version: " + prior.tag());
             if (version.isRevision() && prior.isStable() && version.sameReleaseBase(prior))
                 inherited.add(prior.revisionNumber());
         }
-        if (version.isStage() && !baseFound && !version.publicBase().equals(bootstrap.value()))
-            throw new GradleException("A stage requires its reachable public baseline: " + tag);
         if (version.isRevision()) {
             if (!inherited.contains(0))
                 throw new GradleException("A revision requires its reachable ordinary stable tag: " + tag);

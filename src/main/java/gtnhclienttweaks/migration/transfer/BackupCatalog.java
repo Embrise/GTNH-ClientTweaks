@@ -1,76 +1,174 @@
 package gtnhclienttweaks.migration.transfer;
 
-import gtnhclienttweaks.common.Sha256;
 import gtnhclienttweaks.codec.BoundedInput;
+import gtnhclienttweaks.codec.MiniJson;
+import gtnhclienttweaks.common.L10n;
+import gtnhclienttweaks.common.Sha256;
 import gtnhclienttweaks.migration.ClientTweaksPaths;
+import gtnhclienttweaks.migration.settings.CustomConfigs;
+import gtnhclienttweaks.migration.settings.PersonalSettings;
 import gtnhclienttweaks.migration.source.DataSource;
 import java.io.*;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
-import java.util.regex.Pattern;
-
-import static gtnhclienttweaks.migration.transfer.BackupManifest.*;
 
 /** Reads backup metadata and recovery markers without opening a write transaction. */
 public final class BackupCatalog {
     private BackupCatalog() {}
 
-    private static final Pattern NAME = Pattern.compile("\\d{8}-\\d{6}-\\d{3}-\\d+");
+    static final String ABSENT = "-";
+    private static final String JOURNAL = "changes.json";
+    private static final String CHECKSUM = "changes.sha256";
 
-    private static boolean candidate(Path backup) {
-        return backup.getFileName() != null && NAME.matcher(backup.getFileName().toString()).matches();
+    record Change(int number, Path path, String before, String after, String identity, long bytes) {
+        boolean addition() { return ABSENT.equals(before); }
+        boolean deletion() { return ABSENT.equals(after); }
+        Path original(Path point) { return point.resolve("files").resolve(path); }
+        Path proof(Path point) { return point.resolve("proof").resolve(Integer.toString(number)); }
+        String removedMarker() { return "removed-" + number; }
     }
 
-    enum TerminalMarker {
-        MISSING, PRESENT, DAMAGED, UNKNOWN;
-
-        boolean invalid() { return this == DAMAGED || this == UNKNOWN; }
+    static IOException invalid() {
+        return new IOException(L10n.tr("gtnhclienttweaks.migration.backup.invalid"));
     }
 
-    private static final class MarkerObservation {
-        final TerminalMarker status;
-        final boolean reliable;
-
-        MarkerObservation(TerminalMarker status, boolean reliable) {
-            this.status = status;
-            this.reliable = reliable;
+    // Managed backups remain on the native instance filesystem, not a portable ZIP.
+    // The manifest uses canonical slash-separated relative paths on every platform.
+    static boolean validNativeName(String name, boolean windows) {
+        if (name == null || name.isEmpty()) return false;
+        for (String part : name.split("/", -1)) {
+            if (part.isEmpty() || ".".equals(part) || "..".equals(part)
+                    || part.indexOf((char) 92) >= 0 || part.indexOf(':') >= 0
+                    || part.chars().anyMatch(c -> c < 32)) return false;
+            if (windows && !DataSource.portablePathSegment(part)) return false;
         }
+        return name.equals("servers.dat") || PersonalSettings.supports(name) || CustomConfigs.supports(name)
+            || name.matches("(visualprospecting|journeymap/data|TCNodeTracker|saves|screenshots|resourcepacks|shaderpacks|blueprints|schematics)/.+");
     }
 
-    /** No marker bytes are read. Missing is accepted only under a checked path. */
-    static TerminalMarker terminalMarker(Path backup, String name) {
-        return observeMarker(backup, name).status;
-    }
-
-    private static MarkerObservation observeMarker(Path backup, String name) {
-        Path marker = backup.resolve(name);
-        boolean observed = false;
+    static Path manifestPath(String name) throws IOException {
+        if (!validNativeName(name, File.separatorChar == (char) 92)) throw invalid();
         try {
-            BasicFileAttributes attrs;
-            try {
-                attrs = Files.readAttributes(marker, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-                observed = true;
-            } catch (NoSuchFileException absent) {
-                DataSource.checkedPath(backup.getParent(), marker);
-                return new MarkerObservation(TerminalMarker.MISSING, true);
+            Path rel = Paths.get(name);
+            if (rel.isAbsolute() || rel.getRoot() != null || !rel.equals(rel.normalize())) throw invalid();
+            return rel;
+        } catch (InvalidPathException badPath) { throw invalid(); }
+    }
+
+    static String slash(Path path) { return path.toString().replace(File.separatorChar, '/'); }
+
+    private static String checksum(byte[] data) {
+        return Sha256.toHex(Sha256.sha256Digest().digest(data));
+    }
+
+    private static String field(Map<String, Object> fields, String key) throws IOException {
+        if (!(fields.get(key) instanceof String value)) throw invalid();
+        return value;
+    }
+
+    /** Every point is self-contained. Row positions identify the proof links for additions. */
+    record Journal(String operation, String source, String modVersion, List<Change> changes, List<Path> worlds) {
+        void save(Path stage, Path point) throws IOException {
+            // Six header fields, the root, one array and five scalars per row.
+            if (7L + 6L * changes.size() + worlds.size() > MiniJson.MAX_VALUES) throw invalid();
+            Map<String, Object> data = new LinkedHashMap<>();
+            data.put("point", point.getFileName().toString());
+            data.put("operation", operation);
+            data.put("source", source);
+            data.put("modVersion", modVersion);
+            List<Object> rows = new ArrayList<>();
+            for (Change row : changes) {
+                rows.add(List.of(slash(row.path), row.before, row.after, row.identity, row.bytes));
             }
-            DataSource.checkedPath(backup.getParent(), marker);
-            if (attrs.isRegularFile()) return new MarkerObservation(TerminalMarker.PRESENT, true);
-            return new MarkerObservation(TerminalMarker.DAMAGED, attrs.isDirectory());
-        } catch (IOException | SecurityException unsafe) {
-            return new MarkerObservation(observed ? TerminalMarker.DAMAGED : TerminalMarker.UNKNOWN, false);
+            data.put("changes", rows);
+            List<String> paths = new ArrayList<>();
+            for (Path world : worlds) paths.add(slash(world));
+            data.put("worlds", paths);
+            String text = MiniJson.toJson(data, false);
+            if (text.length() > MiniJson.MAX_CHARS) throw invalid();
+            byte[] bytes = text.getBytes(StandardCharsets.UTF_8);
+            if (bytes.length > BoundedInput.MAX_BYTES) throw invalid();
+            Files.write(stage.resolve(JOURNAL), bytes, StandardOpenOption.CREATE_NEW);
+            Files.write(stage.resolve(CHECKSUM), checksum(bytes).getBytes(StandardCharsets.US_ASCII), StandardOpenOption.CREATE_NEW);
+        }
+
+        static Journal decode(Path point, byte[] bytes, byte[] hash) throws IOException {
+            if (bytes == null || hash == null || !checksum(bytes).equals(new String(hash, StandardCharsets.US_ASCII)))
+                throw invalid();
+            try {
+                String json = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+                Map<String, Object> data = MiniJson.asObject(MiniJson.parseMetadata(json));
+                if (data == null || data.size() != 6 || !field(data, "point").equals(point.getFileName().toString()))
+                    throw invalid();
+                String operation = field(data, "operation");
+                if (!"import".equals(operation) && !"restore".equals(operation)) throw invalid();
+                List<Object> rows = MiniJson.asArray(data.get("changes"));
+                List<Object> trees = MiniJson.asArray(data.get("worlds"));
+                if (rows == null || trees == null || rows.isEmpty() && trees.isEmpty()) throw invalid();
+                Set<Path> seen = new HashSet<>();
+                List<Path> worlds = new ArrayList<>();
+                for (Object tree : trees) {
+                    Path path = manifestPath(MiniJson.asString(tree, ""));
+                    if (!seen.add(path)) throw invalid();
+                    worlds.add(path);
+                }
+                List<Change> changes = new ArrayList<>();
+                long bytesLeft = Long.MAX_VALUE;
+                for (Object row : rows) {
+                    List<Object> values = MiniJson.asArray(row);
+                    if (values == null || values.size() != 5 || !(values.get(4) instanceof Number size)) throw invalid();
+                    Path path = manifestPath(MiniJson.asString(values.get(0), ""));
+                    String before = MiniJson.asString(values.get(1), "");
+                    String after = MiniJson.asString(values.get(2), "");
+                    String identity = MiniJson.asString(values.get(3), "");
+                    long length = Long.parseLong(size.toString());
+                    if (!seen.add(path) || length < 0 || length > bytesLeft || !before.matches("-|[A-Za-z0-9+/]{43}=")
+                            || !after.matches("-|[A-Za-z0-9+/]{43}=")) throw invalid();
+                    Change change = new Change(changes.size(), path, before, after, identity, length);
+                    if (change.addition() && (change.deletion() || length != 0)
+                            || change.deletion() && !"restore".equals(operation)
+                            || !identity.matches(change.addition() || change.deletion() ? "-" : "[0-9a-f]{64}"))
+                        throw invalid();
+                    bytesLeft -= length;
+                    changes.add(change);
+                }
+                return new Journal(operation, field(data, "source"), field(data, "modVersion"), changes, worlds);
+            } catch (IllegalArgumentException malformed) { throw invalid(); }
         }
     }
 
-    static boolean needsRecovery(Path backup) throws IOException {
-        TerminalMarker complete = terminalMarker(backup, "complete");
-        if (complete.invalid() || terminalMarker(backup, "rolled-back") != TerminalMarker.MISSING) throw invalid();
-        return complete == TerminalMarker.MISSING;
+    enum Marker { MISSING, PRESENT, INVALID }
+
+    static Marker marker(Path point, String name) {
+        try {
+            Path path = DataSource.checkedPath(point.getParent(), point.resolve(name));
+            BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            return attrs.isRegularFile() && attrs.size() == 0 ? Marker.PRESENT : Marker.INVALID;
+        } catch (NoSuchFileException absent) { return Marker.MISSING; }
+        catch (IOException | SecurityException unsafe) { return Marker.INVALID; }
     }
 
-    /** Only classifies directly published candidates; never validates or opens payload. */
+    private static byte[] read(Path point, String name, int max) throws IOException {
+        Path path = DataSource.checkedPath(point.getParent(), point.resolve(name));
+        try {
+            BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!attrs.isRegularFile() || attrs.size() > max) throw invalid();
+            try (InputStream in = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
+                return BoundedInput.read(in, attrs.size());
+            }
+        } catch (NoSuchFileException absent) { return null; }
+    }
+
+    static Journal load(Path game, Path point) throws IOException {
+        if (!contains(game, point)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.missing"));
+        if (marker(point, "complete") == Marker.INVALID || marker(point, "rolled-back") != Marker.MISSING)
+            throw invalid();
+        return Journal.decode(point, read(point, JOURNAL, BoundedInput.MAX_BYTES), read(point, CHECKSUM, 64));
+    }
+
     public enum InterruptedRecord { NONE, INCOMPLETE, DAMAGED }
 
     public static final class NoticeSnapshot {
@@ -84,170 +182,75 @@ public final class BackupCatalog {
 
     private static final NoticeSnapshot NO_NOTICE = new NoticeSnapshot(InterruptedRecord.NONE, null);
 
-    public static NoticeSnapshot noticeSnapshot(Path backup) {
-        return observeNotice(backup, false).notice;
+    /** The menu check skips completed points and never opens backed-up player files. */
+    public static NoticeSnapshot noticeSnapshot(Path point) {
+        return observe(point.toAbsolutePath().normalize(), false).notice;
     }
 
-    static final class NoticeObservation {
-        final NoticeSnapshot notice;
-        final BackupManifest metadata;
-        final TerminalMarker complete, rolledBack;
+    record Observation(Journal journal, boolean interrupted, NoticeSnapshot notice, List<String> treeNotes) {}
 
-        NoticeObservation(NoticeSnapshot notice, BackupManifest metadata) {
-            this(notice, metadata, TerminalMarker.UNKNOWN, TerminalMarker.UNKNOWN);
-        }
-
-        NoticeObservation(NoticeSnapshot notice, BackupManifest metadata,
-                TerminalMarker complete, TerminalMarker rolledBack) {
-            this.notice = notice;
-            this.metadata = metadata;
-            this.complete = complete;
-            this.rolledBack = rolledBack;
-        }
-    }
-
-    private static final class Evidence {
-        final String token;
-        final byte[] bytes;
-        final String digest;
-        Evidence(String token, byte[] bytes) {
-            this(token, bytes, null);
-        }
-        Evidence(String token, byte[] bytes, String digest) {
-            this.token = token;
-            this.bytes = bytes;
-            this.digest = digest;
-        }
-    }
-
-    private static String hashBytes(byte[] bytes) {
-        return Sha256.toHex(Sha256.sha256Digest().digest(bytes));
-    }
-
-    /** A bounded, fresh direct observation: never reads payloads or follows redirects. */
-    private static Evidence evidence(Path parent, Path path, boolean content) throws IOException {
-        DataSource.checkedPath(parent, path);
-        BasicFileAttributes attrs;
+    static Observation observe(Path point, boolean details) {
+        Marker done = marker(point, "complete"), rollback = marker(point, "rolled-back");
+        boolean terminal = done == Marker.PRESENT && rollback == Marker.MISSING;
+        if (rollback == Marker.PRESENT || terminal && !details)
+            return new Observation(null, false, NO_NOTICE, List.of());
         try {
-            attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-        } catch (NoSuchFileException absent) {
-            return new Evidence("missing", null);
-        }
-        if (attrs.isDirectory()) return new Evidence("directory", null);
-        if (!attrs.isRegularFile()) throw invalid();
-        if (!content) return new Evidence("file", null);
-        if (CHECKSUM.equals(path.getFileName().toString()) && attrs.size() > 4096) throw invalid();
-        byte[] bytes;
-        try (InputStream in = Files.newInputStream(path, LinkOption.NOFOLLOW_LINKS)) {
-            bytes = BoundedInput.read(in, attrs.size());
-        }
-        String digest = hashBytes(bytes);
-        return new Evidence("file:" + digest, bytes, digest);
-    }
-
-    static NoticeObservation observeNotice(Path backup, boolean inspect) {
-        Path absolute = backup.toAbsolutePath().normalize();
-        if (absolute.getParent() == null || !candidate(absolute)) return new NoticeObservation(NO_NOTICE, null);
-        Path parent = absolute.getParent();
-        BasicFileAttributes folder;
-        try {
-            DataSource.checkedPath(parent, absolute);
-            folder = Files.readAttributes(absolute, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            if (!folder.isDirectory())
-                return new NoticeObservation(NO_NOTICE, null);
-        } catch (IOException | SecurityException unsafe) {
-            return new NoticeObservation(NO_NOTICE, null);
-        }
-        MarkerObservation completed = observeMarker(absolute, "complete");
-        MarkerObservation rolled = observeMarker(absolute, "rolled-back");
-        TerminalMarker complete = completed.status;
-        TerminalMarker rolledBack = rolled.status;
-        boolean badMarker = complete.invalid() || rolledBack.invalid();
-        boolean terminal = rolledBack == TerminalMarker.PRESENT
-            || (complete == TerminalMarker.PRESENT && !badMarker);
-        if (terminal && !inspect) return new NoticeObservation(NO_NOTICE, null, complete, rolledBack);
-
-        BackupManifest metadata = null;
-        boolean published = complete == TerminalMarker.PRESENT || complete == TerminalMarker.DAMAGED
-            || rolledBack == TerminalMarker.DAMAGED;
-        boolean reliable = completed.reliable && rolled.reliable && folder.creationTime() != null
-            && folder.creationTime().toMillis() > 0;
-        StringBuilder tokens = new StringBuilder(complete.name()).append(':').append(rolledBack.name())
-            .append('|').append(folder.creationTime()).append('|').append(folder.fileKey());
-        Evidence manifest = null, hash = null;
-        // Only the six direct transaction-owned names count as evidence. In inspection
-        // mode a complete transaction needs its metadata but does not need a fingerprint.
-        String[] names = {MANIFEST, CHECKSUM, "files", "added", "tree-0.starting", "tree-0.moved"};
-        for (int i = 0; i < (terminal ? 2 : names.length); i++) {
-            Path path = absolute.resolve(names[i]);
-            try {
-                Evidence entry = evidence(parent, path, i < 2);
-                published |= !"missing".equals(entry.token);
-                tokens.append('|').append(names[i]).append(':').append(entry.token);
-                if (i == 0) manifest = entry;
-                if (i == 1) hash = entry;
-            } catch (IOException | SecurityException unavailable) {
-                reliable = false;
-                // An unsafe entry is publication evidence but cannot be acknowledged.
-                try {
-                    Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-                    published = true;
-                } catch (IOException | SecurityException ignored) {}
+            BasicFileAttributes folder = Files.readAttributes(DataSource.checkedPath(point.getParent(), point),
+                BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!folder.isDirectory()) throw invalid();
+            byte[] bytes = read(point, JOURNAL, BoundedInput.MAX_BYTES), hash = read(point, CHECKSUM, 64);
+            Journal journal = null;
+            if (done != Marker.INVALID && rollback == Marker.MISSING) {
+                try { journal = Journal.decode(point, bytes, hash); }
+                catch (IOException damaged) { /* A damaged point can still be acknowledged. */ }
             }
-        }
-        try {
-            if (manifest != null && hash != null)
-                metadata = decodeManifest(manifest, hash);
-        } catch (IOException malformed) { /* Exact bytes still identify the damaged record. */ }
-        if (terminal || !published) return new NoticeObservation(NO_NOTICE, metadata, complete, rolledBack);
-        if (metadata != null) {
-            if (metadata.worldTrees.size() > 4096) reliable = false;
-            else for (int i = 1; i < metadata.worldTrees.size(); i++) {
-                for (String suffix : Arrays.asList(".starting", ".moved")) {
-                    String name = "tree-" + i + suffix;
-                    try {
-                        Evidence entry = evidence(parent, absolute.resolve(name), false);
-                        tokens.append('|').append(name).append(':').append(entry.token);
-                    } catch (IOException | SecurityException unavailable) { reliable = false; }
+            StringBuilder state = new StringBuilder().append(point.getFileName()).append('|')
+                .append(folder.creationTime()).append('|').append(folder.fileKey())
+                .append('|').append(done).append('|').append(rollback)
+                .append('|').append(bytes == null ? "-" : checksum(bytes)).append('|').append(hash == null ? "-" : checksum(hash));
+            List<String> notes = new ArrayList<>();
+            boolean reliable = folder.creationTime().toMillis() > 0;
+            if (journal != null && journal.worlds.size() > 4096) reliable = false;
+            if (journal != null && (details || reliable)) {
+                for (int i = 0; i < journal.worlds.size(); i++) {
+                    Marker start = marker(point, "tree-" + i + ".starting"), end = marker(point, "tree-" + i + ".moved");
+                    reliable &= start != Marker.INVALID && end != Marker.INVALID;
+                    state.append('|').append(start).append(':').append(end);
+                    String status = end == Marker.PRESENT ? "moved"
+                        : start == Marker.MISSING && end == Marker.MISSING ? "pending" : "uncertain";
+                    if (details) notes.add(L10n.tr("gtnhclienttweaks.migration.world.tree." + status,
+                        slash(journal.worlds.get(i))));
                 }
             }
+            InterruptedRecord kind = journal == null ? InterruptedRecord.DAMAGED : InterruptedRecord.INCOMPLETE;
+            NoticeSnapshot notice = terminal ? NO_NOTICE : new NoticeSnapshot(kind,
+                reliable ? checksum(state.toString().getBytes(StandardCharsets.UTF_8)) : null);
+            return new Observation(journal, !terminal, notice, notes);
+        } catch (IOException | SecurityException unavailable) {
+            return new Observation(null, !terminal,
+                terminal ? NO_NOTICE : new NoticeSnapshot(InterruptedRecord.DAMAGED, null), List.of());
         }
-        InterruptedRecord kind = badMarker || metadata == null ? InterruptedRecord.DAMAGED : InterruptedRecord.INCOMPLETE;
-        String fingerprint = reliable ? hashBytes((kind.name() + "|" + tokens).getBytes(StandardCharsets.UTF_8)) : null;
-        return new NoticeObservation(new NoticeSnapshot(kind, fingerprint), metadata, complete, rolledBack);
     }
 
     public static List<Path> list(Path game) throws IOException {
         game = game.toAbsolutePath().normalize();
-        List<Path> result = new ArrayList<>();
-        Path parent = ClientTweaksPaths.backups(game);
-        if (!ownedBackupRoot(game, parent)) return result;
-        try (DirectoryStream<Path> ds = Files.newDirectoryStream(parent)) {
-            for (Path p : ds) if (listedCandidate(game, p)) result.add(p);
+        Path root = ClientTweaksPaths.backups(game);
+        List<Path> results = new ArrayList<>();
+        if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) return results;
+        try (DirectoryStream<Path> files = Files.newDirectoryStream(DataSource.checkedPath(game, root), "*.point")) {
+            for (Path point : files) if (contains(game, point)) results.add(point);
         }
-        result.sort(Comparator.comparing(Path::getFileName).reversed());
-        return result;
+        results.sort(Comparator.comparing(Path::getFileName).reversed());
+        return results;
     }
 
-    /** Validate the selected direct child without enumerating or sorting unrelated backups. */
-    static boolean contains(Path game, Path backup) throws IOException {
-        Path parent = backup.getParent();
-        return ClientTweaksPaths.backups(game).equals(parent)
-            && ownedBackupRoot(game, parent) && listedCandidate(game, backup);
-    }
-
-    private static boolean ownedBackupRoot(Path game, Path parent) throws IOException {
-        return Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS)
-            && parent.toRealPath().equals(game.toRealPath().resolve(game.relativize(parent)));
-    }
-
-    private static boolean listedCandidate(Path game, Path backup) {
-        if (!candidate(backup)) return false;
+    static boolean contains(Path game, Path point) {
+        if (!ClientTweaksPaths.backups(game).equals(point.getParent())
+                || !point.getFileName().toString().matches("\\d{8}-\\d{6}-\\d{3}-\\d+\\.point")) return false;
         try {
-            DataSource.checkedPath(game, backup);
-            return Files.isDirectory(backup, LinkOption.NOFOLLOW_LINKS)
-                && terminalMarker(backup, "rolled-back") != TerminalMarker.PRESENT;
-        } catch (IOException unsafe) { return false; }
+            return Files.isDirectory(DataSource.checkedPath(game, point), LinkOption.NOFOLLOW_LINKS)
+                && marker(point, "rolled-back") != Marker.PRESENT;
+        } catch (IOException | SecurityException unsafe) { return false; }
     }
 
     /** Metadata and content summary extracted from a published backup folder. */
@@ -263,8 +266,7 @@ public final class BackupCatalog {
 
         BackupInfo(Path path, boolean interrupted, boolean readable, boolean invalid,
                 String operation, String modVersion, String sourceLabel,
-                int overwrittenCount, int addedCount, long backupBytes,
-                List<String> scopeTags, List<String> treeNotes, NoticeSnapshot notice) {
+                int overwrittenCount, int addedCount, long backupBytes, List<String> scopeTags, List<String> treeNotes, NoticeSnapshot notice) {
             this.path = path;
             this.interrupted = interrupted;
             this.readable = readable;
@@ -286,19 +288,6 @@ public final class BackupCatalog {
     }
 
     public static BackupInfo inspect(Path backup) {
-        return BackupInspection.inspect(backup);
-    }
-
-    static BackupManifest readBackupManifest(Path manifest, Path hash) throws IOException {
-        Evidence m = evidence(manifest.getParent(), manifest, true);
-        Evidence h = evidence(hash.getParent(), hash, true);
-        return decodeManifest(m, h);
-    }
-
-    private static BackupManifest decodeManifest(Evidence manifest, Evidence hash) throws IOException {
-        byte[] bytes = manifest.bytes;
-        if (bytes == null || manifest.digest == null || hash.bytes == null || hash.bytes.length != 64) throw invalid();
-        if (!manifest.digest.equals(new String(hash.bytes, StandardCharsets.US_ASCII))) throw invalid();
-        return BackupManifest.decode(bytes);
+        return BackupInspection.inspect(backup.toAbsolutePath().normalize());
     }
 }

@@ -9,7 +9,7 @@ import gtnhclienttweaks.common.ModVersion;
 import gtnhclienttweaks.common.VersionRules;
 import gtnhclienttweaks.update.UpdateManager.State;
 import gtnhclienttweaks.update.UpdateManager;
-import gtnhclienttweaks.update.UpdateOffer;
+import gtnhclienttweaks.update.UpdateManifest;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
@@ -39,7 +39,7 @@ public final class UpdateScreen extends SingleClickScreen {
     private final GuiScreen parent;
     private boolean readingFailure;
     private UpdateManager.View view;
-    private UpdateOffer confirmation;
+    private UpdateManifest confirmation;
     private static final int CONFIRM_DELAY_TICKS = 12;
     private int confirmDelay;
     private String localFeedback = "";
@@ -89,7 +89,7 @@ public final class UpdateScreen extends SingleClickScreen {
         if (state == State.CHECKING && previous != null && !previous.isError() && !readingFailure && confirmation == null
                 && this.width == lastWidth && this.height == lastHeight) {
             if (previous != State.CHECKING) {
-                UpdateOffer retained = view.notesSource();
+                UpdateManifest retained = view.notesSource();
                 notesDrag = -1;
                 view = next;
                 localFeedback = detailText = rangeText = "";
@@ -105,9 +105,9 @@ public final class UpdateScreen extends SingleClickScreen {
             }
             return;
         }
-        UpdateOffer stable = next.stable();
-        UpdateOffer preview = next.preview();
-        UpdateOffer active = next.active();
+        UpdateManifest stable = next.stable();
+        UpdateManifest preview = next.preview();
+        UpdateManifest active = next.active();
         if (confirmation != null && (!next.canOfferPreview() || confirmation != preview)) {
             confirmation = null;
         }
@@ -147,8 +147,8 @@ public final class UpdateScreen extends SingleClickScreen {
         }
         // During a recheck the old notes remain on screen. Keep their actual link as well.
         displayedRelease = confirmation != null ? confirmation.releaseUrl : view.getEffectiveReleaseUrl();
-        UpdateOffer stable = view.stable();
-        UpdateOffer preview = view.preview();
+        UpdateManifest stable = view.stable();
+        UpdateManifest preview = view.preview();
         boolean trackedOk = confirmation == null && view.hasTrackedPrereleaseUpdate();
         boolean trackedBad = confirmation == null && view.hasTrackedIncompatiblePrerelease();
         boolean upToDateMain = confirmation == null && view.state() == State.UP_TO_DATE && !trackedOk && !trackedBad;
@@ -158,7 +158,7 @@ public final class UpdateScreen extends SingleClickScreen {
         resolveTargetLine(stable, showStableLine);
         resolveStatusAndDetail(stable, preview, trackedOk, trackedBad, upToDateMain);
 
-        UpdateOffer notesSource = confirmation != null ? confirmation : view.notesSource();
+        UpdateManifest notesSource = confirmation != null ? confirmation : view.notesSource();
         rangeText = notesSource == null || notesSource.gtnhRange.isEmpty() ? ""
             : L10n.tr("gtnhclienttweaks.update.packRange", notesSource.gtnhRange);
         if (confirmation == null && view.showManualInstall()) {
@@ -226,17 +226,17 @@ public final class UpdateScreen extends SingleClickScreen {
     }
 
     /** A failed download's active manifest is display-only, never a new download action. */
-    private UpdateOffer failedTarget() {
+    private UpdateManifest failedTarget() {
         return view.state() == State.DOWNLOAD_FAILED ? view.active() : null;
     }
 
     private String failedTargetLabel() {
-        UpdateOffer target = failedTarget();
+        UpdateManifest target = failedTarget();
         return target == null ? "" : L10n.tr("gtnhclienttweaks.update.failure.target",
             ModVersion.stageName(target.version), ModVersion.displayVersion(target.version));
     }
 
-    private void resolveTargetLine(UpdateOffer stable, boolean showStable) {
+    private void resolveTargetLine(UpdateManifest stable, boolean showStable) {
         targetText = "";
         targetColor = UiChrome.TEXT_SUB;
         if (confirmation != null) {
@@ -267,8 +267,8 @@ public final class UpdateScreen extends SingleClickScreen {
     }
 
     private void resolveStatusAndDetail(
-        UpdateOffer stable,
-        UpdateOffer preview,
+        UpdateManifest stable,
+        UpdateManifest preview,
         boolean trackedOk,
         boolean trackedBad,
         boolean upToDateMain
@@ -297,7 +297,9 @@ public final class UpdateScreen extends SingleClickScreen {
 
         if (upToDateMain) {
             String current = view.current();
-            if (stable == null || VersionRules.isSameStableRelease(stable.version, current)) {
+            if (stable == null) {
+                statusText = L10n.tr("gtnhclienttweaks.update.state.noNewerVersion");
+            } else if (VersionRules.isSameStableRelease(stable.version, current)) {
                 statusText = L10n.tr("gtnhclienttweaks.update.onLatestStable");
                 statusColor = UiChrome.ACCENT_GREEN;
             } else {
@@ -371,7 +373,7 @@ public final class UpdateScreen extends SingleClickScreen {
         }
     }
 
-    private String downloadHint(UpdateOffer target) {
+    private String downloadHint(UpdateManifest target) {
         if (VersionRules.isDevelopment(view.current())) return L10n.tr("gtnhclienttweaks.update.mgr.internalReadOnly");
         return L10n.tr(view.canDownload(target) ? "gtnhclienttweaks.update.installOnExit"
             : "gtnhclienttweaks.update.manualDownloadHint");
@@ -526,7 +528,7 @@ public final class UpdateScreen extends SingleClickScreen {
 
     private void openReleasePage(String url) {
         String target = (url == null || (!url.startsWith("https://") && !url.startsWith("http://")))
-            ? UpdateOffer.FALLBACK_RELEASE_URL : url;
+            ? UpdateManifest.FALLBACK_RELEASE_URL : url;
         localFeedback = DesktopActions.openUrl(target)
             ? L10n.tr("gtnhclienttweaks.update.openedRelease")
             : L10n.tr("gtnhclienttweaks.update.releaseUrlFallback", target);

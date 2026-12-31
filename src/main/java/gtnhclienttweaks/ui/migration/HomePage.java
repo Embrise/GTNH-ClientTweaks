@@ -1,7 +1,7 @@
 package gtnhclienttweaks.ui.migration;
 
+import gtnhclienttweaks.migration.model.MigrationPlan.Mode;
 import gtnhclienttweaks.common.L10n;
-import gtnhclienttweaks.migration.transfer.MigrationPreview;
 import gtnhclienttweaks.ui.shared.UiChrome;
 import java.util.List;
 import net.minecraft.client.gui.FontRenderer;
@@ -17,11 +17,11 @@ final class HomePage {
         final int id, row;
         final String key;
 
-        MigrationPreview.Mode mode() {
+        Mode mode() {
             switch (this) {
-                case EXPORT: return MigrationPreview.Mode.EXPORT;
-                case ZIP: return MigrationPreview.Mode.ZIP;
-                case INSTANCE: return MigrationPreview.Mode.INSTANCE;
+                case EXPORT: return Mode.EXPORT;
+                case ZIP: return Mode.ZIP;
+                case INSTANCE: return Mode.INSTANCE;
                 default: throw new IllegalStateException("Restore does not read migration sources");
             }
         }
@@ -65,13 +65,17 @@ final class HomePage {
         }
     }
 
-    void draw(FontRenderer font, String client) {
+    void draw(FontRenderer font, String client, String error) {
         UiChrome.entryTitle(font, screenWidth, UiChrome.migrationTitle());
         int center = screenWidth / 2;
         String current = L10n.tr(PREFIX + "current", client);
         if (font.getStringWidth(current) > screenWidth - 12) current = client;
         UiChrome.centered(font, UiChrome.ellipsis(font, current, screenWidth - 12), center,
             firstY - 16, screenWidth - 12, UiChrome.TEXT_SUB);
+        if (!error.isEmpty()) {
+            UiChrome.centered(font, UiChrome.ellipsis(font, error, UiChrome.ENTRY_WIDTH), center,
+                statusY, UiChrome.ENTRY_WIDTH, UiChrome.ACCENT_RED);
+        }
     }
 
     // Keep task identity on the control; let the game draw every button state.

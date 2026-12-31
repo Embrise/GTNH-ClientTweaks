@@ -4,101 +4,56 @@ import gtnhclienttweaks.codec.BoundedInput;
 import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.migration.merge.MergeResult;
 import gtnhclienttweaks.migration.merge.ServerList;
-import gtnhclienttweaks.scale.Scale;
-import gtnhclienttweaks.scale.GuiPixels;
-import gtnhclienttweaks.station.Panel;
-import gtnhclienttweaks.station.StorageButtons;
-import java.awt.Rectangle;
-import java.util.HashSet;
+import gtnhclienttweaks.config.ConfigStore;
+import gtnhclienttweaks.config.ConfigStore.Toggle;
+import gtnhclienttweaks.config.StorageLayout;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.Properties;
+import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ClientTest {
-    @Test void sideButtonsReserveTheirOuterEdgeWithoutCoveringSliderOrPlayer() {
-        var side = StorageButtons.side(630, 37, 296, 127, 768, 432);
-        assertTrue(side.vertical && side.enabled);
-        assertEquals(338, side.x);
-        assertEquals(-70, side.y);
-        assertTrue(side.intersects(new Rectangle(633, 56, 1, 1)));
-        assertFalse(side.intersects(new Rectangle(611, 37, 12, 320)));
-        assertNull(StorageButtons.side(765, 37, 296, 127, 768, 432));
-        assertNull(StorageButtons.side(296, 127, 296, 127, 768, 432));
-        assertNull(StorageButtons.side(630, 413, 296, 127, 768, 432));
+    @TempDir Path temp;
+
+    @Test void configReadsDoNotWriteAndEditsPreserveIndependentChoices() throws IOException {
+        Path file = temp.resolve(ConfigStore.FILE);
+        Path old = Files.createDirectories(file.getParent()).resolve("GTNH-ClientTweaks.properties");
+        byte[] original = "configVersion=2\nfractionalGuiScale=true\n".getBytes(StandardCharsets.UTF_8);
+        Files.write(old, original);
+        assertFalse(ConfigStore.load(file).enabled(Toggle.SCALE_PATCH));
+        assertFalse(Files.exists(file));
+        ConfigStore.edit(file, value -> value.withHalfBase(3).toggle(Toggle.VERTICAL_SORT));
+        ConfigStore.edit(file, value -> value.toggle(Toggle.UPDATES).withLayout(StorageLayout.MIRROR));
+        var options = ConfigStore.load(file);
+        assertFalse(options.enabled(Toggle.VERTICAL_SORT));
+        assertFalse(options.enabled(Toggle.UPDATES));
+        assertEquals(StorageLayout.MIRROR, options.layout);
+        assertEquals(3, options.halfBase);
+        var reset = ConfigStore.edit(file, ConfigStore.Options::resetPreferences);
+        assertTrue(reset.enabled(Toggle.VERTICAL_SORT));
+        assertEquals(3, reset.halfBase);
+        assertEquals(StorageLayout.ADAPTIVE, reset.layout);
+        assertArrayEquals(original, Files.readAllBytes(old));
     }
 
-    @Test void topButtonsUseHeaderOrTabAndHideWhenNeitherFits() {
-        var tab = new StorageButtons(138, 30, 605, 0, 0, 296, 127, 768);
-        assertTrue(tab.enabled && !tab.vertical);
-        assertEquals(309, tab.x);
-        assertEquals(-97, tab.y);
-        assertTrue(tab.intersects(new Rectangle(585, 20, 20, 10)));
-        assertFalse(tab.intersects(new Rectangle(611, 16, 12, 320)));
-        assertFalse(tab.intersects(new Rectangle(138, 37, 467, 18)));
-        var header = new StorageButtons(10, 4, 110, 10, 40, 128, 80, 320);
-        assertTrue(header.enabled);
-        assertFalse(header.intersects(new Rectangle(0, 0, 320, 240)));
-        assertFalse(new StorageButtons(10, 4, 110, 10, 81, 128, 80, 320).enabled);
-        assertFalse(new StorageButtons(10, 13, 110, 0, 0, 128, 80, 320).enabled);
-        assertTrue(new StorageButtons(10, 14, 110, 0, 0, 128, 80, 320).enabled);
-    }
-
-    @Test void halfStepRequiresEnoughPixelsOnBothAxes() {
-        assertEquals(2, Scale.maximum(2, 799, 600));
-        assertEquals(2, Scale.maximum(2, 800, 599));
-        assertEquals(3, Scale.maximum(2, 800, 600));
-        assertEquals("Auto", Scale.label("Auto", 0));
-        assertEquals("2.5x", Scale.label("unused", 3));
-        assertEquals("3x", Scale.label("unused", 4));
-        assertEquals("3.5x", Scale.label("unused", 5));
-        assertEquals(4, Scale.maximum(3, 1120, 839));
-        assertEquals(5, Scale.maximum(3, 1120, 840));
-        assertEquals(5, GuiPixels.pixels(2, 10));
-        assertEquals(GuiPixels.pixels(7, 10) - GuiPixels.pixels(4, 10), GuiPixels.span(3, 10, 4));
-    }
-
-    @Test void stationLayoutKeepsEveryVisibleSlotAtAnIndependentGridPosition() {
-        assertNull(Panel.plan(960, 540, 54, 20));
-        assertNull(Panel.plan(960, 540, 60, 20));
-        for (int count : new int[]{72, 80, 81, 128, 256, 512}) {
-            Panel panel = Panel.plan(960, 540, count, 20);
-            assertNotNull(panel);
-            int visible = Math.min(count, panel.capacity + panel.columns * panel.rightRows);
-            var coordinates = new HashSet<String>();
-            for (int i = 0; i < visible; i++) {
-                assertTrue(coordinates.add(panel.slotX(i, panel.capacity) + "," + panel.row(i, panel.capacity)),
-                    "Overlapping slot " + i + "/" + count);
-            }
-            assertEquals(visible, coordinates.size());
-            if (panel.scroll) assertTrue(visible < count);
-            else assertEquals(count, visible);
+    @Test void unrecognizedPreferencesAreNeverRewritten() throws IOException {
+        Path file = temp.resolve("bad.properties");
+        for (String invalid : new String[]{"configVersion=2", "scale.half=1.5", "scale.half=0.5",
+                "station.enabled=maybe", "station.layout=UNKNOWN", "scale.half=3.0"}) {
+            byte[] bytes = invalid.getBytes(StandardCharsets.UTF_8);
+            Files.write(file, bytes);
+            assertThrows(IOException.class, () -> ConfigStore.load(file));
+            assertThrows(IOException.class, () -> ConfigStore.edit(file, value -> value.toggle(Toggle.UPDATES)));
+            assertArrayEquals(bytes, Files.readAllBytes(file));
         }
-    }
-
-    @Test void lastScrolledStorageRowStaysInsideThePanelAndClearOfTheSortButtons() {
-        int width = 576, height = 320, count = 256, header = 10, slider = 12;
-        int guiLeft = (width - 176) / 2, guiTop = (height - 166) / 2;
-        for (Panel panel : new Panel[] {Panel.plan(width, height, count, header),
-                Panel.choose(width, height, count, header, 170, 170, true, 2)}) {
-            assertNotNull(panel);
-            assertTrue(panel.scroll);
-            int left = width / 2 - panel.centerOffset(), top = guiTop - header - panel.step - 14;
-            int firstRow = top + 7 + header;
-            int first = panel.capacity + (panel.totalRows - panel.rightRows) * panel.columns;
-            assertEquals(panel.rightRows - 1, panel.row(count - 1, first));
-            assertEquals(panel.slotX(panel.capacity, panel.capacity), panel.slotX(first, first));
-            var buttons = StorageButtons.side(left + panel.width + slider, firstRow, guiLeft, guiTop, width, height);
-            assertNotNull(buttons);
-            Rectangle track = new Rectangle(left + panel.width - 7, firstRow, slider, panel.rightRows * 18);
-            assertFalse(buttons.intersects(track));
-            for (int i = first; i < count; i++) {
-                Rectangle slot = new Rectangle(left + 7 + panel.slotX(i, first), firstRow + 18 * panel.row(i, first), 18, 18);
-                assertTrue(panel.hit(slot, left, top, header, slider));
-                assertFalse(track.intersects(slot));
-                assertFalse(buttons.intersects(slot));
-            }
-        }
+        Properties selected = new Properties();
+        selected.setProperty("station.verticalButtons", "FALSE");
+        assertEquals(java.util.Collections.singletonMap("station.verticalButtons", "false"), ConfigStore.preferences(selected));
     }
 
     @Test void truncatedOrOversizedInputFails() {

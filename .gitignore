@@ -72,7 +72,6 @@ __pycache__/
 /launcher_accounts*.json
 /launcher_profiles*.json
 /usercache.json
-/GTNH-ClientTweaks/
 /clienttweaks/
 /gtnh-migration-exports/
 /gtnh-migration-backups/

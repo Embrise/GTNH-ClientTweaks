@@ -30,7 +30,7 @@ tasks.register("installMod") {
         for (File dir : [mods, new File(mods, mcVersion)]) {
             if (!dir.isDirectory()) continue
             for (File entry : dir.listFiles()) {
-                if (!(entry.name ==~ /(?i)GTNH-ClientTweaks.*\.jar(\.pending)?/)) continue
+                if (!(entry.name ==~ /(?i)GTNH-ClientTweaks.*\.jar(\.ct-update)?/)) continue
                 if (entry.toPath() == target && !Files.isSymbolicLink(target) &&
                         Files.mismatch(source.toPath(), target) == -1L) continue
                 throw new GradleException("Existing installation or pending update: $entry. Resolve it before installing.")
@@ -51,7 +51,7 @@ tasks.register("installMod") {
 def releaseVersion = version.toString()
 def tag = providers.gradleProperty("releaseTag").getOrElse("")
 def release = VersionRules.parse(releaseVersion)
-def channel = release.isDevelopment() ? "internal" : release.isRevision() ? "rev" : release.isStable() ? "stable" : "prerelease"
+def channel = release.isDevelopment() ? "internal" : release.isStable() ? "stable" : "prerelease"
 def compatibility = layout.projectDirectory.file("releases/${release.track()}/compatibility.json")
 def metadata = new ReleaseMetadata(release.track(), providers.fileContents(compatibility).asText.get())
 def packRange = metadata.range()
@@ -91,7 +91,7 @@ tasks.register("verifyReleaseAvailable") {
 def currentManifest = providers.gradleProperty("currentManifest").map { file(it) }.orNull
 def verifiedEntry = providers.gradleProperty("verifiedEntry").map { file(it) }.orNull
 def firstManifest = providers.gradleProperty("firstManifest").isPresent()
-def candidateFile = layout.buildDirectory.file("update-candidate/v" + VersionRules.SCHEMA_VERSION + ".json")
+def candidateFile = layout.buildDirectory.file("update-candidate/" + VersionRules.MANIFEST_NAME)
 def track = release.track()
 tasks.register("prepareUpdateManifest") {
     group = "distribution"

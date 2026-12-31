@@ -3,8 +3,7 @@ package gtnhclienttweaks.gradle;
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.common.VersionRules;
 import gtnhclienttweaks.common.VersionRules.Parsed;
-import gtnhclienttweaks.update.UpdateFeed;
-import gtnhclienttweaks.update.UpdateFeed.Entry;
+import gtnhclienttweaks.update.ReleaseFeed;
 import java.io.IOException;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
@@ -48,46 +47,39 @@ public final class ManifestCandidate {
     }
 
     private static String assemble(String track, String minecraft, String current, String verified) {
-        Entry entry = UpdateFeed.entry(MiniJson.parseMetadata(verified), track, minecraft);
-        Parsed next = entry.version();
-        requirePublishedUrl(entry.text("releaseUrl"), "tag/" + next.tag());
-        requirePublishedUrl(entry.text("downloadUrl"), "download/" + next.tag() + "/" + next.jarFileName());
-
-        UpdateFeed feed = current == null ? new UpdateFeed(track, null, null, Map.of())
+        Map<String, Object> entry = MiniJson.asObject(MiniJson.parseMetadata(verified));
+        Parsed next = ReleaseFeed.validate(entry, track, minecraft);
+        requirePublishedUrl((String) entry.get("releaseUrl"), "tag/" + next.tag());
+        requirePublishedUrl((String) entry.get("downloadUrl"), "download/" + next.tag() + "/" + next.jarFileName());
+        ReleaseFeed previous = current == null ? new ReleaseFeed(null, null, new LinkedHashMap<>())
             : ReleaseCheck.checkManifest(next, current);
-        Entry stable = feed.stable(), preview = feed.prerelease();
-        Map<String, String> history = new LinkedHashMap<>(feed.history());
-        if (stable != null && next.compareProductVersion(stable.version()) <= 0)
-            throw new GradleException("Cannot move behind the current stable release");
+        Map<String, Object> stable = previous.stable();
+        Map<String, Object> preview = previous.prerelease();
+        Map<String, Object> history = previous.history();
         if (next.isPrerelease()) {
-            if (preview != null && next.compareProductVersion(preview.version()) <= 0)
-                throw new GradleException("Cannot move behind the current preview");
-            retire(history, preview);
+            archive(history, preview);
             preview = entry;
         } else {
-            retire(history, stable);
+            archive(history, stable);
             stable = entry;
-            if (preview != null && preview.version().compareProductVersion(next) <= 0) {
-                retire(history, preview);
+            if (preview != null && !VersionRules.isNewerOnSameTrack((String) preview.get("version"), next.value())) {
+                archive(history, preview);
                 preview = null;
             }
         }
-
-        Map<String, Object> root = new LinkedHashMap<>();
-        root.put("schemaVersion", VersionRules.SCHEMA_VERSION);
-        root.put("track", track);
-        if (stable != null) root.put("stable", stable.fields());
-        if (preview != null) root.put("prerelease", preview.fields());
-        root.put("history", history);
-        String json = MiniJson.toJson(root, true) + "\n";
+        Map<String, Object> result = new LinkedHashMap<>();
+        if (stable != null) result.put("stable", stable);
+        if (preview != null) result.put("prerelease", preview);
+        result.put("history", history);
+        String json = MiniJson.toJson(result, true) + "\n";
         if (json.getBytes(StandardCharsets.UTF_8).length > VersionRules.MAX_MANIFEST_BYTES)
-            throw new GradleException("Feed exceeds the 2 MiB client limit, including history");
-        UpdateFeed.parse(json, track, minecraft);
+            throw new GradleException("Complete feed exceeds the 2 MiB client limit, including history");
+        ReleaseFeed.read(json, track, minecraft);
         return json;
     }
 
-    private static void retire(Map<String, String> history, Entry previous) {
-        if (previous != null) history.put(previous.version().value(), previous.text("summary"));
+    private static void archive(Map<String, Object> history, Map<String, Object> entry) {
+        if (entry != null) history.put((String) entry.get("version"), entry.get("summary"));
     }
 
     private static void requirePublishedUrl(String value, String path) {

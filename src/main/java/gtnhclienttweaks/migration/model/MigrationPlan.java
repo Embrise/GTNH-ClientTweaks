@@ -1,20 +1,48 @@
 package gtnhclienttweaks.migration.model;
 
+import gtnhclienttweaks.migration.pack.ModCheck;
 import java.util.ArrayList;
-import java.util.Collections;
+import java.util.EnumSet;
 import java.util.List;
 
-/** Review and execution share the same selected records. Only the selection page edits them. */
+/** One immutable review, shared by the confirmation page and the file operation. */
 public final class MigrationPlan {
-    private final List<MigrationItem> origin, selected;
+    public enum Mode { INSTANCE, ZIP, EXPORT }
+    public enum Confirmation {
+        SOURCE_CLOSED("migration.world.closed", "migration.status.closeSource"),
+        MOD_RISK("mods.confirmRisk", "migration.status.modRisk");
+
+        public final String labelKey, messageKey;
+        Confirmation(String label, String message) {
+            labelKey = "gtnhclienttweaks." + label;
+            messageKey = "gtnhclienttweaks." + message;
+        }
+    }
+
+    private final EnumSet<Confirmation> accepted;
+    public final List<Confirmation> required;
+    private final MigrationSelection origin;
+    private final ModCheck comparison;
+    private final List<MigrationItem> selected;
     public final SelectionSummary summary;
     public final int skipped, skippedUnwritten;
-    public final boolean shareMods, sourceClosed, modRiskAccepted;
+    public final boolean shareMods;
 
-    public MigrationPlan(List<MigrationItem> items, boolean shareMods) {
+    MigrationPlan(MigrationSelection choices, ModCheck comparison) {
+        Mode mode = choices.mode;
+        summary = choices.summary();
+        if (mode != Mode.EXPORT && hasWorlds() && comparison == null)
+            throw new IllegalStateException("Compare mods before reviewing a world import");
+        List<Confirmation> checks = new ArrayList<>();
+        if (hasWorlds() && mode == Mode.INSTANCE) checks.add(Confirmation.SOURCE_CLOSED);
+        if (hasWorlds() && mode != Mode.EXPORT && comparison.requiresWorldConfirmation()) checks.add(Confirmation.MOD_RISK);
+        required = List.copyOf(checks);
+        accepted = EnumSet.noneOf(Confirmation.class);
+        this.origin = choices;
+        this.comparison = comparison;
         List<MigrationItem> chosen = new ArrayList<>();
         int ignored = 0, unwritten = 0;
-        for (MigrationItem item : items) {
+        for (MigrationItem item : choices.items()) {
             if (!item.selected()) continue;
             chosen.add(item.snapshot());
             if (!(item.data() instanceof MigrationData.Settings)) continue;
@@ -25,51 +53,42 @@ public final class MigrationPlan {
                 if (item.settings().selectedCount(file.getKey()) == 0) unwritten += skipped;
             }
         }
-        origin = items;
-        summary = new SelectionSummary(items);
-        selected = Collections.unmodifiableList(chosen);
-        this.shareMods = shareMods;
-        sourceClosed = false;
-        modRiskAccepted = false;
+        selected = List.copyOf(chosen);
+        shareMods = choices.shareMods();
         skipped = ignored;
         skippedUnwritten = unwritten;
     }
 
-    private MigrationPlan(MigrationPlan base, boolean sourceClosed, boolean modRiskAccepted) {
+    private MigrationPlan(MigrationPlan base, Confirmation change) {
+        required = base.required;
+        accepted = base.accepted.clone();
+        if (!accepted.remove(change)) accepted.add(change);
         origin = base.origin;
+        comparison = base.comparison;
         summary = base.summary;
         selected = base.selected;
         skipped = base.skipped;
         skippedUnwritten = base.skippedUnwritten;
         shareMods = base.shareMods;
-        this.sourceClosed = sourceClosed;
-        this.modRiskAccepted = modRiskAccepted;
     }
 
-    /** Changing a review confirmation never rescans, recalculates or changes the frozen selection. */
-    public MigrationPlan withConfirmations(boolean sourceClosed, boolean modRiskAccepted) {
-        return this.sourceClosed == sourceClosed && this.modRiskAccepted == modRiskAccepted
-            ? this : new MigrationPlan(this, sourceClosed, modRiskAccepted);
+    public MigrationPlan toggle(Confirmation check) {
+        if (!required.contains(check)) throw new IllegalArgumentException("Confirmation is not part of this review");
+        return new MigrationPlan(this, check);
     }
 
-    public boolean belongsTo(List<MigrationItem> items) { return origin == items; }
+    public boolean confirmed(Confirmation check) { return accepted.contains(check); }
 
-    public boolean hasWorlds() { return summary.worlds > 0; }
-
-    public enum PendingConfirmation {
-        SOURCE_CLOSED("gtnhclienttweaks.migration.status.closeSource"),
-        MOD_RISK("gtnhclienttweaks.migration.status.modRisk");
-
-        public final String messageKey;
-        PendingConfirmation(String messageKey) { this.messageKey = messageKey; }
-    }
-
-    public PendingConfirmation pendingConfirmation(boolean requiresClosedSource, boolean requiresModRisk) {
-        if (!hasWorlds()) return null;
-        if (requiresClosedSource && !sourceClosed) return PendingConfirmation.SOURCE_CLOSED;
-        if (requiresModRisk && !modRiskAccepted) return PendingConfirmation.MOD_RISK;
+    public Confirmation pendingConfirmation() {
+        for (Confirmation check : required) if (!confirmed(check)) return check;
         return null;
     }
+
+    public boolean belongsTo(MigrationSelection choices, ModCheck checked) {
+        return origin == choices && comparison == checked;
+    }
+
+    public boolean hasWorlds() { return summary.worlds > 0; }
 
     /** Every consumer reads the same sealed observations and immutable confirmed choices. */
     public List<MigrationItem> selection() { return selected; }

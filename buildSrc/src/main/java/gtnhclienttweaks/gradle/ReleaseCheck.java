@@ -1,6 +1,6 @@
 package gtnhclienttweaks.gradle;
 
-import gtnhclienttweaks.update.UpdateFeed;
+import gtnhclienttweaks.update.ReleaseFeed;
 import gtnhclienttweaks.common.VersionRules;
 import gtnhclienttweaks.common.VersionRules.Parsed;
 import java.io.File;
@@ -73,7 +73,7 @@ public final class ReleaseCheck {
         }
     }
 
-    // Preflight checks the proposed tag. Tag CI sees its own newly pushed ref too.
+    // A preflight reserves every spelling. Tag CI sees its own newly pushed ref too.
     static List<String> otherPublicTags(File directory, String tag, boolean buildingTag, List<String> refs) {
         String expected = buildingTag ? GitVersion.tagObjectAtHead(directory, tag) : null;
         boolean found = false;
@@ -99,7 +99,7 @@ public final class ReleaseCheck {
         // GitVersion separately verifies the checked-out tag and its ancestry during tagged builds.
         List<String> others = localTags.lines().filter(tag -> !tag.equals(candidate.tag())).toList();
         established |= checkTags(candidate, others, "local tag");
-        // The first tag on a new track may precede creation of its feed.
+        // The first tag on a new track may precede creation of its update feed.
         if (status == 404 && !established) return;
         if (status != 200)
             throw new GradleException("Cannot verify update manifest for " + candidate.track() + ": HTTP " + status);
@@ -108,12 +108,20 @@ public final class ReleaseCheck {
     }
 
     /** Both publication checks and offline assembly must reserve every published version. */
-    static UpdateFeed checkManifest(Parsed candidate, String body) {
+    static ReleaseFeed checkManifest(Parsed candidate, String body) {
         try {
-            UpdateFeed feed = UpdateFeed.parse(body, candidate.track(), "1.7.10");
-            if (feed.stable() != null) requireAdvance(candidate, feed.stable().version(), "stable");
-            if (feed.prerelease() != null) requireAdvance(candidate, feed.prerelease().version(), "prerelease");
-            for (String prior : feed.history().keySet()) requireAdvance(candidate, VersionRules.parse(prior), "history");
+            ReleaseFeed feed = ReleaseFeed.read(body, candidate.track(), ReleaseFeed.MINECRAFT);
+            if (feed.stable() != null) {
+                Parsed stable = VersionRules.parse((String) feed.stable().get("version"));
+                if (candidate.compareProductVersion(stable) <= 0)
+                    throw new GradleException(candidate.value() + " must follow stable " + stable.value());
+            }
+            if (candidate.isPrerelease() && feed.prerelease() != null) {
+                Parsed preview = VersionRules.parse((String) feed.prerelease().get("version"));
+                if (candidate.compareProductVersion(preview) <= 0)
+                    throw new GradleException(candidate.value() + " must follow prerelease " + preview.value());
+            }
+            for (String version : feed.history().keySet()) requireAdvance(candidate, VersionRules.parse(version), "history");
             return feed;
         } catch (IllegalArgumentException invalid) {
             throw new GradleException("Invalid published manifest for " + candidate.track(), invalid);
@@ -123,9 +131,12 @@ public final class ReleaseCheck {
     private static boolean checkTags(Parsed candidate, List<String> tags, String source) {
         boolean established = false;
         for (String tag : tags) {
+            // Older tags still reserve a version. They did not publish this feed.
             Parsed prior = VersionRules.parseTag(tag);
+            if (prior == null && tag.length() <= 200)
+                prior = VersionRules.parse(tag.replaceFirst("^v?([0-9.]+)-v?", "$1-"));
             if (!VersionRules.sameTrack(candidate, prior) || !prior.isTrackedRelease()) continue;
-            established = true;
+            established |= tag.equals(prior.tag());
             requireAdvance(candidate, prior, source);
         }
         return established;

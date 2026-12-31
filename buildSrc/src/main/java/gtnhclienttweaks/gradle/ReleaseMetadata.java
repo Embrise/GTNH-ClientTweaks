@@ -2,7 +2,7 @@ package gtnhclienttweaks.gradle;
 
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.common.VersionRules.Parsed;
-import gtnhclienttweaks.update.UpdateFeed;
+import gtnhclienttweaks.update.ReleaseFeed;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Set;
@@ -17,7 +17,7 @@ public final class ReleaseMetadata {
         Map<String, Object> config = MiniJson.asObject(MiniJson.parseMetadata(json));
         if (config == null || !config.keySet().equals(Set.of("gtnhRange", "requiredMods")))
             throw new IllegalArgumentException("Expected gtnhRange and requiredMods for " + track);
-        UpdateFeed.validateCompatibility(track, config);
+        ReleaseFeed.validateCompatibility(track, config);
         range = (String) config.get("gtnhRange");
         dependencies = MiniJson.asObject(config.get("requiredMods"));
     }

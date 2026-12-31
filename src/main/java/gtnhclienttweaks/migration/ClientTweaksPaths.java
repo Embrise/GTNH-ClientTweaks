@@ -2,14 +2,14 @@ package gtnhclienttweaks.migration;
 
 import java.nio.file.Path;
 
-/** Resolve paths without creating directories during discovery or preview. */
+/** Instance-local locations. Discovery never creates directories. */
 public final class ClientTweaksPaths {
     private ClientTweaksPaths() {}
 
-    public static Path packages(Path game) { return data(game).resolve("packages"); }
-    public static Path data(Path game) { return game.resolve("GTNH-ClientTweaks"); }
-    public static Path cache(Path game) { return data(game).resolve("cache"); }
-    public static Path knownClients(Path game) { return cache(game).resolve("known-instances.json"); }
-    public static Path temp(Path game) { return data(game).resolve("temp"); }
-    public static Path backups(Path game) { return data(game).resolve("backups"); }
+    public static Path data(Path game) { return game.resolve("clienttweaks"); }
+    public static Path packages(Path game) { return data(game).resolve("exports"); }
+    public static Path backups(Path game) { return data(game).resolve("restore-points"); }
+    public static Path temp(Path game) { return data(game).resolve("staging"); }
+    public static Path cache(Path game) { return data(game).resolve("index"); }
+    public static Path knownClients(Path game) { return cache(game).resolve("instances.json"); }
 }

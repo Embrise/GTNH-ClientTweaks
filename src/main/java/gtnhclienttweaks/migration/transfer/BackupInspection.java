@@ -1,15 +1,12 @@
 package gtnhclienttweaks.migration.transfer;
 
 import gtnhclienttweaks.common.L10n;
-import gtnhclienttweaks.migration.MigrationProgress;
-import gtnhclienttweaks.migration.source.DataSource;
 import gtnhclienttweaks.migration.settings.CustomConfigs;
 import gtnhclienttweaks.migration.settings.PersonalSettings;
 import gtnhclienttweaks.migration.transfer.BackupCatalog.BackupInfo;
-import java.io.IOException;
 import java.nio.file.*;
-import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
+import static gtnhclienttweaks.migration.transfer.BackupCatalog.*;
 
 /** Read-only summaries for the backup list. Restore validates the original files separately. */
 final class BackupInspection {
@@ -31,54 +28,25 @@ final class BackupInspection {
 
     private BackupInspection() {}
 
-    static BackupInfo inspect(Path path) {
-        Path backup = path.toAbsolutePath().normalize();
-        BackupCatalog.NoticeObservation observation = BackupCatalog.observeNotice(backup, true);
-        boolean interrupted = observation.complete != BackupCatalog.TerminalMarker.PRESENT;
-        boolean invalid = observation.complete.invalid() || observation.rolledBack != BackupCatalog.TerminalMarker.MISSING;
-        BackupCatalog.NoticeSnapshot notice = observation.notice.kind == BackupCatalog.InterruptedRecord.NONE
-            ? null : observation.notice;
-        BackupManifest manifest = observation.metadata;
-        if (manifest == null)
-            return new BackupInfo(backup, interrupted, false, true, "", "", "", 0, 0, 0, List.of(), List.of(), notice);
+    static BackupInfo inspect(Path point) {
+        Observation seen = observe(point, true);
+        Journal journal = seen.journal();
+        NoticeSnapshot notice = seen.notice().kind == InterruptedRecord.NONE ? null : seen.notice();
+        if (journal == null)
+            return new BackupInfo(point, seen.interrupted(), false, true, "", "", "", 0, 0, 0, List.of(), List.of(), notice);
 
-        int originals = 0, additions = 0;
-        long bytes = 0;
         EnumSet<ScopeBucket> buckets = EnumSet.noneOf(ScopeBucket.class);
-        for (BackupManifest.Change change : manifest.changes) {
-            MigrationProgress.checkCancelled();
-            classifyScope(change.rel.toString(), buckets);
-            if (change.added()) {
-                additions++;
-            } else {
-                originals++;
-                // Count only declared originals. Restoration independently verifies their content.
-                try {
-                    Path original = DataSource.checkedPath(backup.getParent(), backup.resolve("files").resolve(change.rel));
-                    BasicFileAttributes attrs = Files.readAttributes(original, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-                    if (!attrs.isRegularFile()) invalid = true;
-                    else bytes = Math.addExact(bytes, attrs.size());
-                } catch (IOException | SecurityException | ArithmeticException unavailable) {
-                    invalid = true;
-                    break;
-                }
-            }
+        int added = 0;
+        long bytes = 0;
+        for (Change change : journal.changes()) {
+            classifyScope(slash(change.path()), buckets);
+            if (change.addition()) added++;
+            bytes += change.bytes();
         }
         List<String> tags = new ArrayList<>();
         for (ScopeBucket bucket : buckets) tags.add(L10n.tr(bucket.key));
-        return new BackupInfo(backup, interrupted, true, invalid, manifest.operation, manifest.modVersion,
-            manifest.source, originals, additions, invalid ? 0 : bytes, tags, treeNotes(backup, manifest), notice);
-    }
-
-    static List<String> treeNotes(Path backup, BackupManifest manifest) {
-        List<String> notes = new ArrayList<>();
-        for (int i = 0; i < manifest.worldTrees.size(); i++) {
-            String status = Files.isRegularFile(backup.resolve("tree-" + i + ".moved"), LinkOption.NOFOLLOW_LINKS)
-                ? "moved" : Files.isRegularFile(backup.resolve("tree-" + i + ".starting"), LinkOption.NOFOLLOW_LINKS)
-                ? "uncertain" : "pending";
-            notes.add(L10n.tr("gtnhclienttweaks.migration.world.tree." + status, manifest.worldTrees.get(i)));
-        }
-        return notes;
+        return new BackupInfo(point, seen.interrupted(), true, false, journal.operation(), journal.modVersion(),
+            journal.source(), journal.changes().size() - added, added, bytes, tags, seen.treeNotes(), notice);
     }
 
     private static void classifyScope(String rawPath, EnumSet<ScopeBucket> buckets) {
