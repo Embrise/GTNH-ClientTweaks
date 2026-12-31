@@ -122,17 +122,25 @@ class GitVersionTest {
         assertNull(VersionRules.parse("0.4.3-beta1"));
     }
 
-    @Test void bootstrapCountsFromTheRootUntilThisTrackHasAReachableTag() throws Exception {
+    @Test void snapshotsSwitchFromTargetToTagAndRestartAtZero() throws Exception {
+        git("tag", "2.9-v0.4.0");
         commit("before first release");
-        assertTrue(version("").startsWith("2.9-0.4.1+snapshot1_UTC8_"));
+        assertTrue(version("").startsWith("2.9-0.4.1-snapshot1_UTC8_"));
         git("tag", "2.10/v1.0.0");
         commit("still no tag for this track");
-        assertTrue(version("").startsWith("2.9-0.4.1+snapshot2_UTC8_"));
+        assertTrue(version("").startsWith("2.9-0.4.1-snapshot2_UTC8_"));
+        git("tag", "2.9/v0.4.1-beta1");
+        assertTrue(version("").startsWith("2.9-0.4.1-beta1+snapshot0_UTC8_"));
+        commit("after beta");
+        assertTrue(version("").startsWith("2.9-0.4.1-beta1+snapshot1_UTC8_"));
+        git("tag", "2.9/v0.4.1");
+        assertTrue(version("").startsWith("2.9-0.4.1+snapshot0_UTC8_"));
     }
 
     @Test void developmentCountsAllCommitsOutsideEachTaggedHistory() throws Exception {
         git("switch", "-c", "side");
         commit("side baseline");
+        git("tag", "2.9/v0.4.1");
         git("tag", "2.9/v0.4.1+stage9");
         commit("side tip");
         git("switch", "main");
@@ -150,8 +158,11 @@ class GitVersionTest {
     @Test void stagesKeepTheirBaselineAndDevelopmentUsesTheNearestTag() throws Exception {
         git("switch", "-c", "dev/2.9-config-editor");
         String build = "_UTC8_20270101_0005_" + git("rev-parse", "--short=7", "HEAD").trim();
-        assertEquals("2.9-0.4.1+snapshot0_config-editor" + build, version(""));
+        assertEquals("2.9-0.4.1-snapshot0_config-editor" + build, version(""));
         git("tag", "2.9/v0.4.1+stage1");
+        rejected("2.9/v0.4.1+stage1", "public baseline");
+        rejected("", "public baseline");
+        git("tag", "2.9/v0.4.1");
         assertEquals("2.9-0.4.1+stage1", version("2.9/v0.4.1+stage1"));
         git("tag", "2.9/v0.4.1+stage9");
         git("tag", "2.9/v0.4.1+stage10");
@@ -172,7 +183,7 @@ class GitVersionTest {
         git("switch", "-c", "dev/2.10-task");
         rejected("", "compatibility track");
         git("switch", "--detach");
-        assertTrue(version("").startsWith("2.9-0.4.1+snapshot0_UTC8_"));
+        assertTrue(version("").startsWith("2.9-0.4.1-snapshot0_UTC8_"));
     }
 
     @Test void releaseTagsMustAdvanceAndPointToCleanHead() throws Exception {

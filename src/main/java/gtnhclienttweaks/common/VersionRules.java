@@ -25,7 +25,7 @@ public final class VersionRules {
     private static final String TRACK = NUMBER + "\\." + NUMBER + "(?:\\." + NUMBER + ")?";
     private static final String TASK = "[a-z][a-z0-9]*(?:-[a-z0-9]+)*";
     private static final String HASH = "[0-9a-f]{7,64}";
-    private static final String SNAPSHOT = "\\+snapshot(?<count>" + NUMBER + ")(?:_(?<task>" + TASK
+    private static final String SNAPSHOT = "(?<sign>[-+])snapshot(?<count>" + NUMBER + ")(?:_(?<task>" + TASK
         + "))?_UTC8_(?<time>[0-9]{8}_[0-9]{4})_(?<hash>" + HASH + ")(?<dirty>_dirty)?";
     private static final DateTimeFormatter SNAPSHOT_TIME = DateTimeFormatter.ofPattern("uuuuMMdd_HHmm", Locale.ROOT)
         .withResolverStyle(ResolverStyle.STRICT);
@@ -100,7 +100,10 @@ public final class VersionRules {
         if (!m.matches()) return null;
         String track = m.group("track"), pre = m.group("pre");
         boolean stage = m.group("stage") != null, snapshot = m.group("snapshot") != null;
-        int rank = "pre".equals(pre) ? 1 : "beta".equals(pre) ? 2 : "rc".equals(pre) ? 3 : 4;
+        boolean beforeRelease = "-".equals(m.group("sign"));
+        if (beforeRelease && (pre != null || m.group("revision") != null || stage)) return null;
+        // The first tagged preview follows the untagged development snapshots.
+        int rank = beforeRelease ? 0 : "pre".equals(pre) ? 1 : "beta".equals(pre) ? 2 : "rc".equals(pre) ? 3 : 4;
         int baseEnd = stage ? m.start("stage") : snapshot ? m.start("snapshot") : raw.length();
         try {
             for (String part : track.split("\\.")) Integer.parseInt(part);
@@ -145,13 +148,14 @@ public final class VersionRules {
         return parts[1];
     }
 
-    public static Parsed developmentVersion(Parsed base, String task, long count, String committerDate,
-                                            String hash, boolean dirty) {
+    public static Parsed developmentVersion(Parsed base, boolean fromTag, String task, long count,
+                                            String committerDate, String hash, boolean dirty) {
         if (base == null || base.tag() == null || count < 0 || task == null || (!task.isEmpty() && !task.matches(TASK))
                 || hash == null || !hash.matches(HASH))
             throw new IllegalArgumentException("Invalid development version inputs");
         String time = SNAPSHOT_TIME.format(OffsetDateTime.parse(committerDate).withOffsetSameInstant(ZoneOffset.ofHours(8)));
-        Parsed version = parse(base.value() + "+snapshot" + count + (task.isEmpty() ? "" : "_" + task)
+        String suffix = fromTag ? "+snapshot" : "-snapshot";
+        Parsed version = parse(base.value() + suffix + count + (task.isEmpty() ? "" : "_" + task)
             + "_UTC8_" + time + "_" + hash + (dirty ? "_dirty" : ""));
         if (version == null) throw new IllegalArgumentException("Invalid generated version");
         return version;

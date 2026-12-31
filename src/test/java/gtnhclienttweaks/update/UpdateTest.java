@@ -76,7 +76,8 @@ class UpdateTest {
                 "2.9-0.4.1-rc2147483648", "2.9-0.4.1-rc0", "2.9-0.4.1\n", "3.0-broken"}) {
             assertNull(VersionRules.parse(invalid), invalid);
         }
-        for (String excluded : new String[]{"2.9-0.4.1+stage1", "2.9-0.4.1+snapshot2_UTC8_20261229_2230_abcdeff"}) {
+        for (String excluded : new String[]{"2.9-0.4.1+stage1", "2.9-0.4.1+snapshot2_UTC8_20261229_2230_abcdeff",
+                "2.9-0.4.1-snapshot2_UTC8_20261229_2230_abcdeff"}) {
             VersionRules.Parsed parsed = VersionRules.parse(excluded);
             assertNotNull(parsed, excluded);
             assertFalse(parsed.isTrackedRelease(), excluded);
@@ -100,7 +101,7 @@ class UpdateTest {
         VersionRules.Parsed stage = VersionRules.parseTag("2.9.3/v0.4.1+rev10+stage10");
         assertEquals("2.9.3/v0.4.1+rev10+stage10", stage.displayVersion());
         assertTrue(stage.isStage());
-        VersionRules.Parsed snapshot = VersionRules.developmentVersion(stage, "config-editor", 0,
+        VersionRules.Parsed snapshot = VersionRules.developmentVersion(stage, true, "config-editor", 0,
             "2026-12-29T06:30:12-08:00", "a1b2c3d", true);
         assertEquals("2.9.3-0.4.1+rev10+stage10+snapshot0_config-editor_UTC8_20261229_2230_a1b2c3d_dirty", snapshot.value());
         assertTrue(snapshot.isDevelopment());
@@ -122,6 +123,23 @@ class UpdateTest {
                 "+snapshot1_UTC8_20261229_2400_a1b2c3d", "+snapshot1_UTC8_20261229_2230_a1b2c3d.dirty",
                 "+snapshot1_UTC8_20261229_2230_abc123", "+snapshot1_UTC8_20261229_2230_a1b2c3d_dirty_dirty"))
             assertNull(VersionRules.parse("2.9-0.4.1" + invalid), invalid);
+    }
+
+    @Test void anUntaggedSnapshotPrecedesTheFirstPreviewAndCannotBePublished() {
+        String suffix = "-snapshot3_rebuild3_UTC8_20261231_2056_ac10f3c";
+        String version = "2.9-0.5.0" + suffix;
+        assertTrue(VersionRules.isDevelopment(version));
+        assertFalse(VersionRules.isPrerelease(version));
+        assertNull(VersionRules.parseTag("2.9/v0.5.0" + suffix));
+        assertNull(VersionRules.parseReleaseJarName(VersionRules.parse(version).jarFileName()));
+        assertEquals("2.9/v0.5.0-snapshot3", ModVersion.displayVersion(version));
+        assertEquals("2026/12/31 20:56 (UTC+8) · ac10f3c · rebuild3", ModVersion.snapshotInfo(version));
+        assertTrue(SourceInfo.isNewerModVersion(version, "2.9-0.4.2"));
+        assertTrue(SourceInfo.isNewerModVersion("2.9-0.5.0-pre1", version));
+        assertTrue(SourceInfo.isNewerModVersion("2.9-0.5.0", version));
+        assertFalse(SourceInfo.isNewerModVersion(version.replace("snapshot3", "snapshot4"), version));
+        for (String other : Arrays.asList("-beta1", "+rev1", "+stage1"))
+            assertNull(VersionRules.parse("2.9-0.5.0" + other + suffix));
     }
 
     @Test void onlySnapshotsHaveASecondLineAndCommitDistanceDoesNotOrderUpdates() {
@@ -579,7 +597,7 @@ class UpdateTest {
 
     @Test void internalCheckLeavesPendingUpdateAndShowsOnlyStableInformation(@TempDir Path mods) throws Exception {
         Path untouched = Files.write(mods.resolve("GTNH-ClientTweaks-2.9-0.4.1+rev1.jar.ct-update"), new byte[]{1});
-        String internal = "2.9-0.4.0+stage1+snapshot0_UTC8_20261229_2230_a1b2c3d";
+        String internal = "2.9-0.4.1-snapshot0_UTC8_20261229_2230_a1b2c3d";
         HttpServer server = serve("/unexpected-download", new byte[]{1});
         try {
             String entry = ENTRY.replace("https://example.org/download", baseUrl(server) + "/unexpected-download");
