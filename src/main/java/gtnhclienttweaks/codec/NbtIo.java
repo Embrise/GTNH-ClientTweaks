@@ -142,11 +142,6 @@ public final class NbtIo {
             return t instanceof StringTag ? ((StringTag) t).value : "";
         }
 
-        public Compound getCompound(int index) {
-            Tag t = items.get(index);
-            return t instanceof Compound ? (Compound) t : new Compound();
-        }
-
         public Tag copy() {
             ListTag copy = new ListTag(elementType);
             for (Tag item : items) copy.items.add(item.copy());
@@ -185,17 +180,7 @@ public final class NbtIo {
 
         public void put(String key, Tag tag) { entries.put(key, tag); }
 
-        public void putByte(String key, byte v) { entries.put(key, new ByteTag(v)); }
-
-        public void putShort(String key, short v) { entries.put(key, new ShortTag(v)); }
-
         public void putInt(String key, int v) { entries.put(key, new IntTag(v)); }
-
-        public void putLong(String key, long v) { entries.put(key, new LongTag(v)); }
-
-        public void putFloat(String key, float v) { entries.put(key, new FloatTag(v)); }
-
-        public void putDouble(String key, double v) { entries.put(key, new DoubleTag(v)); }
 
         public void putByteArray(String key, byte[] v) { entries.put(key, new ByteArrayTag(v)); }
 

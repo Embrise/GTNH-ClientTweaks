@@ -12,6 +12,30 @@ import net.minecraft.client.gui.FontRenderer;
 final class ReviewFooter {
     private static final int ROW = 10, GAP = 3, FEEDBACK = 18, LEGACY = 12;
 
+    /** The list and action edges coincide when there is no side panel. */
+    record Columns(int left, int listRight, int right, int backWidth, int nextWidth) {
+        int width() { return right - left; }
+        int centerRoom() { return width() - backWidth - nextWidth - 12; }
+        int sideRoom() { return right - listRight - 6; }
+        boolean splitNavigation(boolean reading) { return !reading && backWidth + nextWidth + 6 > width(); }
+        boolean useSide(boolean split) { return !split && sideRoom() >= nextWidth; }
+    }
+
+    /** Use the bottom margin first, then the spare space below the header. */
+    record Rows(int panelTop, int cardTop, int rowHeight, int footerY, int screenHeight) {
+        int requiredBottom(boolean reading, int reserved) {
+            return cardTop + (reading ? 0 : 24 + 6) + rowHeight + reserved;
+        }
+
+        int nextY(int requiredBottom) {
+            return Math.min(screenHeight - 22, Math.max(footerY, requiredBottom));
+        }
+
+        int fittedCardTop(int requiredBottom) {
+            return Math.max(panelTop + 34, cardTop - Math.max(0, requiredBottom - nextY(requiredBottom)));
+        }
+    }
+
     static final class Consent {
         final boolean source;
         final List<String> lines;
@@ -34,14 +58,13 @@ final class ReviewFooter {
     final int feedbackY, barY, legacyY, listEnd, cardTop, backY, nextY;
     final int statusRight, errorActionX, legacyActionX;
 
-    ReviewFooter(FontRenderer font, int left, int right, int rangeRight, int panelTop, int initialCardTop,
-                 int rowH, int footerY, int screenHeight, int backWidth, int nextWidth, boolean useSidePanel,
+    ReviewFooter(FontRenderer font, Columns columns, Rows rows,
                  boolean reading, boolean needsSource, boolean needsRisk, boolean hasLegacy, String summary) {
-        this.left = left;
-        this.right = right;
-        this.rangeRight = rangeRight;
-        int room = right - left;
-        boolean splitNav = !reading && backWidth + nextWidth + 6 > room;
+        left = columns.left;
+        right = columns.right;
+        rangeRight = columns.listRight;
+        int room = columns.width();
+        boolean splitNav = columns.splitNavigation(reading);
         int navHeight = splitNav ? 23 : 0;
         String source = L10n.tr("gtnhclienttweaks.migration.world.closed");
         String risk = L10n.tr("gtnhclienttweaks.mods.confirmRisk");
@@ -51,11 +74,11 @@ final class ReviewFooter {
         int sourceWidth = needsSource ? font.getStringWidth(source) + 16 : 0;
         int riskWidth = needsRisk ? font.getStringWidth(risk) + 16 : 0;
         int labelsWidth = sourceWidth + riskWidth + (needsSource && needsRisk ? 8 : 0);
-        int centerRoom = room - backWidth - nextWidth - 12;
-        int rightRoom = right - rangeRight - 6;
-        boolean wide = useSidePanel && !splitNav && rightRoom >= nextWidth;
+        int centerRoom = columns.centerRoom();
+        boolean wide = columns.useSide(splitNav);
         // Let long labels widen Import within the detail lane. Wrap any excess.
-        buttonWidth = wide ? Math.max(nextWidth, Math.min(rightRoom, Math.max(sourceWidth, riskWidth))) : nextWidth;
+        buttonWidth = wide ? Math.max(columns.nextWidth, Math.min(columns.sideRoom(), Math.max(sourceWidth, riskWidth)))
+            : columns.nextWidth;
         boolean inline = permits && !wide && !splitNav && labelsWidth <= centerRoom;
         int groupWidth = wide ? buttonWidth : inline ? centerRoom : room;
         statusRight = wide ? rangeRight : right;
@@ -76,13 +99,9 @@ final class ReviewFooter {
         int leftHeight = GAP + FEEDBACK + (hasLegacy ? LEGACY : 0) + GAP + countHeight;
         int contentHeight = wide ? Math.max(leftHeight, groupHeight) : leftHeight + groupHeight;
         int reserved = navHeight + contentHeight + GAP;
-        int required = initialCardTop + (reading ? rowH : 24 + 6 + rowH);
-        // Small logical windows can use the outer bottom margin and the spare space below the header.
-        // Selection, confirmation state, progress and failures do not affect this calculation.
-        int extra = Math.max(0, required - (footerY - reserved));
-        nextY = Math.min(screenHeight - 22, footerY + extra);
-        int remaining = Math.max(0, required - (nextY - reserved));
-        cardTop = Math.max(panelTop + 34, initialCardTop - remaining);
+        int required = rows.requiredBottom(reading, reserved);
+        nextY = rows.nextY(required);
+        cardTop = rows.fittedCardTop(required);
         backY = nextY - navHeight;
         int navTop = backY;
         feedbackY = navTop - GAP - FEEDBACK;
@@ -90,7 +109,7 @@ final class ReviewFooter {
         legacyY = hasLegacy ? feedbackY - LEGACY : -1;
         int contentTop = navTop - contentHeight;
         rangeY = contentTop;
-        int x = wide ? right - buttonWidth : inline ? left + backWidth + 6 : left;
+        int x = wide ? right - buttonWidth : inline ? left + columns.backWidth + 6 : left;
         int y = wide ? navTop - groupHeight : inline ? navTop + 4 : contentTop + countHeight + GAP;
         for (Consent mark : marks) {
             mark.x = x;

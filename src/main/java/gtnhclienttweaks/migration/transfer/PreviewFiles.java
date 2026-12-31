@@ -86,6 +86,14 @@ final class PreviewFiles {
         if (importing()) ExtraFiles.verifyPackOrder(selected, game);
     }
 
+    Set<String> verifyConflicts(DataSource src, List<MigrationItem> selected, String player) throws IOException {
+        Set<String> identical = ConflictPolicy.verify(src, selected, game, player);
+        // The conflict sweep can be long. Recheck the exact server snapshot at its end, including row order.
+        if (selected.stream().anyMatch(item -> item.selected() && item.data() instanceof MigrationData.Server))
+            settings.verify(src, game, "servers.dat", true);
+        return identical;
+    }
+
     static IOException stale() {
         return new IOException(L10n.tr("gtnhclienttweaks.migration.err.stale"));
     }

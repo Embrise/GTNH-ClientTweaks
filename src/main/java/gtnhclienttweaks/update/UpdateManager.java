@@ -3,7 +3,6 @@ package gtnhclienttweaks.update;
 import gtnhclienttweaks.update.UpdateInstallation.StagedUpdate;
 import gtnhclienttweaks.common.BuildVersion;
 import gtnhclienttweaks.common.L10n;
-import gtnhclienttweaks.Plugin;
 import gtnhclienttweaks.common.VersionRules;
 import gtnhclienttweaks.common.VersionRules.Parsed;
 import gtnhclienttweaks.config.ConfigStore;
@@ -12,6 +11,7 @@ import cpw.mods.fml.common.ModContainer;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URL;
+import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -26,9 +26,6 @@ import net.minecraft.client.Minecraft;
 
 /** The client owns one update session. Background work never mutates a replacement session. */
 public final class UpdateManager {
-    public static final int SCHEMA_VERSION = VersionRules.SCHEMA_VERSION;
-    public static final String MANIFEST_BASE_URL = VersionRules.MANIFEST_BASE_URL;
-
     public enum State {
         IDLE, CHECKING, UP_TO_DATE, NO_MANIFEST, UPDATE_AVAILABLE, INCOMPATIBLE_UPDATE,
         DOWNLOADING, READY_TO_APPLY, MANUAL_INSTALL, EXITING, CHECK_FAILED, DOWNLOAD_FAILED, RECOVERY_FAILED;
@@ -45,17 +42,15 @@ public final class UpdateManager {
     private UpdateManager() {}
 
     /** The UI and the synchronized session use the same rules. Each command checks a fresh view. */
-    public record View(State state, UpdateManifest stable, UpdateManifest preview, UpdateManifest active,
+    public record View(State state, UpdateOffer stable, UpdateOffer preview, UpdateOffer active,
                        String conflict, String current, String detail, String pending, String release,
-                       boolean canReplace, boolean automaticReplacementSupported, boolean applying,
-                       long downloaded, long total) {
+                       boolean canReplace, boolean applying, long downloaded, long total) {
         private View(Session session) {
             this(session.state, session.stable, session.preview, session.active,
                 session.previewConflict, session.installation.currentVersion, session.detail,
                 session.staged == null ? "" : session.staged.version,
-                session.staged == null ? UpdateManifest.FALLBACK_RELEASE_URL : session.staged.release,
-                session.installation.canReplace(), session.installation.automaticReplacementSupported, session.applyTask != null,
-                session.received, session.total);
+                session.staged == null ? UpdateOffer.FALLBACK_RELEASE_URL : session.staged.release,
+                session.installation.canReplace(), session.applyTask != null, session.received, session.total);
         }
 
         public boolean canCheck(boolean manual) {
@@ -70,7 +65,7 @@ public final class UpdateManager {
         }
 
         /** Accept only the exact offer from this check, never a previous result for the same version. */
-        public boolean canDownload(UpdateManifest target) {
+        public boolean canDownload(UpdateOffer target) {
             if (target == null || !canReplace || VersionRules.isDevelopment(current)) return false;
             if (target == preview) return canOfferPreview() && conflict == null;
             return target == stable && state == State.UPDATE_AVAILABLE;
@@ -87,7 +82,7 @@ public final class UpdateManager {
         public boolean hasTrackedPrereleaseUpdate() { return tracksPreview() && conflict == null; }
         public boolean hasTrackedIncompatiblePrerelease() { return tracksPreview() && conflict != null; }
 
-        public UpdateManifest notesSource() {
+        public UpdateOffer notesSource() {
             if (tracksPreview()) return preview;
             if (state == State.UPDATE_AVAILABLE || state == State.INCOMPATIBLE_UPDATE) return stable;
             if (state == State.DOWNLOADING || state == State.READY_TO_APPLY) return active;
@@ -99,22 +94,22 @@ public final class UpdateManager {
             return !canReplace && !pending.isEmpty() && notesSource() == null;
         }
 
-        private UpdateManifest effectiveManifest() {
+        private UpdateOffer effectiveManifest() {
             if (state == State.DOWNLOAD_FAILED) return active;
             return state == State.UP_TO_DATE && !tracksPreview() ? stable : notesSource();
         }
 
         public String getEffectiveTargetVersion() {
             if (state == State.READY_TO_APPLY || showManualInstall()) return pending;
-            UpdateManifest target = effectiveManifest();
+            UpdateOffer target = effectiveManifest();
             return target == null ? "" : target.version;
         }
 
         public String getEffectiveReleaseUrl() {
-            UpdateManifest target = effectiveManifest();
+            UpdateOffer target = effectiveManifest();
             String url = state == State.READY_TO_APPLY || showManualInstall()
                 ? release : target == null ? null : target.releaseUrl;
-            return url == null || url.isEmpty() ? UpdateManifest.FALLBACK_RELEASE_URL : url;
+            return url == null || url.isEmpty() ? UpdateOffer.FALLBACK_RELEASE_URL : url;
         }
     }
 
@@ -130,8 +125,8 @@ public final class UpdateManager {
             ? Badge.AVAILABLE : Badge.NONE;
     }
 
-    public static void initClient() {
-        Path runningJar = locateRunningJar();
+    public static void initClient(Class<?> corePlugin) {
+        Path runningJar = locateRunningJar(corePlugin);
         Path modsDir = runningJar == null ? null : runningJar.getParent();
         if (modsDir == null) {
             try {
@@ -148,8 +143,8 @@ public final class UpdateManager {
         if (autoCheck) checkAsync(false);
     }
 
-    public static void initializeOnStartup(Path modsDir, Path runningJar, String version,
-                                            Map<String, String> installedMods) {
+    static void initializeOnStartup(Path modsDir, Path runningJar, String version,
+                                    Map<String, String> installedMods) {
         initializeOnStartup(new UpdateInstallation(modsDir, runningJar, version, installedMods));
     }
 
@@ -162,13 +157,9 @@ public final class UpdateManager {
 
     public static void onFirstScreen() { current.cleanup(); }
 
-    public static String manifestUrlForVersion(String version) {
-        return VersionRules.manifestUrlForVersion(version);
-    }
-
     public static void checkAsync(boolean manual) { checkAsync(null, manual); }
     static Thread checkAsync(String manifestUrl, boolean manual) { return current.check(manifestUrl, manual); }
-    public static void downloadAsync(UpdateManifest manifest) { current.download(manifest); }
+    public static void downloadAsync(UpdateOffer manifest) { current.download(manifest); }
 
     public static boolean canRestart() {
         UpdateInstallation installation = current.installation;
@@ -207,7 +198,7 @@ public final class UpdateManager {
     private static final class Session {
         final UpdateInstallation installation;
         State state = State.IDLE;
-        UpdateManifest stable, preview, active;
+        UpdateOffer stable, preview, active;
         String previewConflict;
         String detail = "";
         long received, total;
@@ -247,19 +238,21 @@ public final class UpdateManager {
         }
 
         Thread check(String endpoint, boolean manual) {
+            String feed;
             synchronized (this) {
                 if (!view().canCheck(manual)) return null;
                 stable = preview = active = null;
                 previewConflict = null;
                 detail = "";
                 received = total = 0L;
-                if (VersionRules.extractTrack(installation.currentVersion).isEmpty()) {
+                feed = VersionRules.manifestUrlForVersion(installation.currentVersion);
+                if (feed == null) {
                     state = State.CHECK_FAILED;
                     return null;
                 }
                 state = State.CHECKING;
             }
-            String url = endpoint == null ? manifestUrlForVersion(installation.currentVersion) : endpoint;
+            String url = endpoint == null ? feed : endpoint;
             try {
                 return startWorker("GTNH-Update-Checker", () -> fetch(url));
             } catch (RuntimeException | Error failure) {
@@ -281,14 +274,19 @@ public final class UpdateManager {
                         L10n.tr("gtnhclienttweaks.update.mgr.httpError", response.code));
                     return;
                 }
-                Map<String, Object> root = UpdateManifest.parseRoot(new String(response.body, StandardCharsets.UTF_8));
-                UpdateManifest release = UpdateManifest.stable(root);
-                Parsed published = VersionRules.parse(release.version), running = VersionRules.parse(installation.currentVersion);
-                if (!VersionRules.sameTrack(published, running) || !published.isStable())
-                    throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"));
-                boolean newer = published.compareProductVersion(running) > 0;
-                UpdateManifest candidate = running.isDevelopment() || (newer && running.isPrerelease())
-                    ? null : UpdateManifest.preview(root, release.version, installation.currentVersion);
+                Parsed running = VersionRules.parse(installation.currentVersion);
+                UpdateFeed feed;
+                try {
+                    feed = UpdateFeed.parse(StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(response.body)).toString(),
+                        running.track(), "1.7.10");
+                } catch (IllegalArgumentException invalid) {
+                    throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"), invalid);
+                }
+                UpdateOffer release = feed.stable() == null ? null : new UpdateOffer(feed.stable(), feed);
+                boolean newer = release != null && feed.stable().version().compareProductVersion(running) > 0;
+                UpdateOffer candidate = running.isDevelopment() || newer && running.isPrerelease()
+                    || feed.prerelease() == null || feed.prerelease().version().compareProductVersion(running) <= 0
+                    ? null : new UpdateOffer(feed.prerelease(), feed);
                 String candidateConflict = candidate == null ? null : candidate.checkCompatibility(installation.installedMods);
                 String incompat = newer ? release.checkCompatibility(installation.installedMods) : null;
                 State result = !newer ? State.UP_TO_DATE
@@ -300,7 +298,7 @@ public final class UpdateManager {
             }
         }
 
-        private synchronized void finishCheck(State result, UpdateManifest release, UpdateManifest candidate,
+        private synchronized void finishCheck(State result, UpdateOffer release, UpdateOffer candidate,
                                               String conflict, String status) {
             stable = release;
             preview = candidate;
@@ -309,7 +307,7 @@ public final class UpdateManager {
             state = result;
         }
 
-        void download(UpdateManifest manifest) {
+        void download(UpdateOffer manifest) {
             synchronized (this) {
                 if (!view().canDownload(manifest)) return;
                 active = manifest;
@@ -326,7 +324,7 @@ public final class UpdateManager {
             }
         }
 
-        private void stage(UpdateManifest manifest) {
+        private void stage(UpdateOffer manifest) {
             try {
                 StagedUpdate update = installation.download(manifest, (bytes, length) -> progress(bytes, length));
                 synchronized (this) {
@@ -429,7 +427,8 @@ public final class UpdateManager {
             }
         }
     }
-    static Path locateRunningJar() {
+
+    private static Path locateRunningJar(Class<?> corePlugin) {
         try {
             ModContainer mc = Loader.instance().getIndexedModList().get("gtnhclienttweaks");
             if (mc != null && mc.getSource() != null) {
@@ -438,19 +437,17 @@ public final class UpdateManager {
             }
         } catch (RuntimeException | LinkageError ignored) {
         }
-        try {
-            Path p = jarPathFromUrl(Plugin.class.getProtectionDomain().getCodeSource().getLocation());
-            if (p != null) return p;
-        } catch (RuntimeException | LinkageError ignored) {
-        }
-        try {
-            return jarPathFromUrl(UpdateManager.class.getProtectionDomain().getCodeSource().getLocation());
-        } catch (RuntimeException | LinkageError ignored) {
+        for (Class<?> source : new Class<?>[]{corePlugin, UpdateManager.class}) {
+            try {
+                Path p = jarPathFromUrl(source.getProtectionDomain().getCodeSource().getLocation());
+                if (p != null) return p;
+            } catch (RuntimeException | LinkageError ignored) {
+            }
         }
         return null;
     }
 
-    public static Path jarPathFromUrl(URL url) {
+    private static Path jarPathFromUrl(URL url) {
         if (url == null) return null;
         try {
             String s = url.toString();

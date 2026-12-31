@@ -13,7 +13,6 @@ import gtnhclienttweaks.migration.source.DataSource;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
-import java.util.*;
 
 final class BookmarkMigration implements NativeFeature {
     @Override public Category category() { return Category.NEI_GLOBAL; }
@@ -35,10 +34,10 @@ final class BookmarkMigration implements NativeFeature {
     }
 
     @Override public Risk risk(Check check, MigrationItem item) throws IOException {
-        return check.compare(item, Risk.NEI_CONFLICT, false, false);
+        return check.compare(item, Risk.NEI_CONFLICT);
     }
 
-    @Override public void stage(ImportSession session, MigrationItem item, Set<String> identicalTiles) throws IOException {
+    @Override public void stage(ImportSession session, MigrationItem item) throws IOException {
         MigrationProgress.report(session.progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeNei"));
         for (String rel : item.files()) {
             boolean isBookmarks = rel.endsWith("bookmarks.ini");

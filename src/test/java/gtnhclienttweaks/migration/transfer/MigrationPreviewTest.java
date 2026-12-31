@@ -1,13 +1,18 @@
 package gtnhclienttweaks.migration.transfer;
 
+import gtnhclienttweaks.common.BuildVersion;
 import gtnhclienttweaks.common.Sha256;
+import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.codec.NbtIo;
+import gtnhclienttweaks.migration.ClientTweaksPaths;
+import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.model.MigrationData;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationPlan;
 import gtnhclienttweaks.migration.model.MigrationSelection;
 import gtnhclienttweaks.migration.model.MigrationSelection.Preset;
 import gtnhclienttweaks.migration.model.MigrationReport;
+import gtnhclienttweaks.migration.source.ArchiveDiscovery;
 import gtnhclienttweaks.migration.source.DataSource;
 import gtnhclienttweaks.migration.source.SourceInfo;
 import java.io.IOException;
@@ -144,15 +149,103 @@ class MigrationPreviewTest {
         assertEquals(combined, text(source.resolve("options.txt")));
     }
 
+    @Test void freshInstallExportImportRestoreAndUndoKeepOtherDataIntact(@TempDir Path root) throws IOException {
+        Path from = Files.createDirectory(root.resolve("from"));
+        Path into = Files.createDirectory(root.resolve("into"));
+        String config = gtnhclienttweaks.config.ConfigStore.RELATIVE_PATH;
+        String original = "configVersion=3\nscale=vanilla\ncheckUpdates=true\n";
+        String desired = "configVersion=3\nscale=2.5\ncheckUpdates=false\n";
+        fixture(from, config, desired.getBytes(StandardCharsets.UTF_8));
+        fixture(into, config, original.getBytes(StandardCharsets.UTF_8));
+        String retired = "config/GTNH-ClientTweaks.properties";
+        fixture(from, retired, "doNotExport=true\n".getBytes(StandardCharsets.UTF_8));
+        fixture(into, retired, "untouched".getBytes(StandardCharsets.UTF_8));
+
+        Path zip = ClientTweaksPaths.packages(from).resolve("preferences.zip");
+        MigrationPreview export = MigrationPreview.read(MigrationPreview.Mode.EXPORT, from, from, "", VERSION, null);
+        new MigrationSelection(export.items).apply(Preset.ALL);
+        export.exportTo(from, zip, false, "Fixture", VERSION, "", new MigrationPlan(export.items, false), null);
+        try (DataSource data = DataSource.openResolved(zip)) {
+            assertFalse(data.exists(retired, null));
+            assertTrue(data.exists(config, null));
+        }
+        MigrationPreview preview = MigrationPreview.read(MigrationPreview.Mode.ZIP, zip, into, "", VERSION, null);
+        new MigrationSelection(preview.items).apply(Preset.ALL);
+        var imported = preview.importInto(into, "", VERSION, new MigrationPlan(preview.items, false), null);
+        assertEquals(desired, text(into.resolve(config)));
+        assertEquals(ClientTweaksPaths.backups(into), imported.backupDir.getParent());
+        var restored = BackupRestore.restoreResult(into, imported.backupDir, null);
+        assertEquals(original, text(into.resolve(config)));
+        BackupRestore.restore(into, restored.undoBackup);
+        assertEquals(desired, text(into.resolve(config)));
+        assertEquals("untouched", text(into.resolve(retired)));
+    }
+
+    @Test void mapPreferencesRoundTripThroughTheCurrentPackageDirectory(@TempDir Path root) throws IOException {
+        String map = "journeymap/config/5.2/journeymap.minimap.config";
+        Path source = Files.createDirectories(root.resolve("source/.minecraft"));
+        Path target = Files.createDirectories(root.resolve("target/minecraft"));
+        Path current = ClientTweaksPaths.packages(source).resolve("current.zip");
+        byte[] preferences = "{\n  \"showGrid\": true\n}\n".getBytes(StandardCharsets.UTF_8);
+        fixture(source, map, preferences);
+        MigrationPreview export = MigrationPreview.read(MigrationPreview.Mode.EXPORT, source, source, "", VERSION, null);
+        new MigrationSelection(export.items).apply(Preset.ALL);
+        export.exportTo(source, current, false, "Fixture", VERSION, "test\nnote", new MigrationPlan(export.items, false), null);
+
+        // A second copy in the retired directory must not appear in either instance.
+        Path other = Files.createDirectory(source.resolve("gtnh-migration-exports")).resolve("copy.zip");
+        Files.copy(current, other);
+        Path retired = current.resolveSibling("unsupported.zip");
+        try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(retired))) {
+            zip.putNextEntry(new ZipEntry(SourceInfo.MANIFEST_ENTRY));
+            zip.write("{\"formatVersion\":1,\"items\":[]}".getBytes(StandardCharsets.UTF_8));
+        }
+        for (Path instance : List.of(source, target)) {
+            var found = ArchiveDiscovery.find(instance, null);
+            assertEquals(1, found.size());
+            assertEquals(current, found.get(0).path);
+            assertEquals(1, found.get(0).personalCount);
+            assertEquals(1, found.get(0).fileCount);
+            assertEquals("test note", found.get(0).note);
+            assertEquals(BuildVersion.VALUE, found.get(0).modVersion);
+        }
+        try (DataSource data = DataSource.openResolved(current)) {
+            data.verifyContents(null);
+            var manifest = MiniJson.asObject(MiniJson.parseMetadata(
+                new String(data.readFile(SourceInfo.MANIFEST_ENTRY), StandardCharsets.UTF_8)));
+            assertEquals(2, MiniJson.asInt(manifest.get("formatVersion"), -1));
+            assertArrayEquals(preferences, data.readFile(map));
+            var info = MiniJson.asObject(MiniJson.asObject(manifest.get("files")).get(map));
+            assertEquals(preferences.length, MiniJson.asInt(info.get("size"), -1));
+            assertEquals(Sha256.toHex(Sha256.sha256Digest().digest(preferences)), info.get("sha256"));
+            assertNull(data.modSnapshot());
+        }
+        assertThrows(IOException.class,
+            () -> MigrationPreview.read(MigrationPreview.Mode.ZIP, retired, target, "", VERSION, null));
+        assertFalse(Files.exists(target.resolve(map)));
+        assertTrue(BackupCatalog.list(target).isEmpty());
+        fixture(target, map, "{\n  \"showGrid\": false,\n  \"local\": 42\n}\n".getBytes(StandardCharsets.UTF_8));
+        MigrationPreview preview = MigrationPreview.read(MigrationPreview.Mode.ZIP, current, target, "", VERSION, null);
+        new MigrationSelection(preview.items).apply(Preset.ALL);
+        preview.importInto(target, "", VERSION, new MigrationPlan(preview.items, false), null);
+        assertEquals("{\n  \"showGrid\": true,\n  \"local\": 42\n}\n", text(target.resolve(map)));
+        assertArrayEquals(Files.readAllBytes(other), Files.readAllBytes(current));
+    }
+
+    private static String fileInfo(byte[] bytes) {
+        return "{\"size\":" + bytes.length + ",\"sha256\":\"" + Sha256.toHex(Sha256.sha256Digest().digest(bytes)) + "\"}";
+    }
+
     @Test void corruptedUnselectedArchivePayloadRejectsImportBeforeWriting(@TempDir Path root) throws IOException {
         Path source = source(root);
         Path target = target(root);
         byte[] options = SOURCE_OPTIONS.getBytes(StandardCharsets.UTF_8);
         byte[] pack = Files.readAllBytes(source.resolve("resourcepacks/new.zip"));
-        String manifest = "{\"formatVersion\":1,\"items\":[],\"sha256\":{"
-            + "\"options.txt\":\"" + Sha256.toHex(Sha256.sha256Digest().digest(options)) + "\","
-            + "\"resourcepacks/new.zip\":\"" + Sha256.toHex(Sha256.sha256Digest().digest(pack)) + "\","
-            + "\"screenshots/damaged.png\":\"0000000000000000000000000000000000000000000000000000000000000000\"}}";
+        String manifest = "{\"formatVersion\":2,\"modVersion\":\"" + BuildVersion.VALUE + "\","
+            + "\"exportedAt\":\"2026-12-31 15:00:00\",\"sourceInstance\":\"Fixture\",\"modpackVersion\":\"GTNH 2.9.3\","
+            + "\"note\":\"\",\"items\":[{\"category\":\"PACK_ORDER\"},{\"category\":\"PACKS\"},{\"category\":\"SHOTS\"}],"
+            + "\"files\":{\"options.txt\":" + fileInfo(options) + ",\"resourcepacks/new.zip\":" + fileInfo(pack)
+            + ",\"screenshots/damaged.png\":" + fileInfo(new byte[]{0, 0, 0}) + "}}";
         Path archive = root.resolve("damaged.zip");
         try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(archive))) {
             zip.putNextEntry(new ZipEntry(SourceInfo.MANIFEST_ENTRY));
@@ -254,6 +347,38 @@ class MigrationPreviewTest {
             var list = NbtIo.readAuto(data.readFile("servers.dat")).getList("servers");
             assertEquals(1, list.size());
             assertEquals("chosen.invalid", ((NbtIo.Compound) list.items.get(0)).getString("ip", ""));
+        }
+    }
+
+    @Test void changesAfterStagingAbortBeforePublishingNativeFiles(@TempDir Path root) throws IOException {
+        String tile = "journeymap/data/mp/server_12345678~1234~1234~1234~123456789abc/DIM0/day/0,0.png";
+        for (String change : List.of("tile", "address", "order")) {
+            Path source = root.resolve(change).resolve("source"), target = root.resolve(change).resolve("target");
+            fixture(source, tile, new byte[]{1});
+            fixture(target, tile, new byte[]{1});
+            fixture(source, "servers.dat", serverList("first.invalid", "second.invalid"));
+            byte[] original = serverList("existing.invalid");
+            fixture(target, "servers.dat", original);
+            MigrationPreview preview = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, source, target, "", VERSION, null);
+            MigrationPlan plan = new MigrationPlan(preview.items, false);
+            assertEquals(3, plan.selection().size());
+            var listener = new MigrationProgress.Listener() {
+                boolean changed;
+                @Override public void onProgress(String message) {}
+                @Override public void onImportProgress(String message, int percent) {
+                    if (percent != 82) return; // After the ordinary file check, just before the final conflict check.
+                    try {
+                        if (change.equals("tile")) Files.delete(target.resolve(tile));
+                        else fixture(source, "servers.dat", change.equals("order")
+                            ? serverList("second.invalid", "first.invalid") : serverList("other.invalid", "second.invalid"));
+                        changed = true;
+                    } catch (IOException failure) { fail(failure); }
+                }
+            };
+            assertThrows(IOException.class, () -> preview.importInto(target, "", VERSION, plan, listener), change);
+            assertTrue(listener.changed, change);
+            assertArrayEquals(original, Files.readAllBytes(target.resolve("servers.dat")));
+            assertTrue(BackupCatalog.list(target).isEmpty());
         }
     }
 

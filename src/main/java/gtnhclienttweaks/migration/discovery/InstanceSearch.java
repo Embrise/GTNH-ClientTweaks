@@ -35,16 +35,14 @@ import gtnhclienttweaks.migration.discovery.InstanceDiscovery.Result;
 
 /** Per-scan traversal, candidate identification and progress counters. */
 final class InstanceSearch {
-    private static final String[][] LAUNCHERS = {
-        {"PrismLauncher", "prismlauncher.cfg"}, {"MultiMC", "multimc.cfg"}, {"PolyMC", "polymc.cfg"}
-    };
+    private static final String[] LAUNCHERS = {"PrismLauncher", "MultiMC", "PolyMC"};
     private static final String[] CONFIGS = {"prismlauncher.cfg", "polymc.cfg", "multimc.cfg"};
     private static final Set<String> SKIP = new HashSet<>(Arrays.asList(
         "$recycle.bin", "system volume information", "windows", "program files", "program files (x86)",
         "programdata", "appdata", "library", ".git", ".svn", ".cache", ".gradle", "node_modules",
         "mods", "libraries", "assets", "saves", "world", "world_nether", "world_the_end", "resourcepacks",
         "shaderpacks", "logs", "journeymap", "visualprospecting", "screenshots", "natives", "runtime",
-        "clienttweaks", "backups", "gtnh-migration-backups", "gtnh-migration-exports"));
+        "gtnh-clienttweaks", "backups"));
     private static final Set<String> FULL_SKIP = new HashSet<>(Arrays.asList(
         "recovery", "boot", "windowsapps", "windows.old", "msocache", "packages",
         "temp", "tmp", "cache", "caches", "dropbox", "google drive", "icloud drive",
@@ -115,57 +113,56 @@ final class InstanceSearch {
         Path siblings = isWrappedGame(current) && parent != null ? parent.getParent() : parent;
         boolean standalone = parent != null && (parent.equals(home) || parent.equals(appData));
         if (!standalone && siblings != null && siblings.getParent() != null) scanRoot(siblings);
-        if (parent != null) scanVersions(parent.resolve("versions"));
-        scanVersions(current.resolve("versions"));
+        if (parent != null) scanRoot(parent.resolve("versions"));
+        scanRoot(current.resolve("versions"));
 
         // An anchored search finds a neighboring portable installation without guessing drive names.
         for (Path anchor = current, previous = null;
              anchor != null && anchor.getParent() != null && active();
              previous = anchor, anchor = anchor.getParent()) {
             if (home != null && anchor.equals(home.toAbsolutePath().normalize())) break;
-            launcher(anchor, "");
+            launcher(anchor, false);
             scanAxolotl(anchor);
             if (previous == null || !name(previous).equalsIgnoreCase("instances")) {
                 scanRoot(anchor.resolve("instances"));
             }
             knownLauncherChildren(anchor);
             for (String other : Arrays.asList("PCL", "PCL2", "HMCL")) {
-                scanVersions(anchor.resolve(other).resolve(".minecraft/versions"));
+                scanRoot(anchor.resolve(other).resolve(".minecraft/versions"));
             }
             // Only a small number of ancestors are relevant to launcher data.
             if (current.getNameCount() - anchor.getNameCount() >= 5) break;
         }
 
         Path prismData = environment("PRISMLAUNCHER_DATA_DIR");
-        if (prismData != null && prismData.isAbsolute()) launcher(prismData, "prismlauncher.cfg");
+        if (prismData != null && prismData.isAbsolute()) launcher(prismData, true);
         Path multiData = environment("MULTIMC_DATA_DIR");
-        if (multiData != null && multiData.isAbsolute()) launcher(multiData, "multimc.cfg");
+        if (multiData != null && multiData.isAbsolute()) launcher(multiData, true);
         if (home != null) {
             knownLauncherChildren(home);
             knownLauncherChildren(home.resolve(".local/share"));
             knownLauncherChildren(home.resolve("Library/Application Support"));
             scanAxolotl(home);
-            scanVersions(home.resolve(".minecraft/versions"));
+            scanRoot(home.resolve(".minecraft/versions"));
         }
         if (appData != null) {
             knownLauncherChildren(appData);
             scanAxolotl(appData);
-            scanVersions(appData.resolve(".minecraft/versions"));
+            scanRoot(appData.resolve(".minecraft/versions"));
         }
         Path xdg = environment("XDG_DATA_HOME");
         if (xdg != null && xdg.isAbsolute()) knownLauncherChildren(xdg);
     }
 
     private void knownLauncherChildren(Path anchor) {
-        for (String[] pair : LAUNCHERS) {
+        for (String name : LAUNCHERS) {
             if (!active()) return;
-            Path root = anchor.resolve(pair[0]);
-            launcher(root, pair[1]);
-            launcher(root.resolve("UserData"), pair[1]);
+            Path root = anchor.resolve(name);
+            launcher(root, true);
+            launcher(root.resolve("UserData"), true);
             // Linux launches use lowercase data names.
             if (!anchor.getFileSystem().getSeparator().equals("\\")) {
-                Path lower = anchor.resolve(pair[0].toLowerCase(Locale.ROOT));
-                launcher(lower, pair[1]);
+                launcher(anchor.resolve(name.toLowerCase(Locale.ROOT)), true);
             }
         }
         scanAxolotl(anchor.resolve("Axolotl"));
@@ -176,7 +173,7 @@ final class InstanceSearch {
         if (name(anchor).equalsIgnoreCase(".Axolotl")) scanRoot(anchor.resolve("profiles"));
     }
 
-    private void launcher(Path dir, String typicalConfig) {
+    private void launcher(Path dir, boolean allowDefaultDirectory) {
         if (!active() || !launcherRoots.add(dir) || !readableTree(dir) || !directory(dir)) return;
         for (String file : CONFIGS) {
             if (!regular(dir.resolve(file))) continue;
@@ -198,15 +195,13 @@ final class InstanceSearch {
             }
             return;
         }
-        if (!typicalConfig.isEmpty()) scanRoot(dir.resolve("instances"));
+        if (allowDefaultDirectory) scanRoot(dir.resolve("instances"));
     }
 
     private void configured(Path base, String raw) {
         Path p = inputPath(raw);
         if (p != null) scanRoot(base.resolve(p).normalize());
     }
-
-    private void scanVersions(Path dir) { scanRoot(dir); }
 
     private void scanRoot(Path dir) {
         if (!active() || dir == null || !scannedRoots.add(dir) || !readableTree(dir) || !directory(dir)) return;

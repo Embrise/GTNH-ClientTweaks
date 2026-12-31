@@ -2,7 +2,6 @@ package gtnhclienttweaks.config;
 
 import gtnhclienttweaks.common.L10n;
 
-
 public enum StorageLayout {
     ADAPTIVE("gtnhclienttweaks.layout.adaptive.title", "gtnhclienttweaks.layout.adaptive.hint"),
     SYMMETRIC("gtnhclienttweaks.layout.symmetric.title", "gtnhclienttweaks.layout.symmetric.hint"),

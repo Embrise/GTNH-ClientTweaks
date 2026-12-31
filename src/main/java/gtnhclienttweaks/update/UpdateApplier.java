@@ -39,11 +39,6 @@ public final class UpdateApplier {
     };
 
     public static void main(String[] args) {
-        run(args, 60_000L);
-    }
-
-    // The wait budget is independently testable without waiting a minute.
-    private static void run(String[] args, long parentWaitMs) {
         if (args == null || args.length < 9) return;
         Path tempDir = Paths.get(args[6]);
         try {
@@ -56,7 +51,7 @@ public final class UpdateApplier {
                     return;
                 }
             }
-            if (pid <= 0L || !waitForParentExit(pid, parentWaitMs)) return;
+            if (pid <= 0L || !waitForParentExit(pid, 60_000L)) return;
             ProcessBuilder launcher = applyAndPlanRestart(args);
             if (launcher != null) {
                 try {
@@ -377,20 +372,9 @@ public final class UpdateApplier {
         }
     }
 
-    public static boolean applyNow(
-        Path oldJar,
-        Path pendingJar,
-        Path newJar,
-        String expectedSha256,
-        Path sidecar,
-        long lockWaitMs
-    ) {
-        return applyNow(oldJar, pendingJar, newJar, expectedSha256, sidecar, lockWaitMs, () -> {});
-    }
-
     static boolean applyNow(Path oldJar, Path pendingJar, Path newJar, String expectedSha256,
-                            Path sidecar, long lockWaitMs, Runnable afterBackup) {
-        return applyNow(oldJar, pendingJar, newJar, expectedSha256, sidecar, lockWaitMs, afterBackup, () -> {});
+                            Path sidecar, long lockWaitMs) {
+        return applyNow(oldJar, pendingJar, newJar, expectedSha256, sidecar, lockWaitMs, () -> {}, () -> {});
     }
 
     // A deterministic seam for the two native operations, including interrupted recovery.
@@ -413,7 +397,7 @@ public final class UpdateApplier {
                 || !Files.isRegularFile(active, LinkOption.NOFOLLOW_LINKS)
                 || !Files.isRegularFile(pending, LinkOption.NOFOLLOW_LINKS)
                 || !availableName(active, advertised)) return false;
-        // The launcher supplies the embedded identity even if an older updater kept a stale pathname.
+        // The launcher supplies the verified embedded identity independently of the file name.
         if (backupName == null) backupName = active.getFileName().toString();
         VersionRules.Parsed current = VersionRules.parseReleaseJarName(backupName);
         VersionRules.Parsed target = VersionRules.parseReleaseJarName(advertised.getFileName().toString());
@@ -451,7 +435,7 @@ public final class UpdateApplier {
                 } catch (IOException | RuntimeException preserve) {}
             }
 
-            backup = active.resolveSibling(backupName + "." + oldSha + ".rollback");
+            backup = active.resolveSibling(backupName + "." + oldSha + ".ct-rollback");
             boolean reuse = !Files.notExists(backup, LinkOption.NOFOLLOW_LINKS);
             if (!reuse) {
                 Path staged = transaction.resolve("rollback.copy");
@@ -699,12 +683,8 @@ public final class UpdateApplier {
     private static boolean waitForParentExit(long pid, long timeoutMs) {
         try {
             Class<?> phClass = Class.forName("java.lang.ProcessHandle");
-            Method ofMethod = phClass.getMethod("of", long.class);
-            Object opt = ofMethod.invoke(null, pid);
-            Class<?> optClass = Class.forName("java.util.Optional");
-            boolean present = ((Boolean) optClass.getMethod("isPresent").invoke(opt)).booleanValue();
-            if (!present) return true;
-            Object handle = optClass.getMethod("get").invoke(opt);
+            Object handle = ((java.util.Optional<?>) phClass.getMethod("of", long.class).invoke(null, pid)).orElse(null);
+            if (handle == null) return true;
             Method isAlive = phClass.getMethod("isAlive");
             long deadline = System.currentTimeMillis() + timeoutMs;
             while (System.currentTimeMillis() < deadline) {

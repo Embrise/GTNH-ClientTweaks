@@ -14,7 +14,7 @@ public final class Sha256 {
     private static final Pattern SHA256_PATTERN = Pattern.compile("^[0-9a-fA-F]{64}$");
 
     public static boolean isValidSha256(String sha256) {
-        return sha256 != null && SHA256_PATTERN.matcher(sha256.trim()).matches();
+        return sha256 != null && SHA256_PATTERN.matcher(sha256).matches();
     }
 
     public static MessageDigest sha256Digest() {

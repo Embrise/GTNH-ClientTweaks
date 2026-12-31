@@ -143,6 +143,9 @@ class DeferredModCheckTest {
 
     @Test void zipWithoutInventoryRequiresConsentAndWorldStillImportsAfterConfirmation() throws IOException {
         world();
+        Path tile = source.resolve("journeymap/data/sp/Home/DIM0/tile.png");
+        Files.createDirectories(tile.getParent());
+        Files.write(tile, new byte[]{1, 2, 3});
         MigrationPreview export = MigrationPreview.read(Mode.EXPORT, source, source, "", VERSION, null);
         MigrationPlan exporting = select(export, MigrationItem.Category.WORLD);
         assertFalse(export.needsModCheck());
@@ -156,8 +159,11 @@ class DeferredModCheckTest {
         assertTrue(checked.mods.unavailable);
         assertEquals(MigrationPlan.PendingConfirmation.MOD_RISK, checked.pendingConfirmation(plan));
         assertThrows(MigrationPreview.PreflightFailure.class, () -> checked.importInto(target, "", VERSION, plan, null));
+        Path importedTile = target.resolve(source.relativize(tile));
+        assertFalse(Files.exists(importedTile));
         checked.importInto(target, "", VERSION, plan.withConfirmations(false, true), null);
         assertTrue(Files.isRegularFile(target.resolve("saves/Home/level.dat")));
+        assertArrayEquals(Files.readAllBytes(tile), Files.readAllBytes(importedTile));
         assertEquals(0, Inventory.cacheHits() + Inventory.cacheMisses());
     }
 

@@ -220,9 +220,38 @@ class SelectionViewTest {
         assertFalse(frame.wheel(1, frame.right, top + 36));
     }
 
+    @Test void importNavigationRespectsTheListEdgeAndButtonGap() {
+        var narrow = new ReviewFooter.Columns(20, 185, 185, 76, 84);
+        assertTrue(narrow.splitNavigation(false));
+        assertFalse(narrow.splitNavigation(true)); // Reading details hides the import button.
+        assertFalse(narrow.useSide(false));
+        var compact = new ReviewFooter.Columns(20, 186, 186, 76, 84);
+        assertFalse(compact.splitNavigation(false));
+        assertFalse(compact.useSide(false));
+        var wide = new ReviewFooter.Columns(20, 320, 410, 76, 84);
+        assertTrue(wide.useSide(false));
+        assertFalse(wide.useSide(true));
+        assertEquals(218, wide.centerRoom());
+        assertFalse(new ReviewFooter.Columns(20, 320, 409, 76, 84).useSide(false));
+    }
+
+    @Test void importNavigationFitsLongLabelsBeforeMovingTheIdentityCard() {
+        var rows = new ReviewFooter.Rows(10, 52, 28, 201, 240);
+        int reading = rows.requiredBottom(true, 113);
+        assertEquals(201, rows.nextY(reading));
+        assertEquals(52, rows.fittedCardTop(reading));
+        int regular = rows.requiredBottom(false, 100);
+        assertEquals(210, rows.nextY(regular));
+        assertEquals(52, rows.fittedCardTop(regular));
+        int wrapped = rows.requiredBottom(false, 113);
+        assertEquals(218, rows.nextY(wrapped));
+        assertEquals(47, rows.fittedCardTop(wrapped));
+        assertEquals(44, rows.fittedCardTop(rows.requiredBottom(false, 150)));
+    }
+
     private static ItemList list(boolean wide) {
         ItemList list = new ItemList();
-        list.setBounds(0, 300, 10, 28, wide, 310, 600, 10, 200);
+        list.setBounds(0, 300, 10, 28, wide, 310, 600, 10);
         return list;
     }
 

@@ -26,7 +26,7 @@ import static gtnhclienttweaks.migration.settings.ResourcePackOrder.*;
 /** Native files, filtered on both sides. Never install an entire foreign config directory. */
 public final class PersonalSettings {
     public static final String OPTIONS = "options.txt";
-    static final String TWEAKS = "config/GTNH-ClientTweaks.properties";
+    static final String TWEAKS = ConfigStore.RELATIVE_PATH;
     static final String NEI = "config/NEI/client.cfg";
     static final String MAP = "journeymap/config/5.2/journeymap.";
     static final List<String> MAP_FILES = Arrays.asList(MAP+"minimap.config", MAP+"minimap2.config",
@@ -56,7 +56,7 @@ public final class PersonalSettings {
         observeCategory(src, game, items, coverage, snapshot, targetVersion, exporting,
             Category.NEI_PREFS, "gtnhclienttweaks.migration.personal.neiDesc", Collections.singletonList(NEI));
         observeCategory(src, game, items, coverage, snapshot, targetVersion, exporting,
-            Category.MAP_PREFS, "gtnhclienttweaks.migration.personal.mapPrefs", MAP_FILES);
+            Category.MAP_PREFS, "gtnhclienttweaks.migration.personal.mapDesc", MAP_FILES);
     }
 
     private static void observeCategory(DataSource src, Path game, List<MigrationItem> items, ScanCoverage coverage,
@@ -101,13 +101,15 @@ public final class PersonalSettings {
     }
 
     static boolean invalidConfig(String path, byte[] data) {
-        // A missing / empty target is handled by the native-file merger; corrupt bytes are not.
-        if (data == null || data.length == 0) return false;
+        // An existing preferences file always needs an explicit schema, even if it is empty.
+        if (data == null || data.length == 0 && !TWEAKS.equals(path)) return false;
         try {
             String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(data)).toString();
             if (text.indexOf('\u0000') >= 0) return true;
             if (TWEAKS.equals(path)) {
-                new Properties().load(new java.io.StringReader(text));
+                Properties p = new Properties();
+                p.load(new java.io.StringReader(text));
+                return !ConfigStore.supported(p);
             } else if (ModPreferences.json(path)) {
                 return MiniJson.asObject(MiniJson.parseMetadata(text)) == null;
             } else if (ModPreferences.supports(path)) {
@@ -148,10 +150,6 @@ public final class PersonalSettings {
         boolean absent = target == null || target.length == 0;
         if (invalidConfig(path, target)) {
             coverage.fileError(category, path, Status.PARSE);
-            return null;
-        }
-        if (protectedConfig(path, target)) {
-            coverage.fileError(category, path, Status.SKIPPED);
             return null;
         }
         Set<String> observed = new HashSet<>();
@@ -418,6 +416,7 @@ public final class PersonalSettings {
     private static byte[] formatEntries(String path, Map<String,String> values) {
         if (ModPreferences.supports(path)) return ModPreferences.exportFile(path, values).getBytes(StandardCharsets.UTF_8);
         List<String> out = new ArrayList<>();
+        if (TWEAKS.equals(path)) out.add(ConfigStore.header());
         boolean json = MAP_FILES.contains(path);
         for (Map.Entry<String,String> entry : values.entrySet()) {
             String key = entry.getKey(), value = entry.getValue();
@@ -439,18 +438,11 @@ public final class PersonalSettings {
         return L10n.tr("gtnhclienttweaks.migration.personal.label.tweaks");
     }
 
-    private static boolean protectedConfig(String path, byte[] target) {
-        if (!TWEAKS.equals(path) || target == null) return false;
-        Properties p = new Properties();
-        try {
-            p.load(new java.io.StringReader(new String(target, StandardCharsets.UTF_8)));
-            return ConfigStore.newer(p);
-        } catch (IOException | IllegalArgumentException e) {
-            return true;
-        }
-    }
-
     public static byte[] merge(String path, byte[] target, List<String> warnings, List<MigrationItem> items) {
+        if (TWEAKS.equals(path) && invalidConfig(path, target)) {
+            warnings.add(L10n.tr("gtnhclienttweaks.migration.personal.warnInvalidFile", label(path)));
+            return target;
+        }
         Set<Category> included = pathCategories(path, items);
         Map<String, String> values = selectedValues(path, items);
         MigrationItem selectedOrder = selectedPackOrder(path, items);

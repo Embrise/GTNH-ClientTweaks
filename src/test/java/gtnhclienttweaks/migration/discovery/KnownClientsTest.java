@@ -117,7 +117,8 @@ class KnownClientsTest {
         assertEquals(Arrays.asList(first, second), KnownClients.load(game).paths);
 
         // Simulate another client publishing a cache that contains only its own newly found hint.
-        writeCache(game, "{\"schemaVersion\":1,\"paths\":[]}");
+        writeCache(game, "[]");
+        assertTrue(KnownClients.load(game).writable);
         assertTrue(KnownClients.load(game).paths.isEmpty());
         KnownClients.merge(game, Arrays.asList(first, second), Collections.emptyList());
         assertEquals(Arrays.asList(first, second), KnownClients.load(game).paths);

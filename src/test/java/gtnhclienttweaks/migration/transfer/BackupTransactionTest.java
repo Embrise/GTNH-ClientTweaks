@@ -144,63 +144,128 @@ class BackupTransactionTest {
         }
     }
 
-    @Test void selectedBackupLookupMatchesListAndPreservesMarkerPolicy(@TempDir Path game) throws IOException {
-        Path managed = Files.createDirectories(ClientTweaksPaths.backups(game));
-        Path legacy = Files.createDirectories(game.resolve("gtnh-migration-backups"));
-        Path valid = Files.createDirectory(managed.resolve("20261230-090000-v1"));
-        Files.createFile(valid.resolve("complete"));
-        Path older = Files.createDirectory(legacy.resolve("20261230-090001"));
-        Path legacyInCurrent = Files.createDirectory(managed.resolve("20261230-090002"));
-        Path rolledBack = Files.createDirectory(managed.resolve("20261230-090003-v1"));
-        Files.createFile(rolledBack.resolve("rolled-back"));
-        Path brokenMarker = Files.createDirectory(managed.resolve("20261230-090004-v1"));
-        Files.createDirectory(brokenMarker.resolve("rolled-back"));
-        Path nested = Files.createDirectory(valid.resolve("20261230-090005-v1"));
-        Path external = Files.createDirectory(game.resolve("20261230-090006-v1"));
-        Path wrongName = Files.createDirectory(managed.resolve("not-a-backup"));
-        Path oldRolledBack = Files.createDirectory(legacy.resolve("20261230-090007"));
-        Files.createDirectory(oldRolledBack.resolve("rolled-back"));
-
+    @Test void onlyDirectManagedRecordsCanBeRecovered(@TempDir Path game) throws IOException {
+        Path root = Files.createDirectories(ClientTweaksPaths.backups(game));
+        Path complete = Files.createDirectory(root.resolve("20261230-090000-123-1"));
+        Files.createFile(complete.resolve("complete"));
+        Path cancelled = Files.createDirectory(root.resolve("20261230-090000-123-2"));
+        Files.createFile(cancelled.resolve("rolled-back"));
+        Path damaged = Files.createDirectory(root.resolve("20261230-090000-123-3"));
+        Files.createDirectory(damaged.resolve("rolled-back"));
+        Path nested = Files.createDirectory(complete.resolve("20261230-090000-123-4"));
+        Path external = Files.createDirectory(game.resolve("20261230-090000-123-5"));
+        Path previous = Files.createDirectory(root.resolve("20261230-090000-123-6-v1"));
+        Path unrelated = Files.createDirectory(root.resolve("not-a-backup"));
+        Path outside = Files.createDirectories(game.resolve("gtnh-migration-backups/20261230-090000-123-7"));
         List<Path> listed = BackupCatalog.list(game);
-        for (Path selected : Arrays.asList(valid, older, legacyInCurrent, brokenMarker)) {
-            assertTrue(listed.contains(selected));
-            assertTrue(BackupCatalog.contains(game, selected));
+        assertEquals(Arrays.asList(damaged, complete), listed);
+        for (Path entry : listed) {
+            assertTrue(BackupCatalog.contains(game, entry));
+            assertTrue(BackupCatalog.inspect(entry).invalid);
+            assertThrows(IOException.class, () -> BackupRestore.restore(game, entry));
         }
-        for (Path rejected : Arrays.asList(rolledBack, nested, external, wrongName, oldRolledBack)) {
-            assertFalse(listed.contains(rejected));
-            assertFalse(BackupCatalog.contains(game, rejected));
-            assertThrows(IOException.class, () -> BackupRestore.restoreResult(game, rejected, null));
+        for (Path entry : Arrays.asList(cancelled, nested, external, previous, unrelated, outside)) {
+            assertFalse(BackupCatalog.contains(game, entry));
+            assertThrows(IOException.class, () -> BackupRestore.restore(game, entry));
         }
-        // Damaged modern markers remain visible for diagnostics, but cannot authorize restore.
-        assertThrows(IOException.class, () -> BackupRestore.restoreResult(game, brokenMarker, null));
     }
 
-    @Test void legacyRestoreProtectsWorldsButRestoresOptionsAndGlobalNei(@TempDir Path game) throws IOException {
+    @Test void unversionedFilesAreNeverUsedAsRestoreInput(@TempDir Path game) throws IOException {
         Path target = Files.write(game.resolve("options.txt"), new byte[]{7});
-        Path world = Files.createDirectories(game.resolve("saves/world"));
-        Files.write(world.resolve("level.dat"), new byte[]{1});
-        Path backup = Files.createDirectories(game.resolve("gtnh-migration-backups/20261230-090000"));
-        Files.write(backup.resolve("options.txt"), new byte[]{2});
-        Path oldWorld = Files.createDirectories(backup.resolve("saves/world"));
-        Files.write(oldWorld.resolve("level.dat"), new byte[]{3});
-        Files.write(oldWorld.resolve("level.dat_old"), new byte[]{4});
-        Files.write(Files.createDirectories(backup.resolve("saves/NEI/global")).resolve("bookmarks.ini"), new byte[]{5});
-
-        assertTrue(BackupCatalog.contains(game, backup));
-        BackupRestore.RestoreResult result = BackupRestore.restoreResult(game, backup, null);
-        assertEquals(L10n.tr("gtnhclienttweaks.migration.backup.restored", 2, 0, 2), result.summary);
-        assertArrayEquals(new byte[]{1}, Files.readAllBytes(world.resolve("level.dat")));
-        assertTrue(Files.notExists(world.resolve("level.dat_old")));
-        assertArrayEquals(new byte[]{2}, Files.readAllBytes(target));
-        assertArrayEquals(new byte[]{5}, Files.readAllBytes(game.resolve("saves/NEI/global/bookmarks.ini")));
+        Path backup = Files.createDirectories(ClientTweaksPaths.backups(game).resolve("20261230-090000-123-456"));
+        Files.write(backup.resolve("options.txt"), new byte[]{1});
+        Files.createFile(backup.resolve("added.tsv"));
+        assertTrue(BackupCatalog.inspect(backup).invalid);
+        assertThrows(IOException.class, () -> BackupRestore.restore(game, backup));
+        assertArrayEquals(new byte[]{7}, Files.readAllBytes(target));
+        assertTrue(Files.notExists(backup.resolve("complete")));
     }
 
-    @Test void manifestBudgetIncludesOwnershipEntriesWithoutCreatingFiles() {
-        int additions = MiniJson.MAX_VALUES / 5;
-        Map<String, Object> meta = Map.of(
-            "changes", Collections.nCopies(additions, List.of("options.txt", "-", "digest")),
-            "ownedAdds", Collections.nCopies(additions, "options.txt"));
-        assertThrows(IOException.class, () -> BackupTransaction.manifestBytes(meta));
+    @Test void manifestBudgetCountsEachChangeAndTreeBeforeEncoding() {
+        var change = new BackupManifest.Change(java.nio.file.Paths.get("options.txt"), "-", "digest");
+        assertThrows(IOException.class, () -> BackupManifest.encode("import", "",
+            Collections.nCopies(MiniJson.MAX_VALUES / 4, change), List.of()));
+        assertThrows(IOException.class, () -> BackupManifest.encode("import", "",
+            List.of(), Collections.nCopies(MiniJson.MAX_VALUES, "saves/test")));
+    }
+
+    private static Map<String, Object> metadata(Path backup) throws IOException {
+        return MiniJson.asObject(MiniJson.parseMetadata(new String(
+            Files.readAllBytes(backup.resolve("manifest.json")), StandardCharsets.UTF_8)));
+    }
+
+    private static void replaceMetadata(Path backup, Map<String, Object> fields) throws IOException {
+        Path manifest = Files.write(backup.resolve("manifest.json"), MiniJson.toJson(fields, false).getBytes(StandardCharsets.UTF_8));
+        Files.write(backup.resolve("manifest.sha256"), BackupTransaction.digest(manifest).getBytes(StandardCharsets.US_ASCII));
+    }
+
+    @Test void writableBackupAlwaysUsesOneSchemaIncludingUndo(@TempDir Path game) throws IOException {
+        Path settings = Files.write(game.resolve("options.txt"), new byte[]{1});
+        Path addition = game.resolve("saves/NEI/global/bookmarks.ini");
+        Path backup;
+        try (BackupTransaction tx = new BackupTransaction(game, "import")) {
+            tx.write(settings, new byte[]{2});
+            tx.writeNew(addition, new ByteArrayInputStream(new byte[]{3}));
+            tx.commit(null);
+            backup = tx.dir;
+        }
+        assertTrue(backup.getFileName().toString().matches("\\d{8}-\\d{6}-\\d{3}-\\d+"));
+        Map<String, Object> imported = metadata(backup);
+        assertEquals("3", imported.get("formatVersion").toString());
+        assertFalse(imported.containsKey("ownedAdds"));
+        assertTrue(BackupTransaction.digest(settings).matches("[0-9a-f]{64}"));
+        assertEquals(BackupTransaction.digest(backup.resolve("manifest.json")),
+            new String(Files.readAllBytes(backup.resolve("manifest.sha256")), StandardCharsets.US_ASCII));
+        assertTrue(Files.isSameFile(addition, backup.resolve("added/saves/NEI/global/bookmarks.ini")));
+        var result = BackupRestore.restoreResult(game, backup, null);
+        assertEquals(L10n.tr("gtnhclienttweaks.migration.backup.restored", 1, 1, 0), result.summary);
+        assertArrayEquals(new byte[]{1}, Files.readAllBytes(settings));
+        assertTrue(Files.notExists(addition));
+        Map<String, Object> undo = metadata(result.undoBackup);
+        assertEquals(imported.keySet(), undo.keySet());
+        assertEquals(imported.get("formatVersion"), undo.get("formatVersion"));
+        assertEquals("restore", undo.get("operation"));
+        BackupRestore.restore(game, result.undoBackup);
+        assertArrayEquals(new byte[]{2}, Files.readAllBytes(settings));
+        assertArrayEquals(new byte[]{3}, Files.readAllBytes(addition));
+    }
+
+    @Test void malformedOrDifferentSchemaWithValidChecksumCannotChangeFiles(@TempDir Path game) throws IOException {
+        Path target = Files.write(game.resolve("options.txt"), new byte[]{1});
+        Path backup;
+        try (BackupTransaction tx = new BackupTransaction(game, "import")) {
+            tx.write(target, new byte[]{2});
+            tx.commit(null);
+            backup = tx.dir;
+        }
+        Map<String, Object> fields = metadata(backup);
+        assertEquals("3", fields.get("formatVersion").toString());
+        for (Object version : Arrays.asList(1, 2, 4, "3", 3.0, null)) {
+            fields.put("formatVersion", version);
+            replaceMetadata(backup, fields);
+            assertTrue(BackupCatalog.inspect(backup).invalid);
+            assertThrows(IOException.class, () -> BackupRestore.restore(game, backup));
+        }
+        fields.put("formatVersion", 3);
+        Object producer = fields.get("modVersion");
+        for (String version : Arrays.asList("0.5.0", "2.10-0.5.0", "bad")) {
+            fields.put("modVersion", version);
+            replaceMetadata(backup, fields);
+            assertTrue(BackupCatalog.inspect(backup).invalid);
+            assertThrows(IOException.class, () -> BackupRestore.restore(game, backup));
+        }
+        fields.put("modVersion", producer);
+        String digest = BackupTransaction.digest(target);
+        var row = List.of("options.txt", "-", digest);
+        for (Object changes : Arrays.asList(List.of(row, row), List.of(List.of("../options.txt", "-", digest)),
+                List.of(List.of("options.txt", "-", "-")), List.of(List.of("options.txt", "wrong", digest)))) {
+            fields.put("changes", changes);
+            replaceMetadata(backup, fields);
+            assertTrue(BackupCatalog.inspect(backup).invalid);
+            assertThrows(IOException.class, () -> BackupRestore.restore(game, backup));
+        }
+        assertArrayEquals(new byte[]{2}, Files.readAllBytes(target));
+        assertEquals(List.of(backup), BackupCatalog.list(game));
     }
 
     @Test void completionNotesKeepPublishedPendingAndUncertainTrees(@TempDir Path game) throws IOException {
@@ -211,13 +276,9 @@ class BackupTransactionTest {
             tx.commit(null);
             backup = tx.dir;
         }
-        // Synthetic historic world publication evidence; no world directories or payloads needed.
-        Path manifest = backup.resolve("manifest.json");
-        Map<String, Object> fields = MiniJson.asObject(MiniJson.parseMetadata(
-            new String(Files.readAllBytes(manifest), StandardCharsets.UTF_8)));
+        Map<String, Object> fields = metadata(backup);
         fields.put("worldTrees", Arrays.asList("saves/moved", "saves/uncertain", "saves/pending"));
-        Files.write(manifest, MiniJson.toJson(fields, false).getBytes(StandardCharsets.UTF_8));
-        Files.write(backup.resolve("manifest.sha256"), BackupTransaction.digest(manifest).getBytes(StandardCharsets.US_ASCII));
+        replaceMetadata(backup, fields);
         Files.createFile(backup.resolve("tree-0.moved"));
         Files.createFile(backup.resolve("tree-1.starting"));
 
@@ -238,12 +299,10 @@ class BackupTransactionTest {
         try (BackupTransaction tx = new BackupTransaction(game, "import")) {
             for (Path rejected : Arrays.asList(outside, unsupported)) {
                 assertThrows(IOException.class, () -> tx.write(rejected, new byte[]{4}));
-                assertThrows(IOException.class, () -> tx.remove(rejected));
             }
             assertFalse(Files.exists(ClientTweaksPaths.temp(game)));
             for (Path rejected : Arrays.asList(missing, occupied)) {
                 assertThrows(IOException.class, () -> tx.write(rejected, new byte[]{4}));
-                assertThrows(IOException.class, () -> tx.remove(rejected));
             }
             tx.commit(null);
             assertNull(tx.dir);
@@ -283,21 +342,109 @@ class BackupTransactionTest {
         assertArrayEquals(new byte[]{5}, Files.readAllBytes(newlyCreated));
     }
 
-    @Test void historicalManifestWithoutOwnedAdditionCanStillBeRestoredAndUndone(@TempDir Path game) throws IOException {
-        byte[] contents = {7, 8, 9};
-        Path target = Files.write(game.resolve("options.txt"), contents);
-        Path backup = Files.createDirectories(ClientTweaksPaths.backups(game).resolve("20261230-090000-v1"));
-        String manifest = "{\"formatVersion\":1,\"changes\":[[\"options.txt\",\"-\",\""
-            + BackupTransaction.digest(target) + "\"]]}";
-        Path metadata = Files.write(backup.resolve("manifest.json"), manifest.getBytes(StandardCharsets.UTF_8));
-        Files.write(backup.resolve("manifest.sha256"), BackupTransaction.digest(metadata).getBytes(StandardCharsets.US_ASCII));
-        Files.createFile(backup.resolve("complete"));
-
-        BackupRestore.RestoreResult restored = BackupRestore.restoreResult(game, backup, null);
-        assertTrue(Files.notExists(target));
-        assertNotNull(restored.undoBackup);
-        BackupRestore.restoreResult(game, restored.undoBackup, null);
-        assertArrayEquals(contents, Files.readAllBytes(target));
+    @Test void failedLinkProbeStopsMixedTransactionBeforePublication(@TempDir Path game) throws IOException {
+        Path existing = Files.write(game.resolve("options.txt"), new byte[]{3});
+        Path absent = game.resolve("servers.dat");
+        try (BackupTransaction tx = new BackupTransaction(game, "import")) {
+            tx.write(existing, new byte[]{4});
+            tx.writeNew(absent, new ByteArrayInputStream(new byte[]{5}));
+            // Force link creation to fail even on a filesystem that supports hard links.
+            try (var dirs = Files.newDirectoryStream(ClientTweaksPaths.temp(game), "txn-*")) {
+                Files.createDirectory(dirs.iterator().next().resolve("link-check"));
+            }
+            assertThrows(IOException.class, () -> tx.commit(null));
+            assertNull(tx.dir);
+            assertTrue(Files.notExists(ClientTweaksPaths.backups(game)));
+            assertArrayEquals(new byte[]{3}, Files.readAllBytes(existing));
+            assertTrue(Files.notExists(absent));
+        }
     }
 
+    @Test void restoreKeepsDirectoriesThatReplacedFilesAndUndoKeepsLaterEdits(@TempDir Path game) throws IOException {
+        Path edited = Files.write(game.resolve("options.txt"), new byte[]{1});
+        Path replaced = Files.write(game.resolve("servers.dat"), new byte[]{2});
+        Path backup;
+        try (BackupTransaction tx = new BackupTransaction(game, "import")) {
+            tx.write(edited, new byte[]{3});
+            tx.write(replaced, new byte[]{4});
+            tx.commit(null);
+            backup = tx.dir;
+        }
+        Files.delete(replaced);
+        Path child = Files.write(Files.createDirectory(replaced).resolve("later.dat"), new byte[]{5});
+        var result = BackupRestore.restoreResult(game, backup, null);
+        assertArrayEquals(new byte[]{1}, Files.readAllBytes(edited));
+        assertArrayEquals(new byte[]{5}, Files.readAllBytes(child));
+        Files.write(edited, new byte[]{6});
+        assertNull(BackupRestore.restoreResult(game, result.undoBackup, null).undoBackup);
+        assertArrayEquals(new byte[]{6}, Files.readAllBytes(edited));
+        assertArrayEquals(new byte[]{5}, Files.readAllBytes(child));
+    }
+
+    @Test void interruptedRestoreKeepsOwnershipForRetryAndSkipsIdenticalReplacement(@TempDir Path game) throws IOException {
+        Path owned = game.resolve("screenshots/owned.png"), replaced = game.resolve("screenshots/replaced.png");
+        byte[] contents = {1, 2, 3};
+        Path backup;
+        try (BackupTransaction tx = new BackupTransaction(game, "import")) {
+            tx.writeNew(owned, new ByteArrayInputStream(contents));
+            tx.writeNew(replaced, new ByteArrayInputStream(contents));
+            tx.commit(null);
+            backup = tx.dir;
+        }
+        assertEquals(2, BackupCatalog.inspect(backup).addedCount);
+        Files.delete(replaced);
+        Files.write(replaced, contents);
+        assertFalse(Files.isSameFile(replaced, backup.resolve("added/screenshots/replaced.png")));
+
+        var failure = new IllegalStateException("Interrupted after removing the owned file");
+        IOException interrupted = assertThrows(IOException.class, () -> BackupRestore.restore(game, backup, message -> {
+            if (Files.notExists(owned)) throw failure;
+        }));
+        assertSame(failure, interrupted.getCause());
+        assertTrue(Files.isSameFile(owned, backup.resolve("added/screenshots/owned.png")));
+        BackupRestore.restore(game, backup);
+        assertTrue(Files.notExists(owned));
+        assertArrayEquals(contents, Files.readAllBytes(replaced));
+    }
+
+    @Test void missingAnchorAndInPlaceEditsAreKeptEvenDuringRecovery(@TempDir Path game) throws IOException {
+        Path missing = game.resolve("screenshots/missing.png");
+        Path edited = game.resolve("screenshots/edited.png");
+        Path backup;
+        try (BackupTransaction tx = new BackupTransaction(game, "import")) {
+            tx.writeNew(missing, new ByteArrayInputStream(new byte[]{1}));
+            tx.writeNew(edited, new ByteArrayInputStream(new byte[]{2}));
+            tx.commit(null);
+            backup = tx.dir;
+        }
+        Files.delete(backup.resolve("complete"));
+        Files.delete(backup.resolve("added/screenshots/missing.png"));
+        Files.write(edited, new byte[]{3});
+        assertTrue(Files.isSameFile(edited, backup.resolve("added/screenshots/edited.png")));
+        var record = BackupCatalog.noticeSnapshot(backup);
+        assertEquals(BackupCatalog.InterruptedRecord.INCOMPLETE, record.kind);
+        assertTrue(BackupCatalog.inspect(backup).interrupted);
+        var result = BackupRestore.restoreResult(game, backup, null);
+        assertNull(result.undoBackup);
+        assertEquals(L10n.tr("gtnhclienttweaks.migration.backup.restored", 0, 0, 2), result.summary);
+        assertArrayEquals(new byte[]{1}, Files.readAllBytes(missing));
+        assertArrayEquals(new byte[]{3}, Files.readAllBytes(edited));
+        assertEquals(BackupCatalog.InterruptedRecord.NONE, BackupCatalog.noticeSnapshot(backup).kind);
+    }
+
+    @Test void changedStagedContentCannotBePublished(@TempDir Path root) throws IOException {
+        for (String location : List.of("next/options.txt", "backup/files/options.txt")) {
+            Path game = Files.createDirectory(root.resolve(location.substring(0, location.indexOf('/'))));
+            Path settings = Files.write(game.resolve("options.txt"), new byte[]{1});
+            try (BackupTransaction tx = new BackupTransaction(game, "import")) {
+                tx.write(settings, new byte[]{2});
+                try (var dirs = Files.newDirectoryStream(ClientTweaksPaths.temp(game), "txn-*")) {
+                    Files.write(dirs.iterator().next().resolve(location), new byte[]{3});
+                }
+                assertThrows(IOException.class, () -> tx.commit(null));
+            }
+            assertArrayEquals(new byte[]{1}, Files.readAllBytes(settings));
+            assertTrue(BackupCatalog.list(game).isEmpty());
+        }
+    }
 }

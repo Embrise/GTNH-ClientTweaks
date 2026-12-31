@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration.source;
 
+import gtnhclienttweaks.config.ConfigStore;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.model.MigrationItem;
@@ -451,7 +452,7 @@ public interface DataSource extends Closeable {
 
     static boolean hasMigratableMarker(Path dir) {
         return Files.isRegularFile(dir.resolve("options.txt"))
-            || Files.isRegularFile(dir.resolve("config/GTNH-ClientTweaks.properties"))
+            || Files.isRegularFile(dir.resolve(ConfigStore.PATH))
             || Files.isDirectory(dir.resolve("visualprospecting"))
             || Files.isDirectory(dir.resolve("journeymap/data"))
             || Files.isDirectory(dir.resolve("TCNodeTracker"))

@@ -83,10 +83,7 @@ final class MigrationReview {
         inspection.cancelClick();
     }
 
-    String pendingConfirmation() {
-        MigrationPlan.PendingConfirmation pending = preview.pendingConfirmation(plan);
-        return pending == null ? null : pending.messageKey;
-    }
+    boolean confirmed() { return plan != null && preview.pendingConfirmation(plan) == null; }
 
     private String importHint(PageLayout frame, FontRenderer font, String to) {
         String from = sourceLabel(), key = "gtnhclienttweaks.migration.select.importHint";

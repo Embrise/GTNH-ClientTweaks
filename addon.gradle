@@ -55,6 +55,18 @@ tasks.register("productionJarTest", Test) {
     def station = files(configurations.stationTarget)
     def minecraft = tasks.named("deobfuscateMergedJarToSrg").flatMap { it.outputJar }
     inputs.files(station, minecraft)
+    // Optional official pack fixtures are inputs only. Never put these mods on the test classpath.
+    def targets = providers.gradleProperty("patchTargets").orNull
+    if (targets != null) {
+        if (targets.isBlank()) throw new GradleException("Expected -PpatchTargets=<directory>")
+        def entries = file(targets).listFiles()
+        ["angelica", "bogosorter"].each { id ->
+            def jars = entries?.findAll { it.name ==~ /(?i)${id}-.*\.jar/ && it.isFile() }
+            if (jars?.size() != 1) throw new GradleException("Expected exactly one ${id}-*.jar in patchTargets")
+            inputs.file(jars[0])
+            systemProperty "${id}Target", jars[0].absolutePath
+        }
+    }
     doFirst {
         systemProperty "stationTarget", station.singleFile.absolutePath
         systemProperty "minecraftTarget", minecraft.get().asFile.absolutePath

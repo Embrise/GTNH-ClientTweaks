@@ -5,12 +5,11 @@ import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.merge.ServerList;
 import gtnhclienttweaks.migration.merge.MergeResult;
+import gtnhclienttweaks.migration.model.MigrationData;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.MigrationItem.Risk;
 import gtnhclienttweaks.migration.model.ScanCoverage;
-import gtnhclienttweaks.migration.model.ScanCoverage.Status;
-import gtnhclienttweaks.migration.source.DataSource;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
@@ -58,7 +57,7 @@ final class ServerMigration implements NativeFeature {
         return null;
     }
 
-    @Override public void stage(ImportSession session, MigrationItem item, Set<String> identicalTiles) throws IOException {
+    @Override public void stage(ImportSession session, MigrationItem item) throws IOException {
         MigrationProgress.report(session.progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeServers"));
         if (!session.processed.add("servers.dat")) {
             session.estimate.advance();
@@ -79,7 +78,7 @@ final class ServerMigration implements NativeFeature {
         NbtIo.ListTag servers = root.getList("servers");
         Set<Integer> selected = new HashSet<>();
         for (MigrationItem item : items) {
-            if (!(item.data() instanceof gtnhclienttweaks.migration.model.MigrationData.Server server) || !item.selected()) continue;
+            if (!(item.data() instanceof MigrationData.Server server) || !item.selected()) continue;
             int i = server.index();
             if (i < 0 || i >= servers.size() || !(servers.items.get(i) instanceof NbtIo.Compound)
                 || !item.sourceKey.equals(((NbtIo.Compound)servers.items.get(i)).getString("ip", "").trim()))
@@ -88,10 +87,5 @@ final class ServerMigration implements NativeFeature {
         }
         for (int i = servers.size() - 1; i >= 0; i--) if (!selected.contains(i)) servers.items.remove(i);
         return NbtIo.writeUncompressed(root);
-    }
-
-    static void verifySelected(DataSource src, List<MigrationItem> items) throws IOException {
-        if (items.stream().anyMatch(item -> item.selected() && item.data() instanceof gtnhclienttweaks.migration.model.MigrationData.Server))
-            selectedBytes(src.readFile("servers.dat"), items);
     }
 }

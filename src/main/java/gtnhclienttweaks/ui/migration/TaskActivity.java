@@ -12,12 +12,11 @@ final class TaskActivity {
     private BackgroundJob activeJob;
     private String busyTitle;
     private boolean busyCancellable, busyImmediate;
-    long busySinceMs;
+    private long busySinceMs;
     GuiButton cancelBusyBtn;
 
     boolean busy() { return activeJob != null; }
     boolean cancellable() { return busy() && busyCancellable; }
-    BackgroundJob current() { return activeJob; }
 
     void attach(BackgroundJob job, String title, boolean cancellable, boolean immediate) {
         if (busy()) throw new IllegalStateException("Migration already running");

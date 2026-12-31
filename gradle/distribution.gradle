@@ -90,22 +90,25 @@ tasks.register("verifyReleaseAvailable") {
 
 def currentManifest = providers.gradleProperty("currentManifest").map { file(it) }.orNull
 def verifiedEntry = providers.gradleProperty("verifiedEntry").map { file(it) }.orNull
-def candidateFile = layout.buildDirectory.file("update-candidate/v1.json")
+def firstManifest = providers.gradleProperty("firstManifest").isPresent()
+def candidateFile = layout.buildDirectory.file("update-candidate/v" + VersionRules.SCHEMA_VERSION + ".json")
 def track = release.track()
 tasks.register("prepareUpdateManifest") {
     group = "distribution"
-    description = "Prepare a local v1.json for review from -PcurrentManifest and -PverifiedEntry."
+    description = "Prepare a local feed from -PverifiedEntry and either -PcurrentManifest or -PfirstManifest."
     inputs.property("track", track)
     inputs.property("minecraftVersion", mcVersion)
+    inputs.property("firstManifest", firstManifest)
     if (currentManifest != null) inputs.file(currentManifest)
     if (verifiedEntry != null) inputs.file(verifiedEntry)
     outputs.file(candidateFile)
     doLast {
-        if (currentManifest == null || verifiedEntry == null)
-            throw new GradleException("Specify -PcurrentManifest=.../v1.json and -PverifiedEntry=.../verified-update-entry.json")
+        if ((currentManifest != null) == firstManifest || verifiedEntry == null)
+            throw new GradleException("Specify -PverifiedEntry and either -PcurrentManifest or -PfirstManifest")
         File output = candidateFile.get().asFile
-        ManifestCandidate.write(track, mcVersion, currentManifest.toPath(), verifiedEntry.toPath(), output.toPath())
-        logger.lifecycle('Review with git diff --no-index -- "{}" "{}"', currentManifest, output)
+        ManifestCandidate.write(track, mcVersion, currentManifest?.toPath(), verifiedEntry.toPath(), output.toPath())
+        if (firstManifest) logger.lifecycle("Review the first feed at {}", output)
+        else logger.lifecycle('Review with git diff --no-index -- "{}" "{}"', currentManifest, output)
     }
 }
 

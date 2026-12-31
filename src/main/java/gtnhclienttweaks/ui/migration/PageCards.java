@@ -50,12 +50,11 @@ final class PageCards {
             L10n.tr("gtnhclienttweaks.migration.restore.noticeTitle"), UiChrome.ACCENT_GOLD);
         noticeCard.accentBorder = UiChrome.WARNING_EDGE;
         noticeCard.add(L10n.tr("gtnhclienttweaks.migration.restore.overwriteTitle"),
-            L10n.tr(restoreInfo.legacy
-                ? "gtnhclienttweaks.migration.restore.legacy"
-                : "gtnhclienttweaks.migration.restore.overwriteDesc"), UiChrome.TEXT_SUB);
-        noticeCard.add(L10n.tr("gtnhclienttweaks.migration.restore.cleanupTitle"),
-            L10n.tr(restoreInfo.legacy
-                ? "gtnhclienttweaks.migration.restore.legacyCleanup" : "gtnhclienttweaks.migration.restore.cleanupDesc"), UiChrome.TEXT_SUB);
+            L10n.tr("gtnhclienttweaks.migration.restore.overwriteDesc"), UiChrome.TEXT_SUB);
+        if (restoreInfo.addedCount > 0) {
+            noticeCard.add(L10n.tr("gtnhclienttweaks.migration.restore.cleanupTitle"),
+                L10n.tr("gtnhclienttweaks.migration.restore.cleanupDesc"), UiChrome.TEXT_SUB);
+        }
         noticeCard.add(L10n.tr("gtnhclienttweaks.migration.restore.undoTitle"),
             L10n.tr("gtnhclienttweaks.migration.restore.undoDesc"), UiChrome.TEXT_SUB);
         noticeCard.add(L10n.tr("gtnhclienttweaks.migration.restore.restartTitle"),

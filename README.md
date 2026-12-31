@@ -13,7 +13,7 @@
 
 ### [下载最新版 ↓](https://github.com/Embrise/GTNH-ClientTweaks/releases/latest)
 
-[使用指南](docs/user-guide.md)　·　[合成站布局预览](https://embrise.github.io/GTNH-ClientTweaks/)　·　[更新日志](releases/)　·　[问题反馈](https://github.com/Embrise/GTNH-ClientTweaks/issues)
+[使用指南](docs/user-guide.md)　·　[合成站布局预览](https://embrise.github.io/GTNH-ClientTweaks/)　·　[更新日志](https://github.com/Embrise/GTNH-ClientTweaks/releases)　·　[问题反馈](https://github.com/Embrise/GTNH-ClientTweaks/issues)
 
 </div>
 
@@ -37,6 +37,8 @@
 ![合成站连接 200 格容器时的倒 U 形布局](docs/images/crafting-station.png)
 
 ## 安装
+
+**当前源码是破坏性变更的开发版。** 本版使用新的配置、迁移包、备份和更新清单，不能直接读取旧模组的数据。公开下载与当前源码可能不同。试用前请备份实例。
 
 下载 JAR，退出游戏并将其放入客户端的 `mods/` 目录（只保留一个版本），再启动游戏。在「选项」中找到「客户端增强」和「数据迁移与备份」。
 

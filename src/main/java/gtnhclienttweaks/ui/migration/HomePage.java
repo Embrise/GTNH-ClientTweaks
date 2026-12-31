@@ -65,17 +65,13 @@ final class HomePage {
         }
     }
 
-    void draw(FontRenderer font, String client, String error) {
+    void draw(FontRenderer font, String client) {
         UiChrome.entryTitle(font, screenWidth, UiChrome.migrationTitle());
         int center = screenWidth / 2;
         String current = L10n.tr(PREFIX + "current", client);
         if (font.getStringWidth(current) > screenWidth - 12) current = client;
         UiChrome.centered(font, UiChrome.ellipsis(font, current, screenWidth - 12), center,
             firstY - 16, screenWidth - 12, UiChrome.TEXT_SUB);
-        if (!error.isEmpty()) {
-            UiChrome.centered(font, UiChrome.ellipsis(font, error, UiChrome.ENTRY_WIDTH), center,
-                statusY, UiChrome.ENTRY_WIDTH, UiChrome.ACCENT_RED);
-        }
     }
 
     // Keep task identity on the control; let the game draw every button state.

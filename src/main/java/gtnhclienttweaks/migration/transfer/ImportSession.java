@@ -35,6 +35,7 @@ final class ImportSession {
     private final List<String> importedWorlds = new ArrayList<>();
     final List<String> warnings = new ArrayList<>();
     final Set<String> processed = new HashSet<>();
+    final Set<String> identicalFiles;
     private WorldTargets targets;
     int filesWritten;
     private int settingsFiles;
@@ -42,7 +43,8 @@ final class ImportSession {
     int addedNodes, addedNeiLines, addedServers;
 
     ImportSession(DataSource src, List<MigrationItem> items, MigrationProgress.Listener progress,
-                  BackupTransaction backup, PreviewFiles files) {
+                  BackupTransaction backup, PreviewFiles files, Set<String> identicalFiles) {
+        this.identicalFiles = identicalFiles;
         this.files = files;
         this.snapshot = files.settings;
         this.src = src;
@@ -53,7 +55,7 @@ final class ImportSession {
         this.estimate = new MigrationProgress.ImportEstimate(progress, items);
     }
 
-    MigrationReport run(String player, Set<String> identicalTiles) throws IOException {
+    MigrationReport run(String player) throws IOException {
         Map<MigrationItem.Category, List<String>> extras = new EnumMap<>(MigrationItem.Category.class);
         int itemsProcessed = 0, extraFiles = 0;
 
@@ -74,7 +76,7 @@ final class ImportSession {
             else {
                 NativeFeature feature = NativeFeature.forCategory(item.category);
                 if (feature == null) throw new IllegalStateException("No migration implementation: " + item.category);
-                feature.stage(this, item, identicalTiles);
+                feature.stage(this, item);
             }
         }
 
@@ -86,8 +88,7 @@ final class ImportSession {
         MigrationProgress.importProgress(progress, null, 78);
         files.verify(src, items);
         MigrationProgress.importProgress(progress, null, 82);
-        if (!ConflictPolicy.verify(src, items, targetRoot, player).containsAll(identicalTiles))
-            throw new IOException(L10n.tr("gtnhclienttweaks.migration.err.stale"));
+        if (!files.verifyConflicts(src, items, player).containsAll(identicalFiles)) throw PreviewFiles.stale();
         MigrationProgress.importProgress(progress, null, 85);
         backup.commit(progress, targets == null ? null : () -> targets.verifyIdentities(targetRoot));
         return new MigrationReport(
@@ -99,7 +100,7 @@ final class ImportSession {
 
     /** Preserve the known warnings even though read-only observations are never applied. */
     private void reportKnownSkipped(MigrationItem item) {
-        if (!(item.data() instanceof gtnhclienttweaks.migration.model.MigrationData.Settings)) return;
+        if (!(item.data() instanceof MigrationData.Settings)) return;
         item.settings().comparisons().forEach((path, preview) -> {
             if (!item.settings().reportsSkipped(path) || preview.skipped() == 0) return;
             boolean absent = preview.skippedSettings.values().stream().allMatch(

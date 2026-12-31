@@ -1,31 +1,27 @@
 package gtnhclienttweaks.migration.transfer;
 
-import gtnhclienttweaks.migration.source.ZipDataSource;
-import gtnhclienttweaks.common.BuildVersion;
 import gtnhclienttweaks.common.L10n;
-import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.common.Sha256;
 import gtnhclienttweaks.migration.ClientTweaksPaths;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationReport;
+import gtnhclienttweaks.migration.pack.ModCheck;
 import gtnhclienttweaks.migration.settings.CustomConfigs;
 import gtnhclienttweaks.migration.settings.PersonalSettings;
+import gtnhclienttweaks.migration.source.ArchiveManifest;
 import gtnhclienttweaks.migration.source.DataSource;
 import gtnhclienttweaks.migration.source.SourceInfo;
+import gtnhclienttweaks.migration.source.ZipDataSource;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.security.DigestOutputStream;
-import java.text.SimpleDateFormat;
-import java.util.ArrayList;
 import java.util.Collections;
-import java.util.Date;
 import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
@@ -47,12 +43,11 @@ final class ArchiveWriter {
         ExportDestination.checkWrite(srcRoot, zipTarget, overwrite);
         String resolvedPackVersion = (modpackVersion == null || modpackVersion.trim().isEmpty())
             ? SourceInfo.detectModpackVersion(srcRoot, null) : modpackVersion.trim();
-        String cleanedNote = SourceInfo.normalizeNote(note);
         try (StagingArea work = managed ? new StagingArea(srcRoot) : null) {
             Path parent = managed ? work.dir : zipTarget.getParent();
             Path tmpZip = Files.createTempFile(parent, "gtnh-mig-", ".tmp");
             try {
-                return pack(source, items, zipTarget, instanceLabel, resolvedPackVersion, cleanedNote,
+                return pack(source, items, zipTarget, instanceLabel, resolvedPackVersion, note,
                     overwrite, progress, tmpZip, includeMods, files);
             } finally {
                 Files.deleteIfExists(tmpZip);
@@ -81,9 +76,8 @@ final class ArchiveWriter {
      */
     private static final class Contents {
         final Map<String, Payload> payload = new LinkedHashMap<>();
-        final List<Map<String, Object>> manifestItems = new ArrayList<>();
 
-        Contents(DataSource source, List<MigrationItem> items) throws IOException {
+        Contents(DataSource source, List<MigrationItem> items, ArchiveManifest manifest) throws IOException {
             for (MigrationItem item : items) {
                 boolean settings = item.category.personal() || item.category == MigrationItem.Category.PACK_ORDER;
                 boolean rules = item.category == MigrationItem.Category.CUSTOM_CFG;
@@ -91,14 +85,7 @@ final class ArchiveWriter {
                 if ((settings || rules) && paths.isEmpty()) continue;
                 if (item.world() != null) WorldSave.verify(source, item.world());
 
-                Map<String, Object> entry = new LinkedHashMap<>();
-                entry.put("category", item.category.name());
-                entry.put("key", item.category.personal() && !paths.contains(item.sourceKey) ? paths.get(0) : item.sourceKey);
-                entry.put("summary", rules
-                    ? L10n.tr("gtnhclienttweaks.migration.customCfg.summary", item.settings().selectedCount(item.sourceRelDir))
-                    : item.partial() ? L10n.tr("gtnhclienttweaks.migration.diff.chosen", item.settings().selectedSettingCount(),
-                        item.settings().settingCount()) : item.detailSummary);
-                manifestItems.add(entry);
+                manifest.addItem(item);
 
                 for (String path : paths) {
                     Transform transform = path.equals("servers.dat") ? Transform.SERVERS
@@ -122,19 +109,9 @@ final class ArchiveWriter {
             MigrationProgress.Listener progress, Path tmpZip, boolean includeMods,
             PreviewFiles files) throws IOException {
         Path srcRoot = files.game;
-        Contents contents = new Contents(src, items);
-        Map<String, Object> manifest = new LinkedHashMap<>();
-        manifest.put("formatVersion", 1);
-        manifest.put("modVersion", BuildVersion.VALUE);
-        Map<String, String> hashes = new LinkedHashMap<>();
-        manifest.put("sha256", hashes);
-        manifest.put("exportedAt", new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.ROOT).format(new Date()));
-        manifest.put("sourceInstance", instanceLabel != null ? instanceLabel : "");
-        if (modpackVersion != null && !modpackVersion.isEmpty()) manifest.put("modpackVersion", modpackVersion);
-        if (note != null && !note.isEmpty()) manifest.put("note", note);
-        manifest.put("items", contents.manifestItems);
-        if (includeMods) manifest.put("extraMods",
-            gtnhclienttweaks.migration.pack.ModCheck.snapshot(srcRoot, modpackVersion, progress));
+        ArchiveManifest manifest = new ArchiveManifest(instanceLabel, modpackVersion, note, includeMods
+            ? ModCheck.snapshot(srcRoot, modpackVersion, progress) : null);
+        Contents contents = new Contents(src, items, manifest);
 
         int count = 0, total = contents.payload.size();
         try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(tmpZip), StandardCharsets.UTF_8)) {
@@ -167,15 +144,11 @@ final class ArchiveWriter {
                     stream.write(result);
                 }
                 zip.closeEntry();
-                hashes.put(path, Sha256.toHex(stream.getMessageDigest().digest()));
+                manifest.addFile(path, zipEntry.getSize(), Sha256.toHex(stream.getMessageDigest().digest()));
             }
             if (count > 0)
                 MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.pack", count, count), count, count);
-            byte[] metadata = (MiniJson.toJson(manifest, false) + "\n").getBytes(StandardCharsets.UTF_8);
-            if (metadata.length > ZipDataSource.MAX_MANIFEST) throw DataSource.invalid();
-            zip.putNextEntry(new ZipEntry(SourceInfo.MANIFEST_ENTRY));
-            zip.write(metadata);
-            zip.closeEntry();
+            manifest.write(zip);
         }
 
         // Keep archive integrity, fresh source observations and destination authorization separate.
@@ -187,7 +160,7 @@ final class ArchiveWriter {
         ExportDestination.checkWrite(srcRoot, zipTarget, overwrite);
         if (overwrite) Files.move(tmpZip, zipTarget, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         else Files.move(tmpZip, zipTarget);
-        return new MigrationReport(contents.manifestItems.size(), count, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        return new MigrationReport(manifest.itemCount(), count, 0, 0, 0, 0, 0, 0, 0, 0, 0,
             null, zipTarget, Collections.emptyList(), Collections.emptyList());
     }
 }

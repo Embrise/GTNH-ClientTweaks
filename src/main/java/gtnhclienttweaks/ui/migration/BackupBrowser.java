@@ -1,7 +1,6 @@
 package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.migration.MigrationProgress;
-import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.transfer.BackupCatalog;
 import gtnhclienttweaks.migration.transfer.BackupCatalog.BackupInfo;
 import gtnhclienttweaks.migration.transfer.RecoveryNoticeState;

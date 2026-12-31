@@ -7,7 +7,6 @@ import gtnhclienttweaks.migration.merge.JourneyMap;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.MigrationItem.Risk;
-import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.migration.model.ScanCoverage.Status;
 import gtnhclienttweaks.migration.source.DataSource;
 import java.io.IOException;
@@ -30,10 +29,15 @@ final class JourneyMapMigration implements NativeFeature {
         if (check.observed() == null) throw DataSource.invalid();
         var world = item.journey().worldId() == null ? check.observed().attributes(check.target().resolve(item.sourceRelDir)) : null;
         boolean unknown = world != null && world.isDirectory();
-        return check.compare(item, unknown ? Risk.JM_UNKNOWN_WORLD : Risk.JM_CONFLICT, unknown, true);
+        boolean skipIdentical = check.identicalFiles() != null && !item.hasRisk() && !check.src().isArchive();
+        return ConflictPolicy.compareExisting(check, item, unknown ? Risk.JM_UNKNOWN_WORLD : Risk.JM_CONFLICT,
+            unknown, skipIdentical ? (path, size) -> {
+                if (path.endsWith(".png") && size <= gtnhclienttweaks.codec.BoundedInput.MAX_BYTES)
+                    check.identicalFiles().add(path);
+            } : null);
     }
 
-    @Override public void stage(ImportSession session, MigrationItem item, Set<String> identicalTiles) throws IOException {
+    @Override public void stage(ImportSession session, MigrationItem item) throws IOException {
         Path dstDir = session.targetRoot.resolve(item.sourceRelDir);
         Set<String> existingWaypointKeys = collectTargetWaypointKeys(session, dstDir.resolve("waypoints"));
         List<String> srcFiles = item.files();
@@ -42,7 +46,7 @@ final class JourneyMapMigration implements NativeFeature {
         for (String f : srcFiles) {
             idx++;
             // Preflight compared these bytes. Skip staging only; final verification reads them again.
-            if (!f.startsWith(prefix) || identicalTiles.contains(f)) {
+            if (!f.startsWith(prefix) || session.identicalFiles.contains(f)) {
                 session.estimate.advance();
                 continue;
             }

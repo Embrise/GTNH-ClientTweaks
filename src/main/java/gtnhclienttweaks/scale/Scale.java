@@ -1,14 +1,14 @@
 package gtnhclienttweaks.scale;
 
 import gtnhclienttweaks.config.ConfigStore;
-import gtnhclienttweaks.Plugin;
+import gtnhclienttweaks.config.LoadedPatches;
 import java.io.IOException;
 
 public final class Scale {
     // Zero means integer scaling. Otherwise store the integer below the selected half step.
-    // The core plugin has already read and normalized the startup configuration.
-    // Keep Minecraft class loading lazy and do not read or write the same configuration again.
-    private static volatile int halfBase = Plugin.initialHalfBase();
+    private static volatile int halfBase = LoadedPatches.current().halfBase;
+
+    private Scale() {}
 
     // Slider: Auto, 1, 2, 2.5, 3, 3.5, 4, ...
     public static int position(int base) {
@@ -45,7 +45,7 @@ public final class Scale {
     }
 
     private static boolean fits(int base, int width, int height) {
-        return width >= 320 * base + 160 && height >= 240 * base + 120;
+        return width >= 320L * base + 160 && height >= 240L * base + 120;
     }
 
     public static int maximum(int base, int width, int height) {

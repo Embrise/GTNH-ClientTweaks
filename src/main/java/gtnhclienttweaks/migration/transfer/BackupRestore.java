@@ -1,18 +1,25 @@
 package gtnhclienttweaks.migration.transfer;
 
-import gtnhclienttweaks.migration.MigrationProgress;
-
 import gtnhclienttweaks.common.L10n;
+import gtnhclienttweaks.migration.MigrationProgress;
 import java.io.*;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
-import java.util.*;
+import java.util.List;
 
 import static gtnhclienttweaks.migration.transfer.BackupCatalog.*;
+import static gtnhclienttweaks.migration.transfer.BackupManifest.*;
 
-/** Restores only unchanged targets and journals the inverse operation. */
+/** Restores backed-up files and journals the inverse operation. */
 public final class BackupRestore {
     private BackupRestore() {}
+
+    private static final class Counts {
+        int restored, removed, kept;
+
+        String summary() {
+            return L10n.tr("gtnhclienttweaks.migration.backup.restored", restored, removed, kept);
+        }
+    }
 
     private static boolean protectedSave(Path relative) {
         return relative.startsWith("saves") && !relative.startsWith(Paths.get("saves/NEI/global"));
@@ -41,79 +48,33 @@ public final class BackupRestore {
         game = game.toAbsolutePath().normalize();
         backup = backup.toAbsolutePath().normalize();
         if (!contains(game, backup)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.missing"));
-        verifyTerminalMarkers(backup);
         try (BackupTransaction undo = new BackupTransaction(game, "restore")) {
             undo.begin();
             if (!contains(game, backup)) throw invalid();
-            verifyTerminalMarkers(backup);
-            if (isLegacy(backup)) {
-                String summary = restoreLegacy(game, backup, undo, progress);
-                return new RestoreResult(summary, undo.dir);
-            }
-            int restored = 0, removed = 0, kept = 0;
-            List<Change> original = undo.readChanges(backup);
-            for (Change c : original) {
-                int done = kept + restored + removed;
-                if (progress != null && done % 32 == 0)
-                    progress.onProgress(L10n.tr("gtnhclienttweaks.migration.worker.restoring"), done, original.size());
-                if (protectedSave(c.rel) || !undo.stageInverse(backup, c)) {
-                    undo.verifyKeptOriginal(backup, c);
-                    kept++;
-                } else if (ABSENT.equals(c.before)) removed++;
-                else restored++;
-            }
-            boolean recovery = interrupted(backup);
+            boolean recovery = needsRecovery(backup);
+            Counts counts = new Counts();
+            BackupManifest manifest = undo.readManifest(backup);
+            stageChanges(backup, manifest.changes, undo, counts, progress);
+            if (needsRecovery(backup) != recovery) throw invalid();
             undo.commit(progress);
             if (recovery) Files.createFile(undo.checkTarget(backup.resolve("complete")));
-            String result = L10n.tr("gtnhclienttweaks.migration.backup.restored", restored, removed, kept);
-            List<String> treeNotes = BackupInspection.treeNotes(backup);
+            String result = counts.summary();
+            List<String> treeNotes = BackupInspection.treeNotes(backup, manifest);
             return new RestoreResult(treeNotes.isEmpty() ? result : result + " " + String.join(" ", treeNotes), undo.dir);
         }
     }
 
-    private static String restoreLegacy(Path game, Path backup, BackupTransaction undo,
+    private static void stageChanges(Path backup, List<Change> original, BackupTransaction undo, Counts counts,
             MigrationProgress.Listener progress) throws IOException {
-        int restored = 0, removed = 0, kept = 0;
-        Path journal = backup.resolve(JOURNAL);
-        for (Path from : ownedFiles(game, backup, Integer.MAX_VALUE)) {
-            if (from.equals(journal)) continue;
-            Path rel = backup.relativize(from);
-            if (protectedSave(rel)) {
-                kept++;
-                continue;
-            }
-            Path dest = game.resolve(rel);
-            undo.validateTarget(dest);
-            try (InputStream in = Files.newInputStream(undo.checkTarget(from))) {
-                if (Files.notExists(dest, LinkOption.NOFOLLOW_LINKS)) undo.writeNew(dest, in);
-                else undo.write(dest, in);
-            }
-            restored++;
+        for (int i = 0; i < original.size(); i++) {
+            if (progress != null && i % 32 == 0)
+                progress.onProgress(L10n.tr("gtnhclienttweaks.migration.worker.restoring"), i, original.size());
+            Change c = original.get(i);
+            if (protectedSave(c.rel) || !undo.stageInverse(backup, c)) {
+                undo.verifyOriginal(backup, c);
+                counts.kept++;
+            } else if (c.added()) counts.removed++;
+            else counts.restored++;
         }
-        undo.checkTarget(journal);
-        if (Files.isRegularFile(journal, LinkOption.NOFOLLOW_LINKS)) {
-            try (BufferedReader reader = Files.newBufferedReader(journal, StandardCharsets.UTF_8)) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    int sep = line.indexOf('\t');
-                    if (sep < 1) continue;
-                    String name = line.substring(sep+1).replace((char) 92, '/');
-                    Path rel = manifestPath(name);
-                    Path path = game.resolve(rel);
-                    undo.validateTarget(path);
-                    if (!Files.isRegularFile(path)) continue;
-                    // A played save can have both changed and unchanged regions. Never split it on undo.
-                    if (protectedSave(rel)) {
-                        kept++;
-                        continue;
-                    }
-                    if (!BackupTransaction.digest(path).equals(line.substring(0, sep))) { kept++; continue; }
-                    undo.remove(path);
-                    removed++;
-                }
-            }
-        }
-        undo.commit(progress);
-        return L10n.tr("gtnhclienttweaks.migration.backup.restored", restored, removed, kept);
     }
 }

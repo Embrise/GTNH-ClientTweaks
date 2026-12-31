@@ -1,6 +1,6 @@
 package gtnhclienttweaks.gradle;
 
-import gtnhclienttweaks.codec.MiniJson;
+import gtnhclienttweaks.update.UpdateFeed;
 import gtnhclienttweaks.common.VersionRules;
 import gtnhclienttweaks.common.VersionRules.Parsed;
 import java.io.File;
@@ -10,12 +10,11 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import org.gradle.api.GradleException;
 
 /** Check the public repository and update channel before tagging and in tag CI. */
 public final class ReleaseCheck {
-    private static final String PUBLIC_REPOSITORY = "https://github.com/Embrise/GTNH-ClientTweaks.git";
+    static final String PUBLIC_REPOSITORY = "https://github.com/Embrise/GTNH-ClientTweaks";
 
     private ReleaseCheck() {}
 
@@ -62,7 +61,7 @@ public final class ReleaseCheck {
         // No credentials or checkout authorization headers are needed for this public repository.
         ProcessBuilder git = new ProcessBuilder("git", "-c", "credential.helper=", "-c", "http.extraHeader=",
             "-c", "http.https://github.com/.extraHeader=", "-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=30",
-            "ls-remote", "--tags", "--refs", PUBLIC_REPOSITORY).directory(directory).redirectError(ProcessBuilder.Redirect.DISCARD);
+            "ls-remote", "--tags", "--refs", PUBLIC_REPOSITORY + ".git").directory(directory).redirectError(ProcessBuilder.Redirect.DISCARD);
         git.environment().put("GIT_TERMINAL_PROMPT", "0");
         Process process = git.start();
         try (var output = process.inputReader(StandardCharsets.UTF_8)) {
@@ -74,7 +73,7 @@ public final class ReleaseCheck {
         }
     }
 
-    // A preflight reserves every spelling. Tag CI sees its own newly pushed ref too.
+    // Preflight checks the proposed tag. Tag CI sees its own newly pushed ref too.
     static List<String> otherPublicTags(File directory, String tag, boolean buildingTag, List<String> refs) {
         String expected = buildingTag ? GitVersion.tagObjectAtHead(directory, tag) : null;
         boolean found = false;
@@ -100,7 +99,7 @@ public final class ReleaseCheck {
         // GitVersion separately verifies the checked-out tag and its ancestry during tagged builds.
         List<String> others = localTags.lines().filter(tag -> !tag.equals(candidate.tag())).toList();
         established |= checkTags(candidate, others, "local tag");
-        // The first tag on a new track may precede creation of its v1.json.
+        // The first tag on a new track may precede creation of its feed.
         if (status == 404 && !established) return;
         if (status != 200)
             throw new GradleException("Cannot verify update manifest for " + candidate.track() + ": HTTP " + status);
@@ -109,20 +108,13 @@ public final class ReleaseCheck {
     }
 
     /** Both publication checks and offline assembly must reserve every published version. */
-    static Map<String, Object> checkManifest(Parsed candidate, String body) {
+    static UpdateFeed checkManifest(Parsed candidate, String body) {
         try {
-            Map<String, Object> root = MiniJson.asObject(MiniJson.parseMetadata(body));
-            Parsed base = checkEntry(candidate, root);
-            if (!base.isStable() || base.isRevision()) throw new IllegalArgumentException("Invalid ordinary root");
-            if (root.containsKey("stableRev")) {
-                Parsed rev = checkEntry(candidate, MiniJson.asObject(root.get("stableRev")));
-                if (!rev.isRevision() || !rev.sameReleaseBase(base)) throw new IllegalArgumentException("Invalid stableRev");
-            }
-            if (root.containsKey("prerelease")) {
-                Parsed preview = checkEntry(candidate, MiniJson.asObject(root.get("prerelease")));
-                if (!preview.isPrerelease()) throw new IllegalArgumentException("Invalid prerelease");
-            }
-            return root;
+            UpdateFeed feed = UpdateFeed.parse(body, candidate.track(), "1.7.10");
+            if (feed.stable() != null) requireAdvance(candidate, feed.stable().version(), "stable");
+            if (feed.prerelease() != null) requireAdvance(candidate, feed.prerelease().version(), "prerelease");
+            for (String prior : feed.history().keySet()) requireAdvance(candidate, VersionRules.parse(prior), "history");
+            return feed;
         } catch (IllegalArgumentException invalid) {
             throw new GradleException("Invalid published manifest for " + candidate.track(), invalid);
         }
@@ -131,30 +123,12 @@ public final class ReleaseCheck {
     private static boolean checkTags(Parsed candidate, List<String> tags, String source) {
         boolean established = false;
         for (String tag : tags) {
-            Parsed prior = GitVersion.readTag(tag);
+            Parsed prior = VersionRules.parseTag(tag);
             if (!VersionRules.sameTrack(candidate, prior) || !prior.isTrackedRelease()) continue;
             established = true;
             requireAdvance(candidate, prior, source);
         }
         return established;
-    }
-
-    private static Parsed checkEntry(Parsed candidate, Map<String, Object> entry) {
-        Parsed version = VersionRules.parseManifestVersion(entry);
-        if (!VersionRules.sameTrack(candidate, version))
-            throw new IllegalArgumentException("Invalid published version");
-        requireAdvance(candidate, version, "manifest");
-        if (entry.containsKey("history")) {
-            Map<String, Object> history = MiniJson.asObject(entry.get("history"));
-            if (history == null) throw new IllegalArgumentException("Invalid history");
-            history.forEach((key, notes) -> {
-                Parsed prior = GitVersion.readTag(key);
-                if (prior == null || !prior.isTrackedRelease() || !(notes instanceof String))
-                    throw new IllegalArgumentException("Invalid history entry");
-                if (VersionRules.sameTrack(candidate, prior)) requireAdvance(candidate, prior, "history");
-            });
-        }
-        return version;
     }
 
     private static void requireAdvance(Parsed candidate, Parsed prior, String source) {

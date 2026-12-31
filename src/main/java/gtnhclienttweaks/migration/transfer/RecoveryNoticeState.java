@@ -58,14 +58,9 @@ public final class RecoveryNoticeState {
 
     private static String key(Path game, Path backup) throws IOException {
         Path absolute = backup.toAbsolutePath().normalize();
-        List<Path> roots = ClientTweaksPaths.backupRoots(game.toAbsolutePath().normalize());
-        for (int i = 0; i < roots.size(); i++) {
-            if (roots.get(i).equals(absolute.getParent())) {
-                return Sha256.toHex(Sha256.sha256Digest().digest(
-                    (i + ":" + absolute.getFileName()).getBytes(StandardCharsets.UTF_8)));
-            }
-        }
-        throw new IOException("Invalid recovery notice identity");
+        if (!ClientTweaksPaths.backups(game).equals(absolute.getParent()))
+            throw new IOException("Invalid recovery notice identity");
+        return Sha256.toHex(Sha256.sha256Digest().digest(absolute.getFileName().toString().getBytes(StandardCharsets.UTF_8)));
     }
 
     public boolean acknowledged(Path backup, BackupCatalog.NoticeSnapshot snapshot) {

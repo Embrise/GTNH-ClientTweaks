@@ -54,12 +54,14 @@ public abstract class GitVersion implements ValueSource<String, GitVersion.Param
         long bestDistance = Long.MAX_VALUE;
         // Commit distance comes first. Resolve ties within the same public base by its stage number.
         // This only selects a Git baseline and does not order client builds.
-        for (String row : developmentTags(git, head).lines().toList()) {
+        String tags = git.run("for-each-ref", "--merged=" + head,
+            "--format=%(refname:strip=2) %(ahead-behind:" + head + ")", "refs/tags");
+        for (String row : tags.lines().toList()) {
             String[] fields = row.split(" ");
-            Parsed candidate = readTag(fields[0]);
+            Parsed candidate = VersionRules.parseTag(fields[0]);
             if (!VersionRules.sameTrack(candidate, bootstrap)) continue;
             // A merged tag is zero commits ahead. Its behind count is exactly tag..HEAD, including merges.
-            long distance = fields.length == 1 ? count(git, "refs/tags/" + fields[0], head) : Long.parseLong(fields[2]);
+            long distance = Long.parseLong(fields[2]);
             if (distance < bestDistance || distance == bestDistance && prefer(candidate, base)) {
                 base = candidate;
                 bestDistance = distance;
@@ -69,22 +71,11 @@ public abstract class GitVersion implements ValueSource<String, GitVersion.Param
             base = bootstrap;
             String root = git.run("rev-list", "--max-parents=0", head);
             if (root.isEmpty() || root.contains("\n")) throw new GradleException("Tag a baseline for this multi-root history");
-            bestDistance = count(git, root, head);
+            bestDistance = Long.parseLong(git.run("rev-list", "--count", root + ".." + head));
         }
         String hash = git.run("rev-parse", "--short=7", head);
         String timestamp = git.run("show", "-s", "--format=%cI", head);
         return VersionRules.developmentVersion(base, task, bestDistance, timestamp, hash, dirty).value();
-    }
-
-    private static String developmentTags(Git git, String head) {
-        try {
-            return git.run("for-each-ref", "--merged=" + head,
-                "--format=%(refname:strip=2) %(ahead-behind:" + head + ")", "refs/tags");
-        } catch (GradleException error) {
-            // Git before 2.41 can only supply the names. Keep other Git failures visible.
-            if (!error.getMessage().contains("unknown field name: ahead-behind:")) throw error;
-            return git.run("tag", "--merged", head);
-        }
     }
 
     static String localTags(File directory) {
@@ -98,12 +89,6 @@ public abstract class GitVersion implements ValueSource<String, GitVersion.Param
         if (!git.run("rev-parse", "--verify", object + "^{commit}").equals(git.run("rev-parse", "--verify", "HEAD")))
             throw new GradleException("Tag must point to HEAD: " + tag);
         return object;
-    }
-
-    static Parsed readTag(String tag) {
-        Parsed parsed = VersionRules.parseTag(tag);
-        if (parsed == null) parsed = VersionRules.parseHistorical(tag);
-        return parsed != null && parsed.tag() != null ? parsed : null;
     }
 
     private static boolean prefer(Parsed first, Parsed second) {
@@ -123,10 +108,8 @@ public abstract class GitVersion implements ValueSource<String, GitVersion.Param
         Set<Integer> inherited = new HashSet<>();
         for (String priorTag : localTags(git.directory).lines().toList()) {
             if (priorTag.equals(tag)) continue;
-            Parsed prior = readTag(priorTag);
+            Parsed prior = VersionRules.parseTag(priorTag);
             if (!VersionRules.sameTrack(version, prior)) continue;
-            // Names are reserved repository-wide. Only ancestors can be inherited by this build.
-            if (prior.value().equals(version.value())) throw new GradleException("Version already has a tag: " + priorTag);
             if (!reachable.contains(priorTag)) continue;
             if (prior.isTrackedRelease() && prior.value().equals(version.publicBase())) baseFound = true;
             if (version.isStage() && version.publicBase().equals(prior.publicBase())
@@ -148,10 +131,6 @@ public abstract class GitVersion implements ValueSource<String, GitVersion.Param
                 throw new GradleException("A revision must inherit every preceding revision starting with +rev1: " + tag);
         }
         return version.value();
-    }
-
-    private static long count(Git git, String base, String head) {
-        return Long.parseLong(git.run("rev-list", "--count", base + ".." + head));
     }
 
     private static final class Git {

@@ -2,7 +2,6 @@ package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.migration.MigrationProgress;
 
-import gtnhclienttweaks.migration.model.MigrationItem;
 import java.util.function.Consumer;
 
 /** Worker-owned progress and completion. Only the screen tick runs the returned UI action. */
@@ -91,7 +90,7 @@ final class BackgroundJob implements MigrationProgress.Listener {
 
     @Override public void onCommitProgress(String message, int current, int total) {
         Progress last = progress;
-        // Legacy stage messages cannot overwrite the typed transaction's denominator.
+        // Stage messages cannot overwrite the typed transaction's denominator.
         boolean measured = total > 0 && current >= 0 && current < total;
         Progress next = last.withCommit(message, measured ? current : -1, measured ? total : 0);
         // The transaction's real action count occupies only the last estimated band.

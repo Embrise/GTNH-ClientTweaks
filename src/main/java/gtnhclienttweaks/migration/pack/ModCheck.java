@@ -92,7 +92,7 @@ public final class ModCheck {
         Collections.sort(inventory);
         unavailable = source == null;
         unknownPack = !unavailable && (source.version.isEmpty() || target.version.isEmpty());
-        // A v1 manifest can omit bundled JARs. Without both catalogs, absence from
+        // Exports omit bundled JARs. Without both catalogs, absence from
         // the ZIP cannot establish that a file exists only on the target.
         manifestOnly = archive && unknownPack;
         incomplete = manifestOnly || !unavailable && (!source.complete || !target.complete);

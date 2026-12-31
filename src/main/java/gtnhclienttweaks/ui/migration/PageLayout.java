@@ -101,8 +101,9 @@ final class PageLayout {
         int room = actionRight - left;
         backWidth = Math.min(room, Math.max(76, font.getStringWidth(backLabel) + 10));
         nextWidth = Math.min(room, Math.max(84, font.getStringWidth(next) + 10));
-        reviewFooter = new ReviewFooter(font, left, actionRight, right, panelTop, cardTop, rowH,
-            footerY, height, backWidth, nextWidth, useSidePanel, reading, source, risk, legacy, summary);
+        var columns = new ReviewFooter.Columns(left, right, actionRight, backWidth, nextWidth);
+        var rows = new ReviewFooter.Rows(panelTop, cardTop, rowH, footerY, height);
+        reviewFooter = new ReviewFooter(font, columns, rows, reading, source, risk, legacy, summary);
         nextWidth = reviewFooter.buttonWidth;
         footerY = reviewFooter.nextY;
         cardTop = reviewFooter.cardTop;
@@ -166,7 +167,7 @@ final class PageLayout {
         return compactTop + cardsBlockH + 12;
     }
 
-    void drawCards(FontRenderer font, int mx, int my) {
+    void drawCards(FontRenderer font) {
         boolean overflow = false;
         if (compactLayout) {
             for (int i = 0; i < pageCards.size(); i++) {

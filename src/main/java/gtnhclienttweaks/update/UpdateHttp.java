@@ -37,7 +37,7 @@ final class UpdateHttp {
         String current = rawUrl;
         String userAgent = "GTNH-ClientTweaks/" + currentVersion.split("[+]", 2)[0];
         for (int i = 0; i <= 5; i++) {
-            if (!UpdateFiles.isHttpUrl(current)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.unsupportedProtocol", current));
+            if (!UpdateFeed.acceptsUrl(current)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.unsupportedProtocol", current));
             HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(connectTimeoutMs);
@@ -61,7 +61,7 @@ final class UpdateHttp {
         throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.tooManyRedirects"));
     }
 
-    static void download(UpdateManifest m, String currentVersion, OutputStream out, Progress progress) throws IOException {
+    static void download(UpdateOffer m, String currentVersion, OutputStream out, Progress progress) throws IOException {
         HttpURLConnection conn = openWithRedirects(m.downloadUrl, currentVersion, 5000, 15000);
         try {
             int code = conn.getResponseCode();
@@ -69,7 +69,7 @@ final class UpdateHttp {
             long contentLen = conn.getContentLengthLong();
             if (contentLen > VersionRules.MAX_DOWNLOAD_BYTES) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.tooLarge"));
             long received = 0;
-            progress.accept(0, contentLen);
+            progress.accept(0, m.size);
 
             MessageDigest md = Sha256.sha256Digest();
             byte[] buf = new byte[8192];
@@ -77,12 +77,14 @@ final class UpdateHttp {
                 int n;
                 while ((n = in.read(buf)) >= 0) {
                     received += n;
-                    if (received > VersionRules.MAX_DOWNLOAD_BYTES) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.tooLargeLimit"));
-                    progress.accept(received, contentLen);
+                    if (received > m.size) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.tooLargeLimit"));
+                    progress.accept(received, m.size);
                     md.update(buf, 0, n);
                     out.write(buf, 0, n);
                 }
             }
+            if (received != m.size)
+                throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.verifyFailed"));
             if (!Sha256.toHex(md.digest()).equalsIgnoreCase(m.sha256)) {
                 throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.shaMismatch"));
             }

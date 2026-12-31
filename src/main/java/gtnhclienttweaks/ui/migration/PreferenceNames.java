@@ -1,5 +1,6 @@
 package gtnhclienttweaks.ui.migration;
 
+import gtnhclienttweaks.config.ConfigStore;
 import gtnhclienttweaks.migration.model.SettingsReview;
 
 import gtnhclienttweaks.common.L10n;
@@ -62,7 +63,7 @@ final class PreferenceNames {
             case "config/Schematica.cfg": purpose = "schematica"; break;
             case "config/angelica-options.json": purpose = "angelica"; break;
             case "config/bogosorter/keybinds.json": purpose = "bogoKeys"; break;
-            case "config/GTNH-ClientTweaks.properties": purpose = "clientTweaks"; break;
+            case ConfigStore.RELATIVE_PATH: purpose = "clientTweaks"; break;
             case "config/NEI/client.cfg": purpose = "nei"; break;
             case "journeymap/config/5.2/journeymap.minimap.config": purpose = "minimap"; break;
             case "journeymap/config/5.2/journeymap.minimap2.config": purpose = "minimap2"; break;
@@ -83,6 +84,11 @@ final class PreferenceNames {
 
     /** Use native-value semantics for known settings; writes still use the original SettingChange. */
     static SettingChange displayChange(String path, String key, SettingChange change) {
+        if (ConfigStore.RELATIVE_PATH.equals(path) && "scale".equals(key)) {
+            String vanilla = L10n.tr("gtnhclienttweaks.migration.pref.vanillaScale");
+            return new SettingChange("vanilla".equals(change.before) ? vanilla : change.before,
+                "vanilla".equals(change.value) ? vanilla : change.value);
+        }
         if ("config/bogosorter/keybinds.json".equals(path))
             return new SettingChange(combo(change.before), combo(change.value));
         if ("options.txt".equals(path)) {

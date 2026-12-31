@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration.source;
 
+import gtnhclienttweaks.common.BuildVersion;
 import gtnhclienttweaks.common.Sha256;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -30,6 +31,7 @@ class DataSourceTest {
             assertFalse(local.isArchive());
             assertTrue(zip.isArchive());
             assertNull(zip.localRoot());
+            assertEquals(BuildVersion.VALUE, zip.sourceModVersion());
             zip.verifyContents(null);
             assertArrayEquals(bytes, local.readFile("options.txt"));
             assertArrayEquals(bytes, zip.readFile("options.txt"));
@@ -55,10 +57,79 @@ class DataSourceTest {
         }
     }
 
+    private static final String FILE = "{\"size\":3,\"sha256\":\"" + ABC_SHA + "\"}";
+    private static final String MANIFEST = "{\"formatVersion\":2,\"modVersion\":\"" + BuildVersion.VALUE + "\","
+        + "\"exportedAt\":\"2026-12-31 15:00:00\",\"sourceInstance\":\"Fixture\",\"modpackVersion\":\"GTNH 2.9.3\","
+        + "\"note\":\"\",\"items\":[{\"category\":\"GAME\"},{\"category\":\"PACKS\"}],"
+        + "\"files\":{\"options.txt\":" + FILE + ",\"resourcepacks/pack.zip\":" + FILE
+        + ",\"resourcepacks/sub/nested.txt\":" + FILE + "}}";
+
+    @Test void rejectsUnsupportedArchiveWithoutChangingIt(@TempDir Path game) throws IOException {
+        for (String metadata : List.of(
+                "{\"formatVersion\":1,\"items\":[]}",
+                MANIFEST.replace("\"formatVersion\":2", "\"formatVersion\":1"),
+                MANIFEST.replace("\"formatVersion\":2", "\"formatVersion\":3"),
+                MANIFEST.replace("\"formatVersion\":2", "\"formatVersion\":\"2\""),
+                MANIFEST.replace("\"formatVersion\":2,", ""),
+                MANIFEST.replace("\"formatVersion\":2,", "\"formatVersion\":2,\"hashes\":{},"),
+                MANIFEST.replace("\"size\":3", "\"size\":3,\"ignored\":true"),
+                MANIFEST.replace("\"category\":\"GAME\"", "\"category\":\"GAME\",\"title\":\"old\""),
+                MANIFEST.replace(BuildVersion.VALUE, "0.5.0"),
+                MANIFEST.replace(BuildVersion.VALUE, "2.8-0.5.0"),
+                MANIFEST.replace(BuildVersion.VALUE, ""),
+                MANIFEST.replace("\"modVersion\":\"" + BuildVersion.VALUE + "\",", ""))) {
+            Path path = archive(game, "abc".getBytes(StandardCharsets.UTF_8), metadata);
+            byte[] original = Files.readAllBytes(path);
+            assertNull(ArchiveDiscovery.peek(path));
+            assertRejected(path);
+            assertArrayEquals(original, Files.readAllBytes(path));
+        }
+    }
+
+    @Test void rejectsIncompleteOrAmbiguousListingMetadata(@TempDir Path game) throws IOException {
+        for (String metadata : List.of(
+                MANIFEST.replace("\"exportedAt\":\"2026-12-31 15:00:00\",", ""),
+                MANIFEST.replace("2026-12-31", "2026-11-31"),
+                MANIFEST.replace("\"items\":", "\"other\":"),
+                MANIFEST.replace("\"GAME\"", "\"UNKNOWN\""),
+                MANIFEST.replace("\"GAME\"", "\"WORLD\""),
+                MANIFEST.replace("\"note\":\"\"", "\"note\":null"))) {
+            Path path = archive(game, "abc".getBytes(StandardCharsets.UTF_8), metadata);
+            assertNull(ArchiveDiscovery.peek(path));
+            assertRejected(path);
+        }
+    }
+
+    @Test void requiresExactFileInventoryWithSizeAndDigest(@TempDir Path game) throws IOException {
+        for (String metadata : List.of(
+                MANIFEST.replace("\"files\":", "\"other\":"),
+                MANIFEST.replace("\"options.txt\":" + FILE + ",", ""),
+                MANIFEST.replace("options.txt", "other.txt"),
+                MANIFEST.replace("\"size\":3,", ""),
+                MANIFEST.replace("\"size\":3", "\"size\":2"),
+                MANIFEST.replace("\"size\":3", "\"size\":3.0"),
+                MANIFEST.replace("\"size\":3", "\"size\":\"3\""),
+                MANIFEST.replace("\"size\":3", "\"size\":-1"),
+                MANIFEST.replace(FILE, "{\"size\":3}"),
+                MANIFEST.replace(ABC_SHA, "bad"),
+                MANIFEST.replace("\"sha256\":", "\"sha256\":null,\"sha256\":"))) {
+            Path path = archive(game, "abc".getBytes(StandardCharsets.UTF_8), metadata);
+            assertRejected(path);
+        }
+    }
+
+    private static void assertRejected(Path path) {
+        assertThrows(IOException.class, () -> {
+            try (DataSource ignored = DataSource.openResolved(path)) { fail("Accepted invalid archive"); }
+        });
+    }
+
     private static Path archive(Path game, byte[] bytes) throws IOException {
+        return archive(game, bytes, MANIFEST);
+    }
+
+    private static Path archive(Path game, byte[] bytes, String manifest) throws IOException {
         Path file = game.resolve("migration.zip");
-        String manifest = "{\"formatVersion\":1,\"items\":[],\"sha256\":{\"options.txt\":\"" + ABC_SHA
-            + "\",\"resourcepacks/pack.zip\":\"" + ABC_SHA + "\",\"resourcepacks/sub/nested.txt\":\"" + ABC_SHA + "\"}}";
         try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(file))) {
             zip.putNextEntry(new ZipEntry(SourceInfo.MANIFEST_ENTRY));
             zip.write(manifest.getBytes(StandardCharsets.UTF_8));

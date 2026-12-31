@@ -120,7 +120,6 @@ final class DetailContent {
     }
 
     static String backupOpLabel(BackupCatalog.BackupInfo info) {
-        if (info.legacy) return L10n.tr("gtnhclienttweaks.migration.backup.opLegacy");
         if ("import".equals(info.operation)) return L10n.tr("gtnhclienttweaks.migration.backup.opImport");
         if ("restore".equals(info.operation)) return L10n.tr("gtnhclienttweaks.migration.backup.opRestore");
         return L10n.tr("gtnhclienttweaks.migration.backup.opAuto");
@@ -139,9 +138,7 @@ final class DetailContent {
         if (info.totalFiles() > 0) {
             return L10n.tr("gtnhclienttweaks.migration.backup.cardCounts", info.overwrittenCount, info.addedCount);
         }
-        return L10n.tr(info.legacy
-            ? "gtnhclienttweaks.migration.backup.cardLegacy"
-            : "gtnhclienttweaks.migration.backup.cardFallback");
+        return L10n.tr("gtnhclienttweaks.migration.backup.cardFallback");
     }
 
     static DetailRenderer.DetailCard backupDetail(Path p, BackupCatalog.BackupInfo info) {

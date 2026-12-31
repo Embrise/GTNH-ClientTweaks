@@ -121,13 +121,13 @@ public final class MigrationPreview {
                 MigrationProgress.report(listener, L10n.tr("gtnhclienttweaks.migration.ds.checking"));
                 src.verifyContents(listener);
             }
-            Set<String> identicalTiles = ConflictPolicy.verify(src, records, files.game, uuid);
+            Set<String> identicalFiles = files.verifyConflicts(src, records, uuid);
             WorldTargets.space(records, files.game);
             String backupSource = SourceInfo.formatPackOrigin(src.modpackVersion(), src.sourceInstance());
             if (backupSource.isEmpty()) backupSource = src.displayName();
             try (BackupTransaction backup = new BackupTransaction(files.game, "import", backupSource, src.localRoot() != null)) {
                 MigrationProgress.importProgress(listener, L10n.tr("gtnhclienttweaks.migration.worker.preparingImport"), 10);
-                return new ImportSession(src, records, listener, backup, files).run(uuid, identicalTiles);
+                return new ImportSession(src, records, listener, backup, files, identicalFiles).run(uuid);
             }
         }
     }

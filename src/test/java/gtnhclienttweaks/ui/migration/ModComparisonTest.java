@@ -23,7 +23,7 @@ class ModComparisonTest {
             assertEquals("mods:compare", rows.get(0).inspectKey);
             assertNull(rows.get(0).mark);
             ItemList list = new ItemList();
-            list.setBounds(0, 300, 10, 28, wide, 310, 600, 10, 200);
+            list.setBounds(0, 300, 10, 28, wide, 310, 600, 10);
             for (boolean readOnly : new boolean[]{true, false}) {
                 SelectionView view = new SelectionView(() -> {}, () -> 0L, readOnly);
                 view.bind(list, rows);
@@ -55,7 +55,7 @@ class ModComparisonTest {
         assertTrue(review.acceptComparison(compared));
         assertFalse(review.acceptComparison(compared));
         ItemList list = new ItemList();
-        list.setBounds(0, 300, 10, 28, true, 310, 600, 10, 200);
+        list.setBounds(0, 300, 10, 28, true, 310, 600, 10);
         List<ItemList.Row> rows = new ArrayList<>();
         review.mods.select(rows, false, () -> fail(), () -> fail());
         review.mods.focusResult(list);
@@ -70,12 +70,15 @@ class ModComparisonTest {
         assertFalse(review.plan.belongsTo(original.items));
         var frozen = review.summary();
         assertEquals(1, frozen.worlds);
+        assertFalse(review.confirmed());
         assertTrue(review.toggleConfirmation(review.plan, true));
         assertSame(frozen, review.summary());
         assertEquals(MigrationPlan.PendingConfirmation.MOD_RISK, compared.pendingConfirmation(review.plan));
+        assertFalse(review.confirmed());
         assertTrue(review.toggleConfirmation(review.plan, false));
-        assertNull(review.pendingConfirmation());
+        assertTrue(review.confirmed());
         review.clearPlan();
+        assertFalse(review.confirmed());
         assertSame(compared, review.preview);
         review.freeze(false);
         assertFalse(review.plan.sourceClosed);

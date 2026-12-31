@@ -6,7 +6,6 @@ import gtnhclienttweaks.migration.transfer.ExportDestination;
 import gtnhclienttweaks.migration.transfer.MigrationPreview;
 import gtnhclienttweaks.migration.discovery.InstanceDiscovery;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
-import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationPlan;
 import gtnhclienttweaks.migration.model.MigrationSelection;
 import gtnhclienttweaks.migration.source.SourceInfo;
@@ -220,11 +219,10 @@ public final class MigrationScreen extends SingleClickScreen {
 
     private void finishListPage() {
         int detailTop = flow.page() == MigrationPage.SELECT ? frame.panelTop + (exporting() ? 46 : 42) : frame.listY;
-        list.setBounds(frame.left, frame.right, frame.listY, frame.rowH, frame.useSidePanel, frame.detailLeft, frame.detailRight, detailTop, frame.listEnd);
+        list.setBounds(frame.left, frame.right, frame.listY, frame.rowH, frame.useSidePanel, frame.detailLeft, frame.detailRight, detailTop);
         list.finishInit(frame.listEnd, this.fontRendererObj);
         boolean scanningDetail = flow.page() == MigrationPage.SOURCE && list.fullDetail && browser.scanning();
         int backY = frame.reviewFooter == null ? frame.footerY : frame.reviewFooter.backY;
-        int nextY = frame.reviewFooter == null ? frame.footerY : frame.reviewFooter.nextY;
         controls.back(frame.left, backY, frame.backWidth, frame.backLabel, !activity.busy() || scanningDetail);
         if (scanningDetail && activity.cancellable())
             activity.cancelBusyBtn = controls.add(frame.actionRight - 94, frame.footerY, 94,
@@ -235,13 +233,13 @@ public final class MigrationScreen extends SingleClickScreen {
             if (flow.page() == MigrationPage.REVIEW && exporting()) {
                 nextEnabled = flow.review().form.canConfirm(activity.busy());
             }
-            if (flow.page() == MigrationPage.REVIEW && pendingConfirmation() != null) nextEnabled = false;
+            if (flow.page() == MigrationPage.REVIEW && !flow.review().confirmed()) nextEnabled = false;
             Runnable next = switch (flow.page()) {
                 case DISKS -> this::startSelectedDisks;
                 case SELECT -> this::beginReview;
                 default -> this::confirm;
             };
-            controls.next(frame.actionRight - frame.nextWidth, nextY, frame.nextWidth, frame.next, nextEnabled, next);
+            controls.next(frame.actionRight - frame.nextWidth, frame.footerY, frame.nextWidth, frame.next, nextEnabled, next);
         }
     }
 
@@ -296,8 +294,6 @@ public final class MigrationScreen extends SingleClickScreen {
             };
         });
     }
-
-    private String pendingConfirmation() { return flow.review().pendingConfirmation(); }
 
     private void refresh() {
         // Repaint the current page without triggering a navigation transition or replacing its business state.
@@ -503,7 +499,7 @@ public final class MigrationScreen extends SingleClickScreen {
                     MigrationJobs.restore(game, backup.path, this::finish));
             return;
         }
-        if (flow.page() != MigrationPage.REVIEW || pendingConfirmation() != null) return;
+        if (flow.page() != MigrationPage.REVIEW || !flow.review().confirmed()) return;
         if (exporting()) {
             ExportForm form = flow.review().form;
             Path target = form.resolveDestination(msg -> error = msg);
@@ -546,7 +542,7 @@ public final class MigrationScreen extends SingleClickScreen {
     protected void onWheel(int delta, int x, int y) {
         cancelTreeClick();
         if (x < 0 || y < 0) return;
-        if (canBrowseRows() && !frame.wheel(delta, x, y)) list.wheel(delta, x, y, true);
+        if (canBrowseRows() && !frame.wheel(delta, x, y)) list.wheel(delta, x, y);
     }
 
     private boolean canBrowseRows() { return !activity.busy() || browser.scanning(); }
@@ -650,14 +646,14 @@ public final class MigrationScreen extends SingleClickScreen {
         MigrationPage page = flow.page();
         drawDefaultBackground();
         if (home != null) {
-            home.draw(this.fontRendererObj, currentClientLabel(), "");
+            home.draw(this.fontRendererObj, currentClientLabel());
             if (!activity.busy() && !currentError().isEmpty()) drawErrorStatus(home.left, home.statusY, home.left + UiChrome.ENTRY_WIDTH);
             if (activity.busy()) drawBusyStatus(home.left, home.statusY, UiChrome.ENTRY_WIDTH);
             super.drawScreen(mx, my, dt);
             return;
         }
         UiChrome.drawHeader(this.fontRendererObj, frame.panelLeft, frame.panelTop, frame.panelRight, frame.title, frame.hint);
-        frame.drawCards(this.fontRendererObj, mx, my);
+        frame.drawCards(this.fontRendererObj);
         if (frame.compactLayout) {
             int statusY = Math.min(this.height - 10, frame.panelBottom + 4);
             if (activity.busy()) {
@@ -704,56 +700,44 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private void drawListFooter() {
-        int statusRight = list.useSidePanel ? list.detailRight : frame.right;
-        boolean oldClientSources = flow.page() == MigrationPage.SOURCE && flow.task() == Task.INSTANCE && !list.fullDetail;
         int statusY = statusY();
-        if (!activity.busy() && hasLegacyDefaults()) drawLegacyStatus(statusY - frame.countFooterExtra() - 12, statusRight);
-        if (!activity.busy() && !currentError().isEmpty()) {
-            drawErrorStatus(frame.left, statusY, statusRight);
-            return;
-        }
         if (activity.busy()) {
             drawBusyStatus(frame.left, statusY, frame.right - frame.left);
-        } else {
-            String status = oldClientSources ? browser.diskSearchNotice : "";
-            // Narrow full-page reading hides the consent controls. Show the frozen totals
-            // until the player returns to the actual confirmation screen, not a hidden-box instruction.
-            String pending = flow.page() == MigrationPage.REVIEW && !(list.fullDetail && !frame.useSidePanel)
-                ? pendingConfirmation() : null;
-            if (pending != null) status = L10n.tr(pending);
-            if (flow.page() == MigrationPage.SELECT && flow.review().choices.summary().selectedItems == 0)
-                status = L10n.tr(flow.review().preview.items.isEmpty() ? "gtnhclienttweaks.migration.status.noChanges"
-                    : "gtnhclienttweaks.migration.status.choose");
-            if ((flow.page() == MigrationPage.SELECT || flow.page() == MigrationPage.REVIEW) && pending == null && !frame.countFooterLines.isEmpty()) {
-                int firstY = statusY - frame.countFooterExtra();
-                for (int i = 0; i < frame.countFooterLines.size(); i++)
-                    UiChrome.drawTrimmed(this.fontRendererObj, frame.countFooterLines.get(i), frame.left, firstY + i * 10,
-                        statusRight - frame.left, UiChrome.TEXT_SUB);
-                String range = flow.page() == MigrationPage.SELECT ? "" : list.rangeText();
-                int rangeX = statusRight - this.fontRendererObj.getStringWidth(range);
-                if (frame.countFooterLines.size() == 1 && !range.isEmpty()
-                        && rangeX >= frame.left + this.fontRendererObj.getStringWidth(frame.countFooterLines.get(0)) + 10)
-                    this.fontRendererObj.drawStringWithShadow(range, rangeX, firstY, UiChrome.TEXT_MUTED);
-                return;
-            }
-            String range = flow.page() == MigrationPage.SELECT ? "" : list.rangeText();
-            boolean onlyRange = status.isEmpty();
-            if (onlyRange) status = range;
-            int statusColor = onlyRange ? UiChrome.TEXT_MUTED
-                : oldClientSources && browser.diskSearchHasResults
-                ? UiChrome.TEXT_PRIMARY : UiChrome.ACCENT_GOLD;
-            List<String> footerNotes = oldClientSources && error.isEmpty() ? browser.footerLines() : Collections.emptyList();
-            int primaryY = statusY - footerNotes.size() * 10;
-            int rangeX = statusRight - this.fontRendererObj.getStringWidth(range);
-            if (!onlyRange && !oldClientSources && !range.isEmpty() && error.isEmpty()
-                    && rangeX >= frame.left + this.fontRendererObj.getStringWidth(status) + 10) {
-                this.fontRendererObj.drawStringWithShadow(range, rangeX, primaryY, UiChrome.TEXT_MUTED);
-            }
-            UiChrome.drawTrimmed(this.fontRendererObj, status, frame.left, primaryY, statusRight - frame.left, statusColor);
-            for (int i = 0; i < footerNotes.size(); i++) {
-                UiChrome.drawTrimmed(this.fontRendererObj, footerNotes.get(i), frame.left, primaryY + (i + 1) * 10,
-                    statusRight - frame.left, UiChrome.TEXT_MUTED);
-            }
+            return;
+        }
+        int right = frame.actionRight;
+        if (hasLegacyDefaults()) drawLegacyStatus(statusY - frame.countFooterExtra() - 12, right);
+        if (!currentError().isEmpty()) {
+            drawErrorStatus(frame.left, statusY, right);
+            return;
+        }
+        // Import confirmations have their own ReviewFooter, including in full-page detail.
+        String range = flow.page() == MigrationPage.SELECT ? "" : list.rangeText();
+        if (!frame.countFooterLines.isEmpty()) {
+            int firstY = statusY - frame.countFooterExtra();
+            for (int i = 0; i < frame.countFooterLines.size(); i++)
+                UiChrome.drawTrimmed(this.fontRendererObj, frame.countFooterLines.get(i), frame.left, firstY + i * 10,
+                    right - frame.left, UiChrome.TEXT_SUB);
+            int rangeX = right - this.fontRendererObj.getStringWidth(range);
+            if (frame.countFooterLines.size() == 1 && !range.isEmpty()
+                    && rangeX >= frame.left + this.fontRendererObj.getStringWidth(frame.countFooterLines.get(0)) + 10)
+                this.fontRendererObj.drawStringWithShadow(range, rangeX, firstY, UiChrome.TEXT_MUTED);
+            return;
+        }
+        boolean oldClientSources = flow.page() == MigrationPage.SOURCE && flow.task() == Task.INSTANCE && !list.fullDetail;
+        String status = oldClientSources ? browser.diskSearchNotice : "";
+        if (flow.page() == MigrationPage.SELECT && flow.review().choices.summary().selectedItems == 0)
+            status = L10n.tr(flow.review().preview.items.isEmpty() ? "gtnhclienttweaks.migration.status.noChanges"
+                : "gtnhclienttweaks.migration.status.choose");
+        int statusColor = status.isEmpty() ? UiChrome.TEXT_MUTED
+            : oldClientSources && browser.diskSearchHasResults ? UiChrome.TEXT_PRIMARY : UiChrome.ACCENT_GOLD;
+        List<String> notes = oldClientSources ? browser.footerLines() : Collections.emptyList();
+        int primaryY = statusY - notes.size() * 10;
+        UiChrome.drawTrimmed(this.fontRendererObj, status.isEmpty() ? range : status, frame.left, primaryY,
+            right - frame.left, statusColor);
+        for (int i = 0; i < notes.size(); i++) {
+            UiChrome.drawTrimmed(this.fontRendererObj, notes.get(i), frame.left, primaryY + (i + 1) * 10,
+                right - frame.left, UiChrome.TEXT_MUTED);
         }
     }
 

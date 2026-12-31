@@ -1,10 +1,8 @@
 package gtnhclienttweaks.migration.source;
 
 import gtnhclienttweaks.common.L10n;
-import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.common.Sha256;
 import gtnhclienttweaks.migration.MigrationProgress;
-import gtnhclienttweaks.migration.model.MigrationItem;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -29,33 +27,19 @@ public final class ZipDataSource implements DataSource {
     public final Path zipPath;
     private final ZipFile zip;
     private final Map<String, ZipEntry> entries = new LinkedHashMap<>();
-    private String name;
-    private String sub;
-    private String sourceInstance = "";
-    private String modpackVersion = "";
-    private String exportedAt = "";
-    private String note = "";
-    private String modVersion = "";
-
-    private Object modSnapshot;
-    @Override public Object modSnapshot() { return modSnapshot; }
+    private final ArchiveManifest manifest;
 
     public ZipDataSource(Path zipPath) throws IOException {
         this.zipPath = zipPath.toAbsolutePath().normalize();
-        this.zip = new ZipFile(this.zipPath.toFile(), StandardCharsets.UTF_8);
-        this.name = this.zipPath.getFileName().toString();
-        this.sub = this.zipPath.toString();
-
+        zip = new ZipFile(this.zipPath.toFile(), StandardCharsets.UTF_8);
         try {
+            manifest = ArchiveManifest.read(zip);
             indexEntries();
         } catch (IOException | RuntimeException e) {
             zip.close();
             throw e;
         }
     }
-
-    public static final int MAX_MANIFEST = 16 * 1024 * 1024;
-    private Map<String, Object> hashes;
 
     private void indexEntries() throws IOException {
         Set<String> files = new LinkedHashSet<>(), dirs = new LinkedHashSet<>();
@@ -64,63 +48,19 @@ public final class ZipDataSource implements DataSource {
             MigrationProgress.checkCancelled();
             ZipEntry e = en.nextElement();
             String path = validateZipPath(e.getName());
+            if (e.isDirectory() || !path.equals(e.getName()) || e.getCrc() < 0) throw invalid();
             String key = path.toLowerCase(Locale.ROOT);
             for (int slash = key.indexOf('/'); slash >= 0; slash = key.indexOf('/', slash + 1)) {
                 String parent = key.substring(0, slash);
                 if (files.contains(parent)) throw invalid();
                 dirs.add(parent);
             }
-            if (e.isDirectory()) {
-                if (files.contains(key)) throw invalid();
-                dirs.add(key);
-            } else {
-                if (key.isEmpty() || dirs.contains(key) || !files.add(key)) throw invalid();
-                entries.put(path, e);
+            if (key.isEmpty() || dirs.contains(key) || !files.add(key)) throw invalid();
+            if (!SourceInfo.MANIFEST_ENTRY.equals(path)) {
+                var info = manifest.files.get(path);
+                if (info == null || info.size() != e.getSize()) throw invalid();
             }
-        }
-        ZipEntry manifest = entries.get(SourceInfo.MANIFEST_ENTRY);
-        if (manifest == null || manifest.getSize() > MAX_MANIFEST) throw invalid();
-        byte[] raw = readEntry(manifest);
-        try {
-            String text = StandardCharsets.UTF_8.newDecoder().decode(java.nio.ByteBuffer.wrap(raw)).toString();
-            Map<String, Object> obj = MiniJson.asObject(MiniJson.parseMetadata(text));
-            if (obj == null || !(obj.get("formatVersion") instanceof Number)) throw invalid();
-            if (!"1".equals(obj.get("formatVersion").toString()))
-                throw new IOException(L10n.tr("gtnhclienttweaks.migration.ds.version"));
-            List<Object> items = MiniJson.asArray(obj.get("items"));
-            if (items == null) throw invalid();
-            for (Object item : items) {
-                Map<String,Object> row = MiniJson.asObject(item);
-                if (row == null || !(row.get("category") instanceof String)) throw invalid();
-            }
-            if (obj.containsKey("sha256")) {
-                hashes = MiniJson.asObject(obj.get("sha256"));
-                if (hashes == null || hashes.size() != entries.size() - 1) throw invalid();
-                for (String path : entries.keySet()) {
-                    if (!path.equals(SourceInfo.MANIFEST_ENTRY)
-                        && !Sha256.isValidSha256(MiniJson.asString(hashes.get(path), null))) throw invalid();
-                }
-            }
-            String src = MiniJson.asString(obj.get("sourceInstance"), "").trim();
-            String packVer = MiniJson.asString(obj.get("modpackVersion"), "").trim();
-            String at = MiniJson.asString(obj.get("exportedAt"), "").trim();
-            String packNote = SourceInfo.normalizeNote(MiniJson.asString(obj.get("note"), ""));
-            String modVer = MiniJson.asString(obj.get("modVersion"), "").trim();
-            this.sourceInstance = src;
-            this.modSnapshot = obj.get("extraMods");
-            this.modpackVersion = packVer;
-            this.exportedAt = at;
-            this.note = packNote;
-            this.modVersion = modVer;
-            String origin = SourceInfo.formatPackOrigin(packVer, src);
-            if (!origin.isEmpty()) {
-                name = origin.contains("(")
-                    ? origin + " | " + zipPath.getFileName()
-                    : origin + " (" + zipPath.getFileName() + ")";
-            }
-            if (!at.isEmpty()) sub = L10n.tr("gtnhclienttweaks.migration.ds.exportedAt", at);
-        } catch (IllegalArgumentException | java.nio.charset.CharacterCodingException ex) {
-            throw invalid();
+            entries.put(path, e);
         }
     }
 
@@ -147,24 +87,31 @@ public final class ZipDataSource implements DataSource {
                     if ((bytes += n) > e.getSize()) throw invalid();
                     if (Thread.currentThread().isInterrupted()) throw new java.io.InterruptedIOException();
                     crc.update(buf, 0, n);
-                    if (hashes != null) sha.update(buf, 0, n);
+                    sha.update(buf, 0, n);
                 }
             }
             if (bytes != e.getSize() || crc.getValue() != e.getCrc()) throw invalid();
-            if (hashes != null && !Sha256.toHex(sha.digest()).equalsIgnoreCase((String) hashes.get(entry.getKey())))
+            if (!Sha256.toHex(sha.digest()).equalsIgnoreCase(manifest.files.get(entry.getKey()).sha256()))
                 throw invalid();
         }
         if (progress != null && count > 0)
             progress.onProgress(L10n.tr("gtnhclienttweaks.migration.world.check", count, total), count, total);
     }
 
-    public String displayName() { return name; }
-    public String subtitle() { return sub; }
-    @Override public String sourceInstance() { return sourceInstance; }
-    @Override public String modpackVersion() { return modpackVersion; }
-    @Override public String exportedAt() { return exportedAt; }
-    @Override public String sourceNote() { return note; }
-    @Override public String sourceModVersion() { return modVersion; }
+    @Override public String displayName() {
+        String origin = SourceInfo.formatPackOrigin(modpackVersion(), sourceInstance());
+        String name = zipPath.getFileName().toString();
+        if (origin.isEmpty()) return name;
+        return origin.contains("(") ? origin + " | " + name : origin + " (" + name + ")";
+    }
+
+    @Override public String subtitle() { return L10n.tr("gtnhclienttweaks.migration.ds.exportedAt", exportedAt()); }
+    @Override public String sourceInstance() { return manifest.sourceInstance; }
+    @Override public String modpackVersion() { return manifest.modpackVersion; }
+    @Override public String exportedAt() { return manifest.exportedAt; }
+    @Override public String sourceNote() { return manifest.note; }
+    @Override public String sourceModVersion() { return manifest.modVersion; }
+    @Override public Object modSnapshot() { return manifest.extraMods; }
 
     @Override public boolean exists(String relPath, Consumer<String> unreadable) {
         String p = normalizeRel(relPath);
@@ -230,17 +177,6 @@ public final class ZipDataSource implements DataSource {
         if (entry == null) throw new IOException("Missing zip entry: " + path);
         if (entry.getSize() < 0 || entry.getCrc() < 0) throw invalid();
         return new OpenedFile(zip.getInputStream(entry), entry.getSize(), Math.max(0L, entry.getTime()), entry.getCrc());
-    }
-
-    private byte[] readEntry(ZipEntry e) throws IOException {
-        return readEntry(zip, e);
-    }
-
-    static byte[] readEntry(ZipFile zipFile, ZipEntry e) throws IOException {
-        if (e.getSize() < 0 || e.getCrc() < 0) throw invalid();
-        try (OpenedFile file = new OpenedFile(zipFile.getInputStream(e), e.getSize(), Math.max(0L, e.getTime()), e.getCrc())) {
-            return file.read();
-        }
     }
 
     public void close() throws IOException {

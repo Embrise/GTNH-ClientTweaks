@@ -10,85 +10,12 @@ import gtnhclienttweaks.station.Panel;
 import gtnhclienttweaks.station.StorageButtons;
 import java.awt.Rectangle;
 import java.util.HashSet;
-import gtnhclienttweaks.config.ConfigStore;
-import gtnhclienttweaks.config.ConfigStore.Toggle;
-import gtnhclienttweaks.config.StorageLayout;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.util.Properties;
-import org.junit.jupiter.api.io.TempDir;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ClientTest {
-    @TempDir Path temp;
-
-    @Test void configurationCodecPreservesHistoricalPreferencesAndReadOnlySchemas() throws IOException {
-        Path file = temp.resolve("GTNH-ClientTweaks.properties");
-        byte[] legacy = ("fractionalGuiScale=TRUE\nstorageLayoutEnabled=false\n"
-            + "storageLayout=mirror\nscale=3.5\ncheckUpdates=invalid\n").getBytes(StandardCharsets.UTF_8);
-        Files.write(file, legacy);
-        var options = ConfigStore.load(file);
-        assertTrue(options.enabled(Toggle.SCALE_PATCH));
-        assertFalse(options.enabled(Toggle.STATION_PATCH));
-        assertTrue(options.enabled(Toggle.UPDATES));
-        assertEquals(StorageLayout.MIRROR, options.layout);
-        assertEquals(3, options.halfBase);
-        try (var backups = Files.newDirectoryStream(temp, "*.upgrade-*.bak")) {
-            var it = backups.iterator();
-            assertArrayEquals(legacy, Files.readAllBytes(it.next()));
-            assertFalse(it.hasNext());
-        }
-        var changed = ConfigStore.edit(file, current -> current.toggle(Toggle.UPDATES).withLayout(StorageLayout.ORIGINAL));
-        assertFalse(changed.enabled(Toggle.UPDATES));
-        assertEquals(StorageLayout.ORIGINAL, ConfigStore.load(file).layout);
-        var reset = ConfigStore.edit(file, ConfigStore.Options::resetPreferences);
-        assertEquals(3, reset.halfBase);
-        assertEquals(StorageLayout.ADAPTIVE, reset.layout);
-        byte[] future = "configVersion=3\nscale=4.5\nnewKey=preserve\n".getBytes(StandardCharsets.UTF_8);
-        Files.write(file, future);
-        assertFalse(ConfigStore.load(file).editable());
-        assertThrows(IOException.class, () -> ConfigStore.edit(file, current -> current.toggle(Toggle.UPDATES)));
-        assertArrayEquals(future, Files.readAllBytes(file));
-
-        Properties explicit = new Properties();
-        explicit.load(new ByteArrayInputStream(legacy));
-        var transferable = ConfigStore.preferences(explicit);
-        assertEquals("true", transferable.get("fractionalGuiScale"));
-        assertEquals("MIRROR", transferable.get("storageLayout"));
-        assertEquals("3.5", transferable.get("scale"));
-        assertFalse(transferable.containsKey("checkUpdates"));
-        assertFalse(transferable.containsKey("configVersion"));
-    }
-
-    @Test void stationButtonPreferenceSurvivesBetaUpgradeEditsAndMigration() throws IOException {
-        Path file = temp.resolve("station.properties");
-        String v2 = "configVersion=2\nfractionalGuiScale=false\nstorageLayoutEnabled=true\n"
-            + "checkUpdates=true\nstorageLayout=MIRROR\nscale=3.0\n";
-        Files.write(file, v2.getBytes(StandardCharsets.UTF_8));
-        assertTrue(ConfigStore.load(file).enabled(Toggle.VERTICAL_SORT));
-        assertArrayEquals(v2.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(file));
-
-        byte[] beta = (v2 + "verticalStorageButtons=false\n").getBytes(StandardCharsets.UTF_8);
-        Files.write(file, beta);
-        assertFalse(ConfigStore.load(file).enabled(Toggle.VERTICAL_SORT));
-        assertArrayEquals(beta, Files.readAllBytes(file));
-        ConfigStore.edit(file, options -> options.toggle(Toggle.UPDATES));
-        assertFalse(ConfigStore.load(file).enabled(Toggle.VERTICAL_SORT));
-        Properties preferences = new Properties();
-        preferences.load(new ByteArrayInputStream(Files.readAllBytes(file)));
-        assertEquals("false", ConfigStore.preferences(preferences).get("verticalStorageButtons"));
-        assertTrue(ConfigStore.isPreference("verticalStorageButtons"));
-        ConfigStore.edit(file, ConfigStore.Options::resetPreferences);
-        assertTrue(ConfigStore.load(file).enabled(Toggle.VERTICAL_SORT));
-        try (var backups = Files.newDirectoryStream(temp, "*.upgrade-*.bak")) {
-            assertFalse(backups.iterator().hasNext());
-        }
-    }
-
     @Test void sideButtonsReserveTheirOuterEdgeWithoutCoveringSliderOrPlayer() {
         var side = StorageButtons.side(630, 37, 296, 127, 768, 432);
         assertTrue(side.vertical && side.enabled);
@@ -121,14 +48,20 @@ class ClientTest {
         assertEquals(2, Scale.maximum(2, 799, 600));
         assertEquals(2, Scale.maximum(2, 800, 599));
         assertEquals(3, Scale.maximum(2, 800, 600));
+        assertEquals("Auto", Scale.label("Auto", 0));
         assertEquals("2.5x", Scale.label("unused", 3));
+        assertEquals("3x", Scale.label("unused", 4));
+        assertEquals("3.5x", Scale.label("unused", 5));
+        assertEquals(4, Scale.maximum(3, 1120, 839));
+        assertEquals(5, Scale.maximum(3, 1120, 840));
         assertEquals(5, GuiPixels.pixels(2, 10));
         assertEquals(GuiPixels.pixels(7, 10) - GuiPixels.pixels(4, 10), GuiPixels.span(3, 10, 4));
     }
 
     @Test void stationLayoutKeepsEveryVisibleSlotAtAnIndependentGridPosition() {
+        assertNull(Panel.plan(960, 540, 54, 20));
         assertNull(Panel.plan(960, 540, 60, 20));
-        for (int count : new int[]{80, 128, 256, 512}) {
+        for (int count : new int[]{72, 80, 81, 128, 256, 512}) {
             Panel panel = Panel.plan(960, 540, count, 20);
             assertNotNull(panel);
             int visible = Math.min(count, panel.capacity + panel.columns * panel.rightRows);
@@ -142,6 +75,32 @@ class ClientTest {
             else assertEquals(count, visible);
         }
     }
+
+    @Test void lastScrolledStorageRowStaysInsideThePanelAndClearOfTheSortButtons() {
+        int width = 576, height = 320, count = 256, header = 10, slider = 12;
+        int guiLeft = (width - 176) / 2, guiTop = (height - 166) / 2;
+        for (Panel panel : new Panel[] {Panel.plan(width, height, count, header),
+                Panel.choose(width, height, count, header, 170, 170, true, 2)}) {
+            assertNotNull(panel);
+            assertTrue(panel.scroll);
+            int left = width / 2 - panel.centerOffset(), top = guiTop - header - panel.step - 14;
+            int firstRow = top + 7 + header;
+            int first = panel.capacity + (panel.totalRows - panel.rightRows) * panel.columns;
+            assertEquals(panel.rightRows - 1, panel.row(count - 1, first));
+            assertEquals(panel.slotX(panel.capacity, panel.capacity), panel.slotX(first, first));
+            var buttons = StorageButtons.side(left + panel.width + slider, firstRow, guiLeft, guiTop, width, height);
+            assertNotNull(buttons);
+            Rectangle track = new Rectangle(left + panel.width - 7, firstRow, slider, panel.rightRows * 18);
+            assertFalse(buttons.intersects(track));
+            for (int i = first; i < count; i++) {
+                Rectangle slot = new Rectangle(left + 7 + panel.slotX(i, first), firstRow + 18 * panel.row(i, first), 18, 18);
+                assertTrue(panel.hit(slot, left, top, header, slider));
+                assertFalse(track.intersects(slot));
+                assertFalse(buttons.intersects(slot));
+            }
+        }
+    }
+
     @Test void truncatedOrOversizedInputFails() {
         for (long size : new long[]{-1, 1, 3, BoundedInput.MAX_BYTES + 1L}) {
             assertThrows(IOException.class, () -> BoundedInput.read(new ByteArrayInputStream(new byte[2]), size));

@@ -11,7 +11,7 @@ import java.util.Properties;
 
 /** The pending record's identity, shared by the client and standalone updater. */
 final class PendingRecord {
-    static final String SIDECAR_NAME = ".gtnh-clienttweaks-pending.properties";
+    static final String SIDECAR_NAME = ".gtnh-clienttweaks-update.properties";
     static final int MAX_BYTES = 2 * 1024 * 1024;
     final byte[] bytes;
     final Properties props;
