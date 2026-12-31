@@ -10,7 +10,8 @@ import gtnhclienttweaks.common.ModVersion;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationSelection;
-import gtnhclienttweaks.migration.model.MigrationPlan;
+import gtnhclienttweaks.migration.model.SelectionSummary;
+import gtnhclienttweaks.migration.model.SelectionSummary.DefaultChoice;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.MigrationItem.Category.SummaryGroup;
 import gtnhclienttweaks.migration.source.SourceInfo;
@@ -223,12 +224,6 @@ final class DetailContent {
         return bytes;
     }
 
-    static List<MigrationItem> records(List<MigrationItem> list, Category cat) {
-        List<MigrationItem> matches = new ArrayList<>();
-        for (MigrationItem it : list) if (it.category == cat) matches.add(it);
-        return matches;
-    }
-
     static String name(MigrationItem it) {
         if (it.category == Category.SERVERS_DAT) return it.server().label();
         if (it.category == Category.NEI_GLOBAL) {
@@ -252,45 +247,25 @@ final class DetailContent {
         return it.detailSummary.equals(it.sourceKey) ? it.sourceKey : it.detailSummary + " (" + it.sourceKey + ")";
     }
 
-    /** Actual logical selections, not a count of raw files or a byte-copy estimate. */
-    static final class SelectionCounts {
-        final int selectedItems, settings, rules, worlds, dataItems;
+    static String selectionLabel(SelectionSummary summary, boolean importingPlan) {
+        List<String> parts = new ArrayList<>(4);
+        if (summary.settings > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.plan.countSettings", summary.settings));
+        if (summary.rules > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.plan.countRules", summary.rules));
+        if (summary.worlds > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.plan.countWorlds", summary.worlds));
+        if (summary.dataItems > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.plan.countData", summary.dataItems));
+        if (parts.isEmpty()) return L10n.tr("gtnhclienttweaks.migration.plan.countNothing");
+        String counts = String.join(L10n.tr("gtnhclienttweaks.migration.listSep"), parts);
+        return L10n.tr(importingPlan ? "gtnhclienttweaks.migration.plan.willImport" : "gtnhclienttweaks.migration.plan.selected", counts);
+    }
 
-        private SelectionCounts(int selectedItems, int settings, int rules, int worlds, int dataItems) {
-            this.selectedItems = selectedItems;
-            this.settings = settings;
-            this.rules = rules;
-            this.worlds = worlds;
-            this.dataItems = dataItems;
-        }
-
-        static SelectionCounts of(List<MigrationItem> items) {
-            int selected = 0, settings = 0, rules = 0, worlds = 0, data = 0;
-            for (MigrationItem item : items) {
-                if (!item.selected()) continue;
-                selected++;
-                if (item.category == Category.WORLD) worlds++;
-                else if (item.category.personal()) settings += item.settings().selectedSettingCount();
-                else if (item.category == Category.CUSTOM_CFG) rules += item.settings().selectedSettingCount();
-                else data++;
-            }
-            return new SelectionCounts(selected, settings, rules, worlds, data);
-        }
-
-        String text() {
-            List<String> parts = new ArrayList<>(4);
-            if (settings > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.plan.countSettings", settings));
-            if (rules > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.plan.countRules", rules));
-            if (worlds > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.plan.countWorlds", worlds));
-            if (dataItems > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.plan.countData", dataItems));
-            return String.join(L10n.tr("gtnhclienttweaks.migration.listSep"), parts);
-        }
-
-        String label(boolean importingPlan) {
-            String counts = text();
-            if (counts.isEmpty()) return L10n.tr("gtnhclienttweaks.migration.plan.countNothing");
-            return L10n.tr(importingPlan ? "gtnhclienttweaks.migration.plan.willImport" : "gtnhclienttweaks.migration.plan.selected", counts);
-        }
+    static String groupLabel(SelectionSummary.Group group) {
+        if (!group.showCount()) return "";
+        String key = switch (group.unit()) {
+            case SETTINGS -> "diff.chosen";
+            case RULES -> "rules.chosen";
+            case ITEMS -> "detail.itemsSelected";
+        };
+        return L10n.tr("gtnhclienttweaks.migration." + key, group.selected(), group.total());
     }
 
     static String size(long bytes) {
@@ -310,10 +285,6 @@ final class DetailContent {
         return partial ? UiChrome.ACCENT_GOLD : selected ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_MUTED;
     }
 
-    static String itemsSelected(int selected, int total) {
-        return L10n.tr("gtnhclienttweaks.migration.detail.itemsSelected", selected, total);
-    }
-
     static boolean hasSettingChanges(MigrationItem item) {
         return !item.hasRisk() && item.data() instanceof MigrationData.Settings
             && item.settings().settingCount() > 0;
@@ -321,7 +292,7 @@ final class DetailContent {
 
     static String settingSummary(MigrationItem item) {
         int total = item.settings().offeredSettingCount();
-        if (total == 0 && item.settings().bothDefaultSettingCount() > 0) return "";
+        if (total == 0 && item.settings().settingCount() > 0) return "";
         return settingSummary(item, item.settings().selectedSettingCount(), total);
     }
 
@@ -330,8 +301,10 @@ final class DetailContent {
             : "gtnhclienttweaks.migration.diff.chosen", selected, total);
     }
 
-    static String legacyStatus(int selected, int total) {
-        return L10n.tr("gtnhclienttweaks.migration.legacy.status", selected, total - selected);
+    static String legacyStatus(SelectionSummary summary) {
+        if (summary.legacyDefaults.isEmpty()) return "";
+        return L10n.tr("gtnhclienttweaks.migration.legacy.status", summary.legacySelected,
+            summary.legacyDefaults.size() - summary.legacySelected);
     }
 
     private static String displayDefault(String path, String key, String value) {
@@ -346,26 +319,25 @@ final class DetailContent {
     }
 
     /** An explicit, read-only list, including both carried and retained values. */
-    static DetailRenderer.DetailCard legacyDetails(List<MigrationPlan.DefaultChoice> choices) {
+    static DetailRenderer.DetailCard legacyDetails(SelectionSummary summary) {
         DetailRenderer.DetailCard card = new DetailRenderer.DetailCard("", UiChrome.TEXT_PRIMARY);
-        int selected = (int) choices.stream().filter(choice -> choice.selected).count();
-        card.addText(legacyStatus(selected, choices.size()), UiChrome.TEXT_PRIMARY);
+        card.addText(legacyStatus(summary), UiChrome.TEXT_PRIMARY);
         String lastPath = "";
-        for (MigrationPlan.DefaultChoice choice : choices) {
-            String identity = choice.category + ":" + choice.path;
+        for (DefaultChoice choice : summary.legacyDefaults) {
+            String identity = choice.category() + ":" + choice.path();
             if (!identity.equals(lastPath)) {
                 lastPath = identity;
-                card.divide().addPath(choice.category.tag(), choice.path, UiChrome.TEXT_SUB);
+                card.divide().addPath(choice.category().tag(), choice.path(), UiChrome.TEXT_SUB);
             }
-            String label = PreferenceNames.resolve(choice.key);
-            SettingsReview.SettingChange values = PreferenceNames.displayChange(choice.path, choice.key, choice.change);
-            String result = choice.selected ? values.value : values.before == null
+            String label = PreferenceNames.resolve(choice.key());
+            SettingsReview.SettingChange values = PreferenceNames.displayChange(choice.path(), choice.key(), choice.change());
+            String result = choice.selected() ? values.value : values.before == null
                 ? L10n.tr("gtnhclienttweaks.migration.diff.noCurrentValue") : values.before;
-            card.add(label.isEmpty() ? choice.key : label,
-                L10n.tr(choice.selected ? "gtnhclienttweaks.migration.legacy.applied"
+            card.add(label.isEmpty() ? choice.key() : label,
+                L10n.tr(choice.selected() ? "gtnhclienttweaks.migration.legacy.applied"
                     : "gtnhclienttweaks.migration.legacy.retained", result),
-                choice.selected ? UiChrome.TEXT_PRIMARY : UiChrome.TEXT_SUB);
-            card.addText(legacyNote(choice.path, choice.key, choice.sourceDefault, choice.targetDefault),
+                choice.selected() ? UiChrome.TEXT_PRIMARY : UiChrome.TEXT_SUB);
+            card.addText(legacyNote(choice.path(), choice.key(), choice.defaults().sourceDefault, choice.defaults().targetDefault),
                 UiChrome.TEXT_SUB);
         }
         return card;

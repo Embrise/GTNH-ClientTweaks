@@ -5,6 +5,9 @@ import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.MigrationPlan;
 import gtnhclienttweaks.migration.model.MigrationSelection;
+import gtnhclienttweaks.migration.model.MigrationSelection.Preset;
+import gtnhclienttweaks.migration.model.SelectionSummary;
+import gtnhclienttweaks.migration.model.MigrationData;
 import java.util.List;
 import java.util.ArrayList;
 import java.nio.file.Path;
@@ -26,10 +29,7 @@ final class MigrationReview {
     final ExportForm form;
     private int importPathScroll;
     final boolean recommendAvailable, worldsAvailable, ordinaryAvailable, ordinaryExclusions;
-    private long statsRevision = -1;
-    private FooterStats selectionStats;
     MigrationPlan plan;
-    FooterStats frozenStats;
 
     MigrationReview(MigrationPreview preview, Runnable redraw, LongSupplier clock) {
         this.preview = preview;
@@ -38,42 +38,24 @@ final class MigrationReview {
         form = exporting() ? new ExportForm() : null;
         selection = new SelectionView(redraw, clock);
         inspection = new SelectionView(redraw, clock, true);
-        recommendAvailable = preview.items.stream().anyMatch(i -> i.recommended() && i.ordinaryAvailable());
+        recommendAvailable = preview.items.stream().anyMatch(MigrationItem::recommended);
         worldsAvailable = preview.items.stream().anyMatch(i -> i.category == Category.WORLD && !i.empty && !i.hasRisk());
         ordinaryAvailable = preview.items.stream().anyMatch(MigrationItem::ordinaryAvailable);
-        ordinaryExclusions = preview.items.stream().anyMatch(i -> !i.empty && (i.hasRisk() || i.data() instanceof gtnhclienttweaks.migration.model.MigrationData.Settings settings && settings.review().legacyDefaultCount() > 0));
+        ordinaryExclusions = preview.items.stream().anyMatch(i -> !i.empty && (i.hasRisk()
+            || i.data() instanceof MigrationData.Settings settings && settings.review().legacyDefaultCount() > 0));
     }
 
-    static final class FooterStats {
-        final int count, legacySelected, legacyTotal;
-        final DetailContent.SelectionCounts counts;
-
-        FooterStats(List<MigrationItem> items) {
-            counts = DetailContent.SelectionCounts.of(items);
-            count = counts.selectedItems;
-            legacySelected = items.stream().filter(i -> i.data() instanceof gtnhclienttweaks.migration.model.MigrationData.Settings).mapToInt(i -> i.settings().selectedSummaryLegacyCount()).sum();
-            legacyTotal = items.stream().filter(i -> i.data() instanceof gtnhclienttweaks.migration.model.MigrationData.Settings).mapToInt(i -> i.settings().summaryLegacyCount()).sum();
-        }
-    }
-
-    FooterStats selectionStats() {
-        if (selectionStats == null || statsRevision != choices.revision()) {
-            selectionStats = new FooterStats(preview.items);
-            statsRevision = choices.revision();
-        }
-        return selectionStats;
-    }
+    SelectionSummary summary() { return plan == null ? choices.summary() : plan.summary; }
 
     void freeze(boolean includeMods) {
         importPathScroll = 0;
         plan = new MigrationPlan(preview.items, includeMods);
-        frozenStats = new FooterStats(plan.selection());
     }
 
     void clearPlan() {
         importPathScroll = 0;
         plan = null;
-        frozenStats = null;
+        inspection.reset();
     }
 
     boolean exporting() { return preview.mode() == MigrationPreview.Mode.EXPORT; }
@@ -95,9 +77,7 @@ final class MigrationReview {
 
     String pendingConfirmation() {
         MigrationPlan.PendingConfirmation pending = preview.pendingConfirmation(plan);
-        if (pending == MigrationPlan.PendingConfirmation.SOURCE_CLOSED) return "gtnhclienttweaks.migration.status.closeSource";
-        if (pending == MigrationPlan.PendingConfirmation.MOD_RISK) return "gtnhclienttweaks.migration.status.modRisk";
-        return null;
+        return pending == null ? null : pending.messageKey;
     }
 
     private String importHint(PageLayout frame, FontRenderer font, String to) {
@@ -117,9 +97,9 @@ final class MigrationReview {
         frame.hint = export ? L10n.tr("gtnhclienttweaks.migration.select.exportHint", currentLabel)
             : importHint(frame, font, currentLabel);
         boolean editing = list.fullDetail && !frame.useSidePanel;
-        FooterStats stats = selectionStats();
-        if (stats.legacyTotal > 0) frame.listEnd -= 13;
-        if (stats.count > 0) frame.layoutCountFooter(font, stats.counts.label(false));
+        SelectionSummary stats = choices.summary();
+        if (!stats.legacyDefaults.isEmpty()) frame.listEnd -= 13;
+        if (stats.selectedItems > 0) frame.layoutCountFooter(font, DetailContent.selectionLabel(stats, false));
         List<Row> roots = new ArrayList<>();
         SelectionTree.render(choices, roots, export, preview.coverage, refresh, warning);
         mods.select(roots, export, refresh);
@@ -142,11 +122,10 @@ final class MigrationReview {
 
     private void presetBar(PageLayout frame, ItemList list, FontRenderer font,
                            PageControls controls, Runnable refresh) {
-        MigrationPlan.Preset[] presets = {MigrationPlan.Preset.RECOMMENDED, MigrationPlan.Preset.WORLDS,
-            MigrationPlan.Preset.ALL, MigrationPlan.Preset.CLEAR};
+        Preset[] presets = {Preset.RECOMMENDED, Preset.WORLDS, Preset.ALL, Preset.CLEAR};
         String[] keys = {"recommended", "worlds", "all", "none", "collapseAll"};
         boolean[] enabled = {recommendAvailable, worldsAvailable, ordinaryAvailable,
-            selectionStats().count > 0 || mods.include, selection.hasExpanded()};
+            choices.summary().selectedItems > 0 || mods.include, selection.hasExpanded()};
         int gap = 4, available = frame.innerW - (keys.length - 1) * gap;
         int[] widths = new int[keys.length];
         int spare = available, widest = 0;
@@ -161,14 +140,14 @@ final class MigrationReview {
             int w = available * (i + 1) / keys.length - available * i / keys.length;
             if (widest > available / keys.length)
                 w = widths[i] + spare * (i + 1) / keys.length - spare * i / keys.length;
-            MigrationPlan.Preset preset = i < presets.length ? presets[i] : null;
+            Preset preset = i < presets.length ? presets[i] : null;
             Runnable command = preset == null ? () -> selection.collapseAll(list) : () -> {
-                if (preset != MigrationPlan.Preset.ALL) mods.include = false;
+                if (preset != Preset.ALL) mods.include = false;
                 choices.apply(preset);
                 refresh.run();
             };
             GuiButton control = controls.add(x, frame.listY, w, keys[i], !controls.busy() && enabled[i], command);
-            if (preset == MigrationPlan.Preset.ALL) controls.regularAll = control;
+            if (preset == Preset.ALL) controls.regularAll = control;
             x += w + gap;
         }
     }
@@ -196,12 +175,13 @@ final class MigrationReview {
             : "gtnhclienttweaks.migration.review.importHint");
         frame.next = L10n.tr(export ? "gtnhclienttweaks.migration.btn.confirmExport"
             : "gtnhclienttweaks.migration.btn.confirmImport");
+        boolean hasLegacy = !plan.summary.legacyDefaults.isEmpty();
         if (!export) {
             frame.layoutImportReviewFooter(font, reading, preview.requiresClosedSource(plan),
-                preview.requiresModRisk(plan), plan.legacyTotal > 0, reading ? frozenStats.counts.label(false) : "");
+                preview.requiresModRisk(plan), hasLegacy, reading ? DetailContent.selectionLabel(plan.summary, false) : "");
         } else {
-            if (plan.legacyTotal > 0) frame.listEnd -= 13;
-            if (reading || pendingConfirmation() == null) frame.layoutCountFooter(font, frozenStats.counts.label(false));
+            if (hasLegacy) frame.listEnd -= 13;
+            frame.layoutCountFooter(font, DetailContent.selectionLabel(plan.summary, false));
         }
         if (export) {
             if (!reading) {
@@ -224,7 +204,7 @@ final class MigrationReview {
         mods.review(notices, export, plan);
         list.rows.clear();
         if (export) roots.addAll(notices);
-        new ReviewRows(roots).render(preview.items, plan.selection(), plan, export, frozenStats.counts);
+        new ReviewRows(roots).render(plan, export);
         if (!export) roots.addAll(Math.min(1, roots.size()), notices);
         inspection.bind(list, roots);
     }

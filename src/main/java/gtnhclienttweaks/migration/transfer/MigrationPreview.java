@@ -95,11 +95,11 @@ public final class MigrationPreview {
     public Mode mode() { return mode; }
 
     public boolean requiresClosedSource(MigrationPlan plan) {
-        return mode == Mode.INSTANCE && plan.worlds > 0;
+        return mode == Mode.INSTANCE && plan.hasWorlds();
     }
 
     public boolean requiresModRisk(MigrationPlan plan) {
-        return mode != Mode.EXPORT && plan.worlds > 0 && mods != null && mods.requiresWorldConfirmation();
+        return mode != Mode.EXPORT && plan.hasWorlds() && mods != null && mods.requiresWorldConfirmation();
     }
 
     public MigrationPlan.PendingConfirmation pendingConfirmation(MigrationPlan plan) {
@@ -110,8 +110,7 @@ public final class MigrationPreview {
         if (plan == null || !plan.belongsTo(items) || exporting != (mode == Mode.EXPORT)
                 || !targetRoot.equals(game.toAbsolutePath().normalize())) throw stale();
         MigrationPlan.PendingConfirmation pending = pendingConfirmation(plan);
-        if (pending != null) throw new IOException(L10n.tr(pending == MigrationPlan.PendingConfirmation.SOURCE_CLOSED
-            ? "gtnhclienttweaks.migration.status.closeSource" : "gtnhclienttweaks.migration.status.modRisk"));
+        if (pending != null) throw new IOException(L10n.tr(pending.messageKey));
     }
 
     /** The execution boundary has not been crossed; no import/export writes have begun. */

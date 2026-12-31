@@ -265,7 +265,7 @@ final class ModCheckRows {
             return;
         }
         if (check == null) return;
-        boolean hasWorld = plan.worlds > 0;
+        boolean hasWorld = plan.hasWorlds();
         if (hasWorld && requiresWorldConfirmation()) {
             String label = tr("riskReview");
             String description = check.unavailable ? tr("unavailable") : check.incomplete

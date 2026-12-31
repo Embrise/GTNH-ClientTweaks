@@ -1,6 +1,10 @@
 package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.model.MigrationItem.Category;
+import gtnhclienttweaks.migration.model.MigrationPlan;
+import gtnhclienttweaks.migration.model.MigrationSelection;
+import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.migration.transfer.MigrationPreview;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -59,7 +63,7 @@ class SelectionViewTest {
         flow.bindPreview(preview);
         flow.navigate(MigrationPage.SELECT);
         MigrationReview review = flow.review();
-        review.preview.items.forEach(item -> item.choose(true));
+        review.choices.apply(MigrationSelection.Preset.ALL);
         assertTrue(review.preview.items.stream().anyMatch(MigrationItem::selected));
         review.freeze(false);
         flow.navigate(MigrationPage.REVIEW);
@@ -107,6 +111,64 @@ class SelectionViewTest {
         list.handleRowClick(299, list.rowY(0) + 1, 0);
         assertSame(branch, list.inspectedRow);
         assertFalse(view.isExpanded(branch));
+    }
+
+    @Test void checkboxAndRightClickOnlyChangeEditableSelections() {
+        AtomicInteger actions = new AtomicInteger();
+        ItemList list = list(true);
+        ItemList.Row choice = row("choice", actions).mark(false, false);
+        int checkbox = SelectionView.checkboxStart(list) + SelectionView.CHECK_WIDTH / 2;
+
+        SelectionView review = new SelectionView(() -> {}, () -> 0L, true);
+        review.bind(list, Collections.singletonList(choice));
+        list.finishInit(200, null);
+        assertTrue(list.handleRowClick(checkbox, list.rowY(0) + 1, 0));
+        assertTrue(list.handleRowClick(70, list.rowY(0) + 1, 1));
+        assertEquals(0, actions.get());
+
+        SelectionView selection = new SelectionView(() -> {}, () -> 0L);
+        selection.bind(list, Collections.singletonList(choice));
+        list.finishInit(200, null);
+        assertTrue(list.handleRowClick(checkbox, list.rowY(0) + 1, 0));
+        assertEquals(1, actions.get());
+        assertTrue(list.handleRowClick(70, list.rowY(0) + 1, 1));
+        assertEquals(2, actions.get());
+    }
+
+    @Test void sectionsCoverEveryCategoryOnceAndReviewKeepsTheOriginalPackCounts() {
+        var seen = java.util.EnumSet.noneOf(Category.class);
+        for (MigrationSection section : MigrationSection.values()) {
+            for (Category category : section.categories) assertTrue(seen.add(category), category.name());
+        }
+        assertEquals(java.util.EnumSet.allOf(Category.class), seen);
+
+        var pack = MigrationItem.simple(Category.PACKS, "resourcepacks/test.zip", "Test");
+        var order = MigrationItem.packSequence("options.txt", "Order", List.of("test.zip"), List.of(), java.util.Set.of());
+        var screenshot = MigrationItem.simple(Category.SHOTS, "screenshots/shot.png", "Shot");
+        var items = List.of(pack, order, screenshot);
+        items.forEach(MigrationItem::sealObservation);
+        var choices = new MigrationSelection(items);
+        assertTrue(choices.toggleGroup(List.of(pack, order)));
+        List<ItemList.Row> rows = new ArrayList<>();
+        SelectionTree.render(choices, rows, true, new ScanCoverage(), () -> {}, item -> fail());
+        var extras = rows.stream().filter(row -> row.inspectKey.equals("branch:extras")).findFirst().orElseThrow();
+        assertEquals("2/3", extras.rightMeta);
+        List<ItemList.Row> folders = new ArrayList<>();
+        extras.children.accept(folders);
+        assertEquals("2/2", folders.get(0).rightMeta);
+        assertEquals(4, folders.size());
+
+        var plan = new MigrationPlan(items, false);
+        choices.apply(MigrationSelection.Preset.CLEAR);
+        rows.clear();
+        new ReviewRows(rows).render(plan, true);
+        assertEquals(1, rows.size());
+        assertEquals(extras.name, rows.get(0).name);
+        assertEquals("2/3", rows.get(0).detailCard.selection);
+        List<ItemList.Row> selected = new ArrayList<>();
+        rows.get(0).children.accept(selected);
+        assertEquals(List.of("resourcepacks/test.zip", Category.PACK_ORDER.tag()),
+            selected.stream().map(row -> row.name).toList());
     }
 
     @Test void rowGapsAndEntryButtonUseTheirRealBoundaries() {

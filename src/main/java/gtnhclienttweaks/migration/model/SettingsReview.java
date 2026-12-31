@@ -150,39 +150,29 @@ public final class SettingsReview {
     public int ordinarySettingCount() { return settingCount() - legacyDefaultCount(); }
     public int selectedOrdinarySettingCount() { return selectedSettingCount() - selectedLegacyDefaultCount(); }
 
-    public int bothDefaultCount(String path) {
-        FilePreview p = comparisons.get(path);
-        return p == null ? 0 : p.bothDefaultCount();
-    }
-
-    public int selectedBothDefaultCount(String path) {
-        FilePreview p = comparisons.get(path);
-        return p == null ? 0 : (int) p.legacyDefaults.entrySet().stream()
-            .filter(e -> e.getValue().bothOfficialDefaults && includesSetting(path, e.getKey())).count();
-    }
-
-    public int bothDefaultSettingCount() { return comparisons.keySet().stream().mapToInt(this::bothDefaultCount).sum(); }
-    public int selectedBothDefaultSettingCount() { return comparisons.keySet().stream().mapToInt(this::selectedBothDefaultCount).sum(); }
-
     /** Both untouched baselines enter displayed migration totals only when explicitly selected. */
     public int offeredCount(String path) {
-        FilePreview p = comparisons.get(path);
-        return p == null ? 0 : p.changes.size() - bothDefaultCount(path) + selectedBothDefaultCount(path);
+        FilePreview file = comparisons.get(path);
+        if (file == null) return 0;
+        int offered = file.changes.size();
+        for (var entry : file.legacyDefaults.entrySet())
+            if (entry.getValue().bothOfficialDefaults && !includesSetting(path, entry.getKey())) offered--;
+        return offered;
     }
 
-    public int offeredSettingCount() { return settingCount() - bothDefaultSettingCount() + selectedBothDefaultSettingCount(); }
-    public int summaryLegacyCount() { return legacyDefaultCount() - bothDefaultSettingCount(); }
-    public int selectedSummaryLegacyCount() { return selectedLegacyDefaultCount() - selectedBothDefaultSettingCount(); }
+    public int offeredSettingCount() { return comparisons.keySet().stream().mapToInt(this::offeredCount).sum(); }
 
     /** Whether known skipped fields belong to an ordinary whole-category selection. */
     public boolean allOrdinarySelected() {
-        return legacyDefaultCount() == 0 ? selected() && !partial()
-            : ordinarySettingCount() > 0 && selectedOrdinarySettingCount() == ordinarySettingCount();
+        if (legacyDefaultCount() == 0) return selected() && !partial();
+        int available = ordinarySettingCount();
+        return available > 0 && selectedOrdinarySettingCount() == available;
     }
 
     public boolean ordinaryPartial() {
-        return legacyDefaultCount() == 0 ? partial()
-            : selectedOrdinarySettingCount() > 0 && selectedOrdinarySettingCount() < ordinarySettingCount();
+        if (legacyDefaultCount() == 0) return partial();
+        int chosen = selectedOrdinarySettingCount();
+        return chosen > 0 && chosen < ordinarySettingCount();
     }
 
     void toggle(String path, String key) { selection.toggle(path, key, comparisons); }

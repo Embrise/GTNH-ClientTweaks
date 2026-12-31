@@ -4,18 +4,16 @@ import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.MigrationPlan;
-import gtnhclienttweaks.migration.model.MigrationSelection;
-import gtnhclienttweaks.migration.model.MigrationSelection.GroupSummary;
-import gtnhclienttweaks.migration.model.MigrationSelection.CountUnit;
 import gtnhclienttweaks.migration.settings.ResourcePackOrder;
 import gtnhclienttweaks.ui.shared.UiChrome;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
 import java.util.ArrayList;
-import java.util.Arrays;
+import java.util.EnumMap;
 import java.util.List;
+import java.util.Map;
 import static gtnhclienttweaks.ui.migration.DetailContent.*;
 
-/** Final read-only summary of a frozen plan; candidates supply only the available denominators. */
+/** All displayed counts and rows belong to the same frozen plan. */
 final class ReviewRows {
     private final List<Row> rows;
 
@@ -23,11 +21,10 @@ final class ReviewRows {
         this.rows = rows;
     }
 
-    void render(List<MigrationItem> items, List<MigrationItem> selection, MigrationPlan plan,
-                boolean exporting, SelectionCounts counts) {
+    void render(MigrationPlan plan, boolean exporting) {
         if (!exporting) {
             String title = tr("plan.title");
-            String summary = counts.label(true);
+            String summary = selectionLabel(plan.summary, true);
             DetailRenderer.DetailCard summaryCard = new DetailRenderer.DetailCard(title, UiChrome.TEXT_PRIMARY)
                 .addText(summary, UiChrome.TEXT_SUB);
             PreferenceRows.Observations stats = new PreferenceRows.Observations();
@@ -36,75 +33,49 @@ final class ReviewRows {
             if (plan.skippedUnwritten > 0)
                 summaryCard.addText(tr("plan.skippedUnwritten", plan.skippedUnwritten), UiChrome.TEXT_SUB);
             rows.add(row("review:summary", title, summary, summaryCard));
-            if (plan.worlds > 0) {
+            if (plan.hasWorlds()) {
                 String worldTitle = tr("world.copyTitle");
                 rows.add(row("review:worldPolicy", worldTitle, tr("world.copyCompact"),
                     new DetailRenderer.DetailCard(worldTitle, UiChrome.TEXT_PRIMARY)
                         .addText(tr("world.copyHint"), UiChrome.TEXT_SUB)));
             }
         }
-        group("personal", Arrays.asList(Category.GAME, Category.KEYS), items, selection, exporting);
-        group("modPrefs", Arrays.asList(Category.TWEAKS, Category.MAP_PREFS, Category.NEI_PREFS, Category.NEI_GLOBAL), items, selection, exporting);
-        group("rules", Arrays.asList(Category.CUSTOM_CFG), items, selection, exporting);
-        group("singleplayer", Arrays.asList(Category.WORLD), items, selection, exporting);
-        group("multiplayer", Category.ONLINE, items, selection, exporting);
-        group("extras", Arrays.asList(Category.PACKS, Category.PACK_ORDER, Category.SHADERS, Category.SHOTS, Category.PLANS), items, selection, exporting);
+        Map<Category, List<MigrationItem>> byCategory = new EnumMap<>(Category.class);
+        for (MigrationItem item : plan.selection())
+            byCategory.computeIfAbsent(item.category, ignored -> new ArrayList<>()).add(item);
+        for (MigrationSection section : MigrationSection.values()) group(section, byCategory, plan, exporting);
     }
 
-    private void group(String id, List<Category> categories, List<MigrationItem> items,
-            List<MigrationItem> selection, boolean exporting) {
-        List<MigrationItem> candidates = new ArrayList<>(), chosen = new ArrayList<>();
-        for (Category cat : categories) {
-            candidates.addAll(records(items, cat));
-            chosen.addAll(records(selection, cat));
-        }
+    private void group(MigrationSection section, Map<Category, List<MigrationItem>> byCategory,
+                       MigrationPlan plan, boolean exporting) {
+        List<MigrationItem> chosen = new ArrayList<>();
+        for (Category cat : section.categories) chosen.addAll(byCategory.getOrDefault(cat, List.of()));
         if (chosen.isEmpty()) return;
-        String title = id.equals("rules") ? tr("group.customCfg") : tr("group." + id);
-        GroupSummary available = MigrationSelection.summarizeGroup(candidates);
-        int total = frozenTotal(available, chosen);
-        int selected = frozenCount(chosen, available.countUnit);
-        String counts = tr(available.countUnit == CountUnit.SETTINGS ? "diff.chosen"
-            : available.countUnit == CountUnit.RULES ? "rules.chosen" : "detail.itemsSelected", selected, total);
+        String title = tr("group." + section.key);
+        var counts = plan.summary.group(section.categories);
         DetailRenderer.DetailCard card = new DetailRenderer.DetailCard(title, UiChrome.TEXT_PRIMARY);
-        card.selection = selected + "/" + total;
-        long accepted = chosen.stream().filter(MigrationItem::hasRisk).count();
-        String riskCount = accepted == 0 ? "" : tr("group.confirmed", accepted);
-        Row group = row("review:group:" + id, title, counts + (riskCount.isEmpty() ? "" : " | " + riskCount), card);
+        card.selection = counts.selected() + "/" + counts.total();
+        String riskCount = counts.confirmedRisk() == 0 ? "" : tr("group.confirmed", counts.confirmedRisk());
+        Row group = row("review:group:" + section.key, title,
+            groupLabel(counts) + (riskCount.isEmpty() ? "" : " | " + riskCount), card);
         if (!riskCount.isEmpty()) card.addText(riskCount, UiChrome.ACCENT_GOLD);
-        for (Category cat : categories) {
-            List<MigrationItem> records = records(chosen, cat);
-            if (records.isEmpty()) continue;
-            GroupSummary category = MigrationSelection.summarizeGroup(records(candidates, cat));
-            int catSelected = frozenCount(records, category.countUnit);
-            int catTotal = frozenTotal(category, records);
-            if (categories.size() > 1) card.addFile(cat.tag(), catSelected + "/" + catTotal,
-                UiChrome.TEXT_PRIMARY, selectionColor(true, catSelected < catTotal));
+        if (section.categories.size() > 1) {
+            for (Category cat : section.categories) {
+                if (!byCategory.containsKey(cat)) continue;
+                var category = plan.summary.group(List.of(cat));
+                card.addFile(cat.tag(), category.selected() + "/" + category.total(),
+                    UiChrome.TEXT_PRIMARY, selectionColor(true, category.partial()));
+            }
         }
-        if (!exporting && id.equals("rules")) card.addText(tr("customCfg.spNotice"), UiChrome.ACCENT_GOLD);
+        if (!exporting && section == MigrationSection.RULES) card.addText(tr("customCfg.spNotice"), UiChrome.ACCENT_GOLD);
         group.children = entries -> {
             SettingRows settings = new SettingRows(entries, exporting);
             for (MigrationItem it : chosen) {
                 if (hasSettingChanges(it)) settings.add(it);
-                else entries.add(object(it, selection, exporting));
+                else entries.add(object(it, plan.selection(), exporting));
             }
         };
         rows.add(group);
-    }
-
-    /** The base denominator is independent of live choices; optional dual defaults enter it only from
-     * the frozen choices, including whole settings-only items in a mixed data group. */
-    private static int frozenTotal(GroupSummary available, List<MigrationItem> chosen) {
-        if (available.bothDefaultTotal == 0) return available.displayTotal;
-        GroupSummary frozen = MigrationSelection.summarizeGroup(chosen);
-        return available.countUnit == CountUnit.ITEMS
-            ? available.displayTotal - available.bothDefaultOnlySelected + frozen.bothDefaultOnlySelected
-            : available.displayTotal - available.bothDefaultSelected + frozen.bothDefaultSelected;
-    }
-
-    /** The numerator always comes from the frozen plan. */
-    private static int frozenCount(List<MigrationItem> chosen, CountUnit unit) {
-        return unit == CountUnit.ITEMS ? chosen.size()
-            : chosen.stream().filter(i -> i.data() instanceof gtnhclienttweaks.migration.model.MigrationData.Settings).mapToInt(i -> i.settings().selectedSettingCount()).sum();
     }
 
     private static Row object(MigrationItem it, List<MigrationItem> selection, boolean exporting) {

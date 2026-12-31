@@ -163,7 +163,9 @@ Windows 使用 `.\gradlew.bat`，Linux 和 macOS 使用 `bash ./gradlew`。JDK 2
 
 ## 迁移代码的职责
 
-- MigrationData 只保存对应功能的原生观察。设置字段比较与精确选择由 SettingsReview 负责；MigrationPlan 冻结选择后才允许写入。
+- `MigrationData` 只保存对应功能的原生观察。设置字段比较与精确选择由 `SettingsReview` 负责。同一份预览的编辑命令统一经过一个 `MigrationSelection`，包括预设和风险确认。
+- `SelectionSummary` 记录各分类的可选数、已选数和旧默认值决定。`MigrationSection` 定义选择页和复核页共用的分类顺序。新增分类时同步检查两页的计数单位，以及资源包顺序等嵌套项是否只统计一次。
+- `MigrationPlan` 冻结本次选择和统计后才允许写入。复核行和页脚只读取计划里的数据。更改存档确认时复用同一份快照，返回选择页后丢弃旧计划。
 - 矿脉、地图、节点、书签和服务器各在自己的 NativeFeature 实现中负责扫描、风险和迁入。共用的文件检查、事务、归档协议仍由公共入口负责。增加新功能时不要把规则复制到多个入口。
 - BackupTransaction 在工作区先备妥恢复数据；普通文件可回滚，首个存档目录开始公开写入后不可取消。真实部分失败保留恢复记录和已写入数据，不能假装整组回滚。
 - MigrationFlow 的封闭状态持有相应页面唯一的数据，页面动作不得依赖不属于自己的历史预览。

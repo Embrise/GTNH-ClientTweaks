@@ -2,7 +2,6 @@ package gtnhclienttweaks.migration.model;
 
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.MigrationItem.Companion;
-import gtnhclienttweaks.migration.model.MigrationPlan.Preset;
 import java.util.Collections;
 import java.util.IdentityHashMap;
 import java.util.List;
@@ -11,6 +10,7 @@ import java.util.Set;
 
 /** The selection commands for one scanned source. Rendering never decides migration policy. */
 public final class MigrationSelection {
+    public enum Preset { RECOMMENDED, CLEAR, ALL, WORLDS }
     public enum ToggleResult { CHANGED, NEEDS_CONFIRMATION, UNCHANGED }
     public enum GroupChoice { UNAVAILABLE, NONE, SOME, ALL }
 
@@ -20,7 +20,7 @@ public final class MigrationSelection {
     private boolean packOrderManualOff;
     private MigrationItem pending;
     private MigrationItem.Risk pendingKind;
-    private long revision;
+    private SelectionSummary summary;
 
     public MigrationSelection(List<MigrationItem> items) {
         source = Objects.requireNonNull(items);
@@ -28,12 +28,13 @@ public final class MigrationSelection {
         packOrder = items.stream().filter(item -> item.category == Category.PACK_ORDER).findFirst().orElse(null);
     }
 
-    /** Do not accept commands belonging to rows of a previous source. */
-    public boolean owns(List<MigrationItem> items) { return source == items; }
     public List<MigrationItem> items() { return Collections.unmodifiableList(source); }
 
-    /** Changes only for selection commands, not disclosure, inspection, or pending consent. */
-    public long revision() { return revision; }
+    /** Disclosure, inspection and pending consent do not change the selected records. */
+    public SelectionSummary summary() {
+        if (summary == null) summary = new SelectionSummary(source);
+        return summary;
+    }
 
     public ToggleResult toggle(MigrationItem item) {
         if (!members.contains(item) || item.empty) return ToggleResult.UNCHANGED;
@@ -51,105 +52,21 @@ public final class MigrationSelection {
         if (item.category == Category.PACK_ORDER) packOrderManualOff = !item.selected();
         else if (item.category == Category.PACKS && item.selected() && item.resourcePack().rank() > 0
                 && !packOrderManualOff && packOrder != null) packOrder.choose(true);
-        revision++;
+        summary = null;
         return ToggleResult.CHANGED;
     }
 
-    private static boolean ordinary(MigrationItem item) { return item.ordinaryAvailable(); }
-
-    /** Units displayed in the overview, separate from the ordinary checkbox's item-level policy. */
-    public enum CountUnit { ITEMS, SETTINGS, RULES }
-
-    /** One group's ordinary checkbox, all-item totals, and its homogeneous field count when applicable. */
-    public static final class GroupSummary {
-        public final int total, ordinary, ordinarySelected, confirmedRisk, pendingRisk;
-        public final GroupChoice choice;
-        public final CountUnit countUnit;
-        public final int displaySelected, displayTotal, legacyTotal, legacySelected, bothDefaultTotal, bothDefaultSelected;
-        public final int bothDefaultOnlyTotal, bothDefaultOnlySelected;
-        private final int selectedItems, legacyOnly;
-
-        private GroupSummary(int total, int ordinary, int ordinarySelected, int confirmedRisk,
-                int pendingRisk, boolean ordinaryPartial, CountUnit countUnit, int fieldsSelected, int fieldsTotal,
-                int legacyTotal, int legacySelected, int selectedItems, int legacyOnly, int bothDefaultTotal, int bothDefaultSelected,
-                int bothDefaultOnlyTotal, int bothDefaultOnlySelected) {
-            this.total = total;
-            this.ordinary = ordinary;
-            this.ordinarySelected = ordinarySelected;
-            this.confirmedRisk = confirmedRisk;
-            this.pendingRisk = pendingRisk;
-            choice = ordinary == 0 ? GroupChoice.UNAVAILABLE : ordinarySelected == 0 ? GroupChoice.NONE
-                : ordinarySelected == ordinary && !ordinaryPartial ? GroupChoice.ALL : GroupChoice.SOME;
-            this.countUnit = countUnit;
-            this.legacyTotal = legacyTotal;
-            this.legacySelected = legacySelected;
-            this.bothDefaultTotal = bothDefaultTotal;
-            this.bothDefaultSelected = bothDefaultSelected;
-            this.bothDefaultOnlyTotal = bothDefaultOnlyTotal;
-            this.bothDefaultOnlySelected = bothDefaultOnlySelected;
-            this.selectedItems = selectedItems;
-            this.legacyOnly = legacyOnly;
-            displaySelected = countUnit == CountUnit.ITEMS ? selected() : fieldsSelected;
-            displayTotal = countUnit == CountUnit.ITEMS ? offeredItemTotal() : fieldsTotal;
-        }
-
-        public int selected() { return selectedItems; }
-        public int riskCount() { return confirmedRisk + pendingRisk; }
-        public int unavailable() { return total - ordinary - riskCount() - legacyOnly; }
-        private int offeredItemTotal() { return total - bothDefaultOnlyTotal + bothDefaultOnlySelected; }
-        public boolean partial() { return selected() > 0 && (selected() < offeredItemTotal() || choice == GroupChoice.SOME); }
-    }
-
-    public static GroupSummary summarizeGroup(List<MigrationItem> group) {
-        int ordinary = 0, selected = 0, confirmedRisk = 0, pendingRisk = 0;
-        int fieldsSelected = 0, fieldsTotal = 0, legacyTotal = 0, legacySelected = 0, selectedItems = 0, legacyOnly = 0;
-        int bothDefaultTotal = 0, bothDefaultSelected = 0, bothDefaultOnlyTotal = 0, bothDefaultOnlySelected = 0;
-        CountUnit unit = null;
-        boolean partial = false;
-        for (MigrationItem item : group) {
-            if (item.data() instanceof MigrationData.Settings) {
-                legacyTotal += item.settings().summaryLegacyCount();
-                legacySelected += item.settings().selectedSummaryLegacyCount();
-                bothDefaultTotal += item.settings().bothDefaultSettingCount();
-                bothDefaultSelected += item.settings().selectedBothDefaultSettingCount();
-                if (item.settings().settingCount() > 0 && item.settings().settingCount() == item.settings().bothDefaultSettingCount()) {
-                    bothDefaultOnlyTotal++;
-                    if (item.settings().selectedBothDefaultSettingCount() > 0) bothDefaultOnlySelected++;
-                }
-            }
-            if (item.selected()) selectedItems++;
-            // Only a homogeneous group of available, genuinely previewed changes has a field denominator.
-            if (unit != CountUnit.ITEMS) {
-                CountUnit itemUnit = item.empty || item.hasRisk() ? CountUnit.ITEMS
-                    : item.category.personal() ? CountUnit.SETTINGS
-                    : item.category == Category.CUSTOM_CFG ? CountUnit.RULES : CountUnit.ITEMS;
-                int available = itemUnit == CountUnit.ITEMS ? 0 : item.settings().settingCount();
-                if (available == 0 || unit != null && itemUnit != unit) unit = CountUnit.ITEMS;
-                else {
-                    unit = itemUnit;
-                    fieldsTotal += item.settings().offeredSettingCount();
-                    fieldsSelected += item.settings().selectedSettingCount();
-                }
-            }
-            // Unavailable rows may count in a total, but cannot be toggled or require manual approval.
-            if (item.empty) continue;
-            if (item.hasRisk()) {
-                if (item.selected()) confirmedRisk++;
-                else pendingRisk++;
-            } else if (ordinary(item)) {
-                ordinary++;
-                if (item.ordinarySelected()) selected++;
-                partial |= item.ordinaryPartial();
-            } else if (item.data() instanceof MigrationData.Settings settings && settings.review().legacyDefaultCount() > 0) legacyOnly++;
-
-        }
-        return new GroupSummary(group.size(), ordinary, selected, confirmedRisk, pendingRisk, partial,
-            unit == null ? CountUnit.ITEMS : unit, fieldsSelected, fieldsTotal, legacyTotal, legacySelected, selectedItems, legacyOnly,
-            bothDefaultTotal, bothDefaultSelected, bothDefaultOnlyTotal, bothDefaultOnlySelected);
-    }
-
+    /** Only ordinary choices affect the group checkbox. Risk and old defaults stay manual. */
     public static GroupChoice groupChoice(List<MigrationItem> group) {
-        return summarizeGroup(group).choice;
+        boolean selected = false, unselected = false;
+        for (MigrationItem item : group) {
+            if (!item.ordinaryAvailable()) continue;
+            if (item.ordinaryPartial()) return GroupChoice.SOME;
+            if (item.ordinarySelected()) selected = true;
+            else unselected = true;
+            if (selected && unselected) return GroupChoice.SOME;
+        }
+        return selected ? GroupChoice.ALL : unselected ? GroupChoice.NONE : GroupChoice.UNAVAILABLE;
     }
 
     public boolean toggleGroup(List<MigrationItem> group) {
@@ -158,8 +75,8 @@ public final class MigrationSelection {
         if (choice == GroupChoice.UNAVAILABLE) return false;
         cancelPendingRisk();
         if (packOrder != null && group.contains(packOrder)) packOrderManualOff = false;
-        for (MigrationItem item : group) if (ordinary(item)) item.chooseOrdinary(choice != GroupChoice.ALL);
-        revision++;
+        for (MigrationItem item : group) item.chooseOrdinary(choice != GroupChoice.ALL);
+        summary = null;
         return true;
     }
 
@@ -172,7 +89,7 @@ public final class MigrationSelection {
         if (file == null || file.changes.isEmpty() || (key == null ? item.settings().ordinaryCount(path) == 0 : !file.changes.containsKey(key))) return false;
         cancelPendingRisk();
         item.toggleSetting(path, key);
-        revision++;
+        summary = null;
         return true;
     }
 
@@ -180,21 +97,16 @@ public final class MigrationSelection {
         if (!members.contains(item) || !item.selected() || !item.available(part)) return false;
         cancelPendingRisk();
         item.include(part, !item.includes(part));
-        revision++;
+        summary = null;
         return true;
     }
 
     public void apply(Preset preset) {
         cancelPendingRisk();
         packOrderManualOff = false;
-        applyPreset(source, preset);
-        revision++;
-    }
-
-    static void applyPreset(List<MigrationItem> items, Preset preset) {
         boolean keepWorlds = preset == Preset.WORLDS
-            && items.stream().anyMatch(item -> item.category == Category.WORLD && item.selected());
-        for (MigrationItem item : items) {
+            && source.stream().anyMatch(item -> item.category == Category.WORLD && item.selected());
+        for (MigrationItem item : source) {
             switch (preset) {
                 case RECOMMENDED: item.choose(item.recommended()); break;
                 case WORLDS: item.choose(item.category == Category.WORLD && (!keepWorlds || item.selected())); break;
@@ -205,6 +117,7 @@ public final class MigrationSelection {
                     break;
             }
         }
+        summary = null;
     }
 
     public MigrationItem pendingRisk() { return pending; }
@@ -217,7 +130,7 @@ public final class MigrationSelection {
                 || !item.hasRisk() || kind != item.riskKind()) return false;
         item.acceptRisk();
         if (!item.selected()) return false;
-        revision++;
+        summary = null;
         return true;
     }
 

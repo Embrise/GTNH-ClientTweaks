@@ -18,7 +18,6 @@ import gtnhclienttweaks.ui.shared.SingleClickScreen;
 import gtnhclienttweaks.ui.shared.UiChrome;
 import gtnhclienttweaks.ui.migration.HomePage.Task;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
-import gtnhclienttweaks.ui.migration.MigrationReview.FooterStats;
 import java.nio.file.*;
 import java.util.*;
 import net.minecraft.client.gui.GuiButton;
@@ -181,8 +180,7 @@ public final class MigrationScreen extends SingleClickScreen {
             frame.hint = "";
             if (overlay == Overlay.ERROR) frame.pageCards.add(new DetailRenderer.DetailCard("", UiChrome.ACCENT_RED)
                 .addText(currentError(), UiChrome.ACCENT_RED));
-            else frame.pageCards.add(legacyDetails(page == MigrationPage.REVIEW ? flow.review().plan.legacyDefaults
-                : MigrationPlan.defaultChoices(flow.review().preview.items)));
+            else frame.pageCards.add(legacyDetails(flow.review().summary()));
             int footer = frame.compact(this.fontRendererObj, list);
             controls.back(frame.left, footer, 76, frame.backLabel, true);
             return;
@@ -216,7 +214,7 @@ public final class MigrationScreen extends SingleClickScreen {
             activity.cancelBusyBtn = controls.add(frame.actionRight - 94, frame.footerY, 94,
                 L10n.tr("gtnhclienttweaks.migration.btn.stopDiskScan"), true, this::cancelBusy);
         if (!frame.next.isEmpty() && !list.fullDetail) {
-            boolean nextEnabled = !activity.busy() && (flow.page() != MigrationPage.SELECT || flow.review().selectionStats().count > 0)
+            boolean nextEnabled = !activity.busy() && (flow.page() != MigrationPage.SELECT || flow.review().choices.summary().selectedItems > 0)
                 && (flow.page() != MigrationPage.DISKS || browser.hasSelectedDisks());
             if (flow.page() == MigrationPage.REVIEW && exporting()) {
                 nextEnabled = flow.review().form.canConfirm(activity.busy());
@@ -662,7 +660,7 @@ public final class MigrationScreen extends SingleClickScreen {
 
         if (frame.reviewFooter != null) {
             frame.reviewFooter.draw(this.fontRendererObj, mx, my, list.rangeText(), flow.review().plan, activity,
-                legacyTotal() > 0 ? legacyStatus(legacySelected(), legacyTotal()) : "", currentError());
+                legacyStatus(flow.review().summary()), currentError());
         } else drawListFooter();
         super.drawScreen(mx, my, dt);
         if (page == MigrationPage.SELECT && flow.review().ordinaryExclusions && !activity.busy()) {
@@ -689,7 +687,7 @@ public final class MigrationScreen extends SingleClickScreen {
         int statusRight = list.useSidePanel ? list.detailRight : frame.right;
         boolean oldClientSources = flow.page() == MigrationPage.SOURCE && flow.task() == Task.INSTANCE && !list.fullDetail;
         int statusY = statusY();
-        if (!activity.busy() && legacyTotal() > 0) drawLegacyStatus(statusY - frame.countFooterExtra() - 12, statusRight);
+        if (!activity.busy() && hasLegacyDefaults()) drawLegacyStatus(statusY - frame.countFooterExtra() - 12, statusRight);
         if (!activity.busy() && !currentError().isEmpty()) {
             drawErrorStatus(frame.left, statusY, statusRight);
             return;
@@ -698,18 +696,12 @@ public final class MigrationScreen extends SingleClickScreen {
             drawBusyStatus(frame.left, statusY, frame.right - frame.left);
         } else {
             String status = oldClientSources ? browser.diskSearchNotice : "";
-            int selected = 0;
-            if (flow.page() == MigrationPage.SELECT || (flow.page() == MigrationPage.REVIEW && !frame.countFooterLines.isEmpty())) {
-                FooterStats totals = flow.page() == MigrationPage.SELECT ? flow.review().selectionStats() : flow.review().frozenStats;
-                selected = totals.count;
-                status = totals.counts.label(false);
-            }
             // Narrow full-page reading hides the consent controls. Show the frozen totals
             // until the player returns to the actual confirmation screen, not a hidden-box instruction.
             String pending = flow.page() == MigrationPage.REVIEW && !(list.fullDetail && !frame.useSidePanel)
                 ? pendingConfirmation() : null;
             if (pending != null) status = L10n.tr(pending);
-            if (flow.page() == MigrationPage.SELECT && selected == 0)
+            if (flow.page() == MigrationPage.SELECT && flow.review().choices.summary().selectedItems == 0)
                 status = L10n.tr(flow.review().preview.items.isEmpty() ? "gtnhclienttweaks.migration.status.noChanges"
                     : "gtnhclienttweaks.migration.status.choose");
             if ((flow.page() == MigrationPage.SELECT || flow.page() == MigrationPage.REVIEW) && pending == null && !frame.countFooterLines.isEmpty()) {
@@ -745,15 +737,9 @@ public final class MigrationScreen extends SingleClickScreen {
         }
     }
 
-    private int legacyTotal() {
-        if (flow.page() == MigrationPage.SELECT) return flow.review().selectionStats().legacyTotal;
-        if (flow.page() == MigrationPage.REVIEW && flow.review().plan != null) return flow.review().plan.legacyTotal;
-        return 0;
-    }
-
-    private int legacySelected() {
-        if (flow.page() == MigrationPage.SELECT) return flow.review().selectionStats().legacySelected;
-        return flow.page() == MigrationPage.REVIEW && flow.review().plan != null ? flow.review().plan.legacySelected : 0;
+    private boolean hasLegacyDefaults() {
+        return (flow.page() == MigrationPage.SELECT || flow.page() == MigrationPage.REVIEW)
+            && !flow.review().summary().legacyDefaults.isEmpty();
     }
 
     private int legacyActionX(int right) {
@@ -761,7 +747,7 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     private boolean legacyActionHit(int x, int y) {
-        if (overlay != Overlay.NONE || legacyTotal() == 0 || frame.compactLayout) return false;
+        if (overlay != Overlay.NONE || !hasLegacyDefaults() || frame.compactLayout) return false;
         if (frame.reviewFooter != null) return frame.reviewFooter.legacyHit(x, y);
         int right = frame.actionRight;
         int top = statusY() - frame.countFooterExtra() - 12;
@@ -770,7 +756,7 @@ public final class MigrationScreen extends SingleClickScreen {
 
     private void drawLegacyStatus(int y, int right) {
         int action = legacyActionX(right);
-        UiChrome.drawTrimmed(this.fontRendererObj, legacyStatus(legacySelected(), legacyTotal()), frame.left,
+        UiChrome.drawTrimmed(this.fontRendererObj, legacyStatus(flow.review().summary()), frame.left,
             y, Math.max(0, action - frame.left - 5), UiChrome.TEXT_PRIMARY);
         this.fontRendererObj.drawStringWithShadow(L10n.tr("gtnhclienttweaks.migration.legacy.view"), action, y, UiChrome.ACCENT_BLUE);
     }

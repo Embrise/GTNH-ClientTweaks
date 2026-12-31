@@ -158,9 +158,7 @@ public final class MigrationItem {
         return files().stream().filter(path -> settings.review().selectedCount(path) > 0).toList();
     }
 
-    public void toggleFile(String path) { toggleSetting(path, null); }
-
-    public void toggleSetting(String path, String key) {
+    void toggleSetting(String path, String key) {
         requireMutableChoice();
         if (data instanceof MigrationData.Settings settings && !hasRisk() && !empty)
             settings.review().toggle(path, key);
@@ -181,7 +179,7 @@ public final class MigrationItem {
     }
 
     /** Bulk selection never changes the manually chosen old defaults. */
-    public void chooseOrdinary(boolean value) {
+    void chooseOrdinary(boolean value) {
         requireMutableChoice();
         if (!ordinaryAvailable()) return;
         if (data instanceof MigrationData.Settings settings && settings.review().legacyDefaultCount() > 0)
@@ -223,7 +221,7 @@ public final class MigrationItem {
         return available(part) && world().selected.contains(part);
     }
 
-    public void include(Companion part, boolean enabled) {
+    void include(Companion part, boolean enabled) {
         requireMutableChoice();
         if (!available(part)) return;
         WorldSnapshot save = world();
@@ -285,7 +283,7 @@ public final class MigrationItem {
         choose(recommended());
     }
 
-    public void choose(boolean value) {
+    void choose(boolean value) {
         requireMutableChoice();
         boolean allowed = value && !empty && !hasRisk()
             && (!(data instanceof MigrationData.Settings settings) || settings.review().settingCount() > 0);
@@ -298,7 +296,7 @@ public final class MigrationItem {
         if (hasLegacy) settings().chooseOrdinary(true);
     }
 
-    public void acceptRisk() {
+    void acceptRisk() {
         requireMutableChoice();
         if (!empty && hasRisk()) selection.accept(observation.risk);
     }

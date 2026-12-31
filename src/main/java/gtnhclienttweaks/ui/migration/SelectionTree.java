@@ -17,7 +17,6 @@ import static gtnhclienttweaks.ui.migration.DetailContent.*;
 
 /** Builds one level at a time. Child factories always read the live selection. */
 final class SelectionTree {
-    private static final List<Category> EXTRA_ORDER = Arrays.asList(Category.PACKS, Category.SHADERS, Category.SHOTS, Category.PLANS);
     private final MigrationSelection choices;
     private final ScanCoverage coverage;
     private final List<MigrationItem> items;
@@ -108,13 +107,6 @@ final class SelectionTree {
         return byCategory.getOrDefault(cat, Collections.emptyList());
     }
 
-    private void worlds(List<Row> rows) {
-        List<MigrationItem> worlds = category(Category.WORLD);
-        String title = L10n.tr("gtnhclienttweaks.migration.group.singleplayer");
-        branch(rows, "worlds", title, L10n.tr("gtnhclienttweaks.migration.group.singleplayerDesc"),
-            worlds, children -> worldRows(children, worlds), Category.WORLD);
-    }
-
     private void worldRows(List<Row> rows, List<MigrationItem> worlds) {
         for (MigrationItem it : worlds) {
             String desc = size(it.bytes());
@@ -187,73 +179,64 @@ final class SelectionTree {
         }
     }
 
-    private void preferences(List<Row> rows, String key, Category... categories) {
-        List<MigrationItem> group = new ArrayList<>();
-        for (Category cat : categories) group.addAll(category(cat));
-        String prefix = "gtnhclienttweaks.migration.group." + key;
-        if (group.isEmpty()) {
-            ScanCoverage.Status state = coverage.status(categories);
-            inactive(rows, L10n.tr(prefix), state);
-            skippedChildren(rows.get(rows.size() - 1), categories);
-        } else {
-            branch(rows, key, L10n.tr(prefix), L10n.tr(prefix + "Desc"), group, children -> {
-                Map<String, ScanCoverage.Status> errors = new LinkedHashMap<>();
-                for (Category cat : categories) {
-                    List<MigrationItem> data = category(cat);
-                    if (data.isEmpty()) {
-                        inactive(children, cat.tag(), coverage.status(cat));
-                        skippedChildren(children.get(children.size() - 1), cat);
-                    } else leaves(children, data);
-                    errors.putAll(coverage.fileErrors(cat));
-                }
-                // GAME and KEYS share options.txt; a failed file is one notice, not two competing identities.
-                errors.forEach((path, status) -> inactive(children, path, status));
-            }, categories);
-        }
-        if (group.isEmpty()) {
-            Row parent = rows.get(rows.size() - 1);
-            Map<String, ScanCoverage.Status> errors = new LinkedHashMap<>();
-            for (Category cat : categories) {
-                errors.putAll(coverage.fileErrors(cat));
-                parent.detailCard.addSelection(cat.tag(), reason(coverage.status(cat)), UiChrome.TEXT_MUTED,
-                    UiChrome.TEXT_MUTED, false);
+    private void selectionRows(List<Row> rows) {
+        for (MigrationSection section : MigrationSection.values()) {
+            Category[] categories = section.treeCategories();
+            List<MigrationItem> group = new ArrayList<>();
+            for (Category cat : categories) group.addAll(category(cat));
+            String prefix = "gtnhclienttweaks.migration.group." + section.key;
+            String label = L10n.tr(prefix);
+            if (group.isEmpty() && (section == MigrationSection.PERSONAL || section == MigrationSection.MOD_PREFS)) {
+                inactivePreferences(rows, label, categories);
+                continue;
             }
-            errors.forEach((path, status) -> parent.detailCard.addPath(reason(status), path, UiChrome.ACCENT_GOLD));
+            Consumer<List<Row>> children = switch (section) {
+                case PERSONAL, MOD_PREFS -> entries -> preferenceRows(entries, categories);
+                case RULES -> entries -> leaves(entries, group);
+                case WORLDS -> entries -> worldRows(entries, group);
+                case MULTIPLAYER, EXTRAS -> entries -> categoryRows(entries, categories);
+            };
+            branch(rows, section.key, label, L10n.tr(prefix + "Desc"), group, children, categories);
         }
     }
 
-    private void selectionRows(List<Row> rows) {
-        List<MigrationItem> multiplayer = new ArrayList<>(), extras = new ArrayList<>();
-        // The detail summary and the expanded rows follow the same category order.
-        for (Category cat : Category.ONLINE) multiplayer.addAll(category(cat));
-        for (Category cat : EXTRA_ORDER) extras.addAll(category(cat));
-        List<MigrationItem> customCfgs = category(Category.CUSTOM_CFG);
+    private void inactivePreferences(List<Row> rows, String label, Category[] categories) {
+        inactive(rows, label, coverage.status(categories));
+        Row parent = rows.get(rows.size() - 1);
+        skippedChildren(parent, categories);
+        Map<String, ScanCoverage.Status> errors = new LinkedHashMap<>();
+        for (Category cat : categories) {
+            errors.putAll(coverage.fileErrors(cat));
+            parent.detailCard.addSelection(cat.tag(), reason(coverage.status(cat)), UiChrome.TEXT_MUTED,
+                UiChrome.TEXT_MUTED, false);
+        }
+        errors.forEach((path, status) -> parent.detailCard.addPath(reason(status), path, UiChrome.ACCENT_GOLD));
+    }
 
-        preferences(rows, "personal", Category.GAME, Category.KEYS);
-        preferences(rows, "modPrefs", Category.TWEAKS, Category.MAP_PREFS, Category.NEI_PREFS, Category.NEI_GLOBAL);
-        branch(rows, "customCfg", L10n.tr("gtnhclienttweaks.migration.group.customCfg"),
-            L10n.tr("gtnhclienttweaks.migration.group.customCfgDesc"), customCfgs,
-            children -> leaves(children, customCfgs), Category.CUSTOM_CFG);
-        worlds(rows);
-        branch(rows, "multiplayer", L10n.tr("gtnhclienttweaks.migration.group.multiplayer"),
-            L10n.tr("gtnhclienttweaks.migration.group.multiplayerDesc"), multiplayer, children -> {
-                for (Category cat : Category.ONLINE) {
-                    List<MigrationItem> list = category(cat);
-                    branch(children, "online:" + cat.name(), cat.tag(), onlinePolicy(cat, exporting),
-                        list, entries -> leaves(entries, list), cat);
-                }
-            }, Category.ONLINE.toArray(new Category[0]));
-        branch(rows, "extras", L10n.tr("gtnhclienttweaks.migration.group.extras"),
-            L10n.tr("gtnhclienttweaks.migration.group.extrasDesc"), extras, children -> {
-                for (Category cat : EXTRA_ORDER) {
-                    List<MigrationItem> list = category(cat);
-                    MigrationItem order = cat == Category.PACKS ? packOrder : null;
-                    String folderDesc = order != null
-                        ? L10n.tr("gtnhclienttweaks.migration.group.packsDesc", order.packSequence().active().size())
-                        : L10n.tr("gtnhclienttweaks.migration.group.extrasFolder");
-                    branch(children, "extra:" + cat.name(), cat.tag(), folderDesc, list, entries -> leaves(entries, list), cat);
-                }
-            }, EXTRA_ORDER.toArray(new Category[0]));
+    private void preferenceRows(List<Row> rows, Category[] categories) {
+        Map<String, ScanCoverage.Status> errors = new LinkedHashMap<>();
+        for (Category cat : categories) {
+            List<MigrationItem> data = category(cat);
+            if (data.isEmpty()) {
+                inactive(rows, cat.tag(), coverage.status(cat));
+                skippedChildren(rows.get(rows.size() - 1), cat);
+            } else leaves(rows, data);
+            errors.putAll(coverage.fileErrors(cat));
+        }
+        // GAME and KEYS share options.txt. Report a failed path once.
+        errors.forEach((path, status) -> inactive(rows, path, status));
+    }
+
+    private void categoryRows(List<Row> rows, Category[] categories) {
+        for (Category cat : categories) {
+            List<MigrationItem> list = category(cat);
+            String key = (cat.online() ? "online:" : "extra:") + cat.name();
+            String desc = cat.online() ? onlinePolicy(cat, exporting)
+                : cat == Category.PACKS && packOrder != null
+                ? L10n.tr("gtnhclienttweaks.migration.group.packsDesc", packOrder.packSequence().active().size())
+                : L10n.tr("gtnhclienttweaks.migration.group.extrasFolder");
+            branch(rows, key, cat.tag(), desc, list, entries -> leaves(entries, list), cat);
+        }
     }
 
     private void branch(List<Row> rows, String key, String label, String desc, List<MigrationItem> list,
@@ -271,14 +254,14 @@ final class SelectionTree {
                 coverage.matching(cat).forEach((path, status) -> row.detailCard.addPath(reason(status), path, UiChrome.TEXT_SUB));
             return;
         }
-        SelectionGroup group = new SelectionGroup(list, retainedObservations(observed));
+        SelectionGroup group = new SelectionGroup(list, choices.summary(), retainedObservations(observed));
         Runnable toggle = () -> { if (choices.toggleGroup(list)) refresh.run(); };
-        boolean categorySummary = "multiplayer".equals(key) || "extras".equals(key);
+        boolean categorySummary = MigrationSection.MULTIPLAYER.key.equals(key) || MigrationSection.EXTRAS.key.equals(key);
         Map<Category, String> unavailable = new LinkedHashMap<>();
         for (Category cat : observed)
             if (category(cat).isEmpty()) unavailable.put(cat, reason(coverage.status(cat)));
         Row row = group.row(label, desc, toggle, errors.size(), categorySummary, unavailable,
-            "customCfg".equals(key) ? card -> settingsRows.appendFiles(card, list) : null);
+            MigrationSection.RULES.key.equals(key) ? card -> settingsRows.appendFiles(card, list) : null);
         row.inspectKey = "branch:" + key;
         row.children = entries -> {
             // Each individual category displays its own observations; parent summaries do not repeat child rows.

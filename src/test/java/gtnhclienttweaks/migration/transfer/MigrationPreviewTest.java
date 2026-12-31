@@ -1,13 +1,12 @@
 package gtnhclienttweaks.migration.transfer;
 
-import gtnhclienttweaks.migration.model.SettingsReview;
-
 import gtnhclienttweaks.common.Sha256;
 import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.migration.model.MigrationData;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationPlan;
-import gtnhclienttweaks.migration.model.WorldSnapshot;
+import gtnhclienttweaks.migration.model.MigrationSelection;
+import gtnhclienttweaks.migration.model.MigrationSelection.Preset;
 import gtnhclienttweaks.migration.model.MigrationReport;
 import gtnhclienttweaks.migration.source.DataSource;
 import gtnhclienttweaks.migration.source.SourceInfo;
@@ -15,11 +14,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Arrays;
-import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
@@ -49,17 +44,19 @@ class MigrationPreviewTest {
 
         MigrationPreview preview = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, source, target, "", VERSION, null);
         assertEquals("GTNH 2.9.0", preview.source.modpackVersion);
+        var choices = new MigrationSelection(preview.items);
+        choices.apply(Preset.CLEAR);
         boolean ordinary = false, legacy = false, ruleSelected = false;
         for (MigrationItem item : preview.items) {
-            item.choose(item.category == MigrationItem.Category.GAME || item.category == MigrationItem.Category.KEYS
-                || item.category == MigrationItem.Category.CUSTOM_CFG);
+            if (item.category == MigrationItem.Category.GAME || item.category == MigrationItem.Category.KEYS
+                    || item.category == MigrationItem.Category.CUSTOM_CFG) choices.toggle(item);
             if (item.category == MigrationItem.Category.GAME) {
                 ordinary = "true".equals(item.settings().selectedValues(keys).get("fullscreen"));
             } else if (item.category == MigrationItem.Category.KEYS) {
                 assertTrue(item.settings().comparisons().get(keys).legacyDefaults.containsKey(radial));
                 assertFalse(item.settings().includesSetting(keys, radial));
                 assertFalse(item.settings().includesSetting(keys, book));
-                item.toggleSetting(keys, radial);
+                assertTrue(choices.toggleSetting(item, keys, radial));
                 legacy = "24".equals(item.settings().selectedValues(keys).get(radial));
             } else if (item.category == MigrationItem.Category.CUSTOM_CFG) {
                 ruleSelected = "false".equals(item.settings().selectedValues(config).get("features.networkfeatures.B:Channels"));
@@ -73,54 +70,14 @@ class MigrationPreviewTest {
             text(target.resolve(keys)));
         assertEquals(String.format(rule, "false"), text(target.resolve(config)));
     }
-    @Test void reviewFreezesExactFieldsAndWorldCompanionsWithoutRecopyingFacts() {
-        MigrationItem row = MigrationItem.simple(MigrationItem.Category.GAME, "options.txt", "Fixture");
-        row.choose(true);
-        assertFalse(row.selected(), "Unobserved native settings cannot authorize a write");
-        assertFalse(row.settings().includesSetting("options.txt", "unobserved"));
-        row.files().add("options.txt");
-        var diff = new SettingsReview.FilePreview();
-        for (String key : new String[]{"a", "b", "c"}) diff.changes.put(key, new SettingsReview.SettingChange("old", "new"));
-        diff.legacyDefaults.put("b", new SettingsReview.DefaultChange("old", "new"));
-        row.settings().comparisons().put("options.txt", diff);
-        row.sealObservation();
-        row.choose(true);
-        assertEquals(2, row.settings().selectedSettingCount());
-        assertFalse(row.settings().includesSetting("options.txt", "b"));
-        row.toggleSetting("options.txt", "b");
-        assertEquals(3, row.settings().selectedSettingCount());
-        row.chooseOrdinary(false);
-        assertEquals(1, row.settings().selectedSettingCount());
 
-        Map<String, List<Long>> stamps = new LinkedHashMap<>();
-        stamps.put("saves/Foo/level.dat", Arrays.asList(5L, 1L));
-        stamps.put("journeymap/data/sp/Foo/DIM0/tile.png", Arrays.asList(7L, 1L));
-        var save = new WorldSnapshot("Foo", "World", "", 1L, null, stamps,
-            Collections.singletonMap("journeymap/data/sp/Foo", MigrationItem.Companion.MAP));
-        MigrationItem world = MigrationItem.world(save);
-        world.sealObservation();
-        world.choose(true);
-        var plan = new MigrationPlan(Arrays.asList(row, world), false);
-        MigrationItem exact = plan.selection().get(0), exactWorld = plan.selection().get(1);
-        assertSame(row.settings().comparisons(), exact.settings().comparisons());
-        assertSame(plan.selection(), plan.selection());
-        row.choose(true);
-        world.include(MigrationItem.Companion.MAP, false);
-        assertTrue(exact.settings().includesSetting("options.txt", "b"));
-        assertFalse(exact.settings().includesSetting("options.txt", "a"));
-        assertTrue(exactWorld.includes(MigrationItem.Companion.MAP));
-        assertEquals(12L, exactWorld.bytes());
-        assertEquals(5L, world.bytes());
-        assertThrows(IllegalStateException.class, () -> exact.choose(false));
-        assertThrows(UnsupportedOperationException.class, () -> exact.files().clear());
-        assertThrows(UnsupportedOperationException.class, () -> exact.settings().comparisons().get("options.txt").changes.clear());
-    }
     @Test void importUsesReviewedPackOrderAndCopiesSelectedPack(@TempDir Path root) throws IOException {
         Path source = source(root);
         Path target = target(root);
         MigrationPreview preview = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, source, target, "", VERSION, null);
-        MigrationPlan plan = selectPacks(preview);
-        preview.items.forEach(item -> item.choose(false));
+        var choices = selectPacks(preview);
+        MigrationPlan plan = new MigrationPlan(preview.items, false);
+        choices.apply(Preset.CLEAR);
         assertTrue(plan.selection().stream().allMatch(MigrationItem::selected));
         MigrationReport result = preview.importInto(target, "", VERSION, plan, null);
 
@@ -138,7 +95,8 @@ class MigrationPreviewTest {
         Path source = source(root);
         Path target = target(root);
         MigrationPreview preview = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, source, target, "", VERSION, null);
-        MigrationPlan plan = selectPacks(preview);
+        selectPacks(preview);
+        MigrationPlan plan = new MigrationPlan(preview.items, false);
         Files.delete(target.resolve("resourcepacks/shared.zip"));
 
         assertThrows(MigrationPreview.PreflightFailure.class,
@@ -153,15 +111,15 @@ class MigrationPreviewTest {
         String combined = SOURCE_OPTIONS + "fov:0.35\nfullscreen:true\nkey_key.forward:42\nkey_key.back:31\n";
         Files.write(source.resolve("options.txt"), combined.getBytes(StandardCharsets.UTF_8));
         MigrationPreview preview = MigrationPreview.read(MigrationPreview.Mode.EXPORT, source, source, "", VERSION, null);
-        selectPacks(preview);
+        var choices = selectPacks(preview);
         boolean keys = false, game = false;
         for (MigrationItem item : preview.items) {
             if (item.category == MigrationItem.Category.GAME) {
-                item.choose(true);
+                choices.toggle(item);
                 game = item.settings().includesSetting("options.txt", "fov");
             } else if (item.category == MigrationItem.Category.KEYS) {
-                item.choose(true);
-                item.toggleSetting("options.txt", "key_key.back");
+                choices.toggle(item);
+                assertTrue(choices.toggleSetting(item, "options.txt", "key_key.back"));
                 keys = item.settings().includesSetting("options.txt", "key_key.forward") && !item.settings().includesSetting("options.txt", "key_key.back");
             }
         }
@@ -207,7 +165,8 @@ class MigrationPreviewTest {
             zip.write(new byte[]{1, 2, 3});
         }
         MigrationPreview preview = MigrationPreview.read(MigrationPreview.Mode.ZIP, archive, target, "", VERSION, null);
-        MigrationPlan plan = selectPacks(preview);
+        selectPacks(preview);
+        MigrationPlan plan = new MigrationPlan(preview.items, false);
         assertTrue(preview.items.stream().anyMatch(item -> item.category == MigrationItem.Category.SHOTS && !item.selected()));
         IOException invalid = assertThrows(IOException.class, () -> preview.importInto(target, "", VERSION, plan, null));
         assertEquals(DataSource.invalid().getMessage(), invalid.getMessage());
@@ -248,12 +207,16 @@ class MigrationPreviewTest {
         fixture(target, "options.txt", new byte[0]);
 
         MigrationPreview preview = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, source, target, player, VERSION, null);
+        var choices = new MigrationSelection(preview.items);
+        choices.apply(Preset.CLEAR);
         for (MigrationItem item : preview.items) {
             if (item.category == MigrationItem.Category.TC_NODES) {
                 assertEquals(MigrationItem.Risk.TC_NODES, item.riskKind());
-                item.acceptRisk();
-            } else if (item.data() instanceof MigrationData.Server) item.choose(item.sourceKey.equals("chosen.invalid"));
-            else item.choose(NativeFeature.forCategory(item.category) != null);
+                assertEquals(MigrationSelection.ToggleResult.NEEDS_CONFIRMATION, choices.toggle(item));
+                assertTrue(choices.acceptPendingRisk());
+            } else if (item.data() instanceof MigrationData.Server) {
+                if (item.sourceKey.equals("chosen.invalid")) choices.toggle(item);
+            } else if (NativeFeature.forCategory(item.category) != null) choices.toggle(item);
         }
         MigrationPlan plan = new MigrationPlan(preview.items, false);
         assertEquals(5, plan.selection().size());
@@ -281,8 +244,10 @@ class MigrationPreviewTest {
         for (String path : List.of(vp, map, nodes, favorites)) assertFalse(Files.exists(target.resolve(path)));
 
         MigrationPreview export = MigrationPreview.read(MigrationPreview.Mode.EXPORT, source, source, player, VERSION, null);
+        var exportChoices = new MigrationSelection(export.items);
+        exportChoices.apply(Preset.CLEAR);
         for (MigrationItem item : export.items)
-            item.choose(item.data() instanceof MigrationData.Server && item.sourceKey.equals("chosen.invalid"));
+            if (item.data() instanceof MigrationData.Server && item.sourceKey.equals("chosen.invalid")) exportChoices.toggle(item);
         Path archive = root.resolve("selected-servers.zip");
         export.exportTo(source, archive, false, "Fixture", VERSION, "", new MigrationPlan(export.items, false), null);
         try (DataSource data = DataSource.openResolved(archive)) {
@@ -309,18 +274,18 @@ class MigrationPreviewTest {
         root.put("servers", servers);
         return NbtIo.writeUncompressed(root);
     }
-    private static MigrationPlan selectPacks(MigrationPreview preview) {
-        boolean order = false, pack = false;
-        for (MigrationItem item : preview.items) {
-            boolean chosen = item.category == MigrationItem.Category.PACK_ORDER
-                || item.category == MigrationItem.Category.PACKS;
-            item.choose(chosen);
-            if (item.selected() && item.category == MigrationItem.Category.PACK_ORDER) order = true;
-            if (item.selected() && item.category == MigrationItem.Category.PACKS) pack = true;
-        }
-        assertTrue(order, "Pack order must participate in the real preview");
-        assertTrue(pack, "Pack content must participate in the real preview");
-        return new MigrationPlan(preview.items, false);
+
+    private static MigrationSelection selectPacks(MigrationPreview preview) {
+        var choices = new MigrationSelection(preview.items);
+        choices.apply(Preset.CLEAR);
+        var packs = preview.items.stream().filter(item -> item.category == MigrationItem.Category.PACK_ORDER
+            || item.category == MigrationItem.Category.PACKS).toList();
+        assertTrue(choices.toggleGroup(packs));
+        assertTrue(packs.stream().anyMatch(item -> item.selected() && item.category == MigrationItem.Category.PACK_ORDER),
+            "Pack order must participate in the real preview");
+        assertTrue(packs.stream().anyMatch(item -> item.selected() && item.category == MigrationItem.Category.PACKS),
+            "Pack content must participate in the real preview");
+        return choices;
     }
 
     private static Path source(Path root) throws IOException {

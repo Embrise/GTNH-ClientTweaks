@@ -114,11 +114,10 @@ final class SelectionView {
 
     void click(ItemList list, int index, int x, int button) {
         Row row = list.rows.get(index);
-        if (readOnly && button == 1) { cancelClick(); return; }
         if (button == 1 || row.mark != null && x >= checkboxStart(list) && x < disclosureStart(list)) {
             // Right-click anywhere or directly click the checkbox. Neither changes the inspected detail.
             cancelClick();
-            if (row.mark != null && row.click != null) row.click.run();
+            if (!readOnly && row.mark != null && row.click != null) row.click.run();
             return;
         }
         if (row.disclosable() && x >= disclosureStart(list)) {
