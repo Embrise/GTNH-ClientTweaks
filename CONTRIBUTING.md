@@ -20,9 +20,16 @@
 
 [Build and test](.github/workflows/build-and-test.yml) 在主线推送和 PR 上自动运行。只改 `docs/` 或根目录的 `README.md`、`CONTRIBUTING.md`、`AGENTS.md` 时，只用 `git diff --check` 检查差异。需要测试包时，在 GitHub Actions 手动运行该工作流并选择分支，成功后下载 `production`。测试报告仅在失败时上传。
 
-实机验证用独立实例，先[检查重复安装](docs/user-guide.md#安装或手动升级)。主目录的 `test-client/` 供本地测试使用，Git 忽略整个目录。`git clean -fdx` 会删除它。
+### 实机验收
 
-公开候选在独立实例中核对改动涉及的实际操作。
+各工作树共用主工作树下的 `test-client/`。运行 `git worktree list`，第一项就是主工作树。这里的 Prism 测试实例是 `GTNH293-CT`，游戏目录为 `test-client/instances/GTNH293-CT/.minecraft/`。整个 `test-client/` 由 Git 忽略，`git clean -fdx` 会删除它。
+
+1. **换包前**确认测试实例已退出，没有待安装更新。取待验收工作树 `build/libs/` 下对应提交的生产 JAR，核对版本和短哈希。
+2. **安装**时把旧 JAR 移到 `test-client/` 根目录保留，新包放进游戏目录的 `mods/`。按[手动升级](docs/user-guide.md#安装或手动升级)排除重复安装。回退时退出游戏，移出新包，放回旧包。保留配置和存档。
+3. **启动**用 `test-client/打开测试启动器.lnk`，选择「GTNH 2.9.3 - ClientTweaks」。也可沿用快捷方式的程序和 `--dir` 参数，追加 `--launch GTNH293-CT`。
+4. **交付验收**时停在主菜单。从游戏目录的 `logs/fml-client-latest.log` 核对 `gtnhclienttweaks` 实际加载的版本，把版本号和本次验收入口告诉维护者。
+
+公开候选按改动范围核对以下操作。
 
 - **界面**　在中英文、窄宽屏、整数和 2.5× 缩放下检查设置、复核、滚动、取消与双确认。核对[快照双行显示](docs/user-guide.md#如何看版本号)中的哈希和 `Dirty`。合成站四种布局各测 54、72、81 格及滚动容器，检查按钮、裁剪与 NEI 遮挡。
 - **迁移与恢复**　用脱敏副本测试目录和 ZIP 导入、存档及附属数据、中断恢复与撤销。在不同文件系统核对后续修改、文件归属和不支持硬链接时的行为。
