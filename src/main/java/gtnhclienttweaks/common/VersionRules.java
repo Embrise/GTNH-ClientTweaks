@@ -39,7 +39,7 @@ public final class VersionRules {
     private static final Pattern SNAPSHOT = Pattern.compile(
         "(" + TRACK + ")-snapshot-([1-9][0-9]{7})(?:\\.([2-9]|[1-9][0-9]+))?"
     );
-    private static final Pattern TAG = Pattern.compile("(" + TRACK + ")/v?(.+)");
+    private static final Pattern TAG = Pattern.compile("(" + TRACK + ")/(?:v([^/]+)|snapshot/([^/]+))");
 
     public static final class Parsed {
         private final String value, track, channel, publicBase;
@@ -79,13 +79,16 @@ public final class VersionRules {
         public boolean canReadUpdates() { return isTrackedRelease() || isStage(); }
         public boolean isPublicBuild() { return !isDevelopment(); }
         public String jarFileName() { return JAR_PREFIX + value + JAR_SUFFIX; }
-        public String shortDisplay() { return (isSnapshot() ? "" : "v") + value.substring(track.length() + 1); }
-        public String fullDisplay() { return track + "/" + shortDisplay(); }
+        private String versionPart() { return value.substring(track.length() + 1); }
+        public String tag() {
+            if (isDev()) return null;
+            return isSnapshot() ? track + "/" + versionPart().replace('-', '/') : track + "/v" + versionPart();
+        }
         public String displayVersion() {
             if (isDev()) return track + "/v" + value.substring(track.length() + 1, value.indexOf('_'));
-            return isStage() || isSnapshot() ? fullDisplay() : shortDisplay();
+            if (isStage()) return tag();
+            return isSnapshot() ? versionPart() : "v" + versionPart();
         }
-        public String tag() { return isDev() ? null : fullDisplay(); }
 
         /** Compares product versions for archive hints. Callers choose the compatibility-line policy. */
         public int compareProductVersion(Parsed other) {
@@ -152,7 +155,8 @@ public final class VersionRules {
         if (tag == null || tag.length() > 200) return null;
         Matcher matcher = TAG.matcher(tag);
         if (!matcher.matches()) return null;
-        Parsed version = parse(matcher.group(1) + "-" + matcher.group(2));
+        String part = matcher.group(2) != null ? matcher.group(2) : "snapshot-" + matcher.group(3);
+        Parsed version = parse(matcher.group(1) + "-" + part);
         return version != null && tag.equals(version.tag()) ? version : null;
     }
 

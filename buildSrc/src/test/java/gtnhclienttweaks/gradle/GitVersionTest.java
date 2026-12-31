@@ -151,14 +151,14 @@ class GitVersionTest {
 
     @Test void snapshotsCannotUseAnUnpublishedOrForeignBaseline() throws Exception {
         git("tag", "2.10/v0.4.2");
-        git("tag", "2.9/snapshot-20261231");
-        rejected("2.9/snapshot-20261231", "reachable release");
+        git("tag", "2.9/snapshot/20261231");
+        rejected("2.9/snapshot/20261231", "reachable release");
     }
 
     @Test void dateSnapshotsBuildOnlyFromTheirExactTagAndNeverResetDev() throws Exception {
         git("tag", "2.9-v0.4.2-beta1");
         commit("development");
-        String tag = "2.9/snapshot-20261231";
+        String tag = "2.9/snapshot/20261231";
         String dev = version("");
         git("tag", "-a", tag, "-m", "snapshot");
         assertEquals(new GitVersion.Identity("2.9-snapshot-20261231", "2.9-0.4.2-beta1"),

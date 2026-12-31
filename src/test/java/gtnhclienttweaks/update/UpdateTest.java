@@ -129,13 +129,14 @@ class UpdateTest {
     }
 
     @Test void snapshotDateAndOptionalDailySequenceAreIndependentOfProductVersions() {
-        for (String date : Arrays.asList("20240229", "20261231.2", "20261231.10")) {
-            String tag = "2.9/snapshot-" + date;
+        for (String date : Arrays.asList("20240229", "20261231", "20261231.2", "20261231.10")) {
+            String tag = "2.9/snapshot/" + date;
             VersionRules.Parsed version = VersionRules.parseTag(tag);
             assertEquals("2.9-snapshot-" + date, version.value());
             assertTrue(version.isSnapshot());
             assertFalse(version.isTrackedRelease());
-            assertEquals(tag, version.displayVersion());
+            assertEquals(tag, version.tag());
+            assertEquals("snapshot-" + date, ModVersion.displayVersion(version.value()));
             assertEquals("", ModVersion.devInfo(version.value()));
             assertFalse(SourceInfo.isNewerModVersion(version.value(), "2.9-0.4.2"));
             assertFalse(SourceInfo.isNewerModVersion("2.9-0.4.2", version.value()));
@@ -144,6 +145,8 @@ class UpdateTest {
         for (String bad : Arrays.asList("20260229", "20261301", "2026011", "20261231.0", "20261231.1",
                 "20261231.02", "20261231+dev1", "20261231.2147483648"))
             assertNull(VersionRules.parse("2.9-snapshot-" + bad), bad);
+        assertNull(VersionRules.parseTag("2.9/snapshot-20261231"));
+        assertNull(VersionRules.parseTag("2.9/snapshot/202612/31"));
         assertNull(VersionRules.parseTag("2.9/vsnapshot-20261231"));
         assertNull(VersionRules.parseTag("2.9/0.4.2"));
     }
