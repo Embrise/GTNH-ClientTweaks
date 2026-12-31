@@ -46,10 +46,10 @@ git -C $task status -sb
 获准合入后，用 `git worktree list` 找到检出 `main` 的工作树，将 `$repo` 指向它。若主工作树仍被旧任务占用且 `main` 尚未检出，可用 `git worktree add <空目录> main` 在固定父目录下单独检出主线，保留旧任务原状。
 
 1. **核对基线。** 确认 `$task` 检出 `$branch`，`$repo` 检出 `main`，两处 `git status -sb` 都干净。核对任务末端等于验收提交。若 `git -C $task merge-base --is-ancestor main HEAD` 返回 1，先在任务分支整合主线，再走验收流程。
-2. **归档原始历史。** 在任务工作树给验收提交打本地附注标签 `archive/<兼容线>/<任务名>-<短哈希>`。短哈希取自 `git rev-parse --short=7 HEAD`。附注记录分支、基线和变更摘要。禁止覆盖已有标签。归档不参与版本推导，也不触发发行。
+2. **归档原始历史。** 在任务工作树给验收提交打本地附注标签 `archive/<兼容线>/YYYY-MM/<任务名>-<短哈希>`，例如 `archive/2.9/2026-12/config-editor-1a2b3c4`。年月取首次归档时的本地年月，月份补足两位。短哈希取自 `git rev-parse --short=7 HEAD`。附注记录分支、基线和变更摘要。禁止覆盖已有标签。归档不参与版本推导，也不触发发行。
 3. **压缩合并。** 在检出 `main` 的工作树合入归档，审阅暂存差异，确认暂存内容与归档完全一致。标题用 `类型(范围): 中文摘要`，正文写清行为变化、必要的限制和 `Archive: <标签>`，省略中间提交列表。
 
-任何一步失败即停止，保留任务分支和已有归档。重试前查明主线和归档状态。已有归档指向验收提交时，从未完成的步骤继续，避免重复合入。
+任何一步失败即停止，保留任务分支和已有归档。重试前查明主线和归档状态。若验收提交已有归档，核对后沿用原标签，从未完成的步骤继续。跨月重试也不新建标签。旧格式标签保留原名，确保主线提交中的 `Archive:` 回链有效。
 
 把 `<验收提交号>` 换成报告中的完整提交号，按任务修改摘要。以下命令在提交前停下，供审阅差异。
 
@@ -62,7 +62,11 @@ foreach ($dir in $repo, $task) {
     $changes = git -C $dir status --porcelain
     if ($LASTEXITCODE -ne 0 -or $changes) { throw "请检查工作树 $dir" }
 }
-$tag = "archive/2.9/$name-$(git -C $task rev-parse --short=7 HEAD)"
+$existing = git -C $task tag --list --points-at $accepted 'archive/2.9/*'
+if ($LASTEXITCODE -ne 0) { throw '无法查询归档' }
+if ($existing) { throw "已有归档 $existing，请核对后从未完成的步骤继续" }
+$month = Get-Date -Format 'yyyy-MM'
+$tag = "archive/2.9/$month/$name-$(git -C $task rev-parse --short=7 HEAD)"
 git -C $task merge-base --is-ancestor main HEAD &&
 git -C $task tag -a $tag $accepted -m "$branch，基线 main@$(git -C $task rev-parse --short main)，支持编辑客户端配置" &&
 git -C $repo merge --squash $tag &&
@@ -93,7 +97,8 @@ git -C $repo commit -m "feat(config): 支持在游戏内编辑客户端配置" -
 | --- | --- |
 | 只看主线摘要 | `git log --first-parent --oneline main` |
 | 查主线提交关联的归档 | `git show -s <主线提交>`，查看正文中的 `Archive:` |
-| 列出本线归档 | `git tag --list 'archive/2.9/*'` |
+| 按月列出本线归档 | `git tag --list 'archive/2.9/2026-12/*'` |
+| 列出本线全部归档（含旧格式） | `git tag --list 'archive/2.9/*'` |
 | 查看原始提交 | `git log --oneline <基线>..<归档标签>` |
 | 恢复原任务分支供排查 | `git branch dev/2.9-revisit <归档标签>` |
 | 撤销已合入的任务 | 从最新主线开新任务分支，执行 `git revert <主线提交>`，照常验收 |
