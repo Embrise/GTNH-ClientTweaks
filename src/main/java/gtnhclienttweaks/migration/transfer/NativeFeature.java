@@ -26,7 +26,7 @@ sealed interface NativeFeature permits ProspectingMigration, JourneyMapMigration
     Category category();
     void scan(Scan scan);
     Risk risk(Check check, MigrationItem item) throws IOException;
-    void stage(ImportSession session, MigrationItem item, Set<String> identicalTiles) throws IOException;
+    void stage(ImportSession session, MigrationItem item) throws IOException;
 
     record Scan(DataSource src, List<MigrationItem> items, Set<String> saveNames, Set<String> vpServerDirs,
                 ScanCoverage coverage, SettingsSnapshot snapshot) {
@@ -43,9 +43,9 @@ sealed interface NativeFeature permits ProspectingMigration, JourneyMapMigration
     }
 
     record Check(DataSource src, Path target, String player, DataSource.PathObservation observed,
-                 Set<String> identicalTiles) {
-        Risk compare(MigrationItem item, Risk conflict, boolean unknownWorld, boolean tiles) throws IOException {
-            return ConflictPolicy.compareExisting(this, item, conflict, unknownWorld, tiles);
+                 Set<String> unchanged) {
+        Risk compare(MigrationItem item, Risk conflict) throws IOException {
+            return ConflictPolicy.compareExisting(this, item, conflict, false, null);
         }
     }
 }

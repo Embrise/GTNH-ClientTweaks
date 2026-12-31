@@ -1,25 +1,42 @@
 package gtnhclienttweaks.ui.migration;
 
-import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
+import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.model.MigrationPlan.Mode;
 import gtnhclienttweaks.migration.model.MigrationPlan;
+import gtnhclienttweaks.migration.model.MigrationReport;
 import gtnhclienttweaks.migration.model.MigrationSelection;
 import gtnhclienttweaks.migration.model.ScanCoverage;
+import gtnhclienttweaks.migration.transfer.BackupRestore;
 import gtnhclienttweaks.migration.transfer.MigrationPreview;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import org.junit.jupiter.api.io.TempDir;
-import java.util.Collections;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import net.minecraft.client.gui.GuiButton;
-import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class SelectionViewTest {
+    @Test void completionUsesTheAppliedChangeAndItsRealUndoDirectory(@TempDir Path root) {
+        var imported = new MigrationJobs.Imported(new MigrationReport(0, null, java.util.Map.of(), List.of(), List.of()));
+        assertNull(imported.directory());
+        assertFalse(imported.restart());
+        Path point = root.resolve("selected"), undo = root.resolve("undo");
+        var kept = new MigrationJobs.Restored(point, new BackupRestore.Result(0, 0, 1, List.of(), null));
+        assertEquals(point, kept.directory());
+        assertFalse(kept.restart());
+        var applied = new MigrationJobs.Restored(point, new BackupRestore.Result(1, 0, 0, List.of(), undo));
+        assertEquals(undo, applied.directory());
+        assertTrue(applied.restart());
+    }
+
     @Test void controlsBindToVisiblePageCommandsAndSourceInputUsesItsOwnAction(@TempDir Path game) {
         List<GuiButton> buttons = new ArrayList<>();
         AtomicInteger calls = new AtomicInteger();
@@ -52,7 +69,7 @@ class SelectionViewTest {
     @Test void navigationKeepsOnlyTheActivePreviewAndClearsAReviewWhenReturning(@TempDir Path root) throws Exception {
         Path game = Files.createDirectory(root.resolve("game"));
         Files.write(game.resolve("options.txt"), "fov:0.35\nkey_key.forward:42\n".getBytes(StandardCharsets.UTF_8));
-        MigrationPreview preview = MigrationPreview.read(MigrationPreview.Mode.EXPORT, game, game, "", "2.9.3", null);
+        MigrationPreview preview = MigrationPreview.read(Mode.EXPORT, game, game, "", "2.9.3", null);
         MigrationFlow flow = new MigrationFlow(() -> {}, System::nanoTime);
         assertThrows(IllegalStateException.class, () -> flow.navigate(MigrationPage.REVIEW));
         flow.start(HomePage.Task.EXPORT);
@@ -65,24 +82,26 @@ class SelectionViewTest {
         MigrationReview review = flow.review();
         review.choices.apply(MigrationSelection.Preset.ALL);
         assertTrue(review.preview.items.stream().anyMatch(MigrationItem::selected));
-        review.freeze(false);
+        review.freeze();
         flow.navigate(MigrationPage.REVIEW);
         var first = review.plan;
         flow.navigate(MigrationPage.SELECT);
         assertSame(review, flow.review());
         assertNull(review.plan);
         assertTrue(review.preview.items.stream().anyMatch(MigrationItem::selected));
-        review.freeze(false);
+        review.freeze();
         assertNotSame(first, review.plan);
         flow.navigate(MigrationPage.REVIEW);
         Path archive = root.resolve("export.zip");
         var completed = new AtomicReference<MigrationJobs.Outcome>();
-        MigrationJobs.export(preview, review.plan, game, "Fixture", archive, "", false, "note", completed::set).run(null).run();
+        MigrationJobs.export(preview, review.plan, game, "Fixture", archive, "", null, "note", completed::set).run(null).run();
         MigrationJobs.Outcome result = completed.get();
-        assertNotNull(result.export);
-        assertEquals(archive, result.export.file);
-        assertEquals(Files.size(archive), result.export.bytes);
-        assertEquals("note", result.export.note);
+        var receipt = assertInstanceOf(MigrationJobs.Exported.class, result).archive();
+        assertFalse(result.restart());
+        assertEquals(archive.getParent(), result.directory());
+        assertEquals(archive, receipt.path);
+        assertEquals(Files.size(archive), receipt.fileSize);
+        assertEquals("note", receipt.note);
         flow.complete(result);
         flow.navigate(MigrationPage.DONE);
         assertNull(flow.review());
@@ -147,7 +166,7 @@ class SelectionViewTest {
         var screenshot = MigrationItem.simple(Category.SHOTS, "screenshots/shot.png", "Shot");
         var items = List.of(pack, order, screenshot);
         items.forEach(MigrationItem::sealObservation);
-        var choices = new MigrationSelection(items);
+        var choices = new MigrationSelection(MigrationPlan.Mode.EXPORT, items);
         assertTrue(choices.toggleGroup(List.of(pack, order)));
         List<ItemList.Row> rows = new ArrayList<>();
         SelectionTree.render(choices, rows, true, new ScanCoverage(), () -> {}, item -> fail());
@@ -158,7 +177,7 @@ class SelectionViewTest {
         assertEquals("2/2", folders.get(0).rightMeta);
         assertEquals(4, folders.size());
 
-        var plan = new MigrationPlan(items, false);
+        var plan = choices.freeze(null);
         choices.apply(MigrationSelection.Preset.CLEAR);
         rows.clear();
         new ReviewRows(rows).render(plan, true);

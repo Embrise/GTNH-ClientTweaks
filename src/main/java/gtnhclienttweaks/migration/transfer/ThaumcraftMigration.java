@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration.transfer;
 
+import gtnhclienttweaks.migration.model.MigrationReport.Change;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.merge.ThaumcraftNodes;
@@ -7,9 +8,7 @@ import gtnhclienttweaks.migration.merge.MergeResult;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.MigrationItem.Risk;
-import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.migration.model.ScanCoverage.Status;
-import gtnhclienttweaks.migration.source.DataSource;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
@@ -41,7 +40,7 @@ final class ThaumcraftMigration implements NativeFeature {
         return Risk.TC_NODES;
     }
 
-    @Override public void stage(ImportSession session, MigrationItem item, Set<String> identicalTiles) throws IOException {
+    @Override public void stage(ImportSession session, MigrationItem item) throws IOException {
         MigrationProgress.report(session.progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeTc", item.sourceKey));
         Path dstFile = session.backup.checkTarget(session.targetRoot.resolve(item.sourceRelDir).resolve("nodes.json"));
         byte[] dstBytes = session.readTarget(dstFile);
@@ -50,7 +49,7 @@ final class ThaumcraftMigration implements NativeFeature {
         if (res.changed) {
             session.writeMerged(dstFile, dstBytes, res.data);
         }
-        session.addedNodes += res.addedCount;
+        session.count(Change.NODES, res.addedCount);
         session.estimate.advance();
     }
 

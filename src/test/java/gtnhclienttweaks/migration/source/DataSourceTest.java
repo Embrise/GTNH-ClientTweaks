@@ -55,13 +55,41 @@ class DataSourceTest {
         }
     }
 
+    @Test void oldManifestAndUnlistedFilesAreRejectedEvenForAnEmptySelection(@TempDir Path game) throws IOException {
+        Path path = game.resolve("foreign.zip");
+        for (String name : List.of("gtnh-migration-manifest.json", TransferManifest.ENTRY)) {
+            try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(path))) {
+                zip.putNextEntry(new ZipEntry(name));
+                zip.write("{\"formatVersion\":1,\"items\":[],\"sha256\":{}}".getBytes(StandardCharsets.UTF_8));
+            }
+            assertNull(ArchiveDiscovery.peek(path));
+            assertThrows(IOException.class, () -> DataSource.openResolved(path));
+        }
+        try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(path))) {
+            TransferManifest.write(zip, "Player", "GTNH 2.9.3", "", List.of(), java.util.Map.of(), null);
+            zip.putNextEntry(new ZipEntry("options.txt"));
+            zip.write(1);
+        }
+        assertThrows(IOException.class, () -> DataSource.openResolved(path));
+    }
+
+    @Test void missingDigestTableIsNeverTreatedAsAnEmptyOne(@TempDir Path game) throws IOException {
+        Path path = game.resolve("incomplete.zip");
+        try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(path))) {
+            zip.putNextEntry(new ZipEntry(TransferManifest.ENTRY));
+            zip.write(("{\"producer\":\"test\",\"instance\":\"local\",\"pack\":\"GTNH 2.9.3\","
+                + "\"created\":\"2026-01-01 12:00:00\",\"note\":\"\",\"categories\":[],\"worlds\":[]}")
+                .getBytes(StandardCharsets.UTF_8));
+        }
+        assertNull(ArchiveDiscovery.peek(path));
+        assertThrows(IOException.class, () -> DataSource.openResolved(path));
+    }
+
     private static Path archive(Path game, byte[] bytes) throws IOException {
         Path file = game.resolve("migration.zip");
-        String manifest = "{\"formatVersion\":1,\"items\":[],\"sha256\":{\"options.txt\":\"" + ABC_SHA
-            + "\",\"resourcepacks/pack.zip\":\"" + ABC_SHA + "\",\"resourcepacks/sub/nested.txt\":\"" + ABC_SHA + "\"}}";
         try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(file))) {
-            zip.putNextEntry(new ZipEntry(SourceInfo.MANIFEST_ENTRY));
-            zip.write(manifest.getBytes(StandardCharsets.UTF_8));
+            TransferManifest.write(zip, "Fixture", "GTNH 2.9.3", "", List.of(), java.util.Map.of(
+                "options.txt", ABC_SHA, "resourcepacks/pack.zip", ABC_SHA, "resourcepacks/sub/nested.txt", ABC_SHA), null);
             zip.putNextEntry(new ZipEntry("options.txt"));
             zip.write(bytes);
             for (String path : Arrays.asList("resourcepacks/pack.zip", "resourcepacks/sub/nested.txt")) {

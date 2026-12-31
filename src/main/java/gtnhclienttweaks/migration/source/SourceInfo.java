@@ -21,7 +21,6 @@ public final class SourceInfo {
         return trimmed;
     }
 
-    public static final String MANIFEST_ENTRY = "gtnh-migration-manifest.json";
     public static final int MAX_NOTE_LENGTH = 160;
     private static final Pattern PACK_TITLE_VER = Pattern.compile(
         "(?i)(?:GT\\s*:?\\s*New\\s+Horizons|GTNH)\\s+v?(\\d+\\.\\d+(?:\\.\\d+)?(?:-[A-Za-z0-9.]+)?)");
@@ -123,9 +122,8 @@ public final class SourceInfo {
     }
 
     public static boolean isNewerModVersion(String packModVersion, String currentModVersion) {
-        VersionRules.Parsed pack = VersionRules.parseHistorical(packModVersion == null ? null : packModVersion.trim());
-        VersionRules.Parsed current = VersionRules.parseHistorical(currentModVersion == null ? null : currentModVersion.trim());
-        // Archive warnings compare the producing mod, including legacy archives without a track.
+        VersionRules.Parsed pack = VersionRules.parse(packModVersion == null ? null : packModVersion.trim());
+        VersionRules.Parsed current = VersionRules.parse(currentModVersion == null ? null : currentModVersion.trim());
         return pack != null && current != null && pack.compareProductVersion(current) > 0;
     }
 }

@@ -23,7 +23,6 @@ public final class ClientSettings {
         return new ClientSettings(ConfigStore.defaults());
     }
 
-    public boolean editable() { return options.editable(); }
     public boolean enabled(Toggle toggle) { return options.enabled(toggle); }
     public StorageLayout layout() { return options.layout; }
 

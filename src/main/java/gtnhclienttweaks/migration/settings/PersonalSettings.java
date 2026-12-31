@@ -1,17 +1,16 @@
 package gtnhclienttweaks.migration.settings;
 
-import gtnhclienttweaks.migration.model.SettingsReview;
-
-import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.codec.MiniJson;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.config.ConfigStore;
-import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
-import gtnhclienttweaks.migration.model.SettingsReview.DefaultChange;
-import gtnhclienttweaks.migration.pack.PackCatalog;
-import gtnhclienttweaks.migration.model.SettingsReview.SkipReason;
-import gtnhclienttweaks.migration.model.ScanCoverage;
+import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.ScanCoverage.Status;
+import gtnhclienttweaks.migration.model.ScanCoverage;
+import gtnhclienttweaks.migration.model.SettingsReview.DefaultChange;
+import gtnhclienttweaks.migration.model.SettingsReview.SkipReason;
+import gtnhclienttweaks.migration.model.SettingsReview;
+import gtnhclienttweaks.migration.pack.PackCatalog;
 import gtnhclienttweaks.migration.source.DataSource;
 import java.io.IOException;
 import java.nio.ByteBuffer;
@@ -26,7 +25,7 @@ import static gtnhclienttweaks.migration.settings.ResourcePackOrder.*;
 /** Native files, filtered on both sides. Never install an entire foreign config directory. */
 public final class PersonalSettings {
     public static final String OPTIONS = "options.txt";
-    static final String TWEAKS = "config/GTNH-ClientTweaks.properties";
+    static final String TWEAKS = ConfigStore.FILE;
     static final String NEI = "config/NEI/client.cfg";
     static final String MAP = "journeymap/config/5.2/journeymap.";
     static final List<String> MAP_FILES = Arrays.asList(MAP+"minimap.config", MAP+"minimap2.config",
@@ -107,7 +106,7 @@ public final class PersonalSettings {
             String text = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(data)).toString();
             if (text.indexOf('\u0000') >= 0) return true;
             if (TWEAKS.equals(path)) {
-                new Properties().load(new java.io.StringReader(text));
+                tweaks(text);
             } else if (ModPreferences.json(path)) {
                 return MiniJson.asObject(MiniJson.parseMetadata(text)) == null;
             } else if (ModPreferences.supports(path)) {
@@ -150,24 +149,20 @@ public final class PersonalSettings {
             coverage.fileError(category, path, Status.PARSE);
             return null;
         }
-        if (protectedConfig(path, target)) {
-            coverage.fileError(category, path, Status.SKIPPED);
-            return null;
-        }
         Set<String> observed = new HashSet<>();
         Map<String, String> current = absent ? Collections.emptyMap() : read(path, target, chosen, observed);
         // Keep unchanged official defaults out of ordinary choices; archive values were explicitly exported.
         if (!src.isArchive()) {
             from.entrySet().removeIf(entry -> defaultPair(path, entry.getKey(), entry.getValue(),
                 current.get(entry.getKey()), src.modpackVersion(), targetVersion)
-                && legacyDefault(path, entry.getKey(), entry.getValue(), src.modpackVersion(), targetVersion) == null);
+                && changedDefault(path, entry.getKey(), entry.getValue(), src.modpackVersion(), targetVersion) == null);
             if (from.isEmpty()) return null;
         }
         byte[] merged = apply(path, target, chosen, new LinkedHashMap<>(from), new ArrayList<>());
         Map<String, String> planned = merged == null ? Collections.emptyMap() : read(path, merged, chosen);
         Map<String, DefaultChange> oldDefaults = new LinkedHashMap<>();
         from.forEach((key, value) -> {
-            DefaultChange defaults = legacyDefault(path, key, value, src.modpackVersion(), targetVersion);
+            DefaultChange defaults = changedDefault(path, key, value, src.modpackVersion(), targetVersion);
             if (defaults != null) {
                 boolean both = !src.isArchive() && defaultValueEquals(path, key, defaults.targetDefault, current.get(key));
                 oldDefaults.put(key, both ? new DefaultChange(defaults.sourceDefault, defaults.targetDefault, true) : defaults);
@@ -180,7 +175,7 @@ public final class PersonalSettings {
             key -> skipReason(absent, observed, current, key, from.get(key), path));
         for (String key : preview.changes.keySet()) {
             DefaultChange defaults = oldDefaults.get(key);
-            if (defaults != null) preview.legacyDefaults.put(key, defaults);
+            if (defaults != null) preview.changedDefaults.put(key, defaults);
         }
         return preview;
     }
@@ -245,9 +240,6 @@ public final class PersonalSettings {
             }
             return chosen.contains(Category.GAME) && VanillaOptions.allowed(key, value);
         }
-        if (TWEAKS.equals(path)) {
-            return chosen.contains(Category.TWEAKS) && ConfigStore.isPreference(key);
-        }
         if (NEI.equals(path)) {
             return chosen.contains(Category.NEI_PREFS) && value.matches("true|false|-?\\d+|0x[0-9a-fA-F]+")
                 && key.matches("inventory\\.(hidden|itemIDs|itempanelScale|showHotkeys|showItemQuantityWidget|" +
@@ -277,7 +269,7 @@ public final class PersonalSettings {
             && defaultValueEquals(path, key, targetDefault, target);
     }
 
-    private static DefaultChange legacyDefault(String path, String key, String value, String sourceVersion, String targetVersion) {
+    private static DefaultChange changedDefault(String path, String key, String value, String sourceVersion, String targetVersion) {
         String sourceDefault = PackCatalog.defaultValue(path, sourceVersion, key);
         String targetDefault = PackCatalog.defaultValue(path, targetVersion, key);
         return sourceDefault != null && targetDefault != null
@@ -292,7 +284,7 @@ public final class PersonalSettings {
         Map<String,String> values = new LinkedHashMap<>(raw);
         ModPreferences.removeDefaults(path, src.modpackVersion(), values);
         for (Map.Entry<String,String> entry : raw.entrySet()) {
-            if (legacyDefault(path, entry.getKey(), entry.getValue(), src.modpackVersion(), targetVersion) != null
+            if (changedDefault(path, entry.getKey(), entry.getValue(), src.modpackVersion(), targetVersion) != null
                     || src.isArchive())
                 values.putIfAbsent(entry.getKey(), entry.getValue());
         }
@@ -305,14 +297,9 @@ public final class PersonalSettings {
 
     private static Map<String,String> read(String path, byte[] data, Set<Category> chosen, Set<String> observed) {
         if (TWEAKS.equals(path) && chosen.contains(Category.TWEAKS)) {
-            Properties p = new Properties();
-            try {
-                p.load(new java.io.StringReader(new String(data, StandardCharsets.UTF_8)));
-                if (observed != null) observed.addAll(p.stringPropertyNames());
-                return ConfigStore.preferences(p);
-            } catch (IOException | IllegalArgumentException e) {
-                return Collections.emptyMap();
-            }
+            Map<String, String> explicit = tweaks(new String(data, StandardCharsets.UTF_8));
+            if (observed != null) observed.addAll(explicit.keySet());
+            return explicit;
         }
         Map<String,String> values = new LinkedHashMap<>();
         process(path, data, chosen, values, null, observed);
@@ -439,15 +426,14 @@ public final class PersonalSettings {
         return L10n.tr("gtnhclienttweaks.migration.personal.label.tweaks");
     }
 
-    private static boolean protectedConfig(String path, byte[] target) {
-        if (!TWEAKS.equals(path) || target == null) return false;
-        Properties p = new Properties();
+    private static Map<String, String> tweaks(String text) {
+        Properties values = new Properties();
         try {
-            p.load(new java.io.StringReader(new String(target, StandardCharsets.UTF_8)));
-            return ConfigStore.newer(p);
-        } catch (IOException | IllegalArgumentException e) {
-            return true;
+            values.load(new java.io.StringReader(text));
+        } catch (IOException malformed) {
+            throw new IllegalArgumentException(malformed);
         }
+        return ConfigStore.preferences(values);
     }
 
     public static byte[] merge(String path, byte[] target, List<String> warnings, List<MigrationItem> items) {
@@ -482,23 +468,22 @@ public final class PersonalSettings {
             }
             return formatEntries(path, values);
         }
+        if (TWEAKS.equals(path)) {
+            Map<String, String> merged = tweaks(new String(target, StandardCharsets.UTF_8));
+            merged.putAll(values);
+            return formatEntries(path, merged);
+        }
         Map<String,String> existing = new LinkedHashMap<>();
         String result = process(path, target, chosen, existing, values);
         values.keySet().removeAll(existing.keySet());
-        if (TWEAKS.equals(path)) {
-            if (!values.isEmpty() && !result.endsWith("\n")) result += "\n";
-            for (Map.Entry<String,String> e : values.entrySet()) result += e.getKey()+"="+e.getValue()+"\n";
-        } else {
-            if (OPTIONS.equals(path) && values.containsKey(RESOURCE_PACKS)) {
-                String packLine = values.remove(RESOURCE_PACKS);
-                String nl = result.contains("\r\n") ? "\r\n" : "\n";
-                if (!result.isEmpty() && !result.endsWith("\n")) result += nl;
-                result += RESOURCE_PACKS + ":" + packLine + nl;
-            }
-            if (!values.isEmpty()) {
-                warnings.add(L10n.tr("gtnhclienttweaks.migration.personal.warnSkippedKeys", label(path), values.size()));
-            }
+        if (OPTIONS.equals(path) && values.containsKey(RESOURCE_PACKS)) {
+            String packLine = values.remove(RESOURCE_PACKS);
+            String nl = result.contains("\r\n") ? "\r\n" : "\n";
+            if (!result.isEmpty() && !result.endsWith("\n")) result += nl;
+            result += RESOURCE_PACKS + ":" + packLine + nl;
         }
+        if (!values.isEmpty())
+            warnings.add(L10n.tr("gtnhclienttweaks.migration.personal.warnSkippedKeys", label(path), values.size()));
         return result.getBytes(StandardCharsets.UTF_8);
     }
 }

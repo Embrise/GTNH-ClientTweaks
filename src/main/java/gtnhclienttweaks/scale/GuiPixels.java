@@ -2,65 +2,67 @@ package gtnhclienttweaks.scale;
 
 import net.minecraft.client.Minecraft;
 
-/** Conversion between GUI units and physical pixels. q is four times the actual scale. */
+/** Physical coordinates for the renderer hooks. One unit is 0.5x, e.g. five units = 2.5x. */
 public final class GuiPixels {
-    private static boolean halfStep(int q) { return q % 4 == 2; }
-    private static final double BIAS = 0.125;
-
     private GuiPixels() {}
 
-    // Shift both limits equally. A 1/8 physical pixel bias keeps half-pixel
-    // texel boundaries off fragment centres without changing the projection span.
-    public static double limit(double edge, int q) {
-        return halfStep(q) ? edge - BIAS / factor(q) : edge;
-    }
+    static boolean fractional(int units) { return units % 2 != 0; }
+    public static float factor(int units) { return units * 0.5f; }
 
-    public static int outputWidth(int logical, int q) {
-        return halfStep(q) ? Minecraft.getMinecraft().displayWidth : pixels(logical, q);
-    }
-
-    public static int outputHeight(int logical, int q) {
-        return halfStep(q) ? Minecraft.getMinecraft().displayHeight : pixels(logical, q);
-    }
-
-    public static int pixels(int coord, int q) {
-        return halfStep(q) ? Math.round(coord * factor(q)) : coord * (q / 4);
-    }
-
-    public static int span(int length, int q, int start) {
-        return pixels(start + length, q) - pixels(start, q);
-    }
-
-    // Some renderers cache the vanilla integer or recompute it from GameSettings.
-    public static int current(int scale) {
-        if (scale < 2) return scale * 4;
+    // Some mods cache Minecraft's integer instead of keeping the scaled resolution.
+    public static int current(int base) {
+        if (base < 2) return 2 * base;
         Minecraft mc = Minecraft.getMinecraft();
-        return Scale.quarters(scale, mc.gameSettings.guiScale, mc.displayWidth, mc.displayHeight);
+        return Scale.halves(base, mc.gameSettings.guiScale, mc.displayWidth, mc.displayHeight);
     }
 
-    public static int spanEndingAt(int length, int q, int end) {
-        return span(length, q, end - length);
+    // Apply the same 1/8 physical pixel bias at both projection limits.
+    public static double limit(double edge, int units) {
+        return fractional(units) ? edge - 0.125 / factor(units) : edge;
     }
 
-    // A bottom-up logical Y was computed from ceil(displayHeight / scale).
-    public static int fromBottom(int y, int q) {
-        if (!halfStep(q)) return pixels(y, q);
-        int h = Minecraft.getMinecraft().displayHeight;
-        return h - pixels((int)Math.ceil(h / (double)factor(q)) - y, q);
+    public static int outputWidth(int logical, int units) {
+        return fractional(units) ? Minecraft.getMinecraft().displayWidth : pixels(logical, units);
     }
 
-    public static int bottomSpan(int length, int q, int y) {
-        return fromBottom(y + length, q) - fromBottom(y, q);
+    public static int outputHeight(int logical, int units) {
+        return fractional(units) ? Minecraft.getMinecraft().displayHeight : pixels(logical, units);
     }
 
-    public static int exactBottom(double original, int q, int end) {
-        return halfStep(q) ? Minecraft.getMinecraft().displayHeight - pixels(end, q)
-                : (int)(original * factor(q));
+    // Round each edge once, including negative coordinates. Adjacent rectangles then have no seam.
+    public static int pixels(int edge, int units) {
+        return (int) Math.round(edge * (double) units / 2);
     }
 
-    public static int bottom(int original, int q, int top, int height) {
-        return halfStep(q) ? Minecraft.getMinecraft().displayHeight - pixels(top + height, q) : pixels(original, q);
+    public static int span(int length, int units, int start) {
+        return pixels(start + length, units) - pixels(start, units);
     }
 
-    public static float factor(int q) { return q / 4f; }
+    public static int spanEndingAt(int length, int units, int end) {
+        return span(length, units, end - length);
+    }
+
+    // GL counts up from the bottom. A mod may have subtracted from the rounded-up GUI height.
+    static int bottomEdge(int y, int units, int displayHeight) {
+        int logicalHeight = (int) Math.ceil(displayHeight / (double) factor(units));
+        return displayHeight - pixels(logicalHeight - y, units);
+    }
+
+    public static int fromBottom(int y, int units) {
+        return fractional(units) ? bottomEdge(y, units, Minecraft.getMinecraft().displayHeight) : pixels(y, units);
+    }
+
+    public static int bottomSpan(int length, int units, int y) {
+        return fromBottom(y + length, units) - fromBottom(y, units);
+    }
+
+    public static int exactBottom(double original, int units, int end) {
+        return fractional(units) ? Minecraft.getMinecraft().displayHeight - pixels(end, units)
+                : (int) (original * factor(units));
+    }
+
+    public static int bottom(int original, int units, int top, int height) {
+        return fractional(units) ? Minecraft.getMinecraft().displayHeight - pixels(top + height, units)
+                : pixels(original, units);
+    }
 }

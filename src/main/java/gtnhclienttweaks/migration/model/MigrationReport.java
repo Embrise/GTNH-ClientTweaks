@@ -4,67 +4,33 @@ import gtnhclienttweaks.common.L10n;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 
-public final class MigrationReport {
-    public final int itemsProcessed;
-    public final int filesWritten;
-    public final int settingsFiles, extraFiles;
-    public final int addedVeins;
-    public final int addedFluids;
-    public final int addedWaypoints;
-    public final int mergedTiles;
-    public final int addedNodes;
-    public final int addedNeiLines;
-    public final int addedServers;
-    public final Path backupDir;
-    public final Path outputZip;
-    public final List<String> warnings, importedWorlds;
+/** The import worker publishes one immutable receipt after the backup is committed. */
+public record MigrationReport(int filesWritten, Path backupDir, Map<Change, Integer> changes,
+        List<String> warnings, List<String> importedWorlds) {
+    public enum Change {
+        SETTINGS("settings"), EXTRAS("extra"), VEINS("veins"), FLUIDS("fluids"), WAYPOINTS("waypoints"),
+        TILES("tiles"), NODES("nodes"), BOOKMARKS("neiLines"), SERVERS("servers");
 
-    public MigrationReport(
-        int itemsProcessed,
-        int filesWritten, int settingsFiles, int extraFiles,
-        int addedVeins,
-        int addedFluids,
-        int addedWaypoints,
-        int mergedTiles,
-        int addedNodes,
-        int addedNeiLines,
-        int addedServers,
-        Path backupDir,
-        Path outputZip,
-        List<String> warnings, List<String> importedWorlds
-    ) {
-        this.itemsProcessed = itemsProcessed;
-        this.filesWritten = filesWritten;
-        this.settingsFiles = settingsFiles;
-        this.extraFiles = extraFiles;
-        this.addedVeins = addedVeins;
-        this.addedFluids = addedFluids;
-        this.addedWaypoints = addedWaypoints;
-        this.mergedTiles = mergedTiles;
-        this.addedNodes = addedNodes;
-        this.addedNeiLines = addedNeiLines;
-        this.addedServers = addedServers;
-        this.backupDir = backupDir;
-        this.outputZip = outputZip;
-        this.warnings = warnings;
-        this.importedWorlds = java.util.Collections.unmodifiableList(new ArrayList<>(importedWorlds));
+        final String key;
+        Change(String name) { key = "gtnhclienttweaks.migration.report." + name; }
     }
 
+    public MigrationReport {
+        changes = Map.copyOf(changes);
+        warnings = List.copyOf(warnings);
+        importedWorlds = List.copyOf(importedWorlds);
+    }
+
+    public int count(Change type) { return changes.getOrDefault(type, 0); }
+
     public String toSummaryText() {
-        if (outputZip != null) {
-            return L10n.tr("gtnhclienttweaks.migration.report.export", outputZip.getFileName(), filesWritten);
-        }
         List<String> parts = new ArrayList<>();
-        if (settingsFiles > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.settings", settingsFiles));
-        if (extraFiles > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.extra", extraFiles));
-        if (addedVeins > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.veins", addedVeins));
-        if (addedFluids > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.fluids", addedFluids));
-        if (addedWaypoints > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.waypoints", addedWaypoints));
-        if (mergedTiles > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.tiles", mergedTiles));
-        if (addedNodes > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.nodes", addedNodes));
-        if (addedNeiLines > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.neiLines", addedNeiLines));
-        if (addedServers > 0) parts.add(L10n.tr("gtnhclienttweaks.migration.report.servers", addedServers));
+        for (Change type : Change.values()) {
+            int count = count(type);
+            if (count > 0) parts.add(L10n.tr(type.key, count));
+        }
         String delta = parts.isEmpty()
             ? L10n.tr(filesWritten == 0 ? "gtnhclienttweaks.migration.report.noChange" : "gtnhclienttweaks.migration.report.written")
             : String.join(L10n.tr("gtnhclienttweaks.migration.listSep"), parts);

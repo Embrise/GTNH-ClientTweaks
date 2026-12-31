@@ -79,12 +79,12 @@ jobs:
               test ! -e release-entry.json
               test ! -e notes.md
               ;;
-            prerelease|stable|rev)
+            prerelease|stable)
               jq -e --arg version "${jar#GTNH-ClientTweaks-}" --arg hash "$(cut -d' ' -f1 *.sha256)" \
                 --arg track "${GITHUB_REF_NAME%%/*}" --slurpfile config "../../releases/${GITHUB_REF_NAME%%/*}/compatibility.json" \
                 --argjson bytes "$(stat -c%s *.jar)" --arg file "$jar" \
                 '.version + ".jar" == $version and .sha256 == $hash and .size == $bytes and .fileName == $file
-                 and .track == $track and .gtnhRange == $config[0].gtnhRange
+                 and (.version | startswith($track + "-")) and .gtnhRange == $config[0].gtnhRange
                  and .requiredMods == $config[0].requiredMods' release-entry.json
               ;;
             *) exit 1 ;;

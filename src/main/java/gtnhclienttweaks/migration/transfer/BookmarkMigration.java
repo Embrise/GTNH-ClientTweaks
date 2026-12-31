@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration.transfer;
 
+import gtnhclienttweaks.migration.model.MigrationReport.Change;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.merge.NeiBookmarks;
@@ -35,10 +36,10 @@ final class BookmarkMigration implements NativeFeature {
     }
 
     @Override public Risk risk(Check check, MigrationItem item) throws IOException {
-        return check.compare(item, Risk.NEI_CONFLICT, false, false);
+        return check.compare(item, Risk.NEI_CONFLICT);
     }
 
-    @Override public void stage(ImportSession session, MigrationItem item, Set<String> identicalTiles) throws IOException {
+    @Override public void stage(ImportSession session, MigrationItem item) throws IOException {
         MigrationProgress.report(session.progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeNei"));
         for (String rel : item.files()) {
             boolean isBookmarks = rel.endsWith("bookmarks.ini");
@@ -52,7 +53,7 @@ final class BookmarkMigration implements NativeFeature {
             if (res.changed) {
                 session.writeMerged(dst, dstBytes, res.data);
             }
-            session.addedNeiLines += res.addedCount;
+            session.count(Change.BOOKMARKS, res.addedCount);
         }
         session.estimate.advance();
     }

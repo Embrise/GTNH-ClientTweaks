@@ -102,7 +102,9 @@ public abstract class GitVersion implements ValueSource<String, GitVersion.Param
 
     static Parsed readTag(String tag) {
         Parsed parsed = VersionRules.parseTag(tag);
-        if (parsed == null) parsed = VersionRules.parseHistorical(tag);
+        // Reserve existing repository tags without exposing their spelling to the installed client.
+        if (parsed == null && tag.length() <= 200)
+            parsed = VersionRules.parse(tag.replaceFirst("^v?([0-9.]+)-v?", "$1-"));
         return parsed != null && parsed.tag() != null ? parsed : null;
     }
 

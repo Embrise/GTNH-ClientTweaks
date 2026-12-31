@@ -10,7 +10,7 @@ import java.nio.file.attribute.BasicFileAttributes;
 
 /** One writer per instance. Only owned, unpublished staging directories may be reclaimed. */
 final class StagingArea implements AutoCloseable {
-    private static final String OWNER = ".clienttweaks-staging-v1";
+    private static final String OWNER = ".clienttweaks-owned";
     private final FileChannel lock;
     final Path dir;
     private final Path ownedRealDirectory;

@@ -94,7 +94,7 @@ final class DetailContent {
                 ? "gtnhclienttweaks.migration.detail.label.packModified"
                 : "gtnhclienttweaks.migration.detail.label.packExported"), time, UiChrome.TEXT_SUB, false, 2);
         }
-        String contents = formatCategoryCounts(s.personalCount, s.multiplayerCount, s.worldCount, s.extraCount, s.customCfgCount, s.fileCount);
+        String contents = formatCategoryCounts(s.counts, s.fileCount);
         if (!contents.isEmpty()) {
             card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.contents"),
                 contents, UiChrome.TEXT_SUB, false, 2);
@@ -120,7 +120,6 @@ final class DetailContent {
     }
 
     static String backupOpLabel(BackupCatalog.BackupInfo info) {
-        if (info.legacy) return L10n.tr("gtnhclienttweaks.migration.backup.opLegacy");
         if ("import".equals(info.operation)) return L10n.tr("gtnhclienttweaks.migration.backup.opImport");
         if ("restore".equals(info.operation)) return L10n.tr("gtnhclienttweaks.migration.backup.opRestore");
         return L10n.tr("gtnhclienttweaks.migration.backup.opAuto");
@@ -139,9 +138,7 @@ final class DetailContent {
         if (info.totalFiles() > 0) {
             return L10n.tr("gtnhclienttweaks.migration.backup.cardCounts", info.overwrittenCount, info.addedCount);
         }
-        return L10n.tr(info.legacy
-            ? "gtnhclienttweaks.migration.backup.cardLegacy"
-            : "gtnhclienttweaks.migration.backup.cardFallback");
+        return L10n.tr("gtnhclienttweaks.migration.backup.cardFallback");
     }
 
     static DetailRenderer.DetailCard backupDetail(Path p, BackupCatalog.BackupInfo info) {
@@ -178,16 +175,12 @@ final class DetailContent {
         return card;
     }
 
-    static String buildExportSummary(List<MigrationItem> items) {
-        Map<SummaryGroup, Integer> counts = new EnumMap<>(SummaryGroup.class);
-        for (MigrationItem it : items)
-            if (it.selected()) counts.merge(it.category.summaryGroup(), 1, Integer::sum);
-        return formatCategoryCounts(counts.getOrDefault(SummaryGroup.PERSONAL, 0),
-            counts.getOrDefault(SummaryGroup.MULTIPLAYER, 0), counts.getOrDefault(SummaryGroup.WORLD, 0),
-            counts.getOrDefault(SummaryGroup.EXTRAS, 0), counts.getOrDefault(SummaryGroup.CUSTOM_CFG, 0), 0);
-    }
-
-    static String formatCategoryCounts(int personal, int multiplayer, int worlds, int extras, int customCfg, int fileCount) {
+    static String formatCategoryCounts(Map<SummaryGroup, Integer> counts, int fileCount) {
+        int personal = counts.getOrDefault(SummaryGroup.PERSONAL, 0);
+        int multiplayer = counts.getOrDefault(SummaryGroup.MULTIPLAYER, 0);
+        int worlds = counts.getOrDefault(SummaryGroup.WORLD, 0);
+        int extras = counts.getOrDefault(SummaryGroup.EXTRAS, 0);
+        int customCfg = counts.getOrDefault(SummaryGroup.CUSTOM_CFG, 0);
         int total = personal + multiplayer + worlds + extras + customCfg;
         if (total == 0) {
             return fileCount > 0 ? L10n.tr("gtnhclienttweaks.migration.detail.fileCount", fileCount) : "";
@@ -301,10 +294,10 @@ final class DetailContent {
             : "gtnhclienttweaks.migration.diff.chosen", selected, total);
     }
 
-    static String legacyStatus(SelectionSummary summary) {
-        if (summary.legacyDefaults.isEmpty()) return "";
-        return L10n.tr("gtnhclienttweaks.migration.legacy.status", summary.legacySelected,
-            summary.legacyDefaults.size() - summary.legacySelected);
+    static String defaultsStatus(SelectionSummary summary) {
+        if (summary.changedDefaults.isEmpty()) return "";
+        return L10n.tr("gtnhclienttweaks.migration.packDefaults.status", summary.selectedDefaults,
+            summary.changedDefaults.size() - summary.selectedDefaults);
     }
 
     private static String displayDefault(String path, String key, String value) {
@@ -313,17 +306,17 @@ final class DetailContent {
         return PreferenceNames.displayChange(path, key, new SettingsReview.SettingChange(null, value)).value;
     }
 
-    static String legacyNote(String path, String key, String source, String target) {
-        return L10n.tr("gtnhclienttweaks.migration.legacy.changed",
+    static String defaultChangeNote(String path, String key, String source, String target) {
+        return L10n.tr("gtnhclienttweaks.migration.packDefaults.changed",
             displayDefault(path, key, source), displayDefault(path, key, target));
     }
 
     /** An explicit, read-only list, including both carried and retained values. */
-    static DetailRenderer.DetailCard legacyDetails(SelectionSummary summary) {
+    static DetailRenderer.DetailCard defaultsDetails(SelectionSummary summary) {
         DetailRenderer.DetailCard card = new DetailRenderer.DetailCard("", UiChrome.TEXT_PRIMARY);
-        card.addText(legacyStatus(summary), UiChrome.TEXT_PRIMARY);
+        card.addText(defaultsStatus(summary), UiChrome.TEXT_PRIMARY);
         String lastPath = "";
-        for (DefaultChoice choice : summary.legacyDefaults) {
+        for (DefaultChoice choice : summary.changedDefaults) {
             String identity = choice.category() + ":" + choice.path();
             if (!identity.equals(lastPath)) {
                 lastPath = identity;
@@ -334,10 +327,10 @@ final class DetailContent {
             String result = choice.selected() ? values.value : values.before == null
                 ? L10n.tr("gtnhclienttweaks.migration.diff.noCurrentValue") : values.before;
             card.add(label.isEmpty() ? choice.key() : label,
-                L10n.tr(choice.selected() ? "gtnhclienttweaks.migration.legacy.applied"
-                    : "gtnhclienttweaks.migration.legacy.retained", result),
+                L10n.tr(choice.selected() ? "gtnhclienttweaks.migration.packDefaults.applied"
+                    : "gtnhclienttweaks.migration.packDefaults.retained", result),
                 choice.selected() ? UiChrome.TEXT_PRIMARY : UiChrome.TEXT_SUB);
-            card.addText(legacyNote(choice.path(), choice.key(), choice.defaults().sourceDefault, choice.defaults().targetDefault),
+            card.addText(defaultChangeNote(choice.path(), choice.key(), choice.defaults().sourceDefault, choice.defaults().targetDefault),
                 UiChrome.TEXT_SUB);
         }
         return card;
@@ -384,10 +377,10 @@ final class DetailContent {
         preview.changes.forEach((key, values) -> {
             if (!selectedOnly || item.settings().includesSetting(path, key)) {
                 String note = preview.notes.get(key);
-                SettingsReview.DefaultChange legacy = preview.legacyDefaults.get(key);
-                boolean bothDefaults = legacy != null && legacy.bothOfficialDefaults;
-                if (legacy != null && !bothDefaults) {
-                    String defaults = L10n.tr("gtnhclienttweaks.migration.legacy.notice");
+                SettingsReview.DefaultChange changeInDefault = preview.changedDefaults.get(key);
+                boolean bothDefaults = changeInDefault != null && changeInDefault.bothOfficialDefaults;
+                if (changeInDefault != null && !bothDefaults) {
+                    String defaults = L10n.tr("gtnhclienttweaks.migration.packDefaults.notice");
                     note = note == null || note.isEmpty() ? defaults : note + "\n" + defaults;
                 }
                 settings.add(new SettingPresentation(path, key, values, note, bothDefaults));

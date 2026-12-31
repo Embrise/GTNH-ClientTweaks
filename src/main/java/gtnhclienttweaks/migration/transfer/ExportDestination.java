@@ -8,6 +8,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.FileTime;
 import java.text.SimpleDateFormat;
 import java.util.Date;
 import java.util.Locale;
@@ -70,8 +72,22 @@ public final class ExportDestination {
         return parent == null ? java.nio.file.Paths.get(fileName).toAbsolutePath().normalize() : parent.resolve(fileName);
     }
 
-    public static Path approvedReplacement(Path chosen, Path normalized) {
-        return chosen.equals(normalized) && ordinaryFile(chosen) ? chosen : null;
+    /** A save dialog approves only the file it showed, never a later occupant of that path. */
+    public record Replacement(Path path, Path realPath, Object key, FileTime created, FileTime modified, long bytes) {}
+
+    public static Replacement approvedReplacement(Path chosen, Path normalized) {
+        if (!chosen.equals(normalized)) return null;
+        Path target = chosen.toAbsolutePath().normalize();
+        try {
+            if (target.getParent() == null) return null;
+            DataSource.checkedPath(target.getParent(), target);
+            var attrs = Files.readAttributes(target, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+            if (!attrs.isRegularFile() || attrs.isOther()) return null;
+            return new Replacement(target, target.toRealPath(), attrs.fileKey(), attrs.creationTime(),
+                attrs.lastModifiedTime(), attrs.size());
+        } catch (IOException | SecurityException unavailable) {
+            return null;
+        }
     }
 
     /** Pure name syntax for the editor: never probe a slow or disconnected destination while typing. */
@@ -81,30 +97,19 @@ public final class ExportDestination {
     }
 
     // A dialog returns the exact path. Rebuilding it from a display stem would strip a second .zip.
-    public static String validatePicked(Path candidate, Path approved) {
+    public static String validatePicked(Path candidate, Replacement approved) {
         String error = validatePickedSyntax(candidate);
         return error != null ? error : checkExisting(candidate, approved);
     }
 
-    private static String checkExisting(Path candidate, Path approved) {
-        if (Files.notExists(candidate, LinkOption.NOFOLLOW_LINKS)) return null;
-        return candidate.equals(approved) && ordinaryFile(candidate)
-            ? null : L10n.tr("gtnhclienttweaks.migration.exportExists");
-    }
-
-    private static boolean ordinaryFile(Path file) {
-        Path target = file.toAbsolutePath().normalize();
-        try {
-            if (target.getParent() == null) return false;
-            DataSource.checkedPath(target.getParent(), target);
-            return Files.isRegularFile(target, LinkOption.NOFOLLOW_LINKS);
-        } catch (IOException | SecurityException e) {
-            return false;
-        }
+    private static String checkExisting(Path candidate, Replacement approved) {
+        boolean allowed = approved == null ? Files.notExists(candidate, LinkOption.NOFOLLOW_LINKS)
+            : approved.equals(approvedReplacement(candidate, candidate));
+        return allowed ? null : L10n.tr("gtnhclienttweaks.migration.exportExists");
     }
 
     /** Validate the exact entry, without rejecting an explicitly chosen linked parent directory. */
-    static void checkWrite(Path source, Path target, boolean overwrite) throws IOException {
+    static void checkWrite(Path source, Path target, Replacement approved) throws IOException {
         Path parent = target.getParent();
         if (parent == null || target.getFileName() == null
                 || exportFileNameError(target.getFileName().toString()) != null)
@@ -118,17 +123,13 @@ public final class ExportDestination {
             if (ancestor == null) throw DataSource.invalid();
         }
         Path realParent = ancestor.toRealPath().resolve(ancestor.relativize(parent));
-        if (target.startsWith(source.resolve("saves")) || realParent.startsWith(realSource.resolve("saves")))
-            throw DataSource.invalid();
-        if (checkExisting(target, overwrite ? target : null) != null)
-            throw new IOException(L10n.tr("gtnhclienttweaks.migration.exportExists"));
-    }
-
-    public static long size(Path target) {
-        try {
-            return Files.size(target);
-        } catch (IOException ignored) {
-            return 0L;
+        for (String folder : new String[]{"saves", "resourcepacks", "shaderpacks"}) {
+            if (target.startsWith(source.resolve(folder)) || realParent.startsWith(realSource.resolve(folder)))
+                throw DataSource.invalid();
         }
+        if (realParent.startsWith(ClientTweaksPaths.backups(realSource)) ||
+                realParent.startsWith(ClientTweaksPaths.temp(realSource))) throw DataSource.invalid();
+        if (checkExisting(target, approved) != null)
+            throw new IOException(L10n.tr("gtnhclienttweaks.migration.exportExists"));
     }
 }

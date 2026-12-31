@@ -2,27 +2,27 @@ package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.ClientTweaksPaths;
-import gtnhclienttweaks.migration.transfer.ExportDestination;
-import gtnhclienttweaks.migration.transfer.MigrationPreview;
 import gtnhclienttweaks.migration.discovery.InstanceDiscovery;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
-import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationPlan;
 import gtnhclienttweaks.migration.model.MigrationSelection;
+import gtnhclienttweaks.migration.source.ArchiveDiscovery;
 import gtnhclienttweaks.migration.source.SourceInfo;
 import gtnhclienttweaks.migration.transfer.BackupCatalog;
+import gtnhclienttweaks.migration.transfer.ExportDestination;
+import gtnhclienttweaks.migration.transfer.MigrationPreview;
 import gtnhclienttweaks.migration.transfer.RecoveryNoticeState;
-import gtnhclienttweaks.migration.source.ArchiveDiscovery;
+import gtnhclienttweaks.ui.migration.HomePage.Task;
+import gtnhclienttweaks.ui.migration.ItemList.Row;
 import gtnhclienttweaks.ui.shared.DesktopActions;
 import gtnhclienttweaks.ui.shared.SingleClickScreen;
 import gtnhclienttweaks.ui.shared.UiChrome;
-import gtnhclienttweaks.ui.migration.HomePage.Task;
-import gtnhclienttweaks.ui.migration.ItemList.Row;
 import java.nio.file.*;
 import java.util.*;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
 import org.lwjgl.input.Mouse;
+
 import static gtnhclienttweaks.ui.migration.DetailContent.*;
 
 /**
@@ -44,9 +44,9 @@ public final class MigrationScreen extends SingleClickScreen {
     private String instance, currentPackVersion;
     final TaskActivity activity = new TaskActivity();
     private String error = "";
-    private enum Overlay { NONE, ERROR, LEGACY }
+    private enum Overlay { NONE, ERROR, PACK_DEFAULTS }
     private Overlay overlay = Overlay.NONE;
-    private int legacyDetailScroll;
+    private int defaultsDetailScroll;
     private int overlayOffset, readingOffset;
 
     private boolean pendingRecoveryOpen;
@@ -117,13 +117,13 @@ public final class MigrationScreen extends SingleClickScreen {
             compareMods(review, this::beginReview);
             return;
         }
-        review.freeze(exporting() && review.mods.include);
+        review.freeze();
         if (exporting()) review.form.ensureDefault(gameDir());
         go(MigrationPage.REVIEW);
     }
 
-    private void toggleConfirmation(MigrationPlan expected, boolean source) {
-        if (flow.page() == MigrationPage.REVIEW && flow.review().toggleConfirmation(expected, source)) refresh();
+    private void toggleConfirmation(MigrationPlan expected, MigrationPlan.Confirmation check) {
+        if (flow.page() == MigrationPage.REVIEW && flow.review().toggleConfirmation(expected, check)) refresh();
     }
 
     private void cancelTreeClick() {
@@ -192,11 +192,11 @@ public final class MigrationScreen extends SingleClickScreen {
 
         if (overlay != Overlay.NONE) {
             frame.title = L10n.tr(overlay == Overlay.ERROR ? "gtnhclienttweaks.migration.err.details"
-                : "gtnhclienttweaks.migration.legacy.title");
+                : "gtnhclienttweaks.migration.packDefaults.title");
             frame.hint = "";
             if (overlay == Overlay.ERROR) frame.pageCards.add(new DetailRenderer.DetailCard("", UiChrome.ACCENT_RED)
                 .addText(currentError(), UiChrome.ACCENT_RED));
-            else frame.pageCards.add(legacyDetails(flow.review().summary()));
+            else frame.pageCards.add(defaultsDetails(flow.review().summary()));
             int footer = frame.compact(this.fontRendererObj, list);
             controls.back(frame.left, footer, 76, frame.backLabel, true);
             return;
@@ -211,7 +211,7 @@ public final class MigrationScreen extends SingleClickScreen {
             case BACKUPS: flow.backups().renderList(frame, list, controls, () -> go(MigrationPage.RESTORE),
                 this::acknowledgeBackup, () -> openDirectory(ClientTweaksPaths.backups(gameDir()))); break;
             case RESTORE: flow.backups().renderRestore(frame, list, this.fontRendererObj, controls, currentClientLabel(), this::confirm); return;
-            case DONE: PageCards.renderResult(frame, list, this.fontRendererObj, controls, flow.task(), flow.outcome(),
+            case DONE: PageCards.renderResult(frame, list, this.fontRendererObj, controls, flow.outcome(),
                 this::openDirectory, () -> go(MigrationPage.HOME), this.mc::shutdown); return;
             default: throw new AssertionError(page);
         }
@@ -270,7 +270,7 @@ public final class MigrationScreen extends SingleClickScreen {
     private boolean clickReviewConsent(int x, int y, int button) {
         if (button != 0 || frame.reviewFooter == null || activity.busy() || list.fullDetail) return false;
         for (ReviewFooter.Consent c : frame.reviewFooter.consents) if (c.hit(x, y)) {
-            toggleConfirmation(flow.review().plan, c.source);
+            toggleConfirmation(flow.review().plan, c.check);
             return true;
         }
         return false;
@@ -314,12 +314,12 @@ public final class MigrationScreen extends SingleClickScreen {
     private void back() {
         if (activity.busy()) return;
         if (overlay != Overlay.NONE) {
-            boolean wasLegacy = overlay == Overlay.LEGACY;
+            boolean wasDefaults = overlay == Overlay.PACK_DEFAULTS;
             overlay = Overlay.NONE;
             list.offset = overlayOffset;
             initGui();
-            if (wasLegacy && list.inspectedRow != null && list.inspectedRow.detailCard != null)
-                list.inspectedRow.detailCard.scrollY = legacyDetailScroll;
+            if (wasDefaults && list.inspectedRow != null && list.inspectedRow.detailCard != null)
+                list.inspectedRow.detailCard.scrollY = defaultsDetailScroll;
             return;
         }
         if (list.fullDetail && !frame.useSidePanel) {
@@ -510,7 +510,7 @@ public final class MigrationScreen extends SingleClickScreen {
             if (target == null) return;
             worker(L10n.tr("gtnhclienttweaks.migration.worker.exporting"),
                 MigrationJobs.export(flow.review().preview, flow.review().plan, game, instance, target, currentWindowTitle(),
-                    target.equals(form.approvedOverwrite), form.exportNote, this::finish));
+                    form.approvedOverwrite, form.exportNote, this::finish));
         } else {
             worker(L10n.tr("gtnhclienttweaks.migration.worker.importing"),
                 MigrationJobs.importData(flow.review().preview, flow.review().plan, game, playerUuid(), currentPackVersion, this::finish));
@@ -562,10 +562,10 @@ public final class MigrationScreen extends SingleClickScreen {
     }
 
     protected void mouseClicked(int x, int y, int button) {
-        if (!activity.busy() && button == 0 && legacyActionHit(x, y)) {
-            overlay = Overlay.LEGACY;
+        if (!activity.busy() && button == 0 && defaultsActionHit(x, y)) {
+            overlay = Overlay.PACK_DEFAULTS;
             overlayOffset = list.offset;
-            legacyDetailScroll = list.inspectedRow == null || list.inspectedRow.detailCard == null
+            defaultsDetailScroll = list.inspectedRow == null || list.inspectedRow.detailCard == null
                 ? 0 : list.inspectedRow.detailCard.scrollY;
             initGui();
             return;
@@ -680,10 +680,10 @@ public final class MigrationScreen extends SingleClickScreen {
 
         if (frame.reviewFooter != null) {
             frame.reviewFooter.draw(this.fontRendererObj, mx, my, list.rangeText(), flow.review().plan, activity,
-                legacyStatus(flow.review().summary()), currentError());
+                defaultsStatus(flow.review().summary()), currentError());
         } else drawListFooter();
         super.drawScreen(mx, my, dt);
-        if (page == MigrationPage.SELECT && flow.review().ordinaryExclusions && !activity.busy()) {
+        if (page == MigrationPage.SELECT && flow.review().choices.ordinaryExclusions && !activity.busy()) {
             // A disabled regular-all button can still explain why optional choices are not automatic.
             for (Object obj : this.buttonList) {
                 GuiButton b = (GuiButton) obj;
@@ -707,7 +707,7 @@ public final class MigrationScreen extends SingleClickScreen {
         int statusRight = list.useSidePanel ? list.detailRight : frame.right;
         boolean oldClientSources = flow.page() == MigrationPage.SOURCE && flow.task() == Task.INSTANCE && !list.fullDetail;
         int statusY = statusY();
-        if (!activity.busy() && hasLegacyDefaults()) drawLegacyStatus(statusY - frame.countFooterExtra() - 12, statusRight);
+        if (!activity.busy() && hasDefaultChanges()) drawDefaultsStatus(statusY - frame.countFooterExtra() - 12, statusRight);
         if (!activity.busy() && !currentError().isEmpty()) {
             drawErrorStatus(frame.left, statusY, statusRight);
             return;
@@ -757,28 +757,28 @@ public final class MigrationScreen extends SingleClickScreen {
         }
     }
 
-    private boolean hasLegacyDefaults() {
+    private boolean hasDefaultChanges() {
         return (flow.page() == MigrationPage.SELECT || flow.page() == MigrationPage.REVIEW)
-            && !flow.review().summary().legacyDefaults.isEmpty();
+            && !flow.review().summary().changedDefaults.isEmpty();
     }
 
-    private int legacyActionX(int right) {
-        return right - this.fontRendererObj.getStringWidth(L10n.tr("gtnhclienttweaks.migration.legacy.view"));
+    private int defaultsActionX(int right) {
+        return right - this.fontRendererObj.getStringWidth(L10n.tr("gtnhclienttweaks.migration.packDefaults.view"));
     }
 
-    private boolean legacyActionHit(int x, int y) {
-        if (overlay != Overlay.NONE || !hasLegacyDefaults() || frame.compactLayout) return false;
-        if (frame.reviewFooter != null) return frame.reviewFooter.legacyHit(x, y);
+    private boolean defaultsActionHit(int x, int y) {
+        if (overlay != Overlay.NONE || !hasDefaultChanges() || frame.compactLayout) return false;
+        if (frame.reviewFooter != null) return frame.reviewFooter.defaultsHit(x, y);
         int right = frame.actionRight;
         int top = statusY() - frame.countFooterExtra() - 12;
-        return x >= legacyActionX(right) && x < right && y >= top && y < top + 10;
+        return x >= defaultsActionX(right) && x < right && y >= top && y < top + 10;
     }
 
-    private void drawLegacyStatus(int y, int right) {
-        int action = legacyActionX(right);
-        UiChrome.drawTrimmed(this.fontRendererObj, legacyStatus(flow.review().summary()), frame.left,
+    private void drawDefaultsStatus(int y, int right) {
+        int action = defaultsActionX(right);
+        UiChrome.drawTrimmed(this.fontRendererObj, defaultsStatus(flow.review().summary()), frame.left,
             y, Math.max(0, action - frame.left - 5), UiChrome.TEXT_PRIMARY);
-        this.fontRendererObj.drawStringWithShadow(L10n.tr("gtnhclienttweaks.migration.legacy.view"), action, y, UiChrome.ACCENT_BLUE);
+        this.fontRendererObj.drawStringWithShadow(L10n.tr("gtnhclienttweaks.migration.packDefaults.view"), action, y, UiChrome.ACCENT_BLUE);
     }
 
     private String currentError() {
@@ -821,7 +821,7 @@ public final class MigrationScreen extends SingleClickScreen {
                 Path chosen = DesktopActions.chooseSaveZip(suggested, initialDir);
                 Path exact = chosen == null ? null : chosen.toAbsolutePath().normalize();
                 Path normalized = exact == null ? null : ExportDestination.fromDialog(exact);
-                Path approved = exact == null ? null : ExportDestination.approvedReplacement(exact, normalized);
+                var approved = exact == null ? null : ExportDestination.approvedReplacement(exact, normalized);
                 String pickedError = normalized == null ? null : ExportDestination.validatePicked(normalized, approved);
                 return () -> {
                     if (exact != null) form.applyPicked(exact, approved);

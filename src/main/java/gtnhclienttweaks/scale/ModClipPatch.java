@@ -116,7 +116,7 @@ final class ModClipPatch {
                         || !((FieldInsnNode)next(next(n))).name.equals("scale")
                         || next(next(next(n))).getOpcode() != FMUL) return false;
                 code.set(next(n), pixels("factor", "(I)F"));
-                code.set(n, new FieldInsnNode(GETFIELD, SR, Q, "I"));
+                code.set(n, readScale());
                 return true;
             }
             if (direct || cachedScale(n)) {
@@ -133,7 +133,7 @@ final class ModClipPatch {
                     && (name.endsWith("$Scissor") || name.endsWith("$EntriesList")))) products.add(op);
             else return false;
             if (direct) {
-                AbstractInsnNode get = new FieldInsnNode(GETFIELD, SR, Q, "I");
+                AbstractInsnNode get = readScale();
                 code.set(n, get);
                 n = get;
             }
@@ -147,7 +147,7 @@ final class ModClipPatch {
                 AbstractInsnNode load = before(op, 1);
                 if (load.getOpcode() != ILOAD || ((VarInsnNode)load).var != scale) return false;
                 code.set(load, new VarInsnNode(ALOAD, sr));
-                code.insertBefore(op, new FieldInsnNode(GETFIELD, SR, Q, "I"));
+                code.insertBefore(op, readScale());
             }
         } else if (source != null) {
             for (AbstractInsnNode n = scene ? viewport : clip; n != null; n = n.getNext()) {
@@ -155,7 +155,7 @@ final class ModClipPatch {
                 if (n.getOpcode() == ILOAD) return false;
                 break;
             }
-            if (srCall(source, "func_78325_e")) code.set(source, new FieldInsnNode(GETFIELD, SR, Q, "I"));
+            if (srCall(source, "func_78325_e")) code.set(source, readScale());
             else code.insertBefore(next(source), pixels("current", "(I)I"));
         } else if (parameter) {
             for (AbstractInsnNode op : products) code.insertBefore(op, pixels("current", "(I)I"));

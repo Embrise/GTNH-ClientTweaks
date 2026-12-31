@@ -1,72 +1,77 @@
 package gtnhclienttweaks.scale;
 
-import gtnhclienttweaks.config.ConfigStore;
 import gtnhclienttweaks.Plugin;
+import gtnhclienttweaks.config.ConfigStore;
 import java.io.IOException;
+import net.minecraft.client.Minecraft;
 
+/** Angelica uses slider positions. Minecraft still stores an integer. Rendering uses half units. */
 public final class Scale {
-    // Zero means integer scaling. Otherwise store the integer below the selected half step.
-    // The core plugin has already read and normalized the startup configuration.
-    // Keep Minecraft class loading lazy and do not read or write the same configuration again.
     private static volatile int halfBase = Plugin.initialHalfBase();
 
-    // Slider: Auto, 1, 2, 2.5, 3, 3.5, 4, ...
+    private Scale() {}
+
+    // Auto, 1x, 2x, 2.5x, 3x, 3.5x, ...
+    private static int position(int base, boolean half) {
+        return base < 2 ? base : 2 * (base - 1) + (half ? 1 : 0);
+    }
+
     public static int position(int base) {
-        return base < 2 ? base : 2 * base - 2 + (halfBase == base ? 1 : 0);
+        return position(base, base == halfBase);
     }
 
-    private static int integerBase(int position) {
-        return position <= 2 ? position : position / 2 + 1;
+    private static int baseAt(int position) {
+        return position < 2 ? position : 1 + position / 2;
     }
 
-    private static boolean halfStep(int position) {
-        return position >= 3 && position % 2 == 1;
+    private static boolean fractional(int position) {
+        return position > 2 && position % 2 != 0;
     }
 
     public static int select(int position, int previousBase) {
-        int base = integerBase(position);
-        int next = halfStep(position) ? base : 0;
-        if (next != halfBase) {
-            try {
-                ConfigStore.edit(current -> current.withHalfBase(next));
-                halfBase = next;
-            } catch (IOException | IllegalArgumentException e) {
-                System.err.println("[GTNH-ClientTweaks] Cannot save scale: " + e);
-                // The vanilla integer field and the persisted half step form one effective scale.
-                return previousBase;
-            }
+        int base = baseAt(position);
+        int selected = fractional(position) ? base : 0;
+        if (selected == halfBase) return base;
+        try {
+            ConfigStore.edit(options -> options.withHalfBase(selected));
+            halfBase = selected;
+            return base;
+        } catch (IOException | IllegalArgumentException e) {
+            // Do not change Minecraft's integer if the other half of this setting could not be saved.
+            System.err.println("[GTNH-ClientTweaks] Cannot save scale: " + e);
+            return previousBase;
         }
-        return base;
     }
 
     public static String label(String original, int position) {
-        if (position <= 2) return original;
-        return integerBase(position) + (halfStep(position) ? ".5x" : "x");
+        return position <= 2 ? original : baseAt(position) + (fractional(position) ? ".5x" : "x");
     }
 
-    private static boolean fits(int base, int width, int height) {
-        return width >= 320 * base + 160 && height >= 240 * base + 120;
+    private static boolean fitsHalf(int base, int width, int height) {
+        return base >= 2 && width >= 320L * base + 160 && height >= 240L * base + 120;
     }
 
     public static int maximum(int base, int width, int height) {
-        // Preserve Angelica's integer range even when the window is too small for 3x.
-        if (base < 2) return base;
-        return 2 * base - 2 + (fits(base, width, height) ? 1 : 0);
+        return position(base, fitsHalf(base, width, height));
     }
 
-    public static int quarters(double vanilla, int setting, int width, int height) {
-        int q = (int)vanilla * 4;
-        int base = halfBase;
-        return base != 0 && vanilla == base && setting == base && fits(base, width, height) ? q + 2 : q;
+    // The raw option distinguishes Auto from an explicitly chosen integer.
+    public static int halves(double vanilla, int option, int width, int height) {
+        return resolve((int) vanilla, option, halfBase, width, height);
     }
 
-    // Keep edge samples inside each atlas tile when a texel boundary falls on a pixel centre.
+    static int resolve(int vanilla, int option, int selected, int width, int height) {
+        boolean half = vanilla == option && option == selected && fitsHalf(vanilla, width, height);
+        return 2 * vanilla + (half ? 1 : 0);
+    }
+
+    // Keep edge samples inside each BetterQuesting atlas tile at half-pixel boundaries.
     public static float inset(float uv, float direction) {
         int base = halfBase;
         if (base == 0) return uv;
-        net.minecraft.client.Minecraft mc = net.minecraft.client.Minecraft.getMinecraft();
-        if (mc == null || mc.gameSettings == null || quarters(base, mc.gameSettings.guiScale,
-                mc.displayWidth, mc.displayHeight) != base * 4 + 2) return uv;
-        return uv + direction * (0.04f/256f);
+        Minecraft mc = Minecraft.getMinecraft();
+        if (mc == null || mc.gameSettings == null) return uv;
+        int units = resolve(base, mc.gameSettings.guiScale, base, mc.displayWidth, mc.displayHeight);
+        return GuiPixels.fractional(units) ? uv + direction * (0.04f / 256f) : uv;
     }
 }

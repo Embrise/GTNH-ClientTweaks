@@ -6,6 +6,7 @@ import net.minecraft.client.Minecraft;
 import net.minecraft.inventory.IInventory;
 import net.minecraft.util.StatCollector;
 import tconstruct.tools.gui.GuiBorderWidget;
+import tconstruct.tools.gui.GuiSliderWidget;
 
 /** BogoSorter calls the storage group's setter before drawing the screen. */
 public final class StorageButtons {
@@ -20,12 +21,25 @@ public final class StorageButtons {
     private final Rectangle bounds;
 
     public static StorageButtons current() {
-        if (Layout.current == StorageLayout.ORIGINAL) return null;
+        if (Layout.mode() == StorageLayout.ORIGINAL) return null;
         return Minecraft.getMinecraft().currentScreen instanceof Host host ? host.ct$storageButtons() : null;
     }
 
-    // Keep Minecraft member references in the remapped JAR, outside station.bin.
-    public static int titleWidth(IInventory chest) {
+    // Choose once. The host reuses the same bounds for drawing and NEI exclusion.
+    public static StorageButtons place(GuiBorderWidget frame, GuiSliderWidget slider, int header, IInventory chest,
+                                       int left, int top, int width, int height) {
+        int edge = frame.xPos + frame.width;
+        if (Layout.verticalSort()) {
+            StorageButtons side = side(edge, frame.yPos + Panel.BORDER + header, left, top, width, height);
+            if (side != null) return side;
+        }
+        int right = edge - Panel.BORDER;
+        if (slider != null) right = Math.min(right, slider.xPos - 6);
+        return new StorageButtons(frame.xPos, frame.yPos, right, header, header > 0 ? titleWidth(chest) : 0,
+            left, top, width);
+    }
+
+    private static int titleWidth(IInventory chest) {
         return chest == null ? 0 : Minecraft.getMinecraft().fontRenderer.getStringWidth(
             StatCollector.translateToLocal(chest.getInventoryName()));
     }
@@ -37,7 +51,7 @@ public final class StorageButtons {
         Rectangle buttons = new Rectangle(edge - 6, firstRow, HEIGHT, WIDTH);
         if (buttons.x < 0 || buttons.y < 0 || buttons.x + buttons.width > screenWidth
                 || buttons.y + buttons.height > screenHeight
-                || buttons.intersects(guiLeft,guiTop,176,166)) return null;
+                || buttons.intersects(guiLeft, guiTop, Layout.CRAFT_WIDTH, Layout.CRAFT_HEIGHT)) return null;
         return new StorageButtons(buttons, guiLeft, guiTop);
     }
 
@@ -77,6 +91,6 @@ public final class StorageButtons {
         b.cornerTopRight.draw(r,t);
         b.borderLeft.drawScaledY(l,t+7,tab.height-7);
         b.borderRight.drawScaledY(r,t+7,tab.height-7);
-        Panel.strip(l+7,t+7,tab.width-14,tab.height-7,30,56);
+        PanelRenderer.strip(l+7,t+7,tab.width-14,tab.height-7,30,56);
     }
 }

@@ -20,19 +20,9 @@ final class MigrationFlow {
     private record Starting(Task task) implements State {
         public MigrationPage page() { return MigrationPage.HOME; }
     }
-    private record Sources(Task task, boolean disks) implements State {
-        public MigrationPage page() { return disks ? MigrationPage.DISKS : MigrationPage.SOURCE; }
-    }
-    private enum ReviewStep {
-        CHOOSE(MigrationPage.SELECT), RISK(MigrationPage.WARNING), CONFIRM(MigrationPage.REVIEW);
-        final MigrationPage page;
-        ReviewStep(MigrationPage page) { this.page = page; }
-    }
-    private record Reviewing(Task task, MigrationReview review, ReviewStep step) implements State {
-        public MigrationPage page() { return step.page; }
-    }
-    private record Restoring(BackupBrowser backups, boolean confirming) implements State {
-        public MigrationPage page() { return confirming ? MigrationPage.RESTORE : MigrationPage.BACKUPS; }
+    private record Sources(Task task, MigrationPage page) implements State {}
+    private record Reviewing(Task task, MigrationReview review, MigrationPage page) implements State {}
+    private record Restoring(BackupBrowser backups, MigrationPage page) implements State {
         public Task task() { return Task.RESTORE; }
     }
     private record Finished(Task task, MigrationJobs.Outcome outcome) implements State {
@@ -54,7 +44,7 @@ final class MigrationFlow {
     void start(Task action) {
         Objects.requireNonNull(action);
         // Refresh the visible source list in place; all other tasks start at Home.
-        if (!(state instanceof Sources s && s.task() == action && !s.disks()))
+        if (!(state instanceof Sources s && s.task() == action && s.page() == MigrationPage.SOURCE))
             state = new Starting(action);
     }
 
@@ -63,12 +53,12 @@ final class MigrationFlow {
         if (!(state instanceof Starting || state instanceof Sources)
                 || task == null || task == Task.RESTORE || task.mode() != preview.mode())
             throw new IllegalArgumentException("Preview mode differs from the current task");
-        state = new Reviewing(task, new MigrationReview(preview, redraw, clock), ReviewStep.CHOOSE);
+        state = new Reviewing(task, new MigrationReview(preview, redraw, clock), MigrationPage.SELECT);
     }
 
     void bindBackups(BackupBrowser found) {
         if (!(state instanceof Starting) || task() != Task.RESTORE) throw new IllegalStateException("Not a restore task");
-        state = new Restoring(Objects.requireNonNull(found), false);
+        state = new Restoring(Objects.requireNonNull(found), MigrationPage.BACKUPS);
     }
 
     void complete(MigrationJobs.Outcome result) {
@@ -87,34 +77,22 @@ final class MigrationFlow {
                     throw new IllegalStateException("Source page requires an import task");
                 if (next == MigrationPage.DISKS && !(state instanceof Sources))
                     throw new IllegalStateException("Disk selection requires a source list");
-                state = new Sources(task, next == MigrationPage.DISKS);
+                state = new Sources(task, next);
             }
             case SELECT, WARNING, REVIEW -> {
                 if (!(state instanceof Reviewing r)) throw new IllegalStateException("No source preview");
-                ReviewStep step = switch (next) {
-                    case SELECT -> {
-                        if (r.step() == ReviewStep.CONFIRM) r.review().clearPlan();
-                        yield ReviewStep.CHOOSE;
-                    }
-                    case WARNING -> {
-                        if (r.review().choices.pendingRisk() == null)
-                            throw new IllegalStateException("Warning requires a pending risk");
-                        yield ReviewStep.RISK;
-                    }
-                    case REVIEW -> {
-                        if (r.review().plan == null)
-                            throw new IllegalStateException("Review requires confirmed choices");
-                        yield ReviewStep.CONFIRM;
-                    }
-                    default -> throw new AssertionError(next);
-                };
-                state = new Reviewing(r.task(), r.review(), step);
+                if (next == MigrationPage.WARNING && r.review().choices.pendingRisk() == null)
+                    throw new IllegalStateException("Warning requires a pending risk");
+                if (next == MigrationPage.REVIEW && r.review().plan == null)
+                    throw new IllegalStateException("Review requires confirmed choices");
+                if (next == MigrationPage.SELECT && r.page() == MigrationPage.REVIEW) r.review().clearPlan();
+                state = new Reviewing(r.task(), r.review(), next);
             }
             case BACKUPS, RESTORE -> {
                 if (!(state instanceof Restoring r)) throw new IllegalStateException("Backup list has not loaded");
                 if (next == MigrationPage.RESTORE && r.backups().selected == null)
                     throw new IllegalStateException("Restore requires a selected backup");
-                state = new Restoring(r.backups(), next == MigrationPage.RESTORE);
+                state = new Restoring(r.backups(), next);
             }
             case DONE -> throw new IllegalStateException("No migration result");
         }

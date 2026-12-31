@@ -352,8 +352,8 @@ final class InstanceSearch {
         }
         Path owner = isWrappedGame(game) && game.getParent() != null ? game.getParent() : game;
         String label = SourceInfo.readInstanceName(owner, name(owner));
-        DiscoveredSource source = new DiscoveredSource(real, false, label, game.toString(), label,
-            SourceInfo.detectModpackVersion(game, null), "", "", "", 0L, lastModified(game));
+        DiscoveredSource source = DiscoveredSource.directory(real, label, game.toString(),
+            SourceInfo.detectModpackVersion(game, null), lastModified(game));
         MigrationProgress.checkCancelled();
         if (onCandidate != null) onCandidate.accept(source);
         else found.add(source);

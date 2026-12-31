@@ -30,7 +30,7 @@ public final class SettingsReview {
     private boolean selected() { return selection.selected(); }
     private boolean partial() { return selection.partial(); }
     boolean ordinaryAvailable() { return ordinarySettingCount() > 0; }
-    boolean ordinarySelected() { return legacyDefaultCount() == 0 ? selected() : selectedOrdinarySettingCount() > 0; }
+    boolean ordinarySelected() { return changedDefaultCount() == 0 ? selected() : selectedOrdinarySettingCount() > 0; }
 
     /** Native values authorized by the review; localization is a presentation operation only. */
     public static final class SettingChange {
@@ -62,14 +62,14 @@ public final class SettingsReview {
         public final Map<String, SkipReason> skippedSettings;
         public final Map<String, SettingChange> changes;
         public final Map<String, String> notes;
-        public final Map<String, DefaultChange> legacyDefaults;
+        public final Map<String, DefaultChange> changedDefaults;
 
         public FilePreview() {
             frozen = false;
             skippedSettings = new LinkedHashMap<>();
             changes = new LinkedHashMap<>();
             notes = new LinkedHashMap<>();
-            legacyDefaults = new LinkedHashMap<>();
+            changedDefaults = new LinkedHashMap<>();
         }
 
         private FilePreview(FilePreview source) {
@@ -78,7 +78,7 @@ public final class SettingsReview {
             skippedSettings = frozenMap(source.skippedSettings);
             changes = frozenMap(source.changes);
             notes = frozenMap(source.notes);
-            legacyDefaults = frozenMap(source.legacyDefaults);
+            changedDefaults = frozenMap(source.changedDefaults);
         }
 
         private static <T> Map<String, T> frozenMap(Map<String, T> input) {
@@ -92,7 +92,7 @@ public final class SettingsReview {
         }
         public int skipped() { return skippedSettings.size(); }
         public int bothDefaultCount() {
-            return (int) legacyDefaults.values().stream().filter(defaults -> defaults.bothOfficialDefaults).count();
+            return (int) changedDefaults.values().stream().filter(defaults -> defaults.bothOfficialDefaults).count();
         }
 
         FilePreview snapshot() { return frozen ? this : new FilePreview(this); }
@@ -129,33 +129,33 @@ public final class SettingsReview {
         return comparisons.keySet().stream().mapToInt(this::selectedCount).sum();
     }
 
-    public int legacyCount(String path) {
+    public int changedDefaultCount(String path) {
         FilePreview p = comparisons.get(path);
-        return p == null ? 0 : p.legacyDefaults.size();
+        return p == null ? 0 : p.changedDefaults.size();
     }
 
-    public int selectedLegacyCount(String path) {
+    public int selectedDefaultCount(String path) {
         FilePreview p = comparisons.get(path);
-        return p == null ? 0 : (int) p.legacyDefaults.keySet().stream().filter(key -> includesSetting(path, key)).count();
+        return p == null ? 0 : (int) p.changedDefaults.keySet().stream().filter(key -> includesSetting(path, key)).count();
     }
 
     public int ordinaryCount(String path) {
         FilePreview p = comparisons.get(path);
-        return p == null ? 0 : p.changes.size() - legacyCount(path);
+        return p == null ? 0 : p.changes.size() - changedDefaultCount(path);
     }
 
-    public int selectedOrdinaryCount(String path) { return selectedCount(path) - selectedLegacyCount(path); }
-    public int legacyDefaultCount() { return comparisons.keySet().stream().mapToInt(this::legacyCount).sum(); }
-    public int selectedLegacyDefaultCount() { return comparisons.keySet().stream().mapToInt(this::selectedLegacyCount).sum(); }
-    public int ordinarySettingCount() { return settingCount() - legacyDefaultCount(); }
-    public int selectedOrdinarySettingCount() { return selectedSettingCount() - selectedLegacyDefaultCount(); }
+    public int selectedOrdinaryCount(String path) { return selectedCount(path) - selectedDefaultCount(path); }
+    public int changedDefaultCount() { return comparisons.keySet().stream().mapToInt(this::changedDefaultCount).sum(); }
+    public int selectedDefaultCount() { return comparisons.keySet().stream().mapToInt(this::selectedDefaultCount).sum(); }
+    public int ordinarySettingCount() { return settingCount() - changedDefaultCount(); }
+    public int selectedOrdinarySettingCount() { return selectedSettingCount() - selectedDefaultCount(); }
 
     /** Both untouched baselines enter displayed migration totals only when explicitly selected. */
     public int offeredCount(String path) {
         FilePreview file = comparisons.get(path);
         if (file == null) return 0;
         int offered = file.changes.size();
-        for (var entry : file.legacyDefaults.entrySet())
+        for (var entry : file.changedDefaults.entrySet())
             if (entry.getValue().bothOfficialDefaults && !includesSetting(path, entry.getKey())) offered--;
         return offered;
     }
@@ -164,13 +164,13 @@ public final class SettingsReview {
 
     /** Whether known skipped fields belong to an ordinary whole-category selection. */
     public boolean allOrdinarySelected() {
-        if (legacyDefaultCount() == 0) return selected() && !partial();
+        if (changedDefaultCount() == 0) return selected() && !partial();
         int available = ordinarySettingCount();
         return available > 0 && selectedOrdinarySettingCount() == available;
     }
 
     public boolean ordinaryPartial() {
-        if (legacyDefaultCount() == 0) return partial();
+        if (changedDefaultCount() == 0) return partial();
         int chosen = selectedOrdinarySettingCount();
         return chosen > 0 && chosen < ordinarySettingCount();
     }

@@ -45,7 +45,7 @@ class KnownClientsTest {
         assertEquals(1, live.counts().added);
         assertEquals(1, live.take(1).size());
         assertEquals(expected, live.sealAndSnapshot().stream().map(source -> source.path).collect(Collectors.toSet()));
-        assertFalse(live.record(new DiscoveredSource(foreign, false, "Outside", "", "", "", "", "", "", 0L, 0L)));
+        assertFalse(live.record(DiscoveredSource.directory(foreign, "Outside", "", "", 0L)));
         assertTrue(live.take(10).isEmpty());
     }
 
@@ -117,7 +117,7 @@ class KnownClientsTest {
         assertEquals(Arrays.asList(first, second), KnownClients.load(game).paths);
 
         // Simulate another client publishing a cache that contains only its own newly found hint.
-        writeCache(game, "{\"schemaVersion\":1,\"paths\":[]}");
+        writeCache(game, "[]");
         assertTrue(KnownClients.load(game).paths.isEmpty());
         KnownClients.merge(game, Arrays.asList(first, second), Collections.emptyList());
         assertEquals(Arrays.asList(first, second), KnownClients.load(game).paths);

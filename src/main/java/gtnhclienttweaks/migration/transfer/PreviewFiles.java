@@ -4,9 +4,11 @@ import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.model.MigrationData;
 import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.model.MigrationPlan.Mode;
 import gtnhclienttweaks.migration.settings.SettingsSnapshot;
 import gtnhclienttweaks.migration.source.DataSource;
 import gtnhclienttweaks.migration.source.SourceInfo;
+import gtnhclienttweaks.migration.source.TransferManifest;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -19,31 +21,32 @@ import java.util.Set;
 
 /** File observations shared by preview, preflight and the last check before publication. */
 final class PreviewFiles {
-    final MigrationPreview.Mode mode;
+    final Mode mode;
     final Path game;
-    final String baseline;
+    final String baseline, player;
     final SettingsSnapshot settings = new SettingsSnapshot();
     private final String diskVersion, sourceVersion;
     private final List<Long> manifest;
     private final Map<String, List<Long>> stamps = new HashMap<>();
 
-    PreviewFiles(MigrationPreview.Mode mode, DataSource src, Path game, String targetVersion) throws IOException {
+    PreviewFiles(Mode mode, DataSource src, Path game, String targetVersion, String uuid) throws IOException {
+        player = SourceInfo.normalizeUuid(uuid);
         this.mode = mode;
         this.game = game.toAbsolutePath().normalize();
         sourceVersion = src.modpackVersion();
         diskVersion = importing() ? SourceInfo.detectModpackVersion(game, null) : sourceVersion;
         baseline = version(targetVersion);
-        manifest = src.isArchive() ? src.fileStamp(SourceInfo.MANIFEST_ENTRY) : null;
+        manifest = src.isArchive() ? src.fileStamp(TransferManifest.ENTRY) : null;
     }
 
-    boolean importing() { return mode != MigrationPreview.Mode.EXPORT; }
+    boolean importing() { return mode != Mode.EXPORT; }
 
     String version(String fallback) { return diskVersion.isEmpty() ? fallback : diskVersion; }
 
     void verifySource(DataSource src) throws IOException {
-        if (src.isArchive() != (mode == MigrationPreview.Mode.ZIP)
+        if (src.isArchive() != (mode == Mode.ZIP)
                 || !sourceVersion.equals(src.modpackVersion())
-                || (manifest != null && !manifest.equals(src.fileStamp(SourceInfo.MANIFEST_ENTRY)))) throw stale();
+                || (manifest != null && !manifest.equals(src.fileStamp(TransferManifest.ENTRY)))) throw stale();
         if (!importing()) return;
         if (!diskVersion.equals(SourceInfo.detectModpackVersion(game, null))
                 || (src.localRoot() != null && Files.isSameFile(game, src.localRoot()))) throw stale();

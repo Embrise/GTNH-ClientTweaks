@@ -28,14 +28,21 @@
 
 | 功能 | 入口 | 验证重点 |
 | --- | --- | --- |
-| 设置与缩放 | `Plugin`、`ConfigStore`、[scale](src/main/java/gtnhclienttweaks/scale/) | `ClientTest`。旧配置先备份，高版本只读。重启核对开关，切换半档检查点击和裁剪。 |
-| 合成站 | [station](src/main/java/gtnhclienttweaks/station/)、[界面模板](src/station/java/tconstruct/tools/gui/CraftingStationGui.java) | `ProductionJarTest`。实机检查四种布局、滚动和 NEI 遮挡。 |
+| 设置与缩放 | `Plugin`、`ConfigStore`、[scale](src/main/java/gtnhclienttweaks/scale/) | `ClientTest`、`ScaleTest`。加载不写盘，编辑失败保留原件。重启核对开关，切换半档检查点击和裁剪。 |
+| 合成站 | [station](src/main/java/gtnhclienttweaks/station/)、[界面模板](src/station/java/tconstruct/tools/gui/CraftingStationGui.java) | `StationTest`、`ProductionJarTest`。实机检查四种布局、滚动和 NEI 遮挡。 |
 | 迁移界面 | [ui/migration](src/main/java/gtnhclienttweaks/ui/migration/)、`MigrationFlow` | `SelectionViewTest`、`RowLookupTest`。绘制和点击使用同一边界，返回后丢弃旧预览。 |
 | 来源与比对 | `DataSource`、`MigrationPreview`、`PreviewFiles` | `DataSourceTest`、`DeferredModCheckTest`。校验整包，按需比对模组。清单变化时重新确认。 |
-| 导入与恢复 | [transfer](src/main/java/gtnhclienttweaks/migration/transfer/)、`BackupTransaction`、`BackupRestore` | `MigrationPreviewTest`、`BackupTransactionTest`。先记录再写入，存档独立复制，保留未选内容与后续修改。核对[新旧备份](docs/user-guide.md#恢复备份)。 |
+| 导入与恢复 | [transfer](src/main/java/gtnhclienttweaks/migration/transfer/)、`BackupTransaction`、`BackupRestore` | `MigrationPreviewTest`、`BackupTransactionTest`。先记录再写入，存档独立复制，保留未选内容与后续修改。核对[恢复点及撤销](docs/user-guide.md#恢复备份)。 |
 | 更新与换包 | [update](src/main/java/gtnhclienttweaks/update/)、`UpdateManager.View`、`UpdateApplier` | `UpdateTest`、`NameSyncTest`。界面和后台共用更新条件，无法确认文件归属时[保留现场](docs/user-guide.md#更新失败与回退)。 |
 
 主代码用 Java 17 编译，JVM Downgrader 生成 Java 8 基础类。合成站模板和独立换包助手单独用 Java 8 编译。补丁匹配生产类时用 SRG 名。模板只打包外部类为 `station.bin`，依赖重混淆的 Minecraft 字段访问放在主代码中。
+
+## 数据从哪里来
+
+- `ConfigStore` 负责解析和保存偏好。`Plugin` 记录启动时载入的补丁，设置页面显示下次启动的选择。
+- `MigrationPreview` 负责一次扫描。`MigrationSelection` 管理勾选，`MigrationPlan` 固定本次选择、模组比对结果和确认状态。导入与导出都只消费已确认的选择。
+- `TransferManifest` 负责 ZIP 清单。列表和导出完成页读取同一份摘要。导入按实际文件重新扫描，写入前校验整包。`BackupCatalog.Journal` 负责本地恢复点，普通文件和独立存档的恢复规则见[玩家指南](docs/user-guide.md#恢复备份)。
+- `ReleaseFeed` 供构建和客户端共同检查更新清单。`PendingRecord` 在客户端和换包助手之间传递安装信息。[发行指南](releases/README.md#更新清单)说明如何生成候选。
 
 ## 文档维护
 
@@ -46,7 +53,3 @@
 用 `git log --first-parent --oneline 2.9` 查主线。旧提交中 `Archive:` 指向的标签可能已改名或清理，现存归档以 `git tag -l 'archive/*'` 为准。
 
 用 `git log --oneline archive/2.9/2026-12/rebuild/main-834486d` 查 Rebuild 原主线，`git tag -l 'archive/*/rebuild/*'` 列出它的归档。
-
-### 历史升级路径表
-
-旧配置、迁移包和备份见[历史升级路径表](https://github.com/Embrise/GTNH-ClientTweaks/blob/2.9-v0.4.2-beta1/docs/historical-debt.md#历史升级路径表)和[历次公告](https://github.com/Embrise/GTNH-ClientTweaks/tree/2.9-v0.4.2-beta1/releases)。

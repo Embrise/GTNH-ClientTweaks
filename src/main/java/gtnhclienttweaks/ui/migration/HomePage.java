@@ -1,7 +1,7 @@
 package gtnhclienttweaks.ui.migration;
 
+import gtnhclienttweaks.migration.model.MigrationPlan.Mode;
 import gtnhclienttweaks.common.L10n;
-import gtnhclienttweaks.migration.transfer.MigrationPreview;
 import gtnhclienttweaks.ui.shared.UiChrome;
 import java.util.List;
 import net.minecraft.client.gui.FontRenderer;
@@ -17,11 +17,11 @@ final class HomePage {
         final int id, row;
         final String key;
 
-        MigrationPreview.Mode mode() {
+        Mode mode() {
             switch (this) {
-                case EXPORT: return MigrationPreview.Mode.EXPORT;
-                case ZIP: return MigrationPreview.Mode.ZIP;
-                case INSTANCE: return MigrationPreview.Mode.INSTANCE;
+                case EXPORT: return Mode.EXPORT;
+                case ZIP: return Mode.ZIP;
+                case INSTANCE: return Mode.INSTANCE;
                 default: throw new IllegalStateException("Restore does not read migration sources");
             }
         }

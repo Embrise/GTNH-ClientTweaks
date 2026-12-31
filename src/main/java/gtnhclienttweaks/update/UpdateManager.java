@@ -1,18 +1,15 @@
 package gtnhclienttweaks.update;
 
-import gtnhclienttweaks.update.UpdateInstallation.StagedUpdate;
 import gtnhclienttweaks.common.BuildVersion;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.Plugin;
 import gtnhclienttweaks.common.VersionRules;
-import gtnhclienttweaks.common.VersionRules.Parsed;
 import gtnhclienttweaks.config.ConfigStore;
 import cpw.mods.fml.common.Loader;
 import cpw.mods.fml.common.ModContainer;
 import java.io.IOException;
 import java.net.URI;
 import java.net.URL;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -26,8 +23,6 @@ import net.minecraft.client.Minecraft;
 
 /** The client owns one update session. Background work never mutates a replacement session. */
 public final class UpdateManager {
-    public static final int SCHEMA_VERSION = VersionRules.SCHEMA_VERSION;
-    public static final String MANIFEST_BASE_URL = VersionRules.MANIFEST_BASE_URL;
 
     public enum State {
         IDLE, CHECKING, UP_TO_DATE, NO_MANIFEST, UPDATE_AVAILABLE, INCOMPATIBLE_UPDATE,
@@ -162,10 +157,6 @@ public final class UpdateManager {
 
     public static void onFirstScreen() { current.cleanup(); }
 
-    public static String manifestUrlForVersion(String version) {
-        return VersionRules.manifestUrlForVersion(version);
-    }
-
     public static void checkAsync(boolean manual) { checkAsync(null, manual); }
     static Thread checkAsync(String manifestUrl, boolean manual) { return current.check(manifestUrl, manual); }
     public static void downloadAsync(UpdateManifest manifest) { current.download(manifest); }
@@ -211,7 +202,7 @@ public final class UpdateManager {
         String previewConflict;
         String detail = "";
         long received, total;
-        StagedUpdate staged;
+        PendingRecord staged;
         FutureTask<Boolean> applyTask;
         boolean cleanupStarted;
 
@@ -222,7 +213,7 @@ public final class UpdateManager {
         // Called before publishing this session, so startup recovery cannot race its workers.
         void recover() {
             try {
-                StagedUpdate recovered = installation.recover();
+                PendingRecord recovered = installation.recover();
                 if (recovered != null) ready(recovered);
             } catch (IOException unavailable) {
                 detail = unavailable.getMessage();
@@ -230,7 +221,7 @@ public final class UpdateManager {
             }
         }
 
-        private void ready(StagedUpdate update) {
+        private void ready(PendingRecord update) {
             staged = update;
             detail = "";
             state = installation.canReplace() ? State.READY_TO_APPLY : State.MANUAL_INSTALL;
@@ -259,54 +250,39 @@ public final class UpdateManager {
                 }
                 state = State.CHECKING;
             }
-            String url = endpoint == null ? manifestUrlForVersion(installation.currentVersion) : endpoint;
+            String url = endpoint == null ? VersionRules.manifestUrlForVersion(installation.currentVersion) : endpoint;
             try {
                 return startWorker("GTNH-Update-Checker", () -> fetch(url));
             } catch (RuntimeException | Error failure) {
-                finishCheck(State.CHECK_FAILED, null, null, null,
-                    L10n.tr("gtnhclienttweaks.update.mgr.checkFailed", failure.toString()));
+                checkFailed(failure);
                 throw failure;
             }
         }
 
         private void fetch(String endpoint) {
             try {
-                UpdateHttp.HttpResult response = UpdateHttp.manifest(endpoint, installation.currentVersion);
-                if (response.code == 404) {
-                    finishCheck(State.NO_MANIFEST, null, null, null, "");
-                    return;
+                UpdateManifest.Offers offers = UpdateHttp.check(endpoint, installation.currentVersion);
+                boolean newer = offers.stable() != null && VersionRules.isNewerOnSameTrack(
+                    offers.stable().version, installation.currentVersion);
+                String blocked = newer ? offers.stable().checkCompatibility(installation.installedMods) : null;
+                String previewBlocked = offers.preview() == null ? null : offers.preview().checkCompatibility(installation.installedMods);
+                synchronized (this) {
+                    stable = offers.stable();
+                    preview = offers.preview();
+                    previewConflict = previewBlocked;
+                    detail = blocked == null ? "" : blocked;
+                    if (!offers.published()) state = State.NO_MANIFEST;
+                    else if (!newer) state = State.UP_TO_DATE;
+                    else state = blocked == null ? State.UPDATE_AVAILABLE : State.INCOMPATIBLE_UPDATE;
                 }
-                if (response.code < 200 || response.code >= 300) {
-                    finishCheck(State.CHECK_FAILED, null, null, null,
-                        L10n.tr("gtnhclienttweaks.update.mgr.httpError", response.code));
-                    return;
-                }
-                Map<String, Object> root = UpdateManifest.parseRoot(new String(response.body, StandardCharsets.UTF_8));
-                UpdateManifest release = UpdateManifest.stable(root);
-                Parsed published = VersionRules.parse(release.version), running = VersionRules.parse(installation.currentVersion);
-                if (!VersionRules.sameTrack(published, running) || !published.isStable())
-                    throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"));
-                boolean newer = published.compareProductVersion(running) > 0;
-                UpdateManifest candidate = running.isDevelopment() || (newer && running.isPrerelease())
-                    ? null : UpdateManifest.preview(root, release.version, installation.currentVersion);
-                String candidateConflict = candidate == null ? null : candidate.checkCompatibility(installation.installedMods);
-                String incompat = newer ? release.checkCompatibility(installation.installedMods) : null;
-                State result = !newer ? State.UP_TO_DATE
-                    : incompat == null ? State.UPDATE_AVAILABLE : State.INCOMPATIBLE_UPDATE;
-                finishCheck(result, release, candidate, candidateConflict, incompat == null ? "" : incompat);
             } catch (Exception failure) {
-                finishCheck(State.CHECK_FAILED, null, null, null,
-                    L10n.tr("gtnhclienttweaks.update.mgr.checkFailed", message(failure)));
+                checkFailed(failure);
             }
         }
 
-        private synchronized void finishCheck(State result, UpdateManifest release, UpdateManifest candidate,
-                                              String conflict, String status) {
-            stable = release;
-            preview = candidate;
-            previewConflict = conflict;
-            detail = status;
-            state = result;
+        private synchronized void checkFailed(Throwable failure) {
+            detail = L10n.tr("gtnhclienttweaks.update.mgr.checkFailed", message(failure));
+            state = State.CHECK_FAILED;
         }
 
         void download(UpdateManifest manifest) {
@@ -328,7 +304,7 @@ public final class UpdateManager {
 
         private void stage(UpdateManifest manifest) {
             try {
-                StagedUpdate update = installation.download(manifest, (bytes, length) -> progress(bytes, length));
+                PendingRecord update = installation.download(manifest, (bytes, length) -> progress(bytes, length));
                 synchronized (this) {
                     ensureShutdownHook();
                     ready(update);
@@ -355,7 +331,7 @@ public final class UpdateManager {
         /** One reservation shared by the client click and shutdown hook. FutureTask runs at most once. */
         private FutureTask<Boolean> reserveApply(boolean restart) {
             if (!view().canApply()) return null;
-            StagedUpdate update = staged;
+            PendingRecord update = staged;
             applyTask = new FutureTask<>(() -> installation.launch(update, restart));
             return applyTask;
         }

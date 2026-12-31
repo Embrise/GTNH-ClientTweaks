@@ -22,7 +22,8 @@ public final class DependencyVersion {
         for (Map.Entry<String, Object> entry : raw.entrySet()) {
             String id = entry.getKey();
             Map<String, Object> bounds = MiniJson.asObject(entry.getValue());
-            if (id.trim().isEmpty() || !seen.add(id.toLowerCase(Locale.ROOT)) || bounds == null)
+            if (id.trim().isEmpty() || !id.equals(id.trim()) || !seen.add(id.toLowerCase(Locale.ROOT))
+                    || bounds == null || !Set.of("min", "max").containsAll(bounds.keySet()))
                 throw new IllegalArgumentException("Invalid or duplicate requiredMods entry: " + id);
             String min = bound(id, bounds, "min"), max = bound(id, bounds, "max");
             if (!min.isEmpty() && !max.isEmpty() && compare(min, max) > 0)

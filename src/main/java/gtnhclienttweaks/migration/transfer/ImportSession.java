@@ -1,16 +1,15 @@
 package gtnhclienttweaks.migration.transfer;
 
-import gtnhclienttweaks.migration.model.MigrationData;
-
-import gtnhclienttweaks.migration.model.SettingsReview;
-
 import gtnhclienttweaks.common.L10n;
-import gtnhclienttweaks.migration.settings.SettingsSnapshot;
 import gtnhclienttweaks.migration.MigrationProgress;
+import gtnhclienttweaks.migration.model.MigrationData;
 import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.model.MigrationReport.Change;
 import gtnhclienttweaks.migration.model.MigrationReport;
+import gtnhclienttweaks.migration.model.SettingsReview;
 import gtnhclienttweaks.migration.settings.CustomConfigs;
 import gtnhclienttweaks.migration.settings.PersonalSettings;
+import gtnhclienttweaks.migration.settings.SettingsSnapshot;
 import gtnhclienttweaks.migration.source.DataSource;
 import java.io.IOException;
 import java.nio.file.Files;
@@ -34,15 +33,19 @@ final class ImportSession {
     final MigrationProgress.ImportEstimate estimate;
     private final List<String> importedWorlds = new ArrayList<>();
     final List<String> warnings = new ArrayList<>();
+    final Set<String> unchanged;
     final Set<String> processed = new HashSet<>();
     private WorldTargets targets;
     int filesWritten;
-    private int settingsFiles;
-    int addedVeins, addedFluids, addedWaypoints, mergedTiles;
-    int addedNodes, addedNeiLines, addedServers;
+    private final Map<Change, Integer> changes = new EnumMap<>(Change.class);
+
+    void count(Change type, int amount) {
+        if (amount > 0) changes.merge(type, amount, Integer::sum);
+    }
 
     ImportSession(DataSource src, List<MigrationItem> items, MigrationProgress.Listener progress,
-                  BackupTransaction backup, PreviewFiles files) {
+                  BackupTransaction backup, PreviewFiles files, Set<String> unchanged) {
+        this.unchanged = unchanged;
         this.files = files;
         this.snapshot = files.settings;
         this.src = src;
@@ -53,13 +56,11 @@ final class ImportSession {
         this.estimate = new MigrationProgress.ImportEstimate(progress, items);
     }
 
-    MigrationReport run(String player, Set<String> identicalTiles) throws IOException {
+    MigrationReport run() throws IOException {
         Map<MigrationItem.Category, List<String>> extras = new EnumMap<>(MigrationItem.Category.class);
-        int itemsProcessed = 0, extraFiles = 0;
+        int extraFiles = 0;
 
         for (MigrationItem item : items) {
-            if (!item.selected()) continue;
-            itemsProcessed++;
             reportKnownSkipped(item);
             if (item.data() instanceof MigrationData.Settings || item.data() instanceof MigrationData.PackSequence) {
                 settings(item);
@@ -74,7 +75,7 @@ final class ImportSession {
             else {
                 NativeFeature feature = NativeFeature.forCategory(item.category);
                 if (feature == null) throw new IllegalStateException("No migration implementation: " + item.category);
-                feature.stage(this, item, identicalTiles);
+                feature.stage(this, item);
             }
         }
 
@@ -82,24 +83,20 @@ final class ImportSession {
             extraFiles += ExtraFiles.copy(entry.getKey(), entry.getValue(), src, targetRoot, backup, warnings, progress, estimate);
         }
         MigrationProgress.importProgress(progress, L10n.tr("gtnhclienttweaks.migration.worker.recheckingImport"), 75);
-        for (MigrationItem item : items) if (item.selected() && item.world() != null) WorldSave.verify(src, item.world());
-        MigrationProgress.importProgress(progress, null, 78);
-        files.verify(src, items);
+        for (MigrationItem item : items) if (item.world() != null) WorldSave.verify(src, item.world());
         MigrationProgress.importProgress(progress, null, 82);
-        if (!ConflictPolicy.verify(src, items, targetRoot, player).containsAll(identicalTiles))
+        if (!ConflictPolicy.verify(src, items, targetRoot, files.player).containsAll(unchanged))
             throw new IOException(L10n.tr("gtnhclienttweaks.migration.err.stale"));
         MigrationProgress.importProgress(progress, null, 85);
+        files.verify(src, items);
         backup.commit(progress, targets == null ? null : () -> targets.verifyIdentities(targetRoot));
-        return new MigrationReport(
-            itemsProcessed, filesWritten + extraFiles, settingsFiles, extraFiles, addedVeins, addedFluids,
-            addedWaypoints, mergedTiles, addedNodes, addedNeiLines, addedServers,
-            backup.dir, null, warnings, importedWorlds
-        );
+        count(Change.EXTRAS, extraFiles);
+        return new MigrationReport(filesWritten + extraFiles, backup.dir, changes, warnings, importedWorlds);
     }
 
     /** Preserve the known warnings even though read-only observations are never applied. */
     private void reportKnownSkipped(MigrationItem item) {
-        if (!(item.data() instanceof gtnhclienttweaks.migration.model.MigrationData.Settings)) return;
+        if (!(item.data() instanceof MigrationData.Settings)) return;
         item.settings().comparisons().forEach((path, preview) -> {
             if (!item.settings().reportsSkipped(path) || preview.skipped() == 0) return;
             boolean absent = preview.skippedSettings.values().stream().allMatch(
@@ -121,7 +118,7 @@ final class ImportSession {
                 : PersonalSettings.merge(path, before, warnings, items);
             if (after != null && !java.util.Arrays.equals(before, after)) {
                 writeMerged(targetRoot.resolve(path), before, after);
-                settingsFiles++;
+                count(Change.SETTINGS, 1);
             }
         }
     }

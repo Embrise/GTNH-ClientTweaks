@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration.transfer;
 
+import gtnhclienttweaks.migration.model.MigrationReport.Change;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.merge.Prospecting;
@@ -7,7 +8,6 @@ import gtnhclienttweaks.migration.merge.MergeResult;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.MigrationItem.Risk;
-import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.migration.model.ScanCoverage.Status;
 import gtnhclienttweaks.migration.source.DataSource;
 import gtnhclienttweaks.migration.source.SourceInfo;
@@ -37,10 +37,10 @@ final class ProspectingMigration implements NativeFeature {
     @Override public Risk risk(Check check, MigrationItem item) throws IOException {
         if (!SourceInfo.normalizeUuid(item.prospecting().playerUuid()).equals(SourceInfo.normalizeUuid(check.player())))
             return Risk.VP_PLAYER;
-        return check.compare(item, Risk.VP_CONFLICT, false, false);
+        return check.compare(item, Risk.VP_CONFLICT);
     }
 
-    @Override public void stage(ImportSession session, MigrationItem item, Set<String> identicalTiles) throws IOException {
+    @Override public void stage(ImportSession session, MigrationItem item) throws IOException {
         Path dstDir = session.targetRoot.resolve(item.sourceRelDir);
         for (String file : item.files()) {
             String fn = file.substring(item.sourceRelDir.length()+1);
@@ -61,8 +61,8 @@ final class ProspectingMigration implements NativeFeature {
                 session.writeMerged(dstFile, dstBytes, res.data);
                 if (dstBytes == null) session.backup.preserveAdditionDate(dstFile, modified, session.warnings);
             }
-            session.addedVeins += res.addedCount;
-            session.addedFluids += res.secondaryAddedCount;
+            session.count(Change.VEINS, res.addedCount);
+            session.count(Change.FLUIDS, res.secondaryAddedCount);
         }
         session.estimate.advance();
     }

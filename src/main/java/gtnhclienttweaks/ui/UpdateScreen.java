@@ -307,7 +307,9 @@ public final class UpdateScreen extends SingleClickScreen {
 
         if (upToDateMain) {
             String current = view.current();
-            if (stable == null || VersionRules.isSameStableRelease(stable.version, current)) {
+            if (stable == null) {
+                statusText = L10n.tr("gtnhclienttweaks.update.state.noNewerVersion");
+            } else if (VersionRules.isSameStableRelease(stable.version, current)) {
                 statusText = L10n.tr("gtnhclienttweaks.update.onLatestStable");
                 statusColor = UiChrome.ACCENT_GREEN;
             } else {

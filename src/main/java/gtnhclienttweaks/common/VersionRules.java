@@ -6,7 +6,6 @@ import java.time.ZoneOffset;
 import java.time.format.DateTimeFormatter;
 import java.time.format.ResolverStyle;
 import java.util.Locale;
-import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -14,7 +13,7 @@ import java.util.regex.Pattern;
 public final class VersionRules {
     private VersionRules() {}
 
-    public static final int SCHEMA_VERSION = 1;
+    public static final String MANIFEST_NAME = "manifest.json";
     public static final int MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
     public static final int MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024;
     public static final String MANIFEST_BASE_URL = "https://embrise.github.io/GTNH-ClientTweaks/update/";
@@ -26,7 +25,7 @@ public final class VersionRules {
     private static final String TRACK = NUMBER + "\\." + NUMBER + "(?:\\." + NUMBER + ")?";
     private static final String TASK = "[a-z][a-z0-9]*(?:-[a-z0-9]+)*";
     private static final String DEV = "dev(?:\\.(?<task>" + TASK + ")\\.)?" + NUMBER
-        + "\\.(?:UTC8\\.(?<time>[0-9]{12})\\.)?[0-9a-f]{7,64}(?:\\.dirty)?";
+        + "\\.UTC8\\.(?<time>[0-9]{12})\\.[0-9a-f]{7,64}(?:\\.dirty)?";
     private static final DateTimeFormatter DEV_TIME = DateTimeFormatter.ofPattern("uuuuMMddHHmm", Locale.ROOT)
         .withResolverStyle(ResolverStyle.STRICT);
     private static final Pattern VERSION = Pattern.compile(
@@ -35,16 +34,15 @@ public final class VersionRules {
         + "(?<stage>\\+stage(?<stageNumber>" + POSITIVE + "))?(?<dev>\\+" + DEV + ")?"
     );
     private static final Pattern TAG = Pattern.compile("(" + TRACK + ")/v(.+)");
-    private static final Pattern HISTORICAL = Pattern.compile("(?:v)?(" + TRACK + ")-(?:v)?(.+)");
 
     public static final class Parsed {
         private final String value, track, channel, publicBase;
         private final int[] order;
-        private final boolean dev, canonical;
+        private final boolean dev;
         private final int stage;
 
         Parsed(String value, String track, String channel, String publicBase, int[] order,
-               int stage, boolean dev, boolean canonical) {
+               int stage, boolean dev) {
             this.value = value;
             this.track = track;
             this.channel = channel;
@@ -52,7 +50,6 @@ public final class VersionRules {
             this.order = order;
             this.stage = stage;
             this.dev = dev;
-            this.canonical = canonical;
         }
 
         public String value() { return value; }
@@ -71,7 +68,7 @@ public final class VersionRules {
         public String shortDisplay() { return "v" + (track.isEmpty() ? value : value.substring(track.length() + 1)); }
         public String fullDisplay() { return track.isEmpty() ? shortDisplay() : track + "/" + shortDisplay(); }
         public String displayVersion() { return isDevelopment() ? fullDisplay() : shortDisplay(); }
-        public String tag() { return canonical && !track.isEmpty() && !dev ? fullDisplay() : null; }
+        public String tag() { return !track.isEmpty() && !dev ? fullDisplay() : null; }
 
         /** Compares product versions for archive hints. Callers choose the compatibility-line policy. */
         public int compareProductVersion(Parsed other) {
@@ -86,7 +83,7 @@ public final class VersionRules {
         }
     }
 
-    /** Parses machine identities, including historical development builds and trackless archives. */
+    /** Parses machine versions and the unprefixed pack versions used in gtnhRange. */
     public static Parsed parse(String raw) {
         if (raw == null || raw.length() > 200) return null;
         Matcher m = VERSION.matcher(raw);
@@ -102,7 +99,7 @@ public final class VersionRules {
             int[] order = {number(m, "major"), number(m, "minor"), number(m, "patch"), rank,
                 number(m, "preNumber"), number(m, "revision"), stage || dev ? 1 : 0};
             return new Parsed(raw, track == null ? "" : track, stage || dev ? "dev" : pre == null ? "stable" : pre,
-                raw.substring(0, baseEnd), order, number(m, "stageNumber"), dev, !dev || time != null);
+                raw.substring(0, baseEnd), order, number(m, "stageNumber"), dev);
         } catch (NumberFormatException | java.time.DateTimeException invalid) {
             return null;
         }
@@ -111,29 +108,6 @@ public final class VersionRules {
     private static int number(Matcher matcher, String group) {
         String digits = matcher.group(group);
         return digits == null ? 0 : Integer.parseInt(digits);
-    }
-
-    /** Older manifests can omit the track and schema, but declared values must match. */
-    public static Parsed parseManifestVersion(Map<String, Object> entry) {
-        if (entry == null || !(entry.get("version") instanceof String)) return null;
-        Parsed release = parse(((String) entry.get("version")).trim());
-        if (release == null || !release.isTrackedRelease()) return null;
-        if (entry.containsKey("track") && !release.track().equals(entry.get("track"))) return null;
-        if (entry.containsKey("schemaVersion")) {
-            Object schema = entry.get("schemaVersion");
-            if (!(schema instanceof Number) || !Integer.toString(SCHEMA_VERSION).equals(schema.toString())) return null;
-        }
-        return release;
-    }
-
-    /** Historical display and tag spellings are read only at archive and Git boundaries. */
-    public static Parsed parseHistorical(String raw) {
-        if (raw == null || raw.length() > 200) return null;
-        Parsed version = parse(raw);
-        if (version != null) return version;
-        Matcher historical = HISTORICAL.matcher(raw);
-        if (historical.matches()) return parse(historical.group(1) + "-" + historical.group(2));
-        return raw.startsWith("v") ? parse(raw.substring(1)) : null;
     }
 
     public static Parsed parseTag(String tag) {
@@ -163,7 +137,7 @@ public final class VersionRules {
         String time = DEV_TIME.format(OffsetDateTime.parse(committerDate).withOffsetSameInstant(ZoneOffset.ofHours(8)));
         Parsed version = parse(base.value() + "+dev" + (task.isEmpty() ? "" : "." + task + ".") + count
             + ".UTC8." + time + "." + hash + (dirty ? ".dirty" : ""));
-        if (version == null || !version.canonical) throw new IllegalArgumentException("Invalid generated version");
+        if (version == null) throw new IllegalArgumentException("Invalid generated version");
         return version;
     }
 
@@ -186,7 +160,7 @@ public final class VersionRules {
     /** Both release checks and the installed client must resolve the same update feed. */
     public static String manifestUrlForVersion(String version) {
         String track = extractTrack(version);
-        return track.isEmpty() ? null : MANIFEST_BASE_URL + track + "/v" + SCHEMA_VERSION + ".json";
+        return track.isEmpty() ? null : MANIFEST_BASE_URL + track + "/" + MANIFEST_NAME;
     }
 
     public static boolean isPrerelease(String raw) {

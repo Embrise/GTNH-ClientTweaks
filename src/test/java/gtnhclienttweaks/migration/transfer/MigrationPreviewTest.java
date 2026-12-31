@@ -1,15 +1,20 @@
 package gtnhclienttweaks.migration.transfer;
 
-import gtnhclienttweaks.common.Sha256;
 import gtnhclienttweaks.codec.NbtIo;
+import gtnhclienttweaks.common.Sha256;
+import gtnhclienttweaks.config.ConfigStore;
+import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.model.MigrationData;
 import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.model.MigrationPlan.Mode;
 import gtnhclienttweaks.migration.model.MigrationPlan;
-import gtnhclienttweaks.migration.model.MigrationSelection;
-import gtnhclienttweaks.migration.model.MigrationSelection.Preset;
+import gtnhclienttweaks.migration.model.MigrationReport.Change;
 import gtnhclienttweaks.migration.model.MigrationReport;
+import gtnhclienttweaks.migration.model.MigrationSelection.Preset;
+import gtnhclienttweaks.migration.model.MigrationSelection;
+import gtnhclienttweaks.migration.source.ArchiveDiscovery;
 import gtnhclienttweaks.migration.source.DataSource;
-import gtnhclienttweaks.migration.source.SourceInfo;
+import gtnhclienttweaks.migration.source.TransferManifest;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -19,12 +24,45 @@ import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
+
 import static org.junit.jupiter.api.Assertions.*;
 
 class MigrationPreviewTest {
     private static final String VERSION = "2.9.3";
     private static final String SOURCE_OPTIONS = "resourcePacks:[\"shared.zip\",\"new.zip\",\"missing.zip\"]\n";
     private static final String TARGET_OPTIONS = "resourcePacks:[\"shared.zip\"]\n";
+
+    @Test void onlyReviewedClientPreferencesCrossTheArchiveBoundary(@TempDir Path root) throws IOException {
+        Path source = Files.createDirectory(root.resolve("from"));
+        Path target = Files.createDirectory(root.resolve("to"));
+        String previous = "config/GTNH-ClientTweaks.properties";
+        fixture(source, previous, "configVersion=2\ncheckUpdates=false\n".getBytes(StandardCharsets.UTF_8));
+        fixture(target, previous, "untouched".getBytes(StandardCharsets.UTF_8));
+        fixture(source, ConfigStore.FILE, "station.verticalButtons=false\nscale.half=3.5\n".getBytes(StandardCharsets.UTF_8));
+        fixture(target, ConfigStore.FILE, "updates.check=false\n".getBytes(StandardCharsets.UTF_8));
+        MigrationPreview export = MigrationPreview.read(Mode.EXPORT, source, source, "", VERSION, null);
+        assertEquals(1, export.items.size());
+        var selected = export.choices;
+        selected.apply(Preset.CLEAR);
+        selected.toggle(export.items.get(0));
+        assertTrue(selected.toggleSetting(export.items.get(0), ConfigStore.FILE, "scale.half"));
+        Path archive = root.resolve("options.zip");
+        export.exportTo(source, archive, null, "Fixture", VERSION, "test", export.freeze(), null);
+        try (DataSource zip = DataSource.openResolved(archive)) {
+            assertFalse(zip.exists(previous));
+            assertEquals("station.verticalButtons=false\n", new String(zip.readFile(ConfigStore.FILE), StandardCharsets.UTF_8));
+        }
+        MigrationPreview preview = MigrationPreview.read(Mode.ZIP, archive, target, "", VERSION, null);
+        var choices = preview.choices;
+        choices.apply(Preset.CLEAR);
+        choices.toggle(preview.items.get(0));
+        preview.importInto(target, "", VERSION, preview.freeze(), null);
+        var actual = ConfigStore.load(target.resolve(ConfigStore.FILE));
+        assertFalse(actual.enabled(ConfigStore.Toggle.VERTICAL_SORT));
+        assertFalse(actual.enabled(ConfigStore.Toggle.UPDATES));
+        assertEquals(0, actual.halfBase);
+        assertEquals("untouched", text(target.resolve(previous)));
+    }
 
     @Test void nativeValuesAndExplicitOldDefaultsAreExactlyTheReviewedImport(@TempDir Path root) throws IOException {
         Path source = Files.createDirectory(root.resolve("GTNH 2.9.0"));
@@ -42,30 +80,30 @@ class MigrationPreviewTest {
         Files.write(source.resolve(config), String.format(rule, "false").getBytes(StandardCharsets.UTF_8));
         Files.write(target.resolve(config), String.format(rule, "true").getBytes(StandardCharsets.UTF_8));
 
-        MigrationPreview preview = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, source, target, "", VERSION, null);
+        MigrationPreview preview = MigrationPreview.read(Mode.INSTANCE, source, target, "", VERSION, null);
         assertEquals("GTNH 2.9.0", preview.source.modpackVersion);
-        var choices = new MigrationSelection(preview.items);
+        var choices = preview.choices;
         choices.apply(Preset.CLEAR);
-        boolean ordinary = false, legacy = false, ruleSelected = false;
+        boolean ordinary = false, changedDefault = false, ruleSelected = false;
         for (MigrationItem item : preview.items) {
             if (item.category == MigrationItem.Category.GAME || item.category == MigrationItem.Category.KEYS
                     || item.category == MigrationItem.Category.CUSTOM_CFG) choices.toggle(item);
             if (item.category == MigrationItem.Category.GAME) {
                 ordinary = "true".equals(item.settings().selectedValues(keys).get("fullscreen"));
             } else if (item.category == MigrationItem.Category.KEYS) {
-                assertTrue(item.settings().comparisons().get(keys).legacyDefaults.containsKey(radial));
+                assertTrue(item.settings().comparisons().get(keys).changedDefaults.containsKey(radial));
                 assertFalse(item.settings().includesSetting(keys, radial));
                 assertFalse(item.settings().includesSetting(keys, book));
                 assertTrue(choices.toggleSetting(item, keys, radial));
-                legacy = "24".equals(item.settings().selectedValues(keys).get(radial));
+                changedDefault = "24".equals(item.settings().selectedValues(keys).get(radial));
             } else if (item.category == MigrationItem.Category.CUSTOM_CFG) {
                 ruleSelected = "false".equals(item.settings().selectedValues(config).get("features.networkfeatures.B:Channels"));
             }
         }
-        assertTrue(ordinary && legacy && ruleSelected);
-        MigrationPlan plan = new MigrationPlan(preview.items, false);
+        assertTrue(ordinary && changedDefault && ruleSelected);
+        MigrationPlan plan = preview.freeze();
         MigrationReport result = preview.importInto(target, "", VERSION, plan, null);
-        assertEquals(2, result.settingsFiles);
+        assertEquals(2, result.count(Change.SETTINGS));
         assertEquals("fullscreen:true\nkey_key.forward:42\n" + radial + ":24\n" + book + ":0\nunknown:keep\n",
             text(target.resolve(keys)));
         assertEquals(String.format(rule, "false"), text(target.resolve(config)));
@@ -74,9 +112,9 @@ class MigrationPreviewTest {
     @Test void importUsesReviewedPackOrderAndCopiesSelectedPack(@TempDir Path root) throws IOException {
         Path source = source(root);
         Path target = target(root);
-        MigrationPreview preview = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, source, target, "", VERSION, null);
+        MigrationPreview preview = MigrationPreview.read(Mode.INSTANCE, source, target, "", VERSION, null);
         var choices = selectPacks(preview);
-        MigrationPlan plan = new MigrationPlan(preview.items, false);
+        MigrationPlan plan = preview.freeze();
         choices.apply(Preset.CLEAR);
         assertTrue(plan.selection().stream().allMatch(MigrationItem::selected));
         MigrationReport result = preview.importInto(target, "", VERSION, plan, null);
@@ -86,17 +124,17 @@ class MigrationPreviewTest {
         assertFalse(options.contains("missing.zip"));
         assertArrayEquals(Files.readAllBytes(source.resolve("resourcepacks/new.zip")),
             Files.readAllBytes(target.resolve("resourcepacks/new.zip")));
-        assertEquals(1, result.extraFiles);
-        assertEquals(1, result.settingsFiles);
-        assertNotNull(result.backupDir);
+        assertEquals(1, result.count(Change.EXTRAS));
+        assertEquals(1, result.count(Change.SETTINGS));
+        assertNotNull(result.backupDir());
     }
 
     @Test void changedTargetPackAvailabilityRejectsReviewedImportBeforeWriting(@TempDir Path root) throws IOException {
         Path source = source(root);
         Path target = target(root);
-        MigrationPreview preview = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, source, target, "", VERSION, null);
+        MigrationPreview preview = MigrationPreview.read(Mode.INSTANCE, source, target, "", VERSION, null);
         selectPacks(preview);
-        MigrationPlan plan = new MigrationPlan(preview.items, false);
+        MigrationPlan plan = preview.freeze();
         Files.delete(target.resolve("resourcepacks/shared.zip"));
 
         assertThrows(MigrationPreview.PreflightFailure.class,
@@ -110,7 +148,7 @@ class MigrationPreviewTest {
         Path source = source(root);
         String combined = SOURCE_OPTIONS + "fov:0.35\nfullscreen:true\nkey_key.forward:42\nkey_key.back:31\n";
         Files.write(source.resolve("options.txt"), combined.getBytes(StandardCharsets.UTF_8));
-        MigrationPreview preview = MigrationPreview.read(MigrationPreview.Mode.EXPORT, source, source, "", VERSION, null);
+        MigrationPreview preview = MigrationPreview.read(Mode.EXPORT, source, source, "", VERSION, null);
         var choices = selectPacks(preview);
         boolean keys = false, game = false;
         for (MigrationItem item : preview.items) {
@@ -124,11 +162,16 @@ class MigrationPreviewTest {
             }
         }
         assertTrue(keys && game);
-        MigrationPlan plan = new MigrationPlan(preview.items, false);
+        MigrationPlan plan = preview.freeze();
         Path destination = root.resolve("migration.zip");
-        MigrationReport result = preview.exportTo(source, destination, false, "Fixture", VERSION, "", plan, null);
+        var result = preview.exportTo(source, destination, null, "Fixture", VERSION, "", plan, null);
 
-        assertEquals(destination, result.outputZip);
+        assertEquals(destination, result.path);
+        var listing = ArchiveDiscovery.peek(destination);
+        assertNotNull(listing);
+        assertEquals("Fixture", listing.sourceInstance);
+        assertEquals(2, listing.fileCount);
+        assertEquals(plan.selection().size(), listing.counts.values().stream().mapToInt(Integer::intValue).sum());
         try (DataSource exported = DataSource.openResolved(destination)) {
             exported.verifyContents(null);
             assertArrayEquals(Files.readAllBytes(source.resolve("resourcepacks/new.zip")),
@@ -140,8 +183,30 @@ class MigrationPreviewTest {
             assertTrue(options.contains("key_key.forward:42"), options);
             assertFalse(options.contains("key_key.back"), options);
         }
-        assertEquals(2, result.filesWritten);
+        assertEquals(2, result.fileCount);
+        assertEquals(listing.counts, result.counts);
+        assertEquals(listing.exportedAt, result.exportedAt);
         assertEquals(combined, text(source.resolve("options.txt")));
+    }
+
+    @Test void exportNeverReplacesAnInputOrAChangedDestination(@TempDir Path root) throws IOException {
+        Path game = source(root), input = game.resolve("resourcepacks/new.zip");
+        var preview = MigrationPreview.read(Mode.EXPORT, game, game, "", VERSION, null);
+        selectPacks(preview);
+        var plan = preview.freeze();
+        var same = ExportDestination.approvedReplacement(input, input);
+        assertNotNull(same);
+        byte[] bytes = Files.readAllBytes(input);
+        assertThrows(IOException.class, () -> preview.exportTo(game, input, same, "Fixture", VERSION, "", plan, null));
+        assertArrayEquals(bytes, Files.readAllBytes(input));
+
+        Path target = Files.write(root.resolve("archive.zip"), new byte[]{1});
+        var approved = ExportDestination.approvedReplacement(target, target);
+        assertNotNull(approved);
+        Files.write(target, new byte[]{2, 3});
+        assertThrows(IOException.class, () -> preview.exportTo(game, target, approved, "Fixture", VERSION, "", plan, null));
+        assertArrayEquals(new byte[]{2, 3}, Files.readAllBytes(target));
+        assertThrows(IOException.class, () -> preview.exportTo(game, target, null, "Fixture", VERSION, "", plan, null));
     }
 
     @Test void corruptedUnselectedArchivePayloadRejectsImportBeforeWriting(@TempDir Path root) throws IOException {
@@ -149,14 +214,12 @@ class MigrationPreviewTest {
         Path target = target(root);
         byte[] options = SOURCE_OPTIONS.getBytes(StandardCharsets.UTF_8);
         byte[] pack = Files.readAllBytes(source.resolve("resourcepacks/new.zip"));
-        String manifest = "{\"formatVersion\":1,\"items\":[],\"sha256\":{"
-            + "\"options.txt\":\"" + Sha256.toHex(Sha256.sha256Digest().digest(options)) + "\","
-            + "\"resourcepacks/new.zip\":\"" + Sha256.toHex(Sha256.sha256Digest().digest(pack)) + "\","
-            + "\"screenshots/damaged.png\":\"0000000000000000000000000000000000000000000000000000000000000000\"}}";
         Path archive = root.resolve("damaged.zip");
         try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(archive))) {
-            zip.putNextEntry(new ZipEntry(SourceInfo.MANIFEST_ENTRY));
-            zip.write(manifest.getBytes(StandardCharsets.UTF_8));
+            TransferManifest.write(zip, "Fixture", VERSION, "", List.of(), java.util.Map.of(
+                "options.txt", Sha256.toHex(Sha256.sha256Digest().digest(options)),
+                "resourcepacks/new.zip", Sha256.toHex(Sha256.sha256Digest().digest(pack)),
+                "screenshots/damaged.png", "0000000000000000000000000000000000000000000000000000000000000000"), null);
             zip.putNextEntry(new ZipEntry("options.txt"));
             zip.write(options);
             zip.putNextEntry(new ZipEntry("resourcepacks/new.zip"));
@@ -164,9 +227,9 @@ class MigrationPreviewTest {
             zip.putNextEntry(new ZipEntry("screenshots/damaged.png"));
             zip.write(new byte[]{1, 2, 3});
         }
-        MigrationPreview preview = MigrationPreview.read(MigrationPreview.Mode.ZIP, archive, target, "", VERSION, null);
+        MigrationPreview preview = MigrationPreview.read(Mode.ZIP, archive, target, "", VERSION, null);
         selectPacks(preview);
-        MigrationPlan plan = new MigrationPlan(preview.items, false);
+        MigrationPlan plan = preview.freeze();
         assertTrue(preview.items.stream().anyMatch(item -> item.category == MigrationItem.Category.SHOTS && !item.selected()));
         IOException invalid = assertThrows(IOException.class, () -> preview.importInto(target, "", VERSION, plan, null));
         assertEquals(DataSource.invalid().getMessage(), invalid.getMessage());
@@ -206,8 +269,8 @@ class MigrationPreviewTest {
         fixture(target, "servers.dat", oldServers);
         fixture(target, "options.txt", new byte[0]);
 
-        MigrationPreview preview = MigrationPreview.read(MigrationPreview.Mode.INSTANCE, source, target, player, VERSION, null);
-        var choices = new MigrationSelection(preview.items);
+        MigrationPreview preview = MigrationPreview.read(Mode.INSTANCE, source, target, player, VERSION, null);
+        var choices = preview.choices;
         choices.apply(Preset.CLEAR);
         for (MigrationItem item : preview.items) {
             if (item.category == MigrationItem.Category.TC_NODES) {
@@ -218,8 +281,12 @@ class MigrationPreviewTest {
                 if (item.sourceKey.equals("chosen.invalid")) choices.toggle(item);
             } else if (NativeFeature.forCategory(item.category) != null) choices.toggle(item);
         }
-        MigrationPlan plan = new MigrationPlan(preview.items, false);
+        MigrationPlan plan = preview.freeze();
         assertEquals(5, plan.selection().size());
+
+        assertThrows(MigrationPreview.PreflightFailure.class,
+            () -> preview.importInto(target, "different-player", VERSION, plan, null));
+        assertTrue(BackupCatalog.list(target).isEmpty());
 
         // A newly appeared, unapproved native conflict must still abort before any writes.
         fixture(target, favorites, "external\n".getBytes(StandardCharsets.UTF_8));
@@ -229,32 +296,57 @@ class MigrationPreviewTest {
         Files.delete(target.resolve(favorites));
 
         MigrationReport result = preview.importInto(target, player, VERSION, plan, null);
-        assertEquals(1, result.addedVeins);
-        assertEquals(1, result.addedWaypoints);
-        assertEquals(1, result.addedNodes);
-        assertEquals(1, result.addedNeiLines);
-        assertEquals(1, result.addedServers);
+        assertEquals(1, result.count(Change.VEINS));
+        assertEquals(1, result.count(Change.WAYPOINTS));
+        assertEquals(1, result.count(Change.NODES));
+        assertEquals(1, result.count(Change.BOOKMARKS));
+        assertEquals(1, result.count(Change.SERVERS));
         assertArrayEquals(vein, Files.readAllBytes(target.resolve(vp)));
         assertArrayEquals(waypoint, Files.readAllBytes(target.resolve(map)));
         assertArrayEquals(node, Files.readAllBytes(target.resolve(nodes)));
         assertArrayEquals(favorite, Files.readAllBytes(target.resolve(favorites)));
         assertEquals(2, NbtIo.readAuto(Files.readAllBytes(target.resolve("servers.dat"))).getList("servers").size());
-        BackupRestore.restore(target, result.backupDir);
+        BackupRestore.restore(target, result.backupDir(), null);
         assertArrayEquals(oldServers, Files.readAllBytes(target.resolve("servers.dat")));
         for (String path : List.of(vp, map, nodes, favorites)) assertFalse(Files.exists(target.resolve(path)));
 
-        MigrationPreview export = MigrationPreview.read(MigrationPreview.Mode.EXPORT, source, source, player, VERSION, null);
-        var exportChoices = new MigrationSelection(export.items);
+        MigrationPreview export = MigrationPreview.read(Mode.EXPORT, source, source, player, VERSION, null);
+        var exportChoices = export.choices;
         exportChoices.apply(Preset.CLEAR);
         for (MigrationItem item : export.items)
             if (item.data() instanceof MigrationData.Server && item.sourceKey.equals("chosen.invalid")) exportChoices.toggle(item);
         Path archive = root.resolve("selected-servers.zip");
-        export.exportTo(source, archive, false, "Fixture", VERSION, "", new MigrationPlan(export.items, false), null);
+        export.exportTo(source, archive, null, "Fixture", VERSION, "", export.freeze(), null);
         try (DataSource data = DataSource.openResolved(archive)) {
             var list = NbtIo.readAuto(data.readFile("servers.dat")).getList("servers");
             assertEquals(1, list.size());
             assertEquals("chosen.invalid", ((NbtIo.Compound) list.items.get(0)).getString("ip", ""));
         }
+    }
+
+    @Test void aServerListChangedAfterStagingCannotBeImported(@TempDir Path root) throws IOException {
+        Path source = root.resolve("source"), game = root.resolve("target");
+        byte[] original = serverList("local.invalid");
+        fixture(source, "servers.dat", serverList("first.invalid", "second.invalid"));
+        fixture(game, "servers.dat", original);
+        var preview = MigrationPreview.read(Mode.INSTANCE, source, game, "", VERSION, null);
+        var plan = preview.freeze();
+        assertEquals(2, plan.selection().size());
+        var progress = new MigrationProgress.Listener() {
+            boolean reordered;
+            @Override public void onProgress(String message) {}
+            @Override public void onImportProgress(String message, int percent) {
+                if (percent != 85 || reordered) return;
+                try {
+                    fixture(source, "servers.dat", serverList("second.invalid", "first.invalid"));
+                    reordered = true;
+                } catch (IOException failure) { fail(failure); }
+            }
+        };
+        assertThrows(IOException.class, () -> preview.importInto(game, "", VERSION, plan, progress));
+        assertTrue(progress.reordered);
+        assertArrayEquals(original, Files.readAllBytes(game.resolve("servers.dat")));
+        assertTrue(BackupCatalog.list(game).isEmpty());
     }
 
     private static void fixture(Path root, String path, byte[] bytes) throws IOException {
@@ -276,7 +368,7 @@ class MigrationPreviewTest {
     }
 
     private static MigrationSelection selectPacks(MigrationPreview preview) {
-        var choices = new MigrationSelection(preview.items);
+        var choices = preview.choices;
         choices.apply(Preset.CLEAR);
         var packs = preview.items.stream().filter(item -> item.category == MigrationItem.Category.PACK_ORDER
             || item.category == MigrationItem.Category.PACKS).toList();

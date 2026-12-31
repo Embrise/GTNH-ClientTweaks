@@ -1,11 +1,11 @@
 package gtnhclienttweaks.ui.migration;
 
-import gtnhclienttweaks.migration.model.SettingsReview;
-
-import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.codec.MiniJson;
-import gtnhclienttweaks.migration.model.SettingsReview.SettingChange;
+import gtnhclienttweaks.common.L10n;
+import gtnhclienttweaks.config.ConfigStore;
+import gtnhclienttweaks.config.StorageLayout;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
+import gtnhclienttweaks.migration.model.SettingsReview.SettingChange;
 import java.util.ArrayList;
 import java.util.List;
 import org.lwjgl.input.Keyboard;
@@ -18,10 +18,12 @@ final class PreferenceNames {
         switch (key) {
             case "window.B:borderless": return L10n.tr("gtnhclienttweaks.migration.diff.borderless");
             case "pollution.B:\"Activate Pollution\"": return L10n.tr("gtnhclienttweaks.migration.pref.activatePollution");
-            case "fractionalGuiScale": return L10n.tr("gtnhclienttweaks.settings.scalePatch");
-            case "storageLayoutEnabled": return L10n.tr("gtnhclienttweaks.settings.stationPatch");
-            case "checkUpdates": return L10n.tr("gtnhclienttweaks.settings.autoCheck");
-            case "storageLayout": return L10n.tr("gtnhclienttweaks.migration.pref.storageLayout");
+            case "scale.enabled": return L10n.tr("gtnhclienttweaks.settings.scalePatch");
+            case "station.enabled": return L10n.tr("gtnhclienttweaks.settings.stationPatch");
+            case "updates.check": return L10n.tr("gtnhclienttweaks.settings.autoCheck");
+            case "station.verticalButtons": return L10n.tr("gtnhclienttweaks.migration.pref.verticalStorageButtons");
+            case "scale.half": return L10n.tr("gtnhclienttweaks.migration.pref.scale");
+            case "station.layout": return L10n.tr("gtnhclienttweaks.migration.pref.storageLayout");
         }
         String id = key.substring(key.indexOf(':') + 1);
         String lookup = "gtnhclienttweaks.migration.pref." + id;
@@ -62,7 +64,7 @@ final class PreferenceNames {
             case "config/Schematica.cfg": purpose = "schematica"; break;
             case "config/angelica-options.json": purpose = "angelica"; break;
             case "config/bogosorter/keybinds.json": purpose = "bogoKeys"; break;
-            case "config/GTNH-ClientTweaks.properties": purpose = "clientTweaks"; break;
+            case ConfigStore.FILE: purpose = "clientTweaks"; break;
             case "config/NEI/client.cfg": purpose = "nei"; break;
             case "journeymap/config/5.2/journeymap.minimap.config": purpose = "minimap"; break;
             case "journeymap/config/5.2/journeymap.minimap2.config": purpose = "minimap2"; break;
@@ -83,6 +85,8 @@ final class PreferenceNames {
 
     /** Use native-value semantics for known settings; writes still use the original SettingChange. */
     static SettingChange displayChange(String path, String key, SettingChange change) {
+        if (ConfigStore.FILE.equals(path)) return new SettingChange(
+            preferenceValue(key, change.before), preferenceValue(key, change.value));
         if ("config/bogosorter/keybinds.json".equals(path))
             return new SettingChange(combo(change.before), combo(change.value));
         if ("options.txt".equals(path)) {
@@ -100,6 +104,15 @@ final class PreferenceNames {
         String before = displayRaw(change.before), value = displayRaw(change.value);
         return java.util.Objects.equals(before, change.before) && java.util.Objects.equals(value, change.value)
             ? change : new SettingChange(before, value);
+    }
+
+    private static String preferenceValue(String key, String value) {
+        if (value == null) return null;
+        return switch (key) {
+            case "station.layout" -> StorageLayout.valueOf(value).title();
+            case "scale.half" -> "off".equals(value) ? displayRaw("false") : value + "×";
+            default -> displayRaw(value);
+        };
     }
 
     private static String displayRaw(String raw) {

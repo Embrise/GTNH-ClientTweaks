@@ -2,18 +2,29 @@ package gtnhclienttweaks.migration.model;
 
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.MigrationItem.Companion;
+import gtnhclienttweaks.migration.model.MigrationPlan.Mode;
+import gtnhclienttweaks.migration.pack.ModCheck;
 import java.util.Collections;
+import java.util.EnumSet;
 import java.util.IdentityHashMap;
 import java.util.List;
-import java.util.Objects;
 import java.util.Set;
 
 /** The selection commands for one scanned source. Rendering never decides migration policy. */
 public final class MigrationSelection {
-    public enum Preset { RECOMMENDED, CLEAR, ALL, WORLDS }
+    public enum Preset {
+        RECOMMENDED("recommended"), WORLDS("worlds"), ALL("all"), CLEAR("none");
+
+        public final String label;
+        Preset(String label) { this.label = "gtnhclienttweaks.migration.preset." + label; }
+    }
     public enum ToggleResult { CHANGED, NEEDS_CONFIRMATION, UNCHANGED }
     public enum GroupChoice { UNAVAILABLE, NONE, SOME, ALL }
 
+    public final Mode mode;
+    public final boolean ordinaryExclusions;
+    private final EnumSet<Preset> available = EnumSet.noneOf(Preset.class);
+    private boolean shareMods;
     private final List<MigrationItem> source;
     private final Set<MigrationItem> members = Collections.newSetFromMap(new IdentityHashMap<MigrationItem, Boolean>());
     private final MigrationItem packOrder;
@@ -22,13 +33,35 @@ public final class MigrationSelection {
     private MigrationItem.Risk pendingKind;
     private SelectionSummary summary;
 
-    public MigrationSelection(List<MigrationItem> items) {
-        source = Objects.requireNonNull(items);
+    public MigrationSelection(Mode mode, List<MigrationItem> items) {
+        this.mode = java.util.Objects.requireNonNull(mode);
+        if (items.stream().anyMatch(MigrationItem::recommended)) available.add(Preset.RECOMMENDED);
+        if (items.stream().anyMatch(i -> i.world() != null && i.ordinaryAvailable())) available.add(Preset.WORLDS);
+        if (items.stream().anyMatch(MigrationItem::ordinaryAvailable)) available.add(Preset.ALL);
+        ordinaryExclusions = items.stream().anyMatch(i -> !i.empty && (i.hasRisk()
+            || i.data() instanceof MigrationData.Settings settings && settings.review().changedDefaultCount() > 0));
+        source = List.copyOf(items);
         members.addAll(items);
         packOrder = items.stream().filter(item -> item.category == Category.PACK_ORDER).findFirst().orElse(null);
     }
 
-    public List<MigrationItem> items() { return Collections.unmodifiableList(source); }
+    public List<MigrationItem> items() { return source; }
+    public boolean shareMods() { return shareMods; }
+
+    public void toggleModList() {
+        if (mode != Mode.EXPORT) throw new IllegalStateException("Only exports can share a mod list");
+        shareMods = !shareMods;
+    }
+
+    public boolean available(Preset preset) {
+        return preset == Preset.CLEAR ? shareMods || summary().selectedItems > 0 : available.contains(preset);
+    }
+
+    /** The review is bound to this selection and to the specific comparison the player saw. */
+    public MigrationPlan freeze(ModCheck comparison) {
+        if (pending != null) throw new IllegalStateException("An item is still awaiting consent");
+        return new MigrationPlan(this, comparison);
+    }
 
     /** Disclosure, inspection and pending consent do not change the selected records. */
     public SelectionSummary summary() {
@@ -104,6 +137,7 @@ public final class MigrationSelection {
     public void apply(Preset preset) {
         cancelPendingRisk();
         packOrderManualOff = false;
+        if (preset != Preset.ALL) shareMods = false;
         boolean keepWorlds = preset == Preset.WORLDS
             && source.stream().anyMatch(item -> item.category == Category.WORLD && item.selected());
         for (MigrationItem item : source) {

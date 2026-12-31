@@ -9,7 +9,7 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.Properties;
 
-/** Publish complete UTF-8 properties, keeping legacy support for non-atomic file systems. */
+/** Publish a complete UTF-8 file on the same filesystem. */
 public final class PropertyFiles {
     private PropertyFiles() {}
 

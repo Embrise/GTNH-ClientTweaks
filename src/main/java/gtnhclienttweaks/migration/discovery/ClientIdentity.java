@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration.discovery;
 
+import gtnhclienttweaks.config.ConfigStore;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.source.LauncherMetadata.MarkerReads;
 import static gtnhclienttweaks.migration.source.LauncherMetadata.isWrappedGame;
@@ -77,7 +78,7 @@ final class ClientIdentity {
         boolean wrapped = isWrappedGame(game);
         if (current) return new ClientProbe(ClientVerdict.INSUFFICIENT, wrapped && options);
         boolean clientEvidence = options || client.regular(game.resolve("servers.dat"))
-            || (config && client.regular(game.resolve("config/GTNH-ClientTweaks.properties")))
+            || (config && client.regular(game.resolve(ConfigStore.FILE)))
             || (client.directory(game.resolve("saves")) && client.directory(game.resolve("saves/NEI"))
                 && client.directory(game.resolve("saves/NEI/global"))
                 && (client.regular(game.resolve("saves/NEI/global/bookmarks.ini"))

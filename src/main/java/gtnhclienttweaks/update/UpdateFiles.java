@@ -60,17 +60,17 @@ public final class UpdateFiles {
         }
     }
 
-    private static final Pattern ROLLBACK = Pattern.compile("(GTNH-ClientTweaks-.+\\.jar)\\.([0-9a-f]{64})\\.rollback");
+    private static final Pattern ROLLBACK = Pattern.compile("(GTNH-ClientTweaks-.+\\.jar)\\.([0-9a-f]{64})" + Pattern.quote(UpdateApplier.ROLLBACK_SUFFIX));
     private static final int BACKUP_LIMIT = 3;
 
-    // Old updaters reused a filename across versions. Check the embedded track independently.
+    // Only prune backups whose name, digest and embedded release all agree.
     static void pruneRollbacks(Path mods, String version) {
         VersionRules.Parsed release = VersionRules.parse(version);
         if (mods == null || release == null || !release.isTrackedRelease()) return;
         Path standard = mods.resolve(release.jarFileName());
         Map<Path, Long> times = new HashMap<>();
         long now = System.currentTimeMillis();
-        try (DirectoryStream<Path> files = Files.newDirectoryStream(mods, "*.rollback")) {
+        try (DirectoryStream<Path> files = Files.newDirectoryStream(mods, "*" + UpdateApplier.ROLLBACK_SUFFIX)) {
             for (Path path : files) {
                 java.util.regex.Matcher match = ROLLBACK.matcher(path.getFileName().toString());
                 if (match.matches() && UpdateApplier.standardNames(mods.resolve(match.group(1)), standard)
@@ -89,15 +89,19 @@ public final class UpdateFiles {
         long cutoff = Long.MIN_VALUE;
         for (Path path : ordered) {
             java.util.regex.Matcher match = ROLLBACK.matcher(path.getFileName().toString());
-            if (!match.matches() || !release.track().equals(VersionRules.extractTrack(verifiedVersion(path, match.group(2))))) continue;
+            if (!match.matches() || !VersionRules.matchesReleaseJarName(verifiedVersion(path, match.group(2)), match.group(1))) continue;
             if (++kept <= BACKUP_LIMIT) {
                 cutoff = times.get(path);
             } else if (times.get(path) < cutoff) {
+                Path proof = UpdateApplier.captureRecord(path);
                 try {
-                    if (Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)
-                            && Files.getLastModifiedTime(path, LinkOption.NOFOLLOW_LINKS).toMillis() == times.get(path))
-                        Files.deleteIfExists(path);
-                } catch (IOException | SecurityException ignored) {}
+                    if (proof != null && Files.getLastModifiedTime(proof, LinkOption.NOFOLLOW_LINKS).toMillis() == times.get(path))
+                        UpdateApplier.retireVerifiedFile(path, proof, match.group(2));
+                } catch (IOException | SecurityException ignored) {
+                    // Uncertain rollback files stay in place.
+                } finally {
+                    UpdateApplier.releaseRecord(proof);
+                }
             }
         }
     }

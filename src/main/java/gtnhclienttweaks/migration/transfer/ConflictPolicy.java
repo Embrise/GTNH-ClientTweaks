@@ -31,16 +31,15 @@ final class ConflictPolicy {
     }
 
     static Set<String> verify(DataSource src, List<MigrationItem> items, Path target, String player) throws IOException {
-        Set<String> identicalTiles = new HashSet<>();
+        Set<String> unchanged = new HashSet<>();
         DataSource.PathObservation observed = new DataSource.PathObservation(target, src.localRoot() != null);
+        var check = new NativeFeature.Check(src, target, player, observed, unchanged);
         for (MigrationItem it : items) {
-            if (!it.selected()) continue;
-            if (!it.approvedRisk(risk(new NativeFeature.Check(src, target, player, observed, identicalTiles), it)))
+            if (!it.approvedRisk(risk(check, it)))
                 throw new IOException(L10n.tr("gtnhclienttweaks.migration.policy.needsConfirm", it.category.tag()));
         }
         observed.finish();
-        ServerMigration.verifySelected(src, items);
-        return identicalTiles;
+        return unchanged;
     }
 
     private static Risk risk(NativeFeature.Check check, MigrationItem item) throws IOException {
@@ -49,27 +48,23 @@ final class ConflictPolicy {
     }
 
     static Risk compareExisting(NativeFeature.Check check, MigrationItem it, Risk conflict,
-                                boolean unknownWorld, boolean tiles) throws IOException {
+                                boolean requireExisting, java.util.function.BiConsumer<String, Long> onEqual) throws IOException {
         var observed = check.observed();
         if (observed == null) throw DataSource.invalid();
         var src = check.src();
         var target = check.target();
-        var identicalTiles = check.identicalTiles();
         byte[] bufA = new byte[8192];
         byte[] bufB = new byte[8192];
         for (String path : it.files()) {
             MigrationProgress.checkCancelled();
             Path file = target.resolve(path);
             java.nio.file.attribute.BasicFileAttributes attrs = observed.attributes(file);
-            if (!unknownWorld && (attrs == null || attrs.size() == 0)) continue;
+            if (!requireExisting && (attrs == null || attrs.size() == 0)) continue;
             if (attrs != null && attrs.isRegularFile()) {
                 try (DataSource.OpenedFile opened = src.openObserved(path)) {
                     // A metadata sweep cannot authorize a later actual content read.
                     if (attrs.size() == opened.size && streamsEqual(observed.checkForRead(file), opened.input, bufA, bufB)) {
-                        if (identicalTiles != null && tiles && !it.hasRisk()
-                                && path.endsWith(".png") && !src.isArchive()
-                                && opened.size <= gtnhclienttweaks.codec.BoundedInput.MAX_BYTES)
-                            identicalTiles.add(path);
+                        if (onEqual != null) onEqual.accept(path, opened.size);
                         continue;
                     }
                 }

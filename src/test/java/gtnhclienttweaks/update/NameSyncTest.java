@@ -17,7 +17,7 @@ class NameSyncTest {
         mods = mods.toRealPath();
         Path active = Files.write(mods.resolve(OLD), new byte[]{1});
         Path target = mods.resolve(NEW);
-        Path pending = Files.write(mods.resolve(NEW + ".pending"), new byte[]{2});
+        Path pending = Files.write(mods.resolve(NEW + PendingRecord.SUFFIX), new byte[]{2});
 
         boolean supported = UpdateApplier.canSyncName(active, target);
         if (java.io.File.separatorChar != '\\' || !"NTFS".equalsIgnoreCase(Files.getFileStore(mods).type())) {

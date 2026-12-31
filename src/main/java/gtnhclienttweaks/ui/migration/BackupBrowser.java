@@ -1,7 +1,6 @@
 package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.migration.MigrationProgress;
-import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.transfer.BackupCatalog;
 import gtnhclienttweaks.migration.transfer.BackupCatalog.BackupInfo;
 import gtnhclienttweaks.migration.transfer.RecoveryNoticeState;
@@ -47,7 +46,7 @@ final class BackupBrowser {
             });
             if (info.notice != null && info.notice.fingerprint != null) {
                 String prefix = "gtnhclienttweaks.migration.recoveryNotice.";
-                if (acknowledged != null && acknowledged.acknowledged(path, info.notice))
+                if (acknowledged.acknowledged(info.notice))
                     row.detailCard.addText(L10n.tr(prefix + "acknowledged"), UiChrome.TEXT_SUB);
                 else row.detailCard.addLink("", L10n.tr(prefix + "acknowledge"), UiChrome.ACCENT_BLUE,
                     () -> acknowledge.accept(path, info.notice));
@@ -71,6 +70,7 @@ final class BackupBrowser {
         controls.next(frame.right - frame.nextWidth, footer, frame.nextWidth,
             L10n.tr("gtnhclienttweaks.migration.btn.confirmRestore"), !controls.busy() && !selected.invalid, confirm);
     }
+
     static BackupBrowser scan(Path game, boolean prioritize, String label, MigrationProgress.Listener listener)
             throws IOException {
         List<Path> paths = BackupCatalog.list(game);
@@ -78,7 +78,7 @@ final class BackupBrowser {
         List<BackupInfo> entries = new ArrayList<>(paths.size());
         for (Path path : paths) {
             MigrationProgress.checkCancelled();
-            listener.onProgress(label, entries.size() + 1, paths.size());
+            MigrationProgress.report(listener, label, entries.size() + 1, paths.size());
             entries.add(BackupCatalog.inspect(path));
         }
         if (prioritize) entries.sort(Comparator.comparingInt(PageCards::backupAttentionRank));

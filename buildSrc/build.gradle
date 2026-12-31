@@ -6,7 +6,7 @@ sourceSets.main.java {
     include 'gtnhclienttweaks/codec/MiniJson.java'
     include 'gtnhclienttweaks/common/Sha256.java'
     include 'gtnhclienttweaks/common/VersionRules.java'
-    include 'gtnhclienttweaks/update/DependencyVersion.java'
+    include 'gtnhclienttweaks/update/DependencyVersion.java', 'gtnhclienttweaks/update/ReleaseFeed.java'
     include 'gtnhclienttweaks/gradle/*.java'
 }
 

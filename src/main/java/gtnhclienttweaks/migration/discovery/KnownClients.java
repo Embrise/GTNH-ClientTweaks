@@ -21,10 +21,8 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Collections;
-import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
 
 /** A bounded, local, path-only index. Loading never creates or writes files. */
@@ -92,10 +90,7 @@ final class KnownClients {
         for (Path path : paths) unique.add(normalizedLocal(path));
         List<String> strings = new ArrayList<>();
         for (Path path : unique) strings.add(path.toString());
-        Map<String, Object> document = new LinkedHashMap<>();
-        document.put("schemaVersion", 1);
-        document.put("paths", strings);
-        byte[] bytes = (MiniJson.toJson(document, false) + "\n").getBytes(StandardCharsets.UTF_8);
+        byte[] bytes = (MiniJson.toJson(strings, false) + "\n").getBytes(StandardCharsets.UTF_8);
         if (bytes.length > MAX_BYTES) throw new IOException("Known clients cache is too large");
 
         cacheDirectory(game, true);
@@ -164,13 +159,7 @@ final class KnownClients {
 
     private static List<Path> parse(byte[] bytes) throws CharacterCodingException, InvalidCache {
         String json = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
-        Map<String, Object> document = MiniJson.asObject(MiniJson.parseMetadata(json));
-        if (document == null || document.size() != 2
-            || !(document.get("schemaVersion") instanceof MiniJson.JsonNumber)
-            || !"1".equals(document.get("schemaVersion").toString())) {
-            throw new InvalidCache();
-        }
-        List<Object> paths = MiniJson.asArray(document.get("paths"));
+        List<Object> paths = MiniJson.asArray(MiniJson.parseMetadata(json));
         if (paths == null || paths.size() > MAX_ITEMS) throw new InvalidCache();
         Set<Path> unique = new LinkedHashSet<>();
         for (Object value : paths) {

@@ -45,7 +45,7 @@ final class RenderPatch {
             for (AbstractInsnNode edge : new AbstractInsnNode[]{left,width,height,top}) {
                 InsnList bias = new InsnList();
                 bias.add(new VarInsnNode(ALOAD,local));
-                bias.add(new FieldInsnNode(GETFIELD,SR,Q,"I"));
+                bias.add(readScale());
                 bias.add(pixels("limit","(DI)D"));
                 m.instructions.insert(edge,bias);
             }
@@ -77,7 +77,7 @@ final class RenderPatch {
             } else if (!srCall(before(width,2),"func_78326_a") || !srCall(before(height,2),"func_78328_b")) {
                 return false;
             }
-            m.instructions.set(n,new FieldInsnNode(GETFIELD,SR,Q,"I"));
+            m.instructions.set(n,readScale());
             m.instructions.set(width,pixels("outputWidth","(II)I"));
             m.instructions.set(height,pixels("outputHeight","(II)I"));
             return true;

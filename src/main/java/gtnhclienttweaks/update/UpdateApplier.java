@@ -21,10 +21,12 @@ import java.util.Locale;
  * Minecraft JVM to exit and safely swap the mod JAR without holding any lock inside mods/.
  */
 public final class UpdateApplier {
+    static final String ROLLBACK_SUFFIX = ".ct-update-backup";
+
     private UpdateApplier() {}
 
     private static boolean standardPendingName(String name) {
-        String suffix = ".pending";
+        String suffix = PendingRecord.SUFFIX;
         return name.endsWith(suffix)
             && VersionRules.parseReleaseJarName(name.substring(0, name.length() - suffix.length())) != null;
     }
@@ -90,6 +92,7 @@ public final class UpdateApplier {
             throws IOException {
         String identity = attemptIdentity(active, runningSha, pending, sha);
         if (identity == null || identity.length() > 1024 || sidecar == null
+            || !PendingRecord.SIDECAR_NAME.equals(sidecar.getFileName().toString())
             || !sidecar.toAbsolutePath().normalize().getParent().equals(active.toAbsolutePath().normalize().getParent()))
             throw new IOException("Invalid update attempt identity");
         Path record = failurePath(sidecar);
@@ -242,7 +245,7 @@ public final class UpdateApplier {
     private static ProcessBuilder applyAndPlanRestart(String[] args) {
         Path oldJar = Paths.get(args[1]);
         if (args[2].isEmpty()) {
-            // A previous updater already installed the bytes at the old path.
+            // The active JAR has already been installed under its original name.
             syncName(oldJar, Paths.get(args[3]), args[7]);
             return null;
         }
@@ -413,12 +416,12 @@ public final class UpdateApplier {
                 || !Files.isRegularFile(active, LinkOption.NOFOLLOW_LINKS)
                 || !Files.isRegularFile(pending, LinkOption.NOFOLLOW_LINKS)
                 || !availableName(active, advertised)) return false;
-        // The launcher supplies the embedded identity even if an older updater kept a stale pathname.
+        // The launcher supplies the embedded identity even when the active path differs from the release name.
         if (backupName == null) backupName = active.getFileName().toString();
         VersionRules.Parsed current = VersionRules.parseReleaseJarName(backupName);
         VersionRules.Parsed target = VersionRules.parseReleaseJarName(advertised.getFileName().toString());
         if (!VersionRules.sameTrack(current, target) || target.compareProductVersion(current) <= 0
-                || !pending.getFileName().toString().equals(target.jarFileName() + ".pending")) return false;
+                || !pending.getFileName().toString().equals(target.jarFileName() + PendingRecord.SUFFIX)) return false;
 
         Path transaction = null, oldProof = null, pendingProof = null, incoming = null, held = null, backup = null;
         Path sideProof = null, attemptProof = null, record = null;
@@ -439,7 +442,8 @@ public final class UpdateApplier {
             if (!matchesSha256(incoming, expected)) return false;
             forceFile(incoming);
 
-            if (sidecar != null && active.getParent().equals(sidecar.toAbsolutePath().normalize().getParent())) {
+            if (sidecar != null && PendingRecord.SIDECAR_NAME.equals(sidecar.getFileName().toString())
+                    && active.getParent().equals(sidecar.toAbsolutePath().normalize().getParent())) {
                 record = sidecar.toAbsolutePath().normalize();
                 sideProof = captureRecord(record);
                 attemptProof = captureRecord(failurePath(record));
@@ -451,7 +455,7 @@ public final class UpdateApplier {
                 } catch (IOException | RuntimeException preserve) {}
             }
 
-            backup = active.resolveSibling(backupName + "." + oldSha + ".rollback");
+            backup = active.resolveSibling(backupName + "." + oldSha + ROLLBACK_SUFFIX);
             boolean reuse = !Files.notExists(backup, LinkOption.NOFOLLOW_LINKS);
             if (!reuse) {
                 Path staged = transaction.resolve("rollback.copy");

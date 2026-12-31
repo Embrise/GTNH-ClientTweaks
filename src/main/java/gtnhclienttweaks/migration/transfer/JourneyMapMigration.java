@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration.transfer;
 
+import gtnhclienttweaks.migration.model.MigrationReport.Change;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.migration.MigrationProgress;
@@ -7,7 +8,6 @@ import gtnhclienttweaks.migration.merge.JourneyMap;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.MigrationItem.Risk;
-import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.migration.model.ScanCoverage.Status;
 import gtnhclienttweaks.migration.source.DataSource;
 import java.io.IOException;
@@ -30,10 +30,15 @@ final class JourneyMapMigration implements NativeFeature {
         if (check.observed() == null) throw DataSource.invalid();
         var world = item.journey().worldId() == null ? check.observed().attributes(check.target().resolve(item.sourceRelDir)) : null;
         boolean unknown = world != null && world.isDirectory();
-        return check.compare(item, unknown ? Risk.JM_UNKNOWN_WORLD : Risk.JM_CONFLICT, unknown, true);
+        Risk conflict = unknown ? Risk.JM_UNKNOWN_WORLD : Risk.JM_CONFLICT;
+        return ConflictPolicy.compareExisting(check, item, conflict, unknown, (path, size) -> {
+            if (check.unchanged() != null && !item.hasRisk() && !check.src().isArchive()
+                    && path.endsWith(".png") && size <= gtnhclienttweaks.codec.BoundedInput.MAX_BYTES)
+                check.unchanged().add(path);
+        });
     }
 
-    @Override public void stage(ImportSession session, MigrationItem item, Set<String> identicalTiles) throws IOException {
+    @Override public void stage(ImportSession session, MigrationItem item) throws IOException {
         Path dstDir = session.targetRoot.resolve(item.sourceRelDir);
         Set<String> existingWaypointKeys = collectTargetWaypointKeys(session, dstDir.resolve("waypoints"));
         List<String> srcFiles = item.files();
@@ -42,7 +47,7 @@ final class JourneyMapMigration implements NativeFeature {
         for (String f : srcFiles) {
             idx++;
             // Preflight compared these bytes. Skip staging only; final verification reads them again.
-            if (!f.startsWith(prefix) || identicalTiles.contains(f)) {
+            if (!f.startsWith(prefix) || session.unchanged.contains(f)) {
                 session.estimate.advance();
                 continue;
             }
@@ -64,14 +69,14 @@ final class JourneyMapMigration implements NativeFeature {
                     session.backup.writeNew(dst, new java.io.ByteArrayInputStream(srcBytes));
                     session.backup.preserveAdditionDate(dst, modified, session.warnings);
                     session.filesWritten++;
-                    session.addedWaypoints++;
+                    session.count(Change.WAYPOINTS, 1);
                 }
             } else if (sub.endsWith(".png")) {
                 Path dstFile = dstDir.resolve(sub);
                 if (session.backup.writeNewIfAbsent(dstFile, new java.io.ByteArrayInputStream(srcBytes))) {
                     session.backup.preserveAdditionDate(dstFile, modified, session.warnings);
                     session.filesWritten++;
-                    session.mergedTiles++;
+                    session.count(Change.TILES, 1);
                 } else {
                     byte[] current = gtnhclienttweaks.codec.BoundedInput.read(session.backup.checkTarget(dstFile));
                     if (java.util.Arrays.equals(srcBytes, current)) {
@@ -81,7 +86,7 @@ final class JourneyMapMigration implements NativeFeature {
                     byte[] merged = JourneyMap.mergeJmTilePng(srcBytes, current);
                     if (merged != null) {
                         session.writeMerged(dstFile, current, merged);
-                        session.mergedTiles++;
+                        session.count(Change.TILES, 1);
                     }
                 }
             }

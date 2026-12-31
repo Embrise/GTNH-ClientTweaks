@@ -1,17 +1,12 @@
 package gtnhclienttweaks.migration.transfer;
 
 import gtnhclienttweaks.common.L10n;
-import gtnhclienttweaks.codec.MiniJson;
-import gtnhclienttweaks.migration.source.DataSource;
 import gtnhclienttweaks.migration.settings.CustomConfigs;
 import gtnhclienttweaks.migration.settings.PersonalSettings;
 import gtnhclienttweaks.migration.transfer.BackupCatalog.BackupInfo;
-import java.io.*;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.util.*;
-import static gtnhclienttweaks.migration.transfer.BackupCatalog.ABSENT;
-import static gtnhclienttweaks.migration.transfer.BackupCatalog.JOURNAL;
+import static gtnhclienttweaks.migration.transfer.BackupCatalog.*;
 
 /** Read-only summaries for the backup list. Restore validates the original files separately. */
 final class BackupInspection {
@@ -31,130 +26,27 @@ final class BackupInspection {
         ScopeBucket(String key) { this.key = key; }
     }
 
-    private final Path backup;
-    private final List<String> treeNotes = new ArrayList<>();
-    private final EnumSet<ScopeBucket> buckets = EnumSet.noneOf(ScopeBucket.class);
-    private boolean readable, invalid;
-    private String operation = "", modVersion = "", sourceLabel = "";
-    private int overwritten, added;
-    private long bytes;
+    private BackupInspection() {}
 
-    BackupInspection(Path backup) {
-        this.backup = backup.toAbsolutePath().normalize();
-    }
+    static BackupInfo inspect(Path point) {
+        Observation seen = observe(point, true);
+        Journal journal = seen.journal();
+        NoticeSnapshot notice = seen.notice().kind == InterruptedRecord.NONE ? null : seen.notice();
+        if (journal == null)
+            return new BackupInfo(point, seen.interrupted(), false, true, "", "", "", 0, 0, 0, List.of(), List.of(), notice);
 
-    BackupInfo inspect() {
-        boolean legacy = BackupCatalog.isLegacy(backup);
-        boolean interrupted = false;
-        BackupCatalog.NoticeSnapshot notice = null;
-        try {
-            DataSource.checkedPath(backup.getParent(), backup);
-            if (legacy) {
-                if (Files.isDirectory(backup, LinkOption.NOFOLLOW_LINKS)) readLegacy();
-            } else {
-                BackupCatalog.NoticeObservation observation = BackupCatalog.observeNotice(backup, true);
-                interrupted = observation.complete != BackupCatalog.TerminalMarker.PRESENT;
-                invalid = observation.complete.invalid() || observation.rolledBack.invalid();
-                if (observation.notice.kind != BackupCatalog.InterruptedRecord.NONE) notice = observation.notice;
-                readManifest(observation.metadata);
-                Path files = DataSource.checkedPath(backup.getParent(), backup.resolve("files"));
-                if (Files.isDirectory(files, LinkOption.NOFOLLOW_LINKS)) bytes = directoryBytes(files);
-            }
-        } catch (IOException | SecurityException unavailable) {
-            readable = false;
-            if (!legacy) { invalid = true; interrupted = true; }
+        EnumSet<ScopeBucket> buckets = EnumSet.noneOf(ScopeBucket.class);
+        int added = 0;
+        long bytes = 0;
+        for (Change change : journal.changes()) {
+            classifyScope(slash(change.path()), buckets);
+            if (change.addition()) added++;
+            bytes += change.bytes();
         }
         List<String> tags = new ArrayList<>();
         for (ScopeBucket bucket : buckets) tags.add(L10n.tr(bucket.key));
-        return new BackupInfo(backup, legacy, interrupted, readable, invalid, operation,
-            modVersion, sourceLabel, overwritten, added, bytes, tags, treeNotes, notice);
-    }
-
-    private void readManifest(BackupCatalog.ManifestMetadata manifest) {
-        if (manifest == null) {
-            invalid = true;
-            return;
-        }
-        Map<String,Object> meta = manifest.fields;
-        operation = MiniJson.asString(meta.get("operation"), "");
-        modVersion = MiniJson.asString(meta.get("modVersion"), "");
-        sourceLabel = MiniJson.asString(meta.get("source"), "");
-        readTrees(backup, meta, treeNotes);
-        readable = true;
-        for (BackupCatalog.Change change : manifest.changes) {
-            if (ABSENT.equals(change.before)) added++;
-            else overwritten++;
-            classifyScope(change.rel.toString().replace('\\', '/'), buckets);
-        }
-    }
-
-    /** Fresh completion notes only, without walking saved file payloads for display totals. */
-    static List<String> treeNotes(Path backup) {
-        List<String> notes = new ArrayList<>();
-        try {
-            DataSource.checkedPath(backup.getParent(), backup);
-            BackupCatalog.ManifestMetadata manifest = BackupCatalog.observeNotice(backup, true).metadata;
-            if (manifest != null) readTrees(backup, manifest.fields, notes);
-        } catch (IOException | SecurityException unavailable) {
-            // Match inspection: an unreadable manifest has no further display notes.
-        }
-        return notes;
-    }
-
-    private static void readTrees(Path backup, Map<String, Object> meta, List<String> treeNotes) {
-        List<Object> planned = MiniJson.asArray(meta.get("worldTrees"));
-        if (planned != null) {
-            for (int i = 0; i < planned.size(); i++) {
-                String path = MiniJson.asString(planned.get(i), "");
-                if (path.isEmpty()) continue;
-                String status = Files.isRegularFile(backup.resolve("tree-" + i + ".moved"), LinkOption.NOFOLLOW_LINKS)
-                    ? "moved" : Files.isRegularFile(backup.resolve("tree-" + i + ".starting"), LinkOption.NOFOLLOW_LINKS)
-                    ? "uncertain" : "pending";
-                treeNotes.add(L10n.tr("gtnhclienttweaks.migration.world.tree." + status, path));
-            }
-        }
-    }
-
-    private void readLegacy() {
-        readable = true;
-        Path journal = backup.resolve(JOURNAL);
-        try {
-            BackupCatalog.walkOwnedFiles(backup.getParent(), backup, 16, (p, attrs) -> {
-                if (p.equals(journal)) return;
-                overwritten++;
-                bytes += attrs.size();
-                classifyScope(backup.relativize(p).toString().replace((char) 92, '/'), buckets);
-            });
-            DataSource.checkedPath(backup.getParent(), journal);
-        } catch (IOException | UncheckedIOException incomplete) {
-            readable = false;
-            return;
-        }
-        if (Files.isRegularFile(journal, LinkOption.NOFOLLOW_LINKS)) {
-            try (BufferedReader reader = Files.newBufferedReader(journal, StandardCharsets.UTF_8)) {
-                String line;
-                while ((line = reader.readLine()) != null) {
-                    int sep = line.indexOf('\t');
-                    if (sep < 1) continue;
-                    added++;
-                    classifyScope(line.substring(sep + 1).replace('\\', '/'), buckets);
-                }
-            } catch (IOException incomplete) {
-                readable = false;
-            }
-        }
-    }
-
-    private static long directoryBytes(Path dir) {
-        long[] total = {0L};
-        try {
-            BackupCatalog.walkOwnedFiles(dir.getParent().getParent(), dir, 16,
-                (p, attrs) -> total[0] += attrs.size());
-        } catch (IOException | UncheckedIOException ignored) {
-            // Partial directory totals must never be advertised as the complete backup size.
-            return 0L;
-        }
-        return total[0];
+        return new BackupInfo(point, seen.interrupted(), true, false, journal.operation(), journal.modVersion(),
+            journal.source(), journal.changes().size() - added, added, bytes, tags, seen.treeNotes(), notice);
     }
 
     private static void classifyScope(String rawPath, EnumSet<ScopeBucket> buckets) {

@@ -1,6 +1,6 @@
 package gtnhclienttweaks.gradle;
 
-import gtnhclienttweaks.codec.MiniJson;
+import gtnhclienttweaks.update.ReleaseFeed;
 import gtnhclienttweaks.common.VersionRules;
 import gtnhclienttweaks.common.VersionRules.Parsed;
 import java.io.File;
@@ -10,7 +10,6 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Map;
 import org.gradle.api.GradleException;
 
 /** Check the public repository and update channel before tagging and in tag CI. */
@@ -100,7 +99,7 @@ public final class ReleaseCheck {
         // GitVersion separately verifies the checked-out tag and its ancestry during tagged builds.
         List<String> others = localTags.lines().filter(tag -> !tag.equals(candidate.tag())).toList();
         established |= checkTags(candidate, others, "local tag");
-        // The first tag on a new track may precede creation of its v1.json.
+        // The first tag on a new track may precede creation of its update feed.
         if (status == 404 && !established) return;
         if (status != 200)
             throw new GradleException("Cannot verify update manifest for " + candidate.track() + ": HTTP " + status);
@@ -109,20 +108,21 @@ public final class ReleaseCheck {
     }
 
     /** Both publication checks and offline assembly must reserve every published version. */
-    static Map<String, Object> checkManifest(Parsed candidate, String body) {
+    static ReleaseFeed checkManifest(Parsed candidate, String body) {
         try {
-            Map<String, Object> root = MiniJson.asObject(MiniJson.parseMetadata(body));
-            Parsed base = checkEntry(candidate, root);
-            if (!base.isStable() || base.isRevision()) throw new IllegalArgumentException("Invalid ordinary root");
-            if (root.containsKey("stableRev")) {
-                Parsed rev = checkEntry(candidate, MiniJson.asObject(root.get("stableRev")));
-                if (!rev.isRevision() || !rev.sameReleaseBase(base)) throw new IllegalArgumentException("Invalid stableRev");
+            ReleaseFeed feed = ReleaseFeed.read(body, candidate.track(), ReleaseFeed.MINECRAFT);
+            if (feed.stable() != null) {
+                Parsed stable = VersionRules.parse((String) feed.stable().get("version"));
+                if (candidate.compareProductVersion(stable) <= 0)
+                    throw new GradleException(candidate.value() + " must follow stable " + stable.value());
             }
-            if (root.containsKey("prerelease")) {
-                Parsed preview = checkEntry(candidate, MiniJson.asObject(root.get("prerelease")));
-                if (!preview.isPrerelease()) throw new IllegalArgumentException("Invalid prerelease");
+            if (candidate.isPrerelease() && feed.prerelease() != null) {
+                Parsed preview = VersionRules.parse((String) feed.prerelease().get("version"));
+                if (candidate.compareProductVersion(preview) <= 0)
+                    throw new GradleException(candidate.value() + " must follow prerelease " + preview.value());
             }
-            return root;
+            for (String version : feed.history().keySet()) requireAdvance(candidate, VersionRules.parse(version), "history");
+            return feed;
         } catch (IllegalArgumentException invalid) {
             throw new GradleException("Invalid published manifest for " + candidate.track(), invalid);
         }
@@ -137,24 +137,6 @@ public final class ReleaseCheck {
             requireAdvance(candidate, prior, source);
         }
         return established;
-    }
-
-    private static Parsed checkEntry(Parsed candidate, Map<String, Object> entry) {
-        Parsed version = VersionRules.parseManifestVersion(entry);
-        if (!VersionRules.sameTrack(candidate, version))
-            throw new IllegalArgumentException("Invalid published version");
-        requireAdvance(candidate, version, "manifest");
-        if (entry.containsKey("history")) {
-            Map<String, Object> history = MiniJson.asObject(entry.get("history"));
-            if (history == null) throw new IllegalArgumentException("Invalid history");
-            history.forEach((key, notes) -> {
-                Parsed prior = GitVersion.readTag(key);
-                if (prior == null || !prior.isTrackedRelease() || !(notes instanceof String))
-                    throw new IllegalArgumentException("Invalid history entry");
-                if (VersionRules.sameTrack(candidate, prior)) requireAdvance(candidate, prior, "history");
-            });
-        }
-        return version;
     }
 
     private static void requireAdvance(Parsed candidate, Parsed prior, String source) {

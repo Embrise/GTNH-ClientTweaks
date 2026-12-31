@@ -1,5 +1,6 @@
 package gtnhclienttweaks.migration.transfer;
 
+import gtnhclienttweaks.migration.model.MigrationReport.Change;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.migration.MigrationProgress;
@@ -10,7 +11,6 @@ import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.MigrationItem.Risk;
 import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.migration.model.ScanCoverage.Status;
-import gtnhclienttweaks.migration.source.DataSource;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
@@ -58,7 +58,7 @@ final class ServerMigration implements NativeFeature {
         return null;
     }
 
-    @Override public void stage(ImportSession session, MigrationItem item, Set<String> identicalTiles) throws IOException {
+    @Override public void stage(ImportSession session, MigrationItem item) throws IOException {
         MigrationProgress.report(session.progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeServers"));
         if (!session.processed.add("servers.dat")) {
             session.estimate.advance();
@@ -70,7 +70,7 @@ final class ServerMigration implements NativeFeature {
         if (res.changed) {
             session.writeMerged(dst, dstBytes, res.data);
         }
-        session.addedServers += res.addedCount;
+        session.count(Change.SERVERS, res.addedCount);
         session.estimate.advance();
     }
 
@@ -88,10 +88,5 @@ final class ServerMigration implements NativeFeature {
         }
         for (int i = servers.size() - 1; i >= 0; i--) if (!selected.contains(i)) servers.items.remove(i);
         return NbtIo.writeUncompressed(root);
-    }
-
-    static void verifySelected(DataSource src, List<MigrationItem> items) throws IOException {
-        if (items.stream().anyMatch(item -> item.selected() && item.data() instanceof gtnhclienttweaks.migration.model.MigrationData.Server))
-            selectedBytes(src.readFile("servers.dat"), items);
     }
 }

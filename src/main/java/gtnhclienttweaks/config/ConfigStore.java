@@ -2,221 +2,126 @@ package gtnhclienttweaks.config;
 
 import gtnhclienttweaks.common.PropertyFiles;
 import java.io.IOException;
-import java.nio.file.DirectoryIteratorException;
+import java.io.Reader;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 import java.util.Properties;
-import java.util.UUID;
 import java.util.function.UnaryOperator;
-import java.util.regex.Pattern;
 
-/** The properties format is a persistence contract; client code only edits typed options. */
+/** The startup plugin, options screen and transfer preview use the same preference keys. */
 public final class ConfigStore {
-    public static final Path PATH = Paths.get("config", "GTNH-ClientTweaks.properties");
-    private static final int CURRENT_VERSION = 2;
-    private static final String VERSION = "configVersion", LAYOUT = "storageLayout", SCALE = "scale";
+    public static final String FILE = "config/clienttweaks.properties";
+    private static final String LAYOUT = "station.layout", HALF = "scale.half";
 
     private ConfigStore() {}
 
     public enum Toggle {
-        SCALE_PATCH("fractionalGuiScale", false),
-        STATION_PATCH("storageLayoutEnabled", true),
-        VERTICAL_SORT("verticalStorageButtons", true),
-        UPDATES("checkUpdates", true);
+        SCALE_PATCH("scale.enabled", false),
+        STATION_PATCH("station.enabled", true),
+        VERTICAL_SORT("station.verticalButtons", true),
+        UPDATES("updates.check", true);
 
         private final String key;
-        private final boolean fallback;
-        Toggle(String key, boolean fallback) {
+        private final boolean initial;
+
+        Toggle(String key, boolean initial) {
             this.key = key;
-            this.fallback = fallback;
+            this.initial = initial;
         }
     }
 
     public static final class Options {
         private final EnumSet<Toggle> enabled;
-        private final int version;
         public final StorageLayout layout;
         public final int halfBase;
 
-        private Options(int version, EnumSet<Toggle> enabled, StorageLayout layout, int halfBase) {
-            this.version = version;
+        private Options(EnumSet<Toggle> enabled, StorageLayout layout, int halfBase) {
+            if (halfBase != 0 && (halfBase < 2 || halfBase * 320L + 160 > Integer.MAX_VALUE))
+                throw new IllegalArgumentException("Invalid half step");
             this.enabled = enabled;
             this.layout = layout;
             this.halfBase = halfBase;
         }
 
-        public boolean editable() { return version <= CURRENT_VERSION; }
         public boolean enabled(Toggle toggle) { return enabled.contains(toggle); }
 
         public Options toggle(Toggle toggle) {
             EnumSet<Toggle> next = enabled.clone();
             if (!next.remove(toggle)) next.add(toggle);
-            return new Options(version, next, layout, halfBase);
+            return new Options(next, layout, halfBase);
         }
 
-        public Options withLayout(StorageLayout next) {
-            return new Options(version, enabled, next, halfBase);
-        }
+        public Options withLayout(StorageLayout mode) { return new Options(enabled, mode, halfBase); }
+        public Options withHalfBase(int base) { return new Options(enabled, layout, base); }
+        public Options resetPreferences() { return defaults().withHalfBase(halfBase); }
 
-        public Options withHalfBase(int next) {
-            if (next != 0 && (next < 2 || next * 320L + 160 > Integer.MAX_VALUE))
-                throw new IllegalArgumentException("Invalid half-scale base: " + next);
-            return new Options(version, enabled, layout, next);
-        }
-
-        public Options resetPreferences() {
-            return defaults().withHalfBase(halfBase);
-        }
-
-        private Properties properties() {
-            Properties p = new Properties();
-            p.setProperty(VERSION, Integer.toString(CURRENT_VERSION));
-            for (Toggle toggle : Toggle.values()) p.setProperty(toggle.key, Boolean.toString(enabled(toggle)));
-            p.setProperty(LAYOUT, layout.name());
-            p.setProperty(SCALE, formatHalfBase(halfBase));
-            return p;
+        private Map<String, String> fields() {
+            Map<String, String> values = new LinkedHashMap<>();
+            for (Toggle toggle : Toggle.values()) values.put(toggle.key, Boolean.toString(enabled(toggle)));
+            values.put(LAYOUT, layout.name());
+            values.put(HALF, halfBase == 0 ? "off" : halfBase + ".5");
+            return values;
         }
     }
 
-    public static Options defaults() {
-        return decode(new Properties());
-    }
+    public static Options defaults() { return decode(new Properties()); }
 
-    private static Options decode(Properties raw) {
+    private static Options decode(Properties values) {
         EnumSet<Toggle> enabled = EnumSet.noneOf(Toggle.class);
         for (Toggle toggle : Toggle.values()) {
-            Boolean explicit = parseBoolean(raw.getProperty(toggle.key));
-            if (explicit == null ? toggle.fallback : explicit) enabled.add(toggle);
+            String value = values.getProperty(toggle.key, Boolean.toString(toggle.initial)).trim();
+            if ("true".equalsIgnoreCase(value)) enabled.add(toggle);
+            else if (!"false".equalsIgnoreCase(value)) throw new IllegalArgumentException(toggle.key);
         }
-        StorageLayout layout = StorageLayout.parse(raw.getProperty(LAYOUT));
-        Integer half = parseHalfBase(raw.getProperty(SCALE));
-        return new Options(version(raw), enabled, layout == null ? StorageLayout.ADAPTIVE : layout,
-            half == null ? 0 : half);
-    }
-
-    public static Options load() throws IOException { return load(PATH); }
-
-    public static Options load(Path file) throws IOException {
-        Properties old = readExisting(file);
-        Options options = old == null ? defaults() : decode(old);
-        if (!options.editable()) return options;
-        // v2 files from before the placement option are valid without this key.
-        if (old != null) old.putIfAbsent(Toggle.VERTICAL_SORT.key, Boolean.toString(Toggle.VERTICAL_SORT.fallback));
-        Properties normalized = options.properties();
-        if (!normalized.equals(old)) publish(file, old, normalized);
-        return options;
-    }
-
-    // Read the latest snapshot before every edit. Keep the original untouched for newer schemas.
-    public static Options edit(UnaryOperator<Options> change) throws IOException {
-        return edit(PATH, change);
-    }
-
-    public static Options edit(Path file, UnaryOperator<Options> change) throws IOException {
-        Properties old = readExisting(file);
-        Options options = old == null ? defaults() : decode(old);
-        if (!options.editable()) throw new IOException("Newer configuration is read-only");
-        Options next = change.apply(options);
-        if (!next.editable()) throw new IOException("Newer configuration is read-only");
-        Properties normalized = next.properties();
-        if (!normalized.equals(old)) publish(file, old, normalized);
-        return next;
-    }
-
-    private static Properties readExisting(Path file) throws IOException {
-        if (Files.notExists(file)) return null;
-        Properties p = new Properties();
-        try (var reader = Files.newBufferedReader(file)) {
-            p.load(reader);
+        StorageLayout layout = StorageLayout.valueOf(values.getProperty(LAYOUT, "ADAPTIVE").trim());
+        String scale = values.getProperty(HALF, "off").trim();
+        int half = 0;
+        if (!scale.equals("off")) {
+            if (!scale.matches("[1-9][0-9]*[.]5")) throw new IllegalArgumentException(HALF);
+            half = Integer.parseInt(scale.substring(0, scale.length() - 2));
         }
-        return p;
-    }
-
-    private static void publish(Path file, Properties old, Properties next) throws IOException {
-        Path parent = file.toAbsolutePath().getParent();
-        Path backup = null;
-        if (old != null && version(old) < CURRENT_VERSION) {
-            backup = parent.resolve(file.getFileName() + ".upgrade-" + UUID.randomUUID() + ".bak");
-            Files.copy(file, backup);
-        }
-        PropertyFiles.store(file, next, "GTNH-ClientTweaks");
-        if (backup != null) pruneBackups(parent, file, backup);
-    }
-
-    private static void pruneBackups(Path parent, Path file, Path newest) {
-        Pattern owned = Pattern.compile(Pattern.quote(file.getFileName() + ".upgrade-")
-            + "[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}[.]bak");
-        List<Path> older = new ArrayList<>();
-        try (var files = Files.newDirectoryStream(parent)) {
-            for (Path path : files) {
-                if (!path.equals(newest) && owned.matcher(path.getFileName().toString()).matches()
-                        && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) older.add(path);
-            }
-            older.sort((a, b) -> Long.compare(b.toFile().lastModified(), a.toFile().lastModified()));
-            for (int i = 2; i < older.size(); i++) Files.deleteIfExists(older.get(i));
-        } catch (IOException | DirectoryIteratorException e) {
-            System.err.println("[GTNH-ClientTweaks] Cannot prune configuration backups: " + e);
-        }
-    }
-
-    // Migration only carries explicit, valid preferences; missing keys belong to local defaults.
-    public static Map<String, String> preferences(Properties raw) {
-        Map<String, String> result = new LinkedHashMap<>();
-        for (Toggle toggle : Toggle.values()) {
-            Boolean value = parseBoolean(raw.getProperty(toggle.key));
-            if (value != null) result.put(toggle.key, value.toString());
-        }
-        StorageLayout layout = StorageLayout.parse(raw.getProperty(LAYOUT));
-        if (layout != null) result.put(LAYOUT, layout.name());
-        Integer half = parseHalfBase(raw.getProperty(SCALE));
-        if (half != null) result.put(SCALE, formatHalfBase(half));
+        Options result = new Options(enabled, layout, half);
+        if (!result.fields().keySet().containsAll(values.keySet()))
+            throw new IllegalArgumentException("Unrecognized ClientTweaks preferences");
         return result;
     }
 
-    public static boolean isPreference(String key) {
-        if (LAYOUT.equals(key) || SCALE.equals(key)) return true;
-        for (Toggle toggle : Toggle.values()) if (toggle.key.equals(key)) return true;
-        return false;
+    /** Only keys explicitly present in a source file are eligible for transfer. */
+    public static Map<String, String> preferences(Properties values) {
+        Map<String, String> explicit = decode(values).fields();
+        explicit.keySet().retainAll(values.keySet());
+        return explicit;
     }
 
-    public static boolean newer(Properties raw) { return version(raw) > CURRENT_VERSION; }
+    public static Options load() throws IOException { return load(Paths.get(FILE)); }
 
-    private static Boolean parseBoolean(String raw) {
-        if (raw == null) return null;
-        String val = raw.trim();
-        if ("true".equalsIgnoreCase(val)) return true;
-        if ("false".equalsIgnoreCase(val)) return false;
-        return null;
-    }
-
-    private static Integer parseHalfBase(String raw) {
-        if (raw != null) {
-            try {
-                double value = Double.parseDouble(raw.trim());
-                if (value == 3.0) return 0;
-                if (value >= 2.5 && value * 320 <= Integer.MAX_VALUE && value % 1 == .5)
-                    return (int) value;
-            } catch (NumberFormatException ignored) {}
+    public static Options load(Path file) throws IOException {
+        if (Files.notExists(file, LinkOption.NOFOLLOW_LINKS)) return defaults();
+        if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw new IOException("Invalid settings file");
+        Properties values = new Properties();
+        try (Reader reader = Files.newBufferedReader(file)) {
+            values.load(reader);
+            return decode(values);
+        } catch (IllegalArgumentException invalid) {
+            throw new IOException("Invalid ClientTweaks preferences", invalid);
         }
-        return null;
     }
 
-    private static String formatHalfBase(int half) {
-        return half == 0 ? "3.0" : half + ".5";
+    public static Options edit(UnaryOperator<Options> change) throws IOException {
+        return edit(Paths.get(FILE), change);
     }
 
-    private static int version(Properties raw) {
-        try {
-            return Integer.parseInt(raw.getProperty(VERSION, "").trim());
-        } catch (NumberFormatException invalid) {
-            return 0;
-        }
+    /** Load is read-only. Each edit uses the latest disk values, including the video slider. */
+    public static synchronized Options edit(Path file, UnaryOperator<Options> change) throws IOException {
+        Options next = change.apply(load(file));
+        Properties values = new Properties();
+        values.putAll(next.fields());
+        PropertyFiles.store(file, values, "GTNH-ClientTweaks");
+        return next;
     }
 }

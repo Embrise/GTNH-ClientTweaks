@@ -2,11 +2,12 @@ package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.model.MigrationPlan;
-import gtnhclienttweaks.migration.pack.ModCheck;
+import gtnhclienttweaks.migration.model.MigrationSelection;
 import gtnhclienttweaks.migration.pack.JarMetadata;
+import gtnhclienttweaks.migration.pack.ModCheck;
+import gtnhclienttweaks.ui.migration.ItemList.Row;
 import gtnhclienttweaks.ui.shared.DesktopActions;
 import gtnhclienttweaks.ui.shared.UiChrome;
-import gtnhclienttweaks.ui.migration.ItemList.Row;
 import java.util.EnumMap;
 import java.util.List;
 import java.util.Locale;
@@ -18,7 +19,6 @@ final class ModCheckRows {
     private static final String SUMMARY = "mods:summary";
     private final ModCheck check;
     private final Consumer<String> openUrl;
-    boolean include;
 
     ModCheckRows(ModCheck result) {
         this(result, DesktopActions::openUrl);
@@ -50,13 +50,13 @@ final class ModCheckRows {
         return row;
     }
 
-    void select(List<Row> rows, boolean export, Runnable refresh, Runnable compare) {
-        if (export) {
+    void select(List<Row> rows, MigrationSelection choices, Runnable refresh, Runnable compare) {
+        if (choices.mode == MigrationPlan.Mode.EXPORT) {
             Row share = new Row(tr("include"), tr("privacy"), UiChrome.TEXT_PRIMARY,
-                () -> { include = !include; refresh.run(); });
-            share.mark(include, false);
+                () -> { choices.toggleModList(); refresh.run(); });
+            share.mark(choices.shareMods(), false);
             share.inspectKey = "mods:include";
-            share.detailCard = manifestCard(share, include);
+            share.detailCard = manifestCard(share, choices.shareMods());
             rows.add(share);
             return;
         }
