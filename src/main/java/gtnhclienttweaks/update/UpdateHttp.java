@@ -2,6 +2,7 @@ package gtnhclienttweaks.update;
 
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.common.Sha256;
+import gtnhclienttweaks.common.VersionRules;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -12,8 +13,6 @@ import java.security.MessageDigest;
 /** Bounded HTTP transport. Only the manager publishes state to the client. */
 final class UpdateHttp {
     private UpdateHttp() {}
-
-    static final long MAX_DOWNLOAD_BYTES = 20L * 1024L * 1024L;
 
     static final class HttpResult {
         final int code;
@@ -27,7 +26,7 @@ final class UpdateHttp {
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) return new HttpResult(code, new byte[0]);
             try (InputStream in = conn.getInputStream()) {
-                return new HttpResult(code, UpdateFiles.readStream(in, 2 * 1024 * 1024L));
+                return new HttpResult(code, UpdateFiles.readStream(in, VersionRules.MAX_MANIFEST_BYTES));
             }
         } finally {
             conn.disconnect();
@@ -68,7 +67,7 @@ final class UpdateHttp {
             int code = conn.getResponseCode();
             if (code < 200 || code >= 300) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.downloadHttpError", code));
             long contentLen = conn.getContentLengthLong();
-            if (contentLen > MAX_DOWNLOAD_BYTES) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.tooLarge"));
+            if (contentLen > VersionRules.MAX_DOWNLOAD_BYTES) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.tooLarge"));
             long received = 0;
             progress.accept(0, contentLen);
 
@@ -78,7 +77,7 @@ final class UpdateHttp {
                 int n;
                 while ((n = in.read(buf)) >= 0) {
                     received += n;
-                    if (received > MAX_DOWNLOAD_BYTES) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.tooLargeLimit"));
+                    if (received > VersionRules.MAX_DOWNLOAD_BYTES) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.tooLargeLimit"));
                     progress.accept(received, contentLen);
                     md.update(buf, 0, n);
                     out.write(buf, 0, n);

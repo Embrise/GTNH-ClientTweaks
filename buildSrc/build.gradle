@@ -4,6 +4,7 @@ plugins { id 'java' }
 sourceSets.main.java {
     srcDir '../src/main/java'
     include 'gtnhclienttweaks/codec/MiniJson.java'
+    include 'gtnhclienttweaks/common/Sha256.java'
     include 'gtnhclienttweaks/common/VersionRules.java'
     include 'gtnhclienttweaks/update/DependencyVersion.java'
     include 'gtnhclienttweaks/gradle/*.java'

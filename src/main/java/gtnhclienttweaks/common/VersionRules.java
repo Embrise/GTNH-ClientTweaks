@@ -15,6 +15,8 @@ public final class VersionRules {
     private VersionRules() {}
 
     public static final int SCHEMA_VERSION = 1;
+    public static final int MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
+    public static final int MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024;
     public static final String MANIFEST_BASE_URL = "https://embrise.github.io/GTNH-ClientTweaks/update/";
 
     private static final String JAR_PREFIX = "GTNH-ClientTweaks-";

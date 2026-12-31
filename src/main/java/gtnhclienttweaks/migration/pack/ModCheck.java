@@ -1,7 +1,6 @@
 package gtnhclienttweaks.migration.pack;
 
 import gtnhclienttweaks.migration.MigrationProgress;
-import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.pack.Inventory.Entry;
 import gtnhclienttweaks.migration.source.DataSource;
 import java.nio.file.Path;
@@ -19,8 +18,12 @@ public final class ModCheck {
         public final boolean replacement;
         public final List<JarMetadata.Declaration> sourceMetadata, targetMetadata;
 
-        Difference(State state, Entry src, Entry dst) {
+        private final boolean unconfirmed;
+
+        private Difference(State state, Entry src, Entry dst, boolean sourceEnabled) {
             this.state = state;
+            // Unknown target-only files are informational. Unknown enabled source mods can affect a save.
+            unconfirmed = state == State.UNKNOWN && sourceEnabled;
             Entry ref = src != null ? src : dst;
             id = ref.ids.isEmpty() ? ref.name : String.join(", ", ref.ids.keySet());
             String rawName = src != null && !src.displayName.isEmpty() ? src.displayName
@@ -56,9 +59,9 @@ public final class ModCheck {
         }
     }
 
-    public final List<Difference> differences = new ArrayList<>();
+    public final List<Difference> differences;
     public final boolean unavailable, incomplete, unknownPack, manifestOnly;
-    public int missing, unconfirmed;
+    public final int missing, unconfirmed;
 
     private final List<String> inventory;
 
@@ -93,14 +96,26 @@ public final class ModCheck {
         // the ZIP cannot establish that a file exists only on the target.
         manifestOnly = archive && unknownPack;
         incomplete = manifestOnly || !unavailable && (!source.complete || !target.complete);
-        if (unavailable) return;
+        List<Difference> rows = new ArrayList<>();
+        if (!unavailable) {
+            compareSource(source, target, rows);
+            if (!manifestOnly) compareTargetOnly(source, target, rows);
+        }
+        rows.sort(Comparator.comparing((Difference d) -> d.state).thenComparing(d -> d.id));
+        differences = Collections.unmodifiableList(rows);
+        missing = (int) rows.stream().filter(d -> d.state == State.MISSING || d.state == State.DISABLED).count();
+        unconfirmed = (int) rows.stream().filter(d -> d.unconfirmed).count();
+    }
+
+    private static void compareSource(Inventory source, Inventory target, List<Difference> rows) {
         for (Entry e : source.entries) {
             MigrationProgress.checkCancelled();
-            if (e.bundled && unique(source, e)) continue;
+            boolean uniqueSource = unique(source, e);
+            if (e.bundled && uniqueSource) continue;
             List<Entry> matches = matching(target, e);
             Entry other = matches.size() == 1 ? matches.get(0) : null;
             State state;
-            if (!unique(source, e) || matches.size() > 1) {
+            if (!uniqueSource || matches.size() > 1) {
                 state = State.UNKNOWN;
             } else if (other != null && !e.hash.isEmpty() && e.hash.equals(other.hash)
                     && e.ids.keySet().equals(other.ids.keySet())) {
@@ -122,15 +137,11 @@ public final class ModCheck {
             } else {
                 state = State.DIFFERENT;
             }
-            if (state == State.MISSING || state == State.DISABLED) missing++;
-            else if (state == State.UNKNOWN && e.enabled) unconfirmed++;
-            differences.add(new Difference(state, e, other));
+            rows.add(new Difference(state, e, other, e.enabled));
         }
-        if (!manifestOnly) compareTargetOnly(source, target);
-        differences.sort(Comparator.comparing((Difference d) -> d.state).thenComparing(d -> d.id));
     }
 
-    private void compareTargetOnly(Inventory source, Inventory target) {
+    private static void compareTargetOnly(Inventory source, Inventory target, List<Difference> rows) {
         for (Entry e : target.entries) {
             MigrationProgress.checkCancelled();
             boolean singleTarget = unique(target, e);
@@ -148,7 +159,7 @@ public final class ModCheck {
                     Entry bundled = from.size() == 1 ? from.get(0) : null;
                     boolean oneIdentity = singleTarget && bundled != null;
                     boolean exact = oneIdentity && bundled.ids.keySet().equals(e.ids.keySet());
-                    recordOfficialOverride(e, bundled, sourceEnabled, oneIdentity, exact);
+                    rows.add(officialOverride(e, bundled, sourceEnabled, oneIdentity, exact));
                 }
                 continue;
             }
@@ -157,28 +168,26 @@ public final class ModCheck {
             if (!Collections.disjoint(source.officialIds, e.ids.keySet())) {
                 boolean sourceEnabled = !Collections.disjoint(source.enabledOfficialIds, e.ids.keySet());
                 boolean exact = source.enabledOfficialIdentities.contains(e.ids.keySet());
-                recordOfficialOverride(e, null, sourceEnabled, singleTarget, exact);
+                rows.add(officialOverride(e, null, sourceEnabled, singleTarget, exact));
                 continue;
             }
             // A genuinely unrelated target-only file remains informational.
             boolean certain = source.complete && target.complete && singleTarget && !e.ids.isEmpty()
                 && e.ids.keySet().stream().allMatch(Inventory::validId);
             State state = !certain ? State.UNKNOWN : e.enabled ? State.TARGET_ONLY : State.TARGET_ONLY_DISABLED;
-            differences.add(new Difference(state, null, e));
+            rows.add(new Difference(state, null, e, false));
         }
     }
 
-    private void recordOfficialOverride(Entry target, Entry source, boolean sourceEnabled,
-                                        boolean singleIdentity, boolean exactIdentity) {
+    private static Difference officialOverride(Entry target, Entry source, boolean sourceEnabled,
+                                                boolean singleIdentity, boolean exactIdentity) {
         State state;
         if (!sourceEnabled) state = target.enabled ? State.TARGET_ONLY : State.SOURCE_DISABLED;
         else if (!singleIdentity) state = State.UNKNOWN;
         else if (!target.enabled) state = State.DISABLED;
         else if (target.replacement && exactIdentity) state = State.DIFFERENT;
         else state = State.UNKNOWN;
-        if (state == State.DISABLED) missing++;
-        else if (state == State.UNKNOWN) unconfirmed++;
-        differences.add(new Difference(state, source, target));
+        return new Difference(state, source, target, sourceEnabled);
     }
 
     private static boolean unique(Inventory inventory, Entry e) {

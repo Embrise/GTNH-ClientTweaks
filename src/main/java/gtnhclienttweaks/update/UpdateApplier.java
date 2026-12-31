@@ -266,16 +266,24 @@ public final class UpdateApplier {
             VersionRules.parseReleaseJarName(target.getFileName().toString()));
     }
 
+    // A client preflight is only a hint. Recheck in the helper after the game has exited.
+    static boolean canSyncName(Path active, Path target) {
+        try {
+            return supportsNameMove(active, target);
+        } catch (IOException | SecurityException | UnsupportedOperationException unavailable) {
+            return false;
+        }
+    }
+
     private static void syncName(Path active, Path target, String sha) {
-        if (active.equals(target) || active.getParent() == null || !active.getParent().equals(target.getParent())
-                || !standardNames(active, target)) return;
         // Windows sharing violations may surface as a generic FileSystemException.
         // Only the helper waits. A later exit can retry if the installed JAR remains locked.
         int retries = java.io.File.separatorChar == '\\' ? 12 : 0;
         while (true) {
             try {
-                if (!Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) return;
-                moveNameIfSupported(active, target, sha);
+                if (!supportsNameMove(active, target) || !matchesSha256(active, sha)) return;
+                // No replace option: the native move rejects an intervening target creator.
+                Files.move(active, target);
                 return;
             } catch (java.nio.file.AtomicMoveNotSupportedException | java.nio.file.FileAlreadyExistsException
                     | java.nio.file.NoSuchFileException stop) {
@@ -300,15 +308,17 @@ public final class UpdateApplier {
      * uses MoveFileEx with flags=0 for a plain move; ATOMIC_MOVE instead uses
      * REPLACE_EXISTING. Do not apply the former assumption to other providers.
      */
-    private static boolean moveNameIfSupported(Path active, Path target, String sha) throws IOException {
+    private static boolean supportsNameMove(Path active, Path target) throws IOException {
         if (java.io.File.separatorChar != '\\'
+                || active == null || target == null || active.equals(target)
                 || active.getFileSystem() != FileSystems.getDefault()
                 || target.getFileSystem() != FileSystems.getDefault()
                 || !"sun.nio.fs.WindowsFileSystemProvider".equals(active.getFileSystem().provider().getClass().getName())
                 || !active.isAbsolute() || !active.normalize().equals(active)
                 || !target.isAbsolute() || !target.normalize().equals(target)
                 || active.getParent() == null || !active.getParent().equals(target.getParent())
-                || !standardNames(active, target)) return false;
+                || !standardNames(active, target)
+                || !Files.notExists(target, LinkOption.NOFOLLOW_LINKS)) return false;
         Path parent = active.getParent();
         String drive = parent.getRoot().toString();
         if (!drive.matches("[A-Za-z]:\\\\")
@@ -316,13 +326,7 @@ public final class UpdateApplier {
                 || !Files.isRegularFile(active, LinkOption.NOFOLLOW_LINKS)
                 || !active.toRealPath().equals(active)) return false;
         FileStore store = Files.getFileStore(parent);
-        if (!"NTFS".equalsIgnoreCase(store.type()) || !store.equals(Files.getFileStore(active))) return false;
-        // Same parent on the same real volume: no cross-volume copy/delete fallback.
-        // Revalidate the active bytes after the real path/store checks. No replace
-        // option: the native filesystem rejects an intervening target creator.
-        if (!matchesSha256(active, sha)) return false;
-        Files.move(active, target);
-        return true;
+        return "NTFS".equalsIgnoreCase(store.type()) && store.equals(Files.getFileStore(active));
     }
 
     private static boolean readyToRestart(Path active, Path target, String sha) {

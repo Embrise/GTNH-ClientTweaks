@@ -1,9 +1,6 @@
 package gtnhclienttweaks.migration.transfer;
 
-import gtnhclienttweaks.migration.model.MigrationData;
-
 import gtnhclienttweaks.common.L10n;
-import gtnhclienttweaks.migration.settings.SettingsSnapshot;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationPlan;
@@ -18,88 +15,63 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.HashMap;
 import java.util.List;
-import java.util.Map;
 import java.util.Set;
+import static gtnhclienttweaks.migration.transfer.PreviewFiles.stale;
 
-/** One worker result. Labels, selectable data and mod differences come from the same opened source. */
+/** One selection session. Only a completed worker can supply a comparison for this preview. */
 public final class MigrationPreview {
     public enum Mode { INSTANCE, ZIP, EXPORT }
 
     public final DiscoveredSource source;
     public final List<MigrationItem> items;
-    public final ModCheck mods;
     public final ScanCoverage coverage;
+    /** Null until requested. A checked ZIP without a usable manifest has an unavailable result. */
+    public final ModCheck mods;
+    private final PreviewFiles files;
 
-    private final SettingsSnapshot snapshot;
-    private final String diskVersion;
-    private final Mode mode;
-    private final Path targetRoot;
-    private final Map<String,List<Long>> stamps = new HashMap<>();
+    private MigrationPreview(PreviewFiles files, DiscoveredSource source, List<MigrationItem> items,
+                             ScanCoverage coverage, ModCheck mods) {
+        this.files = files;
+        this.source = source;
+        // Plans identify their exact review by this list. A second comparison must not inherit
+        // a prior confirmation, but the editable records still belong to the same selection.
+        this.items = Collections.unmodifiableList(new ArrayList<>(items));
+        this.coverage = coverage;
+        this.mods = mods;
+    }
 
-    // WorldSave verifies its own trees and session locks. Compare actual setting bytes even on coarse timestamp filesystems.
-    private void checkFiles(DataSource src, Path game, List<MigrationItem> records, boolean verify) throws IOException {
-        java.util.Set<String> seen = new java.util.HashSet<>();
-        List<String> ordinary = new ArrayList<>();
-        for (MigrationItem item : records) {
-            if ((verify && !item.selected()) || item.category == MigrationItem.Category.WORLD) continue;
-            boolean settings = item.data() instanceof MigrationData.Settings
-                || item.data() instanceof MigrationData.PackSequence || item.data() instanceof MigrationData.Server;
-            for (String path : verify ? item.selectedFiles() : item.files()) {
-                if (!seen.add(path)) continue;
-                MigrationProgress.checkCancelled();
-                if (settings) {
-                    if (verify) snapshot.verify(src, game, path, mods != null);
-                    else if (mods != null) snapshot.target(game, path);
-                    continue;
-                }
-                if (verify) ordinary.add(path);
-                else stamps.put(path, src.observedFileStamp(path));
-            }
+    public Mode mode() { return files.mode; }
+
+    /** Worker only. Return a new view without mutating the selection or publishing a cancelled scan. */
+    public MigrationPreview compareMods(MigrationProgress.Listener listener) throws IOException {
+        if (!files.importing()) throw new IllegalStateException("Export has no comparison target");
+        if (mods != null) return this;
+        MigrationProgress.checkCancelled();
+        try (DataSource src = DataSource.openResolved(source.path)) {
+            files.verifySource(src);
+            MigrationProgress.report(listener, L10n.tr("gtnhclienttweaks.mods.scanning"));
+            ModCheck result = ModCheck.compare(src, source.path, files.game, files.baseline, listener);
+            MigrationProgress.checkCancelled();
+            return new MigrationPreview(files, source, items, coverage, result);
         }
-        if (verify && !ordinary.isEmpty()) verifyFreshStamps(src, ordinary);
     }
 
-    private void verifyFreshStamps(DataSource src, Iterable<String> paths) throws IOException {
-        for (Map.Entry<String,List<Long>> entry : src.freshStamps(paths).entrySet())
-            if (!entry.getValue().equals(stamps.get(entry.getKey()))) throw stale();
+    public boolean isComparisonOf(MigrationPreview original) {
+        return mods != null && original.files == files && original.mods == null;
     }
 
-    interface SourceCheck { void verify(DataSource src) throws IOException; }
-    private void verifyStamps(DataSource src, List<MigrationItem> records) throws IOException {
-        java.util.Set<String> paths = new java.util.LinkedHashSet<>();
-        for (MigrationItem item : records) if (item.selected() && item.world() == null)
-            for (String path : item.selectedFiles()) {
-                MigrationProgress.checkCancelled();
-                if (stamps.containsKey(path)) paths.add(path);
-            }
-        if (!paths.isEmpty()) verifyFreshStamps(src, paths);
+    public boolean needsModCheck() {
+        return files.importing() && mods == null
+            && items.stream().anyMatch(item -> item.world() != null && item.selected());
     }
-
-    private static IOException stale() {
-        return new IOException(L10n.tr("gtnhclienttweaks.migration.err.stale"));
-    }
-
-    private void verify(DataSource src, Path game, String version, MigrationProgress.Listener listener,
-                        List<MigrationItem> records) throws IOException {
-        if (!source.modpackVersion.equals(src.modpackVersion())) throw stale();
-        if (mods != null && !diskVersion.equals(SourceInfo.detectModpackVersion(game, null)))
-            throw stale();
-        if (mods != null && records.stream().anyMatch(i -> i.selected() && i.category == MigrationItem.Category.WORLD)
-                && !mods.sameInventory(ModCheck.compare(src, source.path, game, diskVersion.isEmpty() ? version : diskVersion, listener))) throw stale();
-        checkFiles(src, game, records, true);
-        if (mods != null) ExtraFiles.verifyPackOrder(records, game);
-    }
-
-    public Mode mode() { return mode; }
 
     public boolean requiresClosedSource(MigrationPlan plan) {
-        return mode == Mode.INSTANCE && plan.hasWorlds();
+        return mode() == Mode.INSTANCE && plan.hasWorlds();
     }
 
     public boolean requiresModRisk(MigrationPlan plan) {
-        return mode != Mode.EXPORT && plan.hasWorlds() && mods != null && mods.requiresWorldConfirmation();
+        return files.importing() && plan.hasWorlds() && (mods == null || mods.requiresWorldConfirmation());
     }
 
     public MigrationPlan.PendingConfirmation pendingConfirmation(MigrationPlan plan) {
@@ -107,8 +79,9 @@ public final class MigrationPreview {
     }
 
     private void verifyPlan(Path game, MigrationPlan plan, boolean exporting) throws IOException {
-        if (plan == null || !plan.belongsTo(items) || exporting != (mode == Mode.EXPORT)
-                || !targetRoot.equals(game.toAbsolutePath().normalize())) throw stale();
+        if (plan == null || !plan.belongsTo(items) || exporting != (mode() == Mode.EXPORT)
+                || !files.game.equals(game.toAbsolutePath().normalize())
+                || (!exporting && plan.hasWorlds() && mods == null)) throw stale();
         MigrationPlan.PendingConfirmation pending = pendingConfirmation(plan);
         if (pending != null) throw new IOException(L10n.tr(pending.messageKey));
     }
@@ -125,10 +98,16 @@ public final class MigrationPreview {
         } catch (IOException e) { throw new PreflightFailure(e); }
     }
 
-    private void verifyBeforeExecution(DataSource src, Path game, String version,
-            MigrationProgress.Listener listener, List<MigrationItem> records) throws IOException {
-        try { verify(src, game, version, listener, records); }
-        catch (IOException e) { throw new PreflightFailure(e); }
+    private void verifyBeforeExecution(DataSource src, String version, MigrationProgress.Listener listener,
+                                       MigrationPlan plan) throws IOException {
+        try {
+            files.verifySource(src);
+            if (files.importing() && plan.hasWorlds()) {
+                ModCheck current = ModCheck.compare(src, source.path, files.game, files.version(version), listener);
+                if (!mods.sameInventory(current)) throw stale();
+            }
+            files.verify(src, plan.selection());
+        } catch (IOException e) { throw new PreflightFailure(e); }
     }
 
     public MigrationReport importInto(Path game, String uuid, String version, MigrationPlan plan,
@@ -136,20 +115,19 @@ public final class MigrationPreview {
         MigrationProgress.importProgress(listener, L10n.tr("gtnhclienttweaks.migration.worker.checkingImport"), 0);
         try (DataSource src = executionSource(game, plan, false, source.path)) {
             List<MigrationItem> records = plan.selection();
-            verifyBeforeExecution(src, game, version, listener, records);
+            verifyBeforeExecution(src, version, listener, plan);
             MigrationProgress.importProgress(listener, null, 5);
             if (src.isArchive()) {
                 MigrationProgress.report(listener, L10n.tr("gtnhclienttweaks.migration.ds.checking"));
                 src.verifyContents(listener);
             }
-            Set<String> identicalTiles = ConflictPolicy.verify(src, records, targetRoot, uuid);
-            WorldTargets.space(records, targetRoot);
+            Set<String> identicalTiles = ConflictPolicy.verify(src, records, files.game, uuid);
+            WorldTargets.space(records, files.game);
             String backupSource = SourceInfo.formatPackOrigin(src.modpackVersion(), src.sourceInstance());
             if (backupSource.isEmpty()) backupSource = src.displayName();
-            try (BackupTransaction backup = new BackupTransaction(targetRoot, "import", backupSource, src.localRoot() != null)) {
+            try (BackupTransaction backup = new BackupTransaction(files.game, "import", backupSource, src.localRoot() != null)) {
                 MigrationProgress.importProgress(listener, L10n.tr("gtnhclienttweaks.migration.worker.preparingImport"), 10);
-                return new ImportSession(src, records, targetRoot, listener, backup, snapshot)
-                    .run(uuid, s -> verifyStamps(s, records), identicalTiles);
+                return new ImportSession(src, records, listener, backup, files).run(uuid, identicalTiles);
             }
         }
     }
@@ -158,23 +136,10 @@ public final class MigrationPreview {
                              String note, MigrationPlan plan, MigrationProgress.Listener listener) throws IOException {
         try (DataSource src = executionSource(game, plan, true, game)) {
             List<MigrationItem> records = plan.selection();
-            verifyBeforeExecution(src, game, version, listener, records);
-            return ArchiveWriter.write(src, game, records, zip, instance, version, note,
-                overwrite, listener, plan.shareMods, snapshot, s -> verifyStamps(s, records));
+            verifyBeforeExecution(src, version, listener, plan);
+            return ArchiveWriter.write(src, records, zip, instance, version, note,
+                overwrite, listener, plan.shareMods, files);
         }
-    }
-
-    private MigrationPreview(Mode mode, Path game, DiscoveredSource source, List<MigrationItem> items, ModCheck mods,
-                             ScanCoverage coverage, SettingsSnapshot snapshot, String diskVersion) {
-        this.mode = mode;
-        this.targetRoot = game.toAbsolutePath().normalize();
-        this.diskVersion = diskVersion;
-        this.snapshot = snapshot;
-        this.coverage = coverage;
-        this.source = source;
-        // The scanned set of records is fixed for this preview; only each record's selection may change.
-        this.items = Collections.unmodifiableList(new ArrayList<>(items));
-        this.mods = mods;
     }
 
     public static MigrationPreview read(Mode task, Path path, Path game, String uuid, String targetVersion,
@@ -190,26 +155,17 @@ public final class MigrationPreview {
                 src.subtitle(), src.sourceInstance(), src.modpackVersion(), src.exportedAt(), src.sourceNote(),
                 src.sourceModVersion(), task == Mode.ZIP ? Files.size(actual) : 0L, 0L);
             ScanCoverage coverage = new ScanCoverage();
-            SettingsSnapshot snapshot = new SettingsSnapshot();
-            String diskVersion = task == Mode.EXPORT ? src.modpackVersion() : SourceInfo.detectModpackVersion(game, null);
-            String baseline = diskVersion.isEmpty() ? targetVersion : diskVersion;
-            List<MigrationItem> list = SourceScanner.scan(src, game, uuid, listener, coverage, snapshot, baseline);
+            PreviewFiles files = new PreviewFiles(task, src, game, targetVersion);
+            List<MigrationItem> list = SourceScanner.scan(src, files.game, uuid, listener, coverage, files.settings, files.baseline);
             // Keep read-only observations out of presets, totals and the execution plan.
             list.removeIf(item -> {
                 if (coverage.selectable(item)) return false;
                 coverage.retainReadOnly(item);
                 return true;
             });
-            ModCheck check = null;
-            if (task != Mode.EXPORT) {
-                MigrationProgress.report(listener, L10n.tr("gtnhclienttweaks.mods.scanning"));
-                check = ModCheck.compare(src, actual, game, baseline, listener);
-            }
-            MigrationPreview result = new MigrationPreview(task, game, source, list, check, coverage, snapshot, diskVersion);
-            result.checkFiles(src, game, list, false);
+            files.seal(src, list);
             list.forEach(MigrationItem::sealObservation);
-            snapshot.seal();
-            return result;
+            return new MigrationPreview(files, source, list, coverage, null);
         }
     }
 }

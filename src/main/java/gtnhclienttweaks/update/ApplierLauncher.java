@@ -4,7 +4,6 @@ import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.common.VersionRules;
 import java.io.IOException;
 import java.io.InputStream;
-import java.lang.management.ManagementFactory;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
@@ -13,8 +12,6 @@ import java.util.List;
 
 /** Locates Prism and launches the standalone replacement process without client UI dependencies. */
 final class ApplierLauncher {
-    static final boolean HAS_PROCESS_HANDLE = detectProcessHandle();
-
     private ApplierLauncher() {}
 
     // Trust only the actual parent executable. Never search PATH or run a launcher from instance metadata.
@@ -90,15 +87,6 @@ final class ApplierLauncher {
         return tempDir;
     }
 
-    private static boolean detectProcessHandle() {
-        try {
-            Class.forName("java.lang.ProcessHandle", false, null);
-            return true;
-        } catch (ClassNotFoundException | LinkageError | SecurityException ignored) {
-            return false;
-        }
-    }
-
     private static String resolveJavaExecutable() {
         String javaHome = System.getProperty("java.home");
         if (javaHome != null && !javaHome.isEmpty()) {
@@ -111,13 +99,16 @@ final class ApplierLauncher {
         return "java";
     }
 
+    // The helper needs ProcessHandle.of(pid) to wait safely. A runtime name alone is insufficient.
     static long currentPid() {
         try {
-            String runtimeName = ManagementFactory.getRuntimeMXBean().getName();
-            int at = runtimeName.indexOf('@');
-            if (at > 0) return Long.parseLong(runtimeName.substring(0, at));
-        } catch (RuntimeException ignored) {
+            Class<?> handle = Class.forName("java.lang.ProcessHandle");
+            Object current = handle.getMethod("current").invoke(null);
+            long pid = (Long) handle.getMethod("pid").invoke(current);
+            Object observed = ((java.util.Optional<?>) handle.getMethod("of", long.class).invoke(null, pid)).orElse(null);
+            return current.equals(observed) ? pid : -1L;
+        } catch (ReflectiveOperationException | RuntimeException | LinkageError unavailable) {
+            return -1L;
         }
-        return -1L;
     }
 }

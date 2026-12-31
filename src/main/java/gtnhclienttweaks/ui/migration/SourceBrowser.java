@@ -233,9 +233,6 @@ final class SourceBrowser {
                         message = L10n.tr(key + "diskScanLive", label, progress.checkedDirectories,
                             counts.confirmed, counts.added);
                         break;
-                    case BORROW:
-                        message = L10n.tr(key + "diskScanBorrow");
-                        break;
                     case SAVE:
                         message = L10n.tr(key + "diskScanSave");
                         break;

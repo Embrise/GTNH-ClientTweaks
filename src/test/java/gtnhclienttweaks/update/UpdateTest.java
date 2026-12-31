@@ -220,6 +220,12 @@ class UpdateTest {
         }
     }
 
+    // Tests run on Java 8. Exercise automatic staging independently from the actual launcher,
+    // which still probes ProcessHandle before recording an attempt or starting a process.
+    private static void startAutomatic(Path mods, Path old, String version, java.util.Map<String, String> installed) {
+        UpdateManager.initializeOnStartup(new UpdateInstallation(mods, old, version, installed, true));
+    }
+
     @Test void pendingRecoveryStillRequiresCompatibleDeclaration(@TempDir Path mods) throws Exception {
         String current = "2.9-0.4.1", next = "2.9-0.4.2";
         Path old = writeUpdateJar(mods, current), target = writeUpdateJar(mods, next);
@@ -236,11 +242,129 @@ class UpdateTest {
                 assertArrayEquals(bytes, Files.readAllBytes(sidecar));
                 assertTrue(Files.isRegularFile(pending));
             }
-            UpdateManager.initializeOnStartup(mods, old, current, Collections.singletonMap("TConstruct", "1.14.123"));
+            startAutomatic(mods, old, current, Collections.singletonMap("TConstruct", "1.14.123"));
             assertEquals(UpdateManager.State.READY_TO_APPLY, UpdateManager.view().state());
         } finally {
             UpdateManager.initializeOnStartup(null, null, "", Collections.emptyMap());
         }
+    }
+
+    @Test void runtimeWithoutProcessHandlesPreservesPendingAndAllowsManualRecheck(@TempDir Path mods) throws Exception {
+        String current = "2.9-0.4.1", next = "2.9-0.4.2";
+        Path old = writeUpdateJar(mods, current), target = writeUpdateJar(mods, next);
+        Path pending = Files.move(target, target.resolveSibling(target.getFileName() + ".pending"));
+        byte[] payload = Files.readAllBytes(pending), original = Files.readAllBytes(old);
+        String release = "https://example.org/release";
+        byte[] record = (new String(pendingRecord(next, Sha256.computeSha256(pending)), StandardCharsets.UTF_8)
+            + "releaseUrl=" + release + "\n").getBytes(StandardCharsets.UTF_8);
+        Path sidecar = Files.write(mods.resolve(PendingRecord.SIDECAR_NAME), record);
+        HttpServer server = serve("/manifest", (ENTRY.replace(current, next) + "}").getBytes(StandardCharsets.UTF_8));
+        try {
+            if ("1.8".equals(System.getProperty("java.specification.version"))) {
+                assertTrue(ApplierLauncher.currentPid() <= 0);
+                UpdateManager.initializeOnStartup(mods, old, current, Collections.emptyMap());
+            } else {
+                UpdateManager.initializeOnStartup(new UpdateInstallation(mods, old, current, Collections.emptyMap(), false));
+            }
+            UpdateManager.View manual = UpdateManager.view();
+            assertEquals(UpdateManager.State.MANUAL_INSTALL, manual.state(), manual.detail());
+            assertEquals(UpdateManager.Badge.AVAILABLE, UpdateManager.badge());
+            assertEquals(next, manual.getEffectiveTargetVersion());
+            assertEquals(release, manual.getEffectiveReleaseUrl());
+            assertFalse(manual.canReplace());
+            assertFalse(manual.automaticReplacementSupported());
+            assertFalse(manual.canApply());
+            assertFalse(UpdateManager.canRestart());
+            assertTrue(manual.canCheck(true));
+            assertNull(UpdateManager.checkAsync(baseUrl(server) + "/manifest", false));
+            UpdateManager.applyAsync(manual, false);
+            UpdateManager.onShutdown();
+            assertEquals(manual, UpdateManager.view());
+
+            GatedResponse invalid = new GatedResponse(server, "/invalid", new byte[]{1});
+            try {
+                UpdateManager.checkAsync(baseUrl(server) + "/invalid", true);
+                assertTrue(invalid.started.await(5, TimeUnit.SECONDS));
+                assertTrue(UpdateManager.view().showManualInstall());
+                assertEquals(release, UpdateManager.view().getEffectiveReleaseUrl());
+            } finally {
+                invalid.release.countDown();
+            }
+            UpdateManager.View failed = awaitUpdateWork();
+            assertEquals(UpdateManager.State.CHECK_FAILED, failed.state());
+            assertTrue(failed.showManualInstall());
+            assertEquals(release, failed.getEffectiveReleaseUrl());
+            assertEquals(next, failed.getEffectiveTargetVersion());
+            UpdateManager.checkAsync(baseUrl(server) + "/absent", true);
+            UpdateManager.View absent = awaitUpdateWork();
+            assertEquals(UpdateManager.State.NO_MANIFEST, absent.state());
+            assertTrue(absent.showManualInstall());
+            assertEquals(release, absent.getEffectiveReleaseUrl());
+
+            assertNotNull(UpdateManager.checkAsync(baseUrl(server) + "/manifest", true));
+            UpdateManager.View offer = awaitUpdateWork();
+            assertEquals(UpdateManager.State.UPDATE_AVAILABLE, offer.state(), offer.detail());
+            assertEquals(next, offer.pending());
+            assertFalse(offer.showManualInstall());
+            assertFalse(offer.canDownload(offer.stable()));
+            UpdateManager.downloadAsync(offer.stable());
+            assertEquals(offer, UpdateManager.view());
+            assertArrayEquals(original, Files.readAllBytes(old));
+            assertArrayEquals(payload, Files.readAllBytes(pending));
+            assertArrayEquals(record, Files.readAllBytes(sidecar));
+            assertFalse(Files.exists(UpdateApplier.failurePath(sidecar)));
+        } finally {
+            stopUpdateFixture(server);
+        }
+    }
+
+    @Test void previewDetailsDoNotRequireInstallationPermission(@TempDir Path mods) throws Exception {
+        String current = "2.9-0.4.2-beta1", next = "2.9-0.4.2-rc1";
+        Path old = writeUpdateJar(mods, current);
+        String preview = ENTRY.replace("2.9-0.4.1", next)
+            + ",\"gtnhRange\":\"2.9.0–2.9.3\",\"requiredMods\":{\"TConstruct\":{}}}";
+        String doc = ENTRY + ",\"prerelease\":" + preview + "}";
+        HttpServer server = serve("/manifest", doc.getBytes(StandardCharsets.UTF_8));
+        try {
+            String endpoint = baseUrl(server) + "/manifest";
+            startAutomatic(mods, old, current, Collections.emptyMap());
+            UpdateManager.checkAsync(endpoint, true);
+            UpdateManager.View blocked = awaitUpdateWork();
+            assertTrue(blocked.canReplace());
+            assertTrue(blocked.canOfferPreview());
+            assertTrue(blocked.hasTrackedIncompatiblePrerelease());
+            assertSame(blocked.preview(), blocked.notesSource());
+            assertFalse(blocked.canDownload(blocked.preview()));
+            UpdateManager.downloadAsync(blocked.preview());
+            assertEquals(blocked, UpdateManager.view());
+
+            for (boolean supported : new boolean[]{false, true}) {
+                UpdateManager.initializeOnStartup(new UpdateInstallation(mods, old, current,
+                    Collections.singletonMap("TConstruct", "1.14.123"), supported));
+                UpdateManager.checkAsync(endpoint, true);
+                UpdateManager.View offered = awaitUpdateWork();
+                assertTrue(offered.canOfferPreview());
+                assertTrue(offered.hasTrackedPrereleaseUpdate());
+                assertEquals(next, offered.getEffectiveTargetVersion());
+                assertEquals("2.9.0–2.9.3", offered.notesSource().gtnhRange);
+                assertEquals(supported, offered.canDownload(offered.preview()));
+                assertFalse(offered.canDownload(offered.stable()));
+                assertFalse(offered.canDownload(blocked.preview()));
+            }
+        } finally {
+            stopUpdateFixture(server);
+        }
+    }
+
+    @Test void exitingCannotCheckOrStartAnotherAction() throws Exception {
+        UpdateManifest target = UpdateManifest.parse(ENTRY + "}");
+        UpdateManager.View exiting = new UpdateManager.View(UpdateManager.State.EXITING, target, target,
+            target, null, "2.9-0.4.0", "", target.version, target.releaseUrl, true, true, false, 0, 0);
+        assertFalse(exiting.canCheck(true));
+        assertFalse(exiting.canCheck(false));
+        assertFalse(exiting.canOfferPreview());
+        assertFalse(exiting.canDownload(target));
+        assertFalse(exiting.canApply());
     }
 
     private static byte[] pendingRecord(String version, String sha) {
@@ -311,10 +435,10 @@ class UpdateTest {
             // Simulate an older reader that knows only the root fields of v1.
             UpdateManifest first = UpdateManifest.parseEntry(UpdateManifest.parseRoot(manifest));
             assertEquals(ordinary, first.version);
-            new UpdateInstallation(mods, original, current, Collections.emptyMap()).download(first, (done, total) -> {});
+            new UpdateInstallation(mods, original, current, Collections.emptyMap(), true).download(first, (done, total) -> {});
             Path upgraded = applyStaged(original, first);
 
-            UpdateManager.initializeOnStartup(mods, upgraded, ordinary, Collections.emptyMap());
+            startAutomatic(mods, upgraded, ordinary, Collections.emptyMap());
             UpdateManager.checkAsync(baseUrl(server) + "/manifest", true);
             UpdateManager.View offer = awaitUpdateWork();
             assertEquals(UpdateManager.State.UPDATE_AVAILABLE, offer.state(), offer.detail());
@@ -403,7 +527,7 @@ class UpdateTest {
         GatedResponse download = new GatedResponse(server, "/releases/download/2.9/v0.4.1+rev10/" + fileName, bytes);
         server.start();
         try {
-            UpdateManager.initializeOnStartup(mods, old, oldVersion, Collections.emptyMap());
+            startAutomatic(mods, old, oldVersion, Collections.emptyMap());
             String manifestUrl = baseUrl(server) + "/manifest";
             UpdateManager.checkAsync(manifestUrl, true);
             assertTrue(check.started.await(5, TimeUnit.SECONDS));
@@ -430,7 +554,7 @@ class UpdateTest {
             assertTrue(UpdateFiles.verifyJar(pending, revision, sha));
             Path target = mods.resolve(fileName);
             Path sidecar = mods.resolve(PendingRecord.SIDECAR_NAME);
-            UpdateManager.initializeOnStartup(mods, old, oldVersion, Collections.emptyMap());
+            startAutomatic(mods, old, oldVersion, Collections.emptyMap());
             assertEquals(UpdateManager.State.READY_TO_APPLY, UpdateManager.view().state());
             UpdateApplier.recordAttempt(sidecar, old, oldSha, pending, sha);
             UpdateApplier.recordAttempt(sidecar, old, oldSha, pending, sha);
@@ -487,7 +611,7 @@ class UpdateTest {
         String name = fixture.getFileName().toString();
         HttpServer server = serve("/" + name, new byte[]{1});
         try {
-            UpdateManager.initializeOnStartup(mods, old, current, Collections.emptyMap());
+            startAutomatic(mods, old, current, Collections.emptyMap());
             String releaseUrl = baseUrl(server) + "/release";
             String manifest = manifestEntry(next, baseUrl(server) + "/" + name, Sha256.computeSha256(fixture), Files.size(fixture))
                 .replace("\"requiredMods\":{}", "\"requiredMods\":{\"TConstruct\":{\"min\":\"1.14.123\"}},\"releaseUrl\":\"" + releaseUrl + "\"");
@@ -501,10 +625,11 @@ class UpdateTest {
             UpdateManager.checkAsync(baseUrl(server) + "/manifest", true);
             UpdateManager.View incompatible = awaitUpdateWork();
             assertEquals(UpdateManager.State.INCOMPATIBLE_UPDATE, incompatible.state(), incompatible.detail());
+            assertFalse(incompatible.canDownload(incompatible.stable()));
             UpdateManager.downloadAsync(incompatible.stable());
             assertEquals(UpdateManager.State.INCOMPATIBLE_UPDATE, UpdateManager.view().state());
             assertFalse(Files.exists(mods.resolve(name + ".pending")));
-            UpdateManager.initializeOnStartup(mods, old, current, Collections.singletonMap("TConstruct", "1.14.123"));
+            startAutomatic(mods, old, current, Collections.singletonMap("TConstruct", "1.14.123"));
             UpdateManager.checkAsync(baseUrl(server) + "/manifest", true);
             UpdateManager.View badAvailable = awaitUpdateWork();
             assertEquals(UpdateManager.State.UPDATE_AVAILABLE, badAvailable.state(), badAvailable.detail());
@@ -524,6 +649,10 @@ class UpdateTest {
             UpdateManager.View available = awaitUpdateWork();
             assertEquals(UpdateManager.State.UPDATE_AVAILABLE, available.state(), available.detail());
             assertNull(available.active());
+            assertFalse(available.canDownload(badAvailable.stable()));
+            assertTrue(available.canDownload(available.stable()));
+            UpdateManager.downloadAsync(badAvailable.stable());
+            assertEquals(available, UpdateManager.view());
             // Parsing equivalent metadata outside the checked result cannot bypass download eligibility.
             UpdateManager.downloadAsync(UpdateManifest.parse(manifest));
             assertEquals(UpdateManager.State.UPDATE_AVAILABLE, UpdateManager.view().state());
@@ -532,8 +661,13 @@ class UpdateTest {
             assertEquals(UpdateManager.State.READY_TO_APPLY, ready.state(), ready.detail());
             Path pending = mods.resolve(name + ".pending");
             assertEquals(next, UpdateManager.view().pending());
+            assertTrue(ready.canApply());
+            assertFalse(ready.canCheck(true));
+            assertFalse(ready.canDownload(ready.stable()));
             Files.write(pending, new byte[]{1});
-            UpdateManager.applyAsync(false);
+            UpdateManager.applyAsync(available, false);
+            assertEquals(ready, UpdateManager.view(), "A stale selection must not start an installation");
+            UpdateManager.applyAsync(ready, false);
             // A simultaneous ordinary shutdown shares the click's task. The pending hash was
             // deliberately invalidated, so neither observer can launch an external process.
             Thread exit = new Thread(UpdateManager::onShutdown, "test-shutdown");

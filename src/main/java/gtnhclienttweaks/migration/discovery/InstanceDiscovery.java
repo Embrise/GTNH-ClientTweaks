@@ -15,7 +15,6 @@ import java.util.Collections;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.HashSet;
-import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -28,7 +27,6 @@ import java.util.function.Consumer;
 /** Discover or recheck local clients without opening worlds; only explicit scans save verified paths. */
 public final class InstanceDiscovery {
     private static final long RECHECK_NANOS = TimeUnit.SECONDS.toNanos(10);
-    private static final int BORROW_RECENT_PATHS = 4096;
     private static final Comparator<DiscoveredSource> ORDER =
         Comparator.comparing((DiscoveredSource s) -> s.modpackVersion.isEmpty())
             .thenComparing(s -> s.displayName, String.CASE_INSENSITIVE_ORDER)
@@ -79,7 +77,6 @@ public final class InstanceDiscovery {
 
         public synchronized Counts counts() { return new Counts(confirmed.size(), added); }
 
-        private synchronized boolean contains(Path path) { return confirmed.containsKey(path); }
         private synchronized int size() { return confirmed.size(); }
         private synchronized List<DiscoveredSource> snapshot() { return new ArrayList<>(confirmed.values()); }
         private synchronized Set<Path> paths() { return new LinkedHashSet<>(confirmed.keySet()); }
@@ -130,7 +127,7 @@ public final class InstanceDiscovery {
         }
     }
 
-    public enum ScanPhase { RECHECK, WALK, BORROW, SAVE }
+    public enum ScanPhase { RECHECK, WALK, SAVE }
 
     public static final class DiskProgress {
         public final ScanPhase phase;
@@ -162,7 +159,7 @@ public final class InstanceDiscovery {
 
     public static Result quick(Path currentGame) {
         MigrationProgress.checkCancelled();
-        Result fresh = new InstanceSearch(currentGame, false).find(null);
+        Result fresh = InstanceSearch.quick(currentGame);
         Map<Path, DiscoveredSource> combined = new LinkedHashMap<>();
         for (DiscoveredSource source : fresh.sources) combined.put(source.path, source);
         // Recheck the saved path hints separately. Only a match from this same refresh can
@@ -202,7 +199,7 @@ public final class InstanceDiscovery {
             PathState state = pathState(path);
             if (state == PathState.UNAVAILABLE) hasUnavailablePath = true;
             else if (state == PathState.MISSING) missing.add(path);
-            DiscoveredSource client = state == PathState.PRESENT ? verifyPresent(currentGame, path) : null;
+            DiscoveredSource client = state == PathState.PRESENT ? InstanceSearch.recheck(currentGame, path) : null;
             if (client == null) skipped++;
             else verified.putIfAbsent(client.path, client);
         }
@@ -244,7 +241,6 @@ public final class InstanceDiscovery {
         Set<Path> availableScopes = new LinkedHashSet<>();
         long checked = 0, excluded = 0, links = 0, unreadable = 0;
         int unavailableDrives = total - walkable.size(), processed = unavailableDrives, completed = 0;
-        boolean unavailable = true;
 
         // An explicit scan starts at every selected root. Previously saved paths do not
         // feed shortcuts, bypass folder exclusions, or appear as hits before the walk.
@@ -253,56 +249,25 @@ public final class InstanceDiscovery {
             final long prior = checked;
             final int finishedBefore = completed, processedBefore = processed;
             report(progress, ScanPhase.WALK, root, processedBefore, finishedBefore, total, prior, accepted.size());
-            InstanceSearch scan = new InstanceSearch(game, true, true, progress == null ? null : partial ->
+            InstanceSearch.DiskStats scan = InstanceSearch.scanDisk(game, root, accept, progress == null ? null : probes ->
                 report(progress, ScanPhase.WALK, root, processedBefore, finishedBefore, total,
-                    prior + partial.probes, accepted.size()));
-            scan.onCandidate = accept;
-            Result single = scan.find(root);
-            checked += single.checkedDirectories;
-            excluded += scan.excludedCount;
-            links += scan.linkCount;
-            unreadable += scan.unreadableCount;
-            if (single.folderUnavailable) unavailableDrives++;
-            else availableScopes.add(root);
-            if (!single.limited && !single.folderUnavailable) completed++;
+                    prior + probes, accepted.size()));
+            checked += scan.checked();
+            excluded += scan.excluded();
+            links += scan.links();
+            unreadable += scan.unreadable();
+            if (scan.available()) {
+                availableScopes.add(root);
+                completed++;
+            } else unavailableDrives++;
             processed++;
-            unavailable &= single.folderUnavailable;
-
             report(progress, ScanPhase.WALK, root, processed, completed, total, checked, accepted.size());
         }
 
-        if (!unavailable) {
-            report(progress, ScanPhase.BORROW, null, processed, completed, total, checked, accepted.size());
-            // Only actual visits in this scan can lend records. Reused paths, including ones
-            // borrowed on an earlier scan, cannot turn into donors just by being rechecked.
-            // Bound only the history of unsuccessful borrowed probes, not the scan itself.
-            // Evicting one entry permits rechecking it; it does not suppress any discovery.
-            Set<Path> recent = new LinkedHashSet<>();
-            // Snapshot before borrowing: a borrowed hit can never become another donor.
-            List<DiscoveredSource> donors = accepted.snapshot();
-            donors.sort(ORDER);
-            for (DiscoveredSource donor : donors) {
-                MigrationProgress.checkCancelled();
-                for (Path path : KnownClients.load(donor.path).paths) {
-                    MigrationProgress.checkCancelled();
-                    if (!within(path, availableScopes) || accepted.contains(path) || !recent.add(path)) continue;
-                    if (recent.size() > BORROW_RECENT_PATHS) {
-                        Iterator<Path> retained = recent.iterator();
-                        retained.next();
-                        retained.remove();
-                    }
-                    checked++;
-                    DiscoveredSource client = pathState(path) == PathState.PRESENT
-                        ? verifyPresent(game, path, true) : null;
-                    if (client != null) accept.accept(client);
-                    if (checked % 32 == 0) report(progress, ScanPhase.BORROW, null, processed, completed, total, checked, accepted.size());
-                }
-            }
-        }
         MigrationProgress.checkCancelled();
 
         boolean saveFailed = false, cacheUnusable = !old.writable;
-        if (!unavailable) {
+        if (!availableScopes.isEmpty()) {
             Set<Path> missing = new LinkedHashSet<>();
             // Check physical existence only within selected, accessible scopes. An inaccessible
             // disk or an existing folder that fails identity verification keeps its hint.
@@ -321,7 +286,7 @@ public final class InstanceDiscovery {
             }
         }
         MigrationProgress.checkCancelled();
-        return new Result(accepted.snapshot(), unavailableDrives > 0, unavailable, checked,
+        return new Result(accepted.snapshot(), unavailableDrives > 0, availableScopes.isEmpty(), checked,
             excluded + links + unreadable + unavailableDrives, saveFailed, cacheUnusable,
             excluded, links, unreadable, unavailableDrives, completed, total);
     }
@@ -353,15 +318,4 @@ public final class InstanceDiscovery {
         }
         return PathState.PRESENT;
     }
-
-    private static DiscoveredSource verifyPresent(Path game, Path path) {
-        return verifyPresent(game, path, false);
-    }
-
-    private static DiscoveredSource verifyPresent(Path game, Path path, boolean full) {
-        InstanceSearch probe = new InstanceSearch(game, false, full, null);
-        probe.candidate(path);
-        return probe.found.isEmpty() ? null : probe.found.get(0);
-    }
-
 }

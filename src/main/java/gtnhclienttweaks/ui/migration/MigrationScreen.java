@@ -99,8 +99,24 @@ public final class MigrationScreen extends SingleClickScreen {
         return flow.page() == MigrationPage.SELECT && flow.review().choices == session;
     }
 
+    private void compareMods(MigrationReview review, Runnable next) {
+        if (!currentSelection(review.choices)) return;
+        MigrationPreview original = review.preview;
+        String label = L10n.tr("gtnhclienttweaks.mods.scanning");
+        worker(label, label, true, true, listener -> {
+            MigrationPreview result = original.compareMods(listener);
+            return () -> {
+                if (currentSelection(review.choices) && review.acceptComparison(result)) next.run();
+            };
+        });
+    }
+
     private void beginReview() {
         MigrationReview review = flow.review();
+        if (review.preview.needsModCheck()) {
+            compareMods(review, this::beginReview);
+            return;
+        }
         review.freeze(exporting() && review.mods.include);
         if (exporting()) review.form.ensureDefault(gameDir());
         go(MigrationPage.REVIEW);
@@ -243,6 +259,10 @@ public final class MigrationScreen extends SingleClickScreen {
         MigrationReview review = flow.review();
         Runnable redraw = () -> { if (currentSelection(review.choices)) refresh(); };
         review.renderSelection(frame, list, this.fontRendererObj, controls, currentClientLabel(), redraw,
+            () -> compareMods(review, () -> {
+                review.mods.focusResult(list);
+                redraw.run();
+            }),
             item -> { if (currentSelection(review.choices) && review.choices.pendingRisk() == item) go(MigrationPage.WARNING); });
     }
 

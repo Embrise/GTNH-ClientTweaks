@@ -31,7 +31,7 @@ public final class UpdateManager {
 
     public enum State {
         IDLE, CHECKING, UP_TO_DATE, NO_MANIFEST, UPDATE_AVAILABLE, INCOMPATIBLE_UPDATE,
-        DOWNLOADING, READY_TO_APPLY, EXITING, CHECK_FAILED, DOWNLOAD_FAILED, RECOVERY_FAILED;
+        DOWNLOADING, READY_TO_APPLY, MANUAL_INSTALL, EXITING, CHECK_FAILED, DOWNLOAD_FAILED, RECOVERY_FAILED;
 
         public boolean isError() {
             return this == CHECK_FAILED || this == DOWNLOAD_FAILED || this == RECOVERY_FAILED;
@@ -44,7 +44,7 @@ public final class UpdateManager {
 
     private UpdateManager() {}
 
-    /** The UI reads one immutable observation; only the session authorizes operations. */
+    /** The UI and the synchronized session use the same rules. Each command checks a fresh view. */
     public record View(State state, UpdateManifest stable, UpdateManifest preview, UpdateManifest active,
                        String conflict, String current, String detail, String pending, String release,
                        boolean canReplace, boolean automaticReplacementSupported, boolean applying,
@@ -54,12 +54,30 @@ public final class UpdateManager {
                 session.previewConflict, session.installation.currentVersion, session.detail,
                 session.staged == null ? "" : session.staged.version,
                 session.staged == null ? UpdateManifest.FALLBACK_RELEASE_URL : session.staged.release,
-                session.installation.canReplace(), ApplierLauncher.HAS_PROCESS_HANDLE, session.applyTask != null,
+                session.installation.canReplace(), session.installation.automaticReplacementSupported, session.applyTask != null,
                 session.received, session.total);
         }
 
+        public boolean canCheck(boolean manual) {
+            if (!manual) return state == State.IDLE && !VersionRules.isDevelopment(current);
+            return state != State.CHECKING && state != State.DOWNLOADING && state != State.READY_TO_APPLY
+                && state != State.EXITING;
+        }
+
         public boolean canOfferPreview() {
-            return !VersionRules.isDevelopment(current) && offersPreview(state, preview);
+            return preview != null && !VersionRules.isDevelopment(current) && (state == State.UP_TO_DATE
+                || state == State.UPDATE_AVAILABLE || state == State.INCOMPATIBLE_UPDATE);
+        }
+
+        /** Accept only the exact offer from this check, never a previous result for the same version. */
+        public boolean canDownload(UpdateManifest target) {
+            if (target == null || !canReplace || VersionRules.isDevelopment(current)) return false;
+            if (target == preview) return canOfferPreview() && conflict == null;
+            return target == stable && state == State.UPDATE_AVAILABLE;
+        }
+
+        public boolean canApply() {
+            return state == State.READY_TO_APPLY && canReplace && !applying && !pending.isEmpty();
         }
 
         private boolean tracksPreview() {
@@ -69,20 +87,33 @@ public final class UpdateManager {
         public boolean hasTrackedPrereleaseUpdate() { return tracksPreview() && conflict == null; }
         public boolean hasTrackedIncompatiblePrerelease() { return tracksPreview() && conflict != null; }
 
+        public UpdateManifest notesSource() {
+            if (tracksPreview()) return preview;
+            if (state == State.UPDATE_AVAILABLE || state == State.INCOMPATIBLE_UPDATE) return stable;
+            if (state == State.DOWNLOADING || state == State.READY_TO_APPLY) return active;
+            return null;
+        }
+
+        /** A manual recheck may fail or offer nothing. The verified local record still exists. */
+        public boolean showManualInstall() {
+            return !canReplace && !pending.isEmpty() && notesSource() == null;
+        }
+
         private UpdateManifest effectiveManifest() {
-            if ((state == State.DOWNLOADING || state == State.DOWNLOAD_FAILED) && active != null) return active;
-            return tracksPreview() ? preview : stable;
+            if (state == State.DOWNLOAD_FAILED) return active;
+            return state == State.UP_TO_DATE && !tracksPreview() ? stable : notesSource();
         }
 
         public String getEffectiveTargetVersion() {
-            if (state == State.READY_TO_APPLY && !pending.isEmpty()) return pending;
+            if (state == State.READY_TO_APPLY || showManualInstall()) return pending;
             UpdateManifest target = effectiveManifest();
             return target == null ? "" : target.version;
         }
 
         public String getEffectiveReleaseUrl() {
             UpdateManifest target = effectiveManifest();
-            String url = state == State.READY_TO_APPLY ? release : target == null ? null : target.releaseUrl;
+            String url = state == State.READY_TO_APPLY || showManualInstall()
+                ? release : target == null ? null : target.releaseUrl;
             return url == null || url.isEmpty() ? UpdateManifest.FALLBACK_RELEASE_URL : url;
         }
     }
@@ -95,7 +126,7 @@ public final class UpdateManager {
         View view = view();
         if (VersionRules.isDevelopment(view.current)) return Badge.NONE;
         if (view.state == State.READY_TO_APPLY) return Badge.READY;
-        return view.state == State.UPDATE_AVAILABLE || view.hasTrackedPrereleaseUpdate()
+        return view.state == State.UPDATE_AVAILABLE || view.state == State.MANUAL_INSTALL || view.hasTrackedPrereleaseUpdate()
             ? Badge.AVAILABLE : Badge.NONE;
     }
 
@@ -114,17 +145,19 @@ public final class UpdateManager {
         try {
             autoCheck = ConfigStore.load().enabled(ConfigStore.Toggle.UPDATES);
         } catch (IOException | IllegalArgumentException ignored) {}
-        View view = view();
-        if (autoCheck && !VersionRules.isDevelopment(view.current)
-                && view.state != State.READY_TO_APPLY && !view.state.isError()) checkAsync(false);
+        if (autoCheck) checkAsync(false);
     }
 
     public static void initializeOnStartup(Path modsDir, Path runningJar, String version,
                                             Map<String, String> installedMods) {
-        Session next = new Session(new UpdateInstallation(modsDir, runningJar, version, installedMods));
+        initializeOnStartup(new UpdateInstallation(modsDir, runningJar, version, installedMods));
+    }
+
+    static void initializeOnStartup(UpdateInstallation installation) {
+        Session next = new Session(installation);
         next.recover();
         current = next;
-        if (next.staged != null || next.installation.correctedName != null) ensureShutdownHook();
+        if (next.view().canApply() || installation.correctedName != null) ensureShutdownHook();
     }
 
     public static void onFirstScreen() { current.cleanup(); }
@@ -139,11 +172,10 @@ public final class UpdateManager {
 
     public static boolean canRestart() {
         UpdateInstallation installation = current.installation;
-        return !VersionRules.isDevelopment(installation.currentVersion)
-            && ApplierLauncher.prismParent(installation.activeModsDir) != null;
+        return installation.canReplace() && ApplierLauncher.prismParent(installation.activeModsDir) != null;
     }
 
-    public static void applyAsync(boolean restart) { current.apply(restart); }
+    public static void applyAsync(View expected, boolean restart) { current.apply(expected, restart); }
 
     public static void finishApplyOnClientThread() {
         Session session = current;
@@ -159,11 +191,6 @@ public final class UpdateManager {
         if (shutdownHookRegistered) return;
         Runtime.getRuntime().addShutdownHook(new Thread(UpdateManager::onShutdown, "GTNH-Update-ShutdownHook"));
         shutdownHookRegistered = true;
-    }
-
-    private static boolean offersPreview(State state, UpdateManifest preview) {
-        return preview != null && (state == State.UP_TO_DATE || state == State.UPDATE_AVAILABLE
-            || state == State.INCOMPATIBLE_UPDATE);
     }
 
     private static Thread startWorker(String name, Runnable operation) {
@@ -206,7 +233,7 @@ public final class UpdateManager {
         private void ready(StagedUpdate update) {
             staged = update;
             detail = "";
-            state = State.READY_TO_APPLY;
+            state = installation.canReplace() ? State.READY_TO_APPLY : State.MANUAL_INSTALL;
         }
 
         void cleanup() {
@@ -221,9 +248,7 @@ public final class UpdateManager {
 
         Thread check(String endpoint, boolean manual) {
             synchronized (this) {
-                if (!manual && VersionRules.isDevelopment(installation.currentVersion)) return null;
-                if (state == State.CHECKING || state == State.DOWNLOADING || state == State.READY_TO_APPLY
-                        || state == State.EXITING) return null;
+                if (!view().canCheck(manual)) return null;
                 stable = preview = active = null;
                 previewConflict = null;
                 detail = "";
@@ -286,10 +311,7 @@ public final class UpdateManager {
 
         void download(UpdateManifest manifest) {
             synchronized (this) {
-                if (VersionRules.isDevelopment(installation.currentVersion) || manifest == null || !installation.canReplace()) return;
-                if (manifest == preview) {
-                    if (previewConflict != null || !offersPreview(state, preview)) return;
-                } else if (manifest != stable || state != State.UPDATE_AVAILABLE) return;
+                if (!view().canDownload(manifest)) return;
                 active = manifest;
                 received = 0L;
                 total = Math.max(0L, manifest.size);
@@ -332,14 +354,14 @@ public final class UpdateManager {
 
         /** One reservation shared by the client click and shutdown hook. FutureTask runs at most once. */
         private FutureTask<Boolean> reserveApply(boolean restart) {
-            if (state != State.READY_TO_APPLY || staged == null || VersionRules.isDevelopment(installation.currentVersion)) return null;
+            if (!view().canApply()) return null;
             StagedUpdate update = staged;
             applyTask = new FutureTask<>(() -> installation.launch(update, restart));
             return applyTask;
         }
 
-        synchronized void apply(boolean restart) {
-            if (applyTask != null) return;
+        synchronized void apply(View expected, boolean restart) {
+            if (!view().equals(expected)) return;
             FutureTask<Boolean> task = reserveApply(restart);
             if (task == null) return;
             try {
@@ -384,7 +406,7 @@ public final class UpdateManager {
         void shutdown() {
             FutureTask<Boolean> task = null;
             synchronized (this) {
-                if (VersionRules.isDevelopment(installation.currentVersion) || state == State.EXITING) return;
+                if (!installation.canReplace() || state == State.EXITING) return;
                 if (state == State.READY_TO_APPLY) {
                     task = applyTask != null ? applyTask : reserveApply(false);
                     if (task == null) return;
@@ -396,8 +418,9 @@ public final class UpdateManager {
                 return;
             }
             Path target = installation.correctedName;
+            if (target == null || !UpdateApplier.canSyncName(installation.activeRunningJar, target)) return;
             long pid = ApplierLauncher.currentPid();
-            if (target == null || pid <= 0L || !ApplierLauncher.HAS_PROCESS_HANDLE) return;
+            if (pid <= 0L) return;
             try {
                 ApplierLauncher.launch(pid, installation.activeRunningJar, installation.runningSha,
                     installation.currentVersion, null, "", target, false);

@@ -26,6 +26,7 @@ import java.util.Set;
 final class ImportSession {
     final DataSource src;
     final SettingsSnapshot snapshot;
+    private final PreviewFiles files;
     final List<MigrationItem> items;
     final Path targetRoot;
     final MigrationProgress.Listener progress;
@@ -40,19 +41,19 @@ final class ImportSession {
     int addedVeins, addedFluids, addedWaypoints, mergedTiles;
     int addedNodes, addedNeiLines, addedServers;
 
-    ImportSession(DataSource src, List<MigrationItem> items, Path targetRoot,
-                    MigrationProgress.Listener progress, BackupTransaction backup, SettingsSnapshot snapshot) {
-        this.snapshot = snapshot;
+    ImportSession(DataSource src, List<MigrationItem> items, MigrationProgress.Listener progress,
+                  BackupTransaction backup, PreviewFiles files) {
+        this.files = files;
+        this.snapshot = files.settings;
         this.src = src;
         this.items = items;
-        this.targetRoot = targetRoot;
+        this.targetRoot = files.game;
         this.progress = progress;
         this.backup = backup;
         this.estimate = new MigrationProgress.ImportEstimate(progress, items);
     }
 
-    MigrationReport run(String player, MigrationPreview.SourceCheck sourceCheck,
-                        Set<String> identicalTiles) throws IOException {
+    MigrationReport run(String player, Set<String> identicalTiles) throws IOException {
         Map<MigrationItem.Category, List<String>> extras = new EnumMap<>(MigrationItem.Category.class);
         int itemsProcessed = 0, extraFiles = 0;
 
@@ -83,10 +84,7 @@ final class ImportSession {
         MigrationProgress.importProgress(progress, L10n.tr("gtnhclienttweaks.migration.worker.recheckingImport"), 75);
         for (MigrationItem item : items) if (item.selected() && item.world() != null) WorldSave.verify(src, item.world());
         MigrationProgress.importProgress(progress, null, 78);
-        for (String path : processed) snapshot.verify(src, targetRoot, path, true);
-        ExtraFiles.verifyPackOrder(items, targetRoot);
-        MigrationProgress.importProgress(progress, null, 80);
-        sourceCheck.verify(src);
+        files.verify(src, items);
         MigrationProgress.importProgress(progress, null, 82);
         if (!ConflictPolicy.verify(src, items, targetRoot, player).containsAll(identicalTiles))
             throw new IOException(L10n.tr("gtnhclienttweaks.migration.err.stale"));

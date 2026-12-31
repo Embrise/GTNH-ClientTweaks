@@ -15,6 +15,7 @@ import java.util.function.Consumer;
 
 /** Informational rows are never MigrationItems, even when selecting everything. */
 final class ModCheckRows {
+    private static final String SUMMARY = "mods:summary";
     private final ModCheck check;
     private final Consumer<String> openUrl;
     boolean include;
@@ -26,6 +27,10 @@ final class ModCheckRows {
     ModCheckRows(ModCheck result, Consumer<String> openUrl) {
         check = result;
         this.openUrl = openUrl;
+    }
+
+    void focusResult(ItemList list) {
+        list.focusOnRefresh(check.unavailable ? "mods:notice:unavailable" : SUMMARY);
     }
 
     boolean requiresWorldConfirmation() {
@@ -45,7 +50,7 @@ final class ModCheckRows {
         return row;
     }
 
-    void select(List<Row> rows, boolean export, Runnable refresh) {
+    void select(List<Row> rows, boolean export, Runnable refresh, Runnable compare) {
         if (export) {
             Row share = new Row(tr("include"), tr("privacy"), UiChrome.TEXT_PRIMARY,
                 () -> { include = !include; refresh.run(); });
@@ -55,7 +60,12 @@ final class ModCheckRows {
             rows.add(share);
             return;
         }
-        if (check == null) return;
+        if (check == null) {
+            Row load = new Row(tr("compare"), tr("deferred"), UiChrome.TEXT_PRIMARY, compare);
+            load.inspectKey = "mods:compare";
+            rows.add(load);
+            return;
+        }
         if (check.unavailable) {
             rows.add(notice("unavailable", tr("unavailable")));
         } else if (check.manifestOnly) {
@@ -80,7 +90,7 @@ final class ModCheckRows {
         Row summary = new Row(summaryTitle, mixed ? tr("uncertainCount", unknown) : hint,
             summaryColor, null);
         if (mixed) summary.descColor = UiChrome.ACCENT_GOLD;
-        summary.inspectKey = "mods:summary";
+        summary.inspectKey = SUMMARY;
         if (!check.differences.isEmpty()) summary.children = children -> differences(children, unchanged);
         DetailRenderer.DetailCard summaryCard = clear
             ? new DetailRenderer.DetailCard(tr("title"), UiChrome.ACCENT_GREEN)

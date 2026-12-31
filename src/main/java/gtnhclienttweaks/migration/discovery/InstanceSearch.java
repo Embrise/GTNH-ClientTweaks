@@ -27,6 +27,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.TimeUnit;
 import java.util.function.Consumer;
+import java.util.function.LongConsumer;
 import static gtnhclienttweaks.migration.source.LauncherMetadata.isWrappedGame;
 import static gtnhclienttweaks.migration.source.LauncherMetadata.metadata;
 
@@ -52,29 +53,23 @@ final class InstanceSearch {
     private static final long DISK_PROGRESS_NANOS = TimeUnit.MILLISECONDS.toNanos(250);
     private static final List<String> GAME_CHILDREN = Arrays.asList("versions", ".minecraft", "minecraft");
 
-    final Path current;
-    final long started = System.nanoTime();
-    final boolean broad, full;
-    final Consumer<InstanceSearch> progress;
-    Consumer<DiscoveredSource> onCandidate;
-    final Set<Path> scannedRoots = new LinkedHashSet<>();
-    final Set<Path> launcherRoots = new HashSet<>();
-    final Set<Path> inspected = new HashSet<>();
-    final Set<Path> gameDirectories = new HashSet<>();
-    final Set<Path> canonical = new HashSet<>();
-    final List<DiscoveredSource> found = new ArrayList<>();
-    long entries, probes, excludedCount, linkCount, unreadableCount;
-    long lastProgress;
-    boolean limited, depthLimited;
+    private final Path current;
+    private final long started = System.nanoTime();
+    private final LongConsumer progress;
+    // Disk scans stream to the live handoff. Quick searches and individual rechecks collect locally.
+    private final Consumer<DiscoveredSource> onCandidate;
+    private final Set<Path> scannedRoots = new LinkedHashSet<>();
+    private final Set<Path> launcherRoots = new HashSet<>();
+    private final Set<Path> inspected = new HashSet<>();
+    private final Set<Path> canonical = new HashSet<>();
+    private final List<DiscoveredSource> found = new ArrayList<>();
+    private long entries, probes, excludedCount, linkCount, unreadableCount;
+    private long lastProgress;
+    private boolean limited;
 
-    InstanceSearch(Path current, boolean broad) {
-        this(current, broad, false, null);
-    }
-
-    InstanceSearch(Path current, boolean broad, boolean full, Consumer<InstanceSearch> progress) {
+    private InstanceSearch(Path current, Consumer<DiscoveredSource> onCandidate, LongConsumer progress) {
         this.current = current.toAbsolutePath().normalize();
-        this.broad = broad;
-        this.full = full;
+        this.onCandidate = onCandidate;
         this.progress = progress;
         canonical.add(this.current);
         // Do not let canonicalization contact an untrusted share.
@@ -84,33 +79,36 @@ final class InstanceSearch {
         }
     }
 
-    boolean active() {
+    static Result quick(Path current) {
+        InstanceSearch scan = new InstanceSearch(current, null, null);
+        scan.automatic();
+        return new Result(scan.found, scan.limited, false, scan.probes, 0, false, false);
+    }
+
+    static DiscoveredSource recheck(Path current, Path path) {
+        InstanceSearch scan = new InstanceSearch(current, null, null);
+        scan.candidate(path);
+        return scan.found.isEmpty() ? null : scan.found.get(0);
+    }
+
+    record DiskStats(boolean available, long checked, long excluded, long links, long unreadable) {}
+
+    static DiskStats scanDisk(Path current, Path root, Consumer<DiscoveredSource> accept, LongConsumer progress) {
+        InstanceSearch scan = new InstanceSearch(current, java.util.Objects.requireNonNull(accept), progress);
+        boolean available = readableTree(root) && directory(root) && Files.isReadable(root);
+        if (available) scan.entireDisk(root);
+        return new DiskStats(available, scan.probes, scan.excludedCount, scan.linkCount, scan.unreadableCount);
+    }
+
+    private boolean active() {
         MigrationProgress.checkCancelled();
-        if (full) return true;
-        long now = System.nanoTime();
-        if (found.size() >= QUICK_MAX_CONFIRMED || entries >= (broad ? 24000 : 8000)
-            || probes >= (broad ? 2200 : 640)
-            || now - started >= TimeUnit.SECONDS.toNanos(broad ? 12 : 3)) limited = true;
+        if (onCandidate != null) return true;
+        if (found.size() >= QUICK_MAX_CONFIRMED || entries >= 8000 || probes >= 640
+            || System.nanoTime() - started >= TimeUnit.SECONDS.toNanos(3)) limited = true;
         return !limited;
     }
 
-    Result find(Path folder) {
-        boolean unavailable = false;
-        if (broad) {
-            Path realScope = folder.toAbsolutePath().normalize();
-            unavailable = !readableTree(realScope) || !directory(realScope) || !Files.isReadable(realScope);
-            if (!unavailable) {
-                if (full) entireDisk(realScope);
-                else deep(realScope);
-            }
-        } else {
-            automatic();
-        }
-        return new Result(found, limited || depthLimited, unavailable, probes,
-            excludedCount + linkCount + unreadableCount, false, false);
-    }
-
-    void automatic() {
+    private void automatic() {
         Path home = inputPath(System.getProperty("user.home"));
         Path appData = environment("APPDATA");
         Path parent = current.getParent();
@@ -158,7 +156,7 @@ final class InstanceSearch {
         if (xdg != null && xdg.isAbsolute()) knownLauncherChildren(xdg);
     }
 
-    void knownLauncherChildren(Path anchor) {
+    private void knownLauncherChildren(Path anchor) {
         for (String[] pair : LAUNCHERS) {
             if (!active()) return;
             Path root = anchor.resolve(pair[0]);
@@ -173,12 +171,12 @@ final class InstanceSearch {
         scanAxolotl(anchor.resolve("Axolotl"));
     }
 
-    void scanAxolotl(Path anchor) {
+    private void scanAxolotl(Path anchor) {
         scanRoot(anchor.resolve(".Axolotl/profiles"));
         if (name(anchor).equalsIgnoreCase(".Axolotl")) scanRoot(anchor.resolve("profiles"));
     }
 
-    void launcher(Path dir, String typicalConfig) {
+    private void launcher(Path dir, String typicalConfig) {
         if (!active() || !launcherRoots.add(dir) || !readableTree(dir) || !directory(dir)) return;
         for (String file : CONFIGS) {
             if (!regular(dir.resolve(file))) continue;
@@ -203,42 +201,25 @@ final class InstanceSearch {
         if (!typicalConfig.isEmpty()) scanRoot(dir.resolve("instances"));
     }
 
-    void configured(Path base, String raw) {
+    private void configured(Path base, String raw) {
         Path p = inputPath(raw);
         if (p != null) scanRoot(base.resolve(p).normalize());
     }
 
-    void scanVersions(Path dir) { scanRoot(dir); }
+    private void scanVersions(Path dir) { scanRoot(dir); }
 
-    void scanRoot(Path dir) {
+    private void scanRoot(Path dir) {
         if (!active() || dir == null || !scannedRoots.add(dir) || !readableTree(dir) || !directory(dir)) return;
-        children(dir, p -> {
-            if (!skipped(p) && directory(p)) inspect(p);
-            return false;
-        });
-    }
-
-    void deep(Path root) {
-        Deque<Node> pending = new ArrayDeque<>();
-        pending.add(new Node(root, 0));
-        while (!pending.isEmpty() && active()) {
-            Node node = pending.removeFirst();
-            Path dir = node.path;
-            if (inspect(dir)) {
-                // A game directory is a leaf, except the well-known version isolation directory.
-                Path versions = dir.resolve("versions");
-                if (node.depth < 8 && directory(versions)) pending.addLast(new Node(versions, node.depth + 1));
-                continue;
+        try (DirectoryStream<Path> children = Files.newDirectoryStream(dir)) {
+            for (Path child : children) {
+                if (!active()) break;
+                entries++;
+                if (!skipped(child) && directory(child)) inspect(child);
             }
-            if (node.depth == 8) { depthLimited = true; continue; }
-            children(dir, p -> {
-                if (!skipped(p) && directory(p)) pending.addLast(new Node(p, node.depth + 1));
-                return false;
-            });
-        }
+        } catch (IOException | DirectoryIteratorException | SecurityException ignored) {}
     }
 
-    void entireDisk(Path root) {
+    private void entireDisk(Path root) {
         // Stream children depth-first. Only the current chain of directory iterators is
         // open; neither a wide tree nor a large directory becomes an in-memory work queue.
         Deque<DiskFrame> stack = new ArrayDeque<>();
@@ -278,13 +259,13 @@ final class InstanceSearch {
         // Recheck without following links just before reading a newly reached directory.
         if (!directory(dir)) { unreadableCount++; return; }
         probes++;
-        int matchesBefore = found.size();
+        int matchesBefore = canonical.size();
         boolean game = candidate(dir);
         long now = System.nanoTime();
-        if (progress != null && (probes == 1 || found.size() != matchesBefore || probes % 128 == 0
+        if (progress != null && (probes == 1 || canonical.size() != matchesBefore || probes % 128 == 0
                 || now - lastProgress >= DISK_PROGRESS_NANOS)) {
             lastProgress = now;
-            progress.accept(this);
+            progress.accept(probes);
         }
         MigrationProgress.checkCancelled();
         if (game) {
@@ -336,21 +317,17 @@ final class InstanceSearch {
         }
     }
 
-    boolean inspect(Path base) {
-        if (!active()) return false;
-        if (!inspected.add(base)) return gameDirectories.contains(base);
+    private void inspect(Path base) {
+        if (!active() || !inspected.add(base)) return;
         probes++;
-        boolean game = candidate(base);
-        if (game) gameDirectories.add(base);
+        candidate(base);
         for (String child : Arrays.asList(".minecraft", "minecraft")) {
             Path nested = base.resolve(child);
             if (active() && directory(nested) && inspected.add(nested)) {
                 probes++;
-                // Do not make a launcher folder a leaf when its nested game has version-isolated siblings.
-                if (candidate(nested)) gameDirectories.add(nested);
+                candidate(nested);
             }
         }
-        return game;
     }
 
     private final ClientIdentity identity = new ClientIdentity(cost -> {
@@ -359,10 +336,10 @@ final class InstanceSearch {
         return true;
     });
 
-    boolean candidate(Path game) {
+    private boolean candidate(Path game) {
         ClientProbe probe = identity.classify(game, game.equals(current));
         if (probe.verdict != ClientVerdict.CONFIRMED_CLIENT) {
-            if (full && probe.verdict == ClientVerdict.UNVERIFIED) unreadableCount++;
+            if (onCandidate != null && probe.verdict == ClientVerdict.UNVERIFIED) unreadableCount++;
             return probe.restrictGameContents;
         }
         Path real;
@@ -370,7 +347,7 @@ final class InstanceSearch {
             real = game.toRealPath();
             if (!canonical.add(real)) return probe.restrictGameContents;
         } catch (IOException | SecurityException ignored) {
-            if (full) unreadableCount++;
+            if (onCandidate != null) unreadableCount++;
             return probe.restrictGameContents;
         }
         Path owner = isWrappedGame(game) && game.getParent() != null ? game.getParent() : game;
@@ -378,22 +355,9 @@ final class InstanceSearch {
         DiscoveredSource source = new DiscoveredSource(real, false, label, game.toString(), label,
             SourceInfo.detectModpackVersion(game, null), "", "", "", 0L, lastModified(game));
         MigrationProgress.checkCancelled();
-        found.add(source);
         if (onCandidate != null) onCandidate.accept(source);
+        else found.add(source);
         return probe.restrictGameContents;
-    }
-
-    boolean children(Path dir, java.util.function.Predicate<Path> visitor) {
-        try (DirectoryStream<Path> children = Files.newDirectoryStream(dir)) {
-            for (Path child : children) {
-                if (!active()) break;
-                entries++;
-                if (visitor.test(child)) return true;
-            }
-        } catch (IOException | DirectoryIteratorException | SecurityException ignored) {
-            if (full) unreadableCount++;
-        }
-        return false;
     }
 
     private static String name(Path path) {
@@ -454,13 +418,6 @@ final class InstanceSearch {
             if (name(current).toLowerCase(Locale.ROOT).startsWith("onedrive") || !directory(current)) return false;
         }
         return true;
-    }
-
-    private static final class Node {
-        final Path path;
-        final int depth;
-
-        Node(Path path, int depth) { this.path = path; this.depth = depth; }
     }
 
     private static String value(String config, String key) {

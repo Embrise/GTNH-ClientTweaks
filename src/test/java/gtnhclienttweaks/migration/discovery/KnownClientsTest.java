@@ -1,6 +1,8 @@
 package gtnhclienttweaks.migration.discovery;
 
 import gtnhclienttweaks.migration.ClientTweaksPaths;
+import gtnhclienttweaks.migration.model.DiscoveredSource;
+import gtnhclienttweaks.migration.source.DataSource;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -8,14 +10,15 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.AbstractCollection;
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Collections;
-import java.util.Iterator;
 import java.util.HashSet;
+import java.util.Iterator;
+import java.util.LinkedHashSet;
+import java.util.stream.Collectors;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
-import gtnhclienttweaks.migration.model.DiscoveredSource;
-import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
@@ -44,6 +47,53 @@ class KnownClientsTest {
         assertEquals(expected, live.sealAndSnapshot().stream().map(source -> source.path).collect(Collectors.toSet()));
         assertFalse(live.record(new DiscoveredSource(foreign, false, "Outside", "", "", "", "", "", "", 0L, 0L)));
         assertTrue(live.take(10).isEmpty());
+    }
+
+    @Test void anotherClientCannotReintroduceAnExcludedBackup(@TempDir Path root) throws IOException {
+        Path scope = Files.createDirectory(root.resolve("scope"));
+        Path normal = fakeClient(scope.resolve("normal"));
+        Path backup = fakeClient(Files.createDirectory(scope.resolve("backups")).resolve("copy"));
+        Path first = Files.createDirectory(root.resolve("first"));
+        var before = InstanceDiscovery.scanSelectedDisks(first, Collections.singletonList(scope), null, null);
+        assertEquals(Collections.singletonList(normal), before.sources.stream().map(s -> s.path).collect(Collectors.toList()));
+
+        KnownClients.merge(normal, Collections.singletonList(backup), Collections.emptyList());
+        Path game = Files.createDirectory(root.resolve("current"));
+        var live = new InstanceDiscovery.LiveScan(Collections.emptyList());
+        var phases = new LinkedHashSet<InstanceDiscovery.ScanPhase>();
+        var after = InstanceDiscovery.scanSelectedDisks(game, Collections.singletonList(scope),
+            progress -> phases.add(progress.phase), live);
+        assertEquals(Arrays.asList(InstanceDiscovery.ScanPhase.RECHECK, InstanceDiscovery.ScanPhase.WALK,
+            InstanceDiscovery.ScanPhase.SAVE), new ArrayList<>(phases));
+        assertEquals(Collections.singletonList(normal), after.sources.stream().map(s -> s.path).collect(Collectors.toList()));
+        assertEquals(1, live.counts().confirmed);
+        assertEquals(Collections.singletonList(normal), KnownClients.load(game).paths);
+        assertEquals(Collections.singletonList(backup), KnownClients.load(normal).paths);
+
+        // Discovery exclusions do not prevent a manual import from the directory picker.
+        try (DataSource chosen = DataSource.openResolved(DataSource.resolveSourcePath(backup))) {
+            assertEquals(backup, chosen.localRoot());
+            assertTrue(chosen.exists("options.txt"));
+        }
+    }
+
+    @Test void fullScanFindsDeepClientsAndPrunesOnlyAccessibleScopes(@TempDir Path root) throws IOException {
+        Path game = Files.createDirectory(root.resolve("current"));
+        Path scope = Files.createDirectory(root.resolve("scope"));
+        Path deep = fakeClient(Files.createDirectories(scope.resolve("a/b/c/d/e/f/g/h/i")).resolve("client"));
+        Path offline = root.resolve("offline");
+        Path offlineClient = offline.resolve("other");
+        KnownClients.merge(game, Arrays.asList(scope.resolve("missing"), offlineClient), Collections.emptyList());
+        var result = InstanceDiscovery.scanSelectedDisks(game, Arrays.asList(scope, offline), null, null);
+
+        assertEquals(1, result.completedDisks);
+        assertEquals(1, result.unavailableDisks);
+        assertEquals(Collections.singletonList(deep), result.sources.stream().map(s -> s.path).collect(Collectors.toList()));
+        assertEquals(Arrays.asList(offlineClient, deep), KnownClients.load(game).paths);
+        assertEquals(deep, InstanceSearch.recheck(game, deep).path);
+        Files.write(deep.resolve("server.properties"), new byte[0]);
+        Files.write(deep.resolve("eula.txt"), new byte[0]);
+        assertNull(InstanceSearch.recheck(game, deep));
     }
 
     private static Path fakeClient(Path folder) throws IOException {

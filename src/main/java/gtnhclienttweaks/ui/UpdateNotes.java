@@ -76,9 +76,9 @@ final class UpdateNotes extends Gui {
     int size() { return rows.size(); }
     int height(int index) { return rows.get(index).height; }
 
-    void failure(FontRenderer font, String detailText, int maxWidth) {
+    void plainText(FontRenderer font, String detailText, int maxWidth) {
         rows.clear();
-        // Keep even unbroken paths/error tokens readable. Do not interpret the error as release notes.
+        // Keep long paths readable without interpreting instructions or errors as release notes.
         for (String line : UiChrome.wrapTextWithPathFallback(font, detailText, maxWidth))
             rows.add(new NoteLine(line, 0, NOTE_STEP, BODY_COLOR, false, null));
     }

@@ -15,7 +15,6 @@ import org.gradle.api.GradleException;
 /** Read-only checks against the public project sharing our update channel. */
 public final class ReleaseCheck {
     private static final String ORIGINAL = "https://github.com/Embrise/GTNH-ClientTweaks.git";
-    private static final int MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
 
     private ReleaseCheck() {}
 
@@ -52,8 +51,8 @@ public final class ReleaseCheck {
 
     private static String readManifest(HttpURLConnection connection) throws IOException {
         try (var input = connection.getInputStream()) {
-            byte[] bytes = input.readNBytes(MAX_MANIFEST_BYTES + 1);
-            if (bytes.length > MAX_MANIFEST_BYTES) throw new GradleException("Oversize manifest: " + connection.getURL());
+            byte[] bytes = input.readNBytes(VersionRules.MAX_MANIFEST_BYTES + 1);
+            if (bytes.length > VersionRules.MAX_MANIFEST_BYTES) throw new GradleException("Oversize manifest: " + connection.getURL());
             return new String(bytes, StandardCharsets.UTF_8);
         }
     }
@@ -88,6 +87,11 @@ public final class ReleaseCheck {
         if (status != 200)
             throw new GradleException("Cannot verify update manifest for " + candidate.track() + ": HTTP " + status);
 
+        checkManifest(candidate, body);
+    }
+
+    /** Both publication checks and offline assembly must reserve every published version. */
+    static Map<String, Object> checkManifest(Parsed candidate, String body) {
         try {
             Map<String, Object> root = MiniJson.asObject(MiniJson.parseMetadata(body));
             Parsed base = checkEntry(candidate, root);
@@ -100,6 +104,7 @@ public final class ReleaseCheck {
                 Parsed preview = checkEntry(candidate, MiniJson.asObject(root.get("prerelease")));
                 if (!preview.isPrerelease()) throw new IllegalArgumentException("Invalid prerelease");
             }
+            return root;
         } catch (IllegalArgumentException invalid) {
             throw new GradleException("Invalid published manifest for " + candidate.track(), invalid);
         }

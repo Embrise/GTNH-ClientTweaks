@@ -120,6 +120,12 @@ final class SelectionView {
             if (!readOnly && row.mark != null && row.click != null) row.click.run();
             return;
         }
+        // A command without a checkbox or detail acts immediately in both layouts.
+        if (!readOnly && row.mark == null && row.detailCard == null && row.children == null && row.click != null) {
+            cancelClick();
+            row.click.run();
+            return;
+        }
         if (row.disclosable() && x >= disclosureStart(list)) {
             cancelClick();
             toggleBranch(list, row);

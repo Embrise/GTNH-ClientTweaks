@@ -26,9 +26,16 @@ final class UpdateInstallation {
     final Path activeModsDir, activeRunningJar, correctedName;
     final String currentVersion, runningSha;
     final Map<String, String> installedMods;
+    final boolean automaticReplacementSupported;
     private final boolean tracked;
 
     UpdateInstallation(Path modsDir, Path runningJar, String curVer, Map<String, String> installedMods) {
+        this(modsDir, runningJar, curVer, installedMods, ApplierLauncher.currentPid() > 0L);
+    }
+
+    UpdateInstallation(Path modsDir, Path runningJar, String curVer, Map<String, String> installedMods,
+                       boolean automaticReplacementSupported) {
+        this.automaticReplacementSupported = automaticReplacementSupported;
         activeModsDir = modsDir != null ? modsDir.toAbsolutePath().normalize() : null;
         activeRunningJar = runningJar != null ? runningJar.toAbsolutePath().normalize() : null;
         currentVersion = curVer != null ? curVer : BuildVersion.VALUE;
@@ -36,8 +43,8 @@ final class UpdateInstallation {
         Parsed running = VersionRules.parse(currentVersion);
         tracked = running != null && running.isTrackedRelease() && activeModsDir != null && Files.isDirectory(activeModsDir);
         runningSha = tracked ? identifyJar() : null;
-        Path target = runningSha == null ? null : activeModsDir.resolve(running.jarFileName());
-        correctedName = target != null && !target.equals(activeRunningJar) && UpdateApplier.standardNames(activeRunningJar, target)
+        Path target = canReplace() ? activeModsDir.resolve(running.jarFileName()) : null;
+        correctedName = target != null && !target.equals(activeRunningJar) && UpdateApplier.canSyncName(activeRunningJar, target)
             ? target : null;
     }
 
@@ -52,7 +59,7 @@ final class UpdateInstallation {
         }
     }
 
-    boolean canReplace() { return runningSha != null; }
+    boolean canReplace() { return runningSha != null && automaticReplacementSupported; }
 
     private boolean replacementVerified() {
         return canReplace() && UpdateFiles.verifyJar(activeRunningJar, currentVersion, runningSha);
@@ -102,7 +109,6 @@ final class UpdateInstallation {
             throw unverified();
         }
         String pVer = record.version;
-        String pFile = record.props.getProperty("fileName").trim();
         String pSha = record.sha;
         String pUrl = record.props.getProperty("releaseUrl", UpdateManifest.FALLBACK_RELEASE_URL).trim();
         Path pending = record.file;
@@ -126,15 +132,15 @@ final class UpdateInstallation {
             if (Files.notExists(pending, LinkOption.NOFOLLOW_LINKS)) clearOwnedRecord(sidecar, record, sideProof, attemptProof, attemptBytes);
             return null;
         }
-        if (!canReplace()) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.applyUnavailable"));
+        // A verified pending file can still be shown for manual installation on an older runtime.
+        if (runningSha == null) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.applyUnavailable"));
 
         String conflict;
         try {
             String declaration = record.props.getProperty("requiredMods");
             if (declaration == null) throw new IOException("Missing compatibility declaration");
             Map<String, String[]> required = UpdateManifest.parseRequiredMods(MiniJson.parseMetadata(declaration));
-            UpdateManifest recovered = new UpdateManifest(pVer, pUrl, "", pFile, pSha, 0, "", "", required);
-            conflict = recovered.checkCompatibility(installedMods);
+            conflict = UpdateManifest.checkCompatibility(required, installedMods);
             if (sideProof != null && (!Files.isSameFile(sidecar, sideProof) || !record.unchanged(sidecar)))
                 throw unverified();
         } catch (IOException | RuntimeException invalid) {
@@ -163,8 +169,10 @@ final class UpdateInstallation {
         if (!Sha256.isValidSha256(m.sha256)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.invalidSha"));
         if (!UpdateFiles.isHttpUrl(m.downloadUrl)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.invalidUrl"));
 
+        String conflict = m.checkCompatibility(installedMods);
+        if (conflict != null) throw new IOException(conflict);
         if (!replacementVerified())
-            throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.applyUnavailable"));
+            throw new IOException(L10n.tr("gtnhclienttweaks.update.manualDownloadHint"));
         Path downloadDir = null, tmp = null;
         boolean ownsTmp = false;
         Path sidecar = activeModsDir.resolve(SIDECAR_NAME);
@@ -279,7 +287,7 @@ final class UpdateInstallation {
         Parsed pending = VersionRules.parse(update.version);
         Path oldJar = activeRunningJar;
         long pid = ApplierLauncher.currentPid();
-        if (pending == null || !pending.isTrackedRelease() || pid <= 0L || !ApplierLauncher.HAS_PROCESS_HANDLE
+        if (pending == null || !pending.isTrackedRelease() || pid <= 0L
                 || !UpdateFiles.verifyJar(update.file, update.version, update.sha)
                 || !replacementVerified()) return false;
         UpdateApplier.recordAttempt(activeModsDir.resolve(SIDECAR_NAME), oldJar, runningSha, update.file, update.sha);

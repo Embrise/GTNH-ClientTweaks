@@ -1,4 +1,5 @@
 import gtnhclienttweaks.common.VersionRules
+import gtnhclienttweaks.gradle.ManifestCandidate
 import gtnhclienttweaks.gradle.ReleaseCheck
 import gtnhclienttweaks.gradle.ReleaseMetadata
 import org.apache.tools.ant.filters.ReplaceTokens
@@ -87,6 +88,27 @@ tasks.register("verifyReleaseAvailable") {
     }
 }
 
+def currentManifest = providers.gradleProperty("currentManifest").map { file(it) }.orNull
+def verifiedEntry = providers.gradleProperty("verifiedEntry").map { file(it) }.orNull
+def candidateFile = layout.buildDirectory.file("update-candidate/v1.json")
+def track = release.track()
+tasks.register("prepareUpdateManifest") {
+    group = "distribution"
+    description = "Prepare a local v1.json for review from -PcurrentManifest and -PverifiedEntry."
+    inputs.property("track", track)
+    inputs.property("minecraftVersion", mcVersion)
+    if (currentManifest != null) inputs.file(currentManifest)
+    if (verifiedEntry != null) inputs.file(verifiedEntry)
+    outputs.file(candidateFile)
+    doLast {
+        if (currentManifest == null || verifiedEntry == null)
+            throw new GradleException("Specify -PcurrentManifest=.../v1.json and -PverifiedEntry=.../verified-update-entry.json")
+        File output = candidateFile.get().asFile
+        ManifestCandidate.write(track, mcVersion, currentManifest.toPath(), verifiedEntry.toPath(), output.toPath())
+        logger.lifecycle('Review with git diff --no-index -- "{}" "{}"', currentManifest, output)
+    }
+}
+
 tasks.register("prepareRelease") {
     group = "distribution"
     description = "Stage the tagged and tested JAR, checksum, and release notes."
@@ -104,7 +126,7 @@ tasks.register("prepareRelease") {
             throw new GradleException("Check out the intended tag and pass -PreleaseTag=<line>/v<version>.")
         }
         File jar = productionJar.get()
-        if (jar.name != release.jarFileName() || jar.length() == 0 || jar.length() > 20 * 1024 * 1024) {
+        if (jar.name != release.jarFileName() || jar.length() == 0 || jar.length() > VersionRules.MAX_DOWNLOAD_BYTES) {
             throw new GradleException("Invalid release JAR name or download size: $jar")
         }
         if (channel != "internal" && (!notes.isFile() || !notes.getText("UTF-8").trim())) {
@@ -122,7 +144,7 @@ tasks.register("prepareRelease") {
         new File(destination, "release-title.txt").setText(title + "\n", "UTF-8")
         if (channel != "internal") {
             def json = metadata.entry(release, mcVersion, digest, jar.length(), notes.getText("UTF-8").trim())
-            if (json.getBytes("UTF-8").length > 2 * 1024 * 1024) {
+            if (json.getBytes("UTF-8").length > VersionRules.MAX_MANIFEST_BYTES) {
                 throw new GradleException("Update metadata exceeds the client limit")
             }
             new File(destination, "release-entry.json").setText(json, "UTF-8")

@@ -3,7 +3,6 @@ package gtnhclienttweaks.migration.transfer;
 import gtnhclienttweaks.migration.source.ZipDataSource;
 import gtnhclienttweaks.common.BuildVersion;
 import gtnhclienttweaks.common.L10n;
-import gtnhclienttweaks.migration.settings.SettingsSnapshot;
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.common.Sha256;
 import gtnhclienttweaks.migration.ClientTweaksPaths;
@@ -35,11 +34,10 @@ import java.util.zip.ZipOutputStream;
 final class ArchiveWriter {
     private ArchiveWriter() {}
 
-    static MigrationReport write(DataSource source, Path sourceGameDir, List<MigrationItem> items,
+    static MigrationReport write(DataSource source, List<MigrationItem> items,
             Path outputZip, String instanceLabel, String modpackVersion, String note, boolean overwrite,
-            MigrationProgress.Listener progress, boolean includeMods, SettingsSnapshot snapshot,
-            MigrationPreview.SourceCheck sourceCheck) throws IOException {
-        Path srcRoot = sourceGameDir.toAbsolutePath().normalize();
+            MigrationProgress.Listener progress, boolean includeMods, PreviewFiles files) throws IOException {
+        Path srcRoot = files.game;
         Path zipTarget = outputZip.toAbsolutePath().normalize();
         ExportDestination.checkWrite(srcRoot, zipTarget, overwrite);
         WorldTargets.space(items, zipTarget.getParent());
@@ -54,7 +52,8 @@ final class ArchiveWriter {
             Path parent = managed ? work.dir : zipTarget.getParent();
             Path tmpZip = Files.createTempFile(parent, "gtnh-mig-", ".tmp");
             try {
-                return pack(source, srcRoot, items, zipTarget, instanceLabel, resolvedPackVersion, cleanedNote, overwrite, progress, tmpZip, includeMods, snapshot, sourceCheck);
+                return pack(source, items, zipTarget, instanceLabel, resolvedPackVersion, cleanedNote,
+                    overwrite, progress, tmpZip, includeMods, files);
             } finally {
                 Files.deleteIfExists(tmpZip);
             }
@@ -118,10 +117,11 @@ final class ArchiveWriter {
         }
     }
 
-    private static MigrationReport pack(DataSource src, Path srcRoot, List<MigrationItem> items, Path zipTarget,
+    private static MigrationReport pack(DataSource src, List<MigrationItem> items, Path zipTarget,
             String instanceLabel, String modpackVersion, String note, boolean overwrite,
             MigrationProgress.Listener progress, Path tmpZip, boolean includeMods,
-            SettingsSnapshot snapshot, MigrationPreview.SourceCheck sourceCheck) throws IOException {
+            PreviewFiles files) throws IOException {
+        Path srcRoot = files.game;
         Contents contents = new Contents(src, items);
         Map<String, Object> manifest = new LinkedHashMap<>();
         manifest.put("formatVersion", 1);
@@ -159,7 +159,7 @@ final class ArchiveWriter {
                     if (modified > 0) zipEntry.setLastModifiedTime(java.nio.file.attribute.FileTime.fromMillis(modified));
                     zip.putNextEntry(zipEntry);
                     byte[] result = switch (payload.transform) {
-                        case SERVERS -> ServerMigration.selectedBytes(snapshot.source(src, path), items);
+                        case SERVERS -> ServerMigration.selectedBytes(files.settings.source(src, path), items);
                         case SETTINGS -> PersonalSettings.filter(path, items);
                         case RULES -> CustomConfigs.filter(payload.rules);
                         case COPY -> throw new IllegalStateException("Raw data must be streamed");
@@ -183,8 +183,7 @@ final class ArchiveWriter {
             validated.verifyContents(progress);
         }
         for (MigrationItem item : items) if (item.world() != null) WorldSave.verify(src, item.world());
-        for (String path : contents.payload.keySet()) if (snapshot.contains(path)) snapshot.verify(src, srcRoot, path, false);
-        sourceCheck.verify(src);
+        files.verify(src, items);
         ExportDestination.checkWrite(srcRoot, zipTarget, overwrite);
         if (overwrite) Files.move(tmpZip, zipTarget, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
         else Files.move(tmpZip, zipTarget);

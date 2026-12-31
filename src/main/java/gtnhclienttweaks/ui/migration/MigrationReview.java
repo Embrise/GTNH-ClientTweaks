@@ -22,9 +22,9 @@ import net.minecraft.client.gui.GuiButton;
 
 /** One scan's editable choices and the frozen plan under review. */
 final class MigrationReview {
-    final MigrationPreview preview;
+    MigrationPreview preview;
     final MigrationSelection choices;
-    final ModCheckRows mods;
+    ModCheckRows mods;
     final SelectionView selection, inspection;
     final ExportForm form;
     private int importPathScroll;
@@ -47,7 +47,15 @@ final class MigrationReview {
 
     SelectionSummary summary() { return plan == null ? choices.summary() : plan.summary; }
 
+    boolean acceptComparison(MigrationPreview result) {
+        if (plan != null || !result.isComparisonOf(preview)) return false;
+        preview = result;
+        mods = new ModCheckRows(result.mods);
+        return true;
+    }
+
     void freeze(boolean includeMods) {
+        if (preview.needsModCheck()) throw new IllegalStateException("World import requires a mod comparison");
         importPathScroll = 0;
         plan = new MigrationPlan(preview.items, includeMods);
     }
@@ -90,7 +98,7 @@ final class MigrationReview {
     }
 
     void renderSelection(PageLayout frame, ItemList list, FontRenderer font, PageControls controls,
-                         String currentLabel, Runnable refresh, Consumer<MigrationItem> warning) {
+                         String currentLabel, Runnable refresh, Runnable compareMods, Consumer<MigrationItem> warning) {
         boolean export = exporting();
         frame.title = L10n.tr(export ? "gtnhclienttweaks.migration.select.exportTitle"
             : "gtnhclienttweaks.migration.select.importTitle");
@@ -102,7 +110,7 @@ final class MigrationReview {
         if (stats.selectedItems > 0) frame.layoutCountFooter(font, DetailContent.selectionLabel(stats, false));
         List<Row> roots = new ArrayList<>();
         SelectionTree.render(choices, roots, export, preview.coverage, refresh, warning);
-        mods.select(roots, export, refresh);
+        mods.select(roots, export, refresh, compareMods);
         selection.bind(list, roots);
         if (!editing) {
             String instructions = L10n.tr("gtnhclienttweaks.migration.select.controls");

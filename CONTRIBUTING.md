@@ -145,6 +145,7 @@ Windows 使用 `.\gradlew.bat`，Linux 和 macOS 使用 `bash ./gradlew`。JDK 2
 | `installMod -PmodsDir=...` | 检查后安装到已有的客户端 mods 目录 |
 | `verifyReleaseAvailable -PcandidateTag=...` | 只读核对候选版本与已占用版本，无需先打标签。公开版本需要联网 |
 | `prepareRelease -PreleaseTag=...` | 从干净的带标签提交生成本地发行文件 |
+| `prepareUpdateManifest` | 从现有清单和已核对的发行条目离线生成[候选清单](#离线生成候选清单) |
 
 各套件报告在 `build/reports/tests/<任务名>/index.html`，构建逻辑报告在 `buildSrc/build/reports/tests/test/index.html`。没有执行任何用例或全部跳过时，结果检查会失败。依赖已缓存后可以加 `--offline`。Windows 上若 `clean` 报告 Minecraft JAR 被锁定，先关闭正在使用该文件的程序，再运行 `.\gradlew.bat --stop` 并重试。
 
@@ -163,6 +164,8 @@ Windows 使用 `.\gradlew.bat`，Linux 和 macOS 使用 `bash ./gradlew`。JDK 2
 
 ## 迁移代码的职责
 
+- `MigrationPreview.read` 只扫描迁移数据。`PreviewFiles` 根据导入或导出模式记录文件，执行前与发布前复核所选文件。查看差异或准备导入单机存档时，在后台调用 `compareMods`，完成后以返回的预览冻结计划。新旧预览共享选择项，但旧计划中的确认仅适用于当时的比对结果。取消后保留原预览。
+- 存档导入必须先比对，缺少清单也要显示结果并确认风险。执行前重新计算清单，若已变化则拒绝写入。导出只在明确勾选时附带模组清单。
 - `MigrationData` 只保存对应功能的原生观察。设置字段比较与精确选择由 `SettingsReview` 负责。同一份预览的编辑命令统一经过一个 `MigrationSelection`，包括预设和风险确认。
 - `SelectionSummary` 记录各分类的可选数、已选数和旧默认值决定。`MigrationSection` 定义选择页和复核页共用的分类顺序。新增分类时同步检查两页的计数单位，以及资源包顺序等嵌套项是否只统计一次。
 - `MigrationPlan` 冻结本次选择和统计后才允许写入。复核行和页脚只读取计划里的数据。更改存档确认时复用同一份快照，返回选择页后丢弃旧计划。
@@ -171,6 +174,10 @@ Windows 使用 `.\gradlew.bat`，Linux 和 macOS 使用 `bash ./gradlew`。JDK 2
 - MigrationFlow 的封闭状态持有相应页面唯一的数据，页面动作不得依赖不属于自己的历史预览。
 
 ## 版本与发行
+
+日常开发使用自动派生的开发版。需要公开试用时按需选择 Beta 或 RC，普通修复优先提升补丁号。仅在需要固定内部快照时使用阶段标签，需要维持同一基础版本并提供累计更新时使用修订标签。已有版本、历史标签与旧版读取规则保持兼容。
+
+客户端、换包助手及构建共享 `VersionRules`。客户端和构建使用同一套清单与下载大小上限。`UpdateManager.View` 提供按钮和后台共用的操作条件，应用更新时传入用户看到的视图。适用范围来自清单声明，兼容判断仍按轨道与 `requiredMods` 执行。仅当能够校验运行 JAR 和进程时才提供自动换包，独立改名还要求受支持的 Windows NTFS 路径和未占用的标准名称。
 
 - 当前从 `main` 开出 `dev/2.9-<任务名>`。将来分线维护时，使用对应的兼容线分支（如 `2.9`）替代上述流程中的 `main`。分支中声明的兼容线须与 `bootstrapVersion` 一致。构建仍识别 `dev/<兼容线>`，无需额外创建集成分支。CI 支持两段和三段兼容线，也检查 `main`。分离 HEAD 不加任务名。
 - 新兼容线在 `gradle.properties` 设置起始机器版本，在 `releases/<兼容线>/compatibility.json` 声明 `gtnhRange` 和 `requiredMods`。参见 [2.9 配置](releases/2.9/compatibility.json)。范围使用同线的单个完整版本或以 `–` 连接的起止版本。依赖按模组 ID 设置可选的数字上下限 `min`、`max`，均含端点。构建把范围写入 `mcmod.info`，公开发行条目同时带上范围和依赖。迁移用的精确整合包基准另见 `packs.json`。
@@ -183,9 +190,27 @@ Windows 使用 `.\gradlew.bat`，Linux 和 macOS 使用 `bash ./gradlew`。JDK 2
 2. 添加 `releases/<兼容线>/v<模组版本>/notes.md`。修订版可包含问题修复、功能优化和小规模功能追加。序号从 1 开始连续递增，普通正式标签及每个前序修订标签必须对当前提交可达。维护者还需确认内容累计。保留历史标签、资产和链接。
 3. 运行 `.\gradlew.bat :buildSrc:test clean build`，检查报告并完成独立 GTNH 实例验证。维护者授权后，在已通过检查的提交上建立并推送规范标签。要在本地复核标签构建，在干净且位于该标签的工作树运行 `.\gradlew.bat build prepareRelease "-PreleaseTag=2.9/v0.4.2"`。本地准备文件可离线完成。
 4. 标签 CI 复查版本占用，测试生产包，核对 `build/release` 下的 JAR、SHA-256、发行说明及更新条目。阶段标签跳过联网查重，只保留内部 CI 产物。公开标签生成 GitHub 草稿，核对 GitHub 返回的资产名、字节数、摘要和实际下载链接后，保留 `verified-update-entry.json` 工作流产物。若核对失败，草稿保持未公开，不能用猜测的 URL 更新清单。
-5. 人工检查并公开草稿后，用实际公开链接重新下载，核对文件名、大小和 SHA-256。再由更新站点维护者审核 `update/<兼容线>/v1.json` 的变更。保留适用的 `history`、`prerelease` 和依赖限制。CI 无权写入更新站点。
+5. 人工检查并公开草稿后，用实际公开链接重新下载，核对文件名、大小和 SHA-256。按下文生成本地候选，再由更新站点维护者审核 `update/<兼容线>/v1.json` 的变更。保留适用的 `history`、`prerelease` 和依赖限制。CI 无权写入更新站点。
 
 详见[过渡发布计划](releases/transition.md)。
+
+### 离线生成候选清单
+
+取更新站点当前版本的 `v1.json` 和标签 CI 核对过实际链接的 `verified-update-entry.json`，将示例中的路径改为本地文件。任务只在 `build/update-candidate/v1.json` 输出候选，不改输入，不访问或写入站点。
+
+```powershell
+.\gradlew.bat --offline prepareUpdateManifest "-PcurrentManifest=D:\Review\v1.json" "-PverifiedEntry=D:\Review\verified-update-entry.json"
+if ($LASTEXITCODE -ne 0) { throw '清单生成失败，请勿沿用上次候选' }
+git diff --no-index -- D:\Review\v1.json build/update-candidate/v1.json
+```
+
+`git diff --no-index` 返回 1 表示文件有差异。先核对目标版本、依赖、文件名、实际链接、大小及 SHA-256，再核对下列选版结果。
+
+- 普通正式版替换根条目，清除旧基准修订。只读根的旧端应能获取普通正式版。
+- 同基准累计修订写入 `stableRev`。新版应选中修订，根条目保持普通正式版。
+- 预发行写入 `prerelease`，保留该通道的旧说明。正式版追上预发行时，已过期的预发行和被替换的正式说明转入根历史。
+
+历史键使用机器版本，如 `2.9-0.4.1`。检查失败时按提示核对历史键、重复或冲突的说明、版本顺序及整份文件的 2 MiB UTF-8 上限。不得静默丢弃旧记录。任务只处理已有兼容线的新增发行，首次建站、撤回与正式发布仍由维护者处理。离线生成无法确认资产已公开或站点未变动，审核时若输入已变化，重新生成并复查差异。
 
 ## 工程参考
 

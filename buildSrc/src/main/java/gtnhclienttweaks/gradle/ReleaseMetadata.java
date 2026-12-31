@@ -18,11 +18,17 @@ public final class ReleaseMetadata {
         Map<String, Object> config = MiniJson.asObject(MiniJson.parseMetadata(json));
         if (config == null || !config.keySet().equals(Set.of("gtnhRange", "requiredMods")))
             throw new IllegalArgumentException("Expected gtnhRange and requiredMods for " + track);
-        range = MiniJson.asString(config.get("gtnhRange"), "");
-        String[] bounds = range.split("–", -1);
-        if (bounds.length > 2 || endpoint(bounds[0]).compareProductVersion(endpoint(bounds[bounds.length - 1])) > 0)
-            throw new IllegalArgumentException("Invalid gtnhRange for " + track + ": " + range);
+        validateCompatibility(track, config);
+        range = (String) config.get("gtnhRange");
         dependencies = MiniJson.asObject(config.get("requiredMods"));
+    }
+
+    static void validateCompatibility(String track, Map<String, Object> config) {
+        String range = MiniJson.asString(config.get("gtnhRange"), "");
+        String[] bounds = range.split("–", -1);
+        if (bounds.length > 2 || endpoint(track, bounds[0]).compareProductVersion(endpoint(track, bounds[bounds.length - 1])) > 0)
+            throw new IllegalArgumentException("Invalid gtnhRange for " + track + ": " + range);
+        var dependencies = MiniJson.asObject(config.get("requiredMods"));
         DependencyVersion.parseRequiredMods(dependencies);
         for (var mod : dependencies.entrySet()) {
             if (!mod.getKey().equals(mod.getKey().trim())
@@ -31,7 +37,7 @@ public final class ReleaseMetadata {
         }
     }
 
-    private Parsed endpoint(String value) {
+    private static Parsed endpoint(String track, String value) {
         Parsed parsed = VersionRules.parse(value);
         if (parsed == null || !parsed.track().isEmpty() || !parsed.isStable()
                 || !(value.equals(track) || value.startsWith(track + ".")))

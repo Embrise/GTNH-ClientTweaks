@@ -147,7 +147,7 @@ public final class UpdateManifest {
     }
 
     private boolean hasValidDownload() {
-        if (size <= 0 || size > UpdateHttp.MAX_DOWNLOAD_BYTES || !Sha256.isValidSha256(sha256)
+        if (size <= 0 || size > VersionRules.MAX_DOWNLOAD_BYTES || !Sha256.isValidSha256(sha256)
                 || !VersionRules.matchesReleaseJarName(version, fileName) || !UpdateFiles.isHttpUrl(downloadUrl)) return false;
         try {
             return new java.net.URI(downloadUrl).getHost() != null;
@@ -192,7 +192,11 @@ public final class UpdateManifest {
     }
 
     public String checkCompatibility(Map<String, String> installedMods) {
-        if (requiredMods == null || requiredMods.isEmpty()) return null;
+        return checkCompatibility(requiredMods, installedMods);
+    }
+
+    static String checkCompatibility(Map<String, String[]> requiredMods, Map<String, String> installedMods) {
+        if (requiredMods.isEmpty()) return null;
         Map<String, String> lowerLookup = new LinkedHashMap<>();
         if (installedMods != null) {
             for (Map.Entry<String, String> e : installedMods.entrySet()) {

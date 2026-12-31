@@ -165,6 +165,13 @@ final class ItemList {
         savedDetailScroll = scroll;
     }
 
+    /** Keep a newly loaded result visible even when it adds extra notices above the summary. */
+    void focusOnRefresh(String key) {
+        clearInspected();
+        inspectedKey = revealKey = key;
+        revealChild = false;
+    }
+
     void clearInspected() {
         inspectedRow = null;
         inspectedKey = "";
