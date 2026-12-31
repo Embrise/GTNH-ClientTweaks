@@ -1,5 +1,7 @@
 package gtnhclienttweaks.migration.transfer;
 
+import gtnhclienttweaks.migration.model.MigrationData;
+
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.settings.SettingsSnapshot;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
@@ -42,9 +44,9 @@ public final class MigrationPreview {
         List<String> ordinary = new ArrayList<>();
         for (MigrationItem item : records) {
             if ((verify && !item.selected()) || item.category == MigrationItem.Category.WORLD) continue;
-            boolean settings = item.category.personal() || item.category == MigrationItem.Category.CUSTOM_CFG
-                || item.category == MigrationItem.Category.PACK_ORDER || item.category == MigrationItem.Category.SERVERS_DAT;
-            for (String path : verify ? item.selectedFiles() : item.files) {
+            boolean settings = item.data() instanceof MigrationData.Settings
+                || item.data() instanceof MigrationData.PackSequence || item.data() instanceof MigrationData.Server;
+            for (String path : verify ? item.selectedFiles() : item.files()) {
                 if (!seen.add(path)) continue;
                 MigrationProgress.checkCancelled();
                 if (settings) {
@@ -79,7 +81,7 @@ public final class MigrationPreview {
         return new IOException(L10n.tr("gtnhclienttweaks.migration.err.stale"));
     }
 
-    private void verify(DataSource src, Path game, String version, MigrationItem.ProgressListener listener,
+    private void verify(DataSource src, Path game, String version, MigrationProgress.Listener listener,
                         List<MigrationItem> records) throws IOException {
         if (!source.modpackVersion.equals(src.modpackVersion())) throw stale();
         if (mods != null && !diskVersion.equals(SourceInfo.detectModpackVersion(game, null)))
@@ -125,13 +127,13 @@ public final class MigrationPreview {
     }
 
     private void verifyBeforeExecution(DataSource src, Path game, String version,
-            MigrationItem.ProgressListener listener, List<MigrationItem> records) throws IOException {
+            MigrationProgress.Listener listener, List<MigrationItem> records) throws IOException {
         try { verify(src, game, version, listener, records); }
         catch (IOException e) { throw new PreflightFailure(e); }
     }
 
     public MigrationReport importInto(Path game, String uuid, String version, MigrationPlan plan,
-                               MigrationItem.ProgressListener listener) throws IOException {
+                               MigrationProgress.Listener listener) throws IOException {
         MigrationProgress.importProgress(listener, L10n.tr("gtnhclienttweaks.migration.worker.checkingImport"), 0);
         try (DataSource src = executionSource(game, plan, false, source.path)) {
             List<MigrationItem> records = plan.selection();
@@ -148,20 +150,19 @@ public final class MigrationPreview {
             try (BackupTransaction backup = new BackupTransaction(targetRoot, "import", backupSource, src.localRoot() != null)) {
                 MigrationProgress.importProgress(listener, L10n.tr("gtnhclienttweaks.migration.worker.preparingImport"), 10);
                 return new ImportSession(src, records, targetRoot, listener, backup, snapshot)
-                    .run(MigrationPlan.categories(records), uuid, s -> verifyStamps(s, records), identicalTiles);
+                    .run(uuid, s -> verifyStamps(s, records), identicalTiles);
             }
         }
     }
 
     public MigrationReport exportTo(Path game, Path zip, boolean overwrite, String instance, String version,
-                             String note, MigrationPlan plan, MigrationItem.ProgressListener listener) throws IOException {
-        List<MigrationItem> records;
+                             String note, MigrationPlan plan, MigrationProgress.Listener listener) throws IOException {
         try (DataSource src = executionSource(game, plan, true, game)) {
-            records = plan.selection();
+            List<MigrationItem> records = plan.selection();
             verifyBeforeExecution(src, game, version, listener, records);
+            return ArchiveWriter.write(src, game, records, zip, instance, version, note,
+                overwrite, listener, plan.shareMods, snapshot, s -> verifyStamps(s, records));
         }
-        return ArchiveWriter.write(game, records, zip, instance, version, note,
-            overwrite, listener, plan.shareMods, snapshot, s -> verifyStamps(s, records));
     }
 
     private MigrationPreview(Mode mode, Path game, DiscoveredSource source, List<MigrationItem> items, ModCheck mods,
@@ -178,7 +179,7 @@ public final class MigrationPreview {
     }
 
     public static MigrationPreview read(Mode task, Path path, Path game, String uuid, String targetVersion,
-                                 MigrationItem.ProgressListener listener) throws IOException {
+                                 MigrationProgress.Listener listener) throws IOException {
         // The running game is already resolved. Only user-selected inputs can be launcher folders.
         Path actual = task == Mode.EXPORT ? game.toAbsolutePath().normalize() : DataSource.resolveSourcePath(path);
         if (!Files.exists(actual)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.err.notFound"));
@@ -207,6 +208,7 @@ public final class MigrationPreview {
             }
             MigrationPreview result = new MigrationPreview(task, game, source, list, check, coverage, snapshot, diskVersion);
             result.checkFiles(src, game, list, false);
+            list.forEach(MigrationItem::sealObservation);
             snapshot.seal();
             return result;
         }

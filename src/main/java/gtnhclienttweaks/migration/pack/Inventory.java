@@ -134,7 +134,7 @@ final class Inventory {
     }
 
     static Inventory scan(Path root, String label, Listing listing,
-                          MigrationItem.ProgressListener progress, int progressOffset, int progressTotal) {
+                          MigrationProgress.Listener progress, int progressOffset, int progressTotal) {
         Inventory result = new Inventory(label);
         DataSource.RootBoundary boundary = new DataSource.RootBoundary(root);
         result.complete = listing.complete;

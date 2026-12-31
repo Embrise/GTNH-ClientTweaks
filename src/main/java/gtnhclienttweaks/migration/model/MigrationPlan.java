@@ -3,9 +3,7 @@ package gtnhclienttweaks.migration.model;
 import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import java.util.ArrayList;
 import java.util.Collections;
-import java.util.EnumSet;
 import java.util.List;
-import java.util.Set;
 
 /** Review and execution share the same selected records. Only the selection page edits them. */
 public final class MigrationPlan {
@@ -18,11 +16,11 @@ public final class MigrationPlan {
     public static final class DefaultChoice {
         public final Category category;
         public final String path, key, sourceDefault, targetDefault;
-        public final MigrationItem.SettingChange change;
+        public final SettingsReview.SettingChange change;
         public final boolean selected;
 
-        DefaultChoice(Category category, String path, String key, MigrationItem.SettingChange change,
-                MigrationItem.DefaultChange defaults, boolean selected) {
+        DefaultChoice(Category category, String path, String key, SettingsReview.SettingChange change,
+                SettingsReview.DefaultChange defaults, boolean selected) {
             this.category = category;
             this.path = path;
             this.key = key;
@@ -40,12 +38,13 @@ public final class MigrationPlan {
             if (!item.selected()) continue;
             chosen.add(item.snapshot());
             if (item.category == Category.WORLD) saves++;
-            changed += item.selectedSettingCount();
-            for (java.util.Map.Entry<String, MigrationItem.FilePreview> file : item.filePreviews.entrySet()) {
-                if (!item.reportsSkipped(file.getKey())) continue;
+            if (!(item.data() instanceof MigrationData.Settings)) continue;
+            changed += item.settings().selectedSettingCount();
+            for (java.util.Map.Entry<String, SettingsReview.FilePreview> file : item.settings().comparisons().entrySet()) {
+                if (!item.settings().reportsSkipped(file.getKey())) continue;
                 int skipped = file.getValue().skipped();
                 ignored += skipped;
-                if (item.selectedCount(file.getKey()) == 0) unwritten += skipped;
+                if (item.settings().selectedCount(file.getKey()) == 0) unwritten += skipped;
             }
         }
         origin = items;
@@ -64,11 +63,11 @@ public final class MigrationPlan {
 
     public static List<DefaultChoice> defaultChoices(List<MigrationItem> items) {
         List<DefaultChoice> defaults = new ArrayList<>();
-        for (MigrationItem item : items)
-            item.filePreviews.forEach((path, preview) -> preview.legacyDefaults.forEach((key, d) -> {
+        for (MigrationItem item : items) if (item.data() instanceof MigrationData.Settings)
+            item.settings().comparisons().forEach((path, preview) -> preview.legacyDefaults.forEach((key, d) -> {
                 if (!d.bothOfficialDefaults)
                     defaults.add(new DefaultChoice(item.category, path, key, preview.changes.get(key), d,
-                        item.includesSetting(path, key)));
+                        item.settings().includesSetting(path, key)));
             }));
         return Collections.unmodifiableList(defaults);
     }
@@ -105,18 +104,8 @@ public final class MigrationPlan {
         return null;
     }
 
-    /** Review and execution each receive their own view of the confirmed choices. */
-    public List<MigrationItem> selection() {
-        List<MigrationItem> result = new ArrayList<>(selected.size());
-        for (MigrationItem item : selected) result.add(item.snapshot());
-        return result;
-    }
-
-    public static Set<Category> categories(List<MigrationItem> items) {
-        Set<Category> chosen = EnumSet.noneOf(Category.class);
-        for (MigrationItem it : items) if (it.selected()) chosen.add(it.category);
-        return chosen;
-    }
+    /** Every consumer reads the same sealed observations and immutable confirmed choices. */
+    public List<MigrationItem> selection() { return selected; }
 
     public enum Preset { RECOMMENDED, CLEAR, ALL, WORLDS }
 

@@ -1,7 +1,9 @@
 package gtnhclienttweaks.ui.migration;
 
+import gtnhclienttweaks.migration.model.SettingsReview;
+
 import gtnhclienttweaks.common.L10n;
-import gtnhclienttweaks.migration.model.MigrationItem.SettingChange;
+import gtnhclienttweaks.migration.model.SettingsReview.SettingChange;
 import java.util.ArrayList;
 import java.util.List;
 import net.minecraft.client.gui.FontRenderer;

@@ -60,8 +60,8 @@ final class ExtraFiles {
     static void verifyPackOrder(List<MigrationItem> items, Path game) throws IOException {
         for (MigrationItem order : items) if (order.selected() && order.category == Category.PACK_ORDER) {
             Set<String> available = listPackNames(game);
-            for (String name : order.activePacks) {
-                if (order.targetExistingPacks.contains(name) != available.contains(name))
+            for (String name : order.packSequence().active()) {
+                if (order.packSequence().targetExisting().contains(name) != available.contains(name))
                     throw new IOException(L10n.tr("gtnhclienttweaks.migration.err.stale"));
             }
         }
@@ -78,14 +78,12 @@ final class ExtraFiles {
         for (MigrationItem it : items) {
             if (it.category != Category.PACKS) continue;
             Integer rank = priority.get(MigrationItem.packName(it.sourceKey));
-            if (rank != null) it.packOrder = rank;
+            if (rank != null) it.setPackOrder(rank);
         }
-        MigrationItem order = MigrationItem.simple(Category.PACK_ORDER, PersonalSettings.OPTIONS,
-            L10n.tr("gtnhclienttweaks.migration.packOrder.detail", active.size()));
-        order.files.add(PersonalSettings.OPTIONS);
-        order.activePacks.addAll(active);
-        order.targetExistingPacks.addAll(listPackNames(targetGameDir, path -> coverage.fileError(Category.PACKS, path, Status.READ)));
-        order.targetActivePacks.addAll(ResourcePackOrder.readResourcePacks(targetGameDir, snapshot));
+        MigrationItem order = MigrationItem.packSequence(PersonalSettings.OPTIONS,
+            L10n.tr("gtnhclienttweaks.migration.packOrder.detail", active.size()), active,
+            ResourcePackOrder.readResourcePacks(targetGameDir, snapshot),
+            listPackNames(targetGameDir, path -> coverage.fileError(Category.PACKS, path, Status.READ)));
         items.add(order);
     }
 
@@ -118,14 +116,14 @@ final class ExtraFiles {
                 String key = packs ? packKey(dir, path) : path;
                 if (incomplete.contains(key) || failed.contains(path)) continue;
                 entries.computeIfAbsent(key, k -> MigrationItem.simple(type, k,
-                    L10n.tr("gtnhclienttweaks.migration.item.extra"))).files.add(path);
+                    L10n.tr("gtnhclienttweaks.migration.item.extra"))).files().add(path);
             }
             items.addAll(entries.values());
         }
     }
 
     static int copy(Category category, List<String> files, DataSource src, Path root, BackupTransaction backup,
-                    List<String> warnings, MigrationItem.ProgressListener progress,
+                    List<String> warnings, MigrationProgress.Listener progress,
                     MigrationProgress.ImportEstimate estimate) throws IOException {
         int count = 0, skipped = 0;
         for (String path : files) {

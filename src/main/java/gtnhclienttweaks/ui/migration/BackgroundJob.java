@@ -1,11 +1,13 @@
 package gtnhclienttweaks.ui.migration;
 
+import gtnhclienttweaks.migration.MigrationProgress;
+
 import gtnhclienttweaks.migration.model.MigrationItem;
 import java.util.function.Consumer;
 
 /** Worker-owned progress and completion. Only the screen tick runs the returned UI action. */
-final class BackgroundJob implements MigrationItem.ProgressListener {
-    interface Work { Runnable run(MigrationItem.ProgressListener listener) throws Exception; }
+final class BackgroundJob implements MigrationProgress.Listener {
+    interface Work { Runnable run(MigrationProgress.Listener listener) throws Exception; }
 
     static final class Progress {
         final String message;

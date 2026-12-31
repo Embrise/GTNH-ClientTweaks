@@ -127,7 +127,7 @@ public final class ZipDataSource implements DataSource {
     @Override public boolean isArchive() { return true; }
 
     // Check CRC and declared digests before the first target write.
-    @Override public void verifyContents(MigrationItem.ProgressListener progress) throws IOException {
+    @Override public void verifyContents(MigrationProgress.Listener progress) throws IOException {
         int count = 0;
         int total = Math.max(1, entries.size() - 1);
         byte[] buf = new byte[65536];

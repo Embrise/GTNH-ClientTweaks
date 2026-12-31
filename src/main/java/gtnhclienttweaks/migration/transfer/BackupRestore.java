@@ -1,5 +1,7 @@
 package gtnhclienttweaks.migration.transfer;
 
+import gtnhclienttweaks.migration.MigrationProgress;
+
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import java.io.*;
@@ -21,7 +23,7 @@ public final class BackupRestore {
         return restore(game, backup, null);
     }
 
-    public static String restore(Path game, Path backup, MigrationItem.ProgressListener progress) throws IOException {
+    public static String restore(Path game, Path backup, MigrationProgress.Listener progress) throws IOException {
         return restoreResult(game, backup, progress).summary;
     }
 
@@ -36,7 +38,7 @@ public final class BackupRestore {
         }
     }
 
-    public static RestoreResult restoreResult(Path game, Path backup, MigrationItem.ProgressListener progress) throws IOException {
+    public static RestoreResult restoreResult(Path game, Path backup, MigrationProgress.Listener progress) throws IOException {
         game = game.toAbsolutePath().normalize();
         backup = backup.toAbsolutePath().normalize();
         if (!contains(game, backup)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.missing"));
@@ -71,7 +73,7 @@ public final class BackupRestore {
     }
 
     private static String restoreLegacy(Path game, Path backup, BackupTransaction undo,
-            MigrationItem.ProgressListener progress) throws IOException {
+            MigrationProgress.Listener progress) throws IOException {
         int restored = 0, removed = 0, kept = 0;
         Path journal = backup.resolve(JOURNAL);
         for (Path from : ownedFiles(game, backup, Integer.MAX_VALUE)) {

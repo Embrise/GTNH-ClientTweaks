@@ -1,15 +1,10 @@
 package gtnhclienttweaks.migration.transfer;
 
 import gtnhclienttweaks.common.L10n;
-import gtnhclienttweaks.migration.settings.SettingsSnapshot;
-import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.model.MigrationItem;
-import gtnhclienttweaks.migration.model.ScanCoverage;
-import gtnhclienttweaks.migration.model.MigrationItem.Category;
 import gtnhclienttweaks.migration.model.MigrationItem.Risk;
 import gtnhclienttweaks.migration.source.DataSource;
-import gtnhclienttweaks.migration.source.SourceInfo;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -18,54 +13,6 @@ import java.util.*;
 /** Plan and recheck the same native paths. A display name is never a destination. */
 final class ConflictPolicy {
     private ConflictPolicy() {}
-
-    static void addServers(DataSource src, List<MigrationItem> items, SettingsSnapshot snapshot, ScanCoverage coverage) {
-        String file = "servers.dat";
-        if (!src.exists(file, p -> coverage.fileError(Category.SERVERS_DAT, p, ScanCoverage.Status.READ))) return;
-        byte[] bytes;
-        try {
-            bytes = snapshot.source(src, file);
-        } catch (IOException unreadable) {
-            coverage.fileError(Category.SERVERS_DAT, file, ScanCoverage.Status.READ);
-            return;
-        }
-        try {
-            NbtIo.Tag list = NbtIo.readAuto(bytes).get("servers");
-            if (!(list instanceof NbtIo.ListTag)) {
-                coverage.fileError(Category.SERVERS_DAT, file, ScanCoverage.Status.INVALID);
-                return;
-            }
-            int index = -1;
-            for (NbtIo.Tag tag : ((NbtIo.ListTag) list).items) {
-                index++;
-                NbtIo.Compound server = tag instanceof NbtIo.Compound ? (NbtIo.Compound) tag : null;
-                String address = server == null ? "" : server.getString("ip", "").trim();
-                if (address.isEmpty()) {
-                    coverage.fileError(Category.SERVERS_DAT, file, ScanCoverage.Status.INVALID);
-                    continue;
-                }
-                items.add(MigrationItem.server(index, address, server.getString("name", "").trim()));
-            }
-        } catch (IOException invalid) {
-            coverage.fileError(Category.SERVERS_DAT, file, ScanCoverage.Status.INVALID);
-        }
-    }
-
-    static byte[] servers(byte[] data, List<MigrationItem> items) throws IOException {
-        NbtIo.Compound root = NbtIo.readAuto(data);
-        NbtIo.ListTag servers = root.getList("servers");
-        Set<Integer> selected = new HashSet<>();
-        for (MigrationItem item : items) {
-            if (item.category != Category.SERVERS_DAT || !item.selected()) continue;
-            int i = item.serverIndex();
-            if (i < 0 || i >= servers.size() || !(servers.items.get(i) instanceof NbtIo.Compound)
-                || !item.sourceKey.equals(((NbtIo.Compound)servers.items.get(i)).getString("ip", "").trim()))
-                throw new IOException(L10n.tr("gtnhclienttweaks.migration.policy.serversChanged"));
-            selected.add(i);
-        }
-        for (int i = servers.size() - 1; i >= 0; i--) if (!selected.contains(i)) servers.items.remove(i);
-        return NbtIo.writeUncompressed(root);
-    }
 
     static void prepare(DataSource src, List<MigrationItem> items, Path target, String player) {
         boolean export = src.isSameRoot(target);
@@ -76,7 +23,7 @@ final class ConflictPolicy {
         }
         for (MigrationItem it : items) {
             try {
-                it.assessRisk(export ? null : risk(src, it, target, player, observed, null));
+                it.assessRisk(export ? null : risk(new NativeFeature.Check(src, target, player, observed, null), it));
             } catch (IOException ex) {
                 it.assessRisk(Risk.READ_ERROR);
             }
@@ -84,42 +31,33 @@ final class ConflictPolicy {
     }
 
     static Set<String> verify(DataSource src, List<MigrationItem> items, Path target, String player) throws IOException {
-        boolean hasServers = false;
         Set<String> identicalTiles = new HashSet<>();
         DataSource.PathObservation observed = new DataSource.PathObservation(target, src.localRoot() != null);
         for (MigrationItem it : items) {
             if (!it.selected()) continue;
-            if (it.category == Category.SERVERS_DAT) hasServers = true;
-            if (!it.approvedRisk(risk(src, it, target, player, observed, identicalTiles)))
+            if (!it.approvedRisk(risk(new NativeFeature.Check(src, target, player, observed, identicalTiles), it)))
                 throw new IOException(L10n.tr("gtnhclienttweaks.migration.policy.needsConfirm", it.category.tag()));
         }
         observed.finish();
-        if (hasServers) servers(src.readFile("servers.dat"), items);
+        ServerMigration.verifySelected(src, items);
         return identicalTiles;
     }
 
-    private static Risk risk(DataSource src, MigrationItem it, Path target, String player,
-                             DataSource.PathObservation observed, Set<String> identicalTiles) throws IOException {
-        switch (it.category) {
-            case TC_NODES:
-                return Risk.TC_NODES;
-            case VP_CLIENT:
-                if (!SourceInfo.normalizeUuid(it.playerUuid).equals(SourceInfo.normalizeUuid(player)))
-                    return Risk.VP_PLAYER;
-                break;
-            case NEI_GLOBAL:
-            case JM_MP:
-                break;
-            default:
-                return null;
-        }
+    private static Risk risk(NativeFeature.Check check, MigrationItem item) throws IOException {
+        NativeFeature feature = NativeFeature.forCategory(item.category);
+        return feature == null ? null : feature.risk(check, item);
+    }
+
+    static Risk compareExisting(NativeFeature.Check check, MigrationItem it, Risk conflict,
+                                boolean unknownWorld, boolean tiles) throws IOException {
+        var observed = check.observed();
         if (observed == null) throw DataSource.invalid();
-        java.nio.file.attribute.BasicFileAttributes world = it.category == Category.JM_MP && it.worldId == null
-            ? observed.attributes(target.resolve(it.sourceRelDir)) : null;
-        boolean unknownWorld = world != null && world.isDirectory();
+        var src = check.src();
+        var target = check.target();
+        var identicalTiles = check.identicalTiles();
         byte[] bufA = new byte[8192];
         byte[] bufB = new byte[8192];
-        for (String path : it.files) {
+        for (String path : it.files()) {
             MigrationProgress.checkCancelled();
             Path file = target.resolve(path);
             java.nio.file.attribute.BasicFileAttributes attrs = observed.attributes(file);
@@ -128,7 +66,7 @@ final class ConflictPolicy {
                 try (DataSource.OpenedFile opened = src.openObserved(path)) {
                     // A metadata sweep cannot authorize a later actual content read.
                     if (attrs.size() == opened.size && streamsEqual(observed.checkForRead(file), opened.input, bufA, bufB)) {
-                        if (identicalTiles != null && it.category == Category.JM_MP && !it.hasRisk()
+                        if (identicalTiles != null && tiles && !it.hasRisk()
                                 && path.endsWith(".png") && !src.isArchive()
                                 && opened.size <= gtnhclienttweaks.codec.BoundedInput.MAX_BYTES)
                             identicalTiles.add(path);
@@ -136,12 +74,7 @@ final class ConflictPolicy {
                     }
                 }
             }
-            if (unknownWorld) return Risk.JM_UNKNOWN_WORLD;
-            if (it.category == Category.NEI_GLOBAL)
-                return Risk.NEI_CONFLICT;
-            if (it.category == Category.VP_CLIENT)
-                return Risk.VP_CONFLICT;
-            return Risk.JM_CONFLICT;
+            return conflict;
         }
         return null;
     }

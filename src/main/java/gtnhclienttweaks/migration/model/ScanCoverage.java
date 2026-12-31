@@ -11,18 +11,18 @@ public final class ScanCoverage {
     private final Map<Category, Status> states = new EnumMap<>(Category.class);
     private final Map<Category, Map<String, Status>> observations = new EnumMap<>(Category.class);
 
-    private final Map<Category, Map<String, MigrationItem.FilePreview>> readOnlySettings = new EnumMap<>(Category.class);
+    private final Map<Category, Map<String, SettingsReview.FilePreview>> readOnlySettings = new EnumMap<>(Category.class);
 
     /** Keep details for fully skipped objects removed from the selectable migration plan. */
     public void retainReadOnly(MigrationItem item) {
-        if (!settings(item.category)) return;
-        item.filePreviews.forEach((path, preview) -> {
-            if (!failedPath(item.category, path) && (preview.same > 0 || preview.skipped() > 0) && preview.changes.isEmpty())
+        if (!(item.data() instanceof MigrationData.Settings)) return;
+        item.settings().comparisons().forEach((path, preview) -> {
+            if (!failedPath(item.category, path) && (preview.same() > 0 || preview.skipped() > 0) && preview.changes.isEmpty())
                 readOnlySettings.computeIfAbsent(item.category, ignored -> new LinkedHashMap<>()).put(path, preview.snapshot());
         });
     }
 
-    public Map<String, MigrationItem.FilePreview> readOnlySettings(Category category) {
+    public Map<String, SettingsReview.FilePreview> readOnlySettings(Category category) {
         return Collections.unmodifiableMap(readOnlySettings.getOrDefault(category, Collections.emptyMap()));
     }
 
@@ -70,23 +70,19 @@ public final class ScanCoverage {
 
     public Map<String, Status> matching(Category category) { return observed(category, false); }
 
-    private static boolean settings(Category category) {
-        return category.personal() || category == Category.CUSTOM_CFG;
-    }
-
     private boolean failedPath(Category category, String path) {
         return failure(observations.getOrDefault(category, Collections.emptyMap()).get(path));
     }
 
     public boolean selectable(MigrationItem item) {
         if (item.empty) return false;
-        if (!settings(item.category)) return true;
+        if (!(item.data() instanceof MigrationData.Settings)) return true;
         // A failed file is never a selectable preview, even if it still has a stale change record.
         // Diagnostics from another file or category don't invalidate valid siblings.
-        for (String path : item.files) {
+        for (String path : item.files()) {
             if (failedPath(item.category, path)) continue;
             if (item.category == Category.CUSTOM_CFG && !item.sourceRelDir.equals(path)) continue;
-            MigrationItem.FilePreview preview = item.filePreviews.get(path);
+            SettingsReview.FilePreview preview = item.settings().comparisons().get(path);
             if (preview != null && !preview.changes.isEmpty()) return true;
         }
         return false;
@@ -117,23 +113,23 @@ public final class ScanCoverage {
         for (MigrationItem item : items) {
             if (item.empty) continue;
             Category category = item.category;
-            if (!settings(category)) {
+            if (!(item.data() instanceof MigrationData.Settings)) {
                 record(category, Status.AVAILABLE);
                 continue;
             }
             // Reconcile previous whole-file errors before any payload or file metrics are finalized.
             // Per-key skips in a successful preview do not record a whole-file failure.
-            item.files.removeIf(path -> failedPath(category, path));
-            item.filePreviews.keySet().removeIf(path -> failedPath(category, path));
-            for (Iterator<String> paths = item.files.iterator(); paths.hasNext();) {
+            item.files().removeIf(path -> failedPath(category, path));
+            item.settings().comparisons().keySet().removeIf(path -> failedPath(category, path));
+            for (Iterator<String> paths = item.files().iterator(); paths.hasNext();) {
                 String path = paths.next();
-                MigrationItem.FilePreview preview = item.filePreviews.get(path);
+                SettingsReview.FilePreview preview = item.settings().comparisons().get(path);
                 if (preview == null) {
                     fileError(category, path, Status.SKIPPED);
                     paths.remove();
                 } else if (!preview.changes.isEmpty()) observe(category, path, Status.AVAILABLE);
                 else if (preview.skipped() > 0) observe(category, path, Status.SKIPPED_FIELDS);
-                else if (!exporting && preview.same > 0) observe(category, path, Status.SAME);
+                else if (!exporting && preview.same() > 0) observe(category, path, Status.SAME);
                 else observe(category, path, Status.NO_KEYS);
             }
         }

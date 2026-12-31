@@ -1,5 +1,7 @@
 package gtnhclienttweaks.ui.migration;
 
+import gtnhclienttweaks.migration.MigrationProgress;
+
 import gtnhclienttweaks.common.BuildVersion;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.discovery.InstanceDiscovery;
@@ -9,14 +11,176 @@ import gtnhclienttweaks.migration.source.SourceInfo;
 import gtnhclienttweaks.ui.shared.UiChrome;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
 import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.InvalidPathException;
 import java.util.*;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiConsumer;
 import net.minecraft.client.gui.FontRenderer;
+import net.minecraft.client.gui.GuiButton;
+import net.minecraft.client.gui.GuiTextField;
 import static gtnhclienttweaks.ui.migration.DetailContent.*;
 
 /** Source page state. Only the UI thread changes the list and its report. */
 final class SourceBrowser {
+    interface Commands {
+        void choose(Path path, String label);
+        void browse();
+        void refreshSources();
+        void pickDisks();
+        void redraw();
+        void error(String message);
+    }
+
+    private final Commands commands;
+    private String input = "";
+    private GuiTextField field;
+    private GuiButton loadButton;
+    private int fieldX, fieldY, fieldW;
+    private List<String> footerLines = Collections.emptyList();
+    private int sourceOffset, diskSourceOffset;
+    private List<Path> diskOptions = Collections.emptyList();
+    private final Set<Path> selectedDisks = new LinkedHashSet<>();
+
+    SourceBrowser(Commands commands) { this.commands = commands; }
+
+    void clearWidgets() {
+        field = null;
+        loadButton = null;
+    }
+
+    void setInput(String value) { input = value; }
+    void rememberOffset(int offset) { sourceOffset = offset; }
+    int sourceOffset() { return sourceOffset; }
+    List<String> footerLines() { return footerLines; }
+
+    void loadEntered() {
+        String text = input.trim().replaceAll("^\"|\"$", "");
+        if (text.isEmpty()) {
+            commands.error(L10n.tr("gtnhclienttweaks.migration.err.emptyPath"));
+            return;
+        }
+        try { commands.choose(Paths.get(text).toAbsolutePath().normalize(), ""); }
+        catch (InvalidPathException invalid) { commands.error(L10n.tr("gtnhclienttweaks.migration.err.invalidPath")); }
+    }
+
+    boolean keyTyped(char key, int code) {
+        if (field == null || !field.isFocused()) return false;
+        field.textboxKeyTyped(key, code);
+        input = field.getText();
+        if (loadButton != null) loadButton.enabled = !input.trim().isEmpty();
+        if (code == 28 || code == 156) loadEntered();
+        return true;
+    }
+
+    void mouseClicked(int x, int y, int button) {
+        if (field != null) field.mouseClicked(x, y, button);
+    }
+
+    void drawInput(FontRenderer font, boolean archive) {
+        if (field == null) return;
+        field.drawTextBox();
+        if (input.isEmpty() && !field.isFocused()) {
+            String placeholder = L10n.tr(archive ? "gtnhclienttweaks.migration.source.zipPlaceholder"
+                : "gtnhclienttweaks.migration.source.dirPlaceholder");
+            int width = Math.max(12, fieldW - 8);
+            UiChrome.drawTrimmed(font, UiChrome.ellipsis(font, placeholder, width),
+                fieldX + 4, fieldY + 4, width, 0x6e6e6e);
+        }
+    }
+
+    void openDisks(List<Path> drives, int offset) {
+        diskSourceOffset = offset;
+        diskOptions = new ArrayList<>(drives);
+        selectedDisks.clear();
+    }
+
+    int leaveDisks() {
+        diskOptions = Collections.emptyList();
+        selectedDisks.clear();
+        return diskSourceOffset;
+    }
+
+    boolean hasSelectedDisks() { return !selectedDisks.isEmpty(); }
+
+    List<Path> selectedDriveRoots() {
+        List<Path> roots = new ArrayList<>();
+        for (Path disk : diskOptions) if (selectedDisks.contains(disk)) roots.add(disk);
+        return roots;
+    }
+
+    void renderSources(PageLayout frame, ItemList list, FontRenderer font, PageControls controls, boolean archive) {
+        frame.title = L10n.tr(archive ? "gtnhclienttweaks.migration.source.zipTitle"
+            : "gtnhclienttweaks.migration.source.dirTitle");
+        frame.hint = hint(archive);
+        if (!archive) {
+            frame.instanceSourceList();
+            list.fullDetail = false;
+        }
+        list.interaction = !archive && !sources.isEmpty() ? ItemList.Interaction.INSTANCE : ItemList.Interaction.ENTRY;
+        if (!sources.isEmpty()) {
+            frame.rowH = archive ? zipRows(list.rows, frame.useSidePanel, commands::choose)
+                : instanceRows(list.rows, font, frame.innerW, commands::choose);
+        }
+        if (list.rows.isEmpty()) list.rows.add(new Row(L10n.tr("gtnhclienttweaks.migration.source.noneTitle"),
+            L10n.tr(archive ? "gtnhclienttweaks.migration.source.noneZipDesc"
+                : "gtnhclienttweaks.migration.source.noneDirDesc"), UiChrome.TEXT_PRIMARY, null));
+        if (list.fullDetail && !frame.useSidePanel) {
+            if (scanning()) frame.listEnd -= 10;
+            return;
+        }
+
+        int pathY = frame.footerY - 24;
+        int primaryWidth = archive ? 56 : 96, secondaryWidth = 48;
+        int refreshX = frame.actionRight - secondaryWidth;
+        int browseX = refreshX - 6 - primaryWidth;
+        frame.listEnd -= 24;
+        fieldX = frame.left + 2;
+        fieldY = pathY + 2;
+        fieldW = Math.max(16, browseX - 6 - frame.left - 4);
+        field = new GuiTextField(font, fieldX, fieldY, fieldW, 16);
+        field.setMaxStringLength(1024);
+        field.setText(input);
+        controls.add(browseX, pathY, primaryWidth, L10n.tr("gtnhclienttweaks.migration.btn.browse"),
+            !controls.busy(), commands::browse);
+        loadButton = controls.add(refreshX, pathY, secondaryWidth, L10n.tr("gtnhclienttweaks.migration.btn.load"),
+            !controls.busy() && !input.trim().isEmpty(), this::loadEntered);
+        controls.add(refreshX, frame.footerY, secondaryWidth, L10n.tr("gtnhclienttweaks.migration.btn.refresh"),
+            !controls.busy(), commands::refreshSources);
+        if (!archive) {
+            controls.add(browseX, frame.footerY, primaryWidth, L10n.tr("gtnhclienttweaks.migration.btn.scanDisks"),
+                !controls.busy(), commands::pickDisks);
+            footerLines = wrapDiskNotes(font, frame.actionRight - frame.left);
+            frame.listEnd -= 10 * (scanning() ? 1 : footerLines.size());
+        }
+    }
+
+    void renderDisks(PageLayout frame, ItemList list, FontRenderer font, PageControls controls) {
+        frame.title = L10n.tr("gtnhclienttweaks.migration.disks.title");
+        frame.hint = L10n.tr("gtnhclienttweaks.migration.disks.hint", selectedDisks.size(), diskOptions.size());
+        frame.rowH = 24;
+        frame.listY = frame.layoutListNote(font, L10n.tr("gtnhclienttweaks.migration.disks.readOnly"),
+            frame.listY, frame.innerW);
+        for (Path root : diskOptions) {
+            boolean selected = selectedDisks.contains(root);
+            list.rows.add(new Row(root.toString(), "", selected ? UiChrome.ACCENT_GREEN : UiChrome.TEXT_PRIMARY, () -> {
+                if (!selectedDisks.remove(root)) selectedDisks.add(root);
+                commands.redraw();
+            }).mark(selected, false));
+        }
+        frame.backWidth = frame.nextWidth = Math.min(94, (frame.innerW - 12) / 3);
+        controls.add(frame.left + (frame.innerW - frame.backWidth) / 2, frame.footerY, frame.backWidth,
+            L10n.tr(selectedDisks.size() == diskOptions.size()
+                ? "gtnhclienttweaks.migration.preset.clear" : "gtnhclienttweaks.migration.preset.selectAll"),
+            !controls.busy(), () -> {
+                if (selectedDisks.size() == diskOptions.size()) selectedDisks.clear();
+                else selectedDisks.addAll(diskOptions);
+                commands.redraw();
+            });
+        frame.backLabel = L10n.tr("gtnhclienttweaks.migration.btn.cancel");
+        frame.next = L10n.tr("gtnhclienttweaks.migration.btn.startDiskScan");
+    }
+
     final List<DiscoveredSource> sources = new ArrayList<>();
     private final Set<Path> confirmedThisRun = new HashSet<>();
     private final List<String> diskReportNotes = new ArrayList<>();
@@ -57,7 +221,7 @@ final class SourceBrowser {
             live = new InstanceDiscovery.LiveScan(positions.keySet());
         }
 
-        InstanceDiscovery.Result run(Path game, List<Path> selected, MigrationItem.ProgressListener listener) {
+        InstanceDiscovery.Result run(Path game, List<Path> selected, MigrationProgress.Listener listener) {
             return InstanceDiscovery.scanSelectedDisks(game, selected, progress -> {
                 checked = progress.checkedDirectories;
                 String key = "gtnhclienttweaks.migration.worker.";

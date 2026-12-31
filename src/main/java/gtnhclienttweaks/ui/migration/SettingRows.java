@@ -1,5 +1,7 @@
 package gtnhclienttweaks.ui.migration;
 
+import gtnhclienttweaks.migration.model.SettingsReview;
+
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.ui.shared.UiChrome;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
@@ -24,12 +26,12 @@ final class SettingRows {
         DetailRenderer.Comparison mode = comparison(item, exporting);
         DetailRenderer.DetailCard overview = new DetailRenderer.DetailCard(title, UiChrome.TEXT_PRIMARY);
         PreferenceRows.Observations aggregate = new PreferenceRows.Observations();
-        for (String path : item.filePreviews.keySet())
-            if (item.selectedCount(path) > 0) aggregate.add(item.filePreviews.get(path));
-        overview.selection = item.selectedSettingCount() + "/" + item.offeredSettingCount();
+        for (String path : item.settings().comparisons().keySet())
+            if (item.settings().selectedCount(path) > 0) aggregate.add(item.settings().comparisons().get(path));
+        overview.selection = item.settings().selectedSettingCount() + "/" + item.settings().offeredSettingCount();
         aggregate.addTo(overview);
-        for (String path : item.filePreviews.keySet()) {
-            int selected = item.selectedCount(path), total = item.offeredCount(path);
+        for (String path : item.settings().comparisons().keySet()) {
+            int selected = item.settings().selectedCount(path), total = item.settings().offeredCount(path);
             if (selected == 0) continue;
             String filename = path.substring(path.lastIndexOf('/') + 1);
             String counts = selected + "/" + total;
@@ -40,7 +42,7 @@ final class SettingRows {
             file.detailCard.selection = counts;
             file.detailCard.comparison = mode;
             file.detailCard.addPath("", path, UiChrome.TEXT_SUB);
-            MigrationItem.FilePreview preview = item.filePreviews.get(path);
+            SettingsReview.FilePreview preview = item.settings().comparisons().get(path);
             PreferenceRows.Observations observations = new PreferenceRows.Observations(preview);
             observations.addTo(file.detailCard);
             for (SettingPresentation setting : settingPresentations(item, path, true)) setting.addTo(file.detailCard);

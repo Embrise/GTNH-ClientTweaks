@@ -32,7 +32,7 @@ import java.util.zip.ZipFile;
 public final class ArchiveDiscovery {
     private ArchiveDiscovery() {}
 
-    public static List<DiscoveredSource> find(Path current, MigrationItem.ProgressListener progress) {
+    public static List<DiscoveredSource> find(Path current, MigrationProgress.Listener progress) {
         current = current.toAbsolutePath().normalize();
         Path currentInstance = current.getParent();
         Path instancesRoot = currentInstance != null ? currentInstance.getParent() : null;

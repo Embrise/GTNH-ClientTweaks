@@ -1,23 +1,18 @@
 package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.common.L10n;
-import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.source.SourceInfo;
 import gtnhclienttweaks.migration.transfer.ExportDestination;
 import gtnhclienttweaks.ui.shared.UiChrome;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.nio.file.Paths;
-import java.text.SimpleDateFormat;
-import java.util.Date;
-import java.util.List;
-import java.util.Locale;
 import java.util.function.Consumer;
 import net.minecraft.client.gui.FontRenderer;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiTextField;
 
-/** Export destination editor, filename validation, and export completion summary state. */
+/** Export destination and note editor. Completed output belongs to the receipt, not the input widgets. */
 final class ExportForm {
     static final int EXPORT_CARD_HEIGHT = 72;
     static final int PICK_WIDTH = 72;
@@ -29,23 +24,6 @@ final class ExportForm {
     GuiTextField nameField, pathField, noteField;
     int nameFieldX, nameFieldW, noteFieldX, noteFieldW;
     int cardHeight = EXPORT_CARD_HEIGHT;
-    Path doneDestination;
-    long doneBytes;
-    String doneTime = "", doneOrigin = "", doneNote = "", doneSummary = "";
-
-    void reset() {
-        destination = null;
-        doneDestination = null;
-        approvedOverwrite = null;
-        editPath = false;
-        exportName = "";
-        manualPath = "";
-        exportNote = "";
-        exportNameError = "";
-        exportNameEdited = false;
-        clearWidgets();
-    }
-
     void clearWidgets() {
         nameField = null;
         pathField = null;
@@ -264,43 +242,6 @@ final class ExportForm {
         return ExportDestination.exportFileNameError(exportName) == null
             ? ExportDestination.normalizeExportFileName(exportName)
             : ExportDestination.defaultExportFileName(gameDir);
-    }
-
-    void recordDone(Path target, long bytes, String packVer, String instance, String noteText, List<MigrationItem> items) {
-        doneDestination = target;
-        doneBytes = bytes;
-        doneTime = new SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.ROOT).format(new Date());
-        doneOrigin = SourceInfo.formatPackOrigin(packVer, instance);
-        doneNote = noteText;
-        doneSummary = DetailContent.buildExportSummary(items);
-    }
-
-    void fillDoneCard(DetailRenderer.DetailCard card) {
-        Path saved = doneDestination != null ? doneDestination : destination;
-        String fileLine = saved.getFileName().toString()
-            + (doneBytes > 0L ? " (" + DetailContent.size(doneBytes) + ")" : "");
-        card.add(L10n.tr("gtnhclienttweaks.migration.done.exportFile"), fileLine, UiChrome.TEXT_PRIMARY);
-        if (saved.getParent() != null) {
-            card.addPath(L10n.tr("gtnhclienttweaks.migration.done.saveDir"),
-                saved.getParent().toString(), 0xb8b8b8);
-        }
-        String originTime;
-        if (!doneTime.isEmpty() && !doneOrigin.isEmpty()) {
-            originTime = doneTime + " | " + doneOrigin;
-        } else if (!doneTime.isEmpty()) {
-            originTime = doneTime;
-        } else {
-            originTime = doneOrigin;
-        }
-        if (!originTime.isEmpty()) {
-            card.add(L10n.tr("gtnhclienttweaks.migration.done.originTime"), originTime, UiChrome.ACCENT_BLUE);
-        }
-        if (!doneNote.isEmpty()) {
-            card.add(L10n.tr("gtnhclienttweaks.migration.review.noteLabel"), doneNote, 0xe6c87a);
-        }
-        if (!doneSummary.isEmpty()) {
-            card.add(L10n.tr("gtnhclienttweaks.migration.done.contents"), doneSummary, UiChrome.TEXT_SUB);
-        }
     }
 
 }

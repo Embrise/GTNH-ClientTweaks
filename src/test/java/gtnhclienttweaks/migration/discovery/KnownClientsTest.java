@@ -11,11 +11,52 @@ import java.util.AbstractCollection;
 import java.util.Arrays;
 import java.util.Collections;
 import java.util.Iterator;
+import java.util.HashSet;
+import java.util.zip.ZipEntry;
+import java.util.zip.ZipOutputStream;
+import gtnhclienttweaks.migration.model.DiscoveredSource;
+import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 class KnownClientsTest {
+    @Test void selectedSyntheticScopeUsesOneAcceptedSetForRowsAndRememberedPaths(@TempDir Path root) throws IOException {
+        Path scope = Files.createDirectory(root.resolve("scope"));
+        Path game = Files.createDirectory(root.resolve("current"));
+        Path first = fakeClient(scope.resolve("one"));
+        Path second = fakeClient(scope.resolve("two"));
+        Path foreign = fakeClient(root.resolve("outside"));
+        Path server = fakeClient(scope.resolve("server"));
+        Files.write(server.resolve("server.properties"), new byte[0]);
+        Files.write(server.resolve("eula.txt"), new byte[0]);
+        KnownClients.merge(first, Collections.singletonList(foreign), Collections.emptyList());
+
+        InstanceDiscovery.LiveScan live = new InstanceDiscovery.LiveScan(Collections.singleton(first));
+        InstanceDiscovery.Result result = InstanceDiscovery.scanSelectedDisks(game,
+            Collections.singletonList(scope), null, live);
+        var expected = new HashSet<>(Arrays.asList(first, second));
+        assertEquals(expected, result.sources.stream().map(source -> source.path).collect(Collectors.toSet()));
+        assertEquals(expected, new HashSet<>(KnownClients.load(game).paths));
+        assertEquals(2, live.counts().confirmed);
+        assertEquals(1, live.counts().added);
+        assertEquals(1, live.take(1).size());
+        assertEquals(expected, live.sealAndSnapshot().stream().map(source -> source.path).collect(Collectors.toSet()));
+        assertFalse(live.record(new DiscoveredSource(foreign, false, "Outside", "", "", "", "", "", "", 0L, 0L)));
+        assertTrue(live.take(10).isEmpty());
+    }
+
+    private static Path fakeClient(Path folder) throws IOException {
+        Files.createDirectory(folder);
+        Files.write(folder.resolve("options.txt"), "fov:0.35\n".getBytes(StandardCharsets.UTF_8));
+        Path jar = Files.createDirectory(folder.resolve("mods")).resolve("NewHorizonsCoreMod-fixture.jar");
+        try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(jar))) {
+            zip.putNextEntry(new ZipEntry("mcmod.info"));
+            zip.write("[{\"modid\":\"dreamcraft\",\"name\":\"GT: New Horizons\"}]".getBytes(StandardCharsets.UTF_8));
+            zip.closeEntry();
+        }
+        return folder.toRealPath();
+    }
     @Test void explicitScanCanRecoverHintsLostByAnotherWriter(@TempDir Path game) throws IOException {
         Path first = Files.createDirectory(game.resolve("one"));
         Path second = Files.createDirectory(game.resolve("two"));

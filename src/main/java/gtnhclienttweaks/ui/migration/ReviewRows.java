@@ -104,20 +104,20 @@ final class ReviewRows {
     /** The numerator always comes from the frozen plan. */
     private static int frozenCount(List<MigrationItem> chosen, CountUnit unit) {
         return unit == CountUnit.ITEMS ? chosen.size()
-            : chosen.stream().mapToInt(MigrationItem::selectedSettingCount).sum();
+            : chosen.stream().filter(i -> i.data() instanceof gtnhclienttweaks.migration.model.MigrationData.Settings).mapToInt(i -> i.settings().selectedSettingCount()).sum();
     }
 
     private static Row object(MigrationItem it, List<MigrationItem> selection, boolean exporting) {
         String title = it.category == Category.WORLD ? worldName(it) : name(it);
         String location = it.category == Category.SERVERS_DAT ? it.sourceKey : it.sourceRelDir;
-        String key = "review:object:" + it.category + ":" + it.sourceRelDir + ":" + it.sourceKey + ":" + it.serverIndex();
+        String key = "review:object:" + it.category + ":" + it.sourceRelDir + ":" + it.sourceKey + (it.category == Category.SERVERS_DAT ? ":" + it.server().index() : "");
         DetailRenderer.DetailCard detail = new DetailRenderer.DetailCard(title,
             it.hasRisk() ? UiChrome.ACCENT_GOLD : UiChrome.TEXT_PRIMARY);
         detail.addPath(tr(it.category == Category.SERVERS_DAT ? "detail.label.serverAddr" : "detail.label.relPath"),
             location, UiChrome.TEXT_SUB);
         String description;
         if (it.category == Category.WORLD) {
-            description = size(it.bytes);
+            description = size(it.bytes());
             for (MigrationItem.Companion part : MigrationItem.Companion.values())
                 if (it.includes(part)) detail.addText(companionName(part), UiChrome.TEXT_SUB);
         } else if (it.category.online()) description = onlinePolicy(it.category, exporting);
@@ -144,7 +144,7 @@ final class ReviewRows {
 
     private static String policy(MigrationItem it, List<MigrationItem> items) {
         if (it.category == Category.PACK_ORDER) return ResourcePackOrder.previewPackOrder(it, items);
-        if (it.importSummary != null) return it.importSummary;
+        if (it.importSummary() != null) return it.importSummary();
         if (it.category == Category.NEI_GLOBAL) return tr("policy.neiGlobal");
         return tr("policy.default");
     }

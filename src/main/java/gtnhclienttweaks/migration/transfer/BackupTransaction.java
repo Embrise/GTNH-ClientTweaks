@@ -30,13 +30,23 @@ final class BackupTransaction implements AutoCloseable {
     private final boolean plainTargets;
     private final String operation;
     private final String sourceLabel;
-    private final Map<Path, Change> changes = new LinkedHashMap<>();
-    private final Map<Path, Path> removalOwners = new HashMap<>();
-    // Only live transaction rollback uses these private inode links; persisted files/ stays independent.
-    private final Map<Path, BasicFileAttributes> retainedOriginals = new HashMap<>();
-    // For a provider that demonstrably cannot retain an earlier owner, use a real file key
-    // if available. An equal digest alone cannot prove a later ordinary replacement is ours.
-    private final Map<Path, BasicFileAttributes> replacementKeys = new HashMap<>();
+    private final Map<Path, StagedChange> changes = new LinkedHashMap<>();
+
+    // Live ownership evidence belongs to the staged operation, never to the persisted manifest.
+    private static final class StagedChange {
+        final Path rel;
+        final String before, after;
+        final boolean ownedAdd;
+        Path removalOwner;
+        BasicFileAttributes retainedOriginal, replacementKey;
+
+        StagedChange(Path rel, String before, String after, boolean ownedAdd) {
+            this.rel = rel;
+            this.before = before;
+            this.after = after;
+            this.ownedAdd = ownedAdd;
+        }
+    }
     // A copied world is a new, independent save. File-level restore must never prune it.
     private final Map<Path, Path> trees = new LinkedHashMap<>();
     private StagingArea session;
@@ -122,7 +132,7 @@ final class BackupTransaction implements AutoCloseable {
         return staging;
     }
 
-    private boolean publishedTrees, treePublicationStarted;
+    private boolean worldPublicationStarted;
 
     private void treeMarker(String phase, int index) throws IOException {
         try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(
@@ -131,7 +141,7 @@ final class BackupTransaction implements AutoCloseable {
         }
     }
 
-    private void publishTrees(MigrationItem.ProgressListener progress, String commitStage, int total) throws IOException {
+    private void publishTrees() throws IOException {
         for (Path target : trees.keySet()) {
             checkTarget(target);
             Path parent = root;
@@ -153,28 +163,32 @@ final class BackupTransaction implements AutoCloseable {
                     || !target.getParent().toRealPath().equals(boundary.realRoot().resolve(root.relativize(target.getParent()))))
                 throw invalid();
         }
-        // After the last cancellation point finish each bundle, external folders before the world.
+        // Cancellation is permitted only before the first irreversible publication.
         if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
-        int moved = 0;
+        int index = 0;
+        for (Map.Entry<Path, Path> entry : trees.entrySet()) {
+            checkTarget(entry.getKey());
+            if (!Files.notExists(entry.getKey(), LinkOption.NOFOLLOW_LINKS)) throw invalid();
+            worldPublicationStarted = true;
+            treeMarker("starting", index);
+            Files.move(boundary.check(entry.getValue()),
+                checkTarget(entry.getKey()), StandardCopyOption.ATOMIC_MOVE);
+            treeMarker("moved", index++);
+        }
+    }
+
+    // Report only after the complete marker. An optional observer cannot turn a completed
+    // operation into a failed one or interrupt the remaining directory publications.
+    private void reportPublishedTrees(MigrationProgress.Listener progress, String stage, int total) {
+        if (progress == null || trees.isEmpty()) return;
+        observeCommit(progress, stage, 1 + changes.size() + trees.size(), total);
         try {
-            for (Map.Entry<Path, Path> entry : trees.entrySet()) {
-                checkTarget(entry.getKey());
-                if (!Files.notExists(entry.getKey(), LinkOption.NOFOLLOW_LINKS)) throw invalid();
-                int index = moved++;
-                treePublicationStarted = true;
-                treeMarker("starting", index);
-                Files.move(boundary.check(entry.getValue()),
-                    checkTarget(entry.getKey()), StandardCopyOption.ATOMIC_MOVE);
-                publishedTrees = true;
-                treeMarker("moved", index);
-                observeCommit(progress, commitStage, 1 + changes.size() + moved, total);
-                if (progress != null) progress.onProgress(
-                    L10n.tr("gtnhclienttweaks.migration.world.published", relativeName(entry.getKey())), moved, trees.size());
-                MigrationProgress.checkCancelled();
+            for (Path target : trees.keySet()) {
+                progress.onProgress(L10n.tr("gtnhclienttweaks.migration.world.published",
+                    relativeName(target)), trees.size(), trees.size());
             }
-        } catch (IOException failure) {
-            if (!publishedTrees) throw failure;
-            throw new IOException(L10n.tr("gtnhclienttweaks.migration.world.partial"), failure);
+        } catch (IOException | RuntimeException feedbackFailure) {
+            System.err.println("[GTNH-ClientTweaks] Published world progress: " + feedbackFailure);
         }
     }
 
@@ -183,7 +197,7 @@ final class BackupTransaction implements AutoCloseable {
     void preserveAdditionDate(Path file, long modified, List<String> warnings) throws IOException {
         if (modified <= 0) return;
         Path rel = relativeName(file);
-        Change change = changes.get(rel);
+        StagedChange change = changes.get(rel);
         if (change == null || !change.ownedAdd) throw invalid();
         // The same private anchor, not a second copy. Its content SHA is already recorded.
         preserveStagedDate(stagedAnchor(rel), modified, change.after, -1, warnings);
@@ -307,7 +321,7 @@ final class BackupTransaction implements AutoCloseable {
         if (!Files.isDirectory(parent, LinkOption.NOFOLLOW_LINKS))
             Files.createDirectories(boundary.check(parent));
         String after = copyNewDigest(writer, boundary.check(anchor));
-        changes.put(rel, new Change(rel, ABSENT, after, true));
+        changes.put(rel, new StagedChange(rel, ABSENT, after, true));
     }
 
     private String copyNewDigest(AdditionWriter writer, Path anchor) throws IOException {
@@ -340,8 +354,7 @@ final class BackupTransaction implements AutoCloseable {
         // its own fresh file check and captures actual bytes. Commit checks again before deletion.
         if (owner != null && !sameOwner(owner, file)) return false;
         begin();
-        recordExisting(rel, ABSENT);
-        if (owner != null) removalOwners.put(rel, owner);
+        recordExisting(rel, ABSENT).removalOwner = owner;
         return true;
     }
 
@@ -374,13 +387,15 @@ final class BackupTransaction implements AutoCloseable {
     }
 
     /** Ordinary changes always have an original. New files must use the owned-addition path. */
-    private void recordExisting(Path rel, String after) throws IOException {
+    private StagedChange recordExisting(Path rel, String after) throws IOException {
         Path file = checkTarget(root.resolve(rel));
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw changed();
         Path copy = work.resolve("backup/files").resolve(rel);
         Files.createDirectories(copy.getParent());
         Files.copy(file, copy);
-        changes.put(rel, new Change(rel, digest(copy), after));
+        StagedChange change = new StagedChange(rel, digest(copy), after, false);
+        changes.put(rel, change);
+        return change;
     }
 
     private void saveManifest(Path folder) throws IOException {
@@ -393,11 +408,11 @@ final class BackupTransaction implements AutoCloseable {
         if (!sourceLabel.isEmpty()) meta.put("source", sourceLabel);
         meta.put("createdAt", java.time.Instant.now().toString());
         List<Object> rows = new ArrayList<>();
-        for (Change c : changes.values())
+        for (StagedChange c : changes.values())
             rows.add(Arrays.asList(c.rel.toString().replace('\\','/'), c.before, c.after));
         meta.put("changes", rows);
         List<String> ownedAdds = new ArrayList<>();
-        for (Change c : changes.values()) if (c.ownedAdd)
+        for (StagedChange c : changes.values()) if (c.ownedAdd)
             ownedAdds.add(c.rel.toString().replace('\\', '/'));
         if (!ownedAdds.isEmpty()) meta.put("ownedAdds", ownedAdds);
         if (!trees.isEmpty()) {
@@ -412,7 +427,7 @@ final class BackupTransaction implements AutoCloseable {
 
     // The typed observer is only UI feedback. Unlike the established stage callback it
     // cannot interrupt publication or rollback, even when the observer itself fails.
-    private static void observeCommit(MigrationItem.ProgressListener progress, String message, int current, int total) {
+    private static void observeCommit(MigrationProgress.Listener progress, String message, int current, int total) {
         if (progress == null) return;
         try { progress.onCommitProgress(message, current, total); }
         catch (RuntimeException ignored) { }
@@ -423,17 +438,17 @@ final class BackupTransaction implements AutoCloseable {
         void verify() throws IOException;
     }
 
-    void commit(MigrationItem.ProgressListener progress) throws IOException {
+    void commit(MigrationProgress.Listener progress) throws IOException {
         commit(progress, null);
     }
 
-    private void publishChange(Change c) throws IOException {
+    private void publishChange(StagedChange c) throws IOException {
         Path file = root.resolve(c.rel);
         if (c.ownedAdd) {
             publishOwnedAddition(c, file);
             return;
         }
-        Path owner = removalOwners.get(c.rel);
+        Path owner = c.removalOwner;
         if (owner == null) {
             if (!retainOriginal(c, file) && !state(checkTarget(file)).equals(c.before)) throw changed();
         } else {
@@ -448,7 +463,7 @@ final class BackupTransaction implements AutoCloseable {
         }
     }
 
-    void commit(MigrationItem.ProgressListener progress, BeforeTrees beforeTrees) throws IOException {
+    void commit(MigrationProgress.Listener progress, BeforeTrees beforeTrees) throws IOException {
         if (stagingInvalid) throw changed();
         if (changes.isEmpty() && trees.isEmpty()) return;
         // One backup publication, one per planned file/tree, and one completion step.
@@ -466,9 +481,9 @@ final class BackupTransaction implements AutoCloseable {
         publishBackup(folder, published);
         dir = published;
         observeCommit(progress, commitStage, 1, total);
-        List<Change> applied = new ArrayList<>();
+        List<StagedChange> applied = new ArrayList<>();
         try {
-            for (Change c : changes.values()) {
+            for (StagedChange c : changes.values()) {
                 if (progress != null) progress.onProgress(L10n.tr("gtnhclienttweaks.migration.backup.applying",
                     applied.size() + 1, changes.size()), applied.size(), changes.size());
                 if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
@@ -483,9 +498,13 @@ final class BackupTransaction implements AutoCloseable {
                 boundary.check(root);
                 beforeTrees.verify();
             }
-            publishTrees(progress, commitStage, total);
+            publishTrees();
             Files.createFile(dir.resolve("complete"));
         } catch (IOException | RuntimeException failure) {
+            // A started move may already have published a directory. Retain all applied files
+            // and the incomplete backup; restoring files is now an explicit recovery decision.
+            if (worldPublicationStarted)
+                throw new IOException(L10n.tr("gtnhclienttweaks.migration.world.partial"), failure);
             observeCommit(progress, rollbackStage, -1, 0);
             boolean interrupted = Thread.interrupted();
             try {
@@ -496,10 +515,10 @@ final class BackupTransaction implements AutoCloseable {
             } finally {
                 if (interrupted) Thread.currentThread().interrupt();
             }
-            if (publishedTrees) throw new IOException(L10n.tr("gtnhclienttweaks.migration.world.partial"), failure);
             throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.rolledBack",
                 failure.getMessage() == null ? "" : failure.getMessage()), failure);
         }
+        reportPublishedTrees(progress, commitStage, total);
     }
 
     private void publishBackup(Path folder, Path published) throws IOException {
@@ -530,7 +549,7 @@ final class BackupTransaction implements AutoCloseable {
         }
     }
 
-    private void publishOwnedAddition(Change c, Path file) throws IOException {
+    private void publishOwnedAddition(StagedChange c, Path file) throws IOException {
         Path anchor = boundary.check(dir.resolve("added").resolve(c.rel));
         if (!state(anchor).equals(c.after)) throw changed();
 
@@ -569,7 +588,7 @@ final class BackupTransaction implements AutoCloseable {
         return new IOException(L10n.tr("gtnhclienttweaks.migration.backup.retainLink"), failure);
     }
 
-    private boolean retainOriginal(Change c, Path file) throws IOException {
+    private boolean retainOriginal(StagedChange c, Path file) throws IOException {
         Path retained = retainedPath(c.rel);
         if (!Files.isDirectory(retained.getParent(), LinkOption.NOFOLLOW_LINKS))
             Files.createDirectories(boundary.check(retained.getParent()));
@@ -590,16 +609,16 @@ final class BackupTransaction implements AutoCloseable {
         Path saved = boundary.check(link);
         BasicFileAttributes attrs = Files.readAttributes(saved, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         if (!attrs.isRegularFile()) throw changed();
-        retainedOriginals.put(c.rel, attrs);
+        c.retainedOriginal = attrs;
         // Hash the preserved inode instead of the destination (one content check);
         // after the potentially slow read, revalidate the actual destination's ownership.
         if (!digest(saved).equals(c.before) || !sameOwner(link, file)) throw changed();
         return true;
     }
 
-    private Path checkedRetained(Change c) throws IOException {
+    private Path checkedRetained(StagedChange c) throws IOException {
         Path link = boundary.check(retainedPath(c.rel));
-        BasicFileAttributes expected = retainedOriginals.get(c.rel);
+        BasicFileAttributes expected = c.retainedOriginal;
         BasicFileAttributes now = Files.readAttributes(link, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         if (!now.isRegularFile() || !Objects.equals(expected.fileKey(), now.fileKey())
                 || !expected.creationTime().equals(now.creationTime())
@@ -608,9 +627,9 @@ final class BackupTransaction implements AutoCloseable {
         return link;
     }
 
-    private void publishReplacement(Change c, Path file) throws IOException {
+    private void publishReplacement(StagedChange c, Path file) throws IOException {
         Path next = boundary.check(stagedRelative(c.rel));
-        if (retainedOriginals.containsKey(c.rel)) {
+        if (c.retainedOriginal != null) {
             // Keep the already-staged inode as evidence until this live operation finishes.
             // A single private scratch name is moved away on each successful replacement.
             Path scratch = boundary.check(work.resolve("replacement"));
@@ -618,15 +637,15 @@ final class BackupTransaction implements AutoCloseable {
             replace(boundary.check(scratch), checkTarget(file));
         } else {
             BasicFileAttributes attrs = Files.readAttributes(next, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            if (attrs.fileKey() != null) replacementKeys.put(c.rel, attrs);
+            if (attrs.fileKey() != null) c.replacementKey = attrs;
             replace(next, checkTarget(file));
         }
     }
 
-    private boolean stillOwnReplacement(Change c, Path file) throws IOException {
+    private boolean stillOwnReplacement(StagedChange c, Path file) throws IOException {
         if (ABSENT.equals(c.after)) return true;
-        if (retainedOriginals.containsKey(c.rel)) return sameOwner(stagedRelative(c.rel), file);
-        BasicFileAttributes expected = replacementKeys.get(c.rel);
+        if (c.retainedOriginal != null) return sameOwner(stagedRelative(c.rel), file);
+        BasicFileAttributes expected = c.replacementKey;
         if (expected == null) return false;
         BasicFileAttributes now = Files.readAttributes(checkTarget(file), BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
         return now.isRegularFile() && expected.fileKey().equals(now.fileKey())
@@ -639,10 +658,10 @@ final class BackupTransaction implements AutoCloseable {
         Files.move(from, to, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
     }
 
-    private void rollback(List<Change> applied) throws IOException {
+    private void rollback(List<StagedChange> applied) throws IOException {
         Collections.reverse(applied);
         boolean conflict = false;
-        for (Change c : applied) {
+        for (StagedChange c : applied) {
             Path file = root.resolve(c.rel);
             if (!state(checkTarget(file)).equals(c.after)
                     || (c.ownedAdd && !sameOwner(dir.resolve("added").resolve(c.rel), file))) {
@@ -650,13 +669,13 @@ final class BackupTransaction implements AutoCloseable {
                 continue;
             }
             if (ABSENT.equals(c.before)) Files.delete(checkTarget(file));
-            else if (removalOwners.containsKey(c.rel)) {
+            else if (c.removalOwner != null) {
                 // Restore a previously removed owned addition to its original inode. A byte copy
                 // would break the existing backup's ownership proof and prevent a retry.
-                Path anchor = boundary.check(removalOwners.get(c.rel));
+                Path anchor = boundary.check(c.removalOwner);
                 if (!state(anchor).equals(c.before)) throw changed();
                 linkNew(checkTarget(file), boundary.check(anchor));
-            } else if (retainedOriginals.containsKey(c.rel)) {
+            } else if (c.retainedOriginal != null) {
                 // The ordinary operation replaced a live inode. Restore that inode, not
                 // another byte-identical copy, so any earlier backup keeps its proof.
                 if (!state(checkedRetained(c)).equals(c.before)) throw changed();
@@ -681,7 +700,7 @@ final class BackupTransaction implements AutoCloseable {
             }
         }
         if (conflict) throw invalid();
-        if (!treePublicationStarted) Files.createFile(dir.resolve("rolled-back"));
+        if (!worldPublicationStarted) Files.createFile(dir.resolve("rolled-back"));
     }
 
     @Override public void close() throws IOException {
@@ -718,7 +737,7 @@ final class BackupTransaction implements AutoCloseable {
                 else write(file, in);
             }
         }
-        Change inverse = changes.get(c.rel);
+        StagedChange inverse = changes.get(c.rel);
         if (!inverse.before.equals(c.after) || !inverse.after.equals(c.before)) throw invalid();
         return true;
     }

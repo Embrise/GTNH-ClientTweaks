@@ -54,10 +54,6 @@ public final class DirDataSource implements DataSource {
         return new OpenedFile(Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS), attrs.size(), attrs.lastModifiedTime().toMillis());
     }
 
-    public long lastModified(String path) {
-        try { return fileStamp(path).get(1); } catch (IOException e) { return 0L; }
-    }
-
     private Path resolveSafe(String relPath) {
         String clean = normalizeRel(relPath);
         Path resolved = clean.isEmpty() ? root : root.resolve(clean).normalize();
