@@ -1,0 +1,153 @@
+import gtnhclienttweaks.common.VersionRules
+import gtnhclienttweaks.gradle.ManifestCandidate
+import gtnhclienttweaks.gradle.ReleaseCheck
+import gtnhclienttweaks.gradle.ReleaseMetadata
+import org.apache.tools.ant.filters.ReplaceTokens
+import java.security.MessageDigest
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import javax.inject.Inject
+
+abstract class DistributionFiles {
+    @Inject abstract FileSystemOperations getOperations()
+}
+
+def productionJar = tasks.named("reobfJar").map { it.outputs.files.singleFile }
+def mods = providers.gradleProperty("modsDir").map { file(it) }.orNull
+def mcVersion = providers.gradleProperty("minecraftVersion").get()
+
+tasks.register("installMod") {
+    group = "distribution"
+    description = "Install the verified production JAR into an existing -PmodsDir=... directory."
+    dependsOn("check")
+    inputs.file(productionJar)
+    doLast {
+        if (!mods?.isDirectory() || !mods.name.equalsIgnoreCase("mods")) {
+            throw new GradleException("Specify an existing mods directory with -PmodsDir=...")
+        }
+        File source = productionJar.get()
+        def target = mods.toPath().resolve(source.name)
+        for (File dir : [mods, new File(mods, mcVersion)]) {
+            if (!dir.isDirectory()) continue
+            for (File entry : dir.listFiles()) {
+                if (!(entry.name ==~ /(?i)GTNH-ClientTweaks.*\.jar(\.pending)?/)) continue
+                if (entry.toPath() == target && !Files.isSymbolicLink(target) &&
+                        Files.mismatch(source.toPath(), target) == -1L) continue
+                throw new GradleException("Existing installation or pending update: $entry. Resolve it before installing.")
+            }
+        }
+        if (Files.exists(target)) return
+        def temp = Files.createTempFile(mods.toPath(), ".clienttweaks-", ".tmp")
+        try {
+            Files.copy(source.toPath(), temp, StandardCopyOption.REPLACE_EXISTING)
+            Files.move(temp, target)
+            logger.lifecycle("Installed {}", target)
+        } finally {
+            Files.deleteIfExists(temp)
+        }
+    }
+}
+
+def releaseVersion = version.toString()
+def tag = providers.gradleProperty("releaseTag").getOrElse("")
+def release = VersionRules.parse(releaseVersion)
+def channel = release.isDevelopment() ? "internal" : release.isRevision() ? "rev" : release.isStable() ? "stable" : "prerelease"
+def compatibility = layout.projectDirectory.file("releases/${release.track()}/compatibility.json")
+def metadata = new ReleaseMetadata(release.track(), providers.fileContents(compatibility).asText.get())
+def packRange = metadata.range()
+def title = "GTNH-ClientTweaks " + release.fullDisplay()
+def notes = release.tag() == null ? null : layout.projectDirectory.file("releases/${release.tag()}/notes.md").asFile
+def releaseDirectory = layout.buildDirectory.dir("release")
+def fileOperations = objects.newInstance(DistributionFiles).operations
+
+tasks.named("processResources") {
+    inputs.property("gtnhRange", packRange)
+    filesMatching("mcmod.info") {
+        filter(ReplaceTokens, tokens: [GTNH_RANGE: packRange])
+    }
+}
+
+tasks.named("productionJarTest") {
+    systemProperty "productionJar", productionJar.get().absolutePath
+    systemProperty "gtnhRange", packRange
+}
+
+def candidate = providers.gradleProperty("candidateTag").getOrElse(tag)
+def checkout = layout.projectDirectory.asFile
+def offline = gradle.startParameter.offline
+tasks.register("verifyReleaseAvailable") {
+    group = "verification"
+    description = "Check a proposed -PcandidateTag against the original project and published manifest."
+    doLast {
+        def proposed = VersionRules.parseTag(candidate)
+        if (!VersionRules.sameTrack(release, proposed) || (tag && tag != candidate)) {
+            throw new GradleException("Expected a matching -PcandidateTag=${release.track()}/v<version>.")
+        }
+        if (offline && !proposed.isStage()) throw new GradleException("Public release checks require online access.")
+        ReleaseCheck.verify(candidate, checkout, !tag.isEmpty())
+    }
+}
+
+def currentManifest = providers.gradleProperty("currentManifest").map { file(it) }.orNull
+def verifiedEntry = providers.gradleProperty("verifiedEntry").map { file(it) }.orNull
+def candidateFile = layout.buildDirectory.file("update-candidate/v1.json")
+def track = release.track()
+tasks.register("prepareUpdateManifest") {
+    group = "distribution"
+    description = "Prepare a local v1.json for review from -PcurrentManifest and -PverifiedEntry."
+    inputs.property("track", track)
+    inputs.property("minecraftVersion", mcVersion)
+    if (currentManifest != null) inputs.file(currentManifest)
+    if (verifiedEntry != null) inputs.file(verifiedEntry)
+    outputs.file(candidateFile)
+    doLast {
+        if (currentManifest == null || verifiedEntry == null)
+            throw new GradleException("Specify -PcurrentManifest=.../v1.json and -PverifiedEntry=.../verified-update-entry.json")
+        File output = candidateFile.get().asFile
+        ManifestCandidate.write(track, mcVersion, currentManifest.toPath(), verifiedEntry.toPath(), output.toPath())
+        logger.lifecycle('Review with git diff --no-index -- "{}" "{}"', currentManifest, output)
+    }
+}
+
+tasks.register("prepareRelease") {
+    group = "distribution"
+    description = "Stage the tagged and tested JAR, checksum, and release notes."
+    dependsOn("check")
+    inputs.property("version", releaseVersion)
+    inputs.property("tag", tag)
+    inputs.property("minecraftVersion", mcVersion)
+    inputs.file(compatibility)
+    inputs.file(productionJar)
+    if (notes != null && channel != "internal") inputs.files(notes)
+    outputs.dir(releaseDirectory)
+
+    doLast {
+        if (tag.isEmpty() || tag != release.tag()) {
+            throw new GradleException("Check out the intended tag and pass -PreleaseTag=<line>/v<version>.")
+        }
+        File jar = productionJar.get()
+        if (jar.name != release.jarFileName() || jar.length() == 0 || jar.length() > VersionRules.MAX_DOWNLOAD_BYTES) {
+            throw new GradleException("Invalid release JAR name or download size: $jar")
+        }
+        if (channel != "internal" && (!notes.isFile() || !notes.getText("UTF-8").trim())) {
+            throw new GradleException("Missing release notes: $notes")
+        }
+        def digest = MessageDigest.getInstance("SHA-256").digest(jar.bytes).encodeHex().toString()
+        File destination = releaseDirectory.get().asFile
+        fileOperations.sync {
+            from(jar)
+            if (channel != "internal") from(notes)
+            into(destination)
+        }
+        new File(destination, jar.name + ".sha256").setText("$digest  ${jar.name}\n", "UTF-8")
+        new File(destination, "release-channel.txt").setText(channel + "\n", "UTF-8")
+        new File(destination, "release-title.txt").setText(title + "\n", "UTF-8")
+        if (channel != "internal") {
+            def json = metadata.entry(release, mcVersion, digest, jar.length(), notes.getText("UTF-8").trim())
+            if (json.getBytes("UTF-8").length > VersionRules.MAX_MANIFEST_BYTES) {
+                throw new GradleException("Update metadata exceeds the client limit")
+            }
+            new File(destination, "release-entry.json").setText(json, "UTF-8")
+        }
+    }
+}

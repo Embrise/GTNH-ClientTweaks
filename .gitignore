@@ -1,58 +1,108 @@
-# Local dependency paths and game data
-/build.local.json
-/deps/
-/run/
-/config/
-/mods/
-/saves/
-/logs/
-/crash-reports/
-/options*.txt
-/servers.dat*
-/launcher_accounts*.json
+# Editors #
+## Visual Studio Code ##
+### Workspace Folder ###
+.vscode/*
 
-# Build outputs and dependencies
-/build/
-/out/
-/temp/
-*.class
-*.jar
-!/gradle/wrapper/gradle-wrapper.jar
-/.gradle/
-*.zip
-*.7z
-*.log
-*.tmp
-__pycache__/
-*.py[cod]
-.venv/
+### Local History ###
+.history/
 
-# Credentials and private settings
-.env
-.env.*
-!.env.example
-*.pem
-*.key
-*.p12
-*.pfx
-*.jks
-*.keystore
-credentials.json
-secrets.json
-
-# Editors and OS
-.idea/
-.vscode/
-*.iml
+## Eclipse ##
 .project
 .classpath
 .settings/
-.DS_Store
-Thumbs.db
 
-# Private data and repository backups
-*.bundle
-/gtnh-migration-exports/
-/gtnh-migration-backups/
-/journeymap/data/
-/visualprospecting/client/
+## Vim ##
+### Swap ###
+[._]*.s[a-v][a-z]
+[._]*.sw[a-p]
+[._]*.s[a-rt-v][a-z]
+[._]*.ss[a-gi-z]
+[._]sw[a-p]
+
+### Session ###
+Session.vim
+Sessionx.vim
+
+### Temporary Files ###
+.netrwhist
+*~
+
+### Auto-generated Tag Files ###
+tags
+
+### Undo Persistence ###
+[._]*.un~
+
+## Eclipse ##
+### Core ###
+.classpath
+.factorypath
+.project
+.settings/
+
+## IDEA ##
+### Core ###
+.idea/
+
+# Logs #
+*.log*
+
+# Environment #
+## General ##
+*.env*
+
+## JEnv ##
+.java-version
+
+## Gradle ##
+user.properties
+
+# Artifacts #
+## Understand Anything ##
+/.ua/
+/.understand-anything/
+
+## Gradle ##
+bin/
+build/
+.gradle/
+
+# Debugging #
+## Gradle ##
+run/
+bin/
+out/
+
+# OS-Specific #
+## macOS ##
+*.DS_Store
+
+## Linux ##
+*.sh
+*.zsh
+*.fish
+*.ksh
+
+## Windows ##
+*.bat
+*.cmd
+*.ps1
+*.psm1
+*.psd1
+
+# Scripts #
+## Gradle ##
+!gradlew.bat
+!gradlew
+
+### Local Build Script Addons ###
+addon.local.gradle
+addon.local.gradle.kts
+addon.late.local.gradle
+addon.late.local.gradle.kts
+
+# Misc. #
+*.iml
+*.ipr
+*.iws
+layout.json

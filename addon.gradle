@@ -1,0 +1,64 @@
+// The extracted updater runs with only the JRE. Never link its classes to GTNHLib stubs.
+def standalone = ["update/UpdateApplier", "update/PendingRecord",
+                  "common/VersionRules", "common/Sha256", "common/WindowsVolume"]
+    .collect { "gtnhclienttweaks/${it}.java".toString() }
+sourceSets {
+    applier {
+        java.srcDir("src/main/java")
+        java.include(standalone)
+    }
+    main {
+        java.exclude(standalone)
+        compileClasspath += sourceSets.applier.output
+        output.dir(sourceSets.applier.output.classesDirs.singleFile, builtBy: "compileApplierJava")
+    }
+    station {
+        compileClasspath += sourceSets.main.output.classesDirs + sourceSets.main.compileClasspath
+    }
+}
+
+tasks.named("compileJava") { options.release = 17 }
+// station.bin is copied as a resource, so the downgrader never sees it.
+tasks.named("compileStationJava") { options.release = 8 }
+tasks.named("compileApplierJava") { options.release = 8 }
+
+tasks.named("processResources") {
+    from("LICENSE")
+    from(sourceSets.station.output.classesDirs) {
+        include "tconstruct/tools/gui/CraftingStationGui.class"
+        eachFile { path = "station.bin" }
+        includeEmptyDirs = false
+    }
+}
+
+tasks.named("sourcesJar") {
+    from("LICENSE")
+    from(sourceSets.applier.allJava)
+    from(sourceSets.station.allSource)
+}
+
+def behavior = tasks.named("test") {
+    exclude "**/ProductionJarTest.class"
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(8) }
+    workingDir = layout.buildDirectory.dir("test-instance").get().asFile
+    doFirst { workingDir.mkdirs() }
+}
+
+tasks.register("productionJarTest", Test) {
+    description = "Exercise the remapped multi-release JAR against production patch targets."
+    group = "verification"
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+    include "**/ProductionJarTest.class"
+    testClassesDirs = behavior.get().testClassesDirs
+    classpath = files(tasks.named("reobfJar")) + testClassesDirs + configurations.testRuntimeClasspath
+
+    def station = files(configurations.stationTarget)
+    def minecraft = tasks.named("deobfuscateMergedJarToSrg").flatMap { it.outputJar }
+    inputs.files(station, minecraft)
+    doFirst {
+        systemProperty "stationTarget", station.singleFile.absolutePath
+        systemProperty "minecraftTarget", minecraft.get().asFile.absolutePath
+    }
+}
+
+apply from: "gradle/distribution.gradle"
