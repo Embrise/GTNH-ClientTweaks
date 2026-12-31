@@ -33,10 +33,8 @@ public final class ZipDataSource implements DataSource {
         path = path.toAbsolutePath().normalize();
         zip = new ZipFile(path.toFile(), StandardCharsets.UTF_8);
         try {
-            indexEntries();
             manifest = TransferManifest.read(zip, path);
-            if (manifest.hashes.size() != entries.size() - 1 || !entries.keySet().containsAll(manifest.hashes.keySet()))
-                throw invalid();
+            indexEntries();
         } catch (IOException | RuntimeException e) {
             zip.close();
             throw e;
@@ -56,13 +54,13 @@ public final class ZipDataSource implements DataSource {
                 if (files.contains(parent)) throw invalid();
                 dirs.add(parent);
             }
-            if (e.isDirectory()) {
-                if (files.contains(key)) throw invalid();
-                dirs.add(key);
-            } else {
-                if (key.isEmpty() || dirs.contains(key) || !files.add(key)) throw invalid();
-                entries.put(path, e);
+            if (e.isDirectory() || !path.equals(e.getName()) || key.isEmpty() || dirs.contains(key) || !files.add(key))
+                throw invalid();
+            if (!TransferManifest.ENTRY.equals(path)) {
+                var info = manifest.files.get(path);
+                if (info == null || info.size() != e.getSize()) throw invalid();
             }
+            entries.put(path, e);
         }
     }
 
@@ -93,7 +91,7 @@ public final class ZipDataSource implements DataSource {
                 }
             }
             if (bytes != e.getSize() || crc.getValue() != e.getCrc()) throw invalid();
-            if (!Sha256.toHex(sha.digest()).equalsIgnoreCase(manifest.hashes.get(entry.getKey())))
+            if (!Sha256.toHex(sha.digest()).equalsIgnoreCase(manifest.files.get(entry.getKey()).sha256()))
                 throw invalid();
         }
         if (progress != null && count > 0)

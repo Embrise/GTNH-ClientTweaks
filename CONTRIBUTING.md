@@ -2,7 +2,7 @@
 
 ## 本地开发与验收
 
-按 [AGENTS.md](AGENTS.md) 选工作目录。用完整 Git 历史构建。Gradle 由 JDK 25 启动，同时备好 JDK 8 和 17。
+按 [AGENTS.md](AGENTS.md) 选工作目录。用 Git 2.41 或更高版本获取完整历史和标签。Gradle 由 JDK 25 启动，同时备好 JDK 8 和 17。
 
 ### 环境和任务
 
@@ -21,6 +21,13 @@
 [Build and test](.github/workflows/build-and-test.yml) 在主线推送和 PR 上自动运行。只改 `docs/` 或根目录的 `README.md`、`CONTRIBUTING.md`、`AGENTS.md` 时，只用 `git diff --check` 检查差异。需要测试包时，在 GitHub Actions 手动运行该工作流并选择分支，成功后下载 `production`。测试报告仅在失败时上传。
 
 实机验证用独立实例，先[检查重复安装](docs/user-guide.md#安装或手动升级)。主目录的 `test-client/` 供本地测试使用，Git 忽略整个目录。`git clean -fdx` 会删除它。
+
+公开候选在独立实例中核对改动涉及的实际操作。
+
+- **界面**　在中英文、窄宽屏、整数和 2.5× 缩放下检查设置、复核、滚动、取消与双确认。核对[快照双行显示](docs/user-guide.md#如何看版本号)中的哈希和 `Dirty`。合成站四种布局各测 54、72、81 格及滚动容器，检查按钮、裁剪与 NEI 遮挡。
+- **迁移与恢复**　用脱敏副本测试目录和 ZIP 导入、存档及附属数据、中断恢复与撤销。在不同文件系统核对后续修改、文件归属和不支持硬链接时的行为。
+
+改动合成站按钮或半档缩放时，可将同一版 GTNH 官方包中的 `bogosorter-*.jar` 和 `angelica-*.jar` 各一份放在单独目录，运行 `.\gradlew.bat --offline productionJarTest "-PpatchTargets=D:\Review\mods"`。测试按 [packs.json](src/main/resources/assets/gtnhclienttweaks/packs.json) 核对原包摘要，再检查整理按钮、滑块和标签的字节码。省略参数时只跳过这一项。
 
 ## 按任务找代码
 
@@ -41,7 +48,7 @@
 
 - `ConfigStore` 负责解析和保存偏好。`Plugin` 记录启动时载入的补丁，设置页面显示下次启动的选择。
 - `MigrationPreview` 负责一次扫描。`MigrationSelection` 管理勾选，`MigrationPlan` 固定本次选择、模组比对结果和确认状态。导入与导出都只消费已确认的选择。
-- `TransferManifest` 负责 ZIP 清单。列表和导出完成页读取同一份摘要。导入按实际文件重新扫描，写入前校验整包。`BackupCatalog.Journal` 负责本地恢复点，普通文件和独立存档的恢复规则见[玩家指南](docs/user-guide.md#恢复备份)。
+- `TransferManifest` 负责 ZIP 内的 `clienttweaks.json`。清单逐文件记录路径、实际导出字节数和 SHA-256。列表和导出完成页读取同一份摘要。导入按实际文件重新扫描，写入前校验整包。`BackupCatalog.Journal` 负责本地恢复点，普通文件和独立存档的恢复规则见[玩家指南](docs/user-guide.md#恢复备份)。
 - `ReleaseFeed` 供构建和客户端共同检查更新清单。`PendingRecord` 在客户端和换包助手之间传递安装信息。[发行指南](releases/README.md#更新清单)说明如何生成候选。
 
 ## 文档维护
@@ -53,3 +60,7 @@
 用 `git log --first-parent --oneline 2.9` 查主线。旧提交中 `Archive:` 指向的标签可能已改名或清理，现存归档以 `git tag -l 'archive/*'` 为准。
 
 用 `git log --oneline archive/2.9/2026-12/rebuild/main-834486d` 查 Rebuild 原主线，`git tag -l 'archive/*/rebuild/*'` 列出它的归档。
+
+扩展整合包支持范围时，参考 `2.9-v0.4.2-beta1` 的 `tools/packs.py`，用官方原包核对默认值和模组摘要。合成站在线预览保留在 `gh-pages`，布局变化时可从同一标签查阅 `template/preview.html` 和 `tools/preview.py`。两者均独立于日常构建。
+
+公开前用 `git ls-files -ci --exclude-standard` 查已跟踪的忽略文件，用 `git log -p origin/2.9..HEAD` 逐笔复查待发内容，另查截图和 `git tag -n99 -l '待发标签'` 的附注。按实际公开基线替换分支名。发现玩家数据、私有路径或凭据时先停止公开。

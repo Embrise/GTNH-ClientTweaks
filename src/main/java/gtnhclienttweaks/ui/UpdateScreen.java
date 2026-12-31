@@ -13,6 +13,7 @@ import gtnhclienttweaks.update.UpdateManifest;
 import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
+import java.util.function.IntUnaryOperator;
 import net.minecraft.client.gui.GuiButton;
 import net.minecraft.client.gui.GuiScreen;
 import org.lwjgl.input.Mouse;
@@ -51,6 +52,7 @@ public final class UpdateScreen extends SingleClickScreen {
     private int notesDrag = -1;
     private int statusY, progressY, detailY, rangeY, feedbackY;
     private boolean combinedVersions;
+    private String currentLabel, snapshotInfo;
     private String displayedRelease;
     private String targetText = "", statusText = "", detailText = "", rangeText = "";
     private List<String> detailLines = Collections.emptyList();
@@ -208,31 +210,19 @@ public final class UpdateScreen extends SingleClickScreen {
         top = Math.max(PANEL_GAP, (this.height - footerOffset - 20) / 2);
         notesTop = top + readerOffset;
         notesBottom = notesTop + readerHeight;
-        maxOffset = 0;
-        if (readerHeight > 0 && pixels < notesPixels) {
-            int remaining = pixels;
-            maxOffset = notes.size();
-            while (maxOffset > 0 && notes.height(maxOffset - 1) <= remaining)
-                remaining -= notes.height(--maxOffset);
-        }
+        maxOffset = readerHeight > 0 && pixels < notesPixels ? Layout.firstVisible(notes.size(), pixels, notes::height) : 0;
         setNotesOffset(offset);
         int footerY = top + footerOffset;
         feedbackY = footerY + 24;
         return footerY;
     }
 
-    private String currentLabel() {
-        return L10n.tr("gtnhclienttweaks.update.current", ModVersion.displayVersion(view.current()));
-    }
-
-    private String versionTransition() {
-        return currentLabel() + "  →  " + targetText;
-    }
-
     private int headerHeight() {
-        combinedVersions = !targetText.isEmpty() && targetColor == UiChrome.TEXT_SUB
-            && this.fontRendererObj.getStringWidth(versionTransition()) <= notesWidth;
-        return targetText.isEmpty() || combinedVersions ? 28 : 42;
+        currentLabel = L10n.tr("gtnhclienttweaks.update.current", ModVersion.displayVersion(view.current()));
+        snapshotInfo = ModVersion.snapshotInfo(view.current());
+        combinedVersions = snapshotInfo.isEmpty() && !targetText.isEmpty() && targetColor == UiChrome.TEXT_SUB
+            && this.fontRendererObj.getStringWidth(currentLabel + "  →  " + targetText) <= notesWidth;
+        return (targetText.isEmpty() || combinedVersions ? 28 : 42) + (snapshotInfo.isEmpty() ? 0 : 12);
     }
 
     /** A failed download's active manifest is display-only, never a new download action. */
@@ -395,8 +385,28 @@ public final class UpdateScreen extends SingleClickScreen {
         return view.canDownload(view.stable()) ? Action.DOWNLOAD_STABLE : Action.NONE;
     }
 
+    static final class Layout {
+        // Both rows reserve ten pixels for gaps. GuiButton draws two equal halves.
+        static int rowButtonWidth(int notesWidth, int count) {
+            return (Math.min(300, notesWidth - 10) / count) & ~1;
+        }
+
+        // Measure the preceding page, whose headings and gaps may differ from the current one.
+        static int firstVisible(int end, int pixels, IntUnaryOperator height) {
+            if (pixels < NOTE_STEP) return end;
+            int start = end;
+            while (start > 0) {
+                pixels -= height.applyAsInt(start - 1);
+                // A single heading fits without its trailing space.
+                if (pixels < 0 && start < end) break;
+                start--;
+            }
+            return start;
+        }
+    }
+
     private void buildFooter(int y) {
-        int width = Math.min(100, (notesWidth - 10) / 3);
+        int width = Layout.rowButtonWidth(notesWidth, 3);
         int left = center - (3 * width + 10) / 2;
         addBtn(BTN_RELEASE, left, y, width, L10n.tr("gtnhclienttweaks.update.btn.openRelease"));
         addBtn(BTN_CHECK, left + width + 5, y, width, L10n.tr(view.state().isError()
@@ -413,7 +423,7 @@ public final class UpdateScreen extends SingleClickScreen {
             return;
         }
         boolean pair = primary != Action.NONE && offerPreview;
-        int width = pair ? Math.min(150, (notesWidth - 10) / 2) : 200;
+        int width = pair ? Layout.rowButtonWidth(notesWidth, 2) : 200;
         if (primary != Action.NONE) {
             String label;
             boolean enabled;
@@ -527,7 +537,8 @@ public final class UpdateScreen extends SingleClickScreen {
     protected void keyTyped(char key, int code) {
         if (code == 1) back();
         else if (notesMaxOffset() > 0) {
-            if (code == 200 || code == 201) moveNotes(code == 201 ? -capacity : -1);
+            if (code == 201) setNotesOffset(previousPage());
+            else if (code == 200) moveNotes(-1);
             else if (code == 208 || code == 209) moveNotes(code == 209 ? capacity : 1);
             else if (code == 199) setNotesOffset(0);
             else if (code == 207) setNotesOffset(notesMaxOffset());
@@ -597,7 +608,7 @@ public final class UpdateScreen extends SingleClickScreen {
 
     private void drawHeader() {
         if (combinedVersions) {
-            String current = currentLabel() + "  →  ";
+            String current = currentLabel + "  →  ";
             int currentWidth = this.fontRendererObj.getStringWidth(current);
             int targetWidth = this.fontRendererObj.getStringWidth(targetText);
             int x = center - (currentWidth + targetWidth) / 2;
@@ -605,8 +616,11 @@ public final class UpdateScreen extends SingleClickScreen {
             UiChrome.drawTrimmed(this.fontRendererObj, targetText, x + currentWidth, top + 16, targetWidth, UiChrome.TEXT_PRIMARY);
             return;
         }
-        UiChrome.versionLine(this.fontRendererObj, currentLabel(), center, top + 16, this.width - 12);
-        if (!targetText.isEmpty()) line(targetText, 28, targetColor == UiChrome.TEXT_SUB ? UiChrome.TEXT_PRIMARY : targetColor);
+        UiChrome.versionLine(this.fontRendererObj, currentLabel, center, top + 16, this.width - 12, UiChrome.TEXT_SUB);
+        if (!snapshotInfo.isEmpty())
+            UiChrome.versionLine(this.fontRendererObj, snapshotInfo, center, top + 28, this.width - 12, UiChrome.TEXT_MUTED);
+        if (!targetText.isEmpty()) line(targetText, snapshotInfo.isEmpty() ? 28 : 40,
+            targetColor == UiChrome.TEXT_SUB ? UiChrome.TEXT_PRIMARY : targetColor);
     }
 
     private void line(String text, int dy, int color) {
@@ -617,11 +631,17 @@ public final class UpdateScreen extends SingleClickScreen {
     protected void onWheel(int delta, int x, int y) {
         if (capacity == 0 || x < 0 || y < 0) return;
         int left = center - notesWidth / 2;
-        if (x >= left && x < left + notesWidth && y >= notesTop && y < notesBottom)
-            moveNotes(-3 * Integer.signum(delta));
+        if (x >= left && x < left + notesWidth && y >= notesTop && y < notesBottom) {
+            if (delta > 0) setNotesOffset(Math.max(offset - 3, previousPage()));
+            if (delta < 0) moveNotes(Math.min(3, capacity));
+        }
     }
 
     private int notesMaxOffset() { return maxOffset; }
+
+    private int previousPage() {
+        return Layout.firstVisible(offset, notesTrackHeight(), notes::height);
+    }
 
     private void setNotesOffset(int value) {
         offset = Math.max(0, Math.min(maxOffset, value));
@@ -629,6 +649,7 @@ public final class UpdateScreen extends SingleClickScreen {
         int remaining = notesTrackHeight();
         while (offset + capacity < notes.size() && notes.height(offset + capacity) <= remaining)
             remaining -= notes.height(offset + capacity++);
+        if (capacity == 0 && remaining >= NOTE_STEP && offset < notes.size()) capacity = 1;
     }
     private int notesTrackX() { return center - notesWidth / 2 + notesWidth - 7; }
     private int notesTrackY() { return notesTop + 3; }

@@ -24,8 +24,8 @@ class ManifestCandidateTest {
         String json = METADATA.entry(version, "1.7.10", "a".repeat(64), 123, "Notes " + product);
         var result = MiniJson.asObject(MiniJson.parseMetadata(json));
         String encodedTag = version.tag().replace("/", "%2F").replace("+", "%2B");
-        result.put("releaseUrl", "https://example.org/tag/" + encodedTag);
-        result.put("downloadUrl", "https://example.org/download/" + encodedTag + "/" + version.jarFileName().replace("+", "%2B"));
+        result.put("releaseUrl", ReleaseCheck.PUBLIC_REPOSITORY + "/releases/tag/" + encodedTag);
+        result.put("downloadUrl", ReleaseCheck.PUBLIC_REPOSITORY + "/releases/download/" + encodedTag + "/" + version.jarFileName().replace("+", "%2B"));
         return result;
     }
 
@@ -40,7 +40,16 @@ class ManifestCandidateTest {
     }
 
     static Map<String, Object> feed(String stable) {
-        return publish(Map.of("history", Map.of()), stable);
+        return MiniJson.asObject(MiniJson.parseMetadata(merge(null, json(entry(stable)))));
+    }
+
+    @Test void candidateMustUseThePublishedTagAndAttachment() {
+        var other = entry("0.4.3");
+        for (String key : List.of("releaseUrl", "downloadUrl")) {
+            var wrong = entry("0.4.2");
+            wrong.put(key, other.get(key));
+            assertThrows(GradleException.class, () -> merge(null, json(wrong)));
+        }
     }
 
     @Test void stableAndPrereleaseRetireIntoOneHistory() {

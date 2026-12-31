@@ -2,6 +2,10 @@ package gtnhclienttweaks.migration.transfer;
 
 import gtnhclienttweaks.codec.NbtIo;
 import gtnhclienttweaks.common.Sha256;
+import gtnhclienttweaks.common.BuildVersion;
+import gtnhclienttweaks.codec.MiniJson;
+import gtnhclienttweaks.migration.ClientTweaksPaths;
+import gtnhclienttweaks.migration.source.TransferManifest.FileInfo;
 import gtnhclienttweaks.config.ConfigStore;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.model.MigrationData;
@@ -56,11 +60,18 @@ class MigrationPreviewTest {
         var choices = preview.choices;
         choices.apply(Preset.CLEAR);
         choices.toggle(preview.items.get(0));
-        preview.importInto(target, "", VERSION, preview.freeze(), null);
+        var imported = preview.importInto(target, "", VERSION, preview.freeze(), null);
         var actual = ConfigStore.load(target.resolve(ConfigStore.FILE));
         assertFalse(actual.enabled(ConfigStore.Toggle.VERTICAL_SORT));
         assertFalse(actual.enabled(ConfigStore.Toggle.UPDATES));
         assertEquals(0, actual.halfBase);
+        assertEquals(ClientTweaksPaths.backups(target), imported.backupDir().getParent());
+        Path config = target.resolve(ConfigStore.FILE);
+        byte[] migrated = Files.readAllBytes(config);
+        var restored = BackupRestore.restore(target, imported.backupDir(), null);
+        assertEquals("updates.check=false\n", text(config));
+        BackupRestore.restore(target, restored.undoBackup(), null);
+        assertArrayEquals(migrated, Files.readAllBytes(config));
         assertEquals("untouched", text(target.resolve(previous)));
     }
 
@@ -189,6 +200,57 @@ class MigrationPreviewTest {
         assertEquals(combined, text(source.resolve("options.txt")));
     }
 
+    @Test void mapPreferencesRoundTripThroughTheCurrentPackageDirectory(@TempDir Path root) throws IOException {
+        String map = "journeymap/config/5.2/journeymap.minimap.config";
+        Path source = Files.createDirectories(root.resolve("source/.minecraft"));
+        Path target = Files.createDirectories(root.resolve("target/minecraft"));
+        Path current = ClientTweaksPaths.packages(source).resolve("current.zip");
+        byte[] preferences = "{\n  \"showGrid\": true\n}\n".getBytes(StandardCharsets.UTF_8);
+        fixture(source, map, preferences);
+        MigrationPreview export = MigrationPreview.read(Mode.EXPORT, source, source, "", VERSION, null);
+        export.choices.apply(Preset.ALL);
+        export.exportTo(source, current, null, "Fixture", VERSION, "test\nnote", export.freeze(), null);
+
+        // A second copy in the retired directory must not appear in either instance.
+        Path other = Files.createDirectory(source.resolve("gtnh-migration-exports")).resolve("copy.zip");
+        Files.copy(current, other);
+        Path retired = current.resolveSibling("unsupported.zip");
+        try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(retired))) {
+            zip.putNextEntry(new ZipEntry("gtnh-migration-manifest.json"));
+            zip.write("{\"formatVersion\":1,\"items\":[]}".getBytes(StandardCharsets.UTF_8));
+        }
+        for (Path instance : List.of(source, target)) {
+            var found = ArchiveDiscovery.find(instance, null);
+            // Unsupported files in exports remain visible for diagnostics only.
+            assertEquals(List.of(current, retired), found.stream().map(zip -> zip.path).toList());
+            assertTrue(found.get(1).exportedAt.isEmpty());
+            assertTrue(found.get(1).counts.isEmpty());
+            assertEquals(1, found.get(0).fileCount);
+            assertEquals("test note", found.get(0).note);
+            assertEquals(BuildVersion.VALUE, found.get(0).modVersion);
+        }
+        try (DataSource data = DataSource.openResolved(current)) {
+            data.verifyContents(null);
+            var manifest = MiniJson.asObject(MiniJson.parseMetadata(
+                new String(data.readFile(TransferManifest.ENTRY), StandardCharsets.UTF_8)));
+            assertArrayEquals(preferences, data.readFile(map));
+            var info = MiniJson.asObject(MiniJson.asObject(manifest.get("files")).get(map));
+            assertEquals(preferences.length, MiniJson.asInt(info.get("size"), -1));
+            assertEquals(Sha256.toHex(Sha256.sha256Digest().digest(preferences)), info.get("sha256"));
+            assertNull(data.modSnapshot());
+        }
+        assertThrows(IOException.class,
+            () -> MigrationPreview.read(Mode.ZIP, retired, target, "", VERSION, null));
+        assertFalse(Files.exists(target.resolve(map)));
+        assertTrue(BackupCatalog.list(target).isEmpty());
+        fixture(target, map, "{\n  \"showGrid\": false,\n  \"local\": 42\n}\n".getBytes(StandardCharsets.UTF_8));
+        MigrationPreview preview = MigrationPreview.read(Mode.ZIP, current, target, "", VERSION, null);
+        preview.choices.apply(Preset.ALL);
+        preview.importInto(target, "", VERSION, preview.freeze(), null);
+        assertEquals("{\n  \"showGrid\": true,\n  \"local\": 42\n}\n", text(target.resolve(map)));
+        assertArrayEquals(Files.readAllBytes(other), Files.readAllBytes(current));
+    }
+
     @Test void exportNeverReplacesAnInputOrAChangedDestination(@TempDir Path root) throws IOException {
         Path game = source(root), input = game.resolve("resourcepacks/new.zip");
         var preview = MigrationPreview.read(Mode.EXPORT, game, game, "", VERSION, null);
@@ -216,10 +278,11 @@ class MigrationPreviewTest {
         byte[] pack = Files.readAllBytes(source.resolve("resourcepacks/new.zip"));
         Path archive = root.resolve("damaged.zip");
         try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(archive))) {
-            TransferManifest.write(zip, "Fixture", VERSION, "", List.of(), java.util.Map.of(
-                "options.txt", Sha256.toHex(Sha256.sha256Digest().digest(options)),
-                "resourcepacks/new.zip", Sha256.toHex(Sha256.sha256Digest().digest(pack)),
-                "screenshots/damaged.png", "0000000000000000000000000000000000000000000000000000000000000000"), null);
+            TransferManifest.write(zip, "Fixture", VERSION, "",
+                List.of(MigrationItem.simple(MigrationItem.Category.PACKS, "new.zip", "")), java.util.Map.of(
+                "options.txt", new FileInfo(options.length, Sha256.toHex(Sha256.sha256Digest().digest(options))),
+                "resourcepacks/new.zip", new FileInfo(pack.length, Sha256.toHex(Sha256.sha256Digest().digest(pack))),
+                "screenshots/damaged.png", new FileInfo(3, "0000000000000000000000000000000000000000000000000000000000000000")), null);
             zip.putNextEntry(new ZipEntry("options.txt"));
             zip.write(options);
             zip.putNextEntry(new ZipEntry("resourcepacks/new.zip"));

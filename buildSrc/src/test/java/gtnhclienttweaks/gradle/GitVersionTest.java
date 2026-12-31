@@ -28,6 +28,7 @@ class GitVersionTest {
         builder.environment().keySet().removeIf(key -> key.startsWith("GIT_"));
         builder.environment().put("GIT_CONFIG_GLOBAL", directory.resolve(".git/no-global-config").toString());
         builder.environment().put("GIT_CONFIG_NOSYSTEM", "1");
+        builder.environment().put("GIT_COMMITTER_DATE", "2026-12-31T16:05:00+00:00");
         Process process = builder.start();
         String log = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         assertEquals(0, process.waitFor(), log);
@@ -79,7 +80,7 @@ class GitVersionTest {
     }
 
     @Test void ordinaryTagAndEveryRevisionMustBeReachable() throws Exception {
-        git("tag", "-a", "2.9-v0.4.2", "-m", "historical release");
+        git("tag", "-a", "2.9/v0.4.2", "-m", "release");
         git("switch", "-c", "revision");
         commit("first revision");
         git("tag", "2.9/v0.4.2+rev1");
@@ -88,7 +89,7 @@ class GitVersionTest {
         git("merge", "--no-ff", "revision", "-m", "second revision");
         git("tag", "2.9/v0.4.2+rev2");
         assertEquals("2.9-0.4.2+rev2", version("2.9/v0.4.2+rev2"));
-        assertTrue(version("").startsWith("2.9-0.4.2+rev2+dev0.UTC8."));
+        assertTrue(version("").startsWith("2.9-0.4.2+rev2+snapshot0_UTC8_"));
     }
 
     @Test void bootstrapAndOtherTracksCannotReplaceTheOrdinaryTag() throws Exception {
@@ -107,18 +108,26 @@ class GitVersionTest {
         rejected("2.9/v0.4.2+rev3", "preceding revision");
     }
 
-    @Test void unmergedTagsReserveNamesButCannotSupplyARevision() throws Exception {
+    @Test void unmergedTagsCannotSupplyARevision() throws Exception {
         git("tag", "2.9/v0.4.2");
         git("switch", "-c", "other");
         commit("unmerged");
         git("tag", "2.9/v0.4.2+rev1");
         git("tag", "2.9-v0.4.3-beta1");
         git("switch", "main");
-        assertTrue(version("").startsWith("2.9-0.4.2+dev0.UTC8."));
+        assertTrue(version("").startsWith("2.9-0.4.2+snapshot0_UTC8_"));
         git("tag", "2.9/v0.4.2+rev2");
         rejected("2.9/v0.4.2+rev2", "preceding revision");
-        git("tag", "2.9/v0.4.3-beta1");
-        rejected("2.9/v0.4.3-beta1", "Version already has a tag");
+        assertNull(VersionRules.parseTag("2.9-v0.4.3-beta1"));
+        assertNull(VersionRules.parse("0.4.3-beta1"));
+    }
+
+    @Test void bootstrapCountsFromTheRootUntilThisTrackHasAReachableTag() throws Exception {
+        commit("before first release");
+        assertTrue(version("").startsWith("2.9-0.4.1+snapshot1_UTC8_"));
+        git("tag", "2.10/v1.0.0");
+        commit("still no tag for this track");
+        assertTrue(version("").startsWith("2.9-0.4.1+snapshot2_UTC8_"));
     }
 
     @Test void developmentCountsAllCommitsOutsideEachTaggedHistory() throws Exception {
@@ -132,21 +141,23 @@ class GitVersionTest {
         git("merge", "--no-ff", "side", "-m", "merge side");
 
         // Both tag..HEAD ranges contain three commits. Public version takes precedence over stage.
-        assertTrue(version("").startsWith("2.9-0.4.3+dev3.UTC8."));
+        assertTrue(version("").startsWith("2.9-0.4.3+snapshot3_UTC8_"));
         // Both tips are parents of HEAD, but only main's commit and the merge are outside side.
-        git("tag", "-a", "v2.9-0.4.2", "-m", "historical release", "side");
-        assertTrue(version("").startsWith("2.9-0.4.2+dev2.UTC8."));
+        git("tag", "-a", "2.9/v0.4.2", "-m", "release", "side");
+        assertTrue(version("").startsWith("2.9-0.4.2+snapshot2_UTC8_"));
     }
 
     @Test void stagesKeepTheirBaselineAndDevelopmentUsesTheNearestTag() throws Exception {
         git("switch", "-c", "dev/2.9-config-editor");
-        assertTrue(version("").startsWith("2.9-0.4.1+dev.config-editor.0.UTC8."));
+        String build = "_UTC8_20270101_0005_" + git("rev-parse", "--short=7", "HEAD").trim();
+        assertEquals("2.9-0.4.1+snapshot0_config-editor" + build, version(""));
         git("tag", "2.9/v0.4.1+stage1");
         assertEquals("2.9-0.4.1+stage1", version("2.9/v0.4.1+stage1"));
         git("tag", "2.9/v0.4.1+stage9");
         git("tag", "2.9/v0.4.1+stage10");
         git("tag", "2.10/v9.9.9");
-        assertTrue(version("").startsWith("2.9-0.4.1+stage10+dev.config-editor.0.UTC8."));
+        assertEquals("2.9-0.4.1+stage10+snapshot0_config-editor" + build, version(""));
+        assertNull(VersionRules.parseTag("2.9/v0.4.1+stage10+snapshot0_config-editor" + build));
         commit("advance");
         git("tag", "2.9/v0.4.2+stage1");
         rejected("2.9/v0.4.2+stage1", "public baseline");
@@ -161,7 +172,7 @@ class GitVersionTest {
         git("switch", "-c", "dev/2.10-task");
         rejected("", "compatibility track");
         git("switch", "--detach");
-        assertTrue(version("").startsWith("2.9-0.4.1+dev0.UTC8."));
+        assertTrue(version("").startsWith("2.9-0.4.1+snapshot0_UTC8_"));
     }
 
     @Test void releaseTagsMustAdvanceAndPointToCleanHead() throws Exception {
@@ -172,8 +183,9 @@ class GitVersionTest {
         git("tag", "2.9/v0.4.2-pre2");
         rejected("2.9/v0.4.2-pre2", "backwards");
         git("tag", "2.9/v0.4.2-rc1");
+        String clean = version("");
         Files.writeString(directory.resolve("untracked.txt"), "dirty");
         rejected("2.9/v0.4.2-rc1", "clean worktree");
-        assertTrue(version("").endsWith(".dirty"));
+        assertEquals(clean + "_dirty", version(""));
     }
 }

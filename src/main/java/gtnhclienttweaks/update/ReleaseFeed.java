@@ -56,7 +56,7 @@ public record ReleaseFeed(Map<String, Object> stable, Map<String, Object> prerel
         Parsed release = version(MiniJson.asString(entry.get("version"), ""), track);
         Object size = entry.get("size");
         if (!release.jarFileName().equals(entry.get("fileName")) || !minecraft.equals(entry.get("mcVersion"))
-                || !(entry.get("sha256") instanceof String sha) || sha.length() != 64 || !Sha256.isValidSha256(sha)
+                || !(entry.get("sha256") instanceof String sha) || !Sha256.isValidSha256(sha)
                 || !(size instanceof Number bytes) || !bytes.toString().matches("[1-9][0-9]{0,7}")
                 || bytes.longValue() > VersionRules.MAX_DOWNLOAD_BYTES
                 || MiniJson.asString(entry.get("summary"), "").isBlank()
@@ -85,16 +85,15 @@ public record ReleaseFeed(Map<String, Object> stable, Map<String, Object> prerel
     public static void validateCompatibility(String track, Map<String, Object> entry) {
         String range = MiniJson.asString(entry.get("gtnhRange"), "");
         String[] bounds = range.split("–", -1);
-        if (bounds.length > 2 || endpoint(track, bounds[0]).compareProductVersion(endpoint(track, bounds[bounds.length - 1])) > 0)
+        if (bounds.length > 2 || endpoint(track, bounds[0]) > endpoint(track, bounds[bounds.length - 1]))
             throw new IllegalArgumentException("Invalid gtnhRange for " + track + " " + range);
         DependencyVersion.parseRequiredMods(entry.get("requiredMods"));
     }
 
-    private static Parsed endpoint(String track, String value) {
-        Parsed parsed = VersionRules.parse(value);
-        if (parsed == null || !parsed.track().isEmpty() || !parsed.isStable()
+    private static int endpoint(String track, String value) {
+        if (!value.matches("(?:0|[1-9][0-9]*)(?:\\.(?:0|[1-9][0-9]*)){2}")
                 || !(value.equals(track) || value.startsWith(track + ".")))
             throw new IllegalArgumentException("Pack version " + value + " does not belong to " + track);
-        return parsed;
+        return Integer.parseInt(value.substring(value.lastIndexOf('.') + 1));
     }
 }

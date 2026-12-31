@@ -12,6 +12,7 @@ import org.lwjgl.opengl.GL11;
 
 public final class UiChrome {
     public static final String VERSION = ModVersion.displayVersion(BuildVersion.VALUE);
+    private static final String SNAPSHOT_INFO = ModVersion.snapshotInfo(BuildVersion.VALUE);
     public static final int CARD_BG = 0x70000000;
     public static final int LIST_BG = 0x84000000;
     public static final int LIST_EDGE = 0xff3e3e3e;
@@ -71,26 +72,22 @@ public final class UiChrome {
     public static void entryTitle(FontRenderer fr, int width, String title) {
         centered(fr, title, width / 2, 15, width - 12, TEXT_PRIMARY);
         String credit = L10n.tr("gtnhclienttweaks.chrome.credit", VERSION);
-        if (fr.getStringWidth(credit) <= width - 12) {
-            centered(fr, credit, width / 2, 30, width - 12, TEXT_SUB);
-        } else {
-            centered(fr, L10n.tr("gtnhclienttweaks.chrome.creditShort"), width / 2, 28, width - 12, TEXT_SUB);
-            versionLine(fr, VERSION, width / 2, 39, width - 12);
-        }
+        versionLine(fr, credit, width / 2, SNAPSHOT_INFO.isEmpty() ? 30 : 28, width - 12, TEXT_SUB);
+        if (!SNAPSHOT_INFO.isEmpty()) versionLine(fr, SNAPSHOT_INFO, width / 2, 39, width - 12, TEXT_MUTED);
     }
 
     // Preserve the hash on narrow screens even for a long stage and task name.
-    public static void versionLine(FontRenderer fr, String text, int center, int y, int width) {
+    public static void versionLine(FontRenderer fr, String text, int center, int y, int width, int color) {
         int length = fr.getStringWidth(text);
         if (length <= width) {
-            centered(fr, text, center, y, width, TEXT_SUB);
+            fr.drawStringWithShadow(text, center - length / 2, y, color);
             return;
         }
         GL11.glPushMatrix();
         try {
             GL11.glTranslatef(center, 0, 0);
             GL11.glScalef((float) Math.max(1, width) / length, 1, 1);
-            fr.drawStringWithShadow(text, -length / 2, y, TEXT_SUB);
+            fr.drawStringWithShadow(text, -length / 2, y, color);
         } finally {
             GL11.glPopMatrix();
         }

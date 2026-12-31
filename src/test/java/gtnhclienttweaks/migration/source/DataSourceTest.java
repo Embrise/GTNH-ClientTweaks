@@ -1,6 +1,8 @@
 package gtnhclienttweaks.migration.source;
 
 import gtnhclienttweaks.common.Sha256;
+import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.source.TransferManifest.FileInfo;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -66,30 +68,45 @@ class DataSourceTest {
             assertThrows(IOException.class, () -> DataSource.openResolved(path));
         }
         try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(path))) {
-            TransferManifest.write(zip, "Player", "GTNH 2.9.3", "", List.of(), java.util.Map.of(), null);
+            TransferManifest.write(zip, "Player", "GTNH 2.9.3", "", ITEMS, java.util.Map.of(), null);
             zip.putNextEntry(new ZipEntry("options.txt"));
             zip.write(1);
         }
         assertThrows(IOException.class, () -> DataSource.openResolved(path));
     }
 
-    @Test void missingDigestTableIsNeverTreatedAsAnEmptyOne(@TempDir Path game) throws IOException {
+    @Test void malformedIndexNeverReachesImport(@TempDir Path game) throws IOException {
         Path path = game.resolve("incomplete.zip");
-        try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(path))) {
-            zip.putNextEntry(new ZipEntry(TransferManifest.ENTRY));
-            zip.write(("{\"producer\":\"test\",\"instance\":\"local\",\"pack\":\"GTNH 2.9.3\","
-                + "\"created\":\"2026-01-01 12:00:00\",\"note\":\"\",\"categories\":[],\"worlds\":[]}")
-                .getBytes(StandardCharsets.UTF_8));
+        String listing = "{\"producer\":\"2.9-0.5.0\",\"instance\":\"local\",\"pack\":\"GTNH 2.9.3\","
+            + "\"created\":\"2026-01-01 12:00:00\",\"note\":\"\",\"categories\":[\"GAME\"],\"worlds\":[]";
+        String entry = ",\"files\":{\"options.txt\":{\"size\":3,\"sha256\":\"" + ABC_SHA + "\"}}";
+        for (String bad : List.of("", entry.replace(ABC_SHA, " " + ABC_SHA), entry.replace("3,", "-1,"),
+                entry.replace("3,", "3.0,"), entry.replace("options.txt", "../options.txt"),
+                entry + ",\"extra\":false", entry + ",\"mods\":[]")) {
+            try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(path))) {
+                zip.putNextEntry(new ZipEntry(TransferManifest.ENTRY));
+                zip.write((listing + bad + "}").getBytes(StandardCharsets.UTF_8));
+                zip.putNextEntry(new ZipEntry("options.txt"));
+                zip.write("abc".getBytes(StandardCharsets.UTF_8));
+            }
+            assertNull(ArchiveDiscovery.peek(path), bad);
+            assertThrows(IOException.class, () -> DataSource.openResolved(path), bad);
         }
-        assertNull(ArchiveDiscovery.peek(path));
-        assertThrows(IOException.class, () -> DataSource.openResolved(path));
     }
+
+    @Test void rejectsIncorrectFileSizeBeforeReadingPayload(@TempDir Path game) throws IOException {
+        Path file = archive(game, new byte[]{1, 2});
+        assertThrows(IOException.class, () -> DataSource.openResolved(file));
+    }
+
+    private static final List<MigrationItem> ITEMS = List.of(
+        MigrationItem.simple(MigrationItem.Category.PACKS, "pack.zip", ""));
 
     private static Path archive(Path game, byte[] bytes) throws IOException {
         Path file = game.resolve("migration.zip");
         try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(file))) {
-            TransferManifest.write(zip, "Fixture", "GTNH 2.9.3", "", List.of(), java.util.Map.of(
-                "options.txt", ABC_SHA, "resourcepacks/pack.zip", ABC_SHA, "resourcepacks/sub/nested.txt", ABC_SHA), null);
+            TransferManifest.write(zip, "Fixture", "GTNH 2.9.3", "", ITEMS, java.util.Map.of(
+                "options.txt", new FileInfo(3, ABC_SHA), "resourcepacks/pack.zip", new FileInfo(3, ABC_SHA), "resourcepacks/sub/nested.txt", new FileInfo(3, ABC_SHA)), null);
             zip.putNextEntry(new ZipEntry("options.txt"));
             zip.write(bytes);
             for (String path : Arrays.asList("resourcepacks/pack.zip", "resourcepacks/sub/nested.txt")) {

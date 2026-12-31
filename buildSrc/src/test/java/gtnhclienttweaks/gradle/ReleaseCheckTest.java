@@ -21,6 +21,11 @@ class ReleaseCheckTest {
         assertThrows(GradleException.class, () -> ReleaseCheck.verify("2.9-v0.4.2", null, false));
     }
 
+    @Test void historicalTagsReserveTheNameButDoNotRequireTheNewFeed() {
+        ReleaseCheck.check(TARGET, List.of("2.9-v0.4.2-beta1"), "v2.9-0.4.0", 404, "");
+        assertThrows(GradleException.class, () -> ReleaseCheck.check(TARGET, List.of("2.9-v0.4.2-beta2"), "", 404, ""));
+    }
+
     @Test void publicTagsReserveAllSpellingsAndOrderByNumericStage() {
         for (String tag : List.of("2.9-v0.4.2-beta2", "2.9/v0.4.2-beta10", "2.9-0.4.2", "v2.9-0.4.2-rc1")) {
             GradleException conflict = assertThrows(GradleException.class,
@@ -55,9 +60,9 @@ class ReleaseCheckTest {
         ReleaseCheck.check(VersionRules.parseTag("2.9/v0.4.1+rev11"), List.of(), "", 200, live);
     }
 
-    @Test void missingManifestIsAllowedOnlyForANewLine() {
+    @Test void missingManifestIsAllowedOnlyBeforeTheFirstCanonicalRelease() {
         ReleaseCheck.check(TARGET, List.of("2.10-v0.4.1"), "2.9/v0.4.1+stage1\n" + TARGET.tag(), 404, "");
-        assertThrows(GradleException.class, () -> ReleaseCheck.check(TARGET, List.of("2.9-v0.4.1"), "", 404, ""));
+        assertThrows(GradleException.class, () -> ReleaseCheck.check(TARGET, List.of("2.9/v0.4.1"), "", 404, ""));
         assertThrows(GradleException.class, () -> ReleaseCheck.check(TARGET, List.of(), "2.9/v0.4.1", 404, ""));
         assertThrows(GradleException.class, () -> ReleaseCheck.check(TARGET, List.of(), "", 503, LIVE));
     }

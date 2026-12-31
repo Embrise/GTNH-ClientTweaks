@@ -13,6 +13,7 @@ import gtnhclienttweaks.migration.settings.PersonalSettings;
 import gtnhclienttweaks.migration.source.DataSource;
 import gtnhclienttweaks.migration.source.SourceInfo;
 import gtnhclienttweaks.migration.source.TransferManifest;
+import gtnhclienttweaks.migration.source.TransferManifest.FileInfo;
 import gtnhclienttweaks.migration.source.ZipDataSource;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -45,7 +46,7 @@ final class ArchiveWriter {
         ExportDestination.checkWrite(srcRoot, zipTarget, destination.approved());
         String pack = destination.pack();
         if (pack == null || pack.trim().isEmpty()) pack = SourceInfo.detectModpackVersion(srcRoot, null);
-        Object mods = plan.shareMods ? ModCheck.snapshot(srcRoot, pack, progress) : null;
+        var mods = plan.shareMods ? ModCheck.snapshot(srcRoot, pack, progress) : null;
         try (StagingArea work = managed ? new StagingArea(srcRoot) : null) {
             Path parent = managed ? work.dir : zipTarget.getParent();
             Path tmpZip = Files.createTempFile(parent, "gtnh-mig-", ".tmp");
@@ -57,8 +58,8 @@ final class ArchiveWriter {
                         throw DataSource.invalid();
                 }
                 try (ZipOutputStream zip = new ZipOutputStream(Files.newOutputStream(tmpZip), StandardCharsets.UTF_8)) {
-                    var hashes = writeFiles(zip, source, items, payload, files, progress);
-                    TransferManifest.write(zip, destination.instance(), pack, destination.note(), items, hashes, mods);
+                    var index = writeFiles(zip, source, items, payload, files, progress);
+                    TransferManifest.write(zip, destination.instance(), pack, destination.note(), items, index, mods);
                 }
                 DiscoveredSource receipt;
                 try (ZipDataSource validated = new ZipDataSource(tmpZip)) {
@@ -95,9 +96,9 @@ final class ArchiveWriter {
         return item.category.personal() || item.category == MigrationItem.Category.PACK_ORDER;
     }
 
-    private static Map<String, String> writeFiles(ZipOutputStream zip, DataSource source, List<MigrationItem> items,
+    private static Map<String, FileInfo> writeFiles(ZipOutputStream zip, DataSource source, List<MigrationItem> items,
             Map<String, MigrationItem> paths, PreviewFiles files, MigrationProgress.Listener progress) throws IOException {
-        Map<String, String> hashes = new LinkedHashMap<>();
+        Map<String, FileInfo> index = new LinkedHashMap<>();
         DigestOutputStream stream = new DigestOutputStream(zip, Sha256.sha256Digest());
         byte[] buffer = new byte[65536];
         int count = 0, total = paths.size();
@@ -118,11 +119,11 @@ final class ArchiveWriter {
                     stream.write(ServerMigration.selectedBytes(files.settings.source(source, path), items));
                 else file.transfer(path, stream, buffer, progress);
                 zip.closeEntry();
-                hashes.put(path, Sha256.toHex(stream.getMessageDigest().digest()));
+                index.put(path, new FileInfo(output.getSize(), Sha256.toHex(stream.getMessageDigest().digest())));
             }
         }
         if (count > 0) MigrationProgress.report(progress,
             L10n.tr("gtnhclienttweaks.migration.progress.pack", count, count), count, count);
-        return hashes;
+        return index;
     }
 }

@@ -14,7 +14,7 @@ import org.gradle.api.GradleException;
 
 /** Check the public repository and update channel before tagging and in tag CI. */
 public final class ReleaseCheck {
-    private static final String PUBLIC_REPOSITORY = "https://github.com/Embrise/GTNH-ClientTweaks.git";
+    static final String PUBLIC_REPOSITORY = "https://github.com/Embrise/GTNH-ClientTweaks";
 
     private ReleaseCheck() {}
 
@@ -61,7 +61,7 @@ public final class ReleaseCheck {
         // No credentials or checkout authorization headers are needed for this public repository.
         ProcessBuilder git = new ProcessBuilder("git", "-c", "credential.helper=", "-c", "http.extraHeader=",
             "-c", "http.https://github.com/.extraHeader=", "-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=30",
-            "ls-remote", "--tags", "--refs", PUBLIC_REPOSITORY).directory(directory).redirectError(ProcessBuilder.Redirect.DISCARD);
+            "ls-remote", "--tags", "--refs", PUBLIC_REPOSITORY + ".git").directory(directory).redirectError(ProcessBuilder.Redirect.DISCARD);
         git.environment().put("GIT_TERMINAL_PROMPT", "0");
         Process process = git.start();
         try (var output = process.inputReader(StandardCharsets.UTF_8)) {
@@ -131,9 +131,12 @@ public final class ReleaseCheck {
     private static boolean checkTags(Parsed candidate, List<String> tags, String source) {
         boolean established = false;
         for (String tag : tags) {
-            Parsed prior = GitVersion.readTag(tag);
+            // Older tags still reserve a version. They did not publish this feed.
+            Parsed prior = VersionRules.parseTag(tag);
+            if (prior == null && tag.length() <= 200)
+                prior = VersionRules.parse(tag.replaceFirst("^v?([0-9.]+)-v?", "$1-"));
             if (!VersionRules.sameTrack(candidate, prior) || !prior.isTrackedRelease()) continue;
-            established = true;
+            established |= tag.equals(prior.tag());
             requireAdvance(candidate, prior, source);
         }
         return established;

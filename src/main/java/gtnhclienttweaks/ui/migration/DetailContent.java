@@ -94,6 +94,11 @@ final class DetailContent {
                 ? "gtnhclienttweaks.migration.detail.label.packModified"
                 : "gtnhclienttweaks.migration.detail.label.packExported"), time, UiChrome.TEXT_SUB, false, 2);
         }
+        if (s.isZip && s.exportedAt.isEmpty()) {
+            card.accentBorder = UiChrome.WARNING_EDGE;
+            card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.contents"),
+                L10n.tr("gtnhclienttweaks.migration.detail.unreadablePack"), UiChrome.ACCENT_GOLD, false, 2);
+        }
         String contents = formatCategoryCounts(s.counts, s.fileCount);
         if (!contents.isEmpty()) {
             card.addSpaced(L10n.tr("gtnhclienttweaks.migration.detail.label.contents"),

@@ -14,7 +14,6 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -62,13 +61,14 @@ public final class UpdateFiles {
 
     private static final Pattern ROLLBACK = Pattern.compile("(GTNH-ClientTweaks-.+\\.jar)\\.([0-9a-f]{64})" + Pattern.quote(UpdateApplier.ROLLBACK_SUFFIX));
     private static final int BACKUP_LIMIT = 3;
+    private record Rollback(Path file, long time, String name, String sha) {}
 
-    // Only prune backups whose name, digest and embedded release all agree.
+    // Only retire verified backups from our own update transactions.
     static void pruneRollbacks(Path mods, String version) {
         VersionRules.Parsed release = VersionRules.parse(version);
         if (mods == null || release == null || !release.isTrackedRelease()) return;
         Path standard = mods.resolve(release.jarFileName());
-        Map<Path, Long> times = new HashMap<>();
+        List<Rollback> backups = new ArrayList<>();
         long now = System.currentTimeMillis();
         try (DirectoryStream<Path> files = Files.newDirectoryStream(mods, "*" + UpdateApplier.ROLLBACK_SUFFIX)) {
             for (Path path : files) {
@@ -76,32 +76,35 @@ public final class UpdateFiles {
                 if (match.matches() && UpdateApplier.standardNames(mods.resolve(match.group(1)), standard)
                         && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
                     long time = Files.getLastModifiedTime(path, LinkOption.NOFOLLOW_LINKS).toMillis();
-                    if (time <= now) times.put(path, time);
+                    if (time <= now) backups.add(new Rollback(path, time, match.group(1), match.group(2)));
                 }
             }
         } catch (IOException | RuntimeException ignored) {
             return;
         }
-        if (times.size() <= BACKUP_LIMIT) return;
-        List<Path> ordered = new ArrayList<>(times.keySet());
-        ordered.sort(Comparator.comparingLong((Path p) -> times.get(p)).reversed());
+        if (backups.size() <= BACKUP_LIMIT) return;
+        backups.sort(Comparator.comparingLong(Rollback::time).reversed());
         int kept = 0;
         long cutoff = Long.MIN_VALUE;
-        for (Path path : ordered) {
-            java.util.regex.Matcher match = ROLLBACK.matcher(path.getFileName().toString());
-            if (!match.matches() || !VersionRules.matchesReleaseJarName(verifiedVersion(path, match.group(2)), match.group(1))) continue;
-            if (++kept <= BACKUP_LIMIT) {
-                cutoff = times.get(path);
-            } else if (times.get(path) < cutoff) {
-                Path proof = UpdateApplier.captureRecord(path);
-                try {
-                    if (proof != null && Files.getLastModifiedTime(proof, LinkOption.NOFOLLOW_LINKS).toMillis() == times.get(path))
-                        UpdateApplier.retireVerifiedFile(path, proof, match.group(2));
-                } catch (IOException | SecurityException ignored) {
-                    // Uncertain rollback files stay in place.
-                } finally {
-                    UpdateApplier.releaseRecord(proof);
+        for (Rollback backup : backups) {
+            boolean prune = kept == BACKUP_LIMIT;
+            if (prune && backup.time >= cutoff) continue;
+            // Timestamps order backups but cannot identify the file we are about to remove.
+            Path proof = prune ? UpdateApplier.captureRecord(backup.file) : null;
+            try {
+                Path file = prune ? proof : backup.file;
+                if (file == null || Files.getLastModifiedTime(file, LinkOption.NOFOLLOW_LINKS).toMillis() != backup.time) continue;
+                VersionRules.Parsed embedded = VersionRules.parse(verifiedVersion(file, backup.sha));
+                if (!VersionRules.sameTrack(release, embedded) || !embedded.isTrackedRelease()
+                        || !embedded.jarFileName().equals(backup.name)) continue;
+                if (prune) UpdateApplier.retireVerifiedFile(backup.file, proof, backup.sha);
+                else {
+                    kept++;
+                    cutoff = backup.time;
                 }
+            } catch (IOException | SecurityException ignored) {
+            } finally {
+                UpdateApplier.releaseRecord(proof);
             }
         }
     }

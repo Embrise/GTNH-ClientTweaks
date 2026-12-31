@@ -122,8 +122,6 @@ public final class SourceInfo {
     }
 
     public static boolean isNewerModVersion(String packModVersion, String currentModVersion) {
-        VersionRules.Parsed pack = VersionRules.parse(packModVersion == null ? null : packModVersion.trim());
-        VersionRules.Parsed current = VersionRules.parse(currentModVersion == null ? null : currentModVersion.trim());
-        return pack != null && current != null && pack.compareProductVersion(current) > 0;
+        return VersionRules.isNewerOnSameTrack(packModVersion, currentModVersion);
     }
 }

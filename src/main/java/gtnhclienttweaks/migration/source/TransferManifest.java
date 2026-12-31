@@ -22,6 +22,7 @@ import java.util.EnumMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipFile;
 import java.util.zip.ZipOutputStream;
@@ -34,18 +35,23 @@ public final class TransferManifest {
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss")
         .withResolverStyle(ResolverStyle.STRICT);
 
-    final DiscoveredSource source;
-    final Map<String, String> hashes;
-    final Object mods;
+    private static final Set<String> FIELDS = Set.of("producer", "created", "instance", "pack",
+        "note", "categories", "worlds", "files", "mods");
 
-    private TransferManifest(DiscoveredSource source, Map<String, String> hashes, Object mods) {
+    public record FileInfo(long size, String sha256) {}
+
+    final DiscoveredSource source;
+    final Map<String, FileInfo> files;
+    final Map<String, Object> mods;
+
+    private TransferManifest(DiscoveredSource source, Map<String, FileInfo> files, Map<String, Object> mods) {
         this.source = source;
-        this.hashes = hashes;
+        this.files = files;
         this.mods = mods;
     }
 
     public static void write(ZipOutputStream zip, String instance, String pack, String note,
-            List<MigrationItem> selection, Map<String, String> hashes, Object mods) throws IOException {
+            List<MigrationItem> selection, Map<String, FileInfo> files, Map<String, Object> mods) throws IOException {
         List<String> categories = new ArrayList<>(), worlds = new ArrayList<>();
         for (MigrationItem item : selection) {
             categories.add(item.category.name());
@@ -59,7 +65,13 @@ public final class TransferManifest {
         data.put("note", SourceInfo.normalizeNote(note));
         data.put("categories", categories);
         data.put("worlds", worlds);
-        data.put("sha256", hashes);
+        Map<String, Object> index = new LinkedHashMap<>();
+        for (var file : files.entrySet()) {
+            MigrationProgress.checkCancelled();
+            FileInfo info = file.getValue();
+            index.put(file.getKey(), Map.of("size", info.size(), "sha256", info.sha256()));
+        }
+        data.put("files", index);
         if (mods != null) data.put("mods", mods);
         byte[] bytes = (MiniJson.toJson(data, false) + "\n").getBytes(StandardCharsets.UTF_8);
         if (bytes.length > LIMIT) throw invalid();
@@ -75,25 +87,36 @@ public final class TransferManifest {
         try (var input = new DataSource.OpenedFile(zip.getInputStream(entry), entry.getSize(), 0, entry.getCrc())) {
             String json = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(input.read())).toString();
             Map<String, Object> data = MiniJson.asObject(MiniJson.parseMetadata(json));
-            if (data == null) throw invalid();
+            if (data == null || !FIELDS.containsAll(data.keySet())) throw invalid();
+            Map<String, Object> mods = MiniJson.asObject(data.get("mods"));
+            if (mods == null && data.containsKey("mods")) throw invalid();
+            String note = text(data, "note");
+            if (!note.equals(SourceInfo.normalizeNote(note))) throw invalid();
             String created = text(data, "created");
             LocalDateTime.parse(created, TIME);
             Map<SummaryGroup, Integer> counts = new EnumMap<>(SummaryGroup.class);
             for (String name : strings(data, "categories")) counts.merge(Category.valueOf(name).summaryGroup(), 1, Integer::sum);
             List<String> worlds = strings(data, "worlds");
-            if (worlds.size() != counts.getOrDefault(SummaryGroup.WORLD, 0)) throw invalid();
-            Map<String, Object> files = MiniJson.asObject(data.get("sha256"));
-            if (files == null || files.containsKey(ENTRY)) throw invalid();
-            Map<String, String> hashes = new LinkedHashMap<>();
-            for (var file : files.entrySet()) {
+            if (counts.isEmpty() || worlds.size() != counts.getOrDefault(SummaryGroup.WORLD, 0)) throw invalid();
+            Map<String, Object> index = MiniJson.asObject(data.get("files"));
+            if (index == null || index.isEmpty() || index.containsKey(ENTRY) || index.size() != zip.size() - 1)
+                throw invalid();
+            Map<String, FileInfo> files = new LinkedHashMap<>();
+            for (var file : index.entrySet()) {
                 MigrationProgress.checkCancelled();
-                if (!(file.getValue() instanceof String hash) || !Sha256.isValidSha256(hash)) throw invalid();
-                hashes.put(file.getKey(), hash);
+                String name = file.getKey();
+                Map<String, Object> info = MiniJson.asObject(file.getValue());
+                if (name.isEmpty() || !name.equals(DataSource.validateZipPath(name))
+                        || info == null || info.size() != 2 || !(info.get("size") instanceof Number bytes)
+                        || !(info.get("sha256") instanceof String hash) || !Sha256.isValidSha256(hash)) throw invalid();
+                long size = Long.parseLong(bytes.toString());
+                if (size < 0 || !Long.toString(size).equals(bytes.toString())) throw invalid();
+                files.put(name, new FileInfo(size, hash));
             }
             DiscoveredSource source = DiscoveredSource.archive(path, text(data, "instance"), text(data, "pack"),
-                created, SourceInfo.normalizeNote(text(data, "note")), text(data, "producer"),
-                Files.size(path), Files.getLastModifiedTime(path).toMillis(), counts, hashes.size(), worlds);
-            return new TransferManifest(source, hashes, data.get("mods"));
+                created, note, text(data, "producer"), Files.size(path), Files.getLastModifiedTime(path).toMillis(),
+                counts, files.size(), worlds);
+            return new TransferManifest(source, files, mods);
         } catch (IllegalArgumentException | java.time.DateTimeException malformed) {
             throw invalid();
         }
@@ -101,7 +124,7 @@ public final class TransferManifest {
 
     private static String text(Map<String, Object> data, String key) throws IOException {
         if (!(data.get(key) instanceof String value)) throw invalid();
-        return value.trim();
+        return value;
     }
 
     private static List<String> strings(Map<String, Object> data, String key) throws IOException {
