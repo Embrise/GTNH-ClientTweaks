@@ -35,4 +35,4 @@
 
 相同文件会跳过。发现其他标准命名的本模组 JAR 或待更新包时，任务会停止，保留原文件。其他模组不受影响。
 
-[开发、测试与发行](CONTRIBUTING.md) · [版本说明](releases/) · [许可证](LICENSE)
+[本地开发与验收](CONTRIBUTING.md#本地开发与验收) · [构建与测试](CONTRIBUTING.md#环境和任务) · [版本与发行](CONTRIBUTING.md#版本与发行) · [版本说明](releases/) · [许可证](LICENSE)
