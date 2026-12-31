@@ -69,25 +69,30 @@ public final class UpdateManifest {
     }
 
     static UpdateManifest parseEntry(Map<String, Object> root) throws IOException {
-        String version = MiniJson.asString(root.get("version"), "").trim();
         String releaseUrl = MiniJson.asString(root.get("releaseUrl"), FALLBACK_RELEASE_URL).trim();
         String downloadUrl = MiniJson.asString(root.get("downloadUrl"), "").trim();
         String fileName = MiniJson.asString(root.get("fileName"), "").trim();
         String sha256 = MiniJson.asString(root.get("sha256"), "").trim();
-        long size = root.get("size") instanceof Number ? ((Number) root.get("size")).longValue() : 0L;
+        long size = 0L;
+        if (root.get("size") instanceof Number bytes) {
+            try {
+                size = Long.parseLong(bytes.toString());
+            } catch (NumberFormatException invalid) {
+                throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"), invalid);
+            }
+        }
         String gtnhRange = MiniJson.asString(root.get("gtnhRange"), "").trim();
         String summary = MiniJson.asString(root.get("summary"), "").trim();
-        if (version.isEmpty() || downloadUrl.isEmpty() || fileName.isEmpty() || sha256.isEmpty()) {
+        if (!root.containsKey("version") || downloadUrl.isEmpty() || fileName.isEmpty() || sha256.isEmpty()) {
             throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.missingFields"));
         }
+        Parsed release = VersionRules.parseManifestVersion(root);
+        if (release == null) throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"));
 
         // An absent declaration in a published v1 manifest means no extra dependencies.
         Map<String, String[]> reqMods = root.containsKey("requiredMods")
             ? parseRequiredMods(root.get("requiredMods")) : new LinkedHashMap<>();
-        Parsed release = VersionRules.parse(version);
-        if (release == null || !release.isTrackedRelease())
-            throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"));
-        UpdateManifest manifest = new UpdateManifest(version, releaseUrl, downloadUrl, fileName, sha256, size, gtnhRange, summary, reqMods);
+        UpdateManifest manifest = new UpdateManifest(release.value(), releaseUrl, downloadUrl, fileName, sha256, size, gtnhRange, summary, reqMods);
         Map<String, Object> entries = MiniJson.asObject(root.get("history"));
         if (entries != null) {
             for (Map.Entry<String, Object> entry : entries.entrySet()) {
@@ -124,15 +129,15 @@ public final class UpdateManifest {
     static UpdateManifest stable(Map<String, Object> root) throws IOException {
         UpdateManifest fallback = parseEntry(root);
         Parsed base = VersionRules.parse(fallback.version);
+        if (!base.isStable() || base.isRevision())
+            throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"));
         Map<String, Object> entry = MiniJson.asObject(root.get("stableRev"));
-        if (entry == null || !base.isStable() || base.isRevision()) return fallback;
+        if (entry == null) return fallback;
         try {
             UpdateManifest revision = parseEntry(entry);
             Parsed candidate = VersionRules.parse(revision.version);
             if (!candidate.isRevision() || !VersionRules.sameTrack(candidate, base) || !candidate.sameReleaseBase(base)
-                || !Sha256.isValidSha256(revision.sha256) || !isDownloadUrl(revision.downloadUrl)
-                || !VersionRules.matchesReleaseJarName(revision.version, revision.fileName)
-                || revision.size <= 0 || revision.size > UpdateHttp.MAX_DOWNLOAD_BYTES) return fallback;
+                || !revision.hasValidDownload()) return fallback;
             fallback.history.forEach(revision.history::putIfAbsent);
             revision.history.putIfAbsent(fallback.version, fallback.summary);
             return revision;
@@ -141,10 +146,11 @@ public final class UpdateManifest {
         }
     }
 
-    private static boolean isDownloadUrl(String text) {
-        if (!UpdateFiles.isHttpUrl(text)) return false;
+    private boolean hasValidDownload() {
+        if (size <= 0 || size > UpdateHttp.MAX_DOWNLOAD_BYTES || !Sha256.isValidSha256(sha256)
+                || !VersionRules.matchesReleaseJarName(version, fileName) || !UpdateFiles.isHttpUrl(downloadUrl)) return false;
         try {
-            return new java.net.URI(text).getHost() != null;
+            return new java.net.URI(downloadUrl).getHost() != null;
         } catch (java.net.URISyntaxException malformed) {
             return false;
         }
@@ -159,8 +165,7 @@ public final class UpdateManifest {
             if (!VersionRules.isPrerelease(p.version)
                 || !VersionRules.isNewerOnSameTrack(p.version, stable)
                 || !VersionRules.isNewerOnSameTrack(p.version, current)
-                || !Sha256.isValidSha256(p.sha256) || !UpdateFiles.isHttpUrl(p.downloadUrl)
-                || !VersionRules.matchesReleaseJarName(p.version, p.fileName) || p.size <= 0) return null;
+                || !p.hasValidDownload()) return null;
             return p;
         } catch (IOException invalid) {
             return null;
@@ -168,24 +173,11 @@ public final class UpdateManifest {
     }
 
     static Map<String, String[]> parseRequiredMods(Object value) throws IOException {
-        Map<String, Object> raw = MiniJson.asObject(value);
-        if (raw == null) throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"));
-        Map<String, String[]> result = new LinkedHashMap<>();
-        java.util.Set<String> seen = new java.util.HashSet<>();
-        for (Map.Entry<String, Object> entry : raw.entrySet()) {
-            String id = entry.getKey();
-            Map<String, Object> bounds = MiniJson.asObject(entry.getValue());
-            if (id.trim().isEmpty() || !seen.add(id.toLowerCase(Locale.ROOT)) || bounds == null
-                || (bounds.containsKey("min") && !(bounds.get("min") instanceof String))
-                || (bounds.containsKey("max") && !(bounds.get("max") instanceof String)))
-                throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"));
-            String min = MiniJson.asString(bounds.get("min"), "").trim();
-            String max = MiniJson.asString(bounds.get("max"), "").trim();
-            if (!DependencyVersion.validBound(min) || !DependencyVersion.validBound(max))
-                throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"));
-            result.put(id, new String[]{min, max});
+        try {
+            return DependencyVersion.parseRequiredMods(value);
+        } catch (IllegalArgumentException invalid) {
+            throw new IOException(L10n.tr("gtnhclienttweaks.update.manifest.parseError"), invalid);
         }
-        return result;
     }
 
     String requiredModsJson() {

@@ -26,8 +26,8 @@ import net.minecraft.client.Minecraft;
 
 /** The client owns one update session. Background work never mutates a replacement session. */
 public final class UpdateManager {
-    public static final int SCHEMA_VERSION = 1;
-    public static final String MANIFEST_BASE_URL = "https://embrise.github.io/GTNH-ClientTweaks/update/";
+    public static final int SCHEMA_VERSION = VersionRules.SCHEMA_VERSION;
+    public static final String MANIFEST_BASE_URL = VersionRules.MANIFEST_BASE_URL;
 
     public enum State {
         IDLE, CHECKING, UP_TO_DATE, NO_MANIFEST, UPDATE_AVAILABLE, INCOMPATIBLE_UPDATE,
@@ -130,8 +130,7 @@ public final class UpdateManager {
     public static void onFirstScreen() { current.cleanup(); }
 
     public static String manifestUrlForVersion(String version) {
-        String track = VersionRules.extractTrack(version);
-        return track.isEmpty() ? null : MANIFEST_BASE_URL + track + "/v" + SCHEMA_VERSION + ".json";
+        return VersionRules.manifestUrlForVersion(version);
     }
 
     public static void checkAsync(boolean manual) { checkAsync(null, manual); }

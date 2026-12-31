@@ -409,6 +409,13 @@ public final class UpdateApplier {
                 || !Files.isRegularFile(active, LinkOption.NOFOLLOW_LINKS)
                 || !Files.isRegularFile(pending, LinkOption.NOFOLLOW_LINKS)
                 || !availableName(active, advertised)) return false;
+        // The launcher supplies the embedded identity even if an older updater kept a stale pathname.
+        if (backupName == null) backupName = active.getFileName().toString();
+        VersionRules.Parsed current = VersionRules.parseReleaseJarName(backupName);
+        VersionRules.Parsed target = VersionRules.parseReleaseJarName(advertised.getFileName().toString());
+        if (!VersionRules.sameTrack(current, target) || target.compareProductVersion(current) <= 0
+                || !pending.getFileName().toString().equals(target.jarFileName() + ".pending")) return false;
+
         Path transaction = null, oldProof = null, pendingProof = null, incoming = null, held = null, backup = null;
         Path sideProof = null, attemptProof = null, record = null;
         byte[] sideBytes = null, attemptBytes = null;
@@ -440,9 +447,6 @@ public final class UpdateApplier {
                 } catch (IOException | RuntimeException preserve) {}
             }
 
-            // Even a custom or stale active name gets a rollback labelled with the actual version.
-            if (backupName == null) backupName = active.getFileName().toString();
-            else if (VersionRules.parseReleaseJarName(backupName) == null) return false;
             backup = active.resolveSibling(backupName + "." + oldSha + ".rollback");
             boolean reuse = !Files.notExists(backup, LinkOption.NOFOLLOW_LINKS);
             if (!reuse) {

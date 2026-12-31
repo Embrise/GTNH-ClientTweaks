@@ -1,5 +1,7 @@
-import groovy.json.JsonOutput
 import gtnhclienttweaks.common.VersionRules
+import gtnhclienttweaks.gradle.ReleaseCheck
+import gtnhclienttweaks.gradle.ReleaseMetadata
+import org.apache.tools.ant.filters.ReplaceTokens
 import java.security.MessageDigest
 import java.nio.file.Files
 import java.nio.file.StandardCopyOption
@@ -11,6 +13,7 @@ abstract class DistributionFiles {
 
 def productionJar = tasks.named("reobfJar").map { it.outputs.files.singleFile }
 def mods = providers.gradleProperty("modsDir").map { file(it) }.orNull
+def mcVersion = providers.gradleProperty("minecraftVersion").get()
 
 tasks.register("installMod") {
     group = "distribution"
@@ -23,7 +26,7 @@ tasks.register("installMod") {
         }
         File source = productionJar.get()
         def target = mods.toPath().resolve(source.name)
-        for (File dir : [mods, new File(mods, "1.7.10")]) {
+        for (File dir : [mods, new File(mods, mcVersion)]) {
             if (!dir.isDirectory()) continue
             for (File entry : dir.listFiles()) {
                 if (!(entry.name ==~ /(?i)GTNH-ClientTweaks.*\.jar(\.pending)?/)) continue
@@ -47,11 +50,41 @@ tasks.register("installMod") {
 def releaseVersion = version.toString()
 def tag = providers.gradleProperty("releaseTag").getOrElse("")
 def release = VersionRules.parse(releaseVersion)
-def channel = release.isStage() ? "internal" : release.isRevision() ? "rev" : release.isStable() ? "stable" : "prerelease"
+def channel = release.isDevelopment() ? "internal" : release.isRevision() ? "rev" : release.isStable() ? "stable" : "prerelease"
+def compatibility = layout.projectDirectory.file("releases/${release.track()}/compatibility.json")
+def metadata = new ReleaseMetadata(release.track(), providers.fileContents(compatibility).asText.get())
+def packRange = metadata.range()
 def title = "GTNH-ClientTweaks " + release.fullDisplay()
 def notes = release.tag() == null ? null : layout.projectDirectory.file("releases/${release.tag()}/notes.md").asFile
 def releaseDirectory = layout.buildDirectory.dir("release")
 def fileOperations = objects.newInstance(DistributionFiles).operations
+
+tasks.named("processResources") {
+    inputs.property("gtnhRange", packRange)
+    filesMatching("mcmod.info") {
+        filter(ReplaceTokens, tokens: [GTNH_RANGE: packRange])
+    }
+}
+
+tasks.named("test") {
+    systemProperty "gtnhRange", packRange
+}
+
+def candidate = providers.gradleProperty("candidateTag").getOrElse(tag)
+def checkout = layout.projectDirectory.asFile
+def offline = gradle.startParameter.offline
+tasks.register("verifyReleaseAvailable") {
+    group = "verification"
+    description = "Check a proposed -PcandidateTag against the original project and published manifest."
+    doLast {
+        def proposed = VersionRules.parseTag(candidate)
+        if (!VersionRules.sameTrack(release, proposed) || (tag && tag != candidate)) {
+            throw new GradleException("Expected a matching -PcandidateTag=${release.track()}/v<version>.")
+        }
+        if (offline && !proposed.isStage()) throw new GradleException("Public release checks require online access.")
+        ReleaseCheck.verify(candidate, checkout, !tag.isEmpty())
+    }
+}
 
 tasks.register("prepareRelease") {
     group = "distribution"
@@ -59,6 +92,8 @@ tasks.register("prepareRelease") {
     dependsOn("check")
     inputs.property("version", releaseVersion)
     inputs.property("tag", tag)
+    inputs.property("minecraftVersion", mcVersion)
+    inputs.file(compatibility)
     inputs.file(productionJar)
     if (notes != null && channel != "internal") inputs.files(notes)
     outputs.dir(releaseDirectory)
@@ -85,12 +120,7 @@ tasks.register("prepareRelease") {
         new File(destination, "release-channel.txt").setText(channel + "\n", "UTF-8")
         new File(destination, "release-title.txt").setText(title + "\n", "UTF-8")
         if (channel != "internal") {
-            def entry = [
-                version: releaseVersion, fileName: jar.name, sha256: digest, size: jar.length(),
-                gtnhRange: release.track() == "2.9" ? "2.9.0–2.9.3" : release.track(),
-                summary: notes.getText("UTF-8").trim(), requiredMods: [:]
-            ]
-            def json = JsonOutput.prettyPrint(JsonOutput.toJson(entry)) + "\n"
+            def json = metadata.entry(release, mcVersion, digest, jar.length(), notes.getText("UTF-8").trim())
             if (json.getBytes("UTF-8").length > 2 * 1024 * 1024) {
                 throw new GradleException("Update metadata exceeds the client limit")
             }

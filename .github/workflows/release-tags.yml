@@ -12,7 +12,7 @@ jobs:
     uses: ./.github/workflows/build-and-test.yml
 
   draft:
-    if: "!contains(github.ref_name, '+stage')"
+    if: contains(fromJSON('["stable", "rev", "prerelease"]'), needs.verify.outputs.channel)
     needs: verify
     runs-on: ubuntu-24.04
     permissions:

@@ -1,8 +1,20 @@
 plugins { id 'java' }
 
-// Compile the same JDK-only source used by the mod and its update helper.
+// Share the mod's dependency-free version and manifest rules with the build.
 sourceSets.main.java {
     srcDir '../src/main/java'
+    include 'gtnhclienttweaks/codec/MiniJson.java'
     include 'gtnhclienttweaks/common/VersionRules.java'
-    include 'gtnhclienttweaks/gradle/GitVersion.java'
+    include 'gtnhclienttweaks/update/DependencyVersion.java'
+    include 'gtnhclienttweaks/gradle/*.java'
 }
+
+repositories { mavenCentral() }
+
+dependencies {
+    testImplementation(platform('org.junit:junit-bom:5.14.1'))
+    testImplementation('org.junit.jupiter:junit-jupiter')
+    testRuntimeOnly('org.junit.platform:junit-platform-launcher')
+}
+
+tasks.named('test') { useJUnitPlatform() }
