@@ -11,16 +11,18 @@
 | 主目录状态 | 处理方式 |
 | --- | --- |
 | 检出 `main`、干净、无人使用 | 优先在主目录占位，复查后创建并切换到任务分支 |
-| 有效占位属于本任务 | 核对分支和已有改动后继续 |
+| 有效占位属于本任务 | 核对用途、对话 ID、分支和已有改动后继续原步骤 |
 | 有效占位属于其他任务 | 不动主目录，另开独立工作树 |
 | 无占位，但有改动或处于其他任务分支 | 先查遗留改动或待验收任务，不擅自切换分支 |
 | 占位信息异常或疑似过期 | 核实任务状态，不凭时间删除或覆盖 |
 
-**主目录占位**　用 `New-Item -ItemType File -Path .task-owner -Value '<任务名> <分支> <对话 ID> <创建时间>' -ErrorAction Stop` 新建占位文件，禁止覆盖、忽略、暂存或提交。核对任务和对话 ID，确认仍在 `main` 且 `git status --short` 仅显示 `?? .task-owner` 后，执行 `git switch -c dev/2.9-config-editor main`。占位失败先核实归属，切换失败只撤销自己的占位。
+**工作树占位**　开发和合并共用工作树根目录的 `.task-owner`，只可独占新建，不加 `-Force`，不忽略、不暂存、不提交。创建失败先停下核实归属。占位期间其他任务不得切换或操作该工作树。检查工作树是否干净时，只允许内容与本次占位完全相符的 `?? .task-owner`。
+
+**主目录开发**　用 `New-Item -ItemType File -Path .task-owner -Value '<任务名> <分支> <对话 ID> <创建时间>' -ErrorAction Stop` 占位。复核仍在 `main` 且 `git status --porcelain -uall` 通过上述检查后，执行 `git switch -c dev/2.9-config-editor main`。开发分支切换失败只撤销自己的占位。
 
 **遗留改动**　查看 `git diff`、`git diff --cached`、未跟踪文件和近期提交。属于本任务的保留并继续。其他或来源不明的，报告文件、改动摘要和处理建议，未经授权不得暂存、提交、搁置、覆盖或丢弃。可另开工作树继续，不能静默跳过。
 
-**独立工作树**　在主目录执行 `git worktree add -b dev/2.9-config-editor ../GTNH-ClientTweaks-Rebuild-worktrees/2.9-config-editor main`。按实际任务替换名称，固定保留同级父目录。独立工作树无需占位。
+**独立工作树**　在主目录执行 `git worktree add -b dev/2.9-config-editor ../GTNH-ClientTweaks-Rebuild-worktrees/2.9-config-editor main`。按实际任务替换名称，固定保留同级父目录。独立开发无需占位，用作合并目标时仍须占位。
 
 ### 提交验收
 
@@ -32,7 +34,7 @@
 
 ### 归档与合入
 
-明确获准后一次只合入一个任务。以下 PowerShell 7 示例沿用同一会话，按任务替换名称、提交号、摘要和验证结果。任一步失败即停，保留分支和已有归档。
+明确获准后一次只合入一个任务。以下 PowerShell 7 示例沿用同一会话，按任务替换名称、提交号、路径、对话 ID、摘要和验证结果。任一步失败即停，保留分支、已有归档、合并占位和现场，报告路径、分支及原因。
 
 **第一步　在任务目录归档**　确认工作区干净、分支末端等于验收提交、`main` 是其祖先。主线前进时先在任务分支整合并复验。
 
@@ -40,39 +42,71 @@
 $name = 'config-editor'
 $branch = "dev/2.9-$name"
 $accepted = '<验收提交号>'
+$taskRoot = git rev-parse --show-toplevel
+$base = git rev-parse --verify refs/heads/main
+if ($LASTEXITCODE) { throw '无法确定主线基线' }
 if ((git branch --show-current) -ne $branch -or (git rev-parse HEAD) -ne $accepted) { throw '任务分支或提交不符' }
-if ((git status --porcelain) -or $LASTEXITCODE) { throw '请检查任务工作树' }
+if ((git status --porcelain -uall) -or $LASTEXITCODE) { throw '请检查任务工作树' }
 $existing = git tag --list --points-at $accepted 'archive/2.9/*'
 if ($LASTEXITCODE -or $existing) { throw "请核对已有归档 $existing" }
 $tag = "archive/2.9/$(Get-Date -Format 'yyyy-MM')/$name-$(git rev-parse --short=7 HEAD)"
-git merge-base --is-ancestor main HEAD &&
-git tag -a $tag $accepted -m "$branch，基线 main@$(git rev-parse main)，验收 $accepted" -m "支持编辑客户端配置，相关测试通过。"
+git merge-base --is-ancestor $base $accepted &&
+git tag -a $tag $accepted -m "$branch，基线 main@$base，验收 $accepted" -m "支持编辑客户端配置，相关测试通过。"
+if ($LASTEXITCODE) { throw '基线核对或归档失败' }
 ```
 
-本地附注标签采用 `archive/<兼容线>/YYYY-MM/<任务名>-<短哈希>`，按首次归档的本地年月分组。旧标签保留原名。重试时核对归档和主线，沿用指向验收提交的原标签，从未完成的步骤继续。禁止覆盖或跨月重复归档。归档不参与版本推导，不触发发行。
+本地附注标签采用 `archive/<兼容线>/YYYY-MM/<任务名>-<短哈希>`，按首次归档的本地年月分组。旧标签保留原名。重试时核对归档和主线，沿用指向验收提交的原标签及其记录的基线。原任务核实占位归属和现场后，从未完成的步骤继续。禁止覆盖或跨月重复归档。归档不参与版本推导，不触发发行。
 
-**第二步　在主线目录合入**　若 `main` 正被使用，等待释放。主目录任务归档后执行 `git switch main`。独立任务进入检出 `main` 的干净工作树。若主目录被占用且 `main` 未检出，用 `git worktree add <临时目录> main` 在固定父目录下临时检出并记录路径。
+**第二步　占位后合入**　若 `main` 正被使用，等待释放。主目录任务在原任务分支上占位后再切回 `main`。独立任务选用检出 `main` 的干净工作树。若主目录被占用且 `main` 未检出，用 `git worktree add <临时目录> main` 在固定父目录下新建临时工作树，建好后也须先占位。用 `git worktree list` 核定目标路径及预期分支。占位后复查，提交前只允许暂存与验收提交一致的合入结果。
 
 ```powershell
-if ((git branch --show-current) -ne 'main' -or (git status --porcelain) -or $LASTEXITCODE) { throw '请检查主线工作树' }
-if ((git rev-parse "$tag^{commit}") -ne $accepted -or (git rev-parse $branch) -ne $accepted) { throw '归档或任务分支已变动' }
-git merge-base --is-ancestor main $accepted &&
-git merge --squash $tag &&
+$target = '<git worktree list 中的目标绝对路径>'
+$owner = "$name $branch <对话 ID> $(Get-Date -Format o) 合并"
+Set-Location -LiteralPath $target -ErrorAction Stop
+New-Item -ItemType File -Path .task-owner -Value $owner -ErrorAction Stop
+
+function Assert-MergeTarget($expectedBranch, $indexTree = 'HEAD', $baseRef = 'main') {
+    if ((git rev-parse --show-toplevel) -cne $target -or (git branch --show-current) -cne $expectedBranch -or
+        (Get-Content -LiteralPath .task-owner -Raw -ErrorAction Stop) -cne $owner) { throw '工作树、分支或占位不符' }
+    if ((git rev-parse $baseRef) -ne $base -or (git rev-parse $branch) -ne $accepted -or
+        (git rev-parse "$tag^{commit}") -ne $accepted) { throw '主线基线、任务分支或归档已变动' }
+    $other = git ls-files --others --exclude-standard
+    if ($LASTEXITCODE -or ($other -join "`n") -cne '.task-owner') { throw '未跟踪文件不符' }
+    git diff --quiet && git diff --cached --exit-code $indexTree
+    if ($LASTEXITCODE) { throw '工作区或暂存区不符' }
+}
+
+if ($target -ceq $taskRoot) {
+    Assert-MergeTarget $branch
+    git switch main
+    if ($LASTEXITCODE) { throw '切换主线失败' }
+}
+Assert-MergeTarget main
+git merge-base --is-ancestor $base $accepted &&
+git merge --squash $accepted &&
 git diff --cached --check &&
 git diff --cached
+if ($LASTEXITCODE) { throw '合入或差异检查失败' }
 ```
 
 审阅暂存差异，确认与归档一致后提交。标题用 `类型(范围): 中文摘要`，正文说明行为变化、限制及归档标签。
 
 ```powershell
-if ((git branch --show-current) -ne 'main') { throw '主线工作树已切换' }
-git diff --cached --exit-code $tag &&
+Assert-MergeTarget main -indexTree $accepted
 git commit -m "feat(config): 支持在游戏内编辑客户端配置" -m "保存后提示哪些设置需要重启生效。" -m "Archive: $tag"
+if ($LASTEXITCODE) { throw '合入提交失败' }
 ```
 
 ### 核验与清理
 
-1. **核验合入。** 确认归档的 `^{commit}`、任务分支末端和验收提交一致，`main` 与归档的 `^{tree}` 相同，相关检查通过且工作树干净。
+1. **核验合入并释放占位。** 相关检查通过后，复核占位、工作区、主线父提交和归档指向，确认 `main` 与验收提交的文件树一致后才删除自己的占位。
+
+   ```powershell
+   Assert-MergeTarget main -baseRef 'main^'
+   if ((git rev-parse 'main^{tree}') -ne (git rev-parse "$accepted^{tree}")) { throw '合入文件树不符' }
+   Remove-Item -LiteralPath .task-owner -ErrorAction Stop
+   ```
+
 2. **保护文件。** 核对待移除工作树的路径、分支和使用情况，运行 `git status --short --ignored`。仍有人使用、有未提交改动、有需保留的存档、配置、交付产物或来源不明的文件时，停止并报告。
 3. **释放空间。** 主目录任务保留主目录及本地文件，确认已回到 `main`。从待删除目录外，对本任务的独立工作树和临时合入工作树逐个执行 `git worktree remove <路径>`，连同其中可丢弃的构建产物和缓存一起移除。禁止强删。用 `git worktree list` 和 `Test-Path -LiteralPath <路径>` 确认记录和磁盘目录均已消失。
 4. **删除任务分支。** 再次核对分支仍指向验收提交且无人检出。压缩合并不保留原分支的父子关系，核验通过后才可用 `git branch -D $branch` 删除本地任务分支。用 `git branch --list $branch` 确认已删除。
