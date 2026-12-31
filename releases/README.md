@@ -14,16 +14,17 @@
 
 ### 开发快照
 
-普通构建在基准后加 `+snapshotN`，正好位于标签提交时为 `+snapshot0`。游戏内显示见[如何看版本号](../docs/user-guide.md#如何看版本号)。
+以尚未发布的 `0.5.0` 为目标，写 `0.5.0-snapshotN`。在 `0.5.0` 发布后继续开发，写 `0.5.0+snapshotN`。
 
 ```text
 2.9-0.5.0-beta1+snapshot3_UTC8_20261231_2056_ac10f3c_dirty
-2.9-0.5.0-beta1+stage1+snapshot3_config-editor_UTC8_20270105_2030_a13fc82
 ```
 
-- `N` 是基准到 HEAD 的提交数。任务分支在序号后附加任务名，如 `_config-editor`。主线、`dev/2.9` 和分离 HEAD 省略任务名。
+- `N` 是从基准提交到 HEAD 的提交数，基准处为 `0`。仅任务分支在序号后附加任务名，如 `_config-editor`。
 - `UTC8_20261231_2056_ac10f3c` 记录 HEAD 的提交时间（UTC+8，精确到分钟）和短哈希。有未提交或未跟踪的改动时追加 `_dirty`。
-- [GitVersion](../buildSrc/src/main/java/gtnhclienttweaks/gradle/GitVersion.java) 在同线可达标签中按 `git rev-list --count <base>..HEAD` 选最近者。距离相同先选公开基准版本较高者，同一基准再选阶段序号较高者。没有可用规范标签时，用 `bootstrapVersion` 和唯一根提交计算。启动基准不代表已有正式标签。
+- [GitVersion](../buildSrc/src/main/java/gtnhclienttweaks/gradle/GitVersion.java) 在同线可达标签中按 `git rev-list --count <base>..HEAD` 选最近者。距离相同先选公开基准版本较高者，同一基准再选阶段序号较高者。没有可用的规范标签时，以 `bootstrapVersion` 为目标，从唯一的根提交开始计数。
+
+构建工具暂不支持 `-snapshotN`，目前仍会给未发布的目标版本生成 `+snapshotN`。
 
 ## 兼容线
 
