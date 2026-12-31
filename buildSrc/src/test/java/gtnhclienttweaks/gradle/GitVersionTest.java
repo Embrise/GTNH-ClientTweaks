@@ -1,5 +1,6 @@
 package gtnhclienttweaks.gradle;
 
+import gtnhclienttweaks.common.VersionRules;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -56,10 +57,12 @@ class GitVersionTest {
 
     @Test void ordinaryTagAndEveryRevisionMustBeReachable() throws Exception {
         git("tag", "-a", "2.9-v0.4.2", "-m", "historical release");
+        git("switch", "-c", "revision");
         commit("first revision");
         git("tag", "2.9/v0.4.2+rev1");
         assertEquals("2.9-0.4.2+rev1", version("2.9/v0.4.2+rev1"));
-        commit("second revision");
+        git("switch", "main");
+        git("merge", "--no-ff", "revision", "-m", "second revision");
         git("tag", "2.9/v0.4.2+rev2");
         assertEquals("2.9-0.4.2+rev2", version("2.9/v0.4.2+rev2"));
         assertTrue(version("").startsWith("2.9-0.4.2+rev2+dev0.UTC8."));
@@ -109,14 +112,13 @@ class GitVersionTest {
     }
 
     @Test void explicitBranchTracksMustAgreeWithBootstrap() throws Exception {
-        for (String branch : List.of("2.10", "dev/2.9.3", "dev/2.10-task")) {
-            git("switch", "-c", branch);
-            rejected("", "compatibility track");
-        }
-        for (String branch : List.of("2.9", "dev/2.9", "feature/unrelated")) {
-            git("switch", "-c", branch);
-            assertTrue(version("").startsWith("2.9-0.4.1+dev0.UTC8."));
-        }
+        for (String branch : List.of("2.10", "dev/2.9.3"))
+            assertThrows(IllegalArgumentException.class, () -> VersionRules.taskForBranch("2.9", branch), branch);
+        for (String branch : List.of("2.9", "dev/2.9", "feature/unrelated"))
+            assertEquals("", VersionRules.taskForBranch("2.9", branch), branch);
+
+        git("switch", "-c", "dev/2.10-task");
+        rejected("", "compatibility track");
         git("switch", "--detach");
         assertTrue(version("").startsWith("2.9-0.4.1+dev0.UTC8."));
     }

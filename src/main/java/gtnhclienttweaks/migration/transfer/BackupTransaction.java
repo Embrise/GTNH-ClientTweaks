@@ -4,6 +4,7 @@ import gtnhclienttweaks.common.BuildVersion;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.common.Sha256;
 import gtnhclienttweaks.common.WindowsVolume;
+import gtnhclienttweaks.codec.BoundedInput;
 import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.migration.ClientTweaksPaths;
 import gtnhclienttweaks.migration.MigrationProgress;
@@ -421,8 +422,24 @@ final class BackupTransaction implements AutoCloseable {
             meta.put("worldTrees", planned);
         }
         Path manifest = folder.resolve(MANIFEST);
-        Files.write(manifest, MiniJson.toJson(meta, false).getBytes(StandardCharsets.UTF_8));
+        Files.write(manifest, manifestBytes(meta));
         Files.write(folder.resolve("manifest.sha256"), digest(manifest).getBytes(StandardCharsets.US_ASCII));
+    }
+
+    // Enforce the reader's limits before publication without parsing a second copy of the manifest.
+    static byte[] manifestBytes(Map<String, Object> meta) throws IOException {
+        long values = 1L + meta.size(); // root and each top-level value, including the arrays
+        for (var entry : meta.entrySet()) {
+            // A change is a row plus three strings. Other arrays contain only strings.
+            if (entry.getValue() instanceof List<?> items)
+                values += items.size() * ("changes".equals(entry.getKey()) ? 4L : 1L);
+        }
+        if (values > MiniJson.MAX_VALUES) throw invalid();
+        String json = MiniJson.toJson(meta, false);
+        if (json.length() > MiniJson.MAX_CHARS) throw invalid();
+        byte[] bytes = json.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > BoundedInput.MAX_BYTES) throw invalid();
+        return bytes;
     }
 
     // The typed observer is only UI feedback. Unlike the established stage callback it

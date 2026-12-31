@@ -37,30 +37,27 @@ tasks.named("sourcesJar") {
     from(sourceSets.station.allSource)
 }
 
-def productionJar = tasks.named("reobfJar").map { it.outputs.files.singleFile }
-
-tasks.named("test") {
-    useJUnitPlatform()
+def behavior = tasks.named("test") {
+    exclude "**/ProductionJarTest.class"
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(8) }
     workingDir = layout.buildDirectory.dir("test-instance").get().asFile
     doFirst { workingDir.mkdirs() }
-    inputs.file(productionJar)
-    systemProperty "productionJar", productionJar.get().absolutePath
 }
 
-// The plugin captures the output list when source sets are still being configured.
-// Refresh its own public output map after configuration; no assumptions about its temp path.
-gradle.projectsEvaluated {
-    def mainDowngrade = tasks.named("downgradeMainClasses")
-    def testDowngrade = tasks.named("downgradeTestClasses")
-    [mainDowngrade, testDowngrade].each { task ->
-        task.configure { outputs.dirs(outputMap.values()) }
-    }
-    tasks.named("test") {
-        def downgradedTests = files(testDowngrade.map { it.outputCollection })
-        def downgradedMain = files(mainDowngrade.map { it.outputCollection })
-        testClassesDirs = downgradedTests
-        classpath = downgradedTests + downgradedMain + classpath
-        javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(8) }
+tasks.register("productionJarTest", Test) {
+    description = "Exercise the remapped multi-release JAR against production patch targets."
+    group = "verification"
+    javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(17) }
+    include "**/ProductionJarTest.class"
+    testClassesDirs = behavior.get().testClassesDirs
+    classpath = files(tasks.named("reobfJar")) + testClassesDirs + configurations.testRuntimeClasspath
+
+    def station = files(configurations.stationTarget)
+    def minecraft = tasks.named("deobfuscateMergedJarToSrg").flatMap { it.outputJar }
+    inputs.files(station, minecraft)
+    doFirst {
+        systemProperty "stationTarget", station.singleFile.absolutePath
+        systemProperty "minecraftTarget", minecraft.get().asFile.absolutePath
     }
 }
 

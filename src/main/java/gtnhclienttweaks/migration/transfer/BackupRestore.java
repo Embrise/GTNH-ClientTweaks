@@ -3,7 +3,6 @@ package gtnhclienttweaks.migration.transfer;
 import gtnhclienttweaks.migration.MigrationProgress;
 
 import gtnhclienttweaks.common.L10n;
-import gtnhclienttweaks.migration.model.MigrationItem;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
@@ -78,7 +77,12 @@ public final class BackupRestore {
         Path journal = backup.resolve(JOURNAL);
         for (Path from : ownedFiles(game, backup, Integer.MAX_VALUE)) {
             if (from.equals(journal)) continue;
-            Path dest = game.resolve(backup.relativize(from));
+            Path rel = backup.relativize(from);
+            if (protectedSave(rel)) {
+                kept++;
+                continue;
+            }
+            Path dest = game.resolve(rel);
             undo.validateTarget(dest);
             try (InputStream in = Files.newInputStream(undo.checkTarget(from))) {
                 if (Files.notExists(dest, LinkOption.NOFOLLOW_LINKS)) undo.writeNew(dest, in);
@@ -94,11 +98,11 @@ public final class BackupRestore {
                     int sep = line.indexOf('\t');
                     if (sep < 1) continue;
                     String name = line.substring(sep+1).replace((char) 92, '/');
-                    Path path = game.resolve(manifestPath(name));
+                    Path rel = manifestPath(name);
+                    Path path = game.resolve(rel);
                     undo.validateTarget(path);
                     if (!Files.isRegularFile(path)) continue;
                     // A played save can have both changed and unchanged regions. Never split it on undo.
-                    Path rel = game.relativize(path);
                     if (protectedSave(rel)) {
                         kept++;
                         continue;

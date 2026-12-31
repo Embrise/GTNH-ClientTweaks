@@ -9,6 +9,9 @@ import java.util.Map;
  * Pure Java 8 dependency-free JSON parser and serializer with lossless number preservation.
  */
 public final class MiniJson {
+    public static final int MAX_CHARS = 32 * 1024 * 1024;
+    public static final int MAX_VALUES = 1_000_000;
+
     private MiniJson() {}
 
     public static final class JsonNumber extends Number {
@@ -67,7 +70,7 @@ public final class MiniJson {
     }
 
     private static Object parse(String text, boolean strict, boolean allowMultilineStrings) {
-        if (text == null || text.length() > 32 * 1024 * 1024)
+        if (text == null || text.length() > MAX_CHARS)
             throw new IllegalArgumentException("JSON text exceeds the in-memory limit");
         Parser p = new Parser(text, strict, allowMultilineStrings);
         p.skipWhitespace();
@@ -217,7 +220,7 @@ public final class MiniJson {
         }
 
         Object readValue() {
-            if (++values > 1_000_000) throw new IllegalArgumentException("JSON value limit");
+            if (++values > MAX_VALUES) throw new IllegalArgumentException("JSON value limit");
             if (++depth > (strict ? 32 : 128)) throw new IllegalArgumentException("JSON nesting limit");
             try { return value(); } finally { depth--; }
         }

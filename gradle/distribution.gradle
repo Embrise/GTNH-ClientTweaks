@@ -66,7 +66,8 @@ tasks.named("processResources") {
     }
 }
 
-tasks.named("test") {
+tasks.named("productionJarTest") {
+    systemProperty "productionJar", productionJar.get().absolutePath
     systemProperty "gtnhRange", packRange
 }
 

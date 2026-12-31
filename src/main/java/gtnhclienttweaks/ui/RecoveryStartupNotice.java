@@ -98,12 +98,17 @@ final class RecoveryStartupNotice {
         }
     }
 
+    static int promptWidth(int screenWidth) {
+        int available = Math.min(UiChrome.ENTRY_WIDTH, screenWidth - 16);
+        return Math.max(1, available / 2 * 2);
+    }
+
     static final class Prompt extends SingleClickScreen {
         private final GuiScreen parent;
         private final boolean incomplete;
         private List<String> heading;
         private List<List<String>> message;
-        private int left, width, top;
+        private int left, contentWidth, top;
         private boolean responded;
 
         Prompt(GuiScreen parent, EnumSet<InterruptedRecord> found) {
@@ -112,7 +117,7 @@ final class RecoveryStartupNotice {
         }
 
         private List<String> lines(String key) {
-            return UiChrome.wrapTextWithPathFallback(this.fontRendererObj, L10n.tr(key), width);
+            return UiChrome.wrapTextWithPathFallback(this.fontRendererObj, L10n.tr(key), contentWidth);
         }
 
         @SuppressWarnings("unchecked")
@@ -124,9 +129,8 @@ final class RecoveryStartupNotice {
 
         @Override public void initGui() {
             this.buttonList.clear();
-            width = Math.min(UiChrome.ENTRY_WIDTH, Math.max(1, this.width - 16));
-            if (width > 1 && (width & 1) != 0) width--;
-            left = (this.width - width) / 2;
+            contentWidth = promptWidth(width);
+            left = (width - contentWidth) / 2;
             heading = lines("gtnhclienttweaks.migration.recoveryNotice.title");
             message = new ArrayList<>();
             String prefix = "gtnhclienttweaks.migration.recoveryNotice."
@@ -141,14 +145,14 @@ final class RecoveryStartupNotice {
             String view = L10n.tr("gtnhclienttweaks.migration.recoveryNotice.view");
             int minButton = Math.max(90, Math.max(this.fontRendererObj.getStringWidth(later),
                 this.fontRendererObj.getStringWidth(view)) + 12);
-            int column = (width - 10) / 2;
+            int column = (contentWidth - 10) / 2;
             boolean stacked = column < minButton;
             int height = textHeight + 14 + (stacked ? 44 : 20);
             top = Math.max(4, (this.height - height) / 2);
             int y = top + textHeight + 14;
             if (stacked) {
-                button(1, left, y, width, view);
-                button(0, left, y + 24, width, later);
+                button(1, left, y, contentWidth, view);
+                button(0, left, y + 24, contentWidth, later);
             } else {
                 button(0, left, y, column, later);
                 button(1, left + column + 10, y, column, view);
@@ -159,16 +163,16 @@ final class RecoveryStartupNotice {
             drawDefaultBackground();
             int y = top;
             for (String line : heading) {
-                UiChrome.centered(this.fontRendererObj, line, this.width / 2, y, width, UiChrome.TEXT_PRIMARY);
+                UiChrome.centered(this.fontRendererObj, line, width / 2, y, contentWidth, UiChrome.TEXT_PRIMARY);
                 y += 10;
             }
             y += 4;
-            UiChrome.centered(this.fontRendererObj, "GTNH-ClientTweaks", this.width / 2,
-                y, width, UiChrome.TEXT_MUTED);
+            UiChrome.centered(this.fontRendererObj, "GTNH-ClientTweaks", width / 2,
+                y, contentWidth, UiChrome.TEXT_MUTED);
             y += 20;
             for (List<String> sentence : message) {
                 for (String line : sentence) {
-                    UiChrome.drawTrimmed(this.fontRendererObj, line, left, y, width, UiChrome.TEXT_SUB);
+                    UiChrome.drawTrimmed(this.fontRendererObj, line, left, y, contentWidth, UiChrome.TEXT_SUB);
                     y += 10;
                 }
                 y += 4;

@@ -128,7 +128,7 @@ if ($LASTEXITCODE) { throw '合入提交失败' }
 
 ## 环境和任务
 
-Windows 使用 `.\gradlew.bat`，Linux 和 macOS 使用 `bash ./gradlew`。JDK 25 运行 Gradle，CI 同时准备 JDK 8 和 25。若工具链下载受限，可在本机安装相应 JDK 并用 `javaToolchains` 确认发现结果。
+Windows 使用 `.\gradlew.bat`，Linux 和 macOS 使用 `bash ./gradlew`。JDK 25 运行 Gradle，CI 准备 JDK 8、17 和 25。若工具链下载受限，可在本机安装相应 JDK 并用 `javaToolchains` 确认发现结果。
 
 主代码按 Java 17 编译。GTNHGradle 使用 JVM Downgrader 生成一个多版本 JAR，包含 Java 8 基础类和 Java 17 覆盖类。降级调用所需的兼容实现由 GTNHLib 提供。新增 JDK API 时需验证目标整合包中的 GTNHLib 支持该调用。仅发布重混淆后的正式产物，`-predowngrade.jar` 是中间文件。
 
@@ -137,15 +137,16 @@ Windows 使用 `.\gradlew.bat`，Linux 和 macOS 使用 `bash ./gradlew`。JDK 2
 | Wrapper 任务 | 用途 |
 | --- | --- |
 | `setupDecompWorkspace` | 首次配置 IDE 时准备 Minecraft 和 Forge 源码 |
-| `test` | 执行 JUnit 5 测试，包含生产 JAR 验证 |
+| `test` | 用 Java 8 跑行为测试，无需生成生产包。可用 `test --tests "*BackupTransactionTest"` 定向验证 |
+| `productionJarTest` | 用 Java 17 加载生产包的覆盖类，检查 Java 8 基础层及生产映射的补丁目标 |
 | `:buildSrc:test` | 在独立临时仓库验证标签、修订继承、发行条目及版本冲突规则 |
-| `check` | 执行项目检查 |
+| `check` | 运行行为测试和生产包验证。完整验收用 `:buildSrc:test build`，另含构建逻辑测试 |
 | `clean build` | 清理后构建和检查，生产包由 `reobfJar` 生成 |
 | `installMod -PmodsDir=...` | 检查后安装到已有的客户端 mods 目录 |
 | `verifyReleaseAvailable -PcandidateTag=...` | 只读核对候选版本与已占用版本，无需先打标签。公开版本需要联网 |
 | `prepareRelease -PreleaseTag=...` | 从干净的带标签提交生成本地发行文件 |
 
-测试报告在 `build/reports/tests/test/index.html`。依赖已缓存后可以加 `--offline`。Windows 上若 `clean` 报告 Minecraft JAR 被锁定，先关闭正在使用该文件的程序，再运行 `.\gradlew.bat --stop` 并重试。
+各套件报告在 `build/reports/tests/<任务名>/index.html`，构建逻辑报告在 `buildSrc/build/reports/tests/test/index.html`。没有执行任何用例或全部跳过时，结果检查会失败。依赖已缓存后可以加 `--offline`。Windows 上若 `clean` 报告 Minecraft JAR 被锁定，先关闭正在使用该文件的程序，再运行 `.\gradlew.bat --stop` 并重试。
 
 使用官方 ExampleMod1.7.10 starter 的 Wrapper 和 GTNHGradle 约定插件。修改依赖用 `dependencies.gradle`，兼容线和 Forge 配置在 `gradle.properties`。构建从 Git 派生版本，由 GTNHGradle 写入 `BuildVersion.VALUE` 和 `mcmod.info`，并用于生产 JAR 的文件名。客户端、换包助手和 Gradle 共用 `VersionRules`。更新器只比较同轨道版本，归档迁移提示按模组自身版本比较，仍支持无轨道的旧归档。第三方依赖上下限仍按数字前缀比较。已有源码保留原格式，未启用自动风格检查。
 
@@ -153,7 +154,7 @@ Windows 使用 `.\gradlew.bat`，Linux 和 macOS 使用 `bash ./gradlew`。JDK 2
 
 普通 Java 代码使用 Forge 开发环境的映射名，ASM 匹配生产类的字符串保留 SRG 名称。`src/station/java` 中的同名模板独立编译，只有外部类以 `station.bin` 进入 JAR。不要把模板的占位类放入主源码。需要重混淆的 Minecraft 字段访问应留在主源码中。
 
-更换 TinkersConstruct 版本时，检查 `dependencies.gradle` 的坐标并运行 `test`。测试会在生产版目标类上执行注入。合并前还应在独立 GTNH 测试实例验证以下行为。
+更换 TinkersConstruct 版本时，检查 `dependencies.gradle` 的坐标并运行 `productionJarTest`。编译使用开发包，补丁测试从 RetroFuturaGradle 的 SRG 输出和 TinkersConstruct 的 SRG 发行包直接读取目标类。更换兼容线时还要核对 GTNHLib 提供的 JVM Downgrader API 版本与测试运行时一致。合并前还应在独立 GTNH 测试实例验证以下行为。
 
 - 打开主菜单和暂停菜单中的设置，切换整数与半级缩放，检查按钮点击和滚动裁剪。
 - 给合成站连接大容量储物容器，检查四种布局、滚动条、槽位点击和 NEI 遮挡。

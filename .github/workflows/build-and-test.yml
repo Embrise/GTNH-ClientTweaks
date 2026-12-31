@@ -29,28 +29,27 @@ jobs:
           distribution: temurin
           java-version: |
             8
+            17
             25
       - uses: gradle/actions/setup-gradle@v5
-      - name: Build and test
-        if: github.ref_type != 'tag'
-        run: bash ./gradlew --stacktrace :buildSrc:test build
-      - name: Verify installation in an isolated instance
+      - name: Build, test and verify installation in an isolated instance
         id: install
         if: github.ref_type != 'tag'
         run: |
           mods="$RUNNER_TEMP/client/mods"
           mkdir -p "$mods"
           touch "$mods/other.jar"
-          bash ./gradlew installMod "-PmodsDir=$mods"
+          bash ./gradlew --build-cache --stacktrace :buildSrc:test build installMod "-PmodsDir=$mods"
           bash ./gradlew installMod "-PmodsDir=$mods"
           test -f "$mods/other.jar"
           jar=$(find "$mods" -name 'GTNH-ClientTweaks-*.jar' -printf '%f\n')
           cmp "build/libs/$jar" "$mods/$jar"
           printf 'production=build/libs/%s\n' "$jar" >> "$GITHUB_OUTPUT"
           touch "$mods/GTNH-ClientTweaks-old.jar"
-          if bash ./gradlew installMod "-PmodsDir=$mods"; then
+          if bash ./gradlew installMod "-PmodsDir=$mods" > "$RUNNER_TEMP/conflict.log" 2>&1; then
             exit 1
           fi
+          grep -F "Existing installation or pending update: $mods/GTNH-ClientTweaks-old.jar" "$RUNNER_TEMP/conflict.log"
           test -f "$mods/GTNH-ClientTweaks-old.jar"
           cmp "build/libs/$jar" "$mods/$jar"
       - name: Stage tagged release
@@ -62,7 +61,10 @@ jobs:
           sha256sum --check -- *.sha256
           jar=$(basename -- *.jar)
           case "$(cat release-channel.txt)" in
-            internal) test ! -e release-entry.json && test ! -e notes.md ;;
+            internal)
+              test ! -e release-entry.json
+              test ! -e notes.md
+              ;;
             prerelease|stable|rev)
               jq -e --arg version "${jar#GTNH-ClientTweaks-}" --arg hash "$(cut -d' ' -f1 *.sha256)" \
                 --arg track "${GITHUB_REF_NAME%%/*}" --slurpfile config "../../releases/${GITHUB_REF_NAME%%/*}/compatibility.json" \

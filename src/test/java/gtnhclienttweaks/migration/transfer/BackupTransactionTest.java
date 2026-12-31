@@ -1,6 +1,7 @@
 package gtnhclienttweaks.migration.transfer;
 
 import gtnhclienttweaks.codec.MiniJson;
+import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.ClientTweaksPaths;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -9,6 +10,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.Collections;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -173,14 +175,32 @@ class BackupTransactionTest {
         assertThrows(IOException.class, () -> BackupRestore.restoreResult(game, brokenMarker, null));
     }
 
-    @Test void legacyDirectBackupCanStillBeRestored(@TempDir Path game) throws IOException {
+    @Test void legacyRestoreProtectsWorldsButRestoresOptionsAndGlobalNei(@TempDir Path game) throws IOException {
         Path target = Files.write(game.resolve("options.txt"), new byte[]{7});
+        Path world = Files.createDirectories(game.resolve("saves/world"));
+        Files.write(world.resolve("level.dat"), new byte[]{1});
         Path backup = Files.createDirectories(game.resolve("gtnh-migration-backups/20261230-090000"));
         Files.write(backup.resolve("options.txt"), new byte[]{2});
+        Path oldWorld = Files.createDirectories(backup.resolve("saves/world"));
+        Files.write(oldWorld.resolve("level.dat"), new byte[]{3});
+        Files.write(oldWorld.resolve("level.dat_old"), new byte[]{4});
+        Files.write(Files.createDirectories(backup.resolve("saves/NEI/global")).resolve("bookmarks.ini"), new byte[]{5});
 
         assertTrue(BackupCatalog.contains(game, backup));
-        BackupRestore.restoreResult(game, backup, null);
+        BackupRestore.RestoreResult result = BackupRestore.restoreResult(game, backup, null);
+        assertEquals(L10n.tr("gtnhclienttweaks.migration.backup.restored", 2, 0, 2), result.summary);
+        assertArrayEquals(new byte[]{1}, Files.readAllBytes(world.resolve("level.dat")));
+        assertTrue(Files.notExists(world.resolve("level.dat_old")));
         assertArrayEquals(new byte[]{2}, Files.readAllBytes(target));
+        assertArrayEquals(new byte[]{5}, Files.readAllBytes(game.resolve("saves/NEI/global/bookmarks.ini")));
+    }
+
+    @Test void manifestBudgetIncludesOwnershipEntriesWithoutCreatingFiles() {
+        int additions = MiniJson.MAX_VALUES / 5;
+        Map<String, Object> meta = Map.of(
+            "changes", Collections.nCopies(additions, List.of("options.txt", "-", "digest")),
+            "ownedAdds", Collections.nCopies(additions, "options.txt"));
+        assertThrows(IOException.class, () -> BackupTransaction.manifestBytes(meta));
     }
 
     @Test void completionNotesKeepPublishedPendingAndUncertainTrees(@TempDir Path game) throws IOException {

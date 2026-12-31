@@ -2,11 +2,9 @@ package gtnhclienttweaks;
 
 import gtnhclienttweaks.common.BuildVersion;
 import gtnhclienttweaks.common.VersionRules;
-import gtnhclienttweaks.station.StationPatch;
 import gtnhclienttweaks.scale.ScalePatch;
-import org.objectweb.asm.tree.MethodInsnNode;
+import gtnhclienttweaks.station.StationPatch;
 import gtnhclienttweaks.update.UpdateFiles;
-import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.IOException;
 import java.io.InputStream;
@@ -17,11 +15,14 @@ import java.util.Collections;
 import java.util.Properties;
 import java.util.jar.Attributes;
 import java.util.jar.JarFile;
+import java.util.stream.Stream;
 import java.util.zip.ZipEntry;
 import org.junit.jupiter.api.Test;
 import org.objectweb.asm.ClassReader;
 import org.objectweb.asm.Opcodes;
 import org.objectweb.asm.tree.ClassNode;
+import org.objectweb.asm.tree.FieldInsnNode;
+import org.objectweb.asm.tree.MethodInsnNode;
 import org.objectweb.asm.tree.MethodNode;
 import org.objectweb.asm.tree.analysis.Analyzer;
 import org.objectweb.asm.tree.analysis.BasicValue;
@@ -71,6 +72,8 @@ class ProductionJarTest {
 
     @Test void productionJarHasRemappedJava8BaseAndJava17Overrides() throws Exception {
         String overlay = "META-INF/versions/17/";
+        assertEquals(artifact.toURI().toURL(), StationPatch.class.getProtectionDomain().getCodeSource().getLocation());
+        assertTrue(StationPatch.class.getResource("StationPatch.class").getPath().contains("!/" + overlay));
         try (JarFile jar = new JarFile(artifact)) {
             assertEquals("true", jar.getManifest().getMainAttributes().getValue("Multi-Release"));
             assertNotNull(jar.getEntry(overlay + "gtnhclienttweaks/ui/UpdateScreen.class"));
@@ -102,7 +105,7 @@ class ProductionJarTest {
 
     @Test void scalePatchRewritesActualMinecraftResolutionWithoutChangingOtherClasses() throws Exception {
         String target = "net.minecraft.client.gui.ScaledResolution";
-        byte[] original = bytes(getClass().getResourceAsStream("/net/minecraft/client/gui/ScaledResolution.class"));
+        byte[] original = targetClass("minecraftTarget", target);
         ScalePatch patch = new ScalePatch();
         assertSame(original, patch.transform("untouched", "unrelated", original));
         byte[] patched = patch.transform(target, target, original);
@@ -126,14 +129,17 @@ class ProductionJarTest {
             assertArrayEquals(template, bytes(StationPatch.class.getResourceAsStream("/station.bin")));
             assertEquals(Opcodes.V1_8, read(template).version);
         }
-        byte[] original = bytes(getClass().getResourceAsStream("/tconstruct/tools/gui/CraftingStationGui.class"));
+        byte[] original = targetClass("stationTarget", target);
+        assertTrue(read(original).methods.stream().flatMap(m -> Stream.of(m.instructions.toArray()))
+            .anyMatch(i -> i instanceof FieldInsnNode field && field.name.equals("field_146294_l")),
+            "Expected SRG references in the production TConstruct GUI");
         byte[] patched = new StationPatch().transform(target, target, original);
         assertNotSame(original, patched);
         ClassNode node = read(patched);
         assertEquals(7, node.methods.stream().filter(m -> m.name.startsWith("ct$")).count());
         assertEquals(2, node.fields.stream().filter(f -> f.name.startsWith("ct$")).count());
         for (MethodNode method : node.methods) {
-            if (method.name.startsWith("ct$")) new Analyzer<BasicValue>(new BasicVerifier()).analyze(node.name, method);
+            new Analyzer<BasicValue>(new BasicVerifier()).analyze(node.name, method);
         }
     }
 
@@ -143,14 +149,18 @@ class ProductionJarTest {
         return node;
     }
 
+    private static byte[] targetClass(String property, String name) throws IOException {
+        try (JarFile jar = new JarFile(System.getProperty(property))) {
+            ZipEntry entry = jar.getEntry(name.replace('.', '/') + ".class");
+            assertNotNull(entry, name);
+            return bytes(jar.getInputStream(entry));
+        }
+    }
+
     private static byte[] bytes(InputStream stream) throws IOException {
         assertNotNull(stream);
-        try (InputStream in = stream) {
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buffer = new byte[8192];
-            int n;
-            while ((n = in.read(buffer)) != -1) out.write(buffer, 0, n);
-            return out.toByteArray();
+        try (stream) {
+            return stream.readAllBytes();
         }
     }
 }
