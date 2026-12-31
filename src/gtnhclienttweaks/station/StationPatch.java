@@ -15,7 +15,7 @@ public final class StationPatch implements IClassTransformer {
         if (bytes==null || (!GUI.equals(target) && !SORT.equals(target))) return bytes;
         ClassNode c = new ClassNode();
         new ClassReader(bytes).accept(c,0);
-        boolean ok = SORT.equals(target) ? hideStorageButtons(c) : installPanel(c);
+        boolean ok = SORT.equals(target) ? positionStorageButtons(c) : installPanel(c);
         if (!ok) {
             System.err.println("[GTNH-ClientTweaks] Unsupported class " + target);
             return bytes;
@@ -26,22 +26,58 @@ public final class StationPatch implements IClassTransformer {
         return out.toByteArray();
     }
 
-    // BogoSorter still creates its normal slot group. Only the optional position
-    // setter is null, so ButtonHandler skips making this group's two buttons.
-    private static boolean hideStorageButtons(ClassNode c) {
+    // Follow only the station's setter lambda. Keep the original body for vanilla layouts.
+    private static boolean positionStorageButtons(ClassNode c) {
         for (MethodNode m:c.methods) {
             if (!m.desc.startsWith("(Ltconstruct/tools/inventory/CraftingStationContainer;")) continue;
             for (AbstractInsnNode n:m.instructions.toArray()) {
-                if (n instanceof MethodInsnNode && ((MethodInsnNode)n).name.equals("buttonPosSetter")) {
-                    org.objectweb.asm.Type setter = org.objectweb.asm.Type.getArgumentTypes(((MethodInsnNode)n).desc)[0];
-                    m.instructions.insertBefore(n,new MethodInsnNode(INVOKESTATIC,"gtnhclienttweaks/station/Layout",
-                        "storageButtons","(Ljava/lang/Object;)Ljava/lang/Object;",false));
-                    m.instructions.insertBefore(n,new TypeInsnNode(CHECKCAST,setter.getInternalName()));
+                if (!(n instanceof InvokeDynamicInsnNode)) continue;
+                InvokeDynamicInsnNode factory = (InvokeDynamicInsnNode)n;
+                if (!factory.name.equals("setButtonPos") || factory.bsmArgs.length<2
+                        || !(factory.bsmArgs[1] instanceof Handle)) continue;
+                Handle target = (Handle)factory.bsmArgs[1];
+                if (!target.getOwner().equals(c.name) || target.getTag()!=H_INVOKESTATIC) continue;
+                for (MethodNode setter:c.methods) if (setter.name.equals(target.getName())
+                        && setter.desc.equals("(Lcom/cleanroommc/bogosorter/api/ISlotGroup;Lcom/cleanroommc/bogosorter/api/IButtonPos;)V")) {
+                    installSetter(setter);
                     return true;
                 }
             }
         }
         return false;
+    }
+
+    private static void installSetter(MethodNode setter) {
+        String buttons = "gtnhclienttweaks/station/StorageButtons";
+        String pos = "com/cleanroommc/bogosorter/api/IButtonPos";
+        MethodNode hook = new MethodNode();
+        Label original = new Label();
+        hook.visitMethodInsn(INVOKESTATIC,buttons,"current","()L"+buttons+";",false);
+        hook.visitVarInsn(ASTORE,2);
+        hook.visitVarInsn(ALOAD,2);
+        hook.visitJumpInsn(IFNULL,original);
+        Label positioned = new Label();
+        hook.visitVarInsn(ALOAD,2);
+        hook.visitFieldInsn(GETFIELD,buttons,"vertical","Z");
+        hook.visitJumpInsn(IFEQ,positioned);
+        hook.visitVarInsn(ALOAD,1);
+        hook.visitMethodInsn(INVOKEINTERFACE,pos,"setVertical","()V",true);
+        hook.visitLabel(positioned);
+        hook.visitFrame(F_APPEND,1,new Object[]{buttons},0,null);
+        hook.visitVarInsn(ALOAD,1);
+        hook.visitVarInsn(ALOAD,2);
+        hook.visitFieldInsn(GETFIELD,buttons,"enabled","Z");
+        hook.visitMethodInsn(INVOKEINTERFACE,pos,"setEnabled","(Z)V",true);
+        hook.visitVarInsn(ALOAD,1);
+        hook.visitVarInsn(ALOAD,2);
+        hook.visitFieldInsn(GETFIELD,buttons,"x","I");
+        hook.visitVarInsn(ALOAD,2);
+        hook.visitFieldInsn(GETFIELD,buttons,"y","I");
+        hook.visitMethodInsn(INVOKEINTERFACE,pos,"setPos","(II)V",true);
+        hook.visitInsn(RETURN);
+        hook.visitLabel(original);
+        hook.visitFrame(F_CHOP,1,null,0,null);
+        setter.instructions.insert(hook.instructions);
     }
 
     private static boolean installPanel(ClassNode c) {
@@ -51,7 +87,9 @@ public final class StationPatch implements IClassTransformer {
             new ClassReader(in).accept(template,ClassReader.SKIP_DEBUG);
         } catch (IOException e) { throw new IllegalStateException(e); }
         Set<String> names = new HashSet<>();
-        for (MethodNode m:template.methods) if (m.name.startsWith("ct$") && !m.name.equals("ct$create")) names.add(m.name.substring(3)+m.desc);
+        c.interfaces.addAll(template.interfaces);
+        for (MethodNode m:template.methods) if (m.name.startsWith("ct$") && !m.name.equals("ct$create")
+                && !m.name.equals("ct$storageButtons")) names.add(m.name.substring(3)+m.desc);
         Set<String> matched = new HashSet<>();
         MethodNode create = null;
         for (MethodNode m:c.methods) {

@@ -57,10 +57,11 @@ public final class ClientSettings {
 
     public void toggle(String key) throws IOException {
         if (!ConfigStore.SCALE_PATCH.equals(key) && !ConfigStore.STATION_PATCH.equals(key)
-                && !ConfigStore.UPDATES.equals(key)) throw new IllegalArgumentException(key);
+                && !ConfigStore.UPDATES.equals(key) && !ConfigStore.VERTICAL_SORT.equals(key))
+            throw new IllegalArgumentException(key);
         Properties next = ConfigStore.load();
         next.setProperty(key, Boolean.toString(!enabled(key)));
-        save(next, false);
+        save(next, ConfigStore.VERTICAL_SORT.equals(key));
     }
 
     public void selectLayout(StorageLayout mode) throws IOException {
@@ -77,6 +78,6 @@ public final class ClientSettings {
         if (!editable()) throw new IOException("Newer configuration is read-only");
         ConfigStore.write(next);
         values = next;
-        if (applyLayout) Layout.current = layout();
+        if (applyLayout) Layout.apply(values);
     }
 }

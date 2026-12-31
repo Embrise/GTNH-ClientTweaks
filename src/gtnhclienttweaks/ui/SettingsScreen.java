@@ -102,13 +102,24 @@ public final class SettingsScreen extends SingleClickScreen {
         addBtn(2, right, patchRow, column, toggle("gtnhclienttweaks.settings.stationPatch", ConfigStore.STATION_PATCH)).field_146124_l = editable;
 
         boolean station = settings.stationState().allowsLayoutPreference();
+        // Share the second row between the two shorter layout names and the placement toggle.
+        int mirrorWidth = 106, originalWidth = 76, gap = 5;
+        int originalX = left + mirrorWidth + gap, placementX = originalX + originalWidth + gap;
         for (StorageLayout mode : StorageLayout.values()) {
             int i = mode.ordinal();
             String marker = mode == settings.layout() ? (station ? "§a✓ §f" : "✓ ") : "";
             int rowY = i < 2 ? layoutRow1 : layoutRow2;
-            addBtn(10 + i, i % 2 == 0 ? left : right, rowY, column, marker + mode.title())
+            int bx = i % 2 == 0 ? left : right;
+            int bw = column;
+            if (mode == StorageLayout.MIRROR) bw = mirrorWidth;
+            if (mode == StorageLayout.ORIGINAL) { bx = originalX; bw = originalWidth; }
+            addBtn(10 + i, bx, rowY, bw, marker + mode.title())
                 .field_146124_l = editable && station;
         }
+        String placement = settings.enabled(ConfigStore.VERTICAL_SORT) ? "sortSide" : "sortTop";
+        addBtn(8, placementX, layoutRow2, right + column - placementX,
+            L10n.tr("gtnhclienttweaks.settings." + placement)).field_146124_l =
+            editable && station && settings.layout() != StorageLayout.ORIGINAL;
 
         addBtn(3, left, updateRow, column, toggle("gtnhclienttweaks.settings.autoCheck", ConfigStore.UPDATES)).field_146124_l = editable;
         btnUpdate = addBtn(6, right, updateRow, column, updateButtonLabel());
@@ -175,6 +186,7 @@ public final class SettingsScreen extends SingleClickScreen {
             else if (id == 1) settings.toggle(ConfigStore.SCALE_PATCH);
             else if (id == 2) settings.toggle(ConfigStore.STATION_PATCH);
             else if (id == 3) settings.toggle(ConfigStore.UPDATES);
+            else if (id == 8) settings.toggle(ConfigStore.VERTICAL_SORT);
             else return;
             error = "";
             rebuild();
@@ -266,6 +278,7 @@ public final class SettingsScreen extends SingleClickScreen {
             case 3: return L10n.tr("gtnhclienttweaks.settings.tip.autoCheck");
             case 4: return L10n.tr("gtnhclienttweaks.settings.tip.reset");
             case 6: return L10n.tr("gtnhclienttweaks.settings.tip.updates");
+            case 8: return L10n.tr("gtnhclienttweaks.settings.tip.sortPlacement");
             default: return null;
         }
     }

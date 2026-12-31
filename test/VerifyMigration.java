@@ -2082,7 +2082,8 @@ public class VerifyMigration {
             Path f6 = tmp.resolve("clean-v2.properties");
             String cleanRaw = "# custom-keep\nconfigVersion=2\nstorageLayoutEnabled=true\nfractionalGuiScale=true\nstorageLayout=ADAPTIVE\nscale=3.5\ncheckUpdates=true\n";
             Files.write(f6, cleanRaw.getBytes(StandardCharsets.UTF_8));
-            ConfigStore.load(f6);
+            check(ConfigStore.enabled(ConfigStore.load(f6), ConfigStore.VERTICAL_SORT),
+                "Existing v2 without a placement preference defaults to side buttons");
             check(cleanRaw.equals(new String(Files.readAllBytes(f6), StandardCharsets.UTF_8)), "Clean v2 config must not be rewritten");
 
             // 7. Deprecated dev-only menu toggle keys are automatically stripped on load

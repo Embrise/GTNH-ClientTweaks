@@ -223,7 +223,7 @@ public final class VerifyClientUi {
     private static void checkStation(SettingsScreen screen, String header, boolean editable) {
         screen.field_146289_q.lines.clear();
         screen.func_73863_a(0, 0, 0);
-        checkEntry(screen, 10);
+        checkEntry(screen, 11);
         if (!screen.field_146289_q.lines.containsValue(L10n.tr("gtnhclienttweaks.settings.section." + header)))
             throw new AssertionError("Wrong layout state heading " + header);
         for (int id = 10; id < 14; id++) {
@@ -254,6 +254,21 @@ public final class VerifyClientUi {
                 if (b.field_146126_j.contains("✓")) checkedCount++;
             }
             if (checkedCount != 1) throw new AssertionError("Expected exactly one checked layout button");
+            if (!gtnhclienttweaks.station.Layout.verticalSort) throw new AssertionError("Expected side placement");
+            settingsClick(settings, 8);
+            if (gtnhclienttweaks.station.Layout.verticalSort
+                    || ConfigStore.enabled(ConfigStore.load(), ConfigStore.VERTICAL_SORT))
+                throw new AssertionError("Top placement not applied and saved");
+            gtnhclienttweaks.station.Layout.verticalSort=true;
+            new Plugin().getASMTransformerClass();
+            if (gtnhclienttweaks.station.Layout.verticalSort) throw new AssertionError("Top placement lost on restart");
+            settingsClick(settings, 8);
+            if (!gtnhclienttweaks.station.Layout.verticalSort) throw new AssertionError("Cannot return to side placement");
+            settingsClick(settings, 8);
+            settingsClick(settings, 13);
+            if (settingsButton(settings, 8).field_146124_l) throw new AssertionError("Original uses native buttons");
+            settingsClick(settings, 10);
+            if (!settingsButton(settings, 8).field_146124_l) throw new AssertionError("Placement disabled");
 
             settingsClick(settings, 2);
             checkStation(settings, "layoutStopping", true);
@@ -289,7 +304,7 @@ public final class VerifyClientUi {
                 throw new AssertionError("Reset confirmation must occupy different position");
             settings.field_146289_q.lines.clear();
             settings.func_73863_a(0, 0, 0);
-            checkEntry(settings, 10);
+            checkEntry(settings, 11);
             if (!settings.field_146289_q.drawn.contains(L10n.tr("gtnhclienttweaks.settings.tip.resetConfirm")))
                 throw new AssertionError("Reset scope must remain visible without hover");
             // A physical double click at the old reset position reaches cancel, not confirm.
@@ -305,6 +320,8 @@ public final class VerifyClientUi {
             settingsButton(settings, 4);
             settingsClick(settings, 4);
             settingsClick(settings, 7);
+            if (!gtnhclienttweaks.station.Layout.verticalSort || !ConfigStore.enabled(ConfigStore.load(), ConfigStore.VERTICAL_SORT))
+                throw new AssertionError("Reset did not restore side placement");
             if (!ConfigStore.checkUpdatesEnabled(ConfigStore.load())
                     || !ConfigStore.enabled(ConfigStore.load(), ConfigStore.STATION_PATCH)
                     || ConfigStore.enabled(ConfigStore.load(), ConfigStore.SCALE_PATCH)
@@ -318,7 +335,7 @@ public final class VerifyClientUi {
             GuiButton scaleBtn = settingsButton(settings, 1);
             settings.field_146289_q.lines.clear();
             settings.func_73863_a(scaleBtn.field_146128_h + 10, scaleBtn.field_146129_i + 10, 0);
-            checkEntry(settings, 10);
+            checkEntry(settings, 11);
             String tipScale = L10n.tr("gtnhclienttweaks.settings.tip.scale");
             if (!settings.field_146289_q.drawn.contains(tipScale))
                 throw new AssertionError("Missing or truncated scale hint at width " + width + ": " + tipScale);
