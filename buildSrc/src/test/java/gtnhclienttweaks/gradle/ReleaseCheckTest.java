@@ -19,11 +19,11 @@ class ReleaseCheckTest {
         assertThrows(GradleException.class, () -> ReleaseCheck.verify("2.9-v0.4.2", null, false));
     }
 
-    @Test void originalTagsReserveAllSpellingsAndOrderByNumericStage() {
+    @Test void publicTagsReserveAllSpellingsAndOrderByNumericStage() {
         for (String tag : List.of("2.9-v0.4.2-beta2", "2.9/v0.4.2-beta10", "2.9-0.4.2", "v2.9-0.4.2-rc1")) {
             GradleException conflict = assertThrows(GradleException.class,
                 () -> ReleaseCheck.check(TARGET, List.of(tag), "", 200, LIVE));
-            assertTrue(conflict.getMessage().contains("original tag"));
+            assertTrue(conflict.getMessage().contains("public tag"));
         }
         List<String> tags = List.of("2.9-v0.4.2-beta1", "2.9.3-0.4.2", "2.9-0.5.0", "2.9/v0.4.2+stage1", "legacy");
         ReleaseCheck.check(TARGET, tags, "", 200, LIVE);

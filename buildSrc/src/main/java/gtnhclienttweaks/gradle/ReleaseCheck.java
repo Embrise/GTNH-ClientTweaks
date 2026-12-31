@@ -8,13 +8,14 @@ import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import org.gradle.api.GradleException;
 
-/** Read-only checks against the public project sharing our update channel. */
+/** Check the public repository and update channel before tagging and in tag CI. */
 public final class ReleaseCheck {
-    private static final String ORIGINAL = "https://github.com/Embrise/GTNH-ClientTweaks.git";
+    private static final String PUBLIC_REPOSITORY = "https://github.com/Embrise/GTNH-ClientTweaks.git";
 
     private ReleaseCheck() {}
 
@@ -28,7 +29,7 @@ public final class ReleaseCheck {
             throw new GradleException("Local tag already exists: " + tag);
         String url = VersionRules.manifestUrlForVersion(candidate.value());
         try {
-            List<String> tags = originalTags(directory);
+            List<String> tags = otherPublicTags(directory, tag, buildingTag, publicTagRefs(directory));
             HttpURLConnection connection = (HttpURLConnection) URI.create(url).toURL().openConnection();
             connection.setConnectTimeout(5000);
             connection.setReadTimeout(10000);
@@ -42,7 +43,7 @@ public final class ReleaseCheck {
                 connection.disconnect();
             }
         } catch (IOException e) {
-            throw new GradleException("Unable to verify the original tags and " + url, e);
+            throw new GradleException("Unable to verify the public tags and " + url, e);
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new GradleException("Interrupted while checking published releases", e);
@@ -57,28 +58,45 @@ public final class ReleaseCheck {
         }
     }
 
-    private static List<String> originalTags(File directory) throws IOException, InterruptedException {
+    private static List<String> publicTagRefs(File directory) throws IOException, InterruptedException {
         // No credentials or checkout authorization headers are needed for this public repository.
         ProcessBuilder git = new ProcessBuilder("git", "-c", "credential.helper=", "-c", "http.extraHeader=",
             "-c", "http.https://github.com/.extraHeader=", "-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=30",
-            "ls-remote", "--tags", "--refs", ORIGINAL).directory(directory).redirectError(ProcessBuilder.Redirect.DISCARD);
+            "ls-remote", "--tags", "--refs", PUBLIC_REPOSITORY).directory(directory).redirectError(ProcessBuilder.Redirect.DISCARD);
         git.environment().put("GIT_TERMINAL_PROMPT", "0");
         Process process = git.start();
         try (var output = process.inputReader(StandardCharsets.UTF_8)) {
-            List<String> tags = output.lines().map(line -> {
-                int start = line.indexOf("\trefs/tags/");
-                if (start < 0) throw new GradleException("Invalid response from git ls-remote");
-                return line.substring(start + "\trefs/tags/".length());
-            }).toList();
-            if (process.waitFor() != 0) throw new GradleException("Cannot read public tags from " + ORIGINAL);
+            List<String> tags = output.lines().toList();
+            if (process.waitFor() != 0) throw new GradleException("Cannot read public tags from " + PUBLIC_REPOSITORY);
             return tags;
         } finally {
             process.destroy();
         }
     }
 
-    static void check(Parsed candidate, List<String> originalTags, String localTags, int status, String body) {
-        boolean established = checkTags(candidate, originalTags, "original tag");
+    // A preflight reserves every spelling. Tag CI sees its own newly pushed ref too.
+    static List<String> otherPublicTags(File directory, String tag, boolean buildingTag, List<String> refs) {
+        String expected = buildingTag ? GitVersion.tagObjectAtHead(directory, tag) : null;
+        boolean found = false;
+        List<String> others = new ArrayList<>();
+        for (String line : refs) {
+            int start = line.indexOf("\trefs/tags/");
+            if (start < 1) throw new GradleException("Invalid response from git ls-remote");
+            String name = line.substring(start + "\trefs/tags/".length());
+            if (buildingTag && tag.equals(name)) {
+                if (!expected.equals(line.substring(0, start)))
+                    throw new GradleException("Public tag differs from the checked-out tag: " + tag);
+                found = true;
+            } else {
+                others.add(name);
+            }
+        }
+        if (buildingTag && !found) throw new GradleException("Missing public tag: " + tag);
+        return others;
+    }
+
+    static void check(Parsed candidate, List<String> publicTags, String localTags, int status, String body) {
+        boolean established = checkTags(candidate, publicTags, "public tag");
         // GitVersion separately verifies the checked-out tag and its ancestry during tagged builds.
         List<String> others = localTags.lines().filter(tag -> !tag.equals(candidate.tag())).toList();
         established |= checkTags(candidate, others, "local tag");

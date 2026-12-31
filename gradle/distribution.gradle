@@ -77,7 +77,7 @@ def checkout = layout.projectDirectory.asFile
 def offline = gradle.startParameter.offline
 tasks.register("verifyReleaseAvailable") {
     group = "verification"
-    description = "Check a proposed -PcandidateTag against the original project and published manifest."
+    description = "Check a proposed -PcandidateTag against local tags, public tags and the published manifest."
     doLast {
         def proposed = VersionRules.parseTag(candidate)
         if (!VersionRules.sameTrack(release, proposed) || (tag && tag != candidate)) {

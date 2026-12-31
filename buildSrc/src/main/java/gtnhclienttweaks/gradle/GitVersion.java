@@ -45,17 +45,21 @@ public abstract class GitVersion implements ValueSource<String, GitVersion.Param
             throw new GradleException(invalid.getMessage(), invalid);
         }
         boolean dirty = !git.run("status", "--porcelain", "--untracked-files=normal").isEmpty();
-        Set<String> reachable = Set.copyOf(git.run("tag", "--merged", head).lines().toList());
-        if (!releaseTag.isEmpty()) return tagged(git, reachable, head, bootstrap, releaseTag, dirty);
+        if (!releaseTag.isEmpty()) {
+            Set<String> reachable = Set.copyOf(git.run("tag", "--merged", head).lines().toList());
+            return tagged(git, reachable, head, bootstrap, releaseTag, dirty);
+        }
 
         Parsed base = null;
         long bestDistance = Long.MAX_VALUE;
         // Commit distance comes first. Resolve ties within the same public base by its stage number.
         // This only selects a Git baseline and does not order client builds.
-        for (String tag : reachable) {
-            Parsed candidate = readTag(tag);
+        for (String row : developmentTags(git, head).lines().toList()) {
+            String[] fields = row.split(" ");
+            Parsed candidate = readTag(fields[0]);
             if (!VersionRules.sameTrack(candidate, bootstrap)) continue;
-            long distance = count(git, "refs/tags/" + tag, head);
+            // A merged tag is zero commits ahead. Its behind count is exactly tag..HEAD, including merges.
+            long distance = fields.length == 1 ? count(git, "refs/tags/" + fields[0], head) : Long.parseLong(fields[2]);
             if (distance < bestDistance || distance == bestDistance && prefer(candidate, base)) {
                 base = candidate;
                 bestDistance = distance;
@@ -72,8 +76,28 @@ public abstract class GitVersion implements ValueSource<String, GitVersion.Param
         return VersionRules.developmentVersion(base, task, bestDistance, timestamp, hash, dirty).value();
     }
 
+    private static String developmentTags(Git git, String head) {
+        try {
+            return git.run("for-each-ref", "--merged=" + head,
+                "--format=%(refname:strip=2) %(ahead-behind:" + head + ")", "refs/tags");
+        } catch (GradleException error) {
+            // Git before 2.41 can only supply the names. Keep other Git failures visible.
+            if (!error.getMessage().contains("unknown field name: ahead-behind:")) throw error;
+            return git.run("tag", "--merged", head);
+        }
+    }
+
     static String localTags(File directory) {
         return new Git(directory).run("tag", "--list");
+    }
+
+    // Compare the tag object itself across repositories, including its annotation.
+    static String tagObjectAtHead(File directory, String tag) {
+        Git git = new Git(directory);
+        String object = git.run("rev-parse", "--verify", "refs/tags/" + tag);
+        if (!git.run("rev-parse", "--verify", object + "^{commit}").equals(git.run("rev-parse", "--verify", "HEAD")))
+            throw new GradleException("Tag must point to HEAD: " + tag);
+        return object;
     }
 
     static Parsed readTag(String tag) {
@@ -141,6 +165,7 @@ public abstract class GitVersion implements ValueSource<String, GitVersion.Param
             command.addAll(Arrays.asList(args));
             try {
                 ProcessBuilder builder = new ProcessBuilder(command).directory(directory).redirectErrorStream(true);
+                builder.environment().put("LC_ALL", "C");
                 // These commands inspect a local checkout and do not need injected network settings.
                 builder.environment().remove("GIT_CONFIG_COUNT");
                 Process process = builder.start();

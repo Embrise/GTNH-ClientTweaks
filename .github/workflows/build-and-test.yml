@@ -2,7 +2,7 @@ name: Build and test
 
 on:
   push:
-    branches: [main, '[0-9]+.[0-9]+', '[0-9]+.[0-9]+.[0-9]+', 'dev/**', 'release/**']
+    branches: [main, '[0-9]+.[0-9]+', '[0-9]+.[0-9]+.[0-9]+']
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -24,7 +24,20 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+      - name: Check documentation-only changes
+        id: scope
+        if: github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request')
+        env:
+          BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: |
+          # Compare the complete push or PR merge result. Unknown bases need a full build.
+          if git cat-file -e "$BASE^{commit}" 2>/dev/null &&
+             git diff --quiet --no-renames "$BASE" HEAD -- . ':!docs/**' ':!README.md' ':!CONTRIBUTING.md' ':!AGENTS.md'; then
+            git diff --check "$BASE" HEAD
+            echo 'docs=true' >> "$GITHUB_OUTPUT"
+          fi
       - uses: actions/setup-java@v5
+        if: steps.scope.outputs.docs != 'true'
         with:
           distribution: temurin
           java-version: |
@@ -32,9 +45,10 @@ jobs:
             17
             25
       - uses: gradle/actions/setup-gradle@v5
+        if: steps.scope.outputs.docs != 'true'
       - name: Build, test and verify installation in an isolated instance
         id: install
-        if: github.ref_type != 'tag'
+        if: github.ref_type != 'tag' && steps.scope.outputs.docs != 'true'
         run: |
           mods="$RUNNER_TEMP/client/mods"
           mkdir -p "$mods"
@@ -84,13 +98,13 @@ jobs:
           path: build/release/
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
-        if: github.ref_type != 'tag' && success()
+        if: github.event_name == 'workflow_dispatch' && github.ref_type != 'tag'
         with:
           name: production
           path: ${{ steps.install.outputs.production }}
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
-        if: always()
+        if: failure()
         with:
           name: test-reports
           path: |

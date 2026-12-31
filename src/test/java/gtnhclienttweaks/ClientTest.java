@@ -7,6 +7,8 @@ import gtnhclienttweaks.migration.merge.ServerList;
 import gtnhclienttweaks.scale.Scale;
 import gtnhclienttweaks.scale.GuiPixels;
 import gtnhclienttweaks.station.Panel;
+import gtnhclienttweaks.station.StorageButtons;
+import java.awt.Rectangle;
 import java.util.HashSet;
 import gtnhclienttweaks.config.ConfigStore;
 import gtnhclienttweaks.config.ConfigStore.Toggle;
@@ -61,6 +63,60 @@ class ClientTest {
         assertFalse(transferable.containsKey("checkUpdates"));
         assertFalse(transferable.containsKey("configVersion"));
     }
+
+    @Test void stationButtonPreferenceSurvivesBetaUpgradeEditsAndMigration() throws IOException {
+        Path file = temp.resolve("station.properties");
+        String v2 = "configVersion=2\nfractionalGuiScale=false\nstorageLayoutEnabled=true\n"
+            + "checkUpdates=true\nstorageLayout=MIRROR\nscale=3.0\n";
+        Files.write(file, v2.getBytes(StandardCharsets.UTF_8));
+        assertTrue(ConfigStore.load(file).enabled(Toggle.VERTICAL_SORT));
+        assertArrayEquals(v2.getBytes(StandardCharsets.UTF_8), Files.readAllBytes(file));
+
+        byte[] beta = (v2 + "verticalStorageButtons=false\n").getBytes(StandardCharsets.UTF_8);
+        Files.write(file, beta);
+        assertFalse(ConfigStore.load(file).enabled(Toggle.VERTICAL_SORT));
+        assertArrayEquals(beta, Files.readAllBytes(file));
+        ConfigStore.edit(file, options -> options.toggle(Toggle.UPDATES));
+        assertFalse(ConfigStore.load(file).enabled(Toggle.VERTICAL_SORT));
+        Properties preferences = new Properties();
+        preferences.load(new ByteArrayInputStream(Files.readAllBytes(file)));
+        assertEquals("false", ConfigStore.preferences(preferences).get("verticalStorageButtons"));
+        assertTrue(ConfigStore.isPreference("verticalStorageButtons"));
+        ConfigStore.edit(file, ConfigStore.Options::resetPreferences);
+        assertTrue(ConfigStore.load(file).enabled(Toggle.VERTICAL_SORT));
+        try (var backups = Files.newDirectoryStream(temp, "*.upgrade-*.bak")) {
+            assertFalse(backups.iterator().hasNext());
+        }
+    }
+
+    @Test void sideButtonsReserveTheirOuterEdgeWithoutCoveringSliderOrPlayer() {
+        var side = StorageButtons.side(630, 37, 296, 127, 768, 432);
+        assertTrue(side.vertical && side.enabled);
+        assertEquals(338, side.x);
+        assertEquals(-70, side.y);
+        assertTrue(side.intersects(new Rectangle(633, 56, 1, 1)));
+        assertFalse(side.intersects(new Rectangle(611, 37, 12, 320)));
+        assertNull(StorageButtons.side(765, 37, 296, 127, 768, 432));
+        assertNull(StorageButtons.side(296, 127, 296, 127, 768, 432));
+        assertNull(StorageButtons.side(630, 413, 296, 127, 768, 432));
+    }
+
+    @Test void topButtonsUseHeaderOrTabAndHideWhenNeitherFits() {
+        var tab = new StorageButtons(138, 30, 605, 0, 0, 296, 127, 768);
+        assertTrue(tab.enabled && !tab.vertical);
+        assertEquals(309, tab.x);
+        assertEquals(-97, tab.y);
+        assertTrue(tab.intersects(new Rectangle(585, 20, 20, 10)));
+        assertFalse(tab.intersects(new Rectangle(611, 16, 12, 320)));
+        assertFalse(tab.intersects(new Rectangle(138, 37, 467, 18)));
+        var header = new StorageButtons(10, 4, 110, 10, 40, 128, 80, 320);
+        assertTrue(header.enabled);
+        assertFalse(header.intersects(new Rectangle(0, 0, 320, 240)));
+        assertFalse(new StorageButtons(10, 4, 110, 10, 81, 128, 80, 320).enabled);
+        assertFalse(new StorageButtons(10, 13, 110, 0, 0, 128, 80, 320).enabled);
+        assertTrue(new StorageButtons(10, 14, 110, 0, 0, 128, 80, 320).enabled);
+    }
+
     @Test void halfStepRequiresEnoughPixelsOnBothAxes() {
         assertEquals(2, Scale.maximum(2, 799, 600));
         assertEquals(2, Scale.maximum(2, 800, 599));

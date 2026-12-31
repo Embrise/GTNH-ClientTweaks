@@ -102,13 +102,17 @@ public final class SettingsScreen extends SingleClickScreen {
         addBtn(2, right, patchRow, column, toggle("gtnhclienttweaks.settings.stationPatch", Toggle.STATION_PATCH)).enabled = editable;
 
         boolean station = settings.stationState().allowsLayoutPreference();
-        for (StorageLayout mode : StorageLayout.values()) {
-            int i = mode.ordinal();
-            String marker = mode == settings.layout() ? (station ? "§a✓ §f" : "✓ ") : "";
-            int rowY = i < 2 ? layoutRow1 : layoutRow2;
-            addBtn(10 + i, i % 2 == 0 ? left : right, rowY, column, marker + mode.title())
-                .enabled = editable && station;
-        }
+        // Share the second row with the two shorter layout names.
+        int mirrorWidth = 106, originalWidth = 76, gap = 5;
+        int originalX = left + mirrorWidth + gap, placementX = originalX + originalWidth + gap;
+        layoutButton(StorageLayout.ADAPTIVE, left, layoutRow1, column, station);
+        layoutButton(StorageLayout.SYMMETRIC, right, layoutRow1, column, station);
+        layoutButton(StorageLayout.MIRROR, left, layoutRow2, mirrorWidth, station);
+        layoutButton(StorageLayout.ORIGINAL, originalX, layoutRow2, originalWidth, station);
+        String placement = on(Toggle.VERTICAL_SORT) ? "sortSide" : "sortTop";
+        addBtn(8, placementX, layoutRow2, right + column - placementX,
+            L10n.tr("gtnhclienttweaks.settings." + placement)).enabled =
+            editable && station && settings.layout() != StorageLayout.ORIGINAL;
 
         addBtn(3, left, updateRow, column, toggle("gtnhclienttweaks.settings.autoCheck", Toggle.UPDATES)).enabled = editable;
         btnUpdate = addBtn(6, right, updateRow, column, updateButtonLabel());
@@ -122,6 +126,11 @@ public final class SettingsScreen extends SingleClickScreen {
                 .enabled = editable;
             addBtn(0, right, actionRow, column, L10n.tr("gtnhclienttweaks.settings.done"));
         }
+    }
+
+    private void layoutButton(StorageLayout mode, int x, int y, int width, boolean station) {
+        String marker = mode == settings.layout() ? (station ? "§a✓ §f" : "✓ ") : "";
+        addBtn(10 + mode.ordinal(), x, y, width, marker + mode.title()).enabled = editable && station;
     }
 
     private static String updateButtonLabel() {
@@ -175,6 +184,7 @@ public final class SettingsScreen extends SingleClickScreen {
             else if (id == 1) settings.toggle(Toggle.SCALE_PATCH);
             else if (id == 2) settings.toggle(Toggle.STATION_PATCH);
             else if (id == 3) settings.toggle(Toggle.UPDATES);
+            else if (id == 8) settings.toggle(Toggle.VERTICAL_SORT);
             else return;
             error = "";
             rebuild();
@@ -266,6 +276,7 @@ public final class SettingsScreen extends SingleClickScreen {
             case 3: return L10n.tr("gtnhclienttweaks.settings.tip.autoCheck");
             case 4: return L10n.tr("gtnhclienttweaks.settings.tip.reset");
             case 6: return L10n.tr("gtnhclienttweaks.settings.tip.updates");
+            case 8: return L10n.tr("gtnhclienttweaks.settings.tip.sortPlacement");
             default: return null;
         }
     }

@@ -15,7 +15,7 @@
 
 ## 兼容线
 
-新线在 [gradle.properties](../gradle.properties) 将 `bootstrapVersion` 设为带兼容线的普通正式机器版本，同时创建 `releases/<兼容线>/compatibility.json`。将来分线维护时用对应兼容线分支替代 `main`。分支名中声明的兼容线须与启动基准一致，支持两段或三段，仍识别 `dev/<兼容线>`。
+新线在 [gradle.properties](../gradle.properties) 将 `bootstrapVersion` 设为带兼容线的普通正式机器版本，同时创建 `releases/<兼容线>/compatibility.json`。每条兼容线使用同名主线分支，例如 `2.9`。分支名中声明的兼容线须与启动基准一致，支持两段或三段，仍识别 `dev/<兼容线>`。
 
 | 判断什么 | 依据 |
 | --- | --- |
@@ -27,9 +27,9 @@
 
 以下命令在仓库根目录执行，示例版本仅用于说明。按[授权约定](../AGENTS.md)，取得发行授权后才执行联网查重和发布，推送需单独授权。发行标签只打在已验证的主线提交上。
 
-1. **先查占用。** 打标签前运行 `.\gradlew.bat verifyReleaseAvailable "-PcandidateTag=2.9/v0.4.2"`。[ReleaseCheck](../buildSrc/src/main/java/gtnhclienttweaks/gradle/ReleaseCheck.java) 核对本地标签、原项目公开标签及线上清单（含历史）。已有发行记录的兼容线读不到清单时停止。查重不验证标签指向和继承关系。
-2. **准备说明并验收。** 公开版本在任务分支维护 `releases/<兼容线>/v<模组版本>/notes.md`，随代码走[本地验收与合入](../CONTRIBUTING.md#本地开发与验收)。运行 `.\gradlew.bat :buildSrc:test clean build`，核对测试报告和独立实例的结果。确认主线提交后，按授权建立并推送规范标签。
-3. **核对标签构建。** [标签 CI](../.github/workflows/build-and-test.yml) 复查占用，验证生产包和 `build/release/` 中的 JAR、SHA-256、说明及更新条目。内部阶段版跳过联网查重，没有说明或更新条目。要在本地复核，在干净且标签指向 HEAD 的工作树执行 `.\gradlew.bat build prepareRelease "-PreleaseTag=2.9/v0.4.2"`。依赖齐全时可离线准备，该命令不会联网查重。
+1. **先查占用。** 打标签前运行 `.\gradlew.bat verifyReleaseAvailable "-PcandidateTag=2.9/v0.4.2"`。[ReleaseCheck](../buildSrc/src/main/java/gtnhclienttweaks/gradle/ReleaseCheck.java) 核对本地标签、本仓库公开标签及线上清单（含历史）。已有发行记录的兼容线读不到清单时停止。打标前不排除任何同名标签。
+2. **准备说明并验收。** 公开版本在任务分支维护 `releases/<兼容线>/v<模组版本>/notes.md`，与代码一起[验收](../CONTRIBUTING.md#本地开发与验收)。运行 `.\gradlew.bat :buildSrc:test clean build`，核对测试报告和独立实例的结果。确认主线提交后，按授权建立并推送规范标签。
+3. **核对标签构建。** [标签 CI](../.github/workflows/build-and-test.yml) 复查占用。仅当本地标签指向当前提交、远端同名标签与本地标签对象一致时，才从查重范围排除该标签。其余标签和清单历史仍需检查。随后验证生产包和 `build/release/` 中的 JAR、SHA-256、说明及更新条目。内部阶段版跳过联网查重，没有说明或更新条目。要在本地复核，在干净且标签指向 HEAD 的工作树执行 `.\gradlew.bat build prepareRelease "-PreleaseTag=2.9/v0.4.2"`。依赖齐全时可离线准备，该命令不会联网查重。
 4. **核对草稿。** 公开标签由[发行工作流](../.github/workflows/release-tags.yml)创建 GitHub 草稿。工作流核实 JAR 名称、字节数、摘要和实际链接后才生成 `verified-update-entry.json`。核对失败就保留草稿。不要从标签拼接下载地址，也不要直接发布本地 `release-entry.json`。
 5. **发布后再更新站点。** 人工核验并公开草稿，用实际公开链接重新下载，复核文件名、大小和 SHA-256。[离线生成候选清单](#离线生成候选清单)后，由更新站点维护者审核差异。CI 无权写入站点。
 
@@ -46,7 +46,7 @@
 
 `history` 的键用机器版本，值为说明文本，例如 `"2.9-0.4.1": "更新说明"`。用 Git 标签作键可能通过查重却无法在客户端显示。
 
-若修订有问题，移除 `stableRev` 可停止继续推荐。已更新用户不会自动降级。保留发行记录和资产，用新版本号修复。换包中断见[玩家恢复步骤](../README.md#更新失败与回退)。
+若修订有问题，移除 `stableRev` 可停止继续推荐。已更新用户不会自动降级。保留发行记录和资产，用新版本号修复。换包中断见[玩家恢复步骤](../docs/user-guide.md#更新失败与回退)。
 
 ### 离线生成候选清单
 

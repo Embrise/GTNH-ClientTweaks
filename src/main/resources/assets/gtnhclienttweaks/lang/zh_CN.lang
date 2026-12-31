@@ -40,6 +40,9 @@ gtnhclienttweaks.settings.section.layoutOff=合成站储物布局 §7（增强�
 gtnhclienttweaks.settings.layoutOffHint=保留上次布局选择
 gtnhclienttweaks.settings.section.updates=本模组更新
 gtnhclienttweaks.settings.tip.scale=视频设置中从 2× 起每次调整 0.5×，上限随窗口大小变化
+gtnhclienttweaks.settings.sortTop=整理按钮：顶部横排
+gtnhclienttweaks.settings.sortSide=整理按钮：右侧竖排
+gtnhclienttweaks.settings.tip.sortPlacement=点击切换，重开合成站生效。右侧空间不足时改用顶部横排
 gtnhclienttweaks.settings.tip.station=控制合成站布局增强
 gtnhclienttweaks.settings.tip.autoCheck=启动游戏时自动检查 GTNH-ClientTweaks 更新
 gtnhclienttweaks.settings.tip.resetConfirm=重置开关与布局，保留缩放值
@@ -971,6 +974,7 @@ gtnhclienttweaks.update.mgr.applyFailed=上次安装未完成，请重新检查�
 gtnhclienttweaks.update.state.recoveryError=待安装更新受阻
 gtnhclienttweaks.migration.warn.vpInvalid=矿脉数据格式异常，已跳过
 gtnhclienttweaks.update.mgr.stageUnavailable=无法安全暂存更新（文件冲突或文件系统不支持硬链接），请打开发布页手动安装。
+gtnhclienttweaks.migration.pref.verticalStorageButtons=合成站整理按钮竖排
 gtnhclienttweaks.migration.pref.storageLayout=合成站储物布局
 gtnhclienttweaks.update.recoveryGuide=恢复指引：先关闭游戏并等待更新程序退出。若已有可用的 ClientTweaks JAR，不要新增另一份。只有没有活动包时，按上方旧文件名及 SHA-256 核验备份，复制而不覆盖原路径，保留备份。Windows 可用 PowerShell 的 Get-FileHash -Algorithm SHA256 -LiteralPath <文件路径> 校验。若备份损坏、路径有冲突或无法确认归属，请停止；不要删除现场。
 

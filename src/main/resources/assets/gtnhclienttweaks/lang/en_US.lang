@@ -40,6 +40,9 @@ gtnhclienttweaks.settings.section.layoutOff=Station Layout §7(Disabled)
 gtnhclienttweaks.settings.layoutOffHint=Layout preference preserved
 gtnhclienttweaks.settings.section.updates=Mod Updates
 gtnhclienttweaks.settings.tip.scale=Video Settings: 2×, 2.5×, 3×, …
+gtnhclienttweaks.settings.sortTop=Sort buttons: Top
+gtnhclienttweaks.settings.sortSide=Sort buttons: Side
+gtnhclienttweaks.settings.tip.sortPlacement=Click to switch, then reopen the station.
 gtnhclienttweaks.settings.tip.station=Controls station layout enhancement
 gtnhclienttweaks.settings.tip.autoCheck=Check for GTNH-ClientTweaks updates on startup
 gtnhclienttweaks.settings.tip.resetConfirm=Reset toggles/layout; keep scale
@@ -971,6 +974,7 @@ gtnhclienttweaks.update.mgr.applyFailed=The previous installation did not comple
 gtnhclienttweaks.update.state.recoveryError=Pending update blocked
 gtnhclienttweaks.migration.warn.vpInvalid=Invalid VisualProspecting dimension data; skipped
 gtnhclienttweaks.update.mgr.stageUnavailable=Cannot stage the update safely (file conflict or filesystem lacks hard-link support). Please open the release page to install manually.
+gtnhclienttweaks.migration.pref.verticalStorageButtons=Vertical station sort buttons
 gtnhclienttweaks.migration.pref.storageLayout=Station Layout
 gtnhclienttweaks.update.recoveryGuide=Recovery: close the game and wait for the updater to exit. If a working ClientTweaks JAR is present, do not add another. If no active JAR remains, verify the previous SHA-256 and copy the backup to the original name without replacing anything. Keep the backup; stop on conflicts or an invalid digest.
 

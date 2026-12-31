@@ -1,108 +1,103 @@
-# Editors #
-## Visual Studio Code ##
-### Workspace Folder ###
+# 编辑器与系统
 .vscode/*
-
-### Local History ###
 .history/
-
-## Eclipse ##
 .project
 .classpath
 .settings/
-
-## Vim ##
-### Swap ###
+.factorypath
+.idea/
+*.iml
+*.ipr
+*.iws
+layout.json
+*.DS_Store
 [._]*.s[a-v][a-z]
 [._]*.sw[a-p]
 [._]*.s[a-rt-v][a-z]
 [._]*.ss[a-gi-z]
 [._]sw[a-p]
-
-### Session ###
 Session.vim
 Sessionx.vim
-
-### Temporary Files ###
 .netrwhist
 *~
-
-### Auto-generated Tag Files ###
 tags
-
-### Undo Persistence ###
 [._]*.un~
 
-## Eclipse ##
-### Core ###
-.classpath
-.factorypath
-.project
-.settings/
-
-## IDEA ##
-### Core ###
-.idea/
-
-# Logs #
-*.log*
-
-# Environment #
-## General ##
-*.env*
-
-## JEnv ##
-.java-version
-
-## Gradle ##
-user.properties
-
-# Artifacts #
-## Understand Anything ##
+# 本地环境与构建
 /.ua/
 /.understand-anything/
-
-## Gradle ##
+/build.local.json
+/deps/
+/temp/
+.java-version
+user.properties
+addon.local.gradle
+addon.local.gradle.kts
+addon.late.local.gradle
+addon.late.local.gradle.kts
+.gradle/
 bin/
 build/
-.gradle/
-
-# Debugging #
-## Gradle ##
 run/
-bin/
 out/
+__pycache__/
+.venv/
+*.py[cod]
+*.class
+*.jar
+!/gradle/wrapper/gradle-wrapper.jar
+*.zip
+*.7z
+*.bundle
+*.tmp
+*.log*
 
-# OS-Specific #
-## macOS ##
-*.DS_Store
-
-## Linux ##
+# 本地脚本
 *.sh
 *.zsh
 *.fish
 *.ksh
-
-## Windows ##
 *.bat
 *.cmd
 *.ps1
 *.psm1
 *.psd1
-
-# Scripts #
-## Gradle ##
 !gradlew.bat
 !gradlew
 
-### Local Build Script Addons ###
-addon.local.gradle
-addon.local.gradle.kts
-addon.late.local.gradle
-addon.late.local.gradle.kts
+# 游戏实例、启动器与迁移数据（仅仓库根目录）
+/test-client/
+/.minecraft/
+/accounts.json
+/launcher_accounts*.json
+/launcher_profiles*.json
+/usercache.json
+/clienttweaks/
+/gtnh-migration-exports/
+/gtnh-migration-backups/
+/config/
+/mods/
+/saves/
+/screenshots/
+/logs/
+/crash-reports/
+/options*.txt
+/servers.dat*
+/journeymap/
+/visualprospecting/
+/TCNodeTracker/
+/blueprints/
+/schematics/
+/resourcepacks/
+/shaderpacks/
 
-# Misc. #
-*.iml
-*.ipr
-*.iws
-layout.json
+# 凭据
+*.env*
+*.pem
+*.key
+*.p12
+*.pfx
+*.jks
+*.keystore
+credentials.json
+secrets.json

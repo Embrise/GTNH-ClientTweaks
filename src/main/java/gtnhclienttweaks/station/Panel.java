@@ -179,7 +179,7 @@ public final class Panel {
     }
 
     // Stretch one interior texel instead of repeating tiles at half-pixel boundaries.
-    private static void strip(int x,int y,int w,int h,int u,int v) {
+    static void strip(int x,int y,int w,int h,int u,int v) {
         if (w>0 && h>0) Gui.func_152125_a(x,y,u,v,1,1,w,h,64,64);
     }
 

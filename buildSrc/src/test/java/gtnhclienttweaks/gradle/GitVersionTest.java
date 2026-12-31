@@ -20,7 +20,7 @@ class GitVersionTest {
         commit("root");
     }
 
-    private void git(String... args) throws Exception {
+    private String git(String... args) throws Exception {
         List<String> command = new ArrayList<>(List.of("git", "-c", "user.name=Version Test",
             "-c", "user.email=test@example.invalid", "-c", "core.hooksPath=.git/no-hooks"));
         command.addAll(List.of(args));
@@ -31,6 +31,7 @@ class GitVersionTest {
         Process process = builder.start();
         String log = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8);
         assertEquals(0, process.waitFor(), log);
+        return log;
     }
 
     private void commit(String message) throws Exception {
@@ -53,6 +54,28 @@ class GitVersionTest {
             () -> ReleaseCheck.verify(tag, directory.toFile(), false));
         assertTrue(error.getMessage().contains("Local tag already exists"));
         assertEquals("2.9-0.4.2", version(tag));
+    }
+
+    @Test void tagBuildExcludesOnlyItsOwnExactPublicRef() throws Exception {
+        String tag = "2.9/v0.4.2", prior = "2.9-v0.4.2-beta1";
+        git("tag", prior);
+        git("tag", tag);
+        List<String> light = git("ls-remote", "--tags", "--refs", ".").lines().toList();
+        assertTrue(ReleaseCheck.otherPublicTags(directory.toFile(), tag, false, light).contains(tag));
+        assertEquals(List.of(prior), ReleaseCheck.otherPublicTags(directory.toFile(), tag, true, light));
+        assertThrows(GradleException.class,
+            () -> ReleaseCheck.otherPublicTags(directory.toFile(), tag, true, List.of()));
+
+        // The same commit under a different tag object must not pass as the pushed ref.
+        git("tag", "-d", tag);
+        git("tag", "-a", tag, "-m", "release");
+        List<String> annotated = git("ls-remote", "--tags", "--refs", ".").lines().toList();
+        assertThrows(GradleException.class,
+            () -> ReleaseCheck.otherPublicTags(directory.toFile(), tag, true, light));
+        assertEquals(List.of(prior), ReleaseCheck.otherPublicTags(directory.toFile(), tag, true, annotated));
+        commit("different checkout");
+        assertThrows(GradleException.class,
+            () -> ReleaseCheck.otherPublicTags(directory.toFile(), tag, true, annotated));
     }
 
     @Test void ordinaryTagAndEveryRevisionMustBeReachable() throws Exception {
@@ -98,14 +121,32 @@ class GitVersionTest {
         rejected("2.9/v0.4.3-beta1", "Version already has a tag");
     }
 
+    @Test void developmentCountsAllCommitsOutsideEachTaggedHistory() throws Exception {
+        git("switch", "-c", "side");
+        commit("side baseline");
+        git("tag", "2.9/v0.4.1+stage9");
+        commit("side tip");
+        git("switch", "main");
+        commit("main tip");
+        git("tag", "2.9/v0.4.3");
+        git("merge", "--no-ff", "side", "-m", "merge side");
+
+        // Both tag..HEAD ranges contain three commits. Public version takes precedence over stage.
+        assertTrue(version("").startsWith("2.9-0.4.3+dev3.UTC8."));
+        // Both tips are parents of HEAD, but only main's commit and the merge are outside side.
+        git("tag", "-a", "v2.9-0.4.2", "-m", "historical release", "side");
+        assertTrue(version("").startsWith("2.9-0.4.2+dev2.UTC8."));
+    }
+
     @Test void stagesKeepTheirBaselineAndDevelopmentUsesTheNearestTag() throws Exception {
         git("switch", "-c", "dev/2.9-config-editor");
         assertTrue(version("").startsWith("2.9-0.4.1+dev.config-editor.0.UTC8."));
         git("tag", "2.9/v0.4.1+stage1");
         assertEquals("2.9-0.4.1+stage1", version("2.9/v0.4.1+stage1"));
-        git("tag", "2.9/v0.4.1+stage2");
+        git("tag", "2.9/v0.4.1+stage9");
+        git("tag", "2.9/v0.4.1+stage10");
         git("tag", "2.10/v9.9.9");
-        assertTrue(version("").startsWith("2.9-0.4.1+stage2+dev.config-editor.0.UTC8."));
+        assertTrue(version("").startsWith("2.9-0.4.1+stage10+dev.config-editor.0.UTC8."));
         commit("advance");
         git("tag", "2.9/v0.4.2+stage1");
         rejected("2.9/v0.4.2+stage1", "public baseline");

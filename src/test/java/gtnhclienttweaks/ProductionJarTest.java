@@ -136,8 +136,13 @@ class ProductionJarTest {
         byte[] patched = new StationPatch().transform(target, target, original);
         assertNotSame(original, patched);
         ClassNode node = read(patched);
-        assertEquals(7, node.methods.stream().filter(m -> m.name.startsWith("ct$")).count());
-        assertEquals(2, node.fields.stream().filter(f -> f.name.startsWith("ct$")).count());
+        assertEquals(8, node.methods.stream().filter(m -> m.name.startsWith("ct$")).count());
+        assertEquals(4, node.fields.stream().filter(f -> f.name.startsWith("ct$")).count());
+        String buttons = "gtnhclienttweaks/station/StorageButtons";
+        assertTrue(node.interfaces.contains(buttons + "$Host"));
+        assertTrue(node.methods.stream().anyMatch(m -> m.name.equals("ct$storageButtons")
+            && m.desc.equals("()L" + buttons + ";") && (m.access & Opcodes.ACC_PUBLIC) != 0));
+        assertTrue(node.fields.stream().anyMatch(f -> f.name.equals("ct$buttons") && f.desc.equals("L" + buttons + ";")));
         for (MethodNode method : node.methods) {
             new Analyzer<BasicValue>(new BasicVerifier()).analyze(node.name, method);
         }

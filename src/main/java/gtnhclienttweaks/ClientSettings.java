@@ -47,21 +47,22 @@ public final class ClientSettings {
         return switch (toggle) {
             case STATION_PATCH -> enabled(toggle) != Plugin.stationLoaded();
             case SCALE_PATCH -> enabled(toggle) != Plugin.scaleLoaded();
-            case UPDATES -> false;
+            case UPDATES, VERTICAL_SORT -> false;
         };
     }
 
     public void toggle(Toggle toggle) throws IOException {
         options = ConfigStore.edit(current -> current.toggle(toggle));
+        if (toggle == Toggle.VERTICAL_SORT) Layout.apply(options);
     }
 
     public void selectLayout(StorageLayout mode) throws IOException {
         options = ConfigStore.edit(current -> current.withLayout(mode));
-        Layout.current = options.layout;
+        Layout.apply(options);
     }
 
     public void reset() throws IOException {
         options = ConfigStore.edit(Options::resetPreferences);
-        Layout.current = options.layout;
+        Layout.apply(options);
     }
 }

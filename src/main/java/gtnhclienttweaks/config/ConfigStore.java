@@ -28,6 +28,7 @@ public final class ConfigStore {
     public enum Toggle {
         SCALE_PATCH("fractionalGuiScale", false),
         STATION_PATCH("storageLayoutEnabled", true),
+        VERTICAL_SORT("verticalStorageButtons", true),
         UPDATES("checkUpdates", true);
 
         private final String key;
@@ -106,6 +107,8 @@ public final class ConfigStore {
         Properties old = readExisting(file);
         Options options = old == null ? defaults() : decode(old);
         if (!options.editable()) return options;
+        // v2 files from before the placement option are valid without this key.
+        if (old != null) old.putIfAbsent(Toggle.VERTICAL_SORT.key, Boolean.toString(Toggle.VERTICAL_SORT.fallback));
         Properties normalized = options.properties();
         if (!normalized.equals(old)) publish(file, old, normalized);
         return options;

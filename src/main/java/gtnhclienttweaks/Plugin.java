@@ -36,7 +36,7 @@ public final class Plugin implements IFMLLoadingPlugin {
         List<String> patches = new ArrayList<>();
         startup = settings;
         if (scaleLoaded()) patches.add("gtnhclienttweaks.scale.ScalePatch");
-        Layout.current = settings.layout;
+        Layout.apply(settings);
         if (stationLoaded()) patches.add("gtnhclienttweaks.station.StationPatch");
         System.out.println("[GTNH-ClientTweaks] Enabled: " + patches);
         return patches.toArray(new String[0]);
