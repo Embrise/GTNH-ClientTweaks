@@ -89,26 +89,32 @@ tasks.register("verifyReleaseAvailable") {
 }
 
 def currentManifest = providers.gradleProperty("currentManifest").map { file(it) }.orNull
+def currentV1 = providers.gradleProperty("currentV1").map { file(it) }.orNull
 def verifiedEntry = providers.gradleProperty("verifiedEntry").map { file(it) }.orNull
 def firstManifest = providers.gradleProperty("firstManifest").isPresent()
 def candidateFile = layout.buildDirectory.file("update-candidate/" + VersionRules.MANIFEST_NAME)
+def legacyFile = layout.buildDirectory.file("update-candidate/" + ManifestCandidate.V1_NAME)
 def track = release.track()
 tasks.register("prepareUpdateManifest") {
     group = "distribution"
-    description = "Prepare a local feed from -PverifiedEntry and either -PcurrentManifest or -PfirstManifest."
+    description = "Prepare a local update feed. Add -PcurrentV1=... for a compatible ordinary release."
     inputs.property("track", track)
     inputs.property("minecraftVersion", mcVersion)
     inputs.property("firstManifest", firstManifest)
     if (currentManifest != null) inputs.file(currentManifest)
+    if (currentV1 != null) inputs.file(currentV1)
     if (verifiedEntry != null) inputs.file(verifiedEntry)
-    outputs.file(candidateFile)
+    outputs.files(candidateFile, legacyFile)
     doLast {
         if ((currentManifest != null) == firstManifest || verifiedEntry == null)
             throw new GradleException("Specify -PverifiedEntry and either -PcurrentManifest or -PfirstManifest")
         File output = candidateFile.get().asFile
-        ManifestCandidate.write(track, mcVersion, currentManifest?.toPath(), verifiedEntry.toPath(), output.toPath())
+        ManifestCandidate.write(track, mcVersion, currentManifest?.toPath(), verifiedEntry.toPath(),
+            currentV1?.toPath(), output.toPath())
         if (firstManifest) logger.lifecycle("Review the first feed at {}", output)
         else logger.lifecycle('Review with git diff --no-index -- "{}" "{}"', currentManifest, output)
+        File legacy = legacyFile.get().asFile
+        if (legacy.isFile()) logger.lifecycle('Review with git diff --no-index -- "{}" "{}"', currentV1, legacy)
     }
 }
 
