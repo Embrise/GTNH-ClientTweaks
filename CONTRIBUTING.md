@@ -58,6 +58,35 @@
 - `TransferManifest` 负责 ZIP 内的 `clienttweaks.json`。清单逐文件记录路径、实际导出字节数和 SHA-256。列表和导出完成页读取同一份摘要。导入按实际文件重新扫描，写入前校验整包。`BackupCatalog.Journal` 负责本地恢复点，普通文件和独立存档的恢复规则见[玩家指南](docs/user-guide.md#恢复备份)。
 - `ReleaseFeed` 供构建和客户端共同检查更新清单。`PendingRecord` 在客户端和换包助手之间传递安装信息。[发行指南](releases/README.md#更新清单)说明如何生成候选。
 
+## 提交与合入
+
+### 文档维护
+
+按读者要做的事写，先给操作或结论，再补必要的限制。玩家操作写进[使用指南](docs/user-guide.md)，开发细节留在本页，发布步骤写进[发行指南](releases/README.md)。同一件事只写一处，其他地方给链接。改完核对示例和界面用语。
+
+### 选择交付方式
+
+验证通过后，先提交到本地开发分支。合入和推送分别按[维护者安排](AGENTS.md)执行。PR 可附带相关文档，纯文档改动不提 PR。
+
+- **本地合入**　文档修订、小修复和局部重构等日常维护默认在本地合入 `2.9`。
+- **提交 PR**　新功能、大规模重构、外部贡献，以及涉及数据迁移或更新安装的高风险改动，按 [PR 规范](#pr-规范)提交。
+
+### 推送前检查
+
+每个克隆运行一次 `git config --local core.hooksPath .githooks` 启用推送前检查。需要 Python 3，无需安装第三方包。已有自定义钩子时，保留原入口并将相同参数和标准输入传给 [.githooks/pre-push](.githooks/pre-push)。
+
+本地推送和 CI [共用规则](.githooks/privacy.py)，检查待发提交的文件、提交说明和标签附注。可用 `python .githooks/privacy.py origin/2.9 HEAD` 预查分支。若中间提交含敏感内容，须处理原提交，仅在末尾删除文件仍会被拦截。
+
+公开前仍需人工复查截图、二进制文件和玩家数据。用 `git ls-files -ci --exclude-standard` 查已跟踪的忽略文件，用 `git log -p origin/2.9..HEAD` 逐笔复查，另查 `git tag -n99 -l '待发标签'` 的附注。按实际公开基线替换分支名。
+
+### PR 规范
+
+标题用简明中文概括改动，省略 Git 提交的类型和范围前缀。正文说明改动原因、验证结果和已知风险，涉及兼容时写清对玩家的影响。
+
+按主要目的选一个 [GitHub 分类标签](https://github.com/Embrise/GTNH-ClientTweaks/labels)（功能、修复、性能、重构、构建、集成、发行）。配套改动写进正文，只有两个同等重要的目的才加第二个标签。外部贡献缺少标签时，由维护者在合入前补齐。
+
+合入前核对目标分支和最后一笔提交，等 `build` 通过。需要保留原始提交和合并关系时，选择 **Create a merge commit**。合入后核对主线并快进同步本地分支。
+
 ## 兼容标签
 
 在改变兼容状态的提交上打附注标签，例如 `compat/c001/旧版备份/2027.01.01-ON`。同一批兼容项共用三位编号，从 `c001` 递增。日期取该次变更的提交日期。
@@ -66,10 +95,6 @@
 
 附注写清兼容原因和退场条件，涉及玩家数据时说明如何安全取回。整批说明写在合并提交里，附注可引用该提交。用 `git tag -n99 -l 'compat/c001/*'` 查阅整批记录。
 
-## 文档维护
-
-按读者要做的事写，先给操作或结论，再补必要的限制。玩家操作写进[使用指南](docs/user-guide.md)，开发细节留在本页，发布步骤写进[发行指南](releases/README.md)。同一件事只写一处，其他地方给链接。改完核对示例和界面用语。
-
 ## 查阅与恢复
 
 用 `git log --first-parent --oneline 2.9` 查主线。旧提交中 `Archive:` 指向的标签可能已改名或清理，现存归档以 `git tag -l 'archive/*'` 为准。
@@ -77,19 +102,3 @@
 归档按主题分组。用 `git tag -n99 -l 'archive/2.9/Rebuild/*'` 对照原始历史和主线接入点，用 `git log --oneline archive/2.9/Rebuild/原始历史` 查 Rebuild 原主线。若当前主线没有对应提交，只保留原始历史，并在附注中说明原因。
 
 扩展整合包支持范围时，参考提交 `c7fa705` 的 `tools/packs.py`，用官方原包核对默认值和模组摘要。合成站在线预览保留在 `gh-pages`，布局变化时可从同一提交查阅 `template/preview.html` 和 `tools/preview.py`。两者均独立于日常构建。
-
-## 推送前检查
-
-每个克隆运行一次 `git config --local core.hooksPath .githooks` 启用推送前检查。需要 Python 3，无需安装第三方包。已有自定义钩子时，保留原入口并将相同参数和标准输入传给 [.githooks/pre-push](.githooks/pre-push)。
-
-本地推送和 CI [共用规则](.githooks/privacy.py)，检查待发提交的文件、提交说明和标签附注。可用 `python .githooks/privacy.py origin/2.9 HEAD` 预查分支。若中间提交含敏感内容，须处理原提交，仅在末尾删除文件仍会被拦截。
-
-公开前仍需人工复查截图、二进制文件和玩家数据。用 `git ls-files -ci --exclude-standard` 查已跟踪的忽略文件，用 `git log -p origin/2.9..HEAD` 逐笔复查，另查 `git tag -n99 -l '待发标签'` 的附注。按实际公开基线替换分支名。
-
-## PR 规范
-
-标题用简明中文概括改动，省略 Git 提交的类型和范围前缀。正文说明改动原因、验证结果和已知风险，涉及兼容时写清对玩家的影响。
-
-按主要目的选一个 [GitHub 分类标签](https://github.com/Embrise/GTNH-ClientTweaks/labels)（功能、修复、性能、重构、文档、构建、集成、发行）。配套改动写进正文，只有两个同等重要的目的才加第二个标签。外部贡献缺少标签时，由维护者在合入前补齐。
-
-合入前核对目标分支和最后一笔提交，等 `build` 通过。需要保留原始提交和合并关系时，选择 **Create a merge commit**。合入后核对主线并快进同步本地分支。
