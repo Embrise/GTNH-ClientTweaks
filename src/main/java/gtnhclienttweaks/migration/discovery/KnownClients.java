@@ -2,7 +2,7 @@ package gtnhclienttweaks.migration.discovery;
 
 import gtnhclienttweaks.migration.ClientTweaksPaths;
 import gtnhclienttweaks.migration.MigrationProgress;
-import gtnhclienttweaks.migration.source.DataSource;
+import gtnhclienttweaks.migration.source.LocalPaths;
 import gtnhclienttweaks.codec.MiniJson;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -80,7 +80,7 @@ final class KnownClients {
         MigrationProgress.checkCancelled();
         if (!cacheDirectory(game, false)) return absent();
         Path file = ClientTweaksPaths.knownClients(game);
-        return read(DataSource.checkedPath(game, file));
+        return read(LocalPaths.checkedPath(game, file));
     }
 
     private static void write(Path game, boolean absent, List<Path> paths, boolean pruning) throws IOException {
@@ -94,7 +94,7 @@ final class KnownClients {
         if (bytes.length > MAX_BYTES) throw new IOException("Known clients cache is too large");
 
         cacheDirectory(game, true);
-        Path file = DataSource.checkedPath(game, ClientTweaksPaths.knownClients(game));
+        Path file = LocalPaths.checkedPath(game, ClientTweaksPaths.knownClients(game));
         Path temporary = Files.createTempFile(file.getParent(), "known-clients-", ".tmp");
         try {
             Files.write(temporary, bytes, LinkOption.NOFOLLOW_LINKS);
@@ -103,9 +103,9 @@ final class KnownClients {
             // format during an automatic prune.
             MigrationProgress.checkCancelled();
             if (absent) {
-                Files.move(temporary, DataSource.checkedPath(game, file));
+                Files.move(temporary, LocalPaths.checkedPath(game, file));
             } else {
-                Path current = DataSource.checkedPath(game, file);
+                Path current = LocalPaths.checkedPath(game, file);
                 if (pruning) {
                     Snapshot latest = read(current);
                     if (latest.absent || !latest.writable) return;
@@ -117,7 +117,7 @@ final class KnownClients {
                     }
                 }
                 MigrationProgress.checkCancelled();
-                Files.move(temporary, DataSource.checkedPath(game, current),
+                Files.move(temporary, LocalPaths.checkedPath(game, current),
                     StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
             }
         } finally {
@@ -194,17 +194,17 @@ final class KnownClients {
                 return false;
             }
         }
-        Path data = DataSource.checkedPath(local, ClientTweaksPaths.data(local));
+        Path data = LocalPaths.checkedPath(local, ClientTweaksPaths.data(local));
         boolean present = checkDirectory(data, create);
-        if (present) DataSource.checkedPath(local, data);
+        if (present) LocalPaths.checkedPath(local, data);
         return present;
     }
 
     private static boolean cacheDirectory(Path game, boolean create) throws IOException {
         if (!dataDirectory(game, create)) return false;
-        Path cache = DataSource.checkedPath(game, ClientTweaksPaths.cache(game));
+        Path cache = LocalPaths.checkedPath(game, ClientTweaksPaths.cache(game));
         boolean present = checkDirectory(cache, create);
-        if (present) DataSource.checkedPath(game, cache);
+        if (present) LocalPaths.checkedPath(game, cache);
         return present;
     }
 

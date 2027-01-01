@@ -3,6 +3,7 @@ package gtnhclienttweaks.migration.settings;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.codec.BoundedInput;
 import gtnhclienttweaks.migration.source.DataSource;
+import gtnhclienttweaks.migration.source.LocalPaths;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -36,7 +37,7 @@ public final class SettingsSnapshot {
     public byte[] target(Path root, String path) throws IOException {
         if (!targets.containsKey(path)) {
             if (reviewed) throw new IOException(L10n.tr("gtnhclienttweaks.migration.err.stale"));
-            targets.put(path, retain(read(DataSource.checkedPath(root, root.resolve(path)))));
+            targets.put(path, retain(read(LocalPaths.checkedPath(root, root.resolve(path)))));
         }
         return targets.get(path);
     }
@@ -52,7 +53,7 @@ public final class SettingsSnapshot {
 
     public void verify(DataSource src, Path game, String path, boolean importing) throws IOException {
         if (!src.exists(path) || !Arrays.equals(originals.get(path), src.readFile(path))
-                || (importing && (!targets.containsKey(path) || !Arrays.equals(targets.get(path), read(DataSource.checkedPath(game, game.resolve(path))))))) {
+                || (importing && (!targets.containsKey(path) || !Arrays.equals(targets.get(path), read(LocalPaths.checkedPath(game, game.resolve(path))))))) {
             throw new IOException(L10n.tr("gtnhclienttweaks.migration.err.stale"));
         }
     }

@@ -6,6 +6,7 @@ import gtnhclienttweaks.migration.model.MigrationItem.Risk;
 import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.migration.settings.SettingsSnapshot;
 import gtnhclienttweaks.migration.source.DataSource;
+import gtnhclienttweaks.migration.source.LocalPaths;
 import java.nio.file.Path;
 import java.io.IOException;
 import java.util.List;
@@ -42,7 +43,7 @@ sealed interface NativeFeature permits ProspectingMigration, JourneyMapMigration
         }
     }
 
-    record Check(DataSource src, Path target, String player, DataSource.PathObservation observed,
+    record Check(DataSource src, Path target, String player, LocalPaths.PathObservation observed,
                  Set<String> unchanged) {
         Risk compare(MigrationItem item, Risk conflict) throws IOException {
             return ConflictPolicy.compareExisting(this, item, conflict, false, null);

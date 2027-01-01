@@ -3,7 +3,7 @@ package gtnhclienttweaks.migration.transfer;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.ClientTweaksPaths;
 import gtnhclienttweaks.migration.MigrationProgress;
-import gtnhclienttweaks.migration.source.DataSource;
+import gtnhclienttweaks.migration.source.LocalPaths;
 import gtnhclienttweaks.migration.transfer.BackupCatalog.InterruptedRecord;
 import gtnhclienttweaks.migration.transfer.BackupCatalog.NoticeSnapshot;
 import java.io.IOException;
@@ -25,7 +25,7 @@ public final class RecoveryNoticeState {
     public static RecoveryNoticeState read(Path game) {
         Set<String> known = new HashSet<>();
         try {
-            Path cache = DataSource.checkedPath(game, directory(game));
+            Path cache = LocalPaths.checkedPath(game, directory(game));
             if (Files.isDirectory(cache, LinkOption.NOFOLLOW_LINKS)) {
                 try (DirectoryStream<Path> entries = Files.newDirectoryStream(cache)) {
                     for (Path entry : entries) {
@@ -64,7 +64,7 @@ public final class RecoveryNoticeState {
     public static RecoveryNoticeState acknowledge(Path game, Path point, NoticeSnapshot expected) throws IOException {
         Path root = game.toAbsolutePath().normalize();
         Path real = root.toRealPath();
-        DataSource.RootBoundary boundary = new DataSource.RootBoundary(root);
+        LocalPaths.RootBoundary boundary = new LocalPaths.RootBoundary(root);
         if (expected == null || expected.fingerprint == null || !BackupCatalog.contains(root, point)) throw new NoticeChanged();
         Path cache = boundary.check(directory(root));
         Files.createDirectories(cache);

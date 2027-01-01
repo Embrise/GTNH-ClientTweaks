@@ -7,6 +7,7 @@ import gtnhclienttweaks.migration.model.ScanCoverage;
 import gtnhclienttweaks.migration.model.MigrationItem.Companion;
 import gtnhclienttweaks.migration.model.WorldSnapshot;
 import gtnhclienttweaks.migration.source.DataSource;
+import gtnhclienttweaks.migration.source.LocalPaths;
 import java.io.*;
 import java.nio.file.*;
 import java.util.*;
@@ -90,7 +91,7 @@ final class WorldSave {
         String path = root + "/session.lock";
         if (src.localRoot() == null || !exists(src, path)) return null;
         Path base = src.localRoot();
-        Path file = DataSource.checkedPath(base, base.resolve(path));
+        Path file = LocalPaths.checkedPath(base, base.resolve(path));
         if (Files.size(file) > 4096) throw DataSource.invalid();
         try (java.nio.channels.FileChannel channel = java.nio.channels.FileChannel.open(file, StandardOpenOption.READ);
              java.nio.channels.FileLock lock = channel.tryLock(0, Long.MAX_VALUE, true)) {

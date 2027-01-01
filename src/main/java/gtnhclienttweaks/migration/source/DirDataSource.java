@@ -18,6 +18,7 @@ import java.util.Map;
 import java.util.function.Consumer;
 
 import static gtnhclienttweaks.migration.source.DataSource.*;
+import static gtnhclienttweaks.migration.source.LocalPaths.*;
 
 public class DirDataSource implements DataSource {
     private final Path root;
@@ -99,7 +100,7 @@ public class DirDataSource implements DataSource {
     @Override public boolean exists(String relPath, Consumer<String> unreadable) {
         try {
             Path file = boundary.check(resolveSafe(relPath));
-            return DataSource.pathAttributes(file) != null;
+            return LocalPaths.pathAttributes(file) != null;
         } catch (IOException | SecurityException e) {
             unreadable.accept(relPath);
             return false;

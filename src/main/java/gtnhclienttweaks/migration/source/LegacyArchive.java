@@ -96,7 +96,7 @@ final class LegacyArchive extends TransferManifest {
 
     static void discover(Path game, Set<Path> seen, List<DiscoveredSource> results) {
         for (String dir : List.of("clienttweaks/packages", "gtnh-migration-exports")) {
-            try (var files = Files.newDirectoryStream(DataSource.checkedPath(game, game.resolve(dir)))) {
+            try (var files = Files.newDirectoryStream(LocalPaths.checkedPath(game, game.resolve(dir)))) {
                 for (Path path : files) {
                     MigrationProgress.checkCancelled();
                     if (!path.getFileName().toString().toLowerCase(Locale.ROOT).endsWith(".zip")
