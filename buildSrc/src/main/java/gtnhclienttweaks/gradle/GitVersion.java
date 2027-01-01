@@ -67,12 +67,13 @@ public abstract class GitVersion implements ValueSource<GitVersion.Identity, Git
             "--format=%(refname:strip=2) %(ahead-behind:" + head + ") %(objectname)", "refs/tags");
         for (String row : tags.lines().toList()) {
             String[] fields = row.split(" ");
+            // Snapshot refs no longer encode a hash. Match the exact ref before filtering version history.
+            if (fields[0].equals(releaseTag) && fields[2].equals("0")) tagObject = fields[3];
             Parsed candidate = VersionRules.parseExistingTag(fields[0]);
             if (candidate == null || !track.equals(candidate.track())) continue;
             reachable.put(candidate.value(), candidate);
             // A merged tag is zero commits ahead. Its behind count is exactly tag..HEAD, including merges.
             long distance = Long.parseLong(fields[2]);
-            if (distance == 0 && fields[0].equals(releaseTag)) tagObject = fields[3];
             if (candidate.isStage()) stages.put(candidate, distance);
             if (!candidate.isTrackedRelease()) continue;
             if (distance > 0) pastReleases.add(candidate.value());
@@ -85,7 +86,7 @@ public abstract class GitVersion implements ValueSource<GitVersion.Identity, Git
             if (checkout.dirty()) throw new GradleException("A release build requires a clean worktree");
             Parsed release;
             if (mainlineAt.isEmpty()) {
-                release = VersionRules.parseTag(releaseTag);
+                release = VersionRules.parseTag(releaseTag, hash);
                 if (release == null || !track.equals(release.track()))
                     throw new GradleException("Invalid release tag: " + releaseTag);
                 if (tagObject.isEmpty()) throw new GradleException("Tag must exist and point to HEAD: " + releaseTag);
@@ -99,8 +100,6 @@ public abstract class GitVersion implements ValueSource<GitVersion.Identity, Git
                 return new Identity(release.value(), null, checkout, tagObject);
             }
             if (base == null) throw new GradleException("A snapshot requires a reachable release on " + track);
-            if (!head.startsWith(release.commit()))
-                throw new GradleException("Snapshot hash does not match its tagged commit: " + releaseTag);
             return new Identity(release.value(), base.value(), checkout, tagObject);
         }
         if (base == null) {

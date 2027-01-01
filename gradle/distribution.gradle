@@ -125,7 +125,8 @@ tasks.register("prepareRelease") {
         }
         def entry = metadata.entry(release, mcVersion, Sha256.computeSha256(jar.toPath()), jar.length(),
             notes?.getText("UTF-8")?.strip())
-        def receipt = [tag: release.tag(), channel: release.releaseChannel(), head: source.head(), entry: entry]
+        def receipt = [tag: release.tag(), version: releaseVersion, channel: release.releaseChannel(),
+            head: source.head(), entry: entry]
         def json = MiniJson.toJson(receipt, true)
         if (json.getBytes("UTF-8").length > VersionRules.MAX_MANIFEST_BYTES)
             throw new GradleException("Release metadata exceeds the client limit")

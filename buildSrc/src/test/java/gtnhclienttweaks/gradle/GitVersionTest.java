@@ -53,17 +53,18 @@ class GitVersionTest {
 
     @Test void snapshotRetryPreservesTheExactTagAndNotes() throws Exception {
         String head = git("rev-parse", "HEAD").strip();
-        String tag = "2.9/snapshot-" + head.substring(0, 7) + "-UTC+8-202701011234";
-        var release = VersionRules.parseTag(tag);
+        String tag = "2.9/snapshot/202701011234";
+        var release = VersionRules.parseTag(tag, shortHead());
         var snapshot = new Snapshot(directory.toFile(), "2.9.0–2.9.3");
         assertEquals("", snapshot.pending(release, head, "修复书签"));
         git("tag", "-a", tag, "-m", "修复书签");
         assertEquals(git("rev-parse", tag).strip(), snapshot.pending(release, head, "修复书签"));
         assertThrows(GradleException.class, () -> snapshot.pending(release, head, "其他改动"));
-        var refs = git("ls-remote", ".", "refs/heads/2.9", "refs/tags/2.9/snapshot-*").lines().toList();
+        var refs = git("ls-remote", ".", "refs/heads/2.9", "refs/tags/2.9/snapshot/*").lines().toList();
         var remote = new ArrayList<>(refs);
         remote.add(head + "\trefs/heads/2.9");
         assertEquals(tag, Snapshot.remote(remote, "2.9", head));
+        assertEquals(tag, Snapshot.remote(List.of(head + "\trefs/heads/2.9", head + "\trefs/tags/" + tag), "2.9", head));
         assertThrows(GradleException.class, () -> Snapshot.remote(refs, "2.9", head));
         var later = VersionRules.snapshotVersion("2.9", release.commit(), "2027-01-01T12:35:00+08:00");
         assertThrows(GradleException.class, () -> snapshot.pending(later, head, "修复书签"));
@@ -285,17 +286,21 @@ class GitVersionTest {
         assertEquals(tested.version(), tagged.version());
         assertEquals(tested.snapshotBase(), tagged.snapshotBase());
         assertEquals(tested.checkout(), tagged.checkout());
+        assertEquals(git("rev-parse", snapshot.tag()).strip(), tagged.tagObject());
         assertEquals(dev, version(""));
         assertThrows(IllegalArgumentException.class, () -> ReleaseCheck.verify(snapshot.tag(), "", ""));
         var later = VersionRules.snapshotVersion("2.9", hash, "2027-01-01T11:14:00+08:00");
         git("tag", later.tag());
         assertEquals(later.value(), version(later.tag()));
-        commit("another commit in the same minute");
+        commit("next snapshot");
         rejected(snapshot.tag(), "point to HEAD");
-        String stale = VersionRules.snapshotVersion("2.9", hash, "2027-01-01T11:15:00+08:00").tag();
-        git("tag", stale);
-        rejected(stale, "hash");
-        var other = VersionRules.snapshotVersion("2.9", shortHead(), created);
+        var sameMinute = VersionRules.snapshotVersion("2.9", shortHead(), created);
+        assertEquals(snapshot.tag(), sameMinute.tag());
+        assertNotEquals(snapshot.jarFileName(), sameMinute.jarFileName());
+        String head = git("rev-parse", "HEAD").strip();
+        var publisher = new Snapshot(directory.toFile(), "2.9.0–2.9.3");
+        assertThrows(IllegalStateException.class, () -> publisher.pending(sameMinute, head, "snapshot"));
+        var other = VersionRules.snapshotVersion("2.9", shortHead(), "2027-01-01T11:15:00+08:00");
         git("tag", other.tag());
         assertEquals(other.value(), version(other.tag()));
         assertEquals("2.9/v0.4.2-beta1+stage1+dev2", devVersion());

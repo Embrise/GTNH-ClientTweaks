@@ -50,7 +50,7 @@ public final class GitHubRelease {
             "Wrong release tag or channel");
         if (notes != null) {
             require(draft || tag.isSnapshot(), "Regular release already published");
-            require(tag.releaseTitle().equals(release.get("name"))
+            require(tag.tag().equals(release.get("name"))
                 && notes.equals(((String) release.get("body")).replace("\r\n", "\n").strip()), "Conflicting release text");
         } else require(Boolean.FALSE.equals(release.get("draft")), "Release is not public");
         var files = MiniJson.asArray(release.get("assets"));
@@ -81,7 +81,7 @@ public final class GitHubRelease {
 
     static String prepareFiles(Parsed tag, String head, String oid, Map<String, Object> receipt, Path directory) throws Exception {
         require(head.equals(receipt.get("head")) && tag.tag().equals(receipt.get("tag"))
-            && tag.releaseChannel().equals(receipt.get("channel")),
+            && tag.value().equals(receipt.get("version")) && tag.releaseChannel().equals(receipt.get("channel")),
             "Wrong release artifact");
         var entry = MiniJson.asObject(receipt.get("entry"));
         checkJar(tag, entry, directory.resolve(tag.jarFileName()));
@@ -100,11 +100,13 @@ public final class GitHubRelease {
         return notes;
     }
 
-    private static void publish(Parsed tag) throws Exception {
-        String ref = "refs/tags/" + tag.tag();
-        String[] checkout = run("git", "rev-parse", "HEAD", ref, ref + "^{commit}").split("\\R");
+    private static void publish(String name) throws Exception {
+        String ref = "refs/tags/" + name;
+        String[] checkout = run("git", "rev-parse", "HEAD", ref, ref + "^{commit}", "--short=7", "HEAD").split("\\R");
         String head = checkout[0], oid = checkout[1];
         require(head.equals(checkout[2]), "Tag must point to the checked-out commit");
+        Parsed tag = VersionRules.parseTag(name, checkout[3]);
+        require(tag != null && tag.isPublicBuild(), "Unexpected release tag");
         long build = GitHub.workflow(head, tag.track(), "build-and-test", false);
         run("gh", "run", "download", Long.toString(build), "--repo", GitHub.REPOSITORY, "--name", tag.value());
         var receipt = json(Files.readString(Path.of("release.json")));
@@ -117,7 +119,7 @@ public final class GitHubRelease {
         checkRefs(tag, head, oid);
         if (id.isEmpty()) {
             run("gh", "release", "create", tag.tag(), "--repo", GitHub.REPOSITORY, "--verify-tag", "--draft",
-                "--title", tag.releaseTitle(), "--notes-file", "notes.md", "--prerelease=" + !tag.isStable(),
+                "--title", tag.tag(), "--notes-file", "notes.md", "--prerelease=" + !tag.isStable(),
                 "--target", head, jar);
             id = run("gh", "release", "view", tag.tag(), "--repo", GitHub.REPOSITORY, "--json", "databaseId", "--jq", ".databaseId");
         }
@@ -157,9 +159,10 @@ public final class GitHubRelease {
 
     static Map<String, Object> verify(Map<String, Object> draft, Map<String, Object> release, Download download)
             throws IOException, InterruptedException {
-        Parsed tag = VersionRules.parseTag((String) draft.get("tag"));
-        require(draft.get("releaseId").equals(release.get("id")), "Release changed");
         var entry = MiniJson.asObject(draft.get("entry"));
+        Parsed tag = VersionRules.parseInstalledJarName((String) entry.get("fileName"));
+        require(tag != null && tag.tag().equals(draft.get("tag"))
+            && draft.get("releaseId").equals(release.get("id")), "Release changed");
         var asset = attachment(release, tag, null, entry);
         require(asset.get("id").equals(draft.get("assetId")), "Attachment changed");
         String url = (String) asset.get("browser_download_url");
@@ -179,9 +182,8 @@ public final class GitHubRelease {
             verify(json(Files.readString(Path.of("draft.json"))));
             return;
         }
-        Parsed tag = VersionRules.parseTag(System.getenv("GITHUB_REF_NAME"));
         require(args.length == 1 && args[0].equals("draft") && GitHub.REPOSITORY.equals(System.getenv("GITHUB_REPOSITORY"))
-            && tag != null && tag.isPublicBuild(), "Unexpected release request");
-        publish(tag);
+            && "tag".equals(System.getenv("GITHUB_REF_TYPE")), "Unexpected release request");
+        publish(System.getenv("GITHUB_REF_NAME"));
     }
 }
