@@ -1,0 +1,108 @@
+name: Draft and verify release
+
+on:
+  push:
+    tags: ['[0-9]*/v*/*', '[0-9]*/snapshot/*']
+  workflow_dispatch:
+    inputs:
+      draft_run_id:
+        description: Run ID of the tag workflow that created the draft
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    if: github.event_name == 'push'
+    uses: ./.github/workflows/build-and-test.yml
+
+  draft:
+    if: contains(fromJSON('["stable", "prerelease", "snapshot"]'), needs.verify.outputs.channel)
+    needs: verify
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: release
+          path: release
+      - name: Create draft from tested files and verify assets
+        working-directory: release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          sha256sum --check -- *.sha256
+          args=(--verify-tag --draft --title "$(cat release-title.txt)")
+          channel=$(cat release-channel.txt)
+          case "$channel" in
+            snapshot) args+=(--prerelease --notes "开发快照，仅供手动下载。游戏内可更新到后续常规版本。") ;;
+            prerelease) args+=(--prerelease --notes-file notes.md) ;;
+            stable) args+=(--notes-file notes.md) ;;
+            *) exit 1 ;;
+          esac
+          gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${args[@]}" *.jar *.sha256
+          release_id=$(gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --json databaseId --jq .databaseId)
+          release_json=$(gh api "repos/$GITHUB_REPOSITORY/releases/$release_id")
+          if [[ "$channel" == snapshot ]]; then
+            jq -e --arg tag "$GITHUB_REF_NAME" --arg file "$(basename -- *.jar)" \
+              --arg hash "$(cut -d' ' -f1 *.sha256)" --argjson size "$(stat -c%s *.jar)" '
+              .draft and .prerelease and .tag_name == $tag and
+              any(.assets[]; .name == $file and .state == "uploaded" and .size == $size and .digest == ("sha256:" + $hash))
+            ' <<< "$release_json"
+            exit 0
+          fi
+          # Draft URLs may be temporary. Carry only the identities and tested metadata across publication.
+          jq -e --arg tag "$GITHUB_REF_NAME" --arg title "$(cat release-title.txt)" \
+            --arg channel "$(cat release-channel.txt)" --slurpfile meta release-entry.json '
+            $meta[0] as $m
+            | select(.draft and .tag_name == $tag and .name == $title and .prerelease == ($channel == "prerelease"))
+            | [.assets[] | select(.name == $m.fileName)] as $a
+            | select(($a | length) == 1 and $a[0].state == "uploaded" and $a[0].size == $m.size
+                     and $a[0].digest == ("sha256:" + $m.sha256))
+            | {releaseId: .id, assetId: $a[0].id, tag: $tag, prerelease: .prerelease, entry: $m}
+          ' <<< "$release_json" > draft.json
+          echo "After publishing, run this workflow manually with draft run ID **$GITHUB_RUN_ID**." >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v7
+        if: needs.verify.outputs.channel != 'snapshot'
+        with:
+          name: draft
+          path: release/draft.json
+          if-no-files-found: error
+
+  published:
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-24.04
+    permissions:
+      actions: read
+      contents: read
+    steps:
+      - uses: actions/download-artifact@v5
+        with:
+          name: draft
+          run-id: ${{ inputs.draft_run_id }}
+          github-token: ${{ github.token }}
+      - name: Verify published release and anonymous download
+        run: |
+          id=$(jq -er '.releaseId | numbers' draft.json)
+          curl -fsS "$GITHUB_API_URL/repos/$GITHUB_REPOSITORY/releases/$id" -o public.json
+          jq -e --slurpfile draft draft.json '
+            $draft[0] as $d | $d.entry as $m
+            | select(.draft == false and .id == $d.releaseId and .tag_name == $d.tag and .prerelease == $d.prerelease)
+            | .html_url as $url | select($url | startswith("https://"))
+            | .assets[] | select(.id == $d.assetId and .name == $m.fileName and .state == "uploaded"
+                and .size == $m.size and .digest == ("sha256:" + $m.sha256))
+            | $m + {releaseUrl: $url, downloadUrl: .browser_download_url}
+          ' public.json > verified-update-entry.json
+          url=$(jq -er '.downloadUrl' verified-update-entry.json)
+          size=$(jq -er '.size' verified-update-entry.json)
+          curl -fsSL --proto '=https' --max-filesize "$size" -o public.jar -- "$url"
+          test "$(stat -c%s public.jar)" = "$size"
+          echo "$(jq -r '.sha256' verified-update-entry.json)  public.jar" | sha256sum --check -
+      - uses: actions/upload-artifact@v7
+        with:
+          name: verified-update-entry
+          path: verified-update-entry.json
+          if-no-files-found: error

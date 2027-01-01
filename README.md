@@ -3,7 +3,7 @@
 # GTNH-ClientTweaks
 
 [![Release](https://img.shields.io/github/v/release/Embrise/GTNH-ClientTweaks?label=Release&color=2ea44f)](https://github.com/Embrise/GTNH-ClientTweaks/releases/latest)
-[![CI](https://github.com/Embrise/GTNH-ClientTweaks/actions/workflows/ci.yml/badge.svg?branch=2.9)](https://github.com/Embrise/GTNH-ClientTweaks/actions/workflows/ci.yml)
+[![CI](https://github.com/Embrise/GTNH-ClientTweaks/actions/workflows/build-and-test.yml/badge.svg?branch=2.9)](https://github.com/Embrise/GTNH-ClientTweaks/actions/workflows/build-and-test.yml)
 [![Downloads](https://img.shields.io/github/downloads/Embrise/GTNH-ClientTweaks/total?label=Downloads&color=007ec6)](https://github.com/Embrise/GTNH-ClientTweaks/releases)
 [![GTNH 2.9.0–2.9.3](https://img.shields.io/badge/GTNH-2.9.0--2.9.3-8a6e38)](docs/user-guide.md)
 
@@ -37,6 +37,8 @@
 ![合成站连接 200 格容器时的倒 U 形布局](docs/images/crafting-station.png)
 
 ## 安装
+
+升级时会沿用可识别的旧设置，保留旧文件。也可直接选择另一个 GTNH 实例的游戏目录迁入玩家数据。[使用前须知 →](docs/user-guide.md#安装与升级)
 
 下载 JAR，退出游戏并将其放入客户端的 `mods/` 目录（只保留一个版本），再启动游戏。在「选项」中找到「客户端增强」和「数据迁移与备份」。
 

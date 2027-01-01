@@ -1,0 +1,15 @@
+plugins { id 'java' }
+
+// Share the mod's dependency-free version and manifest rules with the build.
+sourceSets.main.java {
+    srcDir '../src/main/java'
+    include 'gtnhclienttweaks/codec/MiniJson.java'
+    include 'gtnhclienttweaks/common/Sha256.java'
+    include 'gtnhclienttweaks/common/VersionRules.java'
+    include 'gtnhclienttweaks/update/DependencyVersion.java', 'gtnhclienttweaks/update/ReleaseFeed.java'
+    include 'gtnhclienttweaks/gradle/*.java'
+}
+
+repositories { mavenCentral() }
+
+apply from: '../gradle/testing.gradle'

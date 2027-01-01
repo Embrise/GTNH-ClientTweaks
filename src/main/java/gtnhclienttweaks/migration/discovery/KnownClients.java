@@ -1,0 +1,259 @@
+package gtnhclienttweaks.migration.discovery;
+
+import gtnhclienttweaks.migration.ClientTweaksPaths;
+import gtnhclienttweaks.migration.MigrationProgress;
+import gtnhclienttweaks.migration.source.DataSource;
+import gtnhclienttweaks.codec.MiniJson;
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
+import java.io.InputStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
+import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.NoSuchFileException;
+import java.nio.file.Path;
+import java.nio.file.Paths;
+import java.nio.file.StandardCopyOption;
+import java.nio.file.attribute.BasicFileAttributes;
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Set;
+
+/** A bounded, local, path-only index. Loading never creates or writes files. */
+final class KnownClients {
+    private static final int MAX_BYTES = 1024 * 1024;
+    private static final int MAX_ITEMS = 4096;
+
+    static final class Snapshot {
+        final List<Path> paths;
+        final boolean absent;
+        // Usable by automatic discovery. A readable invalid file can still be reset by an explicit scan.
+        final boolean writable;
+        private Snapshot(List<Path> paths, boolean absent, boolean writable) {
+            this.paths = Collections.unmodifiableList(paths);
+            this.absent = absent;
+            this.writable = writable;
+        }
+    }
+
+    private KnownClients() {}
+
+    static Snapshot load(Path game) {
+        try {
+            return loadChecked(canonicalGame(game));
+        } catch (MigrationProgress.CancelledException e) {
+            throw e;
+        } catch (IOException | RuntimeException e) {
+            return new Snapshot(Collections.emptyList(), false, false);
+        }
+    }
+
+
+    /** Merge explicit scan results; a readable invalid cache may be rebuilt atomically. */
+    static synchronized void merge(Path game, Collection<Path> confirmed, Collection<Path> invalid) throws IOException {
+        game = canonicalGame(game);
+        Snapshot existing = loadChecked(game);
+        Set<Path> paths = new LinkedHashSet<>(existing.paths);
+        paths.removeAll(invalid);
+        paths.addAll(confirmed);
+        List<Path> updated = new ArrayList<>(paths);
+        if (!existing.writable || !existing.paths.equals(updated)) write(game, existing.absent, updated, false);
+    }
+
+    /** Automatic quick checks only prune an already valid cache; they never rebuild one. */
+    static synchronized void prune(Path game, Collection<Path> invalid) throws IOException {
+        game = canonicalGame(game);
+        if (invalid.isEmpty()) return;
+        Snapshot existing = loadChecked(game);
+        if (existing.absent || !existing.writable) return;
+        List<Path> updated = new ArrayList<>(existing.paths);
+        if (updated.removeAll(invalid)) write(game, false, updated, true);
+    }
+
+    private static Snapshot loadChecked(Path game) throws IOException {
+        MigrationProgress.checkCancelled();
+        if (!cacheDirectory(game, false)) return absent();
+        Path file = ClientTweaksPaths.knownClients(game);
+        return read(DataSource.checkedPath(game, file));
+    }
+
+    private static void write(Path game, boolean absent, List<Path> paths, boolean pruning) throws IOException {
+        MigrationProgress.checkCancelled();
+        if (paths.size() > MAX_ITEMS) throw new IOException("Invalid known clients count");
+        Set<Path> unique = new LinkedHashSet<>();
+        for (Path path : paths) unique.add(normalizedLocal(path));
+        List<String> strings = new ArrayList<>();
+        for (Path path : unique) strings.add(path.toString());
+        byte[] bytes = (MiniJson.toJson(strings, false) + "\n").getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > MAX_BYTES) throw new IOException("Known clients cache is too large");
+
+        cacheDirectory(game, true);
+        Path file = DataSource.checkedPath(game, ClientTweaksPaths.knownClients(game));
+        Path temporary = Files.createTempFile(file.getParent(), "known-clients-", ".tmp");
+        try {
+            Files.write(temporary, bytes, LinkOption.NOFOLLOW_LINKS);
+            // This is a rebuildable hint list, not a player's data. Concurrent clients may
+            // lose a hint and rediscover it; never write through a link or rebuild an unknown
+            // format during an automatic prune.
+            MigrationProgress.checkCancelled();
+            if (absent) {
+                Files.move(temporary, DataSource.checkedPath(game, file));
+            } else {
+                Path current = DataSource.checkedPath(game, file);
+                if (pruning) {
+                    Snapshot latest = read(current);
+                    if (latest.absent || !latest.writable) return;
+                } else {
+                    regularFile(current);
+                    try (InputStream readable = Files.newInputStream(current, LinkOption.NOFOLLOW_LINKS)) {
+                        // Explicit scans may rebuild a readable invalid cache, never an unreadable file.
+                        readable.read();
+                    }
+                }
+                MigrationProgress.checkCancelled();
+                Files.move(temporary, DataSource.checkedPath(game, current),
+                    StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+            }
+        } finally {
+            if (cacheDirectory(game, false)) Files.deleteIfExists(temporary);
+        }
+    }
+
+    private static Snapshot read(Path file) throws IOException {
+        BasicFileAttributes attributes;
+        try {
+            attributes = regularFile(file);
+        } catch (NoSuchFileException e) {
+            return absent();
+        }
+        byte[] bytes = null;
+        try (InputStream input = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+            if (attributes.size() <= MAX_BYTES) {
+                try (ByteArrayOutputStream output = new ByteArrayOutputStream()) {
+                    byte[] buffer = new byte[8192];
+                    int count;
+                    while ((count = input.read(buffer)) != -1) {
+                        MigrationProgress.checkCancelled();
+                        if (count > MAX_BYTES - output.size()) break;
+                        output.write(buffer, 0, count);
+                    }
+                    if (count < 0) bytes = output.toByteArray();
+                }
+            }
+        }
+        if (bytes != null) {
+            try {
+                return new Snapshot(parse(bytes), false, true);
+            } catch (CharacterCodingException | InvalidCache | IllegalArgumentException e) {
+                // Readable regular file with bad content. Only an explicit scan may replace it.
+            }
+        }
+        return new Snapshot(Collections.emptyList(), false, false);
+    }
+
+    private static List<Path> parse(byte[] bytes) throws CharacterCodingException, InvalidCache {
+        String json = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
+        List<Object> paths = MiniJson.asArray(MiniJson.parseMetadata(json));
+        if (paths == null || paths.size() > MAX_ITEMS) throw new InvalidCache();
+        Set<Path> unique = new LinkedHashSet<>();
+        for (Object value : paths) {
+            MigrationProgress.checkCancelled();
+            if (!(value instanceof String)) throw new InvalidCache();
+            Path normalized;
+            try {
+                normalized = normalizedLocal(Paths.get((String) value));
+            } catch (IOException e) {
+                throw new InvalidCache();
+            }
+            if (!normalized.toString().equals(value) || !unique.add(normalized)) throw new InvalidCache();
+        }
+        return new ArrayList<>(unique);
+    }
+
+    private static final class InvalidCache extends Exception {}
+
+    private static Snapshot absent() {
+        return new Snapshot(Collections.emptyList(), true, true);
+    }
+
+    private static boolean dataDirectory(Path game, boolean create) throws IOException {
+        Path local = normalizedLocal(game.toAbsolutePath());
+        Path section = local.getRoot();
+        if (!checkDirectory(section, false)) return false;
+        for (Path part : local) {
+            MigrationProgress.checkCancelled();
+            section = section.resolve(part);
+            if (!checkDirectory(section, false)) {
+                if (create) throw new IOException("Game directory is unavailable");
+                return false;
+            }
+        }
+        Path data = DataSource.checkedPath(local, ClientTweaksPaths.data(local));
+        boolean present = checkDirectory(data, create);
+        if (present) DataSource.checkedPath(local, data);
+        return present;
+    }
+
+    private static boolean cacheDirectory(Path game, boolean create) throws IOException {
+        if (!dataDirectory(game, create)) return false;
+        Path cache = DataSource.checkedPath(game, ClientTweaksPaths.cache(game));
+        boolean present = checkDirectory(cache, create);
+        if (present) DataSource.checkedPath(game, cache);
+        return present;
+    }
+
+    private static boolean checkDirectory(Path dir, boolean create) throws IOException {
+        BasicFileAttributes attributes;
+        try {
+            attributes = attrs(dir);
+        } catch (NoSuchFileException e) {
+            if (!create) return false;
+            try {
+                Files.createDirectory(dir);
+            } catch (FileAlreadyExistsException raced) {
+                // Validate the independently created directory without following links.
+            }
+            attributes = attrs(dir);
+        }
+        if (!attributes.isDirectory() || attributes.isOther() || attributes.isSymbolicLink()) {
+            throw new IOException("Known clients cache directory is not a regular directory");
+        }
+        return true;
+    }
+
+    private static BasicFileAttributes regularFile(Path file) throws IOException {
+        BasicFileAttributes attributes = attrs(file);
+        if (!attributes.isRegularFile() || attributes.isOther() || attributes.isSymbolicLink())
+            throw new IOException("Known clients cache is not a regular local file");
+        return attributes;
+    }
+
+    private static BasicFileAttributes attrs(Path path) throws IOException {
+        return Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
+    }
+
+    private static Path canonicalGame(Path game) throws IOException {
+        Path path = normalizedLocal(game.toAbsolutePath());
+        // The caller has already identified the game directory. Follow this selected root only.
+        return Files.notExists(path, LinkOption.NOFOLLOW_LINKS) ? path : normalizedLocal(path.toRealPath());
+    }
+
+    private static Path normalizedLocal(Path path) throws IOException {
+        if (path == null || !path.isAbsolute()) throw new IOException("Known client path must be absolute");
+        Path normalized = path.normalize();
+        String name = normalized.toString();
+        if (name.startsWith("\\\\") || name.startsWith("//") || normalized.getNameCount() == 0) {
+            throw new IOException("Known client path must be a local directory path");
+        }
+        for (int i = 0; i < name.length(); i++) {
+            if (Character.isISOControl(name.charAt(i))) throw new IOException("Invalid known client path character");
+        }
+        return normalized;
+    }
+}

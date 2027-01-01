@@ -1,62 +1,87 @@
-# 贡献指南
+# 开发与验收
 
-欢迎提交 GTNH-ClientTweaks 的修复、建议与测试反馈。报告问题时写明 GTNH、模组版本和复现步骤，不附带真实玩家账户、存档、私人路径或凭据。
+## 本地开发与验收
 
-## 开始贡献
+按 [AGENTS.md](AGENTS.md) 选工作目录。用 Git 2.41 或更高版本获取完整历史和标签。Gradle 由 JDK 25 启动，同时备好 JDK 8 和 17。
 
-1. 从适用主线做独立修改。[源码入口与测试](docs/development.md#41-代码目录结构) 可帮助定位功能。
-2. 按实际改动验证即可：文案、文档不需要搭建 Java 环境，先运行 `python -m tools.checks`；Java 修改按下节编译或选择相关测试。
-3. 验证后及时提交真实、清晰的改动及测试结果。外发前检查[身份与隐私](docs/development.md#提交身份与隐私)，首次贡献启用现有隐私钩子，不覆盖自己的钩子。普通 PR 不需要维护者专用安装配置、发行材料或历史整理。PR [模板](.github/pull_request_template.md) 只需交代改动、验证和实际风险。
+### 环境和任务
 
-## 本地构建与验证
-
-**日常构建需要 Git 完整历史及发行标签、Python 3.10+、JDK25、JDK8 和已准备好的 Gradle 缓存。** Gradle Wrapper 9.7.1 / RFG 2.0.5 是唯一生产构建，目标 Java 8。不需要玩家实例、整合包或 Node.js。
-
-首次准备设置 `JAVA_HOME`（JDK25）及 `JDK8_HOME`，仅在批准联网后运行 `python -m tools.gradle_bootstrap --prepare`。它准备 RFG 的固定原料及 Gradle 缓存；未准备缓存时不要直接运行 Wrapper（首次启动可能下载）。中断后保留旧缓存，以空的项目缓存重新准备。
-
-Windows PowerShell（POSIX 使用 `./gradlew`，设置相同的绝对缓存路径）：
-
-```powershell
-$env:GRADLE_USER_HOME = Join-Path $PWD 'build/gradle/user-home'
-.\gradlew.bat assemble
-```
-
-日常命令按需要选择，不必全部跑：
+在仓库根目录运行。首次克隆后[启用推送前检查](#推送前检查)。Linux 和 macOS 用 `bash ./gradlew` 替换 `.\gradlew.bat`。依赖已缓存时可加 `--offline`。
 
 | 目的 | 命令 |
 | --- | --- |
-| 编译 JAR | `gradlew assemble` |
-| 整体日常检查 | `gradlew build` |
-| 定向验证 | `gradlew verifyCore`、`verifyUpdater` 或 `verifyMigration` |
-| 无完整模组依赖的 Java 快检（单个 JDK17+） | `python -m tools.java_checks --quick` |
+| 检查 JDK、准备 IDE 源码 | `.\gradlew.bat javaToolchains setupDecompWorkspace` |
+| 只测一个类 | `.\gradlew.bat test --tests '*ClientTest'` |
+| Java 8 行为测试 | `.\gradlew.bat test` |
+| Java 17 生产包与补丁测试 | `.\gradlew.bat productionJarTest` |
+| 构建并检查项目及构建逻辑 | `.\gradlew.bat :buildSrc:test build` |
 
-JAR 在 `build/gradle/project/product/`，普通构建自动派生[内部版本](docs/development.md#21-开发与阶段收束)，不能当作发行原件。可用 `python -m tools.version` 查看当前版本。浅克隆或缺少可达的同线发行标签时需先补齐历史和标签。`gradlew clean` 只清本项目生成目录。
+生产包在 `build/libs/`，跳过 `-dev`、`-sources` 和 `-predowngrade`。测试报告在 `build/reports/tests/` 和 `buildSrc/build/reports/tests/`。版本、清单与发布见[发行指南](releases/README.md)。
 
-### 完整候选与本地安装
+[Build and test](.github/workflows/build-and-test.yml) 在主线推送和 PR 上自动运行。只改 `docs/` 或根目录的 `README.md`、`CONTRIBUTING.md`、`AGENTS.md` 时，仍检查隐私和差异，跳过构建。需要测试包时，在 GitHub Actions 手动运行该工作流并选择分支，成功后下载 `production`。测试报告仅在失败时上传。
 
-正式候选必须完整验证，内部试用按实际风险选择范围（Python、Node.js、四版静态官包目录；不等同四版真实游戏）：`gradlew fullVerification "-PpackDir=<官包目录>"`。实际产物保留在 `build/gradle/results/`，按路径及 SHA-256 核对。正式发行由维护者批准并按[发布手册](docs/release.md)执行。
+### 实机验收
 
-只有明确授权的实例才执行 `python install.py <确切实例名> --build`（本次成功构建），或 `--jar <明确原件路径>`。可通过 `--instances-dir` 或忽略的 `build.local.json`（[示例](build.example.json)）配置实例；普通编译不需要它，不自动安装。
+各工作树共用主工作树下的 `test-client/`。运行 `git worktree list`，第一项就是主工作树。这里的 Prism 测试实例是 `GTNH293-CT`，游戏目录为 `test-client/instances/GTNH293-CT/.minecraft/`。整个 `test-client/` 由 Git 忽略，`git clean -fdx` 会删除它。
 
-## 维护入口
+1. **换包前**确认测试实例已退出，没有待安装更新。取待验收工作树 `build/libs/` 下对应提交的生产 JAR，核对版本和短哈希。
+2. **安装**时把旧 JAR 移到 `test-client/` 根目录保留，新包放进游戏目录的 `mods/`。按[手动升级](docs/user-guide.md#安装或手动升级)排除重复安装。回退时退出游戏，移出新包，放回旧包。保留配置和存档。
+3. **启动**用 `test-client/打开测试启动器.lnk`，选择「GTNH 2.9.3 - ClientTweaks」。也可沿用快捷方式的程序和 `--dir` 参数，追加 `--launch GTNH293-CT`。
+4. **交付验收**时停在主菜单。从游戏目录的 `logs/fml-client-latest.log` 核对 `gtnhclienttweaks` 实际加载的版本，把版本号和本次验收入口告诉维护者。
 
-- [执行原则](AGENTS.md)、[分支与协作](docs/collaboration.md#从想法到独立交付)、[交付授权](docs/collaboration.md#交付授权)。
-- [开发与维护规范](docs/development.md)：仅按本次涉及的配置、迁移、界面及验证章节查阅。
-- [发布手册](docs/release.md)：正式发行、审核、历史和中断恢复。
-- [历史遗留与技术债务](docs/historical-debt.md)：真实兼容对象、延期理由和复查节点。
-- [README](README.md)、[各版更新说明](releases/) 面向玩家。
+公开候选按改动范围核对以下操作。
 
-[CI 检查范围与验收要求](docs/development.md#42-构建依赖与命令)区分日常检查、完整产品验证和实机验收。
+- **界面**　在中英文、窄宽屏、整数和 2.5× 缩放下检查设置、复核、滚动、取消与双确认。核对[开发包双行显示](docs/user-guide.md#如何看版本号)中的哈希和 `Dirty`。合成站四种布局各测 54、72、81 格及滚动容器，检查按钮、裁剪与 NEI 遮挡。
+- **迁移与恢复**　用脱敏副本测试目录和 ZIP 导入、存档及附属数据、中断恢复与撤销。在不同文件系统核对后续修改、文件归属和不支持硬链接时的行为。
 
-## 历史升级路径表
+改动合成站按钮或半档缩放时，可将同一版 GTNH 官方包中的 `bogosorter-*.jar` 和 `angelica-*.jar` 各一份放在单独目录，运行 `.\gradlew.bat --offline productionJarTest "-PpatchTargets=D:\Review\mods"`。测试按 [packs.json](src/main/resources/assets/gtnhclienttweaks/packs.json) 核对原包摘要，再检查整理按钮、滑块和标签的字节码。省略参数时只跳过这一项。
 
-完整的[历史升级路径表与固定版本下载入口](docs/historical-debt.md#历史升级路径表)在维护记录中。此处保留入口，让已发布更新日志中的旧链接仍然有效；记录只在原表维护。
+## 按任务找代码
 
-日常成果看 [2.9 主线历史](https://github.com/Embrise/GTNH-ClientTweaks/commits/2.9)。维护者直推的改动可从提交查看检查结果，经 PR 合入的改动还可查阅对应讨论和审查记录。交付方式见[本地协作](docs/collaboration.md#交付授权)。
+[主代码](src/main/java/gtnhclienttweaks/)与[测试](src/test/java/gtnhclienttweaks/)按功能组织。改界面文案时同步[中英文资源](src/main/resources/assets/gtnhclienttweaks/lang/)。
 
-旧开发体系的一次性归档（均非发行）：
+| 功能 | 入口 | 验证重点 |
+| --- | --- | --- |
+| 设置与缩放 | `Plugin`、`ConfigStore`、[scale](src/main/java/gtnhclienttweaks/scale/) | `ClientTest`、`ScaleTest`。加载不写盘，编辑失败保留原件。重启核对开关，切换半档检查点击和裁剪。 |
+| 合成站 | [station](src/main/java/gtnhclienttweaks/station/)、[界面模板](src/station/java/tconstruct/tools/gui/CraftingStationGui.java) | `StationTest`、`ProductionJarTest`。实机检查四种布局、滚动和 NEI 遮挡。 |
+| 迁移界面 | [ui/migration](src/main/java/gtnhclienttweaks/ui/migration/)、`MigrationFlow` | `SelectionViewTest`、`RowLookupTest`。绘制和点击使用同一边界，返回后丢弃旧预览。 |
+| 来源与比对 | `DataSource`、`MigrationPreview`、`PreviewFiles` | `DataSourceTest`、`DeferredModCheckTest`。校验整包，按需比对模组。清单变化时重新确认。 |
+| 导入与恢复 | [transfer](src/main/java/gtnhclienttweaks/migration/transfer/)、`BackupTransaction`、`BackupRestore` | `MigrationPreviewTest`、`BackupTransactionTest`。先记录再写入，存档独立复制，保留未选内容与后续修改。核对[恢复点及撤销](docs/user-guide.md#恢复备份)。 |
+| 更新与换包 | [update](src/main/java/gtnhclienttweaks/update/)、`UpdateManager.View`、`UpdateApplier` | `UpdateTest`、`NameSyncTest`。界面和后台共用更新条件，无法确认文件归属时[保留现场](docs/user-guide.md#更新失败与回退)。 |
 
-- [Beta2 原始 70 笔提交与变更](https://github.com/Embrise/GTNH-ClientTweaks/compare/6742e6d...archive%2Fv2.9-0.4.1-beta2-history)，本地 `git log 6742e6d..archive/v2.9-0.4.1-beta2-history`；原始末点 `35dc5b6`。
-- [PR #2 原始 64 笔提交与变更](https://github.com/Embrise/GTNH-ClientTweaks/compare/6fc1eed...archive%2Fpr-2-history)，本地 `git log 6fc1eed..archive/pr-2-history`；原始末点 `39e054e`（[PR #2](https://github.com/Embrise/GTNH-ClientTweaks/pull/2)）。
+主代码用 Java 17 编译，JVM Downgrader 生成 Java 8 基础类。合成站模板和独立换包助手单独用 Java 8 编译。补丁匹配生产类时用 SRG 名。模板只打包外部类为 `station.bin`，依赖重混淆的 Minecraft 字段访问放在主代码中。
 
-`git show archive/v2.9-0.4.1-beta2-history` 或 `git show archive/pr-2-history` 查附注对应关系。文件树等价不代表具有相同提交祖先。
+## 数据从哪里来
+
+- `ConfigStore` 负责解析和保存偏好。`Plugin` 记录启动时载入的补丁，设置页面显示下次启动的选择。
+- `MigrationPreview` 负责一次扫描。`MigrationSelection` 管理勾选，`MigrationPlan` 固定本次选择、模组比对结果和确认状态。导入与导出都只消费已确认的选择。
+- `TransferManifest` 负责 ZIP 内的 `clienttweaks.json`。清单逐文件记录路径、实际导出字节数和 SHA-256。列表和导出完成页读取同一份摘要。导入按实际文件重新扫描，写入前校验整包。`BackupCatalog.Journal` 负责本地恢复点，普通文件和独立存档的恢复规则见[玩家指南](docs/user-guide.md#恢复备份)。
+- `ReleaseFeed` 供构建和客户端共同检查更新清单。`PendingRecord` 在客户端和换包助手之间传递安装信息。[发行指南](releases/README.md#更新清单)说明如何生成候选。
+
+## 兼容标签
+
+在改变兼容状态的提交上打附注标签，例如 `compat/c001/旧版备份/2027.01.01-ON`。同一批兼容项共用三位编号，从 `c001` 递增。日期取该次变更的提交日期。
+
+`ON` 表示启用或恢复，`OFF` 表示暂时停用，`Resolve` 表示正式退场。状态变化时沿用原编号和项名，新增标签并保留历史。
+
+附注写清兼容原因和退场条件，涉及玩家数据时说明如何安全取回。整批说明写在合并提交里，附注可引用该提交。用 `git tag -n99 -l 'compat/c001/*'` 查阅整批记录。
+
+## 文档维护
+
+按读者要做的事写，先给操作或结论，再补必要的限制。玩家操作写进[使用指南](docs/user-guide.md)，开发细节留在本页，发布步骤写进[发行指南](releases/README.md)。同一件事只写一处，其他地方给链接。改完核对示例和界面用语。
+
+## 查阅与恢复
+
+用 `git log --first-parent --oneline 2.9` 查主线。旧提交中 `Archive:` 指向的标签可能已改名或清理，现存归档以 `git tag -l 'archive/*'` 为准。
+
+归档按主题分组。用 `git tag -n99 -l 'archive/2.9/Rebuild/*'` 对照原始历史和主线接入点，用 `git log --oneline archive/2.9/Rebuild/原始历史` 查 Rebuild 原主线。若当前主线没有对应提交，只保留原始历史，并在附注中说明原因。
+
+扩展整合包支持范围时，参考提交 `c7fa705` 的 `tools/packs.py`，用官方原包核对默认值和模组摘要。合成站在线预览保留在 `gh-pages`，布局变化时可从同一提交查阅 `template/preview.html` 和 `tools/preview.py`。两者均独立于日常构建。
+
+## 推送前检查
+
+每个克隆运行一次 `git config --local core.hooksPath .githooks` 启用推送前检查。需要 Python 3，无需安装第三方包。已有自定义钩子时，保留原入口并将相同参数和标准输入传给 [.githooks/pre-push](.githooks/pre-push)。
+
+本地推送和 CI [共用规则](.githooks/privacy.py)，检查待发提交的文件、提交说明和标签附注。可用 `python .githooks/privacy.py origin/2.9 HEAD` 预查分支。若中间提交含敏感内容，须处理原提交，仅在末尾删除文件仍会被拦截。
+
+公开前仍需人工复查截图、二进制文件和玩家数据。用 `git ls-files -ci --exclude-standard` 查已跟踪的忽略文件，用 `git log -p origin/2.9..HEAD` 逐笔复查，另查 `git tag -n99 -l '待发标签'` 的附注。按实际公开基线替换分支名。

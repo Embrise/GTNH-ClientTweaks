@@ -1,0 +1,5 @@
+#!/bin/sh
+if command -v python3 >/dev/null 2>&1; then
+    exec python3 -I .githooks/privacy.py --pre-push "$1"
+fi
+exec python -I .githooks/privacy.py --pre-push "$1"
