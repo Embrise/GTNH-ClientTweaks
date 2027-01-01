@@ -2,6 +2,7 @@ package gtnhclienttweaks;
 
 import gtnhclienttweaks.config.ConfigStore;
 import gtnhclienttweaks.config.ConfigStore.Toggle;
+import gtnhclienttweaks.config.LegacyPreferences;
 import gtnhclienttweaks.station.Layout;
 import cpw.mods.fml.relauncher.IFMLLoadingPlugin;
 import java.io.*;
@@ -26,6 +27,7 @@ public final class Plugin implements IFMLLoadingPlugin {
     }
 
     public String[] getASMTransformerClass() {
+        LegacyPreferences.upgrade(java.nio.file.Paths.get("."));
         ConfigStore.Options settings;
         try {
             settings = ConfigStore.load();

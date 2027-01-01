@@ -434,7 +434,7 @@ public interface DataSource extends Closeable {
         }
         if (Files.isDirectory(resolved)) {
             String label = SourceInfo.readGameInstanceName(resolved);
-            return new DirDataSource(resolved, label, resolved.toString());
+            return LegacySettingsSource.open(resolved, label);
         }
         throw new IOException(L10n.tr("gtnhclienttweaks.migration.ds.invalidSource", resolved));
     }

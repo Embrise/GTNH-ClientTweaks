@@ -19,7 +19,7 @@ import java.util.function.Consumer;
 
 import static gtnhclienttweaks.migration.source.DataSource.*;
 
-public final class DirDataSource implements DataSource {
+public class DirDataSource implements DataSource {
     private final Path root;
     private final RootBoundary boundary;
     private final String name;

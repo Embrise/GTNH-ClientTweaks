@@ -1,9 +1,14 @@
 package gtnhclienttweaks.config;
 
+import gtnhclienttweaks.codec.BoundedInput;
 import java.io.IOException;
 import java.io.StringReader;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.nio.file.FileAlreadyExistsException;
+import java.nio.file.Files;
+import java.nio.file.LinkOption;
+import java.nio.file.Path;
 import java.util.Properties;
 
 /** One read-only decoder for old preferences in instances, archives and backups. */
@@ -11,6 +16,28 @@ public final class LegacyPreferences {
     public static final String FILE = "config/GTNH-ClientTweaks.properties";
 
     private LegacyPreferences() {}
+
+    /** Install a native file once in the running instance. Never edit the original. */
+    public static void upgrade(Path game) {
+        Path current = game.resolve(ConfigStore.FILE), old = game.resolve(FILE);
+        try {
+            if (!Files.notExists(current, LinkOption.NOFOLLOW_LINKS)
+                    || !Files.isRegularFile(old, LinkOption.NOFOLLOW_LINKS)) return;
+            byte[] settings = convert(BoundedInput.read(old));
+            if (settings.length == 0) return;
+            Path temp = Files.createTempFile(current.getParent(), "clienttweaks-", ".tmp");
+            try {
+                Files.write(temp, settings);
+                Files.move(temp, current); // Never replace preferences created by another writer.
+            } catch (FileAlreadyExistsException alreadyUpgraded) {
+                // The current file takes precedence.
+            } finally {
+                Files.deleteIfExists(temp);
+            }
+        } catch (IOException | SecurityException failure) {
+            System.err.println("[GTNH-ClientTweaks] Cannot import legacy preferences: " + failure);
+        }
+    }
 
     /** Only explicit, valid choices may cross the boundary. Invalid individual fields used to be ignored. */
     public static byte[] convert(byte[] bytes) throws IOException {
