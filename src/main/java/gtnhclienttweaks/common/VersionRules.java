@@ -1,6 +1,5 @@
 package gtnhclienttweaks.common;
 
-import java.time.LocalDate;
 import java.time.LocalDateTime;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
@@ -30,33 +29,33 @@ public final class VersionRules {
         + "))?_UTC8_(?<time>[0-9]{8}_[0-9]{4})_(?<hash>" + HASH + ")(?<dirty>_dirty)?";
     private static final DateTimeFormatter DEV_TIME = DateTimeFormatter.ofPattern("uuuuMMdd_HHmm", Locale.ROOT)
         .withResolverStyle(ResolverStyle.STRICT);
-    private static final DateTimeFormatter DISPLAY_TIME = DateTimeFormatter.ofPattern("uuuu/MM/dd HH:mm", Locale.ROOT);
+    private static final DateTimeFormatter SNAPSHOT_TIME = DateTimeFormatter.ofPattern("uuuuMMddHHmm", Locale.ROOT)
+        .withResolverStyle(ResolverStyle.STRICT);
+    private static final DateTimeFormatter DISPLAY_TIME = DateTimeFormatter.ofPattern("uuuu/MM/dd HH:mm '(UTC+8)'", Locale.ROOT);
     private static final Pattern VERSION = Pattern.compile(
         "(?<track>" + TRACK + ")-(?<major>" + NUMBER + ")\\.(?<minor>" + NUMBER + ")\\.(?<patch>" + NUMBER + ")"
         + "(?:(?:-(?<pre>pre|beta|rc)(?<preNumber>" + POSITIVE + "))|(?:\\+rev(?<revision>" + POSITIVE + ")))?"
         + "(?:(?<stage>\\+stage(?<stageNumber>" + POSITIVE + "))|(?<dev>" + DEV + "))?"
     );
-    private static final Pattern SNAPSHOT = Pattern.compile(
-        "(" + TRACK + ")-snapshot-([1-9][0-9]{7})(?:\\.([2-9]|[1-9][0-9]+))?"
-    );
+    private static final Pattern SNAPSHOT = Pattern.compile("(" + TRACK + ")-snapshot-UTC8-([1-9][0-9]{11})");
     private static final Pattern TAG = Pattern.compile("(" + TRACK + ")/(?:v([0-9.]+)|snapshot)/([^/]+)");
 
     public static final class Parsed {
         private final String value, track, channel, publicBase;
         private final int[] order;
-        private final String devInfo;
+        private final String buildInfo;
         private final boolean dirty;
         private final int stage;
 
         Parsed(String value, String track, String channel, String publicBase, int[] order,
-               int stage, String devInfo, boolean dirty) {
+               int stage, String buildInfo, boolean dirty) {
             this.value = value;
             this.track = track;
             this.channel = channel;
             this.publicBase = publicBase;
             this.order = order;
             this.stage = stage;
-            this.devInfo = devInfo;
+            this.buildInfo = buildInfo;
             this.dirty = dirty;
         }
 
@@ -71,7 +70,7 @@ public final class VersionRules {
         public boolean isDev() { return "dev".equals(channel); }
         public boolean isSnapshot() { return "snapshot".equals(channel); }
         public boolean isStage() { return "stage".equals(channel); }
-        public String devInfo() { return devInfo; }
+        public String buildInfo() { return buildInfo; }
         public boolean isDirty() { return dirty; }
         public int stageNumber() { return stage; }
         public boolean isPrerelease() { return isTrackedRelease() && !isStable(); }
@@ -82,7 +81,7 @@ public final class VersionRules {
         private String versionPart() { return value.substring(track.length() + 1); }
         public String tag() {
             if (isDev()) return null;
-            if (isSnapshot()) return track + "/" + versionPart().replace('-', '/');
+            if (isSnapshot()) return track + "/" + versionPart().replaceFirst("-", "/");
             String base = order[0] + "." + order[1] + "." + order[2];
             String suffix = versionPart().substring(base.length());
             return track + "/v" + base + "/" + (suffix.startsWith("-") ? suffix.substring(1) : "stable" + suffix);
@@ -95,7 +94,7 @@ public final class VersionRules {
 
         /** Compares product versions for archive hints. Callers choose the compatibility-line policy. */
         public int compareProductVersion(Parsed other) {
-            // A calendar date cannot establish which product versions a snapshot contains.
+            // A timestamp cannot establish which product versions a snapshot contains.
             if (isSnapshot() || other.isSnapshot()) return 0;
             for (int i = 0; i < order.length; i++) {
                 if (order[i] != other.order[i]) return Integer.compare(order[i], other.order[i]);
@@ -113,13 +112,12 @@ public final class VersionRules {
     public static Parsed parse(String raw) {
         if (raw == null || raw.length() > 200) return null;
         try {
-            Matcher date = SNAPSHOT.matcher(raw);
-            if (date.matches()) {
-                String track = date.group(1);
+            Matcher snapshot = SNAPSHOT.matcher(raw);
+            if (snapshot.matches()) {
+                String track = snapshot.group(1);
                 validateTrack(track);
-                LocalDate.parse(date.group(2), DateTimeFormatter.BASIC_ISO_DATE);
-                if (date.group(3) != null) Integer.parseInt(date.group(3));
-                return new Parsed(raw, track, "snapshot", null, null, 0, "", false);
+                LocalDateTime time = LocalDateTime.parse(snapshot.group(2), SNAPSHOT_TIME);
+                return new Parsed(raw, track, "snapshot", null, null, 0, DISPLAY_TIME.format(time), false);
             }
             Matcher m = VERSION.matcher(raw);
             if (!m.matches()) return null;
@@ -132,7 +130,7 @@ public final class VersionRules {
             if (dev) {
                 Long.parseLong(m.group("count"));
                 LocalDateTime time = LocalDateTime.parse(m.group("time"), DEV_TIME);
-                info = DISPLAY_TIME.format(time) + " (UTC+8) · " + m.group("hash");
+                info = DISPLAY_TIME.format(time) + " · " + m.group("hash");
                 if (m.group("task") != null) info += " · " + m.group("task");
             }
             int[] order = {number(m, "major"), number(m, "minor"), number(m, "patch"), rank,

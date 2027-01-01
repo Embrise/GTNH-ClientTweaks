@@ -19,6 +19,7 @@ import net.minecraft.client.gui.GuiScreen;
  */
 public final class SettingsScreen extends SingleClickScreen {
     private final GuiScreen parent;
+    private UiChrome.EntryLayout layout;
     private GuiButton btnUpdate;
     private ClientSettings settings;
     private boolean editable, confirmReset;
@@ -91,7 +92,7 @@ public final class SettingsScreen extends SingleClickScreen {
     private void rebuild() {
         this.buttonList.clear();
         center = this.width / 2;
-        UiChrome.EntryLayout layout = new UiChrome.EntryLayout(this.width, this.height);
+        layout = new UiChrome.EntryLayout(this.width, this.height);
         first = layout.headingY;
         patchRow = layout.firstButtonY;
         errorY = layout.statusY;
@@ -195,7 +196,7 @@ public final class SettingsScreen extends SingleClickScreen {
 
     public void drawScreen(int mx, int my, float dt) {
         drawDefaultBackground();
-        UiChrome.entryTitle(this.fontRendererObj, this.width, UiChrome.settingsTitle());
+        layout.drawTitle(this.fontRendererObj, UiChrome.settingsTitle());
 
         StationState station = settings.stationState();
         lineAt(L10n.tr("gtnhclienttweaks.settings.section.patches"), first, UiChrome.TEXT_PRIMARY);

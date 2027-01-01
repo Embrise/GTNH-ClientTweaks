@@ -38,7 +38,7 @@ jobs:
           args=(--verify-tag --draft --title "$(cat release-title.txt)")
           channel=$(cat release-channel.txt)
           case "$channel" in
-            snapshot) args+=(--prerelease --notes "开发快照，仅供手动下载。游戏内可更新到后续常规版本。") ;;
+            snapshot) args+=(--prerelease --notes "开发快照，仅供手动下载。快照之间不保证兼容，换包前请备份。游戏内可更新到高于快照基准的常规版本。") ;;
             prerelease) args+=(--prerelease --notes-file notes.md) ;;
             stable) args+=(--notes-file notes.md) ;;
             *) exit 1 ;;

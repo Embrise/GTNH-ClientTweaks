@@ -151,27 +151,28 @@ class GitVersionTest {
 
     @Test void snapshotsCannotUseAnUnpublishedOrForeignBaseline() throws Exception {
         git("tag", "2.10/v0.4.2/stable");
-        git("tag", "2.9/snapshot/20261231");
-        rejected("2.9/snapshot/20261231", "reachable release");
+        git("tag", "2.9/snapshot/UTC8-202701011113");
+        rejected("2.9/snapshot/UTC8-202701011113", "reachable release");
     }
 
-    @Test void dateSnapshotsBuildOnlyFromTheirExactTagAndNeverResetDev() throws Exception {
+    @Test void snapshotsUseTheirTaggedMinuteAndNeverResetDev() throws Exception {
         git("tag", "2.9-v0.4.2-beta1");
         commit("development");
-        String tag = "2.9/snapshot/20261231";
+        String tag = "2.9/snapshot/UTC8-202701011113";
         String dev = version("");
         git("tag", "-a", tag, "-m", "snapshot");
-        assertEquals(new GitVersion.Identity("2.9-snapshot-20261231", "2.9-0.4.2-beta1"),
+        assertEquals(new GitVersion.Identity("2.9-snapshot-UTC8-202701011113", "2.9-0.4.2-beta1"),
             GitVersion.resolve(directory.toFile(), "2.9", "", tag));
         assertEquals(dev, version(""));
         assertThrows(GradleException.class, () -> ReleaseCheck.verify(tag, directory.toFile(), false));
         commit("later");
         rejected(tag, "point to HEAD");
-        git("tag", tag + ".2");
-        assertEquals("2.9-snapshot-20261231.2", version(tag + ".2"));
+        String later = "2.9/snapshot/UTC8-202701011114";
+        git("tag", later);
+        assertEquals("2.9-snapshot-UTC8-202701011114", version(later));
         assertTrue(version("").startsWith("2.9-0.4.2-beta1+dev2_UTC8_"));
         Files.writeString(directory.resolve("untracked.txt"), "dirty");
-        rejected(tag + ".2", "clean worktree");
+        rejected(later, "clean worktree");
     }
 
     @Test void developmentCountsAllCommitsOutsideEachTaggedHistory() throws Exception {

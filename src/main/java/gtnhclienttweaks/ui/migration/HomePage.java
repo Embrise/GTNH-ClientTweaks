@@ -35,12 +35,13 @@ final class HomePage {
 
     private static final int BUTTON_HEIGHT = 20;
     private static final int STATUS_HEIGHT = 20;
+    private final UiChrome.EntryLayout layout;
     private final int screenWidth, right, firstY, rowStep;
     final int left, footerY, statusY;
 
     HomePage(int screenWidth, int screenHeight) {
         this.screenWidth = screenWidth;
-        UiChrome.EntryLayout layout = new UiChrome.EntryLayout(screenWidth, screenHeight);
+        layout = new UiChrome.EntryLayout(screenWidth, screenHeight);
         left = layout.left;
         right = layout.right;
         rowStep = BUTTON_HEIGHT + (layout.tight ? 6 : 8);
@@ -66,7 +67,7 @@ final class HomePage {
     }
 
     void draw(FontRenderer font, String client, String error) {
-        UiChrome.entryTitle(font, screenWidth, UiChrome.migrationTitle());
+        layout.drawTitle(font, UiChrome.migrationTitle());
         int center = screenWidth / 2;
         String current = L10n.tr(PREFIX + "current", client);
         if (font.getStringWidth(current) > screenWidth - 12) current = client;

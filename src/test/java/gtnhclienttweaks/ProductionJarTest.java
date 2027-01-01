@@ -81,8 +81,11 @@ class ProductionJarTest {
                 }
                 if (previous != null) assertEquals(previous.stringPropertyNames(), labels.stringPropertyNames());
                 previous = labels;
+                String time = "2027/01/01 11:13 (UTC+8)";
+                assertEquals(("zh_CN".equals(locale) ? "基于 v0.4.2-beta1 开发 · " : "Based on v0.4.2-beta1 · ") + time,
+                    String.format(labels.getProperty("gtnhclienttweaks.chrome.snapshot"), "v0.4.2-beta1", time));
                 for (String version : new String[]{"0.4.2-pre1", "0.4.2-beta1", "0.4.2-rc1", "0.4.2", "0.4.2+rev1",
-                        "0.4.2+stage1", "0.4.2+dev0_UTC8_20261229_2230_a1b2c3d", "snapshot-20261231"}) {
+                        "0.4.2+stage1", "0.4.2+dev0_UTC8_20261229_2230_a1b2c3d", "snapshot-UTC8-202701011113"}) {
                     String channel = VersionRules.parse("2.9-" + version).channel();
                     String key = "gtnhclienttweaks.update.stage." + channel;
                     assertFalse(labels.getProperty(key, "").trim().isEmpty(), locale + " " + key);
