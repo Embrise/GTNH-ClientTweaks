@@ -507,7 +507,15 @@ class UpdateTest {
         Path other = Files.copy(backups[0], mods.resolve(backups[0].getFileName().toString()
             .replace(UpdateApplier.ROLLBACK_SUFFIX, ".ct-rollback")));
         Files.setLastModifiedTime(other, java.nio.file.attribute.FileTime.fromMillis(5000));
+        Path old = writeUpdateJar(mods, "2.9-0.4.0");
+        byte[] original = Files.readAllBytes(old);
+        Path legacyRollback = Files.copy(old, mods.resolve(old.getFileName() + "." + Sha256.computeSha256(old) + ".rollback"));
+        Path legacyCopy = Files.move(old, mods.resolve(old.getFileName() + ".old"));
+        Files.setLastModifiedTime(legacyRollback, java.nio.file.attribute.FileTime.fromMillis(1000));
+        Files.setLastModifiedTime(legacyCopy, java.nio.file.attribute.FileTime.fromMillis(1000));
         UpdateFiles.pruneRollbacks(mods, "2.9-0.4.5");
+        assertArrayEquals(original, Files.readAllBytes(legacyRollback));
+        assertArrayEquals(original, Files.readAllBytes(legacyCopy));
         assertTrue(Files.exists(other));
         assertFalse(Files.exists(backups[0]));
         for (int i = 1; i < backups.length; i++) assertTrue(Files.exists(backups[i]));
@@ -531,6 +539,9 @@ class UpdateTest {
                 .getBytes(StandardCharsets.UTF_8);
             Files.write(oldRecord, bytes);
             Path oldAttempt = Files.write(UpdateApplier.failurePath(oldRecord), new byte[]{1});
+            Path recovery = Files.createTempDirectory(mods, "gtnh-update-recovery-");
+            Path guide = Files.write(recovery.resolve("RECOVERY.txt"), new byte[]{3});
+            Path held = Files.copy(previous, recovery.resolve("incoming.held"));
             Path other = Files.write(mods.resolve(".gtnh-clienttweaks-update.properties"), bytes);
             Path otherAttempt = Files.write(UpdateApplier.failurePath(other), new byte[]{2});
             startAutomatic(mods, original, current, Collections.emptyMap());
@@ -546,6 +557,8 @@ class UpdateTest {
             assertTrue(UpdateFiles.verifyJar(previous, revision, sha));
             assertArrayEquals(bytes, Files.readAllBytes(oldRecord));
             assertArrayEquals(new byte[]{1}, Files.readAllBytes(oldAttempt));
+            assertArrayEquals(new byte[]{3}, Files.readAllBytes(guide));
+            assertEquals(sha, Sha256.computeSha256(held));
             assertArrayEquals(bytes, Files.readAllBytes(other));
             assertArrayEquals(new byte[]{2}, Files.readAllBytes(otherAttempt));
 
