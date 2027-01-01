@@ -6,7 +6,7 @@
 
 ### 环境和任务
 
-在仓库根目录运行。Linux 和 macOS 用 `bash ./gradlew` 替换 `.\gradlew.bat`。依赖已缓存时可加 `--offline`。
+在仓库根目录运行。首次克隆后[启用推送前检查](#推送前检查)。Linux 和 macOS 用 `bash ./gradlew` 替换 `.\gradlew.bat`。依赖已缓存时可加 `--offline`。
 
 | 目的 | 命令 |
 | --- | --- |
@@ -18,7 +18,7 @@
 
 生产包在 `build/libs/`，跳过 `-dev`、`-sources` 和 `-predowngrade`。测试报告在 `build/reports/tests/` 和 `buildSrc/build/reports/tests/`。版本、清单与发布见[发行指南](releases/README.md)。
 
-[Build and test](.github/workflows/build-and-test.yml) 在主线推送和 PR 上自动运行。只改 `docs/` 或根目录的 `README.md`、`CONTRIBUTING.md`、`AGENTS.md` 时，只用 `git diff --check` 检查差异。需要测试包时，在 GitHub Actions 手动运行该工作流并选择分支，成功后下载 `production`。测试报告仅在失败时上传。
+[Build and test](.github/workflows/build-and-test.yml) 在主线推送和 PR 上自动运行。只改 `docs/` 或根目录的 `README.md`、`CONTRIBUTING.md`、`AGENTS.md` 时，仍检查隐私和差异，跳过构建。需要测试包时，在 GitHub Actions 手动运行该工作流并选择分支，成功后下载 `production`。测试报告仅在失败时上传。
 
 ### 实机验收
 
@@ -78,4 +78,10 @@
 
 扩展整合包支持范围时，参考提交 `c7fa705` 的 `tools/packs.py`，用官方原包核对默认值和模组摘要。合成站在线预览保留在 `gh-pages`，布局变化时可从同一提交查阅 `template/preview.html` 和 `tools/preview.py`。两者均独立于日常构建。
 
-公开前用 `git ls-files -ci --exclude-standard` 查已跟踪的忽略文件，用 `git log -p origin/2.9..HEAD` 逐笔复查待发内容，另查截图和 `git tag -n99 -l '待发标签'` 的附注。按实际公开基线替换分支名。发现玩家数据、私有路径或凭据时先停止公开。
+## 推送前检查
+
+每个克隆运行一次 `git config --local core.hooksPath .githooks` 启用推送前检查。需要 Python 3，无需安装第三方包。已有自定义钩子时，保留原入口并将相同参数和标准输入传给 [.githooks/pre-push](.githooks/pre-push)。
+
+本地推送和 CI [共用规则](.githooks/privacy.py)，检查待发提交的文件、提交说明和标签附注。可用 `python .githooks/privacy.py origin/2.9 HEAD` 预查分支。若中间提交含敏感内容，须处理原提交，仅在末尾删除文件仍会被拦截。
+
+公开前仍需人工复查截图、二进制文件和玩家数据。用 `git ls-files -ci --exclude-standard` 查已跟踪的忽略文件，用 `git log -p origin/2.9..HEAD` 逐笔复查，另查 `git tag -n99 -l '待发标签'` 的附注。按实际公开基线替换分支名。

@@ -24,12 +24,15 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
-      - name: Check documentation-only changes
+      - name: Check privacy and detect documentation-only changes
         id: scope
-        if: github.ref_type != 'tag' && (github.event_name == 'push' || github.event_name == 'pull_request')
+        if: github.event_name == 'push' || github.event_name == 'pull_request'
         env:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
+          TIP: ${{ github.ref_type == 'tag' && github.ref || github.sha }}
         run: |
+          python3 -I .githooks/privacy.py "$BASE" "$TIP"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then exit 0; fi
           # Compare the complete push or PR merge result. Unknown bases need a full build.
           if git cat-file -e "$BASE^{commit}" 2>/dev/null &&
              git diff --quiet --no-renames "$BASE" HEAD -- . ':!docs/**' ':!README.md' ':!CONTRIBUTING.md' ':!AGENTS.md'; then
