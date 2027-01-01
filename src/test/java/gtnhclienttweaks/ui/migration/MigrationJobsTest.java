@@ -1,6 +1,8 @@
 package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.migration.ClientTweaksPaths;
+import gtnhclienttweaks.migration.MigrationProgress;
+import gtnhclienttweaks.migration.MigrationProgress.ImportStage;
 import gtnhclienttweaks.migration.model.MigrationPlan.Mode;
 import gtnhclienttweaks.migration.transfer.MigrationPreview;
 import gtnhclienttweaks.migration.transfer.RecoveryNoticeState;
@@ -15,6 +17,30 @@ import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.junit.jupiter.api.Assertions.*;
 
 class MigrationJobsTest {
+    @Test void preparationAndCommitProgressRespectStageBoundariesAndRecovery() {
+        var job = new BackgroundJob("start", listener -> null, failure -> fail(failure));
+        ImportStage.PREPARE.report(job, "preparing");
+        job.onProgress("bookmarks");
+        var estimate = new MigrationProgress.ImportEstimate(job, 2);
+        estimate.advance();
+        int partial = job.progress().importEstimate;
+        assertTrue(partial > ImportStage.PREPARE.percent);
+        assertEquals("bookmarks", job.progress().message);
+        estimate.advance();
+        assertTrue(job.progress().importEstimate > partial);
+        assertTrue(job.progress().importEstimate < ImportStage.VERIFY_WORLDS.percent);
+        ImportStage.VERIFY_WORLDS.report(job, "checking");
+        ImportStage.VERIFY_CONFLICTS.report(job, null);
+        ImportStage.VERIFY_FILES.report(job, null);
+        assertEquals("checking", job.progress().message);
+        job.onCommitProgress("commit", 2, 3);
+        int publishing = job.progress().importEstimate;
+        assertTrue(publishing > ImportStage.VERIFY_FILES.percent && publishing < 100);
+        job.onCommitProgress("rollback", -1, 0);
+        assertEquals(publishing, job.progress().importEstimate);
+        assertEquals("rollback", job.progress().commitMessage);
+    }
+
     @Test void sourceAndPreviewArePublishedOnlyOnCompletion(@TempDir Path root) throws Exception {
         Path game = Files.createDirectories(root.resolve("instance/.minecraft"));
         Files.write(game.resolve("options.txt"), "fullscreen:true\n".getBytes(UTF_8));

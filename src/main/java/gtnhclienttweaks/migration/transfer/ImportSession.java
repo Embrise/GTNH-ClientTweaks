@@ -2,6 +2,7 @@ package gtnhclienttweaks.migration.transfer;
 
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.MigrationProgress;
+import gtnhclienttweaks.migration.MigrationProgress.ImportStage;
 import gtnhclienttweaks.migration.model.MigrationData;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationReport.Change;
@@ -53,7 +54,16 @@ final class ImportSession {
         this.targetRoot = files.game;
         this.progress = progress;
         this.backup = backup;
-        this.estimate = new MigrationProgress.ImportEstimate(progress, items);
+        this.estimate = new MigrationProgress.ImportEstimate(progress, preparationUnits(items));
+    }
+
+    private static long preparationUnits(List<MigrationItem> items) {
+        long units = 0;
+        for (MigrationItem item : items) if (item.selected()) {
+            units += item.world() != null ? item.world().payloadSize()
+                : item.category.extra() || item.category == MigrationItem.Category.JM_MP ? item.files().size() : 1;
+        }
+        return units;
     }
 
     MigrationReport run() throws IOException {
@@ -82,12 +92,12 @@ final class ImportSession {
         for (Map.Entry<MigrationItem.Category, List<String>> entry : extras.entrySet()) {
             extraFiles += ExtraFiles.copy(entry.getKey(), entry.getValue(), src, targetRoot, backup, warnings, progress, estimate);
         }
-        MigrationProgress.importProgress(progress, L10n.tr("gtnhclienttweaks.migration.worker.recheckingImport"), 75);
+        ImportStage.VERIFY_WORLDS.report(progress, L10n.tr("gtnhclienttweaks.migration.worker.recheckingImport"));
         for (MigrationItem item : items) if (item.world() != null) WorldSave.verify(src, item.world());
-        MigrationProgress.importProgress(progress, null, 82);
+        ImportStage.VERIFY_CONFLICTS.report(progress, null);
         if (!ConflictPolicy.verify(src, items, targetRoot, files.player).containsAll(unchanged))
             throw new IOException(L10n.tr("gtnhclienttweaks.migration.err.stale"));
-        MigrationProgress.importProgress(progress, null, 85);
+        ImportStage.VERIFY_FILES.report(progress, null);
         files.verify(src, items);
         backup.commit(progress, targets == null ? null : () -> targets.verifyIdentities(targetRoot));
         count(Change.EXTRAS, extraFiles);

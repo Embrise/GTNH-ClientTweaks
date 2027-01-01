@@ -8,6 +8,7 @@ import gtnhclienttweaks.migration.ClientTweaksPaths;
 import gtnhclienttweaks.migration.source.TransferManifest.FileInfo;
 import gtnhclienttweaks.config.ConfigStore;
 import gtnhclienttweaks.migration.MigrationProgress;
+import gtnhclienttweaks.migration.MigrationProgress.ImportStage;
 import gtnhclienttweaks.migration.model.MigrationData;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationPlan.Mode;
@@ -433,8 +434,8 @@ class MigrationPreviewTest {
         var progress = new MigrationProgress.Listener() {
             boolean reordered;
             @Override public void onProgress(String message) {}
-            @Override public void onImportProgress(String message, int percent) {
-                if (percent != 85 || reordered) return;
+            @Override public void onImportProgress(ImportStage stage, String message, int percent) {
+                if (stage != ImportStage.VERIFY_FILES || reordered) return;
                 try {
                     fixture(source, "servers.dat", serverList("second.invalid", "first.invalid"));
                     reordered = true;
