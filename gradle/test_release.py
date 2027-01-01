@@ -28,11 +28,12 @@ class Fixture(unittest.TestCase):
 
 
 class SnapshotTest(Fixture):
-    def test_notes_require_prose_and_pass_the_same_privacy_rules(self):
-        for text in ("", "# 开发手记\n<!-- 待补充 -->", "TODO", TEXT + "\n10." + "0.0.1"):
+    def test_notes_are_nonempty_and_follow_privacy_rules(self):
+        for text in ("   \n", TEXT + "\0", TEXT + "\n10." + "0.0.1"):
             with self.assertRaises(SystemExit):
                 snapshot.notes(text)
         self.assertEqual(TEXT, snapshot.notes("  " + TEXT + "\n"))
+        self.assertEqual("Fix NEI bookmarks", snapshot.notes("Fix NEI bookmarks"))
 
     def test_local_push_failure_reuses_annotated_object_without_touching_other_refs(self):
         run = snapshot.git

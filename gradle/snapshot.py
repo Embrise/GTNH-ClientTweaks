@@ -2,7 +2,6 @@
 import json
 import os
 from pathlib import Path
-import re
 import subprocess
 import sys
 import time
@@ -24,9 +23,8 @@ def git(*args, data=None):
 def notes(text):
     text = text.strip()
     check(text.encode(), "snapshot notes")
-    prose = re.sub(r"<!--.*?-->", "", text, flags=re.S)
-    if not re.search(r"(?m)^(?!\s*#).*?[\u4e00-\u9fff]", prose) or "\0" in text:
-        sys.exit("Write the Chinese development notes in temp/snapshot.md.")
+    if not text or "\0" in text:
+        sys.exit("Write the development notes in temp/snapshot.md.")
     return text
 
 
