@@ -1,15 +1,22 @@
 package gtnhclienttweaks.migration.transfer;
 
+import com.sun.nio.file.ExtendedOpenOption;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.ClientTweaksPaths;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
+import java.nio.channels.FileChannel;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.nio.file.StandardOpenOption;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.condition.EnabledOnOs;
+import org.junit.jupiter.api.condition.OS;
 import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -29,6 +36,26 @@ class BackupTransactionTest {
         assertArrayEquals(new byte[]{1}, Files.readAllBytes(options));
         assertFalse(Files.exists(servers));
         assertTrue(BackupCatalog.list(game).isEmpty());
+    }
+
+    @Test @EnabledOnOs(OS.WINDOWS)
+    void brieflyOpenChildDoesNotLeaveAPartialWorld(@TempDir Path game) throws IOException {
+        var release = Executors.newSingleThreadScheduledExecutor();
+        try (BackupTransaction tx = new BackupTransaction(game, "import")) {
+            Files.write(tx.newTree("journeymap/data/sp/Home").resolve("map"), new byte[]{1});
+            Path level = Files.write(tx.newTree("saves/Home").resolve("level.dat"), new byte[]{2});
+            try (var held = FileChannel.open(level, StandardOpenOption.READ, ExtendedOpenOption.NOSHARE_DELETE)) {
+                tx.commit(null, () -> release.schedule(() -> {
+                    held.close();
+                    return null;
+                }, 100, TimeUnit.MILLISECONDS));
+            }
+            assertArrayEquals(new byte[]{1}, Files.readAllBytes(game.resolve("journeymap/data/sp/Home/map")));
+            assertArrayEquals(new byte[]{2}, Files.readAllBytes(game.resolve("saves/Home/level.dat")));
+            assertTrue(Files.exists(tx.dir.resolve("complete")));
+        } finally {
+            release.shutdownNow();
+        }
     }
 
     @Test void firstWorldMarkerFailureRollsBackSettingsBeforeAnyMove(@TempDir Path game) throws IOException {

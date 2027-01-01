@@ -150,10 +150,7 @@ final class BackupTransaction implements AutoCloseable {
             checkTarget(entry.getKey());
             if (!Files.notExists(entry.getKey(), LinkOption.NOFOLLOW_LINKS)) throw invalid();
             treeMarker("starting", index);
-            Path from = boundary.check(entry.getValue());
-            Path to = checkTarget(entry.getKey());
-            worldPublicationStarted = true;
-            Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
+            publishDirectory(entry.getValue(), entry.getKey(), true);
             treeMarker("moved", index++);
         }
     }
@@ -364,7 +361,7 @@ final class BackupTransaction implements AutoCloseable {
         List<Path> worlds = new ArrayList<>();
         for (Path target : trees.keySet()) worlds.add(relativeName(target));
         new Journal(operation, sourceLabel, BuildVersion.VALUE, rows, worlds).save(folder, point);
-        publishBackup(folder, point);
+        publishDirectory(folder, point, false);
         dir = point;
     }
 
@@ -487,17 +484,19 @@ final class BackupTransaction implements AutoCloseable {
         reportPublishedTrees(progress, commitStage, total);
     }
 
-    private void publishBackup(Path folder, Path published) throws IOException {
+    private void publishDirectory(Path folder, Path published, boolean world) throws IOException {
         BasicFileAttributes expected = null;
         for (int attempt = 0; ; attempt++) {
-            if (Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
-            Path from = boundary.check(folder), to = boundary.check(published);
+            if (!worldPublicationStarted && Thread.currentThread().isInterrupted()) throw new InterruptedIOException();
+            Path from = boundary.check(folder);
+            Path to = world ? checkTarget(published) : boundary.check(published);
             BasicFileAttributes actual = Files.readAttributes(from, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             if (!actual.isDirectory() || (expected != null && !DataSource.sameDirectoryIdentity(expected, actual)))
                 throw changed();
             if (!Files.notExists(to, LinkOption.NOFOLLOW_LINKS)) throw new FileAlreadyExistsException(to.toString());
             expected = actual;
             try {
+                if (world) worldPublicationStarted = true;
                 Files.move(from, to, StandardCopyOption.ATOMIC_MOVE);
                 return;
             } catch (AccessDeniedException denied) {
