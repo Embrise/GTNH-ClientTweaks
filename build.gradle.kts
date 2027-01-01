@@ -10,6 +10,7 @@ val identity = providers.of(GitVersion::class) {
     parameters.track.set(providers.gradleProperty("versionTrack"))
     parameters.bootstrapVersion.set(providers.gradleProperty("bootstrapVersion"))
     parameters.releaseTag.set(providers.gradleProperty("releaseTag"))
+    parameters.snapshotAt.set(providers.gradleProperty("snapshotAt"))
 }.get()
 
 version = identity.version()

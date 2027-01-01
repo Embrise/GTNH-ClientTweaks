@@ -45,7 +45,10 @@ jobs:
                (git cat-file -e "$BASE^{commit}" 2>/dev/null &&
                 git diff --quiet --no-renames "$BASE" HEAD -- . ':!docs/**' ':(exclude,glob)*.md' ':(exclude,glob)releases/**/*.md'); then
             git diff --check "$BASE" HEAD
-            echo 'skip_gradle=true' >> "$GITHUB_OUTPUT"
+            # Rerun a docs-only push to request its first tested snapshot.
+            if [[ "$GITHUB_EVENT_NAME" == pull_request || "$GITHUB_RUN_ATTEMPT" == 1 ]]; then
+              echo 'skip_gradle=true' >> "$GITHUB_OUTPUT"
+            fi
           fi
       - uses: actions/setup-java@v5
         if: steps.scope.outputs.skip_gradle != 'true'
@@ -57,21 +60,27 @@ jobs:
             25
       - uses: gradle/actions/setup-gradle@v5
         if: steps.scope.outputs.skip_gradle != 'true'
-      - name: Check client and production JAR
-        if: github.ref_type != 'tag' && steps.scope.outputs.skip_gradle != 'true'
-        run: bash ./gradlew --stacktrace check
-      - name: Prepare tagged release
+      - name: Check and stage the mainline snapshot or prepare a regular tag
         id: release
-        if: github.ref_type == 'tag'
+        if: github.event_name == 'push' && steps.scope.outputs.skip_gradle != 'true'
         run: |
-          bash ./gradlew --stacktrace prepareRelease "-PreleaseTag=$GITHUB_REF_NAME"
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            bash ./gradlew --stacktrace prepareRelease "-PreleaseTag=$GITHUB_REF_NAME"
+            echo 'artifact=release' >> "$GITHUB_OUTPUT"
+          else
+            bash ./gradlew --stacktrace check prepareRelease "-PsnapshotAt=$(date -u +%FT%TZ)"
+            jq -er '"artifact=" + (.tag | sub("/"; "-"))' build/release/release.json >> "$GITHUB_OUTPUT"
+          fi
           jq -er '"channel=" + .channel' build/release/release.json >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
-        if: github.ref_type == 'tag'
+        if: steps.release.outputs.artifact
         with:
-          name: release
+          name: ${{ steps.release.outputs.artifact }}
           path: build/release/
           if-no-files-found: error
+      - name: Check a manual test build
+        if: github.event_name == 'workflow_dispatch' && github.ref_type != 'tag'
+        run: bash ./gradlew --stacktrace check
       - uses: actions/upload-artifact@v7
         if: github.event_name == 'workflow_dispatch' && github.ref_type != 'tag'
         with:

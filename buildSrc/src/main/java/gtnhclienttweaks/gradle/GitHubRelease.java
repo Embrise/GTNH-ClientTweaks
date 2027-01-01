@@ -8,21 +8,17 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.ArrayList;
 import java.util.LinkedHashMap;
-import java.util.List;
 import java.util.Map;
 
 /** CI consumes the tested files. Only the draft job can write to GitHub. */
 public final class GitHubRelease {
     private static final String RELEASES = "repos/" + GitHub.REPOSITORY + "/releases";
 
-    private static String gh(String... args) throws IOException, InterruptedException {
-        var command = new ArrayList<>(List.of("gh"));
-        command.addAll(List.of(args));
-        Process process = new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.INHERIT).start();
+    private static String run(String... args) throws IOException, InterruptedException {
+        Process process = new ProcessBuilder(args).redirectError(ProcessBuilder.Redirect.INHERIT).start();
         String output = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).strip();
-        if (process.waitFor() != 0) throw new IOException("GitHub CLI failed: " + args[0]);
+        if (process.waitFor() != 0) throw new IOException("Command failed: " + args[0] + " " + args[1]);
         return output;
     }
 
@@ -65,32 +61,65 @@ public final class GitHubRelease {
         return jar;
     }
 
+    static String annotation(Parsed tag, String head, String object) {
+        String[] parts = object.split("\n\n", 2);
+        require(parts.length == 2 && parts[0].startsWith("object " + head + "\ntype commit\ntag " + tag.tag() + "\n")
+            && !parts[1].isBlank() && !parts[1].contains("\0"), "Unexpected snapshot tag, commit or notes");
+        Privacy.check(parts[1], "snapshot notes");
+        return parts[1].strip();
+    }
+
+    static void checkJar(Parsed tag, Map<String, Object> entry, Path jar) throws IOException {
+        long size = Files.size(jar);
+        require(tag.jarFileName().equals(entry.get("fileName")) && size > 0 && size <= VersionRules.MAX_DOWNLOAD_BYTES
+            && size == ((Number) entry.get("size")).longValue()
+            && Sha256.computeSha256(jar).equals(entry.get("sha256")), "JAR differs from the tested file");
+    }
+
+    static String prepareFiles(Parsed tag, String head, Map<String, Object> receipt) throws Exception {
+        require(tag.tag().equals(receipt.get("tag")) && tag.releaseChannel().equals(receipt.get("channel")),
+            "Wrong release artifact");
+        checkJar(tag, MiniJson.asObject(receipt.get("entry")), Path.of(tag.jarFileName()));
+        if (tag.isSnapshot()) {
+            String notes = Files.readString(Path.of("notes.md")).strip();
+            require(head.equals(receipt.get("head")) && head.startsWith(tag.commit()) && notes.contains("{notes}"),
+                "Snapshot candidate does not match this commit or template");
+            String oid = run("git", "rev-parse", "--verify", "refs/tags/" + tag.tag());
+            notes = notes.replace("{notes}", annotation(tag, head, run("git", "cat-file", "tag", oid)));
+            Files.writeString(Path.of("notes.md"), notes + "\n");
+            return oid;
+        }
+        return (String) receipt.get("tagObject");
+    }
+
     private static void publish(Parsed tag, String head) throws Exception {
+        if (tag.isSnapshot()) {
+            long build = GitHub.workflow(head, tag.track(), "build-and-test", false);
+            run("gh", "run", "download", Long.toString(build), "--repo", GitHub.REPOSITORY, "--name", tag.value());
+        }
         var receipt = json(Files.readString(Path.of("release.json")));
+        String oid = prepareFiles(tag, head, receipt);
         var entry = MiniJson.asObject(receipt.get("entry"));
-        String oid = (String) receipt.get("tagObject");
         String notes = Files.readString(Path.of("notes.md")).strip();
+        require(!notes.isEmpty(), "Missing release notes");
         String jar = tag.jarFileName();
-        require(tag.tag().equals(receipt.get("tag")) && tag.releaseChannel().equals(receipt.get("channel"))
-            && jar.equals(entry.get("fileName")) && !notes.isEmpty(), "Wrong release artifact");
-        if (tag.isSnapshot()) GitHub.workflow(head, tag.track(), "build-and-test", false);
         // Include drafts and reject ambiguous retries. A fresh draft can then be read directly by tag.
-        String id = gh("api", RELEASES + "?per_page=100", "--paginate", "--jq",
+        String id = run("gh", "api", RELEASES + "?per_page=100", "--paginate", "--jq",
             ".[] | select(.tag_name == \"" + tag.tag() + "\") | .id");
         checkRefs(tag, head, oid);
         if (id.isEmpty()) {
-            gh("release", "create", tag.tag(), "--repo", GitHub.REPOSITORY, "--verify-tag", "--draft",
+            run("gh", "release", "create", tag.tag(), "--repo", GitHub.REPOSITORY, "--verify-tag", "--draft",
                 "--title", tag.releaseTitle(), "--notes-file", "notes.md", "--prerelease=" + !tag.isStable(),
                 "--target", head, jar);
-            id = gh("release", "view", tag.tag(), "--repo", GitHub.REPOSITORY, "--json", "databaseId", "--jq", ".databaseId");
+            id = run("gh", "release", "view", tag.tag(), "--repo", GitHub.REPOSITORY, "--json", "databaseId", "--jq", ".databaseId");
         }
         require(id.matches("[0-9]+"), "Missing or ambiguous release for " + tag.tag());
         String path = RELEASES + "/" + id;
-        var release = json(gh("api", path));
+        var release = json(run("gh", "api", path));
         var asset = attachment(release, tag, notes, entry);
         if (asset == null) {
-            gh("release", "upload", tag.tag(), "--repo", GitHub.REPOSITORY, jar);
-            release = json(gh("api", path));
+            run("gh", "release", "upload", tag.tag(), "--repo", GitHub.REPOSITORY, jar);
+            release = json(run("gh", "api", path));
             asset = attachment(release, tag, notes, entry);
             require(asset != null, "Missing JAR after upload");
         }
@@ -101,7 +130,7 @@ public final class GitHubRelease {
         }
         if (Boolean.TRUE.equals(release.get("draft"))) {
             checkRefs(tag, head, oid);
-            gh("api", path, "--method", "PATCH", "-F", "draft=false", "-F", "prerelease=true", "-f", "make_latest=false");
+            run("gh", "api", path, "--method", "PATCH", "-F", "draft=false", "-F", "prerelease=true", "-f", "make_latest=false");
         }
         verify(draft);
     }

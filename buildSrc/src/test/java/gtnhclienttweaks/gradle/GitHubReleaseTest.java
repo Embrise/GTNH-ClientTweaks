@@ -8,11 +8,14 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.ProtocolException;
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 class GitHubReleaseTest {
@@ -32,6 +35,15 @@ class GitHubReleaseTest {
     private static Map<String, Object> release(Parsed tag, boolean draft, List<?> files) {
         return Map.of("tag_name", tag.tag(), "name", tag.releaseTitle(), "body", "说明\r\n", "id", 7, "draft", draft,
             "assets", files, "prerelease", !tag.isStable(), "html_url", "https://example.invalid/release");
+    }
+
+    @Test void theTestedJarMustBeUnchangedBeforeUpload(@TempDir Path directory) throws Exception {
+        Path jar = Files.write(directory.resolve(SNAPSHOT.jarFileName()), JAR);
+        GitHubRelease.checkJar(SNAPSHOT, entry(SNAPSHOT), jar);
+        Files.write(jar, new byte[]{3, 2, 1});
+        assertThrows(IllegalStateException.class, () -> GitHubRelease.checkJar(SNAPSHOT, entry(SNAPSHOT), jar));
+        Files.write(jar, new byte[]{1});
+        assertThrows(IllegalStateException.class, () -> GitHubRelease.checkJar(SNAPSHOT, entry(SNAPSHOT), jar));
     }
 
     @Test void onlySuccessfulCompletedRunsAuthorizePublication() throws Exception {

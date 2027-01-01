@@ -15,11 +15,14 @@ permissions:
 
 jobs:
   verify:
-    if: github.event_name == 'push' && github.event.created && !github.event.deleted
+    if: github.event_name == 'push' && github.event.created && !github.event.deleted && !contains(github.ref_name, '/snapshot-')
     uses: ./.github/workflows/build-and-test.yml
 
   draft:
-    if: contains(fromJSON('["stable", "prerelease", "snapshot"]'), needs.verify.outputs.channel)
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.event.created && !github.event.deleted &&
+      (contains(github.ref_name, '/snapshot-') ||
+       (needs.verify.result == 'success' && contains(fromJSON('["stable", "prerelease"]'), needs.verify.outputs.channel)))
     needs: verify
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -32,7 +35,17 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
+          fetch-depth: 0
+      - name: Check the annotated snapshot tag
+        if: contains(github.ref_name, '/snapshot-')
+        env:
+          BASE: ${{ github.event.before }}
+        run: |
+          java -Dfile.encoding=UTF-8 buildSrc/src/main/java/gtnhclienttweaks/gradle/Privacy.java "$BASE" "$GITHUB_REF"
+          test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_REF^{commit}")"
+          mkdir -p build/release
       - uses: actions/download-artifact@v5
+        if: needs.verify.result == 'success'
         with:
           name: release
           path: build/release
@@ -44,7 +57,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: java -cp "$RUNNER_TEMP" gtnhclienttweaks.gradle.GitHubRelease draft "$(git rev-parse HEAD)"
       - uses: actions/upload-artifact@v7
-        if: needs.verify.outputs.channel != 'snapshot'
+        if: needs.verify.result == 'success'
         with:
           name: draft
           path: build/release/draft.json

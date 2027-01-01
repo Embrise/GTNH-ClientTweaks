@@ -97,7 +97,7 @@ final class GitHub {
         throw new IOException("Check the original run and rerun failed jobs: " + link);
     }
 
-    static void workflow(String head, String branch, String name, boolean wait) throws IOException, InterruptedException {
+    static long workflow(String head, String branch, String name, boolean wait) throws IOException, InterruptedException {
         String path = "/actions/workflows/" + name + ".yml";
         String link = WEB + path;
         for (int attempt = 0; ; attempt++) {
@@ -112,7 +112,7 @@ final class GitHub {
                 continue;
             }
             String current = run.get("html_url") instanceof String url ? url : link;
-            if (passed(run, current)) return;
+            if (passed(run, current)) return ((Number) run.get("id")).longValue();
             if (!wait || attempt >= 24 || (run.isEmpty() && attempt >= 4))
                 throw new IOException("No completed verification for " + branch + ". Check " + current);
             if (attempt == 0 || !current.equals(link)) System.out.println("Waiting for " + branch + " " + current);

@@ -26,15 +26,20 @@ public abstract class GitVersion implements ValueSource<GitVersion.Identity, Git
         Property<String> getTrack();
         Property<String> getBootstrapVersion();
         Property<String> getReleaseTag();
+        Property<String> getSnapshotAt();
     }
 
     @Override public Identity obtain() {
         Parameters p = getParameters();
         return resolve(p.getDirectory().get(), p.getTrack().get(), p.getBootstrapVersion().getOrElse(""),
-            p.getReleaseTag().getOrElse(""));
+            p.getReleaseTag().getOrElse(""), p.getSnapshotAt().getOrElse(""));
     }
 
     static Identity resolve(File directory, String track, String bootstrapVersion, String releaseTag) {
+        return resolve(directory, track, bootstrapVersion, releaseTag, "");
+    }
+
+    static Identity resolve(File directory, String track, String bootstrapVersion, String releaseTag, String snapshotAt) {
         Git git = new Git(directory);
         String head = git.run("rev-parse", "--verify", "HEAD");
         if (!git.run("rev-parse", "--show-prefix").isEmpty())
@@ -68,8 +73,15 @@ public abstract class GitVersion implements ValueSource<GitVersion.Identity, Git
                 bestDistance = distance;
             }
         }
-        if (!releaseTag.isEmpty()) {
-            Parsed release = tagged(git, reachable, head, track, releaseTag, dirty);
+        if (!releaseTag.isEmpty() || !snapshotAt.isEmpty()) {
+            Parsed release;
+            if (snapshotAt.isEmpty()) {
+                release = tagged(git, reachable, head, track, releaseTag, dirty);
+            } else {
+                if (!releaseTag.isEmpty() || dirty)
+                    throw new GradleException("A snapshot candidate requires a clean worktree without -PreleaseTag.");
+                release = VersionRules.snapshotVersion(track, git.run("rev-parse", "--short=7", head), snapshotAt);
+            }
             if (!release.isSnapshot()) return new Identity(release.value(), null);
             if (base == null) throw new GradleException("A snapshot requires a reachable release on " + track);
             if (!head.startsWith(release.commit()))

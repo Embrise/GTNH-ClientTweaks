@@ -1,5 +1,6 @@
 package gtnhclienttweaks.gradle;
 
+import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.common.VersionRules;
 import gtnhclienttweaks.common.VersionRules.Parsed;
 import java.io.File;
@@ -10,7 +11,7 @@ import java.util.List;
 import java.util.jar.JarFile;
 import org.gradle.api.GradleException;
 
-/** The annotated tag carries only the author's text. Preview and tag CI use the same template. */
+/** Mainline fixes the JAR and template. Only the author's text comes from the later tag. */
 public final class Snapshot {
     private final File root;
     private final GitVersion.Git git;
@@ -42,33 +43,43 @@ public final class Snapshot {
     }
 
     private String annotation(Parsed tag, String head, String oid) {
-        String[] parts = git.run("cat-file", "tag", oid).split("\n\n", 2);
-        if (parts.length != 2 || !parts[0].startsWith("object " + head + "\ntype commit\ntag " + tag.tag() + "\n"))
-            throw new GradleException("Unexpected snapshot tag or commit: " + tag.tag());
-        return notes(parts[1]);
+        return GitHubRelease.annotation(tag, head, git.run("cat-file", "tag", oid));
     }
 
     public void stage(Parsed tag, File jar, File destination, String oid) throws IOException {
         String head = git.run("rev-parse", "HEAD");
         try (JarFile archive = new JarFile(jar)) {
             String base = archive.getManifest().getMainAttributes().getValue(VersionRules.UPDATE_BASE_ATTRIBUTE);
-            String body = render(tag, VersionRules.parse(base), head, annotation(tag, head, oid));
+            String body = render(tag, VersionRules.parse(base), head, oid.isEmpty() ? "{notes}" : annotation(tag, head, oid));
             Files.writeString(destination.toPath().resolve("notes.md"), body + "\n");
         }
     }
 
-    static String remote(List<String> refs, String track, String head, String tag) {
+    static Parsed candidate(List<Object> artifacts, String track, String head) {
+        Parsed found = null;
+        for (Object row : artifacts) {
+            var artifact = MiniJson.asObject(row);
+            Parsed version = VersionRules.parse((String) artifact.get("name"));
+            if (version == null || !version.isSnapshot() || !Boolean.FALSE.equals(artifact.get("expired"))) continue;
+            var source = MiniJson.asObject(artifact.get("workflow_run"));
+            if (found != null || !track.equals(version.track()) || !head.startsWith(version.commit())
+                    || source == null || !head.equals(source.get("head_sha")) || !track.equals(source.get("head_branch")))
+                throw new GradleException("Ambiguous or mismatched mainline snapshot artifact.");
+            found = version;
+        }
+        if (found == null) throw new GradleException("No tested snapshot artifact. Rerun the mainline build before publishing.");
+        return found;
+    }
+
+    static String remote(List<String> refs, String track, String head) {
         if (!refs.contains(head + "\trefs/heads/" + track))
             throw new GradleException("HEAD must match the remote " + track + " tip.");
         String prefix = head + "\trefs/tags/" + track + "/snapshot-";
-        String existing = refs.stream().filter(r -> r.startsWith(prefix))
+        return refs.stream().filter(r -> r.startsWith(prefix))
             .filter(r -> r.endsWith("^{}"))
             .map(r -> r.substring(r.indexOf("refs/tags/") + 10, r.length() - 3))
             .filter(t -> VersionRules.parseTag(t) != null)
             .max(String::compareTo).orElse(null);
-        if (existing == null && refs.stream().anyMatch(r -> r.endsWith("\trefs/tags/" + tag)))
-            throw new GradleException("Remote tag already exists: " + tag);
-        return existing;
     }
 
     private void clean(String track, String head) {
@@ -86,30 +97,34 @@ public final class Snapshot {
             if (!git.run("tag", "--list", tag.tag()).isEmpty()) throw new GradleException("Local tag already exists.");
             return tag;
         }
-        Parsed found = VersionRules.parseTag(local);
-        if (found == null || !tag.commit().equals(found.commit())
-                || !annotation(found, head, "refs/tags/" + local).equals(text))
+        if (!tag.tag().equals(local) || !annotation(tag, head, "refs/tags/" + local).equals(text))
             throw new GradleException("Review the existing local tag and temp/snapshot.md before retrying.");
-        return found;
+        return tag;
     }
 
     public void run(Parsed dev, boolean publish, boolean offline) throws IOException, InterruptedException {
         if (!dev.isDev() || (publish && offline)) throw new GradleException("Run without -PreleaseTag. Only preview supports --offline.");
         String track = dev.track(), head = git.run("rev-parse", "HEAD");
-        Parsed tag = VersionRules.snapshotVersion(track, dev.commit(), Instant.now().toString());
+        Parsed tag;
         String text = notes(Files.readString(root.toPath().resolve("temp/snapshot.md")));
-        if (!offline) {
+        if (offline) {
+            tag = VersionRules.snapshotVersion(track, dev.commit(), Instant.now().toString());
+        } else {
             clean(track, head);
-            GitHub.workflow(head, track, "build-and-test", publish);
+            long run = GitHub.workflow(head, track, "build-and-test", publish);
             var refs = GitHub.refs(root, "refs/heads/" + track, "refs/tags/" + track + "/snapshot-*");
-            String existing = remote(refs, track, head, tag.tag());
+            String existing = remote(refs, track, head);
             if (existing != null) {
                 System.out.println("Snapshot already pushed. No new tag: " + existing);
                 GitHub.workflow(head, existing, "release-tags", publish);
                 System.out.println(GitHub.WEB + "/releases/tag/" + existing);
                 return;
             }
-            tag = pending(tag, head, text);
+            var artifacts = GitHub.read("/actions/runs/" + run + "/artifacts");
+            Parsed tested = candidate(MiniJson.asArray(artifacts.get("artifacts")), track, head);
+            if (refs.stream().anyMatch(r -> r.endsWith("\trefs/tags/" + tested.tag())))
+                throw new GradleException("Remote tag already exists: " + tested.tag());
+            tag = pending(tested, head, text);
         }
         System.out.println(tag.tag() + "\n" + head + "\n" + render(tag, VersionRules.parse(dev.publicBase()), head, text));
         if (!publish) return;
