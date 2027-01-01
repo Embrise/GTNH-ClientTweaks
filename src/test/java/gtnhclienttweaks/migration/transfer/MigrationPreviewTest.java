@@ -398,15 +398,20 @@ class MigrationPreviewTest {
         fixture(source, file, incoming);
         fixture(target, file, local);
 
-        var first = importConflict(source, target, MigrationItem.Risk.NEI_CONFLICT);
+        var first = importConflict(Mode.INSTANCE, source, target, MigrationItem.Risk.NEI_CONFLICT);
         assertEquals(1, first.count(Change.BOOKMARKS));
         assertEquals(1, first.filesWritten());
         String merged = text(target.resolve(file));
         assertTrue(merged.endsWith("{\"groupId\":1,\"id\":7}\n{\"groupId\":2,\"id\":8}\n"), merged);
-        var repeat = importConflict(source, target, MigrationItem.Risk.NEI_CONFLICT);
-        assertEquals(0, repeat.count(Change.BOOKMARKS));
-        assertEquals(0, repeat.filesWritten());
-        assertNull(repeat.backupDir());
+        var export = MigrationPreview.read(Mode.EXPORT, source, source, "", VERSION, null);
+        Path zip = root.resolve("bookmarks.zip");
+        export.exportTo(source, zip, null, "Fixture", VERSION, "", export.freeze(), null);
+        for (var repeat : List.of(importConflict(Mode.INSTANCE, source, target, MigrationItem.Risk.NEI_CONFLICT),
+                importConflict(Mode.ZIP, zip, target, MigrationItem.Risk.NEI_CONFLICT))) {
+            assertEquals(0, repeat.count(Change.BOOKMARKS));
+            assertEquals(0, repeat.filesWritten());
+            assertNull(repeat.backupDir());
+        }
         assertEquals(merged, text(target.resolve(file)));
         assertEquals(1, BackupCatalog.list(target).size());
         BackupRestore.restore(target, first.backupDir(), null);
@@ -431,7 +436,7 @@ class MigrationPreviewTest {
         Files.setLastModifiedTime(source.resolve(point), timestamp);
         Files.setLastModifiedTime(source.resolve(add), timestamp);
 
-        var first = importConflict(source, target, MigrationItem.Risk.JM_CONFLICT);
+        var first = importConflict(Mode.INSTANCE, source, target, MigrationItem.Risk.JM_CONFLICT);
         assertEquals(3, first.filesWritten());
         assertEquals(1, first.count(Change.WAYPOINTS));
         assertEquals(2, first.count(Change.TILES));
@@ -441,7 +446,7 @@ class MigrationPreviewTest {
         assertEquals(0xff112233, javax.imageio.ImageIO.read(target.resolve(fill).toFile()).getRGB(0, 0));
         for (String path : List.of(renamed, add)) assertEquals(timestamp, Files.getLastModifiedTime(target.resolve(path)));
 
-        var repeat = importConflict(source, target, MigrationItem.Risk.JM_CONFLICT);
+        var repeat = importConflict(Mode.INSTANCE, source, target, MigrationItem.Risk.JM_CONFLICT);
         assertEquals(0, repeat.filesWritten());
         assertTrue(repeat.changes().isEmpty());
         assertNull(repeat.backupDir());
@@ -459,8 +464,8 @@ class MigrationPreviewTest {
         return buffer.toByteArray();
     }
 
-    private static MigrationReport importConflict(Path source, Path target, MigrationItem.Risk risk) throws IOException {
-        var preview = MigrationPreview.read(Mode.INSTANCE, source, target, "", VERSION, null);
+    private static MigrationReport importConflict(Mode mode, Path source, Path target, MigrationItem.Risk risk) throws IOException {
+        var preview = MigrationPreview.read(mode, source, target, "", VERSION, null);
         assertEquals(1, preview.items.size());
         var item = preview.items.get(0);
         assertEquals(risk, item.riskKind());

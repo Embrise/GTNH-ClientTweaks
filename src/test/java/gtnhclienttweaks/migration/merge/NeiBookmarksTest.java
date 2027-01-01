@@ -122,11 +122,20 @@ class NeiBookmarksTest {
             """);
         for (String local : new String[]{
                 "; {\"groups\":{\"1\":{}}}\n{\"groupId\":1,\"groupId\":2,\"id\":7}\n",
+                "; {\"groups\":{\"1\":{}}}\n{\"groupId\":1,\"id\":2}\n{\"groupId\":1,\"id\":3}\n; {\"groups\":{}}\n",
                 "; {\"groups\":{\"1\":{}}}\n{\"groupId\":1,\"id\":7}\n; {\"groups\":{}}\n{\"id\":8}\n"}) {
             MergeResult first = NeiBookmarks.mergeNeiBookmarks(source, bytes(local));
             assertArrayEquals(bytes(local + new String(source, StandardCharsets.UTF_8)), first.data);
             assertUnchanged(source, first.data);
         }
+    }
+
+    @Test void unrecognizedHeaderlessEntriesUseTheirOwnPageOnlyOnce() {
+        byte[] source = bytes("opaque\n");
+        byte[] local = bytes("; {\"groups\":{\"1\":{}}}\nopaque\n");
+        MergeResult first = NeiBookmarks.mergeNeiBookmarks(source, local);
+        assertArrayEquals(bytes("; {\"groups\":{\"1\":{}}}\nopaque\n; {\"groups\":{}}\nopaque\n"), first.data);
+        assertUnchanged(source, first.data);
     }
 
     private static void assertUnchanged(byte[] source, byte[] target) {

@@ -3,7 +3,6 @@ package gtnhclienttweaks.migration.merge;
 import gtnhclienttweaks.codec.MiniJson;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
-import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -12,6 +11,8 @@ import java.util.Map;
 import java.util.Set;
 
 public final class NeiBookmarks {
+    private static final String EMPTY_HEADER = "; {\"groups\":{}}";
+
     private NeiBookmarks() {}
 
     public static MergeResult mergeNeiFavorites(byte[] srcBytes, byte[] dstBytes) {
@@ -52,10 +53,10 @@ public final class NeiBookmarks {
         Page dst = readPage(dstLines);
         // Never flatten multiple pages or rewrite an ambiguous header or entry.
         if (src == null || dst == null || !dst.header.entrySet().containsAll(src.header.entrySet())) {
-            if (Collections.indexOfSubList(dstLines, srcLines) >= 0)
+            if (containsPages(dstLines, srcLines))
                 return new MergeResult(dstBytes, false, 0, 0, null);
             List<String> pages = new ArrayList<>(dstLines);
-            if (!srcLines.get(0).startsWith(";")) pages.add("; {\"groups\":{}}");
+            if (!srcLines.get(0).startsWith(";")) pages.add(EMPTY_HEADER);
             pages.addAll(srcLines);
             return new MergeResult(joinLines(pages), true, countBookmarkEntries(srcLines), 0, null);
         }
@@ -91,6 +92,17 @@ public final class NeiBookmarks {
             merged.add(0, "; " + MiniJson.toJson(dst.header, false));
         }
         return new MergeResult(joinLines(merged), true, added, 0, null);
+    }
+
+    // Only compare complete pages. An implicit first page gets an empty header when appended.
+    private static boolean containsPages(List<String> target, List<String> source) {
+        for (int start = 0; start <= target.size() - source.size(); start++) {
+            if (start > 0 && !target.get(start).startsWith(";") && !EMPTY_HEADER.equals(target.get(start - 1))) continue;
+            int end = start + source.size();
+            if (end < target.size() && !target.get(end).startsWith(";")) continue;
+            if (target.subList(start, end).equals(source)) return true;
+        }
+        return false;
     }
 
     // Only the top-level groupId is local to a page. Order and repeated entries are significant.
