@@ -10,6 +10,7 @@ import gtnhclienttweaks.migration.model.ScanCoverage.Status;
 import gtnhclienttweaks.migration.settings.PersonalSettings;
 import gtnhclienttweaks.migration.settings.ResourcePackOrder;
 import gtnhclienttweaks.migration.source.DataSource;
+import gtnhclienttweaks.migration.source.LocalPaths;
 import java.io.IOException;
 import java.nio.file.*;
 import java.util.*;
@@ -31,12 +32,12 @@ final class ExtraFiles {
         Path dir = gameDir.resolve("resourcepacks");
         Set<String> names = new HashSet<>();
         try {
-            DataSource.checkedPath(gameDir, dir);
+            LocalPaths.checkedPath(gameDir, dir);
             if (Files.notExists(dir)) return names;
             try (DirectoryStream<Path> ds = Files.newDirectoryStream(dir)) {
                 for (Path child : ds) {
                     try {
-                        DataSource.checkedPath(gameDir, child);
+                        LocalPaths.checkedPath(gameDir, child);
                         if (Files.isDirectory(child)) {
                             try (DirectoryStream<Path> sub = Files.newDirectoryStream(child)) {
                                 if (!sub.iterator().hasNext()) continue;

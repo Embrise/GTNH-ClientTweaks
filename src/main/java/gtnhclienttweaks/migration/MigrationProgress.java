@@ -1,7 +1,5 @@
 package gtnhclienttweaks.migration;
 
-import gtnhclienttweaks.migration.model.MigrationItem;
-
 public final class MigrationProgress {
     private MigrationProgress() {}
 
@@ -17,7 +15,7 @@ public final class MigrationProgress {
         default void onCommitProgress(String message, int current, int total) { }
 
         /** Optional import-only estimate; null message retains the current actual stage text. */
-        default void onImportProgress(String message, int percent) { }
+        default void onImportProgress(ImportStage stage, String message, int percent) { }
     }
 
     public static final class CancelledException extends RuntimeException {}
@@ -26,11 +24,29 @@ public final class MigrationProgress {
         if (Thread.currentThread().isInterrupted()) throw new CancelledException();
     }
 
-    public static void importProgress(Listener progress, String message, int percent) {
-        if (progress != null) {
-            try { progress.onImportProgress(message, percent); }
+    /** An import enters each stage before doing its work. Only preparation has intermediate updates. */
+    public enum ImportStage {
+        CHECK_PLAN(0), CHECK_CONTENTS(5), PREPARE(10), VERIFY_WORLDS(75), VERIFY_CONFLICTS(82), VERIFY_FILES(85);
+
+        public final int percent;
+
+        ImportStage(int percent) { this.percent = percent; }
+
+        public void report(Listener listener, String message) {
+            report(listener, message, percent);
+        }
+
+        private void report(Listener listener, String message, int estimate) {
+            if (listener == null) return;
+            try { listener.onImportProgress(this, message, estimate); }
             catch (RuntimeException ignored) { /* Optional feedback never controls a transaction. */ }
         }
+    }
+
+    /** The worker reserves 100% until the transaction and all resource closes have succeeded. */
+    public static int commitEstimate(int current, int total) {
+        int start = ImportStage.VERIFY_FILES.percent;
+        return start + (int) ((99L - start) * current / Math.max(1, total - 1));
     }
 
     /** Weighted preparation by selected records/files; not a time estimate. */
@@ -38,26 +54,21 @@ public final class MigrationProgress {
         private final Listener progress;
         private final long total;
         private long done;
-        private int last = 10;
+        private int last = ImportStage.PREPARE.percent;
 
-        public ImportEstimate(Listener progress, Iterable<MigrationItem> items) {
+        public ImportEstimate(Listener progress, long total) {
             this.progress = progress;
-            long units = 0;
-            for (MigrationItem item : items) if (item.selected()) {
-                units += item.world() != null ? item.world().payloadSize()
-                    : item.category.extra() || item.category == MigrationItem.Category.JM_MP ? item.files().size() : 1;
-            }
-            total = units;
+            this.total = total;
         }
 
         public void advance() {
             ++done;
-            // Leave the distinct 75% milestone for actual start of final verification.
             if (total == 0 || progress == null) return;
-            int percent = (int) Math.min(74L, 10L + 65L * done / total);
+            int start = ImportStage.PREPARE.percent, end = ImportStage.VERIFY_WORLDS.percent;
+            int percent = (int) Math.min(end - 1, start + (end - start) * done / total);
             if (percent > last) {
                 last = percent;
-                importProgress(progress, null, percent);
+                ImportStage.PREPARE.report(progress, null, percent);
             }
         }
     }

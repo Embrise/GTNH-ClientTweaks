@@ -5,7 +5,7 @@ import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.common.Sha256;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.model.MigrationItem;
-import gtnhclienttweaks.migration.source.DataSource;
+import gtnhclienttweaks.migration.source.LocalPaths;
 import java.io.*;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
@@ -96,7 +96,7 @@ final class Inventory {
         Listing listing = new Listing();
         Path mods = root.resolve("mods");
         try {
-            DataSource.checkedPath(root, mods);
+            LocalPaths.checkedPath(root, mods);
             if (!Files.isDirectory(mods, LinkOption.NOFOLLOW_LINKS)) throw new IOException();
             collect(root, mods, listing);
             Path nested = mods.resolve("1.7.10");
@@ -109,7 +109,7 @@ final class Inventory {
 
     private static void collect(Path root, Path dir, Listing listing) {
         try {
-            DataSource.checkedPath(root, dir);
+            LocalPaths.checkedPath(root, dir);
             if (!Files.isDirectory(dir, LinkOption.NOFOLLOW_LINKS)) throw new IOException();
         } catch (IOException | SecurityException unreadable) {
             listing.complete = false;
@@ -136,7 +136,7 @@ final class Inventory {
     static Inventory scan(Path root, String label, Listing listing,
                           MigrationProgress.Listener progress, int progressOffset, int progressTotal) {
         Inventory result = new Inventory(label);
-        DataSource.RootBoundary boundary = new DataSource.RootBoundary(root);
+        LocalPaths.RootBoundary boundary = new LocalPaths.RootBoundary(root);
         result.complete = listing.complete;
         byte[] buffer = new byte[65536];
         int total = listing.files.size();

@@ -10,6 +10,7 @@ import java.util.Set;
  * Value types and summary reports used by migration scanning, UI selection, and import/export.
  */
 public final class MigrationItem {
+    /** Names are persisted in both transfer manifest formats. Keep old names readable. */
     public enum Category {
         GAME("gtnhclienttweaks.migration.cat.game", 0x82dcff),
         KEYS("gtnhclienttweaks.migration.cat.keys", 0x82dcff),

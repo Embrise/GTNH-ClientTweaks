@@ -8,6 +8,7 @@ import gtnhclienttweaks.config.ConfigStore;
 import gtnhclienttweaks.config.LegacyPreferences;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.source.DataSource;
+import gtnhclienttweaks.migration.source.LocalPaths;
 import gtnhclienttweaks.migration.source.DirDataSource;
 import java.io.IOException;
 import java.io.InputStream;
@@ -37,7 +38,7 @@ final class LegacyBackups {
 
     static void collect(Path game, List<Path> results) {
         for (String name : List.of(EARLY, MANAGED)) {
-            try (var dirs = Files.newDirectoryStream(DataSource.checkedPath(game, game.resolve(name)))) {
+            try (var dirs = Files.newDirectoryStream(LocalPaths.checkedPath(game, game.resolve(name)))) {
                 for (Path point : dirs) {
                     MigrationProgress.checkCancelled();
                     if (recognizes(point) && Files.isDirectory(point, NOFOLLOW_LINKS)
@@ -64,7 +65,7 @@ final class LegacyBackups {
     private static Point load(Path game, Path point) throws IOException {
         boolean early = point.getParent().equals(game.resolve(EARLY));
         if (!recognizes(point) || !early && !point.getParent().equals(game.resolve(MANAGED))
-                || !Files.isDirectory(DataSource.checkedPath(game, point), NOFOLLOW_LINKS)
+                || !Files.isDirectory(LocalPaths.checkedPath(game, point), NOFOLLOW_LINKS)
                 || marker(point, "rolled-back") != Marker.MISSING || marker(point, "complete") == Marker.INVALID)
             throw invalid();
         if (early) return early(point);

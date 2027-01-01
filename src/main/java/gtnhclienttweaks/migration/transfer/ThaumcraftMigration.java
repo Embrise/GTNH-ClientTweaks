@@ -42,16 +42,10 @@ final class ThaumcraftMigration implements NativeFeature {
 
     @Override public void stage(ImportSession session, MigrationItem item) throws IOException {
         MigrationProgress.report(session.progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeTc", item.sourceKey));
-        Path dstFile = session.backup.checkTarget(session.targetRoot.resolve(item.sourceRelDir).resolve("nodes.json"));
+        Path dstFile = session.targetRoot.resolve(item.sourceRelDir).resolve("nodes.json");
         byte[] dstBytes = session.readTarget(dstFile);
         MergeResult res = ThaumcraftNodes.mergeTcNodes(session.src.readFile(item.sourceRelDir + "/nodes.json"), dstBytes);
-        if (res.warning != null) session.warnings.add(item.sourceKey + ": " + res.warning);
-        if (res.changed) {
-            session.writeMerged(dstFile, dstBytes, res.data);
-        }
-        session.count(Change.NODES, res.addedCount);
-        session.estimate.advance();
+        session.warn(item.sourceKey, res.warning);
+        session.writeMerged(dstFile, dstBytes, res, Change.NODES);
     }
-
-
 }

@@ -8,6 +8,7 @@ import gtnhclienttweaks.migration.ClientTweaksPaths;
 import gtnhclienttweaks.migration.settings.CustomConfigs;
 import gtnhclienttweaks.migration.settings.PersonalSettings;
 import gtnhclienttweaks.migration.source.DataSource;
+import gtnhclienttweaks.migration.source.LocalPaths;
 import java.io.*;
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
@@ -144,7 +145,7 @@ public final class BackupCatalog {
 
     static Marker marker(Path point, String name) {
         try {
-            Path path = DataSource.checkedPath(point.getParent(), point.resolve(name));
+            Path path = LocalPaths.checkedPath(point.getParent(), point.resolve(name));
             BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             return attrs.isRegularFile() && attrs.size() == 0 ? Marker.PRESENT : Marker.INVALID;
         } catch (NoSuchFileException absent) { return Marker.MISSING; }
@@ -152,7 +153,7 @@ public final class BackupCatalog {
     }
 
     static byte[] read(Path point, String name, int max) throws IOException {
-        Path path = DataSource.checkedPath(point.getParent(), point.resolve(name));
+        Path path = LocalPaths.checkedPath(point.getParent(), point.resolve(name));
         try {
             BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             if (!attrs.isRegularFile() || attrs.size() > max) throw invalid();
@@ -196,7 +197,7 @@ public final class BackupCatalog {
         if (rollback == Marker.PRESENT || terminal && !details)
             return new Observation(null, false, NO_NOTICE, List.of());
         try {
-            BasicFileAttributes folder = Files.readAttributes(DataSource.checkedPath(point.getParent(), point),
+            BasicFileAttributes folder = Files.readAttributes(LocalPaths.checkedPath(point.getParent(), point),
                 BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             if (!folder.isDirectory()) throw invalid();
             byte[] bytes = read(point, JOURNAL, BoundedInput.MAX_BYTES), hash = read(point, CHECKSUM, 64);
@@ -238,7 +239,7 @@ public final class BackupCatalog {
         Path root = ClientTweaksPaths.backups(game);
         List<Path> results = new ArrayList<>();
         if (Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
-            try (DirectoryStream<Path> files = Files.newDirectoryStream(DataSource.checkedPath(game, root), "*.point")) {
+            try (DirectoryStream<Path> files = Files.newDirectoryStream(LocalPaths.checkedPath(game, root), "*.point")) {
                 for (Path point : files) if (contains(game, point)) results.add(point);
             }
         }
@@ -251,7 +252,7 @@ public final class BackupCatalog {
         if (!ClientTweaksPaths.backups(game).equals(point.getParent())
                 || !point.getFileName().toString().matches("\\d{8}-\\d{6}-\\d{3}-\\d+\\.point")) return false;
         try {
-            return Files.isDirectory(DataSource.checkedPath(game, point), LinkOption.NOFOLLOW_LINKS)
+            return Files.isDirectory(LocalPaths.checkedPath(game, point), LinkOption.NOFOLLOW_LINKS)
                 && marker(point, "rolled-back") != Marker.PRESENT;
         } catch (IOException | SecurityException unsafe) { return false; }
     }

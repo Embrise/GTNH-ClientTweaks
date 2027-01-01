@@ -7,6 +7,7 @@ import gtnhclienttweaks.common.WindowsVolume;
 import gtnhclienttweaks.migration.ClientTweaksPaths;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.source.DataSource;
+import gtnhclienttweaks.migration.source.LocalPaths;
 import java.io.*;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
@@ -24,7 +25,7 @@ import static gtnhclienttweaks.migration.transfer.BackupCatalog.*;
 /** Stage a whole operation, then publish its recovery data before touching the game. */
 final class BackupTransaction implements AutoCloseable {
     private final Path root;
-    private final DataSource.RootBoundary boundary;
+    private final LocalPaths.RootBoundary boundary;
     private final boolean plainTargets;
     private final String operation;
     private final String sourceLabel;
@@ -46,7 +47,7 @@ final class BackupTransaction implements AutoCloseable {
 
     BackupTransaction(Path root, String operation, String sourceLabel, boolean plainTargets) {
         this.root = root.toAbsolutePath().normalize();
-        this.boundary = new DataSource.RootBoundary(this.root);
+        this.boundary = new LocalPaths.RootBoundary(this.root);
         this.plainTargets = plainTargets;
         this.operation = operation;
         this.sourceLabel = sourceLabel == null ? "" : sourceLabel.trim();
@@ -491,7 +492,7 @@ final class BackupTransaction implements AutoCloseable {
             Path from = boundary.check(folder);
             Path to = world ? checkTarget(published) : boundary.check(published);
             BasicFileAttributes actual = Files.readAttributes(from, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
-            if (!actual.isDirectory() || (expected != null && !DataSource.sameDirectoryIdentity(expected, actual)))
+            if (!actual.isDirectory() || (expected != null && !LocalPaths.sameDirectoryIdentity(expected, actual)))
                 throw changed();
             if (!Files.notExists(to, LinkOption.NOFOLLOW_LINKS)) throw new FileAlreadyExistsException(to.toString());
             expected = actual;
@@ -502,7 +503,7 @@ final class BackupTransaction implements AutoCloseable {
             } catch (AccessDeniedException denied) {
                 // Windows may briefly deny renaming a directory while a child is open.
                 // Keep the atomic publish and fail closed on persistent denial.
-                if (!DataSource.nativeWindows(root, from) || attempt == 4) throw denied;
+                if (!LocalPaths.nativeWindows(root, from) || attempt == 4) throw denied;
                 try { Thread.sleep(250L); }
                 catch (InterruptedException interrupted) {
                     Thread.currentThread().interrupt();

@@ -60,18 +60,11 @@ final class ServerMigration implements NativeFeature {
 
     @Override public void stage(ImportSession session, MigrationItem item) throws IOException {
         MigrationProgress.report(session.progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeServers"));
-        if (!session.processed.add("servers.dat")) {
-            session.estimate.advance();
-            return;
-        }
+        if (!session.firstVisit("servers.dat")) return;
         Path dst = session.targetRoot.resolve("servers.dat");
         byte[] dstBytes = session.snapshot.target(session.targetRoot, "servers.dat");
         MergeResult res = ServerList.mergeServersDat(selectedBytes(session.snapshot.source(session.src, "servers.dat"), session.items), dstBytes);
-        if (res.changed) {
-            session.writeMerged(dst, dstBytes, res.data);
-        }
-        session.count(Change.SERVERS, res.addedCount);
-        session.estimate.advance();
+        session.writeMerged(dst, dstBytes, res, Change.SERVERS);
     }
 
     static byte[] selectedBytes(byte[] data, List<MigrationItem> items) throws IOException {

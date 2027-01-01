@@ -249,7 +249,7 @@ class BackupTransactionTest {
         assertTrue(RecoveryNoticeState.pending(game).isEmpty());
         assertTrue(RecoveryNoticeState.read(game).acknowledged(info.notice));
         Files.createFile(point.resolve("tree-1.moved"));
-        assertThrows(IOException.class, () -> RecoveryNoticeState.acknowledge(game, point, info.notice));
+        assertThrows(RecoveryNoticeState.NoticeChanged.class, () -> RecoveryNoticeState.acknowledge(game, point, info.notice));
         assertFalse(RecoveryNoticeState.read(game).acknowledged(BackupCatalog.noticeSnapshot(point)));
         List<String> notes = BackupCatalog.inspect(point).treeNotes;
         BackupRestore.Result result = BackupRestore.restore(game, point, null);

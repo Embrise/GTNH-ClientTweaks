@@ -3,7 +3,7 @@ package gtnhclienttweaks.migration.transfer;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.ClientTweaksPaths;
 import gtnhclienttweaks.migration.MigrationProgress;
-import gtnhclienttweaks.migration.source.DataSource;
+import gtnhclienttweaks.migration.source.LocalPaths;
 import gtnhclienttweaks.migration.transfer.BackupCatalog.InterruptedRecord;
 import gtnhclienttweaks.migration.transfer.BackupCatalog.NoticeSnapshot;
 import java.io.IOException;
@@ -25,7 +25,7 @@ public final class RecoveryNoticeState {
     public static RecoveryNoticeState read(Path game) {
         Set<String> known = new HashSet<>();
         try {
-            Path cache = DataSource.checkedPath(game, directory(game));
+            Path cache = LocalPaths.checkedPath(game, directory(game));
             if (Files.isDirectory(cache, LinkOption.NOFOLLOW_LINKS)) {
                 try (DirectoryStream<Path> entries = Files.newDirectoryStream(cache)) {
                     for (Path entry : entries) {
@@ -57,24 +57,24 @@ public final class RecoveryNoticeState {
         return pending;
     }
 
-    private static IOException changed() {
-        return new IOException(L10n.tr("gtnhclienttweaks.migration.recoveryNotice.ackChanged"));
+    public static final class NoticeChanged extends IOException {
+        private NoticeChanged() { super(L10n.tr("gtnhclienttweaks.migration.recoveryNotice.ackChanged")); }
     }
 
     public static RecoveryNoticeState acknowledge(Path game, Path point, NoticeSnapshot expected) throws IOException {
         Path root = game.toAbsolutePath().normalize();
         Path real = root.toRealPath();
-        DataSource.RootBoundary boundary = new DataSource.RootBoundary(root);
-        if (expected == null || expected.fingerprint == null || !BackupCatalog.contains(root, point)) throw changed();
+        LocalPaths.RootBoundary boundary = new LocalPaths.RootBoundary(root);
+        if (expected == null || expected.fingerprint == null || !BackupCatalog.contains(root, point)) throw new NoticeChanged();
         Path cache = boundary.check(directory(root));
         Files.createDirectories(cache);
         NoticeSnapshot fresh = BackupCatalog.noticeSnapshot(boundary.check(point));
         if (fresh.kind != expected.kind || !expected.fingerprint.equals(fresh.fingerprint)
-                || !root.toRealPath().equals(real)) throw changed();
+                || !root.toRealPath().equals(real)) throw new NoticeChanged();
         Path marker = boundary.check(cache.resolve(fresh.fingerprint));
         try { Files.createFile(marker); }
         catch (FileAlreadyExistsException exists) {
-            if (!Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS) || Files.size(marker) != 0) throw changed();
+            if (!Files.isRegularFile(marker, LinkOption.NOFOLLOW_LINKS) || Files.size(marker) != 0) throw new NoticeChanged();
         }
         return read(root);
     }

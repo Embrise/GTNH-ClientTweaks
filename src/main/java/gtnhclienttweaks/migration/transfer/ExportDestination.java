@@ -4,6 +4,7 @@ import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.ClientTweaksPaths;
 import gtnhclienttweaks.migration.source.SourceInfo;
 import gtnhclienttweaks.migration.source.DataSource;
+import gtnhclienttweaks.migration.source.LocalPaths;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -80,7 +81,7 @@ public final class ExportDestination {
         Path target = chosen.toAbsolutePath().normalize();
         try {
             if (target.getParent() == null) return null;
-            DataSource.checkedPath(target.getParent(), target);
+            LocalPaths.checkedPath(target.getParent(), target);
             var attrs = Files.readAttributes(target, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
             if (!attrs.isRegularFile() || attrs.isOther()) return null;
             return new Replacement(target, target.toRealPath(), attrs.fileKey(), attrs.creationTime(),
@@ -114,8 +115,8 @@ public final class ExportDestination {
         if (parent == null || target.getFileName() == null
                 || exportFileNameError(target.getFileName().toString()) != null)
             throw DataSource.invalid();
-        if (target.startsWith(source)) DataSource.checkedPath(source, target);
-        DataSource.checkedPath(parent, target);
+        if (target.startsWith(source)) LocalPaths.checkedPath(source, target);
+        LocalPaths.checkedPath(parent, target);
         Path realSource = source.toRealPath();
         Path ancestor = parent;
         while (Files.notExists(ancestor, LinkOption.NOFOLLOW_LINKS)) {

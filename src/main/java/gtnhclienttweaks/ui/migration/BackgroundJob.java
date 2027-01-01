@@ -1,8 +1,7 @@
 package gtnhclienttweaks.ui.migration;
 
 import gtnhclienttweaks.migration.MigrationProgress;
-
-import gtnhclienttweaks.migration.model.MigrationItem;
+import gtnhclienttweaks.migration.MigrationProgress.ImportStage;
 import java.util.function.Consumer;
 
 /** Worker-owned progress and completion. Only the screen tick runs the returned UI action. */
@@ -97,17 +96,18 @@ final class BackgroundJob implements MigrationProgress.Listener {
         // The transaction's real action count occupies only the last estimated band.
         // Reserve 100 for actual success of the enclosing worker, including closure.
         if (last.importEstimate >= 0 && measured) {
-            int estimate = 85 + (int) (14L * current / Math.max(1, total - 1));
+            int estimate = MigrationProgress.commitEstimate(current, total);
             next = next.withEstimate(null, Math.max(last.importEstimate, estimate));
         }
         // Recovery keeps the last estimate and actual rollback label, never fabricates progress.
         progress = next;
     }
 
-    @Override public void onImportProgress(String message, int percent) {
+    @Override public void onImportProgress(ImportStage stage, String message, int percent) {
         Progress last = progress;
-        // Producers report actual completed milestones in the preparation bands.
-        if (last.commitMessage == null)
-            progress = last.withEstimate(message, Math.max(last.importEstimate, Math.max(0, Math.min(85, percent))));
+        if (last.commitMessage == null) {
+            int estimate = Math.max(0, Math.min(ImportStage.VERIFY_FILES.percent, percent));
+            progress = last.withEstimate(message, Math.max(last.importEstimate, estimate));
+        }
     }
 }

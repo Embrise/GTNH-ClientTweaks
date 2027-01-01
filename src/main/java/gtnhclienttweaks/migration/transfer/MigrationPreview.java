@@ -2,6 +2,7 @@ package gtnhclienttweaks.migration.transfer;
 
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.MigrationProgress;
+import gtnhclienttweaks.migration.MigrationProgress.ImportStage;
 import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationPlan.Mode;
@@ -106,11 +107,11 @@ public final class MigrationPreview {
     public MigrationReport importInto(Path game, String uuid, String version, MigrationPlan plan,
                                MigrationProgress.Listener listener) throws IOException {
         if (!files.player.equals(SourceInfo.normalizeUuid(uuid))) throw new PreflightFailure(stale());
-        MigrationProgress.importProgress(listener, L10n.tr("gtnhclienttweaks.migration.worker.checkingImport"), 0);
+        ImportStage.CHECK_PLAN.report(listener, L10n.tr("gtnhclienttweaks.migration.worker.checkingImport"));
         try (DataSource src = executionSource(game, plan, false)) {
             List<MigrationItem> records = plan.selection();
             verifyBeforeExecution(src, version, listener, plan);
-            MigrationProgress.importProgress(listener, null, 5);
+            ImportStage.CHECK_CONTENTS.report(listener, null);
             if (src.isArchive()) {
                 MigrationProgress.report(listener, L10n.tr("gtnhclienttweaks.migration.ds.checking"));
                 src.verifyContents(listener);
@@ -120,7 +121,7 @@ public final class MigrationPreview {
             String backupSource = SourceInfo.formatPackOrigin(src.modpackVersion(), src.sourceInstance());
             if (backupSource.isEmpty()) backupSource = src.displayName();
             try (BackupTransaction backup = new BackupTransaction(files.game, "import", backupSource, src.localRoot() != null)) {
-                MigrationProgress.importProgress(listener, L10n.tr("gtnhclienttweaks.migration.worker.preparingImport"), 10);
+                ImportStage.PREPARE.report(listener, L10n.tr("gtnhclienttweaks.migration.worker.preparingImport"));
                 return new ImportSession(src, records, listener, backup, files, unchanged).run();
             }
         }

@@ -48,7 +48,7 @@ final class JourneyMapMigration implements NativeFeature {
             idx++;
             // Preflight compared these bytes. Skip staging only; final verification reads them again.
             if (!f.startsWith(prefix) || session.unchanged.contains(f)) {
-                session.estimate.advance();
+                session.advanceFile();
                 continue;
             }
             String sub = f.substring(prefix.length());
@@ -65,32 +65,20 @@ final class JourneyMapMigration implements NativeFeature {
             if (sub.startsWith("waypoints/") && sub.endsWith(".json")) {
                 String wpFileName = sub.substring("waypoints/".length());
                 if (existingWaypointKeys.add(JourneyMap.waypointDedupKey(srcBytes, wpFileName))) {
-                    Path dst = uniqueSibling(session.backup, dstDir.resolve("waypoints"), wpFileName);
-                    session.backup.writeNew(dst, new java.io.ByteArrayInputStream(srcBytes));
-                    session.backup.preserveAdditionDate(dst, modified, session.warnings);
-                    session.filesWritten++;
-                    session.count(Change.WAYPOINTS, 1);
+                    Path dst = uniqueSibling(session, dstDir.resolve("waypoints"), wpFileName);
+                    session.writeNew(dst, srcBytes, modified, Change.WAYPOINTS);
                 }
             } else if (sub.endsWith(".png")) {
                 Path dstFile = dstDir.resolve(sub);
-                if (session.backup.writeNewIfAbsent(dstFile, new java.io.ByteArrayInputStream(srcBytes))) {
-                    session.backup.preserveAdditionDate(dstFile, modified, session.warnings);
-                    session.filesWritten++;
-                    session.count(Change.TILES, 1);
-                } else {
-                    byte[] current = gtnhclienttweaks.codec.BoundedInput.read(session.backup.checkTarget(dstFile));
-                    if (java.util.Arrays.equals(srcBytes, current)) {
-                        session.estimate.advance();
-                        continue;
-                    }
-                    byte[] merged = JourneyMap.mergeJmTilePng(srcBytes, current);
-                    if (merged != null) {
-                        session.writeMerged(dstFile, current, merged);
-                        session.count(Change.TILES, 1);
+                if (!session.writeNewIfAbsent(dstFile, srcBytes, modified, Change.TILES)) {
+                    byte[] current = gtnhclienttweaks.codec.BoundedInput.read(session.checkTarget(dstFile));
+                    if (!Arrays.equals(srcBytes, current)) {
+                        byte[] merged = JourneyMap.mergeJmTilePng(srcBytes, current);
+                        if (merged != null) session.writeMerged(dstFile, current, merged, Change.TILES);
                     }
                 }
             }
-            session.estimate.advance();
+            session.advanceFile();
         }
     }
 
@@ -138,11 +126,11 @@ final class JourneyMapMigration implements NativeFeature {
 
     private Set<String> collectTargetWaypointKeys(ImportSession session, Path waypointsDir) throws IOException {
         Set<String> keys = new HashSet<>();
-        session.backup.checkTarget(waypointsDir);
+        session.checkTarget(waypointsDir);
         if (Files.notExists(waypointsDir)) return keys;
         try (DirectoryStream<Path> ds = Files.newDirectoryStream(waypointsDir, "*.json")) {
             for (Path p : ds) {
-                keys.add(JourneyMap.waypointDedupKey(gtnhclienttweaks.codec.BoundedInput.read(session.backup.checkTarget(p)),
+                keys.add(JourneyMap.waypointDedupKey(gtnhclienttweaks.codec.BoundedInput.read(session.checkTarget(p)),
                     p.getFileName().toString()));
             }
         } catch (java.nio.file.DirectoryIteratorException failure) {
@@ -151,15 +139,15 @@ final class JourneyMapMigration implements NativeFeature {
         return keys;
     }
 
-    private static Path uniqueSibling(BackupTransaction backup, Path dir, String fileName) {
+    private static Path uniqueSibling(ImportSession session, Path dir, String fileName) {
         Path p = dir.resolve(fileName);
-        if (!Files.exists(p) && !backup.reserved(p)) return p;
+        if (session.available(p)) return p;
         int dot = fileName.lastIndexOf('.');
         String stem = dot > 0 ? fileName.substring(0, dot) : fileName;
         String ext = dot > 0 ? fileName.substring(dot) : "";
         for (int i = 2; i < 10000; i++) {
             Path cand = dir.resolve(stem + "_" + i + ext);
-            if (!Files.exists(cand) && !backup.reserved(cand)) return cand;
+            if (session.available(cand)) return cand;
         }
         return dir.resolve(stem + "_" + System.currentTimeMillis() + ext);
     }

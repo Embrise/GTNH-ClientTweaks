@@ -5,6 +5,7 @@ import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationItem.Risk;
 import gtnhclienttweaks.migration.source.DataSource;
+import gtnhclienttweaks.migration.source.LocalPaths;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -16,9 +17,9 @@ final class ConflictPolicy {
 
     static void prepare(DataSource src, List<MigrationItem> items, Path target, String player) {
         boolean export = src.isSameRoot(target);
-        DataSource.PathObservation observed = null;
+        LocalPaths.PathObservation observed = null;
         if (!export) {
-            try { observed = new DataSource.PathObservation(target, src.localRoot() != null); }
+            try { observed = new LocalPaths.PathObservation(target, src.localRoot() != null); }
             catch (IOException unreadable) { /* Relevant categories report READ_ERROR below. */ }
         }
         for (MigrationItem it : items) {
@@ -32,7 +33,7 @@ final class ConflictPolicy {
 
     static Set<String> verify(DataSource src, List<MigrationItem> items, Path target, String player) throws IOException {
         Set<String> unchanged = new HashSet<>();
-        DataSource.PathObservation observed = new DataSource.PathObservation(target, src.localRoot() != null);
+        LocalPaths.PathObservation observed = new LocalPaths.PathObservation(target, src.localRoot() != null);
         var check = new NativeFeature.Check(src, target, player, observed, unchanged);
         for (MigrationItem it : items) {
             if (!it.approvedRisk(risk(check, it)))

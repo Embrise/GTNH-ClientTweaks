@@ -3,15 +3,12 @@ package gtnhclienttweaks.ui.migration;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.ClientTweaksPaths;
 import gtnhclienttweaks.migration.discovery.InstanceDiscovery;
-import gtnhclienttweaks.migration.model.DiscoveredSource;
 import gtnhclienttweaks.migration.model.MigrationPlan;
 import gtnhclienttweaks.migration.model.MigrationSelection;
-import gtnhclienttweaks.migration.source.ArchiveDiscovery;
 import gtnhclienttweaks.migration.source.SourceInfo;
 import gtnhclienttweaks.migration.transfer.BackupCatalog;
 import gtnhclienttweaks.migration.transfer.ExportDestination;
 import gtnhclienttweaks.migration.transfer.MigrationPreview;
-import gtnhclienttweaks.migration.transfer.RecoveryNoticeState;
 import gtnhclienttweaks.ui.migration.HomePage.Task;
 import gtnhclienttweaks.ui.migration.ItemList.Row;
 import gtnhclienttweaks.ui.shared.DesktopActions;
@@ -279,22 +276,11 @@ public final class MigrationScreen extends SingleClickScreen {
     private void acknowledgeBackup(Path selected, BackupCatalog.NoticeSnapshot snapshot) {
         if (flow.page() != MigrationPage.BACKUPS || activity.busy() || this.mc.theWorld != null
                 || list.inspectedRow == null || !selected.toString().equals(list.inspectedRow.inspectKey)) return;
-        Path game = gameDir();
         String label = L10n.tr("gtnhclienttweaks.migration.recoveryNotice.savingAck");
-        worker(label, listener -> {
-            final RecoveryNoticeState state;
-            try {
-                state = RecoveryNoticeState.acknowledge(game, selected, snapshot);
-            } catch (java.io.IOException | SecurityException failure) {
-                String changed = L10n.tr("gtnhclienttweaks.migration.recoveryNotice.ackChanged");
-                if (changed.equals(failure.getMessage())) throw failure;
-                throw new java.io.IOException(L10n.tr("gtnhclienttweaks.migration.recoveryNotice.ackFailed"), failure);
-            }
-            return () -> {
-                flow.backups().acknowledged = state;
-                refresh();
-            };
-        });
+        worker(label, MigrationJobs.acknowledge(gameDir(), selected, snapshot, state -> {
+            flow.backups().acknowledged = state;
+            refresh();
+        }));
     }
 
     private String pendingConfirmation() { return flow.review().pendingConfirmation(); }
@@ -442,15 +428,10 @@ public final class MigrationScreen extends SingleClickScreen {
         String findTitle = L10n.tr(wantZips
             ? "gtnhclienttweaks.migration.worker.findingZips"
             : "gtnhclienttweaks.migration.worker.recheckingClients");
-        worker(findTitle, findTitle, true, false, listener -> {
-            InstanceDiscovery.Result instances = wantZips ? null : InstanceDiscovery.quick(game);
-            List<DiscoveredSource> found = wantZips
-                ? ArchiveDiscovery.find(game, listener) : instances.sources;
-            return () -> {
-                browser.replace(found, instances);
-                go(MigrationPage.SOURCE, flow.page() == MigrationPage.SOURCE ? list.offset : 0);
-            };
-        });
+        worker(findTitle, findTitle, true, false, MigrationJobs.findSources(game, wantZips, (found, instances) -> {
+            browser.replace(found, instances);
+            go(MigrationPage.SOURCE, flow.page() == MigrationPage.SOURCE ? list.offset : 0);
+        }));
     }
 
     private void scan(Path path) {
@@ -471,10 +452,6 @@ public final class MigrationScreen extends SingleClickScreen {
 
     private void scan(Path path, String targetLabel) {
         if (activity.busy() || screenClosed) return;
-        Path game = gameDir();
-        String uuid = playerUuid();
-        final String targetVersion = currentPackVersion;
-        final Task scanTask = flow.task();
         String scanTitle;
         if (exporting()) {
             scanTitle = L10n.tr("gtnhclienttweaks.migration.worker.scanningCurrent");
@@ -484,13 +461,11 @@ public final class MigrationScreen extends SingleClickScreen {
                 : targetLabel;
             scanTitle = L10n.tr("gtnhclienttweaks.migration.worker.scanningTarget", label);
         }
-        worker(scanTitle, L10n.tr("gtnhclienttweaks.migration.worker.scanning"), true, false, listener -> {
-            MigrationPreview preview = MigrationPreview.read(scanTask.mode(), path, game, uuid, targetVersion, listener);
-            return () -> {
+        worker(scanTitle, L10n.tr("gtnhclienttweaks.migration.worker.scanning"), true, false,
+            MigrationJobs.scan(flow.task().mode(), path, gameDir(), playerUuid(), currentPackVersion, preview -> {
                 browser.rememberOffset(list.offset);
                 bindPreview(preview);
-            };
-        });
+            }));
     }
 
     private void confirm() {
