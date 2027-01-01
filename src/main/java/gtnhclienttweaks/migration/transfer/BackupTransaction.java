@@ -254,7 +254,7 @@ final class BackupTransaction implements AutoCloseable {
     }
 
     // Originals are independent byte copies. Only a proven removal may omit its replacement.
-    private Change replaceExisting(Path target, InputStream replacement, Path removalOwner) throws IOException {
+    Change replaceExisting(Path target, InputStream replacement, Path removalOwner) throws IOException {
         Path rel = available(target);
         Path file = checkTarget(root.resolve(rel));
         if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) throw changed();

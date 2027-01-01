@@ -47,14 +47,16 @@ public final class ZipDataSource implements DataSource {
         while (en.hasMoreElements()) {
             MigrationProgress.checkCancelled();
             ZipEntry e = en.nextElement();
-            String path = validateZipPath(e.getName());
+            String physical = validateZipPath(e.getName());
+            if (!physical.equals(e.getName())) throw invalid();
+            String path = manifest.logicalName(physical);
             String key = path.toLowerCase(Locale.ROOT);
             for (int slash = key.indexOf('/'); slash >= 0; slash = key.indexOf('/', slash + 1)) {
                 String parent = key.substring(0, slash);
                 if (files.contains(parent)) throw invalid();
                 dirs.add(parent);
             }
-            if (e.isDirectory() || !path.equals(e.getName()) || key.isEmpty() || dirs.contains(key) || !files.add(key))
+            if (e.isDirectory() || key.isEmpty() || dirs.contains(key) || !files.add(key))
                 throw invalid();
             if (!TransferManifest.ENTRY.equals(path)) {
                 var info = manifest.files.get(path);
@@ -91,7 +93,7 @@ public final class ZipDataSource implements DataSource {
                 }
             }
             if (bytes != e.getSize() || crc.getValue() != e.getCrc()) throw invalid();
-            if (!Sha256.toHex(sha.digest()).equalsIgnoreCase(manifest.files.get(entry.getKey()).sha256()))
+            if (!manifest.matches(entry.getKey(), sha.digest()))
                 throw invalid();
         }
         if (progress != null && count > 0)
@@ -168,7 +170,8 @@ public final class ZipDataSource implements DataSource {
         ZipEntry entry = entries.get(normalizeRel(path));
         if (entry == null) throw new IOException("Missing zip entry: " + path);
         if (entry.getSize() < 0 || entry.getCrc() < 0) throw invalid();
-        return new OpenedFile(zip.getInputStream(entry), entry.getSize(), Math.max(0L, entry.getTime()), entry.getCrc());
+        OpenedFile file = new OpenedFile(zip.getInputStream(entry), entry.getSize(), Math.max(0L, entry.getTime()), entry.getCrc());
+        return manifest.payload(entry.getName(), file);
     }
 
     public void close() throws IOException {

@@ -151,7 +151,7 @@ public final class BackupCatalog {
         catch (IOException | SecurityException unsafe) { return Marker.INVALID; }
     }
 
-    private static byte[] read(Path point, String name, int max) throws IOException {
+    static byte[] read(Path point, String name, int max) throws IOException {
         Path path = DataSource.checkedPath(point.getParent(), point.resolve(name));
         try {
             BasicFileAttributes attrs = Files.readAttributes(path, BasicFileAttributes.class, LinkOption.NOFOLLOW_LINKS);
@@ -184,6 +184,7 @@ public final class BackupCatalog {
 
     /** The menu check skips completed points and never opens backed-up player files. */
     public static NoticeSnapshot noticeSnapshot(Path point) {
+        if (LegacyBackups.recognizes(point)) return NO_NOTICE;
         return observe(point.toAbsolutePath().normalize(), false).notice;
     }
 
@@ -236,10 +237,12 @@ public final class BackupCatalog {
         game = game.toAbsolutePath().normalize();
         Path root = ClientTweaksPaths.backups(game);
         List<Path> results = new ArrayList<>();
-        if (!Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) return results;
-        try (DirectoryStream<Path> files = Files.newDirectoryStream(DataSource.checkedPath(game, root), "*.point")) {
-            for (Path point : files) if (contains(game, point)) results.add(point);
+        if (Files.isDirectory(root, LinkOption.NOFOLLOW_LINKS)) {
+            try (DirectoryStream<Path> files = Files.newDirectoryStream(DataSource.checkedPath(game, root), "*.point")) {
+                for (Path point : files) if (contains(game, point)) results.add(point);
+            }
         }
+        LegacyBackups.collect(game, results);
         results.sort(Comparator.comparing(Path::getFileName).reversed());
         return results;
     }
@@ -288,6 +291,7 @@ public final class BackupCatalog {
     }
 
     public static BackupInfo inspect(Path backup) {
-        return BackupInspection.inspect(backup.toAbsolutePath().normalize());
+        Path point = backup.toAbsolutePath().normalize();
+        return LegacyBackups.recognizes(point) ? LegacyBackups.inspect(point) : BackupInspection.inspect(point);
     }
 }

@@ -12,7 +12,7 @@ import static gtnhclienttweaks.migration.transfer.BackupCatalog.*;
 public final class BackupRestore {
     private BackupRestore() {}
 
-    private static boolean protectedSave(Path relative) {
+    static boolean protectedSave(Path relative) {
         return relative.startsWith("saves") && !relative.startsWith(Paths.get("saves/NEI/global"));
     }
 
@@ -28,6 +28,7 @@ public final class BackupRestore {
     public static Result restore(Path game, Path backup, MigrationProgress.Listener progress) throws IOException {
         game = game.toAbsolutePath().normalize();
         backup = backup.toAbsolutePath().normalize();
+        if (LegacyBackups.recognizes(backup)) return LegacyBackups.restore(game, backup, progress);
         if (!contains(game, backup)) throw new IOException(L10n.tr("gtnhclienttweaks.migration.backup.missing"));
         try (BackupTransaction undo = new BackupTransaction(game, "restore")) {
             undo.begin();
