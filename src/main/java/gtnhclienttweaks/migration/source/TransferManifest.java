@@ -29,10 +29,10 @@ import java.util.zip.ZipOutputStream;
 import static gtnhclienttweaks.migration.source.DataSource.invalid;
 
 /** A portable transfer lists its files once. The category list is display information only. */
-public final class TransferManifest {
+public class TransferManifest {
     public static final String ENTRY = "clienttweaks.json";
     private static final int LIMIT = 16 * 1024 * 1024;
-    private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss")
+    static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("uuuu-MM-dd HH:mm:ss")
         .withResolverStyle(ResolverStyle.STRICT);
 
     private static final Set<String> FIELDS = Set.of("producer", "created", "instance", "pack",
@@ -44,7 +44,7 @@ public final class TransferManifest {
     final Map<String, FileInfo> files;
     final Map<String, Object> mods;
 
-    private TransferManifest(DiscoveredSource source, Map<String, FileInfo> files, Map<String, Object> mods) {
+    TransferManifest(DiscoveredSource source, Map<String, FileInfo> files, Map<String, Object> mods) {
         this.source = source;
         this.files = files;
         this.mods = mods;
@@ -80,14 +80,25 @@ public final class TransferManifest {
         zip.closeEntry();
     }
 
+    String logicalName(String name) { return name; }
+
+    DataSource.OpenedFile payload(String name, DataSource.OpenedFile file) throws IOException { return file; }
+
+    boolean matches(String path, byte[] digest) {
+        return Sha256.toHex(digest).equalsIgnoreCase(files.get(path).sha256());
+    }
+
     static TransferManifest read(ZipFile zip, Path path) throws IOException {
-        ZipEntry entry = zip.getEntry(ENTRY);
+        boolean legacy = zip.getEntry(LegacyArchive.MANIFEST) != null;
+        ZipEntry entry = zip.getEntry(legacy ? LegacyArchive.MANIFEST : ENTRY);
         if (entry == null) throw new IOException(L10n.tr("gtnhclienttweaks.migration.ds.version"));
         if (entry.isDirectory() || entry.getSize() < 0 || entry.getSize() > LIMIT || entry.getCrc() < 0) throw invalid();
         try (var input = new DataSource.OpenedFile(zip.getInputStream(entry), entry.getSize(), 0, entry.getCrc())) {
             String json = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(input.read())).toString();
             Map<String, Object> data = MiniJson.asObject(MiniJson.parseMetadata(json));
-            if (data == null || !FIELDS.containsAll(data.keySet())) throw invalid();
+            if (data == null) throw invalid();
+            if (legacy) return LegacyArchive.read(zip, path, data);
+            if (!FIELDS.containsAll(data.keySet())) throw invalid();
             Map<String, Object> mods = MiniJson.asObject(data.get("mods"));
             if (mods == null && data.containsKey("mods")) throw invalid();
             String note = text(data, "note");
@@ -122,7 +133,7 @@ public final class TransferManifest {
         }
     }
 
-    private static String text(Map<String, Object> data, String key) throws IOException {
+    static String text(Map<String, Object> data, String key) throws IOException {
         if (!(data.get(key) instanceof String value)) throw invalid();
         return value;
     }

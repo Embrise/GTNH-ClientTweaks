@@ -27,22 +27,25 @@ public final class ArchiveDiscovery {
         Path currentInstance = current.getParent();
         Path instancesRoot = currentInstance != null ? currentInstance.getParent() : null;
 
-        Set<Path> exportDirs = new LinkedHashSet<>();
-        exportDirs.add(ClientTweaksPaths.packages(current));
+        Set<Path> instances = new LinkedHashSet<>();
+        instances.add(current);
         if (instancesRoot != null && Files.isDirectory(instancesRoot)) {
             try (DirectoryStream<Path> ds = Files.newDirectoryStream(instancesRoot)) {
                 for (Path candidate : ds) {
                     MigrationProgress.checkCancelled();
                     if (!Files.isDirectory(candidate) || isSamePathSafe(candidate, currentInstance)) continue;
                     Path mcDir = findInstanceMcDir(candidate);
-                    if (mcDir != null) exportDirs.add(ClientTweaksPaths.packages(mcDir));
+                    if (mcDir != null) instances.add(mcDir);
                 }
             } catch (IOException ignored) {}
         }
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.worker.findingZips"));
         List<DiscoveredSource> zips = new ArrayList<>();
         Set<Path> seenZips = new HashSet<>();
-        for (Path exportDir : exportDirs) collectZips(exportDir, seenZips, zips);
+        for (Path game : instances) {
+            collectZips(ClientTweaksPaths.packages(game), seenZips, zips);
+            LegacyArchive.discover(game, seenZips, zips);
+        }
         zips.sort(Comparator.comparing((DiscoveredSource zip) -> zip.exportedAt)
             .thenComparingLong(zip -> zip.lastModified).reversed());
         return zips;
