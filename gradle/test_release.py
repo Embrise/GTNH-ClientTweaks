@@ -9,12 +9,14 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+from zipfile import ZipFile
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import release
 import snapshot
 
 TAG = "2.9/snapshot-fixture"
+BASE = "2.9-0.4.2-beta1"
 TEXT = "这次修复了换包失败后的提示。\n\n请在副本上复核。"
 
 
@@ -28,6 +30,38 @@ class Fixture(unittest.TestCase):
 
 
 class SnapshotTest(Fixture):
+    def test_preview_and_tagged_jar_share_the_snapshot_notice(self):
+        head = "abcdef0123" * 4
+        tag = "2.9/snapshot-abcdef0-UTC+8-202703011504"
+        Path("temp").mkdir()
+        Path("temp/snapshot.md").write_text(TEXT, encoding="utf-8")
+        Path("tag-object.txt").write_text("object")
+        with ZipFile("snapshot.jar", "w") as jar:
+            jar.writestr("META-INF/MANIFEST.MF", f"GTNH-Update-Base: {BASE}\r\n")
+        output = io.StringIO()
+        with patch.object(snapshot, "git", return_value=head), redirect_stdout(output):
+            snapshot.local("offline", tag, BASE)
+            with patch.object(snapshot, "annotation", return_value=TEXT):
+                snapshot.stage(tag)
+        body = Path("notes.md").read_text(encoding="utf-8")
+        self.assertEqual(output.getvalue().split("\n", 3)[3], body + "\n")
+        self.assertTrue(body.startswith("> [!IMPORTANT]\n> "))
+        config = snapshot.ROOT / "releases/2.9/compatibility.json"
+        pack_range = json.loads(config.read_text(encoding="utf-8"))["gtnhRange"]
+        self.assertIn(f"| 适用版本 | GTNH {pack_range} |", body)
+        self.assertIn("| 基于版本 | `v0.4.2-beta1` |", body)
+        self.assertIn("| 构建时间 | 2027-03-01 15:04（UTC+8） |", body)
+        self.assertIn(f"[`abcdef0`]({snapshot.WEB}/commit/{head})", body)
+        self.assertIn("**手动安装**", body)
+        self.assertIn("**后续更新**", body)
+        self.assertIn("## 快照说明\n\n" + TEXT + "\n\n---", body)
+        self.assertIn("[全部版本]", body)
+        self.assertIn("`v0.4.2+rev1`", snapshot.body(tag, head, "2.9-0.4.2-rev1", TEXT))
+        with self.assertRaises(SystemExit):
+            snapshot.body(tag, head, "2.8-0.4.2", TEXT)
+        with self.assertRaises(SystemExit):
+            snapshot.body(tag, "b" * 40, BASE, TEXT)
+
     def test_notes_are_nonempty_and_follow_privacy_rules(self):
         for text in ("   \n", TEXT + "\0", TEXT + "\n10." + "0.0.1"):
             with self.assertRaises(SystemExit):
@@ -44,7 +78,7 @@ class SnapshotTest(Fixture):
             run("config", "user.email", "test@example.invalid")
             run("commit", "--allow-empty", "-m", "fixture")
             head = run("rev-parse", "HEAD")
-            tag = "2.9/snapshot-" + head[:7] + "-fixture"
+            tag = "2.9/snapshot-" + head[:7] + "-UTC+8-202703011504"
             Path(".git/info").mkdir(exist_ok=True)
             Path(".git/info/exclude").write_text("/temp/\n")
             Path("temp").mkdir()
@@ -63,29 +97,30 @@ class SnapshotTest(Fixture):
                 return run(command, *args, **kw)
 
             with patch.object(snapshot, "git", git), patch.object(snapshot, "workflow") as workflow, \
-                    redirect_stdout(io.StringIO()):
-                snapshot.local("preview", tag, head[:7])
+                    redirect_stdout(io.StringIO()) as output:
+                snapshot.local("preview", tag, BASE)
                 self.assertFalse(run("tag"))
                 workflow.side_effect = SystemExit()
                 with self.assertRaises(SystemExit):
-                    snapshot.local("publish", tag, head[:7])
+                    snapshot.local("publish", tag, BASE)
                 self.assertFalse(run("tag"))
                 workflow.side_effect = None
-                for name in (tag, tag.replace("fixture", "later")):
+                for name in (tag, tag[:-1] + "5"):
                     with self.assertRaises(OSError):
-                        snapshot.local("publish", name, head[:7])
+                        snapshot.local("publish", name, BASE)
+                self.assertNotIn("15:05", output.getvalue())
                 oid = run("rev-parse", tag)
                 self.assertEqual([("--no-follow-tags", "origin", oid + ":refs/tags/" + tag)] * 2, pushes)
                 self.assertEqual(TEXT, snapshot.annotation(tag, head, oid))
-                notes.write_text("已经修改的手记", encoding="utf-8")
+                notes.write_text("已经修改的快照说明", encoding="utf-8")
                 with self.assertRaises(SystemExit):
-                    snapshot.local("publish", tag, head[:7])
+                    snapshot.local("publish", tag, BASE)
                 run("tag", "light")
                 with self.assertRaises(SystemExit):
                     snapshot.annotation("light", head, run("rev-parse", "light"))
                 Path("dirty").touch()
                 with self.assertRaisesRegex(SystemExit, "clean"):
-                    snapshot.local("publish", tag, head[:7])
+                    snapshot.local("publish", tag, BASE)
 
     def test_remote_requires_exact_mainline_and_annotated_tag(self):
         main = "head\trefs/heads/2.9\n"

@@ -91,7 +91,7 @@ def offline = gradle.startParameter.offline
             }
             def snapshot = VersionRules.snapshotVersion(release.track(), release.commit(), java.time.Instant.now().toString())
             args("-I", "-X", "utf8", "gradle/snapshot.py", publish ? "publish" : offline ? "offline" : "preview",
-                snapshot.tag(), release.commit())
+                snapshot.tag(), release.publicBase())
         }
     }
 }
