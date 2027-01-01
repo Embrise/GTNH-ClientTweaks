@@ -3,6 +3,8 @@ key.gtnhclienttweaks.settings=打开客户端增强设置
 gtnhclienttweaks.chrome.settings=客户端增强设置
 gtnhclienttweaks.chrome.migration=数据迁移与备份
 gtnhclienttweaks.chrome.credit=由 GTNH-ClientTweaks %s 提供
+gtnhclienttweaks.chrome.provider=由 GTNH-ClientTweaks 提供
+gtnhclienttweaks.chrome.snapshotBase=基于 %s 开发
 gtnhclienttweaks.chrome.build=基于 %s 开发 · %s
 
 gtnhclienttweaks.menu.settings=客户端增强...

@@ -272,15 +272,14 @@ public final class UpdateApplier {
             java.util.jar.Manifest manifest = file.getManifest();
             if (manifest == null) return null;
             VersionRules.Parsed base = VersionRules.parse(manifest.getMainAttributes().getValue(VersionRules.UPDATE_BASE_ATTRIBUTE));
-            return VersionRules.sameTrack(running, base) && base.isTrackedRelease() ? base.value() : null;
+            return VersionRules.sameInstallTrack(running, base) && base.isTrackedRelease() ? base.value() : null;
         } catch (IOException | RuntimeException unreadable) {
             return null;
         }
     }
 
-    // A custom name or another compatibility track is never a rename candidate.
     static boolean standardNames(Path active, Path target) {
-        return VersionRules.sameTrack(VersionRules.parseInstalledJarName(active.getFileName().toString()),
+        return VersionRules.sameInstallTrack(VersionRules.parseInstalledJarName(active.getFileName().toString()),
             VersionRules.parseInstalledJarName(target.getFileName().toString()));
     }
 
@@ -435,7 +434,7 @@ public final class UpdateApplier {
         if (backupName == null) backupName = active.getFileName().toString();
         VersionRules.Parsed current = VersionRules.parseInstalledJarName(backupName);
         VersionRules.Parsed target = VersionRules.parseReleaseJarName(advertised.getFileName().toString());
-        if (!VersionRules.sameTrack(current, target)
+        if (!VersionRules.sameInstallTrack(current, target)
                 || !pending.getFileName().toString().equals(target.jarFileName() + PendingRecord.SUFFIX)) return false;
 
         Path transaction = null, oldProof = null, pendingProof = null, incoming = null, held = null, backup = null;

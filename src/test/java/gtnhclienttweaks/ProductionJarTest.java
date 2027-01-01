@@ -44,7 +44,7 @@ class ProductionJarTest {
     private final File artifact = new File(System.getProperty("productionJar"));
 
     @Test void forgeAndUpdaterCanFindTheMod() throws IOException {
-        VersionRules.Parsed version = VersionRules.parse(BuildVersion.VALUE);
+        VersionRules.Parsed version = VersionRules.parseBuild(BuildVersion.VALUE);
         assertNotNull(version, BuildVersion.VALUE);
         assertEquals(version.jarFileName(), artifact.getName());
         assertEquals(version.isTrackedRelease(), VersionRules.matchesReleaseJarName(BuildVersion.VALUE, artifact.getName()));
@@ -85,6 +85,10 @@ class ProductionJarTest {
                 String time = "2027-01-01 11:13 (UTC+8)";
                 assertEquals(("zh_CN".equals(locale) ? "基于 v0.4.2-beta1 开发 · " : "Based on v0.4.2-beta1 · ") + time,
                     String.format(labels.getProperty("gtnhclienttweaks.chrome.build"), "v0.4.2-beta1", time));
+                assertEquals("zh_CN".equals(locale) ? "由 GTNH-ClientTweaks 提供 · 基于 v0.4.2-beta1 开发"
+                    : "Provided by GTNH-ClientTweaks · Based on v0.4.2-beta1",
+                    labels.getProperty("gtnhclienttweaks.chrome.provider") + " · "
+                        + String.format(labels.getProperty("gtnhclienttweaks.chrome.snapshotBase"), "v0.4.2-beta1"));
                 for (String channel : new String[]{"pre", "beta", "rc", "stable", "stage", "dev", "snapshot"}) {
                     String key = "gtnhclienttweaks.update.stage." + channel;
                     assertFalse(labels.getProperty(key, "").trim().isEmpty(), locale + " " + key);

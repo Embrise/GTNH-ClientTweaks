@@ -98,6 +98,9 @@ class UpdateTest {
             Method check = helper.getDeclaredMethod("standardNames", Path.class, Path.class);
             check.setAccessible(true);
             Path current = Paths.get("GTNH-ClientTweaks-2.9-0.4.1.jar");
+            Path snapshot = Paths.get(VersionRules.parse(SNAPSHOT).jarFileName());
+            assertEquals(true, check.invoke(null, snapshot, current));
+            assertEquals(false, check.invoke(null, snapshot, Paths.get("GTNH-ClientTweaks-2.10-0.4.2.jar")));
             assertEquals(true, check.invoke(null, current, Paths.get("GTNH-ClientTweaks-2.9-0.4.2-rc1.jar")));
             assertEquals(false, check.invoke(null, current, Paths.get("GTNH-ClientTweaks-2.10-0.4.2.jar")));
             assertEquals(false, check.invoke(null, current, Paths.get("GTNH-ClientTweaks-2.9-2147483648.0.0.jar")));
@@ -404,14 +407,19 @@ class UpdateTest {
         }
     }
 
+    private static Path rollback(Path jar, long time) throws IOException {
+        String name = jar.getFileName() + "." + Sha256.computeSha256(jar) + UpdateApplier.ROLLBACK_SUFFIX;
+        return Files.setLastModifiedTime(Files.move(jar, jar.resolveSibling(name)), java.nio.file.attribute.FileTime.fromMillis(time));
+    }
+
     @Test void retentionOnlyCountsOurVerifiedBackups(@TempDir Path mods) throws IOException {
         Path[] backups = new Path[4];
         for (int i = 0; i < backups.length; i++) {
-            Path jar = writeUpdateJar(mods, "2.9-0.4." + (i + 1));
-            String base = jar.getFileName() + "." + Sha256.computeSha256(jar);
-            backups[i] = Files.move(jar, mods.resolve(base + UpdateApplier.ROLLBACK_SUFFIX));
-            Files.setLastModifiedTime(backups[i], java.nio.file.attribute.FileTime.fromMillis(10000 + i * 5000L));
+            backups[i] = rollback(writeUpdateJar(mods, "2.9-0.4." + (i + 1)), 10000 + i * 5000L);
         }
+        Path snapshot = rollback(writeUpdateJar(mods, SNAPSHOT, "2.9-0.4.1"), 3000);
+        Path foreign = rollback(writeUpdateJar(mods, SNAPSHOT, "2.10-0.4.1"), 2000);
+        Path unknown = rollback(writeUpdateJar(mods, SNAPSHOT), 1000);
         Path other = Files.copy(backups[0], mods.resolve(backups[0].getFileName().toString()
             .replace(UpdateApplier.ROLLBACK_SUFFIX, ".ct-rollback")));
         Files.setLastModifiedTime(other, java.nio.file.attribute.FileTime.fromMillis(5000));
@@ -422,6 +430,9 @@ class UpdateTest {
         Files.setLastModifiedTime(legacyRollback, java.nio.file.attribute.FileTime.fromMillis(1000));
         Files.setLastModifiedTime(legacyCopy, java.nio.file.attribute.FileTime.fromMillis(1000));
         UpdateFiles.pruneRollbacks(mods, "2.9-0.4.5");
+        assertFalse(Files.exists(snapshot));
+        assertTrue(Files.exists(foreign));
+        assertTrue(Files.exists(unknown));
         assertArrayEquals(original, Files.readAllBytes(legacyRollback));
         assertArrayEquals(original, Files.readAllBytes(legacyCopy));
         assertTrue(Files.exists(other));
@@ -527,7 +538,7 @@ class UpdateTest {
 
     @Test void devAndSnapshotsWithoutAValidBaselineLeaveTheUpdaterIdle(@TempDir Path mods) throws Exception {
         Path untouched = Files.write(mods.resolve(PendingRecord.SIDECAR_NAME), new byte[]{1});
-        for (String base : Arrays.asList(null, "2.10-0.4.2", "2.9-snapshot-5e92748-UTC+8-202612301220", "2.9-0.4.1-stage1", "dev")) {
+        for (String base : Arrays.asList(null, "2.10-0.4.2", SNAPSHOT, "2.9-0.4.1-stage1", "dev")) {
             String version = "dev".equals(base) ? "2.9-0.4.1-dev3-a1b2c3d-UTC+8-202612292230" : SNAPSHOT;
             Path jar = writeUpdateJar(mods, version, base);
             UpdateManager.initializeOnStartup(mods, jar, version, Collections.emptyMap());
@@ -538,6 +549,13 @@ class UpdateTest {
             assertEquals(UpdateManager.Badge.NONE, UpdateManager.badge());
             assertArrayEquals(new byte[]{1}, Files.readAllBytes(untouched));
         }
+    }
+
+    @Test void historicalSnapshotJarsKeepTheirOwnTrack(@TempDir Path mods) throws IOException {
+        String base = "2.9-0.4.2-beta1";
+        String legacy = "2.9-snapshot-5e92748-UTC+8-202701011113";
+        assertEquals(base, UpdateApplier.updateBase(VersionRules.parse(legacy), writeUpdateJar(mods, legacy, base)));
+        assertNull(UpdateApplier.updateBase(VersionRules.parse(legacy), writeUpdateJar(mods, legacy, "2.10-0.4.1")));
     }
 
     @Test void snapshotCanOnlyMoveToANewerRegularRelease(@TempDir Path mods) throws Exception {
@@ -580,7 +598,7 @@ class UpdateTest {
     @Test void installerRechecksTheSnapshotBaseline(@TempDir Path mods) throws IOException {
         String base = "2.9-0.4.2-beta1";
         Path old = writeUpdateJar(mods, SNAPSHOT, base);
-        for (String next : Arrays.asList("2.9-0.4.1", base, "2.9-snapshot-5e92748-UTC+8-202701011114", "2.10-0.4.2")) {
+        for (String next : Arrays.asList("2.9-0.4.1", base, "snapshot-202701011114-UTC+8-5e92748", "2.10-0.4.2")) {
             Path jar = writeUpdateJar(mods, next);
             Path pending = Files.move(jar, jar.resolveSibling(jar.getFileName() + PendingRecord.SUFFIX));
             assertFalse(UpdateApplier.applyNow(old, pending, jar, Sha256.computeSha256(pending), null, 0L));

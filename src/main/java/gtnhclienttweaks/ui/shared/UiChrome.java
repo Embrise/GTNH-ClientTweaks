@@ -3,6 +3,7 @@ package gtnhclienttweaks.ui.shared;
 import gtnhclienttweaks.common.BuildVersion;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.common.ModVersion;
+import gtnhclienttweaks.common.VersionRules;
 import gtnhclienttweaks.update.UpdateManager;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -12,7 +13,7 @@ import net.minecraft.client.gui.GuiScreen;
 import org.lwjgl.opengl.GL11;
 
 public final class UiChrome {
-    public static final String VERSION = ModVersion.displayVersion(BuildVersion.VALUE);
+    public static final String VERSION = VersionRules.parseBuild(BuildVersion.VALUE).displayVersion();
     public static final int CARD_BG = 0x70000000;
     public static final int LIST_BG = 0x84000000;
     public static final int LIST_EDGE = 0xff3e3e3e;
@@ -55,8 +56,8 @@ public final class UiChrome {
         public EntryLayout(int width, int height) {
             this.width = width;
             UpdateManager.View view = UpdateManager.view();
-            ModVersion.Header header = ModVersion.header(view.current(), view.updateBase());
-            credit = L10n.tr("gtnhclienttweaks.chrome.credit", header.version());
+            ModVersion.Header header = ModVersion.header(view.current(), view.updateBase(), true);
+            credit = header.version();
             detail = header.detail();
             left = width / 2 - ENTRY_WIDTH / 2;
             right = left + ENTRY_WIDTH - COLUMN_WIDTH;

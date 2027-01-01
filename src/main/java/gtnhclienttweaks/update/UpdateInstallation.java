@@ -91,7 +91,7 @@ final class UpdateInstallation {
         try { attemptBytes = UpdateApplier.recordBytes(attemptProof, 4096); } catch (IOException ignored) {}
         try { record = PendingRecord.read(sidecar, sideProof == null ? sidecar : sideProof); }
         catch (IOException | RuntimeException invalid) { record = null; }
-        if (record == null || !VersionRules.extractTrack(record.version).equals(VersionRules.extractTrack(currentVersion))) {
+        if (record == null || !VersionRules.extractTrack(record.version).equals(VersionRules.extractTrack(updateBase))) {
             throw unverified();
         }
         Path pending = record.file;

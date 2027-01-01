@@ -8,7 +8,6 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.time.Instant;
 import java.util.List;
-import java.util.jar.JarFile;
 import org.gradle.api.GradleException;
 
 /** Mainline fixes the JAR and template. Only the author's text comes from the later tag. */
@@ -34,11 +33,11 @@ public final class Snapshot {
     String render(Parsed tag, Parsed base, String head, String text) throws IOException {
         if (!tag.isSnapshot() || !head.startsWith(tag.commit()) || !VersionRules.sameTrack(tag, base)
                 || !base.isTrackedRelease()) throw new GradleException("Snapshot commit or base does not match.");
-        String built = tag.buildInfo().replaceFirst("(\\d+)-0?(\\d+)-0?(\\d+) (\\d+:\\d+) \\((.*)\\)", "$1 年 $2 月 $3 日 $4（$5）");
         String template = Files.readString(root.toPath().resolve("releases/snapshot.md")).strip();
-        if (!template.contains("{notes}")) throw new GradleException("Missing {notes} in releases/snapshot.md");
+        if (!template.contains("{notes}") || !template.contains("{snapshot}"))
+            throw new GradleException("Expected {notes} and {snapshot} in releases/snapshot.md");
         return template.replace("{track}", tag.track()).replace("{range}", range)
-            .replace("{version}", base.displayVersion()).replace("{built}", built)
+            .replace("{snapshot}", tag.displayVersion()).replace("{version}", base.displayVersion()).replace("{built}", tag.buildInfo())
             .replace("{short}", tag.commit()).replace("{head}", head).replace("{notes}", text);
     }
 
@@ -46,19 +45,16 @@ public final class Snapshot {
         return GitHubRelease.annotation(tag, head, git.run("cat-file", "tag", oid));
     }
 
-    public void stage(Parsed tag, File jar, File destination, String head, String oid) throws IOException {
-        try (JarFile archive = new JarFile(jar)) {
-            String base = archive.getManifest().getMainAttributes().getValue(VersionRules.UPDATE_BASE_ATTRIBUTE);
-            String body = render(tag, VersionRules.parse(base), head, oid.isEmpty() ? "{notes}" : annotation(tag, head, oid));
-            Files.writeString(destination.toPath().resolve("notes.md"), body + "\n");
-        }
+    public void stage(Parsed tag, String base, File destination, String head, String oid) throws IOException {
+        String body = render(tag, VersionRules.parse(base), head, oid.isEmpty() ? "{notes}" : annotation(tag, head, oid));
+        Files.writeString(destination.toPath().resolve("notes.md"), body + "\n");
     }
 
     static Parsed candidate(List<Object> artifacts, String track, String head) {
         Parsed found = null;
         for (Object row : artifacts) {
             var artifact = MiniJson.asObject(row);
-            Parsed version = VersionRules.parse((String) artifact.get("name"));
+            Parsed version = VersionRules.parseBuild((String) artifact.get("name"));
             if (version == null || !Boolean.FALSE.equals(artifact.get("expired"))) continue;
             if (version.isTrackedRelease())
                 throw new GradleException("Mainline built " + version.tag() + " instead of a snapshot. Check the release notes.");
@@ -73,10 +69,14 @@ public final class Snapshot {
         return found;
     }
 
+    private static String snapshotRefs(String track) {
+        return "refs/tags/" + VersionRules.snapshotTagPrefix(track);
+    }
+
     static String remote(List<String> refs, String track, String head) {
         if (!refs.contains(head + "\trefs/heads/" + track))
             throw new GradleException("HEAD must match the remote " + track + " tip.");
-        String prefix = head + "\trefs/tags/" + track + "/snapshot/";
+        String prefix = head + "\t" + snapshotRefs(track);
         return refs.stream().filter(r -> r.startsWith(prefix))
             .map(r -> r.substring(r.indexOf("refs/tags/") + 10))
             .map(t -> t.endsWith("^{}") ? t.substring(0, t.length() - 3) : t)
@@ -94,7 +94,7 @@ public final class Snapshot {
 
     String pending(Parsed tag, String head, String text) {
         String refs = git.run("for-each-ref", "--format=%(refname:strip=2) %(objectname) %(*objectname)",
-            "refs/tags/" + tag.track() + "/snapshot/*");
+            snapshotRefs(tag.track()) + "*");
         String oid = "";
         for (String row : refs.lines().toList()) {
             String[] ref = row.split(" ");
@@ -117,7 +117,7 @@ public final class Snapshot {
         } else {
             clean(track, checkout);
             long run = GitHub.workflow(head, track, "build-and-test", publish);
-            var refs = GitHub.refs(root, "refs/heads/" + track, "refs/tags/" + track + "/snapshot/*");
+            var refs = GitHub.refs(root, "refs/heads/" + track, snapshotRefs(track) + "*");
             String existing = remote(refs, track, head);
             if (existing != null) {
                 System.out.println("Snapshot already pushed. No new tag: " + existing);

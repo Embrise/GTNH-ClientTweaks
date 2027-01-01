@@ -32,51 +32,46 @@ public final class UpdateFiles {
     }
 
     public static boolean verifyJar(Path jarFile, String expectedVersion, String expectedSha256) {
-        String version = verifiedVersion(jarFile, expectedSha256);
-        return version != null && (expectedVersion == null || expectedVersion.equals(version));
-    }
-
-    private static String verifiedVersion(Path jarFile, String expectedSha256) {
-        if (jarFile == null || !Files.isRegularFile(jarFile, LinkOption.NOFOLLOW_LINKS)) return null;
+        if (jarFile == null || !Files.isRegularFile(jarFile, LinkOption.NOFOLLOW_LINKS)) return false;
         try {
-            if (expectedSha256 != null && !expectedSha256.isEmpty()) {
-                if (!Sha256.computeSha256(jarFile).equalsIgnoreCase(expectedSha256)) return null;
-            }
+            if (expectedSha256 != null && !expectedSha256.isEmpty()
+                    && !Sha256.computeSha256(jarFile).equalsIgnoreCase(expectedSha256)) return false;
             try (ZipFile zf = new ZipFile(jarFile.toFile(), StandardCharsets.UTF_8)) {
                 ZipEntry entry = zf.getEntry("mcmod.info");
-                if (entry == null) return null;
+                if (entry == null) return false;
                 try (InputStream in = zf.getInputStream(entry)) {
                     String text = new String(readStream(in, 64 * 1024L), StandardCharsets.UTF_8);
                     List<Object> arr = MiniJson.asArray(MiniJson.parseForgeMetadata(text));
-                    if (arr == null || arr.isEmpty()) return null;
+                    if (arr == null || arr.isEmpty()) return false;
                     Map<String, Object> info = MiniJson.asObject(arr.get(0));
-                    if (info == null || !"gtnhclienttweaks".equals(MiniJson.asString(info.get("modid"), ""))) return null;
-                    return MiniJson.asString(info.get("version"), null);
+                    if (info == null || !"gtnhclienttweaks".equals(info.get("modid"))) return false;
+                    String version = MiniJson.asString(info.get("version"), null);
+                    return version != null && (expectedVersion == null || expectedVersion.equals(version));
                 }
             }
         } catch (Exception e) {
-            return null;
+            return false;
         }
     }
 
     private static final Pattern ROLLBACK = Pattern.compile("(.+)\\.([0-9a-f]{64})" + Pattern.quote(UpdateApplier.ROLLBACK_SUFFIX));
     private static final int BACKUP_LIMIT = 3;
-    private record Rollback(Path file, long time, String name, String sha) {}
+    private record Rollback(Path file, long time, VersionRules.Parsed version, String sha) {}
 
     // Only retire verified backups from our own update transactions.
     static void pruneRollbacks(Path mods, String version) {
         VersionRules.Parsed release = VersionRules.parse(version);
-        if (mods == null || release == null || !release.isPublicBuild()) return;
+        if (mods == null || release == null || !release.isTrackedRelease()) return;
         List<Rollback> backups = new ArrayList<>();
         long now = System.currentTimeMillis();
         try (DirectoryStream<Path> files = Files.newDirectoryStream(mods, "*" + UpdateApplier.ROLLBACK_SUFFIX)) {
             for (Path path : files) {
                 java.util.regex.Matcher match = ROLLBACK.matcher(path.getFileName().toString());
-                if (match.matches() && VersionRules.sameTrack(release, VersionRules.parseInstalledJarName(match.group(1)))
-                        && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
-                    long time = Files.getLastModifiedTime(path, LinkOption.NOFOLLOW_LINKS).toMillis();
-                    if (time <= now) backups.add(new Rollback(path, time, match.group(1), match.group(2)));
-                }
+                if (!match.matches() || !Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) continue;
+                VersionRules.Parsed installed = VersionRules.parseInstalledJarName(match.group(1));
+                if (!VersionRules.sameInstallTrack(installed, release)) continue;
+                long time = Files.getLastModifiedTime(path, LinkOption.NOFOLLOW_LINKS).toMillis();
+                if (time <= now) backups.add(new Rollback(path, time, installed, match.group(2)));
             }
         } catch (IOException | RuntimeException ignored) {
             return;
@@ -93,9 +88,8 @@ public final class UpdateFiles {
             try {
                 Path file = prune ? proof : backup.file;
                 if (file == null || Files.getLastModifiedTime(file, LinkOption.NOFOLLOW_LINKS).toMillis() != backup.time) continue;
-                VersionRules.Parsed embedded = VersionRules.parse(verifiedVersion(file, backup.sha));
-                if (!VersionRules.sameTrack(release, embedded) || !embedded.isPublicBuild()
-                        || !embedded.jarFileName().equals(backup.name)) continue;
+                if (!verifyJar(file, backup.version.value(), backup.sha)
+                        || UpdateApplier.updateBase(backup.version, file) == null) continue;
                 if (prune) UpdateApplier.retireVerifiedFile(backup.file, proof, backup.sha);
                 else {
                     kept++;

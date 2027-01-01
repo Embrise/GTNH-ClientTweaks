@@ -2,7 +2,7 @@ name: Release and verify
 
 on:
   push:
-    tags: ['[0-9]*/v*', '[0-9]*/snapshot/*']
+    tags: ['[0-9]*/v*', '[0-9]*/snapshot-*']
   workflow_dispatch:
     inputs:
       draft_run_id:
@@ -46,7 +46,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: java -cp "$RUNNER_TEMP" gtnhclienttweaks.gradle.GitHubRelease draft
       - uses: actions/upload-artifact@v7
-        if: "!contains(github.ref_name, '/snapshot/')"
+        if: contains(github.ref_name, '/v')
         with:
           name: draft
           path: build/release/draft.json

@@ -235,7 +235,7 @@ public final class UpdateManager {
                 cleanupStarted = true;
             }
             startWorker("GTNH-Update-Cleanup",
-                () -> UpdateFiles.pruneRollbacks(installation.activeModsDir, installation.currentVersion));
+                () -> UpdateFiles.pruneRollbacks(installation.activeModsDir, installation.updateBase));
         }
 
         Thread check(String endpoint, boolean manual) {
