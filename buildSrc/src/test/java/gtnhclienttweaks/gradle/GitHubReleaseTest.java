@@ -19,7 +19,7 @@ import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 class GitHubReleaseTest {
-    private static final Parsed SNAPSHOT = VersionRules.parseTag("2.9/snapshot-abcdef0-UTC+8-202701011234");
+    private static final Parsed SNAPSHOT = VersionRules.parseTag("2.9/snapshot/202701011234", "abcdef0");
     private static final byte[] JAR = {1, 2, 3};
     private static final String HASH = Sha256.toHex(Sha256.sha256Digest().digest(JAR));
 
@@ -33,7 +33,7 @@ class GitHubReleaseTest {
     }
 
     private static Map<String, Object> release(Parsed tag, boolean draft, List<?> files) {
-        return Map.of("tag_name", tag.tag(), "name", tag.releaseTitle(), "body", "说明\r\n", "id", 7, "draft", draft,
+        return Map.of("tag_name", tag.tag(), "name", tag.tag(), "body", "说明\r\n", "id", 7, "draft", draft,
             "assets", files, "prerelease", !tag.isStable(), "html_url", "https://example.invalid/release");
     }
 
@@ -102,6 +102,14 @@ class GitHubReleaseTest {
             if (tag.isSnapshot()) assertEquals(jar, GitHubRelease.attachment(published, tag, "说明", entry(tag)));
             else assertThrows(IllegalStateException.class, () -> GitHubRelease.attachment(published, tag, "说明", entry(tag)));
         }
+    }
+
+    @Test void snapshotVerificationUsesTheTestedFilenameAndChecksTheTag() throws Exception {
+        var published = release(SNAPSHOT, false, List.of(asset(SNAPSHOT, HASH)));
+        var draft = Map.of("tag", "2.9/snapshot/202701011234", "releaseId", 7, "assetId", 10, "entry", entry(SNAPSHOT));
+        assertEquals(HASH, GitHubRelease.verify(draft, published, (url, size) -> JAR).get("sha256"));
+        var wrong = Map.of("tag", "2.9/snapshot/202701011235", "releaseId", 7, "assetId", 10, "entry", entry(SNAPSHOT));
+        assertThrows(IllegalStateException.class, () -> GitHubRelease.verify(wrong, published, (url, size) -> JAR));
     }
 
     @Test void onePublicJarMustMatchTheOriginalAssetAndActualBytes() throws Exception {

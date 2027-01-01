@@ -47,7 +47,7 @@ public final class GitHubRelease {
             "Wrong release tag or channel");
         if (notes != null) {
             require(draft || tag.isSnapshot(), "Regular release already published");
-            require(tag.releaseTitle().equals(release.get("name"))
+            require(tag.tag().equals(release.get("name"))
                 && notes.equals(((String) release.get("body")).replace("\r\n", "\n").strip()), "Conflicting release text");
         } else require(Boolean.FALSE.equals(release.get("draft")), "Release is not public");
         var files = MiniJson.asArray(release.get("assets"));
@@ -109,7 +109,7 @@ public final class GitHubRelease {
         checkRefs(tag, head, oid);
         if (id.isEmpty()) {
             run("gh", "release", "create", tag.tag(), "--repo", GitHub.REPOSITORY, "--verify-tag", "--draft",
-                "--title", tag.releaseTitle(), "--notes-file", "notes.md", "--prerelease=" + !tag.isStable(),
+                "--title", tag.tag(), "--notes-file", "notes.md", "--prerelease=" + !tag.isStable(),
                 "--target", head, jar);
             id = run("gh", "release", "view", tag.tag(), "--repo", GitHub.REPOSITORY, "--json", "databaseId", "--jq", ".databaseId");
         }
@@ -149,9 +149,10 @@ public final class GitHubRelease {
 
     static Map<String, Object> verify(Map<String, Object> draft, Map<String, Object> release, Download download)
             throws IOException, InterruptedException {
-        Parsed tag = VersionRules.parseTag((String) draft.get("tag"));
-        require(draft.get("releaseId").equals(release.get("id")), "Release changed");
         var entry = MiniJson.asObject(draft.get("entry"));
+        Parsed tag = VersionRules.parseInstalledJarName((String) entry.get("fileName"));
+        require(tag != null && tag.tag().equals(draft.get("tag"))
+            && draft.get("releaseId").equals(release.get("id")), "Release changed");
         var asset = attachment(release, tag, null, entry);
         require(asset.get("id").equals(draft.get("assetId")), "Attachment changed");
         String url = (String) asset.get("browser_download_url");
@@ -171,7 +172,9 @@ public final class GitHubRelease {
             verify(json(Files.readString(Path.of("draft.json"))));
             return;
         }
-        Parsed tag = VersionRules.parseTag(System.getenv("GITHUB_REF_NAME"));
+        String ref = System.getenv("GITHUB_REF_NAME");
+        String commit = ref != null && ref.contains("/snapshot/") ? run("git", "rev-parse", "--short=7", "HEAD") : null;
+        Parsed tag = VersionRules.parseTag(ref, commit);
         require(args.length == 2 && args[0].equals("draft") && GitHub.REPOSITORY.equals(System.getenv("GITHUB_REPOSITORY"))
             && tag != null && tag.isPublicBuild(), "Unexpected release request");
         publish(tag, args[1]);

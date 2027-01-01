@@ -41,7 +41,7 @@ public final class VersionRules {
         + "(?:-(?<label>dev(?<count>" + NUMBER + ")(?:-" + TASK + ")?" + COMMIT + ")" + STAMP + "(?<dirty>-dirty)?)?"
     );
     private static final Pattern SNAPSHOT = Pattern.compile(LINE + "(?<label>snapshot" + COMMIT + ")" + STAMP);
-    private static final Pattern TAG = Pattern.compile("(" + TRACK + ")/([^/]+)");
+    private static final Pattern TAG = Pattern.compile("(" + TRACK + ")/(?:v([^/]+)|snapshot/([0-9]{12}))");
 
     /** All external spellings are derived here, before localization or Git operations. */
     public static final class Parsed {
@@ -61,7 +61,7 @@ public final class VersionRules {
                 + " (" + ZONE + ")";
             if (m.pattern() == SNAPSHOT) {
                 channel = "snapshot";
-                canonical = track + "/" + value.substring(track.length() + 1);
+                canonical = track + "/snapshot/" + m.group("time");
                 publicBase = displayBase = null;
                 order = null;
                 stage = 0;
@@ -105,9 +105,6 @@ public final class VersionRules {
         public String canonicalVersion() { return canonical; }
         public String tag() { return isDev() ? null : canonical; }
         public String jarFileName() { return JAR_PREFIX + value + JAR_SUFFIX; }
-        public String releaseTitle() {
-            return isSnapshot() ? track + "/snapshot/" + value.substring(value.lastIndexOf('-') + 1) : canonical;
-        }
         public String releaseChannel() {
             if (isDevelopment()) return "internal";
             return isPrerelease() ? "prerelease" : channel;
@@ -158,11 +155,18 @@ public final class VersionRules {
     }
 
     public static Parsed parseTag(String tag) {
+        return parseTag(tag, null);
+    }
+
+    /** Snapshot tags carry the build minute. Git supplies the commit for the machine version. */
+    public static Parsed parseTag(String tag, String snapshotCommit) {
         if (tag == null || tag.length() > 200) return null;
         Matcher matcher = TAG.matcher(tag);
         if (!matcher.matches()) return null;
         String part = matcher.group(2);
-        if (part.startsWith("v")) part = part.substring(1).replace('+', '-');
+        if (part != null) part = part.replace('+', '-');
+        else if (snapshotCommit != null) part = "snapshot-" + snapshotCommit + "-" + ZONE + "-" + matcher.group(3);
+        else return null;
         Parsed version = parse(matcher.group(1) + "-" + part);
         return version != null && tag.equals(version.tag()) ? version : null;
     }

@@ -48,7 +48,7 @@ class ReleaseCheckTest {
             assertTrue(conflict.getMessage().contains("public tag"));
         }
         List<String> tags = List.of("2.9-v0.4.2-beta1", "2.9.3-0.4.2", "2.9-0.4.3", "2.9/v0.4.2+stage1",
-            "2.9/snapshot-5e92748-UTC+8-202701011113", "legacy");
+            "2.9/snapshot/202701011113", "legacy");
         ReleaseCheck.check(TARGET, tags, "", live(LIVE));
         ReleaseCheck.check(VersionRules.parseTag("2.9/v0.4.2"), tags, "", live(LIVE));
     }

@@ -74,11 +74,11 @@ public final class Snapshot {
     static String remote(List<String> refs, String track, String head) {
         if (!refs.contains(head + "\trefs/heads/" + track))
             throw new GradleException("HEAD must match the remote " + track + " tip.");
-        String prefix = head + "\trefs/tags/" + track + "/snapshot-";
+        String prefix = head + "\trefs/tags/" + track + "/snapshot/";
         return refs.stream().filter(r -> r.startsWith(prefix))
-            .filter(r -> r.endsWith("^{}"))
-            .map(r -> r.substring(r.indexOf("refs/tags/") + 10, r.length() - 3))
-            .filter(t -> VersionRules.parseTag(t) != null)
+            .map(r -> r.substring(r.indexOf("refs/tags/") + 10))
+            .map(t -> t.endsWith("^{}") ? t.substring(0, t.length() - 3) : t)
+            .filter(t -> VersionRules.parseTag(t, head) != null)
             .max(String::compareTo).orElse(null);
     }
 
@@ -92,7 +92,7 @@ public final class Snapshot {
     }
 
     Parsed pending(Parsed tag, String head, String text) {
-        String local = git.run("tag", "--points-at", head, "--list", tag.track() + "/snapshot-*");
+        String local = git.run("tag", "--points-at", head, "--list", tag.track() + "/snapshot/*");
         if (local.isEmpty()) {
             if (!git.run("tag", "--list", tag.tag()).isEmpty()) throw new GradleException("Local tag already exists.");
             return tag;
@@ -112,7 +112,7 @@ public final class Snapshot {
         } else {
             clean(track, head);
             long run = GitHub.workflow(head, track, "build-and-test", publish);
-            var refs = GitHub.refs(root, "refs/heads/" + track, "refs/tags/" + track + "/snapshot-*");
+            var refs = GitHub.refs(root, "refs/heads/" + track, "refs/tags/" + track + "/snapshot/*");
             String existing = remote(refs, track, head);
             if (existing != null) {
                 System.out.println("Snapshot already pushed. No new tag: " + existing);

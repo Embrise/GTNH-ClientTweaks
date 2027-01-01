@@ -2,7 +2,7 @@ name: Release and verify
 
 on:
   push:
-    tags: ['[0-9]*/v*', '[0-9]*/snapshot-*']
+    tags: ['[0-9]*/v*', '[0-9]*/snapshot/*']
   workflow_dispatch:
     inputs:
       draft_run_id:
@@ -15,13 +15,13 @@ permissions:
 
 jobs:
   verify:
-    if: github.event_name == 'push' && github.event.created && !github.event.deleted && !contains(github.ref_name, '/snapshot-')
+    if: github.event_name == 'push' && github.event.created && !github.event.deleted && !contains(github.ref_name, '/snapshot/')
     uses: ./.github/workflows/build-and-test.yml
 
   draft:
     if: >-
       !cancelled() && github.event_name == 'push' && github.event.created && !github.event.deleted &&
-      (contains(github.ref_name, '/snapshot-') ||
+      (contains(github.ref_name, '/snapshot/') ||
        (needs.verify.result == 'success' && contains(fromJSON('["stable", "prerelease"]'), needs.verify.outputs.channel)))
     needs: verify
     runs-on: ubuntu-24.04
@@ -37,7 +37,7 @@ jobs:
           persist-credentials: false
           fetch-depth: 0
       - name: Check the annotated snapshot tag
-        if: contains(github.ref_name, '/snapshot-')
+        if: contains(github.ref_name, '/snapshot/')
         env:
           BASE: ${{ github.event.before }}
         run: |

@@ -69,7 +69,7 @@ jobs:
             echo 'artifact=release' >> "$GITHUB_OUTPUT"
           else
             bash ./gradlew --stacktrace check prepareRelease "-PsnapshotAt=$(date -u +%FT%TZ)"
-            jq -er '"artifact=" + (.tag | sub("/"; "-"))' build/release/release.json >> "$GITHUB_OUTPUT"
+            jq -er '"artifact=" + .version' build/release/release.json >> "$GITHUB_OUTPUT"
           fi
           jq -er '"channel=" + .channel' build/release/release.json >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7

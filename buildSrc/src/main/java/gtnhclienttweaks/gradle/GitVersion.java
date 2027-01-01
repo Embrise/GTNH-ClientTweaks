@@ -84,8 +84,6 @@ public abstract class GitVersion implements ValueSource<GitVersion.Identity, Git
             }
             if (!release.isSnapshot()) return new Identity(release.value(), null);
             if (base == null) throw new GradleException("A snapshot requires a reachable release on " + track);
-            if (!head.startsWith(release.commit()))
-                throw new GradleException("Snapshot hash does not match its tagged commit: " + releaseTag);
             return new Identity(release.value(), base.value());
         }
         if (base == null) {
@@ -132,10 +130,11 @@ public abstract class GitVersion implements ValueSource<GitVersion.Identity, Git
     }
 
     private static Parsed tagged(Git git, Map<String, Parsed> reachable, String head, String track, String tag, boolean dirty) {
-        Parsed version = VersionRules.parseTag(tag);
+        String commit = tag.contains("/snapshot/") ? git.run("rev-parse", "--short=7", head) : null;
+        Parsed version = VersionRules.parseTag(tag, commit);
         if (version == null || !track.equals(version.track())) throw new GradleException("Invalid release tag: " + tag);
         if (dirty) throw new GradleException("A tagged build requires a clean worktree");
-        if (!reachable.containsKey(version.value())
+        if ((!version.isSnapshot() && !reachable.containsKey(version.value()))
                 || !head.equals(git.run("rev-parse", "refs/tags/" + tag + "^{commit}")))
             throw new GradleException("Tag must exist and point to HEAD: " + tag);
         checkStageBase(version, reachable);
