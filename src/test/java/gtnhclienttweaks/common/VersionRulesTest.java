@@ -36,7 +36,6 @@ class VersionRulesTest {
         assertEquals(tag, VersionRules.parse(machine).tag());
         assertEquals(display, version.displayVersion());
         assertEquals(channel, version.releaseChannel());
-        if (version.isPublicBuild()) assertEquals(tag, version.releaseTitle());
     }
 
     @Test void flatTagsPreserveVersionDirectionWhileMachineFieldsUseHyphens() {
@@ -48,8 +47,8 @@ class VersionRulesTest {
         checkVersion("2.9/v0.4.1+stage1", "2.9-0.4.1-stage1", "2.9/v0.4.1+stage1", "internal");
         checkVersion("2.9/v0.4.1-beta2+stage1", "2.9-0.4.1-beta2-stage1", "2.9/v0.4.1-beta2+stage1", "internal");
         checkVersion("2.9/v0.4.1+rev1+stage2", "2.9-0.4.1-rev1-stage2", "2.9/v0.4.1+rev1+stage2", "internal");
-        assertEquals("2.9/v0.4.1", VersionRules.parseExistingTag("2.9/v0.4.1/stable").releaseTitle());
-        assertEquals("2.9/v0.4.1-beta2", VersionRules.parseExistingTag("2.9/v0.4.1/beta2").releaseTitle());
+        assertEquals("2.9/v0.4.1", VersionRules.parseExistingTag("2.9/v0.4.1/stable").tag());
+        assertEquals("2.9/v0.4.1-beta2", VersionRules.parseExistingTag("2.9/v0.4.1/beta2").tag());
         for (String tag : Arrays.asList("2.9/v0.4.1/stable", "2.9/v0.4.1/beta2", "2.9/0.4.1/beta2",
                 "2.9/v0.4.1-rev1", "2.9/v0.4.1-stage1", "2.9/v0.4.1+beta1", "2.9/v0.4.1+dev1",
                 "2.9/v0.4.1-beta1+stage1+stage2", "2.9/v0.4.1-dev1-abcdef0-UTC+8-202701011113"))
@@ -96,12 +95,11 @@ class VersionRulesTest {
             assertNull(VersionRules.parse("2.9-0.4.1" + invalid), invalid);
     }
 
-    @Test void snapshotUsesTheCommitAndMinuteInItsTagAndDoesNotOrderProductVersions() {
+    @Test void snapshotTagUsesTheBuildMinuteAndTheJarKeepsTheCommit() {
         VersionRules.Parsed version = VersionRules.snapshotVersion("2.9", "5e92748", "2027-01-01T03:13:59Z");
         assertEquals(SNAPSHOT, version.value());
         assertEquals("5e92748", version.commit());
-        assertEquals("2.9/snapshot-5e92748-UTC+8-202701011113", version.tag());
-        assertEquals(version.tag(), version.releaseTitle());
+        assertEquals("2.9/snapshot/202701011113", version.tag());
         assertEquals("GTNH-ClientTweaks-2.9-snapshot-5e92748-UTC+8-202701011113.jar", version.jarFileName());
         assertEquals("2.9/snapshot-5e92748", ModVersion.displayVersion(version.value()));
         assertEquals("snapshot", version.releaseChannel());
@@ -110,9 +108,13 @@ class VersionRulesTest {
         assertEquals(SNAPSHOT, VersionRules.parseInstalledJarName(version.jarFileName()).value());
         assertNull(VersionRules.parseReleaseJarName(version.jarFileName()));
         assertEquals(0, version.compareProductVersion(VersionRules.parse("2.9-0.4.2")));
-        for (String tag : Arrays.asList("2.9/snapshot-5e92748-UTC+8-202402290000",
-                "2.9/snapshot-5e92748-UTC+8-202612312359", version.tag()))
-            assertEquals(tag, VersionRules.parseTag(tag).tag());
+        assertNull(VersionRules.parseTag(version.tag()));
+        assertEquals(SNAPSHOT, VersionRules.parseTag(version.tag(), version.commit()).value());
+        for (String tag : Arrays.asList("2.9/snapshot/202402290000", "2.9/snapshot/202612312359", version.tag()))
+            assertEquals(tag, VersionRules.parseTag(tag, version.commit()).tag());
+        for (String bad : Arrays.asList("202602290000", "202701012400", "20270101111300", "202701011113/1"))
+            assertNull(VersionRules.parseTag("2.9/snapshot/" + bad, version.commit()), bad);
+        assertNull(VersionRules.parseTag("2.9/snapshot-5e92748-UTC+8-202701011113", version.commit()));
         for (String bad : Arrays.asList("20261231", "20261231.2", "UTC8-202701011113", "UTC+8-202701011113",
                 "5e92748-UTC+8-202602291113", "5e92748-UTC+8-202613011113", "5e92748-UTC+8-202701012400",
                 "5e92748-UTC+8-202701011160", "5e92748-UTC+8-20270101113", "5e92748-UTC+8-20270101111300",
@@ -121,7 +123,7 @@ class VersionRulesTest {
             assertNull(VersionRules.parse("2.9-snapshot-" + bad), bad);
             assertNull(VersionRules.parseTag("2.9/snapshot-" + bad), bad);
         }
-        assertNull(VersionRules.parseTag("2.9/snapshot/UTC8-202701011113"));
+        assertNull(VersionRules.parseTag("2.9/snapshot/UTC8-202701011113", version.commit()));
         assertNull(VersionRules.parseTag("2.9/vsnapshot-5e92748-UTC+8-202701011113"));
         assertNull(VersionRules.parseTag("2.9/0.4.2"));
     }

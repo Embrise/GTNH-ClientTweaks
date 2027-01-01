@@ -1,5 +1,6 @@
 package gtnhclienttweaks.gradle;
 
+import gtnhclienttweaks.codec.MiniJson;
 import gtnhclienttweaks.common.VersionRules;
 import gtnhclienttweaks.common.VersionRules.Parsed;
 import java.io.File;
@@ -10,7 +11,7 @@ import java.util.List;
 import java.util.jar.JarFile;
 import org.gradle.api.GradleException;
 
-/** The annotated tag carries only the author's text. Preview and tag CI use the same template. */
+/** Mainline fixes the JAR and template. Only the author's text comes from the later tag. */
 public final class Snapshot {
     private final File root;
     private final GitVersion.Git git;
@@ -42,83 +43,105 @@ public final class Snapshot {
     }
 
     private String annotation(Parsed tag, String head, String oid) {
-        String[] parts = git.run("cat-file", "tag", oid).split("\n\n", 2);
-        if (parts.length != 2 || !parts[0].startsWith("object " + head + "\ntype commit\ntag " + tag.tag() + "\n"))
-            throw new GradleException("Unexpected snapshot tag or commit: " + tag.tag());
-        return notes(parts[1]);
+        return GitHubRelease.annotation(tag, head, git.run("cat-file", "tag", oid));
     }
 
-    public void stage(Parsed tag, File jar, File destination, String oid) throws IOException {
-        String head = git.run("rev-parse", "HEAD");
+    public void stage(Parsed tag, File jar, File destination, String head, String oid) throws IOException {
         try (JarFile archive = new JarFile(jar)) {
             String base = archive.getManifest().getMainAttributes().getValue(VersionRules.UPDATE_BASE_ATTRIBUTE);
-            String body = render(tag, VersionRules.parse(base), head, annotation(tag, head, oid));
+            String body = render(tag, VersionRules.parse(base), head, oid.isEmpty() ? "{notes}" : annotation(tag, head, oid));
             Files.writeString(destination.toPath().resolve("notes.md"), body + "\n");
         }
     }
 
-    static String remote(List<String> refs, String track, String head, String tag) {
-        if (!refs.contains(head + "\trefs/heads/" + track))
-            throw new GradleException("HEAD must match the remote " + track + " tip.");
-        String prefix = head + "\trefs/tags/" + track + "/snapshot-";
-        String existing = refs.stream().filter(r -> r.startsWith(prefix))
-            .filter(r -> r.endsWith("^{}"))
-            .map(r -> r.substring(r.indexOf("refs/tags/") + 10, r.length() - 3))
-            .filter(t -> VersionRules.parseTag(t) != null)
-            .max(String::compareTo).orElse(null);
-        if (existing == null && refs.stream().anyMatch(r -> r.endsWith("\trefs/tags/" + tag)))
-            throw new GradleException("Remote tag already exists: " + tag);
-        return existing;
+    static Parsed candidate(List<Object> artifacts, String track, String head) {
+        Parsed found = null;
+        for (Object row : artifacts) {
+            var artifact = MiniJson.asObject(row);
+            Parsed version = VersionRules.parse((String) artifact.get("name"));
+            if (version == null || !Boolean.FALSE.equals(artifact.get("expired"))) continue;
+            if (version.isTrackedRelease())
+                throw new GradleException("Mainline built " + version.tag() + " instead of a snapshot. Check the release notes.");
+            if (!version.isSnapshot()) continue;
+            var source = MiniJson.asObject(artifact.get("workflow_run"));
+            if (found != null || !track.equals(version.track()) || !head.startsWith(version.commit())
+                    || source == null || !head.equals(source.get("head_sha")) || !track.equals(source.get("head_branch")))
+                throw new GradleException("Ambiguous or mismatched mainline snapshot artifact.");
+            found = version;
+        }
+        if (found == null) throw new GradleException("No tested snapshot artifact. Rerun the mainline build before publishing.");
+        return found;
     }
 
-    private void clean(String track, String head) {
-        if (!git.run("rev-parse", "HEAD").equals(head) || !git.run("branch", "--show-current").equals(track)
-                || !git.run("status", "--porcelain").isEmpty())
+    static String remote(List<String> refs, String track, String head) {
+        if (!refs.contains(head + "\trefs/heads/" + track))
+            throw new GradleException("HEAD must match the remote " + track + " tip.");
+        String prefix = head + "\trefs/tags/" + track + "/snapshot/";
+        return refs.stream().filter(r -> r.startsWith(prefix))
+            .map(r -> r.substring(r.indexOf("refs/tags/") + 10))
+            .map(t -> t.endsWith("^{}") ? t.substring(0, t.length() - 3) : t)
+            .filter(t -> VersionRules.parseTag(t, head) != null)
+            .max(String::compareTo).orElse(null);
+    }
+
+    private void clean(String track, GitVersion.Checkout checkout) {
+        if (!checkout.branch().equals(track) || checkout.dirty())
             throw new GradleException("Use a clean " + track + " worktree.");
         String origin = git.run("remote", "get-url", "--push", "--all", "origin").replaceFirst("\\.git$", "");
         if (!GitHub.PUSH_URLS.contains(origin))
             throw new GradleException("Expected one origin push URL for " + GitHub.REPOSITORY);
     }
 
-    Parsed pending(Parsed tag, String head, String text) {
-        String local = git.run("tag", "--points-at", head, "--list", tag.track() + "/snapshot-*");
-        if (local.isEmpty()) {
-            if (!git.run("tag", "--list", tag.tag()).isEmpty()) throw new GradleException("Local tag already exists.");
-            return tag;
+    String pending(Parsed tag, String head, String text) {
+        String refs = git.run("for-each-ref", "--format=%(refname:strip=2) %(objectname) %(*objectname)",
+            "refs/tags/" + tag.track() + "/snapshot/*");
+        String oid = "";
+        for (String row : refs.lines().toList()) {
+            String[] ref = row.split(" ");
+            if (ref[0].equals(tag.tag())) oid = ref[1];
+            else if (head.equals(ref[1]) || ref.length == 3 && head.equals(ref[2]))
+                throw new GradleException("Review the existing snapshot tag: " + ref[0]);
         }
-        Parsed found = VersionRules.parseTag(local);
-        if (found == null || !tag.commit().equals(found.commit())
-                || !annotation(found, head, "refs/tags/" + local).equals(text))
+        if (!oid.isEmpty() && !annotation(tag, head, oid).equals(text))
             throw new GradleException("Review the existing local tag and temp/snapshot.md before retrying.");
-        return found;
+        return oid;
     }
 
-    public void run(Parsed dev, boolean publish, boolean offline) throws IOException, InterruptedException {
+    public void run(Parsed dev, GitVersion.Checkout checkout, boolean publish, boolean offline) throws IOException, InterruptedException {
         if (!dev.isDev() || (publish && offline)) throw new GradleException("Run without -PreleaseTag. Only preview supports --offline.");
-        String track = dev.track(), head = git.run("rev-parse", "HEAD");
-        Parsed tag = VersionRules.snapshotVersion(track, dev.commit(), Instant.now().toString());
+        String track = dev.track(), head = checkout.head(), oid = "";
+        Parsed tag;
         String text = notes(Files.readString(root.toPath().resolve("temp/snapshot.md")));
-        if (!offline) {
-            clean(track, head);
-            GitHub.workflow(head, track, "build-and-test", publish);
-            var refs = GitHub.refs(root, "refs/heads/" + track, "refs/tags/" + track + "/snapshot-*");
-            String existing = remote(refs, track, head, tag.tag());
+        if (offline) {
+            tag = VersionRules.snapshotVersion(track, dev.commit(), Instant.now().toString());
+        } else {
+            clean(track, checkout);
+            long run = GitHub.workflow(head, track, "build-and-test", publish);
+            var refs = GitHub.refs(root, "refs/heads/" + track, "refs/tags/" + track + "/snapshot/*");
+            String existing = remote(refs, track, head);
             if (existing != null) {
                 System.out.println("Snapshot already pushed. No new tag: " + existing);
                 GitHub.workflow(head, existing, "release-tags", publish);
                 System.out.println(GitHub.WEB + "/releases/tag/" + existing);
                 return;
             }
-            tag = pending(tag, head, text);
+            var artifacts = GitHub.read("/actions/runs/" + run + "/artifacts");
+            tag = candidate(MiniJson.asArray(artifacts.get("artifacts")), track, head);
+            if (refs.stream().anyMatch(r -> r.endsWith("\trefs/tags/" + tag.tag())))
+                throw new GradleException("Remote tag already exists: " + tag.tag());
+            oid = pending(tag, head, text);
         }
         System.out.println(tag.tag() + "\n" + head + "\n" + render(tag, VersionRules.parse(dev.publicBase()), head, text));
         if (!publish) return;
-        clean(track, head);
-        if (git.run("tag", "--list", tag.tag()).isEmpty())
-            git.runWithInput(text + "\n", "tag", "--no-sign", "-a", "--cleanup=verbatim", "-F", "-", tag.tag(), head);
+        // CI may have taken minutes. Recheck the working copy and push destination before writing.
+        if (!checkout.equals(git.checkout())) throw new GradleException("Checkout changed while waiting for CI.");
+        clean(track, checkout);
         String ref = "refs/tags/" + tag.tag();
-        String oid = git.run("rev-parse", ref);
-        if (!annotation(tag, head, oid).equals(text)) throw new GradleException("Snapshot notes changed.");
+        if (oid.isEmpty()) {
+            git.runWithInput(text + "\n", "tag", "--no-sign", "-a", "--cleanup=verbatim", "-F", "-", tag.tag(), head);
+            oid = git.run("rev-parse", ref);
+            if (!annotation(tag, head, oid).equals(text)) throw new GradleException("Snapshot notes changed.");
+        }
         git.run("push", "--no-follow-tags", "origin", oid + ":" + ref);
         GitHub.workflow(head, tag.tag(), "release-tags", true);
         System.out.println(GitHub.WEB + "/releases/tag/" + tag.tag());

@@ -20,7 +20,9 @@
 
 日常保留增量构建结果。需要实机验收时，`productionJarTest` 已生成 `build/libs/` 下的生产包。需要源码包时用 `build`，它已包含 `check`。测试报告在 `build/reports/tests/` 和 `buildSrc/build/reports/tests/`。版本、[快照发布](releases/README.md#snapshot)与更新清单见[发行指南](releases/README.md)。
 
-[Build and test](.github/workflows/build-and-test.yml) 在代码合入或直接推送主线后运行一次 `check`。PR 只运行隐私检查和 `git diff --check`，新提交取消旧检查。主线变更仅限 `docs/`、根目录 Markdown 或 `releases/` 下的 Markdown 时，也只检查隐私和差异。
+[Build and test](.github/workflows/build-and-test.yml) 在主线用一次 `check prepareRelease` 完成构建和完整检查，保存受测 JAR。每次只生成一种发行包，按[发行说明的定稿状态](releases/README.md#常规发行与阶段标签)选择常规版或快照。公开发行标签直接取用这个包。
+
+PR 只运行隐私检查和 `git diff --check`，新提交取消旧检查。主线变更仅限 `docs/`、根目录 Markdown、`releases/*.md` 或 `releases/<兼容线>/*.md` 时，首次也只做这两项检查。版本目录中的 `notes.md` 参与构建。
 
 发行标签按[发行指南](releases/README.md)处理。需要测试包时，手动运行该工作流并选择分支，成功后下载 `production`。测试报告仅在失败时上传。
 

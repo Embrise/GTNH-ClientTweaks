@@ -7,7 +7,6 @@ import gtnhclienttweaks.gradle.ReleaseCheck.Response;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
-import org.gradle.api.GradleException;
 import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
@@ -36,19 +35,19 @@ class ReleaseCheckTest {
     }
 
     @Test void internalTagsRequireNoExternalDataAndHistoricalNamesCannotInitiateARelease() {
-        ReleaseCheck.verify("2.9/v0.4.1+stage1", null, true);
-        assertThrows(GradleException.class, () -> ReleaseCheck.verify("2.9-v0.4.2", null, false));
+        ReleaseCheck.verify("2.9/v0.4.1+stage1", "", "");
+        assertThrows(IllegalArgumentException.class, () -> ReleaseCheck.verify("2.9-v0.4.2", "", ""));
     }
 
     @Test void publicTagsReserveAllSpellingsAndOrderByNumericStage() {
         for (String tag : List.of("2.9-v0.4.2-beta2", "2.9/v0.4.2/beta2", "2.9/v0.4.2/beta10",
                 "2.9-0.4.2", "v2.9-0.4.2-rc1")) {
-            GradleException conflict = assertThrows(GradleException.class,
+            IllegalArgumentException conflict = assertThrows(IllegalArgumentException.class,
                 () -> ReleaseCheck.check(TARGET, List.of(tag), "", live(LIVE)));
             assertTrue(conflict.getMessage().contains("public tag"));
         }
         List<String> tags = List.of("2.9-v0.4.2-beta1", "2.9.3-0.4.2", "2.9-0.4.3", "2.9/v0.4.2+stage1",
-            "2.9/snapshot-5e92748-UTC+8-202701011113", "legacy");
+            "2.9/snapshot/202701011113", "legacy");
         ReleaseCheck.check(TARGET, tags, "", live(LIVE));
         ReleaseCheck.check(VersionRules.parseTag("2.9/v0.4.2"), tags, "", live(LIVE));
     }
@@ -56,7 +55,7 @@ class ReleaseCheckTest {
     @Test void localTagsAreCheckedBeforeTaggingAndTheCanonicalCandidateCanCheckItself() {
         ReleaseCheck.check(TARGET, List.of(), "2.9-v0.4.2-beta1\n" + TARGET.tag(), live(LIVE));
         for (String tag : List.of("2.9-v0.4.2-beta2", "2.9/v0.4.2/beta10", "2.9-0.4.2")) {
-            GradleException conflict = assertThrows(GradleException.class,
+            IllegalArgumentException conflict = assertThrows(IllegalArgumentException.class,
                 () -> ReleaseCheck.check(TARGET, List.of("2.9-v0.4.1"), tag, live(LIVE)));
             assertTrue(conflict.getMessage().contains("local tag"));
         }
@@ -70,7 +69,7 @@ class ReleaseCheckTest {
         for (String version : List.of("2.9-0.4.1", "2.9-0.4.1-rev2", "2.9-0.4.1-rev10", "2.9-0.4.2-beta1", "2.9-0.4.2-pre9",
                 "2.9-0.4.0", "2.9-0.3.0", "2.9-0.4.3-pre1")) {
             Parsed candidate = VersionRules.parse(version);
-            assertThrows(GradleException.class, () -> ReleaseCheck.check(candidate, List.of(), "", live(withHistory)), version);
+            assertThrows(IllegalArgumentException.class, () -> ReleaseCheck.check(candidate, List.of(), "", live(withHistory)), version);
         }
         ReleaseCheck.check(TARGET, List.of(), "", live(withHistory));
         ReleaseCheck.check(VersionRules.parseTag("2.9/v0.4.1+rev11"), List.of(), "", live(withHistory));
@@ -84,7 +83,7 @@ class ReleaseCheckTest {
             ReleaseCheck.check(TARGET, published, local, missing(200, "[\n]"));
             ReleaseCheck.check(TARGET, published, local + "\n" + TARGET.tag(), missing(200, "[]"));
             ReleaseCheck.check(TARGET, published, local, live(LIVE));
-            assertThrows(GradleException.class,
+            assertThrows(IllegalArgumentException.class,
                 () -> ReleaseCheck.check(TARGET, published, local, missing(200, "[{}]")));
         }
     }
@@ -92,19 +91,19 @@ class ReleaseCheckTest {
     @Test void tagConflictsAreRejectedBeforeReadingTheFeed() {
         Function<String, Response> unexpected = url -> fail("Unexpected request: " + url);
         for (String tag : List.of(TARGET.tag(), "2.9-v0.4.2-beta2", "2.9/v0.4.2/rc1")) {
-            assertThrows(GradleException.class, () -> ReleaseCheck.check(TARGET, List.of(tag), "", unexpected));
+            assertThrows(IllegalArgumentException.class, () -> ReleaseCheck.check(TARGET, List.of(tag), "", unexpected));
         }
-        assertThrows(GradleException.class, () -> ReleaseCheck.check(TARGET, List.of(), "2.9/v0.4.2/rc1", unexpected));
+        assertThrows(IllegalArgumentException.class, () -> ReleaseCheck.check(TARGET, List.of(), "2.9/v0.4.2/rc1", unexpected));
     }
 
     @Test void missingOrUnverifiablePublishedFeedBlocksReleaseEvenWithoutTags() {
         for (String history : List.of("[{\"sha\":\"abc\"}]", "{}", "", "null", "invalid")) {
-            assertThrows(GradleException.class, () -> ReleaseCheck.check(TARGET, List.of(), "", missing(200, history)));
+            assertThrows(IllegalArgumentException.class, () -> ReleaseCheck.check(TARGET, List.of(), "", missing(200, history)));
         }
         for (int error : List.of(301, 403, 404, 503)) {
-            assertThrows(GradleException.class, () -> ReleaseCheck.check(TARGET, List.of(), "", missing(error, "[]")));
+            assertThrows(IllegalArgumentException.class, () -> ReleaseCheck.check(TARGET, List.of(), "", missing(error, "[]")));
         }
-        assertThrows(GradleException.class, () -> ReleaseCheck.check(TARGET, List.of(), "", url -> {
+        assertThrows(IllegalArgumentException.class, () -> ReleaseCheck.check(TARGET, List.of(), "", url -> {
             assertEquals(FEED, url);
             return new Response(503, LIVE);
         }));
@@ -114,7 +113,7 @@ class ReleaseCheckTest {
         for (String bad : List.of("invalid", "[]", "{}", LIVE.replace("2.9-", "2.10-"), LIVE.replace("123", "\"123\""),
                 LIVE.replace("2.9-0.4.0", "bad-key"), LIVE.replace("-beta1", ""),
                 LIVE.replace("prerelease", "unsupported"), LIVE.replace("\"stable\"", "\"prerelease\""))) {
-            assertThrows(GradleException.class, () -> ReleaseCheck.check(TARGET, List.of(), "", live(bad)), bad);
+            assertThrows(IllegalArgumentException.class, () -> ReleaseCheck.check(TARGET, List.of(), "", live(bad)), bad);
         }
     }
 }

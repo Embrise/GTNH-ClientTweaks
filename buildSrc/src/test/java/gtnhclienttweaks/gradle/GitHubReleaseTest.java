@@ -8,15 +8,19 @@ import java.io.IOException;
 import java.net.InetSocketAddress;
 import java.net.ProtocolException;
 import java.net.URI;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.Timeout;
+import org.junit.jupiter.api.io.TempDir;
 import static org.junit.jupiter.api.Assertions.*;
 
 class GitHubReleaseTest {
-    private static final Parsed SNAPSHOT = VersionRules.parseTag("2.9/snapshot-abcdef0-UTC+8-202701011234");
+    private static final Parsed SNAPSHOT = VersionRules.parseTag("2.9/snapshot/202701011234", "abcdef0");
     private static final byte[] JAR = {1, 2, 3};
     private static final String HASH = Sha256.toHex(Sha256.sha256Digest().digest(JAR));
 
@@ -30,8 +34,42 @@ class GitHubReleaseTest {
     }
 
     private static Map<String, Object> release(Parsed tag, boolean draft, List<?> files) {
-        return Map.of("tag_name", tag.tag(), "name", tag.releaseTitle(), "body", "说明\r\n", "id", 7, "draft", draft,
+        return Map.of("tag_name", tag.tag(), "name", tag.tag(), "body", "说明\r\n", "id", 7, "draft", draft,
             "assets", files, "prerelease", !tag.isStable(), "html_url", "https://example.invalid/release");
+    }
+
+    @Test void theTestedJarMustBeUnchangedBeforeUpload(@TempDir Path directory) throws Exception {
+        Path jar = Files.write(directory.resolve(SNAPSHOT.jarFileName()), JAR);
+        GitHubRelease.checkJar(SNAPSHOT, entry(SNAPSHOT), jar);
+        Files.write(jar, new byte[]{3, 2, 1});
+        assertThrows(IllegalStateException.class, () -> GitHubRelease.checkJar(SNAPSHOT, entry(SNAPSHOT), jar));
+        Files.write(jar, new byte[]{1});
+        assertThrows(IllegalStateException.class, () -> GitHubRelease.checkJar(SNAPSHOT, entry(SNAPSHOT), jar));
+    }
+
+    @Test void draftsRequireTheExactMainlineCommitVersionChannelAndNotes(@TempDir Path directory) throws Exception {
+        for (String name : List.of("2.9/v0.4.2-beta1", "2.9/v0.4.2", "2.9/v0.4.2+rev1")) {
+            Parsed tag = VersionRules.parseTag(name);
+            Path jar = Files.write(directory.resolve(tag.jarFileName()), JAR);
+            Path notes = Files.writeString(directory.resolve("notes.md"), "说明\n");
+            var data = new HashMap<>(entry(tag));
+            data.put("version", tag.value());
+            data.put("summary", "说明");
+            var receipt = new HashMap<String, Object>(Map.of("tag", name, "head", "commit", "version", tag.value(),
+                "channel", tag.releaseChannel(), "entry", data));
+            assertEquals("说明", GitHubRelease.prepareFiles(tag, "commit", "oid", receipt, directory));
+            assertArrayEquals(JAR, Files.readAllBytes(jar));
+            for (String key : List.of("head", "tag", "version", "channel")) {
+                Object original = receipt.put(key, "wrong");
+                assertThrows(IllegalStateException.class, () -> GitHubRelease.prepareFiles(tag, "commit", "oid", receipt, directory));
+                receipt.put(key, original);
+            }
+            data.put("version", SNAPSHOT.value());
+            assertThrows(IllegalStateException.class, () -> GitHubRelease.prepareFiles(tag, "commit", "oid", receipt, directory));
+            data.put("version", tag.value());
+            Files.writeString(notes, "其他说明");
+            assertThrows(IllegalStateException.class, () -> GitHubRelease.prepareFiles(tag, "commit", "oid", receipt, directory));
+        }
     }
 
     @Test void onlySuccessfulCompletedRunsAuthorizePublication() throws Exception {
@@ -90,6 +128,14 @@ class GitHubReleaseTest {
             if (tag.isSnapshot()) assertEquals(jar, GitHubRelease.attachment(published, tag, "说明", entry(tag)));
             else assertThrows(IllegalStateException.class, () -> GitHubRelease.attachment(published, tag, "说明", entry(tag)));
         }
+    }
+
+    @Test void snapshotVerificationUsesTheTestedFilenameAndChecksTheTag() throws Exception {
+        var published = release(SNAPSHOT, false, List.of(asset(SNAPSHOT, HASH)));
+        var draft = Map.of("tag", "2.9/snapshot/202701011234", "releaseId", 7, "assetId", 10, "entry", entry(SNAPSHOT));
+        assertEquals(HASH, GitHubRelease.verify(draft, published, (url, size) -> JAR).get("sha256"));
+        var wrong = Map.of("tag", "2.9/snapshot/202701011235", "releaseId", 7, "assetId", 10, "entry", entry(SNAPSHOT));
+        assertThrows(IllegalStateException.class, () -> GitHubRelease.verify(wrong, published, (url, size) -> JAR));
     }
 
     @Test void onePublicJarMustMatchTheOriginalAssetAndActualBytes() throws Exception {

@@ -53,21 +53,39 @@ class GitVersionTest {
 
     @Test void snapshotRetryPreservesTheExactTagAndNotes() throws Exception {
         String head = git("rev-parse", "HEAD").strip();
-        String tag = "2.9/snapshot-" + head.substring(0, 7) + "-UTC+8-202701011234";
-        var release = VersionRules.parseTag(tag);
+        String tag = "2.9/snapshot/202701011234";
+        var release = VersionRules.parseTag(tag, shortHead());
         var snapshot = new Snapshot(directory.toFile(), "2.9.0–2.9.3");
+        assertEquals("", snapshot.pending(release, head, "修复书签"));
         git("tag", "-a", tag, "-m", "修复书签");
-        assertEquals(tag, snapshot.pending(release, head, "修复书签").tag());
+        assertEquals(git("rev-parse", tag).strip(), snapshot.pending(release, head, "修复书签"));
         assertThrows(GradleException.class, () -> snapshot.pending(release, head, "其他改动"));
-        var refs = git("ls-remote", ".", "refs/heads/2.9", "refs/tags/2.9/snapshot-*").lines().toList();
+        var refs = git("ls-remote", ".", "refs/heads/2.9", "refs/tags/2.9/snapshot/*").lines().toList();
         var remote = new ArrayList<>(refs);
         remote.add(head + "\trefs/heads/2.9");
-        assertEquals(tag, Snapshot.remote(remote, "2.9", head, tag));
-        assertThrows(GradleException.class, () -> Snapshot.remote(refs, "2.9", head, tag));
+        assertEquals(tag, Snapshot.remote(remote, "2.9", head));
+        assertEquals(tag, Snapshot.remote(List.of(head + "\trefs/heads/2.9", head + "\trefs/tags/" + tag), "2.9", head));
+        assertThrows(GradleException.class, () -> Snapshot.remote(refs, "2.9", head));
+        var later = VersionRules.snapshotVersion("2.9", release.commit(), "2027-01-01T12:35:00+08:00");
+        assertThrows(GradleException.class, () -> snapshot.pending(later, head, "修复书签"));
         Path template = Files.createDirectories(directory.resolve("releases")).resolve("snapshot.md");
         Files.writeString(template, "{notes} {version} {built} {short}");
         String body = snapshot.render(release, VersionRules.parse("2.9-0.4.2-beta1"), head, "修复书签");
         assertEquals("修复书签 v0.4.2-beta1 2027 年 1 月 1 日 12:34（UTC+8） " + head.substring(0, 7), body);
+    }
+
+    @Test void onlyOneUnexpiredArtifactFromTheExactMainlineCommitCanBeTagged() throws Exception {
+        String head = git("rev-parse", "HEAD").strip();
+        var tag = VersionRules.snapshotVersion("2.9", shortHead(), "2027-01-01T12:34:00+08:00");
+        var row = Map.of("name", tag.value(), "expired", false,
+            "workflow_run", Map.of("head_sha", head, "head_branch", "2.9"));
+        assertEquals(tag.tag(), Snapshot.candidate(List.of(row), "2.9", head).tag());
+        assertThrows(GradleException.class, () -> Snapshot.candidate(List.of(), "2.9", head));
+        assertThrows(GradleException.class, () -> Snapshot.candidate(List.of(row, row), "2.9", head));
+        assertThrows(GradleException.class, () -> Snapshot.candidate(List.of(row), "2.9", head.substring(0, 8)));
+        assertThrows(GradleException.class, () -> Snapshot.candidate(List.of(row), "2.10", head));
+        assertThrows(GradleException.class, () -> Snapshot.candidate(
+            List.of(Map.of("name", tag.value(), "expired", true, "workflow_run", row.get("workflow_run"))), "2.9", head));
     }
 
     @Test void snapshotRequiresSafeNotesAndTheCorrectPushRun() {
@@ -88,8 +106,8 @@ class GitVersionTest {
     @Test void proposedTagIsReservedEvenBeforeTheRemoteCheck() throws Exception {
         String tag = "2.9/v0.4.2";
         git("tag", tag);
-        GradleException error = assertThrows(GradleException.class,
-            () -> ReleaseCheck.verify(tag, directory.toFile(), false));
+        var error = assertThrows(IllegalArgumentException.class,
+            () -> ReleaseCheck.verify(tag, GitVersion.localTags(directory.toFile()), ""));
         assertTrue(error.getMessage().contains("Local tag already exists"));
         assertEquals("2.9-0.4.2", version(tag));
     }
@@ -99,21 +117,21 @@ class GitVersionTest {
         git("tag", prior);
         git("tag", tag);
         List<String> light = git("ls-remote", ".", "refs/tags/*").lines().toList();
-        assertTrue(ReleaseCheck.otherPublicTags(directory.toFile(), tag, false, light).contains(tag));
-        assertEquals(List.of(prior), ReleaseCheck.otherPublicTags(directory.toFile(), tag, true, light));
-        assertThrows(GradleException.class,
-            () -> ReleaseCheck.otherPublicTags(directory.toFile(), tag, true, List.of()));
+        String oid = GitVersion.resolve(directory.toFile(), "2.9", "", tag).tagObject();
+        assertEquals(git("rev-parse", "HEAD").strip(), oid);
+        assertTrue(ReleaseCheck.otherPublicTags(tag, "", light).contains(tag));
+        assertEquals(List.of(prior), ReleaseCheck.otherPublicTags(tag, oid, light));
+        assertThrows(IllegalArgumentException.class, () -> ReleaseCheck.otherPublicTags(tag, oid, List.of()));
 
         // The same commit under a different tag object must not pass as the pushed ref.
         git("tag", "-d", tag);
         git("tag", "-a", tag, "-m", "release");
         List<String> annotated = git("ls-remote", ".", "refs/tags/*").lines().toList();
-        assertThrows(GradleException.class,
-            () -> ReleaseCheck.otherPublicTags(directory.toFile(), tag, true, light));
-        assertEquals(List.of(prior), ReleaseCheck.otherPublicTags(directory.toFile(), tag, true, annotated));
+        String object = GitVersion.resolve(directory.toFile(), "2.9", "", tag).tagObject();
+        assertThrows(IllegalArgumentException.class, () -> ReleaseCheck.otherPublicTags(tag, object, light));
+        assertEquals(List.of(prior), ReleaseCheck.otherPublicTags(tag, object, annotated));
         commit("different checkout");
-        assertThrows(GradleException.class,
-            () -> ReleaseCheck.otherPublicTags(directory.toFile(), tag, true, annotated));
+        rejected(tag, "point to HEAD");
     }
 
     @Test void ordinaryTagAndEveryRevisionMustBeReachable() throws Exception {
@@ -190,6 +208,57 @@ class GitVersionTest {
         return git("rev-parse", "--short=7", "HEAD").trim();
     }
 
+    private GitVersion.Identity mainline() {
+        return GitVersion.resolve(directory.toFile(), "2.9", "", "", "2027-01-01T11:13:00+08:00");
+    }
+
+    private void finalizeNotes(String tag) throws Exception {
+        Path release = Files.createDirectories(directory.resolve("releases/" + tag));
+        Files.writeString(release.resolve("notes.md"), "说明");
+        git("add", "releases");
+        commit("prepare " + tag);
+    }
+
+    @Test void mainlineBuildsOnlyThePendingReleaseAndReturnsToSnapshotsAfterTagging() throws Exception {
+        git("tag", "2.9/v0.4.1");
+        finalizeNotes("2.10/v1.0.0");
+        assertTrue(VersionRules.parse(mainline().version()).isSnapshot());
+        for (String tag : List.of("2.9/v0.4.2-beta1", "2.9/v0.4.2", "2.9/v0.4.2+rev1")) {
+            finalizeNotes(tag);
+            var tested = mainline();
+            assertEquals(VersionRules.parseTag(tag).value(), tested.version());
+            assertNull(tested.snapshotBase());
+            assertEquals(git("rev-parse", "HEAD").strip(), tested.checkout().head());
+            assertTrue(VersionRules.parse(version("")).isDev());
+            git("tag", "-a", tag, "-m", "release");
+            assertEquals(tested, mainline());
+            assertEquals(tested.version(), version(tag));
+        }
+        commit("more development");
+        assertEquals("2.9-0.4.2-rev1", mainline().snapshotBase());
+    }
+
+    @Test void ambiguousOrOutOfOrderNotesCannotAuthorizeABuild() throws Exception {
+        git("tag", "2.9/v0.4.1");
+        finalizeNotes("2.9/v0.4.1+rev2");
+        assertTrue(assertThrows(GradleException.class, this::mainline).getMessage().contains("preceding revision"));
+        finalizeNotes("2.9/v0.4.2");
+        assertTrue(assertThrows(GradleException.class, this::mainline).getMessage().contains("Multiple pending releases"));
+    }
+
+    @Test void nestedDirectoriesAndDirtyWorktreesCannotMasqueradeAsCleanCheckouts() throws Exception {
+        git("tag", "2.9/v0.4.1");
+        Path nested = Files.createDirectories(directory.resolve("nested"));
+        assertThrows(GradleException.class, () -> GitVersion.resolve(nested.toFile(), "2.9", "", ""));
+        var git = new GitVersion.Git(directory.toFile());
+        var before = git.checkout();
+        assertEquals("main", before.branch());
+        assertFalse(before.dirty());
+        Files.writeString(nested.resolve("new"), "dirty");
+        assertTrue(git.checkout().dirty());
+        assertThrows(GradleException.class, this::mainline);
+    }
+
     @Test void snapshotsCannotUseAnUnpublishedOrForeignBaseline() throws Exception {
         git("tag", "2.10/v0.4.2");
         String tag = VersionRules.snapshotVersion("2.9", shortHead(), "2027-01-01T11:13:00+08:00").tag();
@@ -205,28 +274,39 @@ class GitVersionTest {
         String created = "2027-01-01T11:13:00+08:00";
         String hash = shortHead();
         var snapshot = VersionRules.snapshotVersion("2.9", hash, created);
+        var tested = GitVersion.resolve(directory.toFile(), "2.9", "", "", created);
+        assertEquals(snapshot.value(), tested.version());
+        assertEquals("2.9-0.4.2-beta1", tested.snapshotBase());
+        assertThrows(GradleException.class, () -> GitVersion.resolve(directory.toFile(), "2.9", "", snapshot.tag(), created));
         String dev = version("");
         assertEquals(hash, VersionRules.parse(dev).commit());
         assertEquals("2.9/v0.4.2-beta1+stage1+dev1", VersionRules.parse(dev).canonicalVersion());
         git("tag", "-a", snapshot.tag(), "-m", "snapshot");
-        assertEquals(new GitVersion.Identity(snapshot.value(), "2.9-0.4.2-beta1"),
-            GitVersion.resolve(directory.toFile(), "2.9", "", snapshot.tag()));
+        var tagged = GitVersion.resolve(directory.toFile(), "2.9", "", snapshot.tag());
+        assertEquals(tested.version(), tagged.version());
+        assertEquals(tested.snapshotBase(), tagged.snapshotBase());
+        assertEquals(tested.checkout(), tagged.checkout());
+        assertEquals(git("rev-parse", snapshot.tag()).strip(), tagged.tagObject());
         assertEquals(dev, version(""));
-        assertThrows(GradleException.class, () -> ReleaseCheck.verify(snapshot.tag(), directory.toFile(), false));
+        assertThrows(IllegalArgumentException.class, () -> ReleaseCheck.verify(snapshot.tag(), "", ""));
         var later = VersionRules.snapshotVersion("2.9", hash, "2027-01-01T11:14:00+08:00");
         git("tag", later.tag());
         assertEquals(later.value(), version(later.tag()));
-        commit("another commit in the same minute");
+        commit("next snapshot");
         rejected(snapshot.tag(), "point to HEAD");
-        String stale = VersionRules.snapshotVersion("2.9", hash, "2027-01-01T11:15:00+08:00").tag();
-        git("tag", stale);
-        rejected(stale, "hash");
-        var other = VersionRules.snapshotVersion("2.9", shortHead(), created);
+        var sameMinute = VersionRules.snapshotVersion("2.9", shortHead(), created);
+        assertEquals(snapshot.tag(), sameMinute.tag());
+        assertNotEquals(snapshot.jarFileName(), sameMinute.jarFileName());
+        String head = git("rev-parse", "HEAD").strip();
+        var publisher = new Snapshot(directory.toFile(), "2.9.0–2.9.3");
+        assertThrows(IllegalStateException.class, () -> publisher.pending(sameMinute, head, "snapshot"));
+        var other = VersionRules.snapshotVersion("2.9", shortHead(), "2027-01-01T11:15:00+08:00");
         git("tag", other.tag());
         assertEquals(other.value(), version(other.tag()));
         assertEquals("2.9/v0.4.2-beta1+stage1+dev2", devVersion());
         Files.writeString(directory.resolve("untracked.txt"), "dirty");
         rejected(other.tag(), "clean worktree");
+        assertThrows(GradleException.class, () -> GitVersion.resolve(directory.toFile(), "2.9", "", "", created));
     }
 
     @Test void stageNumbersReplaceEachOtherAndRestartWithinTheNextPublicBase() throws Exception {

@@ -2,7 +2,7 @@ name: Release and verify
 
 on:
   push:
-    tags: ['[0-9]*/v*', '[0-9]*/snapshot-*']
+    tags: ['[0-9]*/v*', '[0-9]*/snapshot/*']
   workflow_dispatch:
     inputs:
       draft_run_id:
@@ -14,13 +14,12 @@ permissions:
   contents: read
 
 jobs:
-  verify:
-    if: github.event_name == 'push' && github.event.created && !github.event.deleted
+  stage:
+    if: github.event_name == 'push' && github.event.created && !github.event.deleted && contains(github.ref_name, '+stage')
     uses: ./.github/workflows/build-and-test.yml
 
   draft:
-    if: contains(fromJSON('["stable", "prerelease", "snapshot"]'), needs.verify.outputs.channel)
-    needs: verify
+    if: github.event_name == 'push' && github.event.created && !github.event.deleted && !contains(github.ref_name, '+stage')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     concurrency: release-${{ github.sha }}
@@ -32,19 +31,22 @@ jobs:
         with:
           ref: ${{ github.sha }}
           persist-credentials: false
-      - uses: actions/download-artifact@v5
-        with:
-          name: release
-          path: build/release
+          fetch-depth: 0
       - name: Compile the release client without loading the mod build
         run: javac -d "$RUNNER_TEMP" -sourcepath buildSrc/src/main/java:src/main/java buildSrc/src/main/java/gtnhclienttweaks/gradle/GitHubRelease.java
+      - name: Check the release tag
+        env:
+          BASE: ${{ github.event.before }}
+        run: |
+          java -Dfile.encoding=UTF-8 -cp "$RUNNER_TEMP" gtnhclienttweaks.gradle.Privacy "$BASE" "$GITHUB_REF"
+          mkdir -p build/release
       - name: Verify draft and publish snapshots
         working-directory: build/release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: java -cp "$RUNNER_TEMP" gtnhclienttweaks.gradle.GitHubRelease draft "$(git rev-parse HEAD)"
+        run: java -cp "$RUNNER_TEMP" gtnhclienttweaks.gradle.GitHubRelease draft
       - uses: actions/upload-artifact@v7
-        if: needs.verify.outputs.channel != 'snapshot'
+        if: "!contains(github.ref_name, '/snapshot/')"
         with:
           name: draft
           path: build/release/draft.json
