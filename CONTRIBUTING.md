@@ -6,7 +6,7 @@
 
 ### 环境和任务
 
-在仓库根目录运行。首次克隆后[启用推送前检查](#推送前检查)。Linux 和 macOS 用 `bash ./gradlew` 替换 `.\gradlew.bat`。依赖已缓存时可加 `--offline`。按改动选择一项即可，完整检查已包含构建逻辑、客户端行为和生产包测试。
+在仓库根目录运行。首次克隆后[启用推送前检查](#推送前检查)。Linux 和 macOS 用 `bash ./gradlew` 替换 `.\gradlew.bat`。依赖已缓存时可加 `--offline`。本地按改动选相关测试，复用已有结果。主线 CI 负责完整检查，发快照前无需在本地再跑 `check`。
 
 | 目的 | 命令 |
 | --- | --- |
@@ -15,7 +15,7 @@
 | 只测一个类 | `.\gradlew.bat test --tests '*ClientTest'` |
 | Java 8 行为测试 | `.\gradlew.bat test` |
 | Java 17 生产包与补丁测试 | `.\gradlew.bat productionJarTest` |
-| 只测构建、安装与发行逻辑 | `.\gradlew.bat :buildSrc:test` |
+| 只测构建与发行逻辑 | `.\gradlew.bat :buildSrc:test` |
 | 完整检查并生成生产包 | `.\gradlew.bat check` |
 
 完整检查后看 `Production JAR` 输出的生产包路径。需要源码包时用 `build`，它已包含 `check`。测试报告在 `build/reports/tests/` 和 `buildSrc/build/reports/tests/`。版本、[快照发布](releases/README.md#snapshot)与更新清单见[发行指南](releases/README.md)。

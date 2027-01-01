@@ -15,6 +15,6 @@ repositories { mavenCentral() }
 apply from: '../gradle/testing.gradle'
 
 // buildSrc is not addressable via includedBuild(). Keep IDE sync and focused test runs light.
-if (gradle.parent?.startParameter?.taskNames?.any { it.tokenize(':').last() in ['build', 'check', 'prepareRelease'] }) {
+if (gradle.parent?.startParameter?.taskNames?.any { it.tokenize(':').last() in ['build', 'check'] }) {
     tasks.named('jar') { dependsOn('check') }
 }

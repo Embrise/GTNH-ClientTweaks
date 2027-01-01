@@ -19,18 +19,14 @@ public final class ReleaseCheck {
 
     public static void verify(String tag, File directory, boolean buildingTag) {
         Parsed candidate = VersionRules.parseTag(tag);
-        if (candidate == null) throw new GradleException("Invalid release tag: " + tag);
+        if (candidate == null || candidate.isSnapshot()) throw new GradleException("Expected a regular or stage tag: " + tag);
         if (candidate.isStage()) return;
 
         String localTags = GitVersion.localTags(directory);
         if (!buildingTag && localTags.lines().anyMatch(tag::equals))
             throw new GradleException("Local tag already exists: " + tag);
         try {
-            List<String> tags = otherPublicTags(directory, tag, buildingTag, GitHub.refs(directory, "--tags", "--refs"));
-            if (candidate.isSnapshot()) {
-                if (tags.contains(tag)) throw new GradleException("Public tag already exists: " + tag);
-                return;
-            }
+            List<String> tags = otherPublicTags(directory, tag, buildingTag, GitHub.refs(directory, "refs/tags/*"));
             check(candidate, tags, localTags, ReleaseCheck::get);
         } catch (IOException e) {
             throw new GradleException("Unable to verify publication of " + tag, e);
@@ -69,21 +65,15 @@ public final class ReleaseCheck {
     // A preflight reserves every spelling. Tag CI sees its own newly pushed ref too.
     static List<String> otherPublicTags(File directory, String tag, boolean buildingTag, List<String> refs) {
         String expected = buildingTag ? GitVersion.tagObjectAtHead(directory, tag) : null;
-        boolean found = false;
+        if (buildingTag && !refs.contains(expected + "\trefs/tags/" + tag))
+            throw new GradleException("Missing or changed public tag: " + tag);
         List<String> others = new ArrayList<>();
         for (String line : refs) {
             int start = line.indexOf("\trefs/tags/");
             if (start < 1) throw new GradleException("Invalid response from git ls-remote");
             String name = line.substring(start + "\trefs/tags/".length());
-            if (buildingTag && tag.equals(name)) {
-                if (!expected.equals(line.substring(0, start)))
-                    throw new GradleException("Public tag differs from the checked-out tag: " + tag);
-                found = true;
-            } else {
-                others.add(name);
-            }
+            if (!name.endsWith("^{}") && !(buildingTag && tag.equals(name))) others.add(name);
         }
-        if (buildingTag && !found) throw new GradleException("Missing public tag: " + tag);
         return others;
     }
 

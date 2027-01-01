@@ -23,12 +23,11 @@ final class GitHub {
     private static final HttpClient HTTP = HttpClient.newBuilder().followRedirects(HttpClient.Redirect.NORMAL)
         .connectTimeout(Duration.ofSeconds(10)).build();
 
-    static List<String> refs(File directory, String... options) throws IOException, InterruptedException {
+    static List<String> refs(File directory, String... patterns) throws IOException, InterruptedException {
         ProcessBuilder git = new ProcessBuilder("git", "-c", "credential.helper=", "-c", "http.extraHeader=",
             "-c", "http.https://github.com/.extraHeader=", "-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=30",
-            "ls-remote").directory(directory).redirectError(ProcessBuilder.Redirect.DISCARD);
-        git.command().addAll(List.of(options));
-        git.command().add(WEB + ".git");
+            "ls-remote", WEB + ".git").directory(directory).redirectError(ProcessBuilder.Redirect.DISCARD);
+        git.command().addAll(List.of(patterns));
         git.environment().put("GIT_TERMINAL_PROMPT", "0");
         Process process = git.start();
         try (var output = process.inputReader(StandardCharsets.UTF_8)) {

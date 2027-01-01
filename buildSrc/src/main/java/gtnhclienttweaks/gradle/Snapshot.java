@@ -100,7 +100,9 @@ public final class Snapshot {
         String text = notes(Files.readString(root.toPath().resolve("temp/snapshot.md")));
         if (!offline) {
             clean(track, head);
-            String existing = remote(GitHub.refs(root), track, head, tag.tag());
+            GitHub.workflow(head, track, "build-and-test", publish);
+            var refs = GitHub.refs(root, "refs/heads/" + track, "refs/tags/" + track + "/snapshot-*");
+            String existing = remote(refs, track, head, tag.tag());
             if (existing != null) {
                 System.out.println("Snapshot already pushed. No new tag: " + existing);
                 GitHub.workflow(head, existing, "release-tags", publish);
@@ -108,13 +110,10 @@ public final class Snapshot {
                 return;
             }
             tag = pending(tag, head, text);
-            GitHub.workflow(head, track, "build-and-test", publish);
         }
         System.out.println(tag.tag() + "\n" + head + "\n" + render(tag, VersionRules.parse(dev.publicBase()), head, text));
         if (!publish) return;
         clean(track, head);
-        if (remote(GitHub.refs(root), track, head, tag.tag()) != null)
-            throw new GradleException("A snapshot appeared during verification. Retry.");
         if (git.run("tag", "--list", tag.tag()).isEmpty())
             git.runWithInput(text + "\n", "tag", "--no-sign", "-a", "--cleanup=verbatim", "-F", "-", tag.tag(), head);
         String ref = "refs/tags/" + tag.tag();

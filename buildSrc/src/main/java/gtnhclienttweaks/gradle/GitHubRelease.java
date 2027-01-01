@@ -34,16 +34,9 @@ public final class GitHubRelease {
         if (!valid) throw new IllegalStateException(message);
     }
 
-    private static String find(Parsed tag) throws Exception {
-        String id = gh("api", RELEASES + "?per_page=100", "--paginate", "--jq",
-            ".[] | select(.tag_name == \"" + tag.tag() + "\") | .id");
-        require(id.isEmpty() || id.matches("[0-9]+"), "Ambiguous release for " + tag.tag());
-        return id;
-    }
-
     private static void checkRefs(Parsed tag, String head, String oid) throws Exception {
         String ref = "refs/tags/" + tag.tag();
-        var refs = GitHub.refs(null);
+        var refs = GitHub.refs(null, ref, ref + "^{}", "refs/heads/" + tag.track());
         require(refs.contains(oid + "\t" + ref), "Release tag changed");
         if (tag.isSnapshot()) {
             require(refs.contains(head + "\t" + ref + "^{}") && refs.contains(head + "\trefs/heads/" + tag.track()),
@@ -81,15 +74,17 @@ public final class GitHubRelease {
         require(tag.tag().equals(receipt.get("tag")) && tag.releaseChannel().equals(receipt.get("channel"))
             && jar.equals(entry.get("fileName")) && !notes.isEmpty(), "Wrong release artifact");
         if (tag.isSnapshot()) GitHub.workflow(head, tag.track(), "build-and-test", false);
+        // Include drafts and reject ambiguous retries. A fresh draft can then be read directly by tag.
+        String id = gh("api", RELEASES + "?per_page=100", "--paginate", "--jq",
+            ".[] | select(.tag_name == \"" + tag.tag() + "\") | .id");
         checkRefs(tag, head, oid);
-        String id = find(tag);
         if (id.isEmpty()) {
             gh("release", "create", tag.tag(), "--repo", GitHub.REPOSITORY, "--verify-tag", "--draft",
                 "--title", tag.releaseTitle(), "--notes-file", "notes.md", "--prerelease=" + !tag.isStable(),
                 "--target", head, jar);
-            id = find(tag);
-            require(!id.isEmpty(), "Missing release after draft creation");
+            id = gh("release", "view", tag.tag(), "--repo", GitHub.REPOSITORY, "--json", "databaseId", "--jq", ".databaseId");
         }
+        require(id.matches("[0-9]+"), "Missing or ambiguous release for " + tag.tag());
         String path = RELEASES + "/" + id;
         var release = json(gh("api", path));
         var asset = attachment(release, tag, notes, entry);

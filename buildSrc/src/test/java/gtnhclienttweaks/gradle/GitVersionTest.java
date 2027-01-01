@@ -56,7 +56,7 @@ class GitVersionTest {
         git("tag", "-a", tag, "-m", "修复书签");
         assertEquals(tag, snapshot.pending(release, head, "修复书签").tag());
         assertThrows(GradleException.class, () -> snapshot.pending(release, head, "其他改动"));
-        var refs = git("ls-remote", ".").lines().toList();
+        var refs = git("ls-remote", ".", "refs/heads/2.9", "refs/tags/2.9/snapshot-*").lines().toList();
         var remote = new ArrayList<>(refs);
         remote.add(head + "\trefs/heads/2.9");
         assertEquals(tag, Snapshot.remote(remote, "2.9", head, tag));
@@ -95,7 +95,7 @@ class GitVersionTest {
         String tag = "2.9/v0.4.2", prior = "2.9-v0.4.2-beta1";
         git("tag", prior);
         git("tag", tag);
-        List<String> light = git("ls-remote", "--tags", "--refs", ".").lines().toList();
+        List<String> light = git("ls-remote", ".", "refs/tags/*").lines().toList();
         assertTrue(ReleaseCheck.otherPublicTags(directory.toFile(), tag, false, light).contains(tag));
         assertEquals(List.of(prior), ReleaseCheck.otherPublicTags(directory.toFile(), tag, true, light));
         assertThrows(GradleException.class,
@@ -104,7 +104,7 @@ class GitVersionTest {
         // The same commit under a different tag object must not pass as the pushed ref.
         git("tag", "-d", tag);
         git("tag", "-a", tag, "-m", "release");
-        List<String> annotated = git("ls-remote", "--tags", "--refs", ".").lines().toList();
+        List<String> annotated = git("ls-remote", ".", "refs/tags/*").lines().toList();
         assertThrows(GradleException.class,
             () -> ReleaseCheck.otherPublicTags(directory.toFile(), tag, true, light));
         assertEquals(List.of(prior), ReleaseCheck.otherPublicTags(directory.toFile(), tag, true, annotated));

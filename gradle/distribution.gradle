@@ -2,7 +2,6 @@ import gtnhclienttweaks.codec.MiniJson
 import gtnhclienttweaks.common.Sha256
 import gtnhclienttweaks.common.VersionRules
 import gtnhclienttweaks.gradle.ManifestCandidate
-import gtnhclienttweaks.gradle.ModInstaller
 import gtnhclienttweaks.gradle.ReleaseCheck
 import gtnhclienttweaks.gradle.ReleaseMetadata
 import gtnhclienttweaks.gradle.Snapshot
@@ -18,19 +17,7 @@ tasks.named("check") {
     doLast { logger.lifecycle("Production JAR: {}", productionJar.get()) }
 }
 
-def mods = providers.gradleProperty("modsDir").map { file(it) }.orNull
 def mcVersion = providers.gradleProperty("minecraftVersion").get()
-
-tasks.register("installMod") {
-    group = "distribution"
-    description = "Install the verified production JAR into an existing -PmodsDir=... directory."
-    dependsOn("check")
-    inputs.file(productionJar)
-    doLast {
-        ModInstaller.install(productionJar.get().toPath(), mods?.toPath(), mcVersion)
-    }
-}
-
 def releaseVersion = version.toString()
 def tag = providers.gradleProperty("releaseTag").getOrElse("")
 def release = VersionRules.parse(releaseVersion)
@@ -117,7 +104,8 @@ tasks.register("prepareUpdateManifest") {
 tasks.register("prepareRelease") {
     group = "distribution"
     description = "Stage a tested JAR and its release metadata."
-    dependsOn("check")
+    dependsOn("productionJarTest")
+    if (!offline && release.isTrackedRelease()) dependsOn("verifyReleaseAvailable")
     inputs.property("version", releaseVersion)
     inputs.property("tag", tag)
     inputs.property("tagObject", tagObject)
