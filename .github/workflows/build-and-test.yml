@@ -13,6 +13,11 @@ on:
 permissions:
   contents: read
 
+# A newer PR revision supersedes the old one. Keep each branch and tag run independent.
+concurrency:
+  group: client-build-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   build:
     runs-on: ubuntu-24.04

@@ -14,6 +14,13 @@ repositories { mavenCentral() }
 
 apply from: '../gradle/testing.gradle'
 
+// Only tests marked @Execution(CONCURRENT) opt in. Each Git case has a private repository.
+tasks.named('test') {
+    systemProperty 'junit.jupiter.execution.parallel.enabled', 'true'
+    systemProperty 'junit.jupiter.execution.parallel.config.strategy', 'fixed'
+    systemProperty 'junit.jupiter.execution.parallel.config.fixed.parallelism', Math.min(4, gradle.startParameter.maxWorkerCount)
+}
+
 // buildSrc is not addressable via includedBuild(). Keep IDE sync and focused test runs light.
 if (gradle.parent?.startParameter?.taskNames?.any { it.tokenize(':').last() in ['build', 'check'] }) {
     tasks.named('jar') { dependsOn('check') }

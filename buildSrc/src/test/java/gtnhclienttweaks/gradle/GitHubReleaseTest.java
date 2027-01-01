@@ -1,11 +1,18 @@
 package gtnhclienttweaks.gradle;
 
+import com.sun.net.httpserver.HttpServer;
 import gtnhclienttweaks.common.Sha256;
 import gtnhclienttweaks.common.VersionRules;
 import gtnhclienttweaks.common.VersionRules.Parsed;
+import java.io.IOException;
+import java.net.InetSocketAddress;
+import java.net.ProtocolException;
+import java.net.URI;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 import static org.junit.jupiter.api.Assertions.*;
 
 class GitHubReleaseTest {
@@ -25,6 +32,48 @@ class GitHubReleaseTest {
     private static Map<String, Object> release(Parsed tag, boolean draft, List<?> files) {
         return Map.of("tag_name", tag.tag(), "name", tag.releaseTitle(), "body", "说明\r\n", "id", 7, "draft", draft,
             "assets", files, "prerelease", !tag.isStable(), "html_url", "https://example.invalid/release");
+    }
+
+    @Test void onlySuccessfulCompletedRunsAuthorizePublication() throws Exception {
+        String link = "https://example.invalid/run";
+        assertFalse(GitHub.passed(Map.of(), link));
+        assertFalse(GitHub.passed(Map.of("status", "in_progress", "conclusion", "success"), link));
+        for (String result : List.of("failure", "cancelled", "skipped")) {
+            var run = Map.<String, Object>of("status", "completed", "conclusion", result);
+            assertThrows(IOException.class, () -> GitHub.passed(run, link));
+        }
+        assertTrue(GitHub.passed(Map.of("status", "completed", "conclusion", "success"), link));
+    }
+
+    @Test @Timeout(15)
+    void interruptedGetRestartsFromScratchButOversizeAndForbiddenStopImmediately() throws Exception {
+        var requests = new AtomicInteger();
+        var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        server.createContext("/", exchange -> {
+            try (exchange) {
+                int call = requests.incrementAndGet();
+                if (call == 4) {
+                    exchange.sendResponseHeaders(403, -1);
+                    return;
+                }
+                exchange.sendResponseHeaders(200, JAR.length);
+                exchange.getResponseBody().write(call == 1 ? new byte[]{9} : JAR);
+                exchange.getResponseBody().flush();
+            }
+        });
+        server.start();
+        try {
+            var url = URI.create("http://127.0.0.1:" + server.getAddress().getPort());
+            assertThrows(IOException.class, () -> GitHub.download(url.toString(), JAR.length));
+            assertArrayEquals(JAR, GitHub.get(url, JAR.length, 1));
+            assertEquals(2, requests.get());
+            assertThrows(ProtocolException.class, () -> GitHub.get(url, JAR.length - 1, 1));
+            assertEquals(3, requests.get());
+            assertThrows(ProtocolException.class, () -> GitHub.get(url, JAR.length, 1));
+            assertEquals(4, requests.get());
+        } finally {
+            server.stop(0);
+        }
     }
 
     @Test void onlyAnEmptyMatchingDraftMayResumeAnUpload() {

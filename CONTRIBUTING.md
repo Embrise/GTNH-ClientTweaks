@@ -14,13 +14,13 @@
 | 检查 JDK、准备 IDE 源码 | `.\gradlew.bat javaToolchains setupDecompWorkspace` |
 | 只测一个类 | `.\gradlew.bat test --tests '*ClientTest'` |
 | Java 8 行为测试 | `.\gradlew.bat test` |
-| Java 17 生产包与补丁测试 | `.\gradlew.bat productionJarTest` |
+| 生成实机验收包并用 Java 17 测试生产包和补丁 | `.\gradlew.bat productionJarTest` |
 | 只测构建与发行逻辑 | `.\gradlew.bat :buildSrc:test` |
 | 完整检查并生成生产包 | `.\gradlew.bat check` |
 
-完整检查后看 `Production JAR` 输出的生产包路径。需要源码包时用 `build`，它已包含 `check`。测试报告在 `build/reports/tests/` 和 `buildSrc/build/reports/tests/`。版本、[快照发布](releases/README.md#snapshot)与更新清单见[发行指南](releases/README.md)。
+日常保留增量构建结果。需要实机验收时，`productionJarTest` 已生成 `build/libs/` 下的生产包。需要源码包时用 `build`，它已包含 `check`。测试报告在 `build/reports/tests/` 和 `buildSrc/build/reports/tests/`。版本、[快照发布](releases/README.md#snapshot)与更新清单见[发行指南](releases/README.md)。
 
-[Build and test](.github/workflows/build-and-test.yml) 在主线推送和 PR 上自动运行。变更仅限 `docs/`、根目录 Markdown 或 `releases/` 下的 Markdown 时，只检查隐私和差异，跳过 Gradle。其他改动执行一次 `check`。发行标签按[发行指南](releases/README.md)处理。需要测试包时，手动运行该工作流并选择分支，成功后下载 `production`。测试报告仅在失败时上传。
+[Build and test](.github/workflows/build-and-test.yml) 在主线推送和 PR 上自动运行。同一 PR 有新提交时取消旧检查。变更仅限 `docs/`、根目录 Markdown 或 `releases/` 下的 Markdown 时，只检查隐私和差异，跳过 Gradle。其他改动执行一次 `check`。发行标签按[发行指南](releases/README.md)处理。需要测试包时，手动运行该工作流并选择分支，成功后下载 `production`。测试报告仅在失败时上传。
 
 ### 实机验收
 
