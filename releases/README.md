@@ -67,19 +67,19 @@
 
 ### 旧版更新兼容
 
-普通正式版通过旧版直升验收后，在下方生成命令中追加 `"-PcurrentV1=D:\Review\v1.json"`，传入线上 `update/2.9/v1.json` 的最新副本。核对并一起发布两份候选清单，它们指向同一个 JAR。未传入旧清单、发布预发行版或 `+rev` 时，只更新 `manifest.json`，保留线上 `v1.json`。
+普通正式版通过旧版直升验收后，用 `-PcurrentV1` 传入线上 `update/2.9/v1.json` 的最新副本。核对并一起发布两份候选清单，确保它们指向同一个 JAR。未传入旧清单、发布预发行版或 `+rev` 时，只更新 `manifest.json`，保留线上 `v1.json`。
 
 旧客户端先升级到最近可用的普通正式版，之后通过新版清单获取最新累计修订。停止兼容时可独立移除旧清单生成逻辑和对应测试。
 
 ### 离线生成候选清单
 
-首次建清单时，将核验通过的 `verified-update-entry.json` 传给 `-PverifiedEntry`，并指定 `-PfirstManifest`。
+首次建立 `manifest.json` 用 `-PfirstManifest`。以下示例适用于通过直升验收的普通正式版，同时更新旧清单。若只生成新版清单，去掉 `-PcurrentV1` 参数。
 
 ```powershell
-.\gradlew.bat --offline prepareUpdateManifest -PfirstManifest "-PverifiedEntry=D:\Review\verified-update-entry.json"
+.\gradlew.bat --offline prepareUpdateManifest -PfirstManifest "-PcurrentV1=D:\Review\v1.json" "-PverifiedEntry=D:\Review\verified-update-entry.json"
 ```
 
-后续发行用 `-PcurrentManifest` 指定线上清单的最新副本，以保留已有记录。
+后续发行用 `-PcurrentManifest` 指定线上清单的最新副本，以保留已有记录。需要同步旧清单时同样加上 `-PcurrentV1`。
 
 ```powershell
 .\gradlew.bat --offline prepareUpdateManifest "-PcurrentManifest=D:\Review\manifest.json" "-PverifiedEntry=D:\Review\verified-update-entry.json"
