@@ -13,3 +13,8 @@ sourceSets.main.java {
 repositories { mavenCentral() }
 
 apply from: '../gradle/testing.gradle'
+
+// buildSrc is not addressable via includedBuild(). Keep IDE sync and focused test runs light.
+if (gradle.parent?.startParameter?.taskNames?.any { it in ['build', ':build', 'check', ':check'] }) {
+    tasks.named('jar') { dependsOn('check') }
+}

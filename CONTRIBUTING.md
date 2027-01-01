@@ -2,7 +2,7 @@
 
 ## 本地开发与验收
 
-按 [AGENTS.md](AGENTS.md) 选工作目录。用 Git 2.41 或更高版本获取完整历史和标签。Gradle 由 JDK 25 启动，同时备好 JDK 8 和 17。
+按 [AGENTS.md](AGENTS.md) 选工作目录。用 Git 2.41 或更高版本获取完整历史和标签。Gradle 由 JDK 25 启动，同时备好 JDK 8 和 17。推送前检查和快照工具另用 Python 3.9+，只依赖标准库。
 
 ### 环境和任务
 
@@ -14,9 +14,10 @@
 | 只测一个类 | `.\gradlew.bat test --tests '*ClientTest'` |
 | Java 8 行为测试 | `.\gradlew.bat test` |
 | Java 17 生产包与补丁测试 | `.\gradlew.bat productionJarTest` |
-| 构建并检查项目及构建逻辑 | `.\gradlew.bat :buildSrc:test build` |
+| 完整构建与验证（含构建逻辑） | `.\gradlew.bat build` |
+| 离线测试快照与发行脚本（CI 自动运行） | `python -I -X utf8 gradle/test_release.py` |
 
-生产包在 `build/libs/`，跳过 `-dev`、`-sources` 和 `-predowngrade`。测试报告在 `build/reports/tests/` 和 `buildSrc/build/reports/tests/`。版本、清单与发布见[发行指南](releases/README.md)。
+构建成功后看 `Production JAR` 输出的生产包路径。测试报告在 `build/reports/tests/` 和 `buildSrc/build/reports/tests/`。版本、[快照发布](releases/README.md#snapshot)与更新清单见[发行指南](releases/README.md)。
 
 [Build and test](.github/workflows/build-and-test.yml) 在主线推送和 PR 上自动运行。只改 `docs/` 或根目录的 `README.md`、`CONTRIBUTING.md`、`AGENTS.md` 时，仍检查隐私和差异，跳过构建。需要测试包时，在 GitHub Actions 手动运行该工作流并选择分支，成功后下载 `production`。测试报告仅在失败时上传。
 
@@ -68,14 +69,14 @@
 
 ### 选择交付方式
 
-验证通过后，先提交到本地开发分支。合入和推送分别按[维护者安排](AGENTS.md)执行。PR 可附带相关文档，纯文档改动不提 PR。
+验证通过后，先提交到本地开发分支。按[维护者授权范围](AGENTS.md)交付。PR 可附带相关文档，纯文档改动不提 PR。
 
 - **本地合入**　文档修订、小修复和局部重构等日常维护默认在本地合入 `2.9`。
 - **提交 PR**　新功能、大规模重构、外部贡献，以及涉及数据迁移或更新安装的高风险改动，按 [PR 规范](#pr-规范)提交。
 
 ### 推送前检查
 
-每个克隆运行一次 `git config --local core.hooksPath .githooks` 启用推送前检查。需要 Python 3，无需安装第三方包。已有自定义钩子时，保留原入口并将相同参数和标准输入传给 [.githooks/pre-push](.githooks/pre-push)。
+每个克隆运行一次 `git config --local core.hooksPath .githooks` 启用推送前检查。已有自定义钩子时，保留原入口并将相同参数和标准输入传给 [.githooks/pre-push](.githooks/pre-push)。
 
 本地推送和 CI [共用规则](.githooks/privacy.py)，检查待发提交的文件、提交说明和标签附注。可用 `python .githooks/privacy.py origin/2.9 HEAD` 预查分支。若中间提交含敏感内容，须处理原提交，仅在末尾删除文件仍会被拦截。
 
@@ -85,9 +86,7 @@
 
 标题用简明中文概括改动，省略 Git 提交的类型和范围前缀。正文说明改动原因、验证结果和已知风险，涉及兼容时写清对玩家的影响。
 
-按主要目的选一个 [GitHub 分类标签](https://github.com/Embrise/GTNH-ClientTweaks/labels)（功能、修复、性能、重构、构建、集成、发行）。配套改动写进正文，只有两个同等重要的目的才加第二个标签。外部贡献缺少标签时，由维护者在合入前补齐。
-
-合入前核对目标分支和最后一笔提交，等 `build` 通过。需要保留原始提交和合并关系时，选择 **Create a merge commit**。合入后核对主线并快进同步本地分支。
+分类标签按需使用。合入前核对目标分支和最后一笔提交，等 `build` 通过。默认使用仓库的合并方式，需要保留原始提交和合并关系时选 **Create a merge commit**。合入后核对主线并快进同步本地分支。
 
 ### 兼容变更
 

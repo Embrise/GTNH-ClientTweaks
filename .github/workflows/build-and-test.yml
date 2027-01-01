@@ -24,6 +24,8 @@ jobs:
         with:
           persist-credentials: false
           fetch-depth: 0
+          # Fetch the actual tag object. The default event SHA can be its peeled commit.
+          ref: ${{ github.ref_type == 'tag' && github.ref || '' }}
       - name: Check privacy and detect documentation-only changes
         id: scope
         if: github.event_name == 'push' || github.event_name == 'pull_request'
@@ -31,6 +33,9 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           TIP: ${{ github.ref_type == 'tag' && github.ref || github.sha }}
         run: |
+          if [[ "$GITHUB_REF_TYPE" == tag ]]; then
+            test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
+          fi
           python3 -I .githooks/privacy.py "$BASE" "$TIP"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then exit 0; fi
           # Compare the complete push or PR merge result. Unknown bases need a full build.
@@ -39,6 +44,9 @@ jobs:
             git diff --check "$BASE" HEAD
             echo 'docs=true' >> "$GITHUB_OUTPUT"
           fi
+      - name: Test release automation offline
+        if: steps.scope.outputs.docs != 'true'
+        run: python3 -I gradle/test_release.py
       - uses: actions/setup-java@v5
         if: steps.scope.outputs.docs != 'true'
         with:
@@ -56,7 +64,7 @@ jobs:
           mods="$RUNNER_TEMP/client/mods"
           mkdir -p "$mods"
           touch "$mods/other.jar"
-          bash ./gradlew --build-cache --stacktrace :buildSrc:test build installMod "-PmodsDir=$mods"
+          bash ./gradlew --stacktrace build installMod "-PmodsDir=$mods"
           bash ./gradlew installMod "-PmodsDir=$mods"
           test -f "$mods/other.jar"
           jar=$(find "$mods" -name 'GTNH-ClientTweaks-*.jar' -printf '%f\n')
@@ -73,7 +81,8 @@ jobs:
         id: release
         if: github.ref_type == 'tag'
         run: |
-          bash ./gradlew --stacktrace :buildSrc:test verifyReleaseAvailable build prepareRelease "-PreleaseTag=$GITHUB_REF_NAME"
+          bash ./gradlew --stacktrace verifyReleaseAvailable build prepareRelease "-PreleaseTag=$GITHUB_REF_NAME"
+          git rev-parse "$GITHUB_REF" > build/release/tag-object.txt
           cd build/release
           sha256sum --check -- *.sha256
           jar=$(basename -- *.jar)
@@ -81,6 +90,9 @@ jobs:
             internal|snapshot)
               test ! -e release-entry.json
               test ! -e notes.md
+              if [[ "$(cat release-channel.txt)" == snapshot ]]; then
+                python3 -I ../../gradle/snapshot.py stage
+              fi
               ;;
             prerelease|stable)
               jq -e --arg version "${jar#GTNH-ClientTweaks-}" --arg hash "$(cut -d' ' -f1 *.sha256)" \

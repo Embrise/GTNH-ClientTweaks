@@ -13,6 +13,10 @@ abstract class DistributionFiles {
 }
 
 def productionJar = tasks.named("reobfJar").map { it.outputs.files.singleFile }
+tasks.named("build") {
+    doLast { logger.lifecycle("Production JAR: {}", productionJar.get()) }
+}
+
 def mods = providers.gradleProperty("modsDir").map { file(it) }.orNull
 def mcVersion = providers.gradleProperty("minecraftVersion").get()
 
@@ -74,6 +78,24 @@ tasks.named("productionJarTest") {
 def candidate = providers.gradleProperty("candidateTag").getOrElse(tag)
 def checkout = layout.projectDirectory.asFile
 def offline = gradle.startParameter.offline
+["previewSnapshot", "publishSnapshot"].each { taskName ->
+    tasks.register(taskName, Exec) {
+        group = "distribution"
+        def publish = taskName == "publishSnapshot"
+        description = publish ? "Publish a snapshot of the verified mainline with temp/snapshot.md." :
+            "Preview the snapshot without creating or pushing a tag. Use --offline for a local preview."
+        executable = File.separator == '\\' ? "python" : "python3"
+        doFirst {
+            if (!release.isDev() || (publish && offline)) {
+                throw new GradleException("Run without -PreleaseTag. For offline previews use --offline previewSnapshot.")
+            }
+            def snapshot = VersionRules.snapshotVersion(release.track(), release.commit(), java.time.Instant.now().toString())
+            args("-I", "-X", "utf8", "gradle/snapshot.py", publish ? "publish" : offline ? "offline" : "preview",
+                snapshot.tag(), release.commit())
+        }
+    }
+}
+
 tasks.register("verifyReleaseAvailable") {
     group = "verification"
     description = "Check a proposed -PcandidateTag against local tags, public tags and the published manifest."
