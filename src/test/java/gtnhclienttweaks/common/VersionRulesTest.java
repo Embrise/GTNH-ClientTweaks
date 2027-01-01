@@ -5,7 +5,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class VersionRulesTest {
-    private static final String SNAPSHOT = "2.9-snapshot-5e92748-UTC+8-202701011113";
+    private static final String SNAPSHOT = "snapshot-202701011113-UTC+8-5e92748";
 
     @Test void releaseOrderAndTracks() {
         String[] versions = {"2.9-0.4.0", "2.9-0.4.1-pre1", "2.9-0.4.1-beta1",
@@ -99,9 +99,10 @@ class VersionRulesTest {
         VersionRules.Parsed version = VersionRules.snapshotVersion("2.9", "5e92748", "2027-01-01T03:13:59Z");
         assertEquals(SNAPSHOT, version.value());
         assertEquals("5e92748", version.commit());
-        assertEquals("2.9/snapshot/202701011113", version.tag());
-        assertEquals("GTNH-ClientTweaks-2.9-snapshot-5e92748-UTC+8-202701011113.jar", version.jarFileName());
-        assertEquals("2.9/snapshot-5e92748", ModVersion.displayVersion(version.value()));
+        assertEquals("2.9/snapshot-202701011113", version.tag());
+        assertEquals("GTNH-ClientTweaks-snapshot-202701011113-UTC+8-5e92748.jar", version.jarFileName());
+        assertEquals("2.9/" + SNAPSHOT, version.displayVersion());
+        assertEquals(SNAPSHOT, ModVersion.displayVersion(version.value()));
         assertEquals("snapshot", version.releaseChannel());
         assertTrue(version.isSnapshot());
         assertFalse(version.isTrackedRelease());
@@ -110,31 +111,54 @@ class VersionRulesTest {
         assertEquals(0, version.compareProductVersion(VersionRules.parse("2.9-0.4.2")));
         assertNull(VersionRules.parseTag(version.tag()));
         assertEquals(SNAPSHOT, VersionRules.parseTag(version.tag(), version.commit()).value());
-        for (String tag : Arrays.asList("2.9/snapshot/202402290000", "2.9/snapshot/202612312359", version.tag()))
+        for (String tag : Arrays.asList("2.9/snapshot-202402290000", "2.9.3/snapshot-202612312359", version.tag()))
             assertEquals(tag, VersionRules.parseTag(tag, version.commit()).tag());
+        assertEquals("2.10/snapshot-202701010000",
+            VersionRules.snapshotVersion("2.10", "abc1234c", "2026-12-31T16:00:00Z").tag());
         for (String bad : Arrays.asList("202602290000", "202701012400", "20270101111300", "202701011113/1"))
-            assertNull(VersionRules.parseTag("2.9/snapshot/" + bad, version.commit()), bad);
+            assertNull(VersionRules.parseTag("2.9/snapshot-" + bad, version.commit()), bad);
+        assertNull(VersionRules.parseTag("2.9/snapshot/202701011113", version.commit()));
         assertNull(VersionRules.parseTag("2.9/snapshot-5e92748-UTC+8-202701011113", version.commit()));
-        for (String bad : Arrays.asList("20261231", "20261231.2", "UTC8-202701011113", "UTC+8-202701011113",
-                "5e92748-UTC+8-202602291113", "5e92748-UTC+8-202613011113", "5e92748-UTC+8-202701012400",
-                "5e92748-UTC+8-202701011160", "5e92748-UTC+8-20270101113", "5e92748-UTC+8-20270101111300",
-                "5e92748-UTC8-202701011113", "5e92748-UTC-8-202701011113", "5e9274-UTC+8-202701011113",
-                "5e92748-UTC+8-202701011113-dirty", "task-5e92748-UTC+8-202701011113")) {
-            assertNull(VersionRules.parse("2.9-snapshot-" + bad), bad);
-            assertNull(VersionRules.parseTag("2.9/snapshot-" + bad), bad);
+        for (String bad : Arrays.asList("20261231", "20261231.2", "202701011113", "202701011113-UTC+8",
+                "202602291113-UTC+8-5e92748", "202613011113-UTC+8-5e92748", "202701012400-UTC+8-5e92748",
+                "202701011160-UTC+8-5e92748", "20270101113-UTC+8-5e92748", "20270101111300-UTC+8-5e92748",
+                "202701011113-UTC8-5e92748", "202701011113-UTC-8-5e92748", "202701011113-UTC+8-5e9274",
+                "202701011113-UTC+8-5e92748-dirty", "5e92748-UTC+8-202701011113", "202701011113-UTC+8-ABCDEF0")) {
+            assertNull(VersionRules.parse("snapshot-" + bad), bad);
         }
-        assertNull(VersionRules.parseTag("2.9/snapshot/UTC8-202701011113", version.commit()));
+        assertNull(VersionRules.parse("2.9-" + SNAPSHOT));
+        assertNull(VersionRules.parse("2.9/" + SNAPSHOT));
+        assertNull(VersionRules.parseTag("2.9/" + SNAPSHOT, version.commit()));
         assertNull(VersionRules.parseTag("2.9/vsnapshot-5e92748-UTC+8-202701011113"));
         assertNull(VersionRules.parseTag("2.9/0.4.2"));
+    }
+
+    @Test void snapshotTrackComesFromTheBuildOrTagAndOldJarsKeepTheirNames() {
+        VersionRules.Parsed bare = VersionRules.parse(SNAPSHOT);
+        assertNull(bare.tag());
+        assertFalse(VersionRules.sameTrack(bare, bare));
+        assertEquals("", VersionRules.extractTrack(SNAPSHOT));
+        assertNull(VersionRules.parse(SNAPSHOT, "../2.9"));
+        assertThrows(IllegalArgumentException.class, () -> VersionRules.snapshotVersion("", "abcdef0", "2027-01-01T03:13Z"));
+        VersionRules.Parsed known = VersionRules.parse(SNAPSHOT, "2.9");
+        assertFalse(VersionRules.sameTrack(known, VersionRules.parse(SNAPSHOT, "2.10")));
+        String oldName = "GTNH-ClientTweaks-2.9-snapshot-5e92748-UTC+8-202701011113.jar";
+        VersionRules.Parsed old = VersionRules.parseInstalledJarName(oldName);
+        assertEquals(oldName, old.jarFileName());
+        assertEquals(known.displayVersion(), old.displayVersion());
+        assertEquals(known.tag(), old.tag());
+        assertNull(VersionRules.parseReleaseJarName(oldName));
     }
 
     @Test void headersKeepIdentityTogetherAndShowTheApplicableBaseAndTime() {
         String beta = "2.9-0.4.2-beta1";
         String dev = "2.9-0.4.2-beta1-dev3-ac10f3c-UTC+8-202612312056";
-        assertEquals(new ModVersion.Header("2.9/snapshot-5e92748", "Based on v0.4.2-beta1 · 2027-01-01 11:13 (UTC+8)"),
+        assertEquals(new ModVersion.Header("2.9/" + SNAPSHOT, "Based on v0.4.2-beta1"),
             ModVersion.header(SNAPSHOT, beta));
-        assertEquals(new ModVersion.Header("2.9/snapshot-5e92748", "2027-01-01 11:13 (UTC+8)"),
-            ModVersion.header(SNAPSHOT, null));
+        assertEquals(new ModVersion.Header("Provided by GTNH-ClientTweaks · Based on v0.4.2-beta1", "2.9/" + SNAPSHOT),
+            ModVersion.header(SNAPSHOT, beta, true));
+        assertEquals(new ModVersion.Header(SNAPSHOT, ""), ModVersion.header(SNAPSHOT, null));
+        assertEquals(new ModVersion.Header("Provided by GTNH-ClientTweaks v0.4.2-beta1", ""), ModVersion.header(beta, beta, true));
         assertEquals("v0.4.2-beta1", ModVersion.displayVersion(beta));
         assertEquals(new ModVersion.Header("2.9/dev3-ac10f3c", "Based on v0.4.2-beta1 · 2026-12-31 20:56 (UTC+8)"),
             ModVersion.header(dev, null));

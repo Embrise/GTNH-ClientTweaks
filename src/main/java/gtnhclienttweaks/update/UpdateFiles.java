@@ -72,7 +72,7 @@ public final class UpdateFiles {
         try (DirectoryStream<Path> files = Files.newDirectoryStream(mods, "*" + UpdateApplier.ROLLBACK_SUFFIX)) {
             for (Path path : files) {
                 java.util.regex.Matcher match = ROLLBACK.matcher(path.getFileName().toString());
-                if (match.matches() && VersionRules.sameTrack(release, VersionRules.parseInstalledJarName(match.group(1)))
+                if (match.matches() && VersionRules.parseInstalledJarName(match.group(1)) != null
                         && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
                     long time = Files.getLastModifiedTime(path, LinkOption.NOFOLLOW_LINKS).toMillis();
                     if (time <= now) backups.add(new Rollback(path, time, match.group(1), match.group(2)));
@@ -94,8 +94,8 @@ public final class UpdateFiles {
                 Path file = prune ? proof : backup.file;
                 if (file == null || Files.getLastModifiedTime(file, LinkOption.NOFOLLOW_LINKS).toMillis() != backup.time) continue;
                 VersionRules.Parsed embedded = VersionRules.parse(verifiedVersion(file, backup.sha));
-                if (!VersionRules.sameTrack(release, embedded) || !embedded.isPublicBuild()
-                        || !embedded.jarFileName().equals(backup.name)) continue;
+                if (embedded == null || !embedded.jarFileName().equals(backup.name)
+                        || !release.track().equals(VersionRules.extractTrack(UpdateApplier.updateBase(embedded, file)))) continue;
                 if (prune) UpdateApplier.retireVerifiedFile(backup.file, proof, backup.sha);
                 else {
                     kept++;

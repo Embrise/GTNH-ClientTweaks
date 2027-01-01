@@ -53,14 +53,14 @@ class GitVersionTest {
 
     @Test void snapshotRetryPreservesTheExactTagAndNotes() throws Exception {
         String head = git("rev-parse", "HEAD").strip();
-        String tag = "2.9/snapshot/202701011234";
+        String tag = "2.9/snapshot-202701011234";
         var release = VersionRules.parseTag(tag, shortHead());
         var snapshot = new Snapshot(directory.toFile(), "2.9.0–2.9.3");
         assertEquals("", snapshot.pending(release, head, "修复书签"));
         git("tag", "-a", tag, "-m", "修复书签");
         assertEquals(git("rev-parse", tag).strip(), snapshot.pending(release, head, "修复书签"));
         assertThrows(GradleException.class, () -> snapshot.pending(release, head, "其他改动"));
-        var refs = git("ls-remote", ".", "refs/heads/2.9", "refs/tags/2.9/snapshot/*").lines().toList();
+        var refs = git("ls-remote", ".", "refs/heads/2.9", "refs/tags/2.9/snapshot-*").lines().toList();
         var remote = new ArrayList<>(refs);
         remote.add(head + "\trefs/heads/2.9");
         assertEquals(tag, Snapshot.remote(remote, "2.9", head));
@@ -69,9 +69,10 @@ class GitVersionTest {
         var later = VersionRules.snapshotVersion("2.9", release.commit(), "2027-01-01T12:35:00+08:00");
         assertThrows(GradleException.class, () -> snapshot.pending(later, head, "修复书签"));
         Path template = Files.createDirectories(directory.resolve("releases")).resolve("snapshot.md");
-        Files.writeString(template, "{notes} {version} {built} {short}");
-        String body = snapshot.render(release, VersionRules.parse("2.9-0.4.2-beta1"), head, "修复书签");
-        assertEquals("修复书签 v0.4.2-beta1 2027 年 1 月 1 日 12:34（UTC+8） " + head.substring(0, 7), body);
+        Files.writeString(template, "{snapshot}\n{notes} {version} {built} {short}");
+        String body = snapshot.render(release, VersionRules.parse("2.9-0.4.2-beta1"), head, "修复书签 {snapshot}");
+        assertEquals(tag + "-UTC+8-" + release.commit() + "\n修复书签 {snapshot} v0.4.2-beta1 2027 年 1 月 1 日 12:34（UTC+8） "
+            + release.commit(), body);
     }
 
     @Test void onlyOneUnexpiredArtifactFromTheExactMainlineCommitCanBeTagged() throws Exception {
@@ -84,6 +85,9 @@ class GitVersionTest {
         assertThrows(GradleException.class, () -> Snapshot.candidate(List.of(row, row), "2.9", head));
         assertThrows(GradleException.class, () -> Snapshot.candidate(List.of(row), "2.9", head.substring(0, 8)));
         assertThrows(GradleException.class, () -> Snapshot.candidate(List.of(row), "2.10", head));
+        var legacy = Map.of("name", "2.9-snapshot-" + tag.commit() + "-UTC+8-202701011234",
+            "expired", false, "workflow_run", row.get("workflow_run"));
+        assertThrows(GradleException.class, () -> Snapshot.candidate(List.of(legacy), "2.9", head));
         assertThrows(GradleException.class, () -> Snapshot.candidate(
             List.of(Map.of("name", tag.value(), "expired", true, "workflow_run", row.get("workflow_run"))), "2.9", head));
     }

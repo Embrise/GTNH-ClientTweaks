@@ -36,9 +36,10 @@ public final class Snapshot {
                 || !base.isTrackedRelease()) throw new GradleException("Snapshot commit or base does not match.");
         String built = tag.buildInfo().replaceFirst("(\\d+)-0?(\\d+)-0?(\\d+) (\\d+:\\d+) \\((.*)\\)", "$1 年 $2 月 $3 日 $4（$5）");
         String template = Files.readString(root.toPath().resolve("releases/snapshot.md")).strip();
-        if (!template.contains("{notes}")) throw new GradleException("Missing {notes} in releases/snapshot.md");
+        if (!template.contains("{notes}") || !template.contains("{snapshot}"))
+            throw new GradleException("Expected {notes} and {snapshot} in releases/snapshot.md");
         return template.replace("{track}", tag.track()).replace("{range}", range)
-            .replace("{version}", base.displayVersion()).replace("{built}", built)
+            .replace("{snapshot}", tag.displayVersion()).replace("{version}", base.displayVersion()).replace("{built}", built)
             .replace("{short}", tag.commit()).replace("{head}", head).replace("{notes}", text);
     }
 
@@ -58,11 +59,11 @@ public final class Snapshot {
         Parsed found = null;
         for (Object row : artifacts) {
             var artifact = MiniJson.asObject(row);
-            Parsed version = VersionRules.parse((String) artifact.get("name"));
+            Parsed version = VersionRules.parse((String) artifact.get("name"), track);
             if (version == null || !Boolean.FALSE.equals(artifact.get("expired"))) continue;
             if (version.isTrackedRelease())
                 throw new GradleException("Mainline built " + version.tag() + " instead of a snapshot. Check the release notes.");
-            if (!version.isSnapshot()) continue;
+            if (!version.isSnapshot() || !version.value().startsWith("snapshot-")) continue;
             var source = MiniJson.asObject(artifact.get("workflow_run"));
             if (found != null || !track.equals(version.track()) || !head.startsWith(version.commit())
                     || source == null || !head.equals(source.get("head_sha")) || !track.equals(source.get("head_branch")))
@@ -76,7 +77,7 @@ public final class Snapshot {
     static String remote(List<String> refs, String track, String head) {
         if (!refs.contains(head + "\trefs/heads/" + track))
             throw new GradleException("HEAD must match the remote " + track + " tip.");
-        String prefix = head + "\trefs/tags/" + track + "/snapshot/";
+        String prefix = head + "\trefs/tags/" + track + "/snapshot-";
         return refs.stream().filter(r -> r.startsWith(prefix))
             .map(r -> r.substring(r.indexOf("refs/tags/") + 10))
             .map(t -> t.endsWith("^{}") ? t.substring(0, t.length() - 3) : t)
@@ -94,7 +95,7 @@ public final class Snapshot {
 
     String pending(Parsed tag, String head, String text) {
         String refs = git.run("for-each-ref", "--format=%(refname:strip=2) %(objectname) %(*objectname)",
-            "refs/tags/" + tag.track() + "/snapshot/*");
+            "refs/tags/" + tag.track() + "/snapshot-*");
         String oid = "";
         for (String row : refs.lines().toList()) {
             String[] ref = row.split(" ");
@@ -117,7 +118,7 @@ public final class Snapshot {
         } else {
             clean(track, checkout);
             long run = GitHub.workflow(head, track, "build-and-test", publish);
-            var refs = GitHub.refs(root, "refs/heads/" + track, "refs/tags/" + track + "/snapshot/*");
+            var refs = GitHub.refs(root, "refs/heads/" + track, "refs/tags/" + track + "/snapshot-*");
             String existing = remote(refs, track, head);
             if (existing != null) {
                 System.out.println("Snapshot already pushed. No new tag: " + existing);

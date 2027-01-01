@@ -12,14 +12,25 @@ public final class ModVersion {
     public record Header(String version, String detail) {}
 
     public static Header header(String raw, String updateBase) {
-        VersionRules.Parsed version = VersionRules.parse(raw);
-        if (version == null) return new Header(raw, "");
-        String detail = version.buildInfo();
-        if (version.isDev() || version.isSnapshot() && updateBase != null) {
-            String base = version.isDev() ? version.displayBase() : displayVersion(updateBase);
-            detail = L10n.tr("gtnhclienttweaks.chrome.build", base, detail);
+        return header(raw, updateBase, false);
+    }
+
+    public static Header header(String raw, String updateBase, boolean credit) {
+        VersionRules.Parsed base = VersionRules.parse(updateBase);
+        VersionRules.Parsed version = VersionRules.parse(raw, base != null && base.isTrackedRelease() ? base.track() : "");
+        String shown = version == null ? raw : version.displayVersion();
+        String detail = "";
+        if (version != null && version.isSnapshot()) {
+            if (VersionRules.sameTrack(version, base) && base.isTrackedRelease())
+                detail = L10n.tr("gtnhclienttweaks.chrome.snapshotBase", base.displayVersion());
+            // The entire identifier gets its own line even at the minimum GUI width.
+            if (credit) return new Header(L10n.tr("gtnhclienttweaks.chrome.provider")
+                + (detail.isEmpty() ? "" : " · " + detail), shown);
+        } else if (version != null && version.isDev()) {
+            detail = L10n.tr("gtnhclienttweaks.chrome.build", version.displayBase(), version.buildInfo());
+            if (version.isDirty()) detail += " · §6Dirty";
         }
-        return new Header(version.displayVersion(), version.isDirty() ? detail + " · §6Dirty" : detail);
+        return new Header(credit ? L10n.tr("gtnhclienttweaks.chrome.credit", shown) : shown, detail);
     }
 
     public static String stageName(String raw) {

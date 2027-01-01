@@ -21,7 +21,7 @@ tasks.named("check") {
 def mcVersion = providers.gradleProperty("minecraftVersion").get()
 def releaseVersion = version.toString()
 def tag = providers.gradleProperty("releaseTag").getOrElse("")
-def release = VersionRules.parse(releaseVersion)
+def release = VersionRules.parse(releaseVersion, providers.gradleProperty("versionTrack").get())
 def compatibility = layout.projectDirectory.file("releases/${release.track()}/compatibility.json")
 def metadata = new ReleaseMetadata(release.track(), providers.fileContents(compatibility).asText.get())
 def packRange = metadata.range()
@@ -41,6 +41,17 @@ tasks.named("processResources") {
 tasks.named("productionJarTest") {
     systemProperty "productionJar", productionJar.get().absolutePath
     systemProperty "gtnhRange", packRange
+    if (release.isSnapshot()) {
+        systemProperty "snapshotBase", gitIdentity.snapshotBase()
+        systemProperty "snapshotTag", release.tag()
+    }
+}
+
+if (release.isSnapshot()) {
+    tasks.named("jar") {
+        manifest.attributes([(VersionRules.UPDATE_BASE_ATTRIBUTE): gitIdentity.snapshotBase(),
+                             (VersionRules.SNAPSHOT_TAG_ATTRIBUTE): release.tag()])
+    }
 }
 
 def candidate = providers.gradleProperty("candidateTag").getOrElse(tag)

@@ -55,8 +55,8 @@ public final class UiChrome {
         public EntryLayout(int width, int height) {
             this.width = width;
             UpdateManager.View view = UpdateManager.view();
-            ModVersion.Header header = ModVersion.header(view.current(), view.updateBase());
-            credit = L10n.tr("gtnhclienttweaks.chrome.credit", header.version());
+            ModVersion.Header header = ModVersion.header(view.current(), view.updateBase(), true);
+            credit = header.version();
             detail = header.detail();
             left = width / 2 - ENTRY_WIDTH / 2;
             right = left + ENTRY_WIDTH - COLUMN_WIDTH;

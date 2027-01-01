@@ -3,6 +3,8 @@ key.gtnhclienttweaks.settings=Open Client Tweaks Settings
 gtnhclienttweaks.chrome.settings=Client Tweaks
 gtnhclienttweaks.chrome.migration=Migration & Backup
 gtnhclienttweaks.chrome.credit=Provided by GTNH-ClientTweaks %s
+gtnhclienttweaks.chrome.provider=Provided by GTNH-ClientTweaks
+gtnhclienttweaks.chrome.snapshotBase=Based on %s
 gtnhclienttweaks.chrome.build=Based on %s · %s
 
 gtnhclienttweaks.menu.settings=Client Tweaks...

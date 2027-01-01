@@ -56,11 +56,19 @@ class ProductionJarTest {
             }
             Attributes attrs = jar.getManifest().getMainAttributes();
             String base = attrs.getValue("GTNH-Update-Base");
+            String tag = attrs.getValue("GTNH-Snapshot-Tag");
             if (version.isSnapshot()) {
                 assertTrue(VersionRules.isTrackedRelease(base));
-                assertEquals(version.track(), VersionRules.extractTrack(base));
+                assertEquals(System.getProperty("snapshotTag"), tag);
+                VersionRules.Parsed tagged = VersionRules.parseTag(tag, version.commit());
+                assertNotNull(tagged);
+                assertEquals(version.value(), tagged.value());
+                assertEquals(tagged.track(), VersionRules.extractTrack(base));
                 assertEquals(System.getProperty("snapshotBase"), base);
-            } else assertNull(base);
+            } else {
+                assertNull(base);
+                assertNull(tag);
+            }
             assertEquals("gtnhclienttweaks.Plugin", attrs.getValue("FMLCorePlugin"));
             assertEquals("true", attrs.getValue("FMLCorePluginContainsFMLMod"));
             for (String entry : new String[]{"LICENSE", "gtnhclienttweaks/ClientTweaks.class",
@@ -85,6 +93,10 @@ class ProductionJarTest {
                 String time = "2027-01-01 11:13 (UTC+8)";
                 assertEquals(("zh_CN".equals(locale) ? "基于 v0.4.2-beta1 开发 · " : "Based on v0.4.2-beta1 · ") + time,
                     String.format(labels.getProperty("gtnhclienttweaks.chrome.build"), "v0.4.2-beta1", time));
+                assertEquals("zh_CN".equals(locale) ? "由 GTNH-ClientTweaks 提供 · 基于 v0.4.2-beta1 开发"
+                    : "Provided by GTNH-ClientTweaks · Based on v0.4.2-beta1",
+                    labels.getProperty("gtnhclienttweaks.chrome.provider") + " · "
+                        + String.format(labels.getProperty("gtnhclienttweaks.chrome.snapshotBase"), "v0.4.2-beta1"));
                 for (String channel : new String[]{"pre", "beta", "rc", "stable", "stage", "dev", "snapshot"}) {
                     String key = "gtnhclienttweaks.update.stage." + channel;
                     assertFalse(labels.getProperty(key, "").trim().isEmpty(), locale + " " + key);

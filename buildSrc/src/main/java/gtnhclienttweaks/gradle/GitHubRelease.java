@@ -160,8 +160,9 @@ public final class GitHubRelease {
     static Map<String, Object> verify(Map<String, Object> draft, Map<String, Object> release, Download download)
             throws IOException, InterruptedException {
         var entry = MiniJson.asObject(draft.get("entry"));
-        Parsed tag = VersionRules.parseInstalledJarName((String) entry.get("fileName"));
-        require(tag != null && tag.tag().equals(draft.get("tag"))
+        Parsed jar = VersionRules.parseInstalledJarName((String) entry.get("fileName"));
+        Parsed tag = jar == null ? null : VersionRules.parseTag((String) draft.get("tag"), jar.commit());
+        require(tag != null && tag.value().equals(jar.value())
             && draft.get("releaseId").equals(release.get("id")), "Release changed");
         var asset = attachment(release, tag, null, entry);
         require(asset.get("id").equals(draft.get("assetId")), "Attachment changed");

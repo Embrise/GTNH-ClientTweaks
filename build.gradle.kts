@@ -1,5 +1,4 @@
 import gtnhclienttweaks.gradle.GitVersion
-import gtnhclienttweaks.common.VersionRules
 
 plugins {
     id("com.gtnewhorizons.gtnhconvention") apply false
@@ -17,12 +16,3 @@ version = identity.version()
 extra["gitIdentity"] = identity
 extra["modVersion"] = version
 apply(plugin = "com.gtnewhorizons.gtnhconvention")
-
-identity.snapshotBase()?.let { base ->
-    tasks.named<Jar>("jar") {
-        manifest.attributes(VersionRules.UPDATE_BASE_ATTRIBUTE to base)
-    }
-    tasks.named<Test>("productionJarTest") {
-        systemProperty("snapshotBase", base)
-    }
-}
