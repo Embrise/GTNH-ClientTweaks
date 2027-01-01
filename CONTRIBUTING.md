@@ -22,6 +22,8 @@
 
 ### 实机验收
 
+兼容性测试用仓库根目录的 `temp/`，在 `temp/client/` 用脱敏副本验证升级、迁移和恢复。`temp/` 可随时清理，不放唯一副本，保留 `test-client/` 供维护者验收。
+
 各工作树共用主工作树下的 `test-client/`。运行 `git worktree list`，第一项就是主工作树。这里的 Prism 测试实例是 `GTNH293-CT`，游戏目录为 `test-client/instances/GTNH293-CT/.minecraft/`。整个 `test-client/` 由 Git 忽略，`git clean -fdx` 会删除它。
 
 1. **换包前**确认测试实例已退出，没有待安装更新。取待验收工作树 `build/libs/` 下对应提交的生产 JAR，核对版本和短哈希。
