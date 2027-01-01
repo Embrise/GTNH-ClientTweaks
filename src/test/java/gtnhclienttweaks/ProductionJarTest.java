@@ -85,10 +85,11 @@ class ProductionJarTest {
                 String time = "2027-01-01 11:13 (UTC+8)";
                 assertEquals(("zh_CN".equals(locale) ? "基于 v0.4.2-beta1 开发 · " : "Based on v0.4.2-beta1 · ") + time,
                     String.format(labels.getProperty("gtnhclienttweaks.chrome.build"), "v0.4.2-beta1", time));
-                assertEquals("zh_CN".equals(locale) ? "由 GTNH-ClientTweaks 提供 · 基于 v0.4.2-beta1 开发"
-                    : "Provided by GTNH-ClientTweaks · Based on v0.4.2-beta1",
-                    labels.getProperty("gtnhclienttweaks.chrome.provider") + " · "
-                        + String.format(labels.getProperty("gtnhclienttweaks.chrome.snapshotBase"), "v0.4.2-beta1"));
+                assertEquals("zh_CN".equals(locale) ? "由 GTNH-ClientTweaks SNAPSHOT 提供"
+                    : "Provided by GTNH-ClientTweaks SNAPSHOT",
+                    String.format(labels.getProperty("gtnhclienttweaks.chrome.credit"), "SNAPSHOT"));
+                assertEquals(("zh_CN".equals(locale) ? "基于 v0.4.2-beta1 · 构建于 " : "Based on v0.4.2-beta1 · Built at ") + time,
+                    String.format(labels.getProperty("gtnhclienttweaks.chrome.snapshotBuild"), "v0.4.2-beta1", time));
                 for (String channel : new String[]{"pre", "beta", "rc", "stable", "stage", "dev", "snapshot"}) {
                     String key = "gtnhclienttweaks.update.stage." + channel;
                     assertFalse(labels.getProperty(key, "").trim().isEmpty(), locale + " " + key);

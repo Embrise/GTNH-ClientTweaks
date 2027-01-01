@@ -20,10 +20,13 @@ public final class ModVersion {
         String shown = version == null ? raw : version.displayVersion();
         String detail = "";
         if (version != null && version.isSnapshot()) {
-            if (updateBase != null) detail = L10n.tr("gtnhclienttweaks.chrome.snapshotBase", displayVersion(updateBase));
-            // The entire identifier gets its own line even at the minimum GUI width.
-            if (credit) return new Header(L10n.tr("gtnhclienttweaks.chrome.provider")
-                + (detail.isEmpty() ? "" : " · " + detail), shown);
+            if (credit) {
+                shown = "SNAPSHOT";
+                detail = updateBase == null ? version.buildInfo()
+                    : L10n.tr("gtnhclienttweaks.chrome.snapshotBuild", displayVersion(updateBase), version.buildInfo());
+            } else if (updateBase != null) {
+                detail = L10n.tr("gtnhclienttweaks.chrome.snapshotBase", displayVersion(updateBase));
+            }
         } else if (version != null && version.isDev()) {
             detail = L10n.tr("gtnhclienttweaks.chrome.build", version.displayBase(), version.buildInfo());
             if (version.isDirty()) detail += " · §6Dirty";

@@ -150,14 +150,21 @@ class VersionRulesTest {
         assertNull(VersionRules.parseReleaseJarName(oldName));
     }
 
+    @Test void snapshotCreditsShowBuildTimeAndUpdatesKeepTheFullVersion() {
+        String beta = "2.9-0.4.2-beta1";
+        String credit = "Provided by GTNH-ClientTweaks SNAPSHOT";
+        String time = "2027-01-01 11:13 (UTC+8)";
+        assertEquals(new ModVersion.Header(credit, "Based on v0.4.2-beta1 · Built at " + time),
+            ModVersion.header(SNAPSHOT, beta, true));
+        assertEquals(new ModVersion.Header(credit, time), ModVersion.header(SNAPSHOT, null, true));
+        assertEquals(new ModVersion.Header("2.9/" + SNAPSHOT, "Based on v0.4.2-beta1"),
+            ModVersion.header(SNAPSHOT, beta));
+        assertEquals(new ModVersion.Header("2.9/" + SNAPSHOT, ""), ModVersion.header(SNAPSHOT, null));
+    }
+
     @Test void headersKeepIdentityTogetherAndShowTheApplicableBaseAndTime() {
         String beta = "2.9-0.4.2-beta1";
         String dev = "2.9-0.4.2-beta1-dev3-ac10f3c-UTC+8-202612312056";
-        assertEquals(new ModVersion.Header("2.9/" + SNAPSHOT, "Based on v0.4.2-beta1"),
-            ModVersion.header(SNAPSHOT, beta));
-        assertEquals(new ModVersion.Header("Provided by GTNH-ClientTweaks · Based on v0.4.2-beta1", "2.9/" + SNAPSHOT),
-            ModVersion.header(SNAPSHOT, beta, true));
-        assertEquals(new ModVersion.Header("2.9/" + SNAPSHOT, ""), ModVersion.header(SNAPSHOT, null));
         assertEquals(new ModVersion.Header("Provided by GTNH-ClientTweaks v0.4.2-beta1", ""), ModVersion.header(beta, beta, true));
         assertEquals("v0.4.2-beta1", ModVersion.displayVersion(beta));
         assertEquals(new ModVersion.Header("2.9/dev3-ac10f3c", "Based on v0.4.2-beta1 · 2026-12-31 20:56 (UTC+8)"),
