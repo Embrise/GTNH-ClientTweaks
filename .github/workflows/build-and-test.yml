@@ -31,7 +31,7 @@ jobs:
           fetch-depth: 0
           # Fetch the actual tag object. The default event SHA can be its peeled commit.
           ref: ${{ github.ref_type == 'tag' && github.ref || '' }}
-      - name: Check privacy and detect documentation-only changes
+      - name: Check privacy and review diffs for PRs and documentation
         id: scope
         if: github.event_name == 'push' || github.event_name == 'pull_request'
         env:
@@ -41,13 +41,14 @@ jobs:
           java -Dfile.encoding=UTF-8 buildSrc/src/main/java/gtnhclienttweaks/gradle/Privacy.java "$BASE" "$TIP"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
-          elif git cat-file -e "$BASE^{commit}" 2>/dev/null &&
-               git diff --quiet --no-renames "$BASE" HEAD -- . ':!docs/**' ':(exclude,glob)*.md' ':(exclude,glob)releases/**/*.md'; then
+          elif [[ "$GITHUB_EVENT_NAME" == pull_request ]] ||
+               (git cat-file -e "$BASE^{commit}" 2>/dev/null &&
+                git diff --quiet --no-renames "$BASE" HEAD -- . ':!docs/**' ':(exclude,glob)*.md' ':(exclude,glob)releases/**/*.md'); then
             git diff --check "$BASE" HEAD
-            echo 'docs=true' >> "$GITHUB_OUTPUT"
+            echo 'skip_gradle=true' >> "$GITHUB_OUTPUT"
           fi
       - uses: actions/setup-java@v5
-        if: steps.scope.outputs.docs != 'true'
+        if: steps.scope.outputs.skip_gradle != 'true'
         with:
           distribution: temurin
           java-version: |
@@ -55,9 +56,9 @@ jobs:
             17
             25
       - uses: gradle/actions/setup-gradle@v5
-        if: steps.scope.outputs.docs != 'true'
+        if: steps.scope.outputs.skip_gradle != 'true'
       - name: Check client and production JAR
-        if: github.ref_type != 'tag' && steps.scope.outputs.docs != 'true'
+        if: github.ref_type != 'tag' && steps.scope.outputs.skip_gradle != 'true'
         run: bash ./gradlew --stacktrace check
       - name: Prepare tagged release
         id: release

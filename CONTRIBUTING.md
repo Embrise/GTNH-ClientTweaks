@@ -20,7 +20,9 @@
 
 日常保留增量构建结果。需要实机验收时，`productionJarTest` 已生成 `build/libs/` 下的生产包。需要源码包时用 `build`，它已包含 `check`。测试报告在 `build/reports/tests/` 和 `buildSrc/build/reports/tests/`。版本、[快照发布](releases/README.md#snapshot)与更新清单见[发行指南](releases/README.md)。
 
-[Build and test](.github/workflows/build-and-test.yml) 在主线推送和 PR 上自动运行。同一 PR 有新提交时取消旧检查。变更仅限 `docs/`、根目录 Markdown 或 `releases/` 下的 Markdown 时，只检查隐私和差异，跳过 Gradle。其他改动执行一次 `check`。发行标签按[发行指南](releases/README.md)处理。需要测试包时，手动运行该工作流并选择分支，成功后下载 `production`。测试报告仅在失败时上传。
+[Build and test](.github/workflows/build-and-test.yml) 在代码合入或直接推送主线后运行一次 `check`。PR 只运行隐私检查和 `git diff --check`，新提交取消旧检查。主线变更仅限 `docs/`、根目录 Markdown 或 `releases/` 下的 Markdown 时，也只检查隐私和差异。
+
+发行标签按[发行指南](releases/README.md)处理。需要测试包时，手动运行该工作流并选择分支，成功后下载 `production`。测试报告仅在失败时上传。
 
 ### 实机验收
 
@@ -87,7 +89,7 @@
 
 标题用简明中文概括改动，省略 Git 提交的类型和范围前缀。正文说明改动原因、验证结果和已知风险，涉及兼容时写清对玩家的影响。
 
-分类标签按需使用。合入前核对目标分支和最后一笔提交，等 `build` 通过。默认使用仓库的合并方式，需要保留原始提交和合并关系时选 **Create a merge commit**。合入后核对主线并快进同步本地分支。
+分类标签按需使用。合入前核对目标分支和最后一笔提交，等 PR 的隐私和差异检查通过。默认使用仓库的合并方式，需要保留原始提交和合并关系时选 **Create a merge commit**。合入后核对主线并快进同步本地分支。主线检查失败时先修复，暂停发行。
 
 ### 兼容变更
 
