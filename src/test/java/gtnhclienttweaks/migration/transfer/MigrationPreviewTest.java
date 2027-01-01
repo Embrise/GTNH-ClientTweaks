@@ -387,6 +387,41 @@ class MigrationPreviewTest {
         }
     }
 
+    @Test void repeatedBookmarkConflictDoesNotWriteOrBackUpAgain(@TempDir Path root) throws IOException {
+        Path source = root.resolve("from"), target = root.resolve("to");
+        String file = "saves/NEI/global/bookmarks.ini";
+        String header = "; {\"groups\":{\"1\":{\"viewmode\":\"default\"}}}\n";
+        byte[] local = (header + "{\"groupId\":1,\"id\":7}\n").getBytes(StandardCharsets.UTF_8);
+        byte[] incoming = (header + "{\"groupId\":1,\"id\":8}\n").getBytes(StandardCharsets.UTF_8);
+        fixture(source, file, incoming);
+        fixture(target, file, local);
+
+        var first = importBookmarks(source, target);
+        assertEquals(1, first.count(Change.BOOKMARKS));
+        assertEquals(1, first.filesWritten());
+        String merged = text(target.resolve(file));
+        assertTrue(merged.endsWith("{\"groupId\":1,\"id\":7}\n{\"groupId\":2,\"id\":8}\n"), merged);
+        var repeat = importBookmarks(source, target);
+        assertEquals(0, repeat.count(Change.BOOKMARKS));
+        assertEquals(0, repeat.filesWritten());
+        assertNull(repeat.backupDir());
+        assertEquals(merged, text(target.resolve(file)));
+        assertEquals(1, BackupCatalog.list(target).size());
+        BackupRestore.restore(target, first.backupDir(), null);
+        assertArrayEquals(local, Files.readAllBytes(target.resolve(file)));
+        assertArrayEquals(incoming, Files.readAllBytes(source.resolve(file)));
+    }
+
+    private static MigrationReport importBookmarks(Path source, Path target) throws IOException {
+        var preview = MigrationPreview.read(Mode.INSTANCE, source, target, "", VERSION, null);
+        assertEquals(1, preview.items.size());
+        var item = preview.items.get(0);
+        assertEquals(MigrationItem.Risk.NEI_CONFLICT, item.riskKind());
+        assertEquals(MigrationSelection.ToggleResult.NEEDS_CONFIRMATION, preview.choices.toggle(item));
+        assertTrue(preview.choices.acceptPendingRisk());
+        return preview.importInto(target, "", VERSION, preview.freeze(), null);
+    }
+
     @Test void aServerListChangedAfterStagingCannotBeImported(@TempDir Path root) throws IOException {
         Path source = root.resolve("source"), game = root.resolve("target");
         byte[] original = serverList("local.invalid");

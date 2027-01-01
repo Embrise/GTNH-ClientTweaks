@@ -5,8 +5,8 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -23,15 +23,16 @@ public final class NeiBookmarks {
             return new MergeResult(srcBytes, true, srcLines.size(), 0, null);
         }
         List<String> dstLines = splitNonEmptyLines(dstBytes);
-        Set<String> seen = new LinkedHashSet<>(dstLines);
-        int added = 0;
+        Set<String> seen = new HashSet<>(dstLines);
+        int original = dstLines.size();
         for (String line : srcLines) {
-            if (seen.add(line)) added++;
+            if (seen.add(line)) dstLines.add(line);
         }
+        int added = dstLines.size() - original;
         if (added == 0) {
             return new MergeResult(dstBytes, false, 0, 0, null);
         }
-        return new MergeResult(joinLines(seen), true, added, 0, null);
+        return new MergeResult(joinLines(dstLines), true, added, 0, null);
     }
 
     public static MergeResult mergeNeiBookmarks(byte[] srcBytes, byte[] dstBytes) {
@@ -47,9 +48,10 @@ public final class NeiBookmarks {
             return new MergeResult(srcBytes, true, countBookmarkEntries(srcLines), 0, null);
         }
 
-        // A second header starts another NEI page. Never flatten those groups into page one.
-        if (srcLines.stream().filter(l -> l.startsWith(";")).count() > 1
-                || dstLines.stream().filter(l -> l.startsWith(";")).count() > 1) {
+        Page src = readPage(srcLines);
+        Page dst = readPage(dstLines);
+        // Never flatten multiple pages or rewrite an ambiguous header or entry.
+        if (src == null || dst == null || !dst.header.entrySet().containsAll(src.header.entrySet())) {
             if (Collections.indexOfSubList(dstLines, srcLines) >= 0)
                 return new MergeResult(dstBytes, false, 0, 0, null);
             List<String> pages = new ArrayList<>(dstLines);
@@ -57,94 +59,121 @@ public final class NeiBookmarks {
             pages.addAll(srcLines);
             return new MergeResult(joinLines(pages), true, countBookmarkEntries(srcLines), 0, null);
         }
-        Map<String, Object> dstGroups = new LinkedHashMap<>();
-        List<String> dstEntries = new ArrayList<>();
-        parseBookmarksFile(dstLines, dstGroups, dstEntries);
 
-        Map<String, Object> srcGroups = new LinkedHashMap<>();
-        List<String> srcEntries = new ArrayList<>();
-        parseBookmarksFile(srcLines, srcGroups, srcEntries);
-
-        int maxId = 0;
-        for (String gid : dstGroups.keySet()) {
-            maxId = Math.max(maxId, parsePositiveInt(gid, 0));
-        }
-        for (String line : dstEntries) {
-            maxId = Math.max(maxId, extractBookmarkGroupId(line));
+        Map<Integer, Integer> additions = newGroups(src.groups, dst.groups);
+        boolean addDefault = src.definitions.containsKey("0") && !dst.definitions.containsKey("0");
+        if (addDefault) dst.definitions.put("0", src.definitions.get("0"));
+        for (var entry : additions.entrySet()) {
+            Object definition = src.definitions.get(entry.getKey().toString());
+            if (definition != null) dst.definitions.put(entry.getValue().toString(), definition);
         }
 
-        Map<Integer, Integer> groupRemap = new HashMap<>();
-        groupRemap.put(0, 0);
-        boolean groupsChanged = false;
-        for (Map.Entry<String, Object> e : srcGroups.entrySet()) {
-            int oldId = parsePositiveInt(e.getKey(), -1);
-            if (oldId < 0) continue;
-            if (oldId == 0) {
-                if (!dstGroups.containsKey("0")) {
-                    dstGroups.put("0", e.getValue());
-                    groupsChanged = true;
-                }
-                continue;
-            }
-            String oldKey = Integer.toString(oldId);
-            if (!dstGroups.containsKey(oldKey)) {
-                dstGroups.put(oldKey, e.getValue());
-                groupRemap.put(oldId, oldId);
-                maxId = Math.max(maxId, oldId);
-                groupsChanged = true;
+        List<String> merged = new ArrayList<>(dst.entries.size() + src.entries.size());
+        Set<String> seen = new HashSet<>();
+        for (Bookmark bookmark : dst.entries) {
+            merged.add(bookmark.line);
+            if (bookmark.id == 0) seen.add(bookmark.line);
+        }
+        for (Bookmark bookmark : src.entries) {
+            if (bookmark.id == 0) {
+                if (seen.add(bookmark.line)) merged.add(bookmark.line);
             } else {
-                int newId = ++maxId;
-                dstGroups.put(Integer.toString(newId), e.getValue());
-                groupRemap.put(oldId, newId);
-                groupsChanged = true;
+                Integer id = additions.get(bookmark.id);
+                if (id != null) merged.add(bookmark.withId(id));
             }
         }
 
-        Set<String> mergedEntries = new LinkedHashSet<>(dstEntries);
-        int addedEntries = 0;
-        for (String line : srcEntries) {
-            String rewritten = rewriteBookmarkGroupId(line, groupRemap, dstGroups, maxId);
-            int gid = extractBookmarkGroupId(rewritten);
-            if (gid > maxId) maxId = gid;
-            if (mergedEntries.add(rewritten)) {
-                addedEntries++;
-            }
-        }
-
-        if (addedEntries == 0 && !groupsChanged) {
+        int added = merged.size() - dst.entries.size();
+        if (added == 0 && additions.isEmpty() && !addDefault)
             return new MergeResult(dstBytes, false, 0, 0, null);
+        if (!dst.definitions.isEmpty() || dstLines.get(0).startsWith(";")) {
+            dst.header.put("groups", dst.definitions);
+            merged.add(0, "; " + MiniJson.toJson(dst.header, false));
         }
-
-        StringBuilder sb = new StringBuilder();
-        if (!dstGroups.isEmpty()) {
-            Map<String, Object> header = new LinkedHashMap<>();
-            header.put("groups", dstGroups);
-            sb.append("; ").append(MiniJson.toJson(header, false)).append('\n');
-        }
-        for (String entry : mergedEntries) {
-            sb.append(entry).append('\n');
-        }
-        return new MergeResult(sb.toString().getBytes(StandardCharsets.UTF_8), true, addedEntries, 0, null);
+        return new MergeResult(joinLines(merged), true, added, 0, null);
     }
 
-    private static void parseBookmarksFile(List<String> lines, Map<String, Object> groupsOut, List<String> entriesOut) {
-        for (int i = 0; i < lines.size(); i++) {
-            String line = lines.get(i);
-            if (i == 0 && line.startsWith(";")) {
-                String jsonPart = line.substring(1).trim();
-                try {
-                    Map<String, Object> header = MiniJson.asObject(MiniJson.parse(jsonPart));
-                    Map<String, Object> groups = header != null ? MiniJson.asObject(header.get("groups")) : null;
-                    if (groups != null) {
-                        groupsOut.putAll(groups);
-                        continue;
-                    }
-                } catch (RuntimeException ignored) {
+    // Only the top-level groupId is local to a page. Order and repeated entries are significant.
+    private record Group(Object definition, List<Map<String, Object>> entries) {}
+
+    private static Map<Integer, Integer> newGroups(Map<Integer, Group> source, Map<Integer, Group> target) {
+        // One target group can account for at most one incoming group, even after renumbering.
+        Map<Group, Integer> available = new HashMap<>();
+        for (Group group : target.values()) available.merge(group, 1, Integer::sum);
+        Map<Integer, Integer> additions = new LinkedHashMap<>();
+        int next = 1;
+        for (var entry : source.entrySet()) {
+            int id = entry.getKey();
+            if (!target.containsKey(id)) {
+                additions.put(id, id);
+                continue;
+            }
+            Group group = entry.getValue();
+            int matches = available.getOrDefault(group, 0);
+            if (matches > 0) {
+                available.put(group, matches - 1);
+                continue;
+            }
+            // Reserve even undeclared IDs on both sides before assigning a fresh one.
+            while (target.containsKey(next) || source.containsKey(next)) next++;
+            additions.put(id, next++);
+        }
+        return additions;
+    }
+
+    private record Bookmark(String line, int id, Map<String, Object> value) {
+        String withId(int newId) {
+            if (id == newId) return line;
+            var copy = new LinkedHashMap<>(value);
+            copy.put("groupId", newId);
+            return MiniJson.toJson(copy, false);
+        }
+    }
+
+    private static final class Page {
+        Map<String, Object> header = new LinkedHashMap<>();
+        Map<String, Object> definitions = new LinkedHashMap<>();
+        final Map<Integer, Group> groups = new LinkedHashMap<>();
+        final List<Bookmark> entries = new ArrayList<>();
+    }
+
+    private static Page readPage(List<String> lines) {
+        Page page = new Page();
+        try {
+            int start = 0;
+            if (lines.get(0).startsWith(";")) {
+                page.header = MiniJson.asObject(MiniJson.parseMetadata(lines.get(0).substring(1).trim()));
+                if (page.header == null) return null;
+                page.definitions = MiniJson.asObject(page.header.remove("groups"));
+                if (page.definitions == null) return null;
+                for (var entry : page.definitions.entrySet()) {
+                    int id = Integer.parseInt(entry.getKey());
+                    if (id < 0 || !Integer.toString(id).equals(entry.getKey()) || entry.getValue() == null) return null;
+                    if (id > 0) page.groups.put(id, new Group(entry.getValue(), new ArrayList<>()));
                 }
+                start = 1;
             }
-            if (!line.startsWith(";")) {
-                entriesOut.add(line);
+
+            for (int i = start; i < lines.size(); i++) {
+                String line = lines.get(i);
+                if (line.startsWith(";")) return null;
+                var value = MiniJson.asObject(MiniJson.parseMetadata(line));
+                if (value == null) return null;
+                int id = 0;
+                if (value.containsKey("groupId")) {
+                    if (!(value.get("groupId") instanceof Number number)) return null;
+                    id = Integer.parseInt(number.toString());
+                    if (id < 0) return null;
+                }
+                if (id > 0) {
+                    value.put("groupId", 0);
+                    page.groups.computeIfAbsent(id, key -> new Group(null, new ArrayList<>())).entries.add(value);
+                }
+                page.entries.add(new Bookmark(line, id, id == 0 ? null : value));
             }
+            return page;
+        } catch (IllegalArgumentException malformed) {
+            return null;
         }
     }
 
@@ -154,48 +183,6 @@ public final class NeiBookmarks {
             if (!line.startsWith(";")) count++;
         }
         return count;
-    }
-
-    private static int parsePositiveInt(String s, int fallback) {
-        try {
-            return Integer.parseInt(s.trim());
-        } catch (NumberFormatException e) {
-            return fallback;
-        }
-    }
-
-    private static int extractBookmarkGroupId(String line) {
-        try {
-            Map<String, Object> obj = MiniJson.asObject(MiniJson.parse(line));
-            return obj != null ? MiniJson.asInt(obj.get("groupId"), 0) : 0;
-        } catch (RuntimeException e) {
-            return 0;
-        }
-    }
-
-    private static String rewriteBookmarkGroupId(
-        String line, Map<Integer, Integer> groupRemap, Map<String, Object> dstGroups, int currentMaxId
-    ) {
-        try {
-            Map<String, Object> obj = MiniJson.asObject(MiniJson.parse(line));
-            if (obj == null || !obj.containsKey("groupId")) return line;
-            int oldId = MiniJson.asInt(obj.get("groupId"), 0);
-            Integer mapped = groupRemap.get(oldId);
-            if (mapped == null) {
-                if (oldId == 0) {
-                    mapped = 0;
-                } else {
-                    String key = Integer.toString(oldId);
-                    mapped = !dstGroups.containsKey(key) ? oldId : currentMaxId + 1;
-                }
-                groupRemap.put(oldId, mapped);
-            }
-            if (mapped.intValue() == oldId) return line;
-            obj.put("groupId", mapped);
-            return MiniJson.toJson(obj, false);
-        } catch (RuntimeException e) {
-            return line;
-        }
     }
 
     private static List<String> splitNonEmptyLines(byte[] bytes) {
