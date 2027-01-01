@@ -160,7 +160,7 @@ class ProductionJarTest {
                 }
             }
         }
-        assertEquals(Set.of("ct$selectChestLayout", "ct$configureChestWidgets",
+        assertEquals(Set.of("ct$fitTitle", "ct$selectChestLayout", "ct$configureChestWidgets",
             "ct$positionChestSlot", "ct$drawChestSlots", "ct$drawLShapedBorder", "ct$intersectsChest"), redirected);
         assertTrue(node.interfaces.contains(BUTTONS + "$Host"));
         assertTrue(node.methods.stream().anyMatch(m -> m.name.equals("ct$storageButtons")

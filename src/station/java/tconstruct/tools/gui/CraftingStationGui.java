@@ -49,9 +49,16 @@ public class CraftingStationGui implements StorageButtons.Host {
     // Displacement of the lower rows relative to the top in a mirrored L.
     private int ct$mirror;
 
+    private boolean ct$enhanced() {
+        return !logic.tinkerTable && !PHConstruct.classicCraftingStationLayout && Layout.mode() != StorageLayout.ORIGINAL;
+    }
+
+    private String ct$fitTitle(String title) {
+        return ct$enhanced() ? PanelRenderer.fitTitle(title, border.width) : title;
+    }
+
     public StorageButtons ct$storageButtons() {
-        if (chestLayout == null || !hasChest() || logic.tinkerTable || PHConstruct.classicCraftingStationLayout)
-            return null;
+        if (chestLayout == null || !hasChest() || !ct$enhanced()) return null;
         ct$requested = true;
         if (ct$buttons == null) {
             ct$buttons = StorageButtons.place(border, ChestLayout.access$400(chestLayout) ? slider : null,
@@ -66,19 +73,23 @@ public class CraftingStationGui implements StorageButtons.Host {
         ct$panel = null;
         ct$mirror = -1;
         ChestLayout original = selectChestLayout();
+        if (!ct$enhanced()) return original;
         StorageLayout mode = Layout.mode();
-        if (logic.tinkerTable || PHConstruct.classicCraftingStationLayout || mode == StorageLayout.ORIGINAL)
-            return original;
 
         int width = ChestLayout.access$1200(original);
         int lower = ChestLayout.access$500(original);
+        int header = getHeaderHeight();
+        Panel.Grid narrow = Layout.narrowGrid(field_146294_l, field_146295_m, chestSlotCount, header, lower, slider.width);
+        if (narrow != null) {
+            if (mode == StorageLayout.MIRROR) ct$mirror = 0;
+            return ct$rectangle(narrow, header);
+        }
         if (mode == StorageLayout.MIRROR) {
             ct$mirror = width - lower;
             return original;
         }
         if (chestSlotCount <= 60) return original;
 
-        int header = getHeaderHeight();
         boolean scrolling = ChestLayout.access$400(original);
         ct$panel = Layout.choose(mode, field_146294_l, field_146295_m, chestSlotCount, header,
             lower, width, scrolling, MIN_BOOKMARK_COLUMNS);
@@ -92,6 +103,18 @@ public class CraftingStationGui implements StorageButtons.Host {
         int height = offset + 11 * 18;
         return new ChestLayout(true, false, side, top, top * 2, 2, 0, 11, 11, 14 + top * 18, 14 + side * 18,
             height, height, 0, offset, chestSlotCount, 0, 0.0, true, null);
+    }
+
+    private ChestLayout ct$rectangle(Panel.Grid grid, int header) {
+        int columns = grid.columns;
+        int total = (chestSlotCount + columns - 1) / columns;
+        boolean scroll = total > grid.rows;
+        int width = 14 + grid.width() + (scroll ? slider.width : 0);
+        int height = 14 + header + grid.height();
+        int top = (field_146295_m - Layout.CRAFT_HEIGHT) / 2;
+        return new ChestLayout(false, scroll, columns, columns, 0, 0, 0, grid.rows, total,
+            width, width, height, Math.max(height, Layout.CRAFT_HEIGHT), grid.y, top,
+            grid.end(), Math.max(0, grid.end() - chestSlotCount), 0.0, true, null);
     }
 
     // Only this adapter needs to know TConstruct's constructor argument order.

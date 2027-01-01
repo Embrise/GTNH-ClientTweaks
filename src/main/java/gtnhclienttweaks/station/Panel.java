@@ -13,7 +13,7 @@ public final class Panel {
 
     public static final class Grid {
         public final int columns, rows, first;
-        final int x, y;
+        public final int x, y;
 
         Grid(int x, int y, int columns, int rows, int first) {
             this.x = x;
@@ -24,8 +24,8 @@ public final class Panel {
         }
 
         public int end() { return first + rows * columns; }
-        int width() { return CELL * columns; }
-        int height() { return CELL * rows; }
+        public int width() { return CELL * columns; }
+        public int height() { return CELL * rows; }
         int x(int index) { return x + index % columns * CELL; }
         int y(int index) { return y + index / columns * CELL; }
     }
