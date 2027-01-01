@@ -13,7 +13,7 @@
 ### 安装或手动升级
 
 1. 退出游戏并等待更新程序结束。从[发布页](https://github.com/Embrise/GTNH-ClientTweaks/releases)选择适合自己整合包的 `GTNH-ClientTweaks-<机器版本>.jar`。跳过 `-sources.jar`、`-dev.jar` 和 `-predowngrade.jar`。
-2. 若发布页提供校验文件，在下载目录用 PowerShell 执行 `Get-FileHash -Algorithm SHA256 -LiteralPath '.\文件名.jar'`（替换实际文件名），对照 `.sha256` 核验。若不一致，停止安装。
+2. 如需校验，在下载目录用 PowerShell 执行 `Get-FileHash -Algorithm SHA256 -LiteralPath '.\文件名.jar'`（替换实际文件名）。将结果与 GitHub 发行页上该 JAR 的 SHA-256 对照，忽略字母大小写。若不一致，停止安装。
 3. 升级时先移出旧 JAR，再把新 JAR 放回原目录。首次安装放进 `mods/`。检查 `mods/` 和 `mods/1.7.10/`，包括改过名的副本在内，合计只留一份。
 4. 启动后从「选项」进入「客户端增强」或「数据迁移与备份」。若按钮没显示，可用「模组列表 → GTNH-ClientTweaks → Config」。
 

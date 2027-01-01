@@ -49,9 +49,9 @@ dev 不打标签，stage 有标签。两者均不公开发行、不进入更新�
 .\gradlew.bat publishSnapshot
 ```
 
-预演和发行共用[公告模板](../gradle/snapshot.py)。开头固定显示备份与兼容提示、适用版本、基于版本、构建时间和源码提交，随后是手动安装与后续更新说明。模板自动补上「快照说明」标题和页尾链接。构建时间沿用快照标签中的 UTC+8 时间，重试时保持不变。
+预演和发行共用[公告模板](snapshot.md)。页面先展示「快照说明」正文，末尾自动附上备份提示、安装与更新说明、版本信息和常用链接。构建时间沿用快照标签中的 UTC+8 时间，重试时保持不变。
 
-命令确认本地与远端主线一致且主线 CI 已通过，只推送带正文的快照标签。CI 构建并测试生产包，核对更新基准和 SHA-256，公开为 GitHub Pre-release。匿名下载 JAR 和校验文件复核通过后，命令输出发行链接。快照不改变 Latest、更新清单或开发计数。
+命令确认本地与远端主线一致且主线 CI 已通过，只推送带正文的快照标签。CI 核对生产包的更新基准，自动公开为 GitHub Pre-release。[附件核验](#发行附件)通过后，命令输出发行链接。快照不改变 Latest、更新清单或开发计数。
 
 - **预演**　`.\gradlew.bat previewSnapshot` 只读核对。加 `--offline` 可在开发分支预览版号和正文，跳过主线与联网检查。两种预演都不创建标签。
 - **重试**　保留说明正文，重新运行原命令。推送失败可复用本地标签，已推送则查看同一提交最近的快照运行。CI 失败时先查原运行，修复原因后重跑失败的作业。已有草稿只补缺失附件，已公开则只复核。标签或附件不符时先排查原因，勿强推或覆盖。
@@ -61,7 +61,7 @@ dev 不打标签，stage 有标签。两者均不公开发行、不进入更新�
 | 游戏内简称 | `2.9/snapshot-5e92748` |
 | Git 标签与发行标题 | `2.9/snapshot-5e92748-UTC+8-202701011330` |
 | 机器版号 | `2.9-snapshot-5e92748-UTC+8-202701011330` |
-| 发行附件 | `GTNH-ClientTweaks-2.9-snapshot-5e92748-UTC+8-202701011330.jar` 和对应的 `.jar.sha256` |
+| 发行附件 | `GTNH-ClientTweaks-2.9-snapshot-5e92748-UTC+8-202701011330.jar` |
 
 标签记录提交和快照创建时间。同一提交可以有不同时间的快照，自动入口默认复用已有快照。即使开发经过 stage，构建也只将同线最近可追溯的**常规发行版**写入 JAR 清单的 `GTNH-Update-Base`。[游戏内显示](../docs/user-guide.md#如何看版本号)和更新器共用这个基准。更新器只接受同线高于基准的常规版本，快照时间和哈希不参与比较。
 
@@ -78,17 +78,21 @@ dev 不打标签，stage 有标签。两者均不公开发行、不进入更新�
 - [compatibility.json](2.9/compatibility.json) 声明支持的整合包版本 `gtnhRange` 和模组依赖 `requiredMods`。整合包范围用单个版本或 `–` 连接的区间，依赖按版本数字前缀比较，`min`、`max` 均含端点。
 - 客户端只检查本线更新，核对依赖，不自动识别整合包小版本。迁移时用 [packs.json](../src/main/resources/assets/gtnhclienttweaks/packs.json) 比对整合包，迁移包的新旧提示只比较同线模组版本。
 
+## 发行附件
+
+每次发行只上传测试通过的 JAR。Gradle 将文件名、大小和 SHA-256 写进 CI 内部的 `release.json`。发布时核对 GitHub 返回的附件信息和摘要，公开后按原附件 ID 匿名下载，复核大小和 SHA-256。常规版本的更新清单沿用同一份摘要。
+
 ## 常规发行与阶段标签
 
 由维护者决定是否发行和常规版号。以下命令用完整的[版本标签](#发行版本)替换 `<标签>`。[快照](#snapshot)直接使用上面的专用入口。
 
 1. 打标签前运行 `.\gradlew.bat verifyReleaseAvailable "-PcandidateTag=<标签>"`。[发行检查](../buildSrc/src/main/java/gtnhclienttweaks/gradle/ReleaseCheck.java)对本地和远端标签按同一规则查重。常规版本另查[更新清单](#更新清单)及历史。内部阶段版跳过联网查重。
-2. 常规版本先在任务分支将草稿定稿为 `releases/<标签>/notes.md`。运行 `.\gradlew.bat clean build`，完成[实机验收](../CONTRIBUTING.md#实机验收)。只在已验证的主线提交上打标签并推送。
-3. [标签 CI](../.github/workflows/build-and-test.yml) 检查标签、提交、JAR 和 SHA-256，常规版本另查发行说明和更新条目。内部阶段版到此结束。
+2. 常规版本先在任务分支将草稿定稿为 `releases/<标签>/notes.md`。用本次改动的生产包完成[实机验收](../CONTRIBUTING.md#实机验收)。只在已验证的主线提交上打标签并推送。
+3. [标签 CI](../.github/workflows/build-and-test.yml) 运行 `verifyReleaseAvailable prepareRelease`。Gradle 按标签生成并测试生产包，常规版本还会准备发行说明和更新条目。内部阶段版到此结束。
 4. [发行工作流](../.github/workflows/release-tags.yml) 创建 GitHub 草稿。按[标题规则](#版本从哪里来)核对标题，检查标签、发行类型和附件后手动公开，记下运行 ID。
-5. 手动运行同一工作流，将上一步的运行 ID 填入 `draft_run_id`。工作流按原 ID 核对公开发行，匿名下载并检查大小和 SHA-256。成功后用 `verified-update-entry` 产物[生成候选清单](#离线生成候选清单)。失败时保留原清单，修正后可单独重跑。
+5. 手动运行同一工作流，将上一步的运行 ID 填入 `draft_run_id`。[附件核验](#发行附件)成功后用 `verified-update-entry` 产物[生成候选清单](#离线生成候选清单)。失败时保留原清单，修正后可单独重跑。
 
-如需本地复核，在标签指向当前提交的干净工作树运行 `.\gradlew.bat --offline build prepareRelease "-PreleaseTag=<标签>"`，查看 `build/release/`。此命令不做联网查重。
+如需本地复核，在标签指向当前提交的干净工作树运行 `.\gradlew.bat --offline prepareRelease "-PreleaseTag=<标签>"`，查看 `build/release/`。此命令已包含完整检查，跳过联网查重。
 
 ## 更新清单
 

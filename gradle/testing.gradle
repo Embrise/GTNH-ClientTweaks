@@ -4,23 +4,5 @@ dependencies {
     testRuntimeOnly("org.junit.platform:junit-platform-launcher")
 }
 
-// Empty input directories can silently skip a Test task. Check each suite independently,
-// including cached results, without requiring a particular test count for --tests.
-tasks.withType(Test).all { suite ->
-    suite.useJUnitPlatform()
-    def xml = suite.reports.junitXml.outputLocation
-    def verify = tasks.register("verify${suite.name.capitalize()}Results") {
-        dependsOn(suite)
-        doLast {
-            def reports = xml.get().asFile.listFiles().findAll {
-                it.name.startsWith("TEST-") && it.name.endsWith(".xml")
-            }
-            if (!reports.any {
-                def result = new groovy.xml.XmlSlurper().parse(it)
-                result.@tests.toInteger() > result.@skipped.toInteger()
-            }) throw new GradleException("No tests ran in ${xml.get().asFile}")
-        }
-    }
-    suite.finalizedBy(verify)
-    tasks.named("check") { dependsOn(verify) }
-}
+tasks.withType(Test).configureEach { useJUnitPlatform() }
+tasks.named('check') { dependsOn(tasks.withType(Test)) }

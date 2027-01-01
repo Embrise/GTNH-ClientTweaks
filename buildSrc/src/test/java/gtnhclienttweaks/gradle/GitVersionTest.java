@@ -6,6 +6,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import org.gradle.api.GradleException;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -45,6 +46,35 @@ class GitVersionTest {
 
     private String devVersion() {
         return VersionRules.parse(version("")).canonicalVersion();
+    }
+
+    @Test void snapshotRetryPreservesTheExactTagAndNotes() throws Exception {
+        String head = git("rev-parse", "HEAD").strip();
+        String tag = "2.9/snapshot-" + head.substring(0, 7) + "-UTC+8-202701011234";
+        var release = VersionRules.parseTag(tag);
+        var snapshot = new Snapshot(directory.toFile(), "2.9.0–2.9.3");
+        git("tag", "-a", tag, "-m", "修复书签");
+        assertEquals(tag, snapshot.pending(release, head, "修复书签").tag());
+        assertThrows(GradleException.class, () -> snapshot.pending(release, head, "其他改动"));
+        var refs = git("ls-remote", ".").lines().toList();
+        var remote = new ArrayList<>(refs);
+        remote.add(head + "\trefs/heads/2.9");
+        assertEquals(tag, Snapshot.remote(remote, "2.9", head, tag));
+        assertThrows(GradleException.class, () -> Snapshot.remote(refs, "2.9", head, tag));
+        Path template = Files.createDirectories(directory.resolve("releases")).resolve("snapshot.md");
+        Files.writeString(template, "{notes} {version} {built} {short}");
+        String body = snapshot.render(release, VersionRules.parse("2.9-0.4.2-beta1"), head, "修复书签");
+        assertEquals("修复书签 v0.4.2-beta1 2027 年 1 月 1 日 12:34（UTC+8） " + head.substring(0, 7), body);
+    }
+
+    @Test void snapshotRequiresSafeNotesAndTheCorrectPushRun() {
+        assertThrows(GradleException.class, () -> Snapshot.notes("  "));
+        assertThrows(IllegalArgumentException.class, () -> Snapshot.notes(String.join("/", "C:", "Users", "example")));
+        var run = Map.of("event", "push", "head_sha", "abc", "head_branch", "2.9", "conclusion", "failure");
+        Map<String, Object> response = Map.of("workflow_runs", List.of(run));
+        assertTrue(GitHub.runFor(response, "abc", "2.10").isEmpty());
+        assertTrue(GitHub.runFor(response, "def", "2.9").isEmpty());
+        assertEquals(run, GitHub.runFor(response, "abc", "2.9"));
     }
 
     private void rejected(String tag, String reason) {

@@ -1,5 +1,2 @@
 #!/bin/sh
-if command -v python3 >/dev/null 2>&1; then
-    exec python3 -I .githooks/privacy.py --pre-push "$1"
-fi
-exec python -I .githooks/privacy.py --pre-push "$1"
+exec java -Dfile.encoding=UTF-8 buildSrc/src/main/java/gtnhclienttweaks/gradle/Privacy.java --pre-push "$1"

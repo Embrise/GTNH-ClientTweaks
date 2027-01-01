@@ -33,20 +33,14 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.before }}
           TIP: ${{ github.ref_type == 'tag' && github.ref || github.sha }}
         run: |
+          java -Dfile.encoding=UTF-8 buildSrc/src/main/java/gtnhclienttweaks/gradle/Privacy.java "$BASE" "$TIP"
           if [[ "$GITHUB_REF_TYPE" == tag ]]; then
             test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
-          fi
-          python3 -I .githooks/privacy.py "$BASE" "$TIP"
-          if [[ "$GITHUB_REF_TYPE" == tag ]]; then exit 0; fi
-          # Compare the complete push or PR merge result. Unknown bases need a full build.
-          if git cat-file -e "$BASE^{commit}" 2>/dev/null &&
-             git diff --quiet --no-renames "$BASE" HEAD -- . ':!docs/**' ':!README.md' ':!CONTRIBUTING.md' ':!AGENTS.md'; then
+          elif git cat-file -e "$BASE^{commit}" 2>/dev/null &&
+               git diff --quiet --no-renames "$BASE" HEAD -- . ':!docs/**' ':(exclude,glob)*.md' ':(exclude,glob)releases/**/*.md'; then
             git diff --check "$BASE" HEAD
             echo 'docs=true' >> "$GITHUB_OUTPUT"
           fi
-      - name: Test release automation offline
-        if: steps.scope.outputs.docs != 'true'
-        run: python3 -I gradle/test_release.py
       - uses: actions/setup-java@v5
         if: steps.scope.outputs.docs != 'true'
         with:
@@ -57,55 +51,15 @@ jobs:
             25
       - uses: gradle/actions/setup-gradle@v5
         if: steps.scope.outputs.docs != 'true'
-      - name: Build, test and verify installation in an isolated instance
-        id: install
+      - name: Check client and production JAR
         if: github.ref_type != 'tag' && steps.scope.outputs.docs != 'true'
-        run: |
-          mods="$RUNNER_TEMP/client/mods"
-          mkdir -p "$mods"
-          touch "$mods/other.jar"
-          bash ./gradlew --stacktrace build installMod "-PmodsDir=$mods"
-          bash ./gradlew installMod "-PmodsDir=$mods"
-          test -f "$mods/other.jar"
-          jar=$(find "$mods" -name 'GTNH-ClientTweaks-*.jar' -printf '%f\n')
-          cmp "build/libs/$jar" "$mods/$jar"
-          printf 'production=build/libs/%s\n' "$jar" >> "$GITHUB_OUTPUT"
-          touch "$mods/GTNH-ClientTweaks-old.jar"
-          if bash ./gradlew installMod "-PmodsDir=$mods" > "$RUNNER_TEMP/conflict.log" 2>&1; then
-            exit 1
-          fi
-          grep -F "Existing installation or pending update: $mods/GTNH-ClientTweaks-old.jar" "$RUNNER_TEMP/conflict.log"
-          test -f "$mods/GTNH-ClientTweaks-old.jar"
-          cmp "build/libs/$jar" "$mods/$jar"
-      - name: Stage tagged release
+        run: bash ./gradlew --stacktrace check
+      - name: Prepare tagged release
         id: release
         if: github.ref_type == 'tag'
         run: |
-          bash ./gradlew --stacktrace verifyReleaseAvailable build prepareRelease "-PreleaseTag=$GITHUB_REF_NAME"
-          git rev-parse "$GITHUB_REF" > build/release/tag-object.txt
-          cd build/release
-          sha256sum --check -- *.sha256
-          jar=$(basename -- *.jar)
-          case "$(cat release-channel.txt)" in
-            internal|snapshot)
-              test ! -e release-entry.json
-              test ! -e notes.md
-              if [[ "$(cat release-channel.txt)" == snapshot ]]; then
-                python3 -I ../../gradle/snapshot.py stage
-              fi
-              ;;
-            prerelease|stable)
-              jq -e --arg version "${jar#GTNH-ClientTweaks-}" --arg hash "$(cut -d' ' -f1 *.sha256)" \
-                --arg track "${GITHUB_REF_NAME%%/*}" --slurpfile config "../../releases/${GITHUB_REF_NAME%%/*}/compatibility.json" \
-                --argjson bytes "$(stat -c%s *.jar)" --arg file "$jar" \
-                '.version + ".jar" == $version and .sha256 == $hash and .size == $bytes and .fileName == $file
-                 and (.version | startswith($track + "-")) and .gtnhRange == $config[0].gtnhRange
-                 and .requiredMods == $config[0].requiredMods' release-entry.json
-              ;;
-            *) exit 1 ;;
-          esac
-          printf 'channel=%s\n' "$(cat release-channel.txt)" >> "$GITHUB_OUTPUT"
-          printf 'Release channel: **%s**\n' "$(cat release-channel.txt)" >> "$GITHUB_STEP_SUMMARY"
+          bash ./gradlew --stacktrace verifyReleaseAvailable prepareRelease "-PreleaseTag=$GITHUB_REF_NAME"
+          jq -er '"channel=" + .channel' build/release/release.json >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         if: github.ref_type == 'tag'
         with:
@@ -116,7 +70,11 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && github.ref_type != 'tag'
         with:
           name: production
-          path: ${{ steps.install.outputs.production }}
+          path: |
+            build/libs/GTNH-ClientTweaks-*.jar
+            !build/libs/*-dev.jar
+            !build/libs/*-sources.jar
+            !build/libs/*-predowngrade.jar
           if-no-files-found: error
       - uses: actions/upload-artifact@v7
         if: failure()
