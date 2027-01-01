@@ -36,6 +36,7 @@ class VersionRulesTest {
         assertEquals(tag, VersionRules.parse(machine).tag());
         assertEquals(display, version.displayVersion());
         assertEquals(channel, version.releaseChannel());
+        if (version.isPublicBuild()) assertEquals(tag, version.releaseTitle());
     }
 
     @Test void flatTagsPreserveVersionDirectionWhileMachineFieldsUseHyphens() {
@@ -47,7 +48,8 @@ class VersionRulesTest {
         checkVersion("2.9/v0.4.1+stage1", "2.9-0.4.1-stage1", "2.9/v0.4.1+stage1", "internal");
         checkVersion("2.9/v0.4.1-beta2+stage1", "2.9-0.4.1-beta2-stage1", "2.9/v0.4.1-beta2+stage1", "internal");
         checkVersion("2.9/v0.4.1+rev1+stage2", "2.9-0.4.1-rev1-stage2", "2.9/v0.4.1+rev1+stage2", "internal");
-        assertEquals("GTNH-ClientTweaks 2.9/v0.4.1", VersionRules.parse("2.9-0.4.1").releaseTitle());
+        assertEquals("2.9/v0.4.1", VersionRules.parseExistingTag("2.9/v0.4.1/stable").releaseTitle());
+        assertEquals("2.9/v0.4.1-beta2", VersionRules.parseExistingTag("2.9/v0.4.1/beta2").releaseTitle());
         for (String tag : Arrays.asList("2.9/v0.4.1/stable", "2.9/v0.4.1/beta2", "2.9/0.4.1/beta2",
                 "2.9/v0.4.1-rev1", "2.9/v0.4.1-stage1", "2.9/v0.4.1+beta1", "2.9/v0.4.1+dev1",
                 "2.9/v0.4.1-beta1+stage1+stage2", "2.9/v0.4.1-dev1-abcdef0-UTC+8-202701011113"))
@@ -99,7 +101,7 @@ class VersionRulesTest {
         assertEquals(SNAPSHOT, version.value());
         assertEquals("5e92748", version.commit());
         assertEquals("2.9/snapshot-5e92748-UTC+8-202701011113", version.tag());
-        assertEquals("GTNH-ClientTweaks 2.9/snapshot-5e92748-UTC+8-202701011113", version.releaseTitle());
+        assertEquals(version.tag(), version.releaseTitle());
         assertEquals("GTNH-ClientTweaks-2.9-snapshot-5e92748-UTC+8-202701011113.jar", version.jarFileName());
         assertEquals("2.9/snapshot-5e92748", ModVersion.displayVersion(version.value()));
         assertEquals("snapshot", version.releaseChannel());

@@ -19,8 +19,7 @@ public final class VersionRules {
     public static final String MANIFEST_BASE_URL = "https://embrise.github.io/GTNH-ClientTweaks/update/";
 
     public static final String UPDATE_BASE_ATTRIBUTE = "GTNH-Update-Base";
-    private static final String PROJECT = "GTNH-ClientTweaks";
-    private static final String JAR_PREFIX = PROJECT + "-";
+    private static final String JAR_PREFIX = "GTNH-ClientTweaks-";
     private static final String JAR_SUFFIX = ".jar";
     private static final String NUMBER = "(?:0|[1-9][0-9]*)";
     private static final String POSITIVE = "[1-9][0-9]*";
@@ -106,7 +105,7 @@ public final class VersionRules {
         public String canonicalVersion() { return canonical; }
         public String tag() { return isDev() ? null : canonical; }
         public String jarFileName() { return JAR_PREFIX + value + JAR_SUFFIX; }
-        public String releaseTitle() { return PROJECT + " " + canonical; }
+        public String releaseTitle() { return canonical; }
         public String releaseChannel() {
             if (isDevelopment()) return "internal";
             return isPrerelease() ? "prerelease" : channel;
