@@ -39,7 +39,7 @@ public final class VersionRules {
     private static final Pattern SNAPSHOT = Pattern.compile(
         "(" + TRACK + ")-snapshot-([1-9][0-9]{7})(?:\\.([2-9]|[1-9][0-9]+))?"
     );
-    private static final Pattern TAG = Pattern.compile("(" + TRACK + ")/(?:v([^/]+)|snapshot/([^/]+))");
+    private static final Pattern TAG = Pattern.compile("(" + TRACK + ")/(?:v([0-9.]+)|snapshot)/([^/]+)");
 
     public static final class Parsed {
         private final String value, track, channel, publicBase;
@@ -82,11 +82,14 @@ public final class VersionRules {
         private String versionPart() { return value.substring(track.length() + 1); }
         public String tag() {
             if (isDev()) return null;
-            return isSnapshot() ? track + "/" + versionPart().replace('-', '/') : track + "/v" + versionPart();
+            if (isSnapshot()) return track + "/" + versionPart().replace('-', '/');
+            String base = order[0] + "." + order[1] + "." + order[2];
+            String suffix = versionPart().substring(base.length());
+            return track + "/v" + base + "/" + (suffix.startsWith("-") ? suffix.substring(1) : "stable" + suffix);
         }
         public String displayVersion() {
             if (isDev()) return track + "/v" + value.substring(track.length() + 1, value.indexOf('_'));
-            if (isStage()) return tag();
+            if (isStage()) return track + "/v" + versionPart();
             return isSnapshot() ? versionPart() : "v" + versionPart();
         }
 
@@ -155,7 +158,9 @@ public final class VersionRules {
         if (tag == null || tag.length() > 200) return null;
         Matcher matcher = TAG.matcher(tag);
         if (!matcher.matches()) return null;
-        String part = matcher.group(2) != null ? matcher.group(2) : "snapshot-" + matcher.group(3);
+        String base = matcher.group(2), label = matcher.group(3);
+        String part = base == null ? "snapshot-" + label
+            : base + (label.startsWith("stable") ? label.substring("stable".length()) : "-" + label);
         Parsed version = parse(matcher.group(1) + "-" + part);
         return version != null && tag.equals(version.tag()) ? version : null;
     }

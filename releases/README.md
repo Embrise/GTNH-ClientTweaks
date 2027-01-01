@@ -22,9 +22,11 @@
 
 ### 发行版本
 
-- 同一版本按 `-preN` → `-betaN` → `-rcN` → 正式版发布。可以跳过预发行阶段，序号从 1 递增。
-- 需要保留正式版号时，用 `+rev1`、`+rev2` 依次发布累计修订。每次必须包含原正式版和所有前序修订。
-- 需要固定内部测试节点时，在已有公开版本标签上追加 `+stageN`。同一基准下序号递增。阶段版只能手动查看正式版信息。
+常规标签按 `兼容线/v版本号/阶段` 命名。例如 `2.9/v0.4.1/beta2` 对应 `2.9-0.4.1-beta2`，`2.9/v0.4.1/stable` 对应 `2.9-0.4.1`。
+
+- 同一版本按 `preN` → `betaN` → `rcN` → `stable` 发布。可以跳过预发行阶段，序号从 1 递增。
+- 正式版的累计修订用 `stable+rev1`、`stable+rev2`，每次必须包含原正式版和所有前序修订。
+- 内部测试节点在已有公开标签上追加 `+stageN`，例如 `2.9/v0.4.2/beta1+stage1`。同一基准下序号递增。阶段版只能手动查看正式版信息。
 
 [版本规则](../src/main/java/gtnhclienttweaks/common/VersionRules.java)由构建、客户端和换包助手共用。旧格式标签和未合并分支上的公开版本标签仍参与查重。
 
@@ -37,10 +39,10 @@
 
 ## 发行步骤
 
-按[项目约定](../AGENTS.md)分别取得合入、推送和发行授权。常规版本和阶段版标签用 `2.9/v<版本>`，快照用 [`2.9/snapshot/<日期>`](#snapshot)。以下命令用实际标签替换 `<标签>`。
+按[项目约定](../AGENTS.md)分别取得合入、推送和发行授权。以下命令用完整的[版本标签](#发行版本)或[快照标签](#snapshot)替换 `<标签>`。
 
-1. 打标签前运行 `.\gradlew.bat verifyReleaseAvailable "-PcandidateTag=<标签>"`。[发行检查](../buildSrc/src/main/java/gtnhclienttweaks/gradle/ReleaseCheck.java)核对本地和远端标签。常规版本另查线上清单及历史，只有本线还没有规范常规版本标签时才允许 HTTP 404。内部阶段版跳过联网查重。
-2. 常规版本先在任务分支将草稿定稿为 `releases/2.9/v<版本>/notes.md`。运行 `.\gradlew.bat :buildSrc:test clean build`，完成[实机验收](../CONTRIBUTING.md#实机验收)。只在已验证的主线提交上打标签并按授权推送。
+1. 打标签前运行 `.\gradlew.bat verifyReleaseAvailable "-PcandidateTag=<标签>"`。[发行检查](../buildSrc/src/main/java/gtnhclienttweaks/gradle/ReleaseCheck.java)对本地和远端标签按同一规则查重。常规版本另查[更新清单](#更新清单)及历史。内部阶段版跳过联网查重。
+2. 常规版本先在任务分支将草稿定稿为 `releases/<标签>/notes.md`。运行 `.\gradlew.bat :buildSrc:test clean build`，完成[实机验收](../CONTRIBUTING.md#实机验收)。只在已验证的主线提交上打标签并按授权推送。
 3. [标签 CI](../.github/workflows/build-and-test.yml) 检查标签、提交、JAR 和 SHA-256，常规版本另查发行说明和更新条目。内部阶段版到此结束。
 4. [发行工作流](../.github/workflows/release-tags.yml) 创建 GitHub 草稿。核对标签、发行类型和附件后公开。**快照标记为 Pre-release，补充体验说明后公开即可。** 常规版本记下运行 ID，继续下一步。
 5. 手动运行同一工作流，将上一步的运行 ID 填入 `draft_run_id`。工作流按原 ID 核对公开发行，匿名下载并检查大小和 SHA-256。成功后用 `verified-update-entry` 产物[生成候选清单](#离线生成候选清单)。失败时保留原清单，修正后可单独重跑。
@@ -50,6 +52,8 @@
 ## 更新清单
 
 每条兼容线使用独立的 `update/<兼容线>/manifest.json`。[清单校验](../src/main/java/gtnhclienttweaks/update/ReleaseFeed.java)要求所有版本属于同一兼容线。
+
+历史标签改名、推送都不影响首次建清单。线上清单返回 404 时，发行检查会查 `gh-pages` 中该文件的提交历史。只有确认从未提交过才允许继续。曾有清单或无法核实时，先排查站点和发布记录。
 
 - `stable` 指向最新正式版或累计修订。`prerelease` 指向更新的预发行版，也可单独存在。被替换版本的说明按机器版本存入 `history`。
 - 每个目标记录版本、文件名、大小、SHA-256、Minecraft 版本、整合包范围、依赖、说明、发行页和下载地址。单个 JAR 上限 20 MiB，UTF-8 清单上限 2 MiB。

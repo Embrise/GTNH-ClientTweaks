@@ -13,8 +13,8 @@ class ReleaseMetadataTest {
 
     @Test void publicEntriesCarryTheConfiguredTrackAndDependencies() {
         ReleaseMetadata metadata = new ReleaseMetadata("2.10", CONFIG);
-        for (String suffix : new String[]{"-pre1", "-beta2", "-rc1", "", "+rev1"}) {
-            var release = VersionRules.parseTag("2.10/v1.2.3" + suffix);
+        for (String label : new String[]{"pre1", "beta2", "rc1", "stable", "stable+rev1"}) {
+            var release = VersionRules.parseTag("2.10/v1.2.3/" + label);
             String json = metadata.entry(release, "1.7.10", "a".repeat(64), 123, "变更\n说明");
             Map<String, Object> entry = MiniJson.asObject(MiniJson.parseMetadata(json));
             assertEquals(release.tag(), VersionRules.parse((String) entry.get("version")).tag());

@@ -49,7 +49,7 @@ class GitVersionTest {
     }
 
     @Test void proposedTagIsReservedEvenBeforeTheRemoteCheck() throws Exception {
-        String tag = "2.9/v0.4.2";
+        String tag = "2.9/v0.4.2/stable";
         git("tag", tag);
         GradleException error = assertThrows(GradleException.class,
             () -> ReleaseCheck.verify(tag, directory.toFile(), false));
@@ -58,7 +58,7 @@ class GitVersionTest {
     }
 
     @Test void tagBuildExcludesOnlyItsOwnExactPublicRef() throws Exception {
-        String tag = "2.9/v0.4.2", prior = "2.9-v0.4.2-beta1";
+        String tag = "2.9/v0.4.2/stable", prior = "2.9-v0.4.2-beta1";
         git("tag", prior);
         git("tag", tag);
         List<String> light = git("ls-remote", "--tags", "--refs", ".").lines().toList();
@@ -80,44 +80,44 @@ class GitVersionTest {
     }
 
     @Test void ordinaryTagAndEveryRevisionMustBeReachable() throws Exception {
-        git("tag", "-a", "2.9/v0.4.2", "-m", "release");
+        git("tag", "-a", "2.9/v0.4.2/stable", "-m", "release");
         git("switch", "-c", "revision");
         commit("first revision");
-        git("tag", "2.9/v0.4.2+rev1");
-        assertEquals("2.9-0.4.2+rev1", version("2.9/v0.4.2+rev1"));
+        git("tag", "2.9/v0.4.2/stable+rev1");
+        assertEquals("2.9-0.4.2+rev1", version("2.9/v0.4.2/stable+rev1"));
         git("switch", "main");
         git("merge", "--no-ff", "revision", "-m", "second revision");
-        git("tag", "2.9/v0.4.2+rev2");
-        assertEquals("2.9-0.4.2+rev2", version("2.9/v0.4.2+rev2"));
+        git("tag", "2.9/v0.4.2/stable+rev2");
+        assertEquals("2.9-0.4.2+rev2", version("2.9/v0.4.2/stable+rev2"));
         assertTrue(version("").startsWith("2.9-0.4.2+rev2+dev0_UTC8_"));
     }
 
     @Test void bootstrapAndOtherTracksCannotReplaceTheOrdinaryTag() throws Exception {
-        git("tag", "2.9.3/v0.4.1");
-        git("tag", "2.9/v0.4.1+rev1");
-        rejected("2.9/v0.4.1+rev1", "ordinary stable tag");
+        git("tag", "2.9.3/v0.4.1/stable");
+        git("tag", "2.9/v0.4.1/stable+rev1");
+        rejected("2.9/v0.4.1/stable+rev1", "ordinary stable tag");
     }
 
     @Test void gapsAreRejectedEvenWhenTheImmediatePredecessorExists() throws Exception {
-        git("tag", "2.9/v0.4.2");
+        git("tag", "2.9/v0.4.2/stable");
         git("tag", "v2.9-0.4.2");
-        git("tag", "2.9/v0.4.2+rev2");
-        rejected("2.9/v0.4.2+rev2", "preceding revision");
+        git("tag", "2.9/v0.4.2/stable+rev2");
+        rejected("2.9/v0.4.2/stable+rev2", "preceding revision");
         commit("third revision");
-        git("tag", "2.9/v0.4.2+rev3");
-        rejected("2.9/v0.4.2+rev3", "preceding revision");
+        git("tag", "2.9/v0.4.2/stable+rev3");
+        rejected("2.9/v0.4.2/stable+rev3", "preceding revision");
     }
 
     @Test void unmergedTagsCannotSupplyARevision() throws Exception {
-        git("tag", "2.9/v0.4.2");
+        git("tag", "2.9/v0.4.2/stable");
         git("switch", "-c", "other");
         commit("unmerged");
-        git("tag", "2.9/v0.4.2+rev1");
+        git("tag", "2.9/v0.4.2/stable+rev1");
         git("tag", "2.9-v0.4.3-beta1");
         git("switch", "main");
         assertTrue(version("").startsWith("2.9-0.4.2+dev0_UTC8_"));
-        git("tag", "2.9/v0.4.2+rev2");
-        rejected("2.9/v0.4.2+rev2", "preceding revision");
+        git("tag", "2.9/v0.4.2/stable+rev2");
+        rejected("2.9/v0.4.2/stable+rev2", "preceding revision");
         assertNull(VersionRules.parseTag("2.9-v0.4.3-beta1"));
         assertNull(VersionRules.parse("0.4.3-beta1"));
     }
@@ -138,19 +138,19 @@ class GitVersionTest {
     @Test void devAlwaysUsesPlusAndRestartsAtARelease() throws Exception {
         commit("before first release");
         assertTrue(version("").startsWith("2.9-0.4.1+dev1_UTC8_"));
-        git("tag", "2.10/v1.0.0");
+        git("tag", "2.10/v1.0.0/stable");
         commit("still no tag for this track");
         assertTrue(version("").startsWith("2.9-0.4.1+dev2_UTC8_"));
-        git("tag", "2.9/v0.4.1-beta1");
+        git("tag", "2.9/v0.4.1/beta1");
         assertTrue(version("").startsWith("2.9-0.4.1-beta1+dev0_UTC8_"));
         commit("after beta");
         assertTrue(version("").startsWith("2.9-0.4.1-beta1+dev1_UTC8_"));
-        git("tag", "2.9/v0.4.1");
+        git("tag", "2.9/v0.4.1/stable");
         assertTrue(version("").startsWith("2.9-0.4.1+dev0_UTC8_"));
     }
 
     @Test void snapshotsCannotUseAnUnpublishedOrForeignBaseline() throws Exception {
-        git("tag", "2.10/v0.4.2");
+        git("tag", "2.10/v0.4.2/stable");
         git("tag", "2.9/snapshot/20261231");
         rejected("2.9/snapshot/20261231", "reachable release");
     }
@@ -177,18 +177,18 @@ class GitVersionTest {
     @Test void developmentCountsAllCommitsOutsideEachTaggedHistory() throws Exception {
         git("switch", "-c", "side");
         commit("side baseline");
-        git("tag", "2.9/v0.4.1");
-        git("tag", "2.9/v0.4.1+stage9");
+        git("tag", "2.9/v0.4.1/stable");
+        git("tag", "2.9/v0.4.1/stable+stage9");
         commit("side tip");
         git("switch", "main");
         commit("main tip");
-        git("tag", "2.9/v0.4.3");
+        git("tag", "2.9/v0.4.3/stable");
         git("merge", "--no-ff", "side", "-m", "merge side");
 
         // Both tag..HEAD ranges contain three commits. Public version takes precedence over stage.
         assertTrue(version("").startsWith("2.9-0.4.3+dev3_UTC8_"));
         // Both tips are parents of HEAD, but only main's commit and the merge are outside side.
-        git("tag", "-a", "2.9/v0.4.2", "-m", "release", "side");
+        git("tag", "-a", "2.9/v0.4.2/stable", "-m", "release", "side");
         assertTrue(version("").startsWith("2.9-0.4.2+dev2_UTC8_"));
     }
 
@@ -196,19 +196,19 @@ class GitVersionTest {
         git("switch", "-c", "dev/2.9-config-editor");
         String build = "_UTC8_20270101_0005_" + git("rev-parse", "--short=7", "HEAD").trim();
         assertEquals("2.9-0.4.1+dev0_config-editor" + build, version(""));
-        git("tag", "2.9/v0.4.1+stage1");
-        rejected("2.9/v0.4.1+stage1", "public baseline");
+        git("tag", "2.9/v0.4.1/stable+stage1");
+        rejected("2.9/v0.4.1/stable+stage1", "public baseline");
         assertEquals("2.9-0.4.1+dev0_config-editor" + build, version(""));
-        git("tag", "2.9/v0.4.1");
-        assertEquals("2.9-0.4.1+stage1", version("2.9/v0.4.1+stage1"));
-        git("tag", "2.9/v0.4.1+stage9");
-        git("tag", "2.9/v0.4.1+stage10");
-        git("tag", "2.10/v9.9.9");
+        git("tag", "2.9/v0.4.1/stable");
+        assertEquals("2.9-0.4.1+stage1", version("2.9/v0.4.1/stable+stage1"));
+        git("tag", "2.9/v0.4.1/stable+stage9");
+        git("tag", "2.9/v0.4.1/stable+stage10");
+        git("tag", "2.10/v9.9.9/stable");
         assertEquals("2.9-0.4.1+dev0_config-editor" + build, version(""));
-        assertNull(VersionRules.parseTag("2.9/v0.4.1+dev0_config-editor" + build));
+        assertNull(VersionRules.parseTag("2.9/v0.4.1/stable+dev0_config-editor" + build));
         commit("advance");
-        git("tag", "2.9/v0.4.2+stage1");
-        rejected("2.9/v0.4.2+stage1", "public baseline");
+        git("tag", "2.9/v0.4.2/stable+stage1");
+        rejected("2.9/v0.4.2/stable+stage1", "public baseline");
     }
 
     @Test void explicitBranchTracksMustAgreeWithBootstrap() throws Exception {
@@ -224,16 +224,16 @@ class GitVersionTest {
     }
 
     @Test void releaseTagsMustAdvanceAndPointToCleanHead() throws Exception {
-        git("tag", "2.9/v0.4.2-beta1");
-        assertEquals("2.9-0.4.2-beta1", version("2.9/v0.4.2-beta1"));
+        git("tag", "2.9/v0.4.2/beta1");
+        assertEquals("2.9-0.4.2-beta1", version("2.9/v0.4.2/beta1"));
         commit("later");
-        rejected("2.9/v0.4.2-beta1", "point to HEAD");
-        git("tag", "2.9/v0.4.2-pre2");
-        rejected("2.9/v0.4.2-pre2", "backwards");
-        git("tag", "2.9/v0.4.2-rc1");
+        rejected("2.9/v0.4.2/beta1", "point to HEAD");
+        git("tag", "2.9/v0.4.2/pre2");
+        rejected("2.9/v0.4.2/pre2", "backwards");
+        git("tag", "2.9/v0.4.2/rc1");
         String clean = version("");
         Files.writeString(directory.resolve("untracked.txt"), "dirty");
-        rejected("2.9/v0.4.2-rc1", "clean worktree");
+        rejected("2.9/v0.4.2/rc1", "clean worktree");
         assertEquals(clean + "_dirty", version(""));
     }
 }

@@ -10,11 +10,13 @@ import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
 import org.gradle.api.GradleException;
 
 /** Check the public repository and update channel before tagging and in tag CI. */
 public final class ReleaseCheck {
-    static final String PUBLIC_REPOSITORY = "https://github.com/Embrise/GTNH-ClientTweaks";
+    private static final String REPOSITORY = "Embrise/GTNH-ClientTweaks";
+    static final String PUBLIC_REPOSITORY = "https://github.com/" + REPOSITORY;
 
     private ReleaseCheck() {}
 
@@ -32,19 +34,7 @@ public final class ReleaseCheck {
                 if (tags.contains(tag)) throw new GradleException("Public tag already exists: " + tag);
                 return;
             }
-            String url = VersionRules.manifestUrlForVersion(candidate.value());
-            HttpURLConnection connection = (HttpURLConnection) URI.create(url).toURL().openConnection();
-            connection.setConnectTimeout(5000);
-            connection.setReadTimeout(10000);
-            connection.setUseCaches(false);
-            connection.setInstanceFollowRedirects(false);
-            try {
-                int status = connection.getResponseCode();
-                String body = status == 200 ? readManifest(connection) : "";
-                check(candidate, tags, localTags, status, body);
-            } finally {
-                connection.disconnect();
-            }
+            check(candidate, tags, localTags, ReleaseCheck::get);
         } catch (IOException e) {
             throw new GradleException("Unable to verify publication of " + tag, e);
         } catch (InterruptedException e) {
@@ -53,11 +43,29 @@ public final class ReleaseCheck {
         }
     }
 
-    private static String readManifest(HttpURLConnection connection) throws IOException {
-        try (var input = connection.getInputStream()) {
-            byte[] bytes = input.readNBytes(VersionRules.MAX_MANIFEST_BYTES + 1);
-            if (bytes.length > VersionRules.MAX_MANIFEST_BYTES) throw new GradleException("Oversize manifest: " + connection.getURL());
-            return new String(bytes, StandardCharsets.UTF_8);
+    record Response(int status, String body) {}
+
+    private static Response get(String url) {
+        try {
+            HttpURLConnection connection = (HttpURLConnection) URI.create(url).toURL().openConnection();
+            connection.setConnectTimeout(5000);
+            connection.setReadTimeout(10000);
+            connection.setUseCaches(false);
+            connection.setInstanceFollowRedirects(false);
+            connection.setRequestProperty("User-Agent", "GTNH-ClientTweaks-release-check");
+            try {
+                int status = connection.getResponseCode();
+                if (status != 200) return new Response(status, "");
+                try (var input = connection.getInputStream()) {
+                    byte[] bytes = input.readNBytes(VersionRules.MAX_MANIFEST_BYTES + 1);
+                    if (bytes.length > VersionRules.MAX_MANIFEST_BYTES) throw new GradleException("Oversize response: " + url);
+                    return new Response(status, new String(bytes, StandardCharsets.UTF_8));
+                }
+            } finally {
+                connection.disconnect();
+            }
+        } catch (IOException e) {
+            throw new GradleException("Cannot read " + url, e);
         }
     }
 
@@ -98,17 +106,25 @@ public final class ReleaseCheck {
         return others;
     }
 
-    static void check(Parsed candidate, List<String> publicTags, String localTags, int status, String body) {
-        boolean established = checkTags(candidate, publicTags, "public tag");
+    static void check(Parsed candidate, List<String> publicTags, String localTags, Function<String, Response> get) {
+        checkTags(candidate, publicTags, "public tag");
         // GitVersion separately verifies the checked-out tag and its ancestry during tagged builds.
         List<String> others = localTags.lines().filter(tag -> !tag.equals(candidate.tag())).toList();
-        established |= checkTags(candidate, others, "local tag");
-        // The first tag on a new track may precede creation of its update feed.
-        if (status == 404 && !established) return;
-        if (status != 200)
-            throw new GradleException("Cannot verify update manifest for " + candidate.track() + ": HTTP " + status);
-
-        checkManifest(candidate, body);
+        checkTags(candidate, others, "local tag");
+        Response feed = get.apply(VersionRules.manifestUrlForVersion(candidate.value()));
+        if (feed.status == 404) {
+            // A renamed tag can predate the feed. Check the file's history, including deletions.
+            String path = "update/" + candidate.track() + "/" + VersionRules.MANIFEST_NAME;
+            Response history = get.apply("https://api.github.com/repos/" + REPOSITORY
+                + "/commits?sha=gh-pages&path=" + path + "&per_page=1");
+            if (history.status != 200)
+                throw new GradleException("Cannot verify gh-pages history for " + path + ": HTTP " + history.status);
+            if (history.body.matches("\\s*\\[\\s*]\\s*")) return;
+            throw new GradleException("Missing " + path + " (HTTP 404). Check its gh-pages history before publishing.");
+        }
+        if (feed.status != 200)
+            throw new GradleException("Cannot verify update manifest for " + candidate.track() + ": HTTP " + feed.status);
+        checkManifest(candidate, feed.body);
     }
 
     /** Both publication checks and offline assembly must reserve every published version. */
@@ -132,16 +148,12 @@ public final class ReleaseCheck {
         }
     }
 
-    private static boolean checkTags(Parsed candidate, List<String> tags, String source) {
-        boolean established = false;
+    private static void checkTags(Parsed candidate, List<String> tags, String source) {
         for (String tag : tags) {
-            // Older tags still reserve a version. They did not publish this feed.
             Parsed prior = GitVersion.existingTag(tag);
             if (!VersionRules.sameTrack(candidate, prior) || !prior.isTrackedRelease()) continue;
-            established |= tag.equals(prior.tag());
             requireAdvance(candidate, prior, source);
         }
-        return established;
     }
 
     private static void requireAdvance(Parsed candidate, Parsed prior, String source) {

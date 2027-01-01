@@ -90,7 +90,7 @@ public abstract class GitVersion implements ValueSource<GitVersion.Identity, Git
     static Parsed existingTag(String tag) {
         Parsed version = VersionRules.parseTag(tag);
         if (version != null || tag.length() > 200) return version;
-        Parsed legacy = VersionRules.parse(tag.replaceFirst("^v?([0-9.]+)-v?", "$1-"));
+        Parsed legacy = VersionRules.parse(tag.replaceFirst("^v?([0-9.]+)(?:-v?|/v)", "$1-"));
         return legacy != null && legacy.isTrackedRelease() ? legacy : null;
     }
 

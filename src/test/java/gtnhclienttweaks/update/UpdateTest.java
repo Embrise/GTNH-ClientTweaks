@@ -90,17 +90,32 @@ class UpdateTest {
         assertTrue(VersionRules.parse("2.9-0.4.1-beta1+dev2_UTC8_20261229_2230_abcdeff").isDevelopment());
     }
 
+    @Test void versionTagsSeparateTheReleasePhaseWithoutChangingTheProductVersion() {
+        String[] labels = {"pre1", "beta2", "beta2+stage1", "rc1", "stable", "stable+stage1", "stable+rev1"};
+        String[] suffixes = {"-pre1", "-beta2", "-beta2+stage1", "-rc1", "", "+stage1", "+rev1"};
+        for (int i = 0; i < labels.length; i++) {
+            String tag = "2.9/v0.4.1/" + labels[i];
+            VersionRules.Parsed version = VersionRules.parseTag(tag);
+            assertEquals("2.9-0.4.1" + suffixes[i], version.value());
+            assertEquals(tag, version.tag());
+            assertEquals((version.isStage() ? "2.9/" : "") + "v0.4.1" + suffixes[i], version.displayVersion());
+        }
+        for (String tag : Arrays.asList("2.9/v0.4.1", "2.9/v0.4.1-beta2", "2.9/0.4.1/beta2",
+                "2.9/v0.4.1/stable-beta2", "2.9/v0.4.1/beta2/stage1", "2.9/v0.4.1/dev1"))
+            assertNull(VersionRules.parseTag(tag), tag);
+    }
+
     @Test void generatesOnlyCanonicalIdentities() {
-        VersionRules.Parsed revision = VersionRules.parseTag("2.9.3/v0.4.1+rev10");
+        VersionRules.Parsed revision = VersionRules.parseTag("2.9.3/v0.4.1/stable+rev10");
         assertEquals("2.9.3-0.4.1+rev10", revision.value());
         assertEquals("v0.4.1+rev10", revision.displayVersion());
-        assertEquals("2.9.3/v0.4.1+rev10", revision.tag());
+        assertEquals("2.9.3/v0.4.1/stable+rev10", revision.tag());
         assertTrue(revision.isStable());
         assertTrue(revision.isRevision());
         assertTrue(VersionRules.isNewerOnSameTrack(revision.value(), "2.9.3-0.4.1"));
         assertTrue(VersionRules.isNewerOnSameTrack("2.9.3-0.4.2-pre1", revision.value()));
         assertTrue(VersionRules.isNewerOnSameTrack(revision.value(), "2.9.3-0.4.1+rev2"));
-        VersionRules.Parsed stage = VersionRules.parseTag("2.9.3/v0.4.1+rev10+stage10");
+        VersionRules.Parsed stage = VersionRules.parseTag("2.9.3/v0.4.1/stable+rev10+stage10");
         assertEquals("2.9.3/v0.4.1+rev10+stage10", stage.displayVersion());
         assertTrue(stage.isStage());
         VersionRules.Parsed dev = VersionRules.developmentVersion(revision, "config-editor", 0,
@@ -724,10 +739,10 @@ class UpdateTest {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         ExecutorService executor = Executors.newFixedThreadPool(2);
         server.setExecutor(executor);
-        String downloadUrl = baseUrl(server) + "/releases/download/2.9%2Fv0.4.1%2Brev10/" + fileName.replace("+", "%2B");
+        String downloadUrl = baseUrl(server) + "/releases/download/2.9%2Fv0.4.1%2Fstable%2Brev10/" + fileName.replace("+", "%2B");
         String manifest = feed(manifestEntry(revision, downloadUrl, sha, bytes.length));
         GatedResponse check = new GatedResponse(server, "/manifest", manifest.getBytes(StandardCharsets.UTF_8));
-        GatedResponse download = new GatedResponse(server, "/releases/download/2.9/v0.4.1+rev10/" + fileName, bytes);
+        GatedResponse download = new GatedResponse(server, "/releases/download/2.9/v0.4.1/stable+rev10/" + fileName, bytes);
         server.start();
         try {
             startAutomatic(mods, old, oldVersion, Collections.emptyMap());

@@ -58,6 +58,14 @@
 - `TransferManifest` 负责 ZIP 内的 `clienttweaks.json`。清单逐文件记录路径、实际导出字节数和 SHA-256。列表和导出完成页读取同一份摘要。导入按实际文件重新扫描，写入前校验整包。`BackupCatalog.Journal` 负责本地恢复点，普通文件和独立存档的恢复规则见[玩家指南](docs/user-guide.md#恢复备份)。
 - `ReleaseFeed` 供构建和客户端共同检查更新清单。`PendingRecord` 在客户端和换包助手之间传递安装信息。[发行指南](releases/README.md#更新清单)说明如何生成候选。
 
+## 兼容标签
+
+在改变兼容状态的提交上打附注标签，例如 `compat/c001/旧版备份/2027.01.01-ON`。同一批兼容项共用三位编号，从 `c001` 递增。日期取该次变更的提交日期。
+
+`ON` 表示启用或恢复，`OFF` 表示暂时停用，`Resolve` 表示正式退场。状态变化时沿用原编号和项名，新增标签并保留历史。
+
+附注写清兼容原因和退场条件，涉及玩家数据时说明如何安全取回。整批说明写在合并提交里，附注可引用该提交。用 `git tag -n99 -l 'compat/c001/*'` 查阅整批记录。
+
 ## 文档维护
 
 按读者要做的事写，先给操作或结论，再补必要的限制。玩家操作写进[使用指南](docs/user-guide.md)，开发细节留在本页，发布步骤写进[发行指南](releases/README.md)。同一件事只写一处，其他地方给链接。改完核对示例和界面用语。
@@ -66,8 +74,8 @@
 
 用 `git log --first-parent --oneline 2.9` 查主线。旧提交中 `Archive:` 指向的标签可能已改名或清理，现存归档以 `git tag -l 'archive/*'` 为准。
 
-用 `git log --oneline archive/2.9/2026-12/rebuild-main-834486d` 查 Rebuild 原主线，`git tag -l 'archive/*/rebuild-*'` 列出它的归档。
+归档按主题分组。用 `git tag -n99 -l 'archive/2.9/Rebuild/*'` 对照原始历史和主线接入点，用 `git log --oneline archive/2.9/Rebuild/原始历史` 查 Rebuild 原主线。若当前主线没有对应提交，只保留原始历史，并在附注中说明原因。
 
-扩展整合包支持范围时，参考 `2.9-v0.4.2-beta1` 的 `tools/packs.py`，用官方原包核对默认值和模组摘要。合成站在线预览保留在 `gh-pages`，布局变化时可从同一标签查阅 `template/preview.html` 和 `tools/preview.py`。两者均独立于日常构建。
+扩展整合包支持范围时，参考提交 `c7fa705` 的 `tools/packs.py`，用官方原包核对默认值和模组摘要。合成站在线预览保留在 `gh-pages`，布局变化时可从同一提交查阅 `template/preview.html` 和 `tools/preview.py`。两者均独立于日常构建。
 
 公开前用 `git ls-files -ci --exclude-standard` 查已跟踪的忽略文件，用 `git log -p origin/2.9..HEAD` 逐笔复查待发内容，另查截图和 `git tag -n99 -l '待发标签'` 的附注。按实际公开基线替换分支名。发现玩家数据、私有路径或凭据时先停止公开。
