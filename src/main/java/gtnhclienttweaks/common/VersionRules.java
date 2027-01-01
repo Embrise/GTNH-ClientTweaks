@@ -105,7 +105,9 @@ public final class VersionRules {
         public String canonicalVersion() { return canonical; }
         public String tag() { return isDev() ? null : canonical; }
         public String jarFileName() { return JAR_PREFIX + value + JAR_SUFFIX; }
-        public String releaseTitle() { return canonical; }
+        public String releaseTitle() {
+            return isSnapshot() ? track + "/snapshot/" + value.substring(value.lastIndexOf('-') + 1) : canonical;
+        }
         public String releaseChannel() {
             if (isDevelopment()) return "internal";
             return isPrerelease() ? "prerelease" : channel;

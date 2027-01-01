@@ -101,7 +101,7 @@ class VersionRulesTest {
         assertEquals(SNAPSHOT, version.value());
         assertEquals("5e92748", version.commit());
         assertEquals("2.9/snapshot-5e92748-UTC+8-202701011113", version.tag());
-        assertEquals(version.tag(), version.releaseTitle());
+        assertEquals("2.9/snapshot/202701011113", version.releaseTitle());
         assertEquals("GTNH-ClientTweaks-2.9-snapshot-5e92748-UTC+8-202701011113.jar", version.jarFileName());
         assertEquals("2.9/snapshot-5e92748", ModVersion.displayVersion(version.value()));
         assertEquals("snapshot", version.releaseChannel());
