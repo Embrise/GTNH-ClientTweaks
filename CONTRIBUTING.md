@@ -85,3 +85,11 @@
 本地推送和 CI [共用规则](.githooks/privacy.py)，检查待发提交的文件、提交说明和标签附注。可用 `python .githooks/privacy.py origin/2.9 HEAD` 预查分支。若中间提交含敏感内容，须处理原提交，仅在末尾删除文件仍会被拦截。
 
 公开前仍需人工复查截图、二进制文件和玩家数据。用 `git ls-files -ci --exclude-standard` 查已跟踪的忽略文件，用 `git log -p origin/2.9..HEAD` 逐笔复查，另查 `git tag -n99 -l '待发标签'` 的附注。按实际公开基线替换分支名。
+
+## PR 规范
+
+标题用简明中文概括改动，省略 Git 提交的类型和范围前缀。正文说明改动原因、验证结果和已知风险，涉及兼容时写清对玩家的影响。
+
+按主要目的选一个 [GitHub 分类标签](https://github.com/Embrise/GTNH-ClientTweaks/labels)（功能、修复、性能、重构、文档、构建、集成、发行）。配套改动写进正文，只有两个同等重要的目的才加第二个标签。外部贡献缺少标签时，由维护者在合入前补齐。
+
+合入前核对目标分支和最后一笔提交，等 `build` 通过。需要保留原始提交和合并关系时，选择 **Create a merge commit**。合入后核对主线并快进同步本地分支。
