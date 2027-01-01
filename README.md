@@ -2,14 +2,14 @@
 
 # GTNH-ClientTweaks
 
-[![Release](https://img.shields.io/github/v/release/Embrise/GTNH-ClientTweaks?label=Release&color=2ea44f)](https://github.com/Embrise/GTNH-ClientTweaks/releases/latest)
+[![Release](https://img.shields.io/badge/dynamic/json?url=https://api.github.com/repos/Embrise/GTNH-ClientTweaks/releases/latest&query=%24.tag_name&label=Release&color=2ea44f)](https://github.com/Embrise/GTNH-ClientTweaks/releases/latest)
 [![CI](https://github.com/Embrise/GTNH-ClientTweaks/actions/workflows/build-and-test.yml/badge.svg?branch=2.9)](https://github.com/Embrise/GTNH-ClientTweaks/actions/workflows/build-and-test.yml)
 [![Downloads](https://img.shields.io/github/downloads/Embrise/GTNH-ClientTweaks/total?label=Downloads&color=007ec6)](https://github.com/Embrise/GTNH-ClientTweaks/releases)
 [![GTNH 2.9.0–2.9.3](https://img.shields.io/badge/GTNH-2.9.0--2.9.3-8a6e38)](docs/user-guide.md)
 
 为 GT New Horizons 打造的非官方客户端辅助模组 · Java 17–26
 
-**升级整合包更轻松，日常游戏更舒适。**
+**升级整合包更轻松，日常游戏更舒爽。**
 
 [使用指南](docs/user-guide.md)　·　[合成站布局预览](https://embrise.github.io/GTNH-ClientTweaks/)　·　[更新日志](releases/)　·　[问题反馈](https://github.com/Embrise/GTNH-ClientTweaks/issues)
 
