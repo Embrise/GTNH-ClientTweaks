@@ -15,25 +15,18 @@ import org.gradle.api.GradleException;
 
 /** Check the public repository and update channel before tagging and in tag CI. */
 public final class ReleaseCheck {
-    private static final String REPOSITORY = "Embrise/GTNH-ClientTweaks";
-    static final String PUBLIC_REPOSITORY = "https://github.com/" + REPOSITORY;
-
     private ReleaseCheck() {}
 
     public static void verify(String tag, File directory, boolean buildingTag) {
         Parsed candidate = VersionRules.parseTag(tag);
-        if (candidate == null) throw new GradleException("Invalid release tag: " + tag);
+        if (candidate == null || candidate.isSnapshot()) throw new GradleException("Expected a regular or stage tag: " + tag);
         if (candidate.isStage()) return;
 
         String localTags = GitVersion.localTags(directory);
         if (!buildingTag && localTags.lines().anyMatch(tag::equals))
             throw new GradleException("Local tag already exists: " + tag);
         try {
-            List<String> tags = otherPublicTags(directory, tag, buildingTag, publicTagRefs(directory));
-            if (candidate.isSnapshot()) {
-                if (tags.contains(tag)) throw new GradleException("Public tag already exists: " + tag);
-                return;
-            }
+            List<String> tags = otherPublicTags(directory, tag, buildingTag, GitHub.refs(directory, "refs/tags/*"));
             check(candidate, tags, localTags, ReleaseCheck::get);
         } catch (IOException e) {
             throw new GradleException("Unable to verify publication of " + tag, e);
@@ -45,7 +38,7 @@ public final class ReleaseCheck {
 
     record Response(int status, String body) {}
 
-    private static Response get(String url) {
+    static Response get(String url) {
         try {
             HttpURLConnection connection = (HttpURLConnection) URI.create(url).toURL().openConnection();
             connection.setConnectTimeout(5000);
@@ -69,40 +62,18 @@ public final class ReleaseCheck {
         }
     }
 
-    private static List<String> publicTagRefs(File directory) throws IOException, InterruptedException {
-        // No credentials or checkout authorization headers are needed for this public repository.
-        ProcessBuilder git = new ProcessBuilder("git", "-c", "credential.helper=", "-c", "http.extraHeader=",
-            "-c", "http.https://github.com/.extraHeader=", "-c", "http.lowSpeedLimit=1", "-c", "http.lowSpeedTime=30",
-            "ls-remote", "--tags", "--refs", PUBLIC_REPOSITORY + ".git").directory(directory).redirectError(ProcessBuilder.Redirect.DISCARD);
-        git.environment().put("GIT_TERMINAL_PROMPT", "0");
-        Process process = git.start();
-        try (var output = process.inputReader(StandardCharsets.UTF_8)) {
-            List<String> tags = output.lines().toList();
-            if (process.waitFor() != 0) throw new GradleException("Cannot read public tags from " + PUBLIC_REPOSITORY);
-            return tags;
-        } finally {
-            process.destroy();
-        }
-    }
-
     // A preflight reserves every spelling. Tag CI sees its own newly pushed ref too.
     static List<String> otherPublicTags(File directory, String tag, boolean buildingTag, List<String> refs) {
         String expected = buildingTag ? GitVersion.tagObjectAtHead(directory, tag) : null;
-        boolean found = false;
+        if (buildingTag && !refs.contains(expected + "\trefs/tags/" + tag))
+            throw new GradleException("Missing or changed public tag: " + tag);
         List<String> others = new ArrayList<>();
         for (String line : refs) {
             int start = line.indexOf("\trefs/tags/");
             if (start < 1) throw new GradleException("Invalid response from git ls-remote");
             String name = line.substring(start + "\trefs/tags/".length());
-            if (buildingTag && tag.equals(name)) {
-                if (!expected.equals(line.substring(0, start)))
-                    throw new GradleException("Public tag differs from the checked-out tag: " + tag);
-                found = true;
-            } else {
-                others.add(name);
-            }
+            if (!name.endsWith("^{}") && !(buildingTag && tag.equals(name))) others.add(name);
         }
-        if (buildingTag && !found) throw new GradleException("Missing public tag: " + tag);
         return others;
     }
 
@@ -115,7 +86,7 @@ public final class ReleaseCheck {
         if (feed.status == 404) {
             // A renamed tag can predate the feed. Check the file's history, including deletions.
             String path = "update/" + candidate.track() + "/" + VersionRules.MANIFEST_NAME;
-            Response history = get.apply("https://api.github.com/repos/" + REPOSITORY
+            Response history = get.apply(GitHub.API
                 + "/commits?sha=gh-pages&path=" + path + "&per_page=1");
             if (history.status != 200)
                 throw new GradleException("Cannot verify gh-pages history for " + path + ": HTTP " + history.status);

@@ -36,11 +36,13 @@ jobs:
         with:
           name: release
           path: build/release
+      - name: Compile the release client without loading the mod build
+        run: javac -d "$RUNNER_TEMP" -sourcepath buildSrc/src/main/java:src/main/java buildSrc/src/main/java/gtnhclienttweaks/gradle/GitHubRelease.java
       - name: Verify draft and publish snapshots
         working-directory: build/release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 -I ../../gradle/release.py prepare
+        run: java -cp "$RUNNER_TEMP" gtnhclienttweaks.gradle.GitHubRelease draft "$(git rev-parse HEAD)"
       - uses: actions/upload-artifact@v7
         if: needs.verify.outputs.channel != 'snapshot'
         with:
@@ -64,7 +66,9 @@ jobs:
           run-id: ${{ inputs.draft_run_id }}
           github-token: ${{ github.token }}
       - name: Verify published release and anonymous downloads
-        run: python3 -I gradle/release.py verify
+        run: |
+          javac -d "$RUNNER_TEMP" -sourcepath buildSrc/src/main/java:src/main/java buildSrc/src/main/java/gtnhclienttweaks/gradle/GitHubRelease.java
+          java -cp "$RUNNER_TEMP" gtnhclienttweaks.gradle.GitHubRelease verify
       - uses: actions/upload-artifact@v7
         with:
           name: verified-update-entry

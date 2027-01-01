@@ -133,7 +133,7 @@ public record ManifestCandidate(String manifest, String v1) {
 
     private static void requirePublishedUrl(String value, String path) {
         URI actual = URI.create(value);
-        URI expected = URI.create(ReleaseCheck.PUBLIC_REPOSITORY + "/releases/" + path);
+        URI expected = URI.create(GitHub.WEB + "/releases/" + path);
         if (!expected.getScheme().equals(actual.getScheme()) || !expected.getAuthority().equals(actual.getAuthority()) || !expected.getPath().equals(actual.getPath())
                 || actual.getRawQuery() != null || actual.getRawFragment() != null)
             throw new GradleException("Expected the published GitHub URL for " + path);

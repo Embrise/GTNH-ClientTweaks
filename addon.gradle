@@ -39,6 +39,8 @@ tasks.named("sourcesJar") {
 
 def behavior = tasks.named("test") {
     exclude "**/ProductionJarTest.class"
+    // Separate JVMs keep static client state isolated across concurrent test classes.
+    maxParallelForks = Math.min(3, gradle.startParameter.maxWorkerCount)
     javaLauncher = javaToolchains.launcherFor { languageVersion = JavaLanguageVersion.of(8) }
     workingDir = layout.buildDirectory.dir("test-instance").get().asFile
     doFirst { workingDir.mkdirs() }

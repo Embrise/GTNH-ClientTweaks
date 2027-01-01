@@ -24,18 +24,20 @@ public final class ReleaseMetadata {
 
     public String range() { return range; }
 
-    public String entry(Parsed release, String minecraftVersion, String digest, long size, String summary) {
-        if (!release.isTrackedRelease() || !track.equals(release.track()))
-            throw new IllegalArgumentException("Expected a public release for " + track);
+    public Map<String, Object> entry(Parsed release, String minecraftVersion, String digest, long size, String summary) {
+        if (release.isDev() || !track.equals(release.track()))
+            throw new IllegalArgumentException("Expected a tagged build for " + track);
         Map<String, Object> fields = new LinkedHashMap<>();
-        fields.put("version", release.value());
         fields.put("fileName", release.jarFileName());
         fields.put("sha256", digest);
         fields.put("size", size);
+        if (!release.isTrackedRelease()) return fields;
+        if (summary == null || summary.isBlank()) throw new IllegalArgumentException("Missing release notes for " + release.tag());
+        fields.put("version", release.value());
         fields.put("mcVersion", minecraftVersion);
         fields.put("gtnhRange", range);
         fields.put("summary", summary);
         fields.put("requiredMods", dependencies);
-        return MiniJson.toJson(fields, true) + "\n";
+        return fields;
     }
 }

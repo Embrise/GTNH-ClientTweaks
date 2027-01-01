@@ -2,24 +2,25 @@
 
 ## 本地开发与验收
 
-按 [AGENTS.md](AGENTS.md) 选工作目录。用 Git 2.41 或更高版本获取完整历史和标签。Gradle 由 JDK 25 启动，同时备好 JDK 8 和 17。推送前检查和快照工具另用 Python 3.9+，只依赖标准库。
+按 [AGENTS.md](AGENTS.md) 选工作目录。用 Git 2.41 或更高版本获取完整历史和标签。Gradle 由 JDK 25 启动，同时备好 JDK 8 和 17。推送前检查直接使用 PATH 中的 JDK 17 或更高版本。
 
 ### 环境和任务
 
-在仓库根目录运行。首次克隆后[启用推送前检查](#推送前检查)。Linux 和 macOS 用 `bash ./gradlew` 替换 `.\gradlew.bat`。依赖已缓存时可加 `--offline`。
+在仓库根目录运行。首次克隆后[启用推送前检查](#推送前检查)。Linux 和 macOS 用 `bash ./gradlew` 替换 `.\gradlew.bat`。依赖已缓存时可加 `--offline`。本地按改动选相关测试，复用已有结果。主线 CI 负责完整检查，发快照前无需在本地再跑 `check`。
 
 | 目的 | 命令 |
 | --- | --- |
+| 纯文档 | `git diff --check`（暂存后加 `--cached`） |
 | 检查 JDK、准备 IDE 源码 | `.\gradlew.bat javaToolchains setupDecompWorkspace` |
 | 只测一个类 | `.\gradlew.bat test --tests '*ClientTest'` |
 | Java 8 行为测试 | `.\gradlew.bat test` |
-| Java 17 生产包与补丁测试 | `.\gradlew.bat productionJarTest` |
-| 完整构建与验证（含构建逻辑） | `.\gradlew.bat build` |
-| 离线测试快照与发行脚本（CI 自动运行） | `python -I -X utf8 gradle/test_release.py` |
+| 生成实机验收包并用 Java 17 测试生产包和补丁 | `.\gradlew.bat productionJarTest` |
+| 只测构建与发行逻辑 | `.\gradlew.bat :buildSrc:test` |
+| 完整检查并生成生产包 | `.\gradlew.bat check` |
 
-构建成功后看 `Production JAR` 输出的生产包路径。测试报告在 `build/reports/tests/` 和 `buildSrc/build/reports/tests/`。版本、[快照发布](releases/README.md#snapshot)与更新清单见[发行指南](releases/README.md)。
+日常保留增量构建结果。需要实机验收时，`productionJarTest` 已生成 `build/libs/` 下的生产包。需要源码包时用 `build`，它已包含 `check`。测试报告在 `build/reports/tests/` 和 `buildSrc/build/reports/tests/`。版本、[快照发布](releases/README.md#snapshot)与更新清单见[发行指南](releases/README.md)。
 
-[Build and test](.github/workflows/build-and-test.yml) 在主线推送和 PR 上自动运行。只改 `docs/` 或根目录的 `README.md`、`CONTRIBUTING.md`、`AGENTS.md` 时，仍检查隐私和差异，跳过构建。需要测试包时，在 GitHub Actions 手动运行该工作流并选择分支，成功后下载 `production`。测试报告仅在失败时上传。
+[Build and test](.github/workflows/build-and-test.yml) 在主线推送和 PR 上自动运行。同一 PR 有新提交时取消旧检查。变更仅限 `docs/`、根目录 Markdown 或 `releases/` 下的 Markdown 时，只检查隐私和差异，跳过 Gradle。其他改动执行一次 `check`。发行标签按[发行指南](releases/README.md)处理。需要测试包时，手动运行该工作流并选择分支，成功后下载 `production`。测试报告仅在失败时上传。
 
 ### 实机验收
 
@@ -78,7 +79,7 @@
 
 每个克隆运行一次 `git config --local core.hooksPath .githooks` 启用推送前检查。已有自定义钩子时，保留原入口并将相同参数和标准输入传给 [.githooks/pre-push](.githooks/pre-push)。
 
-本地推送和 CI [共用规则](.githooks/privacy.py)，检查待发提交的文件、提交说明和标签附注。可用 `python .githooks/privacy.py origin/2.9 HEAD` 预查分支。若中间提交含敏感内容，须处理原提交，仅在末尾删除文件仍会被拦截。
+本地推送和 CI [共用规则](buildSrc/src/main/java/gtnhclienttweaks/gradle/Privacy.java)，检查待发提交的文件、提交说明和标签附注。可用 `java buildSrc/src/main/java/gtnhclienttweaks/gradle/Privacy.java origin/2.9 HEAD` 预查分支。若中间提交含敏感内容，须处理原提交，仅在末尾删除文件仍会被拦截。
 
 公开前仍需人工复查截图、二进制文件和玩家数据。用 `git ls-files -ci --exclude-standard` 查已跟踪的忽略文件，用 `git log -p origin/2.9..HEAD` 逐笔复查，另查 `git tag -n99 -l '待发标签'` 的附注。按实际公开基线替换分支名。
 
@@ -102,4 +103,4 @@
 
 归档按主题分组。用 `git tag -n99 -l 'archive/2.9/Rebuild/*'` 对照原始历史和主线接入点，用 `git log --oneline archive/2.9/Rebuild/原始历史` 查 Rebuild 原主线。若当前主线没有对应提交，只保留原始历史，并在附注中说明原因。
 
-扩展整合包支持范围时，参考提交 `c7fa705` 的 `tools/packs.py`，用官方原包核对默认值和模组摘要。合成站在线预览保留在 `gh-pages`，布局变化时可从同一提交查阅 `template/preview.html` 和 `tools/preview.py`。两者均独立于日常构建。
+扩展整合包支持范围时，用官方原包核对默认值和模组摘要。合成站在线预览保留在 `gh-pages`。历史采样方法和预览模板可参考提交 `c7fa705`，两者均独立于日常构建。

@@ -149,29 +149,37 @@ public abstract class GitVersion implements ValueSource<GitVersion.Identity, Git
         return version;
     }
 
-    private static final class Git {
+    static class Git {
         private final File directory;
         Git(File directory) { this.directory = directory; }
 
         String run(String... args) {
+            return runWithInput(null, args);
+        }
+
+        String runWithInput(String input, String... args) {
             List<String> command = new ArrayList<>();
             command.add("git");
+            command.add("--no-replace-objects");
             command.add("--no-optional-locks");
             command.addAll(Arrays.asList(args));
             try {
                 ProcessBuilder builder = new ProcessBuilder(command).directory(directory).redirectErrorStream(true);
                 builder.environment().put("LC_ALL", "C");
-                // These commands inspect a local checkout and do not need injected network settings.
+                // Do not inherit injected checkout authorization headers.
                 builder.environment().remove("GIT_CONFIG_COUNT");
                 Process process = builder.start();
+                try (var stdin = process.getOutputStream()) {
+                    if (input != null) stdin.write(input.getBytes(StandardCharsets.UTF_8));
+                }
                 String result = new String(process.getInputStream().readAllBytes(), StandardCharsets.UTF_8).trim();
                 if (process.waitFor() != 0) throw new GradleException("git " + String.join(" ", args) + ": " + result);
                 return result;
             } catch (IOException e) {
-                throw new GradleException("Cannot read version from Git in " + directory, e);
+                throw new GradleException("Cannot run git " + args[0], e);
             } catch (InterruptedException e) {
                 Thread.currentThread().interrupt();
-                throw new GradleException("Interrupted while reading Git version", e);
+                throw new GradleException("Interrupted while running Git", e);
             }
         }
     }

@@ -21,12 +21,12 @@ class ManifestCandidateTest {
 
     static Map<String, Object> entry(String machineVersion) {
         var version = VersionRules.parse(machineVersion);
-        String json = METADATA.entry(version, "1.7.10", "a".repeat(64), 123, "Notes " + machineVersion);
-        var result = MiniJson.asObject(MiniJson.parseMetadata(json));
+        var result = METADATA.entry(version, "1.7.10", "a".repeat(64), 123, "Notes " + machineVersion);
         String encodedTag = version.tag().replace("/", "%2F").replace("+", "%2B");
-        result.put("releaseUrl", ReleaseCheck.PUBLIC_REPOSITORY + "/releases/tag/" + encodedTag);
-        result.put("downloadUrl", ReleaseCheck.PUBLIC_REPOSITORY + "/releases/download/" + encodedTag + "/" + version.jarFileName().replace("+", "%2B"));
-        return result;
+        result.put("releaseUrl", GitHub.WEB + "/releases/tag/" + encodedTag);
+        result.put("downloadUrl", GitHub.WEB + "/releases/download/" + encodedTag + "/" + version.jarFileName().replace("+", "%2B"));
+        // The manifest generator consumes the JSON downloaded from CI, including its numeric types.
+        return MiniJson.asObject(MiniJson.parseMetadata(json(result)));
     }
 
     private static String json(Object value) { return MiniJson.toJson(value, false); }
