@@ -6,9 +6,6 @@ on:
   pull_request:
   workflow_dispatch:
   workflow_call:
-    outputs:
-      channel:
-        value: ${{ jobs.build.outputs.channel }}
 
 permissions:
   contents: read
@@ -22,8 +19,6 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    outputs:
-      channel: ${{ steps.release.outputs.channel }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -43,9 +38,10 @@ jobs:
             test "$(git rev-parse HEAD)" = "$(git rev-parse "$GITHUB_SHA^{commit}")"
           elif [[ "$GITHUB_EVENT_NAME" == pull_request ]] ||
                (git cat-file -e "$BASE^{commit}" 2>/dev/null &&
-                git diff --quiet --no-renames "$BASE" HEAD -- . ':!docs/**' ':(exclude,glob)*.md' ':(exclude,glob)releases/**/*.md'); then
+                git diff --quiet --no-renames "$BASE" HEAD -- . ':!docs/**' ':(exclude,glob)*.md' \
+                  ':(exclude,glob)releases/*.md' ':(exclude,glob)releases/*/*.md'); then
             git diff --check "$BASE" HEAD
-            # Rerun a docs-only push to request its first tested snapshot.
+            # Versioned notes are build inputs. Rerun a docs-only push to request its first JAR.
             if [[ "$GITHUB_EVENT_NAME" == pull_request || "$GITHUB_RUN_ATTEMPT" == 1 ]]; then
               echo 'skip_gradle=true' >> "$GITHUB_OUTPUT"
             fi
@@ -60,7 +56,7 @@ jobs:
             25
       - uses: gradle/actions/setup-gradle@v5
         if: steps.scope.outputs.skip_gradle != 'true'
-      - name: Check and stage the mainline snapshot or prepare a regular tag
+      - name: Check and stage one mainline JAR or prepare an internal stage
         id: release
         if: github.event_name == 'push' && steps.scope.outputs.skip_gradle != 'true'
         run: |
@@ -68,10 +64,9 @@ jobs:
             bash ./gradlew --stacktrace prepareRelease "-PreleaseTag=$GITHUB_REF_NAME"
             echo 'artifact=release' >> "$GITHUB_OUTPUT"
           else
-            bash ./gradlew --stacktrace check prepareRelease "-PsnapshotAt=$(date -u +%FT%TZ)"
-            jq -er '"artifact=" + (.tag | sub("/"; "-"))' build/release/release.json >> "$GITHUB_OUTPUT"
+            bash ./gradlew --stacktrace check prepareRelease "-PmainlineAt=$(date -u +%FT%TZ)"
+            jq -er '"artifact=" + (.entry.version // (.tag | sub("/"; "-")))' build/release/release.json >> "$GITHUB_OUTPUT"
           fi
-          jq -er '"channel=" + .channel' build/release/release.json >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v7
         if: steps.release.outputs.artifact
         with:

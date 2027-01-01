@@ -51,7 +51,7 @@ dev 不打标签，stage 有标签。两者均不公开发行、不进入更新�
 .\gradlew.bat publishSnapshot
 ```
 
-主线 CI 在构建时确定快照版本号、UTC+8 时间和更新基准。一次 Gradle 调用完成编译、打包、完整检查和发行文件准备。通过后，GitHub Actions 以机器版号保存受测的 JAR、摘要和[公告模板](snapshot.md)。此时不打标签，也不公开发行。
+没有待发的[常规版定稿](#常规发行与阶段标签)时，主线 CI 在构建时确定快照版本号、UTC+8 时间和更新基准。一次 Gradle 调用完成编译、打包、完整检查和发行文件准备。通过后，GitHub Actions 以机器版号保存受测的 JAR、摘要和[公告模板](snapshot.md)。此时不打标签，也不公开发行。
 
 命令确认本地与远端主线一致，从该提交成功的主线推送记录中取出快照版号，只推送带正文的标签。标签 CI 从同一主线构建取回原包，核对提交、版本、大小和 SHA-256，将正文填入公告后公开为 GitHub Pre-release。全程不再编译或修改 JAR。[附件核验](#发行附件)通过后，命令输出发行链接。快照不改变 Latest、更新清单或开发计数。
 
@@ -90,13 +90,15 @@ dev 不打标签，stage 有标签。两者均不公开发行、不进入更新�
 
 由维护者决定是否发行和常规版号。以下命令用完整的[版本标签](#发行版本)替换 `<标签>`。[快照](#snapshot)直接使用上面的专用入口。
 
-1. 打标签前运行 `.\gradlew.bat verifyReleaseAvailable "-PcandidateTag=<标签>"`。[发行检查](../buildSrc/src/main/java/gtnhclienttweaks/gradle/ReleaseCheck.java)对本地和远端标签按同一规则查重。常规版本另查[更新清单](#更新清单)及历史。内部阶段版跳过联网查重。
-2. 常规版本先在任务分支将草稿定稿为 `releases/<标签>/notes.md`。用本次改动的生产包完成[实机验收](../CONTRIBUTING.md#实机验收)。只在已验证的主线提交上打标签并推送。
-3. [标签 CI](../.github/workflows/build-and-test.yml) 运行 `prepareRelease`，按标签生成生产包并运行 `productionJarTest`。常规版本另做联网查重，准备发行说明和更新条目。内部阶段版到此结束。
-4. [发行工作流](../.github/workflows/release-tags.yml) 创建 GitHub 草稿。按[标题规则](#版本从哪里来)核对标题，检查标签、发行类型和附件后手动公开，记下运行 ID。
+1. 维护者确认版号后，在开发分支将草稿定稿为 `releases/<标签>/notes.md` 并合入主线。主线按本线唯一待发定稿构建，正式版、预发行版和累计修订版都适用。已有标签落在更早提交上的说明视为历史，多份待发定稿会中止构建。只改定稿也会触发完整检查。
+2. 从通过检查的主线运行下载以机器版号命名的产物，用其中的 JAR 完成[实机验收](../CONTRIBUTING.md#实机验收)。运行 `.\gradlew.bat verifyReleaseAvailable "-PcandidateTag=<标签>"`，核对本地和远端标签、[更新清单](#更新清单)及历史。只在该主线提交上打对应标签并推送。
+3. [发行工作流](../.github/workflows/release-tags.yml) 从同一提交的主线检查取回原包，核对标签、版本、说明和 JAR 摘要，重新核对公开标签与更新清单后创建 GitHub 草稿。缺少匹配产物会停止。若产物过期，重跑原主线推送检查，再重试标签工作流。
+4. 按[标题规则](#版本从哪里来)核对标题，检查标签、发行类型和附件后手动公开，记下运行 ID。
 5. 手动运行同一工作流，将上一步的运行 ID 填入 `draft_run_id`。[附件核验](#发行附件)成功后用 `verified-update-entry` 产物[生成候选清单](#离线生成候选清单)。失败时保留原清单，修正后可单独重跑。
 
-如需本地复核，在标签指向当前提交的干净工作树运行 `.\gradlew.bat --offline prepareRelease "-PreleaseTag=<标签>"`，查看 `build/release/`。离线模式跳过联网查重。
+内部阶段版无需发行说明。推送 `+stageN` 标签后，[标签 CI](../.github/workflows/build-and-test.yml) 单独构建阶段验收包并运行 `productionJarTest`，不联网查重或创建草稿。
+
+如需在本地复现标签构建，在标签指向当前提交的干净工作树运行 `.\gradlew.bat --offline prepareRelease "-PreleaseTag=<标签>"`，查看 `build/release/`。离线模式跳过联网查重。
 
 ## 更新清单
 

@@ -1,6 +1,7 @@
 import gtnhclienttweaks.codec.MiniJson
 import gtnhclienttweaks.common.Sha256
 import gtnhclienttweaks.common.VersionRules
+import gtnhclienttweaks.gradle.GitVersion
 import gtnhclienttweaks.gradle.ManifestCandidate
 import gtnhclienttweaks.gradle.ReleaseCheck
 import gtnhclienttweaks.gradle.ReleaseMetadata
@@ -26,12 +27,8 @@ def metadata = new ReleaseMetadata(release.track(), providers.fileContents(compa
 def packRange = metadata.range()
 def notes = release.isTrackedRelease() ? layout.projectDirectory.file("releases/${release.tag()}/notes.md").asFile : null
 def releaseDirectory = layout.buildDirectory.dir("release")
-def head = release.isSnapshot() ? providers.exec {
-    commandLine("git", "rev-parse", "HEAD")
-}.standardOutput.asText.get().trim() : ""
-def tagObject = tag ? providers.exec {
-    commandLine("git", "rev-parse", "--verify", "refs/tags/" + tag)
-}.standardOutput.asText.get().trim() : ""
+def source = gitIdentity.checkout()
+def tagObject = gitIdentity.tagObject()
 def fileOperations = objects.newInstance(DistributionFiles).operations
 
 tasks.named("processResources") {
@@ -56,7 +53,7 @@ def offline = gradle.startParameter.offline
         description = publish ? "Publish a snapshot of the verified mainline with temp/snapshot.md." :
             "Preview the snapshot without creating or pushing a tag. Use --offline for a local preview."
         doLast {
-            new Snapshot(checkout, packRange).run(release, publish, offline)
+            new Snapshot(checkout, packRange).run(release, source, publish, offline)
         }
     }
 }
@@ -70,7 +67,7 @@ tasks.register("verifyReleaseAvailable") {
             throw new GradleException("Expected a matching -PcandidateTag for ${release.track()}.")
         }
         if (offline && !proposed.isStage()) throw new GradleException("Public release checks require online access.")
-        ReleaseCheck.verify(candidate, checkout, !tag.isEmpty())
+        ReleaseCheck.verify(candidate, GitVersion.localTags(checkout), tagObject)
     }
 }
 
@@ -108,14 +105,12 @@ tasks.register("prepareRelease") {
     group = "distribution"
     description = "Stage a tested JAR and its release metadata."
     dependsOn("productionJarTest")
-    if (!offline && release.isTrackedRelease()) dependsOn("verifyReleaseAvailable")
+    if (!offline && tag && release.isTrackedRelease()) dependsOn("verifyReleaseAvailable")
     inputs.property("version", releaseVersion)
     inputs.property("tag", tag)
     inputs.property("tagObject", tagObject)
-    if (release.isSnapshot()) {
-        inputs.property("head", head)
-        inputs.file("releases/snapshot.md")
-    }
+    inputs.property("head", source.head())
+    if (release.isSnapshot()) inputs.file("releases/snapshot.md")
     inputs.property("minecraftVersion", mcVersion)
     inputs.file(compatibility)
     inputs.file(productionJar)
@@ -123,18 +118,14 @@ tasks.register("prepareRelease") {
     outputs.dir(releaseDirectory)
 
     doLast {
-        if (!release.isSnapshot() && (tag.isEmpty() || tag != release.tag())) {
-            throw new GradleException("Check out the intended tag and pass -PreleaseTag=<tag>.")
-        }
+        if (release.isDev()) throw new GradleException("Use -PmainlineAt=<time> or -PreleaseTag=<tag>.")
         File jar = productionJar.get()
         if (jar.name != release.jarFileName() || jar.length() == 0 || jar.length() > VersionRules.MAX_DOWNLOAD_BYTES) {
             throw new GradleException("Invalid release JAR name or download size: $jar")
         }
         def entry = metadata.entry(release, mcVersion, Sha256.computeSha256(jar.toPath()), jar.length(),
-            notes?.getText("UTF-8")?.trim())
-        def receipt = [tag: release.tag(), channel: release.releaseChannel(), entry: entry]
-        if (release.isSnapshot()) receipt.head = head
-        else receipt.tagObject = tagObject
+            notes?.getText("UTF-8")?.strip())
+        def receipt = [tag: release.tag(), channel: release.releaseChannel(), head: source.head(), entry: entry]
         def json = MiniJson.toJson(receipt, true)
         if (json.getBytes("UTF-8").length > VersionRules.MAX_MANIFEST_BYTES)
             throw new GradleException("Release metadata exceeds the client limit")
@@ -145,6 +136,6 @@ tasks.register("prepareRelease") {
             into(destination)
         }
         new File(destination, "release.json").setText(json + "\n", "UTF-8")
-        if (release.isSnapshot()) new Snapshot(checkout, packRange).stage(release, jar, destination, tagObject)
+        if (release.isSnapshot()) new Snapshot(checkout, packRange).stage(release, jar, destination, source.head(), tagObject)
     }
 }

@@ -31,13 +31,16 @@ public final class GitHubRelease {
     }
 
     private static void checkRefs(Parsed tag, String head, String oid) throws Exception {
+        if (tag.isTrackedRelease()) {
+            // This job has no private tags. Check the exact pushed ref and all public spellings in one read.
+            ReleaseCheck.verify(tag.tag(), "", oid);
+            return;
+        }
         String ref = "refs/tags/" + tag.tag();
         var refs = GitHub.refs(null, ref, ref + "^{}", "refs/heads/" + tag.track());
         require(refs.contains(oid + "\t" + ref), "Release tag changed");
-        if (tag.isSnapshot()) {
-            require(refs.contains(head + "\t" + ref + "^{}") && refs.contains(head + "\trefs/heads/" + tag.track()),
-                "Snapshot no longer points at the mainline tip");
-        }
+        require(refs.contains(head + "\t" + ref + "^{}") && refs.contains(head + "\trefs/heads/" + tag.track()),
+            "Snapshot no longer points at the mainline tip");
     }
 
     // Only an empty, matching draft may resume an interrupted upload.
@@ -76,32 +79,37 @@ public final class GitHubRelease {
             && Sha256.computeSha256(jar).equals(entry.get("sha256")), "JAR differs from the tested file");
     }
 
-    static String prepareFiles(Parsed tag, String head, Map<String, Object> receipt) throws Exception {
-        require(tag.tag().equals(receipt.get("tag")) && tag.releaseChannel().equals(receipt.get("channel")),
+    static String prepareFiles(Parsed tag, String head, String oid, Map<String, Object> receipt, Path directory) throws Exception {
+        require(head.equals(receipt.get("head")) && tag.tag().equals(receipt.get("tag"))
+            && tag.releaseChannel().equals(receipt.get("channel")),
             "Wrong release artifact");
-        checkJar(tag, MiniJson.asObject(receipt.get("entry")), Path.of(tag.jarFileName()));
+        var entry = MiniJson.asObject(receipt.get("entry"));
+        checkJar(tag, entry, directory.resolve(tag.jarFileName()));
+        Path file = directory.resolve("notes.md");
+        String notes = Files.readString(file).strip();
+        require(!notes.isEmpty(), "Missing release notes");
         if (tag.isSnapshot()) {
-            String notes = Files.readString(Path.of("notes.md")).strip();
-            require(head.equals(receipt.get("head")) && head.startsWith(tag.commit()) && notes.contains("{notes}"),
+            require(head.startsWith(tag.commit()) && notes.contains("{notes}"),
                 "Snapshot candidate does not match this commit or template");
-            String oid = run("git", "rev-parse", "--verify", "refs/tags/" + tag.tag());
             notes = notes.replace("{notes}", annotation(tag, head, run("git", "cat-file", "tag", oid)));
-            Files.writeString(Path.of("notes.md"), notes + "\n");
-            return oid;
+            Files.writeString(file, notes + "\n");
+        } else {
+            require(tag.value().equals(entry.get("version")) && notes.equals(entry.get("summary")),
+                "Version or release notes differ from the tested update entry");
         }
-        return (String) receipt.get("tagObject");
+        return notes;
     }
 
-    private static void publish(Parsed tag, String head) throws Exception {
-        if (tag.isSnapshot()) {
-            long build = GitHub.workflow(head, tag.track(), "build-and-test", false);
-            run("gh", "run", "download", Long.toString(build), "--repo", GitHub.REPOSITORY, "--name", tag.value());
-        }
+    private static void publish(Parsed tag) throws Exception {
+        String ref = "refs/tags/" + tag.tag();
+        String[] checkout = run("git", "rev-parse", "HEAD", ref, ref + "^{commit}").split("\\R");
+        String head = checkout[0], oid = checkout[1];
+        require(head.equals(checkout[2]), "Tag must point to the checked-out commit");
+        long build = GitHub.workflow(head, tag.track(), "build-and-test", false);
+        run("gh", "run", "download", Long.toString(build), "--repo", GitHub.REPOSITORY, "--name", tag.value());
         var receipt = json(Files.readString(Path.of("release.json")));
-        String oid = prepareFiles(tag, head, receipt);
+        String notes = prepareFiles(tag, head, oid, receipt, Path.of("."));
         var entry = MiniJson.asObject(receipt.get("entry"));
-        String notes = Files.readString(Path.of("notes.md")).strip();
-        require(!notes.isEmpty(), "Missing release notes");
         String jar = tag.jarFileName();
         // Include drafts and reject ambiguous retries. A fresh draft can then be read directly by tag.
         String id = run("gh", "api", RELEASES + "?per_page=100", "--paginate", "--jq",
@@ -172,8 +180,8 @@ public final class GitHubRelease {
             return;
         }
         Parsed tag = VersionRules.parseTag(System.getenv("GITHUB_REF_NAME"));
-        require(args.length == 2 && args[0].equals("draft") && GitHub.REPOSITORY.equals(System.getenv("GITHUB_REPOSITORY"))
+        require(args.length == 1 && args[0].equals("draft") && GitHub.REPOSITORY.equals(System.getenv("GITHUB_REPOSITORY"))
             && tag != null && tag.isPublicBuild(), "Unexpected release request");
-        publish(tag, args[1]);
+        publish(tag);
     }
 }

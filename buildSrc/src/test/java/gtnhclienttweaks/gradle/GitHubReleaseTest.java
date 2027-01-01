@@ -10,6 +10,7 @@ import java.net.ProtocolException;
 import java.net.URI;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -44,6 +45,31 @@ class GitHubReleaseTest {
         assertThrows(IllegalStateException.class, () -> GitHubRelease.checkJar(SNAPSHOT, entry(SNAPSHOT), jar));
         Files.write(jar, new byte[]{1});
         assertThrows(IllegalStateException.class, () -> GitHubRelease.checkJar(SNAPSHOT, entry(SNAPSHOT), jar));
+    }
+
+    @Test void draftsRequireTheExactMainlineCommitVersionChannelAndNotes(@TempDir Path directory) throws Exception {
+        for (String name : List.of("2.9/v0.4.2-beta1", "2.9/v0.4.2", "2.9/v0.4.2+rev1")) {
+            Parsed tag = VersionRules.parseTag(name);
+            Path jar = Files.write(directory.resolve(tag.jarFileName()), JAR);
+            Path notes = Files.writeString(directory.resolve("notes.md"), "说明\n");
+            var data = new HashMap<>(entry(tag));
+            data.put("version", tag.value());
+            data.put("summary", "说明");
+            var receipt = new HashMap<String, Object>(Map.of("tag", name, "head", "commit",
+                "channel", tag.releaseChannel(), "entry", data));
+            assertEquals("说明", GitHubRelease.prepareFiles(tag, "commit", "oid", receipt, directory));
+            assertArrayEquals(JAR, Files.readAllBytes(jar));
+            for (String key : List.of("head", "tag", "channel")) {
+                Object original = receipt.put(key, "wrong");
+                assertThrows(IllegalStateException.class, () -> GitHubRelease.prepareFiles(tag, "commit", "oid", receipt, directory));
+                receipt.put(key, original);
+            }
+            data.put("version", SNAPSHOT.value());
+            assertThrows(IllegalStateException.class, () -> GitHubRelease.prepareFiles(tag, "commit", "oid", receipt, directory));
+            data.put("version", tag.value());
+            Files.writeString(notes, "其他说明");
+            assertThrows(IllegalStateException.class, () -> GitHubRelease.prepareFiles(tag, "commit", "oid", receipt, directory));
+        }
     }
 
     @Test void onlySuccessfulCompletedRunsAuthorizePublication() throws Exception {
