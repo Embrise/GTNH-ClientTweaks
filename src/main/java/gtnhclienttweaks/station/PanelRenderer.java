@@ -1,5 +1,7 @@
 package gtnhclienttweaks.station;
 
+import gtnhclienttweaks.ui.shared.UiChrome;
+import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Gui;
 import net.minecraft.inventory.Slot;
 import tconstruct.tools.gui.GuiBorderWidget;
@@ -9,6 +11,10 @@ import static gtnhclienttweaks.station.Panel.*;
 /** TConstruct's chest atlas and Minecraft slot fields belong in remapped code, outside station.bin. */
 public final class PanelRenderer {
     private PanelRenderer() {}
+
+    public static String fitTitle(String text, int width) {
+        return UiChrome.ellipsis(Minecraft.getMinecraft().fontRenderer, text, width - FRAME - 2);
+    }
 
     public static void shiftSlot(Slot slot, int offset) {
         slot.xDisplayPosition += offset;

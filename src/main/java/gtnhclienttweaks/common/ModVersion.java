@@ -9,10 +9,18 @@ public final class ModVersion {
         return version == null ? raw : version.displayVersion();
     }
 
-    public static String devInfo(String raw) {
+    public record Header(String version, String detail) {}
+
+    public static Header header(String raw, String updateBase) {
         VersionRules.Parsed version = VersionRules.parse(raw);
-        if (version == null || !version.isDev()) return "";
-        return version.devInfo() + (version.isDirty() ? " · §6Dirty" : "");
+        if (version == null) return new Header(raw, "");
+        String detail = version.buildInfo();
+        if (version.isSnapshot()) {
+            if (updateBase != null)
+                detail = L10n.tr("gtnhclienttweaks.chrome.snapshot", displayVersion(updateBase), detail);
+            return new Header(version.track() + "/snapshot", detail);
+        }
+        return new Header(version.displayVersion(), version.isDirty() ? detail + " · §6Dirty" : detail);
     }
 
     public static String stageName(String raw) {

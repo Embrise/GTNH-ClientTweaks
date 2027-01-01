@@ -23,6 +23,22 @@ public final class Layout {
         return Math.max(0, Math.min(left - BOOKMARK_STRIP, right) / CELL);
     }
 
+    // TConstruct assumes at least six columns for small chests and five for scrolling ones.
+    // Only reflow when the chosen storage would extend past the edge of the screen.
+    public static Grid narrowGrid(int width, int height, int slots, int header, int lowerWidth, int slider) {
+        int side = (width - CRAFT_WIDTH) / 2;
+        if (slots <= 0 || lowerWidth <= side) return null;
+        // NEI's nine 20px controls wrap to two or three rows. Keep the sort tab below them.
+        int top = (side < 104 ? 3 : 2) * 20 + 16;
+        int rows = Math.max(1, (height - top - 22 - FRAME - header) / CELL);
+        int columns = (side - FRAME) / CELL;
+        if (slots > columns * rows) columns = (side - FRAME - slider) / CELL;
+        if (columns < 1) return null;
+        rows = Math.min(rows, (slots + columns - 1) / columns);
+        int y = Math.max(top, (height - FRAME - header - rows * CELL) / 2);
+        return new Grid(0, y, columns, rows, 0);
+    }
+
     public static Panel choose(StorageLayout mode, int width, int height, int slots, int header,
                                int lowerWidth, int panelWidth, boolean scrolling, int minBookmarks) {
         if (slots <= 60 || width < 460) return null;

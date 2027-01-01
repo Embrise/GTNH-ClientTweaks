@@ -36,6 +36,29 @@ class StationTest {
         assertTrue(new StorageButtons(10, 14, 110, 0, 0, 128, 80, 320).enabled);
     }
 
+    @Test void narrowChestsFitBetweenTheStationAndTheEdge() {
+        assertNull(Layout.narrowGrid(420, 300, 54, 10, 122, 12));
+        assertNull(Layout.narrowGrid(320, 240, 0, 0, 122, 12));
+        Panel.Grid chest = Layout.narrowGrid(400, 300, 54, 10, 122, 12);
+        assertEquals(5, chest.columns);
+        assertEquals(11, chest.rows);
+        assertTrue(chest.y - 14 >= 40);
+        assertTrue(Layout.narrowGrid(320, 240, 512, 10, 116, 12).y - 14 >= 60);
+        for (int width = 320; width < 420; width++) {
+            int side = (width - Layout.CRAFT_WIDTH) / 2;
+            for (int slots : new int[]{1, 27, 54, 60, 72, 81, 512}) {
+                for (int header : new int[]{0, 10, 20}) {
+                    Panel.Grid grid = Layout.narrowGrid(width, 240, slots, header, 122, 12);
+                    int slider = grid.end() < slots ? 12 : 0;
+                    assertTrue(grid.columns > 0 && grid.rows > 0);
+                    assertTrue(grid.width() + Panel.FRAME + slider <= side);
+                    assertTrue(grid.y + grid.height() + Panel.FRAME + header <= 240 - 22);
+                    assertTrue(grid.rows <= (slots + grid.columns - 1) / grid.columns);
+                }
+            }
+        }
+    }
+
     @Test void onlyAdaptWhenSpaceImprovesWithoutAddingASlider() {
         assertNull(Layout.choose(StorageLayout.SYMMETRIC, 960, 540, 60, 20, 200, 300, false, 2));
         assertNull(Layout.choose(StorageLayout.ADAPTIVE, 960, 540, 200, 20, 60, 200, false, 2));

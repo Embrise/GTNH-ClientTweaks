@@ -3,6 +3,7 @@ key.gtnhclienttweaks.settings=Open Client Tweaks Settings
 gtnhclienttweaks.chrome.settings=Client Tweaks
 gtnhclienttweaks.chrome.migration=Migration & Backup
 gtnhclienttweaks.chrome.credit=Provided by GTNH-ClientTweaks %s
+gtnhclienttweaks.chrome.snapshot=Based on %s · %s
 
 gtnhclienttweaks.menu.settings=Client Tweaks...
 gtnhclienttweaks.menu.settingsReady=Client Tweaks §a(Ready)
@@ -85,7 +86,7 @@ gtnhclienttweaks.update.state.applying=Verifying update before quitting...
 gtnhclienttweaks.update.openedRelease=Opened Releases page in browser
 gtnhclienttweaks.update.releaseUrlFallback=Releases: %s
 gtnhclienttweaks.update.stage.dev=dev
-gtnhclienttweaks.update.stage.snapshot=Snapshot
+gtnhclienttweaks.update.stage.snapshot=snapshot
 gtnhclienttweaks.update.stage.stage=Stage
 gtnhclienttweaks.update.stage.pre=Preview
 gtnhclienttweaks.update.stage.beta=Beta

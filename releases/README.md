@@ -14,11 +14,18 @@
 
 找不到标签时先检查 Git 历史和标签是否完整。只有新兼容线还没有发布记录、维护者已指定起点时，才用 `-PbootstrapVersion=<兼容线>-<起点版本>` 从根提交计数，仍用 `+devN`。
 
-### Snapshot
+### snapshot
 
-快照供玩家从 GitHub 主动下载。按发布日期打标签，例如 `2.9/snapshot/20261231`。JAR 中的完整版本为 `2.9-snapshot-20261231`，游戏内显示 `snapshot-20261231`。同日第二次起在日期后追加 `.2`、`.3`。日期只用于识别快照。
+快照标签格式为 `兼容线/snapshot/UTC8-yyyyMMddHHmm`。按 UTC+8 记录创建时间，每条兼容线每分钟最多发布一个快照。重新构建时沿用标签中的时间。
 
-快照包在 JAR 清单的 `GTNH-Update-Base` 中记录本线最近的常规发布版本。更新器沿用该版本的清单和比较规则，只接受更高的常规版本。快照本身不进入更新清单。请从持续向前发布的主线选取快照，版本号不能保证某项实验改动会保留。
+| 项目 | 示例 |
+| --- | --- |
+| Git 标签 | `2.9/snapshot/UTC8-202701011113` |
+| 发行标题 | `GTNH-ClientTweaks 2.9/snapshot/UTC8-202701011113` |
+| 完整版本 | `2.9-snapshot-UTC8-202701011113` |
+| 发行附件 | `GTNH-ClientTweaks-2.9-snapshot-UTC8-202701011113.jar` 和对应的 `.jar.sha256` |
+
+快照不进入更新清单。构建时将本线最近可追溯的常规发行版本写入 JAR 清单的 `GTNH-Update-Base`。[游戏内显示](../docs/user-guide.md#如何看版本号)和更新器共用这个基准。更新器只接受同线高于基准的常规版本，快照时间不参与比较。
 
 ### 发行版本
 
@@ -60,19 +67,19 @@
 
 ### 旧版更新兼容
 
-普通正式版通过旧版直升验收后，在下方生成命令中追加 `"-PcurrentV1=D:\Review\v1.json"`，传入线上 `update/2.9/v1.json` 的最新副本。核对并一起发布两份候选清单，它们指向同一个 JAR。未传入旧清单、发布预发行版或 `+rev` 时，只更新 `manifest.json`，保留线上 `v1.json`。
+普通正式版通过旧版直升验收后，用 `-PcurrentV1` 传入线上 `update/2.9/v1.json` 的最新副本。核对并一起发布两份候选清单，确保它们指向同一个 JAR。未传入旧清单、发布预发行版或 `+rev` 时，只更新 `manifest.json`，保留线上 `v1.json`。
 
 旧客户端先升级到最近可用的普通正式版，之后通过新版清单获取最新累计修订。停止兼容时可独立移除旧清单生成逻辑和对应测试。
 
 ### 离线生成候选清单
 
-首次建清单时，将核验通过的 `verified-update-entry.json` 传给 `-PverifiedEntry`，并指定 `-PfirstManifest`。
+首次建立 `manifest.json` 用 `-PfirstManifest`。以下示例适用于通过直升验收的普通正式版，同时更新旧清单。若只生成新版清单，去掉 `-PcurrentV1` 参数。
 
 ```powershell
-.\gradlew.bat --offline prepareUpdateManifest -PfirstManifest "-PverifiedEntry=D:\Review\verified-update-entry.json"
+.\gradlew.bat --offline prepareUpdateManifest -PfirstManifest "-PcurrentV1=D:\Review\v1.json" "-PverifiedEntry=D:\Review\verified-update-entry.json"
 ```
 
-后续发行用 `-PcurrentManifest` 指定线上清单的最新副本，以保留已有记录。
+后续发行用 `-PcurrentManifest` 指定线上清单的最新副本，以保留已有记录。需要同步旧清单时同样加上 `-PcurrentV1`。
 
 ```powershell
 .\gradlew.bat --offline prepareUpdateManifest "-PcurrentManifest=D:\Review\manifest.json" "-PverifiedEntry=D:\Review\verified-update-entry.json"

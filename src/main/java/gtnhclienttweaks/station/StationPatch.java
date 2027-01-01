@@ -102,6 +102,16 @@ public final class StationPatch implements IClassTransformer {
         for (MethodNode method : target.methods) {
             for (AbstractInsnNode instruction : method.instructions.toArray()) {
                 if (!(instruction instanceof MethodInsnNode call)) continue;
+                // Fit only the translated inventory name, leaving the station's own title alone.
+                if (method.name.equals("func_146979_b") && call.name.equals("func_74838_a")
+                        && call.desc.equals("(Ljava/lang/String;)Ljava/lang/String;")
+                        && call.getPrevious() instanceof MethodInsnNode name && name.name.equals("func_145825_b")) {
+                    InsnList fit = new InsnList();
+                    fit.add(new VarInsnNode(ALOAD, 0));
+                    fit.add(new InsnNode(SWAP));
+                    fit.add(new MethodInsnNode(INVOKESPECIAL, target.name, "ct$fitTitle", call.desc, false));
+                    method.instructions.insert(call, fit);
+                }
                 if (call.owner.equals(layout) && call.name.equals("<init>")) constructor = call.desc;
                 if (!call.owner.equals(target.name) || !hooks.contains(call.name + call.desc)) continue;
                 matched.add(call.name + call.desc);

@@ -3,6 +3,7 @@ package gtnhclienttweaks.ui.shared;
 import gtnhclienttweaks.common.BuildVersion;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.common.ModVersion;
+import gtnhclienttweaks.update.UpdateManager;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -12,7 +13,6 @@ import org.lwjgl.opengl.GL11;
 
 public final class UiChrome {
     public static final String VERSION = ModVersion.displayVersion(BuildVersion.VALUE);
-    private static final String DEV_INFO = ModVersion.devInfo(BuildVersion.VALUE);
     public static final int CARD_BG = 0x70000000;
     public static final int LIST_BG = 0x84000000;
     public static final int LIST_EDGE = 0xff3e3e3e;
@@ -47,10 +47,17 @@ public final class UiChrome {
 
     /** Settings and migration share columns and a content area; each page spaces its own rows. */
     public static final class EntryLayout {
+        private final int width;
+        private final String credit, detail;
         public final boolean tight;
         public final int left, right, headingY, firstButtonY, statusY, actionY;
 
         public EntryLayout(int width, int height) {
+            this.width = width;
+            UpdateManager.View view = UpdateManager.view();
+            ModVersion.Header header = ModVersion.header(view.current(), view.updateBase());
+            credit = L10n.tr("gtnhclienttweaks.chrome.credit", header.version());
+            detail = header.detail();
             left = width / 2 - ENTRY_WIDTH / 2;
             right = left + ENTRY_WIDTH - COLUMN_WIDTH;
             tight = height < 280;
@@ -67,13 +74,12 @@ public final class UiChrome {
                 actionY = headingY + 170;
             }
         }
-    }
 
-    public static void entryTitle(FontRenderer fr, int width, String title) {
-        centered(fr, title, width / 2, 15, width - 12, TEXT_PRIMARY);
-        String credit = L10n.tr("gtnhclienttweaks.chrome.credit", VERSION);
-        versionLine(fr, credit, width / 2, DEV_INFO.isEmpty() ? 30 : 28, width - 12, TEXT_SUB);
-        if (!DEV_INFO.isEmpty()) versionLine(fr, DEV_INFO, width / 2, 39, width - 12, TEXT_MUTED);
+        public void drawTitle(FontRenderer fr, String title) {
+            centered(fr, title, width / 2, 15, width - 12, TEXT_PRIMARY);
+            versionLine(fr, credit, width / 2, detail.isEmpty() ? 30 : 28, width - 12, TEXT_SUB);
+            if (!detail.isEmpty()) versionLine(fr, detail, width / 2, 39, width - 12, TEXT_MUTED);
+        }
     }
 
     // Preserve the hash on narrow screens even for a long stage and task name.
