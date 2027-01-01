@@ -1,7 +1,6 @@
 package gtnhclienttweaks.migration.merge;
 
 import gtnhclienttweaks.codec.MiniJson;
-import java.awt.Graphics2D;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
@@ -71,10 +70,9 @@ public final class JourneyMap {
         int h = dstImg.getHeight();
         if (w <= 0 || h <= 0 || srcImg.getWidth() != w || srcImg.getHeight() != h) return null;
 
-        BufferedImage srcArgb = toArgb(srcImg);
-        BufferedImage dstArgb = toArgb(dstImg);
-        int[] srcPixels = srcArgb.getRGB(0, 0, w, h, null, 0, w);
-        int[] dstPixels = dstArgb.getRGB(0, 0, w, h, null, 0, w);
+        // Drawing onto a transparent canvas rounds the RGB channels of translucent pixels.
+        int[] srcPixels = srcImg.getRGB(0, 0, w, h, null, 0, w);
+        int[] dstPixels = dstImg.getRGB(0, 0, w, h, null, 0, w);
 
         boolean modified = false;
         for (int i = 0; i < dstPixels.length; i++) {
@@ -89,6 +87,7 @@ public final class JourneyMap {
         }
         if (!modified) return null;
 
+        BufferedImage dstArgb = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
         dstArgb.setRGB(0, 0, w, h, dstPixels, 0, w);
         ByteArrayOutputStream baos = new ByteArrayOutputStream();
         if (!ImageIO.write(dstArgb, "png", baos)) {
@@ -110,17 +109,5 @@ public final class JourneyMap {
                 return reader.read(0);
             } finally { reader.dispose(); }
         }
-    }
-
-    private static BufferedImage toArgb(BufferedImage img) {
-        if (img.getType() == BufferedImage.TYPE_INT_ARGB) return img;
-        BufferedImage copy = new BufferedImage(img.getWidth(), img.getHeight(), BufferedImage.TYPE_INT_ARGB);
-        Graphics2D g = copy.createGraphics();
-        try {
-            g.drawImage(img, 0, 0, null);
-        } finally {
-            g.dispose();
-        }
-        return copy;
     }
 }
