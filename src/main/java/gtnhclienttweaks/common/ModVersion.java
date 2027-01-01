@@ -16,13 +16,11 @@ public final class ModVersion {
     }
 
     public static Header header(String raw, String updateBase, boolean credit) {
-        VersionRules.Parsed base = VersionRules.parse(updateBase);
-        VersionRules.Parsed version = VersionRules.parse(raw, base != null && base.isTrackedRelease() ? base.track() : "");
+        VersionRules.Parsed version = VersionRules.parseBuild(raw);
         String shown = version == null ? raw : version.displayVersion();
         String detail = "";
         if (version != null && version.isSnapshot()) {
-            if (VersionRules.sameTrack(version, base) && base.isTrackedRelease())
-                detail = L10n.tr("gtnhclienttweaks.chrome.snapshotBase", base.displayVersion());
+            if (updateBase != null) detail = L10n.tr("gtnhclienttweaks.chrome.snapshotBase", displayVersion(updateBase));
             // The entire identifier gets its own line even at the minimum GUI width.
             if (credit) return new Header(L10n.tr("gtnhclienttweaks.chrome.provider")
                 + (detail.isEmpty() ? "" : " · " + detail), shown);

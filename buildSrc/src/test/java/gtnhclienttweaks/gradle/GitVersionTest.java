@@ -71,8 +71,7 @@ class GitVersionTest {
         Path template = Files.createDirectories(directory.resolve("releases")).resolve("snapshot.md");
         Files.writeString(template, "{snapshot}\n{notes} {version} {built} {short}");
         String body = snapshot.render(release, VersionRules.parse("2.9-0.4.2-beta1"), head, "修复书签 {snapshot}");
-        assertEquals(tag + "-UTC+8-" + release.commit() + "\n修复书签 {snapshot} v0.4.2-beta1 2027 年 1 月 1 日 12:34（UTC+8） "
-            + release.commit(), body);
+        assertEquals(release.displayVersion() + "\n修复书签 {snapshot} v0.4.2-beta1 " + release.buildInfo() + " " + release.commit(), body);
     }
 
     @Test void onlyOneUnexpiredArtifactFromTheExactMainlineCommitCanBeTagged() throws Exception {

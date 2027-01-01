@@ -115,13 +115,14 @@ class VersionRulesTest {
             assertEquals(tag, VersionRules.parseTag(tag, version.commit()).tag());
         assertEquals("2.10/snapshot-202701010000",
             VersionRules.snapshotVersion("2.10", "abc1234c", "2026-12-31T16:00:00Z").tag());
-        for (String bad : Arrays.asList("202602290000", "202701012400", "20270101111300", "202701011113/1"))
+        for (String bad : Arrays.asList("202602290000", "202613011113", "202701012400", "202701011160",
+                "20270101113", "20270101111300", "202701011113/1")) {
             assertNull(VersionRules.parseTag("2.9/snapshot-" + bad, version.commit()), bad);
+            assertNull(VersionRules.parse("snapshot-" + bad + "-UTC+8-5e92748"), bad);
+        }
         assertNull(VersionRules.parseTag("2.9/snapshot/202701011113", version.commit()));
         assertNull(VersionRules.parseTag("2.9/snapshot-5e92748-UTC+8-202701011113", version.commit()));
         for (String bad : Arrays.asList("20261231", "20261231.2", "202701011113", "202701011113-UTC+8",
-                "202602291113-UTC+8-5e92748", "202613011113-UTC+8-5e92748", "202701012400-UTC+8-5e92748",
-                "202701011160-UTC+8-5e92748", "20270101113-UTC+8-5e92748", "20270101111300-UTC+8-5e92748",
                 "202701011113-UTC8-5e92748", "202701011113-UTC-8-5e92748", "202701011113-UTC+8-5e9274",
                 "202701011113-UTC+8-5e92748-dirty", "5e92748-UTC+8-202701011113", "202701011113-UTC+8-ABCDEF0")) {
             assertNull(VersionRules.parse("snapshot-" + bad), bad);
@@ -138,10 +139,9 @@ class VersionRulesTest {
         assertNull(bare.tag());
         assertFalse(VersionRules.sameTrack(bare, bare));
         assertEquals("", VersionRules.extractTrack(SNAPSHOT));
-        assertNull(VersionRules.parse(SNAPSHOT, "../2.9"));
         assertThrows(IllegalArgumentException.class, () -> VersionRules.snapshotVersion("", "abcdef0", "2027-01-01T03:13Z"));
-        VersionRules.Parsed known = VersionRules.parse(SNAPSHOT, "2.9");
-        assertFalse(VersionRules.sameTrack(known, VersionRules.parse(SNAPSHOT, "2.10")));
+        VersionRules.Parsed known = VersionRules.parseBuild(SNAPSHOT);
+        assertFalse(VersionRules.sameTrack(known, VersionRules.parseTag("2.10/snapshot-202701011113", known.commit())));
         String oldName = "GTNH-ClientTweaks-2.9-snapshot-5e92748-UTC+8-202701011113.jar";
         VersionRules.Parsed old = VersionRules.parseInstalledJarName(oldName);
         assertEquals(oldName, old.jarFileName());
@@ -157,7 +157,7 @@ class VersionRulesTest {
             ModVersion.header(SNAPSHOT, beta));
         assertEquals(new ModVersion.Header("Provided by GTNH-ClientTweaks · Based on v0.4.2-beta1", "2.9/" + SNAPSHOT),
             ModVersion.header(SNAPSHOT, beta, true));
-        assertEquals(new ModVersion.Header(SNAPSHOT, ""), ModVersion.header(SNAPSHOT, null));
+        assertEquals(new ModVersion.Header("2.9/" + SNAPSHOT, ""), ModVersion.header(SNAPSHOT, null));
         assertEquals(new ModVersion.Header("Provided by GTNH-ClientTweaks v0.4.2-beta1", ""), ModVersion.header(beta, beta, true));
         assertEquals("v0.4.2-beta1", ModVersion.displayVersion(beta));
         assertEquals(new ModVersion.Header("2.9/dev3-ac10f3c", "Based on v0.4.2-beta1 · 2026-12-31 20:56 (UTC+8)"),

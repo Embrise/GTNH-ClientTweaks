@@ -21,7 +21,7 @@ tasks.named("check") {
 def mcVersion = providers.gradleProperty("minecraftVersion").get()
 def releaseVersion = version.toString()
 def tag = providers.gradleProperty("releaseTag").getOrElse("")
-def release = VersionRules.parse(releaseVersion, providers.gradleProperty("versionTrack").get())
+def release = VersionRules.parseBuild(releaseVersion)
 def compatibility = layout.projectDirectory.file("releases/${release.track()}/compatibility.json")
 def metadata = new ReleaseMetadata(release.track(), providers.fileContents(compatibility).asText.get())
 def packRange = metadata.range()
@@ -29,6 +29,7 @@ def notes = release.isTrackedRelease() ? layout.projectDirectory.file("releases/
 def releaseDirectory = layout.buildDirectory.dir("release")
 def source = gitIdentity.checkout()
 def tagObject = gitIdentity.tagObject()
+def snapshotBase = gitIdentity.snapshotBase()
 def fileOperations = objects.newInstance(DistributionFiles).operations
 
 tasks.named("processResources") {
@@ -41,16 +42,12 @@ tasks.named("processResources") {
 tasks.named("productionJarTest") {
     systemProperty "productionJar", productionJar.get().absolutePath
     systemProperty "gtnhRange", packRange
-    if (release.isSnapshot()) {
-        systemProperty "snapshotBase", gitIdentity.snapshotBase()
-        systemProperty "snapshotTag", release.tag()
-    }
+    if (snapshotBase != null) systemProperty "snapshotBase", snapshotBase
 }
 
-if (release.isSnapshot()) {
+if (snapshotBase != null) {
     tasks.named("jar") {
-        manifest.attributes([(VersionRules.UPDATE_BASE_ATTRIBUTE): gitIdentity.snapshotBase(),
-                             (VersionRules.SNAPSHOT_TAG_ATTRIBUTE): release.tag()])
+        manifest.attributes([(VersionRules.UPDATE_BASE_ATTRIBUTE): snapshotBase])
     }
 }
 
@@ -148,6 +145,6 @@ tasks.register("prepareRelease") {
             into(destination)
         }
         new File(destination, "release.json").setText(json + "\n", "UTF-8")
-        if (release.isSnapshot()) new Snapshot(checkout, packRange).stage(release, jar, destination, source.head(), tagObject)
+        if (release.isSnapshot()) new Snapshot(checkout, packRange).stage(release, snapshotBase, destination, source.head(), tagObject)
     }
 }

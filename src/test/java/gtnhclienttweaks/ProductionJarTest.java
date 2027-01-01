@@ -44,7 +44,7 @@ class ProductionJarTest {
     private final File artifact = new File(System.getProperty("productionJar"));
 
     @Test void forgeAndUpdaterCanFindTheMod() throws IOException {
-        VersionRules.Parsed version = VersionRules.parse(BuildVersion.VALUE);
+        VersionRules.Parsed version = VersionRules.parseBuild(BuildVersion.VALUE);
         assertNotNull(version, BuildVersion.VALUE);
         assertEquals(version.jarFileName(), artifact.getName());
         assertEquals(version.isTrackedRelease(), VersionRules.matchesReleaseJarName(BuildVersion.VALUE, artifact.getName()));
@@ -56,19 +56,11 @@ class ProductionJarTest {
             }
             Attributes attrs = jar.getManifest().getMainAttributes();
             String base = attrs.getValue("GTNH-Update-Base");
-            String tag = attrs.getValue("GTNH-Snapshot-Tag");
             if (version.isSnapshot()) {
                 assertTrue(VersionRules.isTrackedRelease(base));
-                assertEquals(System.getProperty("snapshotTag"), tag);
-                VersionRules.Parsed tagged = VersionRules.parseTag(tag, version.commit());
-                assertNotNull(tagged);
-                assertEquals(version.value(), tagged.value());
-                assertEquals(tagged.track(), VersionRules.extractTrack(base));
+                assertEquals(version.track(), VersionRules.extractTrack(base));
                 assertEquals(System.getProperty("snapshotBase"), base);
-            } else {
-                assertNull(base);
-                assertNull(tag);
-            }
+            } else assertNull(base);
             assertEquals("gtnhclienttweaks.Plugin", attrs.getValue("FMLCorePlugin"));
             assertEquals("true", attrs.getValue("FMLCorePluginContainsFMLMod"));
             for (String entry : new String[]{"LICENSE", "gtnhclienttweaks/ClientTweaks.class",

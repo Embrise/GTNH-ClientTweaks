@@ -271,24 +271,16 @@ public final class UpdateApplier {
         try (java.util.jar.JarFile file = new java.util.jar.JarFile(jar.toFile(), false)) {
             java.util.jar.Manifest manifest = file.getManifest();
             if (manifest == null) return null;
-            java.util.jar.Attributes attributes = manifest.getMainAttributes();
-            if (running.track().isEmpty()) {
-                VersionRules.Parsed tagged = VersionRules.parseTag(attributes.getValue(VersionRules.SNAPSHOT_TAG_ATTRIBUTE), running.commit());
-                if (tagged == null || !running.value().equals(tagged.value())) return null;
-                running = tagged;
-            }
-            VersionRules.Parsed base = VersionRules.parse(attributes.getValue(VersionRules.UPDATE_BASE_ATTRIBUTE));
-            return VersionRules.sameTrack(running, base) && base.isTrackedRelease() ? base.value() : null;
+            VersionRules.Parsed base = VersionRules.parse(manifest.getMainAttributes().getValue(VersionRules.UPDATE_BASE_ATTRIBUTE));
+            return VersionRules.sameInstallTrack(running, base) && base.isTrackedRelease() ? base.value() : null;
         } catch (IOException | RuntimeException unreadable) {
             return null;
         }
     }
 
-    // A snapshot filename carries no track. The installed bytes must already match the target.
     static boolean standardNames(Path active, Path target) {
-        VersionRules.Parsed from = VersionRules.parseInstalledJarName(active.getFileName().toString());
-        VersionRules.Parsed to = VersionRules.parseInstalledJarName(target.getFileName().toString());
-        return VersionRules.sameTrack(from, to) || from != null && from.track().isEmpty() && to != null && to.isTrackedRelease();
+        return VersionRules.sameInstallTrack(VersionRules.parseInstalledJarName(active.getFileName().toString()),
+            VersionRules.parseInstalledJarName(target.getFileName().toString()));
     }
 
     // A client preflight is only a hint. Recheck in the helper after the game has exited.
@@ -442,8 +434,7 @@ public final class UpdateApplier {
         if (backupName == null) backupName = active.getFileName().toString();
         VersionRules.Parsed current = VersionRules.parseInstalledJarName(backupName);
         VersionRules.Parsed target = VersionRules.parseReleaseJarName(advertised.getFileName().toString());
-        // The definitive track check below uses the original JAR, not an unqualified snapshot filename.
-        if (current == null || target == null
+        if (!VersionRules.sameInstallTrack(current, target)
                 || !pending.getFileName().toString().equals(target.jarFileName() + PendingRecord.SUFFIX)) return false;
 
         Path transaction = null, oldProof = null, pendingProof = null, incoming = null, held = null, backup = null;

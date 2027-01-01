@@ -23,8 +23,8 @@ class ReleaseMetadataTest {
             assertEquals("变更\n说明", entry.get("summary"));
             assertEquals(Map.of("example", Map.of("min", "1.2", "max", "1.10")), entry.get("requiredMods"));
         }
-        for (String version : new String[]{"2.10-1.2.3-stage1", "snapshot-202701011113-UTC+8-5e92748"}) {
-            var tag = VersionRules.parse(version, "2.10");
+        for (var tag : java.util.List.of(VersionRules.parse("2.10-1.2.3-stage1"),
+                VersionRules.parseTag("2.10/snapshot-202701011113", "5e92748"))) {
             assertEquals(Map.of("fileName", tag.jarFileName(), "sha256", "a".repeat(64), "size", 123L),
                 metadata.entry(tag, "1.7.10", "a".repeat(64), 123, null));
         }

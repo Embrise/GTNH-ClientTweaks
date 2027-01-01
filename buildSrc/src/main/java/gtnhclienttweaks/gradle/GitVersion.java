@@ -25,7 +25,6 @@ public abstract class GitVersion implements ValueSource<GitVersion.Identity, Git
 
     public interface Parameters extends ValueSourceParameters {
         Property<File> getDirectory();
-        Property<String> getTrack();
         Property<String> getBootstrapVersion();
         Property<String> getReleaseTag();
         Property<String> getMainlineAt();
@@ -33,7 +32,7 @@ public abstract class GitVersion implements ValueSource<GitVersion.Identity, Git
 
     @Override public Identity obtain() {
         Parameters p = getParameters();
-        return resolve(p.getDirectory().get(), p.getTrack().get(), p.getBootstrapVersion().getOrElse(""),
+        return resolve(p.getDirectory().get(), VersionRules.CURRENT_TRACK, p.getBootstrapVersion().getOrElse(""),
             p.getReleaseTag().getOrElse(""), p.getMainlineAt().getOrElse(""));
     }
 

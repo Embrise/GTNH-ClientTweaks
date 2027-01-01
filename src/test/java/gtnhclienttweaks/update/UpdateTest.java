@@ -98,6 +98,9 @@ class UpdateTest {
             Method check = helper.getDeclaredMethod("standardNames", Path.class, Path.class);
             check.setAccessible(true);
             Path current = Paths.get("GTNH-ClientTweaks-2.9-0.4.1.jar");
+            Path snapshot = Paths.get(VersionRules.parse(SNAPSHOT).jarFileName());
+            assertEquals(true, check.invoke(null, snapshot, current));
+            assertEquals(false, check.invoke(null, snapshot, Paths.get("GTNH-ClientTweaks-2.10-0.4.2.jar")));
             assertEquals(true, check.invoke(null, current, Paths.get("GTNH-ClientTweaks-2.9-0.4.2-rc1.jar")));
             assertEquals(false, check.invoke(null, current, Paths.get("GTNH-ClientTweaks-2.10-0.4.2.jar")));
             assertEquals(false, check.invoke(null, current, Paths.get("GTNH-ClientTweaks-2.9-2147483648.0.0.jar")));
@@ -415,8 +418,8 @@ class UpdateTest {
             backups[i] = rollback(writeUpdateJar(mods, "2.9-0.4." + (i + 1)), 10000 + i * 5000L);
         }
         Path snapshot = rollback(writeUpdateJar(mods, SNAPSHOT, "2.9-0.4.1"), 3000);
-        Path foreign = rollback(writeUpdateJar(mods, SNAPSHOT, "2.10-0.4.1", "2.10/snapshot-202701011113"), 2000);
-        Path unknown = rollback(writeUpdateJar(mods, SNAPSHOT, "2.9-0.4.1", null), 1000);
+        Path foreign = rollback(writeUpdateJar(mods, SNAPSHOT, "2.10-0.4.1"), 2000);
+        Path unknown = rollback(writeUpdateJar(mods, SNAPSHOT), 1000);
         Path other = Files.copy(backups[0], mods.resolve(backups[0].getFileName().toString()
             .replace(UpdateApplier.ROLLBACK_SUFFIX, ".ct-rollback")));
         Files.setLastModifiedTime(other, java.nio.file.attribute.FileTime.fromMillis(5000));
@@ -548,17 +551,11 @@ class UpdateTest {
         }
     }
 
-    @Test void snapshotsNeedAMatchingTagAndBaseWhileHistoricalJarsKeepTheirTrack(@TempDir Path mods) throws IOException {
+    @Test void historicalSnapshotJarsKeepTheirOwnTrack(@TempDir Path mods) throws IOException {
         String base = "2.9-0.4.2-beta1";
-        for (String tag : Arrays.asList(null, "2.9/snapshot/202701011113", "2.9/snapshot-202701011114",
-                "2.10/snapshot-202701011113", "2.9/v0.4.2")) {
-            Path jar = writeUpdateJar(mods, SNAPSHOT, base, tag);
-            assertNull(UpdateApplier.updateBase(VersionRules.parse(SNAPSHOT), jar), tag);
-        }
         String legacy = "2.9-snapshot-5e92748-UTC+8-202701011113";
-        Path jar = writeUpdateJar(mods, legacy, base, null);
-        assertEquals(base, UpdateApplier.updateBase(VersionRules.parse(legacy), jar));
-        assertNull(UpdateApplier.updateBase(VersionRules.parse(legacy), writeUpdateJar(mods, legacy, "2.10-0.4.1", null)));
+        assertEquals(base, UpdateApplier.updateBase(VersionRules.parse(legacy), writeUpdateJar(mods, legacy, base)));
+        assertNull(UpdateApplier.updateBase(VersionRules.parse(legacy), writeUpdateJar(mods, legacy, "2.10-0.4.1")));
     }
 
     @Test void snapshotCanOnlyMoveToANewerRegularRelease(@TempDir Path mods) throws Exception {
@@ -836,17 +833,11 @@ class UpdateTest {
     }
 
     private static Path writeUpdateJar(Path folder, String version, String base) throws IOException {
-        return writeUpdateJar(folder, version, base, SNAPSHOT.equals(version) ? "2.9/snapshot-202701011113" : null);
-    }
-
-    private static Path writeUpdateJar(Path folder, String version, String base, String tag) throws IOException {
         Path file = folder.resolve(VersionRules.parse(version).jarFileName());
         try (ZipOutputStream out = new ZipOutputStream(Files.newOutputStream(file))) {
-            if (base != null || tag != null) {
+            if (base != null) {
                 out.putNextEntry(new ZipEntry("META-INF/MANIFEST.MF"));
-                out.write(("Manifest-Version: 1.0\r\n"
-                    + (base == null ? "" : "GTNH-Update-Base: " + base + "\r\n")
-                    + (tag == null ? "" : "GTNH-Snapshot-Tag: " + tag + "\r\n") + "\r\n").getBytes(StandardCharsets.UTF_8));
+                out.write(("Manifest-Version: 1.0\r\nGTNH-Update-Base: " + base + "\r\n\r\n").getBytes(StandardCharsets.UTF_8));
             }
             out.putNextEntry(new ZipEntry("mcmod.info"));
             out.write(("[{\"modid\":\"gtnhclienttweaks\",\"version\":\"" + version + "\"}]").getBytes(StandardCharsets.UTF_8));

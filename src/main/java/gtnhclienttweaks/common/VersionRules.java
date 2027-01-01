@@ -13,13 +13,13 @@ import java.util.regex.Pattern;
 public final class VersionRules {
     private VersionRules() {}
 
+    public static final String CURRENT_TRACK = "2.9";
     public static final String MANIFEST_NAME = "manifest.json";
     public static final int MAX_MANIFEST_BYTES = 2 * 1024 * 1024;
     public static final int MAX_DOWNLOAD_BYTES = 20 * 1024 * 1024;
     public static final String MANIFEST_BASE_URL = "https://embrise.github.io/GTNH-ClientTweaks/update/";
 
     public static final String UPDATE_BASE_ATTRIBUTE = "GTNH-Update-Base";
-    public static final String SNAPSHOT_TAG_ATTRIBUTE = "GTNH-Snapshot-Tag";
     private static final String JAR_PREFIX = "GTNH-ClientTweaks-";
     private static final String JAR_SUFFIX = ".jar";
     private static final String NUMBER = "(?:0|[1-9][0-9]*)";
@@ -42,9 +42,11 @@ public final class VersionRules {
         + "(?:-stage(?<stageNumber>" + POSITIVE + "))?"
         + "(?:-(?<label>dev(?<count>" + NUMBER + ")(?:-" + TASK + ")?" + COMMIT + ")" + STAMP + "(?<dirty>-dirty)?)?"
     );
-    private static final Pattern SNAPSHOT = Pattern.compile("snapshot-" + MINUTE + "-" + Pattern.quote(ZONE) + COMMIT);
+    private static final String SNAPSHOT_PREFIX = "snapshot-";
+    private static final String SNAPSHOT_LABEL = SNAPSHOT_PREFIX + MINUTE;
+    private static final Pattern SNAPSHOT = Pattern.compile(SNAPSHOT_LABEL + "-" + Pattern.quote(ZONE) + COMMIT);
     private static final Pattern LEGACY_SNAPSHOT = Pattern.compile(LINE + "snapshot" + COMMIT + STAMP);
-    private static final Pattern TAG = Pattern.compile("(" + TRACK + ")/(?:v([^/]+)|snapshot-([0-9]{12}))");
+    private static final Pattern TAG = Pattern.compile("(" + TRACK + ")/(?:v([^/]+)|" + SNAPSHOT_LABEL + ")");
 
     /** All external spellings are derived here, before localization or Git operations. */
     public static final class Parsed {
@@ -63,8 +65,8 @@ public final class VersionRules {
                 + " (" + ZONE + ")";
             if (m.pattern() != VERSION) {
                 channel = "snapshot";
-                label = "snapshot-" + m.group("time");
-                canonical = (track.isEmpty() ? "" : track + "/") + snapshotName(m.group("time"), commit);
+                label = snapshotName(m.group("time"), commit);
+                canonical = track.isEmpty() ? label : snapshotTagPrefix(track) + m.group("time");
                 publicBase = displayBase = null;
                 order = null;
                 stage = 0;
@@ -107,10 +109,7 @@ public final class VersionRules {
         public boolean isPublicBuild() { return !isDevelopment(); }
 
         public String canonicalVersion() { return canonical; }
-        public String tag() {
-            if (isDev() || track.isEmpty()) return null;
-            return isSnapshot() ? track + "/" + label : canonical;
-        }
+        public String tag() { return isDev() || track.isEmpty() ? null : canonical; }
         public String jarFileName() { return JAR_PREFIX + value + JAR_SUFFIX; }
         public String releaseChannel() {
             if (isDevelopment()) return "internal";
@@ -119,8 +118,7 @@ public final class VersionRules {
 
         String displayBase() { return displayBase; }
         public String displayVersion() {
-            if (isSnapshot()) return canonical;
-            if (label != null) return track + "/" + label;
+            if (label != null) return track.isEmpty() ? label : track + "/" + label;
             return isStage() ? canonical : displayBase;
         }
 
@@ -145,17 +143,20 @@ public final class VersionRules {
         return parse(raw, "");
     }
 
-    public static Parsed parse(String raw, String snapshotTrack) {
+    /** Only a build from this line can supply the missing track of a bare snapshot. */
+    public static Parsed parseBuild(String raw) {
+        return parse(raw, CURRENT_TRACK);
+    }
+
+    private static Parsed parse(String raw, String snapshotTrack) {
         if (raw == null || raw.length() > 200) return null;
         try {
             Matcher m = SNAPSHOT.matcher(raw);
-            if (m.matches()) {
-                if (snapshotTrack == null || !snapshotTrack.isEmpty() && !snapshotTrack.matches(TRACK)) return null;
-                return new Parsed(m, snapshotTrack);
-            }
+            if (m.matches()) return new Parsed(m, snapshotTrack);
             m = VERSION.matcher(raw);
             if (m.matches()) return new Parsed(m, "");
             // Historical JARs, backups and transfer records retain their original machine identity.
+            if (!snapshotTrack.isEmpty()) return null;
             m = LEGACY_SNAPSHOT.matcher(raw);
             return m.matches() ? new Parsed(m, "") : null;
         } catch (NumberFormatException | java.time.DateTimeException invalid) {
@@ -184,7 +185,7 @@ public final class VersionRules {
         String track = matcher.group(1), part = matcher.group(2);
         if (part == null && snapshotCommit == null) return null;
         Parsed version = part != null ? parse(track + "-" + part.replace('+', '-'))
-            : parse(snapshotName(matcher.group(3), snapshotCommit), track);
+            : parse(snapshotName(matcher.group("time"), snapshotCommit), track);
         return version != null && tag.equals(version.tag()) ? version : null;
     }
 
@@ -218,13 +219,17 @@ public final class VersionRules {
         return TIME.format(OffsetDateTime.parse(date).withOffsetSameInstant(ZoneOffset.ofHours(8)));
     }
 
+    public static String snapshotTagPrefix(String track) {
+        return track + "/" + SNAPSHOT_PREFIX;
+    }
+
     private static String snapshotName(String time, String hash) {
-        return "snapshot-" + time + "-" + ZONE + "-" + hash;
+        return SNAPSHOT_PREFIX + time + "-" + ZONE + "-" + hash;
     }
 
     public static Parsed snapshotVersion(String track, String hash, String created) {
-        Parsed version = parse(snapshotName(minute(created), hash), track);
-        if (version == null || version.tag() == null) throw new IllegalArgumentException("Invalid snapshot version");
+        Parsed version = parseTag(snapshotTagPrefix(track) + minute(created), hash);
+        if (version == null) throw new IllegalArgumentException("Invalid snapshot version");
         return version;
     }
 
@@ -279,6 +284,12 @@ public final class VersionRules {
 
     public static boolean sameTrack(Parsed first, Parsed second) {
         return first != null && second != null && !first.track().isEmpty() && first.track().equals(second.track());
+    }
+
+    /** The running installer belongs to this build. The proposed release must identify its own track. */
+    public static boolean sameInstallTrack(Parsed installed, Parsed target) {
+        return installed != null && target != null
+            && (installed.track.isEmpty() ? CURRENT_TRACK : installed.track).equals(target.track);
     }
 
     public static boolean isNewerOnSameTrack(String candidate, String current) {

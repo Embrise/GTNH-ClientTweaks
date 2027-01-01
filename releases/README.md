@@ -68,17 +68,17 @@ dev 不打标签，stage 有标签。两者均不公开发行、不进入更新�
 
 时间取主线构建时的 UTC+8 时间，精确到分钟（`yyyyMMddHHmm`）。机器版号省略兼容线，末尾保留受测提交的短哈希。公告模板自动在「快照说明」下写入完整版本号，正文无需重复。自动入口复用该提交已有的快照。
 
-JAR 清单中的 `GTNH-Snapshot-Tag` 记录标签，`GTNH-Update-Base` 记录同线最近可追溯的**常规发行版**，跳过 stage。[游戏内显示](../docs/user-guide.md#如何看版本号)和更新器共用这个基准。更新器核对标签时间和兼容线，只接受同线高于基准的常规版本，快照时间和哈希不参与版本排序。
+JAR 清单的 `GTNH-Update-Base` 记录同线最近可追溯的常规发行版，跳过 stage。[游戏内显示](../docs/user-guide.md#如何看版本号)和更新器共用这个基准。基准缺失或跨线时停用更新。快照时间和哈希不参与版本排序。
 
 ### 发行版本
 
 同一版本按 `preN` → `betaN` → `rcN` → 正式版发布。可以跳过预发行阶段，序号从 1 递增。正式版的累计修订用 `+rev1`、`+rev2`，每次必须包含原正式版和所有前序修订。常规发行说明面向玩家，介绍功能、体验变化和升级事项。预发行说明同时写清需要反馈的场景。
 
-[版本规则](../src/main/java/gtnhclienttweaks/common/VersionRules.java)由构建、客户端和换包助手共用。旧格式标签和未合并分支上的公开版本标签仍参与查重。
+旧格式标签和未合并分支上的公开版本标签仍参与查重。
 
 ## 兼容线
 
-[gradle.properties](../gradle.properties) 只指定兼容线 `versionTrack = 2.9`。对应的主线、开发分支和发行目录分别为 `2.9`、`dev/2.9` 和 `releases/2.9/`。
+构建、客户端和换包助手共用 [VersionRules.java](../src/main/java/gtnhclienttweaks/common/VersionRules.java) 中的版本规则。`CURRENT_TRACK` 指定兼容线 `2.9`，对应主线 `2.9`、开发分支 `dev/2.9` 和发行目录 `releases/2.9/`。
 
 - [compatibility.json](2.9/compatibility.json) 声明支持的整合包版本 `gtnhRange` 和模组依赖 `requiredMods`。整合包范围用单个版本或 `–` 连接的区间，依赖按版本数字前缀比较，`min`、`max` 均含端点。
 - 客户端只检查本线更新，核对依赖，不自动识别整合包小版本。迁移时用 [packs.json](../src/main/resources/assets/gtnhclienttweaks/packs.json) 比对整合包，迁移包的新旧提示只比较同线模组版本。
