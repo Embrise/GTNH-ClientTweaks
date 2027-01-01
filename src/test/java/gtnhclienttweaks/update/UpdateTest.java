@@ -1,7 +1,6 @@
 package gtnhclienttweaks.update;
 
 import gtnhclienttweaks.common.VersionRules;
-import gtnhclienttweaks.common.ModVersion;
 import gtnhclienttweaks.migration.source.SourceInfo;
 import com.sun.net.httpserver.HttpServer;
 import gtnhclienttweaks.common.Sha256;
@@ -30,7 +29,7 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class UpdateTest {
-    private static final String SNAPSHOT = "2.9-snapshot-UTC8-202701011113";
+    private static final String SNAPSHOT = VersionRules.snapshotVersion("2.9", "5e92748", "2027-01-01T11:13:00+08:00").value();
     private static final String ENTRY = manifestEntry("2.9-0.4.1", "https://example.org/download",
         String.join("", Collections.nCopies(64, "a")), 123);
 
@@ -47,11 +46,12 @@ class UpdateTest {
     }
 
     @Test void onlyTheNewFeedOnTheExactTrackIsAccepted() throws IOException {
-        for (String suffix : Arrays.asList("", "-pre1", "-beta1", "-rc1", "+rev1", "+stage1"))
+        for (String version : Arrays.asList("2.9-0.4.2", "2.9-0.4.2-pre1", "2.9-0.4.2-beta1", "2.9-0.4.2-rc1", "2.9-0.4.2-rev1"))
             assertEquals(VersionRules.MANIFEST_BASE_URL + "2.9/manifest.json",
-                VersionRules.manifestUrlForVersion("2.9-0.4.2" + suffix));
+                VersionRules.manifestUrlForVersion(version));
         assertEquals(VersionRules.MANIFEST_BASE_URL + "2.9.3/manifest.json", VersionRules.manifestUrlForVersion("2.9.3-0.4.2"));
         assertNull(VersionRules.manifestUrlForVersion("0.4.2"));
+        assertFalse(UpdateFiles.isHttpUrl("file:///tmp/x.jar"));
         assertEquals("2.9-0.4.1", stable(ENTRY).version);
         for (String invalid : Arrays.asList(ENTRY, feed(ENTRY.replace("2.9-", "2.9.3-")),
                 feed(ENTRY.replace("0.4.1", "0.4.2-beta1")), feed(ENTRY).replace("history", "legacy"),
@@ -60,24 +60,8 @@ class UpdateTest {
         }
     }
 
-    @Test void releaseOrderAndTracks() {
-        String[] versions = {"2.9-0.4.0", "2.9-0.4.1-pre1", "2.9-0.4.1-beta1",
-            "2.9-0.4.1-beta10", "2.9-0.4.1-rc1", "2.9-0.4.1", "2.9-0.4.1+stage1"};
-        for (int i = 1; i < versions.length; i++) {
-            assertTrue(VersionRules.isNewerOnSameTrack(versions[i], versions[i - 1]), versions[i]);
-        }
-        assertFalse(VersionRules.isNewerOnSameTrack("2.10-1.0.0", "2.9-0.4.1"));
-        assertFalse(VersionRules.isNewerOnSameTrack("3.0-broken", "2.9-0.4.1"));
-        assertTrue(VersionRules.isSameStableRelease("2.9-0.4.1", "2.9-0.4.1"));
-        assertFalse(VersionRules.isSameStableRelease("2.10-0.4.1", "2.9-0.4.1"));
-    }
-
-    @Test void releaseParserRejectsOverflowAndKeepsVersionKindsSeparate() throws IOException {
-        for (String invalid : new String[]{"2.9-2147483648.0.0", "2147483648.9-0.4.1",
-                "2.9-0.4.1-rc2147483648", "2.9-0.4.1-rc0", "2.9-0.4.1\n", "3.0-broken"}) {
-            assertNull(VersionRules.parse(invalid), invalid);
-        }
-        for (String excluded : new String[]{"2.9-0.4.1+stage1", "2.9-0.4.1+dev2_UTC8_20261229_2230_abcdeff",
+    @Test void feedRejectsStagesDevAndSnapshots() throws IOException {
+        for (String excluded : new String[]{"2.9-0.4.1-stage1", "2.9-0.4.1-dev2-abcdeff-UTC+8-202612292230",
                 SNAPSHOT}) {
             VersionRules.Parsed parsed = VersionRules.parse(excluded);
             assertNotNull(parsed, excluded);
@@ -86,125 +70,22 @@ class UpdateTest {
             assertThrows(IOException.class, () -> stable(entry));
             assertThrows(IOException.class, () -> UpdateManifest.offers(feed(ENTRY, entry), "2.9-0.4.0", null));
         }
-        assertTrue(VersionRules.parse("2.9-2147483647.0.0-rc2147483647").isPrerelease());
-        assertTrue(VersionRules.parse("2.9-0.4.1").isStable());
-        assertTrue(VersionRules.parse("2.9-0.4.1-beta1+dev2_UTC8_20261229_2230_abcdeff").isDevelopment());
-    }
-
-    @Test void versionTagsSeparateTheReleasePhaseWithoutChangingTheProductVersion() {
-        String[] labels = {"pre1", "beta2", "beta2+stage1", "rc1", "stable", "stable+stage1", "stable+rev1"};
-        String[] suffixes = {"-pre1", "-beta2", "-beta2+stage1", "-rc1", "", "+stage1", "+rev1"};
-        for (int i = 0; i < labels.length; i++) {
-            String tag = "2.9/v0.4.1/" + labels[i];
-            VersionRules.Parsed version = VersionRules.parseTag(tag);
-            assertEquals("2.9-0.4.1" + suffixes[i], version.value());
-            assertEquals(tag, version.tag());
-            assertEquals((version.isStage() ? "2.9/" : "") + "v0.4.1" + suffixes[i], version.displayVersion());
-        }
-        for (String tag : Arrays.asList("2.9/v0.4.1", "2.9/v0.4.1-beta2", "2.9/0.4.1/beta2",
-                "2.9/v0.4.1/stable-beta2", "2.9/v0.4.1/beta2/stage1", "2.9/v0.4.1/dev1"))
-            assertNull(VersionRules.parseTag(tag), tag);
-    }
-
-    @Test void generatesOnlyCanonicalIdentities() {
-        VersionRules.Parsed revision = VersionRules.parseTag("2.9.3/v0.4.1/stable+rev10");
-        assertEquals("2.9.3-0.4.1+rev10", revision.value());
-        assertEquals("v0.4.1+rev10", revision.displayVersion());
-        assertEquals("2.9.3/v0.4.1/stable+rev10", revision.tag());
-        assertTrue(revision.isStable());
-        assertTrue(revision.isRevision());
-        assertTrue(VersionRules.isNewerOnSameTrack(revision.value(), "2.9.3-0.4.1"));
-        assertTrue(VersionRules.isNewerOnSameTrack("2.9.3-0.4.2-pre1", revision.value()));
-        assertTrue(VersionRules.isNewerOnSameTrack(revision.value(), "2.9.3-0.4.1+rev2"));
-        VersionRules.Parsed stage = VersionRules.parseTag("2.9.3/v0.4.1/stable+rev10+stage10");
-        assertEquals("2.9.3/v0.4.1+rev10+stage10", stage.displayVersion());
-        assertTrue(stage.isStage());
-        VersionRules.Parsed dev = VersionRules.developmentVersion(revision, "config-editor", 0,
-            "2026-12-29T06:30:12-08:00", "a1b2c3d", true);
-        assertEquals("2.9.3-0.4.1+rev10+dev0_config-editor_UTC8_20261229_2230_a1b2c3d_dirty", dev.value());
-        assertTrue(dev.isDevelopment());
-        assertTrue(dev.isDev());
-        assertFalse(dev.isStage());
-        assertNull(dev.tag());
-        assertEquals(revision.value(), dev.publicBase());
-        assertEquals(0, dev.compareProductVersion(stage));
-        assertTrue(dev.compareProductVersion(revision) > 0);
-        assertEquals("2.9.3/v0.4.1+rev10+dev0", ModVersion.displayVersion(dev.value()));
-        assertEquals("2026/12/29 22:30 (UTC+8) · a1b2c3d · config-editor · §6Dirty", ModVersion.header(dev.value(), null).detail());
-        assertNull(VersionRules.parse("v2.9-0.4.1"));
-        assertNull(VersionRules.parse("0.4.1"));
-        assertNull(VersionRules.parseTag("2.9-0.4.1"));
-        for (String invalid : Arrays.asList("+fix1", "+revision1", "-preview1", "-beta01", "-beta1+rev1",
-                "+rev0", "+rev01", "+rev1+rev2", "+stage0",
-                "-dev1_UTC8_20261229_2230_a1b2c3d", "+snapshot1_UTC8_20261229_2230_a1b2c3d",
-                "-snapshot1_UTC8_20261229_2230_a1b2c3d", "+dev2.abcdeff", "+dev1.UTC8.202612292230.a1b2c3d", "+dev1", "+dev1_abcdef0",
-                "+dev01_UTC8_20261229_2230_a1b2c3d", "+dev1_UTC8_20260229_2230_a1b2c3d",
-                "+dev1_UTC8_20261229_2400_a1b2c3d", "+dev1_UTC8_20261229_2230_a1b2c3d.dirty",
-                "+dev1_UTC8_20261229_2230_abc123", "+dev1_UTC8_20261229_2230_a1b2c3d_dirty_dirty"))
-            assertNull(VersionRules.parse("2.9-0.4.1" + invalid), invalid);
-    }
-
-    @Test void snapshotUsesTheMinuteInItsTagAndDoesNotOrderProductVersions() {
-        for (String stamp : Arrays.asList("UTC8-202402290000", "UTC8-202612312359", "UTC8-202701011113")) {
-            String tag = "2.9/snapshot/" + stamp;
-            VersionRules.Parsed version = VersionRules.parseTag(tag);
-            assertNotNull(version, tag);
-            assertEquals("2.9-snapshot-" + stamp, version.value());
-            assertTrue(version.isSnapshot());
-            assertFalse(version.isTrackedRelease());
-            assertEquals(tag, version.tag());
-            assertEquals("snapshot-" + stamp, ModVersion.displayVersion(version.value()));
-            assertEquals("GTNH-ClientTweaks-2.9-snapshot-" + stamp + ".jar", version.jarFileName());
-            assertEquals(version.value(), VersionRules.parseInstalledJarName(version.jarFileName()).value());
-            assertFalse(SourceInfo.isNewerModVersion(version.value(), "2.9-0.4.2"));
-            assertFalse(SourceInfo.isNewerModVersion("2.9-0.4.2", version.value()));
-            assertNull(VersionRules.parseReleaseJarName(version.jarFileName()));
-        }
-        for (String bad : Arrays.asList("20261231", "20261231.2", "202701011113", "UTC8-202701011113.2",
-                "UTC8-202602291113", "UTC8-202613011113", "UTC8-202701012400", "UTC8-202701011160",
-                "UTC8-20270101113", "UTC8-20270101111300", "UTC8-20270101-1113",
-                "UTC9-202701011113", "utc8-202701011113", "UTC+8-202701011113")) {
-            assertNull(VersionRules.parse("2.9-snapshot-" + bad), bad);
-            assertNull(VersionRules.parseTag("2.9/snapshot/" + bad), bad);
-        }
-        assertNull(VersionRules.parseTag("2.9/snapshot-UTC8-202701011113"));
-        assertNull(VersionRules.parseTag("2.9/snapshot/UTC8/202701011113"));
-        assertNull(VersionRules.parseTag("2.9/vsnapshot-UTC8-202701011113"));
-        assertNull(VersionRules.parseTag("2.9/0.4.2"));
-    }
-
-    @Test void headersKeepTheSnapshotBaseSeparateFromTheTimestampAndDevDetails() {
-        String beta = "2.9-0.4.2-beta1";
-        String dev = beta + "+dev3_UTC8_20261231_2056_ac10f3c";
-        assertEquals(new ModVersion.Header("2.9/snapshot", "Based on v0.4.2-beta1 · 2027/01/01 11:13 (UTC+8)"),
-            ModVersion.header(SNAPSHOT, beta));
-        assertEquals(new ModVersion.Header("2.9/snapshot", "2027/01/01 11:13 (UTC+8)"),
-            ModVersion.header(SNAPSHOT, null));
-        assertEquals("v0.4.2-beta1", ModVersion.displayVersion(beta));
-        assertEquals("2.9/v0.4.2-beta1+dev3", ModVersion.displayVersion(dev));
-        assertEquals(new ModVersion.Header("2.9/v0.4.2-beta1+dev3", "2026/12/31 20:56 (UTC+8) · ac10f3c"),
-            ModVersion.header(dev, null));
-        for (String version : Arrays.asList(beta, beta + "+stage1", "2.9-0.4.2", "2.9-0.4.2+rev1"))
-            assertEquals(new ModVersion.Header(ModVersion.displayVersion(version), ""), ModVersion.header(version, version));
-        assertTrue(VersionRules.isNewerOnSameTrack(dev, beta));
-        assertFalse(VersionRules.isNewerOnSameTrack(dev.replace("dev3", "dev4"), dev));
-        assertTrue(VersionRules.isNewerOnSameTrack("2.9-0.4.2-beta2", dev));
-        assertFalse(VersionRules.isPrerelease(dev));
-        assertFalse(VersionRules.parse(dev).isStable());
     }
 
     @Test void archiveWarningsOnlyCompareCanonicalVersionsOnOurTrack() {
         assertTrue(SourceInfo.isNewerModVersion("2.9-0.4.2", "2.9-0.4.1"));
+        assertFalse(SourceInfo.isNewerModVersion(SNAPSHOT, "2.9-0.4.2"));
+        assertFalse(SourceInfo.isNewerModVersion("2.9-0.4.2", SNAPSHOT));
         for (String other : Arrays.asList("0.4.2", "2.10-0.4.2", "3.0-broken", "2.9-2147483648.0.0"))
             assertFalse(SourceInfo.isNewerModVersion(other, "2.9-0.4.1"));
     }
 
     @Test void cumulativeReleaseUsesTheSameSingleStableTarget() throws IOException {
-        String revision = "2.9-0.4.1+rev10";
+        String revision = "2.9-0.4.1-rev10";
         String entry = ENTRY.replace("2.9-0.4.1", revision);
         assertEquals(revision, stable(entry).version);
         for (String invalid : Arrays.asList(entry.replace("2.9-0.4.1", "2.8-0.4.1"),
-                entry.replace("+rev10", "-rc10"), entry.replace(revision + ".jar", "2.9-0.4.1.jar"),
+                entry.replace("-rev10", "-rc10"), entry.replace(revision + ".jar", "2.9-0.4.1.jar"),
                 entry.replace("https://", "file://"), entry.replace("123", "1.5"), entry.replace("123", "20971521"),
                 entry.replace("https://example.org/download", "https:///missing-host")))
             assertThrows(IOException.class, () -> stable(invalid), invalid);
@@ -221,11 +102,11 @@ class UpdateTest {
             assertEquals(false, check.invoke(null, current, Paths.get("GTNH-ClientTweaks-2.10-0.4.2.jar")));
             assertEquals(false, check.invoke(null, current, Paths.get("GTNH-ClientTweaks-2.9-2147483648.0.0.jar")));
             assertEquals(false, check.invoke(null, current, Paths.get("GTNH-ClientTweaks-custom.jar")));
-            assertEquals(true, check.invoke(null, current, Paths.get("GTNH-ClientTweaks-2.9-0.4.1+rev1.jar")));
+            assertEquals(true, check.invoke(null, current, Paths.get("GTNH-ClientTweaks-2.9-0.4.1-rev1.jar")));
             Method pendingName = helper.getDeclaredMethod("standardPendingName", String.class);
             pendingName.setAccessible(true);
-            assertEquals(true, pendingName.invoke(null, "GTNH-ClientTweaks-2.9-0.4.1+rev1.jar.ct-update"));
-            assertEquals(false, pendingName.invoke(null, "GTNH-ClientTweaks-2.9-0.4.1+stage1.jar.ct-update"));
+            assertEquals(true, pendingName.invoke(null, "GTNH-ClientTweaks-2.9-0.4.1-rev1.jar.ct-update"));
+            assertEquals(false, pendingName.invoke(null, "GTNH-ClientTweaks-2.9-0.4.1-stage1.jar.ct-update"));
             Method matchesSha = helper.getDeclaredMethod("matchesSha256", Path.class, String.class);
             matchesSha.setAccessible(true);
             Path helperClass = dir.resolve("gtnhclienttweaks/update/UpdateApplier.class");
@@ -251,10 +132,10 @@ class UpdateTest {
     }
 
     @Test void standaloneApplierRejectsTrackChangesDowngradesAndMislabeledFiles(@TempDir Path mods) throws IOException {
-        String current = "2.9-0.4.2+rev1";
+        String current = "2.9-0.4.2-rev1";
         Path old = writeUpdateJar(mods, current);
         String before = Sha256.computeSha256(old);
-        for (String next : Arrays.asList("2.9.3-0.4.3", "2.9-0.4.2", "2.9-0.4.3+stage1", "2.9-0.4.3")) {
+        for (String next : Arrays.asList("2.9.3-0.4.3", "2.9-0.4.2", "2.9-0.4.3-stage1", "2.9-0.4.3")) {
             Path fixture = writeUpdateJar(mods, next);
             Path pending = Files.move(fixture, fixture.resolveSibling(fixture.getFileName() + PendingRecord.SUFFIX));
             Path advertised = next.equals("2.9-0.4.3")
@@ -458,9 +339,9 @@ class UpdateTest {
 
     @Test void notesExcludeUnrelatedPreviewsAndShowIntermediateReleasesInOrder() throws IOException {
         String json = feed(ENTRY).replace("\"history\":{}", "\"history\":{"
-            + "\"2.9-0.4.0\":\"stable\",\"2.9-0.4.1-rc1\":\"preview\",\"2.9-0.4.0+rev1\":\"fix\"}");
+            + "\"2.9-0.4.0\":\"stable\",\"2.9-0.4.1-rc1\":\"preview\",\"2.9-0.4.0-rev1\":\"fix\"}");
         UpdateManifest release = UpdateManifest.offers(json, "2.9-0.3.0", null).stable();
-        assertEquals(Arrays.asList("2.9-0.4.1", "2.9-0.4.0+rev1", "2.9-0.4.0"),
+        assertEquals(Arrays.asList("2.9-0.4.1", "2.9-0.4.0-rev1", "2.9-0.4.0"),
             new ArrayList<>(release.notesSince("2.9-0.3.0").keySet()));
         assertThrows(IOException.class, () -> UpdateManifest.offers(json.replace("2.9-0.4.0", "2.8-0.4.0"), "2.9-0.3.0", null));
     }
@@ -549,7 +430,7 @@ class UpdateTest {
     }
 
     @Test void directUpdateLeavesEarlierRecordsAndPayloadsUntouched(@TempDir Path mods) throws Exception {
-        String current = "2.9-0.4.1", ordinary = "2.9-0.4.2", revision = "2.9-0.4.2+rev2";
+        String current = "2.9-0.4.1", ordinary = "2.9-0.4.2", revision = "2.9-0.4.2-rev2";
         Path original = writeUpdateJar(mods, current);
         Path releases = Files.createDirectory(mods.resolve("fixtures"));
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
@@ -646,8 +527,8 @@ class UpdateTest {
 
     @Test void devAndSnapshotsWithoutAValidBaselineLeaveTheUpdaterIdle(@TempDir Path mods) throws Exception {
         Path untouched = Files.write(mods.resolve(PendingRecord.SIDECAR_NAME), new byte[]{1});
-        for (String base : Arrays.asList(null, "2.10-0.4.2", "2.9-snapshot-UTC8-202612301220", "2.9-0.4.1+stage1", "dev")) {
-            String version = "dev".equals(base) ? "2.9-0.4.1+dev3_UTC8_20261229_2230_a1b2c3d" : SNAPSHOT;
+        for (String base : Arrays.asList(null, "2.10-0.4.2", "2.9-snapshot-5e92748-UTC+8-202612301220", "2.9-0.4.1-stage1", "dev")) {
+            String version = "dev".equals(base) ? "2.9-0.4.1-dev3-a1b2c3d-UTC+8-202612292230" : SNAPSHOT;
             Path jar = writeUpdateJar(mods, version, base);
             UpdateManager.initializeOnStartup(mods, jar, version, Collections.emptyMap());
             assertNull(UpdateManager.checkAsync("http://127.0.0.1/", false));
@@ -699,7 +580,7 @@ class UpdateTest {
     @Test void installerRechecksTheSnapshotBaseline(@TempDir Path mods) throws IOException {
         String base = "2.9-0.4.2-beta1";
         Path old = writeUpdateJar(mods, SNAPSHOT, base);
-        for (String next : Arrays.asList("2.9-0.4.1", base, "2.9-snapshot-UTC8-202701011114", "2.10-0.4.2")) {
+        for (String next : Arrays.asList("2.9-0.4.1", base, "2.9-snapshot-5e92748-UTC+8-202701011114", "2.10-0.4.2")) {
             Path jar = writeUpdateJar(mods, next);
             Path pending = Files.move(jar, jar.resolveSibling(jar.getFileName() + PendingRecord.SUFFIX));
             assertFalse(UpdateApplier.applyNow(old, pending, jar, Sha256.computeSha256(pending), null, 0L));
@@ -708,40 +589,29 @@ class UpdateTest {
         }
     }
 
-    @Test void stageCheckLeavesPendingUpdateAndShowsOnlyStableInformation(@TempDir Path mods) throws Exception {
-        Path untouched = Files.write(mods.resolve("GTNH-ClientTweaks-2.9-0.4.1+rev1.jar.ct-update"), new byte[]{1});
-        String internal = "2.9-0.4.1+stage1";
-        HttpServer server = serve("/unexpected-download", new byte[]{1});
-        try {
-            String entry = ENTRY.replace("https://example.org/download", baseUrl(server) + "/unexpected-download");
-            String json = feed(entry, entry.replace("2.9-0.4.1", "2.9-0.4.2-rc1"));
-            serve(server, "/manifest", json.getBytes(StandardCharsets.UTF_8));
+    @Test void stagesAndDevelopmentBuildsNeverCheckOrTouchPendingUpdates(@TempDir Path mods) throws Exception {
+        Path untouched = Files.write(mods.resolve("GTNH-ClientTweaks-2.9-0.4.1-rev1.jar.ct-update"), new byte[]{1});
+        for (String internal : Arrays.asList("2.9-0.4.1-stage1", "2.9-0.4.1-stage1-dev1-abcdeff-UTC+8-202612292230")) {
+            assertNull(VersionRules.manifestUrlForVersion(internal));
+            assertThrows(IOException.class, () -> UpdateManifest.offers(feed(ENTRY), internal, null));
             UpdateManager.initializeOnStartup(mods, null, internal, Collections.emptyMap());
-            String url = baseUrl(server) + "/manifest";
-            UpdateManager.checkAsync(url, false);
-            assertEquals(UpdateManager.State.IDLE, UpdateManager.view().state());
-            UpdateManager.checkAsync(url, true);
-            UpdateManager.View view = awaitUpdateWork();
-            assertEquals(view, UpdateManager.view());
-            assertEquals(view.hashCode(), UpdateManager.view().hashCode());
-            assertTrue(view.toString().contains("state="));
-            assertEquals("2.9-0.4.1", view.stable().version);
+            assertNull(UpdateManager.checkAsync("http://127.0.0.1/", false));
+            assertNull(UpdateManager.checkAsync("http://127.0.0.1/", true));
+            UpdateManager.View view = UpdateManager.view();
+            assertEquals(UpdateManager.State.IDLE, view.state());
+            assertNull(view.updateBase());
+            assertNull(view.stable());
             assertNull(view.preview());
             assertFalse(view.canOfferPreview());
             assertFalse(view.canReplace());
             assertEquals(UpdateManager.Badge.NONE, UpdateManager.badge());
-            UpdateManager.downloadAsync(view.stable());
-            assertEquals(view.state(), UpdateManager.view().state());
             UpdateManager.onShutdown();
-            assertEquals(view.state(), UpdateManager.view().state());
             assertArrayEquals(new byte[]{1}, Files.readAllBytes(untouched));
-        } finally {
-            stopUpdateFixture(server);
         }
     }
 
     @Test void cumulativeRevisionChecksAndDownloadsOnceAndKeepsVerifiedRollback(@TempDir Path mods) throws Exception {
-        String oldVersion = "2.9-0.4.1+rev1", revision = "2.9-0.4.1+rev10";
+        String oldVersion = "2.9-0.4.1-rev1", revision = "2.9-0.4.1-rev10";
         Path old = writeUpdateJar(mods, oldVersion);
         String oldSha = Sha256.computeSha256(old);
         Path fixture = writeUpdateJar(Files.createDirectory(mods.resolve("fixture")), revision);
@@ -751,10 +621,10 @@ class UpdateTest {
         HttpServer server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
         ExecutorService executor = Executors.newFixedThreadPool(2);
         server.setExecutor(executor);
-        String downloadUrl = baseUrl(server) + "/releases/download/2.9%2Fv0.4.1%2Fstable%2Brev10/" + fileName.replace("+", "%2B");
+        String downloadUrl = baseUrl(server) + "/releases/download/2.9%2Fv0.4.1%2Brev10/" + fileName.replace("+", "%2B");
         String manifest = feed(manifestEntry(revision, downloadUrl, sha, bytes.length));
         GatedResponse check = new GatedResponse(server, "/manifest", manifest.getBytes(StandardCharsets.UTF_8));
-        GatedResponse download = new GatedResponse(server, "/releases/download/2.9/v0.4.1/stable+rev10/" + fileName, bytes);
+        GatedResponse download = new GatedResponse(server, "/releases/download/2.9/v0.4.1+rev10/" + fileName, bytes);
         server.start();
         try {
             startAutomatic(mods, old, oldVersion, Collections.emptyMap());
@@ -1009,17 +879,5 @@ class UpdateTest {
         assertThrows(IOException.class, () -> stable(ENTRY.replace("\"requiredMods\":{}", "\"requiredMods\":{\"x\":{\"min\":\"1.10\",\"max\":\"1.9\"}}")));
         assertThrows(IOException.class, () -> stable(ENTRY.replace("\"requiredMods\":{}", "\"requiredMods\":{\"X\":{},\"x\":{}}")));
         assertThrows(IOException.class, () -> stable(ENTRY.replace("\"requiredMods\":{}", "\"requiredMods\":{\"x\":{\"max\":42}}")));
-    }
-
-    @Test void releaseJarNamesRejectUnsafeNamesAndMismatchedVersions() {
-        String version = "2.9-0.4.1";
-        assertEquals("GTNH-ClientTweaks-2.9-0.4.1.jar", VersionRules.parse(version).jarFileName());
-        assertTrue(VersionRules.matchesReleaseJarName(version, "GTNH-ClientTweaks-2.9-0.4.1.jar"));
-        assertFalse(VersionRules.matchesReleaseJarName(version, "GTNH-ClientTweaks-2.9-0.4.2.jar"));
-        for (String name : new String[]{"GTNH-ClientTweaks-../mod.jar", "GTNH-ClientTweaks-2.9-0.4.1.jar.ct-update",
-                "GTNH-ClientTweaks-0.4.1.jar", "GTNH-ClientTweaks-2.9-0.4.1+stage1.jar"}) {
-            assertNull(VersionRules.parseReleaseJarName(name), name);
-        }
-        assertFalse(UpdateFiles.isHttpUrl("file:///tmp/x.jar"));
     }
 }

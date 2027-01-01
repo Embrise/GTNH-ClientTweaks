@@ -33,7 +33,7 @@ final class UpdateHttp {
 
     private static HttpURLConnection openWithRedirects(String rawUrl, String currentVersion, int connectTimeoutMs, int readTimeoutMs) throws IOException {
         String current = rawUrl;
-        String userAgent = "GTNH-ClientTweaks/" + currentVersion.split("[+]", 2)[0];
+        String userAgent = "GTNH-ClientTweaks/" + currentVersion;
         for (int i = 0; i <= 5; i++) {
             if (!UpdateFiles.isHttpUrl(current)) throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.unsupportedProtocol", current));
             HttpURLConnection conn = (HttpURLConnection) new URL(current).openConnection();

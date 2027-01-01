@@ -12,10 +12,10 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.*;
 
 class ReleaseCheckTest {
-    private static final Parsed TARGET = VersionRules.parseTag("2.9/v0.4.2/beta2");
+    private static final Parsed TARGET = VersionRules.parseTag("2.9/v0.4.2-beta2");
     private static final String LIVE = MiniJson.toJson(Map.of(
-        "stable", ManifestCandidateTest.entry("0.4.1"),
-        "prerelease", ManifestCandidateTest.entry("0.4.2-beta1"),
+        "stable", ManifestCandidateTest.entry("2.9-0.4.1"),
+        "prerelease", ManifestCandidateTest.entry("2.9-0.4.2-beta1"),
         "history", Map.of("2.9-0.4.0", "notes")), false);
     private static final String FEED = VersionRules.manifestUrlForVersion(TARGET.value());
 
@@ -36,21 +36,21 @@ class ReleaseCheckTest {
     }
 
     @Test void internalTagsRequireNoExternalDataAndHistoricalNamesCannotInitiateARelease() {
-        ReleaseCheck.verify("2.9/v0.4.1/stable+stage1", null, true);
+        ReleaseCheck.verify("2.9/v0.4.1+stage1", null, true);
         assertThrows(GradleException.class, () -> ReleaseCheck.verify("2.9-v0.4.2", null, false));
     }
 
     @Test void publicTagsReserveAllSpellingsAndOrderByNumericStage() {
-        for (String tag : List.of("2.9-v0.4.2-beta2", "2.9/v0.4.2-beta2", "2.9/v0.4.2/beta10",
+        for (String tag : List.of("2.9-v0.4.2-beta2", "2.9/v0.4.2/beta2", "2.9/v0.4.2/beta10",
                 "2.9-0.4.2", "v2.9-0.4.2-rc1")) {
             GradleException conflict = assertThrows(GradleException.class,
                 () -> ReleaseCheck.check(TARGET, List.of(tag), "", live(LIVE)));
             assertTrue(conflict.getMessage().contains("public tag"));
         }
-        List<String> tags = List.of("2.9-v0.4.2-beta1", "2.9.3-0.4.2", "2.9-0.4.3", "2.9/v0.4.2/stable+stage1",
-            "2.9/snapshot/UTC8-202701011113", "legacy");
+        List<String> tags = List.of("2.9-v0.4.2-beta1", "2.9.3-0.4.2", "2.9-0.4.3", "2.9/v0.4.2+stage1",
+            "2.9/snapshot-5e92748-UTC+8-202701011113", "legacy");
         ReleaseCheck.check(TARGET, tags, "", live(LIVE));
-        ReleaseCheck.check(VersionRules.parseTag("2.9/v0.4.2/stable"), tags, "", live(LIVE));
+        ReleaseCheck.check(VersionRules.parseTag("2.9/v0.4.2"), tags, "", live(LIVE));
     }
 
     @Test void localTagsAreCheckedBeforeTaggingAndTheCanonicalCandidateCanCheckItself() {
@@ -64,16 +64,16 @@ class ReleaseCheckTest {
 
     @Test void targetsAndHistoryReservePublishedVersionsWithoutTags() {
         String withHistory = MiniJson.toJson(Map.of(
-            "stable", ManifestCandidateTest.entry("0.4.1+rev10"),
-            "prerelease", ManifestCandidateTest.entry("0.4.2-beta1"),
+            "stable", ManifestCandidateTest.entry("2.9-0.4.1-rev10"),
+            "prerelease", ManifestCandidateTest.entry("2.9-0.4.2-beta1"),
             "history", Map.of("2.9-0.4.0", "notes", "2.9-0.4.3-pre1", "withdrawn")), false);
-        for (String suffix : List.of("0.4.1", "0.4.1+rev2", "0.4.1+rev10", "0.4.2-beta1", "0.4.2-pre9",
-                "0.4.0", "0.3.0", "0.4.3-pre1")) {
-            Parsed tag = VersionRules.parse("2.9-" + suffix);
-            assertThrows(GradleException.class, () -> ReleaseCheck.check(tag, List.of(), "", live(withHistory)), suffix);
+        for (String version : List.of("2.9-0.4.1", "2.9-0.4.1-rev2", "2.9-0.4.1-rev10", "2.9-0.4.2-beta1", "2.9-0.4.2-pre9",
+                "2.9-0.4.0", "2.9-0.3.0", "2.9-0.4.3-pre1")) {
+            Parsed candidate = VersionRules.parse(version);
+            assertThrows(GradleException.class, () -> ReleaseCheck.check(candidate, List.of(), "", live(withHistory)), version);
         }
         ReleaseCheck.check(TARGET, List.of(), "", live(withHistory));
-        ReleaseCheck.check(VersionRules.parseTag("2.9/v0.4.1/stable+rev11"), List.of(), "", live(withHistory));
+        ReleaseCheck.check(VersionRules.parseTag("2.9/v0.4.1+rev11"), List.of(), "", live(withHistory));
     }
 
     @Test void pushingRenamedTagsDoesNotChangeTheFirstManifestCheck() {

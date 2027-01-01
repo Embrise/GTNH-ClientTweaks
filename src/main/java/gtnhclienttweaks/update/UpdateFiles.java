@@ -59,7 +59,7 @@ public final class UpdateFiles {
         }
     }
 
-    private static final Pattern ROLLBACK = Pattern.compile("(GTNH-ClientTweaks-.+\\.jar)\\.([0-9a-f]{64})" + Pattern.quote(UpdateApplier.ROLLBACK_SUFFIX));
+    private static final Pattern ROLLBACK = Pattern.compile("(.+)\\.([0-9a-f]{64})" + Pattern.quote(UpdateApplier.ROLLBACK_SUFFIX));
     private static final int BACKUP_LIMIT = 3;
     private record Rollback(Path file, long time, String name, String sha) {}
 
@@ -67,13 +67,12 @@ public final class UpdateFiles {
     static void pruneRollbacks(Path mods, String version) {
         VersionRules.Parsed release = VersionRules.parse(version);
         if (mods == null || release == null || !release.isPublicBuild()) return;
-        Path standard = mods.resolve(release.jarFileName());
         List<Rollback> backups = new ArrayList<>();
         long now = System.currentTimeMillis();
         try (DirectoryStream<Path> files = Files.newDirectoryStream(mods, "*" + UpdateApplier.ROLLBACK_SUFFIX)) {
             for (Path path : files) {
                 java.util.regex.Matcher match = ROLLBACK.matcher(path.getFileName().toString());
-                if (match.matches() && UpdateApplier.standardNames(mods.resolve(match.group(1)), standard)
+                if (match.matches() && VersionRules.sameTrack(release, VersionRules.parseInstalledJarName(match.group(1)))
                         && Files.isRegularFile(path, LinkOption.NOFOLLOW_LINKS)) {
                     long time = Files.getLastModifiedTime(path, LinkOption.NOFOLLOW_LINKS).toMillis();
                     if (time <= now) backups.add(new Rollback(path, time, match.group(1), match.group(2)));

@@ -1,6 +1,7 @@
 package gtnhclienttweaks.update;
 
 import gtnhclienttweaks.common.Sha256;
+import gtnhclienttweaks.common.VersionRules;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -39,7 +40,7 @@ class UpdateRollbackTest {
         Path third = rollback(mods, "2.9-0.4.2", 2);
         Path second = rollback(mods, "2.9-0.4.3", 3);
         Path first = rollback(mods, "2.9-0.4.4", 4);
-        Path internal = rollback(mods, "2.9-0.4.5+stage1", 5);
+        Path internal = rollback(mods, "2.9-0.4.5-stage1", 5);
         Path foreign = rollback(mods, "2.10-0.4.0", 1);
         Path changed = rollback(mods, "2.9-0.3.3", 1);
         Files.write(changed, new byte[]{7});
@@ -61,7 +62,7 @@ class UpdateRollbackTest {
             out.putNextEntry(new ZipEntry("mcmod.info"));
             out.write(("[{\"modid\":\"gtnhclienttweaks\",\"version\":\"" + embedded + "\"}]").getBytes(StandardCharsets.UTF_8));
         }
-        Path backup = Files.move(file, mods.resolve("GTNH-ClientTweaks-" + embedded + ".jar."
+        Path backup = Files.move(file, mods.resolve(VersionRules.parse(embedded).jarFileName() + "."
             + Sha256.computeSha256(file) + UpdateApplier.ROLLBACK_SUFFIX));
         return Files.setLastModifiedTime(backup, FileTime.fromMillis(10_000L * age));
     }

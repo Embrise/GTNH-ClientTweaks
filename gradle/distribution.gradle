@@ -51,8 +51,7 @@ tasks.register("installMod") {
 def releaseVersion = version.toString()
 def tag = providers.gradleProperty("releaseTag").getOrElse("")
 def release = VersionRules.parse(releaseVersion)
-def channel = release.isSnapshot() ? "snapshot" : release.isDevelopment() ? "internal" :
-    release.isStable() ? "stable" : "prerelease"
+def channel = release.releaseChannel()
 def compatibility = layout.projectDirectory.file("releases/${release.track()}/compatibility.json")
 def metadata = new ReleaseMetadata(release.track(), providers.fileContents(compatibility).asText.get())
 def packRange = metadata.range()
@@ -150,7 +149,7 @@ tasks.register("prepareRelease") {
         }
         new File(destination, jar.name + ".sha256").setText("$digest  ${jar.name}\n", "UTF-8")
         new File(destination, "release-channel.txt").setText(channel + "\n", "UTF-8")
-        new File(destination, "release-title.txt").setText("GTNH-ClientTweaks $tag\n", "UTF-8")
+        new File(destination, "release-title.txt").setText(release.releaseTitle() + "\n", "UTF-8")
         if (notes != null) {
             def json = metadata.entry(release, mcVersion, digest, jar.length(), notes.getText("UTF-8").trim())
             if (json.getBytes("UTF-8").length > VersionRules.MAX_MANIFEST_BYTES) {

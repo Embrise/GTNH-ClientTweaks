@@ -41,13 +41,13 @@ public final class UpdateManifest {
     static Offers offers(String json, String current, URI origin) throws IOException {
         try {
             Parsed running = VersionRules.parse(current);
-            if (running == null || !running.canReadUpdates()) throw new IllegalArgumentException("Missing update track");
+            if (running == null || !running.isTrackedRelease()) throw new IllegalArgumentException("Missing update track");
             ReleaseFeed feed = ReleaseFeed.read(json, running.track(), ReleaseFeed.MINECRAFT, origin);
             UpdateManifest stable = feed.stable() == null ? null : new UpdateManifest(feed.stable(), feed.history());
             // A prerelease installation completes its current cycle before offering the next one.
             boolean finishCycle = running.isPrerelease() && stable != null && VersionRules.isNewerOnSameTrack(stable.version, current);
             Map<String, Object> preview = feed.prerelease();
-            boolean offer = running.isTrackedRelease() && !finishCycle && preview != null
+            boolean offer = !finishCycle && preview != null
                 && VersionRules.isNewerOnSameTrack((String) preview.get("version"), current);
             if (!offer) return new Offers(stable, null, stable != null || preview != null);
             Map<String, Object> notes = new LinkedHashMap<>(feed.history());

@@ -2,7 +2,7 @@ name: Draft and verify release
 
 on:
   push:
-    tags: ['[0-9]*/v*/*', '[0-9]*/snapshot/*']
+    tags: ['[0-9]*/v*', '[0-9]*/snapshot-*']
   workflow_dispatch:
     inputs:
       draft_run_id:

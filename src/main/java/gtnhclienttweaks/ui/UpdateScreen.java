@@ -369,14 +369,12 @@ public final class UpdateScreen extends SingleClickScreen {
                 detailColor = UiChrome.ACCENT_RED;
                 break;
             default:
-                statusText = L10n.tr(!view.canCheck(true) ? "gtnhclienttweaks.update.manualOnly"
-                    : VersionRules.isTrackedRelease(view.updateBase()) ? "gtnhclienttweaks.update.state.idle"
-                    : "gtnhclienttweaks.update.mgr.internalReadOnly");
+                statusText = L10n.tr(view.canCheck(true) ? "gtnhclienttweaks.update.state.idle"
+                    : "gtnhclienttweaks.update.manualOnly");
         }
     }
 
     private String downloadHint(UpdateManifest target) {
-        if (!VersionRules.isTrackedRelease(view.updateBase())) return L10n.tr("gtnhclienttweaks.update.mgr.internalReadOnly");
         return L10n.tr(view.canDownload(target) ? "gtnhclienttweaks.update.installOnExit"
             : "gtnhclienttweaks.update.manualDownloadHint");
     }

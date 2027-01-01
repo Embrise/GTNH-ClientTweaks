@@ -3,7 +3,7 @@ key.gtnhclienttweaks.settings=Open Client Tweaks Settings
 gtnhclienttweaks.chrome.settings=Client Tweaks
 gtnhclienttweaks.chrome.migration=Migration & Backup
 gtnhclienttweaks.chrome.credit=Provided by GTNH-ClientTweaks %s
-gtnhclienttweaks.chrome.snapshot=Based on %s · %s
+gtnhclienttweaks.chrome.build=Based on %s · %s
 
 gtnhclienttweaks.menu.settings=Client Tweaks...
 gtnhclienttweaks.menu.settingsReady=Client Tweaks §a(Ready)
@@ -976,4 +976,3 @@ gtnhclienttweaks.migration.pref.storageLayout=Station Layout
 gtnhclienttweaks.update.recoveryGuide=Recovery: close the game and wait for the updater to exit. If a working ClientTweaks JAR is present, do not add another. If no active JAR remains, verify the previous SHA-256 and copy the backup to the original name without replacing anything. Keep the backup; stop on conflicts or an invalid digest.
 
 gtnhclienttweaks.update.manualOnly=Update checks unavailable. Use the releases page.
-gtnhclienttweaks.update.mgr.internalReadOnly=Stage builds can only view updates. Install manually.

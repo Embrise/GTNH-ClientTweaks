@@ -1,4 +1,5 @@
 import gtnhclienttweaks.gradle.GitVersion
+import gtnhclienttweaks.common.VersionRules
 
 plugins {
     id("com.gtnewhorizons.gtnhconvention") apply false
@@ -17,6 +18,6 @@ apply(plugin = "com.gtnewhorizons.gtnhconvention")
 
 identity.snapshotBase()?.let { base ->
     tasks.named<Jar>("jar") {
-        manifest.attributes("GTNH-Update-Base" to base)
+        manifest.attributes(VersionRules.UPDATE_BASE_ATTRIBUTE to base)
     }
 }

@@ -13,11 +13,11 @@ class ReleaseMetadataTest {
 
     @Test void publicEntriesCarryTheConfiguredTrackAndDependencies() {
         ReleaseMetadata metadata = new ReleaseMetadata("2.10", CONFIG);
-        for (String label : new String[]{"pre1", "beta2", "rc1", "stable", "stable+rev1"}) {
-            var release = VersionRules.parseTag("2.10/v1.2.3/" + label);
+        for (String version : new String[]{"2.10-1.2.3-pre1", "2.10-1.2.3-beta2", "2.10-1.2.3-rc1",
+                "2.10-1.2.3", "2.10-1.2.3-rev1"}) {
+            var release = VersionRules.parse(version);
             String json = metadata.entry(release, "1.7.10", "a".repeat(64), 123, "变更\n说明");
             Map<String, Object> entry = MiniJson.asObject(MiniJson.parseMetadata(json));
-            assertEquals(release.tag(), VersionRules.parse((String) entry.get("version")).tag());
             assertEquals("2.10.1–2.10.12", entry.get("gtnhRange"));
             assertEquals("1.7.10", entry.get("mcVersion"));
             assertEquals(release.value(), entry.get("version"));
@@ -25,8 +25,8 @@ class ReleaseMetadataTest {
             assertEquals("变更\n说明", entry.get("summary"));
             assertEquals(Map.of("example", Map.of("min", "1.2", "max", "1.10")), entry.get("requiredMods"));
         }
-        for (String wrong : new String[]{"2.10-1.2.3+stage1",
-                "2.10-snapshot-UTC8-202701011113", "2.10-1.2.3+dev0_UTC8_20261229_2230_abcdef0", "2.9-1.2.3"})
+        for (String wrong : new String[]{"2.10-1.2.3-stage1",
+                "2.10-snapshot-5e92748-UTC+8-202701011113", "2.10-1.2.3-dev0-abcdef0-UTC+8-202612292230", "2.9-1.2.3"})
             assertThrows(IllegalArgumentException.class,
                 () -> metadata.entry(VersionRules.parse(wrong), "1.7.10", "a".repeat(64), 123, "notes"));
     }

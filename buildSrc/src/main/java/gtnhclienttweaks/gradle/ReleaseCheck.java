@@ -150,7 +150,7 @@ public final class ReleaseCheck {
 
     private static void checkTags(Parsed candidate, List<String> tags, String source) {
         for (String tag : tags) {
-            Parsed prior = GitVersion.existingTag(tag);
+            Parsed prior = VersionRules.parseExistingTag(tag);
             if (!VersionRules.sameTrack(candidate, prior) || !prior.isTrackedRelease()) continue;
             requireAdvance(candidate, prior, source);
         }

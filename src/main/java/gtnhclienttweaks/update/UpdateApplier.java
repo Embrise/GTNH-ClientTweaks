@@ -265,13 +265,13 @@ public final class UpdateApplier {
 
     // The client and the standalone installer must use exactly the same comparison baseline.
     static String updateBase(VersionRules.Parsed running, Path jar) {
-        if (running == null) return null;
+        if (running == null || !running.isPublicBuild()) return null;
         if (!running.isSnapshot()) return running.value();
         if (jar == null || !Files.isRegularFile(jar, java.nio.file.LinkOption.NOFOLLOW_LINKS)) return null;
         try (java.util.jar.JarFile file = new java.util.jar.JarFile(jar.toFile(), false)) {
             java.util.jar.Manifest manifest = file.getManifest();
             if (manifest == null) return null;
-            VersionRules.Parsed base = VersionRules.parse(manifest.getMainAttributes().getValue("GTNH-Update-Base"));
+            VersionRules.Parsed base = VersionRules.parse(manifest.getMainAttributes().getValue(VersionRules.UPDATE_BASE_ATTRIBUTE));
             return VersionRules.sameTrack(running, base) && base.isTrackedRelease() ? base.value() : null;
         } catch (IOException | RuntimeException unreadable) {
             return null;

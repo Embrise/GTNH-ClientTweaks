@@ -15,10 +15,9 @@ public final class ModVersion {
         VersionRules.Parsed version = VersionRules.parse(raw);
         if (version == null) return new Header(raw, "");
         String detail = version.buildInfo();
-        if (version.isSnapshot()) {
-            if (updateBase != null)
-                detail = L10n.tr("gtnhclienttweaks.chrome.snapshot", displayVersion(updateBase), detail);
-            return new Header(version.track() + "/snapshot", detail);
+        if (version.isDev() || version.isSnapshot() && updateBase != null) {
+            String base = version.isDev() ? version.displayBase() : displayVersion(updateBase);
+            detail = L10n.tr("gtnhclienttweaks.chrome.build", base, detail);
         }
         return new Header(version.displayVersion(), version.isDirty() ? detail + " · §6Dirty" : detail);
     }

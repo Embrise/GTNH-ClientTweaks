@@ -139,7 +139,7 @@ final class UpdateInstallation {
 
     PendingRecord download(UpdateManifest m, UpdateHttp.Progress progress) throws IOException {
         if (!VersionRules.isTrackedRelease(updateBase))
-            throw new IOException(L10n.tr("gtnhclienttweaks.update.mgr.internalReadOnly"));
+            throw new IOException(L10n.tr("gtnhclienttweaks.update.manualOnly"));
         if (m == null) throw new IllegalArgumentException(L10n.tr("gtnhclienttweaks.update.mgr.noManifestDownload"));
         Parsed release = VersionRules.parse(m.version), running = VersionRules.parse(updateBase);
         if (!VersionRules.sameTrack(release, running) || !release.isTrackedRelease()

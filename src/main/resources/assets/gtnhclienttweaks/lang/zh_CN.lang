@@ -3,7 +3,7 @@ key.gtnhclienttweaks.settings=打开客户端增强设置
 gtnhclienttweaks.chrome.settings=客户端增强设置
 gtnhclienttweaks.chrome.migration=数据迁移与备份
 gtnhclienttweaks.chrome.credit=由 GTNH-ClientTweaks %s 提供
-gtnhclienttweaks.chrome.snapshot=基于 %s 开发 · %s
+gtnhclienttweaks.chrome.build=基于 %s 开发 · %s
 
 gtnhclienttweaks.menu.settings=客户端增强...
 gtnhclienttweaks.menu.settingsReady=客户端增强 §a(待应用)
@@ -976,4 +976,3 @@ gtnhclienttweaks.migration.pref.storageLayout=合成站储物布局
 gtnhclienttweaks.update.recoveryGuide=恢复指引：先关闭游戏并等待更新程序退出。若已有可用的 ClientTweaks JAR，不要新增另一份。只有没有活动包时，按上方旧文件名及 SHA-256 核验备份，复制而不覆盖原路径，保留备份。Windows 可用 PowerShell 的 Get-FileHash -Algorithm SHA256 -LiteralPath <文件路径> 校验。若备份损坏、路径有冲突或无法确认归属，请停止；不要删除现场。
 
 gtnhclienttweaks.update.manualOnly=此版本无法检查更新，请从发布页手动换包
-gtnhclienttweaks.update.mgr.internalReadOnly=阶段版仅可查看更新，请手动更换版本
