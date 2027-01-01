@@ -360,6 +360,7 @@ class MigrationPreviewTest {
         Files.delete(target.resolve(favorites));
 
         MigrationReport result = preview.importInto(target, player, VERSION, plan, null);
+        assertEquals(5, result.filesWritten());
         assertEquals(1, result.count(Change.VEINS));
         assertEquals(1, result.count(Change.WAYPOINTS));
         assertEquals(1, result.count(Change.NODES));
@@ -397,12 +398,12 @@ class MigrationPreviewTest {
         fixture(source, file, incoming);
         fixture(target, file, local);
 
-        var first = importBookmarks(source, target);
+        var first = importConflict(source, target, MigrationItem.Risk.NEI_CONFLICT);
         assertEquals(1, first.count(Change.BOOKMARKS));
         assertEquals(1, first.filesWritten());
         String merged = text(target.resolve(file));
         assertTrue(merged.endsWith("{\"groupId\":1,\"id\":7}\n{\"groupId\":2,\"id\":8}\n"), merged);
-        var repeat = importBookmarks(source, target);
+        var repeat = importConflict(source, target, MigrationItem.Risk.NEI_CONFLICT);
         assertEquals(0, repeat.count(Change.BOOKMARKS));
         assertEquals(0, repeat.filesWritten());
         assertNull(repeat.backupDir());
@@ -413,11 +414,56 @@ class MigrationPreviewTest {
         assertArrayEquals(incoming, Files.readAllBytes(source.resolve(file)));
     }
 
-    private static MigrationReport importBookmarks(Path source, Path target) throws IOException {
+    @Test void mapAdditionsAndMergedTilesAreCountedOnceAndCanBeRestored(@TempDir Path root) throws IOException {
+        Path source = root.resolve("from"), target = root.resolve("to");
+        String map = "journeymap/data/mp/server_12345678~1234~1234~1234~123456789abc/";
+        String point = map + "waypoints/home.json", renamed = map + "waypoints/home_2.json";
+        String fill = map + "DIM0/surface/0,0.png", add = map + "DIM0/surface/0,1.png";
+        byte[] local = "{\"name\":\"home\",\"x\":1,\"y\":64,\"z\":2}".getBytes(StandardCharsets.UTF_8);
+        byte[] incoming = "{\"name\":\"home\",\"x\":9,\"y\":64,\"z\":2}".getBytes(StandardCharsets.UTF_8);
+        byte[] empty = tile(0), full = tile(0xff112233);
+        fixture(target, point, local);
+        fixture(target, fill, empty);
+        fixture(source, point, incoming);
+        fixture(source, fill, full);
+        fixture(source, add, full);
+        var timestamp = java.nio.file.attribute.FileTime.fromMillis(1600000000000L);
+        Files.setLastModifiedTime(source.resolve(point), timestamp);
+        Files.setLastModifiedTime(source.resolve(add), timestamp);
+
+        var first = importConflict(source, target, MigrationItem.Risk.JM_CONFLICT);
+        assertEquals(3, first.filesWritten());
+        assertEquals(1, first.count(Change.WAYPOINTS));
+        assertEquals(2, first.count(Change.TILES));
+        assertArrayEquals(local, Files.readAllBytes(target.resolve(point)));
+        assertArrayEquals(incoming, Files.readAllBytes(target.resolve(renamed)));
+        assertArrayEquals(full, Files.readAllBytes(target.resolve(add)));
+        assertEquals(0xff112233, javax.imageio.ImageIO.read(target.resolve(fill).toFile()).getRGB(0, 0));
+        for (String path : List.of(renamed, add)) assertEquals(timestamp, Files.getLastModifiedTime(target.resolve(path)));
+
+        var repeat = importConflict(source, target, MigrationItem.Risk.JM_CONFLICT);
+        assertEquals(0, repeat.filesWritten());
+        assertTrue(repeat.changes().isEmpty());
+        assertNull(repeat.backupDir());
+        BackupRestore.restore(target, first.backupDir(), null);
+        assertArrayEquals(local, Files.readAllBytes(target.resolve(point)));
+        assertArrayEquals(empty, Files.readAllBytes(target.resolve(fill)));
+        for (String path : List.of(renamed, add)) assertFalse(Files.exists(target.resolve(path)));
+    }
+
+    private static byte[] tile(int pixel) throws IOException {
+        var image = new java.awt.image.BufferedImage(1, 1, java.awt.image.BufferedImage.TYPE_INT_ARGB);
+        image.setRGB(0, 0, pixel);
+        var buffer = new java.io.ByteArrayOutputStream();
+        assertTrue(javax.imageio.ImageIO.write(image, "png", buffer));
+        return buffer.toByteArray();
+    }
+
+    private static MigrationReport importConflict(Path source, Path target, MigrationItem.Risk risk) throws IOException {
         var preview = MigrationPreview.read(Mode.INSTANCE, source, target, "", VERSION, null);
         assertEquals(1, preview.items.size());
         var item = preview.items.get(0);
-        assertEquals(MigrationItem.Risk.NEI_CONFLICT, item.riskKind());
+        assertEquals(risk, item.riskKind());
         assertEquals(MigrationSelection.ToggleResult.NEEDS_CONFIRMATION, preview.choices.toggle(item));
         assertTrue(preview.choices.acceptPendingRisk());
         return preview.importInto(target, "", VERSION, preview.freeze(), null);

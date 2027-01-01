@@ -43,19 +43,15 @@ final class BookmarkMigration implements NativeFeature {
         MigrationProgress.report(session.progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeNei"));
         for (String rel : item.files()) {
             boolean isBookmarks = rel.endsWith("bookmarks.ini");
-            Path dst = session.backup.checkTarget(session.targetRoot.resolve(rel));
+            Path dst = session.targetRoot.resolve(rel);
             byte[] dstBytes = session.readTarget(dst);
             byte[] original = session.src.readFile(rel);
             if (java.util.Arrays.equals(original, dstBytes)) continue;
             MergeResult res = isBookmarks
                 ? NeiBookmarks.mergeNeiBookmarks(original, dstBytes)
                 : NeiBookmarks.mergeNeiFavorites(original, dstBytes);
-            if (res.changed) {
-                session.writeMerged(dst, dstBytes, res.data);
-            }
-            session.count(Change.BOOKMARKS, res.addedCount);
+            session.writeMerged(dst, dstBytes, res, Change.BOOKMARKS);
         }
-        session.estimate.advance();
     }
 
     private static int countNonCommentLines(DataSource src, String relPath, ScanCoverage coverage) {

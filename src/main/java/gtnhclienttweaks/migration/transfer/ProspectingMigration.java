@@ -46,7 +46,7 @@ final class ProspectingMigration implements NativeFeature {
             String fn = file.substring(item.sourceRelDir.length()+1);
             if (!fn.startsWith("DIM") || !fn.endsWith(".dat")) continue;
             MigrationProgress.report(session.progress, L10n.tr("gtnhclienttweaks.migration.progress.mergeVp", item.category.tag(), fn));
-            Path dstFile = session.backup.checkTarget(dstDir.resolve(fn));
+            Path dstFile = dstDir.resolve(fn);
             byte[] dstBytes = session.readTarget(dstFile);
             byte[] input;
             long modified;
@@ -56,15 +56,10 @@ final class ProspectingMigration implements NativeFeature {
             }
             if (java.util.Arrays.equals(input, dstBytes)) continue;
             MergeResult res = Prospecting.mergeVpDim(input, dstBytes);
-            if (res.warning != null) session.warnings.add(item.sourceKey + "/" + fn + ": " + res.warning);
-            if (res.changed) {
-                session.writeMerged(dstFile, dstBytes, res.data);
-                if (dstBytes == null) session.backup.preserveAdditionDate(dstFile, modified, session.warnings);
-            }
-            session.count(Change.VEINS, res.addedCount);
+            session.warn(item.sourceKey + "/" + fn, res.warning);
+            session.writeMerged(dstFile, dstBytes, res, Change.VEINS, modified);
             session.count(Change.FLUIDS, res.secondaryAddedCount);
         }
-        session.estimate.advance();
     }
 
     private MigrationItem buildVpItem(Scan scan, String relDir, String worldDir, String playerUuid) {

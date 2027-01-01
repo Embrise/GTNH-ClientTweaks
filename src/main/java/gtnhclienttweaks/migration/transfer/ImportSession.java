@@ -3,6 +3,7 @@ package gtnhclienttweaks.migration.transfer;
 import gtnhclienttweaks.common.L10n;
 import gtnhclienttweaks.migration.MigrationProgress;
 import gtnhclienttweaks.migration.MigrationProgress.ImportStage;
+import gtnhclienttweaks.migration.merge.MergeResult;
 import gtnhclienttweaks.migration.model.MigrationData;
 import gtnhclienttweaks.migration.model.MigrationItem;
 import gtnhclienttweaks.migration.model.MigrationReport.Change;
@@ -12,6 +13,7 @@ import gtnhclienttweaks.migration.settings.CustomConfigs;
 import gtnhclienttweaks.migration.settings.PersonalSettings;
 import gtnhclienttweaks.migration.settings.SettingsSnapshot;
 import gtnhclienttweaks.migration.source.DataSource;
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -30,14 +32,14 @@ final class ImportSession {
     final List<MigrationItem> items;
     final Path targetRoot;
     final MigrationProgress.Listener progress;
-    final BackupTransaction backup;
-    final MigrationProgress.ImportEstimate estimate;
+    private final BackupTransaction backup;
+    private final MigrationProgress.ImportEstimate estimate;
     private final List<String> importedWorlds = new ArrayList<>();
-    final List<String> warnings = new ArrayList<>();
+    private final List<String> warnings = new ArrayList<>();
     final Set<String> unchanged;
-    final Set<String> processed = new HashSet<>();
+    private final Set<String> processed = new HashSet<>();
     private WorldTargets targets;
-    int filesWritten;
+    private int filesWritten;
     private final Map<Change, Integer> changes = new EnumMap<>(Change.class);
 
     void count(Change type, int amount) {
@@ -66,6 +68,14 @@ final class ImportSession {
         return units;
     }
 
+    void advanceFile() { estimate.advance(); }
+
+    boolean firstVisit(String path) { return processed.add(path); }
+
+    void warn(String label, String warning) {
+        if (warning != null) warnings.add(label + ": " + warning);
+    }
+
     MigrationReport run() throws IOException {
         Map<MigrationItem.Category, List<String>> extras = new EnumMap<>(MigrationItem.Category.class);
         int extraFiles = 0;
@@ -86,6 +96,7 @@ final class ImportSession {
                 NativeFeature feature = NativeFeature.forCategory(item.category);
                 if (feature == null) throw new IllegalStateException("No migration implementation: " + item.category);
                 feature.stage(this, item);
+                if (item.category != MigrationItem.Category.JM_MP) estimate.advance();
             }
         }
 
@@ -121,24 +132,57 @@ final class ImportSession {
         MigrationProgress.report(progress, L10n.tr("gtnhclienttweaks.migration.progress.importItem",
             rules ? item.sourceKey : item.category.tag()));
         for (String path : item.selectedFiles()) {
-            if (!processed.add(path)) continue;
+            if (!firstVisit(path)) continue;
             byte[] before = snapshot.target(targetRoot, path);
             byte[] after = rules
                 ? CustomConfigs.merge(item, before, warnings)
                 : PersonalSettings.merge(path, before, warnings, items);
             if (after != null && !java.util.Arrays.equals(before, after)) {
-                writeMerged(targetRoot.resolve(path), before, after);
-                count(Change.SETTINGS, 1);
+                writeMerged(targetRoot.resolve(path), before, after, Change.SETTINGS);
             }
         }
     }
 
-    void writeMerged(Path target, byte[] original, byte[] result) throws IOException {
+    void writeMerged(Path target, byte[] original, byte[] result, Change type) throws IOException {
         backup.writeMerged(target, original, result);
-        filesWritten++;
+        recordWrite(target, 0, type, 1);
     }
 
-    byte[] readTarget(Path checked) throws IOException {
+    void writeMerged(Path target, byte[] original, MergeResult result, Change type) throws IOException {
+        writeMerged(target, original, result, type, 0);
+    }
+
+    void writeMerged(Path target, byte[] original, MergeResult result, Change type, long modified) throws IOException {
+        if (!result.changed) return;
+        backup.writeMerged(target, original, result.data);
+        recordWrite(target, original == null ? modified : 0, type, result.addedCount);
+    }
+
+    void writeNew(Path target, byte[] bytes, long modified, Change type) throws IOException {
+        backup.writeNew(target, new ByteArrayInputStream(bytes));
+        recordWrite(target, modified, type, 1);
+    }
+
+    boolean writeNewIfAbsent(Path target, byte[] bytes, long modified, Change type) throws IOException {
+        if (!backup.writeNewIfAbsent(target, new ByteArrayInputStream(bytes))) return false;
+        recordWrite(target, modified, type, 1);
+        return true;
+    }
+
+    private void recordWrite(Path target, long additionDate, Change type, int amount) throws IOException {
+        if (additionDate > 0) backup.preserveAdditionDate(target, additionDate, warnings);
+        filesWritten++;
+        count(type, amount);
+    }
+
+    boolean available(Path target) {
+        return !Files.exists(target) && !backup.reserved(target);
+    }
+
+    Path checkTarget(Path path) throws IOException { return backup.checkTarget(path); }
+
+    byte[] readTarget(Path path) throws IOException {
+        Path checked = checkTarget(path);
         return Files.isRegularFile(checked) ? gtnhclienttweaks.codec.BoundedInput.read(checked) : null;
     }
 
