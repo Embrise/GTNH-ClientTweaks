@@ -59,6 +59,7 @@ class ProductionJarTest {
             if (version.isSnapshot()) {
                 assertTrue(VersionRules.isTrackedRelease(base));
                 assertEquals(version.track(), VersionRules.extractTrack(base));
+                assertEquals(System.getProperty("snapshotBase"), base);
             } else assertNull(base);
             assertEquals("gtnhclienttweaks.Plugin", attrs.getValue("FMLCorePlugin"));
             assertEquals("true", attrs.getValue("FMLCorePluginContainsFMLMod"));

@@ -20,4 +20,7 @@ identity.snapshotBase()?.let { base ->
     tasks.named<Jar>("jar") {
         manifest.attributes(VersionRules.UPDATE_BASE_ATTRIBUTE to base)
     }
+    tasks.named<Test>("productionJarTest") {
+        systemProperty("snapshotBase", base)
+    }
 }
